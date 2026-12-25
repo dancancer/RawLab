@@ -1,0 +1,305 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Xunit;
+
+namespace RawLab.Windows.Tests;
+
+[Collection("Wpf")]
+public sealed class SubjectMaskWpfTests
+{
+    private sealed class Editor : IDisposable
+    {
+        private readonly string root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-subject-" + Guid.NewGuid().ToString("N"));
+        internal readonly MainWindow Window;
+        internal readonly List<(CancellationToken Token, TaskCompletionSource<SubjectMaskDetection> Result)> Detections = [];
+
+        internal Editor(bool open = true)
+        {
+            Directory.CreateDirectory(root);
+            Window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "state"), width: 1200, height: 800);
+            Window.GpuMode.SelectedIndex = 1;
+            var image = BitmapSource.Create(240, 160, 96, 96, PixelFormats.Pbgra32, null, Enumerable.Repeat((byte)255, 240 * 160 * 4).ToArray(), 240 * 4);
+            image.Freeze();
+            foreach (var name in new[] { "a.png", "b.png" })
+            {
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using var stream = File.Create(Photo(name));
+                encoder.Save(stream);
+            }
+            var rendered = new RenderedImage(image, null, new uint[768], 0, 0, 0, null, 0, NativeWidth: 240, NativeHeight: 160);
+            Window.RenderPreviewHook = (_, _, _, _, _, _, _) => new PreviewFrame(rendered, rendered);
+            Window.DetectSubjectHook = (_, _, token) =>
+            {
+                Detections.Add((token, new()));
+                return Detections[^1].Result.Task;
+            };
+            Window.Show();
+            if (open) Open("a.png");
+        }
+
+        internal string Photo(string name) => Path.Combine(root, name);
+
+        internal void Open(string name)
+        {
+            Window.OpenFile(Photo(name));
+            Settle();
+        }
+
+        internal void Settle() => WpfTestHost.PumpUntil(() => Window.ExactReady && !Window.SchedulerBusy && !Window.PreviewResizeTimer.IsEnabled);
+
+        internal static void Pump(int milliseconds)
+        {
+            var clock = Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => clock.ElapsedMilliseconds >= milliseconds);
+        }
+
+        internal IReadOnlyList<LocalMaskLayer> Layers => Window.Settings.LocalMasks.Layers;
+        internal void Select() => Window.SubjectMaskForTests.Select();
+        internal void Find() => Detections[^1].Result.SetResult(new(SubjectMaskOutcome.Ok, Raster: ImageMaskBrushTests.Raster));
+
+        public void Dispose()
+        {
+            Window.UpdateQuitApproved = true;
+            Window.Close();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void TheSubjectIsOneSavedLayerAndOneUndoStep() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.SelectLocalCategory();
+        editor.Settle();
+        var button = WpfTestHost.Descendants<Button>(window.MaskEditor).Single(b => AutomationProperties.GetAutomationId(b) == "mask.subject.select");
+        Assert.True(button.IsVisible && button.IsEnabled);
+        WpfTestHost.Click(button);
+        Assert.False(button.IsVisible);
+
+        // 识别期间改的曝光自成一步，撤销图层时不能一起撤掉。
+        window.Settings.Set(Parameter.Exposure, 0.4);
+        window.MarkEditedForTests();
+        editor.Find();
+        WpfTestHost.PumpUntil(() => editor.Layers.Count == 1);
+        Assert.Equal(Loc.Text("主体"), editor.Layers[0].Name);
+        Assert.Equal((0, 0), (window.MaskEditor.SelectedLayerIndex, window.MaskEditor.SelectedComponentIndex));
+        Assert.Equal(ImageMaskBrushTests.Raster.Data, editor.Layers[0].Components[0].Raster!.Data);
+        WpfTestHost.PumpUntil(() => !window.EditDirty && !window.HasPendingBackgroundSave);
+        Assert.Equal(window.Settings.LocalMasks, window.EditStoreInstance!.ReadState(editor.Photo("a.png")).Edit!.Settings.LocalMasks);
+
+        window.RunPhotoHistoryForTests(undo: true);
+        Assert.Empty(editor.Layers);
+        Assert.Equal(0.4, window.Settings[Parameter.Exposure]);
+        window.RunPhotoHistoryForTests(undo: false);
+        Assert.Single(editor.Layers);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void TheResultKeepsALayerTheClosedPanelHasNotSeen() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.SelectLocalCategory();
+        editor.Settle();
+        editor.Select();
+        window.SelectToolForTests(EditorAdjustmentTool.Hsl);
+        editor.Settle();
+        window.Settings.LocalMasks = new([new LocalMaskLayer(id: "restored")]);
+        window.RefreshControlsForTests();
+        editor.Find();
+        WpfTestHost.PumpUntil(() => !window.SubjectMaskForTests.IsDetecting);
+        Assert.Equal(["restored", Loc.Text("主体")], editor.Layers.Select((layer, i) => i == 0 ? layer.Id : layer.Name));
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void TheResultWaitsForDragsSlidersNamesDialogsAndSaves() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush);
+        editor.Settle();
+        void WaitsDuring(string what, Action begin, Action end)
+        {
+            var before = editor.Layers.Count;
+            begin();
+            editor.Select();
+            Assert.True(window.SubjectMaskForTests.IsDetecting, what);
+            editor.Find();
+            Editor.Pump(350);
+            Assert.True(editor.Layers.Count == before, what);
+            end();
+            WpfTestHost.PumpUntil(() => editor.Layers.Count == before + 1);
+            Assert.True(window.SaveEditsForTests());
+            window.RunPhotoHistoryForTests(undo: true);
+            Assert.True(editor.Layers.Count == before, what);
+        }
+
+        var canvas = window.ResultCanvas;
+        Point At(double x) => new(canvas.ImageBounds.X + canvas.ImageBounds.Width * x, canvas.ImageBounds.Y + canvas.ImageBounds.Height * 0.5);
+        WaitsDuring("brush stroke", () => { Assert.True(canvas.HandleLocalDown(At(0.2))); canvas.HandleLocalMove(At(0.5)); }, () => canvas.HandleLocalUp(At(0.5)));
+        Assert.Single(editor.Layers[0].Components[0].Brush!.Strokes);
+        WaitsDuring("name", () => WpfTestHost.Click(WpfTestHost.Descendants<Button>(window.MaskEditor).Single(b => (string?)b.Content == Loc.Text("重命名"))), () =>
+        {
+            var box = WpfTestHost.Descendants<TextBox>(window.MaskEditor).Single(b => AutomationProperties.GetName(b) == Loc.Text("图层名称"));
+            box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(box)!, Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+        });
+        using var saved = new ManualResetEventSlim();
+        void HoldSave(PhotoEditState _) => saved.Wait(TimeSpan.FromSeconds(10));
+        WaitsDuring("save", () =>
+        {
+            window.EditStoreInstance!.Changed += HoldSave;
+            window.Settings.Set(Parameter.Exposure, 0.4);
+            window.MarkEditedForTests();
+        }, () => { window.EditStoreInstance!.Changed -= HoldSave; saved.Set(); });
+        Assert.Equal(0.4, window.Settings[Parameter.Exposure]);
+        WaitsDuring("slider", () => window.Interacting = true, () => window.Interacting = false);
+        WaitsDuring("disabled window", () => window.IsEnabled = false, () => window.IsEnabled = true);
+        WaitsDuring("dialog", System.Windows.Interop.ComponentDispatcher.PushModal, System.Windows.Interop.ComponentDispatcher.PopModal);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void TheButtonIsOffWhereAMaskCannotBeAdded() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor(open: false);
+        var window = editor.Window;
+        bool Offered()
+        {
+            window.RefreshControlsForTests();
+            return window.SubjectMaskForTests.CanSelect;
+        }
+        Assert.False(Offered());
+        editor.Open("a.png");
+        Assert.True(Offered());
+
+        void OffDuring(string what, Action begin, Action end)
+        {
+            begin();
+            Assert.False(Offered(), what);
+            end();
+            editor.Settle();
+            Assert.True(Offered(), what);
+        }
+        OffDuring("comparison", () => window.SetComparisonMode(true, false), () => window.SetComparisonMode(false, false));
+        OffDuring("crop", () => window.BeginTransformForTests(TransformTool.Geometry), window.CancelTransformDraftForTests);
+        OffDuring("picking", () =>
+        {
+            window.SelectToolForTests(EditorAdjustmentTool.Hsl);
+            window.SetHslTargetModeForTests(true, 0);
+        }, () => window.SetHslTargetModeForTests(false, 0));
+        OffDuring("export", () => window.ForegroundBusy = true, () => window.ForegroundBusy = false);
+        OffDuring("HDR editing", () => window.Settings.HDR = new HDRSettings { Mode = HDRMode.Hdr }, () => window.Settings.HDR = null);
+        OffDuring("full stack", () => window.Settings.LocalMasks = new(Enumerable.Range(0, LocalMaskLimits.MaxLayers)
+            .Select(i => new LocalMaskLayer(id: $"m{i}"))), () => window.Settings.LocalMasks = new());
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void AnotherPhotoStopsTheDetectionAndShowsItsMaskAreaAgain() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.SelectLocalCategory();
+        var eye = WpfTestHost.Descendants<CheckBox>(window.MaskEditor).Single(b => AutomationProperties.GetAutomationId(b) == "mask.showOverlay");
+        eye.IsChecked = false;
+        window.RefreshControlsForTests();
+        Assert.False(eye.IsChecked);
+
+        editor.Select();
+        editor.Open("b.png");
+        Assert.True(editor.Detections[0].Token.IsCancellationRequested);
+        Assert.True(eye.IsChecked);
+        editor.Find();
+        Editor.Pump(200);
+        Assert.Empty(editor.Layers);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void ClosingWaitsUntilTheDetectionHasStopped() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        editor.Select();
+        window.UpdateQuitApproved = true;
+        window.Close();
+        Assert.True(editor.Detections[0].Token.IsCancellationRequested);
+        Editor.Pump(300);
+        Assert.False(window.CloseFinished);
+        editor.Detections[0].Result.SetResult(new(SubjectMaskOutcome.Cancelled));
+        WpfTestHost.PumpUntil(() => window.CloseFinished);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void DownloadedModelsAreRemovedInTheSettings() => WpfTestHost.Run(() =>
+    {
+        long used = 82_000_000;
+        bool inUse = true, confirm = false, fails = false;
+        var questions = new List<string>();
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-subject-" + Guid.NewGuid().ToString("N"));
+        var paths = TestWindowState.CreateIsolatedPaths(root);
+        var window = new SettingsWindow(0, new AIGpuPreference(), new AIDeviceInventory(), false, null, false,
+            languagePreferencePath: paths.LanguagePreferencePath, usageAnalytics: TestWindowState.CreateDisabledAnalytics(paths), appPaths: paths)
+        {
+            SubjectModels = new(() => used, () =>
+            {
+                if (fails) throw new AIModelPackageException(AIModelPackageErrorCode.RemoveFailed);
+                used = 0;
+            }, () => inUse),
+            ConfirmRemoveSubjectModels = message => { questions.Add(message); return confirm; }
+        };
+        try
+        {
+            window.SelectedCategoryIndex = 1;
+            window.Show();
+            var remove = Find<Button>("settings.subjectModel.remove");
+            var status = Find<TextBlock>("settings.subjectModel.status");
+            T Find<T>(string id) where T : FrameworkElement => WpfTestHost.Descendants<T>(window).Single(e => AutomationProperties.GetAutomationId(e) == id);
+            Assert.True(remove.IsVisible && !remove.IsEnabled);
+            Assert.Equal("82 MB", status.Text);
+            inUse = false;
+            window.SimulateActivatedForTests();
+            Assert.True(remove.IsEnabled);
+
+            WpfTestHost.Click(remove);
+            Assert.Equal((82_000_000, 1), (used, questions.Count));
+            Assert.Contains("82 MB", questions[0]);
+            (confirm, fails) = (true, true);
+            WpfTestHost.Click(remove);
+            Assert.Equal(Loc.Text("无法删除已下载的模型文件，请重试。"), status.Text);
+            fails = false;
+            window.ConfirmRemoveSubjectModels = _ => inUse = true;
+            WpfTestHost.Click(remove);
+            Assert.Equal(82_000_000, used);
+            inUse = false;
+            window.SimulateActivatedForTests();
+            window.ConfirmRemoveSubjectModels = _ => true;
+            WpfTestHost.Click(remove);
+            Assert.Equal(0, used);
+            Assert.False(remove.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    });
+}

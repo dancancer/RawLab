@@ -55,7 +55,7 @@ public sealed class SubjectMaskStateTests
         var editor = new Editor();
         editor.State.Select();
         Assert.Equal((SubjectMaskPhase.Detecting, false), (editor.State.Phase, editor.State.CanSelect));
-        Assert.Equal("正在识别主体…", editor.State.ProgressText());
+        Assert.Equal(Loc.Text("正在识别主体…"), editor.State.ProgressText());
         // 桌面没有档位菜单：总是要最细的一档，由核心按内存降。
         Assert.Equal(SubjectMaskLevel.Fine, editor.Detections[0].Limit);
         editor.State.Select();
@@ -127,7 +127,7 @@ public sealed class SubjectMaskStateTests
                 editor.State.Sync(new());
                 editor.Finish(outcome);
                 Assert.Empty(editor.Added);
-                Assert.Equal("照片设置已变化，请重新选择主体。", editor.State.NoticeText());
+                Assert.Equal(Loc.Text("照片设置已变化，请重新选择主体。"), editor.State.NoticeText());
                 Assert.True(editor.State.CanSelect);
             }
 
@@ -183,7 +183,7 @@ public sealed class SubjectMaskStateTests
         var editor = new Editor();
         editor.State.Select();
         editor.Finish((SubjectMaskOutcome)outcome, message: "detail");
-        Assert.Equal((text, true), (editor.State.NoticeText(), editor.State.CanSelect));
+        Assert.Equal((Loc.Text(text), true), (editor.State.NoticeText(), editor.State.CanSelect));
         Assert.Equal(["detail"], editor.Logs);
         editor.State.Select();
         Assert.Equal((SubjectMaskNotice.None, 2), (editor.State.Notice, editor.Detections.Count));
@@ -207,7 +207,7 @@ public sealed class SubjectMaskStateTests
         editor.Finish(SubjectMaskOutcome.Unsupported);
         editor.Photo = new("b.dng", 2, new LensSettings(), X3fMode.Normal);
         editor.State.Sync(new());
-        Assert.Equal(("此设备不支持选择主体。", false), (editor.State.NoticeText(), editor.State.CanSelect));
+        Assert.Equal((Loc.Text("此设备不支持选择主体。"), false), (editor.State.NoticeText(), editor.State.CanSelect));
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public sealed class SubjectMaskStateTests
         var editor = new Editor { Fits = false };
         editor.State.Select();
         editor.Finish(SubjectMaskOutcome.Ok);
-        Assert.Equal((SubjectMaskPhase.Idle, "蒙版数据已达上限，请先删除不用的蒙版。"), (editor.State.Phase, editor.State.NoticeText()));
+        Assert.Equal((SubjectMaskPhase.Idle, Loc.Text("蒙版数据已达上限，请先删除不用的蒙版。")), (editor.State.Phase, editor.State.NoticeText()));
     }
 
     [Fact]
@@ -238,15 +238,15 @@ public sealed class SubjectMaskStateTests
         editor.State.Select();
         editor.Finish(SubjectMaskOutcome.ModelMissing);
         Assert.Equal(SubjectMaskPhase.NeedsModel, editor.State.Phase);
-        Assert.Equal("使用「选择主体」要先下载识别模型，约 90 MB，只需下载一次。", editor.State.ProgressText());
+        Assert.Equal(Loc.Format("使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。", Loc.Text("选择主体"), 90), editor.State.ProgressText());
 
         editor.State.Download();
         var download = editor.Downloads[0];
-        Assert.Equal((SubjectMaskLevel.Fine, "正在下载识别模型… 0 / 90 MB"), (download.Level, editor.State.ProgressText()));
+        Assert.Equal((SubjectMaskLevel.Fine, Loc.Format("正在下载识别模型… {0} / {1} MB", 0, 90)), (download.Level, editor.State.ProgressText()));
         download.Report(new(AIModelInstallPhaseKind.Downloading, 45_100_000, 90_400_000));
-        Assert.Equal("正在下载识别模型… 45 / 90 MB", editor.State.ProgressText());
+        Assert.Equal(Loc.Format("正在下载识别模型… {0} / {1} MB", 45, 90), editor.State.ProgressText());
         download.Report(new(AIModelInstallPhaseKind.Verifying));
-        Assert.Equal("正在检查并安装识别模型…", editor.State.ProgressText());
+        Assert.Equal(Loc.Text("正在检查并安装识别模型…"), editor.State.ProgressText());
         Assert.True(editor.State.UsesModels);
 
         download.Done.SetResult();
@@ -261,7 +261,7 @@ public sealed class SubjectMaskStateTests
         var editor = new Editor();
         editor.State.Select();
         editor.Finish(SubjectMaskOutcome.ModelMissing, SubjectMaskLevel.Balanced);
-        Assert.Equal("可用内存不够。请关掉一些应用后再试。\n使用「选择主体」要先下载识别模型，约 40 MB，只需下载一次。", editor.State.ProgressText());
+        Assert.Equal(Loc.Text("可用内存不够。请关掉一些应用后再试。") + "\n" + Loc.Format("使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。", Loc.Text("选择主体"), 40), editor.State.ProgressText());
         editor.State.Download();
         editor.Downloads[0].Done.SetResult();
         // 只用刚下载的这一档，否则可能马上又要求下载更细的。
@@ -273,7 +273,7 @@ public sealed class SubjectMaskStateTests
     [InlineData((int)AIModelPackageErrorCode.NetworkTimeout, "下载没有完成。请检查网络后再试。")]
     [InlineData((int)AIModelPackageErrorCode.HttpNotFound, "暂时下载不到识别模型。请稍后再试，或更新 RawLab。")]
     [InlineData((int)AIModelPackageErrorCode.ArchiveDigestMismatch, "下载的文件不完整，已删除。请重新下载。")]
-    [InlineData((int)AIModelPackageErrorCode.InsufficientDiskSpace, "存储空间不够，需要约 250 MB 可用空间。")]
+    [InlineData((int)AIModelPackageErrorCode.InsufficientDiskSpace, "存储空间不够，需要约 {0} MB 可用空间。")]
     [InlineData((int)AIModelPackageErrorCode.DiskFull, "无法保存识别模型。请检查存储空间后再试。")]
     public void AFailedDownloadSaysWhyAndCanBeRetried(int code, string text)
     {
@@ -282,7 +282,7 @@ public sealed class SubjectMaskStateTests
         editor.Finish(SubjectMaskOutcome.ModelMissing);
         editor.State.Download();
         editor.Downloads[0].Done.SetException(new AIModelPackageException((AIModelPackageErrorCode)code, requiredBytes: 250_000_000));
-        Assert.Equal((SubjectMaskPhase.NeedsModel, text), (editor.State.Phase, editor.State.NoticeText()));
+        Assert.Equal((SubjectMaskPhase.NeedsModel, text.Contains("{0}") ? Loc.Format(text, 250) : Loc.Text(text)), (editor.State.Phase, editor.State.NoticeText()));
         editor.State.Download();
         Assert.Equal((SubjectMaskPhase.Downloading, SubjectMaskNotice.None, 2), (editor.State.Phase, editor.State.Notice, editor.Downloads.Count));
     }
@@ -329,7 +329,7 @@ public sealed class SubjectMaskStateTests
         }
 
         Assert.Equal(SubjectMaskNotice.Outdated, After(Made("birefnet-lite/1;lens=ed07aff9")));
-        Assert.Equal("照片设置已变化，请重新选择主体。", editor.State.NoticeText());
+        Assert.Equal(Loc.Text("照片设置已变化，请重新选择主体。"), editor.State.NoticeText());
         Assert.Equal(SubjectMaskNotice.None, After(Made("birefnet-lite/1;lens=off")));
         // 有一个相符就不提醒；没有记录或格式不对的不参与。
         Assert.Equal(SubjectMaskNotice.None, After(Made("a;lens=ed07aff9"), Made("b;lens=off")));

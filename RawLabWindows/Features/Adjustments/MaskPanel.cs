@@ -159,6 +159,7 @@ public sealed partial class MaskPanel : StackPanel
 
         Children.Add(createLabel);
         Children.Add(createGrid);
+        Children.Add(BuildSubjectSection());
         Children.Add(emptyLabel);
         Children.Add(layerList);
         Children.Add(layerDetailHost);
@@ -496,6 +497,7 @@ public sealed partial class MaskPanel : StackPanel
         colorEyedropperButton.Content = Loc.Text("吸管取样");
         curveResetButton.Content = Loc.Text("重置");
         LocalizeImageMask();
+        LocalizeSubject();
 
         if (!refreshing) Refresh(stack, sourceIdentity, isHdr);
     }

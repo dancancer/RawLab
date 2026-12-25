@@ -1,0 +1,136 @@
+using System.Windows;
+
+namespace RawLab.Windows;
+
+public partial class MainWindow
+{
+    private readonly SemaphoreSlim subjectDetectionGate = new(1, 1);
+    private SubjectMaskState? subjectMask;
+    private SubjectMaskModels? subjectModels;
+    private (string? File, long OpenRevision) maskAreaPhoto;
+
+    internal Func<SubjectMaskPhoto, SubjectMaskLevel, CancellationToken, Task<SubjectMaskDetection>>? DetectSubjectHook { get; set; }
+    internal SubjectMaskState SubjectMaskForTests => SubjectMask;
+    internal void SetSubjectModelsForTests(SubjectMaskModels models) => subjectModels = models;
+
+    private SubjectMaskState SubjectMask => subjectMask ??= new(new(
+        Photo: SubjectMaskPhotoNow,
+        LensMark: photo => SubjectMaskLensMark.Of(new Adjustments { Lens = photo.Lens, X3fMode = photo.X3fMode }, photo.Path),
+        CanSelect: () => CanSelectSubject,
+        CanWrite: () => CanAddSubjectLayer,
+        Detect: (photo, limit, token) => (DetectSubjectHook ?? DetectSubjectAsync)(photo, limit, token),
+        Download: DownloadSubjectModelAsync,
+        DownloadBytes: level => SubjectModels.DownloadBytes(level),
+        AddLayer: AddSubjectLayer,
+        Pause: () => Task.Delay(100),
+        Log: message => workspaceController.AiDiagnostics.Capture(new InvalidOperationException(message),
+            new("subject_mask", workspaceController.AiPreference.DeviceID, RequestedAIBackend, documentController.File,
+                Devices: RenderEngine.GetAIDevices().JSON, ModelDirectory: documentController.Paths.SubjectMaskModelDirectory)),
+        Changed: SubjectMaskChanged));
+
+    /// <summary>目录里要有档位名，得先能调用原生库，所以用到时才建。</summary>
+    private SubjectMaskModels SubjectModels => subjectModels ??= SubjectMaskModels.Create(documentController.Paths.SubjectMaskModelDirectory);
+
+    private SubjectMaskPhoto? SubjectMaskPhotoNow() =>
+        documentController.File is { } file && !documentController.Settings.IsHDREditing
+            ? new(file, documentController.OpenRevision, documentController.Settings.Lens, documentController.Settings.X3fMode)
+            : null;
+
+    private bool CanSelectSubject =>
+        CanUseMaskRangeEyedropper && documentController.Ready && !previewController.Compare && !IsAgentTakeoverLocked &&
+        !canvasController.CanvasProbes.AnyActive && inspectorController.PendingAllReset == null &&
+        documentController.Settings.LocalMasks.Layers.Count < LocalMaskLimits.MaxLayers;
+
+    /// <summary>拖动、改名、对话框或上一次保存没有结束时写入，会和那次调整合成一步撤销，或者被它盖掉。</summary>
+    private bool CanAddSubjectLayer =>
+        CanSelectSubject && IsEnabled && !documentController.Interacting && documentController.EditGesture == null &&
+        !documentController.HasPendingEditSaves && !documentController.Syncing && !ResultCanvas.LocalDragActive && !MaskEditor.IsRenaming &&
+        !System.Windows.Interop.ComponentDispatcher.IsThreadModal;
+
+    private bool AIWorkStopped => workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true;
+
+    private void StopAIWork()
+    {
+        ResetAITask();
+        subjectMask?.Cancel();
+    }
+
+    private void SubjectMaskChanged()
+    {
+        if (!documentController.Closing) MaskEditor.RefreshSubject();
+        // 关闭窗口时要等识别真正停下，它还占着显卡。
+        else Dispatcher.BeginInvoke(() => { if (documentController.Closing) FinishClose(); });
+    }
+
+    /// <summary>照片、镜头设置或蒙版可能变了时调用。</summary>
+    private void SyncSubjectMask()
+    {
+        var photo = (documentController.File, documentController.OpenRevision);
+        if (photo != maskAreaPhoto)
+        {
+            // 上一张照片隐藏了蒙版区域；沿用下去，新照片看上去就像没有蒙版。
+            maskAreaPhoto = photo;
+            showMaskOverlay = true;
+            MaskEditor.SetOverlayChecked(true);
+        }
+        SubjectMask.Sync(documentController.Settings.LocalMasks);
+        MaskEditor.RefreshSubject();
+    }
+
+    private async Task<SubjectMaskDetection> DetectSubjectAsync(SubjectMaskPhoto photo, SubjectMaskLevel limit, CancellationToken token)
+    {
+        var settings = documentController.Settings.Clone();
+        var gpuMode = RequestedGpuMode;
+        var aiBackend = RequestedAIBackend;
+        var aiDevice = workspaceController.AiPreference.DeviceID;
+        return await Task.Run(async () =>
+        {
+            // 取消后马上再点，上一次可能还没停下；两次同时运行要两份显存。
+            await subjectDetectionGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!SubjectMaskNative.IsAvailable()) return new(SubjectMaskOutcome.Unsupported);
+                bool DeviceMissing(bool refresh) => aiDevice.Length > 0 && !RenderEngine.GetAIDevices(refresh).IsAvailable(aiDevice);
+                if (DeviceMissing(refresh: false)) return new(SubjectMaskOutcome.DeviceMissing);
+                var picture = await RenderSubjectPictureAsync(photo.Path, settings, gpuMode, aiBackend, aiDevice, token).ConfigureAwait(false);
+                var found = SubjectMaskNative.Detect(picture, limit, SubjectModels.Directories(), aiDevice, token);
+                // 上面用的是记下的显卡列表，拔掉或停用显卡以后要重新查一次才知道。
+                return found.Outcome == SubjectMaskOutcome.Failed && DeviceMissing(refresh: true)
+                    ? found with { Outcome = SubjectMaskOutcome.DeviceMissing }
+                    : found;
+            }
+            finally { subjectDetectionGate.Release(); }
+        }, token);
+    }
+
+    private async Task<SubjectMaskPicture> RenderSubjectPictureAsync(
+        string file, Adjustments settings, int gpuMode, int aiBackend, string aiDevice, CancellationToken token)
+    {
+        await localMaskOverlayGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            // 用完就关掉：识别要占 1 GB 以上显存。
+            using var engine = CreateRenderEngine(gpuMode: gpuMode, aiBackend: aiBackend, aiDeviceID: aiDevice);
+            return engine.RenderSubjectPicture(file, settings, token);
+        }
+        finally { localMaskOverlayGate.Release(); }
+    }
+
+    private Task DownloadSubjectModelAsync(SubjectMaskLevel level, CancellationToken token, Action<AIModelInstallPhase> report) =>
+        SubjectModels.DownloadAsync(level, token, step =>
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(() => report(step));
+        });
+
+    private bool AddSubjectLayer(LocalMaskRasterParams raster)
+    {
+        // 不在蒙版工具里时面板没有跟着刷新，手上可能还是旧的图层。
+        RefreshLocalSubEditors(EditorToolMode.LocalMasks);
+        return MaskEditor.AddImageLayer(Loc.Text("主体"), raster);
+    }
+
+    private SettingsWindow.SubjectModelActions SubjectModelSettings => new(
+        UsedBytes: () => SubjectModels.UsedBytes(),
+        Remove: () => SubjectModels.Remove(),
+        InUse: () => subjectMask?.UsesModels == true);
+}
