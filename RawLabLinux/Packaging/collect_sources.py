@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -33,7 +34,7 @@ COPYLEFT = re.compile(r"GPL|MPL|CDDL|EPL|EUPL")
 # package can have another licence; they are not in the AppImage.
 UBUNTU = {
     "brotli": "MIT",
-    "e2fsprogs": "MIT",  # Only libcom_err. The file system tools are GPL.
+    "e2fsprogs": "MIT",
     # The GCC runtime exception covers programs combined with libgomp. We also pass on the library file itself, and for
     # that the exception says nothing, so plain GPLv3 applies.
     "gcc-14": "GPL-3.0-or-later WITH GCC-exception-3.1",
@@ -41,7 +42,7 @@ UBUNTU = {
     "icu": "Unicode-DFS-2016",
     "keyutils": "LGPL-2.0-or-later",
     "krb5": "MIT",
-    "lcms2": "MIT",  # The GPL fast_float plugin would be a library of its own.
+    "lcms2": "MIT",
     "lensfun": "LGPL-3.0-only",
     "libexif": "LGPL-2.1-or-later",
     "libgphoto2": "LGPL-2.1-or-later, some camera drivers GPL-2.0-or-later or GPL-3.0-or-later",
@@ -61,8 +62,10 @@ UBUNTU = {
     "xcb-util-keysyms": "MIT",
     "xcb-util-renderutil": "MIT",
     "xcb-util-wm": "MIT",
-    "xz-utils": "public domain",  # Only liblzma. The command line tools contain GPL and LGPL code.
+    "xz-utils": "public domain",
 }
+# These packages also build GPL or LGPL files. The licence above holds only for this one.
+UBUNTU_ONLY = {"e2fsprogs": "lib/libcom_err.so.2", "lcms2": "lib/liblcms2.so.2", "xz-utils": "lib/liblzma.so.5"}
 # Entry of licenses/core in the AppImage -> licence.
 CORE = {
     "LibRaw-COPYRIGHT": "LGPL-2.1-only", "LibRaw-LICENSE.LGPL": "LGPL-2.1-only", "LibRaw-LICENSE.CDDL": "LGPL-2.1-only",
@@ -120,9 +123,12 @@ def download(url: str, path: Path) -> None:
             with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as output:
                 while block := response.read(1 << 20):
                     output.write(block)
+                # read() does not report a connection that ends early.
+                if (length := response.headers["Content-Length"]) and output.tell() != int(length):
+                    raise OSError(f"got {output.tell()} of {length} bytes")
             partial.replace(path)
             return
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             partial.unlink(missing_ok=True)
             if attempt == 4:
                 sys.exit(f"cannot download {url}: {error}")
@@ -174,13 +180,17 @@ def check_known(doc: Path) -> None:
     unknown += [f"licenses/{entry.name}" for entry in (doc / "licenses").iterdir()
                 if not re.fullmatch(r"SOURCES\.txt|ubuntu|common-licenses|core|qt-.+|appimage-runtime-.+", entry.name)]
     unknown += [f"licenses/core/{entry.name}" for entry in (doc / "licenses/core").iterdir() if entry.name not in CORE]
-    unknown += [f"Ubuntu source package {source}" for source, _ in
-                parse_sources((doc / "licenses/SOURCES.txt").read_text()) if source not in UBUNTU]
-    crates = re.findall(r"^(\S+ \d+\.\S+) \((.+)\)$",
+    packages = parse_sources((doc / "licenses/SOURCES.txt").read_text())
+    unknown += [f"Ubuntu source package {source}" for source, _ in packages if source not in UBUNTU]
+    unknown += [f"{name} from the Ubuntu source package {source}" for (source, _), used in packages.items()
+                for name in used if name != UBUNTU_ONLY.get(source, name)]
+    # A crate that names no licence has "None" or nothing in the brackets.
+    crates = re.findall(r"^(\S+ \d+\.\S+) \((.*)\)$",
                         (doc / "licenses/core/X3F-Dependencies.txt").read_text(encoding="utf-8"), re.MULTILINE)
     if not crates:
         sys.exit("X3F-Dependencies.txt lists no Rust crates")
-    unknown += [f"Rust crate {name} ({licence})" for name, licence in crates if COPYLEFT.search(licence)]
+    unknown += [f"Rust crate {name} ({licence})" for name, licence in crates
+                if licence in ("", "None") or COPYLEFT.search(licence)]
     if unknown:
         sys.exit("collect_sources.py does not know whether the source of these must be supplied:\n  "
                  + "\n  ".join(sorted(unknown)))
@@ -197,10 +207,10 @@ def add_ubuntu(doc: Path, caches: list[Path]) -> list[Component]:
         text = dsc.read_text(encoding="utf-8")
         if not {f"Source: {source}", f"Version: {version}"} <= set(text.splitlines()):
             sys.exit(f"{dsc.name} is not the source of {source} {version}")
-        listed = re.search(r"^Checksums-Sha256:\s*\n((?: .+\n)+)", text, re.MULTILINE)
+        listed = re.search(r"^Checksums-Sha256:\s*\n((?: .+\n)+)(?=\S)", text, re.MULTILINE)  # Up to the next field.
         pins = re.findall(r"^ ([0-9a-f]{64}) \d+ ([^/\s]+)$", listed[1] if listed else "", re.MULTILINE)
         if not listed or len(pins) != len(listed[1].splitlines()):
-            sys.exit(f"{dsc.name} has no SHA-256 list")
+            sys.exit(f"{dsc.name} has no complete SHA-256 list")
         files = [fetch(f"{LAUNCHPAD}/{source}/{version}/{name}", sha256, caches) for sha256, name in pins]
         components.append(Component(f"ubuntu/{source}", f"{source} {version}", UBUNTU[source], used, [dsc, *files]))
     return components

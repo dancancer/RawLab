@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.server
 import io
 from pathlib import Path
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -107,6 +109,39 @@ class CollectSourcesTests(unittest.TestCase):
                              "licenses/core/libnew", "licenses/snap"):
             collect_sources.check_known(self.doc)
 
+    def test_rust_crate_without_a_declared_licence_stops(self) -> None:
+        crates = self.doc / "licenses/core/X3F-Dependencies.txt"
+        crates.write_text(crates.read_text() + "fileonly 1.2.3 (None)\nblank 2.0.0 ()\n")
+        with self.stops_with("Rust crate blank 2.0.0", "Rust crate fileonly 1.2.3"):
+            collect_sources.check_known(self.doc)
+
+    def test_other_library_from_a_partly_permissive_package_stops(self) -> None:
+        (self.doc / "licenses/SOURCES.txt").write_text(
+            SOURCES.replace("  lib/libcom_err.so.2\n", "  lib/libcom_err.so.2\n  lib/libext2fs.so.2\n"))
+        with self.stops_with("lib/libext2fs.so.2 from the Ubuntu source package e2fsprogs"):
+            collect_sources.check_known(self.doc)
+
+    def test_download_that_ends_early_is_tried_again(self) -> None:
+        """Once with a length that is not reached, once in chunks without the last one, then complete."""
+        answers = [b"Content-Length: 6\r\n\r\nsou", b"Transfer-Encoding: chunked\r\n\r\n3\r\nsou\r\n",
+                   b"Content-Length: 6\r\n\r\nsource"]
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + answers.pop(0))
+
+            def log_message(self, *args) -> None:
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with mock.patch.object(collect_sources.time, "sleep"):
+            collect_sources.download(f"http://127.0.0.1:{server.server_port}/a.tar", self.tmp / "a.tar")
+        self.assertEqual((self.tmp / "a.tar").read_bytes(), b"source")
+        self.assertEqual(answers, [])
+
     def test_ubuntu_source_comes_with_its_dsc_and_only_when_required(self) -> None:
         self.publish_libusb()
         permissive = "\n".join(SOURCES.splitlines()[-3:]) + "\n"  # libxml2 is not on this Launchpad.
@@ -126,6 +161,15 @@ class CollectSourcesTests(unittest.TestCase):
         self.publish_libusb(version="2:1.0.26-1")
         with self.stops_with("is not the source of libusb-1.0 2:1.0.27-1"):
             collect_sources.add_ubuntu(self.doc, self.caches)
+
+    def test_dsc_that_ends_inside_its_list_stops(self) -> None:
+        self.publish_libusb()
+        dsc = self.tmp / "launchpad/libusb-1.0/2:1.0.27-1/libusb-1.0_1.0.27-1.dsc"
+        listed = dsc.read_text().split("Files:")[0]
+        for text in (listed, listed + f" {'0' * 64} 6 libusb-1.0_1.0.27-1.deb"):
+            dsc.write_text(text)
+            with self.subTest(text=text[-30:]), self.stops_with("has no complete SHA-256 list"):
+                collect_sources.add_ubuntu(self.doc, self.caches)
 
     def test_cached_file_is_used_only_with_the_right_checksum(self) -> None:
         remote = self.tmp / "a.tar"

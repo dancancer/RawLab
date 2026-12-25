@@ -54,6 +54,7 @@ DATA_DIRS = (
     "RawLabMac/Resources/MasterRecipeIcons", "RawLabMac/Resources/MasterRecipes",
     "lutools/third_party/lensfun",
 )
+DATA_FILES = ("Shared/master-recipes.json",)
 LICENSES = ("LICENSE", "LICENSE-RAWLAB-ANALOG-EXCEPTION", "docs/reference/licensing.md",
             "RawLabLinux/ThirdPartyNotices.md")
 # Texts for code inside the core that the core build does not collect itself.
@@ -299,7 +300,8 @@ def main() -> None:
 
     for data in DATA_DIRS:
         shutil.copytree(ROOT / data, usr / data, dirs_exist_ok=True)
-    install(ROOT / "Shared/master-recipes.json", usr / "Shared/master-recipes.json")
+    for data in DATA_FILES:
+        install(ROOT / data, usr / data)
     for text in LICENSES:
         install(ROOT / text, usr / "share/doc/rawlab" / Path(text).name)
 
