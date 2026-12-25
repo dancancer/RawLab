@@ -42,6 +42,13 @@ fun photoImageRect(viewport: PhotoViewport, zoom: PhotoZoom): PhotoImageRect {
     return PhotoImageRect(max(0f, full.left), max(0f, full.top), min(viewport.width, full.right), min(viewport.height, full.bottom))
 }
 
+/**
+ * 手指按在画布里的 ([x], [y]) 时，用来把屏幕位置换成照片位置的矩形。必须是整张照片，放大后它有一部分在画布外；
+ * [photoImageRect] 只是看得见的那部分。按在画布外时返回 null，否则会改到看不见的地方。
+ */
+internal fun touchedPhotoRect(viewport: PhotoViewport, zoom: PhotoZoom, x: Float, y: Float): PhotoImageRect? =
+    if (x in 0f..viewport.width && y in 0f..viewport.height) photoFullImageRect(viewport, zoom) else null
+
 internal data class DetailTileDstRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val width: Int get() = right - left
     val height: Int get() = bottom - top

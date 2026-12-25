@@ -36,6 +36,7 @@ fun ComposeTestRule.workbenchTool(tool: Int): SemanticsNodeInteraction {
         16, 17 -> "geometry"
         12, 13, 22, 23 -> "effects"
         24, 25, 26, 27 -> "hdrRendition"
+        33, 34 -> "local"
         else -> error("No workbench grid entry for tool $tool")
     }
     selectWorkbenchGroup(group)
