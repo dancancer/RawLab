@@ -1,7 +1,11 @@
 #include "domain/effects/subject_mask_plan.h"
 
+#include "base/sha256.h"
+
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <iterator>
 #include <utility>
 
 namespace sony2fuji::subject {
@@ -11,6 +15,18 @@ constexpr float kBoxMargin = 0.25f;
 constexpr float kMean[3] = {0.485f, 0.456f, 0.406f};
 constexpr float kStd[3] = {0.229f, 0.224f, 0.225f};
 constexpr double kWeightOne = 4194304.0;
+
+// Swift 的 "\(Double)"：能还原原值的最短写法，整数带 ".0"；小于 0.0001 或大于 2^53 时用指数，如 1e-05。
+std::string swiftText(double value) {
+    if (!std::isfinite(value)) return std::isnan(value) ? "nan" : value > 0.0 ? "inf" : "-inf";
+    const double size = std::abs(value);
+    const bool exponent = size > 0x1p53 || (size < 1e-4 && size != 0.0);
+    char text[32];
+    std::string out(text, std::to_chars(text, std::end(text), value,
+                                        exponent ? std::chars_format::scientific : std::chars_format::fixed).ptr);
+    if (!exponent && out.find('.') == std::string::npos) out += ".0";
+    return out;
+}
 
 // 三角滤波：缩小时按比例加宽（抗锯齿），放大时就是双线性，与导出模型时用的 Pillow BILINEAR 相同。
 struct Axis {
@@ -166,6 +182,14 @@ MaskPixels maskFromNetwork(const float* network, int size, uint32_t pictureWidth
 
 bool hasSubject(const MaskPixels& mask) noexcept {
     return std::any_of(mask.values.begin(), mask.values.end(), [](uint8_t value) { return value >= 128; });
+}
+
+std::string lensMark(bool distortionActive, bool autoCrop, const std::string& profileId, std::optional<double> focal,
+                     std::optional<double> cropFactor) {
+    if (!distortionActive) return ";lens=off";
+    const std::string settings = std::string(autoCrop ? "true" : "false") + "\n" + profileId + "\n" +
+                                 (focal ? swiftText(*focal) : "") + "\n" + (cropFactor ? swiftText(*cropFactor) : "");
+    return ";lens=" + hash::sha256Bytes(settings.data(), settings.size()).substr(0, 8);
 }
 
 }

@@ -492,8 +492,8 @@ Every file under `lutools/src/` (551 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/raster_mask_codec.h` | `lutools/src/domain/effects/raster_mask_codec.h` | Layer 4 (`domain`) | zlib-r8 base64 raster mask encoder & bounded decoder |
 | `lutools/src/domain/effects/raster_mask_feather.cpp` | `lutools/src/domain/effects/raster_mask_feather.cpp` | Layer 4 (`domain`) | Soft edges for raster masks |
 | `lutools/src/domain/effects/raster_mask_feather.h` | `lutools/src/domain/effects/raster_mask_feather.h` | Layer 4 (`domain`) | Soft edges for raster masks |
-| `lutools/src/domain/effects/subject_mask_plan.cpp` | `lutools/src/domain/effects/subject_mask_plan.cpp` | Layer 4 (`domain`) | Subject selection levels, memory policy, box crop and scaling |
-| `lutools/src/domain/effects/subject_mask_plan.h` | `lutools/src/domain/effects/subject_mask_plan.h` | Layer 4 (`domain`) | Subject selection levels, memory policy, box crop and scaling |
+| `lutools/src/domain/effects/subject_mask_plan.cpp` | `lutools/src/domain/effects/subject_mask_plan.cpp` | Layer 4 (`domain`) | Subject selection levels, memory policy, box crop, scaling and lens record |
+| `lutools/src/domain/effects/subject_mask_plan.h` | `lutools/src/domain/effects/subject_mask_plan.h` | Layer 4 (`domain`) | Subject selection levels, memory policy, box crop, scaling and lens record |
 | `lutools/src/domain/effects/wavelet_cache.h` | `lutools/src/domain/effects/wavelet_cache.h` | Layer 4 (`domain`) | Wavelet decomposition cache entry POD |
 | `lutools/src/domain/effects/wavelet_denoise.h` | `lutools/src/domain/effects/wavelet_denoise.h` | Layer 4 (`domain`) | Wavelet denoise parameters & diagnostics contract |
 | `lutools/src/domain/effects/wavelet_tile.h` | `lutools/src/domain/effects/wavelet_tile.h` | Layer 4 (`domain`) | Wavelet tile strip layout helper |
