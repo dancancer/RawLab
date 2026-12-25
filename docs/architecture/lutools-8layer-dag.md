@@ -1,7 +1,7 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
-> **Scope**: `lutools/src/` (566 files across 8 unidirectional layers + independent `analog/` plugin).
+> **Scope**: `lutools/src/` (568 files across 8 unidirectional layers + independent `analog/` plugin).
 > **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1409/1409` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
 This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
@@ -21,7 +21,7 @@ This document specifies the 8-layer unidirectional `#include` DAG for `lutools/s
 | **Layer 5** | `lutools/src/backends/` | 180 | Execution backends: `cpu_hwy` (10), `gpu/common` (40), `gpu/metal` (33), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (52) |
 | **Plugin** | `lutools/src/analog/` | 17 | Independent `GPL-3.0-only` static analog film & optics engine (`rawlab_analog`) |
 | **Layer 6** | `lutools/src/pipeline/` | 60 | SDR (`pipeline/sdr/`, 46), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
-| **Layer 7** | `lutools/src/ffi/` | 31 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
+| **Layer 7** | `lutools/src/ffi/` | 33 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
 | **Layer 8** | `lutools/src/cli/` | 13 | `sony2fuji` CLI & `--worker` shell consuming `lutools/include/sony2fuji/` public headers only |
 
 ---
@@ -64,7 +64,7 @@ flowchart TD
 | **Layer 5: `backends/`** | 180 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 6: `pipeline/`** | 60 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
-| **Layer 7: `ffi/`** | 31 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
+| **Layer 7: `ffi/`** | 33 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
 | **Layer 8: `cli/`** | 13 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
 
 ### 2.2 Subdirectory Topology (`codecs/`, `domain/`, `backends/`, `pipeline/`)
@@ -121,7 +121,7 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ## 4. Complete File-by-File Bijection Table (533 Files)
 
-Every file under `lutools/src/` (566 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 567 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
+Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 569 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -606,6 +606,8 @@ Every file under `lutools/src/` (566 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/ffi/hdr_session.h` | `lutools/src/ffi/hdr_session.h` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/inspection_c.cpp` | `lutools/src/ffi/inspection_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/lut_compatibility_c.cpp` | `lutools/src/ffi/lut_compatibility_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
+| `lutools/src/ffi/object_mask_ffi.cpp` | `lutools/src/ffi/object_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_object_* C ABI entrypoints |
+| `lutools/src/ffi/object_mask_handle.h` | `lutools/src/ffi/object_mask_handle.h` | Layer 7 (`ffi`) | Private layout of the opaque sony2fuji_object_session |
 | `lutools/src/ffi/raw_focus_point_c.cpp` | `lutools/src/ffi/raw_focus_point_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/raster_mask_ffi.cpp` | `lutools/src/ffi/raster_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_raster_mask_* C ABI entrypoints |
 | `lutools/src/ffi/subject_mask_ffi.cpp` | `lutools/src/ffi/subject_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_subject_mask_* C ABI entrypoints |

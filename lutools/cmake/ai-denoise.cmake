@@ -71,6 +71,13 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
             LIBRARIES sony2fuji_core
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
+        # 需要真实显卡和下载的模型，手工运行；只用公开的 C 接口。
+        add_executable(object_mask_probe EXCLUDE_FROM_ALL tests/ai/object_mask_probe.cpp)
+        if(TARGET sony2fuji)
+            target_link_libraries(object_mask_probe PRIVATE sony2fuji)
+        else()
+            target_link_libraries(object_mask_probe PRIVATE sony2fuji_core)
+        endif()
         rawlab_add_test(
             NAME dualdn_gpu_policy
             SOURCES tests/dualdn_gpu_policy_tests.cpp src/backends/ai/network_graph.cpp

@@ -1,8 +1,9 @@
 #include "tests/test_harness.h"
 
 #include "domain/effects/raster_mask_codec.h"
+#include "ffi/object_mask_handle.h"
 #include "pipeline/sdr/masks/mask_gpu_queue.h"
-#include "pipeline/sdr/masks/object_mask_session.h"
+#include "sony2fuji/ffi/sony2fuji_object_mask.h"
 
 #include <nlohmann/json.hpp>
 
@@ -642,6 +643,147 @@ void testModelFiles() {
     fs::remove_all(root);
 }
 
+// 只看参数和打开；识别由替身会话接上。
+void testCOpen() {
+    const TestPicture picture(64, 32);
+    sony2fuji_object_open_request_v1 request{};
+    request.version = SONY2FUJI_OBJECT_MASK_VERSION;
+    request.struct_size = sizeof(request);
+    request.pixels = picture.rgba.data();
+    request.width = 64;
+    request.height = 32;
+    request.row_bytes = 256;
+    request.pixel_format = SONY2FUJI_PIXEL_RGBA8;
+    int marker = 0;
+    sony2fuji_object_session* session = nullptr;
+    sony2fuji_object_result_v1 result{};
+    const bool available = sony2fuji_object_mask_available() != 0;
+    CHECK(sony2fuji_object_session_open(&request, &session, &result) == SONY2FUJI_STATUS_OK && !session, "a valid request is answered");
+    CHECK(result.outcome == (available ? SONY2FUJI_SUBJECT_MODEL_MISSING : SONY2FUJI_SUBJECT_UNSUPPORTED), "without a model or a GPU it says so");
+    sony2fuji_object_result_release(&result);
+    if (available) CHECK(sony2fuji_object_mask_catalog_key() != nullptr, "a supported machine knows which model to download");
+    if (!sony2fuji_object_mask_catalog_key()) CHECK(!available, "and the other way round");
+
+    const auto refuses = [&](const std::function<void(sony2fuji_object_open_request_v1&)>& change) {
+        auto bad = request;
+        change(bad);
+        session = reinterpret_cast<sony2fuji_object_session*>(&marker);
+        result.width = 7;
+        return sony2fuji_object_session_open(&bad, &session, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT && !session && result.width == 0;
+    };
+    using Request = sony2fuji_object_open_request_v1;
+    CHECK(refuses([](Request& bad) { bad.version = 2; }) && refuses([](Request& bad) { bad.struct_size = 8; }), "another version or layout");
+    CHECK(refuses([](Request& bad) { bad.width = 2049; bad.row_bytes = 2049 * 4; }) && refuses([](Request& bad) { bad.height = 0; }), "the size of the picture");
+    CHECK(refuses([](Request& bad) { bad.row_bytes = 255; }) && refuses([](Request& bad) { bad.pixels = nullptr; }), "the pixels");
+    CHECK(refuses([](Request& bad) { bad.pixel_format = SONY2FUJI_PIXEL_RGBA16; }), "16-bit pixels");
+    const std::string longName(257, 'x');
+    CHECK(refuses([&](Request& bad) { bad.ai_device = longName.c_str(); }), "an endless device name");
+    CHECK(sony2fuji_object_session_open(nullptr, &session, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_object_session_open(&request, nullptr, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_object_session_open(&request, &session, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "missing pointers");
+    sony2fuji_object_session_idle(nullptr);
+    sony2fuji_object_session_close(nullptr);
+    sony2fuji_object_result_release(nullptr);
+}
+
+void testCSession() {
+    const TestPicture picture = scene();
+    FakeApp app;
+    auto* session = new sony2fuji_object_session{app.open(picture)};
+    const Point on = red(picture), off = hair(picture, false);
+    std::vector<sony2fuji_object_point> points{{on.x, on.y, 1}, {off.x, off.y, 0}};
+    sony2fuji_object_prompt_v1 prompt{};
+    prompt.version = SONY2FUJI_OBJECT_MASK_VERSION;
+    prompt.struct_size = sizeof(prompt);
+    prompt.points = points.data();
+    prompt.point_count = 1;
+    sony2fuji_object_refine_options_v1 options{};
+    options.version = SONY2FUJI_OBJECT_MASK_VERSION;
+    options.struct_size = sizeof(options);
+    options.fine_model_directories[SONY2FUJI_SUBJECT_FINE] = "1024";
+    options.fine_level = SONY2FUJI_SUBJECT_FINE;
+    options.free_pixels = options.free_chars = 100000000;
+    sony2fuji_object_result_v1 result{};
+
+    const Result expected = FakeApp().open(picture)->refine({std::nullopt, {on}}, kGenerous, kNever);
+    CHECK(sony2fuji_object_session_refine(session, &prompt, &options, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_OK, "refines");
+    REQUIRE(result.data && result.source && result.pixels, "and gives a mask");
+    CHECK(result.data == expected.mask.data && result.source == std::string("sam2.1-small/object/1;edge=birefnet-1024") && result.edge == SONY2FUJI_OBJECT_EDGE_FINE &&
+          result.width == expected.mask.width && result.height == expected.mask.height, "the same as the session");
+    CHECK(std::equal(std::begin(result.rect), std::end(result.rect), std::begin(expected.mask.rect)) &&
+          std::equal(expected.mask.pixels.begin(), expected.mask.pixels.end(), result.pixels), "with its place and its pixels");
+    sony2fuji_object_result_release(&result);
+    CHECK(!result.data && !result.pixels && result.width == 0, "released");
+
+    prompt.has_box = 1;
+    const Box box = picture.box(280, 180, 720, 620);
+    const float corners[4]{box.x0, box.y0, box.x1, box.y1};
+    std::copy(std::begin(corners), std::end(corners), prompt.box);
+    prompt.point_count = 2;
+    app.model->questions.clear();
+    CHECK(sony2fuji_object_session_select(session, &prompt, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_OK, "a box and two points");
+    CHECK(app.model->questions.size() == 3 && app.model->questions[2].labels[2] == 1.0f && app.model->questions[2].labels[3] == 0.0f, "all of them arrive");
+    sony2fuji_object_result_release(&result);
+
+    const auto refuses = [&](const std::function<void(sony2fuji_object_prompt_v1&)>& change) {
+        auto bad = prompt;
+        change(bad);
+        result.width = 7;
+        const bool select = sony2fuji_object_session_select(session, &bad, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT && result.width == 0;
+        return select && sony2fuji_object_session_refine(session, &bad, &options, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    };
+    using Prompted = sony2fuji_object_prompt_v1;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    app.model->questions.clear();
+    CHECK(refuses([](Prompted& bad) { bad.version = 2; }) && refuses([](Prompted& bad) { bad.struct_size = 8; }), "another version or layout");
+    CHECK(refuses([](Prompted& bad) { bad.box[0] = -0.1f; }) && refuses([=](Prompted& bad) { bad.box[2] = nan; }) &&
+          refuses([](Prompted& bad) { std::swap(bad.box[0], bad.box[2]); }) && refuses([](Prompted& bad) { std::swap(bad.box[1], bad.box[3]); }), "a bad box");
+    CHECK(refuses([](Prompted& bad) { bad.points = nullptr; }), "points that are not there");
+    CHECK(refuses([](Prompted& bad) { bad.has_box = 0; bad.point_count = 0; }), "nothing at all");
+    for (const float value : {-0.01f, 1.01f, nan, std::numeric_limits<float>::infinity()}) {
+        points[1].y = value;
+        CHECK(refuses([](Prompted&) {}), "a point outside the picture");
+    }
+    points[1].y = off.y;
+    points[0].add = 0;
+    CHECK(refuses([](Prompted& bad) { bad.has_box = 0; }), "removed points alone");
+    points.assign(31, {0.5f, 0.5f, 1});
+    CHECK(refuses([&](Prompted& bad) { bad.points = points.data(); bad.point_count = 31; }), "31 points");
+    prompt.points = points.data();
+    prompt.point_count = 30;
+    CHECK(!refuses([](Prompted&) {}), "30 are fine");
+    sony2fuji_object_result_release(&result);
+    prompt.point_count = 0;
+    auto wrong = options;
+    wrong.fine_level = static_cast<sony2fuji_subject_level>(3);
+    CHECK(sony2fuji_object_session_refine(session, &prompt, &wrong, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "an unknown level");
+    wrong = options;
+    wrong.version = 0;
+    CHECK(sony2fuji_object_session_refine(session, &prompt, &wrong, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_object_session_refine(session, &prompt, nullptr, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "or options of another version");
+    CHECK(sony2fuji_object_session_select(nullptr, &prompt, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_object_session_select(session, nullptr, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_object_session_select(session, &prompt, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "missing pointers");
+
+    prompt.is_cancelled = [](void* context) -> int32_t { return *static_cast<int*>(context); };
+    int cancel = 1;
+    prompt.cancel_context = &cancel;
+    CHECK(sony2fuji_object_session_select(session, &prompt, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_CANCELLED && !result.data, "cancelled");
+    cancel = 0;
+    prompt.box[0] = 0.01f;
+    app.model->beforeDecode = [](const auto&) -> ObjectRun { throw std::bad_alloc(); };
+    CHECK(sony2fuji_object_session_select(session, &prompt, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_OUT_OF_MEMORY, "no exception leaves the interface");
+    app.model->beforeDecode = [](const auto&) -> ObjectRun { throw std::runtime_error("unexpected"); };
+    CHECK(sony2fuji_object_session_select(session, &prompt, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_FAILED, "whatever it is");
+    app.model->beforeDecode = [](const auto&) { return ObjectRun{SubjectRunStatus::Failed, "device lost"}; };
+    CHECK(sony2fuji_object_session_select(session, &prompt, &result) == SONY2FUJI_STATUS_OK && result.message == std::string("device lost"), "the reason is there for the log");
+    sony2fuji_object_result_release(&result);
+    app.model->releases = 0;
+    sony2fuji_object_session_idle(session);
+    CHECK(app.model->releases == 1, "idle releases the model");
+    sony2fuji_object_session_close(session);
+}
+
 }
 
 TEST_MAIN(
@@ -654,4 +796,6 @@ TEST_MAIN(
     testStorageLimits();
     testFailures();
     testModelFiles();
+    testCOpen();
+    testCSession();
 )

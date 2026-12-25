@@ -2,5 +2,6 @@ module CSony2Fuji {
     header "sony2fuji_c.h"
     header "sony2fuji_raster_mask.h"
     header "sony2fuji_subject_mask.h"
+    header "sony2fuji_object_mask.h"
     export *
 }

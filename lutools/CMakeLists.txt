@@ -261,6 +261,7 @@ set(CORE_SOURCES
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
     src/ffi/raster_mask_ffi.cpp
+    src/ffi/object_mask_ffi.cpp
     src/ffi/subject_mask_ffi.cpp
     src/backends/gpu/common/lut_gpu.cpp
     src/base/image_stats.cpp
