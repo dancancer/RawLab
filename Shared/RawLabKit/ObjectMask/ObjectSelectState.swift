@@ -118,8 +118,13 @@ public struct ObjectSelectState: Equatable, Sendable {
 
     // MARK: 用户的动作
 
-    public mutating func open(_ photo: ObjectMaskPhoto) -> [Effect] {
+    /// `hasRoom`：额度里还放得下一个物体。放不下就不打开，免得做完了才说存不下。
+    public mutating func open(_ photo: ObjectMaskPhoto, hasRoom: Bool = true) -> [Effect] {
         guard tool == nil else { return [] }
+        guard hasRoom else {
+            notice = .stackFull
+            return []
+        }
         // 上一个物体留下的照片特征还能用，就不用重新看一遍。
         if session != .ready || sessionPhoto != photo { session = .closed }
         ask += 1

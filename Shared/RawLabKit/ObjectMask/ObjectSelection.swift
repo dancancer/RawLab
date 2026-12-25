@@ -78,6 +78,15 @@ public enum ObjectMaskFailure: Error, Equatable, Sendable {
 }
 
 public extension LocalMaskStackSettings {
+    /// 识别出来的蒙版都来自「选择物体」，没有一个是主体。
+    var selectsOnlyObjects: Bool {
+        let sources = layers.flatMap(\.components).compactMap { component -> String? in
+            guard case .raster(let raster) = component.payload else { return nil }
+            return raster.source
+        }
+        return sources.contains { $0.contains("/object/") } && !sources.contains { $0.contains("/subject/") }
+    }
+
     /// 还能不能再加一个物体：图层没满，剩下的额度放得下一张长边 512 的蒙版。
     var hasRoomForObjectMask: Bool {
         let free = freeRasterBudget

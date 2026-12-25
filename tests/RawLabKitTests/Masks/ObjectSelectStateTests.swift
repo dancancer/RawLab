@@ -248,6 +248,29 @@ final class ObjectSelectStateTests: XCTestCase {
         XCTAssertEqual(state.photoChanged(here), [], "the tool is closed")
     }
 
+    func testAFullStackIsSaidBeforeTheWork() {
+        var state = State()
+        XCTAssertEqual(state.open(here, hasRoom: false), [])
+        XCTAssertFalse(state.isOpen)
+        XCTAssertEqual(state.hint(slow: false), .notice(.stackFull))
+        XCTAssertFalse(state.open(here).isEmpty)
+        XCTAssertNil(state.notice)
+    }
+
+    func testWhichMasksComeFromObjects() {
+        func stack(_ sources: String?...) -> LocalMaskStackSettings {
+            LocalMaskStackSettings(layers: sources.map { source in
+                let raster = LocalMaskRaster(width: 2, height: 2, data: "eNpj+N/gAAAEQQHA", source: source)!
+                let component = LocalMaskComponent(id: UUID().uuidString, op: .add, enabled: true, inverted: false, opacity: 100, payload: .raster(raster))
+                return LocalMaskLayer(id: UUID().uuidString, name: "", enabled: true, inverted: false, amount: 100, components: [component], adjustments: .init())
+            })
+        }
+        XCTAssertTrue(stack("sam2.1-small/object/1;edge=vision;lens=off", nil).selectsOnlyObjects)
+        XCTAssertFalse(stack("sam2.1-small/object/1;edge=vision;lens=off", "apple-vision/subject/1;lens=off").selectsOnlyObjects)
+        XCTAssertFalse(stack("apple-vision/subject/1;lens=off").selectsOnlyObjects)
+        XCTAssertFalse(stack().selectsOnlyObjects)
+    }
+
     func testAKeptSessionIsOnlyUsedForTheSamePhoto() {
         openTool()
         XCTAssertEqual(state.cancel(), [.cancel, .idle])
