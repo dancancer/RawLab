@@ -68,11 +68,6 @@ uint64_t EditStoreBridge::enqueueSaveAsync(
     return epoch;
 }
 
-size_t EditStoreBridge::inFlightSaveCount() const noexcept {
-    std::lock_guard<std::mutex> lock(saveQueueMutex_);
-    return saveQueue_.size() + activeSaves_;
-}
-
 bool EditStoreBridge::drainPendingSaves(int timeoutMs) {
     std::unique_lock<std::mutex> lock(saveQueueMutex_);
     return saveIdleCv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this] {

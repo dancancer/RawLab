@@ -209,9 +209,9 @@ void DevelopController::setAutoSaveTimerEnabled(bool enabled) {
 }
 
 void DevelopController::handleExternalEditsSignal() {
-    if (editStore_.inFlightSaveCount() > 0u) {
-        // Drain in-flight async saves before inspecting disk state so we never
-        // race our own commit or resurrect a pre-save snapshot.
+    if (handledSaveEpoch_ != queuedSaveEpoch_) {
+        // 等自己的保存在界面线程登记完再看磁盘。只等保存线程写完不够：结果还排在事件队列里时，
+        // lastCommittedState_ 仍是上一次的内容，自己刚写的会被当成别的程序改的。
         deferredExternalEditsCheck_ = true;
         return;
     }
