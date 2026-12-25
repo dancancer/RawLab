@@ -147,14 +147,18 @@ int main() {
         double sumDn = 0.0;
         const size_t n = gpuOut.pixels.size();
         for (size_t i = 0; i < n; ++i) {
-            auto toDn = [](float lin) -> int {
+            // D3D11PhotoRenderer 输出 sRGB 编码浮点，applyLocalMasks 输出线性浮点。
+            auto srgbToDn = [](float s) -> int {
+                return std::clamp(static_cast<int>(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f)), 0, 255);
+            };
+            auto linToDn = [](float lin) -> int {
                 const float c = std::clamp(lin, 0.0f, 1.0f);
                 const float s = (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
                 return std::clamp(static_cast<int>(std::lround(s * 255.0f)), 0, 255);
             };
-            const int dr = std::abs(toDn(gpuOut.pixels[i].r) - toDn(cpuOut.pixels[i].r));
-            const int dg = std::abs(toDn(gpuOut.pixels[i].g) - toDn(cpuOut.pixels[i].g));
-            const int db = std::abs(toDn(gpuOut.pixels[i].b) - toDn(cpuOut.pixels[i].b));
+            const int dr = std::abs(srgbToDn(gpuOut.pixels[i].r) - linToDn(cpuOut.pixels[i].r));
+            const int dg = std::abs(srgbToDn(gpuOut.pixels[i].g) - linToDn(cpuOut.pixels[i].g));
+            const int db = std::abs(srgbToDn(gpuOut.pixels[i].b) - linToDn(cpuOut.pixels[i].b));
             maxDn = std::max({maxDn, dr, dg, db});
             sumDn += static_cast<double>(dr + dg + db);
         }
