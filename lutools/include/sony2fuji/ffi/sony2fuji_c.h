@@ -650,6 +650,13 @@ sony2fuji_status sony2fuji_load_display_preview(
     uint32_t* oriented_source_width,
     uint32_t* oriented_source_height
 );
+// For clients without HDR editing: like sony2fuji_load_display_image (edge == 0) or _preview (edge > 0),
+// but a gain-map HDR JPEG/HEIF yields its SDR primary image and sets *out_is_hdr to 1. PQ/HLG has no SDR
+// image and stays UNSUPPORTED. Size and HDR outputs may be NULL. Apple and Windows return UNSUPPORTED.
+sony2fuji_status sony2fuji_load_display_sdr_base(
+    const char* path, uint32_t edge, sony2fuji_buffer* out_buffer,
+    uint32_t* oriented_source_width, uint32_t* oriented_source_height, int32_t* out_is_hdr
+);
 // Inspects a display file for JPEG MPF secondary images (image count > 1 for MPF, 0 for single-image/non-MPF, -1 = error).
 int32_t sony2fuji_inspect_sdr_jpeg_mpf(const char* path);
 

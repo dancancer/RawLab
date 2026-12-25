@@ -617,6 +617,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     const bool photoKindChanged = (isRasterPhoto_ != frame->isRaster || isX3fPhoto_ != frame->isX3f);
     isRasterPhoto_ = frame->isRaster;
     isX3fPhoto_ = frame->isX3f;
+    isHdrPhoto_ = frame->isHdrPhoto;
     state_.params.rasterInput = isRasterPhoto_;
     state_.params.x3fInput = isX3fPhoto_;
     rawCapabilities_ = frame->rawCapabilities;

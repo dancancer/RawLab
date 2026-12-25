@@ -52,6 +52,7 @@ struct RenderedFrame {
     bool hasHistogram = false;
     bool isRaster = false;
     bool isX3f = false;
+    bool isHdrPhoto = false;
     bool hasAsShotWb = false;
     float asShotTempKelvin = 6500.0f;
     float asShotTint = 0.0f;
@@ -384,6 +385,7 @@ private:
     uint64_t loadedPhotoEpoch_ = 0u;
     sony2fuji_file_kind loadedKind_ = SONY2FUJI_FILE_KIND_UNKNOWN;
     bool loadedIsX3f_ = false;
+    bool loadedIsHdr_ = false;
     sony2fuji_x3f_mode loadedX3fMode_ = SONY2FUJI_X3F_LEGACY;
     bool loadedHasAsShotWb_ = false;
     float loadedAsShotTemp_ = 6500.0f;
