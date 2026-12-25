@@ -116,6 +116,7 @@ extension EditorModel {
 
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
+        _ = syncResolvedAssistantPreviewIfNeeded()
         let degradedLook = activeAgentPreviewSettings == nil && (missingFilm || missingMasterRecipe)
         let activeFilm = activeAgentPreviewFilmID.flatMap { resolvedAgentFilm(for: $0) } ?? selectedFilm
         let effectiveLUT: URL? = degradedLook ? nil : (preview.masterRecipe?.lutURL(forSettingsVersion: preview.recipeSettingsVersion) ?? activeFilm?.url)

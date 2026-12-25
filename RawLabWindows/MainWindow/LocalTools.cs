@@ -236,6 +236,7 @@ public partial class MainWindow
         // 先换编辑版本再刷新：RefreshControls 请求的蒙版区域只认当时的版本，照片不重新渲染时也没有第二次请求。
         MarkEdited();
         RefreshControls();
+        if (assistantSidebarVisible) RefreshAssistantPanel();
         if (!previewController.CoversMaskChange(PreviewHost)) Schedule();
     }
 

@@ -63,6 +63,13 @@ extension EditorModel {
             settings = prepared.candidate.settings
             if prepared.candidate.filmID != prepared.original.filmID { selectedFilmID = "" }
             updatingMetadata = false
+            let filmOnlyReset = prepared.scope == .tool(.film)
+                && agentController.appliedProposalEdit.map {
+                    var b = $0.before; var a = $0.after
+                    b.lutID = nil; a.lutID = nil
+                    return b == a && $0.beforeFilm != $0.afterFilm
+                } == true
+            updateAppliedProposal(replacedWholeState: prepared.scope == .all || filmOnlyReset)
             edited()
             pendingAllResetRevision = prepared.scope == .all ? editRevision : nil
         }
