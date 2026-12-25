@@ -542,6 +542,7 @@ private slots:
     void testAgentsEditImageMasksWithoutTheirData();
     void testAgentMaskIdsAndListsNextToImageMasks();
     void testAgentEditsWithoutImageMasksStayAsTheyWere();
+    void testReplaceModePreservesUserWork();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
@@ -1708,6 +1709,61 @@ void LocalMasksSpotHealTests::testAgentMaskIdsAndListsNextToImageMasks() {
         }
         QVERIFY2(state.params == before.params, qPrintable(changes));
     }
+}
+
+void LocalMasksSpotHealTests::testReplaceModePreservesUserWork() {
+    rawlab::CatalogRepository catalog;
+    rawlab::DarkroomState state{};
+    state.params.rasterInput = false;
+    state.params.exposureEv = 1.2f;
+    state.params.contrast = 0.35f;
+    state.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(
+        R"({"layers":[{"id":"subject","name":"Subject","components":[{"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/0"}}],"adjustments":{"exposure_ev":0.6}}]})"
+    ).object());
+    rawlab::SpotHealItemState heal{};
+    heal.id = "dust-1";
+    heal.radius = 0.02f;
+    heal.target = rawlab::SpotHealPoint{0.4f, 0.3f};
+    state.params.spotHeal.items.push_back(heal);
+    state.params.geometry.cropX = 0.1;
+    state.params.geometry.cropY = 0.15;
+    state.params.geometry.cropWidth = 0.75;
+    state.params.geometry.cropHeight = 0.70;
+    state.params.geometry.straightenDegrees = 4.5;
+    state.params.geometry.quarterTurns = 1;
+    state.params.geometry.flipHorizontal = true;
+    state.params.lensCorrection.distortion = true;
+    state.params.lensCorrection.tca = true;
+    state.params.lensCorrection.vignetting = true;
+    state.params.aiDenoiseEnabled = true;
+    state.params.aiDenoiseStrength = 65.0f;
+
+    const rawlab::DarkroomState before = state;
+    const QJsonObject changes{{QStringLiteral("light.exposure"), 0.4}};
+
+    // Unconfirmed replace without local.masks on a masked photo requires mask_stack_replace confirmation.
+    try {
+        (void)rawlab::AgentParameterMapper::applyChanges(
+            changes, state, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
+            false, false, std::nullopt, QStringLiteral("w"));
+        QFAIL("replace without local.masks on masked photo must require confirmation");
+    } catch (const rawlab::AgentRpcException& ex) {
+        QCOMPARE(ex.code(), rawlab::AgentRpcErrorCode::JumpConfirmationRequired);
+        QVERIFY(ex.extraData().value(QStringLiteral("reasons")).toArray().contains(QStringLiteral("mask_stack_replace")));
+    }
+    QVERIFY(state.params == before.params);
+
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        changes, state, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
+        true, false, std::nullopt, QStringLiteral("w"));
+    QVERIFY(std::abs(state.params.exposureEv - 0.4f) < 1e-4f);
+    QVERIFY(std::abs(state.params.contrast) < 1e-4f);
+    QCOMPARE(state.params.localMasks, before.params.localMasks);
+    QCOMPARE(state.params.spotHeal, before.params.spotHeal);
+    QCOMPARE(state.params.geometry, before.params.geometry);
+    QCOMPARE(state.params.lensCorrection, before.params.lensCorrection);
+    QCOMPARE(state.params.aiDenoiseEnabled, true);
+    QVERIFY(std::abs(state.params.aiDenoiseStrength - 65.0f) < 1e-4f);
 }
 
 // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本：不补 id，也不认写在图层上的形状。

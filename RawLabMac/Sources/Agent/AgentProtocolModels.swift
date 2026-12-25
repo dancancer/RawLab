@@ -468,7 +468,8 @@ public enum AgentV25ParameterMapper {
     public static func checkLargeJump(
         changes: [String: JSONValue],
         mode: String = "diff",
-        currentSettings: Adjustments
+        currentSettings: Adjustments,
+        hasMaskInput: Bool = false
     ) -> AgentJumpCheckResult {
         var reasons: [String] = []
         var exposureDelta = 0.0
@@ -502,12 +503,40 @@ public enum AgentV25ParameterMapper {
             }
         }
 
+        if mode == "replace" && !currentSettings.localMaskSettings.isEmpty && !hasMaskInput && changes["local.masks"] == nil {
+            reasons.append("mask_stack_replace")
+        }
+
         return AgentJumpCheckResult(
             requiresConfirmation: !reasons.isEmpty,
             reasons: reasons,
             exposureDeltaEV: exposureDelta,
             shadowsDeltaUI: shadowsDelta
         )
+    }
+
+    // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、AI 降噪与处理身份。
+    private static func resetForReplaceMode(from settings: Adjustments, asShotWB: WhiteBalance?) -> Adjustments {
+        var reset = Adjustments()
+        reset.processing = settings.processing
+        reset.captureSharpening = settings.captureSharpening
+        reset.inputProfile = settings.inputProfile
+        reset.proRAWDecodeVersion = settings.proRAWDecodeVersion
+        reset.x3fMode = settings.x3fMode
+        if let hdr = settings.hdr { reset.hdr = hdr }
+        reset.localMaskSettings = settings.localMaskSettings
+        reset.spotHeal = settings.spotHeal
+        reset.geometry = settings.geometry
+        reset.lensCorrection = settings.lensCorrection
+        reset.aiDenoiseEnabled = settings.aiDenoiseEnabled
+        reset.aiDenoiseStrength = settings.aiDenoiseStrength
+        reset.aiDenoiseMode = settings.aiDenoiseMode
+        reset.hdrCameraAIEnabled = settings.hdrCameraAIEnabled
+        reset.opticalDiffusion = settings.opticalDiffusion
+        reset.filmEmulsion = settings.filmEmulsion
+        reset.resolveWhiteBalance(settings.asShotWhiteBalance ?? asShotWB)
+        reset.resolveRawNoiseReductionSupport(settings.supportsRawNoiseReduction)
+        return reset
     }
 
     public static func snapshotUIState(
@@ -629,21 +658,7 @@ public enum AgentV25ParameterMapper {
         )
 
         if mode == "replace" {
-            let preservedProcessing = settings.processing
-            let preservedCaptureSharpening = settings.captureSharpening
-            let preservedHDR = settings.hdr
-            let preservedX3f = settings.x3fMode
-            let preservedAsShot = settings.asShotWhiteBalance ?? asShotWB
-            let preservedRawNR = settings.supportsRawNoiseReduction
-            var reset = Adjustments()
-            reset.processing = preservedProcessing
-            reset.captureSharpening = preservedCaptureSharpening
-            reset.x3fMode = preservedX3f
-            if preservedHDR != nil { reset.hdr = preservedHDR }
-            if maskRefusal != nil { reset.localMaskSettings = settings.localMaskSettings }
-            reset.resolveWhiteBalance(preservedAsShot)
-            reset.resolveRawNoiseReductionSupport(preservedRawNR)
-            settings = reset
+            settings = resetForReplaceMode(from: settings, asShotWB: asShotWB)
             filmID = ""
         }
 

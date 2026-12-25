@@ -369,7 +369,8 @@ public static partial class AgentV25ParameterMapper
     public static AgentJumpCheckResult CheckLargeJump(
         IReadOnlyDictionary<string, object?> sanitizedChanges,
         string mode,
-        Adjustments currentSettings)
+        Adjustments currentSettings,
+        bool maskInputPresent = false)
     {
         var reasons = new List<string>();
         var currentExposure = currentSettings[Parameter.Exposure];
@@ -397,6 +398,7 @@ public static partial class AgentV25ParameterMapper
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase) &&
             currentSettings.LocalMasks.Layers.Count > 0 &&
+            !maskInputPresent &&
             !sanitizedChanges.ContainsKey("local.masks"))
         {
             reasons.Add("mask_stack_replace");
@@ -425,11 +427,16 @@ public static partial class AgentV25ParameterMapper
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
+            // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
             var preservedMasks = preserveLocalMasksOnReplace ? settings.LocalMasks.Copy() : new LocalMaskStackSettings();
             var asShot = settings.AsShot;
             var isHdr = settings.IsHDREditing;
             var existingHdr = settings.HDR;
-            var defaults = new Adjustments();
+            var defaults = new Adjustments
+            {
+                Geometry = settings.Geometry,
+                Lens = settings.Lens
+            };
             if (asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
             if (preserveLocalMasksOnReplace && !preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;

@@ -292,6 +292,70 @@ public sealed class AgentRasterMaskTests
         Assert.Contains("local.masks", Assert.Single(renamed.Steps).ClampedOrScrubbedFields);
     }
 
+    [Fact]
+    public void ReplaceModeWithoutMaskOrGeometryPreservesUserWork()
+    {
+        var originalMasks = TwoImageLayers();
+        var originalHeal = new SpotHealSettings([
+            new SpotHealItem(id: "dust-1", radius: 0.02, target: new SpotHealPoint(0.4, 0.3))
+        ]);
+        var originalGeometry = new GeometrySettings(
+            CropX: 0.1, CropY: 0.15, CropWidth: 0.75, CropHeight: 0.70,
+            QuarterTurns: 1, FlipHorizontal: true, FlipVertical: false,
+            StraightenDegrees: 4.5, PerspectiveHorizontal: 0.0, PerspectiveVertical: 0.0);
+        var originalLens = new LensSettings(
+            Distortion: true, Tca: true, AutoCrop: true, Manual: true,
+            ProfileId: "test-lens", Vignetting: true, DefringePurpleAmount: 3.0);
+        var settings = new Adjustments
+        {
+            LocalMasks = originalMasks,
+            SpotHeal = originalHeal,
+            Geometry = originalGeometry,
+            Lens = originalLens,
+            AIDenoiseEnabled = true,
+            AIDenoiseStrength = 65.0
+        };
+        settings.Set(Parameter.Exposure, 1.2);
+        settings.Set(Parameter.Contrast, 1.35);
+
+        var jump = AgentV25ParameterMapper.CheckLargeJump(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.4 },
+            mode: "replace",
+            settings);
+        Assert.True(jump.RequiresConfirmation);
+        Assert.Contains("mask_stack_replace", jump.Reasons);
+
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.4 },
+            settings,
+            ref film,
+            mode: "replace",
+            units: "ui");
+
+        Assert.Equal(0.4, settings[Parameter.Exposure], 4);
+        Assert.Equal(1.0, settings[Parameter.Contrast], 4);
+        Assert.Equal(originalMasks, settings.LocalMasks);
+        Assert.Equal(originalHeal, settings.SpotHeal);
+        Assert.Equal(originalGeometry, settings.Geometry);
+        Assert.Equal(originalLens, settings.Lens);
+        Assert.True(settings.AIDenoiseEnabled);
+        Assert.Equal(65.0, settings.AIDenoiseStrength, 4);
+
+        // Explicitly naming a geometry field updates only that field while keeping the rest.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["geometry.straighten_degrees"] = 2.0 },
+            settings,
+            ref film,
+            mode: "replace",
+            units: "ui");
+        Assert.Equal(2.0, settings.Geometry.StraightenDegrees, 4);
+        Assert.Equal(0.1, settings.Geometry.CropX, 4);
+        Assert.Equal(1, settings.Geometry.QuarterTurns);
+        Assert.Equal(originalMasks, settings.LocalMasks);
+        Assert.Equal(originalHeal, settings.SpotHeal);
+    }
+
     /// <summary>照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。</summary>
     private sealed class EchoMasksClient(Action<JsonArray> change) : IAgentVlmClient
     {

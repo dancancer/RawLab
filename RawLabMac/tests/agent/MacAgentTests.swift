@@ -146,6 +146,7 @@ struct MacAgentTests {
         try await testComputeCurrentAgentScopesOffMainActorAndEpochFence()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
         try await testAgentsEditImageMasksWithoutTheirData()
+        try testReplaceModePreservesUserWork()
         try await testAgentDetailTileInvalidationPreviewOverrideAndCanvasGuard()
         print("ALL MAC AGENT TESTS PASSED")
     }
@@ -1521,6 +1522,95 @@ struct MacAgentTests {
               "the assistant keeps the image masks when the model names an unknown one")
         let shown = await waitUntil(5.0) { model.agentController.steps.contains { $0.status == .failed && $0.detail.contains("Image mask not found") } }
         check(shown, "the assistant shows that the masks were not applied")
+    }
+
+    static func testReplaceModePreservesUserWork() throws {
+        var settings = Adjustments()
+        settings.exposure = 1.2
+        settings.contrast = 1.35
+        settings.saturation = 1.25
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let originalMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject",
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.6, contrast: 0.25)
+            ),
+            LocalMaskLayer(
+                id: "sky", name: "Sky",
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: LocalMaskAdjustments(exposureEv: -0.4)
+            ),
+        ])
+        settings.localMaskSettings = originalMasks
+        let originalHeal = SpotHealSettings(items: [
+            SpotHealItem(id: "dust-1", radius: 0.02, target: SpotHealPoint(x: 0.4, y: 0.3))
+        ])
+        settings.spotHealSettings = originalHeal
+        var originalGeo = GeometrySettings()
+        originalGeo.cropX = 0.1
+        originalGeo.cropY = 0.15
+        originalGeo.cropWidth = 0.75
+        originalGeo.cropHeight = 0.70
+        originalGeo.straightenDegrees = 4.5
+        originalGeo.quarterTurns = 1
+        originalGeo.flipHorizontal = true
+        settings.setGeometrySettings(originalGeo)
+        let originalLens = LensCorrectionSettings(
+            distortion: true, tca: true, autoCrop: true, mode: .manual,
+            profileID: "test-lens", vignetting: true, defringePurpleAmount: 3.0
+        )
+        settings.lensCorrection = originalLens
+        settings.aiDenoiseEnabled = true
+        settings.aiDenoiseStrength = 65.0
+
+        // Unconfirmed replace without local.masks on a masked photo must ask for confirmation.
+        let jump = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(0.4)],
+            mode: "replace",
+            currentSettings: settings
+        )
+        check(jump.requiresConfirmation && jump.reasons.contains("mask_stack_replace"),
+              "replace without local.masks on masked photo requires mask_stack_replace confirmation")
+
+        var filmID = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["light.exposure": 0.4],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "replace",
+            units: "ui"
+        )
+        check(abs(settings.exposure - 0.4) < 1e-6, "replace applies named global exposure")
+        check(abs(settings.contrast - 1.0) < 1e-6 && abs(settings.saturation - 1.0) < 1e-6,
+              "replace resets unnamed global grading sliders")
+        check(settings.localMaskSettings == originalMasks, "replace without local.masks preserves all masks")
+        check(settings.spotHealSettings == originalHeal, "replace preserves spot heal spots")
+        check(settings.geometrySettings == originalGeo, "replace without geometry fields preserves geometry")
+        check(settings.lensCorrection == originalLens, "replace without lens fields preserves lens correction")
+        check(settings.aiDenoiseEnabled && abs(settings.aiDenoiseStrength - 65.0) < 1e-6,
+              "replace preserves AI denoise settings")
+
+        // Named geometry field updates only that field while preserving remaining geometry, masks, and heal spots.
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.straighten_degrees": 2.0],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "replace",
+            units: "ui"
+        )
+        check(abs(settings.geometrySettings.straightenDegrees - 2.0) < 1e-6,
+              "replace updates explicitly named straighten_degrees")
+        check(abs(settings.geometrySettings.cropX - 0.1) < 1e-6 && settings.geometrySettings.quarterTurns == 1,
+              "replace keeps unnamed geometry fields intact")
+        check(settings.localMaskSettings == originalMasks && settings.spotHealSettings == originalHeal,
+              "replace with geometry field still preserves masks and spot heal")
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {
