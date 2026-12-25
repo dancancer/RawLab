@@ -78,12 +78,7 @@ QString hintName(const std::optional<ObjectSelectState::Hint>& hint) {
 }
 
 QJsonObject fixtureRoot() {
-    QString path = QStringLiteral(RAWLAB_SOURCE_ROOT "/Shared/fixtures/object-select-v1.json");
-    if (!QFile::exists(path)) {
-        const QString overridePath = qEnvironmentVariable("RAWLAB_OBJECT_SELECT_FIXTURE");
-        if (!overridePath.isEmpty()) path = overridePath;
-    }
-    QFile file(path);
+    QFile file(QStringLiteral(RAWLAB_SOURCE_ROOT "/Shared/fixtures/object-select-v1.json"));
     if (!file.open(QIODevice::ReadOnly)) return {};
     return QJsonDocument::fromJson(file.readAll()).object();
 }
@@ -400,9 +395,10 @@ private slots:
             QCOMPARE(sel.contains(p.at(0).toDouble(), p.at(1).toDouble()), p.at(2).toInt() == 1);
         }
 
-        // 回放全部共享场景
+        // 回放全部共享场景（36 场景 / 390 步）
         const QJsonArray scenarios = root.value(QStringLiteral("scenarios")).toArray();
-        QVERIFY(scenarios.size() >= 34);
+        QVERIFY(scenarios.size() >= 36);
+        qsizetype totalSteps = 0;
         QSet<QString> seenIds;
         QSet<QString> seenEvents;
         std::optional<QJsonObject> oomScenario;
@@ -411,9 +407,11 @@ private slots:
             const QString id = sc.value(QStringLiteral("id")).toString();
             QVERIFY2(!seenIds.contains(id), qPrintable(id));
             seenIds.insert(id);
+            totalSteps += sc.value(QStringLiteral("steps")).toArray().size();
             replayScenario(sc, seenEvents);
             if (id == QStringLiteral("out-of-memory-while-preparing")) oomScenario = sc;
         }
+        QVERIFY(totalSteps >= 390);
         static const QSet<QString> kAllEvents{
             QStringLiteral("open"), QStringLiteral("draw"), QStringLiteral("click"), QStringLiteral("stepBack"),
             QStringLiteral("finish"), QStringLiteral("cancel"), QStringLiteral("leave"), QStringLiteral("photoChanged"),
