@@ -12,10 +12,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
 
-/** 对一次请求的回答。发完 [sent] 就断开；[stall] 时改为停住，直到 [TestModelServer.resume]。[everyMs] 不为 0 时一小段一小段地发。 */
+/**
+ * 对一次请求的回答。发完 [sent] 就断开；[stall] 时改为停住，直到 [TestModelServer.resume]；[keepOpen] 时等客户端来断开。
+ * [everyMs] 不为 0 时一小段一小段地发。
+ */
 internal class TestModelReply(
     val sent: ByteArray, val status: Int = 200, val length: Int? = sent.size, val range: String? = null,
-    val stall: Boolean = false, val rest: ByteArray = ByteArray(0), val everyMs: Long = 0,
+    val stall: Boolean = false, val rest: ByteArray = ByteArray(0), val everyMs: Long = 0, val keepOpen: Boolean = false,
 )
 
 /** 只认一个地址的本机服务器。[reply] 收到的是请求从第几个字节开始，没有要求时为 null；它返回 null 时不回答就断开。 */
@@ -28,6 +31,8 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
     private val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     val started = CountDownLatch(1)
     private val resumed = CountDownLatch(1)
+    /** [TestModelReply.keepOpen] 的连接被客户端断开了。 */
+    val hungUp = CountDownLatch(1)
     val url get() = "http://127.0.0.1:${socket.localPort}/model.tar.gz"
     /** 每次请求从第几个字节开始。 */
     val requests = CopyOnWriteArrayList<Int?>()
@@ -50,7 +55,8 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
         requests += from
         val reply = reply(from) ?: return
         val output = client.getOutputStream()
-        output.write("HTTP/1.1 ${reply.status} x\r\nConnection: close\r\n".toByteArray())
+        output.write("HTTP/1.1 ${reply.status} x\r\n".toByteArray())
+        if (!reply.keepOpen) output.write("Connection: close\r\n".toByteArray())
         reply.length?.let { output.write("Content-Length: $it\r\n".toByteArray()) }
         reply.range?.let { output.write("Content-Range: $it\r\n".toByteArray()) }
         output.write("\r\n".toByteArray())
@@ -62,6 +68,7 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
             resumed.await()
             output.write(reply.rest)
         }
+        if (reply.keepOpen && client.getInputStream().read() < 0) hungUp.countDown()
     }
 
     fun resume() = resumed.countDown()

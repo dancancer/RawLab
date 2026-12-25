@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -177,7 +178,8 @@ class AiModelStore internal constructor(
 
     private suspend fun fetchRest(archive: File, done: Long, onProgress: (Long) -> Unit) {
         // 不在 http 和 https 之间跳转；GitHub 会跳到另一个 https 地址。
-        val client = OkHttpClient.Builder().followSslRedirects(false)
+        // 不留空闲连接：换掉的旧连接若还开着，网络恢复后会把已经在路上的内容再收一遍。
+        val client = OkHttpClient.Builder().followSslRedirects(false).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .connectTimeout(stallTimeoutMs, TimeUnit.MILLISECONDS).readTimeout(stallTimeoutMs, TimeUnit.MILLISECONDS).build()
         val request = Request.Builder().url(descriptor.getString("url")).header("Accept-Encoding", "identity")
         if (done > 0) request.header("Range", "bytes=$done-")

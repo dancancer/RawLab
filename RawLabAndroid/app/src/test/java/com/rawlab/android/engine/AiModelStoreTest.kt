@@ -341,15 +341,15 @@ class AiModelStoreTest {
             "starts somewhere else" to { rest(body, it, shift = 7) },
             "no range in the answer" to { TestModelReply(body.copyOfRange(it!!, body.size), 206) },
             "not satisfiable" to { TestModelReply(ByteArray(0), 416, range = "bytes */${body.size}") },
-            // 不必等它发完才知道。
-            "the wrong length" to { TestModelReply(ByteArray(1000), 206, length = body.size, range = "bytes $it-", stall = true) },
+            // 不必等内容来了才知道。
+            "the wrong length" to { TestModelReply(ByteArray(0), 206, length = body.size, range = "bytes $it-", stall = true) },
             "too short without a length" to { TestModelReply(body.copyOfRange(it!!, body.size - 1), 206, length = null, range = "bytes $it-") },
             "too long without a length" to { TestModelReply(body.copyOfRange(it!!, body.size) + ByteArray(900_000), 206, length = null, range = "bytes $it-") },
             "damaged" to { TestModelReply(body.copyOfRange(it!!, body.size).also { rest -> rest[9]++ }, 206, range = "bytes $it-") },
         )) {
             interrupt(archive)
             val server = Server(reply)
-            assertEquals(name, AiModelFailure.DAMAGED, failure(store(archive, server)))
+            assertEquals(name, AiModelFailure.DAMAGED, failure(store(archive, server, stallMs = 1_000)))
             assertEquals("$name: asked once", listOf<Int?>(100_000), server.requests.toList())
             assertEquals("$name: nothing stays", emptyList<String>(), root.list()!!.toList())
         }
@@ -357,6 +357,14 @@ class AiModelStoreTest {
         store(archive, server).download()
         assertInstalled(archive)
         assertEquals(listOf<Int?>(null), server.requests.toList())
+    }
+
+    @Test
+    fun noConnectionStaysOpen() = runBlocking {
+        val archive = large(1)
+        val server = Server { TestModelReply(archive.bytes, keepOpen = true) }
+        store(archive, server).download()
+        assertTrue(server.hungUp.await(5, TimeUnit.SECONDS))
     }
 
     @Test
