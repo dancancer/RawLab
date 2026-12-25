@@ -53,7 +53,7 @@ add_library(d3d11_test_backend STATIC
     "${core}/src/domain/effects/photo_sharpen_v2.cpp" "${core}/src/domain/effects/photo_defringe.cpp"
     "${core}/src/domain/effects/photo_film_optics.cpp" "${core}/src/pipeline/sdr/analog_registry.cpp"
     "${core}/src/pipeline/sdr/analog_loader.cpp"
-    "${core}/src/domain/effects/photo_local_masks.cpp" "${core}/src/domain/effects/photo_local_masks_brush_cache.cpp" "${core}/src/backends/gpu/common/gpu_brush_prefix_pool.cpp" "${core}/src/domain/effects/photo_spot_heal.cpp"
+    "${core}/src/domain/effects/photo_local_masks.cpp" "${core}/src/domain/effects/photo_local_masks_brush_cache.cpp" "${core}/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp" "${core}/src/domain/effects/photo_spot_heal.cpp"
     "${core}/src/domain/geometry/photo_geometry.cpp" "${core}/src/base/cpu_executor.cpp"
     "${core}/src/backends/cpu_hwy/simd_hwy.cpp"
     "${core}/src/domain/color/dcp_look.cpp" "${core}/src/base/pinned_source_file.cpp"

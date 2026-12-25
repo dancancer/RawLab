@@ -1,4 +1,4 @@
-#include "backends/gpu/common/gpu_brush_prefix_pool.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_pool.h"
 #include "backends/gpu/d3d11/d3d11_photo.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/effects/photo_local_masks.h"

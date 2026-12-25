@@ -1,5 +1,5 @@
 #pragma STDC FP_CONTRACT OFF
-#include "backends/gpu/common/gpu_brush_prefix_pool.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_pool.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
 #include "domain/effects/photo_local_masks.h"

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "domain/effects/photo_local_masks.h"
-#include "backends/gpu/common/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
 #include "backends/gpu/common/photo_tone_curve_shader.h"
 
 #include <algorithm>

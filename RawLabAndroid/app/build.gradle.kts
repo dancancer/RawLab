@@ -274,7 +274,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/effects/photo_defringe.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_local_masks.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_local_masks_brush_cache.cpp"),
-        File(repoRoot, "lutools/src/backends/gpu/common/gpu_brush_prefix_pool.cpp"),
+        File(repoRoot, "lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_spot_heal.cpp"),
         File(repoRoot, "lutools/src/domain/geometry/photo_geometry.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_effects.cpp"),

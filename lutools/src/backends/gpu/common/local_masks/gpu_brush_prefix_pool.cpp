@@ -1,4 +1,4 @@
-#include "backends/gpu/common/gpu_brush_prefix_pool.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_pool.h"
 
 #include <algorithm>
 #include <cmath>

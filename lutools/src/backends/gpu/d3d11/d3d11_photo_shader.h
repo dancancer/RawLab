@@ -9,7 +9,7 @@
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
-#include "backends/gpu/common/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
 #include <cstdint>
 namespace sony2fuji {
 inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + photoGamutShader(ShaderDialect::Hlsl) + R"hlsl(

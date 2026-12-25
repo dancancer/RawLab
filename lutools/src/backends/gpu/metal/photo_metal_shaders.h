@@ -4,7 +4,7 @@
 #include "backends/gpu/common/photo_color_science_shader.h"
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
-#include "backends/gpu/common/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
 #include "backends/gpu/common/photo_log_shader.h"
 #include "backends/gpu/common/photo_spatial_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
