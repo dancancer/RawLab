@@ -167,7 +167,8 @@ extension EditorModel {
         previewSettings.localMaskSettings = stack
 
         activeMaskBrushLastInteractiveRenderTime = now
-        let interactiveEdge = min(renderPreviewLongEdge, 960)
+        // 与滑块交互保持同分辨率（renderPreviewLongEdge），避免发布端因边长不等丢弃交互预览帧。
+        let interactiveEdge = renderPreviewLongEdge
         let work = renderWork(file: file, preview: previewSettings, edge: interactiveEdge, pass: .interactive)
         _ = submitScheduledRender(work, fileID: file.standardizedFileURL.path, pass: .interactive)
         if !workerActive {
@@ -178,6 +179,7 @@ extension EditorModel {
     func endMaskBrushStroke() {
         guard let live = activeBrushPreview.stroke, live.awaitingOverlayEpoch == nil else { return }
         let hadInteractive = scheduler.interacting
+        let layerHadAdjustments = activeMaskBrushLayerHasAdjustments
         if hadInteractive {
             scheduler.setInteracting(false)
         }
@@ -201,21 +203,24 @@ extension EditorModel {
             let settingsChanged = settings.localMaskSettings != stack
             settings.localMaskSettings = stack
             finishAdjustmentInteraction()
+            if hadInteractive && (layerHadAdjustments || !settingsChanged) {
+                // 抬笔后立即提交精确成片，避免 150ms 防抖或蒙版叠加层延误画面更新。
+                schedule(forceExact: true, immediate: true)
+            }
             if maskOverlayEnabled && localEditMode == .localMasks,
                activeBrushPreview.stroke != nil,
-               maskOverlayLoading {
-                activeBrushPreview.stroke?.awaitingOverlayEpoch = maskOverlayRequestEpoch
+               (maskOverlayLoading || pendingMaskOverlayRefresh) {
+                activeBrushPreview.stroke?.awaitingOverlayEpoch = pendingMaskOverlayRefresh
+                    ? (maskOverlayRequestEpoch &+ 1)
+                    : maskOverlayRequestEpoch
             } else {
                 activeBrushPreview.stroke = nil
-            }
-            if hadInteractive && !settingsChanged {
-                schedule(forceExact: true)
             }
         } else {
             activeBrushPreview.stroke = nil
             finishAdjustmentInteraction()
-            if hadInteractive {
-                schedule(forceExact: true)
+            if hadInteractive && layerHadAdjustments {
+                schedule(forceExact: true, immediate: true)
             }
         }
     }
@@ -443,9 +448,29 @@ extension EditorModel {
     func clearMaskOverlayCache() {
         maskOverlayRequestEpoch &+= 1
         maskOverlayLoading = false
+        pendingMaskOverlayRefresh = false
         maskOverlayImage = nil
         if activeBrushPreview.stroke?.awaitingOverlayEpoch != nil {
             activeBrushPreview.stroke = nil
+        }
+    }
+
+    /// 照片渲染正在执行或已排程时，将蒙版叠加层延后到成片发布后再入队，确保照片始终先于叠加层呈现。
+    func scheduleMaskOverlayAfterPhotoIfNeeded() {
+        guard maskOverlayEnabled,
+              localEditMode == .localMasks,
+              file != nil,
+              !settings.isHDREditing,
+              geometryDraft == nil,
+              !settings.localMaskSettings.isEmpty else {
+            clearMaskOverlayCache()
+            return
+        }
+        if workerActive || scheduler.isBusy || immediateRenderScheduled {
+            pendingMaskOverlayRefresh = true
+        } else {
+            pendingMaskOverlayRefresh = false
+            refreshMaskOverlayIfNeeded()
         }
     }
 

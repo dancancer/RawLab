@@ -86,7 +86,7 @@ extension EditorModel {
                     oldValue.geometrySettings != newValue.geometrySettings {
                     reconcileLocalEditSelections()
                     if maskOverlayEnabled && !scheduler.interacting {
-                        refreshMaskOverlayIfNeeded()
+                        scheduleMaskOverlayAfterPhotoIfNeeded()
                     } else if newValue.localMaskSettings.isEmpty {
                         clearMaskOverlayCache()
                     }

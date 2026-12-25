@@ -495,6 +495,7 @@ final class EditorModel {
     @ObservationIgnored var interactionWasDirty = false
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
     @ObservationIgnored var maskOverlayLoading = false
+    @ObservationIgnored var pendingMaskOverlayRefresh = false
     @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
     @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
     @ObservationIgnored var activeMaskBrushLastInteractiveRenderTime: CFAbsoluteTime = 0
