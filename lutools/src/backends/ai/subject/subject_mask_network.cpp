@@ -29,6 +29,10 @@ constexpr Backend kBackend = Backend::LinuxGpu;
 // DirectML 上 GridSample 会让显卡挂起，所以 Windows 用另一份导出的模型。
 constexpr const char* kModelRuntime = kBackend == Backend::DirectML ? "directml" : "webgpu";
 
+DirectMLAdapter findAdapter(const std::string& device) {
+    return kBackend == Backend::DirectML ? findDirectMLAdapter(device) : findLinuxAiAdapter(device);
+}
+
 // 运行期间在另一个线程上反复问要不要停。析构时立即结束，不等下一次轮询。
 class StopWatch {
 public:
@@ -80,14 +84,24 @@ bool subjectGpuAvailable() noexcept {
     }
 }
 
-std::optional<uint64_t> subjectAvailableBytes() noexcept {
+std::string subjectDeviceProblem(const std::string& device) {
+    try {
+        (void)findAdapter(device);
+        return {};
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+}
+
+std::optional<uint64_t> subjectAvailableBytes(const std::string& device) noexcept {
     try {
 #if defined(__ANDROID__)
+        (void)device;
         const auto hinted = currentAndroidMemoryHeadroom();
         if (hinted.source == GpuBudgetSource::Unknown) return std::nullopt;
         return hinted.headroomBytes;
 #else
-        const auto adapter = kBackend == Backend::DirectML ? findDirectMLAdapter() : findLinuxAiAdapter();
+        const auto adapter = findAdapter(device);
         if (adapter.memoryBudget > 0u)
             return adapter.memoryBudget > adapter.memoryUsage ? adapter.memoryBudget - adapter.memoryUsage : 0u;
         // Linux 只知道独立显卡的总显存；集成显卡用的是系统内存，这个数没有意义。
@@ -125,13 +139,15 @@ std::string subjectModelPath(const std::string& directory, int inputSize) {
     }
 }
 
-SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize,
+SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize, const std::string& device,
                              const std::function<void(float*)>& fillInput,
                              const std::function<bool()>& shouldStop) {
     SubjectRun result;
     bool stopped = false;
     try {
-        OnnxGraph graph(modelPath, GraphKind::SubjectMask, inputSize, kBackend);
+        std::optional<DirectMLAdapter> chosen;
+        if (!device.empty()) chosen = findAdapter(device);
+        OnnxGraph graph(modelPath, GraphKind::SubjectMask, inputSize, kBackend, {chosen ? &*chosen : nullptr, nullptr});
         if (shouldStop()) {
             result.status = SubjectRunStatus::Stopped;
             return result;

@@ -69,7 +69,19 @@ const char* sony2fuji_subject_mask_catalog_key(sony2fuji_subject_level level);
 // 返回 INVALID_ARGUMENT 时 out_result 清零；其余情况返回 OK，结果看 outcome。
 sony2fuji_status sony2fuji_subject_mask_detect(const sony2fuji_subject_mask_request_v1* request,
                                                sony2fuji_subject_mask_result_v1* out_result);
+// 同上，用设置里选定的 AI 显卡。ai_device 与 sony2fuji_session_set_ai_device 的一样：sony2fuji_ai_get_devices 给的
+// ID，最长 256 字节，NULL 或空串为自动。选定的显卡用不了时返回 FAILED，不会换一块。只有 Windows 和 Linux 能选。
+sony2fuji_status sony2fuji_subject_mask_detect_on(const sony2fuji_subject_mask_request_v1* request, const char* ai_device,
+                                                  sony2fuji_subject_mask_result_v1* out_result);
 void sony2fuji_subject_mask_release(sony2fuji_subject_mask_result_v1* result);
+
+// 生成蒙版时的镜头设置，形如 ";lens=ed07aff9"，接在 source 后面；与现在的不同就提醒重新选择。文字与 Swift 的
+// SubjectMaskLensMark 完全相同，换设备打开不会误报。distortion_active：畸变校正开着，而且这张照片能用。
+// profile_id 是实际交给核心的配置编号，自动匹配时为空串或 NULL。焦距和系数传 Edit JSON 里的双精度原值：
+// 经过单精度会多出尾数，结果就不同了。
+sony2fuji_status sony2fuji_subject_lens_mark(int32_t distortion_active, int32_t auto_crop, const char* profile_id,
+                                             int32_t has_focal, double focal, int32_t has_crop_factor, double crop_factor,
+                                             char out[16]);
 
 #ifdef __cplusplus
 }

@@ -26,6 +26,7 @@ struct DetectRequest {
     Level level = Level::Balanced;
     std::optional<Box> box;
     std::array<std::string, kLevelCount> modelDirectories;  // 空串表示这一档没有下载
+    std::string device;                                     // 设置里选定的显卡，空串为自动
     std::function<bool()> cancelled;                        // 会在别的线程上调用
 };
 
@@ -37,14 +38,15 @@ struct DetectResult {
     std::string message;  // 给日志看的英文细节；降过档时即使成功也有，写着每一档为什么没跑成
 };
 
-// 碰硬件的部分。测试用替身换掉，其余流程不变。
+// 碰硬件的部分。测试用替身换掉，其余流程不变。device 就是 DetectRequest::device。
 struct Runtime {
     std::function<bool()> gpuAvailable;
-    std::function<std::optional<uint64_t>()> availableBytes;
+    std::function<std::string(const std::string& device)> deviceProblem;
+    std::function<std::optional<uint64_t>(const std::string& device)> availableBytes;
     std::function<std::optional<uint64_t>()> liveAvailableBytes;
     std::function<std::string(const std::string& directory, int inputSize)> modelPath;
-    std::function<ai::SubjectRun(const std::string& modelPath, int inputSize, const std::function<void(float*)>& fillInput,
-                                 const std::function<bool()>& shouldStop)> run;
+    std::function<ai::SubjectRun(const std::string& modelPath, int inputSize, const std::string& device,
+                                 const std::function<void(float*)>& fillInput, const std::function<bool()>& shouldStop)> run;
 };
 // 没有编进推理运行库的平台返回“没有显卡”。
 Runtime hardwareRuntime();
