@@ -38,7 +38,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(QString fileName READ fileName NOTIFY photoStateChanged)
     Q_PROPERTY(bool isRasterPhoto READ isRasterPhoto NOTIFY photoStateChanged)
     Q_PROPERTY(bool isX3fPhoto READ isX3fPhoto NOTIFY photoStateChanged)
-    Q_PROPERTY(bool isHdrPhoto READ isHdrPhoto NOTIFY photoStateChanged)
+    Q_PROPERTY(bool isHdrPhoto READ isHdrPhoto NOTIFY frameInfoChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool renderIndicatorVisible READ renderIndicatorVisible NOTIFY renderIndicatorChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)

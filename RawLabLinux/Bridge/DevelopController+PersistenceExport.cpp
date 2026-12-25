@@ -613,8 +613,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     }
     if (frame->paramEpoch < frameEpoch_) return;
 
-    const bool photoKindChanged = isRasterPhoto_ != frame->isRaster || isX3fPhoto_ != frame->isX3f ||
-                                  isHdrPhoto_ != frame->isHdrPhoto;
+    const bool photoKindChanged = (isRasterPhoto_ != frame->isRaster || isX3fPhoto_ != frame->isX3f);
     isRasterPhoto_ = frame->isRaster;
     isX3fPhoto_ = frame->isX3f;
     isHdrPhoto_ = frame->isHdrPhoto;

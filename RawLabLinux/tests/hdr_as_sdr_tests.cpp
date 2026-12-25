@@ -200,6 +200,33 @@ private slots:
         QCOMPARE(storedSettings(photo)[QStringLiteral("hdr")].toObject(), hdr);
     }
 
+    // 照片状态信号表示换了照片，会中断正在拖动的曲线；认出 HDR 照片时不能再发一次。
+    void firstFrameOfAnHdrPhotoIsNotAPhotoChange() {
+        DevelopController controller;
+        controller.setDataDir(dataDir());
+        controller.setGpuMode(SONY2FUJI_GPU_OFF);
+        controller.openFile(copyPhoto(kHdrPhoto, QStringLiteral("phone.heic")));
+        QSignalSpy photoChanges(&controller, &DevelopController::photoStateChanged);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        QVERIFY(controller.isHdrPhoto());
+        QCOMPARE(photoChanges.count(), 0);
+    }
+
+    void exportedTiffOpensAsAnOrdinaryPhoto() {
+        const auto controller = open(copyPhoto(kHdrPhoto, QStringLiteral("phone.heic")));
+        QSignalSpy exported(controller.get(), &DevelopController::exportFinished);
+        const QString tiff = dir_->filePath(QStringLiteral("phone.tif"));
+        controller->startExport(tiff, static_cast<int>(ExportOptions::Format::Tiff16),
+                                static_cast<int>(SONY2FUJI_EXPORT_COLOR_SRGB), 95, 0, 0, 0, false, false);
+        QVERIFY(exported.wait(30000));
+        QVERIFY(exported.first().at(0).toBool());
+
+        const auto reopened = open(tiff);
+        QVERIFY2(reopened->errorMessage().isEmpty(), qPrintable(reopened->errorMessage()));
+        QVERIFY(reopened->settledEpoch() > 0u);
+        QVERIFY(!reopened->isHdrPhoto());
+    }
+
     void exportsAndThumbnailsUseTheSdrImage() {
         const QString photo = copyPhoto(kHdrPhoto, QStringLiteral("phone.heic"));
         const auto controller = open(photo);
