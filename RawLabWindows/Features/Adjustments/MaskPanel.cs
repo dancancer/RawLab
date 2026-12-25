@@ -127,6 +127,8 @@ public sealed partial class MaskPanel : StackPanel
     public event Action<LocalMaskStackSettings, bool>? StackChanged;
     public event Action<bool>? ShowOverlayChanged;
     public event Action? ResetAllRequested;
+    /// <summary>图层或组件即将增减、换位。窗口借此撤回画布上没松手的拖动，免得它的预览跟着保存。</summary>
+    public event Action? SelectionChanging;
     public event Action<int, int>? SelectionChanged;
     internal event Action<CanvasProbeMode?>? RangeEyedropperRequested;
     public event Action? BrushToolChanged;
