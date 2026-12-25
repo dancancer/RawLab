@@ -702,6 +702,10 @@ class PackageObjectModelsTests(unittest.TestCase):
             path = tree / "manifest.json"
             path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **changes}), encoding="utf-8")
 
+        def swap(tree: Path) -> None:
+            manifest = json.loads((tree / "manifest.json").read_text(encoding="utf-8"))
+            edit(tree, encoder=manifest["decoder"], decoder=manifest["encoder"])
+
         cases = {
             "changed model": lambda tree: (tree / "encoder.onnx").write_bytes(b"x"),
             "extra file": lambda tree: (tree / "extra.bin").write_bytes(b"x"),
@@ -709,7 +713,7 @@ class PackageObjectModelsTests(unittest.TestCase):
             "empty notice": lambda tree: (tree / "SAM2-NOTICE.txt").write_bytes(b""),
             "another protocol": lambda tree: edit(tree, protocol="rawlab-subject-mask-v1"),
             "another size": lambda tree: edit(tree, input_size=768),
-            "swapped parts": lambda tree: edit(tree, encoder=json.loads((tree / "manifest.json").read_text(encoding="utf-8"))["decoder"]),
+            "swapped parts": swap,
         }
         for name, damage in cases.items():
             with self.subTest(name):
