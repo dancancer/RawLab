@@ -37,6 +37,8 @@ class SubjectMaskController : public QObject {
     Q_PROPERTY(bool deviceMissing READ deviceMissing NOTIFY changed)
     // 主窗口有对话框开着，由界面写入。
     Q_PROPERTY(bool dialogOpen MEMBER dialogOpen_ NOTIFY dialogOpenChanged)
+    // 蒙版面板开着，由界面写入。
+    Q_PROPERTY(bool panelOpen MEMBER panelOpen_ NOTIFY panelOpenChanged)
 
     Q_PROPERTY(QString modelsText READ modelsText NOTIFY changed)
     Q_PROPERTY(bool canRemoveModels READ canRemoveModels NOTIFY changed)
@@ -72,6 +74,7 @@ public:
 signals:
     void changed();
     void dialogOpenChanged();
+    void panelOpenChanged();
 
 private:
     void sync();
@@ -92,6 +95,7 @@ private:
     SubjectMaskState state_;
     SubjectMaskCancel cancel_;
     bool dialogOpen_ = false;
+    bool panelOpen_ = false;
     uint64_t modelBytes_ = 0u;
     bool removing_ = false;
     bool removeFailed_ = false;

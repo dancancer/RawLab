@@ -54,6 +54,11 @@ Rectangle {
         property: "dialogOpen"
         value: root.Window.window !== null && root.Window.window.modalOpen === true
     }
+    Binding {
+        target: root.controller.localTools.subject
+        property: "panelOpen"
+        value: root.editingModeActive && root.activeGroup === "masks"
+    }
 
     Connections {
         target: root.controller

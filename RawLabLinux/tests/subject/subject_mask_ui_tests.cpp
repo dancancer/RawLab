@@ -109,6 +109,68 @@ private slots:
         QCOMPARE(w.layers().size(), size_t{1});
     }
 
+    // 面板开着、蒙版工具却被关掉时，选好的主体也要马上看得到，接着就能画。
+    void newLayerIsShownAndCanBePainted_data() {
+        QTest::addColumn<bool>("detecting");
+        QTest::addColumn<bool>("split");
+        QTest::newRow("Esc before the click") << false << false;
+        QTest::newRow("Esc while detecting") << true << false;
+        QTest::newRow("split view before the click") << false << true;
+        QTest::newRow("split view while detecting") << true << true;
+    }
+    void newLayerIsShownAndCanBePainted() {
+        QFETCH(bool, detecting);
+        QFETCH(bool, split);
+        SubjectWindow w;
+        QVERIFY(w.ready);
+        const auto select = [&w] {
+            w.core->held = true;
+            return w.click("selectSubjectButton") && QTest::qWaitFor([&w] { return w.core->requests().size() == 1u; });
+        };
+        if (detecting) QVERIFY(select());
+        for (int i = 0; i < (split ? 2 : 1); ++i) QTest::keyClick(w.window, split ? Qt::Key_Y : Qt::Key_Escape);
+        QVERIFY(!w.lt->localMasksToolActive());
+        QVERIFY(w.visible("localMasksPanel"));
+        if (!detecting) QVERIFY(select());
+        w.core->proceed.release();
+        QTRY_COMPARE(w.layers().size(), size_t{1});
+        QVERIFY(w.lt->localMasksToolActive());
+        QTRY_VERIFY(!w.lt->maskOverlayImage().isNull());
+        w.press({0.4, 0.5});
+        w.move({0.4, 0.5}, {0.6, 0.5});
+        w.release({0.6, 0.5});
+        QCOMPARE(w.layers()[0].components.size(), size_t{2});
+        QCOMPARE(w.layers()[0].components[1].brush.strokes.size(), size_t{1});
+    }
+
+    // 识别期间去了别处，结果到了也不能把手里的工具换掉。
+    void resultElsewhereKeepsTheTool_data() {
+        QTest::addColumn<QString>("group");
+        QTest::addColumn<int>("tool");
+        QTest::newRow("light") << QStringLiteral("light") << static_cast<int>(rawlab::LocalToolsController::ToolNone);
+        QTest::newRow("healing") << QStringLiteral("heal") << static_cast<int>(rawlab::LocalToolsController::ToolSpotHeal);
+        QTest::newRow("selection view") << QString() << static_cast<int>(rawlab::LocalToolsController::ToolNone);
+    }
+    void resultElsewhereKeepsTheTool() {
+        QFETCH(QString, group);
+        QFETCH(int, tool);
+        SubjectWindow w;
+        QVERIFY(w.ready);
+        w.core->held = true;
+        QVERIFY(w.click("selectSubjectButton"));
+        QTRY_COMPARE(w.core->requests().size(), size_t{1});
+        if (group.isEmpty()) QTest::keyClick(w.window, Qt::Key_G);
+        else QVERIFY(w.click(qPrintable(QStringLiteral("inspectorTab_") + group)));
+        QCOMPARE(w.lt->activeTool(), tool);
+        w.core->proceed.release();
+        QTRY_COMPARE(w.layers().size(), size_t{1});
+        QCOMPARE(w.lt->activeTool(), tool);
+        if (group.isEmpty()) QTest::keyClick(w.window, Qt::Key_D);
+        else QVERIFY(w.click("inspectorTab_masks"));
+        QVERIFY(w.lt->localMasksToolActive());
+        QTRY_VERIFY(!w.lt->maskOverlayImage().isNull());
+    }
+
     // 结果到达时用户正按着鼠标、拖着滑块或开着对话框，都要等他做完，并且各自成一步撤销。
     void resultWaitsForTheUser_data() {
         QTest::addColumn<int>("what");
