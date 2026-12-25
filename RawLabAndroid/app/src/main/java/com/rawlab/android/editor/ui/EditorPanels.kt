@@ -141,7 +141,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> }, onMaskBrushFull: () -> Unit = {},
     subjectMask: SubjectMaskActions = SubjectMaskActions(),
-    onSwitchToNeutralLook: () -> Unit = {},
+    onSwitchToNeutralLook: () -> Unit = {}, onDismissOpenFailure: () -> Unit = {},
     referenceView: ReferenceViewState? = null,
     onClearReferenceView: () -> Unit = {},
 ) {
@@ -300,9 +300,9 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             }
-            if (state.error != null) RenderError(
+            RenderError(
                 state = state,
-                onRetry = onRetry,
+                onRetry = onRetry, onDismissOpenFailure = onDismissOpenFailure,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
                 onSwitchToNeutralLook = onSwitchToNeutralLook,
             )
@@ -339,14 +339,22 @@ internal fun RenderError(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     onSwitchToNeutralLook: () -> Unit = {},
+    onDismissOpenFailure: () -> Unit = {},
 ) {
-    state.error?.let { error ->
+    (state.openFailure ?: state.error)?.let { error ->
         Row(modifier.fillMaxWidth().heightIn(max = 96.dp).background(MaterialTheme.colorScheme.errorContainer)
             .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val message = if (state.lookDegraded) error else "${stringResource(R.string.editor_preview_outdated)}\n$error"
+            val message = if (state.openFailure != null || state.lookDegraded) error else "${stringResource(R.string.editor_preview_outdated)}\n$error"
             Text(message, Modifier.weight(1f).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer)
-            if (state.lookDegraded && state.photo != null) {
+            if (state.openFailure != null) {
+                // 用旧版显影重试会换掉照片，正在调整时不能点。
+                if (state.retryLegacyX3f) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE && state.draft == null,
+                    modifier = Modifier.testTag("x3f.retryLegacy")) { Text(stringResource(R.string.x3f_retry_legacy)) }
+                TextButton(onClick = onDismissOpenFailure, modifier = Modifier.testTag("open-failure.close")) {
+                    Text(stringResource(R.string.message_close))
+                }
+            } else if (state.lookDegraded && state.photo != null) {
                 TextButton(
                     onClick = onSwitchToNeutralLook,
                     enabled = state.operation == Operation.NONE && !state.committingAdjustments,
@@ -354,9 +362,9 @@ internal fun RenderError(
                 ) {
                     Text(stringResource(R.string.switch_to_neutral_look))
                 }
-            } else if (state.photo != null || state.retryLegacyX3f) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
-                modifier = Modifier.testTag(if (state.retryLegacyX3f) "x3f.retryLegacy" else "preview.retry")) {
-                Text(stringResource(if (state.retryLegacyX3f) R.string.x3f_retry_legacy else R.string.retry))
+            } else if (state.photo != null) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
+                modifier = Modifier.testTag("preview.retry")) {
+                Text(stringResource(R.string.retry))
             }
         }
     }

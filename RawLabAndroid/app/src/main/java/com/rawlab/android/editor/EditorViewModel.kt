@@ -404,7 +404,7 @@ class EditorViewModel internal constructor(
         handleMissingLook = importRecoveryHolder::handleMissingLook
         completePendingImport = importRecoveryHolder::completePendingImport
         releasePreviousPhoto = importRecoveryHolder::releasePreviousPhoto
-        clearPendingImport = importRecoveryHolder::clearPendingImport
+        handleOpenFailure = importRecoveryHolder::handleOpenFailure
         retryX3fIfPresent = importRecoveryHolder::retryX3fIfPresent
         onExportCompleted = exportHolder::onExportCompleted
         onLateExportCompleted = exportHolder::onLateExportCompleted
@@ -770,6 +770,7 @@ class EditorViewModel internal constructor(
     fun importPhoto(uri: Uri?) = importRecoveryHolder.importPhoto(uri)
     fun importPhoto(uri: Uri?, completed: (Boolean) -> Unit) = importRecoveryHolder.importPhoto(uri, completed)
     fun dismissUnusableImportRecovery() = importRecoveryHolder.dismissUnusableImportRecovery()
+    fun dismissOpenFailure() = importRecoveryHolder.dismissOpenFailure()
     fun resetUnusableImportRecord() = importRecoveryHolder.resetUnusableImportRecord()
 
     fun importLook(uri: Uri?) = lookHolder.importLook(uri)

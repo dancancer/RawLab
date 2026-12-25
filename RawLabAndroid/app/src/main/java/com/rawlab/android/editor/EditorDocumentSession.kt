@@ -13,8 +13,12 @@ import com.rawlab.android.editor.render.SerialWorkQueue
 import com.rawlab.android.editor.render.Work
 import com.rawlab.android.editor.render.WorkResult
 import com.rawlab.android.editor.storage.EditSaveResult
+import com.rawlab.android.engine.HDRProcessingException
+import com.rawlab.android.engine.NativeProcessingException
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.PhotoReadException
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.photo.WorkingCopyStorageFull
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.PhotoIdentity
 import kotlinx.coroutines.CoroutineScope
@@ -88,6 +92,7 @@ internal class SessionActions {
     var onEditRevisionChanged: () -> Unit = {}
     var onHdrModeChanged: () -> Unit = {}
     var onImportFailed: () -> Unit = {}
+    var handleOpenFailure: (Throwable) -> Unit = {}
     var cancelHslTarget: () -> Unit = {}
     var clearHslTarget: (Boolean) -> Unit = {}
     var recordHslAcceptedPreview: (Work.Preview, EditSettings, Long, Long) -> Unit = { _, _, _, _ -> }
@@ -133,7 +138,6 @@ internal class SessionActions {
     var handleMissingLook: (WorkResult.MissingLook) -> Unit = {}
     var completePendingImport: (PhotoIdentity) -> Boolean = { false }
     var releasePreviousPhoto: (ImportedPhoto) -> Unit = {}
-    var clearPendingImport: () -> Unit = {}
     var retryX3fIfPresent: () -> Boolean = { false }
     var onExportCompleted: () -> Unit = {}
     var onLateExportCompleted: (WorkResult) -> Unit = {}
@@ -214,7 +218,36 @@ internal class EditorDocumentSession(
         errorMessage: String = failure(error),
     ): EditorState = state.copy(error = errorMessage)
 
+    /** 新照片没打开时给用户看的话。解码器的原文对用户没有意义，只进诊断记录。 */
+    fun openFailure(error: Throwable): String {
+        record(error, "openFailure")
+        return keptPhoto(knownFailure(error) ?: when (error) {
+            is WorkingCopyStorageFull -> strings.text(R.string.system_open_storage_full)
+            is PhotoReadException -> error.message
+            is HDRProcessingException -> error.description
+            else -> null
+        } ?: strings.text(R.string.message_unable_to_read_file))
+    }
+
+    /** 先说清楚现在显示的还是哪一张，再说原因。 */
+    fun keptPhoto(reason: String): String =
+        mutable.value.photo?.let { strings.format(R.string.open_failed_photo_kept, arrayOf(it.name)) + "\n" + reason } ?: reason
+
     fun failure(error: Throwable): String {
+        record(error, "renderOrExportFailure")
+        return knownFailure(error)
+            ?: (strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName))
+    }
+
+    private fun knownFailure(error: Throwable): String? = when {
+        error is OutOfMemoryError -> strings.text(R.string.memory_error)
+        error is NativeProcessingException && error.isForceGpuUnsupported -> strings.text(R.string.force_gpu_unsupported)
+        error is NativeProcessingException && error.isAnalogLicenseRequired ->
+            strings.text(R.string.analog_export_license_required)
+        else -> null
+    }
+
+    private fun record(error: Throwable, stage: String) {
         val snapshot = mutable.value
         val ext = snapshot.photo?.name
             ?.substringAfterLast('.', "")
@@ -227,25 +260,17 @@ internal class EditorDocumentSession(
             put("operation", snapshot.operation.name)
             put("inputKind", snapshot.photo?.inputKind?.name ?: "none")
             put("extension", ext)
-            if (error is com.rawlab.android.engine.NativeProcessingException) {
+            if (error is NativeProcessingException) {
                 put("nativeStatus", error.status.toString())
                 put("unsupportedReason", error.unsupportedReason.toString())
             }
         }
         com.rawlab.android.diagnostics.DiagnosticRegistry.peek()?.recordError(
             operation = "editor",
-            stage = "renderOrExportFailure",
+            stage = stage,
             error = error,
             context = context,
         )
-        return when {
-            error is OutOfMemoryError -> strings.text(R.string.memory_error)
-            error is com.rawlab.android.engine.NativeProcessingException && error.isForceGpuUnsupported ->
-                strings.text(R.string.force_gpu_unsupported)
-            error is com.rawlab.android.engine.NativeProcessingException && error.isAnalogLicenseRequired ->
-                strings.text(R.string.analog_export_license_required)
-            else -> strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName)
-        }
     }
 
     fun <T> commitAdjustments(

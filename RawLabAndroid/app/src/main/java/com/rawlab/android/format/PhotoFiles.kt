@@ -267,6 +267,9 @@ internal object PhotoFiles {
     }
 }
 
+/** [message] 是可以直接给用户看的文案；其他异常的文字多是解码器的英文，只进诊断记录。 */
+internal class PhotoReadException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 internal object RasterFiles {
     private val extensions = setOf("jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "hif")
     private val mimes = setOf("image/jpeg", "image/png", "image/tiff", "image/x-tiff", "image/heic", "image/heif", "image/heif-sequence")

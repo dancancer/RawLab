@@ -5,6 +5,7 @@ import com.rawlab.android.R
 import com.rawlab.android.editor.render.Work
 import com.rawlab.android.editor.render.WorkResult
 import com.rawlab.android.editor.render.discardOwnedInput
+import com.rawlab.android.editor.render.isExportCancellation
 import com.rawlab.android.editor.storage.EditSaveResult
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.HDRModeError
@@ -33,7 +34,25 @@ internal class EditorImportRecoveryStateHolder(
 
     fun completePendingImport(identity: PhotoIdentity): Boolean = pendingPhotoImport.complete(identity)
 
-    fun clearPendingImport() = pendingPhotoImport.clear()
+    fun handleOpenFailure(error: Throwable) {
+        pendingPhotoImport.clear()
+        keepShownPhoto(if (isExportCancellation(error)) null else session.openFailure(error))
+    }
+
+    fun dismissOpenFailure() {
+        clearX3fRecovery()
+        mutable.value = mutable.value.copy(openFailure = null, retryLegacyX3f = false)
+    }
+
+    /** 原来的照片留着继续编辑。它的精细预览若被这次打开打断，要重画一遍，否则工具打开后一直是空的。 */
+    private fun keepShownPhoto(openFailure: String?, retryLegacyX3f: Boolean = false, recoverUnusableRecord: Boolean = false) {
+        mutable.value = EditorStateReducer.renderFinished(mutable.value).copy(
+            openFailure = openFailure,
+            retryLegacyX3f = retryLegacyX3f,
+            recoverUnusableRecord = recoverUnusableRecord,
+        )
+        if (!mutable.value.exact) session.actions.renderCommittedForNavigation()
+    }
 
     fun importPhoto(uri: Uri?, completed: (Boolean) -> Unit = {}) {
         if (mutable.value.committingAdjustments) return completed(false)
@@ -126,8 +145,11 @@ internal class EditorImportRecoveryStateHolder(
             operation = Operation.IMPORT,
             exportStep = SingleExportStep.NONE,
             rendering = true,
+            // 清掉的提示要靠重画才能恢复，打开失败时不能当作已经画好。
+            exact = mutable.value.exact && !mutable.value.lookDegraded,
             lookDegraded = false,
             error = null,
+            openFailure = null,
             retryLegacyX3f = false,
             recoverUnusableRecord = false,
             hdrCameraDraft = null,
@@ -145,13 +167,7 @@ internal class EditorImportRecoveryStateHolder(
         failedX3fImport = value.retry
         pendingPhotoImport.clear()
         session.actions.onImportFailed()
-        mutable.value = session.withFailure(
-            EditorStateReducer.renderFinished(mutable.value).copy(
-                retryLegacyX3f = true,
-                recoverUnusableRecord = false,
-            ),
-            value.error,
-        )
+        keepShownPhoto(session.openFailure(value.error), retryLegacyX3f = true)
     }
 
     fun handleUnusableFailure(value: WorkResult.UnusableEditImportFailure) {
@@ -163,14 +179,7 @@ internal class EditorImportRecoveryStateHolder(
         val message = if (value.error is HDRModeError.InvalidSettings)
             strings.text(R.string.hdr_unsupported)
         else EditSaveResult(EditSaveState.FAILED, value.error, reading = true).formatMessage(strings) ?: session.failure(value.error)
-        mutable.value = session.withFailure(
-            EditorStateReducer.renderFinished(mutable.value).copy(
-                retryLegacyX3f = false,
-                recoverUnusableRecord = true,
-            ),
-            value.error,
-            errorMessage = message,
-        )
+        keepShownPhoto(session.keptPhoto(message), recoverUnusableRecord = true)
     }
 
     fun handleMissingLook(value: WorkResult.MissingLook) {

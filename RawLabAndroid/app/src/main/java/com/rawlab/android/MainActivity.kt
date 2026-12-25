@@ -407,7 +407,7 @@ private fun RawLabApp(
             onSwitchToNeutralLook = { model.switchToNeutralLook() },
             onPrepareReset = model::prepareReset, onCommitReset = model::commitReset,
             onResetUnusableRecord = model::resetUnusableImportRecord,
-            onDismissUnusableRecord = model::dismissUnusableImportRecovery,
+            onDismissUnusableRecord = model::dismissUnusableImportRecovery, onDismissOpenFailure = model::dismissOpenFailure,
             onSaveRetry = { model.retrySave() },
             onCancelAdjustment = model::cancelAdjustmentInteraction,
             canUndoAdjustment = model.canUndoAdjustment, canRedoAdjustment = model.canRedoAdjustment,

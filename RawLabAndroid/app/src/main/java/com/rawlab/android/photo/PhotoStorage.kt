@@ -22,6 +22,7 @@ import com.rawlab.android.R
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.PhotoReadException
 import com.rawlab.android.format.RasterFiles
 import com.rawlab.android.format.RawFiles
 import com.rawlab.android.i18n.AppStrings
@@ -299,15 +300,15 @@ class PhotoStorage(
                 descriptor.declaredLength.takeIf { it >= 0L }
             }
         }.getOrNull() ?: -1L
-        val input = resolver.openInputStream(uri) ?: throw IOException(AppStrings.text(R.string.message_unable_to_read_file))
+        val input = resolver.openInputStream(uri) ?: throw PhotoReadException(AppStrings.text(R.string.message_unable_to_read_file))
         val temporary = File(context.cacheDir, "system-photo-imports")
         val file = try { input.use {
             SystemPhotoStore.retain(systemPhotos, it, name, mime, temporaryDirectory = temporary, expectedBytes = expectedSize)
         } }
-        catch (_: UnsupportedSystemPhoto) { throw IOException(AppStrings.text(R.string.system_open_unsupported_photo)) }
-        catch (_: ChangedSystemPhoto) { throw IOException(AppStrings.text(R.string.collection_source_changed)) }
-        catch (_: SystemPhotoTooLarge) { throw IOException(AppStrings.text(R.string.system_open_photo_too_large)) }
-        catch (_: SystemPhotoStorageFull) { throw IOException(AppStrings.text(R.string.system_open_storage_full)) }
+        catch (_: UnsupportedSystemPhoto) { throw PhotoReadException(AppStrings.text(R.string.system_open_unsupported_photo)) }
+        catch (_: ChangedSystemPhoto) { throw PhotoReadException(AppStrings.text(R.string.collection_source_changed)) }
+        catch (_: SystemPhotoTooLarge) { throw PhotoReadException(AppStrings.text(R.string.system_open_photo_too_large)) }
+        catch (_: SystemPhotoStorageFull) { throw PhotoReadException(AppStrings.text(R.string.system_open_storage_full)) }
         return Uri.fromFile(file)
     }
 
@@ -341,7 +342,7 @@ class PhotoStorage(
             it.parentFile?.canonicalFile == systemPhotos.canonicalFile
         }
         try { retained?.let(SystemPhotoStore::validate) }
-        catch (_: ChangedSystemPhoto) { throw IOException(AppStrings.text(R.string.collection_source_changed)) }
+        catch (_: ChangedSystemPhoto) { throw PhotoReadException(AppStrings.text(R.string.collection_source_changed)) }
         val name = retained?.let(SystemPhotoStore::originalName) ?: runCatching { resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null) }.getOrNull()?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: source.lastPathSegment?.substringAfterLast('/') ?: "RAW"
@@ -359,14 +360,14 @@ class PhotoStorage(
             } else {
                 PhotoFiles.sniffNonTiffPrefixKind(prefix)
                     ?: PhotoFiles.kind(candidateName, mime)
-                    ?: throw IOException("Selected item is not a supported photo")
+                    ?: throw PhotoReadException(AppStrings.text(R.string.system_open_unsupported_photo))
             }
             val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
             WorkingCopy.importAndPrepare(directory, replay, candidateName, expectedBytes = expectedBytes) { file ->
                 validate()
                 val inputKind = precheckedKind
                     ?: PhotoFiles.classifyFile(file, candidateName, mime)
-                    ?: throw IOException("Selected item is not a supported photo")
+                    ?: throw PhotoReadException(AppStrings.text(R.string.system_open_unsupported_photo))
                 val hdrSource = when (inputKind) {
                     PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, mime) || HDRSourceInfo.mayContainGainMap(file))
                         NativeHDRBridge.probe(file) else null
@@ -378,7 +379,7 @@ class PhotoStorage(
     }
 
     private fun knownCameraSource(uri: Uri): Uri? = try { mediaLibrary.resolveKnown(uri) }
-        catch (_: MediaPhotoChanged) { throw IOException(AppStrings.text(R.string.collection_source_changed)) }
+        catch (_: MediaPhotoChanged) { throw PhotoReadException(AppStrings.text(R.string.collection_source_changed)) }
 
     fun looks(): List<LookChoice> = films.map { LookChoice(it.id, it.name, managed = false) } + lookLibrary.list().map {
         LookChoice(it.id, it.name, managed = true, available = it.available, appearanceUnverified = it.appearanceUnverified, compatibilityMode = it.compatibilityMode)

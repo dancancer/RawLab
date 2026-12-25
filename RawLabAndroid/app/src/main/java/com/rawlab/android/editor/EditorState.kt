@@ -102,6 +102,8 @@ data class EditorState(
     val exact: Boolean = false,
     val lookDegraded: Boolean = false,
     val error: String? = null,
+    /** 上一次打开新照片没有成功；与 [error] 分开，原来那张照片仍能正常编辑。 */
+    val openFailure: String? = null,
     val retryLegacyX3f: Boolean = false,
     val recoverUnusableRecord: Boolean = false,
     val saveState: EditSaveState = EditSaveState.NONE,

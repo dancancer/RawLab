@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.R
 import com.rawlab.android.format.PhotoFiles
+import com.rawlab.android.format.PhotoReadException
 import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
@@ -47,10 +48,9 @@ internal object RasterImageDecoder {
             return
         }
         val validation = RasterContainerValidator.inspect(file)
-        val info = validation.info ?: throw IOException(
-            if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
-                AppStrings.text(R.string.message_png16_decode_limit)
-            else validation.error ?: "Unsupported raster image")
+        val info = validation.info ?: throw if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
+            PhotoReadException(AppStrings.text(R.string.message_png16_decode_limit))
+        else IOException(validation.error ?: "Unsupported raster image")
         if (info.bitDepth == 16) return
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
@@ -81,10 +81,9 @@ internal object RasterImageDecoder {
         if (isHeif(header)) return decodeHEIF(file)
         if (PhotoFiles.isTiffHeader(header)) return NativeTiff.decode(file)
         val validation = RasterContainerValidator.inspect(file)
-        val info = validation.info ?: throw IOException(
-            if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
-                AppStrings.text(R.string.message_png16_decode_limit)
-            else validation.error ?: "Unsupported raster image")
+        val info = validation.info ?: throw if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
+            PhotoReadException(AppStrings.text(R.string.message_png16_decode_limit))
+        else IOException(validation.error ?: "Unsupported raster image")
         if (info.bitDepth == 16) return NativePng16.decode(file, info)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // decodeFile returns null for a bounds-only request on some API levels; out* is the contract.

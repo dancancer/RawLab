@@ -17,10 +17,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.MainActivity
 import com.rawlab.android.R
 import com.rawlab.android.RawLabTheme
+import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditSaveState
 import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.ui.EditorScreen
+import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.PhotoIdentity
@@ -235,6 +237,37 @@ class EditorUiSmokeTest {
         } finally {
             EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
             source.delete()
+        }
+    }
+
+    @Test fun failedOpeningSaysWhichPhotoIsShownAndLeavesItEditable() {
+        val source = rasterFixture("open-failure")
+        val broken = File(compose.activity.cacheDir, "open-failure-${UUID.randomUUID()}.heif").apply {
+            writeBytes(byteArrayOf(0, 0, 0, 24) + "ftypheic".toByteArray() + ByteArray(4) + "heicmif1".toByteArray() + ByteArray(64))
+        }
+        val model = compose.activity.model
+        try {
+            compose.runOnUiThread { model.setGpuEnabled(false); model.importPhoto(Uri.fromFile(broken)) }
+            compose.waitUntil(30_000) { model.state.value.openFailure != null }
+            val reason = AppStrings.text(R.string.message_unable_to_read_file)
+            compose.onNodeWithText(reason).assertIsDisplayed()
+
+            compose.runOnUiThread { model.importPhoto(Uri.fromFile(source)) }
+            compose.waitUntilEditorReady(model)
+            compose.runOnUiThread { model.importPhoto(Uri.fromFile(broken)) }
+            compose.waitUntil(30_000) { model.state.value.openFailure != null }
+            assertEquals(Uri.fromFile(source), model.state.value.photo?.uri)
+            compose.onNodeWithText("新照片没有打开，现在显示的仍是 ${source.name}。\n$reason").assertIsDisplayed()
+
+            compose.openWorkbenchTool(33)
+            compose.waitUntilDraftReady(model)
+            assertEquals(AdjustmentGroup.LOCAL_MASKS, model.state.value.draft?.group)
+            compose.cancelWorkbenchDraft(model)
+            compose.onNodeWithTag("open-failure.close").performClick()
+            compose.onNodeWithTag("open-failure.close").assertDoesNotExist()
+        } finally {
+            EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
+            source.delete(); broken.delete()
         }
     }
 }

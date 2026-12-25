@@ -80,9 +80,11 @@ internal class EditorPreviewCoordinator(
             }
             fadeSaveNotice()
         }, { error ->
-            if (mutable.value.operation == Operation.IMPORT) session.actions.clearPendingImport()
-            val finished = EditorStateReducer.renderFinished(mutable.value)
-            mutable.value = if (isExportCancellation(error)) finished else session.withFailure(finished.copy(lookDegraded = false), error)
+            if (mutable.value.operation == Operation.IMPORT) session.actions.handleOpenFailure(error)
+            else {
+                val finished = EditorStateReducer.renderFinished(mutable.value)
+                mutable.value = if (isExportCancellation(error)) finished else session.withFailure(finished.copy(lookDegraded = false), error)
+            }
         })
         session.actions.releaseDeferredCollections()
         session.actions.updatePreviewSize(session.actions.requestedPreviewLongEdge())
