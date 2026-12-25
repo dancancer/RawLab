@@ -245,7 +245,7 @@
 
 对外一律写明“Linux 测试版”（英文 “Linux beta”）。依赖与各环境变量见 [Linux 文档](../../RawLabLinux/README.md)。
 
-1. **准备外观文件与 AI 运行库**：在 Ubuntu 24.04 `x86_64` 机器（配置同 [ci.md](ci.md) 中的 Proxmox VM 105）把 `RawLab-$VERSION-source.tar.gz` 解压到干净目录，后续命令都在该目录运行。不要换更新的系统打包，否则用户需要的 glibc 会高于 2.39：
+1. **准备外观文件与 AI 运行库**：在 Ubuntu 24.04 `x86_64` 机器（配置同 [ci.md](ci.md) 中的 Proxmox VM 105，打包还需要 `squashfs-tools`、`libwayland-cursor0` 和 `libwayland-egl1`）把 `RawLab-$VERSION-source.tar.gz` 解压到干净目录，后续命令都在该目录运行。不要换更新的系统打包，否则用户需要的 glibc 会高于 2.39：
    ```bash
    OUT="$PWD/.cache/tmp/appimage"
    APPIMAGE="$OUT/RawLab-Linux-$VERSION-x86_64.AppImage"
@@ -271,7 +271,7 @@
    bash RawLabLinux/scripts/check-package.sh "$APPIMAGE"            # 用入库的小 DNG
    bash RawLabLinux/scripts/check-package.sh "$APPIMAGE" "$PHOTO"   # 再用一张相机 RAW
    ```
-   **门禁判断**：两次都以 `package check passed` 结尾并退出 `0`，即 Ubuntu 24.04、Debian 13 与 Fedora 43 都能冲洗照片、打开窗口，且导出结果相同。
+   **门禁判断**：两次都以 `package check passed` 结尾并退出 `0`，即 Ubuntu 24.04 和 26.04、Debian 13 与 Fedora 43 都能冲洗照片、打开窗口，且导出结果相同。
 5. **真实显卡 AI 对照门禁（发布前必过）**：在有实体 GPU 和 Vulkan 驱动的机器上，用第 2 步的核心构建目录逐个网络比对 GPU 与 CPU 结果。模型用 `catalog.json` 里的 `windows-x64` 包，只供测试，不打包：
    ```bash
    CORE="$PWD/.cache/tmp/linux-headless-build/core"

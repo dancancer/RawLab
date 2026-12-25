@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 在干净的 Ubuntu 24.04、Debian 13、Fedora 43 里启动 AppImage：命令行用胶片模拟冲洗一张 RAW，再在窗口里打开它。
-# 三个系统同时跑，任何一个失败或导出的图片不一致都以非 0 退出。
+# 在干净的 Ubuntu 24.04 和 26.04、Debian 13、Fedora 43 里启动 AppImage：命令行用胶片模拟冲洗一张 RAW，再在窗口里打开它。
+# 四个系统同时跑，任何一个失败或导出的图片不一致都以非 0 退出。
 # 用法：check-package.sh <AppImage> [RAW 照片]。需要 podman（不用 root）和 python3。
-# 第一次要下载系统镜像并装包；装好的镜像留给下次用，不要时运行 podman rmi rawlab-check-{ubuntu,debian,fedora}。
+# 第一次要下载系统镜像并装包；装好的镜像留给下次用，不要时运行 podman rmi rawlab-check-{ubuntu24,ubuntu26,debian,fedora}。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -16,16 +16,16 @@ for tool in podman python3; do
 done
 
 # 只装 make_appdir.py 的 SYSTEM_LIBS 里那些要靠系统提供的库，加上 Xvfb 和一种字体。
-# 这里多装别的库，会掩盖包里漏带的库。
+# 这里多装别的库，会掩盖包里漏带的库，也会掩盖桌面默认没有的库：Ubuntu 26.04 就不预装 libOpenGL.so.0。
 APT="apt-get update -q && apt-get install -yq --no-install-recommends xvfb xauth libegl1 libgles2 libgl1-mesa-dri \
-libopengl0 libglx0 libx11-6 libx11-xcb1 libxcb1 libsm6 libice6 libfontconfig1 libfreetype6 libdbus-1-3 \
+libgl1 libx11-6 libx11-xcb1 libxcb1 libsm6 libice6 libfontconfig1 libfreetype6 libdbus-1-3 \
 libwayland-client0 fonts-dejavu-core"
 DNF="dnf -yq install xorg-x11-server-Xvfb xorg-x11-xauth which mesa-libEGL mesa-libGL mesa-dri-drivers libglvnd-gles \
-libglvnd-opengl libX11 libX11-xcb libxcb libSM libICE fontconfig freetype dbus-libs libwayland-client dejavu-sans-fonts"
-SYSTEMS=(ubuntu debian fedora)
-declare -A BASE=([ubuntu]=docker.io/library/ubuntu:24.04 [debian]=docker.io/library/debian:13
-                 [fedora]=registry.fedoraproject.org/fedora:43)
-declare -A INSTALL=([ubuntu]="$APT" [debian]="$APT" [fedora]="$DNF")
+libX11 libX11-xcb libxcb libSM libICE fontconfig freetype dbus-libs libwayland-client dejavu-sans-fonts"
+SYSTEMS=(ubuntu24 ubuntu26 debian fedora)
+declare -A BASE=([ubuntu24]=docker.io/library/ubuntu:24.04 [ubuntu26]=docker.io/library/ubuntu:26.04
+                 [debian]=docker.io/library/debian:13 [fedora]=registry.fedoraproject.org/fedora:43)
+declare -A INSTALL=([ubuntu24]="$APT" [ubuntu26]="$APT" [debian]="$APT" [fedora]="$DNF")
 
 WORK="$(mktemp -d)"
 cleanup() {

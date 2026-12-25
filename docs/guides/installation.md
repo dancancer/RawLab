@@ -42,7 +42,7 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 The Linux beta is first published with 0.19.0. Earlier releases have no Linux download.
 
 - **Systems**: x86_64 only, with glibc 2.39 or newer. It has been started on Ubuntu 24.04 and 26.04, Debian 13, and Fedora 43.
-- **Not tested**: it has been tried only with NVIDIA graphics. AMD graphics, Intel graphics, and computers with two graphics cards have not been tested. Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera. Some features of the other desktop versions are missing; see the [list in the user manual](user-manual.md#linux-beta-differences).
+- **Not tested**: the app window has been tried only with software rendering, not yet on a real graphics card. AI denoise has been tested only on one NVIDIA card (Tesla T10). AMD graphics, Intel graphics, and computers with two graphics cards have not been tested. Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera. Some features of the other desktop versions are missing; see the [list in the user manual](user-manual.md#linux-beta-differences).
 - **Check the download**: put `SHA256SUMS.txt` from the same release next to the AppImage and run `sha256sum --check --ignore-missing SHA256SUMS.txt`. The AppImage line must end in `OK`.
 - **Start**: run `chmod +x RawLab-Linux-*-x86_64.AppImage` once, then `./RawLab-Linux-*-x86_64.AppImage`.
 - **If a message mentions FUSE**: install the `fuse3` package, or add `--appimage-extract-and-run` to the start command. The second way leaves about 450 MB of unpacked files in `/tmp`.

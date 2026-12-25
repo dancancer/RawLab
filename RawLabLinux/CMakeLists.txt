@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Qt 会让应用链接 OpenGL::GL。CMake 默认把它换成 libOpenGL.so.0，而 Ubuntu 26.04 桌面不预装这个库，应用打不开；
+# LEGACY 指 libGL.so.1，与官方 Qt 自己的库一致。
+set(OpenGL_GL_PREFERENCE LEGACY)
 # Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 后经 CMAKE_PREFIX_PATH 传入。
 find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Test)
 find_package(ZLIB REQUIRED)

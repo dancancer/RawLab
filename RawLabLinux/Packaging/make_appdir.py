@@ -21,7 +21,7 @@ APP_ID = "io.raw_lab.RawLab"
 # Subset of https://github.com/AppImage/pkg2appimage/blob/master/excludelist that we can reach.
 SYSTEM_LIBS = frozenset("""
 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 libresolv.so.2
-librt.so.1 libstdc++.so.6 libgcc_s.so.1 libGL.so.1 libEGL.so.1 libGLESv2.so.2 libGLX.so.0 libOpenGL.so.0
+librt.so.1 libstdc++.so.6 libgcc_s.so.1 libGL.so.1 libEGL.so.1 libGLESv2.so.2 libGLX.so.0
 libGLdispatch.so.0 libdrm.so.2 libgbm.so.1 libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libICE.so.6 libSM.so.6
 libwayland-client.so.0 libfontconfig.so.1 libfreetype.so.6 libexpat.so.1 libz.so.1
 libudev.so.1 libdbus-1.so.3

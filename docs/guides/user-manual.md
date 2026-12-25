@@ -126,7 +126,7 @@ The Linux beta is first published with 0.19.0. Earlier releases have no Linux do
 
 **Not tested yet**:
 
-- It has been tried only with NVIDIA graphics. AMD graphics, Intel graphics, and computers with two graphics cards have not been tested.
+- The app window has been tried only with software rendering, not yet on a real graphics card. AI denoise has been tested only on one NVIDIA card (Tesla T10). AMD graphics, Intel graphics, and computers with two graphics cards have not been tested.
 - AI denoise stays off when the computer has two graphics cards, unless you choose one. See the [AI Model Installation Guide](ai-model-installation.md#5-linux-beta).
 - Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera.
 
@@ -158,11 +158,11 @@ rm -r squashfs-root
 
 If you start RawLab with `--appimage-extract-and-run`, also add it to the `Exec=` line in `~/.local/share/applications/io.raw_lab.RawLab.desktop`, right after the closing quotation mark of the path.
 
-**Updates**: RawLab automatically asks GitHub for a newer version, at most once in 24 hours. GitHub sees your IP address; no photos, edits, or file names are sent. When there is a new version, a notice appears at the right end of the menu bar, and clicking it opens the download page. RawLab never downloads or replaces itself: download the new AppImage, check it, run the `chmod` command above, and replace the old file with it. Keep the old file name so that the menu entry still works. To turn the check off, open **Help → About RawLab** and switch off **Automatically check for updates**.
+**Updates**: RawLab automatically asks GitHub for a newer version, at most once in 24 hours. GitHub sees your IP address; no photos, edits, or file names are sent. When there is a new version, a notice appears at the right end of the menu bar, and clicking it opens the download page. RawLab never downloads or replaces itself: download the new AppImage, check it, run the `chmod` command above, and replace the old file with it. If RawLab is in the application menu, keep the name `RawLab.AppImage` so that the entry still works. If it is not, delete the old AppImage first; with both versions in one folder, the start command above opens the old one. To turn the check off, open **Help → About RawLab** and switch off **Automatically check for updates**.
 
 **Your data**: edits, presets, marks, and downloaded AI models are in `~/.local/share/RawLab/`. Caches are in `~/.cache/RawLab/` and `~/.cache/rawlab/`. If you set `XDG_DATA_HOME` or `XDG_CACHE_HOME`, these folders are there instead. Photos imported from a camera go to `RawLab Imports` in your pictures folder unless you choose another folder.
 
-**Remove it**: quit RawLab, then delete the program, its menu entry, and the caches. If you did not add it to the menu, delete the AppImage where you put it.
+**Remove it**: quit RawLab, then delete the program, its menu entry, and the caches. If you did not add it to the menu, delete the AppImage where you put it. If you ever started it with `--appimage-extract-and-run`, also delete the `appimage_extracted_*` folders in `/tmp`; other AppImages use the same names, so quit those first.
 
 ```bash
 rm ~/Applications/RawLab.AppImage
@@ -330,6 +330,7 @@ For high-ISO scenes, Apple Silicon Macs (Core ML) and Windows x64 PCs (DirectML/
 > **Note**:
 > - Weights are downloaded on demand and can be deleted anytime under **Settings → Performance & AI**.
 > - AI Denoise v2 runs **strictly on hardware GPUs** with no CPU neural fallback (excluded on Intel Macs and mobile).
+> - The **Linux beta** uses the Windows model package. Open **View → AI Denoise Model Package…** to download or delete it; for its limits, see the [AI Model Installation Guide](ai-model-installation.md#5-linux-beta).
 > - The **Ansel / DualDn / NAFNet** models carry separate **noncommercial use only** licenses; see [Licensing & Attribution](../reference/licensing.md).
 
 ---
@@ -629,7 +630,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | --- | --- | --- |
 | macOS blocks first launch ("unidentified developer") | Self-signed release build without Apple notarization | **System Settings → Privacy & Security → Open Anyway** |
 | Windows SmartScreen warning | Release installer lacks commercial Authenticode | **More info → Run anyway** (auto-updates verify P-256 signatures) |
-| AI Denoise missing or disabled | Intel Mac, mobile, missing model download, or non-DirectML GPU | Requires Apple Silicon Mac or Windows x64 DirectML GPU; download weights in **Settings → Performance & AI** or follow the [AI Model Installation Guide](ai-model-installation.md) |
+| AI Denoise missing or disabled | Intel Mac, mobile, missing model download, or non-DirectML GPU | Requires Apple Silicon Mac or Windows x64 DirectML GPU; download weights in **Settings → Performance & AI** or follow the [AI Model Installation Guide](ai-model-installation.md). On Linux, see [its section 5](ai-model-installation.md#5-linux-beta) |
 | Rendering error on large exports or masks | Acceleration set to **Force GPU** under low VRAM | Switch back to **GPU Auto** in **Settings → Performance & AI** (or use `Fast` AI denoise mode) |
 | "Missing external look" warning | Referenced `.cube` / `.rlook` / `.dcp` moved or deleted | Restore file, re-import, or pick another look |
 | Cannot add Local Masks or Spot Heal in HDR mode | `Mask Stack v1` and `Spot Heal v1` are SDR-only | Switch to the SDR edit track for local retouching |
