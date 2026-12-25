@@ -323,7 +323,7 @@ final class PinejayClient: @unchecked Sendable {
         return (finalURL, actual)
     }
 
-    private func authenticatedRequest(path: String, method: String = "GET", queryItems: [URLQueryItem] = []) throws -> URLRequest {
+    func authenticatedRequest(path: String, method: String = "GET", queryItems: [URLQueryItem] = []) throws -> URLRequest {
         guard let (baseURL, token) = credentials() else { throw PinejayAPIError.unauthorized }
         return makeRequest(baseURL: baseURL, path: path, method: method, token: token, queryItems: queryItems)
     }
@@ -364,7 +364,7 @@ final class PinejayClient: @unchecked Sendable {
         return resolved
     }
 
-    private func performData(_ req: URLRequest) async throws -> (Data, URLResponse) {
+    func performData(_ req: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(for: req)
         } catch is CancellationError {
@@ -408,7 +408,7 @@ final class PinejayClient: @unchecked Sendable {
         }
     }
 
-    private func validateStatus(_ http: HTTPURLResponse, body: Data, notifyUnauthorized: Bool) throws {
+    func validateStatus(_ http: HTTPURLResponse, body: Data, notifyUnauthorized: Bool) throws {
         if (300...399).contains(http.statusCode) {
             throw PinejayAPIError.crossOriginRejected
         }

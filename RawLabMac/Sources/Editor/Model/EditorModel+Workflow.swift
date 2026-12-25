@@ -129,6 +129,9 @@ extension EditorModel {
             pendingRemotePhoto = nil
             return
         }
+        if matchingRemote == nil {
+            remoteReadOnlyReason = nil
+        }
         reconcileOpenPrefetch(for: url, matchingRemote: matchingRemote)
         ParameterValueField.cancelPendingInputs()
         if geometryDraft != nil {

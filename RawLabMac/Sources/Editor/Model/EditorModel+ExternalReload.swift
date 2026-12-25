@@ -161,6 +161,13 @@ extension EditorModel {
         applyExternalReloadRecord(pending.record)
     }
 
+    /// 供松鸦同步引擎在远端更新或冲突/快照恢复时把已落盘的新编辑直接应用到当前打开的画布。
+    func applyRemoteSyncedRecord(_ diskRecord: MacPhotoEditRecord) {
+        pendingExternalReload = nil
+        deferredExternalReloadAccept = false
+        applyExternalReloadRecord(diskRecord)
+    }
+
     private func applyExternalReloadRecord(_ diskRecord: MacPhotoEditRecord) {
         guard let file, let session = try? requireAdjustmentSession() else { return }
         let expected = committedEdit ?? MacPhotoEditRecord(identity: diskRecord.identity, state: nil)

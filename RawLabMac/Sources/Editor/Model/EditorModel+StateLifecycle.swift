@@ -309,6 +309,10 @@ extension EditorModel {
         get { documentState.activeRemotePhoto }
         set { documentState.activeRemotePhoto = newValue }
     }
+    var remoteReadOnlyReason: String? {
+        get { documentState.remoteReadOnlyReason }
+        set { documentState.remoteReadOnlyReason = newValue }
+    }
     var displayFileName: String? {
         activeRemotePhoto?.fileName ?? file?.lastPathComponent
     }
@@ -626,7 +630,8 @@ extension EditorModel {
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
-            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
+            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked &&
+            remoteReadOnlyReason == nil
     }
     var canApplySettings: Bool { canChangePhotoSettings && hasResult && !previewOutdated }
     var canApplyHDRCameraDevelopment: Bool {

@@ -131,7 +131,7 @@ final class CountingSecretStore: AgentSecretStoring, @unchecked Sendable {
 
 // MARK: - 断言与测试夹具
 
-private func check(_ condition: @autoclosure () throws -> Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
+func check(_ condition: @autoclosure () throws -> Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
     if !(try condition()) {
         throw NSError(domain: "PinejayLibraryTests", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "FAIL [\(file):\(line)]: \(message)"
@@ -139,7 +139,7 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
     }
 }
 
-private func makeIsolatedConfig() -> URLSessionConfiguration {
+func makeIsolatedConfig() -> URLSessionConfiguration {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [MockPinejayURLProtocol.self]
     config.timeoutIntervalForRequest = 10
@@ -147,7 +147,7 @@ private func makeIsolatedConfig() -> URLSessionConfiguration {
     return config
 }
 
-private func makeSyntheticJPEG(width: Int, height: Int, r: UInt8, g: UInt8, b: UInt8, paddingBytes: Int = 0) throws -> Data {
+func makeSyntheticJPEG(width: Int, height: Int, r: UInt8, g: UInt8, b: UInt8, paddingBytes: Int = 0) throws -> Data {
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
     for i in 0..<(width * height) {
         pixels[i * 4 + 0] = r
@@ -180,14 +180,14 @@ private func makeSyntheticJPEG(width: Int, height: Int, r: UInt8, g: UInt8, b: U
     return data
 }
 
-private func fingerprintOf(_ data: Data, tempDir: URL) throws -> String {
+func fingerprintOf(_ data: Data, tempDir: URL) throws -> String {
     let url = tempDir.appendingPathComponent("fp-\(UUID().uuidString).bin")
     try data.write(to: url)
     defer { try? FileManager.default.removeItem(at: url) }
     return try PinejayFingerprint.compute(for: url)
 }
 
-private func jsonResponse(_ url: URL, status: Int = 200, object: Any, headers: [String: String] = [:]) throws -> (HTTPURLResponse, Data) {
+func jsonResponse(_ url: URL, status: Int = 200, object: Any, headers: [String: String] = [:]) throws -> (HTTPURLResponse, Data) {
     let data = try JSONSerialization.data(withJSONObject: object)
     var all = ["Content-Type": "application/json"]
     for (k, v) in headers { all[k] = v }
@@ -195,7 +195,7 @@ private func jsonResponse(_ url: URL, status: Int = 200, object: Any, headers: [
     return (resp, data)
 }
 
-private func requestBodyData(_ req: URLRequest) -> Data {
+func requestBodyData(_ req: URLRequest) -> Data {
     if let body = req.httpBody { return body }
     guard let stream = req.httpBodyStream else { return Data() }
     stream.open()
@@ -277,6 +277,8 @@ struct PinejayLibraryTests {
 
         try await testNonExistentAndSymlinkedCacheDirRegistrationAndUnrecognizedFallback(root: root)
         print("PASS: 10. 不存在缓存目录、符号链接上级目录登记识别与未识别路径兜底保护+诊断")
+
+        try await PinejaySyncTests.runAll(root: root)
     }
 
     // 1. BLAKE2b-128 三段指纹测试
@@ -347,8 +349,10 @@ struct PinejayLibraryTests {
             connection: connection,
             originalCacheDirectory: root.appendingPathComponent("auth-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("auth-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("auth-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("auth-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
         )
 
         final class AuthState: @unchecked Sendable {
@@ -521,8 +525,10 @@ struct PinejayLibraryTests {
             connection: connection,
             originalCacheDirectory: root.appendingPathComponent("b-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("b-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("b-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("b-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
         )
         let thumbBytes = try makeSyntheticJPEG(width: 64, height: 48, r: 90, g: 140, b: 200)
 
@@ -817,8 +823,10 @@ struct PinejayLibraryTests {
             connection: conn,
             originalCacheDirectory: root.appendingPathComponent("dl-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("dl-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("dl-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("dl-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
         )
         let model = makeIsolatedEditorModel(root: root.appendingPathComponent("dl-model"))
         let item20 = PinejayPhotoItem(id: 20, width: 240, height: 160, available: true)
@@ -891,10 +899,10 @@ struct PinejayLibraryTests {
         defer { MockPinejayURLProtocol.unregister(host: host) }
 
         let cacheDir = root.appendingPathComponent("evict-cache")
-        let mirrorDir = root.appendingPathComponent("evict-mirror")
-        let mirror = PinejayLocalEditMirror(directory: mirrorDir)
+        let syncDir = root.appendingPathComponent("evict-sync")
+        let syncStore = PinejaySyncStore(directory: syncDir, legacyMirrorDirectory: nil)
         let singleSize = Int64(bytes1.count)
-        let cache = PinejayOriginalCache(directory: cacheDir, editMirror: mirror, limitBytes: singleSize * 3 + 20_000)
+        let cache = PinejayOriginalCache(directory: cacheDir, syncStore: syncStore, limitBytes: singleSize * 3 + 20_000)
         let client = PinejayClient(configuration: makeIsolatedConfig(), credentials: { (URL(string: "http://\(host):8080")!, "tok_c") })
 
         let u1 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[1]!.0, client: client, isPrefetch: false).url
@@ -915,7 +923,8 @@ struct PinejayLibraryTests {
         editedAdj.exposure = 1.25
         let editedState = PhotoEditState(settings: editedAdj, filmID: "")
         try model.editStore!.save(u2, state: editedState)
-        mirror.save(editedState, libraryID: "lib-c", fingerprint: fp2)
+        let editedJSON = try PinejayEditCodec.encodeStateJSON(editedState)
+        _ = syncStore.enqueueOutbox(libraryID: "lib-c", fingerprint: fp2, op: .put, stateJSON: editedJSON, unknownSlicesJSON: nil, summary: nil, photoID: 2)
         await cache.setActive(libraryID: "lib-c", fingerprint: fp3)
 
         await cache.setLimitBytes(singleSize * 2 + singleSize / 2)
@@ -941,8 +950,10 @@ struct PinejayLibraryTests {
             connection: conn,
             originalCacheDirectory: cacheDir,
             thumbnailCacheDirectory: root.appendingPathComponent("evict-thumb"),
-            localEditMirrorDirectory: mirrorDir,
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: syncDir,
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
         )
         controller.openPhoto(PinejayPhotoItem(id: 3, width: 100, height: 80, available: true), in: model)
         for _ in 0..<80 {
@@ -958,8 +969,8 @@ struct PinejayLibraryTests {
         try FileManager.default.removeItem(at: cacheDir)
         let u2Redownloaded = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[2]!.0, client: client, isPrefetch: false).url
         try check((try model.editStore!.state(for: u2Redownloaded)) == nil, "Before reconnect, new inode must not match old record")
-        let reconnected = mirror.reconnectLocalEditIfNeeded(libraryID: "lib-c", fingerprint: fp2, cacheURL: u2Redownloaded, editStore: model.editStore!)
-        try check(reconnected, "Mirror must reconnect edit by fingerprint after cache wipe")
+        let reconnected = syncStore.reconnectLocalEditIfNeeded(libraryID: "lib-c", fingerprint: fp2, cacheURL: u2Redownloaded, editStore: model.editStore!)
+        try check(reconnected, "Sync store must reconnect edit by fingerprint after cache wipe")
         let restored = try model.editStore!.state(for: u2Redownloaded)
         try check(restored != nil && abs(restored!.settings.exposure - 1.25) < 0.001, "Restored exposure must be +1.25")
     }
@@ -988,8 +999,10 @@ struct PinejayLibraryTests {
             connection: conn,
             originalCacheDirectory: root.appendingPathComponent("r-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("r-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("r-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("r-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
         )
         let model = makeIsolatedEditorModel(root: root.appendingPathComponent("r-model"))
         controller.attach(to: model)
@@ -1170,8 +1183,10 @@ struct PinejayLibraryTests {
             connection: conn,
             originalCacheDirectory: root.appendingPathComponent("pf-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("pf-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("pf-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("pf-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
         )
         let model = makeIsolatedEditorModel(root: root.appendingPathComponent("pf-model"))
 
@@ -1257,8 +1272,11 @@ struct PinejayLibraryTests {
             connection: conn,
             originalCacheDirectory: root.appendingPathComponent("e-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("e-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("e-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("e-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            syncDebounceNanoseconds: 60_000_000_000,
+            enableNetworkMonitor: false
         )
         let model = makeIsolatedEditorModel(root: root.appendingPathComponent("e-model"))
         controller.attach(to: model)
@@ -1270,33 +1288,39 @@ struct PinejayLibraryTests {
         }
         guard let cacheURL = model.file else { throw NSError(domain: "Test", code: 9) }
 
+        func queuedExposure() -> Double? {
+            guard let entry = controller.syncStore.outboxEntry(libraryID: "lib-edit", fingerprint: fp),
+                  entry.op == .put,
+                  let json = entry.stateJSON,
+                  case .decoded(let state) = PinejayEditCodec.decodeStateJSON(json) else { return nil }
+            return state.settings.exposure
+        }
+
         // 9a. 滑块保存
         model.settings.exposure = 1.1
         try check(model.saveEdits(), "Slider saveEdits must succeed")
-        try check(controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "Slider edit must sync to mirror")
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 1.1) < 0.001, "Mirror exposure must be 1.1")
+        try check(abs((queuedExposure() ?? 0) - 1.1) < 0.001, "Slider edit must queue exposure 1.1")
 
-        // 9b. 撤销回未修改：镜像必须同步清除，重新打开不会复活旧编辑
+        // 9b. 撤销回未修改：队列变为 .delete，重新打开不会复活旧编辑
         model.undoAdjustment()
-        try check(!controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "Undo back to unmodified MUST remove mirror entry")
-        let resurrected = controller.localEditMirror.reconnectLocalEditIfNeeded(libraryID: "lib-edit", fingerprint: fp, cacheURL: cacheURL, editStore: model.editStore!)
+        try check(controller.syncStore.outboxEntry(libraryID: "lib-edit", fingerprint: fp)?.op == .delete, "Undo back to unmodified MUST enqueue delete")
+        let resurrected = controller.syncStore.reconnectLocalEditIfNeeded(libraryID: "lib-edit", fingerprint: fp, cacheURL: cacheURL, editStore: model.editStore!)
         try check(!resurrected, "Reopening after undo must NOT resurrect undone edit")
 
-        // 9c. 重做：镜像必须重新写入
+        // 9c. 重做：队列重新变为 .put (+1.1)
         model.redoAdjustment()
-        try check(controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "Redo must restore mirror entry")
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 1.1) < 0.001, "Redo mirror exposure must be 1.1")
+        try check(abs((queuedExposure() ?? 0) - 1.1) < 0.001, "Redo must restore queued exposure 1.1")
 
         // 9d. 快照：保存快照（+1.1）-> 改到 -0.6 -> 恢复快照（+1.1）
         let snap = model.createEditSnapshot(name: "Warm+1.1")
         try check(snap != nil, "Snapshot creation must succeed (canCreate=\(model.canCreateEditSnapshot), snapErr=\(model.snapshotActionError ?? "nil"), saveErr=\(model.saveError ?? "nil"))")
         model.settings.exposure = -0.6
         try check(model.saveEdits(), "Save before snapshot restore must succeed")
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - (-0.6)) < 0.001, "Mirror should reflect -0.6")
+        try check(abs((queuedExposure() ?? 0) - (-0.6)) < 0.001, "Queue should reflect -0.6")
         try check(model.applyEditSnapshot(snap!), "applyEditSnapshot must succeed")
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 1.1) < 0.001, "Snapshot restore must sync +1.1 to mirror")
+        try check(abs((queuedExposure() ?? 0) - 1.1) < 0.001, "Snapshot restore must queue +1.1")
 
-        // 9e. 预设（通过 capturePresetAdjustments + prepareAdjustmentPaste(.preset) + applyAdjustmentPaste）
+        // 9e. 预设
         model.settings.exposure = 0.45
         try check(model.saveEdits(), "Save before preset capture must succeed")
         let presetPayload = try model.capturePresetAdjustments(scope: .all)
@@ -1304,9 +1328,9 @@ struct PinejayLibraryTests {
         try check(model.saveEdits(), "Reset before preset apply must succeed")
         let presetPrepared = try model.prepareAdjustmentPaste(payload: presetPayload, targets: [cacheURL], action: .preset)
         model.applyAdjustmentPaste(presetPrepared, skipping: [])
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 0.45) < 0.001, "Preset application must sync 0.45 to mirror")
+        try check(abs((queuedExposure() ?? 0) - 0.45) < 0.001, "Preset application must queue 0.45")
 
-        // 9f. 粘贴调整（通过 copyAdjustments + prepareAdjustmentPaste(.paste) + applyAdjustmentPaste）
+        // 9f. 粘贴调整
         model.settings.exposure = -0.35
         try check(model.saveEdits(), "Save before copy must succeed")
         let pastePayload = try model.copyAdjustments(scope: .all)
@@ -1314,9 +1338,9 @@ struct PinejayLibraryTests {
         try check(model.saveEdits(), "Change before paste must succeed")
         let pastePrepared = try model.prepareAdjustmentPaste(payload: pastePayload, targets: [cacheURL], action: .paste)
         model.applyAdjustmentPaste(pastePrepared, skipping: [])
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - (-0.35)) < 0.001, "Paste adjustment must sync -0.35 to mirror")
+        try check(abs((queuedExposure() ?? 0) - (-0.35)) < 0.001, "Paste adjustment must queue -0.35")
 
-        // 9g. 暗房助手（Agent 路径：带 EditProvenance 直接调用 editStore.saveState）
+        // 9g. 暗房助手（Agent 路径）
         var agentAdj = model.settings
         agentAdj.exposure = 0.75
         let identity = try OriginalFileIdentity(cacheURL)
@@ -1325,11 +1349,11 @@ struct PinejayLibraryTests {
             state: PhotoEditState(settings: agentAdj, filmID: ""),
             provenance: EditProvenance(sourceKind: .agentAssistant, sourceNote: "darkroom-assistant", sourceTimestampMs: Int64(Date().timeIntervalSince1970 * 1000))
         )
-        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 0.75) < 0.001, "Agent edit must sync 0.75 to mirror")
+        try check(abs((queuedExposure() ?? 0) - 0.75) < 0.001, "Agent edit must queue 0.75")
 
-        // 9h. 重置回未修改：镜像必须清除
+        // 9h. 重置回未修改：队列变为 .delete
         _ = try model.editStore!.resetToUnmodified(cacheURL)
-        try check(!controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "resetToUnmodified must remove mirror entry")
+        try check(controller.syncStore.outboxEntry(libraryID: "lib-edit", fingerprint: fp)?.op == .delete, "resetToUnmodified must enqueue delete")
     }
 
     // 10. 缓存目录事先不存在 / 上级目录是符号链接时的登记识别，以及未识别通知路径的兜底保护与诊断
@@ -1377,8 +1401,11 @@ struct PinejayLibraryTests {
             connection: connA,
             originalCacheDirectory: nonExistentDir,
             thumbnailCacheDirectory: root.appendingPathComponent("sym-a-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("sym-a-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("sym-a-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            syncDebounceNanoseconds: 60_000_000_000,
+            enableNetworkMonitor: false
         )
         let modelA = makeIsolatedEditorModel(root: root.appendingPathComponent("sym-a-model"))
         ctrlA.attach(to: modelA)
@@ -1390,7 +1417,7 @@ struct PinejayLibraryTests {
         try check(modelA.activeRemotePhoto?.photoID == 77, "Photo 77 must open with non-existent initial cache dir")
         modelA.settings.exposure = 0.85
         try check(modelA.saveEdits(), "saveEdits must succeed")
-        try check(ctrlA.localEditMirror.hasEdit(libraryID: "lib-nonexist", fingerprint: fp), "Non-existent initial cache dir edit MUST be recognized and mirrored")
+        try check(ctrlA.syncStore.hasPendingUpload(libraryID: "lib-nonexist", fingerprint: fp), "Non-existent initial cache dir edit MUST be recognized and queued")
 
         // 10b. 上级目录是符号链接（模拟 Caches 指向外接盘）且目标缓存子目录事先不存在
         let externalReal = root.appendingPathComponent("external-drive-target", isDirectory: true)
@@ -1412,8 +1439,11 @@ struct PinejayLibraryTests {
             connection: connB,
             originalCacheDirectory: symlinkedCacheDir,
             thumbnailCacheDirectory: root.appendingPathComponent("sym-b-thumb"),
-            localEditMirrorDirectory: root.appendingPathComponent("sym-b-mirror"),
-            urlSessionConfiguration: makeIsolatedConfig()
+            syncStoreDirectory: root.appendingPathComponent("sym-b-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            syncDebounceNanoseconds: 60_000_000_000,
+            enableNetworkMonitor: false
         )
         let modelB = makeIsolatedEditorModel(root: root.appendingPathComponent("sym-b-model"))
         ctrlB.attach(to: modelB)
@@ -1425,7 +1455,7 @@ struct PinejayLibraryTests {
         try check(modelB.activeRemotePhoto?.photoID == 77, "Photo 77 must open under symlinked parent dir")
         modelB.settings.exposure = -0.7
         try check(modelB.saveEdits(), "saveEdits under symlink parent must succeed")
-        try check(ctrlB.localEditMirror.hasEdit(libraryID: "lib-symlink", fingerprint: fp), "Symlinked parent dir edit MUST be recognized and mirrored")
+        try check(ctrlB.syncStore.hasPendingUpload(libraryID: "lib-symlink", fingerprint: fp), "Symlinked parent dir edit MUST be recognized and queued")
 
         // 10c. 正在开着松鸦照片却收到无法识别路径的编辑通知：必须保护当前松鸦原图并记录诊断
         let bogusFile = root.appendingPathComponent("bogus-unregistered.jpg")
@@ -1435,8 +1465,9 @@ struct PinejayLibraryTests {
         bogusAdj.exposure = 0.5
         let bogusRecord = MacPhotoEditRecord(identity: bogusIdentity, state: PhotoEditState(settings: bogusAdj, filmID: ""))
         let canonEditDir = modelB.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
-        // 清掉之前保存的镜像，模拟只靠未识别通知触发兜底保护
-        ctrlB.localEditMirror.save(nil, libraryID: "lib-symlink", fingerprint: fp)
+        if let entry = ctrlB.syncStore.outboxEntry(libraryID: "lib-symlink", fingerprint: fp) {
+            ctrlB.syncStore.removeOutboxIfUnchanged(libraryID: "lib-symlink", fingerprint: fp, expectedGeneration: entry.generation)
+        }
         let beforeDiag = ctrlB.unrecognizedEditNotificationCount
         NotificationCenter.default.post(
             name: MacEditPersistence.didChangeRecordsNotification,

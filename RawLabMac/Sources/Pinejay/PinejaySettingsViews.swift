@@ -10,6 +10,7 @@ struct MacPinejaySettingsTab: View {
 
     @State private var urlInput = ""
     @State private var passwordInput = ""
+    @State private var confirmingDisconnect = false
 
     var body: some View {
         let _ = localizationLocale
@@ -79,10 +80,26 @@ struct MacPinejaySettingsTab: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(L10n.text("断开连接"), role: .destructive) {
-                    pinejay.disconnect(clearingRemoteSelectionIn: model)
-                    passwordInput = ""
+                    if pinejay.pendingSyncCount > 0 {
+                        confirmingDisconnect = true
+                    } else {
+                        pinejay.disconnect(clearingRemoteSelectionIn: model)
+                        passwordInput = ""
+                    }
                 }
                 .accessibilityIdentifier("settings.pinejay.disconnect")
+                .alert(L10n.text("还有修改未同步"), isPresented: $confirmingDisconnect) {
+                    Button(L10n.text("仍然断开"), role: .destructive) {
+                        pinejay.disconnect(clearingRemoteSelectionIn: model)
+                        passwordInput = ""
+                    }
+                    Button(L10n.text("取消"), role: .cancel) {}
+                } message: {
+                    Text(L10n.format(
+                        "还有 %@ 张照片的修改还没同步到松鸦，断开后会留在这台 Mac 上，下次重连同一个松鸦时会继续发送。",
+                        String(pinejay.pendingSyncCount)
+                    ))
+                }
             }
         }
     }
@@ -224,7 +241,7 @@ struct MacPinejayCacheSettingsCard: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text(L10n.text("达到上限时优先清理最久未访问的原图；正在查看以及本机已有编辑的原图不会被删除。即使系统清空缓存，重新下载后也会按指纹接回本机编辑。"))
+            Text(L10n.text("达到上限时优先清理最久未访问的原图；正在查看以及等待同步到松鸦的原图不会被删除。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

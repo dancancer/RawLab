@@ -165,7 +165,7 @@ private struct PinejayPhotoTile: View {
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if item.edited || pinejay.hasLocalEdit(for: item.id) {
+                        if pinejay.isPhotoEdited(item) {
                             Image(systemName: "pencil")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white)

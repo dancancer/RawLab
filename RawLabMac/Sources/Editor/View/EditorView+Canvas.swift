@@ -41,6 +41,7 @@ extension EditorView {
                         else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
                     }
                     agentCanvasOverlayBanners
+                    PinejayCanvasBanners(pinejay: pinejay, model: model)
                     if let notice = model.lookDegradationNotice {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")

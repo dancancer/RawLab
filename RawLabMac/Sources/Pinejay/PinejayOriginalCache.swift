@@ -1,134 +1,6 @@
 import Foundation
 import RawLabKit
 
-/// 存放在 `Application Support/RawLab/Pinejay/local-edits/<library_id>/<fingerprint>.json` 的本机编辑镜像。
-/// 作用有二：
-/// 1) 标明哪些松鸦原图在本机有未写回的编辑，LRU 淘汰缓存时绝不删除；
-/// 2) 即使系统清掉了 `Caches` 目录，重新下载原图后仍可按指纹自动接回本机编辑参数。
-final class PinejayLocalEditMirror: @unchecked Sendable {
-    static var defaultDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RawLab/Pinejay/local-edits", isDirectory: true)
-    }
-
-    private let rootDirectory: URL
-    private let lock = NSLock()
-    private var editedIndex: [String: Set<String>] = [:] // libraryID -> fingerprints
-
-    init(directory: URL = PinejayLocalEditMirror.defaultDirectory) {
-        self.rootDirectory = directory
-        rebuildIndex()
-    }
-
-    private func fileURL(libraryID: String, fingerprint: String) -> URL {
-        let safeLib = Self.sanitize(libraryID)
-        let safeFP = Self.sanitize(fingerprint.lowercased())
-        return rootDirectory
-            .appendingPathComponent(safeLib, isDirectory: true)
-            .appendingPathComponent("\(safeFP).json")
-    }
-
-    private func rebuildIndex() {
-        let fm = FileManager.default
-        guard let libs = try? fm.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
-            return
-        }
-        var next: [String: Set<String>] = [:]
-        for libDir in libs {
-            guard (try? libDir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
-                  let files = try? fm.contentsOfDirectory(at: libDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-                continue
-            }
-            var fps = Set<String>()
-            for file in files where file.pathExtension == "json" {
-                fps.insert(file.deletingPathExtension().lastPathComponent.lowercased())
-            }
-            if !fps.isEmpty {
-                next[libDir.lastPathComponent] = fps
-            }
-        }
-        lock.withLock { editedIndex = next }
-    }
-
-    func hasEdit(libraryID: String, fingerprint: String) -> Bool {
-        let safeLib = Self.sanitize(libraryID)
-        let safeFP = Self.sanitize(fingerprint.lowercased())
-        return lock.withLock { editedIndex[safeLib]?.contains(safeFP) == true }
-    }
-
-    func protectedFingerprints(for libraryID: String) -> Set<String> {
-        let safeLib = Self.sanitize(libraryID)
-        return lock.withLock { editedIndex[safeLib] ?? [] }
-    }
-
-    func totalProtectedCount() -> Int {
-        lock.withLock { editedIndex.values.reduce(0) { $0 + $1.count } }
-    }
-
-    func save(_ state: PhotoEditState?, libraryID: String, fingerprint: String) {
-        let safeLib = Self.sanitize(libraryID)
-        let safeFP = Self.sanitize(fingerprint.lowercased())
-        let url = fileURL(libraryID: safeLib, fingerprint: safeFP)
-        let fm = FileManager.default
-        if let state {
-            do {
-                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.sortedKeys]
-                let data = try encoder.encode(state)
-                try data.write(to: url, options: .atomic)
-                _ = lock.withLock { editedIndex[safeLib, default: []].insert(safeFP) }
-            } catch {
-                // 镜像写入失败不影响主编辑流程，下一次通知会继续同步
-            }
-        } else {
-            try? fm.removeItem(at: url)
-            lock.withLock {
-                editedIndex[safeLib]?.remove(safeFP)
-                if editedIndex[safeLib]?.isEmpty == true {
-                    editedIndex.removeValue(forKey: safeLib)
-                }
-            }
-        }
-    }
-
-    func load(libraryID: String, fingerprint: String) -> PhotoEditState? {
-        let url = fileURL(libraryID: libraryID, fingerprint: fingerprint)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.userInfo[Adjustments.legacyFormatHintKey] = Adjustments.LegacyWireFlavor.mac
-        return try? decoder.decode(PhotoEditState.self, from: data)
-    }
-
-    /// 当原图重新下载（系统清理 Caches 或手动清理后）时，若本机 `edits.db` 中该路径暂无匹配记录，
-    /// 则按指纹将 `Application Support` 中镜像保存的编辑参数重新绑定到新的 `OriginalFileIdentity(cacheURL)`。
-    @discardableResult
-    func reconnectLocalEditIfNeeded(
-        libraryID: String,
-        fingerprint: String,
-        cacheURL: URL,
-        editStore: MacEditPersistence
-    ) -> Bool {
-        guard let mirrored = load(libraryID: libraryID, fingerprint: fingerprint) else { return false }
-        if (try? editStore.state(for: cacheURL)) != nil {
-            return false
-        }
-        do {
-            try editStore.save(cacheURL, state: mirrored)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    static func sanitize(_ raw: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let cleaned = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
-        let out = String(cleaned)
-        return out.isEmpty ? "default" : out
-    }
-}
-
 struct PinejayCacheStats: Equatable, Sendable {
     let totalBytes: Int64
     let fileCount: Int
@@ -143,7 +15,7 @@ struct PinejayCachedOriginal: Equatable, Sendable {
 
 /// 松鸦原图磁盘缓存（位于 `~/Library/Caches/RawLab/PinejayOriginals/<library_id>/<fingerprint>.<ext>`）：
 /// - 严格执行容量上限，按最久未访问（LRU）淘汰；
-/// - 正在打开编辑的照片和本机存在未写回编辑（`PinejayLocalEditMirror`）的照片永不淘汰；
+/// - 正在打开编辑的照片和 `PinejaySyncStore` 待发队列中尚未同步到松鸦的照片永不淘汰；
 /// - 支持预下载无缝升级为前台下载并共享进度，以及快速取消后干净重下续传；
 /// - 将无在途任务的残留 `.part` 半截文件计入体积并在清理/淘汰时回收。
 actor PinejayOriginalCache {
@@ -213,7 +85,7 @@ actor PinejayOriginalCache {
     }
 
     nonisolated let rootDirectory: URL
-    private let editMirror: PinejayLocalEditMirror
+    private let syncStore: PinejaySyncStore
     private var limitBytes: Int64
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
@@ -223,11 +95,11 @@ actor PinejayOriginalCache {
 
     init(
         directory: URL = PinejayOriginalCache.defaultDirectory,
-        editMirror: PinejayLocalEditMirror,
+        syncStore: PinejaySyncStore,
         limitBytes: Int64 = PinejayCacheLimitGB.gb10.bytes
     ) {
         self.rootDirectory = directory
-        self.editMirror = editMirror
+        self.syncStore = syncStore
         self.limitBytes = max(1, limitBytes)
         self.entries = Self.loadAndReconcileIndex(root: directory)
     }
@@ -250,10 +122,10 @@ actor PinejayOriginalCache {
     }
 
     nonisolated func cacheURL(libraryID: String, fingerprint: String, fileName: String) -> URL {
-        let safeLib = PinejayLocalEditMirror.sanitize(libraryID)
-        let safeFP = PinejayLocalEditMirror.sanitize(fingerprint.lowercased())
+        let safeLib = PinejaySyncStore.sanitize(libraryID)
+        let safeFP = PinejaySyncStore.sanitize(fingerprint.lowercased())
         let rawExt = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        let safeExt = PinejayLocalEditMirror.sanitize(rawExt.isEmpty ? "bin" : rawExt)
+        let safeExt = PinejaySyncStore.sanitize(rawExt.isEmpty ? "bin" : rawExt)
         return rootDirectory
             .appendingPathComponent(safeLib, isDirectory: true)
             .appendingPathComponent("\(safeFP).\(safeExt)")
@@ -264,9 +136,9 @@ actor PinejayOriginalCache {
             return cacheURL(libraryID: libraryID, fingerprint: knownFingerprint, fileName: file.name)
                 .appendingPathExtension("part")
         }
-        let safeLib = PinejayLocalEditMirror.sanitize(libraryID)
+        let safeLib = PinejaySyncStore.sanitize(libraryID)
         let rawExt = URL(fileURLWithPath: file.name).pathExtension.lowercased()
-        let safeExt = PinejayLocalEditMirror.sanitize(rawExt.isEmpty ? "bin" : rawExt)
+        let safeExt = PinejaySyncStore.sanitize(rawExt.isEmpty ? "bin" : rawExt)
         return rootDirectory
             .appendingPathComponent(safeLib, isDirectory: true)
             .appendingPathComponent(".pending_file_\(file.id).\(safeExt).part")
@@ -551,7 +423,7 @@ actor PinejayOriginalCache {
         if activeKeys.contains(key) { return true }
         if fallbackProtectedKeys.contains(key) { return true }
         if inFlight[key] != nil { return true }
-        return editMirror.hasEdit(libraryID: entry.libraryID, fingerprint: entry.fingerprint)
+        return syncStore.hasPendingUpload(libraryID: entry.libraryID, fingerprint: entry.fingerprint)
     }
 
     private func touch(libraryID: String, fingerprint: String, url: URL) {
@@ -635,7 +507,7 @@ actor PinejayOriginalCache {
     }
 
     private static func entryKey(libraryID: String, fingerprint: String) -> String {
-        "\(PinejayLocalEditMirror.sanitize(libraryID))/\(PinejayLocalEditMirror.sanitize(fingerprint.lowercased()))"
+        "\(PinejaySyncStore.sanitize(libraryID))/\(PinejaySyncStore.sanitize(fingerprint.lowercased()))"
     }
 
     private static func relativePath(of url: URL, under root: URL) -> String {

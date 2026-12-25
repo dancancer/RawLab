@@ -1,0 +1,405 @@
+import Foundation
+import RawLabKit
+
+extension PinejayLibraryController {
+
+    // MARK: - 点开照片、拉取最新编辑、previous 与松鸦冲突快照
+
+    func openPhoto(_ item: PinejayPhotoItem, in model: EditorModel) {
+        guard !model.exporting, !model.isAgentTakeoverLocked else { return }
+        attach(to: model)
+        if let prev = model.activeRemotePhoto {
+            syncCoordinator.flushDebounce(for: prev.libraryID, fingerprint: prev.fingerprint)
+        }
+        cancelActiveDownload()
+        cancelPrefetch(exceptPhotoID: item.id)
+        openError = nil
+
+        if !item.available {
+            openError = PinejayAPIError.folderOffline.localizedDescription
+            return
+        }
+        let libraryID = connection.libraryID
+        guard !libraryID.isEmpty else {
+            openError = PinejayAPIError.unauthorized.localizedDescription
+            return
+        }
+        let token = UUID()
+        activeOpenToken = token
+        activeOpenTask = Task { @MainActor [weak self, weak model] in
+            guard let self, let model else { return }
+            await self.performOpenPhoto(item, token: token, libraryID: libraryID, in: model)
+        }
+    }
+
+    func performOpenPhoto(
+        _ item: PinejayPhotoItem,
+        token: UUID,
+        libraryID: String,
+        in model: EditorModel
+    ) async {
+        do {
+            let detail = try await fetchDetailCached(photoID: item.id)
+            guard activeOpenToken == token, !Task.isCancelled else { return }
+            guard detail.available else { throw PinejayAPIError.folderOffline }
+            guard let targetFile = detail.preferredFile() else { throw PinejayAPIError.noSupportedFile }
+
+            let knownFP = (targetFile.fingerprint?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+                $0.isEmpty ? nil : $0.lowercased()
+            }
+            let isAlreadyCached: Bool
+            if let knownFP {
+                isAlreadyCached = (await originalCache.cachedURLIfPresent(
+                    libraryID: libraryID,
+                    fingerprint: knownFP,
+                    fileName: targetFile.name
+                )) != nil
+            } else {
+                isAlreadyCached = false
+            }
+            if !isAlreadyCached {
+                downloading = PinejayDownloadProgress(photoID: item.id, fileName: targetFile.name, receivedBytes: 0, totalBytes: targetFile.size)
+            }
+
+            let cached = try await originalCache.ensureCached(
+                libraryID: libraryID, file: targetFile, client: client, isPrefetch: false,
+                onProgress: { [weak self] received, total in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeOpenToken == token else { return }
+                        self.downloading = PinejayDownloadProgress(photoID: item.id, fileName: targetFile.name, receivedBytes: received, totalBytes: total)
+                    }
+                }
+            )
+            guard activeOpenToken == token, !Task.isCancelled else { return }
+            downloading = nil
+
+            let (readOnlyReason, prevPrompt, shouldFlushOutbox) = await prepareLocalEditsBeforeOpen(
+                libraryID: libraryID, item: item, file: targetFile, cached: cached, in: model
+            )
+            guard activeOpenToken == token, !Task.isCancelled else { return }
+
+            pendingPreviousPrompt = prevPrompt
+            model.remoteReadOnlyReason = readOnlyReason
+            if let readOnlyReason {
+                noticeBanner = PinejaySyncNoticeBanner(fingerprint: cached.fingerprint, kind: .readOnlyUnsupported, message: readOnlyReason)
+            } else if noticeBanner?.fingerprint != cached.fingerprint {
+                noticeBanner = nil
+            }
+            remoteSnapshots = []
+
+            let activePhoto = ActivePinejayPhoto(
+                libraryID: libraryID, photoID: item.id, fileID: targetFile.id, fileName: targetFile.name,
+                fileKind: targetFile.kind, fileSize: targetFile.size, fingerprint: cached.fingerprint,
+                downloadURL: targetFile.downloadURL, cacheURL: cached.url
+            )
+            pathRegistry.register(url: cached.url, libraryID: libraryID, fingerprint: cached.fingerprint, photoID: item.id)
+            pathRegistry.setActive(libraryID: libraryID, fingerprint: cached.fingerprint, photoID: item.id)
+            await originalCache.setActive(libraryID: libraryID, fingerprint: cached.fingerprint)
+            model.openPinejayPhoto(activePhoto)
+            await refreshCacheStats()
+            if shouldFlushOutbox {
+                Task { await self.syncCoordinator.uploadOutboxEntry(libraryID: libraryID, fingerprint: cached.fingerprint) }
+            }
+            scheduleAdjacentPrefetch(aroundPhotoID: item.id)
+        } catch is CancellationError {
+            if activeOpenToken == token { downloading = nil }
+        } catch {
+            detailCache.removeValue(forKey: item.id)
+            if activeOpenToken == token {
+                downloading = nil
+                openError = error.localizedDescription
+            }
+        }
+    }
+
+    private func prepareLocalEditsBeforeOpen(
+        libraryID: String,
+        item: PinejayPhotoItem,
+        file: PinejayPhotoFile,
+        cached: PinejayCachedOriginal,
+        in model: EditorModel
+    ) async -> (readOnlyReason: String?, previousPrompt: PinejayPendingPreviousPrompt?, shouldFlushOutbox: Bool) {
+        let fp = cached.fingerprint
+        let hasOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) != nil
+        var remoteResp: PinejayFileEditResponse?
+        if connection.isConnected {
+            remoteResp = try? await client.fetchFileEdit(fileID: file.id)
+        }
+
+        if let remoteResp {
+            let (knownEpoch, _) = syncStore.syncCursor(for: libraryID)
+            let remoteRec = remoteResp.asRemoteRecord(resolvedFingerprint: fp)
+            if let knownEpoch, knownEpoch != remoteResp.epoch {
+                Task { await self.syncCoordinator.pullChanges(libraryID: libraryID) }
+            } else {
+                syncStore.recordRemoteEdit(libraryID: libraryID, record: remoteRec)
+                syncRevision &+= 1
+            }
+
+            if hasOutbox {
+                if let editStore = model.editStore {
+                    pathRegistry.withSuppressedNotifications(for: cached.url) {
+                        _ = syncStore.reconnectLocalEditIfNeeded(libraryID: libraryID, fingerprint: fp, cacheURL: cached.url, editStore: editStore)
+                    }
+                }
+                return (nil, nil, true)
+            }
+
+            if remoteResp.version > 0 {
+                if remoteResp.cleared {
+                    writeSuppressedEdit(nil, to: cached.url, in: model)
+                    return (nil, nil, false)
+                }
+                if let stateJSON = remoteResp.stateJSON {
+                    switch PinejayEditCodec.decodeStateJSON(stateJSON, unknownSlicesJSON: remoteResp.unknownSlicesJSON) {
+                    case .decoded(let state):
+                        writeSuppressedEdit(state, to: cached.url, in: model)
+                        return (nil, nil, false)
+                    case .unsupportedReadOnly(let reason):
+                        writeSuppressedEdit(nil, to: cached.url, in: model)
+                        return (reason, nil, false)
+                    }
+                }
+            } else if !remoteResp.cleared, let prev = remoteResp.previous {
+                let prompt = PinejayPendingPreviousPrompt(
+                    libraryID: libraryID, photoID: item.id, fileID: file.id, fileName: file.name,
+                    fingerprint: fp, epoch: remoteResp.epoch, previous: prev
+                )
+                return (nil, prompt, false)
+            }
+            return (nil, nil, false)
+        }
+
+        // 离线回退：使用本机 syncStore 保存的最后一份编辑（outbox 优先，其次 remoteEdits）
+        if let snap = syncStore.localSnapshotForReopen(libraryID: libraryID, fingerprint: fp) {
+            if snap.cleared {
+                writeSuppressedEdit(nil, to: cached.url, in: model)
+            } else if let stateJSON = snap.stateJSON {
+                switch PinejayEditCodec.decodeStateJSON(stateJSON, unknownSlicesJSON: snap.unknownSlicesJSON) {
+                case .decoded(let state):
+                    writeSuppressedEdit(state, to: cached.url, in: model)
+                case .unsupportedReadOnly(let reason):
+                    return (reason, nil, false)
+                }
+            }
+        }
+        return (nil, nil, hasOutbox)
+    }
+
+    func writeSuppressedEdit(_ state: PhotoEditState?, to cacheURL: URL, in model: EditorModel) {
+        guard let editStore = model.editStore else { return }
+        pathRegistry.withSuppressedNotifications(for: cacheURL) {
+            if let state {
+                try? editStore.save(cacheURL, state: state)
+            } else {
+                _ = try? editStore.resetToUnmodified(cacheURL)
+            }
+        }
+    }
+
+    func applyIncomingRemoteEditIfOpen(
+        libraryID: String,
+        fingerprint: String,
+        record: PinejayRemoteEditRecord
+    ) {
+        guard let model = attachedModel,
+              let active = model.activeRemotePhoto,
+              active.libraryID == libraryID,
+              active.fingerprint == fingerprint.lowercased(),
+              let cacheURL = model.file,
+              let editStore = model.editStore else {
+            return
+        }
+        // 不打断正在拖动的滑块或未保存几何草稿
+        guard !model.hasUnsavedManualDraft else { return }
+
+        if record.cleared || record.stateJSON == nil {
+            model.remoteReadOnlyReason = nil
+            writeSuppressedEdit(nil, to: cacheURL, in: model)
+            if let diskRecord = try? editStore.readState(for: cacheURL) {
+                model.applyRemoteSyncedRecord(diskRecord)
+            }
+            return
+        }
+        guard let stateJSON = record.stateJSON else { return }
+        switch PinejayEditCodec.decodeStateJSON(stateJSON, unknownSlicesJSON: record.unknownSlicesJSON) {
+        case .decoded(let state):
+            model.remoteReadOnlyReason = nil
+            writeSuppressedEdit(state, to: cacheURL, in: model)
+            if let diskRecord = try? editStore.readState(for: cacheURL) {
+                model.applyRemoteSyncedRecord(diskRecord)
+            }
+        case .unsupportedReadOnly(let reason):
+            model.remoteReadOnlyReason = reason
+            noticeBanner = PinejaySyncNoticeBanner(fingerprint: fingerprint, kind: .readOnlyUnsupported, message: reason)
+        }
+    }
+
+    // MARK: - previous 操作与松鸦冲突快照
+
+    func acceptPendingPreviousEdit(in model: EditorModel) async {
+        guard let prompt = pendingPreviousPrompt,
+              let active = model.activeRemotePhoto,
+              active.fingerprint == prompt.fingerprint,
+              let cacheURL = model.file,
+              let editStore = model.editStore else { return }
+
+        switch PinejayEditCodec.decodeStateJSON(prompt.previous.stateJSON, unknownSlicesJSON: prompt.previous.unknownSlicesJSON) {
+        case .unsupportedReadOnly(let reason):
+            model.remoteReadOnlyReason = reason
+            noticeBanner = PinejaySyncNoticeBanner(fingerprint: prompt.fingerprint, kind: .readOnlyUnsupported, message: reason)
+            pendingPreviousPrompt = nil
+            return
+        case .decoded(let state):
+            pendingPreviousPrompt = nil
+            writeSuppressedEdit(state, to: cacheURL, in: model)
+            if let diskRecord = try? editStore.readState(for: cacheURL) {
+                model.applyRemoteSyncedRecord(diskRecord)
+            }
+            do {
+                _ = try await syncCoordinator.acceptPreviousEdit(prompt)
+            } catch {
+                _ = syncStore.enqueueOutbox(
+                    libraryID: prompt.libraryID,
+                    fingerprint: prompt.fingerprint,
+                    op: .put,
+                    stateJSON: prompt.previous.stateJSON,
+                    unknownSlicesJSON: prompt.previous.unknownSlicesJSON,
+                    summary: prompt.previous.summary,
+                    photoID: prompt.photoID
+                )
+                syncFooterState = syncCoordinator.footerState()
+                syncRevision &+= 1
+            }
+        }
+    }
+
+    func dismissPendingPreviousEdit() async {
+        guard let prompt = pendingPreviousPrompt else { return }
+        pendingPreviousPrompt = nil
+        do {
+            _ = try await syncCoordinator.dismissPreviousEdit(prompt)
+        } catch {
+            _ = syncStore.enqueueOutbox(
+                libraryID: prompt.libraryID,
+                fingerprint: prompt.fingerprint,
+                op: .delete,
+                stateJSON: nil,
+                unknownSlicesJSON: nil,
+                summary: nil,
+                photoID: prompt.photoID
+            )
+            syncFooterState = syncCoordinator.footerState()
+            syncRevision &+= 1
+        }
+    }
+
+    func reloadRemoteSnapshots(for model: EditorModel) async {
+        guard connection.isConnected, let active = model.activeRemotePhoto else {
+            remoteSnapshots = []
+            remoteSnapshotsError = nil
+            return
+        }
+        loadingRemoteSnapshots = true
+        remoteSnapshotsError = nil
+        do {
+            remoteSnapshots = try await syncCoordinator.listRemoteSnapshots(fingerprint: active.fingerprint)
+            loadingRemoteSnapshots = false
+        } catch {
+            loadingRemoteSnapshots = false
+            remoteSnapshotsError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func restoreRemoteSnapshot(_ meta: PinejayRemoteSnapshotMeta, in model: EditorModel) async -> Bool {
+        guard let active = model.activeRemotePhoto,
+              let cacheURL = model.file,
+              let editStore = model.editStore else { return false }
+        do {
+            let detail = try await syncCoordinator.fetchRemoteSnapshot(fingerprint: active.fingerprint, snapshotID: meta.id)
+            switch PinejayEditCodec.decodeStateJSON(detail.stateJSON, unknownSlicesJSON: detail.unknownSlicesJSON) {
+            case .unsupportedReadOnly(let reason):
+                model.remoteReadOnlyReason = reason
+                noticeBanner = PinejaySyncNoticeBanner(fingerprint: active.fingerprint, kind: .readOnlyUnsupported, message: reason)
+                return false
+            case .decoded(let state):
+                model.remoteReadOnlyReason = nil
+                writeSuppressedEdit(state, to: cacheURL, in: model)
+                if let diskRecord = try? editStore.readState(for: cacheURL) {
+                    model.applyRemoteSyncedRecord(diskRecord)
+                }
+                _ = syncStore.enqueueOutbox(
+                    libraryID: active.libraryID,
+                    fingerprint: active.fingerprint,
+                    op: .put,
+                    stateJSON: detail.stateJSON,
+                    unknownSlicesJSON: detail.unknownSlicesJSON,
+                    summary: detail.summary ?? PinejayEditCodec.extractSummary(from: state, lookDisplayName: resolveLookDisplayName(for: state)),
+                    photoID: active.photoID
+                )
+                syncFooterState = syncCoordinator.footerState()
+                syncRevision &+= 1
+                syncCoordinator.scheduleDebouncedUpload(libraryID: active.libraryID, fingerprint: active.fingerprint)
+                return true
+            }
+        } catch {
+            remoteSnapshotsError = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - 取消、翻页、预取
+
+    func cancelActiveDownload() {
+        activeOpenToken = UUID()
+        activeOpenTask?.cancel()
+        activeOpenTask = nil
+        downloading = nil
+    }
+
+    func cancelPrefetch(exceptPhotoID keepPhotoID: Int? = nil) {
+        if let keepPhotoID, prefetchingPhotoID == keepPhotoID { return }
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchingPhotoID = nil
+    }
+
+    @discardableResult
+    func stepPhoto(delta: Int, in model: EditorModel) -> Bool {
+        guard let currentID = model.activeRemotePhoto?.photoID else { return false }
+        guard let idx = photos.firstIndex(where: { $0.id == currentID }) else { return false }
+        let targetIdx = idx + delta
+        guard photos.indices.contains(targetIdx) else { return false }
+        loadMorePhotosIfNeeded(currentIndex: targetIdx)
+        openPhoto(photos[targetIdx], in: model)
+        return true
+    }
+
+    func scheduleAdjacentPrefetch(aroundPhotoID photoID: Int) {
+        cancelPrefetch()
+        let libraryID = connection.libraryID
+        guard !libraryID.isEmpty, let idx = photos.firstIndex(where: { $0.id == photoID }) else { return }
+        var neighbors: [PinejayPhotoItem] = []
+        if idx + 1 < photos.count, photos[idx + 1].available { neighbors.append(photos[idx + 1]) }
+        if idx - 1 >= 0, photos[idx - 1].available { neighbors.append(photos[idx - 1]) }
+        guard !neighbors.isEmpty else { return }
+
+        prefetchTask = Task(priority: .background) { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            for neighbor in neighbors {
+                guard !Task.isCancelled else { return }
+                if await self.originalCache.isForegroundBusy() { return }
+                await MainActor.run { self.prefetchingPhotoID = neighbor.id }
+                do {
+                    let detail = try await self.fetchDetailCached(photoID: neighbor.id)
+                    guard !Task.isCancelled, detail.available, let file = detail.preferredFile() else { continue }
+                    _ = try await self.originalCache.ensureCached(libraryID: libraryID, file: file, client: self.client, isPrefetch: true)
+                } catch {}
+            }
+            await MainActor.run { self.prefetchingPhotoID = nil }
+            await self.refreshCacheStats()
+        }
+    }
+}

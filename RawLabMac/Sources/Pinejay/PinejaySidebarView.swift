@@ -49,6 +49,7 @@ struct PinejaySidebarView: View {
 
     @State private var urlInput = ""
     @State private var passwordInput = ""
+    @State private var confirmingDisconnect = false
 
     var body: some View {
         let _ = localizationLocale
@@ -59,27 +60,70 @@ struct PinejaySidebarView: View {
                 connectedBody
             }
             Divider()
-            HStack(spacing: 5) {
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 10))
-                Text(L10n.text("修改暂时只保存在这台 Mac 上"))
-                    .font(.system(size: 10))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .accessibilityIdentifier("pinejay.localOnlyNotice")
+            syncFooterBar
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             if urlInput.isEmpty { urlInput = pinejay.connection.serverURLString }
             pinejay.ensureLoadedIfConnected()
         }
+        .alert(L10n.text("还有修改未同步"), isPresented: $confirmingDisconnect) {
+            Button(L10n.text("仍然断开"), role: .destructive) {
+                pinejay.disconnect(clearingRemoteSelectionIn: model)
+                passwordInput = ""
+            }
+            Button(L10n.text("取消"), role: .cancel) {}
+        } message: {
+            Text(L10n.format(
+                "还有 %@ 张照片的修改还没同步到松鸦，断开后会留在这台 Mac 上，下次重连同一个松鸦时会继续发送。",
+                String(pinejay.pendingSyncCount)
+            ))
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace.pinejay")
+    }
+
+    @ViewBuilder
+    private var syncFooterBar: some View {
+        HStack(spacing: 5) {
+            switch pinejay.syncFooterState {
+            case .synced:
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Text(L10n.text("已同步"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            case .pending(let count):
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.yellow)
+                Text(L10n.format("%@ 张等待同步", String(count)))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            case .failed(_, _):
+                Button {
+                    pinejay.retrySyncNow()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10))
+                        Text(L10n.text("同步失败，点这里重试"))
+                            .font(.system(size: 10))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.yellow)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pinejay.sync.retry")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("pinejay.syncFooter")
     }
 
     private var connectPanel: some View {
@@ -139,8 +183,12 @@ struct PinejaySidebarView: View {
 
                 if pinejay.connection.hasSavedConnection {
                     Button(L10n.text("断开此连接"), role: .destructive) {
-                        pinejay.disconnect(clearingRemoteSelectionIn: model)
-                        passwordInput = ""
+                        if pinejay.pendingSyncCount > 0 {
+                            confirmingDisconnect = true
+                        } else {
+                            pinejay.disconnect(clearingRemoteSelectionIn: model)
+                            passwordInput = ""
+                        }
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)

@@ -8,6 +8,7 @@
 "%@ · 独立外观" = "%@ · Independent Look";
 "%@ 张" = "%@ photos";
 "%@ 张照片" = "Photos: %@";
+"%@ 张等待同步" = "%@ pending sync";
 "%@ 至 %@" = "%@ to %@";
 "%@ 至 %@ %@" = "%@ to %@ %@";
 "%@数值" = "%@ Value";
@@ -221,9 +222,11 @@
 "仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Only standard vignette style (Style 1) is supported; this style setting was skipped.";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Only for rendered photos with the matching base style. Cannot be applied directly to RAW.";
 "仅用于本次导出，保留各照片原有调整" = "For This Export Only; Each Photo’s Existing Adjustments Are Preserved";
+"仍然断开" = "Disconnect Anyway";
 "仍需假设：%@" = "Assumptions remain: %@";
 "从侧栏移除此目录" = "Remove Folder from Sidebar";
 "从列表移除" = "Remove from list";
+"从原图开始" = "Start Fresh";
 "从照片库选择" = "Choose from photo library";
 "令牌将存放在 macOS 钥匙串，密码不落盘。" = "The access token is stored in the macOS Keychain; your password is never saved.";
 "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。" = "Your token has expired or been revoked. Re-enter your password to reconnect; local edits cached on this Mac are preserved.";
@@ -362,6 +365,7 @@
 "删除已下载模型" = "Remove Downloaded Models";
 "删除控制点" = "Delete point";
 "删除预设？" = "Delete Preset?";
+"刷新松鸦上的旧版本" = "Refresh previous versions on Pinejay";
 "刷新松鸦图库" = "Refresh Pinejay Library";
 "前往下载 %@" = "Download %@";
 "加入选片集合" = "Add to Photo Selection";
@@ -388,6 +392,7 @@
 "原始照片已变化，请重新导入。" = "The original photo has changed. Import it again.";
 "原始预览" = "Original preview";
 "原尺寸" = "Original size";
+"原文件被别的软件改过，要不要沿用之前的修图？" = "The original file was modified by another app. Keep your previous edits?";
 "去噪优先" = "Noise Reduction Priority";
 "去朦胧" = "Dehaze";
 "去灰提升局部反差，保持高光与阴影细节平衡" = "Reduce haze and lift micro-contrast while keeping highlights and shadows balanced";
@@ -432,6 +437,7 @@
 "同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
 "同名预设已存在，请使用其他名称。" = "A preset with this name already exists. Use another name.";
 "同步历史…" = "Sync history…";
+"同步失败，点这里重试" = "Sync failed — click to retry";
 "同步所选照片" = "Sync selected photos";
 "同步调整范围" = "Adjustments to sync";
 "后段" = "Post-Look";
@@ -620,6 +626,7 @@
 "已匹配镜头" = "Lens Matched";
 "已单步撤销" = "Reverted in one step";
 "已取消下载 AI 降噪模型。" = "AI denoise model download cancelled.";
+"已同步" = "Synced";
 "已启用" = "Enabled";
 "已回退，保留旧版本。" = "Restored. The previous version will be retained.";
 "已复制" = "Copied";
@@ -731,6 +738,7 @@
 "快照操作失败，请重试。" = "Snapshot operation failed. Please try again.";
 "快照数据无效。" = "Invalid snapshot payload.";
 "性能与 AI" = "Performance & AI";
+"恢复" = "Restore";
 "恢复到接管前" = "Restore before agent edit";
 "恢复当前照片的全部调整，不改写原始照片。" = "Reset all adjustments for the current photo. The original photo will not be modified.";
 "恢复更新前的数据" = "Restore data from before the update";
@@ -1037,6 +1045,10 @@
 "来源有未完成的调整，请先应用或放弃。" = "Apply or discard unfinished source adjustments first.";
 "来源：%@" = "Source: %@";
 "来源：%@ · %@ 项调整" = "Source: %@ · %@ adjustments";
+"松鸦上也有改动，已保留你的修改，旧版本已存进快照。" = "Pinejay also had changes. Your edits were kept, and the older version was saved as a snapshot.";
+"松鸦上暂无冲突旧版本。" = "No previous conflict versions on Pinejay.";
+"松鸦上有更新的修改，已换成松鸦版本，你刚才的修改已存进快照。" = "Pinejay had newer edits and is now active. Your recent edits were saved as a snapshot.";
+"松鸦上的旧版本" = "Previous Versions on Pinejay";
 "松鸦中暂无照片文件夹" = "No photo folders in Pinejay";
 "松鸦原图缓存" = "Pinejay Original Cache";
 "松鸦图库" = "Pinejay Library";
@@ -1200,6 +1212,7 @@
 "没有更深层子文件夹" = "No deeper subfolders";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
+"沿用" = "Keep Edits";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
 "洋红色" = "Magentas";
@@ -1264,6 +1277,7 @@
 "照片设置已变化，请重新选择主体。" = "The photo settings changed. Select the subject again.";
 "照片设置已变化，请重新选择物体。" = "The photo settings changed. Select the object again.";
 "版本 %@" = "Version %@";
+"版本 %@ · %@" = "Version %@ · %@";
 "物体" = "Object";
 "物体轮廓太复杂，蒙版超出大小上限。" = "The object outline is too complex and the mask exceeds the size limit.";
 "物理柔光镜" = "Optical Diffusion";
@@ -1605,14 +1619,19 @@
 "边缘边界" = "Edge Handling";
 "边角半径补偿" = "Corner Radius Boost";
 "达到上限时优先清理最久未访问的原图；正在查看以及本机已有编辑的原图不会被删除。即使系统清空缓存，重新下载后也会按指纹接回本机编辑。" = "When the limit is reached, the least recently used originals are removed first. The photo currently open and any photos with local edits are never deleted. Even if macOS clears Caches, local edits reconnect by content fingerprint after re-downloading.";
+"达到上限时优先清理最久未访问的原图；正在查看以及等待同步到松鸦的原图不会被删除。" = "When the limit is reached, the least recently used originals are removed first. The photo currently open and originals awaiting sync to Pinejay are never deleted.";
 "过饱和" = "Oversat";
 "过饱和熔断热力图" = "Oversaturation Heatmap";
 "近似基础 · 未验证" = "Approximate base · Unverified";
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Still not right? Draw a new box, or step back to the start and click the object.";
+"还有 %@ 张照片的修改还没同步到松鸦，断开后会留在这台 Mac 上，下次重连同一个松鸦时会继续发送。" = "%@ photos still have edits not yet synced to Pinejay. They will stay on this Mac and upload automatically when you reconnect to the same library.";
+"还有修改未同步" = "Unsynced Edits Remaining";
 "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。" = "This folder is currently offline. Thumbnails remain visible, but original files cannot be downloaded for editing.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
+"这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "This edit contains data unrecognized by this version and was opened read-only so the original record is not overwritten.";
+"这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "This edit was created by a newer version of RawLab with required features not supported here, and was opened read-only.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
 "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。" = "This photo changed on disk and Pinejay has not re-indexed it yet. Please try again shortly.";
 "这张照片没有可供下载的原文件。" = "No downloadable original file is available for this photo.";

@@ -8,6 +8,7 @@
 "%@ · 独立外观" = "%@ · Aspecto independiente";
 "%@ 张" = "%@ fotos";
 "%@ 张照片" = "Fotos: %@";
+"%@ 张等待同步" = "%@ pendientes de sincronizar";
 "%@ 至 %@" = "%@ a %@";
 "%@ 至 %@ %@" = "%@ a %@ %@";
 "%@数值" = "Valor de %@";
@@ -221,9 +222,11 @@
 "仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Solo se admite el estilo de viñeta estándar (Style 1); este ajuste se ha omitido.";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Solo para fotos reveladas con el estilo base adecuado. No se aplica directamente a RAW.";
 "仅用于本次导出，保留各照片原有调整" = "Solo para esta exportación; se conservan los ajustes existentes de cada foto";
+"仍然断开" = "Desconectar de todos modos";
 "仍需假设：%@" = "Aún hay hipótesis: %@";
 "从侧栏移除此目录" = "Quitar esta carpeta de la barra lateral";
 "从列表移除" = "Eliminar de la lista";
+"从原图开始" = "Empezar desde el original";
 "从照片库选择" = "Elegir de la biblioteca de fotos";
 "令牌将存放在 macOS 钥匙串，密码不落盘。" = "El token de acceso se guarda en el Llavero de macOS; la contraseña nunca se almacena.";
 "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。" = "Tu token ha caducado o fue revocado. Vuelve a introducir la contraseña para reconectar; los ajustes guardados en este Mac no se perderán.";
@@ -362,6 +365,7 @@
 "删除已下载模型" = "Eliminar modelos descargados";
 "删除控制点" = "Eliminar punto";
 "删除预设？" = "¿Eliminar el ajuste?";
+"刷新松鸦上的旧版本" = "Actualizar versiones anteriores en Pinejay";
 "刷新松鸦图库" = "Actualizar biblioteca de Pinejay";
 "前往下载 %@" = "Descargar %@";
 "加入选片集合" = "Añadir a la selección";
@@ -388,6 +392,7 @@
 "原始照片已变化，请重新导入。" = "La foto original ha cambiado. Impórtala de nuevo.";
 "原始预览" = "Vista previa original";
 "原尺寸" = "Tamaño original";
+"原文件被别的软件改过，要不要沿用之前的修图？" = "Otra aplicación modificó el archivo original. ¿Quieres reutilizar tus ajustes anteriores?";
 "去噪优先" = "Prioridad a la reducción de ruido";
 "去朦胧" = "Borrar neblina";
 "去灰提升局部反差，保持高光与阴影细节平衡" = "Reducir neblina y elevar el microcontraste equilibrando luces y sombras";
@@ -432,6 +437,7 @@
 "同名快照已存在，请使用其他名称。" = "Ya existe una instantánea con ese nombre. Usa otro nombre.";
 "同名预设已存在，请使用其他名称。" = "Ya existe un ajuste con este nombre. Usa otro nombre.";
 "同步历史…" = "Historial de sincronización…";
+"同步失败，点这里重试" = "Error de sincronización: haz clic para reintentar";
 "同步所选照片" = "Sincronizar fotos seleccionadas";
 "同步调整范围" = "Ajustes que sincronizar";
 "后段" = "Posterior";
@@ -620,6 +626,7 @@
 "已匹配镜头" = "Lente identificada";
 "已单步撤销" = "Deshecho en un paso";
 "已取消下载 AI 降噪模型。" = "Descarga de modelos de reducción de ruido por IA cancelada.";
+"已同步" = "Sincronizado";
 "已启用" = "Activado";
 "已回退，保留旧版本。" = "Restaurado. Se mantendrá la versión anterior.";
 "已复制" = "Copiada";
@@ -731,6 +738,7 @@
 "快照操作失败，请重试。" = "Error en la operación de instantánea. Inténtalo de nuevo.";
 "快照数据无效。" = "Datos de instantánea no válidos.";
 "性能与 AI" = "Rendimiento e IA";
+"恢复" = "Restaurar";
 "恢复到接管前" = "Restaurar antes de la edición";
 "恢复当前照片的全部调整，不改写原始照片。" = "Restablece todos los ajustes de la foto actual. La foto original no se modificará.";
 "恢复更新前的数据" = "Restaurar los datos anteriores a la actualización";
@@ -1037,6 +1045,10 @@
 "来源有未完成的调整，请先应用或放弃。" = "Primero aplica o descarta los ajustes pendientes del origen.";
 "来源：%@" = "Origen: %@";
 "来源：%@ · %@ 项调整" = "Origen: %@ · %@ ajustes";
+"松鸦上也有改动，已保留你的修改，旧版本已存进快照。" = "También había cambios en Pinejay. Se conservaron tus ajustes y la versión anterior se guardó como instantánea.";
+"松鸦上暂无冲突旧版本。" = "No hay versiones anteriores de conflicto en Pinejay.";
+"松鸦上有更新的修改，已换成松鸦版本，你刚才的修改已存进快照。" = "Había cambios más recientes en Pinejay y se han aplicado. Tus ajustes recientes se guardaron como instantánea.";
+"松鸦上的旧版本" = "Versiones anteriores en Pinejay";
 "松鸦中暂无照片文件夹" = "No hay carpetas de fotos en Pinejay";
 "松鸦原图缓存" = "Caché de originales de Pinejay";
 "松鸦图库" = "Biblioteca Pinejay";
@@ -1200,6 +1212,7 @@
 "没有更深层子文件夹" = "No hay más subcarpetas";
 "没有被忽略或不支持的项。" = "No hay elementos omitidos ni no compatibles.";
 "油润复古 · 城市胶片" = "Vintage cálido · película urbana";
+"沿用" = "Reutilizar";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
 "洋红色" = "Magentas";
@@ -1264,6 +1277,7 @@
 "照片设置已变化，请重新选择主体。" = "Los ajustes de la foto han cambiado. Vuelve a seleccionar el sujeto.";
 "照片设置已变化，请重新选择物体。" = "Los ajustes de la foto han cambiado. Vuelve a seleccionar el objeto.";
 "版本 %@" = "Versión %@";
+"版本 %@ · %@" = "Versión %@ · %@";
 "物体" = "Objeto";
 "物体轮廓太复杂，蒙版超出大小上限。" = "El contorno del objeto es demasiado complejo y la máscara supera el tamaño máximo.";
 "物理柔光镜" = "Difusión óptica";
@@ -1605,14 +1619,19 @@
 "边缘边界" = "Tratamiento de bordes";
 "边角半径补偿" = "Refuerzo de radio en esquinas";
 "达到上限时优先清理最久未访问的原图；正在查看以及本机已有编辑的原图不会被删除。即使系统清空缓存，重新下载后也会按指纹接回本机编辑。" = "Al alcanzar el límite se eliminan primero los originales menos usados recientemente. La foto abierta actualmente y las que tienen ediciones locales nunca se borran. Incluso si macOS vacía Caches, las ediciones locales se reconectan por huella digital al volver a descargar.";
+"达到上限时优先清理最久未访问的原图；正在查看以及等待同步到松鸦的原图不会被删除。" = "Al alcanzar el límite se eliminan primero los originales menos usados recientemente. La foto abierta y los originales pendientes de sincronizar con Pinejay nunca se borran.";
 "过饱和" = "Saturación";
 "过饱和熔断热力图" = "Mapa térmico de sobresaturación";
 "近似基础 · 未验证" = "Base aproximada · Sin verificar";
 "返回调整后" = "Volver a después";
 "返回选片集合" = "Volver a la colección de fotos";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "¿Sigue sin quedar bien? Dibuja otro recuadro, o vuelve al principio y haz clic en el objeto.";
+"还有 %@ 张照片的修改还没同步到松鸦，断开后会留在这台 Mac 上，下次重连同一个松鸦时会继续发送。" = "%@ fotos aún tienen ajustes sin sincronizar con Pinejay. Se conservarán en este Mac y se enviarán al reconectar con la misma biblioteca.";
+"还有修改未同步" = "Cambios pendientes de sincronizar";
 "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。" = "Esta carpeta está sin conexión. Puedes ver las miniaturas, pero no descargar los originales para editar.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Estos cambios aún no se han aplicado. Aplícalos y sal, descártalos o sigue editando.";
+"这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "Esta edición contiene datos no reconocidos por esta versión y se abrió en modo de solo lectura para no sobrescribir el registro original.";
+"这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "Esta edición fue creada por una versión más reciente de RawLab con funciones obligatorias no compatibles aquí y se abrió en solo lectura.";
 "这台 Mac 不支持选择主体。" = "Este Mac no admite la selección de sujeto.";
 "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。" = "Esta foto cambió en disco y Pinejay aún no la ha reindexado. Inténtalo de nuevo en unos momentos.";
 "这张照片没有可供下载的原文件。" = "No hay ningún archivo original descargable para esta foto.";

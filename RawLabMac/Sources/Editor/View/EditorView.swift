@@ -175,7 +175,7 @@ struct EditorView: View {
         .onAppear { pinejay.attach(to: model) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             photoPreviews.refresh()
-            model.markAgentWindowActive()
+            model.markAgentWindowActive(); pinejay.handleAppDidBecomeActive()
         }
         .modifier(AgentModalsViewModifier(controller: model.agentController))
         .modifier(CompletedEditPreviewObserver(model: model, previews: photoPreviews))
@@ -426,7 +426,7 @@ struct EditorView: View {
                 .accessibilityIdentifier("snapshots.open")
                 .disabled(model.file == nil || model.exporting || model.importing || model.isAgentTakeoverLocked)
                 .popover(isPresented: $showsSnapshots) {
-                    SnapshotLibraryPopover(model: model) { snapshot in
+                    SnapshotLibraryPopover(model: model, pinejay: pinejay) { snapshot in
                         compareSnapshotInReferenceView(snapshot)
                     }
                 }

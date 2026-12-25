@@ -134,6 +134,7 @@ final class EditorModel {
         var sourceRevision = UUID()
         var file: URL?
         var activeRemotePhoto: ActivePinejayPhoto?
+        var remoteReadOnlyReason: String?
         var sourceIsHDR = false
         var rawHDRSource: HDRSourceInfo?
         var importing = false
