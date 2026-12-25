@@ -87,6 +87,7 @@ public final class AgentSessionController {
 
     public var assistantPreviewSettings: Adjustments? = nil
     public var assistantPreviewFilmID: String? = nil
+    public var assistantPreviewProposal: DarkroomAssistantProposal? = nil
     public var isAssistantPreviewActive: Bool = false
     public private(set) var previewOverrideRevision = UUID()
     @ObservationIgnored public var onPreviewOverrideChanged: ((_ isActive: Bool, _ forPhotoSwitch: Bool) -> Void)?
@@ -402,12 +403,18 @@ public final class AgentSessionController {
         recentAgentEditBanner = nil
     }
 
-    public func setPreviewOverride(settings: Adjustments, filmID: String) {
+    public func setPreviewOverride(
+        settings: Adjustments,
+        filmID: String,
+        proposal: DarkroomAssistantProposal? = nil
+    ) {
         let changed = !isAssistantPreviewActive ||
             assistantPreviewSettings != settings ||
-            assistantPreviewFilmID != filmID
+            assistantPreviewFilmID != filmID ||
+            assistantPreviewProposal != proposal
         assistantPreviewSettings = settings
         assistantPreviewFilmID = filmID
+        assistantPreviewProposal = proposal
         isAssistantPreviewActive = true
         if changed {
             previewOverrideRevision = UUID()
@@ -418,9 +425,11 @@ public final class AgentSessionController {
     public func clearPreviewOverride(forPhotoSwitch: Bool = false) {
         let changed = isAssistantPreviewActive ||
             assistantPreviewSettings != nil ||
-            assistantPreviewFilmID != nil
+            assistantPreviewFilmID != nil ||
+            assistantPreviewProposal != nil
         assistantPreviewSettings = nil
         assistantPreviewFilmID = nil
+        assistantPreviewProposal = nil
         isAssistantPreviewActive = false
         if changed {
             previewOverrideRevision = UUID()

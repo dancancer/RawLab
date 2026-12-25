@@ -1204,6 +1204,7 @@
 "照片编辑保存失败，请先重试保存" = "Fotobearbeitungen konnten nicht gespeichert werden; versuchen Sie zuerst erneut zu speichern";
 "照片编辑尚未保存" = "Fotobearbeitungen wurden noch nicht gespeichert";
 "照片缺少有效焦距，未应用校正" = "Keine gültige Brennweite; Korrektur nicht angewendet";
+"照片蒙版已更改，应用时将跳过蒙版部分。" = "Die Masken des Fotos wurden geändert; der Maskenteil wird beim Anwenden übersprungen.";
 "照片设置已变化，请重新选择主体。" = "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Motiv erneut aus.";
 "版本 %@" = "Version %@";
 "物理柔光镜" = "Optische Diffusion";
@@ -1405,6 +1406,8 @@
 "蒙版" = "Maskieren";
 "蒙版 %d" = "Maske %d";
 "蒙版名称" = "Maskenname";
+"蒙版在生成建议后已被修改，已保留当前蒙版。" = "Die Masken wurden nach Erstellung dieses Vorschlags bearbeitet. Ihre aktuellen Masken wurden beibehalten.";
+"蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。" = "Die Masken wurden nach Erstellung dieses Vorschlags bearbeitet. Andere Anpassungen wurden angewendet und Ihre aktuellen Masken beibehalten.";
 "蒙版数据已达上限，请先删除不用的蒙版。" = "Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken.";
 "蒙版数量" = "Stärke";
 "蒙版组件" = "Maskenkomponenten";

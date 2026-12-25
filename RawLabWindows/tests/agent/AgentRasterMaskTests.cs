@@ -293,6 +293,79 @@ public sealed class AgentRasterMaskTests
     }
 
     [Fact]
+    public async Task AssistantProposalSkipsStaleMasksAndKeepsPreviewMatchingApply()
+    {
+        var baseSettings = new Adjustments { LocalMasks = TwoImageLayers() };
+        var result = await new DarkroomAgentOrchestrator(
+                new EchoMasksClient(layers => layers.Add(JsonNode.Parse("""{"id":"darker","kind":"linear","adjustments":{"light.exposure":-1}}"""))),
+                new MaskEnvironment())
+            .RunAsync("darken the sky", AgentVlmProviderConfig.Default, null, zeroWritePreview: true);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(TwoImageLayers(), result.BaseMasks);
+        Assert.True(result.NetDiff.ContainsKey("local.masks"));
+        Assert.True(result.NetDiff.ContainsKey("light.contrast"));
+
+        // 蒙版未改动时，预览与应用都保留提案里的蒙版修改。
+        var unchanged = DarkroomAgentOrchestrator.ResolveProposal(result, baseSettings, null);
+        Assert.False(unchanged.SkippedMasks);
+        Assert.True(unchanged.DiffChanges.ContainsKey("local.masks"));
+        Assert.Equal(["subject", "sky", "darker"], unchanged.PreviewSettings.LocalMasks.Layers.Select(l => l.Id));
+
+        // 提案生成后用户修改了蒙版：跳过提案的蒙版部分、应用其余调整，且预览与应用结果完全一致。
+        var userEdited = baseSettings.Capture().Restore();
+        userEdited.LocalMasks = new LocalMaskStackSettings([
+            new LocalMaskLayer(
+                id: "subject",
+                name: "Subject",
+                components: TwoImageLayers().Layers[0].Components,
+                adjustments: new LocalMaskAdjustments(ExposureEv: 1.1, Contrast: 0.2, Highlights: -0.3)),
+            TwoImageLayers().Layers[1],
+            new LocalMaskLayer(
+                id: "user-added",
+                name: "User Mask",
+                components: [new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, id: "user-added-c1")],
+                adjustments: new LocalMaskAdjustments(ExposureEv: 0.35))
+        ]);
+
+        var resolved = DarkroomAgentOrchestrator.ResolveProposal(result, userEdited, null);
+        Assert.True(resolved.MasksChanged);
+        Assert.True(resolved.SkippedMasks);
+        Assert.False(resolved.DiffChanges.ContainsKey("local.masks"));
+        Assert.True(resolved.DiffChanges.ContainsKey("light.contrast"));
+        Assert.Equal(userEdited.LocalMasks, resolved.PreviewSettings.LocalMasks);
+
+        var applied = userEdited.Capture().Restore();
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(
+            resolved.DiffChanges, applied, ref film,
+            mode: "diff", units: "ui", preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
+        Assert.Equal(resolved.PreviewSettings.LocalMasks, applied.LocalMasks);
+        Assert.Equal(resolved.PreviewSettings[Parameter.Contrast], applied[Parameter.Contrast], 4);
+        Assert.Equal(userEdited.LocalMasks, applied.LocalMasks);
+
+        // 直接应用模式下若规划期间用户改动了蒙版，同样跳过蒙版只提交其余修改。
+        var liveMasks = TwoImageLayers();
+        IReadOnlyDictionary<string, object?>? committedDiff = null;
+        var directEnv = new MutableMaskEnvironment(
+            () => new Adjustments { LocalMasks = liveMasks },
+            diff => committedDiff = diff);
+        var directClient = new EchoMasksClient(layers =>
+        {
+            layers.Add(JsonNode.Parse("""{"id":"darker","kind":"linear","adjustments":{"light.exposure":-1}}"""));
+            liveMasks = userEdited.LocalMasks;
+        });
+        var direct = await new DarkroomAgentOrchestrator(directClient, directEnv)
+            .RunAsync("darken the sky", AgentVlmProviderConfig.Default, null, zeroWritePreview: false);
+        Assert.True(direct.Succeeded);
+        Assert.True(direct.MasksSkippedBecauseChanged);
+        Assert.NotNull(committedDiff);
+        Assert.False(committedDiff!.ContainsKey("local.masks"));
+        Assert.True(committedDiff.ContainsKey("light.contrast"));
+        Assert.Equal(userEdited.LocalMasks, direct.FinalSettings.LocalMasks);
+    }
+
+    [Fact]
     public void ReplaceModeWithoutMaskOrGeometryPreservesUserWork()
     {
         var originalMasks = TwoImageLayers();
@@ -384,6 +457,28 @@ public sealed class AgentRasterMaskTests
         public Task<bool> CommitSettingsAsync(
             Adjustments targetSettings, string? targetFilmId, IReadOnlyDictionary<string, object?> netDiffChanges,
             string summaryLabel, CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    private sealed class MutableMaskEnvironment(
+        Func<Adjustments> capture,
+        Action<IReadOnlyDictionary<string, object?>> onCommit) : IDarkroomEnvironmentAdapter
+    {
+        public Adjustments CaptureCurrentSettings() => capture();
+        public string? CaptureCurrentFilmId() => null;
+
+        public Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
+            Adjustments candidateSettings, string? candidateFilmId, IReadOnlyList<AgentRegionAnchor> anchors, CancellationToken cancellationToken) =>
+            Task.FromResult((new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, new AgentScopesMetrics(
+                100, 100, 0.45, 0.1, 0.45, 0.9, 0.8, 0, 0, 0, 0, 20, 40, 1, 1, "balanced",
+                [10, 20, 40, 20, 10], new AgentSkinAnchorMetrics(false, 0, 0, true), [], 5, 20, 50, 20, 5)));
+
+        public Task<bool> CommitSettingsAsync(
+            Adjustments targetSettings, string? targetFilmId, IReadOnlyDictionary<string, object?> netDiffChanges,
+            string summaryLabel, CancellationToken cancellationToken)
+        {
+            onCommit(netDiffChanges);
+            return Task.FromResult(true);
+        }
     }
 }
 

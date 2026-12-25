@@ -247,6 +247,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Agent/AgentSessionController.swift"
         "$ROOT/RawLabMac/Sources/Agent/AgentIpcServer.swift"
         "$ROOT/RawLabMac/Sources/Agent/EditorModel+Agent.swift"
+        "$ROOT/RawLabMac/Sources/Agent/EditorModel+DarkroomProposal.swift"
         "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift"
         "$ROOT/RawLabMac/Sources/Library/FileBrowser.swift"
         "$ROOT/RawLabMac/Sources/Looks/LUTCompatibilityDialog.swift"

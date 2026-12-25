@@ -362,6 +362,33 @@ struct DarkroomAssistantView: View {
         )
     }
 
+    @ViewBuilder
+    private func proposalChangeRows(_ item: DarkroomAssistantProposal) -> some View {
+        let sortedKeys = item.proposedChanges.keys.sorted()
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(sortedKeys, id: \.self) { key in
+                HStack {
+                    Text(key)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Text(formatProposedValue(item.proposedChanges[key]))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                }
+            }
+        }
+        if model.resolveDarkroomProposal(item).masksSkippedBecauseChanged {
+            Text(L10n.text("照片蒙版已更改，应用时将跳过蒙版部分。"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
     private func proposalCard(_ item: DarkroomAssistantProposal) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -387,21 +414,7 @@ struct DarkroomAssistantView: View {
 
             Divider()
 
-            let sortedKeys = item.proposedChanges.keys.sorted()
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(sortedKeys, id: \.self) { key in
-                    HStack {
-                        Text(key)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        Text(formatProposedValue(item.proposedChanges[key]))
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    }
-                }
-            }
+            proposalChangeRows(item)
 
             if item.requiresJumpConfirmation && !item.jumpConfirmed {
                 VStack(alignment: .leading, spacing: 6) {
@@ -595,7 +608,7 @@ struct DarkroomAssistantView: View {
         errorText = nil
         do {
             _ = try model.applyDarkroomProposal(item, confirmLargeJump: item.jumpConfirmed)
-            statusNotice = L10n.text("已应用调整并写入版本历史")
+            statusNotice = model.agentController.statusMessage ?? L10n.text("已应用调整并写入版本历史")
         } catch {
             errorText = AgentSecretRedactor.redact(error.localizedDescription)
         }

@@ -20,9 +20,11 @@ public sealed class DarkroomAssistantPanel : Border
     private readonly StackPanel stepsStack;
     private readonly TextBlock emptyTraceHint;
     private readonly TextBlock errorBannerText;
+    private readonly TextBlock noticeBannerText = new();
     private readonly Border proposalCard;
     private readonly TextBlock proposalTitleText;
     private readonly TextBlock proposalDiffText;
+    private readonly TextBlock proposalNoticeText = new();
     private readonly Button applyProposalButton;
     private readonly Button discardPreviewButton;
     private readonly Button savePresetButton;
@@ -195,6 +197,7 @@ public sealed class DarkroomAssistantPanel : Border
         errorBannerText.SetResourceReference(TextBlock.ForegroundProperty, "ErrorForeground");
         errorBannerText.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
         traceBody.Children.Add(errorBannerText);
+        traceBody.Children.Add(ConfigureNoticeText(noticeBannerText, "SelectedForeground", "assistant.noticeBanner"));
 
         stepsStack = new StackPanel();
         traceBody.Children.Add(stepsStack);
@@ -229,6 +232,7 @@ public sealed class DarkroomAssistantPanel : Border
         proposalDiffText.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
         System.Windows.Documents.Typography.SetNumeralAlignment(proposalDiffText, FontNumeralAlignment.Tabular);
         proposalStack.Children.Add(proposalDiffText);
+        proposalStack.Children.Add(ConfigureNoticeText(proposalNoticeText, "ErrorForeground", "assistant.proposalMaskNotice"));
 
         var proposalButtons = new WrapPanel();
         applyProposalButton = new Button { Padding = new Thickness(10, 4, 10, 4), MinHeight = 28, Margin = new Thickness(0, 0, 6, 4) };
@@ -328,6 +332,17 @@ public sealed class DarkroomAssistantPanel : Border
 
         Child = root;
         RefreshTexts();
+    }
+
+    private static TextBlock ConfigureNoticeText(TextBlock block, string foregroundResource, string automationId)
+    {
+        block.TextWrapping = TextWrapping.Wrap;
+        block.Margin = new Thickness(0, 0, 0, 8);
+        block.Visibility = Visibility.Collapsed;
+        block.SetResourceReference(TextBlock.ForegroundProperty, foregroundResource);
+        block.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        AutomationProperties.SetAutomationId(block, automationId);
+        return block;
     }
 
     private Border BuildSkillSelectorRow()
@@ -449,7 +464,9 @@ public sealed class DarkroomAssistantPanel : Border
         IReadOnlyList<DarkroomStepTrace> traces,
         DarkroomAgentRunResult? lastResult,
         bool hasAssistantUndo,
-        string? errorMessage)
+        string? errorMessage,
+        string? noticeMessage = null,
+        bool proposalMasksChanged = false)
     {
         var cfg = settingsStore.VlmConfig;
         providerBadgeText.Text = cfg.OfflineOnly || !cfg.ProviderKind.IsCloud()
@@ -495,75 +512,16 @@ public sealed class DarkroomAssistantPanel : Border
 
         errorBannerText.Text = errorMessage ?? "";
         errorBannerText.Visibility = string.IsNullOrWhiteSpace(errorMessage) ? Visibility.Collapsed : Visibility.Visible;
+        noticeBannerText.Text = noticeMessage ?? "";
+        noticeBannerText.Visibility = string.IsNullOrWhiteSpace(noticeMessage) ? Visibility.Collapsed : Visibility.Visible;
 
         stepsStack.Children.Clear();
-        emptyTraceHint.Visibility = traces.Count == 0 && string.IsNullOrWhiteSpace(errorMessage)
+        emptyTraceHint.Visibility = traces.Count == 0 && string.IsNullOrWhiteSpace(errorMessage) && string.IsNullOrWhiteSpace(noticeMessage)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
         foreach (var step in traces)
-        {
-            var card = new Border
-            {
-                CornerRadius = new CornerRadius(7),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(9, 7, 9, 7),
-                Margin = new Thickness(0, 0, 0, 6)
-            };
-            card.SetResourceReference(BackgroundProperty, "WindowSurface");
-            card.SetResourceReference(BorderBrushProperty, "Outline");
-
-            var st = new StackPanel();
-            var stepTitle = new TextBlock
-            {
-                Text = step.IsConvergencePass
-                    ? Loc.Format("收敛校准 #{0}", step.StepIndex)
-                    : Loc.Format("推理步骤 #{0}", step.StepIndex),
-                FontWeight = FontWeights.SemiBold
-            };
-            stepTitle.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-            stepTitle.SetResourceReference(TextBlock.ForegroundProperty, "SelectedForeground");
-            st.Children.Add(stepTitle);
-
-            var reason = new TextBlock
-            {
-                Text = step.Reasoning,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 3, 0, 0)
-            };
-            st.Children.Add(reason);
-
-            if (step.AppliedChanges.Count > 0)
-            {
-                var diffSummary = string.Join(", ", step.AppliedChanges.Select(kv => $"{kv.Key}={FormatParameterValue(kv.Value)}"));
-                var diffTb = new TextBlock
-                {
-                    Text = diffSummary,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 4, 0, 0)
-                };
-                diffTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                diffTb.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-                System.Windows.Documents.Typography.SetNumeralAlignment(diffTb, FontNumeralAlignment.Tabular);
-                st.Children.Add(diffTb);
-            }
-
-            if (step.ClampedOrScrubbedFields.Count > 0)
-            {
-                var guardrailTb = new TextBlock
-                {
-                    Text = Loc.Format("安全钳位：{0}", string.Join(", ", step.ClampedOrScrubbedFields)),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 3, 0, 0)
-                };
-                guardrailTb.SetResourceReference(TextBlock.ForegroundProperty, "ErrorForeground");
-                guardrailTb.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-                st.Children.Add(guardrailTb);
-            }
-
-            card.Child = st;
-            stepsStack.Children.Add(card);
-        }
+            stepsStack.Children.Add(BuildStepCard(step));
 
         var showProposal = lastResult is { Succeeded: true } && (lastResult.NetDiff.Count > 0 || hasAssistantUndo);
         proposalCard.Visibility = showProposal ? Visibility.Visible : Visibility.Collapsed;
@@ -575,6 +533,8 @@ public sealed class DarkroomAssistantPanel : Border
             proposalDiffText.Text = lastResult.NetDiff.Count == 0
                 ? Loc.Text("未产生参数变化")
                 : string.Join(" · ", lastResult.NetDiff.Select(kv => $"{kv.Key}: {FormatParameterValue(kv.Value)}"));
+            proposalNoticeText.Text = proposalMasksChanged ? Loc.Text("照片蒙版已更改，应用时将跳过蒙版部分。") : "";
+            proposalNoticeText.Visibility = proposalMasksChanged ? Visibility.Visible : Visibility.Collapsed;
 
             applyProposalButton.Visibility = lastResult.ZeroWritePreview ? Visibility.Visible : Visibility.Collapsed;
             discardPreviewButton.Visibility = lastResult.ZeroWritePreview ? Visibility.Visible : Visibility.Collapsed;
@@ -588,6 +548,68 @@ public sealed class DarkroomAssistantPanel : Border
         goalInput.IsEnabled = hasPhoto && !isLockedByExternal && !isRunning;
         zeroWriteCheck.IsEnabled = !isRunning && !isLockedByExternal;
         foreach (var chip in quickPromptButtons) chip.IsEnabled = goalInput.IsEnabled;
+    }
+
+    private static Border BuildStepCard(DarkroomStepTrace step)
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 7, 9, 7),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        card.SetResourceReference(BackgroundProperty, "WindowSurface");
+        card.SetResourceReference(BorderBrushProperty, "Outline");
+
+        var st = new StackPanel();
+        var stepTitle = new TextBlock
+        {
+            Text = step.IsConvergencePass
+                ? Loc.Format("收敛校准 #{0}", step.StepIndex)
+                : Loc.Format("推理步骤 #{0}", step.StepIndex),
+            FontWeight = FontWeights.SemiBold
+        };
+        stepTitle.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        stepTitle.SetResourceReference(TextBlock.ForegroundProperty, "SelectedForeground");
+        st.Children.Add(stepTitle);
+
+        st.Children.Add(new TextBlock
+        {
+            Text = step.Reasoning,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 0)
+        });
+
+        if (step.AppliedChanges.Count > 0)
+        {
+            var diffTb = new TextBlock
+            {
+                Text = string.Join(", ", step.AppliedChanges.Select(kv => $"{kv.Key}={FormatParameterValue(kv.Value)}")),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            diffTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            diffTb.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            System.Windows.Documents.Typography.SetNumeralAlignment(diffTb, FontNumeralAlignment.Tabular);
+            st.Children.Add(diffTb);
+        }
+
+        if (step.ClampedOrScrubbedFields.Count > 0)
+        {
+            var guardrailTb = new TextBlock
+            {
+                Text = Loc.Format("安全钳位：{0}", string.Join(", ", step.ClampedOrScrubbedFields)),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            guardrailTb.SetResourceReference(TextBlock.ForegroundProperty, "ErrorForeground");
+            guardrailTb.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            st.Children.Add(guardrailTb);
+        }
+
+        card.Child = st;
+        return card;
     }
 
     private void UpdateSkillControls(DarkroomAgentSettingsStore settingsStore, bool isRunning, bool isLockedByExternal)

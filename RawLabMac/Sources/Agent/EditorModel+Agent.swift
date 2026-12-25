@@ -6,22 +6,6 @@ import ImageIO
 import RawLabNative
 import UniformTypeIdentifiers
 
-public struct DarkroomAssistantProposal: Equatable, Sendable {
-    public var prompt: String
-    public var proposedChanges: [String: JSONValue]
-    public var targetSettings: Adjustments
-    public var targetFilmID: String
-    public var steps: [DarkroomStepTrace]
-    public var finalScopes: AgentScopesMetrics
-    public var convergenceTriggered: Bool
-    public var jumpCheck: AgentJumpCheckResult
-    public var requiresJumpConfirmation: Bool
-    public var jumpConfirmed: Bool
-    public var previewJPEGBase64: String?
-
-    public var isEmpty: Bool { proposedChanges.isEmpty }
-}
-
 extension EditorModel: AgentWindowRpcHandler {
     public var isAgentTakeoverLocked: Bool {
         agentController.isTakeoverLocked
@@ -33,11 +17,17 @@ extension EditorModel: AgentWindowRpcHandler {
 
     public var activeAgentPreviewSettings: Adjustments? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
+        if let proposal = agentController.assistantPreviewProposal {
+            return resolveDarkroomProposal(proposal).targetSettings
+        }
         return agentController.assistantPreviewSettings
     }
 
     public var activeAgentPreviewFilmID: String? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
+        if let proposal = agentController.assistantPreviewProposal {
+            return resolveDarkroomProposal(proposal).targetFilmID
+        }
         return agentController.assistantPreviewFilmID
     }
 
@@ -496,6 +486,7 @@ extension EditorModel: AgentWindowRpcHandler {
         }
 
         let initialPreview = try await renderZeroWriteAgentPreview(changes: [:], mode: "diff", units: "ui", maxEdge: 768)
+        let baseMasks = settings.localMaskSettings
         let anchors = collectAgentRegionAnchors()
 
         let controller = agentController
@@ -556,20 +547,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         var targetSettings = settings
         var targetFilmID = selectedFilmID
-        try AgentV25ParameterMapper.applyChanges(
-            runResult.proposedChanges.mapValues(\.foundationObject),
-            to: &targetSettings,
-            filmID: &targetFilmID,
-            films: films,
-            mode: "diff",
-            units: "ui",
-            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: false
-        )
-
-        agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID)
-        schedule(forceExact: true)
-
-        return DarkroomAssistantProposal(
+        let rawProposal = DarkroomAssistantProposal(
             prompt: prompt,
             proposedChanges: runResult.proposedChanges,
             targetSettings: targetSettings,
@@ -580,65 +558,26 @@ extension EditorModel: AgentWindowRpcHandler {
             jumpCheck: runResult.jumpCheck,
             requiresJumpConfirmation: runResult.requiresJumpConfirmation,
             jumpConfirmed: confirmLargeJump || !runResult.requiresJumpConfirmation,
-            previewJPEGBase64: runResult.previewJPEGBase64
+            previewJPEGBase64: runResult.previewJPEGBase64,
+            baseMasks: baseMasks
         )
-    }
-
-    @MainActor
-    public func toggleAssistantZeroWritePreview(_ proposal: DarkroomAssistantProposal?, enabled: Bool) {
-        if enabled, let proposal {
-            agentController.setPreviewOverride(settings: proposal.targetSettings, filmID: proposal.targetFilmID)
-        } else {
-            agentController.clearPreviewOverride()
-        }
-        schedule(forceExact: true)
-    }
-
-    @MainActor
-    @discardableResult
-    public func applyDarkroomProposal(_ proposal: DarkroomAssistantProposal, confirmLargeJump: Bool = false) throws -> EditSnapshotEntry {
-        let sessionID = "assistant-apply-\(UUID().uuidString.lowercased())"
-        let note = proposal.prompt.isEmpty ? "Darkroom Assistant adjustment" : String(proposal.prompt.prefix(240))
-        let res = try applyAgentMutation(
-            sessionID: sessionID,
-            changes: proposal.proposedChanges.mapValues(\.foundationObject),
+        let initialChanges = resolveDarkroomProposal(rawProposal).changes
+        try AgentV25ParameterMapper.applyChanges(
+            initialChanges.mapValues(\.foundationObject),
+            to: &targetSettings,
+            filmID: &targetFilmID,
+            films: films,
             mode: "diff",
             units: "ui",
-            confirmLargeJump: confirmLargeJump || proposal.jumpConfirmed,
-            sourceKind: .agentAssistant,
-            sourceNote: note,
-            undoGroupLabel: "Assistant: \(note)", disambiguateDiffTargets: false
+            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: false
         )
-        agentController.showRecentEditBanner(
-            baselineSnapshot: res.baselineSnapshot,
-            photoPath: res.baselineSnapshot.photoKey,
-            sourceKind: .agentAssistant,
-            summary: note
-        )
-        return res.baselineSnapshot
-    }
+        var proposal = rawProposal
+        proposal.targetSettings = targetSettings
+        proposal.targetFilmID = targetFilmID
 
-    @MainActor
-    public func saveDarkroomProposalAsPreset(_ proposal: DarkroomAssistantProposal, name: String) throws -> AdjustmentPreset {
-        guard let file else {
-            throw AgentRpcError(code: .invalidParams, message: "No photo open")
-        }
-        let targetState = MacPhotoEditState(
-            settings: proposal.targetSettings,
-            filmID: proposal.targetSettings.masterRecipeID != nil ? "" : proposal.targetFilmID,
-            updatedAt: Date()
-        )
-        let context = adjustmentTransferContext(for: file)
-        let scope = AdjustmentTransferScope.custom(adjustmentTransferFields)
-        _ = try requireAdjustmentSession()
-        guard let store = editStore else {
-            throw AgentRpcError(code: .internalError, message: "Edit store unavailable")
-        }
-        let scratchSession = AdjustmentTransferSession(store: store)
-        let payload = try scratchSession.copy(scope: scope, snapshot: targetState, context: context)
-        let preset = try presetStore.create(name: name, payload: payload)
-        presetLibraryRevision &+= 1
-        return preset
+        agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID, proposal: proposal)
+        schedule(forceExact: true)
+        return proposal
     }
 
 

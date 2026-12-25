@@ -152,6 +152,7 @@ private slots:
     void testZeroWritePreviewAndSingleSourceScopesFixtures();
     void testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n();
     void testRound1ProtocolUnitsPipeliningSelfWriteAndLocks();
+    void testTakeoverApprovalUsesLiveMasksForMaskStack();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -1053,6 +1054,53 @@ void AgentTakeoverTests::testRound1ProtocolUnitsPipeliningSelfWriteAndLocks() {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
     QCOMPARE(pipeFut.get(), 220);
+}
+
+void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-live-mask-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    rawlab::DarkroomState withMask;
+    withMask.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(R"({"layers":[{"id":"subject",
+        "components":[{"id":"person","kind":"raster","op":"add","enabled":true,"inverted":false,"opacity":100,
+        "raster":{"width":3,"height":2,"data":"eJxjcGj4L6AAAAaDAfA=","source":"test/0"}}],
+        "adjustments":{"exposure_ev":0.5}}]})").object());
+    rawlab::EditStoreBridge store;
+    store.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    QVERIFY(store.savePhotoEdit(fixtureDngPath(), withMask, false));
+
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(store.dataDir());
+    ctrl.openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u, 8000);
+    QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-live-mask")));
+
+    // 审批弹窗出现后、用户点击允许前，用户删除了原来的图像蒙版；审批通过时应以当前最新蒙版为准。
+    const QJsonArray radialA = QJsonDocument::fromJson(R"([{"id":"a","components":[{"id":"a-c1","kind":"radial_gradient"}]}])").array();
+    const QJsonArray radialB = QJsonDocument::fromJson(R"([{"id":"sky","components":[{"id":"s","kind":"radial_gradient"}]}])").array();
+    QJsonObject params{
+        {QStringLiteral("session_id"), QStringLiteral("sess-live-mask")},
+        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.masks"), radialA}}},
+        {QStringLiteral("mask_stack"), radialB},
+        {QStringLiteral("provenance"), QJsonObject{
+            {QStringLiteral("source_kind"), QStringLiteral("agent_mcp")},
+            {QStringLiteral("source_note"), QStringLiteral("live mask approval test")}
+        }}
+    };
+    bool mutatedDuringApproval = false;
+    QObject::connect(ctrl.agent(), &rawlab::AgentController::stateChanged, &ctrl, [&] {
+        if (ctrl.agent()->confirmationPending() && !mutatedDuringApproval) {
+            mutatedDuringApproval = true;
+            ctrl.localTools()->removeLayer(0);
+            ctrl.agent()->allowPendingTakeover();
+        }
+    });
+
+    const QJsonObject reply = callRpcPumpingEvents(
+        ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"), params, 77);
+    QVERIFY2(mutatedDuringApproval, "Takeover confirmation must run before addMaskStack rejects on stale masks");
+    QVERIFY2(reply.value(QStringLiteral("result")).toObject().value(QStringLiteral("applied")).toBool(),
+             QJsonDocument(reply).toJson().left(300).constData());
+    QCOMPARE(ctrl.localTools()->layerCount(), 1);
 }
 
 QTEST_MAIN(AgentTakeoverTests)

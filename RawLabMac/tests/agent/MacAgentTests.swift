@@ -147,6 +147,7 @@ struct MacAgentTests {
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
         try await testAgentsEditImageMasksWithoutTheirData()
         try testReplaceModePreservesUserWork()
+        try await testDarkroomAssistantSkipsStaleMasksAndKeepsPreviewInSync()
         try await testAgentDetailTileInvalidationPreviewOverrideAndCanvasGuard()
         print("ALL MAC AGENT TESTS PASSED")
     }
@@ -1014,7 +1015,7 @@ struct MacAgentTests {
         let baseline = try model.applyDarkroomProposal(proposal)
         check(abs(model.settings.exposure - 0.65) < 1e-6, "Apply commits exposure delta")
         check(model.settings.localMaskSettings.layers.count == 1, "Apply commits Mask Stack v1")
-        check(model.editSnapshots.contains(where: { $0.snapshotID == baseline.snapshotID }), "Pre-session baseline snapshot created")
+        check(baseline != nil && model.editSnapshots.contains(where: { $0.snapshotID == baseline?.snapshotID }), "Pre-session baseline snapshot created")
 
         let provenance = try model.editStore?.provenance(for: photo)
         check(provenance?.sourceKind == .agentAssistant, "Provenance records agent_assistant")
@@ -1611,6 +1612,90 @@ struct MacAgentTests {
               "replace keeps unnamed geometry fields intact")
         check(settings.localMaskSettings == originalMasks && settings.spotHealSettings == originalHeal,
               "replace with geometry field still preserves masks and spot heal")
+    }
+
+    @MainActor
+    static func testDarkroomAssistantSkipsStaleMasksAndKeepsPreviewInSync() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-stale-masks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appendingPathComponent("stale.png")
+        try makeRichFixturePNG(at: photo)
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let opened = await waitUntil(20.0) { !model.busy && model.result != nil }
+        check(opened, "stale mask fixture opens")
+
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let initialMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject",
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.5)
+            ),
+        ])
+        model.settings.localMaskSettings = initialMasks
+        _ = model.saveEdits()
+
+        let sky: [String: Any] = ["id": "darker", "kind": "linear", "adjustments": ["light.exposure": -1.0]]
+        let proposal = try await model.runDarkroomAssistant(
+            prompt: "darken sky and boost contrast",
+            vlmClient: EchoMasksVlmClient { $0 + [sky] }
+        )
+
+        // User modifies masks AFTER the assistant produced the proposal.
+        var userEditedMasks = initialMasks
+        userEditedMasks.layers[0].adjustments.exposureEv = 1.4
+        userEditedMasks.layers.append(LocalMaskLayer(
+            id: "user-face", name: "Face",
+            components: [LocalMaskComponent(id: "user-face-c1", payload: .radial(.init()))],
+            adjustments: LocalMaskAdjustments(shadows: 0.3)
+        ))
+        model.settings.localMaskSettings = userEditedMasks
+        _ = model.saveEdits()
+
+        // Preview MUST reflect user's newer masks + proposal's non-mask edits (contrast +3%).
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        guard let previewBeforeApply = model.activeAgentPreviewSettings else {
+            check(false, "zero-write preview is active before apply")
+            return
+        }
+        check(previewBeforeApply.localMaskSettings == userEditedMasks,
+              "assistant preview keeps user-edited masks instead of stale proposal masks")
+        check(abs(previewBeforeApply.contrast - 1.03) < 1e-4,
+              "assistant preview still shows non-mask contrast edit (+3%)")
+
+        // Applying MUST skip the stale mask part, keep user's masks, apply contrast, and match preview.
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings.localMaskSettings == userEditedMasks,
+              "applyDarkroomProposal preserves user-edited masks instead of overwriting with stale list")
+        check(abs(model.settings.contrast - 1.03) < 1e-4,
+              "applyDarkroomProposal applies non-mask adjustments when skipping stale masks")
+        check(model.settings == previewBeforeApply,
+              "applyDarkroomProposal result matches zero-write preview exactly")
+        let expectedNotice = L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+        check(model.agentController.statusMessage == expectedNotice,
+              "applyDarkroomProposal reports localized notice when skipping stale masks (got: \(model.agentController.statusMessage ?? "nil"))")
+
+        // Mask-only proposal when masks changed: skips without overwriting and reports notice.
+        var maskOnlyProposal = proposal
+        maskOnlyProposal.proposedChanges = proposal.proposedChanges.filter { $0.key == "local.masks" }
+        model.settings.localMaskSettings = userEditedMasks
+        let beforeMaskOnly = model.settings
+        _ = try model.applyDarkroomProposal(maskOnlyProposal)
+        check(model.settings == beforeMaskOnly,
+              "mask-only stale proposal leaves photo settings untouched")
+        check(model.agentController.statusMessage == L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。"),
+              "mask-only stale proposal reports localized notice")
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {
