@@ -148,6 +148,10 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/ObjectMask/ObjectSelection.cpp
     Bridge/ObjectMask/ObjectSelectState.h
     Bridge/ObjectMask/ObjectSelectState.cpp
+    Bridge/ObjectMask/ObjectMaskModel.h
+    Bridge/ObjectMask/ObjectMaskModel.cpp
+    Bridge/ObjectMask/ObjectMaskCore.h
+    Bridge/ObjectMask/ObjectMaskCore.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
     Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
@@ -474,7 +478,7 @@ foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
 
-foreach(test object_select_scenario_tests)
+foreach(test object_select_scenario_tests object_mask_model_tests)
     qt_add_executable(${test} tests/object/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
