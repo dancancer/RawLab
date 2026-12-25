@@ -22,11 +22,14 @@ pinned native dependency sources and the scripts needed to rebuild them,
 subject to the narrow exception below. Signing keys, build-machine
 credentials and personal RAW files are not distributed.
 
-The Linux AppImage has no public download yet. It carries `LICENSE`,
+The Linux AppImage is a public download from 0.19.0 on. It carries `LICENSE`,
 `LICENSE-RAWLAB-ANALOG-EXCEPTION`, this notice and the Linux dependency notices
 in `usr/share/doc/rawlab`. The `licenses` folder there holds the texts for Qt and
 its ICU, the libraries built into the core, the Ubuntu libraries and the AppImage
-launcher. Third-party sources are linked in the notices and `licenses/SOURCES.txt`.
+launcher. `RawLab-Linux-<version>-third-party-sources.tar`, released next to it,
+holds the source of its LGPL, GPL and MPL parts; its README lists them.
+`RawLabLinux/Packaging/collect_sources.py` writes that archive and stops at a part
+it does not know. The notices and `licenses/SOURCES.txt` link to the other sources.
 
 ## Alibaba Cloud RUM Linking Exception
 
