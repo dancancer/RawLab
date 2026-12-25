@@ -181,9 +181,13 @@ public static partial class AgentV25ParameterMapper
         }
         if (sanitizedChanges.TryGetValue("geometry.quarter_turns", out var qtRaw) && TryGetFiniteDouble(qtRaw, out var qtVal))
         {
-            var rawTurns = (int)Math.Round((isDiff ? turns : 0.0) + qtVal);
-            turns = ((rawTurns % 4) + 4) % 4;
-            applied.Add("geometry.quarter_turns");
+            var summed = (isDiff ? turns : 0.0) + qtVal;
+            if (double.IsFinite(summed))
+            {
+                var rawTurns = (int)(Math.Round(summed) % 4.0);
+                turns = ((rawTurns % 4) + 4) % 4;
+                applied.Add("geometry.quarter_turns");
+            }
         }
         if (sanitizedChanges.TryGetValue("geometry.flip_horizontal", out var fhRaw) && TryGetBool(fhRaw, out var fhVal))
         {

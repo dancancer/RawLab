@@ -279,22 +279,31 @@ QJsonArray resolveShorthandLayerAdjustments(QJsonArray layers, const LocalMaskSt
             (hasShorthandAdjustmentKeys(adjObj) || hasPercentScaleUnitSlider(adjObj) || isPartialPatch);
 
         if (shouldMergeAdjustments) {
+            // 带点号的 UI 键始终按百分制解析；仅纯名允许 -1..1 规范值；light.exposure 保持 EV。
+            auto readUnit = [&](const char* dotKey, const char* plainKey, bool invertPercent, float& target) {
+                double val = 0.0;
+                if (readNumber(adjObj, {dotKey}, val)) {
+                    target = clampF((invertPercent ? -val : val) / 100.0, -1.0f, 1.0f);
+                } else if (readNumber(adjObj, {plainKey}, val)) {
+                    target = clampF(scaleUnit(val, invertPercent), -1.0f, 1.0f);
+                }
+            };
             LocalAdjustmentsState merged = existing ? existing->adjustments : LocalAdjustmentsState{};
             double v = 0.0;
             if (readNumber(adjObj, {"light.exposure", "exposure_ev", "exposure"}, v)) merged.exposureEv = clampF(v, -4.0f, 4.0f);
-            if (readNumber(adjObj, {"light.contrast", "contrast"}, v)) merged.contrast = clampF(scaleUnit(v), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"light.highlights", "highlights"}, v)) merged.highlights = clampF(scaleUnit(v, true), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"light.shadows", "shadows"}, v)) merged.shadows = clampF(scaleUnit(v), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"tone.black_point", "black_point"}, v)) merged.blackPoint = clampF(scaleUnit(v), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"tone.white_point", "white_point"}, v)) merged.whitePoint = clampF(scaleUnit(v), -1.0f, 1.0f);
+            readUnit("light.contrast", "contrast", false, merged.contrast);
+            readUnit("light.highlights", "highlights", true, merged.highlights);
+            readUnit("light.shadows", "shadows", false, merged.shadows);
+            readUnit("tone.black_point", "black_point", false, merged.blackPoint);
+            readUnit("tone.white_point", "white_point", false, merged.whitePoint);
             if (readNumber(adjObj, {"temperature"}, v)) merged.temperature = clampF(v, -100.0f, 100.0f);
             if (readNumber(adjObj, {"tint"}, v)) merged.tint = clampF(v, -100.0f, 100.0f);
-            if (readNumber(adjObj, {"color.saturation", "saturation"}, v)) merged.saturation = clampF(scaleUnit(v), -1.0f, 1.0f);
+            readUnit("color.saturation", "saturation", false, merged.saturation);
             if (readNumber(adjObj, {"hue_shift"}, v)) merged.hueShift = clampF(v, -180.0f, 180.0f);
-            if (readNumber(adjObj, {"effects.texture", "texture"}, v)) merged.texture = clampF(scaleUnit(v), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"effects.clarity", "clarity"}, v)) merged.clarity = clampF(scaleUnit(v), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"effects.dehaze", "dehaze"}, v)) merged.dehaze = clampF(scaleUnit(v), -1.0f, 1.0f);
-            if (readNumber(adjObj, {"detail.sharpening", "sharpening"}, v)) merged.sharpening = clampF(scaleUnit(v), -1.0f, 1.0f);
+            readUnit("effects.texture", "texture", false, merged.texture);
+            readUnit("effects.clarity", "clarity", false, merged.clarity);
+            readUnit("effects.dehaze", "dehaze", false, merged.dehaze);
+            readUnit("detail.sharpening", "sharpening", false, merged.sharpening);
             if (readNumber(adjObj, {"denoise"}, v)) merged.denoise = clampF(v > 1.0 ? v / 100.0 : v, 0.0f, 1.0f);
             if (adjObj.value(QStringLiteral("tone_curve")).isObject()) {
                 merged.toneCurve = ToneCurveShape::fromJson(adjObj.value(QStringLiteral("tone_curve")).toObject());

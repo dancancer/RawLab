@@ -99,7 +99,10 @@ public enum JSONValue: Equatable, Hashable, Sendable, Codable {
 
     public var boolValue: Bool? { if case .bool(let v) = self { return v }; return nil }
     public var numberValue: Double? { if case .number(let v) = self { return v }; return nil }
-    public var intValue: Int? { if case .number(let v) = self, v.isFinite { return Int(v.rounded()) }; return nil }
+    public var intValue: Int? {
+        guard case .number(let v) = self, v.isFinite else { return nil }
+        let r = v.rounded(); return (r >= Double(Int.min) && r < Double(Int.max)) ? Int(r) : nil
+    }
     public var stringValue: String? { if case .string(let v) = self { return v }; return nil }
     public var arrayValue: [JSONValue]? { if case .array(let v) = self { return v }; return nil }
     public var objectValue: [String: JSONValue]? { if case .object(let v) = self { return v }; return nil }
@@ -385,28 +388,19 @@ public enum AgentV25ParameterMapper {
                 }
 
             case .integer:
-                guard let num = numericValue(rawVal), num.isFinite else {
-                    clampedFields.append(fieldID)
-                    continue
-                }
+                guard let num = numericValue(rawVal), num.isFinite else { clampedFields.append(fieldID); continue }
                 let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
                 let rawTarget = (mode == "diff") ? (cur + num) : num
-                var intVal = Int(rawTarget.rounded())
-                if !desc.protocolSpec.allowedIntValues.isEmpty && !desc.protocolSpec.allowedIntValues.contains(intVal) {
-                    continue
-                }
-                if let range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange {
-                    let lo = Int(range.lowerBound)
-                    let hi = Int(range.upperBound)
-                    if intVal < lo { intVal = lo; clampedFields.append(fieldID) }
-                    else if intVal > hi { intVal = hi; clampedFields.append(fieldID) }
-                }
+                guard rawTarget.isFinite else { clampedFields.append(fieldID); continue }
+                let roundedTarget = rawTarget.rounded()
+                let range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
+                let lo = range?.lowerBound ?? Double(Int.min), hi = range?.upperBound ?? Double(Int.max).nextDown
+                let clamped = min(max(roundedTarget, lo), hi)
+                if clamped != roundedTarget { clampedFields.append(fieldID) }
+                let intVal = Int(clamped)
+                if !desc.protocolSpec.allowedIntValues.isEmpty && !desc.protocolSpec.allowedIntValues.contains(intVal) { continue }
                 nextState[fieldID] = .number(Double(intVal))
-                if mode == "diff" {
-                    sanitized[fieldID] = .number(Double(intVal) - cur)
-                } else {
-                    sanitized[fieldID] = .number(Double(intVal))
-                }
+                sanitized[fieldID] = .number(mode == "diff" ? (Double(intVal) - cur) : Double(intVal))
 
             case .boolean:
                 if let boolVal = boolValue(rawVal) {
@@ -524,7 +518,7 @@ public enum AgentV25ParameterMapper {
         reset.proRAWDecodeVersion = settings.proRAWDecodeVersion
         reset.x3fMode = settings.x3fMode
         if let hdr = settings.hdr { reset.hdr = hdr }
-        reset.localMaskSettings = settings.localMaskSettings
+        reset.localMasks = settings.localMasks
         reset.spotHeal = settings.spotHeal
         reset.geometry = settings.geometry
         reset.lensCorrection = settings.lensCorrection

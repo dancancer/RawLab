@@ -389,23 +389,33 @@ extension AgentV25AdvancedMapper {
     }
 
     /// 简写 adjustments 只覆盖明确点名的滑块；传入已有图层的 base 时，未点名滑块与色调曲线全部保留。
+    /// 带点号的 UI 键（如 light.contrast）始终按百分制解析；仅纯名（如 contrast）允许 -1..1 规范值；light.exposure 保持 EV。
     private static func parseShorthandMaskAdjustments(_ adjDict: [String: Any]?, base: LocalMaskAdjustments? = nil) -> LocalMaskAdjustments {
         var adj = base ?? LocalMaskAdjustments()
         guard let d = adjDict else { return adj }
+        func parseUnit(dotKey: String, plainKey: String, invertPercent: Bool = false) -> Double? {
+            if let v = AgentV25ParameterMapper.numericValue(d[dotKey] as Any) {
+                return clamp((invertPercent ? -v : v) / 100.0, -1, 1)
+            }
+            if let v = AgentV25ParameterMapper.numericValue(d[plainKey] as Any) {
+                return clamp(abs(v) > 1 ? (invertPercent ? -v : v) / 100.0 : v, -1, 1)
+            }
+            return nil
+        }
         if let v = AgentV25ParameterMapper.numericValue(d["light.exposure"] ?? d["exposure_ev"] ?? d["exposure"] as Any) { adj.exposureEv = clamp(v, -4, 4) }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.contrast"] ?? d["contrast"] as Any) { adj.contrast = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.highlights"] ?? d["highlights"] as Any) { adj.highlights = clamp(abs(v) > 1 ? -v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.shadows"] ?? d["shadows"] as Any) { adj.shadows = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["tone.black_point"] ?? d["black_point"] as Any) { adj.blackPoint = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["tone.white_point"] ?? d["white_point"] as Any) { adj.whitePoint = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
+        if let v = parseUnit(dotKey: "light.contrast", plainKey: "contrast") { adj.contrast = v }
+        if let v = parseUnit(dotKey: "light.highlights", plainKey: "highlights", invertPercent: true) { adj.highlights = v }
+        if let v = parseUnit(dotKey: "light.shadows", plainKey: "shadows") { adj.shadows = v }
+        if let v = parseUnit(dotKey: "tone.black_point", plainKey: "black_point") { adj.blackPoint = v }
+        if let v = parseUnit(dotKey: "tone.white_point", plainKey: "white_point") { adj.whitePoint = v }
         if let v = AgentV25ParameterMapper.numericValue(d["temperature"] as Any) { adj.temperature = clamp(v, -100, 100) }
         if let v = AgentV25ParameterMapper.numericValue(d["tint"] as Any) { adj.tint = clamp(v, -100, 100) }
-        if let v = AgentV25ParameterMapper.numericValue(d["color.saturation"] ?? d["saturation"] as Any) { adj.saturation = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
+        if let v = parseUnit(dotKey: "color.saturation", plainKey: "saturation") { adj.saturation = v }
         if let v = AgentV25ParameterMapper.numericValue(d["hue_shift"] as Any) { adj.hueShift = clamp(v, -180, 180) }
-        if let v = AgentV25ParameterMapper.numericValue(d["effects.texture"] ?? d["texture"] as Any) { adj.texture = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["effects.clarity"] ?? d["clarity"] as Any) { adj.clarity = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["effects.dehaze"] ?? d["dehaze"] as Any) { adj.dehaze = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["detail.sharpening"] ?? d["sharpening"] as Any) { adj.sharpening = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
+        if let v = parseUnit(dotKey: "effects.texture", plainKey: "texture") { adj.texture = v }
+        if let v = parseUnit(dotKey: "effects.clarity", plainKey: "clarity") { adj.clarity = v }
+        if let v = parseUnit(dotKey: "effects.dehaze", plainKey: "dehaze") { adj.dehaze = v }
+        if let v = parseUnit(dotKey: "detail.sharpening", plainKey: "sharpening") { adj.sharpening = v }
         if let v = AgentV25ParameterMapper.numericValue(d["denoise"] as Any) { adj.denoise = clamp(v > 1 ? v / 100.0 : v, 0, 1) }
         if let rawCurve = d["tone_curve"], let curve = decodeStrict(ToneCurveShape.self, from: rawCurve), curve.isValid {
             adj.toneCurve = curve

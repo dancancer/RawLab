@@ -177,7 +177,8 @@ public enum AgentV25AdvancedMapper {
             g.perspectiveVertical = clamp(v / 100.0, -1.0, 1.0)
         }
         if let raw = normalizedChanges["geometry.quarter_turns"], let v = AgentV25ParameterMapper.numericValue(raw) {
-            g.quarterTurns = ((Int(v.rounded()) % 4) + 4) % 4
+            let turns = Int(v.rounded().truncatingRemainder(dividingBy: 4.0))
+            g.quarterTurns = ((turns % 4) + 4) % 4
         }
         if let raw = normalizedChanges["geometry.flip_horizontal"], let b = AgentV25ParameterMapper.boolValue(raw) {
             g.flipHorizontal = b

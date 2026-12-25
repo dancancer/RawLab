@@ -369,7 +369,9 @@ void applySingleAgentField(
         const double num = requireFiniteNumber(val, key, clamped);
         candidate.params.geometry.straightenDegrees = clampTrack(diff ? (candidate.params.geometry.straightenDegrees + num) : num, -45.0, 45.0, key, clamped);
     } else if (key == QStringLiteral("geometry.quarter_turns")) {
-        const int q = static_cast<int>(std::llround(requireFiniteNumber(val, key, clamped)));
+        const double num = requireFiniteNumber(val, key, clamped);
+        const double rem = std::fmod(std::round(num), 4.0);
+        const int q = std::isfinite(rem) ? static_cast<int>(rem) : 0;
         candidate.params.geometry.quarterTurns = ((diff ? (candidate.params.geometry.quarterTurns + q) : q) % 4 + 4) % 4;
     } else if (key == QStringLiteral("geometry.flip_horizontal")) candidate.params.geometry.flipHorizontal = val.toBool(false);
     else if (key == QStringLiteral("geometry.flip_vertical")) candidate.params.geometry.flipVertical = val.toBool(false);

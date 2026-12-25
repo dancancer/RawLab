@@ -103,7 +103,7 @@ public static partial class AgentV25ParameterMapper
     }
 
     // 简写 adjustments 只覆盖明确点名的滑块；命中已有图层 id 时，未点名的滑块与色调曲线必须保留。
-    // 单位按绝对值是否大于 1 区分 UI 百分制与规范 -1..1，与 Mac/Linux 保持一致。
+    // 带点号的 UI 键（如 light.contrast）始终按百分制解析；仅纯名（如 contrast）允许 -1..1 规范值；light.exposure 保持 EV。
     private static LocalMaskAdjustments ParseShorthandMaskAdjustments(JsonElement adjEl, LocalMaskAdjustments? existing = null)
     {
         var baseAdj = existing ?? new LocalMaskAdjustments();
@@ -116,12 +116,14 @@ public static partial class AgentV25ParameterMapper
             return double.IsFinite(raw) ? Math.Clamp(raw, min, max) : fallback;
         }
 
-        double ReadUnitOrKeep(string key, double fallback, bool invertLarge = false, string? alt = null)
+        double ReadUnitOrKeep(string dotKey, string plainKey, double fallback, bool invertPercent = false)
         {
-            var raw = ReadNumber(adjEl, key, double.NaN);
-            if (!double.IsFinite(raw) && alt != null) raw = ReadNumber(adjEl, alt, double.NaN);
-            if (!double.IsFinite(raw)) return fallback;
-            var scaled = Math.Abs(raw) > 1.0 ? (invertLarge ? -raw : raw) / 100.0 : raw;
+            var dotRaw = ReadNumber(adjEl, dotKey, double.NaN);
+            if (double.IsFinite(dotRaw))
+                return Math.Clamp((invertPercent ? -dotRaw : dotRaw) / 100.0, -1.0, 1.0);
+            var plainRaw = ReadNumber(adjEl, plainKey, double.NaN);
+            if (!double.IsFinite(plainRaw)) return fallback;
+            var scaled = Math.Abs(plainRaw) > 1.0 ? (invertPercent ? -plainRaw : plainRaw) / 100.0 : plainRaw;
             return Math.Clamp(scaled, -1.0, 1.0);
         }
 
@@ -145,20 +147,20 @@ public static partial class AgentV25ParameterMapper
         }
 
         return new LocalMaskAdjustments(
-            ExposureEv: ReadOrKeep("exposure_ev", -4, 4, baseAdj.ExposureEv, alt: "light.exposure", alt2: "exposure"),
-            Contrast: ReadUnitOrKeep("contrast", baseAdj.Contrast, alt: "light.contrast"),
-            Highlights: ReadUnitOrKeep("highlights", baseAdj.Highlights, invertLarge: true, alt: "light.highlights"),
-            Shadows: ReadUnitOrKeep("shadows", baseAdj.Shadows, alt: "light.shadows"),
-            BlackPoint: ReadUnitOrKeep("black_point", baseAdj.BlackPoint, alt: "tone.black_point"),
-            WhitePoint: ReadUnitOrKeep("white_point", baseAdj.WhitePoint, alt: "tone.white_point"),
+            ExposureEv: ReadOrKeep("light.exposure", -4, 4, baseAdj.ExposureEv, alt: "exposure_ev", alt2: "exposure"),
+            Contrast: ReadUnitOrKeep("light.contrast", "contrast", baseAdj.Contrast),
+            Highlights: ReadUnitOrKeep("light.highlights", "highlights", baseAdj.Highlights, invertPercent: true),
+            Shadows: ReadUnitOrKeep("light.shadows", "shadows", baseAdj.Shadows),
+            BlackPoint: ReadUnitOrKeep("tone.black_point", "black_point", baseAdj.BlackPoint),
+            WhitePoint: ReadUnitOrKeep("tone.white_point", "white_point", baseAdj.WhitePoint),
             Temperature: ReadOrKeep("temperature", -100, 100, baseAdj.Temperature),
             Tint: ReadOrKeep("tint", -100, 100, baseAdj.Tint),
-            Saturation: ReadUnitOrKeep("saturation", baseAdj.Saturation, alt: "color.saturation"),
+            Saturation: ReadUnitOrKeep("color.saturation", "saturation", baseAdj.Saturation),
             HueShift: ReadOrKeep("hue_shift", -180, 180, baseAdj.HueShift),
-            Texture: ReadUnitOrKeep("texture", baseAdj.Texture, alt: "effects.texture"),
-            Clarity: ReadUnitOrKeep("clarity", baseAdj.Clarity, alt: "effects.clarity"),
-            Dehaze: ReadUnitOrKeep("dehaze", baseAdj.Dehaze, alt: "effects.dehaze"),
-            Sharpening: ReadUnitOrKeep("sharpening", baseAdj.Sharpening, alt: "detail.sharpening"),
+            Texture: ReadUnitOrKeep("effects.texture", "texture", baseAdj.Texture),
+            Clarity: ReadUnitOrKeep("effects.clarity", "clarity", baseAdj.Clarity),
+            Dehaze: ReadUnitOrKeep("effects.dehaze", "dehaze", baseAdj.Dehaze),
+            Sharpening: ReadUnitOrKeep("detail.sharpening", "sharpening", baseAdj.Sharpening),
             Denoise: ReadDenoiseOrKeep(baseAdj.Denoise),
             ToneCurve: toneCurve);
     }
