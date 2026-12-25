@@ -40,6 +40,13 @@ void append(std::string& failures, const std::string& what, const std::string& r
     failures += what + ": " + reason;
 }
 
+std::optional<subject::MaskPixels> refineOrExplain(const Selection& coarse, const float* fine, const Crop& crop, const std::vector<Point>& points,
+                                                   const std::string& what, std::string& failures) {
+    auto mask = refineEdges(coarse, fine, crop, points);
+    if (!mask) append(failures, what, "Misses too much of the selection");
+    return mask;
+}
+
 }
 
 // 模型运行时反复问：用户取消了，或者系统内存快用完了（赶在手机杀进程之前停下）。
@@ -269,7 +276,7 @@ Result Session::select(const Prompt& prompt, const std::function<bool()>& cancel
 Session::Refined Session::refineWithNetwork(const Selection& coarse, const float*, const Crop& crop, const Prompt& prompt,
                                             const RefineOptions& options, Stop& stop, std::string& notes) {
     const auto refined = [&](const std::vector<float>& fine, std::string source) {
-        return Refined{refineEdges(coarse, fine.data(), crop, prompt.points), Edge::Fine, std::move(source)};
+        return Refined{refineOrExplain(coarse, fine.data(), crop, prompt.points, source, notes), Edge::Fine, std::move(source)};
     };
     if (runtime_.networks.fineMask) {
         std::vector<float> fine;
@@ -323,7 +330,7 @@ Session::Refined Session::refineWithSam(const Selection& coarse, const float* lo
     }
     mendPhotoBorder(closer.data(), coarse, crop);
     const Selection again = tidy(closer.data(), crop.width, crop.height, {});
-    return {refineEdges(coarse, again.soft.data(), crop, prompt.points), Edge::Sam, "sam"};
+    return {refineOrExplain(coarse, again.soft.data(), crop, prompt.points, "sam", notes), Edge::Sam, "sam"};
 }
 
 Result Session::refine(const Prompt& prompt, const RefineOptions& options, const std::function<bool()>& cancelled) {
@@ -351,6 +358,8 @@ Result Session::refine(const Prompt& prompt, const RefineOptions& options, const
         }
         if (!decoderLoaded_) (void)warmUp(stop);  // 给大模型让过路；装不回来也不要紧，下次用到再装
         if (stop.cancelled()) return failure(Outcome::Cancelled);
+    } else {
+        append(result.message, "refine", "The selection is too small");
     }
     const StoreStatus stored = store(best.mask ? *best.mask : coarse.pixels(), {options.freePixels, options.freeChars, true}, result.mask);
     if (stored != StoreStatus::Ok)

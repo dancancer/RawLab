@@ -72,6 +72,7 @@ struct FakeModel {
     int releases = 0, fines = 0;
     bool decoderLoaded = false;
     bool shortAtBorder = false;  // 看裁切时最外一格少选，像真模型常做的那样
+    bool blindInCrop = false;    // 看裁切时什么也不选
     std::function<ObjectRun(const std::function<bool()>&)> beforeEncode, beforeDecode;  // 返回 Ok 才继续
     std::function<ObjectRun(const subject::Crop&, const std::function<bool()>&, const std::function<void(const float*)>&)> instances;
 
@@ -124,6 +125,7 @@ struct FakeModel {
             const int x = int(cell % kLogitSize), y = int(cell / kLogitSize), color = int(colors[cell]);
             const bool inBox = boxed && x >= cellOf(0, 0) && x < cellOf(1, 0) && y >= cellOf(0, 1) && y < cellOf(1, 1);
             if (color == 0 || wanted[color] < 0.0f || (wanted[color] == 0.0f && !inBox)) continue;
+            if (blindInCrop && !question.mask.empty()) continue;
             if (shortAtBorder && !question.mask.empty() && (x == 0 || y == 0 || x == kLogitSize - 1 || y == kLogitSize - 1)) continue;
             for (int candidate = 0; candidate < kCandidates; ++candidate) answer.masks[candidate * kCells + cell] = base;
         }
@@ -420,6 +422,12 @@ void testRefine() {
     CHECK(app.model->questions[0].labels[0] == 2.0f && app.model->questions[0].labels[2] == -1.0f && app.model->questions[0].mask.size() == kCells,
           "asked with the box around the selection and its answer");
     CHECK(selected(closer, 500, 300) && !selected(closer, 950, 400), "the same object");
+    CHECK(closer.message == "birefnet-1024: Misses too much of the selection", "the log says why the fine mask was given up");
+    app.model->blindInCrop = true;
+    const Result neither = session->refine(click, kGenerous, kNever);
+    CHECK(neither.edge == Edge::Coarse && neither.message == "birefnet-1024: Misses too much of the selection; sam: Misses too much of the selection",
+          "and why the second look was");
+    app.model->blindInCrop = false;
     // 都不行：粗选区还在。
     app.model->beforeEncode = [](const auto&) { return ObjectRun{SubjectRunStatus::Failed, "device lost"}; };
     const Result coarse = session->refine(click, kGenerous, kNever);
@@ -470,6 +478,7 @@ void testAppleInstances() {
     const auto session = app.open(picture);
     const Result result = session->refine(click, kGenerous, kNever);
     CHECK(result.edge == Edge::Fine && result.source == "sam2.1-small/object/1;edge=vision" && app.levels.empty(), "the system masks are used, no other model");
+    CHECK(result.message.empty(), "without anything to report");
     CHECK(selected(result, 500, 250) && selected(result, 500, 550) && selected(result, 740, 399), "all parts that belong to the selection are joined");
     CHECK(!selected(result, 720, 301) && !selected(result, 730, 340), "the neighbour stays out, with its twig");
     bulge = true;
@@ -520,6 +529,7 @@ void testSmallObject() {
         CHECK(coarse.outcome == fine.outcome, "both steps say the same about a small object");
         const auto shown = [](const Result& result) { return result.outcome == Outcome::Ok && valueAt(result, 502, 302) >= 128; };
         CHECK(size < 8 || (shown(coarse) && shown(fine)), "one that the model sees stays selected");
+        CHECK(size != 8 || (fine.edge == Edge::Coarse && fine.message == "refine: The selection is too small"), "the log says when there is too little to refine");
     }
 }
 
