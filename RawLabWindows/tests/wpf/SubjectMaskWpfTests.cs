@@ -59,6 +59,23 @@ public sealed class SubjectMaskWpfTests
             WpfTestHost.PumpUntil(() => clock.ElapsedMilliseconds >= milliseconds);
         }
 
+        internal void Press(Key key)
+        {
+            Window.ModifierKeysOverrideForTests = ModifierKeys.None;
+            Window.ResultCanvas.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(Window.ResultCanvas)!, Environment.TickCount, key)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Window.ModifierKeysOverrideForTests = null;
+        }
+
+        internal void Stroke()
+        {
+            var canvas = Window.ResultCanvas;
+            Point At(double x) => new(canvas.ImageBounds.X + canvas.ImageBounds.Width * x, canvas.ImageBounds.Y + canvas.ImageBounds.Height * 0.5);
+            Assert.True(canvas.HandleLocalDown(At(0.2)));
+            canvas.HandleLocalMove(At(0.5));
+            Assert.True(canvas.HandleLocalUp(At(0.5)));
+        }
+
         internal IReadOnlyList<LocalMaskLayer> Layers => Window.Settings.LocalMasks.Layers;
         internal void Select() => Window.SubjectMaskForTests.Select();
         internal void Find() => Detections[^1].Result.SetResult(new(SubjectMaskOutcome.Ok, Raster: ImageMaskBrushTests.Raster));
@@ -120,6 +137,76 @@ public sealed class SubjectMaskWpfTests
         editor.Find();
         WpfTestHost.PumpUntil(() => !window.SubjectMaskForTests.IsDetecting);
         Assert.Equal(["restored", Loc.Text("主体")], editor.Layers.Select((layer, i) => i == 0 ? layer.Id : layer.Name));
+    });
+
+    // 按过 Esc 或看过对比以后，只要面板还开着，选好的主体就要马上看得到，接着就能画。
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void TheNewLayerIsShownAndCanBePainted() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.SelectLocalCategory();
+        editor.Settle();
+        var button = WpfTestHost.Descendants<Button>(window.MaskEditor).Single(b => AutomationProperties.GetAutomationId(b) == "mask.subject.select");
+        void ShownAfter(string what, params Key[] keys)
+        {
+            foreach (var detecting in new[] { false, true })
+            {
+                var layers = editor.Layers.Count;
+                if (detecting) WpfTestHost.Click(button);
+                foreach (var key in keys)
+                {
+                    editor.Press(key);
+                    editor.Settle();
+                }
+                if (!detecting)
+                {
+                    Assert.True(button.IsVisible && button.IsEnabled, what);
+                    WpfTestHost.Click(button);
+                }
+                editor.Find();
+                var clock = Stopwatch.StartNew();
+                WpfTestHost.PumpUntil(() => window.ResultCanvas.MaskOverlayBitmapForTests != null && editor.Layers.Count == layers + 1 || clock.ElapsedMilliseconds > 5000);
+                Assert.True(window.ResultCanvas.MaskOverlayBitmapForTests != null, what);
+                editor.Stroke();
+                Assert.Single(editor.Layers[layers].Components[1].Brush!.Strokes);
+                Assert.True(window.SaveEditsForTests());
+            }
+        }
+        ShownAfter("Esc", Key.Escape, Key.Escape);
+        ShownAfter("comparison", Key.Y, Key.Y);
+        ShownAfter("comparison closed with Esc", Key.Y, Key.Escape);
+    });
+
+    // 识别期间去了别处，结果到了不能把手里的工具换掉。
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void AResultElsewhereKeepsTheTool() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        void KeepsTool(string what, Action leave)
+        {
+            var layers = editor.Layers.Count;
+            WpfTestHost.Click(window.LocalMaskToolButton);
+            editor.Settle();
+            Assert.True(window.ToolMode == EditorToolMode.LocalMasks, what);
+            editor.Select();
+            leave();
+            editor.Settle();
+            var tool = (window.ToolMode, window.CurrentToolForTests, window.ExpandedGroup);
+            Assert.True(tool.ToolMode != EditorToolMode.LocalMasks, what);
+            editor.Find();
+            WpfTestHost.PumpUntil(() => editor.Layers.Count == layers + 1);
+            editor.Settle();
+            Assert.True(tool == (window.ToolMode, window.CurrentToolForTests, window.ExpandedGroup), what);
+        }
+        KeepsTool("light", () => window.SelectGroupForTests(EditorAdjustmentGroup.Light));
+        KeepsTool("healing", window.ToggleSpotHealShortcut);
+        KeepsTool("presets", window.ShowQuickPresets);
     });
 
     [StaFact]
