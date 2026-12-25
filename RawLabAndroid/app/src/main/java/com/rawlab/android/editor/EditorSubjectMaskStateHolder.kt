@@ -135,7 +135,7 @@ internal class EditorSubjectMaskStateHolder(
             it.copy(phase = SubjectMaskPhase.Idle, notice = null, download = SubjectMaskDownload(prompt.level, 0, prompt.megabytes))
         }
         downloading = scope.launch {
-            val failure = fetch(prompt.level)
+            val failure = fetch(prompt)
             refreshModels()
             mutableState.update { it.copy(download = null) }
             if (failure == null) detectAfterDownload() else showDownloadFailure(prompt, failure)
@@ -319,9 +319,10 @@ internal class EditorSubjectMaskStateHolder(
     }
 
     /** 成功时返回 null。 */
-    private suspend fun fetch(level: SubjectLevel): SubjectMaskNotice.DownloadFailed? = try {
-        val store = checkNotNull(engineTask.await()).model(level)
-        store.download { bytes ->
+    private suspend fun fetch(prompt: SubjectMaskPhase.NeedsModel): SubjectMaskNotice.DownloadFailed? = try {
+        val store = checkNotNull(engineTask.await()).model(prompt.level)
+        // 离开了工具就不再自己重接。换成按流量计费的网络时要先问过用户。
+        store.download({ session.state.value.maskToolOpen && (prompt.metered || !dependencies.networkMetered()) }) { bytes ->
             mutableState.update { state ->
                 val download = state.download ?: return@update state
                 val done = if (bytes >= store.downloadBytes) download.totalMb else minOf(megabytes(bytes), download.totalMb - 1)
@@ -332,7 +333,7 @@ internal class EditorSubjectMaskStateHolder(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        Log.w(SUBJECT_TAG, "Unable to download the $level model", error)
+        Log.w(SUBJECT_TAG, "Unable to download the ${prompt.level} model", error)
         val known = error as? AiModelException
         SubjectMaskNotice.DownloadFailed(known?.failure ?: AiModelFailure.FILE_SYSTEM, megabytes(known?.requiredBytes ?: 0))
     }

@@ -27,7 +27,7 @@ cd RawLabAndroid
 ```
 
 - **阿里云 RUM SDK**：Release 包默认携带 `2.3.2`（`env=PROD`，可在“关于”关闭；版本与 SHA-256 见 `scripts/rum-sdk.env`），需先执行 `bash scripts/fetch-rum-sdk.sh` 缓存至主工作区 `.cache/shared/aliyun-rum/android/2.3.2/`（见 `../scripts/rum/shared-cache.sh`）。仅离线包设置 `RAWLAB_RUM_RELEASE=false`（`-PrawlabRumRelease=false`）；Debug 默认不带 SDK（`-PrawlabRumLocal=true` 为本地验证包）。开源声明见 `app/src/main/notices/ThirdPartyNotices.txt`。
-- **选择主体的推理运行库（可选）**：默认构建不含它，这项功能会显示为不支持。先用 `bash scripts/build-onnxruntime.sh` 从官方源码编译 ONNX Runtime `1.31.1`（WebGPU，仅 `arm64-v8a`；版本与 SHA-256 见 `scripts/onnxruntime.properties`），再给 Gradle 加上脚本提示的 `-PrawlabOnnxRuntime=<目录>`。模型不在包里，由应用按 `Shared/ai-models/catalog.json` 下载；导出与打包见 `lutools/tools/subject_mask/export.py` 和 `scripts/assets/package_subject_models.py`。
+- **选择主体的推理运行库（可选）**：默认构建不含它，这项功能会显示为不支持。先用 `bash scripts/build-onnxruntime.sh` 从官方源码编译 ONNX Runtime `1.31.1`（WebGPU，仅 `arm64-v8a`；版本与 SHA-256 见 `scripts/onnxruntime.properties`），再给 Gradle 加上脚本提示的 `-PrawlabOnnxRuntime=<目录>`。模型不在包里，由应用按 `Shared/ai-models/catalog.json` 下载，中断后留下 `partial-<校验值>`，下次接着下；导出与打包见 `lutools/tools/subject_mask/export.py` 和 `scripts/assets/package_subject_models.py`。
 - **签名发布与冷启动门禁**（Release 与 Debug 签名不同，不可覆盖安装）：
 
 ```sh
