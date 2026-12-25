@@ -36,6 +36,7 @@ import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoCanvas
 import com.rawlab.android.editor.canvas.PhotoCanvasState
+import com.rawlab.android.editor.canvas.PhotoViewTransform
 import com.rawlab.android.editor.controls.LocalMasksControls
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.ui.EditorCanvas
@@ -93,6 +94,34 @@ class ImageMaskUiTest {
         compose.runOnIdle { assertEquals(2, layer.components.last().brush.strokes.size) }
         canvas.performTouchInput { down(1, Offset(400f, 400f)); moveTo(1, Offset(450f, 450f)); up(1); up(0) }
         compose.runOnIdle { assertEquals(painted, draft) }
+    }
+
+    @Test fun besideAnotherPhotoOnlyTheEditedOneIsPainted() {
+        val pair = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).let { PreviewPair(it, it, 5500f, 0f) }
+        var gap = 0
+        compose.setChineseContent {
+            gap = with(LocalDensity.current) { 1.dp.roundToPx() }
+            val canvas = remember { PhotoCanvasState().apply { view = PhotoViewTransform(3f, .4f, .5f) } }
+            RawLabTheme {
+                Box(Modifier.size(with(LocalDensity.current) { (600 + gap).toDp() }, with(LocalDensity.current) { 300.toDp() })) {
+                    PhotoCanvas(
+                        pair = pair, compare = true, filename = "test.jpg", state = canvas, showOverlays = false,
+                        maskCanvas = MaskCanvasState(draft, onUpdateDraft = { next, _ -> draft = next }),
+                    )
+                }
+            }
+        }
+        val before = draft
+        val canvas = compose.onNodeWithTag("photo-canvas")
+        canvas.performTouchInput { down(Offset(280f, 150f)); up() }
+        compose.runOnIdle { assertEquals("放大后两边的照片都比自己那一半宽", before, draft) }
+        canvas.performTouchInput { down(Offset(300f + gap + 60f, 150f)); up() }
+        compose.runOnIdle {
+            val point = layer.components.last().brush.strokes.single().points.single()
+            // 一半宽 300，照片放大到 900，中间是照片的 0.4 处。
+            assertEquals(.4f + (60f - 150f) / 900f, point.x, 1e-3f)
+            assertEquals(.5f, point.y, 1e-3f)
+        }
     }
 
     @Test fun theProgressLineStaysAwayWhilePaintingAndForShortRenders() {

@@ -118,7 +118,8 @@ internal class SubjectBoxGestureSession(
 
 /**
  * 画布 [area] 左右两边不要当成返回手势的地方，否则从那里往里拖会退出框选，框也就没了。
- * 系统每一边最多让出 200dp 高：先给手指能抓到 [corners] 的地方，剩下的从照片上沿往下给，因为框多半从上面的角画起。
+ * 系统每一边最多让出 200dp 高：先给手指能抓到 [corners] 的地方，剩下的从照片看得见的上沿往下给，因为框多半从上面的角画起。
+ * [image] 是整张照片，放大后上沿在画布外。
  */
 internal fun edgesKeptFromBack(area: PhotoViewport, image: PhotoImageRect, corners: List<Offset>, hitRadiusPx: Float, dp: Float): List<Rect> {
     val width = 40 * dp  // 返回手势的灵敏度调到最高时有这么宽
@@ -127,7 +128,8 @@ internal fun edgesKeptFromBack(area: PhotoViewport, image: PhotoImageRect, corne
             .map { Rect(left, maxOf(it.y - hitRadiusPx, 0f), left + width, minOf(it.y + hitRadiusPx, area.height)) }
             .filter { it.height > 0f }
         val rest = 200 * dp - grips.map { it.height }.sum()
-        val photo = Rect(left, image.top, left + width, minOf(image.top + rest, image.bottom))
+        val top = maxOf(image.top, 0f)
+        val photo = Rect(left, top, left + width, minOf(top + rest, image.bottom, area.height))
         if (image.left < photo.right && image.right > left) grips + photo else grips
     }
 }

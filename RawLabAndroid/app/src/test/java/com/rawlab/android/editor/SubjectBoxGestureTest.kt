@@ -167,6 +167,9 @@ class SubjectBoxGestureTest {
         val tilted = kept(PhotoImageRect(0f, 0f, 400f, 500f), listOf(Offset(-10f, -5f), Offset(30f, 100f), Offset(20f, 300f), Offset(-15f, 490f)))
         for ((x, y) in listOf(1f to 1f, 30f to 100f, 20f to 300f, 1f to 499f)) assertTrue("$x, $y in $tilted", tilted.keeps(x, y))
         assertEquals("a photo away from the edges needs nothing", emptyList<Rect>(), kept(PhotoImageRect(100f, 0f, 300f, 500f)))
+        // 照片放大后上下都伸到画布外，让出的地方要从看得见的地方算起。
+        val zoomed = kept(PhotoImageRect(-300f, -900f, 900f, 1300f))
+        for (x in listOf(1f, 399f)) for (y in listOf(1f, 100f, 199f)) assertTrue("a new box from $x, $y in $zoomed", zoomed.keeps(x, y))
     }
 
     @Test fun theBrushGetsTheFingerBackWhileSelecting() {
