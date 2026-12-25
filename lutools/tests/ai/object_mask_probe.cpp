@@ -2,7 +2,8 @@
 // 用法：object_mask_probe <模型目录> <清单> <输出目录> [键=值 ...]
 //   清单一行一条：image <照片.ppm>（相对清单所在目录），后面跟这张照片的 prompt <编号> <有没有框> x0 y0 x1 y1 <点数> [x y 加]...
 //   device=显卡  fine=512|768|1024（最多用到哪一档）  fine512=目录 fine768=目录 fine1024=目录
-//   cancel=毫秒,毫秒...  只用第一张照片和第一条提示，看过这么久再取消，量还要等多久才返回
+//   cancel=毫秒,毫秒...  只用第一张照片和第一条提示，看过这么久再取消，量还要等多久才返回，
+//                        以及接着问两条新提示各要多久（after 可能要重新装模型，next 不用）
 #include "sony2fuji/ffi/sony2fuji_object_mask.h"
 
 #include <algorithm>
@@ -201,6 +202,13 @@ private:
     bool failed_ = false;
 };
 
+// 稍微挪一下，变成没问过的提示；问过的直接用记住的结果，量不出要不要重新装模型。
+Prompt moved(Prompt prompt, int times, const char* id) {
+    prompt.id = id;
+    (prompt.hasBox ? prompt.box[2] : prompt.points.at(0).x) -= 0.005f * static_cast<float>(times);
+    return prompt;
+}
+
 int run(int argc, char** argv) {
     std::map<std::string, std::string> options;
     for (int i = 4; i < argc; ++i) {
@@ -222,11 +230,12 @@ int run(int argc, char** argv) {
         const Picture picture(cases.parent_path() / photos[0].file);
         const Prompt& prompt = photos[0].prompts.at(0);
         sony2fuji_object_session* session = probe.open(picture, {}, photos[0].file);
+        int asked = 0;
         for (std::string time; std::getline(times, time, ',');) {
             const Cancel cancel{std::atof(time.c_str())};
             sony2fuji_object_session_close(probe.open(picture, cancel, photos[0].file));
             probe.ask(session, prompt, true, cancel);
-            probe.ask(session, prompt, false, {});  // 取消过的会话还能用
+            for (const char* id : {"after", "next"}) probe.ask(session, moved(prompt, ++asked, id), false, {});  // 取消过的会话还能用
         }
         probe.ask(session, prompt, true, {});
         sony2fuji_object_session_close(session);
@@ -246,10 +255,7 @@ int run(int argc, char** argv) {
         }
         sony2fuji_object_session_idle(session);
         memory.report("idle");
-        Prompt again = photo.prompts.front();  // 没问过的提示，量放掉模型以后再点一次要等多久
-        again.id = "resume";
-        again.box[2] -= 0.01f;
-        probe.ask(session, again, false, {});
+        probe.ask(session, moved(photo.prompts.front(), 1, "resume"), false, {});  // 放掉模型以后再点一次要等多久
         sony2fuji_object_session_close(session);
     }
     return probe.failed() ? 1 : 0;
