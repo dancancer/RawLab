@@ -159,15 +159,17 @@ class AiModelStore internal constructor(
         // 一开始就连不上的只再试两次，没有网络时很快就能看到原因。
         var pauses = reconnectPausesMs.take(2)
         var fruitless = 0
+        // 服务器不肯接着给、又从头发来时，之后收到的都是重复的，不能算有进展，否则可能没完没了地下。
+        var restarted = false
         while (true) {
             val done = archive.length()
             onProgress(done)
             if (done == downloadBytes) return
             try {
-                return fetchRest(archive, done, onProgress)
+                return fetchRest(archive, done, { restarted = true }, onProgress)
             } catch (error: AiModelException) {
                 if (error.failure != AiModelFailure.NETWORK) throw error
-                if (archive.length() > done) {
+                if (archive.length() > done && !restarted) {
                     pauses = reconnectPausesMs
                     fruitless = 0
                 }
@@ -177,7 +179,7 @@ class AiModelStore internal constructor(
         }
     }
 
-    private suspend fun fetchRest(archive: File, done: Long, onProgress: (Long) -> Unit) {
+    private suspend fun fetchRest(archive: File, done: Long, onRestart: () -> Unit, onProgress: (Long) -> Unit) {
         // 不在 http 和 https 之间跳转；GitHub 会跳到另一个 https 地址。
         // 不留空闲连接：换掉的旧连接若还开着，网络恢复后会把已经在路上的内容再收一遍。
         val client = OkHttpClient.Builder().followSslRedirects(false).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
@@ -196,7 +198,10 @@ class AiModelStore internal constructor(
                             val length = body.contentLength()
                             if (length >= 0 && start + length != downloadBytes)
                                 throw AiModelException(AiModelFailure.DAMAGED, "The archive has the wrong size")
-                            if (start < done) wrapping(AiModelFailure.FILE_SYSTEM) { output.channel.truncate(start) }
+                            if (start < done) {
+                                onRestart()
+                                wrapping(AiModelFailure.FILE_SYSTEM) { output.channel.truncate(start) }
+                            }
                             copyLimited(body.byteStream(), output, start, onProgress)
                         }
                     }

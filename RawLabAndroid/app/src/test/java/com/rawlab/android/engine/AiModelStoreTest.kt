@@ -337,6 +337,24 @@ class AiModelStoreTest {
         assertEquals(50_000L, store(archive, broken).usedBytes())
     }
 
+    /** 每次都从头发、又在不同的地方断开：留着的部分有时变长，但没有一个字节是新的。 */
+    @Test
+    fun aServerThatKeepsStartingOverIsGivenUpSoon() {
+        val archive = large(1)
+        for ((name, breaks) in mapOf<String, (Int) -> Int>(
+            "back and forth" to { if (it % 2 == 1) 60_000 else 90_000 },
+            "a little further each time" to { it * 5_000 },
+        )) {
+            var request = 0
+            // 一直不放弃的话，第 40 次会下完。
+            val server = Server { TestModelReply(archive.bytes.copyOf(if (++request < 40) breaks(request) else archive.bytes.size), length = archive.bytes.size) }
+            val store = store(archive, server)
+            assertEquals(name, AiModelFailure.NETWORK, failure(store))
+            assertEquals(name, 5, server.requests.size)
+            runBlocking { store.remove() }
+        }
+    }
+
     @Test
     fun aRestThatDoesNotFitIsThrownAway() = runBlocking {
         val archive = large(1)
