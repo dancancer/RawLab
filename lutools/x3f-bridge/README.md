@@ -22,6 +22,7 @@ Static Rust C-ABI bridge crate (`lutools/x3f-bridge/`) exposing pinned Sigma Fov
 | `rawlab_x3f_set_max_threads(uint32_t max_threads)` | Configures `bounded_rayon_pool` budget (default `clamp(threads, 1, 8)`, or `SONY2FUJI_MAX_THREADS` up to `64`) |
 | `rawlab_x3f_cancel_create()` / `rawlab_x3f_cancel()` / `rawlab_x3f_cancel_free()` | Atomic cooperative cancellation token shared across decode threads |
 | `rawlab_x3f_decode(handle, path, pipeline, orientation, cancel, output)` | `pipeline`: `0` = Classic scene-linear calibrated, `1` = native Quattro AsShot (with CAMF sRGB fallback), `2` = Merrill SPP (incl. `SD1`, with native/CAMF fallback). Returns `0` OK, `1` invalid args, `3` decode error, `4` cancelled (`output.pixels == NULL`) |
+| `rawlab_x3f_error(handle)` | Failure reason; after a success empty, or which white balance replaced a Merrill/Quattro setting that has no calibration in the file |
 
 `rawlab_x3f_image::encoding` is strictly disambiguated:
 - `1`: display-encoded sRGB (`f32`)
