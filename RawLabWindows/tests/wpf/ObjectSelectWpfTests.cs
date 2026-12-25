@@ -429,11 +429,14 @@ public sealed class ObjectSelectWpfTests
         static Dictionary<string, byte[]> SnapshotEdits(string dir) =>
             Directory.Exists(dir)
                 ? Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
-                    .Where(p => !p.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+                    .Where(p => !p.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) &&
+                                !p.EndsWith("-shm", StringComparison.OrdinalIgnoreCase))
                     .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(p => Path.GetRelativePath(dir, p), ReadSharedBytes, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
+        var beforeRecord = window.EditStoreInstance!.ReadState(editor.Photo("a.png"));
+        var beforeHistoryId = window.TransferSessionForTests.PhotoHistoryID(editor.Photo("a.png"), undo: true);
         var beforeSnapshot = SnapshotEdits(window.Paths.EditsDirectory);
         Assert.NotEmpty(beforeSnapshot);
         editor.OpenObjectTool();
@@ -444,6 +447,9 @@ public sealed class ObjectSelectWpfTests
         Assert.Empty(editor.Layers);
         WpfTestHost.PumpUntil(() => !window.HasPendingBackgroundSave);
         var afterSnapshot = SnapshotEdits(window.Paths.EditsDirectory);
+        var afterRecord = window.EditStoreInstance.ReadState(editor.Photo("a.png"));
+        Assert.Equal(beforeHistoryId, window.TransferSessionForTests.PhotoHistoryID(editor.Photo("a.png"), undo: true));
+        Assert.Equal(beforeRecord.Edit, afterRecord.Edit);
         Assert.Equal(beforeSnapshot.Keys, afterSnapshot.Keys);
         foreach (var (name, bytes) in beforeSnapshot)
             Assert.Equal(bytes, afterSnapshot[name]);
