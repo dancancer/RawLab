@@ -42,5 +42,4 @@ Cross-platform RAW/photo editor (`lutools` C++17, `Shared/RawLabKit`, `RawLab`, 
 | Never weaken CI contract assertions / ratchets | `scripts/ci/test_contract_monotonicity.py` (`R-GOV-1`) |
 | Isolate Merrill vs Classic X3F header contracts (`MerrillSavedSettings` vs `SavedSettings`) | Rust type system (`native_settings::merrill`) + `x3f_bridge_contracts` + `test_architecture_boundaries.py` |
 | Preserve native error diagnostics across C++ → C ABI → `errors.json` & short-circuit X3F in `inspectCameraHDR` | `x3f_render` (`librawLoadErrorDiagnostics`) + `DiagnosticSessionStoreTests` + `test_architecture_boundaries.py` |
-| Centralize Normal X3F adjacent-prefetch skip (`ShouldSkipAdjacentPrefetch` / `shouldSkipAdjacentPrefetch`) | `WarmSessionAndPrefetchTests` + `EditModelTests` + `test_architecture_boundaries.py` |
-| Exercise real `x3f-sys` CAMF WB alias/fallback without external fixtures | `x3f_bridge_contracts` (`native::tests::resolve_effective_wb_exercises_real_x3f_sys_camf_parser`) |
+| Resolve the X3F white balance name once in `x3f_get_wb`; report replacements | `x3f_bridge_contracts` (`native::wb_tests`) |

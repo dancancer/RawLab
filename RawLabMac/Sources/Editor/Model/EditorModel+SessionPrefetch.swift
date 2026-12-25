@@ -597,18 +597,19 @@ extension EditorModel {
         }
         guard registered else { return }
 
-        let isX3f = RenderEngine.isX3fInput(candidateURL)
         let savedState = try? store.readState(for: candidateURL).state
         guard let candidateSettings = try? (savedState?.settings ?? RenderEngine.defaultSettings(
                 for: candidateURL,
                 sourceIsHDR: false,
                 defaults: captureSharpeningDefaultsStore
               )),
-              !Self.shouldSkipAdjacentPrefetch(isX3f: isX3f, settings: candidateSettings),
+              !candidateSettings.isHDREditing,
+              !candidateSettings.activeAIDenoise,
               !isCancelled(),
               let resolvedLook = resolvePrefetchLUT(for: candidateSettings, filmID: savedState?.filmID ?? "", films: availableFilms) else {
             return
         }
+        let isX3f = RenderEngine.isX3fInput(candidateURL)
         let openConfiguredDefault = (savedState == nil && !raster && !isX3f && candidateSettings.processing == .v4)
             ? candidateSettings.captureSharpening
             : configuredCaptureSharpeningDefault
@@ -688,10 +689,6 @@ extension EditorModel {
         } catch {
             prefetchEngine?.releaseSurfaceCaches()
         }
-    }
-
-    static func shouldSkipAdjacentPrefetch(isX3f: Bool, settings: Adjustments) -> Bool {
-        settings.isHDREditing || settings.activeAIDenoise || (isX3f && settings.x3fMode == .normal)
     }
 
     private func resolvePrefetchLUT(

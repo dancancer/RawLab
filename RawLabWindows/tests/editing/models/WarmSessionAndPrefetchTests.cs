@@ -358,24 +358,4 @@ public sealed class WarmSessionAndPrefetchTests
             interactiveFrame, previousFrame, previousKey, replacedSource, settings, wasProgressiveStage1: false);
         Assert.Null(afterReplace.Lens);
     }
-
-    [Fact]
-    public void ShouldSkipAdjacentPrefetch_SkipsUnsavedAndSavedNormalX3fButAllowsLegacyX3fAndRaw()
-    {
-        var defaultUnsavedX3f = new Adjustments();
-        Assert.Equal(X3fMode.Normal, defaultUnsavedX3f.X3fMode);
-        Assert.True(PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch("DP2M.X3F", defaultUnsavedX3f));
-
-        var savedNormalX3f = new Adjustments { X3fMode = X3fMode.Normal };
-        Assert.True(PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch("DP2M.X3F", savedNormalX3f));
-
-        var savedLegacyX3f = new Adjustments { X3fMode = X3fMode.Legacy };
-        Assert.False(PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch("DP2M.X3F", savedLegacyX3f));
-
-        var regularRaw = PhotoInput.PrepareDefaultSettings("sample.ARW", new CaptureSharpeningDefaults());
-        Assert.False(PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch("sample.ARW", regularRaw));
-
-        var aiRaw = new Adjustments { AIDenoiseEnabled = true };
-        Assert.True(PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch("sample.ARW", aiRaw));
-    }
 }

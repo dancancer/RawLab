@@ -329,15 +329,11 @@ public partial class MainWindow
             var record = documentController.EditStore?.ReadState(identity);
             if (record?.Edit is { } saved)
             {
-                var restored = saved.Settings.Restore();
-                if (PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch(path, restored))
+                if (PhotoInput.IsX3f(path) && saved.Settings.X3fMode == X3fMode.Normal)
                     return null;
-                return (restored, documentController.ResolveLook(saved, inspectorController.LookLibrary));
+                return (saved.Settings.Restore(), documentController.ResolveLook(saved, inspectorController.LookLibrary));
             }
-            var defaults = PhotoInput.PrepareDefaultSettings(path, documentController.CaptureSharpeningDefaults);
-            if (PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch(path, defaults))
-                return null;
-            return (defaults, null);
+            return (PhotoInput.PrepareDefaultSettings(path, documentController.CaptureSharpeningDefaults), null);
         }
         catch
         {
