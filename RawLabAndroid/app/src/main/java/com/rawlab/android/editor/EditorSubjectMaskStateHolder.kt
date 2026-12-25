@@ -3,6 +3,7 @@ package com.rawlab.android.editor
 import android.content.Context
 import android.util.Log
 import com.rawlab.android.R
+import com.rawlab.android.editor.objectmask.DetectedMaskWriter
 import com.rawlab.android.engine.AiModelException
 import com.rawlab.android.engine.AiModelFailure
 import com.rawlab.android.engine.SubjectBox
@@ -17,15 +18,12 @@ import com.rawlab.android.settings.SubjectMaskLensMark
 import com.rawlab.android.settings.hasRaster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -37,7 +35,6 @@ import kotlinx.coroutines.withContext
 
 private const val SUBJECT_TAG = "RawLabSubjectMask"
 private const val LEVEL_KEY = "rawlab.subjectLevel"
-private const val SETTLE_MS = 300L
 
 /** 局部蒙版工具开着；HDR 编辑没有局部蒙版。 */
 private val EditorState.maskToolOpen: Boolean
@@ -54,6 +51,8 @@ internal class EditorSubjectMaskStateHolder(
     private val session: EditorDocumentSession,
     private val colorEyedropper: MutableStateFlow<Boolean>,
     private val updateDraft: (AdjustmentDraft, Boolean) -> Unit,
+    private val maskWriter: DetectedMaskWriter = DetectedMaskWriter(session, updateDraft),
+    private val isObjectOpen: () -> Boolean = { false },
 ) {
     private val scope get() = session.scope
     private val dependencies get() = session.dependencies
@@ -64,9 +63,7 @@ internal class EditorSubjectMaskStateHolder(
 
     /** [before] 是点下按钮时的草稿，[limit] 是最多用到的档位，[tool] 是第几次打开蒙版工具。 */
     private class Request(val tool: Int, val before: AdjustmentDraft, val limit: SubjectLevel, val box: SubjectBox?)
-    private data class Hands(val touching: Boolean = false, val windowReady: Boolean = false)
 
-    private val hands = MutableStateFlow(Hands())
     private var tool = 0
     private var detection: Job? = null
     private var downloading: Job? = null
@@ -84,6 +81,9 @@ internal class EditorSubjectMaskStateHolder(
             }
         }.onFailure { Log.w(SUBJECT_TAG, "The subject engine is unavailable", it) }.getOrNull()
     }
+
+    /** 供「选择物体」精修阶段读取已下载的 BiRefNet 模型目录；不会强制触发下载。 */
+    suspend fun engineOrNull() = engineTask.await()
 
     init {
         scope.launch {
@@ -113,7 +113,7 @@ internal class EditorSubjectMaskStateHolder(
         val state = mutableState.value
         val current = session.state.value
         val draft = current.draft ?: return
-        if (!current.maskToolOpen || !current.controlsEnabled || !state.canSelect(draft)) return
+        if (!current.maskToolOpen || !current.controlsEnabled || isObjectOpen() || !state.canSelect(draft)) return
         detect(Request(tool, draft, state.level, state.box))
     }
 
@@ -181,10 +181,10 @@ internal class EditorSubjectMaskStateHolder(
     fun back() = if (mutableState.value.phase == SubjectMaskPhase.Detecting) cancel() else setBoxMode(false)
 
     /** 屏幕上有没有按着的手指。画布在按下时就记住整份草稿，抬手前加上的图层会被这一笔盖掉。 */
-    fun setTouching(touching: Boolean) = hands.update { it.copy(touching = touching) }
+    fun setTouching(touching: Boolean) = maskWriter.setTouching(touching)
 
     /** 编辑窗口在最前面，也没有待确认的离开。菜单和输入框是另外的窗口，开着时用户的操作还没有做完。 */
-    fun setWindowReady(ready: Boolean) = hands.update { it.copy(windowReady = ready) }
+    fun setWindowReady(ready: Boolean) = maskWriter.setWindowReady(ready)
 
     /** 模型占用的空间，没有时为 0。 */
     suspend fun modelBytes(): Long = engineTask.await()?.modelBytes() ?: 0
@@ -284,43 +284,37 @@ internal class EditorSubjectMaskStateHolder(
         mutableState.update { it.copy(phase = prompt) }
     }
 
-    @OptIn(FlowPreview::class)
     private suspend fun addLayer(request: Request, found: SubjectMaskResult.Found, mark: SubjectMaskLensMark, source: Long) {
-        do {
-            // 抬手之后画布才写入这一笔，按钮打开的菜单也要过几帧才成为最前面的窗口，所以要空闲一小会儿才算做完。
-            combine(session.state, hands) { _, _ -> canAddLayer() }.distinctUntilChanged().debounce(SETTLE_MS).first { it }
-        } while (!canAddLayer())
-        val draft = session.state.value.draft
-        if (draft == null || session.sourceRevision != source) return finish(null)
+        maskWriter.awaitReadyToAddLayer()
         val before = request.before
-        val component = LocalMaskComponent(
-            kind = MaskComponentKind.RASTER,
-            raster = mark.addTo(RasterMask(found.width, found.height, found.data, found.source)),
+        val raster = mark.addTo(RasterMask(found.width, found.height, found.data, found.source))
+        val result = maskWriter.addLayer(
+            layerName = session.strings.text(R.string.subject_layer_name),
+            raster = raster,
+            source = source,
+            // 用户已经在做别的事时不能换掉选中的图层，否则下一笔会画到新图层上。
+            selectLayer = { draft ->
+                !colorEyedropper.value && draft.value.localMasks == before.value.localMasks &&
+                    draft.activeMaskLayerId == before.activeMaskLayerId && draft.activeMaskComponentId == before.activeMaskComponentId
+            },
         )
-        val layer = LocalMaskLayer(name = session.strings.text(R.string.subject_layer_name), components = listOf(component))
-        val stack = try {
-            LocalMaskStackSettings(draft.value.localMasks.layers + layer)
-        } catch (_: IllegalArgumentException) {
-            dropOnceMasksChange(SubjectMaskNotice.StackFull)
-            return finish(SubjectMaskNotice.StackFull)
+        when (result) {
+            is DetectedMaskWriter.AddResult.Added -> {
+                val added = SubjectMaskNotice.Added(result.selected, result.overlayHidden, request.limit, found.level)
+                dropOnceMasksChange(added)
+                mutableState.update {
+                    it.copy(
+                        phase = SubjectMaskPhase.Idle, boxMode = false, box = null,
+                        notice = added.takeUnless { result.selected && !result.overlayHidden && found.level == request.limit },
+                    )
+                }
+            }
+            DetectedMaskWriter.AddResult.StackFull -> {
+                dropOnceMasksChange(SubjectMaskNotice.StackFull)
+                finish(SubjectMaskNotice.StackFull)
+            }
+            DetectedMaskWriter.AddResult.Discarded -> finish(null)
         }
-        // 用户已经在做别的事时不能换掉选中的图层，否则下一笔会画到新图层上。
-        val select = !colorEyedropper.value && draft.value.localMasks == before.value.localMasks &&
-            draft.activeMaskLayerId == before.activeMaskLayerId && draft.activeMaskComponentId == before.activeMaskComponentId
-        val next = draft.update(draft.value.copy(localMasks = stack))
-        updateDraft(if (select) next.withMaskSelection(layer.id, component.id, component.kind.wireValue) else next, false)
-        val added = SubjectMaskNotice.Added(select, !draft.maskOverlayVisible, request.limit, found.level)
-        dropOnceMasksChange(added)
-        mutableState.update {
-            it.copy(phase = SubjectMaskPhase.Idle, boxMode = false, box = null,
-                notice = added.takeUnless { select && draft.maskOverlayVisible && found.level == request.limit })
-        }
-    }
-
-    private fun canAddLayer(): Boolean {
-        val state = session.state.value
-        return hands.value == Hands(touching = false, windowReady = true) &&
-            state.maskToolOpen && state.controlsEnabled && state.draft?.interacting == false
     }
 
     /** 成功时返回 null。 */
@@ -347,7 +341,7 @@ internal class EditorSubjectMaskStateHolder(
     private suspend fun detectAfterDownload() {
         val request = afterDownload ?: return
         // 退到后台时不能识别，会占 1.3 到 3.7 GB 内存。
-        hands.first { it.windowReady }
+        maskWriter.hands.first { it.windowReady }
         val state = mutableState.value
         val draft = session.state.value.draft
         if (afterDownload !== request) return

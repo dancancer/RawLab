@@ -13,6 +13,7 @@ import com.rawlab.android.settings.LocalMaskLayer
 import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.MaskComponentKind
 import com.rawlab.android.settings.MaskPoint
+import com.rawlab.android.settings.RasterMask
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +41,9 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
     /** 自动蒙版刚打开，照片还没有解码；[loadingPixels] 是正在解码。 */
     private var pixelsWanted = false
     private var loadingPixels = false
+
+    /** 「选择物体」工具打开且有选区时提供临时栅格蒙版，覆盖常规蒙版叠加设置。 */
+    var objectSelectionProvider: () -> RasterMask? = { null }
 
     fun clear(releaseProcessor: Boolean = false) {
         cancelRender()
@@ -103,10 +107,25 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
         val current = session.state.value
         val draft = current.draft
         val photo = current.photo
-        if (draft == null || draft.group != AdjustmentGroup.LOCAL_MASKS || !draft.maskOverlayVisible ||
-            photo == null || current.visibleEdits.isHDREditing || draft.value.localMasks.layers.isEmpty()
+        if (draft == null || draft.group != AdjustmentGroup.LOCAL_MASKS ||
+            photo == null || current.visibleEdits.isHDREditing
         ) return null
         val edits = current.visibleEdits
+        // 「选择物体」打开时只画它自己的临时选区，不管「蒙版叠加」开没开，也不要求已有图层。
+        val objectRaster = objectSelectionProvider()
+        if (objectRaster != null) {
+            val edge = minOf(1600, maxOf(current.preview?.nativeWidth ?: 1200, current.preview?.nativeHeight ?: 1200)).coerceAtLeast(256)
+            val previewLayer = LocalMaskLayer(
+                id = OBJECT_PREVIEW_LAYER_ID,
+                components = listOf(LocalMaskComponent(id = OBJECT_PREVIEW_COMP_ID, kind = MaskComponentKind.RASTER, raster = objectRaster)),
+            )
+            val previewEdits = edits.copy(localMasks = LocalMaskStackSettings(listOf(previewLayer)))
+            return MaskOverlayRenderKey.from(
+                session.sourceRevision, photo.file.absolutePath, photo.inputKind, previewEdits, edge,
+                OBJECT_PREVIEW_LAYER_ID, 0, interactive = false,
+            )
+        }
+        if (!draft.maskOverlayVisible || draft.value.localMasks.layers.isEmpty()) return null
         val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.first().id
         // 拖动时画小图，跟得上手指；停下后补一张清楚的。
         val edge = if (draft.interacting) 512 else
@@ -132,10 +151,13 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
     }
 
     private suspend fun draw(photo: ImportedPhoto, edits: EditSettings, key: MaskOverlayRenderKey): Bitmap? {
-        session.dependencies.maskOverlayRenderer?.let { render -> return withContext(worker) { render(edits, key) } }
+        val renderEdits = if (key.layerId == OBJECT_PREVIEW_LAYER_ID && key.activeLayerShape != null) {
+            edits.copy(localMasks = LocalMaskStackSettings(listOf(key.activeLayerShape)))
+        } else edits
+        session.dependencies.maskOverlayRenderer?.let { render -> return withContext(worker) { render(renderEdits, key) } }
         return withProcessor { processor ->
             processor.renderMaskOverlay(
-                input = photo.file, lut = storage.lookPath(edits), settings = edits,
+                input = photo.file, lut = storage.lookPath(renderEdits), settings = renderEdits,
                 edge = key.edge, interactive = key.interactive, inputKind = photo.inputKind,
                 layerIndex = key.layerIndex, layerId = key.layerId,
                 opacity = 0.55f, tintR = 1.0f, tintG = 0.15f, tintB = 0.75f,
@@ -146,6 +168,8 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
     }
 
     private companion object {
+        const val OBJECT_PREVIEW_LAYER_ID = "__object_select_preview__"
+        const val OBJECT_PREVIEW_COMP_ID = "__object_select_raster__"
         val PIXEL_READER = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "pixels", components = listOf(LocalMaskComponent(
             id = "pixels", kind = MaskComponentKind.BRUSH,
             brush = BrushMask(listOf(BrushStroke(autoMask = true, points = listOf(MaskPoint(0.5f, 0.5f))))),
