@@ -655,15 +655,9 @@ public static partial class AgentV25ParameterMapper
             var matches = rasters.Where(c => c.Id == id && MatchesRaster(given as JsonObject, c.Raster!)).Select(c => c.Raster!).Distinct().ToList();
             if (matches.Count != 1) throw NotFound(id);
             component["kind"] = "raster";
-            component["raster"] = new JsonObject
-            {
-                ["width"] = matches[0].Width, ["height"] = matches[0].Height,
-                ["encoding"] = LocalMaskRasterParams.Encoding, ["data"] = matches[0].Data
-            };
-            if (matches[0].Source != null) component["raster"]!["source"] = matches[0].Source;
-            var feather = given is JsonObject sent && sent.ContainsKey("feather") ? sent["feather"]?.DeepClone() : matches[0].Feather;
-            component["raster"]!["feather"] = feather;
-            if (matches[0].Rect != LocalMaskRasterRect.Whole) component["raster"]!["rect"] = JsonSerializer.SerializeToNode(matches[0].Rect.Edges);
+            var raster = matches[0].ToJson();
+            if (given is JsonObject sent && sent.ContainsKey("feather")) raster["feather"] = sent["feather"]?.DeepClone();
+            component["raster"] = raster;
         }
     }
 

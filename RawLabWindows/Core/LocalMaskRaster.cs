@@ -21,7 +21,7 @@ public readonly record struct LocalMaskRasterRect(double X0, double Y0, double X
 /// 冻结的栅格蒙版（Edit JSON v28，zlib-r8）。Data 是不透明的 base64 文本：客户端只检查上限和字符集，
 /// 解压、长度核对与规范性由 lutools 负责。坐标为未裁切、已转正的源图。
 /// </summary>
-public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
+public sealed record LocalMaskRasterParams
 {
     public const string Encoding = "zlib-r8";
     public const int MaxSide = 2048;
@@ -33,13 +33,17 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
     public int Width { get; }
     public int Height { get; }
     public string Data { get; }
-    public string? Source { get; }
+    public string? Source { get; init; }
     /// <summary>0..100，渲染时柔化选区边缘；Data 始终是羽化前的蒙版。</summary>
-    public double Feather { get; }
+    public double Feather { get; init; }
     /// <summary>Data 盖住的范围，之外都没选中。</summary>
     public LocalMaskRasterRect Rect { get; }
     // 每次编辑都会重新校验整个栈；数据不可变，字符集只扫描一次。
-    public bool IsValid { get; }
+    private readonly bool dataIsBase64;
+
+    public bool IsValid =>
+        Rect.IsValid && Width is >= 1 and <= MaxSide && Height is >= 1 and <= MaxSide && dataIsBase64 && Feather is >= 0 and <= 100 &&
+        (Source == null || (Source.Length <= MaxSourceBytes && Source.All(c => c is >= ' ' and <= '~')));
 
     public LocalMaskRasterParams(int width, int height, string data, string? source = null, double feather = 0, LocalMaskRasterRect? rect = null)
     {
@@ -49,21 +53,13 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
         Source = source;
         Feather = feather;
         Rect = rect ?? LocalMaskRasterRect.Whole;
-        IsValid = Rect.IsValid && width is >= 1 and <= MaxSide && height is >= 1 and <= MaxSide && IsBase64(data) && feather is >= 0 and <= 100 &&
-            (source == null || (source.Length <= MaxSourceBytes && source.All(c => c is >= ' ' and <= '~')));
+        dataIsBase64 = IsBase64(data);
     }
 
     public void Validate()
     {
         if (!IsValid) throw new InvalidDataException("Invalid local mask raster parameters.");
     }
-
-    public bool Equals(LocalMaskRasterParams? other) =>
-        other != null && Width == other.Width && Height == other.Height && Source == other.Source && Feather == other.Feather && Rect == other.Rect && Data == other.Data;
-
-    public override bool Equals(object? obj) => obj is LocalMaskRasterParams other && Equals(other);
-
-    public override int GetHashCode() => HashCode.Combine(Width, Height, Data, Source, Feather, Rect);
 
     private static bool IsBase64(string data)
     {
@@ -119,7 +115,7 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
 
     internal void WriteJson(Utf8JsonWriter writer)
     {
-        writer.WriteStartObject("raster");
+        writer.WriteStartObject();
         writer.WriteNumber("width", Width);
         writer.WriteNumber("height", Height);
         writer.WriteString("encoding", Encoding);
@@ -134,6 +130,13 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
             writer.WriteEndArray();
         }
         writer.WriteEndObject();
+    }
+
+    internal JsonNode ToJson()
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer)) WriteJson(writer);
+        return JsonNode.Parse(buffer.ToArray())!;
     }
 
     /// <summary>去掉 local_masks 中的栅格数据，供只需要看结构的视觉模型提示使用；结果不能写回编辑记录。</summary>

@@ -62,8 +62,7 @@ public sealed class SubjectMaskStateTests
         Assert.Single(editor.Detections);
 
         editor.Finish(SubjectMaskOutcome.Ok);
-        Assert.Equal("apple-vision/subject/1;lens=off", Assert.Single(editor.Added).Source);
-        Assert.Equal(Found.Data, editor.Added[0].Data);
+        Assert.Equal(new LocalMaskRasterParams(3, 2, Found.Data, "apple-vision/subject/1;lens=off", rect: ImageMaskBrushTests.Part), Assert.Single(editor.Added));
         Assert.Equal((SubjectMaskPhase.Idle, SubjectMaskNotice.None, true), (editor.State.Phase, editor.State.Notice, editor.State.CanSelect));
         Assert.Equal("", editor.State.ProgressText() + editor.State.NoticeText());
     }
@@ -349,8 +348,7 @@ public sealed class SubjectMaskStateTests
     public void AMarkThatDoesNotFitIsLeftOut()
     {
         var long55 = new LocalMaskRasterParams(3, 2, Found.Data, new string('s', 55), 12);
-        Assert.Equal(new string('s', 55) + ";lens=off", SubjectMaskLensMark.AddTo(long55, ";lens=off").Source);
-        Assert.Equal(12, SubjectMaskLensMark.AddTo(long55, ";lens=off").Feather);
+        Assert.Equal(new LocalMaskRasterParams(3, 2, Found.Data, new string('s', 55) + ";lens=off", 12), SubjectMaskLensMark.AddTo(long55, ";lens=off"));
         Assert.Same(long55, SubjectMaskLensMark.AddTo(long55, ";lens=ed07aff9"));
     }
 }

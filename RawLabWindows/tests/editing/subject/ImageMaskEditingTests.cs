@@ -104,7 +104,7 @@ public sealed class ImageMaskEditingTests
         Assert.True(feather.Commit());
         var mask = commits[^1].Stack.Layers[0].Components[0];
         Assert.True(commits[^1].Commit);
-        Assert.Equal(new LocalMaskRasterParams(3, 2, ImageMask.Raster!.Data, ImageMask.Raster.Source, 35), mask.Raster);
+        Assert.Equal(new LocalMaskRasterParams(3, 2, ImageMask.Raster!.Data, ImageMask.Raster.Source, 35, ImageMaskBrushTests.Part), mask.Raster);
 
         // 只有画笔组件里的擦除需要说明“擦不掉自动选区”。
         var note = Find<TextBlock>(panel, "mask.brush.eraseHint");

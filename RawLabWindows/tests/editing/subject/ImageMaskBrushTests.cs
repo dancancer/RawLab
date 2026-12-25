@@ -13,7 +13,9 @@ public sealed class ImageMaskBrushTests
     private sealed record Case(string Id, Step[] Steps, Brush[]? Brushes, bool Inverted = false);
     private sealed record Fixture(Case[] Cases);
 
-    internal static readonly LocalMaskRasterParams Raster = new(3, 2, "eJxjcGj4L6AAAAaDAfA=", "apple-vision/subject/1");
+    /// <summary>只盖住照片的一部分，漏抄范围的地方会被发现。</summary>
+    internal static readonly LocalMaskRasterRect Part = new(0.25, 0.25, 0.75, 0.5);
+    internal static readonly LocalMaskRasterParams Raster = new(3, 2, "eJxjcGj4L6AAAAaDAfA=", "apple-vision/subject/1", rect: Part);
     private static readonly LocalMaskComponent ImageMask = new(LocalMaskComponentKind.Raster, id: "image", raster: Raster);
 
     private static LocalMaskComponent Component(Brush brush, int index) => new(
@@ -84,9 +86,10 @@ public sealed class ImageMaskBrushTests
     [Fact]
     public void FeatherOfAnImageMaskCanBeEdited()
     {
-        var soft = ImageMask.With(raster: new(Raster.Width, Raster.Height, Raster.Data, Raster.Source, 30));
-        Assert.Equal(30, soft.Raster!.Feather);
-        Assert.Equal(ImageMask.Raster!.Data, soft.Raster.Data);
+        var soft = ImageMask.With(raster: Raster with { Feather = 30 });
+        Assert.Equal(new LocalMaskRasterParams(3, 2, Raster.Data, Raster.Source, 30, Part), soft.Raster);
+        Assert.True(soft.IsValid);
+        Assert.False(ImageMask.With(raster: Raster with { Feather = 101 }).IsValid);
         Assert.Equal(ImageMask, ImageMask.With(opacity: 100));
     }
 }

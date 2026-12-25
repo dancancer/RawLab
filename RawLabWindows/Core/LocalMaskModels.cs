@@ -986,6 +986,7 @@ internal static partial class LocalMaskValidation
                         break;
                     }
                     case LocalMaskComponentKind.Raster:
+                        writer.WritePropertyName("raster");
                         comp.Raster!.WriteJson(writer);
                         break;
                 }

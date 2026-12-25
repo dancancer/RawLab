@@ -21,7 +21,7 @@ internal static class SubjectMaskLensMark
     /// <summary>加上记录后 source 超出长度上限时保持原样：蒙版本身可用，只是以后不再提醒。</summary>
     internal static LocalMaskRasterParams AddTo(LocalMaskRasterParams raster, string mark)
     {
-        var marked = new LocalMaskRasterParams(raster.Width, raster.Height, raster.Data, raster.Source + mark, raster.Feather);
+        var marked = raster with { Source = raster.Source + mark };
         return marked.IsValid ? marked : raster;
     }
 

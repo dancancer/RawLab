@@ -365,7 +365,7 @@ public sealed partial class MaskPanel
     private void UpdateImageMaskFeather(double feather, bool commit)
     {
         if (CurrentComponent is { Raster: { } mask })
-            UpdateComponentAt(selectedComponentIndex, c => c.With(raster: new(mask.Width, mask.Height, mask.Data, mask.Source, feather)), commit);
+            UpdateComponentAt(selectedComponentIndex, c => c.With(raster: mask with { Feather = feather }), commit);
     }
 
     private void UpdateLum(Func<LocalMaskLuminanceRangeParams, LocalMaskLuminanceRangeParams> update, bool commit)
