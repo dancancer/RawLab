@@ -10,7 +10,7 @@ using System.Security.Cryptography;
 
 namespace RawLab.Windows;
 
-internal sealed class AIModelPackageStore
+internal sealed partial class AIModelPackageStore
 {
     internal const string ModelOverrideEnvironmentVariable = "RAWLAB_AI_MODEL_OVERRIDE";
     internal const ulong DefaultDiskSpaceMarginBytes = 64UL * 1024 * 1024;
@@ -69,7 +69,8 @@ internal sealed class AIModelPackageStore
         Action? onBeforeUnpack = null,
         Action? onBeforeCommit = null,
         Func<HttpClient>? httpClientFactory = null,
-        TimeSpan? requestInactivityTimeout = null)
+        TimeSpan? requestInactivityTimeout = null,
+        bool resumeDownloads = false)
     {
         StorageRoot = Path.GetFullPath(storageRoot);
         Descriptor = descriptor;
@@ -81,6 +82,7 @@ internal sealed class AIModelPackageStore
         this.onBeforeCommit = onBeforeCommit;
         this.httpClientFactory = httpClientFactory;
         this.requestInactivityTimeout = requestInactivityTimeout ?? DefaultRequestInactivityTimeout;
+        this.resumeDownloads = resumeDownloads;
     }
 
     internal string? InstalledDirectoryPath =>
@@ -163,8 +165,9 @@ internal sealed class AIModelPackageStore
         CleanupStaleTempItems();
 
         var token = Guid.NewGuid().ToString("N");
-        var partPath = Path.Combine(StorageRoot, $".download-{token}.part");
+        var partPath = Path.Combine(StorageRoot, resumeDownloads ? ResumableName(descriptor) : $".download-{token}.part");
         var stagingDir = Path.Combine(StorageRoot, $".staging-{token}");
+        var keepPart = false;
 
         try
         {
@@ -200,9 +203,10 @@ internal sealed class AIModelPackageStore
             CleanupOlderPackages(keepingDigest: descriptor.ManifestSha256);
             return destination;
         }
+        catch (AIModelPackageException error) when (resumeDownloads && CanResumeAfter(error.Code)) { keepPart = true; throw; }
         finally
         {
-            TryDeleteFileSafe(partPath);
+            if (!keepPart) TryDeleteFileSafe(partPath);
             TryDeleteDirectorySafe(stagingDir);
         }
     }
@@ -468,13 +472,16 @@ internal sealed class AIModelPackageStore
         CancellationToken cancellationToken,
         Action<ulong> onBytesWritten)
     {
+        var received = resumeDownloads ? ResumeOffset(partPath, expectedBytes) : 0UL;
+        if (received == expectedBytes) return;
         using var client = httpClientFactory != null
             ? httpClientFactory()
             : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
-        using var response = await SendWithValidatedRedirectsAsync(client, initialUri, cancellationToken).ConfigureAwait(false);
+        using var response = await SendWithValidatedRedirectsAsync(client, initialUri, received, cancellationToken).ConfigureAwait(false);
 
-        if (response.StatusCode != HttpStatusCode.OK)
+        if (response.StatusCode == HttpStatusCode.OK) received = 0;
+        else if (!ContinuesAt(response, received))
         {
             var statusCode = (int)response.StatusCode;
             throw statusCode == 404
@@ -482,16 +489,15 @@ internal sealed class AIModelPackageStore
                 : new AIModelPackageException(AIModelPackageErrorCode.HttpStatus, httpStatusCode: statusCode);
         }
 
-        if (response.Content.Headers.ContentLength is { } contentLength && contentLength >= 0 && (ulong)contentLength != expectedBytes)
-            throw new AIModelPackageException(AIModelPackageErrorCode.ArchiveSizeMismatch, expectedBytes: expectedBytes, actualBytes: (ulong)contentLength);
+        if (response.Content.Headers.ContentLength is { } contentLength && contentLength >= 0 && (ulong)contentLength != expectedBytes - received)
+            throw new AIModelPackageException(AIModelPackageErrorCode.ArchiveSizeMismatch, expectedBytes: expectedBytes, actualBytes: received + (ulong)contentLength);
 
         FileStream? output = null;
         try
         {
-            output = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024, FileOptions.Asynchronous);
+            output = new FileStream(partPath, received > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024, FileOptions.Asynchronous);
             await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             var buffer = new byte[64 * 1024];
-            ulong received = 0;
             ulong lastReported = 0;
             var clock = Stopwatch.StartNew();
             var lastReportMs = 0L;
@@ -576,6 +582,7 @@ internal sealed class AIModelPackageStore
     private async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(
         HttpClient client,
         Uri initialUri,
+        ulong resumeFrom,
         CancellationToken cancellationToken)
     {
         var current = AIModelPackageDescriptor.ValidateUri(initialUri, allowLoopbackHttp);
@@ -588,6 +595,7 @@ internal sealed class AIModelPackageStore
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, current);
+                if (resumeFrom > 0) request.Headers.Range = new((long)resumeFrom, null);
                 request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true, NoStore = true };
                 response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token).ConfigureAwait(false);
             }
