@@ -118,12 +118,13 @@ internal static class ExifToolSessionChecks
                     timedOut = ex.Message == Loc.Text("写入 EXIF 超时，未保存导出结果。");
                 }
                 clock.Stop();
+                // 下一条命令要重新启动进程，机器忙时 200 毫秒不够。
+                ExifToolSession.CommandTimeoutMilliseconds = 60_000;
                 Check(timedOut && clock.ElapsedMilliseconds < 4000, "Stalled command fails inside the timeout budget instead of hanging");
                 Check(ExifToolSession.Run(["-fake-out"]) == "OUTLINE", "Next photo proceeds after the stalled command was killed");
                 var afterTimeout = SessionPids(marker);
                 Check(afterTimeout.Count == 6 && afterTimeout[^1] != afterTimeout[^2],
                     "Timeout retires the stalled process so the next photo gets a fresh ExifTool");
-                ExifToolSession.CommandTimeoutMilliseconds = 60_000;
 
                 Check(ExifToolSession.Run(["-fake-die", "-fake-out"]) == "OUTLINE", "Dying command still returns its acknowledged output");
                 Check(ExifToolSession.Run(["-fake-out"]) == "OUTLINE", "Dead session transparently restarts on the next photo");
