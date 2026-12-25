@@ -1457,8 +1457,11 @@ struct PinejayLibraryTests {
         try check(modelB.saveEdits(), "saveEdits under symlink parent must succeed")
         try check(ctrlB.syncStore.hasPendingUpload(libraryID: "lib-symlink", fingerprint: fp), "Symlinked parent dir edit MUST be recognized and queued")
 
-        // 10c. 正在开着松鸦照片却收到无法识别路径的编辑通知：必须保护当前松鸦原图并记录诊断
-        let bogusFile = root.appendingPathComponent("bogus-unregistered.jpg")
+        // 10c. 松鸦原图缓存目录下收到未登记路径的编辑通知：保护当前松鸦原图并记录诊断，但绝不写回松鸦
+        let bogusFile = symlinkedCacheDir
+            .appendingPathComponent("lib-symlink", isDirectory: true)
+            .appendingPathComponent("bogus-unregistered.jpg")
+        try FileManager.default.createDirectory(at: bogusFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: bogusFile)
         let bogusIdentity = try OriginalFileIdentity(bogusFile)
         var bogusAdj = Adjustments()
@@ -1479,7 +1482,8 @@ struct PinejayLibraryTests {
             ]
         )
         try await Task.sleep(nanoseconds: 60_000_000)
-        try check(ctrlB.unrecognizedEditNotificationCount == beforeDiag + 1, "Unrecognized edit notification while Pinejay active must record diagnostic")
+        try check(ctrlB.unrecognizedEditNotificationCount == beforeDiag + 1, "Unrecognized cache edit notification must record diagnostic")
+        try check(!ctrlB.syncStore.hasPendingUpload(libraryID: "lib-symlink", fingerprint: fp), "Unrecognized cache edit must NOT enqueue write-back to active photo")
         // 即使解除 active，兜底保护仍应阻止清理删除该原图
         await ctrlB.originalCache.setActive(libraryID: nil, fingerprint: nil)
         let cachedPath = modelB.file!.path

@@ -86,6 +86,8 @@ actor PinejayOriginalCache {
 
     nonisolated let rootDirectory: URL
     private let syncStore: PinejaySyncStore
+    private let cachedKeysLock = NSLock()
+    nonisolated(unsafe) private var cachedKeysMirror: Set<String> = []
     private var limitBytes: Int64
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
@@ -101,7 +103,33 @@ actor PinejayOriginalCache {
         self.rootDirectory = directory
         self.syncStore = syncStore
         self.limitBytes = max(1, limitBytes)
-        self.entries = Self.loadAndReconcileIndex(root: directory)
+        let loaded = Self.loadAndReconcileIndex(root: directory)
+        self.entries = loaded
+        self.cachedKeysMirror = Set(loaded.keys)
+    }
+
+    /// 供 `PinejaySyncStore` 同步 O(1) 查询某张照片在本机是否有原图缓存（零磁盘 I/O、零 actor 跳转）。
+    nonisolated func hasCachedOriginal(libraryID: String, fingerprint: String) -> Bool {
+        guard !libraryID.isEmpty, !fingerprint.isEmpty else { return false }
+        let key = Self.entryKey(libraryID: libraryID, fingerprint: fingerprint)
+        return cachedKeysLock.withLock { cachedKeysMirror.contains(key) }
+    }
+
+    /// 判断某个通知路径是否位于松鸦原图缓存目录内（按当前实时解析结果比对原始与符号链接两种路径前缀，绝不把普通本地照片误判为缓存内文件）。
+    nonisolated func isInsideCacheDirectory(path: String) -> Bool {
+        let rawRoot = Self.directoryPrefix(rootDirectory.standardizedFileURL.path)
+        let resolvedRoot = Self.directoryPrefix(rootDirectory.resolvingSymlinksInPath().standardizedFileURL.path)
+        let rawPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        let resolvedPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        return rawPath.hasPrefix(rawRoot)
+            || rawPath.hasPrefix(resolvedRoot)
+            || resolvedPath.hasPrefix(rawRoot)
+            || resolvedPath.hasPrefix(resolvedRoot)
+    }
+
+    private func syncCachedKeysMirror() {
+        let keys = Set(entries.keys)
+        cachedKeysLock.withLock { cachedKeysMirror = keys }
     }
 
     func markFallbackProtected(libraryID: String, fingerprint: String) {
@@ -337,6 +365,7 @@ actor PinejayOriginalCache {
             entries.removeValue(forKey: key)
             removed += 1
         }
+        syncCachedKeysMirror()
         for partURL in orphanPartFiles() {
             let etagURL = partURL.deletingPathExtension().appendingPathExtension("etag")
             try? fm.removeItem(at: partURL)
@@ -384,7 +413,10 @@ actor PinejayOriginalCache {
             total -= entry.bytes
             removed += 1
         }
-        if removed > 0 { persistIndex() }
+        if removed > 0 {
+            syncCachedKeysMirror()
+            persistIndex()
+        }
         return removed
     }
 
@@ -437,6 +469,7 @@ actor PinejayOriginalCache {
             bytes: bytes,
             lastAccessedAt: Date().timeIntervalSince1970
         )
+        syncCachedKeysMirror()
         persistIndex()
     }
 
@@ -450,7 +483,10 @@ actor PinejayOriginalCache {
                 changed = true
             }
         }
-        if changed { persistIndex() }
+        if changed {
+            syncCachedKeysMirror()
+            persistIndex()
+        }
     }
 
     private func persistIndex() {
@@ -504,6 +540,10 @@ actor PinejayOriginalCache {
             }
         }
         return map
+    }
+
+    private static func directoryPrefix(_ path: String) -> String {
+        path.hasSuffix("/") ? path : path + "/"
     }
 
     private static func entryKey(libraryID: String, fingerprint: String) -> String {

@@ -76,6 +76,65 @@ struct PinejayRemoteEditRecord: Codable, Equatable, Sendable {
     let snapshotsCount: Int
 
     var photoIDs: [Int] { files.map(\.photoID) }
+
+    var metadataOnly: PinejayRemoteEditMeta {
+        PinejayRemoteEditMeta(
+            epoch: epoch,
+            fingerprint: fingerprint.lowercased(),
+            files: files,
+            version: version,
+            seq: seq,
+            cleared: cleared,
+            summary: summary,
+            updatedAt: updatedAt,
+            snapshotsCount: snapshotsCount
+        )
+    }
+}
+
+/// 精简的远端已知编辑元数据（不存完整 `stateJSON`/`unknownSlicesJSON`，2000+ 张时磁盘与内存保持轻巧）。
+struct PinejayRemoteEditMeta: Codable, Equatable, Sendable {
+    let epoch: String
+    let fingerprint: String
+    let files: [PinejayEditFileRef]
+    let version: Int
+    let seq: Int
+    let cleared: Bool
+    let summary: PinejayEditSummary?
+    let updatedAt: String?
+    let snapshotsCount: Int
+
+    var photoIDs: [Int] { files.map(\.photoID) }
+
+    func toRecord(payload: PinejayCachedEditPayload?) -> PinejayRemoteEditRecord {
+        PinejayRemoteEditRecord(
+            epoch: epoch,
+            fingerprint: fingerprint,
+            files: files,
+            version: version,
+            seq: seq,
+            cleared: cleared,
+            stateJSON: cleared ? nil : payload?.stateJSON,
+            unknownSlicesJSON: cleared ? nil : payload?.unknownSlicesJSON,
+            summary: summary,
+            updatedAt: updatedAt,
+            snapshotsCount: snapshotsCount
+        )
+    }
+}
+
+/// 仅对本机有原图缓存（或已打开过）的照片持久化保存的完整编辑体，供离线重开恢复。
+struct PinejayCachedEditPayload: Codable, Equatable, Sendable {
+    var stateJSON: String?
+    var unknownSlicesJSON: String?
+}
+
+/// 本机当前编辑所依据的版本基线（仅在打开照片、应用远端版本、或自身写回成功时更新，绝不被未应用的远端增量静默推进）。
+struct PinejayAppliedBase: Codable, Equatable, Sendable {
+    var version: Int
+    var epoch: String?
+    var stateJSON: String?
+    var unknownSlicesJSON: String?
 }
 
 /// `GET /files/{id}/edit` 中原文件被外部软件原地改动后返回的旧编辑。
@@ -342,5 +401,56 @@ enum PinejayEditCodec {
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
         return plain.date(from: raw)
+    }
+
+    /// 按解析后的 JSON 结构比对待发编辑与松鸦当前记录是否语义一致（不比原始字符串顺序/格式），
+    /// 用于识别“写回成功但回包丢失”后的 409 或增量回拉，避免造出假冲突与重复快照。
+    static func areSemanticallyEqual(outbox: PinejayOutboxEntry, remote: PinejayRemoteEditRecord) -> Bool {
+        switch outbox.op {
+        case .delete:
+            return remote.cleared || (remote.version == 0 && remote.stateJSON == nil)
+        case .put:
+            guard !remote.cleared,
+                  let localState = parseJSONObjectDict(outbox.stateJSON),
+                  let remoteState = parseJSONObjectDict(remote.stateJSON) else {
+                return false
+            }
+            guard jsonValuesEqual(localState, remoteState) else { return false }
+            let localUnknown = parseJSONObjectDict(outbox.unknownSlicesJSON) ?? [:]
+            let remoteUnknown = parseJSONObjectDict(remote.unknownSlicesJSON) ?? [:]
+            return jsonValuesEqual(localUnknown, remoteUnknown)
+        }
+    }
+
+    static func jsonValuesEqual(_ lhs: Any, _ rhs: Any) -> Bool {
+        if lhs is NSNull && rhs is NSNull { return true }
+        if let l = lhs as? [String: Any], let r = rhs as? [String: Any] {
+            guard l.count == r.count else { return false }
+            for (k, lv) in l {
+                guard let rv = r[k], jsonValuesEqual(lv, rv) else { return false }
+            }
+            return true
+        }
+        if let l = lhs as? [Any], let r = rhs as? [Any] {
+            guard l.count == r.count else { return false }
+            for (lv, rv) in zip(l, r) {
+                guard jsonValuesEqual(lv, rv) else { return false }
+            }
+            return true
+        }
+        if let l = lhs as? String, let r = rhs as? String {
+            return l == r
+        }
+        if let l = lhs as? NSNumber, let r = rhs as? NSNumber {
+            let lIsBool = CFGetTypeID(l) == CFBooleanGetTypeID()
+            let rIsBool = CFGetTypeID(r) == CFBooleanGetTypeID()
+            if lIsBool != rIsBool { return false }
+            if lIsBool { return l.boolValue == r.boolValue }
+            let ld = l.doubleValue
+            let rd = r.doubleValue
+            if ld == rd { return true }
+            return abs(ld - rd) <= 1e-9
+        }
+        return false
     }
 }

@@ -20,6 +20,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+OpenAndSync.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayLibraryTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejaySyncFixTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 # 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对

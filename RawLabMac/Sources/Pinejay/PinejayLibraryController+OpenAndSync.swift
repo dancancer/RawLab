@@ -148,12 +148,28 @@ extension PinejayLibraryController {
             if remoteResp.version > 0 {
                 if remoteResp.cleared {
                     writeSuppressedEdit(nil, to: cached.url, in: model)
+                    syncStore.recordAppliedBase(
+                        libraryID: libraryID,
+                        fingerprint: fp,
+                        version: remoteResp.version,
+                        epoch: remoteResp.epoch,
+                        stateJSON: nil,
+                        unknownSlicesJSON: nil
+                    )
                     return (nil, nil, false)
                 }
                 if let stateJSON = remoteResp.stateJSON {
                     switch PinejayEditCodec.decodeStateJSON(stateJSON, unknownSlicesJSON: remoteResp.unknownSlicesJSON) {
                     case .decoded(let state):
                         writeSuppressedEdit(state, to: cached.url, in: model)
+                        syncStore.recordAppliedBase(
+                            libraryID: libraryID,
+                            fingerprint: fp,
+                            version: remoteResp.version,
+                            epoch: remoteResp.epoch,
+                            stateJSON: stateJSON,
+                            unknownSlicesJSON: remoteResp.unknownSlicesJSON
+                        )
                         return (nil, nil, false)
                     case .unsupportedReadOnly(let reason):
                         writeSuppressedEdit(nil, to: cached.url, in: model)
@@ -161,12 +177,28 @@ extension PinejayLibraryController {
                     }
                 }
             } else if !remoteResp.cleared, let prev = remoteResp.previous {
+                syncStore.recordAppliedBase(
+                    libraryID: libraryID,
+                    fingerprint: fp,
+                    version: 0,
+                    epoch: remoteResp.epoch,
+                    stateJSON: nil,
+                    unknownSlicesJSON: nil
+                )
                 let prompt = PinejayPendingPreviousPrompt(
                     libraryID: libraryID, photoID: item.id, fileID: file.id, fileName: file.name,
                     fingerprint: fp, epoch: remoteResp.epoch, previous: prev
                 )
                 return (nil, prompt, false)
             }
+            syncStore.recordAppliedBase(
+                libraryID: libraryID,
+                fingerprint: fp,
+                version: remoteResp.version,
+                epoch: remoteResp.epoch,
+                stateJSON: nil,
+                unknownSlicesJSON: remoteResp.cleared ? nil : remoteResp.unknownSlicesJSON
+            )
             return (nil, nil, false)
         }
 
@@ -210,8 +242,8 @@ extension PinejayLibraryController {
               let editStore = model.editStore else {
             return
         }
-        // 不打断正在拖动的滑块或未保存几何草稿
-        guard !model.hasUnsavedManualDraft else { return }
+        // 不打断正在拖动的滑块、未保存草稿或尚未落盘的异步提交，且绝不推进 appliedBase
+        guard !model.hasUnsavedManualDraft, !model.hasPendingEditCommits else { return }
 
         if record.cleared || record.stateJSON == nil {
             model.remoteReadOnlyReason = nil
@@ -219,6 +251,14 @@ extension PinejayLibraryController {
             if let diskRecord = try? editStore.readState(for: cacheURL) {
                 model.applyRemoteSyncedRecord(diskRecord)
             }
+            syncStore.recordAppliedBase(
+                libraryID: libraryID,
+                fingerprint: fingerprint,
+                version: record.version,
+                epoch: record.epoch,
+                stateJSON: nil,
+                unknownSlicesJSON: nil
+            )
             return
         }
         guard let stateJSON = record.stateJSON else { return }
@@ -229,6 +269,14 @@ extension PinejayLibraryController {
             if let diskRecord = try? editStore.readState(for: cacheURL) {
                 model.applyRemoteSyncedRecord(diskRecord)
             }
+            syncStore.recordAppliedBase(
+                libraryID: libraryID,
+                fingerprint: fingerprint,
+                version: record.version,
+                epoch: record.epoch,
+                stateJSON: stateJSON,
+                unknownSlicesJSON: record.unknownSlicesJSON
+            )
         case .unsupportedReadOnly(let reason):
             model.remoteReadOnlyReason = reason
             noticeBanner = PinejaySyncNoticeBanner(fingerprint: fingerprint, kind: .readOnlyUnsupported, message: reason)

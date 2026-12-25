@@ -23,6 +23,8 @@ enum PinejaySyncTests {
 
         try testLegacyMirrorMigration(root: root)
         print("PASS: 16. 第一步遗留 local-edits 镜像自动迁移到同步队列")
+
+        try await PinejaySyncFixTests.runAll(root: root)
     }
 
     // MARK: - 11. PUT 写回、DELETE 清除、unknown_slices 透传、只读保护与自身回声不覆盖
@@ -767,7 +769,7 @@ enum PinejaySyncTests {
     // MARK: - Helpers
 
     @MainActor
-    private static func makeSyncHarness(
+    static func makeSyncHarness(
         host: String,
         libraryID: String,
         root: URL,
@@ -798,7 +800,7 @@ enum PinejaySyncTests {
     }
 
     @MainActor
-    private static func waitUntilOpen(photoID: Int, in model: EditorModel) async throws {
+    static func waitUntilOpen(photoID: Int, in model: EditorModel) async throws {
         for _ in 0..<100 {
             if model.activeRemotePhoto?.photoID == photoID && model.file != nil && !model.busy { return }
             try await Task.sleep(nanoseconds: 30_000_000)

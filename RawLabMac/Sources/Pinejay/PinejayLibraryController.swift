@@ -167,11 +167,15 @@ final class PinejayLibraryController {
             legacyMirrorDirectory: legacyMirrorDirectory
         )
         self.syncStore = resolvedSyncStore
-        self.originalCache = PinejayOriginalCache(
+        let resolvedOriginalCache = PinejayOriginalCache(
             directory: originalCacheDirectory,
             syncStore: resolvedSyncStore,
             limitBytes: resolvedConnection.cacheLimitGB.bytes
         )
+        self.originalCache = resolvedOriginalCache
+        resolvedSyncStore.setHasCachedOriginalChecker { lib, fp in
+            resolvedOriginalCache.hasCachedOriginal(libraryID: lib, fingerprint: fp)
+        }
         self.thumbnailCache = PinejayThumbnailCache(directory: thumbnailCacheDirectory)
 
         let resolvedClient = PinejayClient(
@@ -215,6 +219,9 @@ final class PinejayLibraryController {
         syncCoordinator.onRemoteEditAppliedToOpenPhoto = { [weak self] libraryID, fingerprint, record in
             self?.applyIncomingRemoteEditIfOpen(libraryID: libraryID, fingerprint: fingerprint, record: record)
         }
+        syncCoordinator.activeOpenFingerprintProvider = { [weak self] in
+            self?.pathRegistry.currentActive()?.fingerprint
+        }
     }
 
     // MARK: - 绑定 EditorModel 与编辑库变更通知
@@ -239,14 +246,11 @@ final class PinejayLibraryController {
                         let isEdited = record.state != nil && (revisions?[path] != nil)
                         if let entry = registry.lookup(path: path) {
                             self?.enqueuePersistedEdit(entry: entry, state: record.state, isEdited: isEdited)
-                        } else if let active = registry.currentActive() {
-                            self?.handleUnrecognizedEditWhileActive(
-                                active: active,
-                                state: record.state,
-                                isEdited: isEdited,
-                                cache: cache
-                            )
+                        } else if cache.isInsideCacheDirectory(path: path) {
+                            // 只有位于松鸦原图缓存目录下却未登记的路径才算异常：只记诊断并兜底保护，绝不写回任何松鸦照片
+                            self?.handleUnrecognizedCacheEdit(active: registry.currentActive(), cache: cache)
                         }
+                        // 普通本地照片（不在松鸦原图缓存目录内）属于正常改动，既不写回也不记诊断
                     }
                 }
         }
@@ -289,22 +293,19 @@ final class PinejayLibraryController {
         }
     }
 
-    private func handleUnrecognizedEditWhileActive(
-        active: RemotePathRegistry.Entry,
-        state: PhotoEditState?,
-        isEdited: Bool,
+    private func handleUnrecognizedCacheEdit(
+        active: RemotePathRegistry.Entry?,
         cache: PinejayOriginalCache
     ) {
-        if let state, isEdited {
-            enqueuePersistedEdit(entry: active, state: state, isEdited: true)
-        }
-        Task {
-            await cache.markFallbackProtected(libraryID: active.libraryID, fingerprint: active.fingerprint)
+        if let active {
+            Task {
+                await cache.markFallbackProtected(libraryID: active.libraryID, fingerprint: active.fingerprint)
+            }
         }
         let diagErr = NSError(
             domain: "com.rawlab.mac.pinejay",
             code: 1001,
-            userInfo: [NSLocalizedDescriptionKey: "Unrecognized edit notification path while Pinejay photo is active"]
+            userInfo: [NSLocalizedDescriptionKey: "Unrecognized edit notification path inside Pinejay cache directory"]
         )
         DiagnosticCenter.appErrorDiagnostics.record(
             diagErr,
@@ -315,7 +316,7 @@ final class PinejayLibraryController {
             level: .error,
             category: "pinejay",
             stage: "unrecognizedEditNotification",
-            message: "Protected active Pinejay photo after unrecognized edit path"
+            message: "Detected unregistered edit path inside Pinejay cache directory (not written back)"
         )
         Task { @MainActor [weak self] in
             self?.unrecognizedEditNotificationCount += 1
