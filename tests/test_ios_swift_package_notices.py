@@ -26,7 +26,11 @@ class SwiftPackageNoticeTests(unittest.TestCase):
         named = set(re.findall(r"`Licenses/([^`/]+\.txt)` in the app|`Licenses/(swift-[^`/]+)`", self.notice))
         self.assertEqual({first or second for first, second in named},
                          {path.name for path in (ROOT / "RawLab" / folder).iterdir()})
-        self.assertIn(f"path = {folder};", (PROJECT / "project.pbxproj").read_text(encoding="utf-8"))
+        project = (PROJECT / "project.pbxproj").read_text(encoding="utf-8")
+        reference = re.search(rf"(\w+) /\* Licenses \*/ = {{isa = PBXFileReference; .*path = {folder};", project)[1]
+        build_file = re.search(rf"(\w+) /\* .* \*/ = {{isa = PBXBuildFile; fileRef = {reference};", project)[1]
+        copied = re.search(r"isa = PBXResourcesBuildPhase;.*?files = \((.*?)\);", project, re.DOTALL)[1]
+        self.assertIn(build_file, copied, "the app target does not copy the folder")
 
 
 if __name__ == "__main__":
