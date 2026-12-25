@@ -155,6 +155,15 @@ private slots:
         QVERIFY(!good.lastRequest().toLower().contains("range:"));
     }
 
+    void partLargerThanThePackageStartsOver() {
+        QVERIFY(QDir().mkpath(levelRoot()));
+        QVERIFY(writeFile(partial(), package(2).archive + "more"));
+        LoopbackServer server({200, package(2).archive});
+        SubjectMaskModels models = fineOnly(server.url());
+        QVERIFY(!models.download(SubjectMaskLevel::Fine, cancelled_, kIgnoreStage));
+        QVERIFY(!server.lastRequest().toLower().contains("range:"));
+    }
+
     void partIsNeverWrittenThroughALink() {
         const QString victim = dir_->filePath(QStringLiteral("notes.txt"));
         QVERIFY(writeFile(victim, "private"));
