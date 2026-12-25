@@ -184,6 +184,7 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
             }
         });
         base_ = std::move(image);
+        notice_ = rawlab_x3f_error(handle);
         rawlab_x3f_free(handle);
         handle_ = rawlab_x3f_create();
     }
@@ -207,6 +208,7 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
             }
         }
     });
+    error_ = notice_;
     return ErrorCode::Success;
 #endif
 }

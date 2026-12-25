@@ -102,6 +102,14 @@ struct RenderedImage {
     var nativeWidth: Int? = nil
     var nativeHeight: Int? = nil
     var hdr: HDRPresentation? = nil
+    /// 相机白平衡在这张 X3F 里没有校准数据时，实际换用了哪一种；只写进诊断记录。
+    var x3fNotice = ""
+
+    func noting(x3f notice: String) -> RenderedImage {
+        var frame = self
+        frame.x3fNotice = notice
+        return frame
+    }
 
     private init(imageBox: ImageBox, isFullResolution: Bool, clipping: CGImage?, histogram: [[Double]],
                  shadows: Double?, highlights: Double?, baselineEV: Double, metadataEV: Double,
@@ -640,8 +648,11 @@ extension RenderEngine {
         return (activeSettings, options, editStateJSON)
     }
 
+    /// 渲染失败时是原因；成功时为空，或是换用白平衡的说明。
+    var sessionX3fText: String { String(cString: sony2fuji_session_x3f_error(session)) }
+
     func makeProcessingError(_ status: sony2fuji_status, url: URL, settings: Adjustments, lut: URL?, output: URL?) -> Error {
-        let x3fError = String(cString: sony2fuji_session_x3f_error(session))
+        let x3fError = sessionX3fText
         if !x3fError.isEmpty {
             return RenderError.failed(L10n.format("无法正常显影 X3F：%@", x3fError))
         }

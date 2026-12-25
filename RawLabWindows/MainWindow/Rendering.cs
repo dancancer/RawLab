@@ -97,15 +97,11 @@ public partial class MainWindow
                 "preview",
                 fellBack ? "gpuFallback" : "exactPreviewRendered",
                 fellBack ? "Preview fell back to CPU" : "Exact preview rendered",
-                new()
-                {
-                    ["width"] = rendered.PixelWidth.ToString(),
-                    ["height"] = rendered.PixelHeight.ToString(),
-                    ["backend"] = rendered.Backend.ToString(),
-                },
+                ExactPreviewContext(rendered),
                 level: fellBack ? "warn" : "info");
         },
-        RecordPreviewError: failure => documentController.DiagnosticSession.RecordError("preview", "renderPreview", failure),
+        RecordPreviewError: failure => documentController.DiagnosticSession.RecordError(
+            "preview", "renderPreview", failure, BuildPreviewErrorContext()),
         ClearAiNotReady: () =>
         {
             workspaceController.AiNotReadyIdentity = null;
@@ -355,6 +351,33 @@ public partial class MainWindow
 
     private void ResetAllClicked(object sender, RoutedEventArgs e) =>
         RequestReset(new(EditorResetKind.All));
+
+    internal static Dictionary<string, string> ExactPreviewContext(RenderedImage rendered)
+    {
+        var context = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["width"] = rendered.PixelWidth.ToString(),
+            ["height"] = rendered.PixelHeight.ToString(),
+            ["backend"] = rendered.Backend.ToString(),
+        };
+        if (!string.IsNullOrEmpty(rendered.X3fNotice)) context["x3fNotice"] = rendered.X3fNotice;
+        return context;
+    }
+
+    private Dictionary<string, string> BuildPreviewErrorContext()
+    {
+        var context = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["x3fMode"] = documentController.Settings.X3fMode.ToString(),
+            ["gpuMode"] = RequestedGpuMode.ToString(),
+        };
+        if (documentController.File is { Length: > 0 } currentPath)
+        {
+            var ext = Path.GetExtension(currentPath);
+            if (!string.IsNullOrEmpty(ext)) context["extension"] = ext;
+        }
+        return context;
+    }
 
     private int RequestedGpuMode => WorkspaceLibraryController.RequestedGpuModeForGpuIndex(GpuMode.SelectedIndex);
 

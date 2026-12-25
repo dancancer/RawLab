@@ -1,4 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"
 #include "base/processing_cancellation.h"
 #include "codecs/raw/x3f_processor.h"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 namespace {
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
@@ -215,6 +217,329 @@ void errorSemantics(const char* path) {
     require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0,
             "session_render validation failure does not reuse a previous X3F error");
 }
+
+void librawLoadErrorDiagnostics() {
+    TemporaryDirectory temp;
+    const auto brokenX3f = temp.path / "broken.X3F";
+    {
+        std::ofstream out(brokenX3f, std::ios::binary);
+        out.write("FOVb\0\0\0\0", 8);
+    }
+    const auto brokenArw = temp.path / "broken.ARW";
+    {
+        std::ofstream out(brokenArw, std::ios::binary);
+        out.write("NOT_A_RAW_FILE", 14);
+    }
+    auto makeRequest = [](const char* path) {
+        sony2fuji_request req{};
+        req.version = SONY2FUJI_REQUEST_VERSION; req.struct_size = sizeof(req);
+        req.input_type = SONY2FUJI_INPUT_RAW; req.input_path = path;
+        req.output_target = SONY2FUJI_TARGET_BUFFER; req.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        req.wb_mode = SONY2FUJI_WB_CAMERA; req.temperature = 6500;
+        req.brightness = req.contrast = req.saturation = 1;
+        std::fill(std::begin(req.wb_mul), std::end(req.wb_mul), 1);
+        req.intent = SONY2FUJI_INTENT_PREVIEW; req.preview_long_edge = 32;
+        return req;
+    };
+    auto s = session();
+    require(sony2fuji_session_set_x3f_mode(s.get(), SONY2FUJI_X3F_NORMAL) == SONY2FUJI_STATUS_OK, "set x3f normal");
+    sony2fuji_buffer buf{};
+    auto x3fPath = brokenX3f.u8string();
+    auto x3fReq = makeRequest(x3fPath.c_str());
+    const auto x3fStatus = sony2fuji_process(s.get(), &x3fReq, &buf);
+    require(x3fStatus != SONY2FUJI_STATUS_OK, "broken FOVb must fail");
+    const std::string x3fMsg = sony2fuji_session_x3f_error(s.get());
+    require(x3fMsg.find("LibRaw open failed:") != std::string::npos,
+            "broken X3F load failure must expose LibRaw reason in x3f_error");
+
+    sony2fuji_hdr_source_info_v1 hdrInfo{};
+    hdrInfo.version = SONY2FUJI_HDR_VERSION; hdrInfo.struct_size = sizeof(hdrInfo);
+    sony2fuji_hdr_diagnostic_v1 hdrDiag{};
+    hdrDiag.version = SONY2FUJI_HDR_VERSION; hdrDiag.struct_size = sizeof(hdrDiag);
+    require(sony2fuji_hdr_probe_camera_raw(x3fPath.c_str(), &hdrInfo, &hdrDiag) == SONY2FUJI_STATUS_UNSUPPORTED &&
+            hdrDiag.reason == SONY2FUJI_HDR_REASON_UNSUPPORTED_RAW,
+            "broken FOVb X3F must report NotHDR/UNSUPPORTED_RAW instead of HDR failure");
+
+    auto arwPath = brokenArw.u8string();
+    auto arwReq = makeRequest(arwPath.c_str());
+    const auto arwStatus = sony2fuji_process(s.get(), &arwReq, &buf);
+    require(arwStatus != SONY2FUJI_STATUS_OK, "broken ARW must fail");
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0,
+            "non-X3F RAW failure must not populate x3f_error");
+
+    const auto dngFixture = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "linear-uncompressed.dng";
+    if (std::filesystem::exists(dngFixture)) {
+        const auto disguisedX3f = temp.path / "disguised.X3F";
+        std::filesystem::copy_file(dngFixture, disguisedX3f);
+        auto disguisedPath = disguisedX3f.u8string();
+        auto anchorReq = makeRequest(disguisedPath.c_str());
+        anchorReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+        require(sony2fuji_session_set_raw_exposure_mode(s.get(), SONY2FUJI_EXPOSURE_PREVIEW) == SONY2FUJI_STATUS_OK,
+                "set raw exposure preview mode");
+        const auto anchorStatus = sony2fuji_process(s.get(), &anchorReq, &buf);
+        require(anchorStatus != SONY2FUJI_STATUS_OK, "non-FOVb .X3F preview anchor must fail");
+        require(std::string(sony2fuji_session_x3f_error(s.get())).find("FOVb") != std::string::npos,
+                "preview-anchor X3F failure must preserve x3f_error");
+
+        sony2fuji::RAWProcessor reused;
+        int w = 0, h = 0; uint64_t px = 0;
+        reused.loadFile(dngFixture.u8string());
+        require(reused.getWidth() > 0, "baseline RAWProcessor loaded DNG before X3F HDR probe");
+        require(reused.inspectCameraHDR(x3fPath, w, h, px) == sony2fuji::ErrorCode::InvalidFormat,
+                "reused RAWProcessor rejects FOVb X3F in inspectCameraHDR");
+        require(reused.getWidth() == 0, "inspectCameraHDR short-circuit invalidates prior RAWProcessor state");
+    }
+    std::cout << "PASS X3F LibRaw load error diagnostics\n";
+}
+
+// 直接比较线性浮点：8 位输出看不出高光超出白色的部分和中间调的小差别。
+sony2fuji::ImageData normalPixels(const std::filesystem::path& path, std::string& note) {
+    sony2fuji::RAWProcessor processor;
+    require(processor.loadFile(path.u8string(), sony2fuji::X3fMode::Normal) == sony2fuji::ErrorCode::Success, "load X3F variant");
+    sony2fuji::RAWProcessOptions options;
+    options.x3fMode = sony2fuji::X3fMode::Normal;
+    options.outputLinear = true;
+    sony2fuji::ImageData image;
+    if (processor.process(options, image) != sony2fuji::ErrorCode::Success) throw std::runtime_error("X3F variant: " + processor.getLastError());
+    note = processor.getLastError();
+    return image;
+}
+
+void requireSamePhoto(const std::filesystem::path& actual, const std::filesystem::path& expected, const char* message) {
+    std::string actualNote, expectedNote;
+    const auto a = normalPixels(actual, actualNote), b = normalPixels(expected, expectedNote);
+    require(a.width == b.width && a.height == b.height && a.pixels.size() == b.pixels.size() &&
+            std::memcmp(a.pixels.data(), b.pixels.data(), a.pixels.size() * sizeof(sony2fuji::RGB)) == 0, message);
+    require(std::any_of(b.pixels.begin(), b.pixels.end(), [](const auto& p) { return std::max({p.r, p.g, p.b}) > 1; }),
+            "variant keeps highlights above display white");
+    require(actualNote.empty() && expectedNote.empty(), "another spelling is not reported as a replacement");
+}
+
+// 换用别的白平衡后照片能打开，会话里必须能读到换了什么；命中缓存时也要在。
+void replacedWhiteBalanceNote(const std::filesystem::path& replaced, const char* original, const char* recorded) {
+    auto s = session();
+    const auto path = replaced.u8string();
+    for (int pass = 0; pass < 2; ++pass) {
+        render(s.get(), path.c_str(), SONY2FUJI_X3F_NORMAL);
+        const std::string note = sony2fuji_session_x3f_error(s.get());
+        require(note.find(recorded) != std::string::npos && note.find("\"Auto\"") != std::string::npos,
+                "a replaced white balance stays readable after a successful render");
+    }
+    render(s.get(), path.c_str(), SONY2FUJI_X3F_LEGACY);
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0, "legacy render has no replacement note");
+    render(s.get(), original, SONY2FUJI_X3F_NORMAL);
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0, "the note does not reach the next photo");
+}
+
+void merrillHeaderVariants(const char* source) {
+    std::ifstream original(std::filesystem::u8path(source), std::ios::binary);
+    unsigned char header[424]{};
+    original.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (!original || std::memcmp(header, "FOVb", 4) != 0) return;
+    uint32_t version = 0;
+    std::memcpy(&version, header + 4, 4);
+    if (version != 0x30000u) return;
+
+    auto findSlot = [&](unsigned char kind) -> int {
+        for (int i = 0; i < 64; ++i) if (header[104 + i] == kind) return i;
+        return -1;
+    };
+    const int s7 = findSlot(7), s8 = findSlot(8), s9 = findSlot(9);
+    require(s7 >= 0 && s8 >= 0 && s9 >= 0, "Merrill fixture has color wheel slots 7..9");
+
+    TemporaryDirectory temp;
+    auto writeVariant = [&](const char* name, auto&& mutate) {
+        const auto dst = temp.path / name;
+        std::filesystem::copy_file(std::filesystem::u8path(source), dst);
+        std::filesystem::permissions(dst, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+        {
+            std::fstream file(dst, std::ios::binary | std::ios::in | std::ios::out);
+            require(bool(file), "open Merrill variant for header mutation");
+            mutate(file);
+            file.flush();
+            require(bool(file), "write Merrill variant header");
+        }
+        auto fresh = session();
+        const auto rendered = render(fresh.get(), dst.u8string().c_str(), SONY2FUJI_X3F_NORMAL);
+        require(rendered.width > 0 && rendered.height > 0 && !rendered.pixels.empty(),
+                "Merrill variant rendered non-empty pixels");
+    };
+
+    {
+        const auto lazyFail = temp.path / "lazy_reopen_fail.x3f";
+        std::filesystem::copy_file(std::filesystem::u8path(source), lazyFail);
+        std::filesystem::permissions(lazyFail, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+        sony2fuji::RAWProcessor proc;
+        require(proc.loadFile(lazyFail.u8string(), sony2fuji::X3fMode::Normal) == sony2fuji::ErrorCode::Success,
+                "metadata-only Normal X3F load succeeds before lazy reopen failure");
+        {
+            std::ofstream trunc(lazyFail, std::ios::binary | std::ios::trunc);
+            trunc.write("FOVb\0\0\0\0", 8);
+        }
+        sony2fuji::RAWProcessOptions legacyOpts;
+        legacyOpts.x3fMode = sony2fuji::X3fMode::Legacy;
+        sony2fuji::ImageData out;
+        require(proc.process(legacyOpts, out) != sony2fuji::ErrorCode::Success,
+                "lazy Legacy reopen fails after source truncation");
+        require(proc.getLastError().find("LibRaw open failed:") != std::string::npos,
+                "ensureIdentificationMode failure preserves LibRaw open reason");
+    }
+
+    auto writeFloat = [](std::fstream& file, int slot, float value) {
+        file.seekp(168 + slot * 4);
+        file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    writeVariant("merrill_spp_signed_color.x3f", [&](std::fstream& f) {
+        writeFloat(f, s7, -0.05f);
+        writeFloat(f, s8, 0.02f);
+        writeFloat(f, s9, 0.0f);
+    });
+    writeVariant("merrill_spp_single_color.x3f", [&](std::fstream& f) {
+        writeFloat(f, s7, 0.05f);
+        writeFloat(f, s8, 0.0f);
+        writeFloat(f, s9, 0.0f);
+    });
+    const int exposure = findSlot(1), saturation = findSlot(5);
+    require(exposure >= 0 && saturation >= 0, "Merrill fixture has saved exposure and saturation");
+    auto whiteBalance = [&](const char* wb, bool adjusted) {
+        const auto dst = temp.path / (std::string(wb) + (adjusted ? "_adjusted.x3f" : ".x3f"));
+        std::filesystem::copy_file(std::filesystem::u8path(source), dst);
+        std::filesystem::permissions(dst, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+        std::fstream file(dst, std::ios::binary | std::ios::in | std::ios::out);
+        char names[64]{};
+        std::strncpy(names, wb, 31);
+        std::memcpy(names + 32, header + 72, 32);
+        if (adjusted) {
+            std::memcpy(names + 32, "Vivid", 6);
+            writeFloat(file, exposure, 1);
+            writeFloat(file, saturation, 1);
+        }
+        file.seekp(40);
+        file.write(names, sizeof(names));
+        file.flush();
+        require(bool(file), "write Merrill white balance variant");
+        return dst;
+    };
+    for (const bool adjusted : {false, true}) {
+        requireSamePhoto(whiteBalance("Shadow", adjusted), whiteBalance("Shade", adjusted), "Merrill Shadow renders as Shade");
+        requireSamePhoto(whiteBalance("Florescent", adjusted), whiteBalance("Fluorescent", adjusted),
+                         "Merrill Florescent renders as Fluorescent");
+    }
+    replacedWhiteBalanceNote(whiteBalance("ColorTemp", false), source, "\"ColorTemp\"");
+    std::cout << "PASS Merrill SPP color wheel, white balance spellings and replacement note\n";
+}
+
+uint32_t littleEndian(const std::vector<uint8_t>& data, size_t at) {
+    require(at + 4 <= data.size(), "offset inside X3F data");
+    return data[at] | uint32_t(data[at + 1]) << 8 | uint32_t(data[at + 2]) << 16 | uint32_t(data[at + 3]) << 24;
+}
+
+void putWord(std::vector<uint8_t>& data, size_t at, uint32_t value) {
+    require(at + 4 <= data.size(), "offset inside X3F data");
+    for (int i = 0; i < 4; ++i) data[at + i] = uint8_t(value >> (8 * i));
+}
+
+// Quattro 的白平衡编号在压缩的 CAMF（类型 5）里，改编号要先解开。
+std::vector<uint8_t> decodeQuattroCamf(const std::vector<uint8_t>& file, size_t section) {
+    require(littleEndian(file, section + 8) == 5, "Quattro fixture has a type 5 CAMF");
+    std::vector<uint8_t> plain(littleEndian(file, section + 12));
+    uint8_t accumulated = uint8_t(littleEndian(file, section + 16));
+    const size_t table = section + 28;
+    size_t bit = (table + 32) * 8;
+    const auto nextBit = [&] {
+        require(bit / 8 < file.size(), "CAMF bit stream inside file");
+        const int value = file[bit / 8] >> (7 - bit % 8) & 1;
+        ++bit;
+        return value;
+    };
+    for (auto& byte : plain) {
+        int code = 0, length = 0, size = -1;
+        while (size < 0) {
+            code = code << 1 | nextBit();
+            require(++length <= 8, "known CAMF Huffman code");
+            for (int i = 0; i < 14 && file[table + i * 2]; ++i) {
+                if (file[table + i * 2] == length && file[table + i * 2 + 1] >> (8 - length) == code) size = i;
+            }
+        }
+        int difference = 0;
+        for (int i = 0; i < size; ++i) difference = difference << 1 | nextBit();
+        if (size && !(difference >> (size - 1))) difference -= (1 << size) - 1;
+        byte = accumulated = uint8_t(accumulated + difference);
+    }
+    return plain;
+}
+
+// 把照片改成另一个白平衡编号；borrowed 不为空时，Overcast 改用这个条目的校准数据。
+void setQuattroWhiteBalance(std::vector<uint8_t>& camf, uint32_t code, const char* borrowed) {
+    bool found = false;
+    for (size_t entry = 0; entry + 20 <= camf.size() && littleEndian(camf, entry);) {
+        const std::string id(camf.begin() + entry, camf.begin() + entry + 4);
+        const size_t value = entry + littleEndian(camf, entry + 16);
+        const auto text = [&](size_t at) { return std::string(reinterpret_cast<const char*>(&camf.at(at))); };
+        if (id == "CMbM" && text(entry + littleEndian(camf, entry + 12)) == "WhiteBalance") {
+            camf.at(entry + littleEndian(camf, value + 8)) = uint8_t(code);
+            found = true;
+        } else if (id == "CMbP" && borrowed) {
+            size_t overcast = 0, target = 0;
+            for (uint32_t i = 0; i < littleEndian(camf, value); ++i) {
+                const size_t pair = value + 8 + i * 8;
+                const auto name = text(entry + littleEndian(camf, value + 4) + littleEndian(camf, pair));
+                if (name == "Overcast") overcast = pair;
+                if (name == borrowed) target = pair;
+            }
+            if (overcast && target) putWord(camf, overcast + 4, littleEndian(camf, target + 4));
+        }
+        entry += littleEndian(camf, entry + 8);
+    }
+    require(found, "Quattro fixture has a white balance code");
+}
+
+void quattroCodeVariants(const char* source) {
+    std::ifstream input(std::filesystem::u8path(source), std::ios::binary);
+    const std::vector<uint8_t> original((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (original.size() < 8 || littleEndian(original, 4) < 0x40000) return;
+    const size_t directory = littleEndian(original, original.size() - 4);
+    size_t slot = 0;
+    for (uint32_t i = 0; i < littleEndian(original, directory + 8); ++i) {
+        const size_t entry = directory + 12 + i * 12;
+        if (std::memcmp(original.data() + entry + 8, "CAMF", 4) == 0) slot = entry;
+    }
+    require(slot != 0, "Quattro fixture has CAMF");
+    const auto plain = decodeQuattroCamf(original, littleEndian(original, slot));
+
+    TemporaryDirectory temp;
+    auto variant = [&](uint32_t code, const char* borrowed) {
+        auto camf = plain;
+        setQuattroWhiteBalance(camf, code, borrowed);
+        // 写回 Merrill 的加密格式（类型 2）：两种格式解码后走同一条路。
+        std::vector<uint8_t> section(28);
+        std::memcpy(section.data(), "SECc", 4);
+        uint32_t key = 0x12345678;
+        putWord(section, 4, 0x20000); putWord(section, 8, 2); putWord(section, 24, key);
+        for (const auto byte : camf) {
+            key = (key * 1597 + 51749) % 244944;
+            const auto high = uint32_t(int64_t(key) * 301593171 >> 24);
+            section.push_back(byte ^ uint8_t((((key << 8) - high) / 2 + high) >> 17));
+        }
+        std::vector<uint8_t> file(original.begin(), original.begin() + directory);
+        file.resize((file.size() + 3) / 4 * 4);
+        const auto camfOffset = file.size();
+        file.insert(file.end(), section.begin(), section.end());
+        file.resize((file.size() + 3) / 4 * 4);
+        const auto newDirectory = file.size();
+        file.insert(file.end(), original.begin() + directory, original.end());
+        putWord(file, newDirectory + slot - directory, uint32_t(camfOffset));
+        putWord(file, newDirectory + slot - directory + 4, uint32_t(section.size()));
+        putWord(file, file.size() - 4, uint32_t(newDirectory));
+        const auto path = temp.path / ("code" + std::to_string(code) + (borrowed ? borrowed : "") + ".x3f");
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
+        return path;
+    };
+    requireSamePhoto(variant(3, nullptr), variant(4, "Shade"), "Quattro code 3 renders with the Shade entries");
+    requireSamePhoto(variant(6, nullptr), variant(4, "Fluorescent"), "Quattro code 6 renders with the Fluorescent entries");
+    replacedWhiteBalanceNote(variant(11, nullptr), source, "\"ColorTemp\"");
+    std::cout << "PASS Quattro white balance codes and replacement note\n";
+}
 }
 
 int main(int argc, char** argv) {
@@ -226,6 +551,7 @@ int main(int argc, char** argv) {
                 "unknown mode rejected");
         formatIdentity();
         familyDispatchCapabilities();
+        librawLoadErrorDiagnostics();
         {
             TemporaryDirectory synthetic;
             const auto fovb = synthetic.path / "synthetic.X3F";
@@ -234,6 +560,7 @@ int main(int argc, char** argv) {
             out.close();
             errorSemantics(fovb.u8string().c_str());
         }
+        if (sony2fuji_x3f_available()) merrillHeaderVariants(TEST_SYNTHETIC_X3F);
         if (argc == 1) {
             std::cout << "PASS X3F mode validation; real RAW coverage requires explicit fixture arguments\n";
             return 0;
@@ -311,6 +638,8 @@ int main(int argc, char** argv) {
         }
         for (int i = 1; i < argc; ++i) {
             if (defaults[static_cast<size_t>(i - 1)] != SONY2FUJI_X3F_NORMAL) continue;
+            merrillHeaderVariants(argv[i]);
+            quattroCodeVariants(argv[i]);
             replacedSource(argv[i]);
             cancellation(argv[i]);
         }

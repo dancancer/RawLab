@@ -292,7 +292,7 @@ final class RenderEngine {
                         captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
                         lensInfo: (raster || !includeStatistics) ? nil : lensInfo(for: url),
                         nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight)
-                    )
+                    ).noting(x3f: sessionX3fText)
                 }
             } else if surfaceStatus == SONY2FUJI_STATUS_UNSUPPORTED {
                 surfaceSizeCache.removeValue(forKey: dimKeys.dim)
@@ -400,7 +400,7 @@ final class RenderEngine {
             supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
             captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
             lensInfo: (raster || !includeStatistics) ? nil : lensInfo(for: url),
-            nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
+            nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight)).noting(x3f: sessionX3fText)
     }
 
     func renderViewportTile(_ url: URL, settings: Adjustments, lut: URL?, normalizedRect: CGRect, maxOutputLongEdge: Int) throws -> (image: CGImage, normalizedRect: CGRect, fullNativeSize: CGSize) {
