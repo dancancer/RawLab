@@ -1,3 +1,4 @@
+#pragma STDC FP_CONTRACT OFF
 #include "backends/gpu/common/gpu_brush_prefix_pool.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
@@ -467,16 +468,6 @@ void testCpuBitIdenticalRandomSequences() {
         setLocalMaskBrushCacheEnabledForTesting(true);
 
         const bool ovEq = std::memcmp(cachedOv.data(), uncachedOv.data(), cachedOv.size() * sizeof(float)) == 0;
-        if (!ovEq) {
-            for (size_t i = 0; i < cachedOv.size(); ++i) {
-                if (std::memcmp(&cachedOv[i], &uncachedOv[i], sizeof(float)) != 0) {
-                    std::cerr << "DIAG " << label << " ov mismatch idx=" << i
-                              << " (" << (i % static_cast<size_t>(base.width)) << "," << (i / static_cast<size_t>(base.width)) << ")"
-                              << " cached=" << cachedOv[i] << " uncached=" << uncachedOv[i] << "\n";
-                    break;
-                }
-            }
-        }
         check(std::memcmp(cachedImg.pixels.data(), uncachedImg.pixels.data(),
                           cachedImg.pixels.size() * sizeof(RGB)) == 0, label);
         check(ovEq, label);
@@ -607,14 +598,17 @@ void testMemoryBoundsExportBypassAndLifecycleClear() {
         roA.inputPixelFormat = PixelBufferFormat::RGB8;
         roA.inputPixels = rgbA.data(); roA.inputWidth = 160u; roA.inputHeight = 120u;
         roA.outputTarget = RenderOutputTarget::Buffer;
-        ImageData outA;
-        check(pipe.renderToImageDataWithOptions(roA, maskJsonA, outA) == RenderStatus::Ok, "Pipeline render photoA");
+        roA.outputFormat = RenderOutputFormat::RGB8;
+        roA.sizeMode = RenderSizeMode::Native;
+        roA.intent = RenderIntent::Preview;
+        OwnedPixelBuffer outA;
+        check(pipe.renderWithOptions(roA, maskJsonA, &outA) == RenderStatus::Ok, "Pipeline render photoA");
         check(getLocalMaskBrushCacheStats().cachedEntries > 0u, "Pipeline render photoA populates cache");
 
         Pipeline::RenderExecutionOptions roB = roA;
         roB.inputPixels = rgbB.data(); roB.inputWidth = 128u; roB.inputHeight = 96u;
-        ImageData outB;
-        check(pipe.renderToImageDataWithOptions(roB, emptyJsonB, outB) == RenderStatus::Ok, "Pipeline render photoB");
+        OwnedPixelBuffer outB;
+        check(pipe.renderWithOptions(roB, emptyJsonB, &outB) == RenderStatus::Ok, "Pipeline render photoB");
         check(getLocalMaskBrushCacheStats().cachedBytes == 0u && getLocalMaskBrushCacheStats().cachedEntries == 0u,
               "Switching photo in Pipeline clears CPU brush prefix cache");
     }

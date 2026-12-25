@@ -152,13 +152,16 @@ void rasterizeStrokeIntoBuffer(
     const float infD2 = std::numeric_limits<float>::infinity();
 
     auto compositePixel = [&](float& alphaRef, float minD2) noexcept {
-        if (!(minD2 < cutoffD2)) return;
-        const float dNorm = std::sqrt(minD2) / ps.radius;
-        if (dNorm >= 1.0f) return;
-        const float wSpat = strokeSpatialFalloffExact(dNorm, ps.inner);
+        float strokeMax = 0.0f;
+        if (minD2 < cutoffD2) {
+            const float dNorm = std::sqrt(minD2) / ps.radius;
+            if (dNorm < 1.0f) {
+                strokeMax = strokeSpatialFalloffExact(dNorm, ps.inner);
+            }
+        }
         const float strokeVal = std::min(
             ps.densityNorm,
-            std::clamp(wSpat * ps.flowNorm * ps.densityNorm, 0.0f, 1.0f));
+            std::clamp(strokeMax * ps.flowNorm * ps.densityNorm, 0.0f, 1.0f));
         alphaRef = !ps.erase
             ? (1.0f - (1.0f - alphaRef) * (1.0f - strokeVal))
             : (alphaRef * (1.0f - strokeVal));
@@ -172,12 +175,16 @@ void rasterizeStrokeIntoBuffer(
         const float ax = stroke.points[0].x * grid.scaleX;
         const float ay = stroke.points[0].y * grid.scaleY;
         for (int y = y0; y < y1; ++y) {
-            const float py = evalBrushPixelCoordV(grid, y) * grid.scaleY;
+            const float v = evalBrushPixelCoordV(grid, y);
+            if (v < ps.minV || v > ps.maxV) continue;
+            const float py = v * grid.scaleY;
             const float dy = py - ay;
             const float dy2 = dy * dy;
             float* row = dst.alpha.data() + static_cast<size_t>(y - dst.by0) * static_cast<size_t>(dstW);
             for (int x = x0; x < x1; ++x) {
-                const float px = evalBrushPixelCoordU(grid, x) * grid.scaleX;
+                const float u = evalBrushPixelCoordU(grid, x);
+                if (u < ps.minU || u > ps.maxU) continue;
+                const float px = u * grid.scaleX;
                 const float dx = px - ax;
                 compositePixel(row[x - dst.bx0], dx * dx + dy2);
             }
@@ -197,16 +204,18 @@ void rasterizeStrokeIntoBuffer(
             const float u1 = seg.maxPx * invScaleX;
             const float v0 = seg.minPy * invScaleY;
             const float v1 = seg.maxPy * invScaleY;
-            const int sx0 = std::max(x0, static_cast<int>(std::floor(((u0 - grid.roiOffsetX) * invRoiScaleX) * fWidth - 0.5f)));
-            const int sx1 = std::min(x1, static_cast<int>(std::ceil(((u1 - grid.roiOffsetX) * invRoiScaleX) * fWidth - 0.5f)) + 1);
-            const int sy0 = std::max(y0, static_cast<int>(std::floor(((v0 - grid.roiOffsetY) * invRoiScaleY) * fHeight - 0.5f)));
-            const int sy1 = std::min(y1, static_cast<int>(std::ceil(((v1 - grid.roiOffsetY) * invRoiScaleY) * fHeight - 0.5f)) + 1);
+            const int sx0 = std::max(x0, static_cast<int>(std::floor(((u0 - grid.roiOffsetX) * invRoiScaleX) * fWidth - 0.5f)) - 1);
+            const int sx1 = std::min(x1, static_cast<int>(std::ceil(((u1 - grid.roiOffsetX) * invRoiScaleX) * fWidth - 0.5f)) + 2);
+            const int sy0 = std::max(y0, static_cast<int>(std::floor(((v0 - grid.roiOffsetY) * invRoiScaleY) * fHeight - 0.5f)) - 1);
+            const int sy1 = std::min(y1, static_cast<int>(std::ceil(((v1 - grid.roiOffsetY) * invRoiScaleY) * fHeight - 0.5f)) + 2);
             if (sx0 >= sx1 || sy0 >= sy1) continue;
             for (int y = sy0; y < sy1; ++y) {
                 const float py = evalBrushPixelCoordV(grid, y) * grid.scaleY;
+                if (py < seg.minPy || py > seg.maxPy) continue;
                 float* dRow = scratchMinD2.data() + static_cast<size_t>(y - y0) * boxW;
                 for (int x = sx0; x < sx1; ++x) {
                     const float px = evalBrushPixelCoordU(grid, x) * grid.scaleX;
+                    if (px < seg.minPx || px > seg.maxPx) continue;
                     const float d2 = evalBrushSegmentDist2Exact(px, py, seg);
                     float& cell = dRow[static_cast<size_t>(x - x0)];
                     if (d2 < cell) cell = d2;
@@ -214,23 +223,28 @@ void rasterizeStrokeIntoBuffer(
             }
         }
         for (int y = y0; y < y1; ++y) {
+            const float v = evalBrushPixelCoordV(grid, y);
+            if (v < ps.minV || v > ps.maxV) continue;
             const float* dRow = scratchMinD2.data() + static_cast<size_t>(y - y0) * boxW;
             float* aRow = dst.alpha.data() + static_cast<size_t>(y - dst.by0) * static_cast<size_t>(dstW);
             for (int x = x0; x < x1; ++x) {
-                const float minD2 = dRow[static_cast<size_t>(x - x0)];
-                if (minD2 < cutoffD2) {
-                    compositePixel(aRow[x - dst.bx0], minD2);
-                }
+                const float u = evalBrushPixelCoordU(grid, x);
+                if (u < ps.minU || u > ps.maxU) continue;
+                compositePixel(aRow[x - dst.bx0], dRow[static_cast<size_t>(x - x0)]);
             }
         }
         return;
     }
 
     for (int y = y0; y < y1; ++y) {
-        const float py = evalBrushPixelCoordV(grid, y) * grid.scaleY;
+        const float v = evalBrushPixelCoordV(grid, y);
+        if (v < ps.minV || v > ps.maxV) continue;
+        const float py = v * grid.scaleY;
         float* row = dst.alpha.data() + static_cast<size_t>(y - dst.by0) * static_cast<size_t>(dstW);
         for (int x = x0; x < x1; ++x) {
-            const float px = evalBrushPixelCoordU(grid, x) * grid.scaleX;
+            const float u = evalBrushPixelCoordU(grid, x);
+            if (u < ps.minU || u > ps.maxU) continue;
+            const float px = u * grid.scaleX;
             float minD2 = infD2;
             for (const auto& seg : ps.segments) {
                 if (px < seg.minPx || px > seg.maxPx || py < seg.minPy || py > seg.maxPy) continue;
