@@ -352,8 +352,7 @@ internal fun PhotoCanvas(
                         DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
                     }
                     if (!neutralOnly && !before && maskCanvas != null) {
-                        MaskSpotCanvasOverlay(maskCanvas, fullImage, pair)
-                        SubjectBoxOverlay(maskCanvas.subject.state, area, fullImage, pair, targetDividerRadius)
+                        com.rawlab.android.editor.objectmask.ActiveMaskCanvasOverlay(maskCanvas, area, fullImage, pair, targetDividerRadius)
                     }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {

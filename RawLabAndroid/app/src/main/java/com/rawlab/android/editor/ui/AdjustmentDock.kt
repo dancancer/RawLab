@@ -259,7 +259,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             return@Column
         }
         // 蒙版工具里的说明和下载进度时有时无，面板跟着变高变矮的话，照片会来回缩放，正在画的一笔也会断。
-        Box(Modifier.weight(1f, fill = sideDock || tool == 33).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
+        Box(Modifier.weight(1f, fill = sideDock || (tool == 33 && !subjectMask.objectSelect.state.isOpen)).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
         CompositionLocalProvider(LocalAdjustmentSession provides parameterSession, LocalAdjustmentFine provides fine,
             com.rawlab.android.editor.controls.LocalCompactAdjustmentRows provides (tool in listOf(8, 9, 11, 12, 13, 14, 21, 29, 30, 31, 32, 35, 36))) {
         Column(Modifier.fillMaxWidth()) {
@@ -614,7 +614,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         }
         }
         // 草稿要等预览画好才开始，画不出来时也得能从这里离开工具。
-        if ((toolOpen || state.draft != null) && !quickPresetsVisible) {
+        if ((toolOpen || state.draft != null) && !quickPresetsVisible && !subjectMask.objectSelect.state.isOpen) {
             Column {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
