@@ -331,6 +331,21 @@ void testBoxedPieceStaysWhenMoreIsAdded() {
     }
 }
 
+// 框、加第二处、再去掉框住的东西：模型听了“去”，框里只剩碎屑，不能当成用户框住的那一块留下来。
+void testNoCrumbsAfterTheBoxedPieceIsRemoved() {
+    const Box box{90.0f / kLogitSize, 90.0f / kLogitSize, 120.0f / kLogitSize, 120.0f / kLogitSize};
+    const auto cell = [](int x, int y, bool add) { return Point{(x + 0.5f) / kLogitSize, (y + 0.5f) / kLogitSize, add}; };
+    const Point second = cell(200, 100, true), removed = cell(105, 105, false), elsewhere = cell(150, 200, false);
+    const Logits logits = Logits().fill(94, 94, 96, 96).fill(190, 90, 210, 110);
+    for (const uint32_t scale : {1u, 2u, 4u}) {
+        const auto selected = [&](const std::vector<Point>& points, int x, int y) {
+            return tidy(logits.data(), 512 * scale, 384 * scale, points, box).inside[size_t((y * 2 + 1) * 3 * scale / 4) * 512 * scale + (x * 2 + 1) * scale] == 1;
+        };
+        CHECK(!selected({second, removed}, 94, 94) && selected({second, removed}, 200, 100), "crumbs of a removed object are noise");
+        CHECK(selected({second}, 94, 94) && selected({second, elsewhere}, 94, 94), "a small object stays unless something in its box is removed");
+    }
+}
+
 // 界面拿这张蒙版判断下一次点是加还是去：点留下的碎块和小洞，在点上必须看得出来。
 void testKeptPiecesShowTheirSide() {
     // 选中的大块里一个小洞，外面一个小碎块；数值越小，线性放大以后越窄。
@@ -630,6 +645,7 @@ TEST_MAIN(
     testSmallObjectsAtEverySize();
     testLonePieceInTheBox();
     testBoxedPieceStaysWhenMoreIsAdded();
+    testNoCrumbsAfterTheBoxedPieceIsRemoved();
     testKeptPiecesShowTheirSide();
     testPhotoBorderOfTheSecondLook();
     testInstances();

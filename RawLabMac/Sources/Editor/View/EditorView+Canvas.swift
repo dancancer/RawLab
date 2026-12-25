@@ -615,8 +615,8 @@ extension EditorView {
 
         menu.addItem(MacContextMenuActionItem(
             title: L10n.text("撤销"),
-            enabled: model.canUndoAdjustment
-        ) { model.undoAdjustment() })
+            enabled: model.canUndoStep
+        ) { model.undoStep() })
         menu.addItem(MacContextMenuActionItem(
             title: L10n.text("重做"),
             enabled: model.canRedoAdjustment

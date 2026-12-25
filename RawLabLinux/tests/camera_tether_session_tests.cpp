@@ -86,26 +86,52 @@ private slots:
         Rig rig;
         rig.camera->set([](FakeCamera& c) { c.holdOpen = true; });
         rig.session->connectCamera({});
-        QTRY_COMPARE(rig.phase(), CameraPhase::Connecting);
+        QTRY_VERIFY(rig.camera->get(&FakeCamera::opening));
+        QCOMPARE(rig.phase(), CameraPhase::Connecting);
         rig.session->disconnectCamera();
-        QTRY_COMPARE(rig.phase(), CameraPhase::Idle);
+        // 等 connectFinished 信号到达 UI 线程，确保先前的 statusChanged 与 operationFailed 都已送达。
+        QTRY_COMPARE(rig.connects, 1);
+        QCOMPARE(rig.phase(), CameraPhase::Idle);
         QCOMPARE(rig.rejected.size(), 1);
         QCOMPARE(rig.rejected[0].code, CameraErrorCode::Cancelled);
+        QCOMPARE(rig.camera->get(&FakeCamera::opens), 0);
         // 取消只对那一次连接有效。
         rig.camera->set([](FakeCamera& c) { c.holdOpen = false; });
         rig.connectCamera();
     }
 
+    // 驱动的 open 不能中断时，取消之后就算底层返回成功也不能进入 Ready，必须立刻关掉。
+    void aCancelledUninterruptibleOpenStillClosesWithoutEnteringReady() {
+        Rig rig;
+        rig.camera->set([](FakeCamera& c) {
+            c.holdOpen = true;
+            c.ignoreOpenAbort = true;
+        });
+        rig.session->connectCamera({});
+        QTRY_VERIFY(rig.camera->get(&FakeCamera::opening));
+        QCOMPARE(rig.phase(), CameraPhase::Connecting);
+        rig.session->disconnectCamera();
+        rig.camera->set([](FakeCamera& c) { c.holdOpen = false; });
+        QTRY_COMPARE(rig.connects, 1);
+        QCOMPARE(rig.phase(), CameraPhase::Idle);
+        QVERIFY(!rig.phases.contains(CameraPhase::Ready));
+        QCOMPARE(rig.rejected.size(), 1);
+        QCOMPARE(rig.rejected[0].code, CameraErrorCode::Cancelled);
+        QCOMPARE(rig.camera->get(&FakeCamera::opens), 1);
+        QVERIFY(rig.camera->get(&FakeCamera::closes) >= 1);
+    }
+
     // 第二次连接会被拒绝，但不能换走第一次的取消标志，否则再也停不下来。
     void aRepeatedConnectCanStillBeCancelled() {
         Rig rig;
-        rig.camera->holdOpen = true;
+        rig.camera->set([](FakeCamera& c) { c.holdOpen = true; });
         rig.session->connectCamera({{}, QStringLiteral("usb:001,007")});
         rig.session->connectCamera({{}, QStringLiteral("usb:001,007")});
         QTRY_COMPARE(rig.phase(), CameraPhase::Connecting);
         rig.session->disconnectCamera();
         QTRY_COMPARE(rig.connects, 2);
         QCOMPARE(rig.phase(), CameraPhase::Idle);
+        QCOMPARE(rig.camera->get(&FakeCamera::opens), 0);
         // 取消过一次之后仍能正常连接，重复的那次每次都有答复。
         rig.camera->set([](FakeCamera& c) { c.holdOpen = false; });
         rig.connectCamera();
@@ -207,7 +233,8 @@ private slots:
         rig.session->setWantedThumbnails({photos[0], photos[1]});
         QTRY_COMPARE(rig.camera->get(&FakeCamera::previewed).size(), 5u);
         rig.session->disconnectCamera();
-        QTRY_COMPARE(rig.phase(), CameraPhase::Idle);
+        QTRY_VERIFY(!rig.phases.isEmpty() && rig.phases.last() == CameraPhase::Idle);
+        QCOMPARE(rig.phase(), CameraPhase::Idle);
         QCOMPARE(thumbnails.size(), 3);
     }
 
@@ -218,20 +245,22 @@ private slots:
     }
     void remoteShutterSavesThePhoto() {
         QFETCH(bool, toCard);
-        Rig rig;
-        rig.camera->onShutter = [toCard](FakeCamera& c) {
-            if (toCard) c.addCardShot(QStringLiteral("DSC00009.ARW"), payload('s'));
-            else c.addMemoryShot(QStringLiteral("capt0000.arw"), payload('s'));
-        };
+        CameraTetherSession::Timing timing = quick();
+        timing.shutterTimeout = 5s;
+        Rig rig(timing);
         rig.connectCamera(toCard ? CaptureTarget::MemoryCard : CaptureTarget::CameraMemory);
         QVERIFY(rig.camera->get(&FakeCamera::target) == (toCard ? CaptureTarget::MemoryCard : CaptureTarget::CameraMemory));
         rig.session->pressShutter();
+        // 先等 UI 线程真正收到 Capturing 状态，再送出照片，避免高负载下状态瞬切导致漏收。
+        QTRY_VERIFY(rig.phases.contains(CameraPhase::Capturing));
+        QTRY_COMPARE(rig.camera->get(&FakeCamera::shutters), 1);
+        if (toCard) rig.camera->shootToCard(QStringLiteral("DSC00009.ARW"), payload('s'));
+        else rig.camera->shootToMemory(QStringLiteral("capt0000.arw"), payload('s'));
         QTRY_COMPARE(rig.shutters.size(), 1);
         QCOMPARE(rig.shutters[0], CameraErrorCode::None);
         QTRY_COMPARE(rig.imported.size(), 1);
         QCOMPARE(readFile(rig.imported[0].path), payload('s'));
         QCOMPARE(rig.imported[0].fromCameraMemory, !toCard);
-        QVERIFY(rig.phases.contains(CameraPhase::Capturing));
         QCOMPARE(rig.phase(), CameraPhase::Ready);
     }
 
@@ -397,12 +426,13 @@ private slots:
         QTRY_VERIFY(!rig.imported.isEmpty());
 
         rig.session->disconnectCamera();
-        const bool left = QTest::qWaitFor([&] { return rig.phase() == CameraPhase::Idle; }, 3000);
+        const bool left = QTest::qWaitFor([&] { return !rig.phases.isEmpty() && rig.phases.last() == CameraPhase::Idle; }, 3000);
         *shooting = false;
         QVERIFY(left);
+        QCOMPARE(rig.phase(), CameraPhase::Idle);
         QVERIFY(rig.imported.size() > 1);
         // 存到卡里的断开后还在卡上，只有相机内存里的才需要提醒。
-        QTRY_COMPARE(rig.shutters, toCard ? QVector<CameraErrorCode>{} : QVector<CameraErrorCode>{CameraErrorCode::ShotMayBeLost});
+        QCOMPARE(rig.shutters, toCard ? QVector<CameraErrorCode>{} : QVector<CameraErrorCode>{CameraErrorCode::ShotMayBeLost});
     }
 
     void leavingADeadCameraDoesNotWaitForTheShot() {

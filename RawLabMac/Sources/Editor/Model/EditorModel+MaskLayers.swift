@@ -69,6 +69,7 @@ extension EditorModel {
     @discardableResult
     func createMaskLayer(kind: LocalMaskComponentKind) -> LocalMaskLayer? {
         guard let payload = Self.defaultComponentPayload(for: kind) else { return nil }
+        closeObjectSelect()
         return appendMaskLayer(payload: payload)
     }
 
@@ -97,9 +98,9 @@ extension EditorModel {
             adjustments: LocalMaskAdjustments()
         )
         stack.layers.append(layer)
-        settings.localMaskSettings = stack
         selectedMaskLayerID = layer.id
         selectedMaskComponentID = component.id
+        settings.localMaskSettings = stack
         if payload.kind != .luminanceRange && payload.kind != .colorRange {
             maskRangeEyedropperEnabled = false
         }
@@ -108,6 +109,7 @@ extension EditorModel {
 
     func selectMaskLayer(id: String) {
         guard let layer = settings.localMaskSettings.layers.first(where: { $0.id == id }) else { return }
+        closeObjectSelect()
         selectedMaskLayerID = layer.id
         if let cid = selectedMaskComponentID, layer.components.contains(where: { $0.id == cid }) {
         } else {
@@ -223,10 +225,11 @@ extension EditorModel {
             opacity: 100.0,
             payload: payload
         )
+        closeObjectSelect()
         stack.layers[lIdx].components.append(component)
-        settings.localMaskSettings = stack
         selectedMaskLayerID = targetLayerID
         selectedMaskComponentID = component.id
+        settings.localMaskSettings = stack
         cancelMaskRangeEyedropper()
         return component
     }

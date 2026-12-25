@@ -39,6 +39,12 @@ public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
         return rasters.allSatisfy { budget.consume($0) } && budget.consume(raster)
     }
 
+    /// 整栈还剩多少栅格额度。
+    public var freeRasterBudget: (pixels: Int, characters: Int) {
+        (max(0, rasters.reduce(LocalMaskLimits.maxTotalRasterPixels) { $0 - $1.pixelCount }),
+         max(0, rasters.reduce(LocalMaskLimits.maxTotalRasterDataLength) { $0 - $1.data.utf8.count }))
+    }
+
     public var isValid: Bool {
         guard layers.count <= LocalMaskLimits.maxLayers else { return false }
         var rasterBudget = LocalMaskRasterBudget()
