@@ -2,6 +2,7 @@
 #include "AiModelArchive.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
@@ -39,6 +40,23 @@ bool isPackageDirectoryName(const QString& name) {
     return name.size() == 64 && std::all_of(name.cbegin(), name.cend(), [](QChar ch) {
         return (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) || (ch >= QLatin1Char('a') && ch <= QLatin1Char('f'));
     });
+}
+
+// 名字里带校验值，换了模型包不会接错；也不带会被当作残留清掉的前缀。
+const QString kPartialPrefix = QStringLiteral("partial-");
+
+// 网络或用户中断的可以接着下；内容不对、磁盘写满的留着没有用。
+bool canResumeAfter(const AiModelResult& result) {
+    return result && (result->code == AiModelErrorCode::Cancelled || result->code == AiModelErrorCode::NetworkUnavailable ||
+                      result->code == AiModelErrorCode::NetworkTimeout || result->code == AiModelErrorCode::HttpStatus);
+}
+
+bool removePartials(const QDir& root, const QString& keep = {}) {
+    bool ok = true;
+    for (const QString& name : root.entryList({kPartialPrefix + QLatin1Char('*')}, QDir::Files | QDir::System)) {
+        if (name != keep && !QFile::remove(root.filePath(name))) ok = false;
+    }
+    return ok;
 }
 
 }  // namespace
@@ -103,16 +121,18 @@ AiModelResult AiModelStore::prepareStorage() const {
 AiModelResult AiModelStore::downloadAndInstall(const std::atomic<bool>& cancelled, const StageCallback& onStage) {
     if (auto failure = prepareStorage()) return failure;
     const uint64_t total = descriptor_->archiveBytes;
-    const QString partPath = temporaryPath(".download-") + QStringLiteral(".part");
-    const auto cleanup = qScopeGuard([&partPath] { (void)QFile::remove(partPath); });
+    const QString resumableName = kPartialPrefix + descriptor_->archiveSha256;
+    if (downloadOptions_.resume) (void)removePartials(QDir(storageRoot_), resumableName);
+    const QString partPath = downloadOptions_.resume
+        ? QDir(storageRoot_).filePath(resumableName) : temporaryPath(".download-") + QStringLiteral(".part");
     onStage(AiModelInstallStage::Downloading, 0u, total);
-    if (auto failure = downloadAiModelArchive(
-            *descriptor_, partPath, downloadOptions_, cancelled,
-            [&onStage, total](uint64_t completed) { onStage(AiModelInstallStage::Downloading, completed, total); }
-        )) {
-        return failure;
-    }
-    return verifyAndPublish(partPath, cancelled, onStage);
+    AiModelResult result = downloadAiModelArchive(
+        *descriptor_, partPath, downloadOptions_, cancelled,
+        [&onStage, total](uint64_t completed) { onStage(AiModelInstallStage::Downloading, completed, total); }
+    );
+    if (!result) result = verifyAndPublish(partPath, cancelled, onStage);
+    if (!downloadOptions_.resume || !canResumeAfter(result) || QFileInfo(partPath).size() == 0) (void)QFile::remove(partPath);
+    return result;
 }
 
 AiModelResult AiModelStore::importArchive(
@@ -193,7 +213,16 @@ AiModelResult AiModelStore::removeDownloaded() {
             return aiModelFailure(AiModelErrorCode::RemoveFailed, removing);
         }
     }
+    if (!removePartials(root)) return aiModelFailure(AiModelErrorCode::RemoveFailed);
     return std::nullopt;
+}
+
+uint64_t AiModelStore::usedBytes() const {
+    uint64_t total = 0u;
+    for (QDirIterator it(storageRoot_, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); it.hasNext();) {
+        total += static_cast<uint64_t>(it.nextFileInfo().size());
+    }
+    return total;
 }
 
 }  // namespace rawlab

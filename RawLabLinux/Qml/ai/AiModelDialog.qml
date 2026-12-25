@@ -25,6 +25,7 @@ Popup {
     onOpened: {
         confirmingRemoval = false
         ai.activate()
+        subjectModels.refresh()
     }
 
     background: Rectangle {
@@ -222,6 +223,12 @@ Popup {
                                 }
                             }
                         }
+                    }
+
+                    SubjectModelSection {
+                        id: subjectModels
+                        Layout.fillWidth: true
+                        controller: root.controller
                     }
 
                     // 显卡

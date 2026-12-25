@@ -22,6 +22,7 @@ struct AiModelEntry {
 struct AiModelDescriptor {
     QUrl url;
     QString archiveName;
+    QString archiveSha256;
     QString manifestSha256;
     uint64_t archiveBytes = 0u;
     uint64_t unpackedBytes = 0u;

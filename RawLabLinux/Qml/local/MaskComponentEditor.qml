@@ -179,9 +179,15 @@ Rectangle {
             }
         }
 
-        // Brush (kind === 2)
+        ImageMaskSection {
+            visible: root.kind === 6
+            Layout.fillWidth: true
+            controller: root.controller
+        }
+
+        // Brush (kind === 2)，图像蒙版上涂抹时也用这些设置
         ColumnLayout {
-            visible: root.kind === 2
+            visible: root.kind === 2 || root.kind === 6
             Layout.fillWidth: true
             spacing: 6
 
@@ -234,6 +240,16 @@ Rectangle {
                         border.color: parent.selected ? "#f2ce48" : "#3c3e47"
                     }
                 }
+            }
+
+            Text {
+                objectName: "brushEraseHint"
+                Layout.fillWidth: true
+                visible: root.kind === 2 && root.lt.brushErase && root.lt.selectedLayer.components?.some(c => c.kind === 6) === true
+                text: root.controller.trKey("这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。")
+                color: "#888894"
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
             }
 
             ParameterRow {
