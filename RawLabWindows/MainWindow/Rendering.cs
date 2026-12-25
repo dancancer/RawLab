@@ -96,12 +96,7 @@ public partial class MainWindow
                 "preview",
                 fellBack ? "gpuFallback" : "exactPreviewRendered",
                 fellBack ? "Preview fell back to CPU" : "Exact preview rendered",
-                new()
-                {
-                    ["width"] = rendered.PixelWidth.ToString(),
-                    ["height"] = rendered.PixelHeight.ToString(),
-                    ["backend"] = rendered.Backend.ToString(),
-                },
+                ExactPreviewContext(rendered),
                 level: fellBack ? "warn" : "info");
         },
         RecordPreviewError: failure => documentController.DiagnosticSession.RecordError(
@@ -354,6 +349,18 @@ public partial class MainWindow
 
     private void ResetAllClicked(object sender, RoutedEventArgs e) =>
         RequestReset(new(EditorResetKind.All));
+
+    internal static Dictionary<string, string> ExactPreviewContext(RenderedImage rendered)
+    {
+        var context = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["width"] = rendered.PixelWidth.ToString(),
+            ["height"] = rendered.PixelHeight.ToString(),
+            ["backend"] = rendered.Backend.ToString(),
+        };
+        if (!string.IsNullOrEmpty(rendered.X3fNotice)) context["x3fNotice"] = rendered.X3fNotice;
+        return context;
+    }
 
     private Dictionary<string, string> BuildPreviewErrorContext()
     {
