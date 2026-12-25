@@ -233,19 +233,19 @@ private slots:
         QTRY_VERIFY(!obj->overlayImage().isNull());
         QCOMPARE(std::max(obj->overlayImage().width(), obj->overlayImage().height()), 1024);
 
-        // 精修后：长边提升至预览/原图大小（上限 2048）
+        // 精修后：长边提升至预览大小（上限 2048）
         const quint64 revBeforeRefine = obj->overlayRevision();
         refineGate->release();
         QTRY_VERIFY(obj->state().selection().has_value() && obj->state().selection()->hasFineEdge);
         QTRY_VERIFY(obj->overlayRevision() > revBeforeRefine);
-        QCOMPARE(std::max(obj->overlayImage().width(), obj->overlayImage().height()), 1600);
+        QCOMPARE(std::max(obj->overlayImage().width(), obj->overlayImage().height()), 2048);
 
         // 几何改变（旋转 90 度）自动重求叠加图，宽高互换
         const quint64 revBeforeGeom = obj->overlayRevision();
         rig.ctrl.rotateRight90();
         QTRY_VERIFY(obj->overlayRevision() > revBeforeGeom);
-        QCOMPARE(obj->overlayImage().width(), 1200);
-        QCOMPARE(obj->overlayImage().height(), 1600);
+        QCOMPARE(obj->overlayImage().width(), 1536);
+        QCOMPARE(obj->overlayImage().height(), 2048);
 
         // 关闭工具后，按当前蒙版叠加开关恢复普通蒙版叠加
         rig.ctrl.localTools()->setShowMaskOverlay(true);

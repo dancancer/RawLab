@@ -296,7 +296,6 @@ private slots:
         ObjectWindow w;
         QVERIFY(w.ready);
         QVERIFY(w.openTool());
-        const QRectF bounds = w.objectOverlay->imageBounds();
 
         // 1. 第一次 Escape 只取消正在拖动的框，工具保持打开
         w.dragSource(kBrightBox, false);
@@ -320,13 +319,19 @@ private slots:
         QTRY_VERIFY(!w.objectOverlay->spacePanActive());
         QVERIFY(!w.obj().canStepBack());
 
-        // 4. 从照片外面拖进照片内，框裁到照片边
-        const QPoint outside = w.objectOverlay->mapToScene({bounds.left() - 20.0, bounds.top() - 20.0}).toPoint();
+        // 4. 从照片外面拖进照片内，框裁到照片边（留白 32 px 确保起笔点在画布内、照片外）
+        w.ctrl->setCanvasMargin(32.0);
+        (void)w.window->grabWindow();
+        QTRY_VERIFY(w.objectOverlay->imageBounds().left() >= 20.0 && w.objectOverlay->imageBounds().top() >= 20.0);
+        const QRectF margined = w.objectOverlay->imageBounds();
+        const QPoint outside = w.objectOverlay->mapToScene({margined.left() - 16.0, margined.top() - 16.0}).toPoint();
         const QPoint inside = w.outputScenePoint({0.45, 0.55});
         w.dragScene(outside, inside);
         QVERIFY(w.obj().state().prompt().box.has_value());
         QCOMPARE(w.obj().state().prompt().box->left(), 0.0);
         QCOMPARE(w.obj().state().prompt().box->top(), 0.0);
+        w.ctrl->setCanvasMargin(0.0);
+        (void)w.window->grabWindow();
 
         // 5. 画框选亮块 -> 快点两下变两点 -> 点已有点删点 -> 点选区内加去点 -> 新框 -> 退一步找回
         w.dragSource(kBrightBox);
