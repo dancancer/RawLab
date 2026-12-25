@@ -1281,6 +1281,23 @@ class EditRecipeSchema(unittest.TestCase):
         rejected(lambda c: c["raster"].__setitem__("data", data[:-4] + "    "), "canonical base64")
         rejected(lambda c: c["raster"].__setitem__("source", "a" * 65), "source must be at most 64")
         rejected(lambda c: c["raster"].__setitem__("mime", "x"), "mime is unsupported")
+        for rect in (None, 1, [], [0, 0, 1], [0, 0, 1, 1, 1], ["0", 0, 1, 1], [-0.1, 0, 1, 1], [0, 0, 1, 1.5]):
+            rejected(lambda c: c["raster"].__setitem__("rect", rect), "rect must be")
+
+        def with_rect(rect):
+            changed = copy.deepcopy(doc)
+            changed["edits"]["local_masks"]["layers"][0]["components"][0]["raster"]["rect"] = rect
+            if validator is not None:
+                validator.validate(changed)
+            return changed
+
+        part = with_rect([0.25, 0.5, 0.75, 1])
+        self.assertEqual(self.normalize(part)["edits"]["local_masks"]["layers"][0]["components"][0]["raster"],
+                         {**raster, "rect": [0.25, 0.5, 0.75, 1.0]})
+        self.assertEqual(self.normalize(with_rect([0, 0, 1, 1])), normalized)
+        # 左右颠倒和空的范围 schema 表达不了，由引擎拒绝。
+        for rect in ([0.75, 0, 0.25, 1], [0, 0.5, 1, 0.5]):
+            self.reject(with_rect(rect), "rect must be")
         rejected(lambda c: c.__setitem__("brush", {"strokes": []}), "brush is unsupported")
 
         old = copy.deepcopy(doc)

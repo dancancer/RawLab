@@ -114,7 +114,7 @@ class LocalMaskSpotHealTlvTest {
             01000000  01000000
             01000000 6D  01000000 53  01  0000C842  01000000
             02000000 6331  06000000  02000000  03  00004842
-            00060000  00040000  00004841
+            00060000  00040000  00004841  00000000 00000000 0000803F 0000803F
             03000000 732F31
             08000000 41512B2F5A673D3D
             """ + "00000000".repeat(15) + "00000000 00000000",
@@ -123,6 +123,13 @@ class LocalMaskSpotHealTlvTest {
         val records = parseRecords(ParamsBinaryTlv.encodeFullSnapshot(state))
         assertArrayEquals(expected, records.single { it.tag == TlvTag.LOCAL_MASKS }.payload)
         assertArrayEquals(hex("1C000000"), records.single { it.tag == TlvTag.SCHEMA_VERSION }.payload)
+
+        val part = settings(raster.copy(raster = raster.raster?.copy(rect = RasterMaskRect(0.25, 0.5, 0.75, 1.0))))
+        val area = hex("0000803E 0000003F 0000403F 0000803F")
+        assertArrayEquals(
+            expected.copyOf().also { area.copyInto(it, 58) },
+            ParamsBinaryTlv.encodeLocalMasksBlob(part.localMasks),
+        )
 
         val anonymous = settings(raster.copy(raster = raster.raster?.copy(source = null)))
         val withoutSource = ParamsBinaryTlv.encodeLocalMasksBlob(anonymous.localMasks)

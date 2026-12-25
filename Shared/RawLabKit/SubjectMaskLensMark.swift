@@ -39,6 +39,6 @@ public struct SubjectMaskLensMark: Equatable, Sendable {
 public extension LocalMaskRaster {
     /// 加上记录后 source 超出长度上限时保持原样：蒙版本身可用，只是以后不再提醒。
     func marked(_ mark: SubjectMaskLensMark) -> LocalMaskRaster {
-        LocalMaskRaster(width: width, height: height, data: data, source: (source ?? "") + mark.text, feather: feather) ?? self
+        LocalMaskRaster(width: width, height: height, data: data, source: (source ?? "") + mark.text, feather: feather, rect: rect) ?? self
     }
 }

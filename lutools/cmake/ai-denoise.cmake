@@ -59,7 +59,8 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
         rawlab_add_test(
             NAME subject_mask
             SOURCES tests/ai/subject_mask_tests.cpp
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR} third_party
+            DEFINES RAWLAB_SUBJECT_LENS_MARKS="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/subject-lens-marks-v1.json"
             LIBRARIES sony2fuji_core rawlab_dualdn_core
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
