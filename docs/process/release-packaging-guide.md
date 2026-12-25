@@ -74,6 +74,7 @@
    ```
 
    - **门禁判断**：`version`、`docs`、`metal-toolchain`（调用 `lutools/cmake/generate_metal_libraries.py --probe`，缺失时运行 `xcodebuild -downloadComponent MetalToolchain`）、`mac-compile`（含 `RAWLAB_RUM`）与 `models-macos|ios` 须全部打印 `PASS` 并退出 `0`；SwiftPM 缓存位于 `<worktree>/.cache/tmp/release-preflight`（可用 `RAWLAB_PREFLIGHT_CACHE` 覆盖），发布后随 worktree 删除。
+   - **切 `release/*` 前核对 Linux 测试版的清单**：发布说明和中英文用户手册里“还没有的功能”与“还没测过”的内容要和本次版本一致，例如“选择主体”是否已经提供。打 Tag 后手册已封进源码归档，说明也会写进更新信息，来不及再改。
 
 4. **CI 手动 `full` 与 `build` 门禁错峰派发**（若需手动触发 `.github/workflows/ci.yml`）：
    - 先派发 `platform=macos checks=full`（`cold=true`，完成后保存原生缓存），待其 `Save successful native dependencies` 完成或跳过后再派发 `platform=macos checks=build`，避免冷编争用托管并发额度；不同 `(platform, checks)` 互不取消，同一组合重复派发会取消前次。自动触发的 `release/*` / `hotfix/*` / `-> main` PR 默认走 `checks=full`（`cold=false` 复用精确缓存）。
