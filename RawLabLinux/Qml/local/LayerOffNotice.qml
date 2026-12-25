@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import RawLabLinux
 
-// 停用的图层仍会显示蒙版区域，不说明的话，调了参数没有反应会让人以为坏了。
+// 图层停用后滑块照样能拖，不说明的话，照片没有反应会让人以为坏了。
 RowLayout {
     id: root
     objectName: "maskLayerOffNotice"

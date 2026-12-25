@@ -121,7 +121,8 @@ ColumnLayout {
                     onClicked: root.lt.toggleMaskOverlay()
                     ToolTip.visible: hovered
                     ToolTip.delay: 450
-                    ToolTip.text: root.controller.trKey("显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)")
+                    // 按键已经写在按钮上。
+                    ToolTip.text: root.controller.trKey("显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)").replace(" (O)", "")
 
                     contentItem: RowLayout {
                         spacing: 5
