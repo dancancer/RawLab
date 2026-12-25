@@ -71,7 +71,7 @@ public sealed class MaskDragWpfTests
             Assert.True(Window.EditGestureInstance == null && !Window.Interacting, step);
             Assert.True(Window.SaveEditsForTests(), step);
             var stored = Window.EditStoreInstance!.ReadState(Photo).Edit!.Settings;
-            Assert.True(Window.Settings.LocalMasks.Equals(stored.LocalMasks) && Window.Settings.SpotHeal.Equals(stored.SpotHeal ?? new()), step);
+            Assert.True(Window.Settings.LocalMasks.Equals(stored.LocalMasks ?? new()) && Window.Settings.SpotHeal.Equals(stored.SpotHeal ?? new()), step);
         }
 
         public void Dispose()
@@ -109,5 +109,26 @@ public sealed class MaskDragWpfTests
         editor.Drag(new(0.2, 0.2), new(0.4, 0.2));
         Assert.Single(window.Settings.SpotHeal.Items);
         editor.AssertSaved("spot");
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    [Trait("Suite", "agent-hot-reload")]
+    public void SpotsAreSelectedWhenAddedAndStayWhereTheyAreDropped() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.ToggleSpotHealShortcut();
+        Assert.Equal(EditorToolMode.SpotHeal, window.ToolMode);
+
+        editor.Drag(new(0.2, 0.3), new(0.2, 0.3));
+        editor.Drag(new(0.5, 0.7), new(0.5, 0.7));
+        Assert.Equal(2, window.Settings.SpotHeal.Items.Count);
+        Assert.Equal(1, window.SpotHealEditor.SelectedIndex);
+        editor.Drag(new(0.5, 0.7), new(0.8, 0.7));
+        Assert.Equal(2, window.Settings.SpotHeal.Items.Count);
+        Assert.Equal(0.8, window.Settings.SpotHeal.Items[1].Target.X, 2);
+        editor.AssertSaved("moved spot");
     });
 }
