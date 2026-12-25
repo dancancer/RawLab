@@ -1667,6 +1667,7 @@ internal struct FrameWriter {
                     appendU32(&buf, UInt32(raster.width))
                     appendU32(&buf, UInt32(raster.height))
                     appendF32(&buf, Float(raster.feather))
+                    for edge in raster.rect.edges { appendF32(&buf, Float(edge)) }
                     appendLabel(&buf, raster.source ?? "")
                     appendLabel(&buf, raster.data)
                 }

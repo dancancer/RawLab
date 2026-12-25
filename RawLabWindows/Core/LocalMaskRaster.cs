@@ -4,6 +4,19 @@ using System.Text.Json.Nodes;
 
 namespace RawLab.Windows;
 
+/// <summary>蒙版盖住照片的哪一块：未裁切、已转正的源图坐标，左上原点。</summary>
+public readonly record struct LocalMaskRasterRect(double X0, double Y0, double X1, double Y1)
+{
+    public static readonly LocalMaskRasterRect Whole = new(0, 0, 1, 1);
+    private const float MinSide = 1f / 65_536;
+
+    public double[] Edges => [X0, Y0, X1, Y1];
+
+    // lutools 用单精度计算，所以宽高也按单精度检查。
+    public bool IsValid => Edges.All(edge => edge is >= 0 and <= 1) &&
+        (float)((float)X1 - (float)X0) >= MinSide && (float)((float)Y1 - (float)Y0) >= MinSide;
+}
+
 /// <summary>
 /// 冻结的栅格蒙版（Edit JSON v28，zlib-r8）。Data 是不透明的 base64 文本：客户端只检查上限和字符集，
 /// 解压、长度核对与规范性由 lutools 负责。坐标为未裁切、已转正的源图。
@@ -23,17 +36,20 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
     public string? Source { get; }
     /// <summary>0..100，渲染时柔化选区边缘；Data 始终是羽化前的蒙版。</summary>
     public double Feather { get; }
+    /// <summary>Data 盖住的范围，之外都没选中。</summary>
+    public LocalMaskRasterRect Rect { get; }
     // 每次编辑都会重新校验整个栈；数据不可变，字符集只扫描一次。
     public bool IsValid { get; }
 
-    public LocalMaskRasterParams(int width, int height, string data, string? source = null, double feather = 0)
+    public LocalMaskRasterParams(int width, int height, string data, string? source = null, double feather = 0, LocalMaskRasterRect? rect = null)
     {
         Width = width;
         Height = height;
         Data = data ?? throw new ArgumentNullException(nameof(data));
         Source = source;
         Feather = feather;
-        IsValid = width is >= 1 and <= MaxSide && height is >= 1 and <= MaxSide && IsBase64(data) && feather is >= 0 and <= 100 &&
+        Rect = rect ?? LocalMaskRasterRect.Whole;
+        IsValid = Rect.IsValid && width is >= 1 and <= MaxSide && height is >= 1 and <= MaxSide && IsBase64(data) && feather is >= 0 and <= 100 &&
             (source == null || (source.Length <= MaxSourceBytes && source.All(c => c is >= ' ' and <= '~')));
     }
 
@@ -43,11 +59,11 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
     }
 
     public bool Equals(LocalMaskRasterParams? other) =>
-        other != null && Width == other.Width && Height == other.Height && Source == other.Source && Feather == other.Feather && Data == other.Data;
+        other != null && Width == other.Width && Height == other.Height && Source == other.Source && Feather == other.Feather && Rect == other.Rect && Data == other.Data;
 
     public override bool Equals(object? obj) => obj is LocalMaskRasterParams other && Equals(other);
 
-    public override int GetHashCode() => HashCode.Combine(Width, Height, Data, Source, Feather);
+    public override int GetHashCode() => HashCode.Combine(Width, Height, Data, Source, Feather, Rect);
 
     private static bool IsBase64(string data)
     {
@@ -72,7 +88,7 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
 
     internal static LocalMaskRasterParams ReadJson(JsonElement el)
     {
-        LocalMaskValidation.RejectUnknownKeys(el, "width", "height", "encoding", "data", "source", "feather");
+        LocalMaskValidation.RejectUnknownKeys(el, "width", "height", "encoding", "data", "source", "feather", "rect");
         if (LocalMaskValidation.ReadRequiredString(el, "encoding") != Encoding)
             throw new InvalidDataException("Unsupported local mask raster encoding.");
         var raster = new LocalMaskRasterParams(
@@ -80,7 +96,8 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
             ReadSide(el, "height"),
             LocalMaskValidation.ReadRequiredString(el, "data"),
             el.TryGetProperty("source", out _) ? LocalMaskValidation.ReadRequiredString(el, "source") : null,
-            LocalMaskValidation.ReadDouble(el, "feather", 0.0));
+            LocalMaskValidation.ReadDouble(el, "feather", 0.0),
+            el.TryGetProperty("rect", out var rect) ? ReadRect(rect) : null);
         raster.Validate();
         return raster;
     }
@@ -93,6 +110,13 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
         return (int)value;
     }
 
+    private static LocalMaskRasterRect ReadRect(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Array || el.GetArrayLength() != 4 || el.EnumerateArray().Any(edge => edge.ValueKind != JsonValueKind.Number))
+            throw new InvalidDataException("Invalid local mask raster rect.");
+        return new(el[0].GetDouble(), el[1].GetDouble(), el[2].GetDouble(), el[3].GetDouble());
+    }
+
     internal void WriteJson(Utf8JsonWriter writer)
     {
         writer.WriteStartObject("raster");
@@ -103,6 +127,12 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
         writer.WriteString("data", JsonEncodedText.Encode(Data, JavaScriptEncoder.UnsafeRelaxedJsonEscaping));
         if (Source != null) writer.WriteString("source", Source);
         if (Feather != 0) writer.WriteNumber("feather", Feather);
+        if (Rect != LocalMaskRasterRect.Whole)
+        {
+            writer.WriteStartArray("rect");
+            foreach (var edge in Rect.Edges) writer.WriteNumberValue(edge);
+            writer.WriteEndArray();
+        }
         writer.WriteEndObject();
     }
 

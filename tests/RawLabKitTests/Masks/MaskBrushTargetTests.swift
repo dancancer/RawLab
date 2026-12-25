@@ -132,8 +132,8 @@ final class MaskBrushTargetTests: XCTestCase {
         XCTAssertTrue(adjusted.rendersSamePixels(as: before))
 
         // 核心会因为任何一层的图像蒙版损坏而拒绝整张照片，停用的图层也算。
-        func raster(_ data: String, feather: Double = 0) throws -> LocalMaskComponent {
-            LocalMaskComponent(id: "other", payload: .raster(try XCTUnwrap(LocalMaskRaster(width: 4, height: 4, data: data, feather: feather))))
+        func raster(_ data: String, feather: Double = 0, rect: LocalMaskRasterRect = .whole) throws -> LocalMaskComponent {
+            LocalMaskComponent(id: "other", payload: .raster(try XCTUnwrap(LocalMaskRaster(width: 4, height: 4, data: data, feather: feather, rect: rect))))
         }
         var damaged = adjusted
         damaged.localMaskSettings.layers[0].components.append(try raster("AAAAAAAA"))
@@ -141,5 +141,14 @@ final class MaskBrushTargetTests: XCTestCase {
         var feathered = damaged
         feathered.localMaskSettings.layers[0].components[feathered.localMaskSettings.layers[0].components.count - 1] = try raster("AAAAAAAA", feather: 20)
         XCTAssertTrue(feathered.rendersSamePixels(as: damaged))
+
+        // 只有起作用的图层才要求范围相同。
+        var moved = damaged
+        moved.localMaskSettings.layers[0].components[moved.localMaskSettings.layers[0].components.count - 1] =
+            try raster("AAAAAAAA", rect: XCTUnwrap(LocalMaskRasterRect(edges: [0.5, 0, 1, 1])))
+        XCTAssertTrue(moved.rendersSamePixels(as: damaged))
+        moved.localMaskSettings.layers[0].enabled = true
+        damaged.localMaskSettings.layers[0].enabled = true
+        XCTAssertFalse(moved.rendersSamePixels(as: damaged))
     }
 }

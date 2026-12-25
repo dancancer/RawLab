@@ -2892,7 +2892,7 @@
     "rasterMask": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Frozen 8-bit mask over the uncropped, oriented source frame. All raster components of one recipe together are limited to 655360 data characters and 8388608 pixels, and data must inflate to exactly width*height bytes; the engine enforces both.",
+      "description": "Frozen 8-bit mask over the uncropped, oriented source frame, or over the part of it given by rect. All raster components of one recipe together are limited to 655360 data characters and 8388608 pixels, and data must inflate to exactly width*height bytes; the engine enforces both.",
       "required": [
         "width",
         "height",
@@ -2930,7 +2930,24 @@
           "minimum": 0,
           "maximum": 100,
           "default": 0,
-          "description": "Softens the edge of the mask when rendering; data keeps the original mask. 100 is a Gaussian blur with a sigma of 3% of the long edge."
+          "description": "Softens the edge of the mask when rendering; data keeps the original mask. 100 is a Gaussian blur with a sigma of 3% of the long edge of the photo."
+        },
+        "rect": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "default": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "description": "Area of the source frame that data covers: left, top, right, bottom. Nothing is selected outside it. The engine also requires right - left and bottom - top to be at least 1/65536."
         }
       }
     },

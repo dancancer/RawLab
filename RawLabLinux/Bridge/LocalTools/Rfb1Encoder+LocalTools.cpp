@@ -105,6 +105,8 @@ void writeMaskComponent(std::vector<uint8_t>& buf, const MaskComponentState& com
             writeU32LE(buf, comp.raster ? comp.raster->width : 0u);
             writeU32LE(buf, comp.raster ? comp.raster->height : 0u);
             writeF32LE(buf, static_cast<float>(raster.value(QStringLiteral("feather")).toDouble()));
+            const std::array<float, 4> rect = comp.raster ? comp.raster->rect : std::array<float, 4>{};
+            for (const float edge : rect) writeF32LE(buf, edge);
             writeLabel(buf, raster.value(QStringLiteral("source")).toString().toStdString());
             writeLabel(buf, raster.value(QStringLiteral("data")).toString().toStdString());
             break;

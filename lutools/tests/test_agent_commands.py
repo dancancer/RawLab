@@ -1219,6 +1219,26 @@ class AgentCommands(unittest.TestCase):
         self.assertTrue(plain != masked, "the raster mask must change the preview")
         self.assertTrue(masked == preview("v28_masked_again.png", local_masks), "rendering must be repeatable")
 
+        # 只存右边一块，和存整张画出来相同，裁切和旋转后也一样。
+        part = json.loads(json.dumps(local_masks))
+        left = width // 2 - 2
+        part_raster = part["layers"][0]["components"][0]["raster"]
+        part_raster.update(width=width - left, rect=[left / width, 0, 1, 1], data=base64.b64encode(zlib.compress(
+            b"".join(mask[y * width + left:(y + 1) * width] for y in range(height)), 9)).decode("ascii"))
+        turned = {"crop": {"x": 0.1, "y": 0.2, "width": 0.7, "height": 0.6}, "quarter_turns": 1, "flip_horizontal": True, "straighten_degrees": 7.5}
+        for geometry, gray in (({}, plain), (turned, None)):
+            doc["edits"]["geometry"] = geometry
+            for feather in (0, 30):
+                for masks in (local_masks, part):
+                    masks["layers"][0]["components"][0]["raster"]["feather"] = feather
+                self.assertTrue(preview("v28_rect.png", part) == preview("v28_whole.png", local_masks), f"{geometry} {feather}")
+                self.assertTrue(preview("v28_rect.png", part) != (gray or preview("v28_gray.png", None)), "the mask is visible")
+        del doc["edits"]["geometry"], raster["feather"], part_raster["feather"]
+        preview("v28_rect.png", part)
+        transfer = self.envelope(self.run_cli("--recipe", recipe, "--print-transfer", "--json"), "print_transfer")["result"]
+        self.assertEqual(transfer["local_masks"]["layers"][0]["components"][0]["raster"], part_raster)
+        preview("v28_masked_again.png", local_masks)
+
         transfer = self.envelope(self.run_cli("--recipe", recipe, "--print-transfer", "--json"), "print_transfer")["result"]
         self.assertEqual(transfer["local_masks"]["layers"][0]["components"][0]["raster"], raster)
 
@@ -1276,10 +1296,11 @@ class AgentCommands(unittest.TestCase):
         def raster(seed):
             side = 300
             pixels = b"".join(hashlib.sha256(f"{seed}-{i}".encode()).digest() for i in range(side * side // 32 + 1))
-            return {
+            node = {
                 "width": side, "height": side, "encoding": "zlib-r8", "source": f"apple-vision/subject/{seed}",
                 "data": base64.b64encode(zlib.compress(pixels[:side * side], 1)).decode("ascii"),
             }
+            return {**node, "rect": [0.125, 0.25, 0.75, 1.0]} if seed == 2 else node
 
         def component(component_id, seed):
             return {"id": component_id, "kind": "raster", "op": "add", "enabled": True, "inverted": False,
@@ -1332,7 +1353,7 @@ class AgentCommands(unittest.TestCase):
         self.assertLess(len(reply), len(expected["sky", "person"]["data"]), "the create reply must not carry a mask")
         listed = created["payload"]["settings"]["localMasks"]
         for raster_node in rasters(listed).values():
-            self.assertEqual(set(raster_node), {"width", "height", "encoding", "source"})
+            self.assertEqual(set(raster_node) - {"rect"}, {"width", "height", "encoding", "source"})
         got, _ = request("--snapshots-get", {"snapshot_id": created["snapshot_id"]})
         self.assertEqual(rasters(got["snapshot"]["payload"]["settings"]["localMasks"]), expected)
 
@@ -1407,6 +1428,8 @@ class AgentCommands(unittest.TestCase):
             lambda layers: layers[1]["components"][0].update(id="dog"),
             lambda layers: layers[0]["components"][0]["raster"].update(width=299),
             lambda layers: layers[0]["components"][0]["raster"].update(source="apple-vision/subject/2"),
+            lambda layers: layers[0]["components"][1]["raster"].update(rect=[0.125, 0.25, 0.75, 0.875]),
+            lambda layers: layers[0]["components"][0]["raster"].update(rect=[0.125, 0.25, 0.75, 1.0]),
             lambda layers: layers[0].pop("components"),
         ):
             sync(edited(change), "Image mask not found")
