@@ -71,6 +71,7 @@ struct FakeModel {
     std::vector<float> input;   // 最后一次看到的照片
     int releases = 0, fines = 0;
     bool decoderLoaded = false;
+    bool shortAtBorder = false;  // 看裁切时最外一格少选，像真模型常做的那样
     std::function<ObjectRun(const std::function<bool()>&)> beforeEncode, beforeDecode;  // 返回 Ok 才继续
     std::function<ObjectRun(const subject::Crop&, const std::function<bool()>&, const std::function<void(const float*)>&)> instances;
 
@@ -123,6 +124,7 @@ struct FakeModel {
             const int x = int(cell % kLogitSize), y = int(cell / kLogitSize), color = int(colors[cell]);
             const bool inBox = boxed && x >= cellOf(0, 0) && x < cellOf(1, 0) && y >= cellOf(0, 1) && y < cellOf(1, 1);
             if (color == 0 || wanted[color] < 0.0f || (wanted[color] == 0.0f && !inBox)) continue;
+            if (shortAtBorder && !question.mask.empty() && (x == 0 || y == 0 || x == kLogitSize - 1 || y == kLogitSize - 1)) continue;
             for (int candidate = 0; candidate < kCandidates; ++candidate) answer.masks[candidate * kCells + cell] = base;
         }
         return ok();
@@ -480,6 +482,32 @@ void testAppleInstances() {
     CHECK(fallback.edge == Edge::Sam && fallback.message == "vision: no device", "a failing system request too");
 }
 
+// 物体被照片下边切断：预览里一直选到边，修过边缘以后也要一直选到边。
+void testObjectCutOffByThePicture() {
+    TestPicture picture(kWidth, kHeight);
+    picture.fill(300, 500, 700, kHeight, 0);
+    const Prompt click{std::nullopt, {picture.at(500, 650)}};
+    FakeApp app;
+    app.apple = true;
+    app.model->instances = [&](const subject::Crop& crop, const auto&, const auto& found) {
+        std::vector<float> mask(size_t(crop.width) * crop.height, 0.0f);
+        paint(mask, crop, 300, 500, 700, int(kHeight));
+        for (uint32_t y : {0u, crop.height - 1u})  // 系统给的蒙版在四边淡出，400 像素左右时最外一个像素剩八成
+            for (uint32_t x = 0; x < crop.width; ++x) mask[size_t(y) * crop.width + x] *= 0.8f;
+        found(mask.data());
+        return FakeModel::ok();
+    };
+    const auto session = app.open(picture);
+    REQUIRE(valueAt(session->select(click, kNever), 500, 799) == 255, "the preview reaches the edge");
+    const Result system = session->refine(click, kGenerous, kNever);
+    CHECK(system.edge == Edge::Fine && valueAt(system, 500, 799) >= 250 && valueAt(system, 500, 798) >= 250, "so does the system mask");
+    app.model->instances = [](const auto&, const auto&, const auto&) { return FakeModel::ok(); };
+    app.model->shortAtBorder = true;
+    const Result closer = session->refine(click, kGenerous, kNever);
+    CHECK(closer.edge == Edge::Sam && valueAt(closer, 500, 799) >= 250 && valueAt(closer, 500, 798) >= 250, "and the second look at the crop");
+    CHECK(valueAt(closer, 290, 799) == 0 && valueAt(system, 290, 799) == 0, "without growing sideways");
+}
+
 void testStorageLimits() {
     const TestPicture picture = scene();
     const Prompt click{std::nullopt, {red(picture)}};
@@ -821,6 +849,7 @@ TEST_MAIN(
     testCancel();
     testRefine();
     testAppleInstances();
+    testObjectCutOffByThePicture();
     testStorageLimits();
     testFailures();
     testModelFiles();

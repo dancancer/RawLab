@@ -424,6 +424,55 @@ void testChosenDevice() {
     CHECK((automatic.devices == Calls{"memory ", "run "}), "leaves the choice to the runtime");
 }
 
+// 像 Vision 那样出图：512×512 的蒙版先柔化再放大，图外一律当成 0。cell(列, 行) 是没淡出时的值，竖着才有变化。
+std::vector<float> visionLike(uint32_t width, uint32_t height, size_t stride, const std::function<float(int)>& cell) {
+    constexpr int kGrid = 512;
+    constexpr double kBlur[] = {0.532, 0.2187, 0.0153};  // 中间一格，和左右第 1、2 格
+    const auto sample = [&](double at, const auto& value) {
+        const auto soft = [&](int i) {
+            double sum = 0.0;
+            for (int k = -2; k <= 2; ++k) sum += i + k < 0 || i + k >= kGrid ? 0.0 : kBlur[std::abs(k)] * value(i + k);
+            return i < 0 || i >= kGrid ? 0.0 : sum;
+        };
+        const int first = int(std::floor(at));
+        return soft(first) + (soft(first + 1) - soft(first)) * (at - first);
+    };
+    std::vector<float> mask(stride * height, -1.0f);
+    for (uint32_t y = 0; y < height; ++y)
+        for (uint32_t x = 0; x < width; ++x)
+            mask[y * stride + x] = float(sample((x + 0.5) / width * kGrid - 0.5, [](int) { return 1.0; }) * sample((y + 0.5) / height * kGrid - 0.5, cell));
+    return mask;
+}
+
+void testVisionBorderIsRestored() {
+    constexpr uint32_t kWide = 700, kTall = 2048;
+    constexpr size_t kStride = kWide + 20;  // 行尾有空隙
+    const auto restored = [&](const std::function<float(int)>& cell, bool restore = true) {
+        std::vector<float> mask = visionLike(kWide, kTall, kStride, cell);
+        if (restore) CHECK(sony2fuji_subject_restore_vision_border(mask.data(), kWide, kTall, kStride * sizeof(float)) == SONY2FUJI_STATUS_OK, "restores");
+        return [mask](uint32_t x, uint32_t y) { return mask[y * kStride + x]; };
+    };
+    const auto everywhere = [](int) { return 1.0f; };
+    const auto full = restored(everywhere), before = restored(everywhere, false);
+    REQUIRE(before(350, 0) < 0.5f && before(350, 5) < 0.97f && before(0, 0) < 0.4f, "the system mask fades towards the edge of the picture");
+    float lowest = 1.0f, highest = 0.0f;
+    for (uint32_t y = 0; y < kTall; ++y)
+        for (uint32_t x = 0; x < kWide; ++x) lowest = std::min(lowest, full(x, y)), highest = std::max(highest, full(x, y));
+    CHECK(lowest > 0.995f && highest <= 1.0f, "an object cut off by the picture is full up to the edge and into the corners");
+    CHECK(full(kWide, 0) == -1.0f, "padding is not touched");
+    const auto hair = restored([](int) { return 0.4f; });
+    CHECK(std::abs(hair(350, 0) - 0.4f) < 0.003f && std::abs(hair(350, 2047) - 0.4f) < 0.003f && hair(350, 1000) == restored([](int) { return 0.4f; }, false)(350, 1000),
+          "soft parts that cross the edge stay as soft as inside");
+    const auto beside = restored([](int row) { return row >= 2 && row < 510 ? 1.0f : 0.0f; });  // 离边 8 个像素
+    CHECK(beside(350, 0) < 0.1f && beside(350, 2047) < 0.1f && beside(350, 14) > 0.95f, "an object that ends before the edge is not stretched to it");
+
+    float value = 1.0f;
+    CHECK(sony2fuji_subject_restore_vision_border(nullptr, 1, 1, 4) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_subject_restore_vision_border(&value, 0, 1, 4) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_subject_restore_vision_border(&value, 1, 0, 4) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+          sony2fuji_subject_restore_vision_border(&value, 2, 1, 4) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "bad arguments");
+}
+
 // 真实的硬件部分不能悄悄忽略选定的显卡；没有显卡的机器上也查得出来。
 void testHardwareLooksForTheChosenDevice() {
     const Runtime runtime = hardwareRuntime();
@@ -633,6 +682,7 @@ int main() {
         testMaskFollowsThePicture();
         testBoxLimitsTheMask();
         testNoSubject();
+        testVisionBorderIsRestored();
         testComplexMaskShrinks();
         testStepsDownWhenMemoryRunsOut();
         testGpuFailuresStepDown();

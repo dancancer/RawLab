@@ -521,6 +521,22 @@ std::vector<float> fitToCrop(const float* network, int size, const Crop& crop) {
     return resized(network, size, size, static_cast<int>(crop.width), static_cast<int>(crop.height)).values;
 }
 
+void mendPhotoBorder(float* logits, const Selection& coarse, const Crop& crop) noexcept {
+    const auto pixel = [](int cell, uint32_t start, uint32_t length) { return start + static_cast<uint32_t>((cell + 0.5) * length / kLogitSize); };
+    const auto mend = [&](int x, int y, uint32_t pictureX, uint32_t pictureY, int inward) {
+        float& logit = logits[y * kLogitSize + x];
+        if (coarse.inside[static_cast<size_t>(pictureY) * coarse.width + pictureX]) logit = std::max(logit, (&logit)[inward]);
+    };
+    constexpr int kLast = kLogitSize - 1;
+    for (int i = 0; i < kLogitSize; ++i) {
+        const uint32_t x = pixel(i, crop.x, crop.width), y = pixel(i, crop.y, crop.height);
+        if (crop.y == 0u) mend(i, 0, x, 0u, kLogitSize);
+        if (crop.y + crop.height == coarse.height) mend(i, kLast, x, coarse.height - 1u, -kLogitSize);
+        if (crop.x == 0u) mend(0, i, 0u, y, 1);
+        if (crop.x + crop.width == coarse.width) mend(kLast, i, coarse.width - 1u, y, -1);
+    }
+}
+
 std::optional<MaskPixels> refineEdges(const Selection& coarse, const float* fine, const Crop& crop,
                                       const std::vector<Point>& points) {
     const Crop selected = boundsOf(coarse.inside, coarse.width, coarse.height);

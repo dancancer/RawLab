@@ -280,7 +280,10 @@ Session::Refined Session::refineWithNetwork(const Selection& coarse, const float
             fine.resize(static_cast<size_t>(crop.width) * crop.height);
             for (size_t i = 0; i < fine.size(); ++i) fine[i] = std::max(fine[i], std::min(instance[i], 1.0f));
         }));
-        if (run.status == SubjectRunStatus::Ok && !fine.empty()) return refined(fine, "vision");
+        if (run.status == SubjectRunStatus::Ok && !fine.empty()) {
+            subject::restoreVisionBorder(fine.data(), crop.width, crop.height, crop.width * sizeof(float));
+            return refined(fine, "vision");
+        }
         append(notes, "vision", run.status == SubjectRunStatus::Ok ? "No object matches the selection" : run.message);
         return {};
     }
@@ -320,6 +323,7 @@ Session::Refined Session::refineWithSam(const Selection& coarse, const float* lo
         append(notes, "sam", run.message);
         return {};
     }
+    mendPhotoBorder(closer.data(), coarse, crop);
     const Selection again = tidy(closer.data(), crop.width, crop.height, {});
     return {refineEdges(coarse, again.soft.data(), crop, prompt.points), Edge::Sam, "sam"};
 }

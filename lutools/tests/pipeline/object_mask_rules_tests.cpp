@@ -243,6 +243,26 @@ void testKeptPiecesShowTheirSide() {
     CHECK(value(pointed, 330, 361) >= 128 && value(pointed, 120, 361) == value(plain, 120, 361), "it shows around the point only");
 }
 
+void testPhotoBorderOfTheSecondLook() {
+    // 物体一直伸到照片右下角；裁切左边和上边不是照片边。
+    // 右上角还有一块，碰着照片上边，但不在裁切的上边。
+    const Selection coarse = tidy(Logits().fill(100, 100, 256, 256).fill(200, 0, 250, 20).data(), kWidth, kHeight, {});
+    const Crop crop{300, 200, kWidth - 300, kHeight - 200};
+    Logits closer;
+    closer.fill(30, 40, 255, 255).fill(200, 1, 210, 10);  // 最右一列、最下一行少选了
+    closer.values[size_t(100) * kLogitSize + 254] = -3.0f;  // 这一行离边两格就没有了
+    mendPhotoBorder(closer.values.data(), coarse, crop);
+    const auto selected = [&](int x, int y) { return closer.values[size_t(y) * kLogitSize + x] > 0.0f; };
+    CHECK(selected(255, 150) && selected(150, 255), "an object cut off by the picture is selected up to the edge");
+    CHECK(!selected(255, 100), "a gap wider than one cell stays");
+    CHECK(!selected(255, 20) && !selected(10, 255) && !selected(150, 39) && !selected(29, 150) && !selected(205, 0), "nothing else grows");
+    Logits apart;
+    apart.fill(30, 40, 255, 255);
+    const Selection short_ = tidy(Logits().fill(100, 100, 250, 250).data(), kWidth, kHeight, {});
+    mendPhotoBorder(apart.values.data(), short_, crop);
+    CHECK(apart.values[size_t(150) * kLogitSize + 255] < 0.0f && apart.values[size_t(255) * kLogitSize + 150] < 0.0f, "nor where the coarse selection ends before the edge");
+}
+
 void testInstances() {
     const Selection coarse = tidy(Logits().fill(100, 100, 150, 150).data(), kWidth, kHeight, {});  // [400,600)×[300,450)
     const Crop crop{350, 250, 300, 250};
@@ -483,6 +503,7 @@ TEST_MAIN(
     testQuestionInCrop();
     testTidy();
     testKeptPiecesShowTheirSide();
+    testPhotoBorderOfTheSecondLook();
     testInstances();
     testFitToCrop();
     testFineEdgeIsUsed();

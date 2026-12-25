@@ -29,6 +29,9 @@ bool belongsTo(const Selection& coarse, const float* instance, const subject::Cr
 // 模型输出（size×size，0..1）缩放到裁切的大小：缩小按面积平均，放大用双线性。
 std::vector<float> fitToCrop(const float* network, int size, const subject::Crop& crop);
 
+// SAM 看裁切时，照片边上最外一格常常少选。粗选区在那里选中的，改用里面一格的值。logits 是裁切上的原始值。
+void mendPhotoBorder(float* logits, const Selection& coarse, const subject::Crop& crop) noexcept;
+
 // 用细蒙版（裁切大小，0..1）换掉粗选区的边缘，但不让它改变选中的是什么：差别很细时听细蒙版，很粗时听粗选区；
 // 用户的点落在差别上时听点。细蒙版丢了物体内部两成以上就不能用，返回空。裁切以外保持粗选区。
 std::optional<subject::MaskPixels> refineEdges(const Selection& coarse, const float* fine, const subject::Crop& crop,

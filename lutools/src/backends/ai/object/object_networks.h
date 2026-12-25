@@ -44,6 +44,7 @@ struct ObjectNetworks {
     std::function<ObjectRun(const std::string& decoder, const ObjectFeatures& features, const object::Question& question,
                             const std::function<bool()>& shouldStop, ObjectAnswer& answer)> decode;
     // 只有苹果有：找出 crop 里的每个前景物体，一个一个交给 found（crop 那么大，0..1，返回后失效）。
+    // 是系统给的原样，四边会淡出，见 subject::restoreVisionBorder。
     std::function<ObjectRun(const subject::Picture& picture, const subject::Crop& crop, const std::function<bool()>& shouldStop,
                             const std::function<void(const float*)>& found)> fineMask;
     std::function<void()> release;
