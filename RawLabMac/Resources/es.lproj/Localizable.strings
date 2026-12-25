@@ -89,6 +89,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "El mapa de ganancia HDR está dañado. No se puede reconstruir esta foto.";
 "HDR 处理失败（%@）。" = "Error de procesamiento HDR (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "La visualización HDR no está disponible. Se muestra SDR.";
+"HDR 模式下无法编辑图像蒙版。" = "Las máscaras de imagen no se pueden editar en modo HDR.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Las máscaras locales y la corrección puntual no son compatibles con el modo HDR. Desmárcalas e inténtalo de nuevo.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "La exportación a TIFF de 16 bits no es compatible en modo HDR.";
 "HDR 模式暂不支持局部蒙版。" = "Las máscaras locales no están disponibles en modo HDR.";
@@ -501,6 +502,7 @@
 "存为预设" = "Guardar ajuste";
 "存储与缓存" = "Almacenamiento y caché";
 "存入钥匙串" = "Guardar en Llavero";
+"存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。" = "Dos capas o componentes de máscara comparten el mismo ID, por lo que se conservaron las máscaras actuales de la foto.";
 "安装支持与恢复说明" = "Asistencia para la instalación e instrucciones de recuperación";
 "安装更新" = "Instalar actualización";
 "完成" = "Listo";
@@ -598,6 +600,8 @@
 "已保存至钥匙串" = "Guardado en Llavero";
 "已保存调色快照" = "Instantánea guardada";
 "已保存预设：%@" = "Ajuste guardado: %@";
+"已保留原有图像蒙版：本次修改包含多份蒙版列表。" = "Las máscaras de imagen no se modificaron porque la edición incluía más de una lista de máscaras.";
+"已保留原有图像蒙版：蒙版列表无效或超出上限。" = "Las máscaras de imagen no se modificaron porque la lista de máscaras no es válida o supera el límite.";
 "已停用" = "Desactivado";
 "已允许使用统计；可随时关闭。" = "El análisis de uso está permitido; puede desactivarlo en cualquier momento.";
 "已关闭" = "Desactivado";
@@ -755,6 +759,7 @@
 "批量编辑" = "Edición por lotes";
 "批量编辑…" = "Edición por lotes…";
 "找不到 HDR 相机配置，请重新导入。" = "Falta el perfil de cámara HDR. Impórtalo de nuevo.";
+"找不到对应的图像蒙版，已保留当前照片中的蒙版。" = "No se encontró la máscara de imagen indicada, por lo que se conservaron las máscaras actuales de la foto.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "No se encuentra el perfil de entrada de cámara importado. Vuelve a importarlo.";
 "拆分点" = "Puntos de división";
 "拉直" = "Enderezar";
@@ -1215,6 +1220,7 @@
 "照片编辑保存失败，请先重试保存" = "No se pudieron guardar las ediciones de la foto; intenta guardarlas de nuevo";
 "照片编辑尚未保存" = "Las ediciones de la foto aún no se han guardado";
 "照片缺少有效焦距，未应用校正" = "No hay distancia focal válida; corrección no aplicada";
+"照片蒙版已更改，应用时将跳过蒙版部分。" = "Las máscaras de la foto cambiaron; la parte de máscaras se omitirá al aplicar.";
 "照片设置已变化，请重新选择主体。" = "Los ajustes de la foto han cambiado. Vuelve a seleccionar el sujeto.";
 "照片设置已变化，请重新选择物体。" = "Los ajustes de la foto han cambiado. Vuelve a seleccionar el objeto.";
 "版本 %@" = "Versión %@";
@@ -1419,6 +1425,8 @@
 "蒙版" = "Máscara";
 "蒙版 %d" = "Máscara %d";
 "蒙版名称" = "Nombre de máscara";
+"蒙版在生成建议后已被修改，已保留当前蒙版。" = "Las máscaras se editaron después de crear esta propuesta. Se conservaron tus máscaras actuales.";
+"蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。" = "Las máscaras se editaron después de crear esta propuesta. Se aplicaron los demás ajustes y se conservaron tus máscaras actuales.";
 "蒙版数据已达上限，请先删除不用的蒙版。" = "Los datos de las máscaras han alcanzado el límite. Elimina primero las máscaras que no necesites.";
 "蒙版数量" = "Cantidad";
 "蒙版组件" = "Componentes de máscara";

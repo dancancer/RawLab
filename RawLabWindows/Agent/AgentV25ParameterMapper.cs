@@ -247,7 +247,8 @@ public static partial class AgentV25ParameterMapper
         string mode,
         IReadOnlyDictionary<string, object?> currentUiState,
         bool isHdrEditing,
-        bool allowLocalMasks = true, bool disambiguateDiffTargets = true)
+        bool allowLocalMasks = true, bool disambiguateDiffTargets = true,
+        LocalMaskStackSettings? storedMasks = null)
     {
         var sanitized = new Dictionary<string, object?>(StringComparer.Ordinal);
         var clamped = new List<string>();
@@ -271,7 +272,7 @@ public static partial class AgentV25ParameterMapper
                     scrubbed.Add(rawKey);
                     continue;
                 }
-                if (TryParseLocalMaskStack(rawVal, out var stack))
+                if (TryParseLocalMaskStack(rawVal, out var stack, storedMasks))
                 {
                     parsedMasks = stack;
                     hasMaskOverride = true;
@@ -395,13 +396,6 @@ public static partial class AgentV25ParameterMapper
                 reasons.Add("shadows_jump_gt_55");
         }
 
-        if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase) &&
-            currentSettings.LocalMasks.Layers.Count > 0 &&
-            !sanitizedChanges.ContainsKey("local.masks"))
-        {
-            reasons.Add("mask_stack_replace");
-        }
-
         return new AgentJumpCheckResult(reasons.Count > 0, reasons, deltaEv, deltaShadows);
     }
 
@@ -412,7 +406,7 @@ public static partial class AgentV25ParameterMapper
         IReadOnlyList<FilmEntry>? films = null,
         string mode = "diff",
         string units = "ui",
-        bool preserveLocalMasksOnReplace = true, bool disambiguateDiffTargets = true)
+        bool disambiguateDiffTargets = true)
     {
         rawChanges = ResolveImageMasks(rawChanges, settings.LocalMasks, settings.IsHDREditing, out _);
         var currentUi = SnapshotUIState(settings, filmId);
@@ -421,18 +415,24 @@ public static partial class AgentV25ParameterMapper
             mode,
             currentUi,
             settings.IsHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets);
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets,
+            storedMasks: settings.LocalMasks);
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
-            var preservedMasks = preserveLocalMasksOnReplace ? settings.LocalMasks.Copy() : new LocalMaskStackSettings();
+            // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
+            var preservedMasks = settings.LocalMasks.Copy();
             var asShot = settings.AsShot;
             var isHdr = settings.IsHDREditing;
             var existingHdr = settings.HDR;
-            var defaults = new Adjustments();
+            var defaults = new Adjustments
+            {
+                Geometry = settings.Geometry,
+                Lens = settings.Lens
+            };
             if (asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
-            if (preserveLocalMasksOnReplace && !preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
+            if (!preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
             CopyCoreState(defaults, settings);
             filmId = null;
         }
@@ -512,16 +512,37 @@ public static partial class AgentV25ParameterMapper
     /// 其他接受不了的情况去掉蒙版这一项，refused 为 true。
     /// </summary>
     internal static IReadOnlyDictionary<string, object?> ResolveImageMasks(
-        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused)
+        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused) =>
+        ResolveImageMasks(changes, stored, isHdr, out refused, out _);
+
+    internal static IReadOnlyDictionary<string, object?> ResolveImageMasks(
+        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused, out string? refusalUiMessage)
     {
         refused = false;
+        refusalUiMessage = null;
         var masks = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
         if (!masks.Any(kv => stored.HasRaster || (kv.Value != null && MentionsRaster(ToJsonElement(kv.Value))))) return changes;
         var resolved = changes.Where(kv => ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        if (isHdr)
+        {
+            refused = true;
+            refusalUiMessage = Loc.Text("HDR 模式下无法编辑图像蒙版。");
+            return resolved;
+        }
         // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。null 不表示清空图像蒙版。
-        if (!isHdr && masks.Count == 1 && masks[0].Value is { } value && ReadImageMaskStack(ToJsonElement(value), stored) is { } stack)
+        if (masks.Count > 1)
+        {
+            refused = true;
+            refusalUiMessage = Loc.Text("已保留原有图像蒙版：本次修改包含多份蒙版列表。");
+            return resolved;
+        }
+        if (masks[0].Value is { } value && ReadImageMaskStack(ToJsonElement(value), stored) is { } stack)
             resolved[masks[0].Key] = JsonSerializer.SerializeToElement(stack);
-        else refused = true;
+        else
+        {
+            refused = true;
+            refusalUiMessage = Loc.Text("已保留原有图像蒙版：蒙版列表无效或超出上限。");
+        }
         return resolved;
     }
 
@@ -550,7 +571,10 @@ public static partial class AgentV25ParameterMapper
         var twice = stack.Layers.Select(l => l.Components.Select(c => c.Id)).Prepend(stack.Layers.Select(l => l.Id))
             .SelectMany(ids => ids.Where(id => id.Length > 0).GroupBy(id => id, StringComparer.Ordinal)).FirstOrDefault(ids => ids.Count() > 1);
         if (twice != null)
-            throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, $"Two mask layers or components have the id \"{twice.Key}\". Give each one its own id");
+            throw new AgentRpcException(
+                AgentIpcErrorCode.InvalidParams,
+                $"Two mask layers or components have the id \"{twice.Key}\". Give each one its own id",
+                localizedUiMessage: Loc.Text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"));
         return WithFreeIds(stack);
     }
 
@@ -596,15 +620,20 @@ public static partial class AgentV25ParameterMapper
     // 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
     private static LocalMaskLayer ReadImageMaskLayer(JsonElement item, int index, LocalMaskStackSettings stored)
     {
-        var layer = ReadShorthandLayer(item, index);
+        var layer = ReadShorthandLayer(item, index, stored);
         if (item.TryGetProperty("components", out var listed) && listed.ValueKind != JsonValueKind.Null)
         {
             var components = listed.EnumerateArray().Select(el =>
                 KeepKind(el, ReadExact(el, LocalMaskValidation.ReadComponent) ?? BuildShorthandComponent(el))).ToList();
-            var exact = item.TryGetProperty("adjustments", out var adjustments) ? ReadExact(adjustments, LocalMaskValidation.ReadAdjustments) : null;
+            var existing = FindUniqueStoredLayer(stored, layer.Id);
+            var isFullCanonical = existing == null ||
+                (item.TryGetProperty("enabled", out _) && item.TryGetProperty("inverted", out _) && item.TryGetProperty("amount", out _));
+            var exact = isFullCanonical && item.TryGetProperty("adjustments", out var adjustments)
+                ? ReadExact(adjustments, LocalMaskValidation.ReadAdjustments)
+                : null;
             layer = layer.With(components: components, adjustments: exact);
         }
-        else KeepKind(item, layer.Components[0]);
+        else if (layer.Components.Count > 0) KeepKind(item, layer.Components[0]);
         var isStoredWithoutName = !item.TryGetProperty("name", out _) && stored.Layers.Any(l => l.Id == layer.Id && l.Name.Length == 0);
         return isStoredWithoutName ? layer.With(name: "") : layer;
     }
@@ -627,8 +656,10 @@ public static partial class AgentV25ParameterMapper
     {
         var layerId = Text(layer["id"]) ?? "";
         var rasters = stored.Layers.Where(l => l.Id == layerId).SelectMany(l => l.Components).Where(c => c.Raster != null).ToList();
-        AgentRpcException NotFound(string id) => new(AgentIpcErrorCode.InvalidParams,
-            $"Image mask not found: layer \"{layerId}\", component \"{id}\". Send it back as listed, with the same ids, size and source");
+        AgentRpcException NotFound(string id) => new(
+            AgentIpcErrorCode.InvalidParams,
+            $"Image mask not found: layer \"{layerId}\", component \"{id}\". Send it back as listed, with the same ids, size and source",
+            localizedUiMessage: Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"));
 
         // 空列表表示删掉全部组件；同时写了形状字段时按新形状读，不能把形状丢掉。
         if (layer["components"] is JsonArray { Count: 0 } && layer.Any(field => !LayerKeys.Contains(field.Key))) layer.Remove("components");
@@ -673,9 +704,9 @@ public static partial class AgentV25ParameterMapper
             "height" => Number(field.Value) == raster.Height,
             "encoding" => Text(field.Value) == LocalMaskRasterParams.Encoding,
             "source" => raster.Source != null && Text(field.Value) == raster.Source,
-            // 羽化是可以改的参数，不用来认蒙版。
+            // 羽化是可以改的参数，不用来认蒙版；全图范围在核心存储中不写 rect，发送 [0,0,1,1] 按核心规则拒绝。
             "feather" => true,
-            "rect" => field.Value is JsonArray edges && edges.Select(Number).SequenceEqual(raster.Rect.Edges.Cast<double?>()),
+            "rect" => raster.Rect != LocalMaskRasterRect.Whole && field.Value is JsonArray edges && edges.Select(Number).SequenceEqual(raster.Rect.Edges.Cast<double?>()),
             _ => false
         });
 
@@ -691,9 +722,9 @@ public static partial class AgentV25ParameterMapper
 
     private static double? Number(JsonNode? node) => node is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
 
-    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack)
+    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack, LocalMaskStackSettings? stored = null)
     {
-        if (!TryParseFlexibleLocalMaskStack(raw, out stack) || !RasterDataDecodes(stack)) return false;
+        if (!TryParseFlexibleLocalMaskStack(raw, out stack, stored) || !RasterDataDecodes(stack)) return false;
         stack = WithFreeIds(stack);
         return true;
     }

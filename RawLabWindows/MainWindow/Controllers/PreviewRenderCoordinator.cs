@@ -1229,9 +1229,9 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             host.SetStatus(() => Loc.Text("预览未更新") + " · " + outcome.StatusError, true);
     }
 
-    internal async Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load, Host host)
+    internal async Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load, Host host, Func<Adjustments> stored)
     {
-        var settings = host.GetSettings();
+        var settings = stored();
         var file = host.GetFile();
         if (!settings.IsHDREditing || file == null || host.IsExporting() ||
             host.IsClosing() || host.IsTransformActive() || hdrLookLoading ||
@@ -1248,8 +1248,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             var next = await Task.Run(() => load(hdr));
             if (InlineHdrLookPrepared is { } prepared) await prepared();
             if (host.IsClosing() || host.GetFile() != file || opened != host.GetOpenRevision() ||
-                revision != host.GetEditRevision() || host.GetSettings().HDR is not { Mode: HDRMode.Hdr }) return;
-            host.GetSettings().HDR = next;
+                revision != host.GetEditRevision() || stored().HDR is not { Mode: HDRMode.Hdr }) return;
+            stored().HDR = next;
             hdrLookError = null;
             host.MarkEdited();
             applied = true;

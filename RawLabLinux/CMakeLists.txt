@@ -93,6 +93,8 @@ qt_add_library(rawlab_linux_core STATIC
     Agent/AgentProtocolTypes.h
     Agent/AgentIpcServer.h
     Agent/AgentIpcServer.cpp
+    Agent/AgentMaskMapper.h
+    Agent/AgentMaskMapper.cpp
     Agent/AgentParameterMapper.h
     Agent/AgentParameterMapper.cpp
     Agent/AgentScopesHelper.h

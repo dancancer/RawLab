@@ -503,6 +503,14 @@
     "ja": "HDR 表示を利用できないため、SDR で表示しています。",
     "zh-Hans": "HDR 显示不可用，当前显示 SDR。"
   },
+  "HDR 模式下无法编辑图像蒙版。": {
+    "de": "Bildmasken können im HDR-Modus nicht bearbeitet werden.",
+    "en": "Image masks cannot be edited in HDR mode.",
+    "es": "Las máscaras de imagen no se pueden editar en modo HDR.",
+    "fr": "Les masques d’image ne peuvent pas être modifiés en mode HDR.",
+    "ja": "HDR モードでは画像マスクを編集できません。",
+    "zh-Hans": "HDR 模式下无法编辑图像蒙版。"
+  },
   "HDR 模式暂不支持 16-bit TIFF 导出。": {
     "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
     "en": "16-bit TIFF export is not supported in HDR mode.",
@@ -3839,6 +3847,14 @@
     "ja": "空き容量が不足しています。約 {0} MB の空きが必要です。",
     "zh-Hans": "存储空间不够，需要约 {0} MB 可用空间。"
   },
+  "存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。": {
+    "de": "Zwei Maskenebenen oder -komponenten haben dieselbe ID; die aktuellen Masken des Fotos wurden beibehalten.",
+    "en": "Two mask layers or components share the same ID, so the photo’s current masks were kept.",
+    "es": "Dos capas o componentes de máscara comparten el mismo ID, por lo que se conservaron las máscaras actuales de la foto.",
+    "fr": "Deux calques ou composants de masque partagent le même identifiant ; les masques actuels de la photo ont été conservés.",
+    "ja": "マスクのレイヤーまたはコンポーネントの ID が重複しているため、現在の写真のマスクを保持しました。",
+    "zh-Hans": "存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"
+  },
   "安装支持与恢复说明": {
     "de": "Installationshilfe und Wiederherstellungsanleitung",
     "en": "Installation support and recovery instructions",
@@ -4646,6 +4662,22 @@
     "fr": "Instantané enregistré",
     "ja": "編集スナップショットを保存しました",
     "zh-Hans": "已保存调色快照"
+  },
+  "已保留原有图像蒙版：本次修改包含多份蒙版列表。": {
+    "de": "Bildmasken blieben unverändert, da die Bearbeitung mehrere Maskenlisten enthielt.",
+    "en": "Image masks were left unchanged because the edit included more than one mask list.",
+    "es": "Las máscaras de imagen no se modificaron porque la edición incluía más de una lista de máscaras.",
+    "fr": "Les masques d’image sont restés inchangés car la modification contenait plusieurs listes de masques.",
+    "ja": "複数のマスク一覧が含まれていたため、画像マスクは変更しませんでした。",
+    "zh-Hans": "已保留原有图像蒙版：本次修改包含多份蒙版列表。"
+  },
+  "已保留原有图像蒙版：蒙版列表无效或超出上限。": {
+    "de": "Bildmasken blieben unverändert, da die Maskenliste ungültig ist oder das Limit überschreitet.",
+    "en": "Image masks were left unchanged because the mask list is invalid or over the limit.",
+    "es": "Las máscaras de imagen no se modificaron porque la lista de máscaras no es válida o supera el límite.",
+    "fr": "Les masques d’image sont restés inchangés car la liste de masques est invalide ou dépasse la limite.",
+    "ja": "マスク一覧が無効か上限を超えているため、画像マスクは変更しませんでした。",
+    "zh-Hans": "已保留原有图像蒙版：蒙版列表无效或超出上限。"
   },
   "已停用": {
     "de": "Deaktiviert",
@@ -5934,6 +5966,14 @@
     "fr": "Le profil de caméra HDR est introuvable. Importez-le à nouveau.",
     "ja": "HDR カメラプロファイルが見つかりません。再度読み込んでください。",
     "zh-Hans": "找不到 HDR 相机配置，请重新导入。"
+  },
+  "找不到对应的图像蒙版，已保留当前照片中的蒙版。": {
+    "de": "Die angegebene Bildmaske wurde nicht gefunden; die aktuellen Masken des Fotos wurden beibehalten.",
+    "en": "The referenced image mask could not be found, so the photo’s current masks were kept.",
+    "es": "No se encontró la máscara de imagen indicada, por lo que se conservaron las máscaras actuales de la foto.",
+    "fr": "Le masque d’image indiqué est introuvable ; les masques actuels de la photo ont été conservés.",
+    "ja": "指定された画像マスクが見つからないため、現在の写真のマスクを保持しました。",
+    "zh-Hans": "找不到对应的图像蒙版，已保留当前照片中的蒙版。"
   },
   "找不到已导入的相机输入配置文件，请重新导入。": {
     "de": "Das importierte Kamera-Eingabeprofil wurde nicht gefunden. Bitte erneut importieren.",
@@ -9631,6 +9671,14 @@
     "ja": "有効な焦点距離がないため補正は未適用です",
     "zh-Hans": "照片缺少有效焦距，未应用校正"
   },
+  "照片蒙版已更改，应用时将跳过蒙版部分。": {
+    "de": "Die Masken des Fotos wurden geändert; der Maskenteil wird beim Anwenden übersprungen.",
+    "en": "The photo's masks have changed; the mask part will be skipped when applying.",
+    "es": "Las máscaras de la foto cambiaron; la parte de máscaras se omitirá al aplicar.",
+    "fr": "Les masques de la photo ont changé ; la partie masque sera ignorée lors de l'application.",
+    "ja": "写真のマスクが変更されたため、適用時にマスク部分はスキップされます。",
+    "zh-Hans": "照片蒙版已更改，应用时将跳过蒙版部分。"
+  },
   "照片设置已变化，请重新选择主体。": {
     "de": "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Motiv erneut aus.",
     "en": "The photo settings changed. Select the subject again.",
@@ -11390,6 +11438,22 @@
     "fr": "Nom du masque",
     "ja": "マスク名",
     "zh-Hans": "蒙版名称"
+  },
+  "蒙版在生成建议后已被修改，已保留当前蒙版。": {
+    "de": "Die Masken wurden nach Erstellung dieses Vorschlags bearbeitet. Ihre aktuellen Masken wurden beibehalten.",
+    "en": "Masks were edited after this proposal was created. Your current masks were kept.",
+    "es": "Las máscaras se editaron después de crear esta propuesta. Se conservaron tus máscaras actuales.",
+    "fr": "Les masques ont été modifiés après la création de cette proposition. Vos masques actuels ont été conservés.",
+    "ja": "提案の作成後にマスクが編集されたため、現在のマスクを保持しました。",
+    "zh-Hans": "蒙版在生成建议后已被修改，已保留当前蒙版。"
+  },
+  "蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。": {
+    "de": "Die Masken wurden nach Erstellung dieses Vorschlags bearbeitet. Andere Anpassungen wurden angewendet und Ihre aktuellen Masken beibehalten.",
+    "en": "Masks were edited after this proposal was created. Other adjustments were applied and your current masks were kept.",
+    "es": "Las máscaras se editaron después de crear esta propuesta. Se aplicaron los demás ajustes y se conservaron tus máscaras actuales.",
+    "fr": "Les masques ont été modifiés après la création de cette proposition. Les autres réglages ont été appliqués et vos masques actuels ont été conservés.",
+    "ja": "提案の作成後にマスクが編集されたため、他の調整のみを適用し、現在のマスクを保持しました。",
+    "zh-Hans": "蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。"
   },
   "蒙版数据已达上限，请先删除不用的蒙版。": {
     "de": "Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken.",
