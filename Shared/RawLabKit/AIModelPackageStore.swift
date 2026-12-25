@@ -501,7 +501,8 @@ public final class AIModelPackageStore: @unchecked Sendable {
     public let storageRoot: URL
     public let descriptor: AIModelPackageDescriptor?
     public let diskSpaceMarginBytes: UInt64
-    private let allowLoopbackHTTP: Bool
+    public let resumePartialDownloads: Bool
+    let allowLoopbackHTTP: Bool
     private let hasCustomAvailableSpaceProvider: Bool
     private let hasCustomRemoveItemHandler: Bool
     private let availableSpaceProvider: (URL) throws -> UInt64
@@ -513,6 +514,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
         storageRoot: URL = AIModelPackageStore.defaultStorageRoot,
         descriptor: AIModelPackageDescriptor?,
         allowLoopbackHTTP: Bool = false,
+        resumePartialDownloads: Bool = false,
         diskSpaceMarginBytes: UInt64 = AIModelPackageStore.defaultDiskSpaceMarginBytes,
         availableSpaceProvider: ((URL) throws -> UInt64)? = nil,
         onBeforeUnpack: (() -> Void)? = nil,
@@ -522,6 +524,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
         self.storageRoot = storageRoot
         self.descriptor = descriptor
         self.allowLoopbackHTTP = allowLoopbackHTTP
+        self.resumePartialDownloads = resumePartialDownloads
         self.diskSpaceMarginBytes = diskSpaceMarginBytes
         self.hasCustomAvailableSpaceProvider = availableSpaceProvider != nil
         self.hasCustomRemoveItemHandler = removeItemHandler != nil
@@ -632,44 +635,67 @@ public final class AIModelPackageStore: @unchecked Sendable {
         cleanupStaleTempItems()
 
         let token = UUID().uuidString.lowercased()
-        let partURL = storageRoot.appendingPathComponent(".download-\(token).part", isDirectory: false)
+        let partURL: URL
+        let initialBytes: UInt64
+        if resumePartialDownloads {
+            let resumable = partialArchiveURL(for: descriptor)
+            removePartialDownloads(keeping: resumable.lastPathComponent)
+            partURL = resumable
+            initialBytes = reusablePartialBytes(at: partURL, expectedBytes: descriptor.archiveBytes)
+        } else {
+            partURL = storageRoot.appendingPathComponent(".download-\(token).part", isDirectory: false)
+            initialBytes = 0
+        }
         let stagingURL = storageRoot.appendingPathComponent(".staging-\(token)", isDirectory: true)
         defer {
-            try? FileManager.default.removeItem(at: partURL)
             try? FileManager.default.removeItem(at: stagingURL)
         }
 
-        onProgress(.downloading(completedBytes: 0, totalBytes: descriptor.archiveBytes))
-        try await streamDownload(
-            from: downloadURL,
-            to: partURL,
-            expectedBytes: descriptor.archiveBytes,
-            cancellation: cancellation
-        ) { completed in
-            onProgress(.downloading(completedBytes: completed, totalBytes: descriptor.archiveBytes))
+        do {
+            onProgress(.downloading(completedBytes: initialBytes, totalBytes: descriptor.archiveBytes))
+            if initialBytes < descriptor.archiveBytes {
+                try await streamDownload(
+                    from: downloadURL,
+                    to: partURL,
+                    expectedBytes: descriptor.archiveBytes,
+                    resume: resumePartialDownloads,
+                    initialBytes: initialBytes,
+                    cancellation: cancellation
+                ) { completed in
+                    onProgress(.downloading(completedBytes: completed, totalBytes: descriptor.archiveBytes))
+                }
+            }
+
+            if cancellation.isCancelled { throw AIModelPackageError.cancelled }
+            onProgress(.verifying)
+
+            try verifyArchiveFile(at: partURL, descriptor: descriptor, cancellation: cancellation)
+
+            if cancellation.isCancelled { throw AIModelPackageError.cancelled }
+            onProgress(.installing)
+
+            onBeforeUnpack?()
+
+            try extractArchive(at: partURL, to: stagingURL, cancellation: cancellation)
+
+            if cancellation.isCancelled { throw AIModelPackageError.cancelled }
+            try verifyAndNormalizeStagingTree(at: stagingURL, descriptor: descriptor, cancellation: cancellation)
+
+            if cancellation.isCancelled { throw AIModelPackageError.cancelled }
+            onBeforeCommit?()
+            let destination = storageRoot.appendingPathComponent(descriptor.manifestSha256, isDirectory: true)
+            try commitStagingDirectory(stagingURL, to: destination)
+            cleanupOlderPackages(keeping: descriptor.manifestSha256)
+            try? FileManager.default.removeItem(at: partURL)
+            return destination
+        } catch {
+            let keepPartial = resumePartialDownloads && Self.canResumeAfter(error)
+                && reusablePartialBytes(at: partURL, expectedBytes: descriptor.archiveBytes) > 0
+            if !keepPartial {
+                try? FileManager.default.removeItem(at: partURL)
+            }
+            throw error
         }
-
-        if cancellation.isCancelled { throw AIModelPackageError.cancelled }
-        onProgress(.verifying)
-
-        try verifyArchiveFile(at: partURL, descriptor: descriptor, cancellation: cancellation)
-
-        if cancellation.isCancelled { throw AIModelPackageError.cancelled }
-        onProgress(.installing)
-
-        onBeforeUnpack?()
-
-        try extractArchive(at: partURL, to: stagingURL, cancellation: cancellation)
-
-        if cancellation.isCancelled { throw AIModelPackageError.cancelled }
-        try verifyAndNormalizeStagingTree(at: stagingURL, descriptor: descriptor, cancellation: cancellation)
-
-        if cancellation.isCancelled { throw AIModelPackageError.cancelled }
-        onBeforeCommit?()
-        let destination = storageRoot.appendingPathComponent(descriptor.manifestSha256, isDirectory: true)
-        try commitStagingDirectory(stagingURL, to: destination)
-        cleanupOlderPackages(keeping: descriptor.manifestSha256)
-        return destination
     }
 
     public func removeInstalledPackages() throws {
@@ -937,52 +963,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
         }
     }
 
-    private func streamDownload(
-        from url: URL,
-        to partURL: URL,
-        expectedBytes: UInt64,
-        cancellation: AIModelInstallCancellation,
-        onBytesWritten: @escaping @Sendable (UInt64) -> Void
-    ) async throws {
-        let delegate = StreamingDownloadDelegate(
-            partURL: partURL,
-            expectedBytes: expectedBytes,
-            allowLoopbackHTTP: allowLoopbackHTTP,
-            cancellation: cancellation,
-            onBytesWritten: onBytesWritten
-        )
-        let config = URLSessionConfiguration.ephemeral
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCache = nil
-        config.waitsForConnectivity = false
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 3600
-
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        queue.name = "rawlab.ai.model.download"
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: queue)
-        defer {
-            cancellation.attach(task: nil)
-            session.invalidateAndCancel()
-        }
-
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            delegate.setContinuation(continuation)
-            var request = URLRequest(url: url)
-            request.httpMethod = "GET"
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            let task = session.dataTask(with: request)
-            cancellation.attach(task: task)
-            if cancellation.isCancelled {
-                delegate.finish(with: .failure(AIModelPackageError.cancelled))
-                task.cancel()
-                return
-            }
-            task.resume()
-        }
-    }
-
     private func runTar(
         arguments: [String],
         cancellation: AIModelInstallCancellation
@@ -1135,9 +1115,11 @@ public final class AIModelPackageStore: @unchecked Sendable {
 }
 
 
-private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let partURL: URL
     private let expectedBytes: UInt64
+    private let resume: Bool
+    private let initialBytes: UInt64
     private let allowLoopbackHTTP: Bool
     private let cancellation: AIModelInstallCancellation
     private let onBytesWritten: @Sendable (UInt64) -> Void
@@ -1153,12 +1135,16 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
     init(
         partURL: URL,
         expectedBytes: UInt64,
+        resume: Bool,
+        initialBytes: UInt64,
         allowLoopbackHTTP: Bool,
         cancellation: AIModelInstallCancellation,
         onBytesWritten: @escaping @Sendable (UInt64) -> Void
     ) {
         self.partURL = partURL
         self.expectedBytes = expectedBytes
+        self.resume = resume
+        self.initialBytes = initialBytes
         self.allowLoopbackHTTP = allowLoopbackHTTP
         self.cancellation = cancellation
         self.onBytesWritten = onBytesWritten
@@ -1215,7 +1201,12 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
             completionHandler(nil)
             return
         }
-        completionHandler(request)
+        var forwarded = request
+        forwarded.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if initialBytes > 0, forwarded.value(forHTTPHeaderField: "Range") == nil {
+            forwarded.setValue("bytes=\(initialBytes)-", forHTTPHeaderField: "Range")
+        }
+        completionHandler(forwarded)
     }
 
     func urlSession(
@@ -1234,19 +1225,22 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
             completionHandler(.cancel)
             return
         }
-        guard http.statusCode == 200 else {
-            let error: AIModelPackageError = http.statusCode == 404 ? .httpNotFound : .httpStatus(http.statusCode)
+        let resolved = AIModelPackageStore.resolveDownloadResponse(
+            http, expectedBytes: expectedBytes, resume: resume, initialBytes: initialBytes
+        )
+        let startOffset: UInt64
+        let openFlags: Int32
+        switch resolved {
+        case .success(let pair):
+            startOffset = pair.startOffset
+            openFlags = pair.openFlags
+        case .failure(let error):
             fail(error, task: dataTask)
             completionHandler(.cancel)
             return
         }
-        if http.expectedContentLength > 0 && UInt64(http.expectedContentLength) != expectedBytes {
-            fail(.archiveSizeMismatch(expected: expectedBytes, actual: UInt64(http.expectedContentLength)), task: dataTask)
-            completionHandler(.cancel)
-            return
-        }
 
-        let fd = Darwin.open(partURL.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        let fd = Darwin.open(partURL.path, openFlags, 0o600)
         guard fd >= 0 else {
             fail(errno == ENOSPC ? .diskFull : .fileSystemError(String(cString: strerror(errno))), task: dataTask)
             completionHandler(.cancel)
@@ -1255,10 +1249,13 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         lock.lock()
         fileHandle = handle
-        receivedBytes = 0
-        lastReportedBytes = 0
+        receivedBytes = startOffset
+        lastReportedBytes = startOffset
         lastReportTime = ProcessInfo.processInfo.systemUptime
         lock.unlock()
+        if initialBytes > 0 && startOffset == 0 {
+            onBytesWritten(0)
+        }
         completionHandler(.allow)
     }
 
@@ -1511,6 +1508,15 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
         guard let cancellation = activeCancellation else { return }
         cancellation.cancel()
         activeTask?.cancel()
+    }
+
+    /// 装好以后文件坏了：删掉，按下载失败显示，等用户重新下载。
+    public func discardDamagedPackage() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !state.isBusy, let descriptor = store.descriptor else { return }
+        try? store.removeInstalledPackages()
+        state = .failed(.memberVerificationFailed("installed package"),
+                        downloadBytes: descriptor.archiveBytes, unpackedBytes: descriptor.unpackedBytes)
     }
 
     public func removeDownloadedModel() {
