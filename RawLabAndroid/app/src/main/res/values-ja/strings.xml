@@ -546,6 +546,10 @@
     <string name="settings_clear_local_copies">"読み込みコピーを消去"</string>
     <string name="settings_edited_thumbnail_cache">"編集済みサムネイルキャッシュ"</string>
     <string name="settings_local_imported_copies">"端末内の読み込みコピー"</string>
+    <string name="settings_subject_models">"「被写体を選択」のモデル"</string>
+    <string name="settings_subject_models_confirm">"約 %1$s の空き容量が増えます。次に被写体を選択するときは、モデルをもう一度ダウンロードする必要があります。"</string>
+    <string name="settings_subject_models_failed">"ダウンロード済みモデルファイルを削除できませんでした。再試行してください。"</string>
+    <string name="settings_subject_models_remove">"ダウンロード済みモデルを削除"</string>
     <string name="settings_tab_assistant">"スマートアシスタント"</string>
     <string name="settings_tab_general">"一般"</string>
     <string name="settings_tab_performance">"パフォーマンスと AI"</string>

@@ -9,8 +9,11 @@ import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoViewport
 import com.rawlab.android.editor.canvas.PhotoZoom
+import com.rawlab.android.editor.canvas.gesture
 import com.rawlab.android.editor.canvas.touchedPhotoRect
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
+import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.*
 import org.junit.Assert.*
@@ -119,6 +122,19 @@ class MaskZoomTest {
         val selected = spots(spot).withSpotHealWorkspace(activeId = "spot")
         touch(selected, listOf(a, c)).spot().let { assertPlaces("a moved spot", listOf(it.target, it.source!!), listOf(c, b)) }
         touch(selected, listOf(b, c)).spot().let { assertPlaces("a moved source", listOf(it.target, it.source!!), listOf(a, c)) }
+    }
+
+    @Test fun theBoxForTheSubjectLiesUnderTheFinger() = eachView {
+        var box: SubjectBox? = null
+        val state = MaskCanvasState(mask(LocalMaskComponent(kind = MaskComponentKind.BRUSH)),
+            subject = SubjectMaskActions(SubjectMaskUiState(available = true, boxMode = true), setBox = { box = it }))
+        state.gesture(touchedPhotoRect(canvas, zoom, a.x, a.y)!!, TestBitmaps.pair(width, height, renderedGeometry = geometry), 63f).run {
+            assertTrue(tryBegin(a))
+            onMove(c, pastSlop = true)
+            onUp(c, dragged = true)
+        }
+        val corners = box!!.run { listOf(MaskPoint(x0, y0), MaskPoint(x1, y0), MaskPoint(x1, y1), MaskPoint(x0, y1)) }
+        for (finger in listOf(a, c)) assertEquals("$box, no corner at $finger, $this", 0f, corners.minOf { apart(it, place(finger)) }, 1f)
     }
 
     @Test fun theColourIsTakenUnderTheFinger() = eachView {

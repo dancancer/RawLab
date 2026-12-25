@@ -7841,14 +7841,6 @@
       "ja": "このデバイスは Bluetooth に対応していません。カメラの Wi-Fi に手動で接続してください。",
       "zh-Hans": "此设备不支持蓝牙连接，请手动连接相机 Wi-Fi。"
     },
-    "此设备不支持选择主体。": {
-      "de": "„Motiv auswählen“ wird auf diesem Gerät nicht unterstützt.",
-      "en": "Select Subject is not supported on this device.",
-      "es": "Este dispositivo no admite la selección de sujeto.",
-      "fr": "La sélection du sujet n’est pas prise en charge sur cet appareil.",
-      "ja": "このデバイスでは被写体の選択を利用できません。",
-      "zh-Hans": "此设备不支持选择主体。"
-    },
     "此设备暂不支持导出 HDR 模式下的 ProRAW 照片。": {
       "de": "Dieses Gerät unterstützt den Export von ProRAW-Fotos im HDR-Modus noch nicht.",
       "en": "This device does not yet support exporting ProRAW photos in HDR editing mode.",

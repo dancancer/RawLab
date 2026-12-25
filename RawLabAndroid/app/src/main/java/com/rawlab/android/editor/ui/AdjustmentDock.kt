@@ -50,6 +50,7 @@ import com.rawlab.android.editor.controls.DenoiseControls
 import com.rawlab.android.editor.controls.HslControls
 import com.rawlab.android.editor.controls.LocalCompactAdjustmentRows
 import com.rawlab.android.editor.controls.LocalMasksControls
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.controls.NumericControl
 import com.rawlab.android.editor.controls.PointColorControls
 import com.rawlab.android.editor.controls.PointColorProbeActions
@@ -144,6 +145,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
+    subjectMask: SubjectMaskActions = SubjectMaskActions(),
     masterRecipePreviews: Map<String, Bitmap> = emptyMap(),
 ) {
     val edits = state.visibleEdits
@@ -256,7 +258,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             groupStrip()
             return@Column
         }
-        Box(Modifier.weight(1f, fill = sideDock).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
+        // 蒙版工具里的说明和下载进度时有时无，面板跟着变高变矮的话，照片会来回缩放，正在画的一笔也会断。
+        Box(Modifier.weight(1f, fill = sideDock || tool == 33).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
         CompositionLocalProvider(LocalAdjustmentSession provides parameterSession, LocalAdjustmentFine provides fine,
             com.rawlab.android.editor.controls.LocalCompactAdjustmentRows provides (tool in listOf(8, 9, 11, 12, 13, 14, 21, 29, 30, 31, 32, 35, 36))) {
         Column(Modifier.fillMaxWidth()) {
@@ -589,6 +592,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     enabled = parameterEnabled && !edits.isHDREditing,
                     colorEyedropperEnabled = maskColorEyedropperEnabled,
                     onToggleColorEyedropper = onToggleMaskColorEyedropper,
+                    subjectMask = subjectMask,
+                    comparing = compare,
                     onUpdateDraft = { next, dragging -> if (ownsDraft()) onWorkspaceDraftUpdate(next, dragging) },
                 )
             }

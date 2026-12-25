@@ -335,7 +335,8 @@ sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const Bitma
         format != SONY2FUJI_OUTPUT_DNG && format != SONY2FUJI_OUTPUT_TIFF) {
         throw std::invalid_argument("Invalid output format");
     }
-    if (!outputPath && (allowZeroPreviewEdge ? (edge < 0 || edge > 1600) : (edge < 1 || edge > 1600))) {
+    // 编辑界面自己限制在 1600；识别主体用的图到 2048。
+    if (!outputPath && (edge < (allowZeroPreviewEdge ? 0 : 1) || edge > 2048)) {
         throw std::invalid_argument("Invalid preview edge");
     }
     if (outputPath && (longEdge < 0 || longEdge > 65535)) throw std::invalid_argument("Invalid export long edge");

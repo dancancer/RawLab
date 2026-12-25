@@ -5,6 +5,7 @@ import com.rawlab.android.ui.AppIcons
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorCanvasControls
 import com.rawlab.android.editor.controls.PointColorProbeActions
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.controls.WbProbeActions
 import com.rawlab.android.editor.controls.WbProbeCanvasControls
 import com.rawlab.android.editor.controls.HslTargetCanvasControls
@@ -139,6 +140,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     maskColorEyedropperEnabled: Boolean = false,
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> }, onMaskBrushFull: () -> Unit = {},
+    subjectMask: SubjectMaskActions = SubjectMaskActions(),
     onSwitchToNeutralLook: () -> Unit = {},
     referenceView: ReferenceViewState? = null,
     onClearReferenceView: () -> Unit = {},
@@ -199,6 +201,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                         colorEyedropperActive = maskColorEyedropperEnabled,
                         onUpdateDraft = onUpdateWorkspaceDraft,
                         onPickColorRange = onPickMaskColorRange, onBrushFull = onMaskBrushFull,
+                        subject = subjectMask,
                     )
                 })
         } ?: if (loading.showsEmptyCanvasLoading) {

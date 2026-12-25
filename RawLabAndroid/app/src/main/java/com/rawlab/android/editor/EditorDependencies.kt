@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,7 @@ import com.rawlab.android.editor.render.EditorRenderer
 import com.rawlab.android.editor.render.ExportDestinationCleanup
 import com.rawlab.android.editor.render.LookResult
 import com.rawlab.android.editor.render.LookWork
+import com.rawlab.android.editor.render.MaskOverlayRenderKey
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.RenderCancellation
 import com.rawlab.android.editor.render.Work
@@ -30,6 +32,8 @@ import com.rawlab.android.editor.render.runLookWork
 import com.rawlab.android.editor.render.uncroppedGeometrySize
 import com.rawlab.android.editor.storage.EditorEditStore
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.engine.SubjectMaskEngine
+import com.rawlab.android.engine.renderSubjectPicture
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.MasterRecipe
@@ -203,6 +207,18 @@ internal class EditorDependencies(
     val focusPointProjector: (Long, File?, FocusPointInfo, GeometrySettings) -> FocusPointProjection? = FocusPointNative::project,
     val cameraInputProfileGateway: com.rawlab.android.engine.CameraInputProfileNativeGateway =
         com.rawlab.android.engine.DefaultCameraInputProfileNativeGateway,
+    /** 要读文件并加载本机库，不能在界面线程上调用。 */
+    val subjectEngineFactory: () -> SubjectMaskEngine = { SubjectMaskEngine.create(storage.appContext) },
+    val subjectPictureRenderer: suspend (ImportedPhoto, EditSettings) -> Bitmap = { photo, edits ->
+        renderSubjectPicture(photo.file, photo.inputKind, edits) {
+            batchProcessorFactory(NativeProcessor.CPU, storage.lensDatabase())
+        }
+    },
+    /** 测试里代替真正的绘制；为 null 时用本机处理器画。 */
+    val maskOverlayRenderer: ((EditSettings, MaskOverlayRenderKey) -> Bitmap?)? = null,
+    val networkMetered: () -> Boolean = {
+        storage.appContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+    },
 ) {
     companion object {
         fun production(
