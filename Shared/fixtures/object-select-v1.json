@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "The rules of the Select Object tool (ObjectSelectState.swift), replayed by Swift, Kotlin, C# and C++. Each step sends one event and then says everything the tool shows; a key that is absent means none, never 'not checked'. Tickets are photo.opening.ask. Photos: aLens and aX3f are a with other lens settings or another X3F mode, b is another photo. Results: ready, nothing, one of the six failures, or the name of a mask; every mask selects the left half of the photo, names that start with 'fine' have a fine edge. drag: from corner to corner. at: x, y. points: x, y, 1 adds or 0 removes. slowHint: the hint after 0.2 s without an answer, given only when it differs. times: send the event this often, the effects are the same each time. mayWrite only asks; answer is what it returns.",
+  "description": "The rules of the Select Object tool (ObjectSelectState.swift), replayed by Swift, Kotlin, C# and C++. Each step sends one event and then says everything the tool shows; a key that is absent means none, never 'not checked'. Tickets are photo.opening.ask. Photos: aLens and aX3f are a with other lens settings or another X3F mode, b is another photo. Results: ready, nothing, one of the six failures, or the name of a mask; every mask selects the left half of the photo, names that start with 'fine' have a fine edge. drag: from corner to corner. at: x, y. points: x, y, 1 adds or 0 removes. slowHint: the hint after 0.2 s without an answer, given only when it differs. times: send the event this often, the effects are the same each time. mayWrite only asks; answer is what it returns. hit: the number, from 0, of the point under the click; absent or a number that does not exist means a normal click. hasRoom: absent means true. select and refine carry the box and points shown after the step; compare them, too.",
   "inside": {"description": "Which points count as selected in a mask that covers only a part of the photo: half or more.", "width": 2, "height": 2, "rect": [0.5, 0, 1, 0.5], "coverage": [128, 127, 0, 255], "points": [[0.5, 0, 1], [0.8, 0.1, 0], [0.6, 0.4, 0], [1, 0.5, 1], [0.4, 0.1, 0], [0.6, 0.6, 0]]},
   "scenarios": [
     {
@@ -239,6 +239,7 @@
         {"event": "refined", "ticket": "a.1.2", "result": "fine1", "effects": ["write a.1.2 fine1"], "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1"},
         {"event": "suspend", "effects": ["cancel", "idle"], "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1"},
         {"event": "resume", "effects": ["write a.1.3 fine1"], "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1"},
+        {"event": "mayWrite", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1", "photo": "a", "ticket": "a.1.2", "answer": false},
         {"event": "written", "ticket": "a.1.2", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1"},
         {"event": "notWritten", "ticket": "a.1.2", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1"},
         {"event": "mayWrite", "photo": "b", "ticket": "a.1.3", "answer": false, "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "fine1"},
@@ -267,7 +268,18 @@
         {"event": "click", "at": [0.875, 0.25], "effects": ["select a.1.4"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "fine1"},
         {"event": "mayWrite", "photo": "a", "ticket": "a.1.3", "answer": false, "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "fine1"},
         {"event": "written", "ticket": "a.1.3", "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "fine1"},
-        {"event": "notWritten", "ticket": "a.1.3", "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "fine1"}
+        {"event": "notWritten", "ticket": "a.1.3", "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "fine1"},
+        {"event": "click", "at": [0.125, 0.5], "tool": "open", "hint": "stillWrong", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1], [0.125, 0.5, 0]], "mask": "fine1"},
+        {"event": "finish", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1], [0.125, 0.5, 0]], "mask": "fine1"},
+        {"event": "selected", "ticket": "a.1.4", "result": "coarse3", "effects": ["select a.1.5"], "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1], [0.125, 0.5, 0]], "mask": "fine1"},
+        {"event": "selected", "ticket": "a.1.5", "result": "coarse4", "effects": ["refine a.1.5"], "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1], [0.125, 0.5, 0]], "mask": "coarse4"},
+        {"event": "stepBack", "effects": ["cancelRefine", "select a.1.6"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "coarse4"},
+        {"event": "finish", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "coarse4"},
+        {"event": "click", "at": [0.875, 0.5], "hit": 0, "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.25, 1]], "mask": "coarse4"},
+        {"event": "finish", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.25, 1]], "mask": "coarse4"},
+        {"event": "draw", "drag": [0.5, 0.5, 0.75, 0.75], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.5, 0.5, 0.75, 0.75], "mask": "coarse4"},
+        {"event": "finish", "tool": "finishing", "hint": "refining", "can": ["stepBack"], "box": [0.5, 0.5, 0.75, 0.75], "mask": "coarse4"},
+        {"event": "cancel", "effects": ["cancel", "idle"], "tool": "closed"}
       ]
     },
     {
@@ -504,7 +516,10 @@
         {"event": "suspend", "effects": ["cancel", "idle"], "tool": "open", "hint": "correct", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "coarse1"},
         {"event": "click", "at": [0.875, 0.5], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
         {"event": "settled", "ticket": "a.1.3", "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
-        {"event": "resume", "effects": ["select a.1.5"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"}
+        {"event": "resume", "effects": ["select a.1.5"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "selected", "ticket": "a.1.5", "result": "coarse2", "effects": ["settle a.1.5"], "tool": "open", "hint": "correct", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse2"},
+        {"event": "suspend", "effects": ["cancel", "idle"], "tool": "open", "hint": "correct", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse2"},
+        {"event": "resume", "effects": ["settle a.1.6"], "tool": "open", "hint": "correct", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse2"}
       ]
     },
     {
@@ -527,6 +542,35 @@
         {"event": "suspend", "effects": ["cancel", "idle"], "tool": "closed"},
         {"event": "resume", "tool": "closed"},
         {"event": "open", "photo": "a", "tool": "open", "hint": "draw"}
+      ]
+    },
+    {
+      "id": "a-later-step-fails",
+      "steps": [
+        {"event": "open", "photo": "a", "effects": ["open a.1.1"], "tool": "open", "hint": "preparing"},
+        {"event": "opened", "ticket": "a.1.1", "result": "ready", "tool": "open", "hint": "draw"},
+        {"event": "draw", "drag": [0.125, 0.25, 0.375, 0.75], "effects": ["select a.1.2"], "tool": "open", "hint": "draw", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75]},
+        {"event": "selected", "ticket": "a.1.2", "result": "coarse1", "effects": ["settle a.1.2"], "tool": "open", "hint": "correct", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "coarse1"},
+        {"event": "click", "at": [0.875, 0.5], "effects": ["select a.1.3"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "selected", "ticket": "a.1.3", "result": "failed", "effects": ["close", "open a.2.3"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "opened", "ticket": "a.2.3", "result": "ready", "effects": ["select a.2.3"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "selected", "ticket": "a.2.3", "result": "failed", "effects": ["close"], "tool": "open", "hint": "failed", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "stepBack", "effects": ["open a.3.4"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "coarse1"},
+        {"event": "opened", "ticket": "a.3.4", "result": "ready", "effects": ["select a.3.4"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "coarse1"}
+      ]
+    },
+    {
+      "id": "a-later-step-is-too-large-or-needs-too-much-memory",
+      "steps": [
+        {"event": "open", "photo": "a", "effects": ["open a.1.1"], "tool": "open", "hint": "preparing"},
+        {"event": "opened", "ticket": "a.1.1", "result": "ready", "tool": "open", "hint": "draw"},
+        {"event": "draw", "drag": [0.125, 0.25, 0.375, 0.75], "effects": ["select a.1.2"], "tool": "open", "hint": "draw", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75]},
+        {"event": "selected", "ticket": "a.1.2", "result": "coarse1", "effects": ["settle a.1.2"], "tool": "open", "hint": "correct", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "mask": "coarse1"},
+        {"event": "click", "at": [0.875, 0.5], "effects": ["select a.1.3"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "selected", "ticket": "a.1.3", "result": "maskTooLarge", "tool": "open", "hint": "maskTooLarge", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"},
+        {"event": "click", "at": [0.875, 0.25], "effects": ["select a.1.4"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "coarse1"},
+        {"event": "selected", "ticket": "a.1.4", "result": "outOfMemory", "tool": "open", "hint": "outOfMemory", "can": ["stepBack"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1], [0.875, 0.25, 1]], "mask": "coarse1"},
+        {"event": "stepBack", "effects": ["select a.1.5"], "tool": "open", "hint": "correct", "slowHint": "finding", "can": ["stepBack", "finish"], "box": [0.125, 0.25, 0.375, 0.75], "points": [[0.875, 0.5, 1]], "mask": "coarse1"}
       ]
     }
   ]
