@@ -1823,7 +1823,7 @@ void testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore() {
 
 void testV28RasterMaskSyncAndSnapshots() {
     const Json raster = {{"width", 2}, {"height", 2}, {"encoding", "zlib-r8"}, {"data", "eNpj+N/gAAAEQQHA"},
-                         {"source", "apple-vision/subject/1"}};
+                         {"source", "apple-vision/subject/1"}, {"rect", {0.25, 0.5, 0.75, 1.0}}};
     const auto masksWith = [](Json component) {
         return Json{{"layers", Json::array({Json{{"id", "subject"}, {"components", Json::array({std::move(component)})},
                                                  {"adjustments", {{"exposure_ev", 0.5}}}}})}};

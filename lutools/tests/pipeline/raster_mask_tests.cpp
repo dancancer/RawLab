@@ -11,6 +11,7 @@
 #include "sony2fuji/ffi/sony2fuji_raster_mask.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -43,10 +44,11 @@ std::vector<uint8_t> noisePixels(size_t count, uint32_t seed) {
     return out;
 }
 
-RasterMask makeRaster(uint32_t width, uint32_t height, const std::string& data, const std::string& source = {}, float feather = 0.0f) {
+RasterMask makeRaster(uint32_t width, uint32_t height, const std::string& data, const std::string& source = {}, float feather = 0.0f,
+                      const std::array<float, 4>& rect = kRasterMaskWholePhoto) {
     RasterMask mask;
     const char* error = nullptr;
-    mask.image = decodeRasterMask(width, height, data, &error, feather);
+    mask.image = decodeRasterMask(width, height, data, &error, feather, rect);
     REQUIRE(mask.image != nullptr, std::string("decode fixture: ") + (error ? error : ""));
     mask.source = source;
     return mask;
@@ -296,6 +298,157 @@ void testFeather() {
     }
 }
 
+struct Block {
+    const char* name;
+    uint32_t x0, y0, x1, y1;
+};
+
+// 整张照片的蒙版里只有这一块有内容；碰到照片边的一侧选到边上，其余各侧留 2 个 0。
+std::vector<uint8_t> blockMask(const Block& block, uint32_t width, uint32_t height) {
+    const uint32_t left = block.x0 ? block.x0 + 2u : 0u, right = block.x1 < width ? block.x1 - 2u : width;
+    const uint32_t top = block.y0 ? block.y0 + 2u : 0u, bottom = block.y1 < height ? block.y1 - 2u : height;
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height);
+    for (uint32_t y = top; y < bottom; ++y) {
+        for (uint32_t x = left; x < right; ++x) {
+            pixels[static_cast<size_t>(y) * width + x] = (x / 6u + y / 5u) % 3u ? 255 : static_cast<uint8_t>(40u + x % 150u);
+        }
+    }
+    return pixels;
+}
+
+RasterMask cropMask(const std::vector<uint8_t>& whole, uint32_t width, uint32_t height, const Block& block, float feather) {
+    const uint32_t w = block.x1 - block.x0, h = block.y1 - block.y0;
+    std::vector<uint8_t> pixels;
+    for (uint32_t y = block.y0; y < block.y1; ++y) {
+        const auto row = whole.begin() + static_cast<std::ptrdiff_t>(static_cast<size_t>(y) * width);
+        pixels.insert(pixels.end(), row + block.x0, row + block.x1);
+    }
+    const auto at = [](uint32_t value, uint32_t size) { return static_cast<float>(value) / static_cast<float>(size); };
+    return makeRaster(w, h, encode(pixels, w, h), {}, feather,
+                      {at(block.x0, width), at(block.y0, height), at(block.x1, width), at(block.y1, height)});
+}
+
+float largestDifference(const std::vector<float>& a, const std::vector<float>& b) {
+    REQUIRE(a.size() == b.size() && !a.empty(), "weight counts match");
+    float worst = 0.0f;
+    for (size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::abs(a[i] - b[i]));
+    return worst;
+}
+
+// 只存一块与存整张必须画出同一个结果。边长是 2 的幂时每个坐标都能精确表示，要求完全相等。
+void testRectMatchesTheWholeMask() {
+    float worst = 0.0f;
+    const auto compare = [&](uint32_t width, uint32_t height, const Block& block, bool exact) {
+        const std::vector<uint8_t> pixels = blockMask(block, width, height);
+        for (const float feather : {0.0f, 3.0f, 30.0f, 100.0f}) {
+            for (const bool inverted : {false, true}) {
+                MaskComponent whole = rasterComponent(makeRaster(width, height, encode(pixels, width, height), {}, feather));
+                MaskComponent part = rasterComponent(cropMask(pixels, width, height, block, feather));
+                whole.inverted = part.inverted = inverted;
+                whole.opacity = part.opacity = 70.0f;
+                const auto stackA = stackOf({whole}), stackB = stackOf({part});
+                const std::string label = std::string(block.name) + " feather " + std::to_string(feather) + (inverted ? " inverted" : "");
+                CHECK(*std::max_element(part.raster.image->pixels.begin(), part.raster.image->pixels.end()) > 0, label + " is not empty");
+                for (const SubRectMap& roi : {SubRectMap{}, SubRectMap{311, 207, 40.5, 20.25, 120.0, 90.0}}) {
+                    const float difference = largestDifference(weights(stackA, 311, 207, roi), weights(stackB, 311, 207, roi));
+                    worst = std::max(worst, difference);
+                    CHECK(exact ? difference == 0.0f : difference < 0.5f / 255.0f, label + " differs by " + std::to_string(difference));
+                }
+                // 蒙版画成纯色照片，走渲染用的那条路径。
+                ImageData imageA = grayImage(200, 130), imageB = imageA;
+                applyLocalMasks(imageA, stackA, {}, nullptr);
+                applyLocalMasks(imageB, stackB, {}, nullptr);
+                float drawn = 0.0f;
+                for (size_t i = 0; i < imageA.pixels.size(); ++i) drawn = std::max(drawn, std::abs(imageA.pixels[i].g - imageB.pixels[i].g));
+                CHECK(exact ? drawn == 0.0f : drawn < 1e-3f, label + " renders differently by " + std::to_string(drawn));
+            }
+        }
+    };
+    for (const Block& block : {Block{"middle", 100, 50, 150, 84}, Block{"near the top left", 9, 5, 60, 40}, Block{"left edge", 0, 40, 30, 90},
+                               Block{"bottom right corner", 200, 90, 256, 128}, Block{"full width", 0, 60, 256, 100},
+                               Block{"full height", 128, 0, 192, 128}, Block{"everything", 0, 0, 256, 128}}) {
+        compare(256, 128, block, true);
+    }
+    CHECK(worst == 0.0f, "blocks on a grid of powers of two are exactly equal");
+    for (const Block& block : {Block{"odd middle", 311, 171, 507, 420}, Block{"odd top left", 13, 7, 200, 90}, Block{"odd corner", 700, 500, 1000, 667}}) {
+        compare(1000, 667, block, false);
+    }
+    std::cout << "  rect vs whole mask, 1000x667 grid: largest weight difference " << worst << '\n';
+}
+
+void testRectSampling() {
+    const std::array<float, 4> rect{0.25f, 0.5f, 0.75f, 1.0f};
+    const auto image = makeRaster(2, 2, k2x2, {}, 0.0f, rect).image;
+    CHECK(image->pixels.size() == 4u && image->rect == rect, "the stored pixels stay as they are");
+    CHECK(image->sample(0.375f, 0.625f) == 0.0f && image->sample(0.625f, 0.625f) == 1.0f && image->sample(0.375f, 0.875f) == 128.0f / 255.0f &&
+          image->sample(0.625f, 0.875f) == 64.0f / 255.0f, "pixel centres are spread over the rect");
+    CHECK(std::abs(image->sample(0.5f, 0.625f) - 0.5f) < 1e-6f, "pixels are interpolated inside the rect");
+    CHECK(image->sample(0.75f, 0.5f) == 1.0f && image->sample(0.625f, 1.0f) == 64.0f / 255.0f, "the edge pixels reach the edge of the rect");
+    for (const auto& [u, v] : {std::pair{0.7501f, 0.625f}, {0.2499f, 0.875f}, {0.625f, 0.4999f}, {0.625f, 1.0001f}}) {
+        CHECK(image->sample(u, v) == 0.0f, "nothing is selected outside the rect");
+    }
+    const auto same = makeRaster(2, 2, k2x2).image;
+    const auto whole = makeRaster(2, 2, k2x2, {}, 0.0f, {0.0f, 0.0f, 1.0f, 1.0f}).image;
+    CHECK(same->contentHash == whole->contentHash && same->rect == whole->rect, "the whole photo is the default");
+
+    const auto stack = [](const std::array<float, 4>& area) { return stackOf({rasterComponent(makeRaster(2, 2, k2x2, {}, 0.0f, area))}); };
+    CHECK(hashLocalMaskStack(stack(rect)) != hashLocalMaskStack(stack({0.0f, 0.0f, 1.0f, 1.0f})) &&
+          hashLocalMaskStack(stack(rect)) != hashLocalMaskStack(stack({0.25f, 0.5f, 0.75f, 0.9f})) &&
+          !(stack(rect) == stack({0.25f, 0.5f, 0.75f, 0.9f})) && stack(rect) == stack(rect),
+          "the rect takes part in the render hash and in equality");
+    RasterMaskBudget budget;
+    CHECK(budget.admit(makeRaster(2, 2, k2x2, {}, 100.0f, rect)) && budget.pixels == 4u, "only the stored pixels count towards the limit");
+
+    const float nan = std::nanf(""), inf = INFINITY;
+    for (const std::array<float, 4>& bad : {std::array<float, 4>{0, 0, nan, 1}, {nan, 0, 1, 1}, {0, nan, 1, 1}, {0, 0, 1, nan}, {0, 0, inf, 1},
+                                            {-inf, 0, 1, 1}, {0.6f, 0, 0.4f, 1}, {0, 0.6f, 1, 0.4f}, {0.5f, 0, 0.5f, 1}, {0, 0.5f, 1, 0.5f},
+                                            {-0.1f, 0, 1, 1}, {0, -0.1f, 1, 1}, {0, 0, 1.1f, 1}, {0, 0, 1, 1.1f}, {0.5f, 0, 0.500001f, 1}}) {
+        const char* error = nullptr;
+        CHECK(!decodeRasterMask(2, 2, k2x2, &error, 0.0f, bad) && error && std::string(error).find("rect") != std::string::npos,
+              "a wrong rect is rejected");
+    }
+}
+
+// 存得比整张蒙版的上限还细的一块：羽化仍按整张照片算，占用的内存有上限。
+void testFeatherOfFineRects() {
+    constexpr uint32_t side = 512;
+    const auto disc = [&](uint32_t size, float centre, float radius) {
+        std::vector<uint8_t> pixels(static_cast<size_t>(size) * size);
+        for (uint32_t y = 0; y < size; ++y) {
+            for (uint32_t x = 0; x < size; ++x) {
+                if (std::hypot(x + 0.5f - centre, y + 0.5f - centre) < radius) pixels[static_cast<size_t>(y) * size + x] = 255;
+            }
+        }
+        return encode(pixels, size, size);
+    };
+    // 同一个圆，一份整张 1024，一份只存右下的 1/16，相当于整张 16384。
+    for (const float feather : {20.0f, 100.0f}) {
+        const auto whole = stackOf({rasterComponent(makeRaster(1024, 1024, disc(1024, 1008.0f, 14.0f), {}, feather))});
+        const auto fine = stackOf({rasterComponent(makeRaster(side, side, disc(side, 256.0f, 224.0f), {}, feather, {0.96875f, 0.96875f, 1.0f, 1.0f}))});
+        const float difference = largestDifference(weights(whole, 700, 700), weights(fine, 700, 700));
+        const auto& image = *fine.layers[0].components[0].raster.image;
+        std::cout << "  fine rect feather " << feather << ": difference " << difference << ", " << image.gridWidth << "x" << image.gridHeight << '\n';
+        CHECK(difference < 0.03f, "feather is measured against the whole photo");
+        CHECK(image.pixels.size() == static_cast<size_t>(image.gridWidth) * image.gridHeight && image.pixels.size() < 1000u * 1000u,
+              "the padding does not grow with the resolution");
+    }
+    // 尺寸除不尽时，贴着照片边的主体也不会变淡。
+    const auto solid = makeRaster(101, 101, encode(std::vector<uint8_t>(10201, 255), 101, 101), {}, 100.0f, {0.99f, 0.99f, 1.0f, 1.0f}).image;
+    const auto reference = makeRaster(1000, 1000, [] {
+        std::vector<uint8_t> pixels(1000u * 1000u);
+        for (size_t y = 990; y < 1000; ++y) std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(y * 1000 + 990), 10, 255);
+        return encode(pixels, 1000, 1000);
+    }(), {}, 100.0f).image;
+    CHECK(std::abs(solid->sample(1.0f, 1.0f) - reference->sample(1.0f, 1.0f)) < 0.02f && reference->sample(1.0f, 1.0f) > 0.05f,
+          "a corner object keeps its weight, " + std::to_string(solid->sample(1.0f, 1.0f)));
+    // 四边离照片边都是 1.25 个蒙版像素，补 1 个 0 之后剩下的零头也要盖住。
+    const auto inset = makeRaster(10, 10, encode(std::vector<uint8_t>(100, 255), 10, 10), {}, 100.0f, {0.1f, 0.1f, 0.9f, 0.9f}).image;
+    CHECK(inset->gridWidth == 12u && inset->sample(0.0f, 0.5f) > 0.0f && inset->sample(1.0f, 0.5f) > 0.0f &&
+          inset->sample(0.5f, 0.0f) > 0.0f && inset->sample(0.5f, 1.0f) > 0.0f, "a soft edge reaches the edge of the photo");
+    const auto narrow = makeRaster(2048, 1, encode(std::vector<uint8_t>(2048, 255), 2048, 1), {}, 100.0f, {0.5f, 0.5f, 0.5f + 1.0f / 65536.0f, 0.51f}).image;
+    CHECK(narrow->pixels.size() < 1000u * 1000u, "the narrowest rect stays small in memory");
+}
+
 std::string componentJson(uint32_t width, uint32_t height, const std::string& data, const std::string& extra = {}) {
     return R"({"kind":"raster","op":"add","raster":{"width":)" + std::to_string(width) + R"(,"height":)" +
         std::to_string(height) + R"(,"encoding":"zlib-r8","data":")" + data + "\"" + extra + "}}";
@@ -356,6 +509,8 @@ void testJson() {
     const std::string canonical = serializeEditRecipe(emptyLabel);
     CHECK(canonical == serializeEditRecipe(unlabelled) && canonical.find("\"source\"") == std::string::npos,
           "an empty source means no source and is left out of the output");
+    CHECK(rasterMaskToJson(unlabelled.localMasks.layers[0].components[0].raster).dump() ==
+              R"({"data":"eNpj+N/gAAAEQQHA","encoding":"zlib-r8","height":2,"width":2})", "a plain mask is written with these fields only");
 
     EditRecipe soft, notSoft;
     REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, R"(,"feather":12.5)")), soft, error), error);
@@ -366,6 +521,18 @@ void testJson() {
     CHECK(serializeEditRecipe(notSoft) == serializeEditRecipe(unlabelled), "feather 0 is left out of the output");
     for (const char* bad : {R"(,"feather":-1)", R"(,"feather":100.5)", R"(,"feather":"10")", R"(,"feather":null)"}) {
         CHECK(!parses(recipeJson(28, componentJson(2, 2, k2x2, bad))), std::string("bad feather") + bad);
+    }
+
+    EditRecipe part, everything;
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, R"(,"rect":[0.25,0.5,0.75,1])")), part, error), error);
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, R"(,"rect":[0,0,1,1])")), everything, error), error);
+    CHECK((part.localMasks.layers[0].components[0].raster.rect == std::array<float, 4>{0.25f, 0.5f, 0.75f, 1.0f}) &&
+          nlohmann::json::parse(serializeEditRecipe(part))["edits"]["local_masks"]["layers"][0]["components"][0]["raster"]["rect"] ==
+              nlohmann::json::parse("[0.25,0.5,0.75,1.0]"), "rect must survive parsing and writing");
+    CHECK(serializeEditRecipe(everything) == serializeEditRecipe(unlabelled), "a rect that covers the photo is left out of the output");
+    for (const char* bad : {"null", "1", "[]", "[0,0,1]", "[0,0,1,1,1]", R"(["0",0,1,1])", "[null,0,1,1]", "[0.5,0,0.5,1]", "[0,0.6,1,0.4]",
+                            "[-1e-9,0,1,1]", "[0,0,1.000000001,1]", "[0.5,0,0.500001,1]", R"({"x0":0,"y0":0,"x1":1,"y1":1})"}) {
+        CHECK(!parses(recipeJson(28, componentJson(2, 2, k2x2, std::string(R"(,"rect":)") + bad))), std::string("bad rect ") + bad);
     }
 
     recipe.schemaVersion = 27;
@@ -381,7 +548,7 @@ void testJson() {
 
 void testTransfer() {
     using namespace sony2fuji::transfer;
-    const auto component = nlohmann::json::parse(componentJson(2, 2, k2x2, R"(,"source":"apple-vision/subject/1")"));
+    const auto component = nlohmann::json::parse(componentJson(2, 2, k2x2, R"(,"source":"apple-vision/subject/1","rect":[0.25,0.5,0.75,1.0])"));
     const nlohmann::json masks = {{"layers", {{{"id", "subject"}, {"components", {component}}, {"adjustments", {{"exposure_ev", 0.5}}}}}}};
     const nlohmann::json request = {
         {"identifier", "a.arw"}, {"is_raw", true}, {"processing_version", 4}, {"scope", "custom"},
@@ -468,7 +635,7 @@ void testStackLimits() {
 void testBinaryFrame() {
     CanonicalEditState state;
     state.schemaVersion = 28u;
-    state.localMasks = stackOf({rasterComponent(makeRaster(4, 3, k4x3, "apple-vision/subject/1", 12.5f))});
+    state.localMasks = stackOf({rasterComponent(makeRaster(4, 3, k4x3, "apple-vision/subject/1", 12.5f, {0.25f, 0.5f, 0.75f, 1.0f}))});
     const auto decode = [](const std::vector<uint8_t>& frame, CanonicalEditState& out) {
         tlv::FrameOp op{};
         return tlv::decodeEditStateBinaryFrame(frame.data(), frame.size(), false, {}, out, op);
@@ -500,12 +667,13 @@ void testBinaryFrame() {
     // 手工拼 kind=6 之后的字节，锁定字段顺序与小端布局。
     std::vector<uint8_t> tail;
     appendRasterMaskBlob(tail, state.localMasks.layers[0].components[0].raster);
-    std::vector<uint8_t> expected = {4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0x48, 0x41, 22, 0, 0, 0};
+    std::vector<uint8_t> expected = {4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0x48, 0x41,
+                                     0, 0, 0x80, 0x3E, 0, 0, 0, 0x3F, 0, 0, 0x40, 0x3F, 0, 0, 0x80, 0x3F, 22, 0, 0, 0};
     const std::string source = "apple-vision/subject/1", data = k4x3;
     expected.insert(expected.end(), source.begin(), source.end());
     expected.insert(expected.end(), {static_cast<uint8_t>(data.size()), 0, 0, 0});
     expected.insert(expected.end(), data.begin(), data.end());
-    CHECK(tail == expected, "raster payload layout: width, height, feather, source label, data length, data");
+    CHECK(tail == expected, "raster payload layout: width, height, feather, rect, source label, data length, data");
     for (size_t size = 0; size < tail.size(); ++size) {
         size_t pos = 0;
         RasterMaskBudget budget;
@@ -513,6 +681,18 @@ void testBinaryFrame() {
         if (decodeRasterMaskBlob(tail.data(), size, pos, budget, out)) {
             CHECK(false, "payload truncated to " + std::to_string(size) + " bytes must be rejected");
         }
+    }
+    const auto decodes = [&](const std::vector<uint8_t>& payload) {
+        size_t pos = 0;
+        RasterMaskBudget budget;
+        RasterMask out;
+        return decodeRasterMaskBlob(payload.data(), payload.size(), pos, budget, out) && pos == payload.size();
+    };
+    CHECK(decodes(tail), "the payload itself decodes");
+    for (const auto& bytes : {std::array<uint8_t, 4>{0, 0, 0xC0, 0x7F}, {0, 0, 0x80, 0x3E}, {0, 0, 0, 0x40}, {0, 0, 0x80, 0xBF}}) {
+        std::vector<uint8_t> bad = tail;
+        std::copy(bytes.begin(), bytes.end(), bad.begin() + 20);
+        CHECK(!decodes(bad), "a payload whose right edge is NaN, empty, above 1 or negative must be rejected");
     }
 }
 
@@ -526,6 +706,9 @@ int main() {
         testSparseMaskAndRegions();
         testIdentity();
         testFeather();
+        testRectSampling();
+        testRectMatchesTheWholeMask();
+        testFeatherOfFineRects();
         testJson();
         testTransfer();
         testLargestPhotoParses(); testStackLimits();
