@@ -707,6 +707,189 @@ public sealed class AgentRasterMaskTests
     }
 
     [Fact]
+    public void HdrToggleDuringProposalDoesNotPoisonMaskCache()
+    {
+        // Point 6: 助手运行/预览期间切开 HDR、结束后切回 SDR 时，绝不可缓存 HDR 下忽略蒙版得到的旧蒙版。
+        var baseMasks = TwoImageLayers();
+        var sdrBase = new Adjustments { LocalMasks = baseMasks.Copy() };
+        var listed = JsonSerializer.SerializeToNode(LocalMaskRasterParams.WithoutData(
+            AgentV25ParameterMapper.SnapshotUIState(sdrBase, null)["local.masks"]))!["layers"]!.AsArray();
+        listed.Add(JsonNode.Parse("""{"id":"sky-hdr-toggle","kind":"linear","adjustments":{"light.exposure":-1.0}}"""));
+        var proposal = new DarkroomAgentRunResult(
+            Succeeded: true,
+            ZeroWritePreview: true,
+            CancelledByUser: false,
+            FailureReason: null,
+            Steps: [],
+            FinalUiState: new Dictionary<string, object?>(),
+            NetDiff: new Dictionary<string, object?>
+            {
+                ["light.exposure"] = 0.5,
+                ["local.masks"] = JsonSerializer.SerializeToElement(new { layers = listed })
+            },
+            AllClampedOrScrubbedFields: [],
+            PreservedExistingMasks: false,
+            FinalSettings: sdrBase.Capture().Restore(),
+            FinalFilmId: null,
+            BaseMasks: baseMasks.Copy());
+
+        var cache = new DarkroomProposalResolutionCache();
+
+        // 1. 先在 HDR 开启状态下解析提案（HDR 拒绝蒙版，不应写入蒙版缓存）。
+        var hdrSettings = new Adjustments
+        {
+            LocalMasks = baseMasks.Copy(),
+            HDR = new HDRSettings { Mode = HDRMode.Hdr }
+        };
+        var hdrResolved = DarkroomAgentOrchestrator.ResolveProposal(proposal, hdrSettings, null, cache: cache);
+        Assert.Equal(baseMasks, hdrResolved.PreviewSettings.LocalMasks);
+        Assert.Equal(0, cache.MaskDecodeCount);
+
+        // 2. 再切回 SDR：预览必须解码并显示提案新蒙版，且与 Apply 写入结果一致。
+        var sdrLive = new Adjustments { LocalMasks = baseMasks.Copy() };
+        var sdrResolved = DarkroomAgentOrchestrator.ResolveProposal(proposal, sdrLive, null, cache: cache);
+        var applied = sdrLive.Capture().Restore();
+        string? appliedFilm = null;
+        AgentV25ParameterMapper.ApplyChanges(
+            sdrResolved.DiffChanges, applied, ref appliedFilm,
+            mode: "diff", units: "ui", disambiguateDiffTargets: false);
+
+        Assert.Equal(3, sdrResolved.PreviewSettings.LocalMasks.Layers.Count);
+        Assert.Contains(sdrResolved.PreviewSettings.LocalMasks.Layers, l => l.Id == "sky-hdr-toggle");
+        Assert.Equal(applied.LocalMasks, sdrResolved.PreviewSettings.LocalMasks);
+        Assert.Equal(1, cache.MaskDecodeCount);
+    }
+
+    [Fact]
+    public async Task ApplyInlineHdrLookDuringProposalPreviewUpdatesStoredSettings()
+    {
+        // Point 7: 提案预览开启期间点击内联 HDR Look，读写必须针对底层 stored settings 而非预览拷贝。
+        var storedSettings = new Adjustments
+        {
+            HDR = new HDRSettings { Mode = HDRMode.Hdr, Exposure = 0.0 }
+        };
+        var previewSettings = new Adjustments
+        {
+            HDR = new HDRSettings { Mode = HDRMode.Hdr, Exposure = 0.8 }
+        };
+        var expectedLook = new HDRLookSettings(
+            Sha256: new string('a', 64),
+            Name: "Test HDR Silver",
+            Strength: 1.0);
+        HDRSettings? loadInput = null;
+        var markedEdited = false;
+        var aiJob = new AIDenoiseJob((_, _, _) => { });
+        var aiDiag = new AIDiagnosticStore(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rawlab-4d-win-diag"));
+
+        var host = new PreviewRenderCoordinator.Host(
+            GetFile: () => "photo.dng",
+            GetLut: () => null,
+            GetSettings: () => previewSettings,
+            GetOpenRevision: () => 1,
+            GetEditRevision: () => 1,
+            IsReady: () => false,
+            IsSyncing: () => false,
+            SetSyncing: _ => { },
+            IsInteracting: () => false,
+            IsClosing: () => false,
+            IsExporting: () => false,
+            IsTransformActive: () => false,
+            GetTransformGeneration: () => 0,
+            GetTransformTool: () => TransformTool.Geometry,
+            IsPreviewResizeEnabled: () => false,
+            StopPreviewResize: () => { },
+            StartPreviewResize: () => { },
+            GetExactReady: () => true,
+            SetExactReady: _ => { },
+            GetRenderFailed: () => false,
+            SetRenderFailed: _ => { },
+            GetAutoExposing: () => false,
+            SetAutoExposing: _ => { },
+            GetAppPaths: () => AppPaths.Default,
+            GetAiDiagnostics: () => aiDiag,
+            GetAiPreference: () => new AIGpuPreference(),
+            GetAiJob: () => aiJob,
+            GetRequestedGpuMode: () => 0,
+            GetRequestedAIBackend: () => 0,
+            ResolveAIModelDirectory: () => null,
+            IsAIResultReady: () => true,
+            ReconcileAI: () => { },
+            HandleAIFailure: _ => false,
+            GetPreviewGeometry: () => new GeometrySettings(),
+            GetPreviewLens: () => new LensSettings(),
+            SetTransformPreviewReady: _ => { },
+            SetGeometryCanvasSize: (_, _) => { },
+            RefreshCropDraft: () => { },
+            GetHslAccepted: () => (null, null, default),
+            SetHslAccepted: (_, _, _) => { },
+            SetSourceNativeSize: _ => { },
+            CacheCurrentPhotoPreview: _ => { },
+            SetAcceptedPhotoPreviewResources: _ => { },
+            GetViewportSourceWidth: () => 0,
+            SetViewportSourceSize: (_, _) => { },
+            GetCanvasPreviewLongEdge: () => 2000,
+            GetIsReferenceCurrent: () => false,
+            IsInspectionNeedsReference: () => false,
+            RefreshViewingFrames: () => { },
+            RefreshRenderLabels: () => { },
+            RefreshControls: () => { },
+            UpdateBusy: () => { },
+            Report: _ => { },
+            SetStatus: (_, _) => { },
+            RenderScheduled: () => { },
+            DeliverRenderNotices: (_, _, _, fallback) => fallback,
+            AfterRenderFailure: () => { },
+            ClearPendingAllReset: () => { },
+            QueuePendingReset: () => { },
+            CancelProcessingMigration: () => { },
+            TryFinishPendingProcessingMigration: () => { },
+            RefreshOpenViewSourceAsync: (_, _, _) => { },
+            RecordPhotoImport: _ => { },
+            RecordExactPreviewBreadcrumb: _ => { },
+            RecordPreviewError: _ => { },
+            ClearAiNotReady: () => { },
+            CancelCanvasProbeInputs: () => { },
+            FinishClose: () => { },
+            DispatchUi: a => a(),
+            AcceptProbeResult: (_, _, _) => { },
+            AcceptWbProbeResult: (_, _, _) => { },
+            MarkEdited: () => markedEdited = true,
+            PrepareAdjustmentCommand: () => true);
+
+        using var coordinator = new PreviewRenderCoordinator();
+        await coordinator.ApplyInlineHDRLookAsync(hdr =>
+        {
+            loadInput = hdr;
+            return hdr.WithLook(expectedLook);
+        }, host, () => storedSettings);
+
+        Assert.True(markedEdited);
+        Assert.NotNull(loadInput);
+        Assert.Equal(0.0, loadInput!.Exposure, 6);
+        Assert.Equal(expectedLook, storedSettings.HDR!.Look);
+        Assert.Equal(0.0, storedSettings.HDR!.Exposure, 6);
+        Assert.Null(previewSettings.HDR!.Look);
+        Assert.Equal(0.8, previewSettings.HDR!.Exposure, 6);
+
+        // 加载期间底层 stored 退出 HDR 时（即便预览拷贝仍处于 HDR），不得把新外观写回底层。
+        markedEdited = false;
+        var secondLook = new HDRLookSettings(
+            Sha256: new string('b', 64),
+            Name: "Should Not Write After Leaving HDR",
+            Strength: 0.75);
+        coordinator.InlineHdrLookPrepared = () =>
+        {
+            storedSettings.HDR = storedSettings.HDR! with { Mode = HDRMode.Sdr };
+            return Task.CompletedTask;
+        };
+        await coordinator.ApplyInlineHDRLookAsync(hdr => hdr.WithLook(secondLook), host, () => storedSettings);
+        Assert.False(markedEdited);
+        Assert.Equal(HDRMode.Sdr, storedSettings.HDR!.Mode);
+        Assert.Equal(expectedLook, storedSettings.HDR!.Look);
+        Assert.Null(previewSettings.HDR!.Look);
+    }
+
+    [Fact]
     public void RandomInterleavedAgentAndUserEditsPreserveEveryUnnamedMaskAndSlider()
     {
         var rng = new Random(0x5241574C);

@@ -419,7 +419,7 @@ internal sealed class DarkroomProposalResolutionCache
         if (currentSettings.AsShot is { } wb)
             preview.ResolveWhiteBalance(wb);
         var previewFilmId = currentFilmId;
-        if (maskEntry.HasValue && !skipMasks)
+        if (maskEntry.HasValue && !skipMasks && !currentSettings.IsHDREditing)
         {
             var nonMaskDiff = effectiveDiff
                 .Where(kv => AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key) != "local.masks")

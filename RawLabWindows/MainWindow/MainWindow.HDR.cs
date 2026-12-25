@@ -338,7 +338,7 @@ public partial class MainWindow
     }
 
     private Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load) =>
-        previewController.ApplyInlineHDRLookAsync(load, PreviewHost);
+        previewController.ApplyInlineHDRLookAsync(load, PreviewHost, () => documentController.Settings);
 
     private async void InlineHdrLookImportClicked(object sender, RoutedEventArgs e)
     {
