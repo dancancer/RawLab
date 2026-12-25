@@ -274,6 +274,9 @@ struct PinejayLibraryTests {
 
         try await testAllLocalEditPathsViaPersistenceNotification(root: root)
         print("PASS: 9. 通知驱动全路径本机编辑镜像（滑块/预设/粘贴/快照/暗房助手/撤销/重做/重置）")
+
+        try await testNonExistentAndSymlinkedCacheDirRegistrationAndUnrecognizedFallback(root: root)
+        print("PASS: 10. 不存在缓存目录、符号链接上级目录登记识别与未识别路径兜底保护+诊断")
     }
 
     // 1. BLAKE2b-128 三段指纹测试
@@ -1327,6 +1330,130 @@ struct PinejayLibraryTests {
         // 9h. 重置回未修改：镜像必须清除
         _ = try model.editStore!.resetToUnmodified(cacheURL)
         try check(!controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "resetToUnmodified must remove mirror entry")
+    }
+
+    // 10. 缓存目录事先不存在 / 上级目录是符号链接时的登记识别，以及未识别通知路径的兜底保护与诊断
+    @MainActor
+    static func testNonExistentAndSymlinkedCacheDirRegistrationAndUnrecognizedFallback(root: URL) async throws {
+        let host = "pinejay-symlink.test"
+        let bytes = try makeSyntheticJPEG(width: 120, height: 80, r: 130, g: 170, b: 210, paddingBytes: 30_000)
+        let fp = try fingerprintOf(bytes, tempDir: root)
+
+        MockPinejayURLProtocol.registerSimple(host: host) { req in
+            let url = req.url!
+            if url.path == "/api/v1/photos/77" {
+                return try jsonResponse(url, object: [
+                    "id": 77, "available": true, "edits": [],
+                    "files": [[
+                        "id": 77, "rel_path": "SYM77.JPG", "name": "SYM77.JPG", "kind": "jpeg",
+                        "role": "primary", "size": bytes.count, "fingerprint": fp,
+                        "download_url": "/api/v1/files/77/original"
+                    ]]
+                ])
+            }
+            if url.path == "/api/v1/files/77/original" {
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(bytes.count)"])!
+                return (resp, bytes)
+            }
+            return try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "404"]])
+        }
+        defer { MockPinejayURLProtocol.unregister(host: host) }
+
+        // 10a. 缓存目录事先不存在（且放在 /tmp 符号链接下，模拟 /tmp -> /private/tmp 未解析场景）
+        let nonExistentDir = URL(fileURLWithPath: "/tmp/rawlab-pinejay-nonexistent-\(UUID().uuidString)/nested/orig", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: nonExistentDir.deletingLastPathComponent().deletingLastPathComponent()) }
+        try check(!FileManager.default.fileExists(atPath: nonExistentDir.path), "Precondition: cache dir must not exist yet")
+
+        let suiteA = "pinejay-sym-a-\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        defer { defaultsA.removePersistentDomain(forName: suiteA) }
+        let connA = PinejayConnectionStore(defaults: defaultsA, secretStore: InMemoryAgentSecretStore())
+        try connA.saveConnectedSession(
+            baseURL: URL(string: "http://\(host):8080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-nonexist", photos: 1, starred: 0, albums: 0),
+            token: "tok_a"
+        )
+        let ctrlA = PinejayLibraryController(
+            connection: connA,
+            originalCacheDirectory: nonExistentDir,
+            thumbnailCacheDirectory: root.appendingPathComponent("sym-a-thumb"),
+            localEditMirrorDirectory: root.appendingPathComponent("sym-a-mirror"),
+            urlSessionConfiguration: makeIsolatedConfig()
+        )
+        let modelA = makeIsolatedEditorModel(root: root.appendingPathComponent("sym-a-model"))
+        ctrlA.attach(to: modelA)
+        ctrlA.openPhoto(PinejayPhotoItem(id: 77, width: 120, height: 80, available: true), in: modelA)
+        for _ in 0..<100 {
+            if modelA.activeRemotePhoto?.photoID == 77 && !modelA.busy { break }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try check(modelA.activeRemotePhoto?.photoID == 77, "Photo 77 must open with non-existent initial cache dir")
+        modelA.settings.exposure = 0.85
+        try check(modelA.saveEdits(), "saveEdits must succeed")
+        try check(ctrlA.localEditMirror.hasEdit(libraryID: "lib-nonexist", fingerprint: fp), "Non-existent initial cache dir edit MUST be recognized and mirrored")
+
+        // 10b. 上级目录是符号链接（模拟 Caches 指向外接盘）且目标缓存子目录事先不存在
+        let externalReal = root.appendingPathComponent("external-drive-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalReal, withIntermediateDirectories: true)
+        let symlinkParent = root.appendingPathComponent("symlink-caches", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkParent, withDestinationURL: externalReal)
+        let symlinkedCacheDir = symlinkParent.appendingPathComponent("PinejayOriginals", isDirectory: true)
+
+        let suiteB = "pinejay-sym-b-\(UUID().uuidString)"
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        defer { defaultsB.removePersistentDomain(forName: suiteB) }
+        let connB = PinejayConnectionStore(defaults: defaultsB, secretStore: InMemoryAgentSecretStore())
+        try connB.saveConnectedSession(
+            baseURL: URL(string: "http://\(host):8080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-symlink", photos: 1, starred: 0, albums: 0),
+            token: "tok_b"
+        )
+        let ctrlB = PinejayLibraryController(
+            connection: connB,
+            originalCacheDirectory: symlinkedCacheDir,
+            thumbnailCacheDirectory: root.appendingPathComponent("sym-b-thumb"),
+            localEditMirrorDirectory: root.appendingPathComponent("sym-b-mirror"),
+            urlSessionConfiguration: makeIsolatedConfig()
+        )
+        let modelB = makeIsolatedEditorModel(root: root.appendingPathComponent("sym-b-model"))
+        ctrlB.attach(to: modelB)
+        ctrlB.openPhoto(PinejayPhotoItem(id: 77, width: 120, height: 80, available: true), in: modelB)
+        for _ in 0..<100 {
+            if modelB.activeRemotePhoto?.photoID == 77 && !modelB.busy { break }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try check(modelB.activeRemotePhoto?.photoID == 77, "Photo 77 must open under symlinked parent dir")
+        modelB.settings.exposure = -0.7
+        try check(modelB.saveEdits(), "saveEdits under symlink parent must succeed")
+        try check(ctrlB.localEditMirror.hasEdit(libraryID: "lib-symlink", fingerprint: fp), "Symlinked parent dir edit MUST be recognized and mirrored")
+
+        // 10c. 正在开着松鸦照片却收到无法识别路径的编辑通知：必须保护当前松鸦原图并记录诊断
+        let bogusFile = root.appendingPathComponent("bogus-unregistered.jpg")
+        try bytes.write(to: bogusFile)
+        let bogusIdentity = try OriginalFileIdentity(bogusFile)
+        var bogusAdj = Adjustments()
+        bogusAdj.exposure = 0.5
+        let bogusRecord = MacPhotoEditRecord(identity: bogusIdentity, state: PhotoEditState(settings: bogusAdj, filmID: ""))
+        let canonEditDir = modelB.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        // 清掉之前保存的镜像，模拟只靠未识别通知触发兜底保护
+        ctrlB.localEditMirror.save(nil, libraryID: "lib-symlink", fingerprint: fp)
+        let beforeDiag = ctrlB.unrecognizedEditNotificationCount
+        NotificationCenter.default.post(
+            name: MacEditPersistence.didChangeRecordsNotification,
+            object: nil,
+            userInfo: [
+                MacEditPersistence.directoryPathUserInfoKey: canonEditDir,
+                MacEditPersistence.changedRecordsUserInfoKey: [bogusIdentity.path: bogusRecord],
+                MacEditPersistence.editedRevisionsUserInfoKey: [bogusIdentity.path: "rev-unmatched"]
+            ]
+        )
+        try await Task.sleep(nanoseconds: 60_000_000)
+        try check(ctrlB.unrecognizedEditNotificationCount == beforeDiag + 1, "Unrecognized edit notification while Pinejay active must record diagnostic")
+        // 即使解除 active，兜底保护仍应阻止清理删除该原图
+        await ctrlB.originalCache.setActive(libraryID: nil, fingerprint: nil)
+        let cachedPath = modelB.file!.path
+        _ = await ctrlB.clearEvictableCache()
+        try check(FileManager.default.fileExists(atPath: cachedPath), "Fallback protection must prevent evicting active Pinejay photo after unrecognized notification")
     }
 
     @MainActor

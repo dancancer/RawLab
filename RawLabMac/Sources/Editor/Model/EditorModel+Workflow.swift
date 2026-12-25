@@ -82,7 +82,9 @@ extension EditorModel {
     }
     func openPinejayPhoto(_ photo: ActivePinejayPhoto) {
         let canonical = photo.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path
-        remoteDisplayNamesByPath[canonical] = photo.fileName
+        let standardized = photo.cacheURL.standardizedFileURL.path
+        remotePhotosByPath[canonical] = photo
+        remotePhotosByPath[standardized] = photo
         pendingRemotePhoto = photo
         open(photo.cacheURL)
     }

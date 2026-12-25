@@ -54,9 +54,46 @@ final class PinejayLibraryController {
     var downloading: PinejayDownloadProgress?
     var openError: String?
 
+    private final class RemotePathRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var byPath: [String: (libraryID: String, fingerprint: String)] = [:]
+        private var active: (libraryID: String, fingerprint: String)?
+
+        func register(url: URL, libraryID: String, fingerprint: String) {
+            let entry = (libraryID, fingerprint.lowercased())
+            let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+            let standardized = url.standardizedFileURL.path
+            lock.withLock {
+                byPath[canonical] = entry
+                byPath[standardized] = entry
+            }
+        }
+
+        func setActive(libraryID: String?, fingerprint: String?) {
+            lock.withLock {
+                if let libraryID, let fingerprint, !libraryID.isEmpty, !fingerprint.isEmpty {
+                    active = (libraryID, fingerprint.lowercased())
+                } else {
+                    active = nil
+                }
+            }
+        }
+
+        func lookup(path: String) -> (libraryID: String, fingerprint: String)? {
+            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            return lock.withLock { byPath[path] ?? byPath[resolved] }
+        }
+
+        func currentActive() -> (libraryID: String, fingerprint: String)? {
+            lock.withLock { active }
+        }
+    }
+
     // 缓存统计（供设置页显示）
     var cacheStats = PinejayCacheStats(totalBytes: 0, fileCount: 0, protectedBytes: 0, protectedCount: 0)
+    private(set) var unrecognizedEditNotificationCount = 0
 
+    private let pathRegistry = RemotePathRegistry()
     private var currentFeedQuery: [URLQueryItem] = []
     private var feedGeneration = UUID()
     private var navGeneration = UUID()
@@ -111,6 +148,7 @@ final class PinejayLibraryController {
             observedEditDirectoryPath = canonicalDir
             let cache = originalCache
             let mirror = localEditMirror
+            let registry = pathRegistry
             editPersistenceSubscription = NotificationCenter.default
                 .publisher(for: MacEditPersistence.didChangeRecordsNotification)
                 .sink { [weak self] notification in
@@ -121,10 +159,39 @@ final class PinejayLibraryController {
                     let revisions = notification.userInfo?[MacEditPersistence.editedRevisionsUserInfoKey] as? [String: String]
                     var mirroredAny = false
                     for (path, record) in changes {
-                        guard let identity = cache.remoteIdentity(forCanonicalPath: path) else { continue }
                         let isEdited = record.state != nil && (revisions?[path] != nil)
-                        mirror.save(isEdited ? record.state : nil, libraryID: identity.libraryID, fingerprint: identity.fingerprint)
-                        mirroredAny = true
+                        if let identity = registry.lookup(path: path) {
+                            mirror.save(isEdited ? record.state : nil, libraryID: identity.libraryID, fingerprint: identity.fingerprint)
+                            mirroredAny = true
+                        } else if let active = registry.currentActive() {
+                            // 正在开着松鸦照片却认不出通知路径时，绝不悄悄放过：当成有编辑保护并记诊断
+                            if let state = record.state, isEdited {
+                                mirror.save(state, libraryID: active.libraryID, fingerprint: active.fingerprint)
+                            }
+                            Task {
+                                await cache.markFallbackProtected(libraryID: active.libraryID, fingerprint: active.fingerprint)
+                            }
+                            let diagErr = NSError(
+                                domain: "com.rawlab.mac.pinejay",
+                                code: 1001,
+                                userInfo: [NSLocalizedDescriptionKey: "Unrecognized edit notification path while Pinejay photo is active"]
+                            )
+                            DiagnosticCenter.appErrorDiagnostics.record(
+                                diagErr,
+                                operation: .editPersistence,
+                                stage: "pinejay.unrecognizedEditPath"
+                            )
+                            DiagnosticCenter.recordBreadcrumb(
+                                level: .error,
+                                category: "pinejay",
+                                stage: "unrecognizedEditNotification",
+                                message: "Protected active Pinejay photo after unrecognized edit path"
+                            )
+                            Task { @MainActor [weak self] in
+                                self?.unrecognizedEditNotificationCount += 1
+                            }
+                            mirroredAny = true
+                        }
                     }
                     if mirroredAny {
                         Task { @MainActor [weak self] in
@@ -135,6 +202,7 @@ final class PinejayLibraryController {
         }
         model.onRemotePhotoCleared = { [weak self] in
             guard let self else { return }
+            self.pathRegistry.setActive(libraryID: nil, fingerprint: nil)
             Task { await self.originalCache.setActive(libraryID: nil, fingerprint: nil) }
         }
     }
@@ -556,6 +624,8 @@ final class PinejayLibraryController {
                 downloadURL: targetFile.downloadURL,
                 cacheURL: cached.url
             )
+            pathRegistry.register(url: cached.url, libraryID: libraryID, fingerprint: cached.fingerprint)
+            pathRegistry.setActive(libraryID: libraryID, fingerprint: cached.fingerprint)
             await originalCache.setActive(libraryID: libraryID, fingerprint: cached.fingerprint)
             model.openPinejayPhoto(activePhoto)
             await refreshCacheStats()

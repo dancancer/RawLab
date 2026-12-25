@@ -213,11 +213,11 @@ actor PinejayOriginalCache {
     }
 
     nonisolated let rootDirectory: URL
-    nonisolated let canonicalRootPath: String
     private let editMirror: PinejayLocalEditMirror
     private var limitBytes: Int64
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
+    private var fallbackProtectedKeys: Set<String> = []
     private var inFlight: [String: InFlightDownload] = [:]
     private var foregroundDownloads = 0
 
@@ -227,27 +227,14 @@ actor PinejayOriginalCache {
         limitBytes: Int64 = PinejayCacheLimitGB.gb10.bytes
     ) {
         self.rootDirectory = directory
-        self.canonicalRootPath = directory.resolvingSymlinksInPath().standardizedFileURL.path
         self.editMirror = editMirror
         self.limitBytes = max(1, limitBytes)
         self.entries = Self.loadAndReconcileIndex(root: directory)
     }
 
-    /// 根据本机编辑库里变更的规范路径反查是否属于松鸦原图缓存，以及对应的 `(libraryID, fingerprint)`。
-    nonisolated func remoteIdentity(forCanonicalPath canonicalPath: String) -> (libraryID: String, fingerprint: String)? {
-        let prefix = canonicalRootPath.hasSuffix("/") ? canonicalRootPath : canonicalRootPath + "/"
-        guard canonicalPath.hasPrefix(prefix) else { return nil }
-        let relative = String(canonicalPath.dropFirst(prefix.count))
-        let parts = relative.split(separator: "/").map(String.init)
-        guard parts.count == 2 else { return nil }
-        let lib = parts[0]
-        let fileName = parts[1]
-        guard !fileName.hasPrefix("."), !fileName.hasSuffix(".part"), !fileName.hasSuffix(".etag"), !fileName.hasSuffix(".json") else {
-            return nil
-        }
-        let fp = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent.lowercased()
-        guard !fp.isEmpty else { return nil }
-        return (lib, fp)
+    func markFallbackProtected(libraryID: String, fingerprint: String) {
+        guard !libraryID.isEmpty, !fingerprint.isEmpty else { return }
+        fallbackProtectedKeys.insert(Self.entryKey(libraryID: libraryID, fingerprint: fingerprint))
     }
 
     func setLimitBytes(_ bytes: Int64) {
@@ -562,6 +549,7 @@ actor PinejayOriginalCache {
 
     private func isProtected(key: String, entry: Entry) -> Bool {
         if activeKeys.contains(key) { return true }
+        if fallbackProtectedKeys.contains(key) { return true }
         if inFlight[key] != nil { return true }
         return editMirror.hasEdit(libraryID: entry.libraryID, fingerprint: entry.fingerprint)
     }

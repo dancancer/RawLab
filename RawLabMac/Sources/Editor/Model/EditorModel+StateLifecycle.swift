@@ -321,28 +321,27 @@ extension EditorModel {
         }
         return file?.path
     }
-    func displayFileName(for url: URL) -> String {
+    func remotePhoto(for url: URL) -> ActivePinejayPhoto? {
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
-        if let remote = activeRemotePhoto,
-           remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path == canonical {
-            return remote.fileName
+        let standardized = url.standardizedFileURL.path
+        if let remote = activeRemotePhoto {
+            let activeCanon = remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path
+            let activeStd = remote.cacheURL.standardizedFileURL.path
+            if activeCanon == canonical || activeStd == standardized {
+                return remote
+            }
         }
-        if let mapped = remoteDisplayNamesByPath[canonical] {
-            return mapped
-        }
-        return url.lastPathComponent
+        return remotePhotosByPath[canonical] ?? remotePhotosByPath[standardized]
+    }
+    func displayFileName(for url: URL) -> String {
+        remotePhoto(for: url)?.fileName ?? url.lastPathComponent
     }
     func displayFileName(forPath path: String) -> String {
         guard path.hasPrefix("/") else { return path }
         return displayFileName(for: URL(fileURLWithPath: path))
     }
     func isRemoteCachedURL(_ url: URL) -> Bool {
-        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
-        if let remote = activeRemotePhoto,
-           remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path == canonical {
-            return true
-        }
-        return remoteDisplayNamesByPath[canonical] != nil
+        remotePhoto(for: url) != nil
     }
     var file: URL? {
         get { documentState.file }

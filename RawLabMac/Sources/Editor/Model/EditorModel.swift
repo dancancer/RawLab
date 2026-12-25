@@ -543,7 +543,7 @@ final class EditorModel {
     @ObservationIgnored var updateJournalLoadFailed = false
     @ObservationIgnored var saveWork: DispatchWorkItem?
     @ObservationIgnored var pendingRemotePhoto: ActivePinejayPhoto?
-    @ObservationIgnored var remoteDisplayNamesByPath: [String: String] = [:]
+    @ObservationIgnored var remotePhotosByPath: [String: ActivePinejayPhoto] = [:]
     @ObservationIgnored var onRemotePhotoCleared: (() -> Void)?
     @ObservationIgnored var dirty = false
     var dismissedExternalReloadFingerprints: Set<FileStatFingerprint> = []
