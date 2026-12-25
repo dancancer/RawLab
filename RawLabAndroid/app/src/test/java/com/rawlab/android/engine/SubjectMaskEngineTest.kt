@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -75,5 +76,17 @@ class SubjectMaskEngineTest {
         detection.join()
         assertTrue(detection.isCancelled)
         assertTrue("the picture is still in use until the native call returns", finished)
+    }
+
+    @Test
+    fun removesTheModelsOfEveryLevel() = runBlocking {
+        val roots = SubjectLevel.entries.map { File(folder.root, it.name) }
+        val engine = SubjectMaskEngine(Fake { _, _, _ -> error("not used") }, roots.map { AiModelStore(it, "{}", "missing") })
+        assertEquals("nothing was downloaded yet", 0L, engine.modelBytes())
+        for ((index, root) in roots.withIndex().drop(1))
+            File(root, "0".repeat(64)).apply { mkdirs() }.resolve("model.onnx").writeBytes(ByteArray(1000 * index))
+        assertEquals(3000L, engine.modelBytes())
+        engine.removeModels()
+        assertEquals(0L, engine.modelBytes())
     }
 }

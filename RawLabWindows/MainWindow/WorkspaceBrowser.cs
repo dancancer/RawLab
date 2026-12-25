@@ -100,7 +100,7 @@ public partial class MainWindow
             documentController.CurrentEditRecord?.Edit is not { } edit ||
             canvasController.HslAcceptedSettings is not { } acceptedSettings ||
             canvasController.HslAcceptedWork?.Source?.SameFile(edit.Identity) != true ||
-            !edit.Settings.WithAsShotCalibration(documentController.Settings.AsShot).SameAs(acceptedSettings) ||
+            !edit.Settings.WithAsShotCalibration(documentController.Settings.AsShot).RendersSamePixels(acceptedSettings) ||
             edit.Look != CurrentLookIdentity() || PhotoPreviews() is not { } previews) return;
         _ = Cache();
         async Task Cache()

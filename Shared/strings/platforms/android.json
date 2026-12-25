@@ -6004,16 +6004,40 @@
       "source": "擦除",
       "types": []
     },
+    "mask_brush_erase_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。",
+      "types": []
+    },
     "mask_brush_flow": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "流量",
       "types": []
     },
+    "mask_brush_paint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绘制",
+      "types": []
+    },
     "mask_brush_size": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "大小",
+      "types": []
+    },
+    "mask_component_disable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "停用此组件",
+      "types": []
+    },
+    "mask_component_enable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用此组件",
       "types": []
     },
     "mask_components": {
@@ -6108,6 +6132,30 @@
         "d"
       ]
     },
+    "mask_layer_disable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "停用此图层的调整",
+      "types": []
+    },
+    "mask_layer_disabled_enable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用",
+      "types": []
+    },
+    "mask_layer_disabled_notice": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此图层已停用，调整不会生效。",
+      "types": []
+    },
+    "mask_layer_enable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用此图层的调整",
+      "types": []
+    },
     "mask_low_sat_strength": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -6156,6 +6204,12 @@
       "source": "不透明度",
       "types": []
     },
+    "mask_overlay_action": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示或隐藏蒙版区域",
+      "types": []
+    },
     "mask_overlay_toggle": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -6186,6 +6240,30 @@
       "source": "低端羽化",
       "types": []
     },
+    "mask_raster_brush_full": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动笔画已达上限。请先删除不需要的画笔组件。",
+      "types": []
+    },
+    "mask_raster_edit_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。",
+      "types": []
+    },
+    "mask_raster_edit_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动修改选区",
+      "types": []
+    },
+    "mask_raster_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘羽化",
+      "types": []
+    },
     "mask_rename": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -6196,12 +6274,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "旋转",
-      "types": []
-    },
-    "mask_show_hide": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "显示/隐藏",
       "types": []
     },
     "master_recipes": {
@@ -7824,6 +7896,34 @@
       "source": "本机导入副本缓存",
       "types": []
     },
+    "settings_subject_models": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "选择主体的识别模型",
+      "types": []
+    },
+    "settings_subject_models_confirm": {
+      "file": "strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "将释放约 {0}。下次选择主体时需要重新下载。",
+      "types": [
+        "s"
+      ]
+    },
+    "settings_subject_models_failed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "无法删除已下载的模型文件，请重试。",
+      "types": []
+    },
+    "settings_subject_models_remove": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "删除已下载模型",
+      "types": []
+    },
     "settings_tab_assistant": {
       "file": "strings.xml",
       "formats": [],
@@ -8212,6 +8312,284 @@
       "file": "strings.xml",
       "formats": [],
       "source": "强度",
+      "types": []
+    },
+    "subject_added": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已新建蒙版「主体」。",
+      "types": []
+    },
+    "subject_added_hidden": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已新建蒙版「主体」。「蒙版叠加」关着，所以照片上看不到变化。",
+      "types": []
+    },
+    "subject_box": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "框选范围",
+      "types": []
+    },
+    "subject_box_adjust": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "拖四角改大小，拖中间移动，在框外拖动重新画。",
+      "types": []
+    },
+    "subject_box_draw": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "在照片上拖一个框，把主体圈进去。只在框里找。",
+      "types": []
+    },
+    "subject_damaged_error": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下载的文件不完整，已删除。请重新下载。",
+      "types": []
+    },
+    "subject_detecting": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "正在识别主体…",
+      "types": []
+    },
+    "subject_download": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下载并选择",
+      "types": []
+    },
+    "subject_downloading": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d",
+        "%2$d"
+      ],
+      "source": "正在下载识别模型… {0} / {1} MB",
+      "types": [
+        "d",
+        "d"
+      ]
+    },
+    "subject_failed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选择主体失败，请重试。",
+      "types": []
+    },
+    "subject_failed_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "如果一直失败，请到「设置 → 存储与缓存」删除识别模型，再重新下载。",
+      "types": []
+    },
+    "subject_installing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "正在检查并安装识别模型…",
+      "types": []
+    },
+    "subject_layer_name": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "主体",
+      "types": []
+    },
+    "subject_lens_changed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "照片设置已变化，请重新选择主体。",
+      "types": []
+    },
+    "subject_level_action": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "识别档位：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "subject_level_balanced": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "均衡",
+      "types": []
+    },
+    "subject_level_balanced_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "稍慢一点，不容易漏掉小的主体。",
+      "types": []
+    },
+    "subject_level_detailed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "细致",
+      "types": []
+    },
+    "subject_level_detailed_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "最慢，边缘最细，占用内存最多。",
+      "types": []
+    },
+    "subject_level_downloaded": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已下载",
+      "types": []
+    },
+    "subject_level_fast": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "快速",
+      "types": []
+    },
+    "subject_level_fast_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "最快。很小的主体可能漏掉。",
+      "types": []
+    },
+    "subject_level_size": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "需下载 {0} MB",
+      "types": [
+        "d"
+      ]
+    },
+    "subject_memory": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "可用内存不够。请关掉一些应用后再试。",
+      "types": []
+    },
+    "subject_metered": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前网络可能按流量计费。",
+      "types": []
+    },
+    "subject_model_lower": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s",
+        "%3$d"
+      ],
+      "source": "这次无法使用「{0}」，可以改用「{1}」。要先下载它的识别模型，约 {2} MB，只需下载一次。",
+      "types": [
+        "s",
+        "s",
+        "d"
+      ]
+    },
+    "subject_model_needed": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$d"
+      ],
+      "source": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。",
+      "types": [
+        "s",
+        "d"
+      ]
+    },
+    "subject_net_error": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下载没有完成。请检查网络后再试。",
+      "types": []
+    },
+    "subject_none": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "没有找到明显的主体。",
+      "types": []
+    },
+    "subject_none_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "可以打开「框选范围」，把主体圈起来再试。",
+      "types": []
+    },
+    "subject_none_in_box": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。",
+      "types": []
+    },
+    "subject_none_in_box_finest": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "框里没有找到明显的主体。把框画大一点再试。",
+      "types": []
+    },
+    "subject_select": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选择主体",
+      "types": []
+    },
+    "subject_server_error": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暂时下载不到识别模型。请稍后再试，或更新 RawLab。",
+      "types": []
+    },
+    "subject_space_error": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "存储空间不够，需要约 {0} MB 可用空间。",
+      "types": [
+        "d"
+      ]
+    },
+    "subject_stack_full": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蒙版数据已达上限，请先删除不用的蒙版。",
+      "types": []
+    },
+    "subject_too_complex": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "主体轮廓太复杂，蒙版超出大小上限。",
+      "types": []
+    },
+    "subject_unsupported": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此设备不支持选择主体。",
+      "types": []
+    },
+    "subject_used_lower": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "「{0}」这次没能完成，已改用「{1}」。",
+      "types": [
+        "s",
+        "s"
+      ]
+    },
+    "subject_write_error": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "无法保存识别模型。请检查存储空间后再试。",
       "types": []
     },
     "switch_to_neutral_look": {
@@ -10008,6 +10386,14 @@
       "ja": "{0} 件の出力は確認が必要です",
       "zh-Hans": "{0} 项输出待核对"
     },
+    "「{0}」这次没能完成，已改用「{1}」。": {
+      "de": "„{0}“ konnte diesmal nicht abgeschlossen werden. Stattdessen wurde „{1}“ verwendet.",
+      "en": "“{0}” couldn’t finish this time, so “{1}” was used instead.",
+      "es": "«{0}» no pudo completarse esta vez; se usó «{1}» en su lugar.",
+      "fr": "« {0} » n’a pas pu aboutir cette fois ; « {1} » a été utilisé à la place.",
+      "ja": "今回は「{0}」で完了できなかったため、「{1}」を使いました。",
+      "zh-Hans": "「{0}」这次没能完成，已改用「{1}」。"
+    },
     "上次保存结果不确定，请先核对图库或输出目录。": {
       "de": "Das Ergebnis des letzten Speichervorgangs ist ungewiss. Prüfen Sie zuerst die Galerie oder das Ausgabeverzeichnis.",
       "en": "The previous save result is uncertain. Check the gallery or output directory first.",
@@ -10015,6 +10401,30 @@
       "fr": "Le résultat du dernier enregistrement est incertain. Vérifiez d'abord la galerie ou le dossier de sortie.",
       "ja": "前回の保存結果を確認できません。先にギャラリーまたは出力フォルダを確認してください。",
       "zh-Hans": "上次保存结果不确定，请先核对图库或输出目录。"
+    },
+    "下载并选择": {
+      "de": "Laden und auswählen",
+      "en": "Download and Select",
+      "es": "Descargar y seleccionar",
+      "fr": "Télécharger et sélectionner",
+      "ja": "ダウンロードして選択",
+      "zh-Hans": "下载并选择"
+    },
+    "下载没有完成。请检查网络后再试。": {
+      "de": "Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+      "en": "The download didn’t finish. Check your connection and try again.",
+      "es": "La descarga no se completó. Comprueba la conexión e inténtalo de nuevo.",
+      "fr": "Le téléchargement n’a pas abouti. Vérifiez votre connexion et réessayez.",
+      "ja": "ダウンロードが完了しませんでした。接続を確認して、もう一度お試しください。",
+      "zh-Hans": "下载没有完成。请检查网络后再试。"
+    },
+    "下载的文件不完整，已删除。请重新下载。": {
+      "de": "Die geladene Datei war unvollständig und wurde gelöscht. Laden Sie sie erneut.",
+      "en": "The downloaded file was incomplete and has been removed. Download it again.",
+      "es": "El archivo descargado estaba incompleto y se ha eliminado. Descárgalo de nuevo.",
+      "fr": "Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau.",
+      "ja": "ダウンロードしたファイルが不完全だったため、削除しました。もう一度ダウンロードしてください。",
+      "zh-Hans": "下载的文件不完整，已删除。请重新下载。"
     },
     "不可用": {
       "de": "Nicht verfügbar",
@@ -10063,6 +10473,14 @@
       "fr": "Dans le dossier système Pictures, par exemple RawLab/Camera",
       "ja": "システムのPicturesフォルダ内（例：RawLab/Camera）",
       "zh-Hans": "位于系统图片目录内，例如 RawLab/Camera"
+    },
+    "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。": {
+      "de": "Für „{0}“ muss einmalig ein Modell geladen werden (ca. {1} MB).",
+      "en": "“{0}” needs a one-time model download of about {1} MB.",
+      "es": "«{0}» requiere descargar un modelo una sola vez (unos {1} MB).",
+      "fr": "« {0} » nécessite le téléchargement unique d’un modèle d’environ {1} Mo.",
+      "ja": "「{0}」を使うには、検出モデルのダウンロードが必要です（約 {1} MB、初回のみ）。",
+      "zh-Hans": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。"
     },
     "保存到文件": {
       "de": "In Datei speichern",
@@ -10248,6 +10666,14 @@
       "ja": "選択を解除",
       "zh-Hans": "取消选择"
     },
+    "可以打开「框选范围」，把主体圈起来再试。": {
+      "de": "Schalten Sie „Auf Rahmen begrenzen“ ein, ziehen Sie einen Rahmen um das Motiv und versuchen Sie es erneut.",
+      "en": "Turn on Limit to Box, draw a box around the subject, and try again.",
+      "es": "Activa «Limitar a un recuadro», dibuja un recuadro alrededor del sujeto e inténtalo de nuevo.",
+      "fr": "Activez « Limiter à un cadre », tracez un cadre autour du sujet et réessayez.",
+      "ja": "「枠内のみ検出」をオンにして、被写体を枠で囲んでからもう一度お試しください。",
+      "zh-Hans": "可以打开「框选范围」，把主体圈起来再试。"
+    },
     "可以拍摄": {
       "de": "Aufnahmebereit",
       "en": "Ready to shoot",
@@ -10255,6 +10681,14 @@
       "fr": "Prêt à prendre des photos",
       "ja": "撮影できます",
       "zh-Hans": "可以拍摄"
+    },
+    "可用内存不够。请关掉一些应用后再试。": {
+      "de": "Es ist nicht genügend Arbeitsspeicher frei. Schließen Sie einige Apps und versuchen Sie es erneut.",
+      "en": "There isn’t enough free memory. Close some apps and try again.",
+      "es": "No hay suficiente memoria libre. Cierra algunas aplicaciones e inténtalo de nuevo.",
+      "fr": "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.",
+      "ja": "空きメモリが不足しています。ほかのアプリをいくつか終了してから、もう一度お試しください。",
+      "zh-Hans": "可用内存不够。请关掉一些应用后再试。"
     },
     "向上移动裁切": {
       "de": "Zuschnitt nach oben",
@@ -10312,6 +10746,14 @@
       "ja": "スマートフォンで構図を確認して1枚ずつ撮影し、カメラカード内のRAWとJPEGのオリジナルを自動保存します。",
       "zh-Hans": "在手机上取景、单拍，自动保存相机卡内的 RAW 和 JPEG 原件。"
     },
+    "在照片上拖一个框，把主体圈进去。只在框里找。": {
+      "de": "Ziehen Sie auf dem Foto einen Rahmen um das Motiv. Gesucht wird nur darin.",
+      "en": "Drag a box around the subject on the photo. Only the area inside is searched.",
+      "es": "Dibuja un recuadro alrededor del sujeto en la foto. Solo se busca dentro.",
+      "fr": "Tracez un cadre autour du sujet sur la photo. La recherche se limite à ce cadre.",
+      "ja": "写真の上をドラッグして、被写体を枠で囲んでください。枠の中だけを検出します。",
+      "zh-Hans": "在照片上拖一个框，把主体圈进去。只在框里找。"
+    },
     "在相册中查看": {
       "de": "In der Galerie ansehen",
       "en": "View in gallery",
@@ -10319,6 +10761,14 @@
       "fr": "Afficher dans la galerie",
       "ja": "ギャラリーで表示",
       "zh-Hans": "在相册中查看"
+    },
+    "均衡": {
+      "de": "Ausgewogen",
+      "en": "Balanced",
+      "es": "Equilibrado",
+      "fr": "Équilibré",
+      "ja": "バランス",
+      "zh-Hans": "均衡"
     },
     "处理失败，请重试或选择其他照片。": {
       "de": "Verarbeitung fehlgeschlagen. Versuchen Sie es erneut oder wählen Sie ein anderes Foto.",
@@ -10360,6 +10810,14 @@
       "ja": "ルックライブラリを読み込めません。後でもう一度試すか、壊れたルック記録を削除してください。",
       "zh-Hans": "外观库读取失败，请稍后重试或删除损坏的外观记录。"
     },
+    "如果一直失败，请到「设置 → 存储与缓存」删除识别模型，再重新下载。": {
+      "de": "Wenn das wiederholt passiert, löschen Sie die Modelle unter „Einstellungen → Speicher & Cache“ und laden Sie sie erneut.",
+      "en": "If this keeps happening, remove the models in Settings → Storage & Cache and download them again.",
+      "es": "Si sigue ocurriendo, elimina los modelos en «Ajustes → Almacenamiento y caché» y vuelve a descargarlos.",
+      "fr": "Si cela se reproduit, supprimez les modèles dans « Réglages → Stockage et cache », puis téléchargez-les à nouveau.",
+      "ja": "何度も失敗する場合は、「設定 → ストレージとキャッシュ」で検出モデルを削除してから、もう一度ダウンロードしてください。",
+      "zh-Hans": "如果一直失败，请到「设置 → 存储与缓存」删除识别模型，再重新下载。"
+    },
     "存储": {
       "de": "Speicher",
       "en": "Storage",
@@ -10367,6 +10825,14 @@
       "fr": "Stockage",
       "ja": "ストレージ",
       "zh-Hans": "存储"
+    },
+    "存储空间不够，需要约 {0} MB 可用空间。": {
+      "de": "Nicht genügend Speicherplatz. Es müssen etwa {0} MB frei sein.",
+      "en": "Not enough storage. About {0} MB must be free.",
+      "es": "No hay suficiente espacio. Debe haber unos {0} MB libres.",
+      "fr": "Espace de stockage insuffisant. Environ {0} Mo doivent être libres.",
+      "ja": "空き容量が不足しています。約 {0} MB の空きが必要です。",
+      "zh-Hans": "存储空间不够，需要约 {0} MB 可用空间。"
     },
     "存储空间不足，无法导入照片。": {
       "de": "Es ist nicht genügend Speicherplatz vorhanden, um das Foto zu importieren.",
@@ -10456,6 +10922,14 @@
       "ja": "書き出したカメラ原本の取り込み記録（{0} 個のファイル、{1}）を削除します。ギャラリーの写真は影響を受けません。",
       "zh-Hans": "将移除已导出原件的导入记录（共 {0} 个文件，占用 {1}），相册中的照片不受影响。"
     },
+    "将释放约 {0}。下次选择主体时需要重新下载。": {
+      "de": "Dadurch werden etwa {0} frei. Zum Auswählen eines Motivs müssen die Modelle erneut geladen werden.",
+      "en": "This frees about {0}. You’ll need to download the models again to select a subject.",
+      "es": "Se liberarán unos {0}. Tendrás que volver a descargar los modelos para seleccionar un sujeto.",
+      "fr": "Environ {0} seront libérés. Il faudra télécharger à nouveau les modèles pour sélectionner un sujet.",
+      "ja": "約 {0} の空き容量が増えます。次に被写体を選択するときは、モデルをもう一度ダウンロードする必要があります。",
+      "zh-Hans": "将释放约 {0}。下次选择主体时需要重新下载。"
+    },
     "展开": {
       "de": "Ausklappen",
       "en": "Expand",
@@ -10463,6 +10937,14 @@
       "fr": "Développer",
       "ja": "展開",
       "zh-Hans": "展开"
+    },
+    "已下载": {
+      "de": "Geladen",
+      "en": "Downloaded",
+      "es": "Descargado",
+      "fr": "Téléchargé",
+      "ja": "ダウンロード済み",
+      "zh-Hans": "已下载"
     },
     "已保存 {0} / {1} 张": {
       "de": "{0} / {1} Fotos gespeichert",
@@ -10520,6 +11002,22 @@
       "ja": "出力を確認済み",
       "zh-Hans": "已找到输出"
     },
+    "已新建蒙版「主体」。": {
+      "de": "Die Maske „Motiv“ wurde hinzugefügt.",
+      "en": "The mask “Subject” was added.",
+      "es": "Se ha añadido la máscara «Sujeto».",
+      "fr": "Le masque « Sujet » a été ajouté.",
+      "ja": "マスク「被写体」を追加しました。",
+      "zh-Hans": "已新建蒙版「主体」。"
+    },
+    "已新建蒙版「主体」。「蒙版叠加」关着，所以照片上看不到变化。": {
+      "de": "Die Maske „Motiv“ wurde hinzugefügt. „Maskenüberlagerung“ ist aus, daher sieht das Foto unverändert aus.",
+      "en": "The mask “Subject” was added. Mask Overlay is off, so the photo looks unchanged.",
+      "es": "Se ha añadido la máscara «Sujeto». «Superposición de máscara» está desactivada, por eso la foto se ve igual.",
+      "fr": "Le masque « Sujet » a été ajouté. « Incrustation du masque » est désactivé, la photo semble donc inchangée.",
+      "ja": "マスク「被写体」を追加しました。「マスクオーバーレイ」がオフのため、写真の見た目は変わりません。",
+      "zh-Hans": "已新建蒙版「主体」。「蒙版叠加」关着，所以照片上看不到变化。"
+    },
     "已连接": {
       "de": "Verbunden",
       "en": "Connected",
@@ -10576,6 +11074,14 @@
       "ja": "強度 {0} · サイズ {1} · 粗さ {2}",
       "zh-Hans": "强度 {0} · 大小 {1} · 粗糙度 {2}"
     },
+    "当前网络可能按流量计费。": {
+      "de": "In diesem Netzwerk können Kosten für die Datennutzung anfallen.",
+      "en": "This network may charge for data.",
+      "es": "Es posible que esta red cobre por los datos.",
+      "fr": "Ce réseau peut facturer les données utilisées.",
+      "ja": "このネットワークではデータ通信料がかかる場合があります。",
+      "zh-Hans": "当前网络可能按流量计费。"
+    },
     "待接收照片较多，已暂停拍摄。重新连接后继续接收。": {
       "de": "Es warten zu viele Fotos auf den Empfang. Die Aufnahme wurde pausiert. Verbinden Sie sich erneut, um den Empfang fortzusetzen.",
       "en": "There are too many photos waiting to be received, so shooting has been paused. Reconnect to continue receiving.",
@@ -10591,6 +11097,14 @@
       "fr": "Vérification requise",
       "ja": "確認待ち",
       "zh-Hans": "待核对"
+    },
+    "快速": {
+      "de": "Schnell",
+      "en": "Fast",
+      "es": "Rápido",
+      "fr": "Rapide",
+      "ja": "高速",
+      "zh-Hans": "快速"
     },
     "恢复 {0} 的联机": {
       "de": "Tethering mit {0} fortsetzen",
@@ -10631,6 +11145,14 @@
       "fr": "Mode de prise de vue",
       "ja": "撮影モード",
       "zh-Hans": "拍摄模式"
+    },
+    "拖四角改大小，拖中间移动，在框外拖动重新画。": {
+      "de": "Ecke ziehen: Größe ändern. Innen ziehen: verschieben. Außerhalb ziehen: neuen Rahmen zeichnen.",
+      "en": "Drag a corner to resize, inside to move, or outside to draw a new box.",
+      "es": "Arrastra una esquina para cambiar el tamaño, el interior para mover o fuera para dibujar otro recuadro.",
+      "fr": "Faites glisser un coin pour redimensionner, l’intérieur pour déplacer ou l’extérieur pour tracer un nouveau cadre.",
+      "ja": "角をドラッグするとサイズ変更、内側で移動、枠の外で新しい枠を描けます。",
+      "zh-Hans": "拖四角改大小，拖中间移动，在框外拖动重新画。"
     },
     "按拍摄日期": {
       "de": "Nach Aufnahmedatum",
@@ -10719,6 +11241,14 @@
       "fr": "Impossible d’enregistrer la tâche d’export. Vérifiez l’espace disponible et réessayez.",
       "ja": "書き出しタスクを保存できません。空き容量を確認して再試行してください。",
       "zh-Hans": "无法保存导出任务，请检查存储空间后重试。"
+    },
+    "无法保存识别模型。请检查存储空间后再试。": {
+      "de": "Das Modell konnte nicht gespeichert werden. Prüfen Sie den Speicherplatz und versuchen Sie es erneut.",
+      "en": "The model couldn’t be saved. Check your storage and try again.",
+      "es": "No se pudo guardar el modelo. Comprueba el espacio de almacenamiento e inténtalo de nuevo.",
+      "fr": "Impossible d’enregistrer le modèle. Vérifiez l’espace de stockage et réessayez.",
+      "ja": "検出モデルを保存できませんでした。空き容量を確認して、もう一度お試しください。",
+      "zh-Hans": "无法保存识别模型。请检查存储空间后再试。"
     },
     "无法写入输出目录：{0}": {
       "de": "Ausgabeverzeichnis konnte nicht beschrieben werden: {0}",
@@ -10816,6 +11346,14 @@
       "ja": "{0} 枚の写真を表示",
       "zh-Hans": "显示 {0} 张照片"
     },
+    "显示或隐藏蒙版区域": {
+      "de": "Maskenbereich ein- oder ausblenden",
+      "en": "Show or hide the mask area",
+      "es": "Mostrar u ocultar la zona de la máscara",
+      "fr": "Afficher ou masquer la zone du masque",
+      "ja": "マスク範囲を表示または非表示",
+      "zh-Hans": "显示或隐藏蒙版区域"
+    },
     "显示照片信息": {
       "de": "Fotoinformationen anzeigen",
       "en": "Show photo info",
@@ -10840,6 +11378,14 @@
       "ja": "通常",
       "zh-Hans": "普通"
     },
+    "暂时下载不到识别模型。请稍后再试，或更新 RawLab。": {
+      "de": "Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab.",
+      "en": "The model isn’t available right now. Try again later or update RawLab.",
+      "es": "El modelo no está disponible en este momento. Inténtalo más tarde o actualiza RawLab.",
+      "fr": "Le modèle n’est pas disponible pour le moment. Réessayez plus tard ou mettez RawLab à jour.",
+      "ja": "現在、検出モデルをダウンロードできません。しばらくしてからもう一度試すか、RawLab を更新してください。",
+      "zh-Hans": "暂时下载不到识别模型。请稍后再试，或更新 RawLab。"
+    },
     "暂时无法显示预览": {
       "de": "Vorschau vorübergehend nicht verfügbar",
       "en": "Preview temporarily unavailable",
@@ -10855,6 +11401,22 @@
       "fr": "Exposition {0} EV",
       "ja": "露出 {0} EV",
       "zh-Hans": "曝光 {0} EV"
+    },
+    "最快。很小的主体可能漏掉。": {
+      "de": "Am schnellsten. Sehr kleine Motive werden eventuell übersehen.",
+      "en": "Fastest. Very small subjects may be missed.",
+      "es": "El más rápido. Los sujetos muy pequeños pueden pasarse por alto.",
+      "fr": "Le plus rapide. De très petits sujets peuvent être manqués.",
+      "ja": "最も高速です。とても小さな被写体は見落とすことがあります。",
+      "zh-Hans": "最快。很小的主体可能漏掉。"
+    },
+    "最慢，边缘最细，占用内存最多。": {
+      "de": "Am langsamsten, mit den feinsten Kanten. Benötigt am meisten Arbeitsspeicher.",
+      "en": "Slowest, with the finest edges. Uses the most memory.",
+      "es": "El más lento, con los bordes más finos. Usa más memoria.",
+      "fr": "Le plus lent, avec les contours les plus fins. Utilise le plus de mémoire.",
+      "ja": "最も時間がかかりますが、輪郭が最も細かくなります。メモリの使用量も最大です。",
+      "zh-Hans": "最慢，边缘最细，占用内存最多。"
     },
     "有 {0} 条无法读取的导入记录。": {
       "de": "{0} Importdatensätze konnten nicht gelesen werden.",
@@ -10936,6 +11498,38 @@
       "ja": "読み込み済みを表示",
       "zh-Hans": "查看已导入"
     },
+    "框选范围": {
+      "de": "Auf Rahmen begrenzen",
+      "en": "Limit to Box",
+      "es": "Limitar a un recuadro",
+      "fr": "Limiter à un cadre",
+      "ja": "枠内のみ検出",
+      "zh-Hans": "框选范围"
+    },
+    "框里没有找到明显的主体。把框画大一点再试。": {
+      "de": "Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen und versuchen Sie es erneut.",
+      "en": "No clear subject was found in the box. Draw a larger box and try again.",
+      "es": "No se encontró un sujeto claro en el recuadro. Dibuja uno más grande e inténtalo de nuevo.",
+      "fr": "Aucun sujet net n’a été trouvé dans le cadre. Tracez un cadre plus grand et réessayez.",
+      "ja": "枠の中にはっきりした被写体が見つかりませんでした。枠を大きくして、もう一度お試しください。",
+      "zh-Hans": "框里没有找到明显的主体。把框画大一点再试。"
+    },
+    "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。": {
+      "de": "Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen oder wählen Sie eine höhere Detailstufe.",
+      "en": "No clear subject was found in the box. Draw a larger box or choose a more detailed level.",
+      "es": "No se encontró un sujeto claro en el recuadro. Dibuja uno más grande o elige un nivel más detallado.",
+      "fr": "Aucun sujet net n’a été trouvé dans le cadre. Tracez un cadre plus grand ou choisissez un niveau plus détaillé.",
+      "ja": "枠の中にはっきりした被写体が見つかりませんでした。枠を大きくするか、より細かい設定を選んでください。",
+      "zh-Hans": "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。"
+    },
+    "正在下载识别模型… {0} / {1} MB": {
+      "de": "Modell wird geladen … {0} / {1} MB",
+      "en": "Downloading model… {0} / {1} MB",
+      "es": "Descargando el modelo… {0} / {1} MB",
+      "fr": "Téléchargement du modèle… {0} / {1} Mo",
+      "ja": "検出モデルをダウンロード中… {0} / {1} MB",
+      "zh-Hans": "正在下载识别模型… {0} / {1} MB"
+    },
     "正在准备": {
       "de": "Wird vorbereitet",
       "en": "Preparing",
@@ -10959,6 +11553,14 @@
       "fr": "Importation de {0}",
       "ja": "{0} を読み込み中",
       "zh-Hans": "正在导入 {0}"
+    },
+    "正在检查并安装识别模型…": {
+      "de": "Modell wird geprüft und installiert …",
+      "en": "Checking and installing the model…",
+      "es": "Comprobando e instalando el modelo…",
+      "fr": "Vérification et installation du modèle…",
+      "ja": "検出モデルを確認してインストール中…",
+      "zh-Hans": "正在检查并安装识别模型…"
     },
     "正在结束上次连接…": {
       "de": "Vorherige Verbindung wird beendet …",
@@ -11256,6 +11858,14 @@
       "ja": "このページを離れるとテザー撮影を一時停止します。保存済みの写真には影響しません。",
       "zh-Hans": "离开此页面会暂停联机，已保存照片不受影响。"
     },
+    "稍慢一点，不容易漏掉小的主体。": {
+      "de": "Etwas langsamer. Kleine Motive werden seltener übersehen.",
+      "en": "A little slower. Less likely to miss small subjects.",
+      "es": "Un poco más lento. Es menos probable que se escapen sujetos pequeños.",
+      "fr": "Un peu plus lent. Les petits sujets sont moins souvent manqués.",
+      "ja": "少し時間がかかりますが、小さな被写体を見落としにくくなります。",
+      "zh-Hans": "稍慢一点，不容易漏掉小的主体。"
+    },
     "等待导入": {
       "de": "Warten auf Import",
       "en": "Waiting to import",
@@ -11271,6 +11881,14 @@
       "fr": "Paramètres système",
       "ja": "システム設定",
       "zh-Hans": "系统设置"
+    },
+    "细致": {
+      "de": "Detailliert",
+      "en": "Detailed",
+      "es": "Detallado",
+      "fr": "Détaillé",
+      "ja": "高精細",
+      "zh-Hans": "细致"
     },
     "统一目录": {
       "de": "Ein Ordner",
@@ -11384,6 +12002,14 @@
       "ja": "表示オプション",
       "zh-Hans": "视图选项"
     },
+    "识别档位：{0}": {
+      "de": "Detailstufe: {0}",
+      "en": "Detail level: {0}",
+      "es": "Nivel de detalle: {0}",
+      "fr": "Niveau de détail : {0}",
+      "ja": "検出の細かさ：{0}",
+      "zh-Hans": "识别档位：{0}"
+    },
     "请允许位置和附近设备权限，再查找相机。": {
       "de": "Erlauben Sie die Berechtigungen für Standort und Geräte in der Nähe und suchen Sie dann nach der Kamera.",
       "en": "Allow location and nearby devices permissions, then search for the camera.",
@@ -11440,6 +12066,14 @@
       "ja": "出力の保存に失敗しました: {0}",
       "zh-Hans": "输出存储失败：{0}"
     },
+    "这次无法使用「{0}」，可以改用「{1}」。要先下载它的识别模型，约 {2} MB，只需下载一次。": {
+      "de": "„{0}“ ist diesmal nicht möglich. Stattdessen können Sie „{1}“ verwenden. Dafür muss einmalig ein Modell geladen werden (ca. {2} MB).",
+      "en": "“{0}” can’t be used this time. You can use “{1}” instead, with a one-time model download of about {2} MB.",
+      "es": "Esta vez no se puede usar «{0}». Puedes usar «{1}» en su lugar tras descargar su modelo una sola vez (unos {2} MB).",
+      "fr": "« {0} » n’est pas utilisable cette fois. Vous pouvez utiliser « {1} » à la place, après le téléchargement unique d’un modèle d’environ {2} Mo.",
+      "ja": "今回は「{0}」を使えません。代わりに「{1}」を使えます。検出モデルのダウンロードが必要です（約 {2} MB、初回のみ）。",
+      "zh-Hans": "这次无法使用「{0}」，可以改用「{1}」。要先下载它的识别模型，约 {2} MB，只需下载一次。"
+    },
     "连接 ZV-E10": {
       "de": "ZV-E10 verbinden",
       "en": "Connect ZV-E10",
@@ -11455,6 +12089,14 @@
       "fr": "Connecter l’appareil photo",
       "ja": "カメラに接続",
       "zh-Hans": "连接相机"
+    },
+    "选择主体的识别模型": {
+      "de": "Modelle für „Motiv auswählen“",
+      "en": "Select Subject Models",
+      "es": "Modelos para «Seleccionar sujeto»",
+      "fr": "Modèles pour « Sélectionner le sujet »",
+      "ja": "「被写体を選択」のモデル",
+      "zh-Hans": "选择主体的识别模型"
     },
     "选择可供 RawLab 浏览的照片。也可以从文件导入 JPEG、PNG 或 RAW。": {
       "de": "Wählen Sie Fotos aus, die RawLab durchsuchen darf. JPEG-, PNG- oder RAW-Dateien können auch aus Dateien importiert werden.",
@@ -11607,6 +12249,14 @@
       "fr": "Masquer le masque de netteté",
       "ja": "シャープマスクを隠す",
       "zh-Hans": "隐藏锐化蒙版"
+    },
+    "需下载 {0} MB": {
+      "de": "{0} MB Download",
+      "en": "{0} MB download",
+      "es": "Descarga de {0} MB",
+      "fr": "{0} Mo à télécharger",
+      "ja": "{0} MB のダウンロードが必要",
+      "zh-Hans": "需下载 {0} MB"
     },
     "预览锐化蒙版": {
       "de": "Schärfungsmaske anzeigen",

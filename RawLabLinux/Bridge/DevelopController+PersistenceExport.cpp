@@ -560,12 +560,16 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     job.ai = ai_->sessionConfig();
     worker_->enqueueRender(std::move(job));
+    if (localTools_) localTools_->noteRenderScheduled();
 
     if (effectiveInteractive) {
         settleTimer_.start();
     } else {
         settleTimer_.stop();
+        settlingEpoch_ = paramEpoch_;
     }
+    renderIndicatorTimer_.stop();
+    updateRenderIndicator();
 }
 
 void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame) {
@@ -590,8 +594,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         if (frame->compareToken != 0u && frame->compareToken != neutralCompareToken_) return;
         neutralFrame_ = frame;
         neutralComparePending_ = false;
-        // AI 没就绪时不会再有编辑后的画面来结束忙碌状态。
-        if (settledEpoch_ == paramEpoch_ || ai_->previewBlocked()) setBusy(false);
+        // 编辑后的画面还会来时，由它来结束忙碌状态。
+        if (settlingEpoch_ != paramEpoch_ && !settleTimer_.isActive()) setBusy(false);
         if (comparingBefore_) {
             if (viewport_) viewport_->submitFrame(neutralFrame_, true);
             syncHistogramFromFrame(neutralFrame_);
@@ -659,6 +663,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     const bool justSettled = !frame->interactive && frame->paramEpoch == paramEpoch_;
     if (justSettled) {
         settledEpoch_ = frame->paramEpoch;
+        settlingEpoch_ = 0u;
         if (!neutralComparePending_) setBusy(false);
     }
 
@@ -709,6 +714,7 @@ void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpo
     if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) {
         return;
     }
+    settlingEpoch_ = 0u;
     neutralComparePending_ = false;
     setBusy(false);
     if (!message.isEmpty()) {
@@ -724,6 +730,7 @@ void DevelopController::handleWorkerAiFailure(
     const QString& message
 ) {
     if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) return;
+    settlingEpoch_ = 0u;
     neutralComparePending_ = false;
     setBusy(false);
     ai_->onRenderFailure(notReady, message);
@@ -733,6 +740,24 @@ void DevelopController::setBusy(bool value) {
     if (value == busy_) return;
     busy_ = value;
     emit busyChanged();
+    updateRenderIndicator();
+}
+
+// 状态栏的“正在显影…”。只管提示，真实忙碌状态始终是 busy_：连续操作期间不提示，
+// 普通重渲染满 350 毫秒才提示；打开照片和更换处理版本（atOnce）立即提示。
+void DevelopController::updateRenderIndicator(bool atOnce) {
+    const bool opening = settledEpoch_ == 0u;
+    const bool interacting = history_.gestureActive() || settleTimer_.isActive();
+    const bool allowed = busy_ && (opening || !interacting);
+    const bool visible = allowed && (renderIndicatorVisible_ || opening || atOnce);
+    if (!allowed || visible) {
+        renderIndicatorTimer_.stop();
+    } else if (!renderIndicatorTimer_.isActive()) {
+        renderIndicatorTimer_.start();
+    }
+    if (visible == renderIndicatorVisible_) return;
+    renderIndicatorVisible_ = visible;
+    emit renderIndicatorChanged();
 }
 
 void DevelopController::setErrorMessage(const QString& message) {

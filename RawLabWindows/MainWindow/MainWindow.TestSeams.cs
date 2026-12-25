@@ -161,6 +161,7 @@ public partial class MainWindow
     internal Task<bool> FlushSaveEditsForTestsAsync() => FlushSaveEditsAsync();
     internal bool HasPendingBackgroundSave => documentController.HasPendingBackgroundSave;
     internal void ScheduleForTests(bool initialPreview = false, bool viewportOnly = false) => Schedule(initialPreview, viewportOnly);
+    internal void ApplyMaskStackEditForTests(LocalMaskStackSettings next, bool commit) => ApplyMaskStackEdit(next, commit);
     internal void RefreshControlsForTests() => RefreshControls();
     internal void RefreshWorkspaceForTests() => RefreshWorkspace();
     internal void RefreshCopyLabelsForTests() => RefreshCopyLabels();

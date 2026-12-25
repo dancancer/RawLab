@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +48,21 @@ class SubjectMaskEngine internal constructor(
     suspend fun isSupported(): Boolean = withContext(Dispatchers.IO) { native.available() }
 
     fun model(level: SubjectLevel): AiModelStore = stores[level.ordinal]
+
+    /** 所有档位的模型一共占用的空间，没有时为 0。 */
+    suspend fun modelBytes(): Long = withContext(Dispatchers.IO) { stores.sumOf(AiModelStore::usedBytes) }
+
+    /** 删除所有档位的模型。正在下载的那一档要等下载结束；不检查是否正在识别，由调用方避开。 */
+    suspend fun removeModels() = stores.forEach { it.remove() }
+
+    /** 补做上次升级没做完的清理，不联网。清不掉只是多占空间，不影响识别。 */
+    suspend fun finishUpgrades() = stores.forEach {
+        try {
+            it.finishUpgrade()
+        } catch (error: IOException) {
+            Log.w("RawLabSubjectMask", "Unable to remove an old model", error)
+        }
+    }
 
     /**
      * [picture] 是蒙版坐标系里的 sRGB 图（镜头校正之后，裁剪旋转透视之前），`ARGB_8888`，长边不超过 [MAX_LONG_EDGE]。

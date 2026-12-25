@@ -71,7 +71,7 @@ bool subjectGpuAvailable() noexcept {
         const OrtApiBase* runtime = OrtGetApiBase();
         if (!runtime || !runtime->GetApi(ORT_API_VERSION)) return false;
         const auto devices = probeVulkanDevices();
-        return std::any_of(devices.begin(), devices.end(), [](const auto& device) { return device.hardware; });
+        return std::any_of(devices.begin(), devices.end(), canRunSubjectModel);
 #else
         return linuxAiHardwareAvailable();
 #endif

@@ -4,6 +4,13 @@
 #include "base/gpu_software_filter.h"
 
 namespace sony2fuji::ai {
+bool canRunSubjectModel(const LinuxVulkanDeviceInfo& device) noexcept {
+    // 华为 Maleoon 报告支持，但会算错 16 位数，运行库因此不在它上面启用（Dawn 的 PhysicalDeviceVk.cpp）。
+    const uint32_t family = device.deviceId >> 28;
+    const bool maleoon = device.vendorId == 0x19e5u && (family == 1u || family == 2u);
+    return device.hardware && device.shaderFloat16 && !maleoon;
+}
+
 SubjectRunStatus classifySubjectError(const std::string& message) {
     if (isLinuxAiOutOfMemoryMessage(message) || isDirectMLOutOfMemoryMessage(message))
         return SubjectRunStatus::OutOfMemory;

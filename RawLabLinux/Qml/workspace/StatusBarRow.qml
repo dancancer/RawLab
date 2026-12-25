@@ -45,7 +45,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
 
             Rectangle {
-                visible: root.controller.busy
+                visible: root.controller.renderIndicatorVisible
                 width: 6
                 height: 6
                 radius: 3
@@ -54,10 +54,10 @@ Rectangle {
             }
 
             Text {
-                text: root.controller.busy
+                text: root.controller.renderIndicatorVisible
                       ? root.controller.trKey("正在显影…")
                       : root.controller.trKey("就绪")
-                color: root.controller.busy ? "#f2ce48" : "#eeeef2"
+                color: root.controller.renderIndicatorVisible ? "#f2ce48" : "#eeeef2"
                 font.pixelSize: 12
                 font.weight: Font.Medium
                 verticalAlignment: Text.AlignVCenter

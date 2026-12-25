@@ -5,6 +5,7 @@
 #include "codecs/raw/preview_exposure.h"
 #include "domain/recipe/render_params.h"
 #include "codecs/raw/white_balance.h"
+#include "sony2fuji/color_converter.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
 
@@ -29,7 +30,19 @@ struct PipelineRawCache {
         float tint = 0.0f;
     };
 
+    // 会话里没有整幅 RAW 时，画蒙版区域要自己解码；缩小后的结果留下来，下一次不用再解码。
+    struct MaskOverlayReduced {
+        std::string key;
+        ImageData image;
+        ColorConverter::Matrix3x3 toSrgb{};
+        int canvasWidth = 0;
+        int canvasHeight = 0;
+        float focal35mm = 0.0f;
+    };
+
     PageAlignedRgbBuffer rawCache{};
+    MaskOverlayReduced maskOverlayReduced{};
+    std::pair<uint32_t, uint32_t> maskOverlayExactSize{};  // 最近一次停下来画的区域有多大
     std::pair<int, int> rawNativeSize{};
     std::string rawKey;
     std::string probedHeaderKey;
@@ -82,6 +95,13 @@ struct PipelineRawCache {
     uint64_t focusLensDbRevision = 0;
     LensCorrectionOptions focusLensOptions{};
     std::shared_ptr<const LensCorrectionTransform> focusLensTransform;
+
+    void rememberNativeSize(const std::string& baseSourceKey, X3fMode x3fMode, int width, int height) {
+        probedHeaderKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(x3fMode));
+        probedHeaderResult = ProbeSizeResult::Probed;
+        probedHeaderWidth = static_cast<uint32_t>(width);
+        probedHeaderHeight = static_cast<uint32_t>(height);
+    }
 
     void resetFocusLensCache() noexcept {
         focusLensKeyFile.clear();

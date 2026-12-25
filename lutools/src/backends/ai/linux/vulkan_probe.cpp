@@ -1,5 +1,6 @@
 #include "backends/ai/linux/linux_ai_device.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -19,6 +20,9 @@ constexpr const char* kVulkanLibrary = "libvulkan.so.1";
 constexpr uint32_t kVkApiVersion1_1 = (1u << 22) | (1u << 12);
 constexpr uint32_t kVkStructureTypeApplicationInfo = 0u;
 constexpr uint32_t kVkStructureTypeInstanceCreateInfo = 1u;
+constexpr uint32_t kVkStructureTypePhysicalDeviceFeatures2 = 1000059000u;
+constexpr uint32_t kVkStructureTypePhysicalDeviceShaderFloat16Int8Features = 1000082000u;
+constexpr uint32_t kVkStructureTypePhysicalDevice16BitStorageFeatures = 1000083000u;
 constexpr uint32_t kVkPhysicalDeviceTypeIntegratedGpu = 1u;
 constexpr uint32_t kVkPhysicalDeviceTypeDiscreteGpu = 2u;
 
@@ -54,6 +58,43 @@ struct alignas(8) VkPhysicalDevicePropertiesMinimal {
     uint8_t tailPadding[2048];  // Generous padding covering VkPhysicalDeviceLimits + SparseProperties.
 };
 
+struct VkFloat16Int8FeaturesMinimal {
+    uint32_t sType;
+    void* pNext;
+    uint32_t shaderFloat16;
+    uint32_t shaderInt8;
+};
+
+struct Vk16BitStorageFeaturesMinimal {
+    uint32_t sType;
+    void* pNext;
+    uint32_t storageBuffer16BitAccess;
+    uint32_t otherFeatures[3];
+};
+
+struct VkPhysicalDeviceFeatures2Minimal {
+    uint32_t sType;
+    void* pNext;
+    uint32_t features[55];  // VkPhysicalDeviceFeatures
+};
+constexpr size_t kShaderInt16Feature = 41u;  // Index of shaderInt16 in VkPhysicalDeviceFeatures.
+
+using FnGetFeatures2 = void (*)(void*, VkPhysicalDeviceFeatures2Minimal*);
+
+// Drivers skip structures they do not know, so a missing extension reads as unsupported.
+bool supportsShaderFloat16(void* device, FnGetFeatures2 getFeatures) {
+    Vk16BitStorageFeaturesMinimal storage{};
+    storage.sType = kVkStructureTypePhysicalDevice16BitStorageFeatures;
+    VkFloat16Int8FeaturesMinimal arithmetic{};
+    arithmetic.sType = kVkStructureTypePhysicalDeviceShaderFloat16Int8Features;
+    arithmetic.pNext = &storage;
+    VkPhysicalDeviceFeatures2Minimal all{};
+    all.sType = kVkStructureTypePhysicalDeviceFeatures2;
+    all.pNext = &arithmetic;
+    getFeatures(device, &all);
+    return arithmetic.shaderFloat16 && storage.storageBuffer16BitAccess && all.features[kShaderInt16Feature];
+}
+
 }  // namespace
 
 std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
@@ -74,6 +115,8 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
     auto destroyInst = reinterpret_cast<FnDestroyInstance>(::dlsym(lib, "vkDestroyInstance"));
     auto enumPhys = reinterpret_cast<FnEnumPhys>(::dlsym(lib, "vkEnumeratePhysicalDevices"));
     auto getProps = reinterpret_cast<FnGetProps>(::dlsym(lib, "vkGetPhysicalDeviceProperties"));
+    // Missing from loaders older than Vulkan 1.1 (Android 8), which cannot run Dawn either.
+    auto getFeatures = reinterpret_cast<FnGetFeatures2>(::dlsym(lib, "vkGetPhysicalDeviceFeatures2"));
     if (!createInst || !destroyInst || !enumPhys || !getProps) return out;
 
     VkApplicationInfoMinimal app{};
@@ -111,6 +154,8 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
         gpu.deviceName = props.deviceName;
         gpu.hardware = gpuType && isHardwareLinuxGpu(props.vendorID, props.deviceID, "", gpu.deviceName);
         gpu.discrete = props.deviceType == kVkPhysicalDeviceTypeDiscreteGpu;
+        gpu.shaderFloat16 = getFeatures && props.apiVersion >= kVkApiVersion1_1 &&
+                            supportsShaderFloat16(devices[i], getFeatures);
         out.push_back(std::move(gpu));
     }
     return out;

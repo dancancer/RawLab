@@ -1,5 +1,6 @@
 #include "pipeline/sdr/pipeline_viewport_cache.h"
 
+#include "domain/color/photo_gamut.h"
 #include "domain/recipe/analog_internal.h"
 #include "domain/geometry/display_lens_correction.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
@@ -943,6 +944,7 @@ RenderStatus Pipeline::processPreviewRoi(
     if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     checkProcessingCancellation();
     fieldCaches_->lastBackend = state_->geometry.active() ? RenderBackend::Cpu : renderedBackend;
+    applyTargetEncodeFromWorkingSrgb(image, local.exportColorSpace);
     status = writeOutputBuffer(local, image, outBuffer);
     if (status == RenderStatus::Ok) {
         fieldCaches_->geometryWidth = nativeWidth;

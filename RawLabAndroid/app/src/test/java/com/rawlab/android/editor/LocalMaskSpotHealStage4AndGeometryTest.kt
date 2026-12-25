@@ -108,26 +108,27 @@ class LocalMaskSpotHealStage4AndGeometryTest {
         assertEquals(LocalMaskStackSettings(), stage4.localMasks)
     }
 
-    @Test fun selectedRasterComponentLeavesCanvasGesturesToPanAndZoom() {
+    @Test fun selectedRasterComponentIsPaintedOnlyInsideThePhoto() {
         fun draft(component: LocalMaskComponent): AdjustmentDraft {
             val settings = EditSettings(
                 localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "l1", components = listOf(component)))),
             )
             return AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, settings)
         }
-        fun begins(draft: AdjustmentDraft): Boolean = MaskCanvasGestureSession(
+        fun begins(draft: AdjustmentDraft, x: Float = 400f): Boolean = MaskCanvasGestureSession(
             MaskCanvasState(draft, onUpdateDraft = { _, _ -> fail("Canvas must not edit this component") }),
             PhotoImageRect(0f, 0f, 800f, 600f),
             TestBitmaps.pair(),
             hitRadiusPx = 24f,
-        ).tryBegin(Offset(400f, 300f))
+        ).tryBegin(Offset(x, 300f))
 
         val raster = draft(
             LocalMaskComponent(id = "c1", kind = MaskComponentKind.RASTER, raster = RasterMask(4, 4, "AQ+/Zg==")),
         )
         assertEquals("c1", raster.activeMaskComponentId)
         assertEquals("raster", raster.maskToolMode)
-        assertFalse(begins(raster))
+        assertTrue(begins(raster))
+        assertFalse(begins(raster, x = 900f))
         assertTrue(begins(draft(LocalMaskComponent(id = "c1", kind = MaskComponentKind.RADIAL_GRADIENT))))
     }
 

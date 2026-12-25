@@ -40,6 +40,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool isX3fPhoto READ isX3fPhoto NOTIFY photoStateChanged)
     Q_PROPERTY(bool isHdrPhoto READ isHdrPhoto NOTIFY photoStateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool renderIndicatorVisible READ renderIndicatorVisible NOTIFY renderIndicatorChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameInfoChanged)
     Q_PROPERTY(int imageHeight READ imageHeight NOTIFY frameInfoChanged)
@@ -238,6 +239,7 @@ public:
     bool isX3fPhoto() const noexcept { return isX3fPhoto_; }
     bool isHdrPhoto() const noexcept { return isHdrPhoto_; }
     bool busy() const noexcept { return busy_; }
+    bool renderIndicatorVisible() const noexcept { return renderIndicatorVisible_; }
     QString errorMessage() const { return errorMessage_; }
     int imageWidth() const noexcept { return imageWidth_; }
     int imageHeight() const noexcept { return imageHeight_; }
@@ -625,7 +627,7 @@ signals:
     void photoStateChanged();
     void folderChanged();
     void externalReloadChanged();
-    void gpuModeChanged(); void busyChanged(); void errorMessageChanged();
+    void gpuModeChanged(); void busyChanged(); void errorMessageChanged(); void renderIndicatorChanged();
     void frameInfoChanged();
     void adjustmentsChanged();
     void historyChanged();
@@ -677,6 +679,7 @@ private:
     void handleExportFinished(uint64_t exportId, bool success, const QString& outputPath, const QString& message, quint64 bytesWritten);
     void handleWorkerAiFailure(uint64_t photoEpoch, uint64_t paramEpoch, bool notReady, const QString& message);
     void setBusy(bool value); void setErrorMessage(const QString& message);
+    void updateRenderIndicator(bool atOnce = false);
     void syncViewportTransform();
     void recoverFromDmabufFallback();
     void syncHistogramFromFrame(const std::shared_ptr<const RenderedFrame>& frame);
@@ -703,6 +706,7 @@ private:
     QMetaObject::Connection vpDmabufFailConn_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;
+    QTimer renderIndicatorTimer_;
     QTimer saveTimer_;
     QTimer detailRoiTimer_;
     QTimer prefetchTimer_;
@@ -712,8 +716,7 @@ private:
     std::unique_ptr<ExternalStoreWatcher> storeWatcher_;
 
     bool hasPhoto_ = false;
-    bool isRasterPhoto_ = false;
-    bool isX3fPhoto_ = false, isHdrPhoto_ = false;
+    bool isRasterPhoto_ = false, isX3fPhoto_ = false, isHdrPhoto_ = false;
     QString currentPath_;
     QString fileName_;
     QString currentFolderPath_;
@@ -721,14 +724,11 @@ private:
     QStringList folderPhotoPaths_;
     QStringList folderPhotoNames_;
     int currentFolderIndex_ = -1;
-    bool busy_ = false;
+    bool busy_ = false; bool renderIndicatorVisible_ = false;
     QString errorMessage_;
-    int imageWidth_ = 0;
-    int imageHeight_ = 0;
-    uint32_t nativeWidth_ = 0u;
-    uint32_t nativeHeight_ = 0u;
-    uint32_t orientedSourceWidth_ = 0u;
-    uint32_t orientedSourceHeight_ = 0u;
+    int imageWidth_ = 0; int imageHeight_ = 0;
+    uint32_t nativeWidth_ = 0u; uint32_t nativeHeight_ = 0u;
+    uint32_t orientedSourceWidth_ = 0u; uint32_t orientedSourceHeight_ = 0u;
     LensReportInfo lensReport_{};
     bool cropToolActive_ = false;
     bool framingBaseUncropped_ = false;
@@ -768,7 +768,7 @@ private:
     uint64_t paramEpoch_ = 0u;
     uint64_t overlayEpoch_ = 0u;
     quint64 frameEpoch_ = 0u;
-    quint64 settledEpoch_ = 0u;
+    quint64 settledEpoch_ = 0u; quint64 settlingEpoch_ = 0u;  // 已完成的、正在等结果的正式渲染
     uint64_t neutralCompareToken_ = 0u;
     bool neutralComparePending_ = false;
     bool geometryDirtyDuringDrag_ = false;

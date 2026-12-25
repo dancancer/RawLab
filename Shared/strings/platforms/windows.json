@@ -8187,6 +8187,14 @@
       "ja": "どの Direct3D 11 実行階層にもビデオメモリが足りません",
       "zh-Hans": "显存不足，Direct3D 11 各执行层级都放不下"
     },
+    "显示/隐藏": {
+      "de": "Ein- / Ausblenden",
+      "en": "Show / Hide",
+      "es": "Mostrar / Ocultar",
+      "fr": "Afficher / Masquer",
+      "ja": "表示/非表示",
+      "zh-Hans": "显示/隐藏"
+    },
     "显示色彩降噪模式必须为 0、1 或 2。": {
       "de": "Der Anzeigefarb-Rauschreduzierungsmodus muss 0, 1 oder 2 sein.",
       "en": "Display chroma denoise mode must be 0, 1, or 2.",

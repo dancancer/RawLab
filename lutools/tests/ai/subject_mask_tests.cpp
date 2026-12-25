@@ -1,5 +1,6 @@
 #include "tests/test_harness.h"
 
+#include "backends/ai/linux/linux_ai_device.h"
 #include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/subject_mask_detector.h"
 #include "sony2fuji/ffi/sony2fuji_subject_mask.h"
@@ -340,6 +341,21 @@ void testGpuFailuresStepDown() {
           "a model removed during the first attempt has to be downloaded again");
 }
 
+void testGpuNeedsSixteenBitFloats() {
+    const auto usable = [](uint32_t vendor, uint32_t device, bool hardware, bool float16) {
+        ai::LinuxVulkanDeviceInfo gpu;
+        gpu.vendorId = vendor;
+        gpu.deviceId = device;
+        gpu.hardware = hardware;
+        gpu.shaderFloat16 = float16;
+        return ai::canRunSubjectModel(gpu);
+    };
+    CHECK(usable(0x5143, 0x43050a01, true, true), "Adreno 740");
+    CHECK(!usable(0x5143, 0x43050a01, true, false), "a GPU without 16-bit floats cannot run the model");
+    CHECK(!usable(0x5143, 0x43050a01, false, true), "a software renderer is too slow");
+    CHECK(!usable(0x19e5, 0x10000001, true, true) && !usable(0x19e5, 0x20000001, true, true), "Dawn refuses 16-bit floats on Maleoon");
+}
+
 void testStaleMemoryHint() {
     TestPicture picture(300, 200);
     picture.fill(0, 0, 150, 200, 0);
@@ -498,6 +514,7 @@ int main() {
         testComplexMaskShrinks();
         testStepsDownWhenMemoryRunsOut();
         testGpuFailuresStepDown();
+        testGpuNeedsSixteenBitFloats();
         testStaleMemoryHint();
         testClearFailures();
         testCancel();

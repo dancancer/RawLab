@@ -7191,14 +7191,6 @@
     "ja": "現像強度",
     "zh-Hans": "显影强度"
   },
-  "显示/隐藏": {
-    "de": "Ein- / Ausblenden",
-    "en": "Show / Hide",
-    "es": "Mostrar / Ocultar",
-    "fr": "Afficher / Masquer",
-    "ja": "表示/非表示",
-    "zh-Hans": "显示/隐藏"
-  },
   "显示图像": {
     "de": "Anzeigebild",
     "en": "Display image",
@@ -8862,6 +8854,14 @@
     "fr": "Ce dossier ne contient aucune photo.",
     "ja": "このフォルダに写真はありません。",
     "zh-Hans": "此目录没有照片。"
+  },
+  "此设备不支持选择主体。": {
+    "de": "„Motiv auswählen“ wird auf diesem Gerät nicht unterstützt.",
+    "en": "Select Subject is not supported on this device.",
+    "es": "Este dispositivo no admite la selección de sujeto.",
+    "fr": "La sélection du sujet n’est pas prise en charge sur cet appareil.",
+    "ja": "このデバイスでは被写体の選択を利用できません。",
+    "zh-Hans": "此设备不支持选择主体。"
   },
   "此输入不支持镜头校正": {
     "de": "Objektivkorrektur für diese Eingabe nicht unterstützt",

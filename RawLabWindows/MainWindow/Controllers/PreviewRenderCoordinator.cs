@@ -102,6 +102,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         Action UpdateBusy,
         Action<Exception> Report,
         Action<Func<string>, bool> SetStatus,
+        Action RenderScheduled,
         Func<long, long, bool, Func<string>, Func<string>> DeliverRenderNotices,
         Action AfterRenderFailure,
         Action ClearPendingAllReset,
@@ -888,7 +889,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         }
         var quiet = viewportOnly && host.GetExactReady() && !scheduler.Busy && !proxy && !host.IsTransformActive();
         CancelAdjacentPrefetch(unlessMatchingPath: initialPreview && !host.IsInteracting() ? file : null);
-        scheduler.Submit(new(
+        scheduler.Submit(latestPreview = new(
             file,
             previewSettings,
             lut,
@@ -908,7 +909,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             BaselineCaptureSharpening: baselineCs));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
-        if (!quiet) host.SetStatus(() => host.IsInteracting() ? Loc.Text("正在生成交互预览…") : Loc.Text("正在显影…"), false);
+        if (!quiet) host.RenderScheduled();
         host.UpdateBusy();
         Pump(host);
     }
@@ -1063,14 +1064,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                 work.Source, beforeRenderSource, afterRenderSource,
                 sameOpenFile ? CurrentViewSource(currentFile, currentOpenRevision) : null, sameOpenFile);
             var sameSource = effectiveSource != null;
-            var sameRenderInputs = work.Lut == currentLut &&
-                work.Settings.IsHDREditing == currentSettings.IsHDREditing &&
-                work.Settings.ActiveAIDenoise == currentSettings.ActiveAIDenoise &&
-                work.Settings.X3fMode == currentSettings.X3fMode &&
-                (!work.Settings.ActiveAIDenoise || (host.IsAIResultReady() && work.AIIdentity == aiJob.Identity)) &&
-                work.Settings.Geometry == host.GetPreviewGeometry() &&
-                work.Settings.Lens == host.GetPreviewLens() &&
-                work.TransformGeneration == host.GetTransformGeneration() &&
+            var sameRenderInputs = HasCurrentInputs(work, host) &&
                 (!(view.NeedsReference || host.IsInspectionNeedsReference()) || work.Compare) &&
                 (current || (work.Interactive && host.IsInteracting() && work.Edge == RenderEdge(true)));
             var aiRunning = currentSettings.ActiveAIDenoise && aiJob.State.IsRunning;

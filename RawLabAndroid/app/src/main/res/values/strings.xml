@@ -546,6 +546,10 @@
     <string name="settings_clear_local_copies">"Clear Local Copies"</string>
     <string name="settings_edited_thumbnail_cache">"Edited Thumbnail Cache"</string>
     <string name="settings_local_imported_copies">"Local Imported Copies"</string>
+    <string name="settings_subject_models">"Select Subject Models"</string>
+    <string name="settings_subject_models_confirm">"This frees about %1$s. You’ll need to download the models again to select a subject."</string>
+    <string name="settings_subject_models_failed">"Could not remove the downloaded model files. Please retry."</string>
+    <string name="settings_subject_models_remove">"Remove Downloaded Models"</string>
     <string name="settings_tab_assistant">"Smart Assistant"</string>
     <string name="settings_tab_general">"General"</string>
     <string name="settings_tab_performance">"Performance &amp; AI"</string>

@@ -3,7 +3,6 @@ package com.rawlab.android.editor.controls
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -26,24 +25,24 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.settings.*
-import com.rawlab.android.ui.AppIcons
 import kotlin.math.hypot
 
 private enum class MaskAdjustmentSection(val labelRes: Int) { LIGHT(R.string.editor_group_light), COLOR(R.string.editor_group_color), CURVE(R.string.curve_title), DETAIL(R.string.editor_group_detail) }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalMasksControls(
     draft: AdjustmentDraft,
     enabled: Boolean,
     colorEyedropperEnabled: Boolean,
     onToggleColorEyedropper: (Boolean) -> Unit,
+    subjectMask: SubjectMaskActions = SubjectMaskActions(),
+    comparing: Boolean = false,
     onUpdateDraft: (AdjustmentDraft, Boolean) -> Unit,
 ) {
     val stack = draft.value.localMasks
@@ -74,6 +73,11 @@ internal fun LocalMasksControls(
         val layer = activeLayer ?: return
         val nextLayers = layers.map { if (it.id == layer.id) transform(it) else it }
         updateStack(LocalMaskStackSettings(nextLayers), interactive)
+    }
+
+    fun toggleLayerEnabled(id: String) {
+        val nextLayers = layers.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
+        updateStack(LocalMaskStackSettings(nextLayers))
     }
 
     fun updateActiveComponent(interactive: Boolean = false, transform: (LocalMaskComponent) -> LocalMaskComponent) {
@@ -117,29 +121,13 @@ internal fun LocalMasksControls(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("local-masks-controls"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            FilterChip(
-                selected = draft.maskOverlayVisible,
-                onClick = {
-                    onUpdateDraft(draft.withMaskSelection(overlayVisible = !draft.maskOverlayVisible), false)
-                },
-                enabled = enabled,
-                label = { Text(stringResource(R.string.mask_overlay_toggle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = {
-                    Box(
-                        Modifier.size(10.dp).background(
-                            if (draft.maskOverlayVisible) Color(0xFFFF26BF) else MaterialTheme.colorScheme.outline,
-                            CircleShape,
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("mask.overlayToggle"),
-            )
-            Spacer(Modifier.weight(1f))
+            MaskOverlayToggle(draft.maskOverlayVisible, enabled) {
+                onUpdateDraft(draft.withMaskSelection(overlayVisible = !draft.maskOverlayVisible), false)
+            }
             FilledTonalButton(
                 onClick = { addNewLayer(MaskComponentKind.LINEAR_GRADIENT) },
                 enabled = enabled && layers.size < LocalMaskConstants.MAX_LAYERS,
@@ -151,6 +139,8 @@ internal fun LocalMasksControls(
                 Text(stringResource(R.string.mask_add_layer))
             }
         }
+
+        if (subjectMask.state.available) SubjectMaskControls(subjectMask, draft, enabled, comparing)
 
         if (layers.isEmpty()) {
             Text(
@@ -167,73 +157,31 @@ internal fun LocalMasksControls(
             modifier = Modifier.fillMaxWidth().testTag("mask.layerStrip"),
         ) {
             itemsIndexed(layers, key = { _, l -> l.id }) { idx, layer ->
-                val selected = layer.id == activeLayer?.id
-                val hasAdjusted = !layer.adjustments.isDefault
-                val chipStateDesc = when {
-                    !layer.enabled && hasAdjusted -> "${stringResource(R.string.mask_show_hide)}, ${stringResource(R.string.mask_adjustments)}"
-                    !layer.enabled -> stringResource(R.string.mask_show_hide)
-                    hasAdjusted -> stringResource(R.string.mask_adjustments)
-                    else -> null
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                    modifier = Modifier
-                        .semantics { if (chipStateDesc != null) stateDescription = chipStateDesc }
-                        .clickable(enabled = enabled) {
-                            onToggleColorEyedropper(false)
-                            val firstComp = layer.components.firstOrNull()
-                            onUpdateDraft(
-                                draft.withMaskSelection(
-                                    layerId = layer.id,
-                                    componentId = firstComp?.id,
-                                    toolMode = firstComp?.kind?.wireValue ?: draft.maskToolMode,
-                                ),
-                                false,
-                            )
-                        }
-                        .testTag("mask.layerChip.$idx"),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!layer.enabled) {
-                            Icon(
-                                Icons.Outlined.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else if (hasAdjusted) {
-                            Icon(
-                                AppIcons.Outlined.Tune,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Text(
-                            layer.name.ifBlank { stringResource(R.string.mask_layer_default_name, idx + 1) },
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (!layer.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                MaskLayerChip(
+                    layer = layer,
+                    index = idx,
+                    selected = layer.id == activeLayer?.id,
+                    enabled = enabled,
+                    onSelect = {
+                        onToggleColorEyedropper(false)
+                        val firstComp = layer.components.firstOrNull()
+                        onUpdateDraft(
+                            draft.withMaskSelection(
+                                layerId = layer.id,
+                                componentId = firstComp?.id,
+                                toolMode = firstComp?.kind?.wireValue ?: draft.maskToolMode,
+                            ),
+                            false,
                         )
-                    }
-                }
+                    },
+                    onToggleEnabled = { toggleLayerEnabled(layer.id) },
+                )
             }
         }
 
         if (activeLayer != null) {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TextButton(
@@ -245,58 +193,51 @@ internal fun LocalMasksControls(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) { Text(stringResource(R.string.mask_rename), style = MaterialTheme.typography.labelSmall) }
                 FilterChip(
-                    selected = activeLayer.enabled,
-                    onClick = { updateActiveLayer { it.copy(enabled = !it.enabled) } },
-                    enabled = enabled,
-                    label = { Text(stringResource(R.string.mask_show_hide), style = MaterialTheme.typography.labelSmall) },
-                )
-                FilterChip(
                     selected = activeLayer.inverted,
                     onClick = { updateActiveLayer { it.copy(inverted = !it.inverted) } },
                     enabled = enabled,
                     label = { Text(stringResource(R.string.mask_invert), style = MaterialTheme.typography.labelSmall) },
                 )
-                Spacer(Modifier.weight(1f))
-                IconButton(
-                    onClick = {
-                        if (activeLayerIdx > 0) {
-                            val list = layers.toMutableList()
-                            val moved = list.removeAt(activeLayerIdx)
-                            list.add(activeLayerIdx - 1, moved)
-                            updateStack(LocalMaskStackSettings(list))
-                        }
-                    },
-                    enabled = enabled && activeLayerIdx > 0,
-                    modifier = Modifier.size(36.dp),
-                ) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.mask_move_up)) }
-                IconButton(
-                    onClick = {
-                        if (activeLayerIdx in 0 until layers.lastIndex) {
-                            val list = layers.toMutableList()
-                            val moved = list.removeAt(activeLayerIdx)
-                            list.add(activeLayerIdx + 1, moved)
-                            updateStack(LocalMaskStackSettings(list))
-                        }
-                    },
-                    enabled = enabled && activeLayerIdx in 0 until layers.lastIndex,
-                    modifier = Modifier.size(36.dp),
-                ) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.mask_move_down)) }
-                IconButton(
-                    onClick = {
-                        onToggleColorEyedropper(false)
-                        val remaining = layers.filterNot { it.id == activeLayer.id }
-                        val nextSel = remaining.getOrNull(activeLayerIdx.coerceAtMost(remaining.lastIndex))
-                        val nextComp = nextSel?.components?.firstOrNull()
-                        updateStack(
-                            LocalMaskStackSettings(remaining),
-                            layerId = nextSel?.id,
-                            compId = nextComp?.id,
-                            toolMode = nextComp?.kind?.wireValue ?: "linear_gradient",
-                        )
-                    },
-                    enabled = enabled,
-                    modifier = Modifier.size(36.dp).testTag("mask.deleteLayer"),
-                ) { Icon(Icons.Outlined.Delete, stringResource(R.string.mask_delete)) }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                    IconButton(
+                        onClick = {
+                            if (activeLayerIdx > 0) {
+                                val list = layers.toMutableList()
+                                val moved = list.removeAt(activeLayerIdx)
+                                list.add(activeLayerIdx - 1, moved)
+                                updateStack(LocalMaskStackSettings(list))
+                            }
+                        },
+                        enabled = enabled && activeLayerIdx > 0,
+                    ) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.mask_move_up)) }
+                    IconButton(
+                        onClick = {
+                            if (activeLayerIdx in 0 until layers.lastIndex) {
+                                val list = layers.toMutableList()
+                                val moved = list.removeAt(activeLayerIdx)
+                                list.add(activeLayerIdx + 1, moved)
+                                updateStack(LocalMaskStackSettings(list))
+                            }
+                        },
+                        enabled = enabled && activeLayerIdx in 0 until layers.lastIndex,
+                    ) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.mask_move_down)) }
+                    IconButton(
+                        onClick = {
+                            onToggleColorEyedropper(false)
+                            val remaining = layers.filterNot { it.id == activeLayer.id }
+                            val nextSel = remaining.getOrNull(activeLayerIdx.coerceAtMost(remaining.lastIndex))
+                            val nextComp = nextSel?.components?.firstOrNull()
+                            updateStack(
+                                LocalMaskStackSettings(remaining),
+                                layerId = nextSel?.id,
+                                compId = nextComp?.id,
+                                toolMode = nextComp?.kind?.wireValue ?: "linear_gradient",
+                            )
+                        },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("mask.deleteLayer"),
+                    ) { Icon(Icons.Outlined.Delete, stringResource(R.string.mask_delete)) }
+                }
             }
 
             CompositionLocalProvider(LocalCompactAdjustmentRows provides true) {
@@ -389,7 +330,15 @@ internal fun LocalMasksControls(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            MaskEnabledButton(
+                                checked = activeComponent.enabled,
+                                action = if (activeComponent.enabled) R.string.mask_component_disable else R.string.mask_component_enable,
+                                enabled = enabled,
+                                tag = "mask.componentEnabled",
+                            ) {
+                                updateActiveComponent { it.copy(enabled = !it.enabled) }
+                            }
                             MaskBoolOp.entries.forEach { op ->
                                 FilterChip(
                                     selected = activeComponent.op == op,
@@ -398,28 +347,28 @@ internal fun LocalMasksControls(
                                     label = { Text(stringResource(boolOpLabel(op)), style = MaterialTheme.typography.labelSmall) },
                                 )
                             }
-                            Spacer(Modifier.weight(1f))
-                            FilterChip(
-                                selected = activeComponent.inverted,
-                                onClick = { updateActiveComponent { it.copy(inverted = !it.inverted) } },
-                                enabled = enabled,
-                                label = { Text(stringResource(R.string.mask_invert), style = MaterialTheme.typography.labelSmall) },
-                            )
-                            IconButton(
-                                onClick = {
-                                    onToggleColorEyedropper(false)
-                                    val remaining = activeLayer.components.filterNot { it.id == activeComponent.id }
-                                    val nextComp = remaining.firstOrNull()
-                                    val nextLayers = layers.map { if (it.id == activeLayer.id) it.copy(components = remaining) else it }
-                                    updateStack(
-                                        LocalMaskStackSettings(nextLayers),
-                                        compId = nextComp?.id,
-                                        toolMode = nextComp?.kind?.wireValue ?: "linear_gradient",
-                                    )
-                                },
-                                enabled = enabled,
-                                modifier = Modifier.size(32.dp),
-                            ) { Icon(Icons.Outlined.Delete, stringResource(R.string.mask_delete), Modifier.size(18.dp)) }
+                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
+                                FilterChip(
+                                    selected = activeComponent.inverted,
+                                    onClick = { updateActiveComponent { it.copy(inverted = !it.inverted) } },
+                                    enabled = enabled,
+                                    label = { Text(stringResource(R.string.mask_invert), style = MaterialTheme.typography.labelSmall) },
+                                )
+                                IconButton(
+                                    onClick = {
+                                        onToggleColorEyedropper(false)
+                                        val remaining = activeLayer.components.filterNot { it.id == activeComponent.id }
+                                        val nextComp = remaining.firstOrNull()
+                                        val nextLayers = layers.map { if (it.id == activeLayer.id) it.copy(components = remaining) else it }
+                                        updateStack(
+                                            LocalMaskStackSettings(nextLayers),
+                                            compId = nextComp?.id,
+                                            toolMode = nextComp?.kind?.wireValue ?: "linear_gradient",
+                                        )
+                                    },
+                                    enabled = enabled,
+                                ) { Icon(Icons.Outlined.Delete, stringResource(R.string.mask_delete), Modifier.size(18.dp)) }
+                            }
                         }
 
                         CompositionLocalProvider(LocalCompactAdjustmentRows provides true) {
@@ -486,7 +435,12 @@ internal fun LocalMasksControls(
                                         { updateActiveComponent { it.copy(radial = it.radial.copy(rotationDeg = 0f)) } },
                                     )
                                 }
-                                MaskComponentKind.BRUSH -> {
+                                MaskComponentKind.BRUSH, MaskComponentKind.RASTER -> {
+                                    activeComponent.raster?.let { raster ->
+                                        ImageMaskControls(raster, draft, activeLayer.id, enabled) { value, dragging ->
+                                            updateActiveComponent(dragging) { it.copy(raster = raster.copy(feather = value)) }
+                                        }
+                                    }
                                     val brushRadiusPct = (draft.brushRadius * 100f).coerceIn(0.1f, 50f)
                                     val brushFeather = draft.brushFeather
                                     val brushFlow = draft.brushFlow
@@ -514,12 +468,23 @@ internal fun LocalMasksControls(
                                             dragging,
                                         )
                                     }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (brushErase && activeComponent.kind == MaskComponentKind.BRUSH &&
+                                        activeLayer.components.any { it.kind == MaskComponentKind.RASTER }
+                                    ) BrushEraseHint()
+                                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = !brushErase,
+                                            onClick = { updateBrushParams(erase = false) },
+                                            enabled = enabled,
+                                            label = { Text(stringResource(R.string.mask_brush_paint), style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("mask.brush.paint"),
+                                        )
                                         FilterChip(
                                             selected = brushErase,
-                                            onClick = { updateBrushParams(erase = !brushErase) },
+                                            onClick = { updateBrushParams(erase = true) },
                                             enabled = enabled,
                                             label = { Text(stringResource(R.string.mask_brush_erase), style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("mask.brush.erase"),
                                         )
                                         FilterChip(
                                             selected = brushAutoMask,
@@ -721,13 +686,6 @@ internal fun LocalMasksControls(
                                         defaultValue = 100f,
                                     )
                                 }
-                                MaskComponentKind.RASTER -> FilterChip(
-                                    selected = activeComponent.enabled,
-                                    onClick = { updateActiveComponent { it.copy(enabled = !it.enabled) } },
-                                    enabled = enabled,
-                                    label = { Text(stringResource(R.string.mask_show_hide), style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.testTag("mask.rasterEnabled"),
-                                )
                             }
                         }
                     }
@@ -735,7 +693,10 @@ internal fun LocalMasksControls(
             }
 
             Text(stringResource(R.string.mask_adjustments), style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!activeLayer.enabled) {
+                MaskLayerDisabledNotice(enabled) { toggleLayerEnabled(activeLayer.id) }
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MaskAdjustmentSection.entries.forEach { section ->
                     FilterChip(
                         selected = adjSection == section,

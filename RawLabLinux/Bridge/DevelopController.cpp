@@ -40,6 +40,10 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
         triggerAdjacentPrefetchNow();
     });
 
+    renderIndicatorTimer_.setSingleShot(true);
+    renderIndicatorTimer_.setInterval(350);
+    connect(&renderIndicatorTimer_, &QTimer::timeout, this, [this] { updateRenderIndicator(true); });
+
     initWorkspaceAndWatcher();
     reloadCaptureSharpeningDefaults();
     localTools_ = std::make_unique<LocalToolsController>(this);

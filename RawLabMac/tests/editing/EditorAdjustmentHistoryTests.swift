@@ -660,6 +660,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
            let brushComp = model.settings.localMaskSettings.layers.first(where: { $0.id == lid })?.components.first(where: { $0.kind == .brush }) {
             model.selectedMaskLayerID = lid
             model.selectedMaskComponentID = brushComp.id
+            try SubjectMaskChecks.wait("earlier edits save") { !model.dirty && !model.hasPendingEditCommits }
             let txBeforeStroke = model.adjustmentSession?.transactions.count ?? 0
             try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.1, y: 0.1)),
                       "Begin brush stroke succeeds")
@@ -668,7 +669,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                 model.appendMaskBrushPoint(LocalMaskPoint(x: 0.1 + 0.8 * t, y: 0.1 + 0.6 * sin(t * 6.0) * 0.2))
             }
             model.endMaskBrushStroke()
-            try rendered(model)
+            try rendered(model); try SubjectMaskChecks.wait("brush stroke save") { !model.dirty && !model.hasPendingEditCommits }
             let savedLayer = model.settings.localMaskSettings.layers.first { $0.id == lid }
             let savedComp = savedLayer?.components.first { $0.id == brushComp.id }
             let savedPoints = savedComp?.brush.strokes.last?.points.count ?? 0
@@ -1544,6 +1545,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   "Live brush dragging updates decoupled activeBrushPreview without mutating model.settings on every mouseDragged tick")
         model.endMaskBrushStroke()
         try rendered(model)
+        // 图层没有调整，照片不用重算；笔画提示要等新的蒙版区域画好才撤下。
+        try SubjectMaskChecks.wait("mask area of the finished stroke") { model.activeBrushPreview.stroke == nil }
         let strokesAfterEnd = model.settings.localMaskSettings.layers.first { $0.id == brushLayer.id }?.components.first { $0.id == brushComp.id }?.brush.strokes.count ?? -1
         try check(strokesAfterEnd == 1 && model.activeBrushPreview.stroke == nil,
                   "Ending brush stroke commits decimated stroke once and clears activeBrushPreview")
