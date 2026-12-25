@@ -553,13 +553,38 @@ noise_model::LumaNoiseFit estimateCaptureSharpeningNoisePacked(
     }, ProcessingVersion::FrontEndV4);
 }
 
+const uint16_t* tryPackCaptureFallback(const uint16_t (*image)[4], int width, int height,
+                                       std::vector<uint16_t>& out) noexcept {
+    if (!image || width <= 0 || height <= 0) return nullptr;
+    try {
+        out.resize(size_t(width) * size_t(height) * 3u);
+        parallelRowRanges(height, width, [&](int a, int b) {
+            for (int y = a; y < b; ++y) {
+                const uint16_t (*src)[4] = image + size_t(y) * size_t(width);
+                uint16_t* dst = out.data() + size_t(y) * size_t(width) * 3u;
+                for (int x = 0; x < width; ++x) {
+                    dst[size_t(x) * 3u + 0u] = src[x][0];
+                    dst[size_t(x) * 3u + 1u] = src[x][1];
+                    dst[size_t(x) * 3u + 2u] = src[x][2];
+                }
+            }
+        });
+        return out.data();
+    } catch (...) {
+        out.clear();
+        out.shrink_to_fit();
+        return nullptr;
+    }
+}
+
 ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, int channels,
                                  const float cameraToRgb[3][4], const CaptureClipMask* clip,
                                  const CaptureSharpeningParams& params, CaptureSharpeningStats* stats,
                                  const noise_model::LumaNoiseFit* precomputedNoise,
                                  CaptureSharpeningGpuFn gpuFn,
                                  void* gpuContext,
-                                 bool forceGpu) {
+                                 bool forceGpu,
+                                 const uint16_t* cleanPackedRgb3) {
     if (stats) *stats = {};
     if (!validateInputs(image, width, height, channels, cameraToRgb, clip, params)) return ErrorCode::InvalidFormat;
     if (params.iterations == 0) return ErrorCode::Success;
@@ -613,8 +638,25 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
             }
             return ErrorCode::Success;
         }
-        if (forceGpu || gpuRes.partialMutation) {
+        if (forceGpu) {
             return gpuRes.errorCode != ErrorCode::Success ? gpuRes.errorCode : ErrorCode::ProcessingError;
+        }
+        checkProcessingCancellation();
+        if (gpuRes.partialMutation) {
+            if (!cleanPackedRgb3) {
+                return gpuRes.errorCode != ErrorCode::Success ? gpuRes.errorCode : ErrorCode::ProcessingError;
+            }
+            parallelRowRanges(height, width, [&](int a, int b) {
+                for (int y = a; y < b; ++y) {
+                    uint16_t (*dst)[4] = image + size_t(y) * size_t(width);
+                    const uint16_t* src = cleanPackedRgb3 + size_t(y) * size_t(width) * 3u;
+                    for (int x = 0; x < width; ++x) {
+                        dst[x][0] = src[size_t(x) * 3u + 0u];
+                        dst[x][1] = src[size_t(x) * 3u + 1u];
+                        dst[x][2] = src[size_t(x) * 3u + 2u];
+                    }
+                }
+            });
         }
     }
 

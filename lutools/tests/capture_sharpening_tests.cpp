@@ -761,6 +761,62 @@ void gpuFallbackAndForceSemantics() {
                                    params, nullptr, &preNoise, &mockFailingGpuFn, nullptr, true) == ErrorCode::Unsupported,
             "GPU_FORCE must return GPU error code cleanly when GPU hook fails");
     require(forcedFail.data == src.data, "GPU_FORCE failure must leave input pixels untouched");
+
+    // Partial mid-band GPU mutation in Auto mode recovers losslessly from cleanPackedRgb3 and matches CPU bit-exactly.
+    std::vector<uint16_t> packedClean;
+    const uint16_t* cleanPtr = tryPackCaptureFallback(src.pixels(), src.width, src.height, packedClean);
+    require(cleanPtr != nullptr && packedClean.size() == size_t(src.width) * size_t(src.height) * 3u,
+            "tryPackCaptureFallback must pack 3-channel RGB16 snapshot");
+    Image cpuRef = src;
+    CaptureSharpeningParams bandedParams = params;
+    bandedParams.bandRows = 32;
+    require(applyCaptureSharpening(cpuRef.pixels(), cpuRef.width, cpuRef.height, 3, kIdentity, nullptr,
+                                   bandedParams, nullptr, &preNoise) == ErrorCode::Success,
+            "CPU reference for partial-mutation recovery");
+
+    for (const ErrorCode injectedErr : {ErrorCode::OutOfMemory, ErrorCode::ProcessingError}) {
+        struct PartialFailCtx { ErrorCode code; } failCtx{injectedErr};
+        auto failingPartialBandGpu = [](const CaptureSharpeningGpuRequest& req, CaptureSharpeningGpuResult* res, void* ctx) -> bool {
+            const int mutateRows = std::min(req.height, 32);
+            for (int y = 0; y < mutateRows; ++y) {
+                for (int x = 0; x < req.width; ++x) {
+                    const size_t idx = size_t(y) * size_t(req.width) + size_t(x);
+                    req.image[idx][0] = static_cast<uint16_t>(req.image[idx][0] ^ 0x5555u);
+                    req.image[idx][1] = static_cast<uint16_t>(req.image[idx][1] ^ 0x2222u);
+                    req.image[idx][2] = static_cast<uint16_t>(req.image[idx][2] ^ 0x1111u);
+                }
+            }
+            if (res) {
+                res->partialMutation = true;
+                res->errorCode = static_cast<PartialFailCtx*>(ctx)->code;
+            }
+            return false;
+        };
+
+        Image autoRecovered = src;
+        for (int y = 0; y < autoRecovered.height; ++y) {
+            for (int x = 0; x < autoRecovered.width; ++x) autoRecovered.at(x, y, 3) = 43210;
+        }
+        Image cpuRefWithAlpha = cpuRef;
+        for (int y = 0; y < cpuRefWithAlpha.height; ++y) {
+            for (int x = 0; x < cpuRefWithAlpha.width; ++x) cpuRefWithAlpha.at(x, y, 3) = 43210;
+        }
+        CaptureSharpeningStats recStats{};
+        const ErrorCode recCode = applyCaptureSharpening(
+            autoRecovered.pixels(), autoRecovered.width, autoRecovered.height, 3, kIdentity, nullptr,
+            bandedParams, &recStats, &preNoise, failingPartialBandGpu, &failCtx, false, cleanPtr);
+        require(recCode == ErrorCode::Success && recStats.applied,
+                "Auto mode with cleanPackedRgb3 must recover to CPU after partial GPU mutation");
+        require(autoRecovered.data == cpuRefWithAlpha.data,
+                "Auto mode CPU fallback after partial GPU mutation must match clean CPU output bit-exactly");
+
+        Image forcePartial = src;
+        const ErrorCode forcePartialCode = applyCaptureSharpening(
+            forcePartial.pixels(), forcePartial.width, forcePartial.height, 3, kIdentity, nullptr,
+            bandedParams, nullptr, &preNoise, failingPartialBandGpu, &failCtx, true, cleanPtr);
+        require(forcePartialCode == injectedErr,
+                "GPU_FORCE must still fail with injected error even when cleanPackedRgb3 is provided");
+    }
 }
 
 void gpuParityAndBenchmark() {
