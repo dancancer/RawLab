@@ -289,6 +289,7 @@
    **门禁判断**：5 个网络均打印 `PASS ... on WebGPU`，测试显示 `Passed`（显示 `Skipped` 表示没有可用显卡，不算通过）。Vulkan 看到多块显卡时 AI 不启用，要按 [Linux 文档](../../RawLabLinux/README.md#ai-降噪) 指定一块。
 6. **桌面真实启动**：把 AppImage 复制到带实体 GPU 的 Linux 桌面，`chmod +x` 后双击或从终端打开；确认初始无内置模型、打开 RAW、调整并导出，在界面触发一次模型下载并跑通 AI 降噪。
 7. **取回产物**：把两个文件放入 `$DIST/`，用 `shasum -a 256` 核对 AppImage 与第 2 步记下的值一致；显卡型号、驱动版本与各步结果写入 `BUILD-PROVENANCE.json`，本次没有测到的显卡厂商和双显卡电脑写为未覆盖。
+   - 发布说明和两份用户手册里“还没有的功能”与“还没测过”的清单，要和本次版本逐项核对，例如“选择主体”是否已经随这一版提供。
    - AppImage 没有签名，应用也不会自动更新。发布说明里写明用户用同一发布页的 `SHA256SUMS.txt` 核对：两个文件放在同一目录后运行 `sha256sum -c --ignore-missing SHA256SUMS.txt`。
 
 ---

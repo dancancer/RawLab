@@ -158,7 +158,7 @@ rm -r squashfs-root
 
 如果你用 `--appimage-extract-and-run` 启动，还要把它加到 `~/.local/share/applications/io.raw_lab.RawLab.desktop` 的 `Exec=` 一行里，紧跟在路径的后引号之后。
 
-**更新**：RawLab 会自动向 GitHub 查询新版本，24 小时内最多一次。GitHub 会看到你的 IP 地址，但不会收到照片、编辑或文件名。有新版本时，菜单栏右侧会出现提示，点击后打开下载页面。RawLab 不会自己下载或替换文件：请下载新的 AppImage，校验后运行上面的 `chmod` 命令，再用它替换旧文件。已经添加到应用菜单时，文件名要保持 `RawLab.AppImage`，菜单项才能继续使用。没有添加时，请先删除旧的 AppImage；两个版本放在同一个文件夹里，上面的启动命令打开的是旧版。不想自动查询时，打开 **帮助 → 关于 RawLab**，关闭 **自动检查更新**。
+**更新**：RawLab 会自动向 GitHub 查询新版本，24 小时内最多一次。GitHub 会看到你的 IP 地址，但不会收到照片、编辑或文件名。有新版本时，菜单栏右侧会出现提示，点击后打开下载页面。RawLab 不会自己下载或替换文件：请先删除旧的 `SHA256SUMS.txt`，再下载新的 AppImage 和新的 `SHA256SUMS.txt`，按上面的方法校验，结尾是 `OK` 或“成功”的那一行应该是新版本的文件名。然后运行上面的 `chmod` 命令，用新文件替换旧文件。已经添加到应用菜单时，文件名要保持 `RawLab.AppImage`，菜单项才能继续使用。没有添加时，请先删除旧的 AppImage；两个版本放在同一个文件夹里，上面的启动命令打开的是旧版。不想自动查询时，打开 **帮助 → 关于 RawLab**，关闭 **自动检查更新**。
 
 **数据位置**：编辑记录、预设、标记和下载的 AI 模型在 `~/.local/share/RawLab/`。缓存在 `~/.cache/RawLab/` 和 `~/.cache/rawlab/`。设了 `XDG_DATA_HOME` 或 `XDG_CACHE_HOME` 时，这些文件夹在你指定的位置。从相机导入的照片默认存到图片文件夹下的 `RawLab Imports`，也可以另选文件夹。
 
