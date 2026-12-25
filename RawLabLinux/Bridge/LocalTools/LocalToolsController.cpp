@@ -1,5 +1,6 @@
 #include "LocalToolsController.h"
 #include "../DevelopController.h"
+#include "../ObjectMask/ObjectMaskController.h"
 #include "../SubjectMask/SubjectMaskController.h"
 
 #include <algorithm>
@@ -131,6 +132,7 @@ void LocalToolsController::setShowMaskOverlay(bool show) {
     if (showMaskOverlay_ == show) return;
     showMaskOverlay_ = show;
     emit uiStateChanged();
+    if (objectOpen()) return;
     if (showMaskOverlay_ && activeTool_ == ToolLocalMasks) {
         requestMaskOverlayRefresh(false);
     } else {
@@ -655,6 +657,7 @@ void LocalToolsController::clearMaskOverlayImage() {
 }
 
 void LocalToolsController::requestMaskOverlayRefresh(bool interactive) {
+    if (objectOpen()) return;
     if (!owner_->hasPhoto() || !owner_->worker_ ||
         activeTool_ != ToolLocalMasks || !showMaskOverlay_ ||
         owner_->comparingBefore() || owner_->cropToolActive() ||
@@ -689,7 +692,16 @@ void LocalToolsController::requestMaskOverlayRefresh(bool interactive) {
 }
 
 void LocalToolsController::handleLocalMaskOverlayFrame(const std::shared_ptr<const LocalMaskOverlayFrame>& frame) {
-    if (!frame || frame->photoEpoch != owner_->photoEpoch_ || frame->overlayEpoch != localOverlayEpoch_) {
+    if (!frame || frame->photoEpoch != owner_->photoEpoch_) {
+        return;
+    }
+    if (object_ && objectOpen() && frame->overlayEpoch == objectOverlayEpoch_) {
+        if (!owner_->comparingBefore() && !owner_->cropToolActive()) {
+            object_->handleOverlayFrame(frame->image, frame->photoEpoch, frame->overlayEpoch);
+        }
+        return;
+    }
+    if (frame->overlayEpoch != localOverlayEpoch_) {
         return;
     }
     if (activeTool_ != ToolLocalMasks || !showMaskOverlay_ || owner_->comparingBefore() || owner_->cropToolActive()) {

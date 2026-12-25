@@ -206,6 +206,56 @@ private slots:
         QCOMPARE(obj->noticeText(), rig.ctrl.trKey(QStringLiteral("此设备不支持选择物体。")));
     }
 
+    void overlayIgnoresMaskSwitchScalesTo2048AfterRefineAndRestoresOnClose() {
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        const QString bigPhoto = object_test::createBrightPhoto(rig.tmp.filePath(QStringLiteral("big.png")), {1600, 1200});
+        rig.ctrl.setPreviewLongEdge(2048);
+        rig.ctrl.openFile(bigPhoto);
+        QVERIFY(waitForPhoto(rig.ctrl));
+        rig.ctrl.localTools()->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+        // 先添加一层普通蒙版并关闭“蒙版叠加”
+        rig.ctrl.localTools()->addLayerWithComponent(0);
+        rig.ctrl.localTools()->setShowMaskOverlay(false);
+
+        auto core = std::make_shared<BrightObjectCore>();
+        auto* obj = rig.ctrl.localTools()->object();
+        auto svc = rig.makeServices(core);
+        svc.settleDelayMs = 150;
+        obj->setServices(svc);
+
+        auto refineGate = core->hold("refine");
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+
+        // 精修前：即使蒙版叠加关闭也渲染选区，长边受限于 1024
+        QTRY_VERIFY(!obj->overlayImage().isNull());
+        QCOMPARE(std::max(obj->overlayImage().width(), obj->overlayImage().height()), 1024);
+
+        // 精修后：长边提升至预览/原图大小（上限 2048）
+        const quint64 revBeforeRefine = obj->overlayRevision();
+        refineGate->release();
+        QTRY_VERIFY(obj->state().selection().has_value() && obj->state().selection()->hasFineEdge);
+        QTRY_VERIFY(obj->overlayRevision() > revBeforeRefine);
+        QCOMPARE(std::max(obj->overlayImage().width(), obj->overlayImage().height()), 1600);
+
+        // 几何改变（旋转 90 度）自动重求叠加图，宽高互换
+        const quint64 revBeforeGeom = obj->overlayRevision();
+        rig.ctrl.rotateRight90();
+        QTRY_VERIFY(obj->overlayRevision() > revBeforeGeom);
+        QCOMPARE(obj->overlayImage().width(), 1200);
+        QCOMPARE(obj->overlayImage().height(), 1600);
+
+        // 关闭工具后，按当前蒙版叠加开关恢复普通蒙版叠加
+        rig.ctrl.localTools()->setShowMaskOverlay(true);
+        obj->cancel();
+        QVERIFY(obj->overlayImage().isNull());
+        QTRY_VERIFY(!rig.ctrl.localTools()->maskOverlayImage().isNull());
+        QCOMPARE(std::max(rig.ctrl.localTools()->maskOverlayImage().width(),
+                          rig.ctrl.localTools()->maskOverlayImage().height()), 1024);
+    }
+
 private:
     QTemporaryDir cache_;
 };
