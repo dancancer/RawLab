@@ -212,6 +212,7 @@ int main() {
         {"RawLab spot heal shader", &kD3DSpotHealShader, "main", "cs_5_0", nullptr, 92 * KiB, kFloorMs},
         {"RawLab local masks shader", &kD3DLocalMaskShader, "localMasksExecute", "cs_5_0", nullptr, 148 * KiB, kFloorMs},
         {"RawLab local masks anchor shader", &kD3DLocalMaskShader, "localMasksSampleAnchors", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab local masks brush prefix shader", &kD3DLocalMaskShader, "localMasksBuildBrushPrefix", "cs_5_0", nullptr, 32 * KiB, kFloorMs},
         {"RawLab surface vs", &surface, "surfaceVs", "vs_5_0", nullptr, kFloorBytes, kFloorMs},
         {"RawLab surface ps", &surface, "surfacePs", "ps_5_0", nullptr, kFloorBytes, kFloorMs},
         {"RawLab surface stats cs", &surface, "surfaceStatsCs", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
