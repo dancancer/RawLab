@@ -140,7 +140,7 @@
   The third-party notices of WPF and Windows Forms are not in those packages; they
   are in `Licenses/wpf-THIRD-PARTY-NOTICES.txt` and
   `Licenses/winforms-THIRD-PARTY-NOTICES.txt`.
-  `Microsoft.DiaSymReader.Native.amd64.dll`, `PresentationNative_cor3.dll`,
+  `coreclr.dll`, `Microsoft.DiaSymReader.Native.amd64.dll`, `PresentationNative_cor3.dll`,
   `vcruntime140_cor3.dll` and `wpfgfx_cor3.dll` are under the .NET Library License, and
   `D3DCompiler_47_cor3.dll` is under the Windows SDK License. Microsoft's list:
   https://github.com/dotnet/core/blob/main/license-information-windows.md
