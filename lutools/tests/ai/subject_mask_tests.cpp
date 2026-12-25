@@ -446,7 +446,7 @@ std::vector<float> visionLike(uint32_t width, uint32_t height, size_t stride, co
 
 void testVisionBorderIsRestored() {
     constexpr uint32_t kWide = 700, kTall = 2048;
-    constexpr size_t kStride = kWide + 20;  // 行尾有空隙
+    static constexpr size_t kStride = kWide + 20;  // 行尾有空隙
     const auto restored = [&](const std::function<float(int)>& cell, bool restore = true) {
         std::vector<float> mask = visionLike(kWide, kTall, kStride, cell);
         if (restore) CHECK(sony2fuji_subject_restore_vision_border(mask.data(), kWide, kTall, kStride * sizeof(float)) == SONY2FUJI_STATUS_OK, "restores");
