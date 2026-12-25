@@ -89,6 +89,11 @@ class UploadDraftReleaseTests(unittest.TestCase):
                 tar.addfile(tarfile.TarInfo(f"RawLab-{VERSION}/{name}"))
         self.write_sums()
 
+    def cut_source_archive(self):
+        archive = self.dist / f"RawLab-{VERSION}-source.tar.gz"
+        archive.write_bytes(archive.read_bytes()[:-6])
+        self.write_sums()
+
     def write_sums(self):
         lines = [f"{hashlib.sha256((self.dist / n).read_bytes()).hexdigest()}  {n}" for n in ASSETS]
         (self.dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -162,6 +167,7 @@ class UploadDraftReleaseTests(unittest.TestCase):
 
     def test_local_dist_problems_stop_before_any_github_write(self):
         appimage = f"RawLab-Linux-{VERSION}-x86_64.AppImage"
+        source = f"RawLab-{VERSION}-source.tar.gz"
         cases = {
             "missing": lambda: (self.dist / "appcast-x86_64.xml").unlink(),
             "missing-linux": lambda: (self.dist / appimage).unlink(),
@@ -169,13 +175,15 @@ class UploadDraftReleaseTests(unittest.TestCase):
             "extra": lambda: (self.dist / "RawLab.Desktop-stable-Portable.zip").write_bytes(b"portable"),
             "sum-mismatch": lambda: (self.dist / "BUILD-PROVENANCE.json").write_bytes(b"tampered"),
             "plain-git-archive": lambda: self.write_source_archive("README.md"),
+            "damaged-source-archive": self.cut_source_archive,
         }
         messages = {"missing": "missing asset: appcast-x86_64.xml",
                     "missing-linux": f"missing asset: {appimage}",
                     "empty": f"asset is empty or not a regular file: {appimage}",
                     "extra": "unexpected file in dist: RawLab.Desktop-stable-Portable.zip",
                     "sum-mismatch": "SHA256SUMS.txt mismatch: BUILD-PROVENANCE.json",
-                    "plain-git-archive": f"RawLab-{VERSION}-source.tar.gz has no dependency sources"}
+                    "plain-git-archive": f"{source} has no dependency sources",
+                    "damaged-source-archive": f"{source} is damaged"}
         for name, mutate in cases.items():
             with self.subTest(case=name):
                 self.setUp()

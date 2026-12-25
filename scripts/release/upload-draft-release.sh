@@ -99,7 +99,7 @@ assets_file=""
 trap 'rm -rf ${status_dir:+"$status_dir"} ${assets_file:+"$assets_file"}' EXIT
 
 "$PYTHON" - "$dist" "$version" "${expected[@]}" <<'PY'
-import hashlib, sys, tarfile
+import gzip, hashlib, sys, tarfile, zlib
 from pathlib import Path
 dist = Path(sys.argv[1]); version = sys.argv[2]; expected = sys.argv[3:]
 actual = sorted(p.name for p in dist.iterdir() if not p.name.startswith("."))
@@ -126,8 +126,16 @@ if not errors:
                 errors.append(f"SHA256SUMS.txt mismatch: {name}")
 if not errors:
     archive = f"RawLab-{version}-source.tar.gz"
-    with tarfile.open(dist / archive) as tar:
-        if not any(entry.name == f"RawLab-{version}/dependency-sources/README.md" for entry in tar):
+    try:
+        with gzip.open(dist / archive) as content:
+            with tarfile.open(fileobj=content, mode="r|") as tar:
+                names = {entry.name for entry in tar}
+            while content.read(1 << 20):  # The gzip checksum is at the very end.
+                pass
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as error:
+        errors.append(f"{archive} is damaged: {error}")
+    else:
+        if f"RawLab-{version}/dependency-sources/README.md" not in names:
             errors.append(f"{archive} has no dependency sources; build it with scripts/release/source_archive.py")
 if errors:
     for e in errors:

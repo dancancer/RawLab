@@ -12,7 +12,7 @@
     }
   },
   "onnxruntime-1.31.1": {
-    "binary": "the MPL-2.0 files in ONNX Runtime 1.31.1, for Android builds with subject selection",
+    "binary": "the MPL-2.0 files in ONNX Runtime 1.31.1, for Android builds with subject selection. `RawLabAndroid/scripts/build-onnxruntime.sh` builds it from Microsoft's repository",
     "pinned_in": {
       "RawLabAndroid/scripts/onnxruntime.properties": "b7f2149cce8c81980dc434dbbfd0bb3778270329a8273a4c9d6c5635736a4ec0"
     },
@@ -34,7 +34,7 @@
     }
   },
   "exiftool-13.59": {
-    "binary": "Perl 5.32.1, GNU MP and the GCC 8.3.0 runtime (GPL, LGPL) in ExifTool for Windows",
+    "binary": "Perl 5.32.1 with updated modules, GNU MP and the GCC 8.3.0 runtime (GPL, LGPL) in ExifTool for Windows. They come from Strawberry Perl 5.32.1.1. `2fec1f422ff8cc016d3e7cf8a9d3dbdfb1e4d5b8.tar.gz` is mingw-builds, with the GCC build script and 13 of its 14 patches; `KMX-relocate-hack.patch` was not found. Strawberry's build files for Perl are in `share/perl-5.32` of https://github.com/StrawberryPerl/Perl-Dist-Strawberry",
     "pinned_in": {
       "RawLabWindows/scripts/build-exiftool.ps1": "577257dd22baebe77157d905792d6ed2c5916cd03aa627f40b2175db12110ac6"
     },
@@ -44,6 +44,7 @@
       "https://ftp.gnu.org/gnu/gcc/gcc-8.3.0/gcc-8.3.0.tar.xz": "64baadfe6cc0f4947a84cb12d7f0dfaf45bb58b7e92461639596c21e02d97d2c",
       "https://github.com/niXman/mingw-builds/archive/2fec1f422ff8cc016d3e7cf8a9d3dbdfb1e4d5b8.tar.gz": "6d4e1799c4faae2a126bda1e2613beed2e201eb11e61de6b8b984591d5e113ba",
       "https://www.cpan.org/src/5.0/perl-5.32.1.tar.xz": "57cc47c735c8300a8ce2fa0643507b44c4ae59012bfdad0121313db639e02309",
+      "https://cpan.metacpan.org/authors/id/T/TO/TODDR/IO-1.45.tar.gz": "3b104b3a86ad2b7ed760e0ef4a35a6e16a67f3f4c24d2f661654dfbe5272e100",
       "https://cpan.metacpan.org/authors/id/N/NE/NEZUMI/Unicode-LineBreak-2019.001.tar.gz": "486762e4cacddcc77b13989f979a029f84630b8175e7fef17989e157d4b6318a",
       "https://cpan.metacpan.org/authors/id/B/BU/BULKDD/Win32/Win32-API-0.84.tar.gz": "839b30b01b9b1bc260b5e6a0c8956d90438d8c301180069c515613d76d501f50",
       "https://cpan.metacpan.org/authors/id/G/GR/GRIAN/Win32-FindFile-0.15.tar.gz": "bfd4ef029f0a0e0d0c952d8bdc1bbfdf1ca63e4bb120752d35597e4e9a6e9578",

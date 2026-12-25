@@ -23,11 +23,13 @@ class PinTests(unittest.TestCase):
     def test_every_archive_that_a_build_script_compiles_is_listed(self):
         """CMake pins only sources; shell scripts fetch sources with a function called fetch, binaries in other ways."""
         used = {}
-        for patterns, pin in ((("*.cmake", "*CMakeLists.txt"), r"(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])"),
-                              (("*.sh",), r"(?m)^\s*(?:rawlab_)?fetch \S+ ([0-9a-f]{64})\b")):
+        for patterns, pin in ((("*.cmake", "*CMakeLists.txt"), r"(?i)(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])"),
+                              (("*.sh",), r"(?im)^\s*\w*fetch\w* \S+ [\"']?([0-9a-f]{64})\b")):
             for name in tracked(*patterns):
-                for sha256 in re.findall(pin, (source_archive.ROOT / name).read_text(encoding="utf-8")):
-                    used.setdefault(sha256, name)
+                text = (source_archive.ROOT / name).read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"\bGIT_REPOSITORY\b", f"{name}: this test finds only archives with a SHA-256")
+                for sha256 in re.findall(pin, text):
+                    used.setdefault(sha256.lower(), name)
         listed = {pin.sha256 for pin in [*source_archive.pins().values(), source_archive.DNG_SDK]}
         self.assertEqual({sha: name for sha, name in used.items() if sha not in listed}, {},
                          "add these archives to SCRIPT_PINS in scripts/release/source_archive.py")

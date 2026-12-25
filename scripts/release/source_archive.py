@@ -64,14 +64,14 @@ SCRIPT_PINS = {
         "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz",
         "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c"),
 }
-# 86 files in its XMP folder, which we do not compile, say that passing them on is strictly forbidden. The README names
+# About 100 files in its XMP folder, which we do not compile, say that passing them on is strictly forbidden. The README names
 # Adobe's own download instead.
 DNG_SDK = Pin("https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip",
               "740fbe95c69e09e9cd17654a5e4fef2d7021254b06fd2b8c5557b79a1496b50c")
 
 
 def binary_pins() -> dict[str, Pin]:
-    """The GPL, LGPL and MPL sources of the ready-made programs that the packages contain, in a folder for each."""
+    """The GPL, LGPL and MPL sources of programs that we do not build from the archives in pins(), in a folder for each."""
     groups = json.loads((ROOT / "scripts/release/binary-sources.json").read_text())
     return {f"{folder}/{url.rsplit('/', 1)[1]}": Pin(url, sha256)
             for folder, group in groups.items() for url, sha256 in group["sources"].items()}
@@ -99,12 +99,13 @@ def readme(version: str, archives: dict[str, Pin]) -> str:
     return f"""# Source code of the libraries in RawLab {version}
 
 These are the unchanged source archives of the libraries that RawLab's build scripts compile. They are for all platforms
-together; no platform uses every one. The build scripts download the same files and check the same SHA-256. RawLab's changes to them, such as
-`lutools/cmake/patch-libraw.cmake`, and the build scripts are in the project folders next to this one. The licence texts
-are in each archive.
+together; no platform uses every one. The build scripts download the same files and check the same SHA-256. RawLab's
+changes to them, such as `lutools/cmake/patch-libraw.cmake`, and the build scripts are in the project folders next to
+this one. The licence texts are in each archive; `cmake-21.1.8.src.tar.xz` has the licence of
+`openmp-21.1.8.src.tar.xz`.
 
-Some packages also contain ready-made programs that we do not compile. The source of their GPL, LGPL and MPL parts is in
-a folder for each:
+Some packages also contain larger programs, mostly ready-made ones. The source of their GPL, LGPL and MPL parts is in a
+folder for each:
 
 {binaries}
 
@@ -116,7 +117,8 @@ Not in this folder:
 - Libraries whose source is part of the project, in `lutools/third_party` and `lutools/x3f-bridge/vendor`.
 - Packages under permissive licences that the build tools fetch in fixed versions: Rust crates
   (`lutools/x3f-bridge/Cargo.lock`), Swift packages (`Package.resolved`), Gradle and NuGet packages.
-- The other parts of ready-made programs. The third-party notices of each platform link to their source.
+- The other parts of these programs, and the ready-made parts that are not open source. The third-party notices of each
+  platform name them and link to the source where it is public.
 - The LGPL, GPL and MPL parts that only the Linux AppImage contains, such as Qt. They are in
   `RawLab-Linux-{version}-third-party-sources.tar`, on the same release page.
 
