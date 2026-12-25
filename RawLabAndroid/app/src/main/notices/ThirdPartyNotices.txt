@@ -140,7 +140,8 @@ Builds with subject selection include ONNX Runtime 1.31.1 with its WebGPU provid
 arm64 only, built from unmodified source by scripts/build-onnxruntime.sh. It contains
 Dawn (BSD 3-Clause, https://dawn.googlesource.com/dawn) and the libraries listed in
 ONNX-Runtime-ThirdPartyNotices.txt. The notices are in licenses/onnxruntime/; builds
-without that directory do not include the runtime.
+without that directory do not include the runtime. It also contains Eigen (MPL-2.0);
+its source is in dependency-sources/onnxruntime-1.31.1 of RawLab-<version>-source.tar.gz.
 
 The subject selection models are not part of the app. They are downloaded on request
 and are ONNX conversions of BiRefNet_lite by ZhengPeng (MIT,
@@ -156,7 +157,9 @@ OkHttp 4.12.0 (com.squareup.okhttp3:okhttp:4.12.0, https://square.github.io/okht
 is licensed under Apache 2.0 (see OpenCV-LICENSE.txt). It bundles publicsuffixes.gz,
 compiled from the Public Suffix List (https://publicsuffix.org/list/public_suffix_list.dat)
 and subject to the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/); OkHttp's
-notice ships unchanged in the APK as okhttp3/internal/publicsuffix/NOTICE.
+notice ships unchanged in the APK as okhttp3/internal/publicsuffix/NOTICE. The list that
+OkHttp compiled is in dependency-sources/okhttp-4.12.0 of RawLab-<version>-source.tar.gz
+from RawLab 0.19.0 on.
 
 Every Java and Kotlin library in the release APK, including those above, is listed with
 its resolved version and Maven POM license in ThirdPartyLibraries.txt. That list is

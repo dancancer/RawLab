@@ -6,7 +6,8 @@
 #        --dist "$DIST" --notes-file "$NOTES_FILE" [--version X.Y.Z] [--repo dancancer/RawLab] \
 #        [--jobs 4] [--attempts 4] [--verify-only]
 #  流程：
-#    1. 本地核对：$DIST 恰好是名单里的文件，SHA256SUMS.txt 覆盖自身以外的全部文件且校验通过；
+#    1. 本地核对：$DIST 恰好是名单里的文件，SHA256SUMS.txt 覆盖自身以外的全部文件且校验通过，
+#       源码归档里有依赖库源码（source_archive.py 生成的才有，直接用 git archive 会漏）；
 #    2. 先建空 Draft（不带资产）。已有同 tag 的 Draft 则复用；同 tag 已正式发布则拒绝；
 #    3. 3–4 路并发上传，单个资产失败按退避重试（--clobber 覆盖半截资产），全部失败项汇总到 stderr；
 #    4. 通过 API 读取 Draft 资产：数量与文件名集合一致、每个 size 与 digest(sha256) 与本地一致。
@@ -40,7 +41,7 @@ if [ "${1:-}" = "--upload-one" ]; then
     done
 fi
 
-usage() { sed -n 2,15p "$0"; }
+usage() { sed -n 2,16p "$0"; }
 version=""
 repo="dancancer/RawLab"
 dist=""
@@ -97,10 +98,10 @@ status_dir=""
 assets_file=""
 trap 'rm -rf ${status_dir:+"$status_dir"} ${assets_file:+"$assets_file"}' EXIT
 
-"$PYTHON" - "$dist" "${expected[@]}" <<'PY'
-import hashlib, sys
+"$PYTHON" - "$dist" "$version" "${expected[@]}" <<'PY'
+import gzip, hashlib, sys, tarfile, zlib
 from pathlib import Path
-dist = Path(sys.argv[1]); expected = sys.argv[2:]
+dist = Path(sys.argv[1]); version = sys.argv[2]; expected = sys.argv[3:]
 actual = sorted(p.name for p in dist.iterdir() if not p.name.startswith("."))
 missing = sorted(set(expected) - set(actual)); extra = sorted(set(actual) - set(expected))
 errors = [f"missing asset: {n}" for n in missing] + [f"unexpected file in dist: {n}" for n in extra]
@@ -123,6 +124,19 @@ if not errors:
             local = hashlib.sha256((dist / name).read_bytes()).hexdigest()
             if local != sums[name]:
                 errors.append(f"SHA256SUMS.txt mismatch: {name}")
+if not errors:
+    archive = f"RawLab-{version}-source.tar.gz"
+    try:
+        with gzip.open(dist / archive) as content:
+            with tarfile.open(fileobj=content, mode="r|") as tar:
+                names = {entry.name for entry in tar}
+            while content.read(1 << 20):  # The gzip checksum is at the very end.
+                pass
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as error:
+        errors.append(f"{archive} is damaged: {error}")
+    else:
+        if f"RawLab-{version}/dependency-sources/README.md" not in names:
+            errors.append(f"{archive} has no dependency sources; build it with scripts/release/source_archive.py")
 if errors:
     for e in errors:
         print(f"error: {e}", file=sys.stderr)

@@ -53,4 +53,4 @@ The Linux beta is first published with 0.19.0. Earlier releases have no Linux do
 
 ## Source & Licenses
 
-Releases include source, pinned dependency sources, and build instructions. Original code is [GPL-3.0-only](../../LICENSE); third-party components and AI models retain their own licenses ([licensing](../reference/licensing.md)). RAW files and signing keys are never bundled.
+Releases include source, build instructions and, from 0.19.0 on, the pinned dependency sources. Original code is [GPL-3.0-only](../../LICENSE); third-party components and AI models retain their own licenses ([licensing](../reference/licensing.md)). RAW files and signing keys are never bundled.

@@ -7,7 +7,9 @@
 - AI denoise runtime and external on-demand models: Windows release packages ship
   ONNX Runtime DirectML 1.23.0 (MIT) and DirectML 1.15.4 (Microsoft's package
   license), with their original notices under `Licenses/DualDn`, plus
-  `ai-model-catalog.json`. Release packages do not distribute the AI denoise
+  `ai-model-catalog.json`. ONNX Runtime contains Eigen (MPL-2.0); its source is in
+  `dependency-sources/onnxruntime-1.23` of `RawLab-<version>-source.tar.gz`, from
+  RawLab 0.19.0 on. Release packages do not distribute the AI denoise
   model weights; users trigger an explicit one-time in-app download when they
   enable AI denoise. The externally downloaded v2 model package contains Ansel
   MSUNet (https://github.com/aurelienpierreeng/ansel, GPL-3.0), NAFNet
@@ -106,8 +108,10 @@
   the same terms as Perl (Artistic License or GNU GPL). The Windows x64 package
   is from the Windows packager linked by ExifTool:
   https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows.
-  The complete distribution, sources and Perl runtime notices are retained under
-  `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  The complete distribution, its Perl scripts and the Perl runtime notices are retained
+  under `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  From RawLab 0.19.0 on, the source of the compiled Perl, GNU MP and GCC runtime files is
+  in `dependency-sources/exiftool-13.59` of `RawLab-<version>-source.tar.gz`.
   The Windows launcher is CC0; see `readme_windows.txt` in that directory.
   Archive URL and SHA-256 are pinned in `build-exiftool.ps1`.
 - Adobe DNG SDK temperature conversion: retained notice in
