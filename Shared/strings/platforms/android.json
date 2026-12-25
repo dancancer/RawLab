@@ -6858,6 +6858,130 @@
       "source": "无配方",
       "types": []
     },
+    "object_done": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "完成",
+      "types": []
+    },
+    "object_download_model": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下载模型",
+      "types": []
+    },
+    "object_failed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选择物体失败，请重试。",
+      "types": []
+    },
+    "object_hint_correct": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点没选上的地方会加上，点多选的地方会去掉。",
+      "types": []
+    },
+    "object_hint_draw": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。",
+      "types": []
+    },
+    "object_hint_finding": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "正在识别物体…",
+      "types": []
+    },
+    "object_hint_preparing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "正在准备照片…可以先画框。",
+      "types": []
+    },
+    "object_hint_refining": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "正在处理边缘…",
+      "types": []
+    },
+    "object_hint_still_wrong": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "还是不对？可以重新画框，或者退回到开头，直接点物体。",
+      "types": []
+    },
+    "object_layer_name": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "物体",
+      "types": []
+    },
+    "object_model_remove_confirm": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "删除后将释放约 {0} MB 磁盘空间，需要时可重新下载。",
+      "types": [
+        "d"
+      ]
+    },
+    "object_model_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选择物体的识别模型",
+      "types": []
+    },
+    "object_notice_edges_not_refined": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "这次的边缘没有修细，可以用画笔修整。",
+      "types": []
+    },
+    "object_notice_nothing_found": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。",
+      "types": []
+    },
+    "object_notice_photo_changed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "照片设置已变化，请重新选择物体。",
+      "types": []
+    },
+    "object_notice_too_many_points": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点已经够多了。先按「完成」，再用画笔修改。",
+      "types": []
+    },
+    "object_select": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选择物体",
+      "types": []
+    },
+    "object_step_back": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "退一步",
+      "types": []
+    },
+    "object_too_complex": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "物体轮廓太复杂，蒙版超出大小上限。",
+      "types": []
+    },
+    "object_unsupported": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此设备不支持选择物体。",
+      "types": []
+    },
     "open_album": {
       "file": "strings.xml",
       "formats": [],
@@ -10237,6 +10361,17 @@
         "zh-Hans": "局部蒙版"
       }
     },
+    "点没选上的地方会加上，点多选的地方会去掉。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Tippen Sie auf fehlende Bereiche, um sie hinzuzufügen, oder auf überflüssige, um sie zu entfernen.",
+        "en": "Tap a missed area to add it, or an extra area to remove it.",
+        "es": "Toca una zona que falte para añadirla o una que sobre para quitarla.",
+        "fr": "Touchez une zone oubliée pour l’ajouter, ou une zone en trop pour la retirer.",
+        "ja": "足りない部分をタップすると追加、余分な部分をタップすると除外されます。",
+        "zh-Hans": "点没选上的地方会加上，点多选的地方会去掉。"
+      }
+    },
     "照片图库": {
       "reason": "Android 保存到 MediaStore 图库，不是 iOS Photos 应用；保留该端的 Photo gallery 说法。",
       "values": {
@@ -10246,6 +10381,39 @@
         "fr": "Galerie photo",
         "ja": "フォトギャラリー",
         "zh-Hans": "照片图库"
+      }
+    },
+    "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Ziehen Sie einen Rahmen eng um das ganze Objekt. Oder tippen Sie auf das Objekt.",
+        "en": "Drag a box closely around the whole object. Or tap the object.",
+        "es": "Arrastra un recuadro ajustado alrededor de todo el objeto. O toca el objeto.",
+        "fr": "Tracez un cadre au plus près de l’objet entier. Ou touchez l’objet.",
+        "ja": "物体全体をぴったり囲むようにドラッグします。物体をタップしてもかまいません。",
+        "zh-Hans": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"
+      }
+    },
+    "还是不对？可以重新画框，或者退回到开头，直接点物体。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Stimmt es noch nicht? Ziehen Sie einen neuen Rahmen, oder gehen Sie ganz zurück und tippen Sie auf das Objekt.",
+        "en": "Still not right? Draw a new box, or step back to the start and tap the object.",
+        "es": "¿Sigue sin quedar bien? Dibuja otro recuadro, o vuelve al principio y toca el objeto.",
+        "fr": "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et touchez l’objet.",
+        "ja": "うまくいかないときは、枠を描き直すか、最初まで戻って物体をタップしてください。",
+        "zh-Hans": "还是不对？可以重新画框，或者退回到开头，直接点物体。"
+      }
+    },
+    "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Hier ist kein klares Objekt zu erkennen. Tippen Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum.",
+        "en": "No clear object here. Try another spot, or drag a box around it.",
+        "es": "Aquí no se distingue ningún objeto. Prueba en otro punto o arrastra un recuadro a su alrededor.",
+        "fr": "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.",
+        "ja": "ここにははっきりした物体が見つかりません。別の場所をタップするか、枠で囲んでください。",
+        "zh-Hans": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
       }
     }
   },
@@ -11017,14 +11185,6 @@
       "fr": "Intensité {0} · Taille {1} · Rugosité {2}",
       "ja": "強度 {0} · サイズ {1} · 粗さ {2}",
       "zh-Hans": "强度 {0} · 大小 {1} · 粗糙度 {2}"
-    },
-    "当前网络可能按流量计费。": {
-      "de": "In diesem Netzwerk können Kosten für die Datennutzung anfallen.",
-      "en": "This network may charge for data.",
-      "es": "Es posible que esta red cobre por los datos.",
-      "fr": "Ce réseau peut facturer les données utilisées.",
-      "ja": "このネットワークではデータ通信料がかかる場合があります。",
-      "zh-Hans": "当前网络可能按流量计费。"
     },
     "待接收照片较多，已暂停拍摄。重新连接后继续接收。": {
       "de": "Es warten zu viele Fotos auf den Empfang. Die Aufnahme wurde pausiert. Verbinden Sie sich erneut, um den Empfang fortzusetzen.",
