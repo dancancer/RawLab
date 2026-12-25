@@ -1,6 +1,6 @@
 # RawLab Mac
 
-原生 SwiftUI/AppKit 桌面 RAW 与图片编辑器，与 CLI/iOS 共用 `lutools` C++ 核心。最低部署目标 **macOS 14**（Apple Silicon 与 Intel）；HDR 编辑与导出需 **macOS 15+**。预编译包下载、校验和与版本说明见 [v0.18.4 发布说明](../docs/releases/v0.18/v0.18.4.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 SwiftUI/AppKit 桌面 RAW 与图片编辑器，与 CLI/iOS 共用 `lutools` C++ 核心。最低部署目标 **macOS 14**（Apple Silicon 与 Intel）；HDR 编辑与导出需 **macOS 15+**。预编译包下载、校验和与版本说明见 [v0.18.5 发布说明](../docs/releases/v0.18/v0.18.5.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ![RawLab Mac：中性与 Velvia 效果对比](../docs/images/rawlab-mac-velvia.webp)
 

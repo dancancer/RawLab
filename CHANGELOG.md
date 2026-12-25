@@ -3,6 +3,16 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.18.5]
+
+### Fixed
+
+- **Film Look Preview Failure on Large RAWs in GPU Auto Mode (`lutools`, Android)**: When multi-band GPU capture sharpening failed mid-band after writing initial bands in-place in `Auto` mode, RawLab aborted rendering with `"Preview not updated · Image processing failed"` instead of falling back to CPU. Capture sharpening now restores clean post-demosaic RGB16 pixels and falls back losslessly to CPU `Stage` in `Auto` mode (while keeping `Force` mode failing cleanly), and Android surfaces native `UNSUPPORTED` messages directly instead of wrapping them in a generic processing error.
+- **Windows & Android Mask, Spot Heal, and Gradient Interaction Fixes (`#1104`, `#1105`, `#1107`)**: Fixed Windows mouse release dropping mask strokes, heal spots, and gradient drags, canceling canvas drags cleanly on cancel/tool-switch, and moving healed strokes together with their handle; fixed Android zoomed-in mask/spot coordinate alignment, high-zoom small stroke/gradient retention, and exact minimum gradient radius clamping.
+- **macOS Mask Area Overlay After Switching Photos (`#1090`)**: Re-enables mask area display when switching to another photo and draws the mask overlay when opening a photo with a ready SDR result.
+- **Exported SDR TIFFs From Phone HDR Photos Failing to Reopen (`#1102`)**: Strips HDR gain-map XMP declarations from exported SDR TIFFs while preserving other XMP/EXIF metadata so RawLab can reopen its own exports.
+- **Sigma X3F Merrill Opening, CAMF White Balance Fallback & Error Diagnostics (`#1108`)**: Isolates Merrill vs Classic X3F saved settings, resolves and validates camera white balance names once across every pipeline step with deterministic fallback, and records native preview/load error context in desktop diagnostics.
+
 ## [0.18.4]
 
 ### Fixed
