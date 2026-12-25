@@ -186,6 +186,13 @@ ColumnLayout {
 
             SubjectSelectRow {
                 Layout.fillWidth: true
+                visible: !root.controller.localTools.object.open
+                controller: root.controller
+                onManageAiModelRequested: root.manageAiModelRequested()
+            }
+
+            ObjectSelectRow {
+                Layout.fillWidth: true
                 controller: root.controller
                 onManageAiModelRequested: root.manageAiModelRequested()
             }
