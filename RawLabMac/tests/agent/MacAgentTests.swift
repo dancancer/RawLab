@@ -134,6 +134,7 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try testRandomInterleavedAgentAndUserEditsInvariant()
         try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
         try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
         testV25MapperAndGuardrails()
@@ -1890,6 +1891,255 @@ struct MacAgentTests {
             check(false, "Mac rejects data-less match with whole-photo rect [0,0,1,1]")
         } catch let err as AgentRpcError {
             check(err.message.contains("Image mask not found"), "Mac rejects data-less whole-photo rect [0,0,1,1] matching Core store")
+        }
+    }
+
+    static func testRandomInterleavedAgentAndUserEditsInvariant() throws {
+        struct SplitMix64 {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E3779B97F4A7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                return z ^ (z >> 31)
+            }
+            mutating func int(_ upper: Int) -> Int { Int(next() % UInt64(upper)) }
+            mutating func signed(_ maxAbs: Double) -> Double {
+                let unit = Double(next() % 2001) / 1000.0 - 1.0
+                return (unit * maxAbs * 100.0).rounded() / 100.0
+            }
+        }
+
+        let blobs = [
+            "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            "eJxjYGRiYmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFW8B8A==",
+        ]
+        let curveA = ToneCurveShape(mode: .custom, points: [
+            ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0),
+        ])
+        let curveB = ToneCurveShape(mode: .custom, points: [
+            ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.45, y: 0.32), ToneCurvePoint(x: 1.0, y: 1.0),
+        ])
+        let croppedRaster = LocalMaskRaster(width: 8, height: 4, data: blobs[0], source: "test/0", rect: LocalMaskRasterRect(edges: [0.1, 0.25, 0.7, 1.0])!)!
+        let wholeRaster = LocalMaskRaster(width: 8, height: 4, data: blobs[1], source: "test/1")!
+
+        var settings = Adjustments()
+        settings.exposure = 0.2
+        settings.contrast = 1.15
+        settings.saturation = 1.1
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject", enabled: true, inverted: false, amount: 80,
+                components: [
+                    LocalMaskComponent(id: "person", payload: .raster(croppedRaster)),
+                    LocalMaskComponent(id: "dog", payload: .raster(wholeRaster)),
+                ],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.5, contrast: 0.25, highlights: -0.3, shadows: 0.35, toneCurve: curveA, clarity: 0.2)
+            ),
+            LocalMaskLayer(
+                id: "sky", name: "Sky", enabled: true, inverted: false, amount: 90,
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: LocalMaskAdjustments(exposureEv: -0.4, contrast: 0.15, toneCurve: curveB, saturation: -0.1)
+            ),
+        ])
+        settings.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "dust-1", radius: 0.02, target: SpotHealPoint(x: 0.4, y: 0.3))
+        ])
+        var geo = GeometrySettings()
+        geo.cropX = 0.1; geo.cropY = 0.1; geo.cropWidth = 0.8; geo.cropHeight = 0.8
+        geo.straightenDegrees = 3.0; geo.quarterTurns = 1
+        settings.geometrySettings = geo
+        settings.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, autoCrop: true, mode: .manual, profileID: "test-lens", vignetting: true, defringePurpleAmount: 2.0)
+
+        var filmID = ""
+        var rng = SplitMix64(state: 0x5241574C41423432)
+        let modes = ["diff", "absolute", "replace"]
+
+        func listedLayers(from s: Adjustments) -> [[String: Any]] {
+            let snap = AgentV25ParameterMapper.snapshotUIState(from: s, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+            let obj = snap["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any]
+            return (obj?["layers"] as? [[String: Any]]) ?? []
+        }
+
+        for step in 0..<240 {
+            // 每 4 步穿插一次用户手动编辑，模拟用户与代理交替操作。
+            if step % 4 == 0 {
+                var masks = settings.localMaskSettings
+                let op = rng.int(4)
+                if op == 0, !masks.layers.isEmpty {
+                    let idx = rng.int(masks.layers.count)
+                    masks.layers[idx].adjustments.shadows = rng.signed(0.6)
+                } else if op == 1, !masks.layers.isEmpty {
+                    let idx = rng.int(masks.layers.count)
+                    masks.layers[idx].inverted.toggle()
+                } else if op == 2, !masks.layers.isEmpty {
+                    let idx = rng.int(masks.layers.count)
+                    let midY = 0.25 + Double(rng.int(50)) / 100.0
+                    masks.layers[idx].adjustments.toneCurve = ToneCurveShape(mode: .custom, points: [
+                        ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: midY), ToneCurvePoint(x: 1.0, y: 1.0),
+                    ])
+                } else {
+                    settings.exposure = max(-2.0, min(2.0, rng.signed(1.5)))
+                }
+                settings.localMaskSettings = masks
+            }
+
+            let before = settings
+            let mode = modes[rng.int(modes.count)]
+            let action = rng.int(6)
+
+            switch action {
+            case 0:
+                // 不带蒙版列表的全局编辑（含 replace）：不得改动蒙版、污点修复、几何、镜头校正；非 replace 不得改动未点名滑块。
+                let expVal = rng.signed(0.8)
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["light.exposure": expVal],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] global \(mode) preserves masks")
+                check(settings.spotHealSettings == before.spotHealSettings, "random[\(step)] global \(mode) preserves spot heal")
+                check(settings.geometrySettings == before.geometrySettings, "random[\(step)] global \(mode) preserves geometry")
+                check(settings.lensCorrection == before.lensCorrection, "random[\(step)] global \(mode) preserves lens")
+                if mode != "replace" {
+                    check(abs(settings.contrast - before.contrast) < 1e-6, "random[\(step)] global \(mode) leaves unnamed contrast")
+                    check(abs(settings.saturation - before.saturation) < 1e-6, "random[\(step)] global \(mode) leaves unnamed saturation")
+                }
+
+            case 1:
+                // 简写 adjustments 只点名一个滑块（命中已有唯一图层 id）：其余滑块、曲线、元数据和栅格数据全保留。
+                var layers = listedLayers(from: before)
+                let targetIdx = rng.int(layers.count)
+                let newExp = rng.signed(1.5)
+                layers[targetIdx]["adjustments"] = ["light.exposure": newExp]
+                if rng.int(2) == 0 { layers[targetIdx]["name"] = nil }
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                var expectedMasks = before.localMaskSettings
+                expectedMasks.layers[targetIdx].adjustments.exposureEv = newExp
+                check(settings.localMaskSettings == expectedMasks, "random[\(step)] shorthand \(mode) changes only named mask exposure")
+                check(settings.spotHealSettings == before.spotHealSettings && settings.geometrySettings == before.geometrySettings,
+                      "random[\(step)] shorthand \(mode) preserves heal & geometry")
+
+            case 2:
+                // 完整长格式编辑：调整羽化或不透明度，或调换顺序，不丢失任何栅格或未点名属性。
+                var layers = listedLayers(from: before)
+                let sub = rng.int(3)
+                var expectedMasks = before.localMaskSettings
+                let subjectIdx = expectedMasks.layers.firstIndex(where: { $0.id == "subject" })!
+                if sub == 0 {
+                    let feather = Double(rng.int(40))
+                    var comps = layers[subjectIdx]["components"] as! [[String: Any]]
+                    var r = comps[0]["raster"] as! [String: Any]
+                    r["feather"] = feather
+                    comps[0]["raster"] = r
+                    layers[subjectIdx]["components"] = comps
+                    if case .raster(let rm) = expectedMasks.layers[subjectIdx].components[0].payload {
+                        expectedMasks.layers[subjectIdx].components[0].payload = .raster(rm.feathered(feather))
+                    }
+                } else if sub == 1 {
+                    let opacity = Double(20 + rng.int(80))
+                    var comps = layers[subjectIdx]["components"] as! [[String: Any]]
+                    comps[1]["opacity"] = opacity
+                    layers[subjectIdx]["components"] = comps
+                    expectedMasks.layers[subjectIdx].components[1].opacity = opacity
+                } else {
+                    layers.reverse()
+                    expectedMasks.layers.reverse()
+                }
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(settings.localMaskSettings == expectedMasks, "random[\(step)] long-form \(mode) preserves every unnamed field and raster")
+
+            case 3:
+                // 被拒绝的图像蒙版修改：硬拒绝不改任何字段；软拒绝保留全部蒙版只改明确点名的全局滑块。
+                var layers = listedLayers(from: before)
+                let badKind = rng.int(4)
+                if badKind == 0 {
+                    let subjectIdx = before.localMaskSettings.layers.firstIndex(where: { $0.id == "subject" })!
+                    layers[subjectIdx]["id"] = "ghost-layer"
+                    do {
+                        _ = try AgentV25ParameterMapper.applyChanges(
+                            ["local.masks": layers, "light.exposure": 0.4],
+                            to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                        )
+                        check(false, "random[\(step)] unknown image mask must throw")
+                    } catch {
+                        check(settings == before, "random[\(step)] refused unknown mask changes nothing")
+                    }
+                } else if badKind == 1 {
+                    let subjectIdx = before.localMaskSettings.layers.firstIndex(where: { $0.id == "subject" })!
+                    var comps = layers[subjectIdx]["components"] as! [[String: Any]]
+                    var r = comps[1]["raster"] as! [String: Any]
+                    r["rect"] = [0, 0, 1, 1]
+                    comps[1]["raster"] = r
+                    layers[subjectIdx]["components"] = comps
+                    do {
+                        _ = try AgentV25ParameterMapper.applyChanges(
+                            ["local.masks": layers, "light.exposure": 0.4],
+                            to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                        )
+                        check(false, "random[\(step)] whole-photo rect [0,0,1,1] without data must throw")
+                    } catch {
+                        check(settings == before, "random[\(step)] refused [0,0,1,1] changes nothing")
+                    }
+                } else if badKind == 2 {
+                    layers.append(["id": layers[0]["id"] as! String, "kind": "radial"])
+                    do {
+                        _ = try AgentV25ParameterMapper.applyChanges(
+                            ["local.masks": layers],
+                            to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                        )
+                        check(false, "random[\(step)] duplicate id must throw")
+                    } catch {
+                        check(settings == before, "random[\(step)] refused duplicate id changes nothing")
+                    }
+                } else {
+                    _ = try AgentV25ParameterMapper.applyChanges(
+                        ["local.masks": layers, "masks": [["id": "z", "kind": "radial"]], "light.contrast": 5.0],
+                        to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                    )
+                    check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] multi-list soft refusal keeps masks")
+                }
+
+            case 4:
+                // 仅点名一个几何字段：不得丢失裁剪、旋转或蒙版。
+                let angle = rng.signed(10.0)
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["geometry.straighten_degrees": angle],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] geometry \(mode) keeps masks")
+                check(abs(settings.geometrySettings.cropX - before.geometrySettings.cropX) < 1e-6
+                        && settings.geometrySettings.quarterTurns == before.geometrySettings.quarterTurns,
+                      "random[\(step)] geometry \(mode) keeps unnamed crop and turns")
+                check(settings.spotHealSettings == before.spotHealSettings, "random[\(step)] geometry \(mode) keeps spot heal")
+
+            default:
+                // 在已有图像蒙版旁追加一个无 id 的参数化图层，验证只新增该图层且立刻移回以维持上限内。
+                var layers = listedLayers(from: before)
+                if layers.count < LocalMaskLimits.maxLayers {
+                    layers.append(["kind": "radial", "adjustments": ["light.exposure": 0.2]])
+                    _ = try AgentV25ParameterMapper.applyChanges(
+                        ["local.masks": layers],
+                        to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                    )
+                    check(Array(settings.localMaskSettings.layers.prefix(before.localMaskSettings.layers.count)) == before.localMaskSettings.layers,
+                          "random[\(step)] appending unnamed layer keeps all existing layers byte-identical")
+                    check(!settings.localMaskSettings.layers.last!.id.isEmpty, "random[\(step)] appended layer gets free id")
+                    // 再删除刚才新增的图层，保持栈大小稳定以便持续随机测试。
+                    let trimmed = Array(listedLayers(from: settings).dropLast())
+                    _ = try AgentV25ParameterMapper.applyChanges(
+                        ["local.masks": trimmed],
+                        to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+                    )
+                    check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] removing appended layer restores exact masks")
+                }
+            }
         }
     }
 

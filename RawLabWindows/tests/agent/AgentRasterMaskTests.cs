@@ -543,6 +543,213 @@ public sealed class AgentRasterMaskTests
         Assert.Contains("Image mask not found", ex.Message);
     }
 
+    [Fact]
+    public void RandomInterleavedAgentAndUserEditsPreserveEveryUnnamedMaskAndSlider()
+    {
+        var rng = new Random(0x5241574C);
+        var curveA = new ToneCurveShape(ToneCurveMode.Custom, [
+            new ToneCurvePoint(0.0, 0.0), new ToneCurvePoint(0.5, 0.72), new ToneCurvePoint(1.0, 1.0)
+        ]);
+        var curveB = new ToneCurveShape(ToneCurveMode.Custom, [
+            new ToneCurvePoint(0.0, 0.0), new ToneCurvePoint(0.45, 0.32), new ToneCurvePoint(1.0, 1.0)
+        ]);
+        var settings = new Adjustments
+        {
+            LocalMasks = new LocalMaskStackSettings([
+                new LocalMaskLayer(
+                    id: "subject", name: "Subject", enabled: true, inverted: false, amount: 80,
+                    components: [Mask("person", 0), Mask("dog", 1)],
+                    adjustments: new LocalMaskAdjustments(ExposureEv: 0.5, Contrast: 0.25, Highlights: -0.3, Shadows: 0.35, Clarity: 0.2, ToneCurve: curveA)),
+                new LocalMaskLayer(
+                    id: "sky", name: "Sky", enabled: true, inverted: false, amount: 90,
+                    components: [new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: "grad")],
+                    adjustments: new LocalMaskAdjustments(ExposureEv: -0.4, Contrast: 0.15, Saturation: -0.1, ToneCurve: curveB))
+            ]),
+            SpotHeal = new SpotHealSettings([new SpotHealItem(id: "dust-1", radius: 0.02, target: new SpotHealPoint(0.4, 0.3))]),
+            Geometry = new GeometrySettings(0.1, 0.1, 0.8, 0.8, 1, false, false, 3.0, 0.0, 0.0),
+            Lens = new LensSettings(Distortion: true, Tca: true, AutoCrop: true, Manual: true, ProfileId: "test-lens", Vignetting: true, DefringePurpleAmount: 2.0)
+        };
+        settings.Set(Parameter.Exposure, 0.2);
+        settings.Set(Parameter.Contrast, 1.15);
+        settings.Set(Parameter.Saturation, 1.1);
+
+        string? film = null;
+        string[] modes = ["diff", "absolute", "replace"];
+
+        static JsonArray ListedLayers(Adjustments s)
+        {
+            var raw = LocalMaskRasterParams.WithoutData(AgentV25ParameterMapper.SnapshotUIState(s, null)["local.masks"]);
+            return JsonSerializer.SerializeToNode(raw)!["layers"]!.AsArray();
+        }
+
+        double Signed(double maxAbs) => Math.Round((rng.NextDouble() * 2.0 - 1.0) * maxAbs, 2);
+
+        for (var step = 0; step < 240; step++)
+        {
+            // 每 4 步穿插一次用户手动编辑。
+            if (step % 4 == 0)
+            {
+                var curLayers = settings.LocalMasks.Layers.ToList();
+                var op = rng.Next(4);
+                var idx = rng.Next(curLayers.Count);
+                if (op == 0)
+                    curLayers[idx] = curLayers[idx].With(adjustments: curLayers[idx].Adjustments with { Shadows = Signed(0.6) });
+                else if (op == 1)
+                    curLayers[idx] = curLayers[idx].With(inverted: !curLayers[idx].Inverted);
+                else if (op == 2)
+                {
+                    var midY = Math.Round(0.25 + rng.NextDouble() * 0.5, 2);
+                    var nextCurve = new ToneCurveShape(ToneCurveMode.Custom, [
+                        new ToneCurvePoint(0.0, 0.0), new ToneCurvePoint(0.5, midY), new ToneCurvePoint(1.0, 1.0)
+                    ]);
+                    curLayers[idx] = curLayers[idx].With(adjustments: curLayers[idx].Adjustments with { ToneCurve = nextCurve });
+                }
+                else
+                    settings.Set(Parameter.Exposure, Math.Clamp(Signed(1.5), -2.0, 2.0));
+                settings.LocalMasks = new LocalMaskStackSettings(curLayers);
+            }
+
+            var before = settings.Capture().Restore();
+            var mode = modes[rng.Next(modes.Length)];
+            var action = rng.Next(6);
+
+            if (action == 0)
+            {
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["light.exposure"] = Signed(0.8) },
+                    settings, ref film, mode: mode, units: "ui");
+                Assert.Equal(before.LocalMasks, settings.LocalMasks);
+                Assert.Equal(before.SpotHeal, settings.SpotHeal);
+                Assert.Equal(before.Geometry, settings.Geometry);
+                Assert.Equal(before.Lens, settings.Lens);
+                if (mode != "replace")
+                {
+                    Assert.Equal(before[Parameter.Contrast], settings[Parameter.Contrast], 4);
+                    Assert.Equal(before[Parameter.Saturation], settings[Parameter.Saturation], 4);
+                }
+            }
+            else if (action == 1)
+            {
+                var layers = ListedLayers(before);
+                var targetIdx = rng.Next(layers.Count);
+                var newExp = Signed(1.5);
+                layers[targetIdx]!["adjustments"] = JsonNode.Parse(FormattableString.Invariant($$"""{"light.exposure":{{newExp}}}"""));
+                if (rng.Next(2) == 0) layers[targetIdx]!.AsObject().Remove("name");
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                    settings, ref film, mode: mode, units: "ui");
+                var expected = before.LocalMasks.Layers.ToList();
+                expected[targetIdx] = expected[targetIdx].With(adjustments: expected[targetIdx].Adjustments with { ExposureEv = newExp });
+                Assert.Equal(new LocalMaskStackSettings(expected), settings.LocalMasks);
+                Assert.Equal(before.SpotHeal, settings.SpotHeal);
+                Assert.Equal(before.Geometry, settings.Geometry);
+            }
+            else if (action == 2)
+            {
+                var layers = ListedLayers(before);
+                var expected = before.LocalMasks.Layers.ToList();
+                var sub = rng.Next(3);
+                var subjectIdx = expected.FindIndex(l => l.Id == "subject");
+                if (sub == 0)
+                {
+                    var feather = (double)rng.Next(40);
+                    layers[subjectIdx]!["components"]![0]!["raster"]!["feather"] = feather;
+                    var comps = expected[subjectIdx].Components.ToList();
+                    comps[0] = comps[0].With(raster: comps[0].Raster!.WithFeather(feather));
+                    expected[subjectIdx] = expected[subjectIdx].With(components: comps);
+                }
+                else if (sub == 1)
+                {
+                    var opacity = (double)(20 + rng.Next(80));
+                    layers[subjectIdx]!["components"]![1]!["opacity"] = opacity;
+                    var comps = expected[subjectIdx].Components.ToList();
+                    comps[1] = comps[1].With(opacity: opacity);
+                    expected[subjectIdx] = expected[subjectIdx].With(components: comps);
+                }
+                else
+                {
+                    var first = layers[0]!; layers.RemoveAt(0); layers.Add(first);
+                    var firstExpected = expected[0]; expected.RemoveAt(0); expected.Add(firstExpected);
+                }
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                    settings, ref film, mode: mode, units: "ui");
+                Assert.Equal(new LocalMaskStackSettings(expected), settings.LocalMasks);
+            }
+            else if (action == 3)
+            {
+                var layers = ListedLayers(before);
+                var badKind = rng.Next(4);
+                if (badKind == 0)
+                {
+                    var subjectIdx = before.LocalMasks.Layers.ToList().FindIndex(l => l.Id == "subject");
+                    layers[subjectIdx]!["id"] = "ghost-layer";
+                    Assert.Throws<AgentRpcException>(() => AgentV25ParameterMapper.ApplyChanges(
+                        new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers), ["light.exposure"] = 0.4 },
+                        settings, ref film, mode: mode, units: "ui"));
+                    Assert.Equal(before.LocalMasks, settings.LocalMasks);
+                    Assert.Equal(before[Parameter.Exposure], settings[Parameter.Exposure], 4);
+                }
+                else if (badKind == 1)
+                {
+                    var subjectIdx = before.LocalMasks.Layers.ToList().FindIndex(l => l.Id == "subject");
+                    layers[subjectIdx]!["components"]![1]!["raster"]!["rect"] = JsonNode.Parse("[0,0,1,1]");
+                    Assert.Throws<AgentRpcException>(() => AgentV25ParameterMapper.ApplyChanges(
+                        new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers), ["light.exposure"] = 0.4 },
+                        settings, ref film, mode: mode, units: "ui"));
+                    Assert.Equal(before.LocalMasks, settings.LocalMasks);
+                    Assert.Equal(before[Parameter.Exposure], settings[Parameter.Exposure], 4);
+                }
+                else if (badKind == 2)
+                {
+                    layers.Add(JsonNode.Parse($$"""{"id":"{{layers[0]!["id"]!.GetValue<string>()}}","kind":"radial"}"""));
+                    Assert.Throws<AgentRpcException>(() => AgentV25ParameterMapper.ApplyChanges(
+                        new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                        settings, ref film, mode: mode, units: "ui"));
+                    Assert.Equal(before.LocalMasks, settings.LocalMasks);
+                }
+                else
+                {
+                    AgentV25ParameterMapper.ApplyChanges(
+                        new Dictionary<string, object?>
+                        {
+                            ["local.masks"] = JsonSerializer.SerializeToElement(layers),
+                            ["masks"] = JsonDocument.Parse("""[{"id":"z","kind":"radial"}]""").RootElement,
+                            ["light.contrast"] = 5.0
+                        },
+                        settings, ref film, mode: mode, units: "ui");
+                    Assert.Equal(before.LocalMasks, settings.LocalMasks);
+                }
+            }
+            else if (action == 4)
+            {
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["geometry.straighten_degrees"] = Signed(10.0) },
+                    settings, ref film, mode: mode, units: "ui");
+                Assert.Equal(before.LocalMasks, settings.LocalMasks);
+                Assert.Equal(before.Geometry.CropX, settings.Geometry.CropX, 4);
+                Assert.Equal(before.Geometry.QuarterTurns, settings.Geometry.QuarterTurns);
+                Assert.Equal(before.SpotHeal, settings.SpotHeal);
+            }
+            else
+            {
+                var layers = ListedLayers(before);
+                layers.Add(JsonNode.Parse("""{"kind":"radial","adjustments":{"light.exposure":0.2}}"""));
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                    settings, ref film, mode: mode, units: "ui");
+                Assert.Equal(before.LocalMasks.Layers, settings.LocalMasks.Layers.Take(before.LocalMasks.Layers.Count));
+                Assert.False(string.IsNullOrEmpty(settings.LocalMasks.Layers[^1].Id));
+                var trimmed = ListedLayers(settings);
+                trimmed.RemoveAt(trimmed.Count - 1);
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(trimmed) },
+                    settings, ref film, mode: "diff", units: "ui");
+                Assert.Equal(before.LocalMasks, settings.LocalMasks);
+            }
+        }
+    }
+
     /// <summary>照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。</summary>
     private sealed class EchoMasksClient(Action<JsonArray> change) : IAgentVlmClient
     {

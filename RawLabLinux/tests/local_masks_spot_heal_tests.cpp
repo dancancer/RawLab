@@ -547,6 +547,7 @@ private slots:
     void testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve();
     void testImageMaskRefusalsLocalizedInUiAndEnglishInProtocol();
     void testWholePhotoImageMaskRectMatchesCoreStoreContract();
+    void testRandomInterleavedAgentAndUserEditsInvariant();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
@@ -1935,6 +1936,234 @@ void LocalMasksSpotHealTests::testWholePhotoImageMaskRectMatchesCoreStoreContrac
         QFAIL("data-less match with whole-photo rect [0,0,1,1] must be rejected to match core store");
     } catch (const rawlab::AgentRpcException& ex) {
         QVERIFY(ex.qMessage().contains(QStringLiteral("Image mask not found")));
+    }
+}
+
+void LocalMasksSpotHealTests::testRandomInterleavedAgentAndUserEditsInvariant() {
+    struct SplitMix64 {
+        uint64_t state;
+        uint64_t next() {
+            state += 0x9E3779B97F4A7C15ULL;
+            uint64_t z = state;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+            return z ^ (z >> 31);
+        }
+        int nextInt(int upper) { return static_cast<int>(next() % static_cast<uint64_t>(upper)); }
+        double nextSigned(double maxAbs) {
+            const double unit = static_cast<double>(next() % 2001ULL) / 1000.0 - 1.0;
+            return std::round(unit * maxAbs * 100.0) / 100.0;
+        }
+    };
+
+    rawlab::CatalogRepository catalog;
+    rawlab::DarkroomState state{};
+    state.params.rasterInput = true;
+    state.params.exposureEv = 0.2f;
+    state.params.contrast = 0.15f;
+    state.params.saturation = 0.10f;
+    state.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(
+        R"({"layers":[
+            {"id":"subject","name":"Subject","enabled":true,"inverted":false,"amount":80,
+             "components":[
+                {"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/0","rect":[0.1,0.25,0.7,1]}},
+                {"id":"dog","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpjYPh/gAAAA/8Bvw==","source":"test/1"}}
+             ],
+             "adjustments":{"exposure_ev":0.5,"contrast":0.25,"highlights":-0.3,"shadows":0.35,"clarity":0.2,"tone_curve":{"mode":"custom","points":[{"x":0,"y":0},{"x":0.5,"y":0.72},{"x":1,"y":1}]}}},
+            {"id":"sky","name":"Sky","enabled":true,"inverted":false,"amount":90,
+             "components":[{"id":"grad","kind":"linear_gradient","op":"add"}],
+             "adjustments":{"exposure_ev":-0.4,"contrast":0.15,"saturation":-0.1,"tone_curve":{"mode":"custom","points":[{"x":0,"y":0},{"x":0.45,"y":0.32},{"x":1,"y":1}]}}}
+        ]})"
+    ).object());
+    rawlab::SpotHealItemState heal{};
+    heal.id = "dust-1";
+    heal.radius = 0.02f;
+    heal.target = rawlab::SpotHealPoint{0.4f, 0.3f};
+    state.params.spotHeal.items.push_back(heal);
+    state.params.geometry.cropX = 0.1;
+    state.params.geometry.cropY = 0.1;
+    state.params.geometry.cropWidth = 0.8;
+    state.params.geometry.cropHeight = 0.8;
+    state.params.geometry.straightenDegrees = 3.0;
+    state.params.geometry.quarterTurns = 1;
+    state.params.lensCorrection.distortion = true;
+    state.params.lensCorrection.tca = true;
+
+    const auto listedLayers = [&](const rawlab::DarkroomState& s) -> QJsonArray {
+        const QJsonObject snap = rawlab::AgentParameterMapper::snapshotStatePayload(s, QStringLiteral("/tmp/a.png"), QStringLiteral("w"), false, false, {});
+        return snap.value(QStringLiteral("state_ui")).toObject().value(QStringLiteral("local.masks")).toObject().value(QStringLiteral("layers")).toArray();
+    };
+
+    SplitMix64 rng{0x5241574C41423432ULL};
+    const QString modes[3] = {QStringLiteral("diff"), QStringLiteral("absolute"), QStringLiteral("replace")};
+
+    for (int step = 0; step < 240; ++step) {
+        if (step % 4 == 0) {
+            const int op = rng.nextInt(4);
+            const size_t idx = static_cast<size_t>(rng.nextInt(static_cast<int>(state.params.localMasks.layers.size())));
+            if (op == 0) {
+                state.params.localMasks.layers[idx].adjustments.shadows = static_cast<float>(rng.nextSigned(0.6));
+            } else if (op == 1) {
+                state.params.localMasks.layers[idx].inverted = !state.params.localMasks.layers[idx].inverted;
+            } else if (op == 2) {
+                const double midY = 0.25 + static_cast<double>(rng.nextInt(50)) / 100.0;
+                state.params.localMasks.layers[idx].adjustments.toneCurve = rawlab::ToneCurveShape::fromJson(QJsonObject{
+                    {QStringLiteral("mode"), QStringLiteral("custom")},
+                    {QStringLiteral("points"), QJsonArray{
+                        QJsonObject{{QStringLiteral("x"), 0.0}, {QStringLiteral("y"), 0.0}},
+                        QJsonObject{{QStringLiteral("x"), 0.5}, {QStringLiteral("y"), midY}},
+                        QJsonObject{{QStringLiteral("x"), 1.0}, {QStringLiteral("y"), 1.0}}
+                    }}
+                });
+            } else {
+                state.params.exposureEv = static_cast<float>(rng.nextSigned(1.5));
+            }
+        }
+
+        const rawlab::DarkroomState before = state;
+        const QString mode = modes[rng.nextInt(3)];
+        const int action = rng.nextInt(6);
+
+        if (action == 0) {
+            (void)rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{{QStringLiteral("light.exposure"), rng.nextSigned(0.8)}},
+                state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+            QCOMPARE(state.params.localMasks, before.params.localMasks);
+            QCOMPARE(state.params.spotHeal, before.params.spotHeal);
+            QCOMPARE(state.params.geometry, before.params.geometry);
+            QCOMPARE(state.params.lensCorrection, before.params.lensCorrection);
+            if (mode != QStringLiteral("replace")) {
+                QVERIFY(std::abs(state.params.contrast - before.params.contrast) < 1e-4f);
+                QVERIFY(std::abs(state.params.saturation - before.params.saturation) < 1e-4f);
+            }
+        } else if (action == 1) {
+            QJsonArray layers = listedLayers(before);
+            const int targetIdx = rng.nextInt(static_cast<int>(layers.size()));
+            const double newExp = rng.nextSigned(1.5);
+            QJsonObject layer = layers.at(targetIdx).toObject();
+            layer.insert(QStringLiteral("adjustments"), QJsonObject{{QStringLiteral("light.exposure"), newExp}});
+            if (rng.nextInt(2) == 0) layer.remove(QStringLiteral("name"));
+            layers.replace(targetIdx, layer);
+            (void)rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{{QStringLiteral("local.masks"), layers}},
+                state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+            rawlab::LocalMaskStackState expected = before.params.localMasks;
+            expected.layers[static_cast<size_t>(targetIdx)].adjustments.exposureEv = static_cast<float>(newExp);
+            QCOMPARE(state.params.localMasks, expected);
+            QCOMPARE(state.params.spotHeal, before.params.spotHeal);
+            QCOMPARE(state.params.geometry, before.params.geometry);
+        } else if (action == 2) {
+            QJsonArray layers = listedLayers(before);
+            rawlab::LocalMaskStackState expected = before.params.localMasks;
+            const int sub = rng.nextInt(3);
+            int subjectIdx = 0;
+            for (int i = 0; i < static_cast<int>(expected.layers.size()); ++i) {
+                if (expected.layers[static_cast<size_t>(i)].id == "subject") { subjectIdx = i; break; }
+            }
+            if (sub == 0) {
+                const double feather = static_cast<double>(rng.nextInt(40));
+                QJsonObject layer = layers.at(subjectIdx).toObject();
+                QJsonArray comps = layer.value(QStringLiteral("components")).toArray();
+                QJsonObject comp = comps.at(0).toObject();
+                QJsonObject r = comp.value(QStringLiteral("raster")).toObject();
+                r.insert(QStringLiteral("feather"), feather);
+                comp.insert(QStringLiteral("raster"), r);
+                comps.replace(0, comp);
+                layer.insert(QStringLiteral("components"), comps);
+                layers.replace(subjectIdx, layer);
+                expected.layers[static_cast<size_t>(subjectIdx)].components[0].raster =
+                    expected.layers[static_cast<size_t>(subjectIdx)].components[0].raster->feathered(feather);
+            } else if (sub == 1) {
+                const double opacity = static_cast<double>(20 + rng.nextInt(80));
+                QJsonObject layer = layers.at(subjectIdx).toObject();
+                QJsonArray comps = layer.value(QStringLiteral("components")).toArray();
+                QJsonObject comp = comps.at(1).toObject();
+                comp.insert(QStringLiteral("opacity"), opacity);
+                comps.replace(1, comp);
+                layer.insert(QStringLiteral("components"), comps);
+                layers.replace(subjectIdx, layer);
+                expected.layers[static_cast<size_t>(subjectIdx)].components[1].opacity = static_cast<float>(opacity);
+            } else {
+                const QJsonValue first = layers.at(0);
+                layers.removeAt(0);
+                layers.append(first);
+                std::rotate(expected.layers.begin(), expected.layers.begin() + 1, expected.layers.end());
+            }
+            (void)rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{{QStringLiteral("local.masks"), layers}},
+                state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+            QCOMPARE(state.params.localMasks.toJson(), expected.toJson());
+        } else if (action == 3) {
+            QJsonArray layers = listedLayers(before);
+            const int badKind = rng.nextInt(4);
+            QJsonObject req;
+            if (badKind == 0) {
+                int subjectIdx = 0;
+                for (int i = 0; i < static_cast<int>(before.params.localMasks.layers.size()); ++i) {
+                    if (before.params.localMasks.layers[static_cast<size_t>(i)].id == "subject") { subjectIdx = i; break; }
+                }
+                QJsonObject ls = layers.at(subjectIdx).toObject();
+                ls.insert(QStringLiteral("id"), QStringLiteral("ghost-layer"));
+                layers.replace(subjectIdx, ls);
+                req = QJsonObject{{QStringLiteral("local.masks"), layers}, {QStringLiteral("light.exposure"), 0.4}};
+            } else if (badKind == 1) {
+                int subjectIdx = 0;
+                for (int i = 0; i < static_cast<int>(before.params.localMasks.layers.size()); ++i) {
+                    if (before.params.localMasks.layers[static_cast<size_t>(i)].id == "subject") { subjectIdx = i; break; }
+                }
+                QJsonObject l = layers.at(subjectIdx).toObject();
+                QJsonArray comps = l.value(QStringLiteral("components")).toArray();
+                QJsonObject c1 = comps.at(1).toObject();
+                QJsonObject r = c1.value(QStringLiteral("raster")).toObject();
+                r.insert(QStringLiteral("rect"), QJsonArray{0, 0, 1, 1});
+                c1.insert(QStringLiteral("raster"), r);
+                comps.replace(1, c1);
+                l.insert(QStringLiteral("components"), comps);
+                layers.replace(subjectIdx, l);
+                req = QJsonObject{{QStringLiteral("local.masks"), layers}, {QStringLiteral("light.exposure"), 0.4}};
+            } else if (badKind == 2) {
+                layers.append(QJsonObject{{QStringLiteral("id"), layers.at(0).toObject().value(QStringLiteral("id"))}, {QStringLiteral("components"), QJsonArray{}}});
+                req = QJsonObject{{QStringLiteral("local.masks"), layers}};
+            } else {
+                req = QJsonObject{
+                    {QStringLiteral("local.masks"), layers},
+                    {QStringLiteral("masks"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("z")}, {QStringLiteral("components"), QJsonArray{}}}}},
+                    {QStringLiteral("light.contrast"), 5.0}
+                };
+            }
+            QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException,
+                (void)rawlab::AgentParameterMapper::applyChanges(
+                    req, state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w")));
+            QVERIFY(state.params == before.params);
+        } else if (action == 4) {
+            (void)rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{{QStringLiteral("geometry.straighten_degrees"), rng.nextSigned(10.0)}},
+                state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+            QCOMPARE(state.params.localMasks, before.params.localMasks);
+            QVERIFY(std::abs(state.params.geometry.cropX - before.params.geometry.cropX) < 1e-6);
+            QCOMPARE(state.params.geometry.quarterTurns, before.params.geometry.quarterTurns);
+            QCOMPARE(state.params.spotHeal, before.params.spotHeal);
+        } else {
+            QJsonArray layers = listedLayers(before);
+            layers.append(QJsonObject{
+                {QStringLiteral("components"), QJsonArray{QJsonObject{{QStringLiteral("kind"), QStringLiteral("radial_gradient")}}}},
+                {QStringLiteral("adjustments"), QJsonObject{{QStringLiteral("light.exposure"), 0.2}}}
+            });
+            (void)rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{{QStringLiteral("local.masks"), layers}},
+                state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+            QCOMPARE(state.params.localMasks.layers.size(), before.params.localMasks.layers.size() + 1u);
+            for (size_t i = 0; i < before.params.localMasks.layers.size(); ++i) {
+                QCOMPARE(state.params.localMasks.layers[i], before.params.localMasks.layers[i]);
+            }
+            QVERIFY(!state.params.localMasks.layers.back().id.empty());
+            QJsonArray trimmed = listedLayers(state);
+            trimmed.removeLast();
+            (void)rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{{QStringLiteral("local.masks"), trimmed}},
+                state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+            QCOMPARE(state.params.localMasks, before.params.localMasks);
+        }
     }
 }
 
