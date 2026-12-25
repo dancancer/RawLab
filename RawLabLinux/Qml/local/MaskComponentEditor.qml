@@ -245,7 +245,7 @@ Rectangle {
             Text {
                 objectName: "brushEraseHint"
                 Layout.fillWidth: true
-                visible: root.kind === 2 && root.lt.brushErase && root.lt.selectedLayer.components.some(c => c.kind === 6)
+                visible: root.kind === 2 && root.lt.brushErase && root.lt.selectedLayer.components?.some(c => c.kind === 6) === true
                 text: root.controller.trKey("这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。")
                 color: "#888894"
                 font.pixelSize: 10

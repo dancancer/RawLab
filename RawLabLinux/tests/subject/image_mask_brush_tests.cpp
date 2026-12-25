@@ -258,6 +258,28 @@ private slots:
         QTRY_VERIFY(w.layers()[0].components[0].enabled);
     }
 
+    // 橡皮的说明要看所选图层里有没有图像蒙版；最后一个图层没了也不能报错。
+    void lastLayerGoesAwayWithTheEraserSelected() {
+        SubjectWindow w;
+        QVERIFY(w.ready);
+        QVERIFY(w.lt->addSubjectLayer(subjectMask()));
+        (void)w.lt->addComponentToSelectedLayer(static_cast<int>(MaskComponentKind::Brush));
+        w.lt->setBrushErase(true);
+        QVERIFY(w.visible("brushEraseHint"));
+        w.lt->removeLayer(0);
+        QVERIFY(w.layers().empty());
+        w.ctrl->undo();
+        w.lt->setSelectedComponentIndex(1);
+        QVERIFY(w.visible("brushEraseHint"));
+        w.ctrl->redo();
+        QVERIFY(w.layers().empty());
+        w.lt->addLayerWithComponent(static_cast<int>(MaskComponentKind::Brush));
+        QVERIFY(w.item("brushEraseModeButton")->isVisible() && !w.visible("brushEraseHint"));
+        w.ctrl->undo();
+        QVERIFY(w.layers().empty());
+        QVERIFY2(w.warnings.isEmpty(), w.warnings.isEmpty() ? "" : qPrintable(w.warnings.first().toString()));
+    }
+
     // 隐藏洋红区域只影响显示；换一张照片后又会显示，免得选完主体什么也看不到。
     void hidingTheAreaLastsForThePhoto() {
         SubjectWindow w;
