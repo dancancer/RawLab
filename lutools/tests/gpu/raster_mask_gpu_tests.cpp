@@ -16,6 +16,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -44,7 +45,18 @@ using Renderer = GlesPhotoRenderer;
 bool rendererReady(Renderer& renderer) { return renderer.isReadyForQuery(); }
 #endif
 
-RasterMask makeMask(uint32_t width, uint32_t height, uint32_t seed) {
+RasterMask encodeMask(const std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, float feather = 0.0f,
+                      const std::array<float, 4>& rect = kRasterMaskWholePhoto) {
+    std::string data;
+    require(encodeRasterMask(pixels.data(), width, height, width, data) == RasterMaskEncodeStatus::Ok, "encode mask");
+    RasterMask mask;
+    mask.image = decodeRasterMask(width, height, data, nullptr, feather, rect);
+    require(mask.image != nullptr, "decode mask");
+    return mask;
+}
+
+RasterMask makeMask(uint32_t width, uint32_t height, uint32_t seed, float feather = 0.0f,
+                    const std::array<float, 4>& rect = kRasterMaskWholePhoto) {
     // 硬边块 + 斜坡 + 稀疏噪点；边缘落在 1 个蒙版像素内，采样位置差半个像素就会超出容差。
     std::vector<uint8_t> pixels(static_cast<size_t>(width) * height);
     uint32_t noise = seed;
@@ -57,12 +69,7 @@ RasterMask makeMask(uint32_t width, uint32_t height, uint32_t seed) {
             pixels[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(value);
         }
     }
-    std::string data;
-    require(encodeRasterMask(pixels.data(), width, height, width, data) == RasterMaskEncodeStatus::Ok, "encode mask");
-    RasterMask mask;
-    mask.image = decodeRasterMask(width, height, data);
-    require(mask.image != nullptr, "decode mask");
-    return mask;
+    return encodeMask(pixels, width, height, feather, rect);
 }
 
 MaskComponent raster(RasterMask mask, MaskBooleanOp op = MaskBooleanOp::Add) {
@@ -73,7 +80,7 @@ MaskComponent raster(RasterMask mask, MaskBooleanOp op = MaskBooleanOp::Add) {
     return component;
 }
 
-// 覆盖：笔刷点在前时的字偏移、同层两张不同尺寸的蒙版、反选/不透明度、带空间算子的图层。
+// 覆盖：笔刷点在前时的字偏移、同层两张不同尺寸的蒙版、反选/不透明度、只存一块的蒙版、带空间算子的图层。
 LocalMaskStackOptions makeStack() {
     LocalMaskStackOptions stack;
     LocalMaskLayer mixed;
@@ -85,7 +92,7 @@ LocalMaskStackOptions makeStack() {
     stroke.feather = 40.0f;
     stroke.points = {{0.2f, 0.3f}, {0.8f, 0.6f}};
     brush.brush.strokes.push_back(stroke);
-    MaskComponent faded = raster(makeMask(23, 31, 5u), MaskBooleanOp::Subtract);
+    MaskComponent faded = raster(makeMask(23, 31, 5u, 0.0f, {0.1f, 0.0f, 0.77f, 0.9f}), MaskBooleanOp::Subtract);
     faded.inverted = true;
     faded.opacity = 60.0f;
     mixed.components = {brush, raster(makeMask(37, 29, 9u)), faded};
@@ -95,7 +102,7 @@ LocalMaskStackOptions makeStack() {
 
     LocalMaskLayer spatial;
     spatial.id = "spatial";
-    spatial.components = {raster(makeMask(41, 17, 3u))};
+    spatial.components = {raster(makeMask(41, 17, 3u, 40.0f, {0.3f, 0.2f, 1.0f, 0.8f}))};
     spatial.adjustments.exposureEv = -0.6f;
     spatial.adjustments.clarity = 0.3f;
     spatial.adjustments.denoise = 0.3f;
@@ -238,6 +245,48 @@ void testMaskSwitchUpdatesDescriptor(Renderer& renderer) {
     checkParity(renderGpu(renderer, input, second, "second mask"), expectedSecond, "second mask after switching");
 }
 
+// 同一个选区，存整张和只存有内容的一块，画出来必须相同。
+// 边长是 2 的幂时每个坐标都能精确表示，要求每个浮点数相等；其他边长只差舍入。
+void testRectMatchesWholeMask(Renderer& renderer, uint32_t width, uint32_t height, float tolerance) {
+    const ImageData input = makeInput(61, 45);
+    float worst = 0.0f;
+    // 一块在中间；一块贴着右下角，选到照片边上。
+    for (const auto& [x0, y0, x1, y1] : {std::array<uint32_t, 4>{40, 14, 90, 44}, {80, 30, width, height}}) {
+        std::vector<uint8_t> whole(size_t(width) * height), part;
+        for (uint32_t y = y0; y < y1; ++y) {
+            for (uint32_t x = x0; x < x1; ++x) {
+                const bool margin = x < x0 + 2u || y < y0 + 2u || (x1 < width && x + 2u >= x1) || (y1 < height && y + 2u >= y1);
+                const uint8_t value = margin ? 0u : uint8_t(x % 9u < 6u ? 255u : 60u + y);
+                whole[size_t(y) * width + x] = value;
+                part.push_back(value);
+            }
+        }
+        for (const float feather : {0.0f, 35.0f, 100.0f}) {
+            for (const bool inverted : {false, true}) {
+                RenderParams wholeParams = makeParams(singleLayer(encodeMask(whole, width, height, feather)));
+                RenderParams partParams = makeParams(singleLayer(encodeMask(part, x1 - x0, y1 - y0, feather,
+                    {float(x0) / width, float(y0) / height, float(x1) / width, float(y1) / height})));
+                for (RenderParams* params : {&wholeParams, &partParams}) {
+                    params->localMasks.layers[0].amount = 80.0f;
+                    params->localMasks.layers[0].components[0].inverted = inverted;
+                }
+                const std::string label = "rect at " + std::to_string(x0) + " feather " + std::to_string(int(feather)) + (inverted ? " inverted" : "");
+                const ImageData expected = renderGpu(renderer, input, wholeParams, label + " whole");
+                const ImageData actual = renderGpu(renderer, input, partParams, label);
+                require(maxDn(actual, renderCpu(input, makeParams({}))) > 10, label + " must be visible");
+                float difference = 0.0f;
+                for (size_t i = 0; i < actual.pixels.size(); ++i) {
+                    difference = std::max(difference, std::abs(actual.pixels[i].g - expected.pixels[i].g));
+                }
+                worst = std::max(worst, difference);
+                check(difference <= tolerance, label + " differs from the whole mask by " + std::to_string(difference), __FILE__, __LINE__);
+                checkParity(actual, renderCpu(input, partParams), label + " vs CPU");
+            }
+        }
+    }
+    std::cout << "rect vs whole mask on a " << width << "x" << height << " grid: largest difference " << worst << '\n';
+}
+
 #if defined(SONY2FUJI_FAKE_EGL_GLES)
 void testDescriptorOverDeviceLimit() {
     TightMemory tight;
@@ -272,6 +321,8 @@ int main() {
         }
         testResidentAndRoi(renderer);
         testMaskSwitchUpdatesDescriptor(renderer);
+        testRectMatchesWholeMask(renderer, 128, 64, 0.0f);
+        testRectMatchesWholeMask(renderer, 113, 75, 0.25f / 255.0f);
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_FAKE_EGL_GLES)
         testBandedMatchesResidentAndCpu();
 #endif

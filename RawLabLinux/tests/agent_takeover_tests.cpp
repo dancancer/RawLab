@@ -675,6 +675,15 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QCOMPARE(scRes.value(QStringLiteral("histogram")).toArray().size(), 256);
     QVERIFY(!scRes.contains(QStringLiteral("ai_denoise_applied")));
 
+    // 带增益图的 HDR 照片走同一条临时渲染路径，用其中的 SDR 图像。
+    ctrl.openFile(QStringLiteral(RAWLAB_SOURCE_ROOT "/lutools/tests/fixtures/hdr/chart-iso-gainmap.heic"));
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u, 8000);
+    const QJsonObject hdrPreview = callRpcPumpingEvents(
+        ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("render_preview"), pvParams, 32
+    ).value(QStringLiteral("result")).toObject();
+    QCOMPARE(hdrPreview.value(QStringLiteral("width")).toInt(), 128);
+    QVERIFY(hdrPreview.value(QStringLiteral("scopes")).toObject().contains(QStringLiteral("luma_mean")));
+
     // 照片要求 AI 但编辑器里还没有画面时，统计来自没有 AI 的临时渲染，要告诉 Agent。
     rawlab::DarkroomState withAi;
     withAi.params.aiDenoiseEnabled = true;

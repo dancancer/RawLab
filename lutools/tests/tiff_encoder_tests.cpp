@@ -9,6 +9,7 @@
 #include "codecs/raster/tiff_encoder.h"
 #include "codecs/raster/tiff_ifd.h"
 #include "codecs/raster/tiff_metadata.h"
+#include "codecs/raster/tiff_raster_decoder.h"
 #include "base/gpu_memory_budget.h"
 #include "ffi/session_internal.h"
 #include "sony2fuji/edit_recipe.h"
@@ -194,7 +195,7 @@ std::vector<uint8_t> buildSyntheticXmpBytes() {
     return std::vector<uint8_t>(xmp.begin(), xmp.end());
 }
 
-void writeSyntheticJpeg(const fs::path& path) {
+void writeSyntheticJpeg(const fs::path& path, const std::vector<uint8_t>& xmp = buildSyntheticXmpBytes()) {
     std::vector<uint8_t> jpg = {0xFF, 0xD8};
     const auto exif = buildSyntheticExifTiffBlob();
     std::vector<uint8_t> app1Exif = {'E', 'x', 'i', 'f', '\0', '\0'};
@@ -203,7 +204,6 @@ void writeSyntheticJpeg(const fs::path& path) {
     writeBe16(jpg, static_cast<uint16_t>(app1Exif.size() + 2));
     jpg.insert(jpg.end(), app1Exif.begin(), app1Exif.end());
 
-    const auto xmp = buildSyntheticXmpBytes();
     const std::string xmpPrefix = std::string("http://ns.adobe.com/xap/1.0/") + '\0';
     jpg.push_back(0xFF); jpg.push_back(0xE1);
     writeBe16(jpg, static_cast<uint16_t>(xmpPrefix.size() + xmp.size() + 2));
@@ -1170,6 +1170,63 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
             "BatchJob rendered_dng must serialize privacy flags as false", __FILE__, __LINE__);
 }
 
+// The exported TIFF holds only the SDR picture, and the TIFF reader refuses files that declare a gain map.
+void testTiffFromGainMapPhotoOpensAgain(const TempDir& dir) {
+    struct Case {
+        const char* name;
+        const char* xmp;
+        bool keepsOtherFields;
+    };
+    const Case cases[] = {
+        {"ultra_hdr",
+         R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"
+  xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/"
+  xmlns:xmp="http://ns.adobe.com/xap/1.0/" hdrgm:Version="1.0" xmp:Rating="4">
+<Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary"/></rdf:li>
+<rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Length="62570"/></rdf:li></rdf:Seq></Container:Directory>
+<hdrgm:GainMapMax><rdf:Seq><rdf:li>2.3</rdf:li></rdf:Seq></hdrgm:GainMapMax></rdf:Description></rdf:RDF></x:xmpmeta>)",
+         true},
+        {"apple",
+         R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/"
+  xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4">
+<HDRGainMap:HDRGainMapVersion>131072</HDRGainMap:HDRGainMapVersion></rdf:Description></rdf:RDF></x:xmpmeta>)",
+         true},
+        {"other_prefix",
+         R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:a="http://ns.apple.com/HDRGainMap/1.0/" xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+  a:HDRGainMapVersion="131072" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>)",
+         false},
+    };
+    constexpr uint32_t W = 8, H = 8;
+    const std::vector<float> px(W * H * 3u, 0.35f);
+    for (const Case& c : cases) {
+        const std::string name = c.name;
+        const fs::path source = dir.path / (name + ".jpg");
+        const fs::path output = dir.path / (name + ".tif");
+        writeSyntheticJpeg(source, std::vector<uint8_t>(c.xmp, c.xmp + std::strlen(c.xmp)));
+        TiffWriteOptions opts;
+        opts.metadataSourcePath = source;
+        std::string err;
+        require(writeTiff16(output, W, H, px.data(), opts, &err) == TiffWriteStatus::Ok, name + ": " + err, __FILE__, __LINE__);
+
+        std::string refusal;
+        try {
+            (void)rawlab::inspectTiff(output.string().c_str());
+        } catch (const std::exception& e) {
+            refusal = e.what();
+        }
+        require(refusal.empty(), name + ": exported TIFF does not open: " + refusal, __FILE__, __LINE__);
+
+        const auto meta = extractTiffCaptureMetadata(output);
+        const std::string xmp(meta.xmpPacket.begin(), meta.xmpPacket.end());
+        require((xmp.find("xmp:Rating=\"4\"") != std::string::npos) == c.keepsOtherFields,
+                name + ": other XMP fields after removing the gain map declaration", __FILE__, __LINE__);
+        require(meta.make == "Sony", name + ": EXIF fields stay", __FILE__, __LINE__);
+    }
+}
+
 void testTiffAvailableMemoryHintAndPendingTrim() {
     struct Cleanup { ~Cleanup() { clearAndroidMemoryHint(); } } cleanup;
     clearAndroidMemoryHint();
@@ -1204,6 +1261,7 @@ int main() {
         testClassicTiff4GbGuardsAndOomAndCancel(dir);
         testCorePipelineFfiTlvRecipeAnd4AAdmission(dir);
         testExportPrivacyAllFormatsAndToggles(dir);
+        testTiffFromGainMapPhotoOpensAgain(dir);
         testTiffAvailableMemoryHintAndPendingTrim();
         return 0;
     } catch (const std::exception& e) {

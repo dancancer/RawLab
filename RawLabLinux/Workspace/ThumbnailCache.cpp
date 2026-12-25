@@ -380,10 +380,11 @@ QImage ThumbnailCache::decodeThumbnail(const ThumbnailKey& key, void* rawSession
 
     if (isRaster) {
         sony2fuji_buffer previewBuf{};
-        const sony2fuji_status st = sony2fuji_load_display_preview(
+        const sony2fuji_status st = sony2fuji_load_display_sdr_base(
             pathUtf8.constData(),
             kThumbnailLongEdge,
             &previewBuf,
+            nullptr,
             nullptr,
             nullptr
         );

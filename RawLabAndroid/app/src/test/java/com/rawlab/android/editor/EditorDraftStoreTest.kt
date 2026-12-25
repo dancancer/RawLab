@@ -56,7 +56,10 @@ class EditorDraftStoreTest {
                             com.rawlab.android.settings.LocalMaskComponent(
                                 id = "c$index",
                                 kind = com.rawlab.android.settings.MaskComponentKind.RASTER,
-                                raster = com.rawlab.android.settings.RasterMask(64, 64, value, "apple-vision/subject/1", feather = 12.5f),
+                                raster = com.rawlab.android.settings.RasterMask(
+                                    64, 64, value, "apple-vision/subject/1", feather = 12.5f,
+                                    rect = com.rawlab.android.settings.RasterMaskRect(0.1, 0.2, 0.7, 1.0),
+                                ),
                             )
                         },
                     ),

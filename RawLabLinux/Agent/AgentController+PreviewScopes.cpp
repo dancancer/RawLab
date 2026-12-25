@@ -53,8 +53,8 @@ bool renderZeroWritePreviewOnThread(
     }
 
     if (isRaster) {
-        if (sony2fuji_load_display_image(photoPath.c_str(), &guard.raster) != SONY2FUJI_STATUS_OK ||
-            guard.raster.data == nullptr) {
+        if (sony2fuji_load_display_sdr_base(photoPath.c_str(), 0u, &guard.raster, nullptr, nullptr, nullptr) !=
+                SONY2FUJI_STATUS_OK || guard.raster.data == nullptr) {
             outError = QStringLiteral("Failed to load raster photo for zero-write preview");
             return false;
         }

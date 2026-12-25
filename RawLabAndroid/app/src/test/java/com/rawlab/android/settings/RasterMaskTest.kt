@@ -3,6 +3,7 @@ package com.rawlab.android.settings
 import com.rawlab.android.engine.CanonicalEditRecipe
 import com.rawlab.android.engine.toCanonicalRecipeJson
 import com.rawlab.android.engine.toSdrSessionStateJson
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,7 +22,7 @@ class RasterMaskTest {
         LocalMaskStackSettings(listOf(LocalMaskLayer(id = "l1", name = "Subject", components = components.toList())))
 
     @Test fun roundTripsEveryRasterFieldThroughSettingsRecordsAndSnapshots() {
-        val comp = component("c1", raster().copy(feather = 22.3f)).copy(
+        val comp = component("c1", raster().copy(feather = 22.3f, rect = RasterMaskRect(0.1, 1.0 / 3, 0.123456789012345, 1.0))).copy(
             op = MaskBoolOp.SUBTRACT, enabled = false, inverted = true, opacity = 40f,
         )
         val settings = EditSettings(exposure = 0.5f, localMasks = stack(comp, component("c2", raster(source = null))))
@@ -78,6 +79,28 @@ class RasterMaskTest {
         assertEquals(soft, RasterMask.fromJson(soft.toJson()))
         for (bad in listOf<Any>(-1, 100.5, "10")) {
             assertThrows(IllegalArgumentException::class.java) { RasterMask.fromJson(raster().toJson().put("feather", bad)) }
+        }
+    }
+
+    @Test fun rectIsKeptAndLeftOutForTheWholePhoto() {
+        val part = raster().copy(rect = RasterMaskRect(0.1, 0.25, 0.7, 1.0))
+        assertEquals("[0.1,0.25,0.7,1]", part.toJson().getJSONArray("rect").toString())
+        assertEquals(part, RasterMask.fromJson(JSONObject(part.toJson().toString())))
+        assertNotEquals(part, raster())
+        assertFalse(raster().toJson().has("rect"))
+        assertEquals(raster(), RasterMask.fromJson(raster().toJson().put("rect", JSONArray("[0,0,1,1]"))))
+
+        for (bad in listOf(
+            "[0,0,1]", "[0,0,1,1,1]", "[]", "[\"0\",0,1,1]", "[null,0,1,1]", "[0.5,0,0.5,1]", "[0,0.5,1,0.5]", "[0.6,0,0.4,1]",
+            "[0,0.6,1,0.4]", "[-0.1,0,1,1]", "[0,0,1,1.5]", "[0,0,1e-6,1]", "[0.5,0,0.5000000001,1]",
+        )) {
+            assertThrows(bad, IllegalArgumentException::class.java) { RasterMask.fromJson(raster().toJson().put("rect", JSONArray(bad))) }
+        }
+        for (bad in listOf(JSONObject.NULL, 1, "[0,0,1,1]")) {
+            assertThrows(IllegalArgumentException::class.java) { RasterMask.fromJson(raster().toJson().put("rect", bad)) }
+        }
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { RasterMaskRect(0.0, 0.0, bad, 1.0) }
         }
     }
 

@@ -8,6 +8,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,7 @@ inline constexpr size_t kLocalMaskMaxNameBytes = 128u;
 inline constexpr uint32_t kLocalMaskMaxRasterSide = 2048u;
 inline constexpr size_t kLocalMaskMaxRasterDataChars = 262144u;
 inline constexpr size_t kLocalMaskMaxRasterSourceBytes = 64u;
+inline constexpr float kLocalMaskMinRasterRectSide = 1.0f / 65536.0f;
 inline constexpr size_t kLocalMaskMaxStackRasterDataChars = 655360u;
 inline constexpr size_t kLocalMaskMaxStackRasterPixels = 8388608u;
 
@@ -180,6 +182,7 @@ struct RasterMaskParams {
     uint32_t width = 0u;    // 字段不合规时宽高为 0，lutools 会因此拒绝渲染
     uint32_t height = 0u;
     size_t dataChars = 0u;
+    std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};  // data 盖住照片的哪一块：左、上、右、下
 
     bool isValid() const noexcept { return width != 0u; }
     double feather() const { return json.value(QStringLiteral("feather")).toDouble(); }

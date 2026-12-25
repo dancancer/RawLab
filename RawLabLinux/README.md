@@ -94,7 +94,7 @@ bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 
 Linux 上还没有这些功能：
 
-- HDR：不能编辑或导出。带增益图的手机 HDR 照片、PQ 或 HLG 格式的 HEIF 会直接报错，打不开。
+- HDR：不能按 HDR 编辑或导出。带增益图的手机 HDR 照片按文件里的 SDR 图像打开、编辑和导出，状态栏会显示“HDR → SDR”。PQ 或 HLG 格式的 HEIF 会直接报错，打不开。
 - 调色：白平衡吸管、自动曝光、相机校准、点颜色、可选颜色、黑白混合器、DCP 相机输入配置；不能在照片上拖动来调整 HSL 和色调曲线。
 - 看图：波形图、RGB 分量图、矢量示波器、取色探针、并排对比、参考照片对照，以及中性灰等检视层。
 - 导入和导出：不能导入 `.cube`、`.rlook`、`.dcp`、`.xmp` 外观或预设，不能导入或导出调整 JSON，不能导出 PNG 和 DNG；批量导出中断后要重新开始，也没有单张重试。
