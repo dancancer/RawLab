@@ -324,9 +324,13 @@ ErrorCode RAWProcessor::Impl::applyProcessCaptureSharpening(
     } else {
         params = resolveCaptureSharpeningParams(config, nullptr);
     }
+    std::vector<uint16_t> uncachedBackup;
+    const uint16_t* cleanPacked = (cacheEntry && cacheEntry->valid && cacheEntry->packedRgb16.size() == size_t(width) * size_t(height) * 3u) ? cacheEntry->packedRgb16.data() : nullptr;
+    CaptureSharpeningGpuFn gpuFn = options.captureSharpeningGpuFn;
+    if (!cleanPacked && gpuFn && !options.captureSharpeningForceGpu && params.iterations > 0 && !(cleanPacked = tryPackCaptureFallback(image, width, height, uncachedBackup))) gpuFn = nullptr;
     const ErrorCode sharpened = applyCaptureSharpening(
         image, width, height, channels, cameraToRgb, &clipMask, params, &stats, &noise,
-        options.captureSharpeningGpuFn, options.captureSharpeningGpuContext, options.captureSharpeningForceGpu);
+        gpuFn, options.captureSharpeningGpuContext, options.captureSharpeningForceGpu, cleanPacked);
     if (sharpened != ErrorCode::Success) return sharpened;
     lastCaptureSharpening_.applied = stats.applied;
     lastCaptureSharpening_.noiseTiles = stats.noiseTiles;

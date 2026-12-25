@@ -551,8 +551,7 @@ RenderStatus Pipeline::loadRawImage(
             auto processor = std::make_unique<RAWProcessor>(legacySonyCrop);
             const auto loaded = processor->loadFile(params.inputPath, state_->x3fMode);
             if (loaded != ErrorCode::Success) { captureX3fLoadError(params.inputPath, normalX3f, processor->getLastError(), fieldCaches_->x3fError); return mapErrorCode(loaded); }
-            rawCache_->rawProcessor = std::move(processor);
-            rawCache_->processorKey = fileKey;
+            rawCache_->rawProcessor = std::move(processor); rawCache_->processorKey = fileKey;
         }
         auto& processor = *rawCache_->rawProcessor;
         if (resolvedInputProfile) {
@@ -630,8 +629,7 @@ RenderStatus Pipeline::loadRawImage(
 #endif
         if (result != ErrorCode::Success) {
             captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
-            rawCache_->rawProcessor.reset();
-            rawCache_->processorKey.clear();
+            rawCache_->rawProcessor.reset(); rawCache_->processorKey.clear();
             return mapErrorCode(result);
         }
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE

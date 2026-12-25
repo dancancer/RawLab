@@ -154,6 +154,7 @@ ErrorCode RAWProcessor::Impl::loadFile(const std::string& filepath, X3fMode mode
     identificationCameraWB_ = true;
     identificationAutoWB_ = false;
     snapshotCalibration();
+    if (metadataOnly && !inspectOnly) rawProcessor_->recycle_datastream();
     return ErrorCode::Success;
 }
 
