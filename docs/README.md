@@ -10,7 +10,7 @@ Current release: [v0.18.4, build 39](releases/v0.18/v0.18.4.md). Published packa
 - [Installation and published packages](guides/installation.md)
 - [AI denoise model manual & mirror installation](guides/ai-model-installation.md) · [AI 模型手动下载与国内镜像一键安装指南](guides/ai-model-installation.zh-CN.md)
 - [iPhone installation](guides/ios-installation.md) · [简体中文安装指南](guides/ios-installation.zh-CN.md)
-- Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) (in development, no public package yet)
+- Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) (beta, first published with 0.19.0)
 - Core & tools: [Core and CLI](../lutools/README.md) · [`rawlab_mcp` MCP server](../tools/mcp/README.md) · [Film data CLI](../tools/film-data/README.md) · [E2E & perf test infra](../tests/e2e_perf/TEST_INFRA.md)
 
 ## Process
