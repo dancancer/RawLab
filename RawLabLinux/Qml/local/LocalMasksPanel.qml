@@ -119,6 +119,9 @@ ColumnLayout {
                     enabled: root.controller.hasPhoto && root.lt
                     readonly property bool active: root.lt && root.lt.showMaskOverlay
                     onClicked: root.lt.toggleMaskOverlay()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 450
+                    ToolTip.text: root.controller.trKey("显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)")
 
                     contentItem: RowLayout {
                         spacing: 5
@@ -305,6 +308,9 @@ ColumnLayout {
                             objectName: "maskLayerEnable_" + layerRow.index
                             checkedState: layerRow.modelData.enabled
                             onToggled: root.lt.setLayerEnabled(layerRow.index, checked)
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 450
+                            ToolTip.text: root.controller.trKey(layerRow.modelData.enabled ? "停用此图层的调整" : "启用此图层的调整")
                         }
 
                         Text {
@@ -353,6 +359,12 @@ ColumnLayout {
                         }
                     }
                 }
+            }
+
+            LayerOffNotice {
+                Layout.fillWidth: true
+                visible: root.lt && root.lt.selectedLayerIndex >= 0 && root.lt.selectedLayer.enabled === false
+                controller: root.controller
             }
 
             // Selected layer amount & components
@@ -479,6 +491,15 @@ ColumnLayout {
                         anchors.leftMargin: 6
                         anchors.rightMargin: 4
                         spacing: 5
+
+                        DarkSwitch {
+                            objectName: "maskCompEnable_" + compRow.index
+                            checkedState: compRow.modelData.enabled
+                            onToggled: root.lt.setComponentEnabled(root.lt.selectedLayerIndex, compRow.index, checked)
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 450
+                            ToolTip.text: root.controller.trKey(compRow.modelData.enabled ? "停用此组件" : "启用此组件")
+                        }
 
                         Text {
                             text: root.opBadge(compRow.modelData.op)

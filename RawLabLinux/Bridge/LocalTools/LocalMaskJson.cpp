@@ -368,6 +368,14 @@ std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonOb
     return out;
 }
 
+std::shared_ptr<const RasterMaskParams> RasterMaskParams::feathered(double value) const {
+    auto out = std::make_shared<RasterMaskParams>(*this);
+    const double clean = std::isfinite(value) ? std::clamp(value, 0.0, 100.0) : 0.0;
+    if (clean > 0.0) out->json.insert(QStringLiteral("feather"), clean);
+    else out->json.remove(QStringLiteral("feather"));
+    return out;
+}
+
 QJsonObject MaskComponentState::toJson() const {
     const auto n = normalized();
     QJsonObject obj;
@@ -406,7 +414,9 @@ QVariantMap MaskComponentState::toVariantMap() const {
         case MaskComponentKind::LuminanceRange: m.insert(QStringLiteral("luminanceRange"), n.luminanceRange.toVariantMap()); break;
         case MaskComponentKind::ColorRange: m.insert(QStringLiteral("colorRange"), n.colorRange.toVariantMap()); break;
         case MaskComponentKind::LowSatProtect: m.insert(QStringLiteral("lowSatProtect"), n.lowSatProtect.toVariantMap()); break;
-        case MaskComponentKind::Raster: break;  // 面板没有可调的参数，也不把整段数据送进 QML
+        case MaskComponentKind::Raster:  // 整段蒙版数据不送进 QML
+            m.insert(QStringLiteral("rasterFeather"), n.raster ? n.raster->feather() : 0.0);
+            break;
     }
     return m;
 }

@@ -65,6 +65,8 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalMaskTypes.cpp
     Bridge/LocalTools/LocalMaskJson.cpp
     Bridge/LocalTools/LocalMaskProjection.cpp
+    Bridge/LocalTools/LocalMaskBrushTarget.h
+    Bridge/LocalTools/LocalMaskBrushTarget.cpp
     Bridge/LocalTools/SpotHealTypes.h
     Bridge/LocalTools/SpotHealTypes.cpp
     Bridge/Rfb1Encoder.h
@@ -125,6 +127,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController.h
     Bridge/LocalTools/LocalToolsController.cpp
     Bridge/LocalTools/LocalToolsController+Adjustments.cpp
+    Bridge/LocalTools/LocalToolsController+Brush.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
     Bridge/LocalTools/LocalToolsController+SubjectMask.cpp
     Bridge/SubjectMask/SubjectMaskTypes.h
@@ -257,6 +260,8 @@ qt_add_qml_module(rawlab_linux_core
         Qml/local/LocalMasksPanel.qml
         Qml/local/MaskComponentEditor.qml
         Qml/local/SubjectSelectRow.qml
+        Qml/local/ImageMaskSection.qml
+        Qml/local/LayerOffNotice.qml
         Qml/local/MaskAdjustmentsEditor.qml
         Qml/local/SpotHealPanel.qml
         Qml/workflow/UserPresetsSection.qml
@@ -453,7 +458,7 @@ target_compile_definitions(ai_ui_tests PRIVATE
 target_link_libraries(ai_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME ai_ui_tests COMMAND ai_ui_tests)
 
-foreach(test subject_mask_models_tests subject_mask_state_tests subject_mask_ui_tests)
+foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush_tests subject_mask_ui_tests)
     qt_add_executable(${test} tests/subject/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")

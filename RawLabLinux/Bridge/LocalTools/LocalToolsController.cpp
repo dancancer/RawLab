@@ -521,6 +521,21 @@ void LocalToolsController::setLinearParams(
     commitMaskMutation(interactive, true);
 }
 
+void LocalToolsController::setImageMaskFeather(int layerIndex, int compIndex, double feather, bool interactive) {
+    if (!ensureValidComponent(layerIndex, compIndex)) return;
+    auto& comp = mutableMaskStack().layers[static_cast<size_t>(layerIndex)].components[static_cast<size_t>(compIndex)];
+    if (comp.kind != MaskComponentKind::Raster || !comp.raster || !comp.raster->isValid()) return;
+    const auto next = comp.raster->feathered(feather);
+    const QString gKey = QStringLiteral("mask.raster.%1.feather").arg(QString::fromStdString(comp.id));
+    if (next->feather() == comp.raster->feather()) {
+        if (!interactive) finishInteractiveGesture(gKey, true);
+        return;
+    }
+    owner_->recordHistoryBefore(QStringLiteral("边缘羽化"), gKey, interactive);
+    comp.raster = next;
+    commitMaskMutation(interactive, true);
+}
+
 void LocalToolsController::setRadialParams(
     int layerIndex, int compIndex,
     double cx, double cy, double rx, double ry, double rotDeg, double feather, double midpoint,
@@ -545,77 +560,6 @@ void LocalToolsController::setRadialParams(
     owner_->recordHistoryBefore(QStringLiteral("径向渐变"), gKey, interactive);
     comp.radial = next;
     commitMaskMutation(interactive, true);
-}
-
-void LocalToolsController::beginBrushStroke(double srcX, double srcY) {
-    if (!ensureValidComponent(selectedLayerIndex_, selectedComponentIndex_)) return;
-    auto& comp = mutableMaskStack().layers[static_cast<size_t>(selectedLayerIndex_)]
-                     .components[static_cast<size_t>(selectedComponentIndex_)];
-    if (comp.kind != MaskComponentKind::Brush) return;
-    if (comp.brush.strokes.size() >= kLocalMaskMaxStrokesPerBrush ||
-        maskStack().totalBrushPoints() >= kLocalMaskMaxTotalBrushPoints) {
-        return;
-    }
-    const QString gKey = QStringLiteral("mask.brush.%1").arg(QString::fromStdString(comp.id));
-    owner_->recordHistoryBefore(QStringLiteral("笔刷蒙版"), gKey, true);
-    BrushStrokeParams stroke{};
-    stroke.radius = static_cast<float>(brushRadius_);
-    stroke.feather = static_cast<float>(brushFeather_);
-    stroke.flow = static_cast<float>(brushFlow_);
-    stroke.density = static_cast<float>(brushDensity_);
-    stroke.autoMask = brushAutoMask_;
-    stroke.erase = brushErase_;
-    stroke.points.push_back(MaskPoint{static_cast<float>(srcX), static_cast<float>(srcY)});
-    comp.brush.strokes.push_back(stroke.normalized());
-    brushStrokeActive_ = true;
-    brushStrokeLayer_ = selectedLayerIndex_;
-    brushStrokeComp_ = selectedComponentIndex_;
-    brushStrokeIdx_ = static_cast<int>(comp.brush.strokes.size()) - 1;
-    commitMaskMutation(true, true);
-}
-
-void LocalToolsController::appendBrushPoint(double srcX, double srcY) {
-    if (!brushStrokeActive_ || !ensureValidComponent(brushStrokeLayer_, brushStrokeComp_)) return;
-    auto& comp = mutableMaskStack().layers[static_cast<size_t>(brushStrokeLayer_)]
-                     .components[static_cast<size_t>(brushStrokeComp_)];
-    if (comp.kind != MaskComponentKind::Brush ||
-        brushStrokeIdx_ < 0 || static_cast<size_t>(brushStrokeIdx_) >= comp.brush.strokes.size()) {
-        return;
-    }
-    auto& pts = comp.brush.strokes[static_cast<size_t>(brushStrokeIdx_)].points;
-    const float fx = static_cast<float>(std::clamp(srcX, static_cast<double>(kLocalMaskBrushMinCoord), static_cast<double>(kLocalMaskBrushMaxCoord)));
-    const float fy = static_cast<float>(std::clamp(srcY, static_cast<double>(kLocalMaskBrushMinCoord), static_cast<double>(kLocalMaskBrushMaxCoord)));
-    if (!pts.empty()) {
-        const float dx = fx - pts.back().x;
-        const float dy = fy - pts.back().y;
-        const float minStep = std::max(0.0015f, static_cast<float>(brushRadius_) * 0.18f);
-        if (dx * dx + dy * dy < minStep * minStep) return;
-    }
-    if (maskStack().totalBrushPoints() >= kLocalMaskMaxTotalBrushPoints) return;
-    pts.push_back(MaskPoint{fx, fy});
-    if (pts.size() > kLocalMaskMaxPointsPerStroke) {
-        pts = decimateMaskStrokePoints(pts, kLocalMaskMaxPointsPerStroke);
-    }
-    commitMaskMutation(true, true);
-}
-
-void LocalToolsController::endBrushStroke() {
-    if (!brushStrokeActive_) return;
-    const int li = brushStrokeLayer_;
-    const int ci = brushStrokeComp_;
-    brushStrokeActive_ = false;
-    brushStrokeLayer_ = -1;
-    brushStrokeComp_ = -1;
-    brushStrokeIdx_ = -1;
-    if (ensureValidComponent(li, ci)) {
-        const auto& comp = maskStack().layers[static_cast<size_t>(li)].components[static_cast<size_t>(ci)];
-        owner_->finishHistoryGesture(QStringLiteral("mask.brush.%1").arg(QString::fromStdString(comp.id)));
-    }
-    if (owner_->hasPhoto()) {
-        scheduleRenderForMaskChange(false);
-        owner_->scheduleSave(false);
-        requestMaskOverlayRefresh(false);
-    }
 }
 
 // 上一步编辑还在等自动保存时先存掉，免得计时器在拖动中途把拖了一半的样子写进去。
@@ -656,6 +600,8 @@ void LocalToolsController::cancelCanvasDrag() {
 void LocalToolsController::onPhotoReset() {
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;
+    // 上一张照片隐藏了蒙版区域；沿用下去，新照片看上去就像没有蒙版。
+    showMaskOverlay_ = true;
     rangeEyedropperActive_ = false;
     ++rangeSampleRequestId_;
     rangeSampleLayerId_.clear();

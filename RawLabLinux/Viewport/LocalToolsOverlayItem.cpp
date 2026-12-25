@@ -253,7 +253,8 @@ void LocalToolsOverlayItem::paintBrushCursor(QPainter* painter) {
     if (li < 0 || static_cast<size_t>(li) >= stack.layers.size()) return;
     const auto& layer = stack.layers[static_cast<size_t>(li)];
     if (ci < 0 || static_cast<size_t>(ci) >= layer.components.size()) return;
-    if (layer.components[static_cast<size_t>(ci)].kind != MaskComponentKind::Brush) return;
+    const auto kind = layer.components[static_cast<size_t>(ci)].kind;
+    if (kind != MaskComponentKind::Brush && kind != MaskComponentKind::Raster) return;
 
     const ProjectedPoint sp = canvasToSourceNorm(hoverPos_);
     const double outerR = radiusToCanvasPx(sp.x, sp.y, lt->brushRadius());
@@ -397,6 +398,8 @@ LocalToolsOverlayItem::DragKind LocalToolsOverlayItem::hitTestMaskGizmo(const QP
     const auto& layer = stack.layers[static_cast<size_t>(li)];
     if (ci < 0 || static_cast<size_t>(ci) >= layer.components.size()) return DragKind::None;
     const auto& comp = layer.components[static_cast<size_t>(ci)];
+    // 图像蒙版上的笔画写进别的组件，它自己停用时也能画。
+    if (comp.kind == MaskComponentKind::Raster) return imageBounds_.contains(pos) ? DragKind::BrushStroke : DragKind::None;
     if (!comp.enabled) return DragKind::None;
     constexpr double r2 = kHitRadiusPx * kHitRadiusPx;
 

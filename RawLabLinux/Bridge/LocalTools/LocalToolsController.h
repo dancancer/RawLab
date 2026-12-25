@@ -45,6 +45,7 @@ class LocalToolsController : public QObject {
     Q_PROPERTY(bool brushAutoMask READ brushAutoMask WRITE setBrushAutoMask NOTIFY uiStateChanged)
     Q_PROPERTY(bool brushErase READ brushErase WRITE setBrushErase NOTIFY uiStateChanged)
 
+    Q_PROPERTY(bool imageMaskBrushFull READ imageMaskBrushFull NOTIFY uiStateChanged)
     Q_PROPERTY(rawlab::SubjectMaskController* subject READ subject CONSTANT)
 
     Q_PROPERTY(int spotMode READ spotMode WRITE setSpotMode NOTIFY uiStateChanged)
@@ -93,6 +94,8 @@ public:
     double brushDensity() const noexcept { return brushDensity_; }
     bool brushAutoMask() const noexcept { return brushAutoMask_; }
     bool brushErase() const noexcept { return brushErase_; }
+    // 选中的图像蒙版已经不能再画。
+    bool imageMaskBrushFull() const;
     SubjectMaskController* subject();
 
     int spotMode() const noexcept { return spotMode_; }
@@ -164,6 +167,7 @@ public:
         double endX, double endY, double feather, bool interactive = false);
     Q_INVOKABLE void setRadialParams(int layerIndex, int compIndex, double cx, double cy,
         double rx, double ry, double rotDeg, double feather, double midpoint, bool interactive = false);
+    Q_INVOKABLE void setImageMaskFeather(int layerIndex, int compIndex, double feather, bool interactive = false);
     Q_INVOKABLE void beginBrushStroke(double srcX, double srcY);
     Q_INVOKABLE void appendBrushPoint(double srcX, double srcY);
     Q_INVOKABLE void endBrushStroke();
@@ -235,6 +239,16 @@ signals:
     void rangeSampleReady(const QVariantMap& sample);
 
 private:
+    // 正在图像蒙版上画的一笔，和落笔前的图层。
+    struct ImageMaskStroke {
+        LocalMaskLayerState layer;
+        size_t usedPoints = 0u;
+        BrushStrokeParams stroke;
+        std::string newBrushId;
+    };
+
+    BrushStrokeParams newStroke(double srcX, double srcY) const;
+    void beginImageMaskStroke(const std::string& imageComponentId, double srcX, double srcY);
     LocalMaskStackState& mutableMaskStack() noexcept;
     SpotHealStackState& mutableSpotStack() noexcept;
     void reconcileSelection();
@@ -265,6 +279,7 @@ private:
     int brushStrokeLayer_ = -1;
     int brushStrokeComp_ = -1;
     int brushStrokeIdx_ = -1;
+    std::optional<ImageMaskStroke> imageMaskStroke_;
 
     int spotMode_ = static_cast<int>(SpotHealMode::Heal);
     double spotRadius_ = 0.018;
