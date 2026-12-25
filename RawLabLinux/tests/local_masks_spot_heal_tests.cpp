@@ -559,6 +559,7 @@ private slots:
     void testClickingAHandleChangesNothing();
     void testEscapeKeepsTheOldestUndoStep();
     void testADragIsNotSavedBeforeTheRelease();
+    void testEscapeTakesBackAHalfDragBeingSaved();
     void testInterruptedDragsLeaveNothingOpen();
     void testADragStaysOnItsPhoto_data();
     void testADragStaysOnItsPhoto();
@@ -2382,6 +2383,24 @@ void LocalMasksSpotHealTests::testADragIsNotSavedBeforeTheRelease() {
         while (w.ctrl->undoCount() > 2) w.ctrl->undo();
         QVERIFY(w.settle());
     }
+}
+
+// 拖动中途存过一次、保存结果还没登记时放弃拖动，拖了一半的样子不能留在磁盘上。
+void LocalMasksSpotHealTests::testEscapeTakesBackAHalfDragBeingSaved() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(-1);
+    w.lt->setSpotItemRadius(0, 1.0, false);
+    QVERIFY(w.settle());
+    const QByteArray edit = w.edit();
+    w.hold({0.75, 0.5}, {0.4, 0.3});
+    w.key(Qt::Key_BracketRight);  // 半径已到上限，编辑不变，只触发一次自动保存
+    QVERIFY(w.ctrl->drainPendingSaves());
+    QVERIFY(w.stored() != edit);
+    w.key(Qt::Key_Escape);
+    w.release(w.at({0.4, 0.3}));
+    QCOMPARE(w.edit(), edit);
+    QTRY_COMPARE(w.stored(), edit);
 }
 
 void LocalMasksSpotHealTests::testInterruptedDragsLeaveNothingOpen() {

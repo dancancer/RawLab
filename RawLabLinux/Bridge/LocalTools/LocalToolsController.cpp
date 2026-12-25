@@ -637,8 +637,10 @@ void LocalToolsController::cancelCanvasDrag() {
     spotStrokeActive_ = false;
     if (!owner_->history_.cancelGesture(owner_->state_)) return;
     selectedSpotIndex_ = spotBeforeDrag_;
-    // 拖动前的编辑已经写盘，就没有要保存的；没写完，或拖动中途被写过，则照常保存。
-    owner_->dirtySave_ = owner_->lastCommittedGeneration_ != generationBeforeDrag_;
+    // 拖动前的编辑已经写盘，就没有要保存的；没写完，或拖动中途写过、正在写，则照常保存。
+    owner_->dirtySave_ = owner_->lastCommittedGeneration_ != generationBeforeDrag_ ||
+                         owner_->handledSaveEpoch_ != owner_->queuedSaveEpoch_;
+    ++owner_->editGeneration_;  // 正在写的可能是拖了一半的样子，写完后不能当成已是最新
     if (!owner_->dirtySave_) owner_->lastCommittedGeneration_ = owner_->editGeneration_;
     owner_->finishHistoryGesture({});
     emit owner_->adjustmentsChanged();
