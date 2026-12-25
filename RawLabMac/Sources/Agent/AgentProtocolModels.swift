@@ -473,8 +473,7 @@ public enum AgentV25ParameterMapper {
     public static func checkLargeJump(
         changes: [String: JSONValue],
         mode: String = "diff",
-        currentSettings: Adjustments,
-        hasMaskInput: Bool = false
+        currentSettings: Adjustments
     ) -> AgentJumpCheckResult {
         var reasons: [String] = []
         var exposureDelta = 0.0
@@ -506,10 +505,6 @@ public enum AgentV25ParameterMapper {
             if abs(shadowsDelta) > maxLargeJumpShadowsUI {
                 reasons.append(String(format: "light.shadows Δ=%.1f (> %.1f)", shadowsDelta, maxLargeJumpShadowsUI))
             }
-        }
-
-        if mode == "replace" && !currentSettings.localMaskSettings.isEmpty && !hasMaskInput && changes["local.masks"] == nil {
-            reasons.append("mask_stack_replace")
         }
 
         return AgentJumpCheckResult(

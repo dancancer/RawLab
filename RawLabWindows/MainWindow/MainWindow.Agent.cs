@@ -584,7 +584,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
             sourceTimestampMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         provenance.Validate();
 
-        var hadMaskInput = changes.Keys.Any(k => AgentV25ParameterMapper.ResolveCanonicalKey(k) == "local.masks");
         changes = AgentV25ParameterMapper.ResolveImageMasks(
             changes, documentController.Settings.LocalMasks, documentController.Settings.IsHDREditing, out var masksRefused);
         var isRaw = !LibraryEntry.IsRaster(file);
@@ -599,7 +598,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
         if (!string.Equals(units, "protocol", StringComparison.OrdinalIgnoreCase))
         {
-            var jump = AgentV25ParameterMapper.CheckLargeJump(clampReport.SanitizedChanges, mode, documentController.Settings, maskInputPresent: hadMaskInput);
+            var jump = AgentV25ParameterMapper.CheckLargeJump(clampReport.SanitizedChanges, mode, documentController.Settings);
             if (jump.RequiresConfirmation && !confirmLargeJump)
             {
                 throw new AgentRpcException(
@@ -632,7 +631,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
             inspectorController.Films,
             mode,
             units,
-            preserveLocalMasksOnReplace: true,
             disambiguateDiffTargets: disambiguateDiffTargets);
 
         var baselineSnapshot = agentController?.GetBaselineSnapshot(sessionId);

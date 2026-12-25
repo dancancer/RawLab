@@ -1579,8 +1579,8 @@ struct MacAgentTests {
             mode: "replace",
             currentSettings: settings
         )
-        check(jump.requiresConfirmation && jump.reasons.contains("mask_stack_replace"),
-              "replace without local.masks on masked photo requires mask_stack_replace confirmation")
+        check(!jump.requiresConfirmation && !jump.reasons.contains("mask_stack_replace"),
+              "replace without local.masks on masked photo applies without confirmation when exposure/shadows stay in range")
 
         var filmID = ""
         _ = try AgentV25ParameterMapper.applyChanges(
@@ -1991,8 +1991,14 @@ struct MacAgentTests {
 
             switch action {
             case 0:
-                // 不带蒙版列表的全局编辑（含 replace）：不得改动蒙版、污点修复、几何、镜头校正；非 replace 不得改动未点名滑块。
+                // 不带蒙版列表的全局编辑（含 replace）：无需蒙版确认，不得改动蒙版、污点修复、几何、镜头校正；非 replace 不得改动未点名滑块。
                 let expVal = rng.signed(0.8)
+                let jumpCheck = AgentV25ParameterMapper.checkLargeJump(
+                    changes: ["light.exposure": .number(expVal)],
+                    mode: mode,
+                    currentSettings: before
+                )
+                check(!jumpCheck.reasons.contains("mask_stack_replace"), "random[\(step)] global \(mode) never asks mask_stack_replace")
                 _ = try AgentV25ParameterMapper.applyChanges(
                     ["light.exposure": expVal],
                     to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"

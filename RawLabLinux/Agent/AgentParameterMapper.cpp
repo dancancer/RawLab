@@ -575,18 +575,14 @@ AgentApplyResult AgentParameterMapper::applyChanges(
 
     const double expDelta = static_cast<double>(candidate.params.exposureEv) - baseExposureEv;
     const double shDelta = (static_cast<double>(candidate.params.shadows) * 100.0) - baseShadowsUi;
-    const bool maskReplaceGuard = isReplace && !inOutState.params.localMasks.isDefault() && maskLists.isEmpty();
     if (!confirmLargeJump &&
-        (std::abs(expDelta) > kMaxLargeJumpExposureEv || std::abs(shDelta) > kMaxLargeJumpShadowsUi || maskReplaceGuard)) {
+        (std::abs(expDelta) > kMaxLargeJumpExposureEv || std::abs(shDelta) > kMaxLargeJumpShadowsUi)) {
         QJsonArray reasons;
         if (std::abs(expDelta) > kMaxLargeJumpExposureEv) {
             reasons.append(QStringLiteral("exposure_delta_exceeds_2.0_ev"));
         }
         if (std::abs(shDelta) > kMaxLargeJumpShadowsUi) {
             reasons.append(QStringLiteral("shadows_delta_exceeds_55_ui"));
-        }
-        if (maskReplaceGuard) {
-            reasons.append(QStringLiteral("mask_stack_replace"));
         }
         QJsonObject data;
         data.insert(QStringLiteral("reason"), QStringLiteral("jump_confirmation_required"));

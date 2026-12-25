@@ -1746,21 +1746,11 @@ void LocalMasksSpotHealTests::testReplaceModePreservesUserWork() {
     const rawlab::DarkroomState before = state;
     const QJsonObject changes{{QStringLiteral("light.exposure"), 0.4}};
 
-    // Unconfirmed replace without local.masks on a masked photo requires mask_stack_replace confirmation.
-    try {
-        (void)rawlab::AgentParameterMapper::applyChanges(
-            changes, state, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
-            false, false, std::nullopt, QStringLiteral("w"));
-        QFAIL("replace without local.masks on masked photo must require confirmation");
-    } catch (const rawlab::AgentRpcException& ex) {
-        QCOMPARE(ex.code(), rawlab::AgentRpcErrorCode::JumpConfirmationRequired);
-        QVERIFY(ex.data().value(QStringLiteral("reasons")).toArray().contains(QStringLiteral("mask_stack_replace")));
-    }
-    QVERIFY(state.params == before.params);
-
+    // Unconfirmed replace without local.masks on a masked photo succeeds without confirmation
+    // when exposure/shadows stay in range, preserving user's masks and non-tone work.
     (void)rawlab::AgentParameterMapper::applyChanges(
         changes, state, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
-        true, false, std::nullopt, QStringLiteral("w"));
+        false, false, std::nullopt, QStringLiteral("w"));
     QVERIFY(std::abs(state.params.exposureEv - 0.4f) < 1e-4f);
     QVERIFY(std::abs(state.params.contrast) < 1e-4f);
     QCOMPARE(state.params.localMasks, before.params.localMasks);
@@ -2027,9 +2017,12 @@ void LocalMasksSpotHealTests::testRandomInterleavedAgentAndUserEditsInvariant() 
         const int action = rng.nextInt(6);
 
         if (action == 0) {
+            const double expVal = rng.nextSigned(0.5);
+            const bool confirmJump = std::abs(expVal - static_cast<double>(before.params.exposureEv)) > 2.0
+                || std::abs(static_cast<double>(before.params.shadows) * 100.0) > 55.0;
             (void)rawlab::AgentParameterMapper::applyChanges(
-                QJsonObject{{QStringLiteral("light.exposure"), rng.nextSigned(0.8)}},
-                state, catalog, mode, QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+                QJsonObject{{QStringLiteral("light.exposure"), expVal}},
+                state, catalog, mode, QStringLiteral("ui"), confirmJump, true, std::nullopt, QStringLiteral("w"));
             QCOMPARE(state.params.localMasks, before.params.localMasks);
             QCOMPARE(state.params.spotHeal, before.params.spotHeal);
             QCOMPARE(state.params.geometry, before.params.geometry);

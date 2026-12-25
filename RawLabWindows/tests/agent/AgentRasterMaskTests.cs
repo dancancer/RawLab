@@ -341,7 +341,7 @@ public sealed class AgentRasterMaskTests
         string? film = null;
         AgentV25ParameterMapper.ApplyChanges(
             resolved.DiffChanges, applied, ref film,
-            mode: "diff", units: "ui", preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
+            mode: "diff", units: "ui", disambiguateDiffTargets: false);
         Assert.Equal(resolved.PreviewSettings.LocalMasks, applied.LocalMasks);
         Assert.Equal(resolved.PreviewSettings[Parameter.Contrast], applied[Parameter.Contrast], 4);
         Assert.Equal(userEdited.LocalMasks, applied.LocalMasks);
@@ -397,8 +397,8 @@ public sealed class AgentRasterMaskTests
             new Dictionary<string, object?> { ["light.exposure"] = 0.4 },
             mode: "replace",
             settings);
-        Assert.True(jump.RequiresConfirmation);
-        Assert.Contains("mask_stack_replace", jump.Reasons);
+        Assert.False(jump.RequiresConfirmation);
+        Assert.DoesNotContain("mask_stack_replace", jump.Reasons);
 
         string? film = null;
         AgentV25ParameterMapper.ApplyChanges(
@@ -615,8 +615,12 @@ public sealed class AgentRasterMaskTests
 
             if (action == 0)
             {
+                var expVal = Signed(0.8);
+                var jumpCheck = AgentV25ParameterMapper.CheckLargeJump(
+                    new Dictionary<string, object?> { ["light.exposure"] = expVal }, mode, before);
+                Assert.DoesNotContain("mask_stack_replace", jumpCheck.Reasons);
                 AgentV25ParameterMapper.ApplyChanges(
-                    new Dictionary<string, object?> { ["light.exposure"] = Signed(0.8) },
+                    new Dictionary<string, object?> { ["light.exposure"] = expVal },
                     settings, ref film, mode: mode, units: "ui");
                 Assert.Equal(before.LocalMasks, settings.LocalMasks);
                 Assert.Equal(before.SpotHeal, settings.SpotHeal);

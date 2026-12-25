@@ -176,7 +176,7 @@ public sealed class DarkroomAgentOrchestrator
                         films: null,
                         mode: plan.Mode,
                         units: "ui",
-                        preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
+                        disambiguateDiffTargets: false);
                 }
 
                 if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !report.HasLocalMaskOverride)
@@ -343,7 +343,6 @@ public sealed class DarkroomAgentOrchestrator
                 films: films,
                 mode: "diff",
                 units: "ui",
-                preserveLocalMasksOnReplace: true,
                 disambiguateDiffTargets: false);
         }
 

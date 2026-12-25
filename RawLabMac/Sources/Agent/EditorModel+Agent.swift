@@ -308,8 +308,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         if units != "protocol" {
             let jump = AgentV25ParameterMapper.checkLargeJump(
-                changes: clampReport.sanitizedChanges, mode: mode, currentSettings: settings,
-                hasMaskInput: changes.keys.contains { AgentV25AdvancedMapper.resolveCanonicalFieldID($0) == "local.masks" }
+                changes: clampReport.sanitizedChanges, mode: mode, currentSettings: settings
             )
             if jump.requiresConfirmation && !confirmLargeJump {
                 throw AgentRpcError(

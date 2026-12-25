@@ -370,8 +370,7 @@ public static partial class AgentV25ParameterMapper
     public static AgentJumpCheckResult CheckLargeJump(
         IReadOnlyDictionary<string, object?> sanitizedChanges,
         string mode,
-        Adjustments currentSettings,
-        bool maskInputPresent = false)
+        Adjustments currentSettings)
     {
         var reasons = new List<string>();
         var currentExposure = currentSettings[Parameter.Exposure];
@@ -397,14 +396,6 @@ public static partial class AgentV25ParameterMapper
                 reasons.Add("shadows_jump_gt_55");
         }
 
-        if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase) &&
-            currentSettings.LocalMasks.Layers.Count > 0 &&
-            !maskInputPresent &&
-            !sanitizedChanges.ContainsKey("local.masks"))
-        {
-            reasons.Add("mask_stack_replace");
-        }
-
         return new AgentJumpCheckResult(reasons.Count > 0, reasons, deltaEv, deltaShadows);
     }
 
@@ -415,7 +406,7 @@ public static partial class AgentV25ParameterMapper
         IReadOnlyList<FilmEntry>? films = null,
         string mode = "diff",
         string units = "ui",
-        bool preserveLocalMasksOnReplace = true, bool disambiguateDiffTargets = true)
+        bool disambiguateDiffTargets = true)
     {
         rawChanges = ResolveImageMasks(rawChanges, settings.LocalMasks, settings.IsHDREditing, out _);
         var currentUi = SnapshotUIState(settings, filmId);
@@ -430,7 +421,7 @@ public static partial class AgentV25ParameterMapper
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
             // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
-            var preservedMasks = preserveLocalMasksOnReplace ? settings.LocalMasks.Copy() : new LocalMaskStackSettings();
+            var preservedMasks = settings.LocalMasks.Copy();
             var asShot = settings.AsShot;
             var isHdr = settings.IsHDREditing;
             var existingHdr = settings.HDR;
@@ -441,7 +432,7 @@ public static partial class AgentV25ParameterMapper
             };
             if (asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
-            if (preserveLocalMasksOnReplace && !preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
+            if (!preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
             CopyCoreState(defaults, settings);
             filmId = null;
         }
