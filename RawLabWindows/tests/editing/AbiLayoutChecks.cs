@@ -256,6 +256,12 @@ internal static class AbiLayoutChecks
     {
         "rawlab_preview",
         "rawlab_thumbnail",
+        // sony2fuji_subject_mask.h 不在共用的 ABI 清单里，由 SubjectMaskPictureTests 用真实调用检查。
+        "sony2fuji_subject_mask_available",
+        "sony2fuji_subject_mask_catalog_key",
+        "sony2fuji_subject_mask_detect_on",
+        "sony2fuji_subject_mask_release",
+        "sony2fuji_subject_lens_mark",
     };
 
     private sealed record EnumTypeMirror(

@@ -28,7 +28,6 @@ internal sealed record SubjectMaskDetection(
 
 internal static class SubjectMaskNative
 {
-    private const string Dll = "sony2fuji.dll";
     private const int PixelBgra8 = 3;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -55,30 +54,16 @@ internal static class SubjectMaskNative
         public IntPtr Data, Source, Message;
     }
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sony2fuji_subject_mask_available();
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    private static extern IntPtr sony2fuji_subject_mask_catalog_key(int level);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sony2fuji_subject_mask_detect_on(
-        ref Request request, [MarshalAs(UnmanagedType.LPUTF8Str)] string aiDevice, out Result result);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void sony2fuji_subject_mask_release(ref Result result);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sony2fuji_subject_lens_mark(
-        int distortionActive, int autoCrop, [MarshalAs(UnmanagedType.LPUTF8Str)] string profileId,
-        int hasFocal, double focal, int hasCropFactor, double cropFactor, [Out] byte[] mark);
-
     /// <summary>第一次调用会加载推理运行库，不要放在界面线程。</summary>
-    internal static bool IsAvailable() => sony2fuji_subject_mask_available() != 0;
+    internal static bool IsAvailable() => Native.sony2fuji_subject_mask_available() != 0;
 
     internal static string? CatalogKey(SubjectMaskLevel level) =>
-        Marshal.PtrToStringUTF8(sony2fuji_subject_mask_catalog_key((int)level));
+        Marshal.PtrToStringUTF8(Native.sony2fuji_subject_mask_catalog_key((int)level));
 
     internal static string LensMark(LensSettings lens, bool correctionAvailable)
     {
         var mark = new byte[16];
-        RequireOk(sony2fuji_subject_lens_mark(
+        RequireOk(Native.sony2fuji_subject_lens_mark(
             correctionAvailable && lens.Distortion ? 1 : 0, lens.AutoCrop ? 1 : 0, lens.CoreProfileId,
             lens.FocalLength.HasValue ? 1 : 0, lens.FocalLength ?? 0,
             lens.CropFactor.HasValue ? 1 : 0, lens.CropFactor ?? 0, mark));
@@ -112,7 +97,7 @@ internal static class SubjectMaskNative
                 FineDirectory = directories[2],
                 IsCancelled = isCancelled
             };
-            RequireOk(sony2fuji_subject_mask_detect_on(ref request, aiDevice, out var result));
+            RequireOk(Native.sony2fuji_subject_mask_detect_on(ref request, aiDevice, out var result));
             try
             {
                 var outcome = (SubjectMaskOutcome)result.Outcome;
@@ -122,7 +107,7 @@ internal static class SubjectMaskNative
                         Marshal.PtrToStringUTF8(result.Data) ?? "", Marshal.PtrToStringUTF8(result.Source)),
                     Marshal.PtrToStringUTF8(result.Message));
             }
-            finally { sony2fuji_subject_mask_release(ref result); }
+            finally { Native.sony2fuji_subject_mask_release(ref result); }
         }
         finally
         {

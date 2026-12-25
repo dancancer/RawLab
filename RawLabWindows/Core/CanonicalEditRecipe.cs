@@ -95,7 +95,25 @@ internal static class CanonicalEditRecipe
     internal static string EncodeState(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? lutPath = null, ExportFormat? outputFormat = null, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, string? inputProfilePath = null, bool includeInputProfile = true) =>
         EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath, includeSessionState: true, outputFormat: outputFormat, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
 
-    internal static string EncodeStage4ProbeState(Adjustments settings, bool isRaster, string? _lutPath = null, string? inputProfilePath = null, bool includeInputProfile = true)
+    internal static string EncodeStage4ProbeState(Adjustments settings, bool isRaster, string? _lutPath = null, string? inputProfilePath = null, bool includeInputProfile = true) =>
+        EncodeCore(Stage4ProbeSettings(settings, isRaster), isRaster, includeDenoise: true, OutputSharpening.Off, lutPath: null, includeSessionState: true, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
+
+    /// <summary>
+    /// 识别主体用的调整：保留白平衡、曝光、镜头校正、相机校准和污点修复，清掉风格、局部调整、裁剪旋转和降噪。
+    /// 单色或极端影调会让识别变差；蒙版坐标在镜头校正之后、裁剪和旋转之前；降噪不移动画面，只会让识别变慢。
+    /// </summary>
+    internal static Adjustments SubjectPictureSettings(Adjustments settings, bool isRaster)
+    {
+        var neutral = Stage4ProbeSettings(settings, isRaster);
+        neutral.Geometry = new();
+        neutral.Denoise = new();
+        neutral.AIDenoiseEnabled = false;
+        neutral.DisplayChromaDenoise = 0;
+        neutral.OpticalDiffusionJson = null;
+        return neutral;
+    }
+
+    private static Adjustments Stage4ProbeSettings(Adjustments settings, bool isRaster)
     {
         var snap = settings.Capture().Copy();
         if (settings.MasterRecipeID != null)
@@ -144,7 +162,7 @@ internal static class CanonicalEditRecipe
         probe.Set(Parameter.Contrast, 1.0);
         probe.Set(Parameter.Saturation, 1.0);
         probe.Set(Parameter.ToneCurve, 0.0);
-        return EncodeCore(probe, isRaster, includeDenoise: true, OutputSharpening.Off, lutPath: null, includeSessionState: true, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
+        return probe;
     }
 
     private static string EncodeCore(Adjustments settings, bool isRaster, bool includeDenoise, OutputSharpening outputSharpening, string? lutPath, bool includeSessionState, string? inputPath = null, string? outputPath = null, ExportFormat? outputFormat = null, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, string? inputProfilePath = null, bool includeInputProfile = true)
