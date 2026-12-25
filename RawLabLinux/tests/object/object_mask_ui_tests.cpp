@@ -614,6 +614,67 @@ private slots:
         checkRow("not-refined");
     }
 
+    // C13：Undo/Redo 选中恢复出来的图层，外部热重载与 Agent 编辑新增图层不抢走当前选中。
+    void undoRedoSelectsRestoredLayerWhileExternalAndAgentKeepSelection() {
+        ObjectWindow w;
+        QVERIFY(w.ready);
+        w.lt->setShowMaskOverlay(true);
+
+        auto makeBoxRaster = [](int x0, int x1, const QString& src) {
+            std::vector<uint8_t> px(240 * 160, 0u);
+            for (int y = 20; y < 140; ++y) {
+                for (int x = x0; x < x1; ++x) px[static_cast<size_t>(y * 240 + x)] = 255u;
+            }
+            return object_test::encodeRaster(px, 240, 160, src);
+        };
+
+        // 层 0（左侧）与层 1（右侧物体）
+        QVERIFY(w.lt->addSubjectLayer(makeBoxRaster(12, 60, QStringLiteral("fake/object/1;edge=birefnet-1024")),
+                                      QStringLiteral("物体"), QStringLiteral("选择物体")));
+        QVERIFY(w.lt->addSubjectLayer(makeBoxRaster(170, 228, QStringLiteral("fake/object/1;edge=birefnet-1024")),
+                                      QStringLiteral("物体"), QStringLiteral("选择物体")));
+        QVERIFY(waitForPhoto(*w.ctrl));
+        QCOMPARE(w.layers().size(), size_t{2});
+        QCOMPARE(w.lt->selectedLayerIndex(), 1);
+        QTRY_VERIFY(!w.lt->maskOverlayImage().isNull());
+        QVERIFY(findPixelArea(w.lt->maskOverlayImage(), [](QRgb p) { return qAlpha(p) > 70; }).left() > 0.6);
+
+        // Undo 回到层 0
+        w.ctrl->undo();
+        QCOMPARE(w.layers().size(), size_t{1});
+        QCOMPARE(w.lt->selectedLayerIndex(), 0);
+        QTRY_VERIFY(!w.lt->maskOverlayImage().isNull() &&
+                    findPixelArea(w.lt->maskOverlayImage(), [](QRgb p) { return qAlpha(p) > 70; }).right() < 0.4);
+
+        // Redo 恢复层 1：必须自动选中恢复出来的层 1（不能停在旧的层 0）且叠加图切到右侧
+        w.ctrl->redo();
+        QCOMPARE(w.layers().size(), size_t{2});
+        QCOMPARE(w.lt->selectedLayerIndex(), 1);
+        QCOMPARE(w.lt->selectedComponentIndex(), 0);
+        QTRY_VERIFY(!w.lt->maskOverlayImage().isNull() &&
+                    findPixelArea(w.lt->maskOverlayImage(), [](QRgb p) { return qAlpha(p) > 70; }).left() > 0.6);
+
+        // 切回选中层 0，然后模拟外部热重载新增层 2：不能抢走当前选中的层 0
+        w.lt->setSelectedLayerIndex(0);
+        QCOMPARE(w.lt->selectedLayerIndex(), 0);
+        QVERIFY(w.ctrl->flushPendingSave());
+        rawlab::EditStoreBridge extStore;
+        extStore.setDataDir(w.ctrl->dataDir());
+        rawlab::DarkroomState extState = w.ctrl->darkroomState();
+        rawlab::LocalMaskLayerState extLayer;
+        extLayer.id = "ext_layer_1";
+        extLayer.name = "External";
+        rawlab::MaskComponentState extComp;
+        extComp.id = "ext_comp_1";
+        extComp.kind = rawlab::MaskComponentKind::LinearGradient;
+        extLayer.components.push_back(extComp);
+        extState.params.localMasks.layers.push_back(extLayer);
+        QVERIFY(extStore.savePhotoEdit(w.photo, extState, true));
+        QTRY_COMPARE_WITH_TIMEOUT(w.layers().size(), size_t{3}, 5000);
+        QCOMPARE(w.lt->selectedLayerIndex(), 0);
+        QCOMPARE(w.lt->selectedComponentIndex(), 0);
+    }
+
 private:
     QString shots_;
     QTemporaryDir cache_;

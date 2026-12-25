@@ -626,6 +626,19 @@ void LocalToolsController::onPhotoReset() {
     emit spotHealChanged();
 }
 
+void LocalToolsController::onHistoryStateReplaced(const std::vector<std::string>& previousLayerIds) {
+    const auto& layers = maskStack().layers;
+    for (int i = static_cast<int>(layers.size()) - 1; i >= 0; --i) {
+        const std::string& id = layers[static_cast<size_t>(i)].id;
+        if (std::find(previousLayerIds.begin(), previousLayerIds.end(), id) == previousLayerIds.end()) {
+            selectedLayerIndex_ = i;
+            selectedComponentIndex_ = layers[static_cast<size_t>(i)].components.empty() ? -1 : 0;
+            break;
+        }
+    }
+    onExternalStateReplaced();
+}
+
 void LocalToolsController::onExternalStateReplaced() {
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;

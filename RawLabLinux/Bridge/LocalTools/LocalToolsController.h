@@ -238,6 +238,8 @@ public:
     // Lifecycle hooks invoked by DevelopController
     void onPhotoReset();
     void onExternalStateReplaced();
+    // 仅由 Undo / Redo 调用：如果恢复出了之前不存在的蒙版图层，自动选中它（外部与 Agent 编辑不抢选中）。
+    void onHistoryStateReplaced(const std::vector<std::string>& previousLayerIds);
     void noteRenderScheduled();
     void scheduleRenderForMaskChange(bool interactive);
     void requestMaskOverlayRefresh(bool interactive = false);
