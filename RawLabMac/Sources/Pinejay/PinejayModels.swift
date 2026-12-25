@@ -24,6 +24,7 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
     case crossOriginRejected
     case diskFull
     case unauthorized
+    case libraryChanged
     case wrongPassword
     case tooManyAttempts(retryAfter: Int?)
     case folderOffline
@@ -51,6 +52,8 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
             return L10n.text("本机磁盘空间不足，无法下载原图，请先清理空间。")
         case .unauthorized:
             return L10n.text("松鸦登录已失效，请在设置或侧栏重新连接。")
+        case .libraryChanged:
+            return L10n.text("当前连接的松鸦图库已切换，已停止发送旧图库的请求。")
         case .wrongPassword:
             return L10n.text("密码不正确，请重新输入。")
         case .tooManyAttempts(let retry):

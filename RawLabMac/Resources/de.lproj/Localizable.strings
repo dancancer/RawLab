@@ -1054,6 +1054,7 @@
 "松鸦图库" = "Pinejay-Mediathek";
 "松鸦登录已失效" = "Pinejay-Anmeldung abgelaufen";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Deine Pinejay-Sitzung ist abgelaufen. Bitte in den Einstellungen oder der Seitenleiste neu verbinden.";
+"当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "Die verbundene Pinejay-Mediathek wurde gewechselt. Anfragen für die vorherige Mediathek wurden gestoppt.";
 "松鸦磁盘上找不到这张照片的原文件。" = "Die Originaldatei dieses Fotos wurde auf dem Pinejay-Server nicht gefunden.";
 "松鸦访问密码" = "Pinejay-Passwort";
 "松鸦返回了无法识别的数据。" = "Pinejay hat eine nicht erkannte Antwort zurückgegeben.";

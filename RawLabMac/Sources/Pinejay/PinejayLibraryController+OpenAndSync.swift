@@ -8,7 +8,10 @@ extension PinejayLibraryController {
     func openPhoto(_ item: PinejayPhotoItem, in model: EditorModel) {
         guard !model.exporting, !model.isAgentTakeoverLocked else { return }
         attach(to: model)
+        // 原则三：先落盘输入框与未保存修改、等异步提交进队列，再冲刷防抖，确保本机新改不会丢失
         if let prev = model.activeRemotePhoto {
+            _ = ParameterValueField.resolvePendingInputs()
+            _ = model.saveEdits()
             syncCoordinator.flushDebounce(for: prev.libraryID, fingerprint: prev.fingerprint)
         }
         cancelActiveDownload()
@@ -120,11 +123,14 @@ extension PinejayLibraryController {
         in model: EditorModel
     ) async -> (readOnlyReason: String?, previousPrompt: PinejayPendingPreviousPrompt?, shouldFlushOutbox: Bool) {
         let fp = cached.fingerprint
-        let hasOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) != nil
+        // 原则三：先等所有在途异步落盘完成并投递通知进入 outbox，再取松鸦版本，取回后再复核队列
+        _ = model.editStore?.flushPendingCommits()
         var remoteResp: PinejayFileEditResponse?
-        if connection.isConnected {
-            remoteResp = try? await client.fetchFileEdit(fileID: file.id)
+        if connection.isConnected && connection.libraryID == libraryID {
+            remoteResp = try? await client.fetchFileEdit(fileID: file.id, expectedLibraryID: libraryID)
         }
+        _ = model.editStore?.flushPendingCommits()
+        let hasOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) != nil
 
         if let remoteResp {
             let (knownEpoch, _) = syncStore.syncCursor(for: libraryID)
@@ -142,11 +148,12 @@ extension PinejayLibraryController {
                         _ = syncStore.reconnectLocalEditIfNeeded(libraryID: libraryID, fingerprint: fp, cacheURL: cached.url, editStore: editStore)
                     }
                 }
-                return (nil, nil, true)
+                return (syncStore.readOnlyReason(libraryID: libraryID, fingerprint: fp), nil, true)
             }
 
             if remoteResp.version > 0 {
                 if remoteResp.cleared {
+                    syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: nil)
                     writeSuppressedEdit(nil, to: cached.url, in: model)
                     syncStore.recordAppliedBase(
                         libraryID: libraryID,
@@ -161,6 +168,7 @@ extension PinejayLibraryController {
                 if let stateJSON = remoteResp.stateJSON {
                     switch PinejayEditCodec.decodeStateJSON(stateJSON, unknownSlicesJSON: remoteResp.unknownSlicesJSON) {
                     case .decoded(let state):
+                        syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: nil)
                         writeSuppressedEdit(state, to: cached.url, in: model)
                         syncStore.recordAppliedBase(
                             libraryID: libraryID,
@@ -172,11 +180,13 @@ extension PinejayLibraryController {
                         )
                         return (nil, nil, false)
                     case .unsupportedReadOnly(let reason):
-                        writeSuppressedEdit(nil, to: cached.url, in: model)
+                        // 原则四：只读打开绝不清空本机 edits.db 记录，并按 (libraryID, fp) 持久化只读标记
+                        syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: reason)
                         return (reason, nil, false)
                     }
                 }
             } else if !remoteResp.cleared, let prev = remoteResp.previous {
+                syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: nil)
                 syncStore.recordAppliedBase(
                     libraryID: libraryID,
                     fingerprint: fp,
@@ -191,6 +201,7 @@ extension PinejayLibraryController {
                 )
                 return (nil, prompt, false)
             }
+            syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: nil)
             syncStore.recordAppliedBase(
                 libraryID: libraryID,
                 fingerprint: fp,
@@ -203,6 +214,9 @@ extension PinejayLibraryController {
         }
 
         // 离线回退：使用本机 syncStore 保存的最后一份编辑（outbox 优先，其次 remoteEdits）
+        if let ro = syncStore.readOnlyReason(libraryID: libraryID, fingerprint: fp) {
+            return (ro, nil, false)
+        }
         if let snap = syncStore.localSnapshotForReopen(libraryID: libraryID, fingerprint: fp) {
             if snap.cleared {
                 writeSuppressedEdit(nil, to: cached.url, in: model)
@@ -211,6 +225,7 @@ extension PinejayLibraryController {
                 case .decoded(let state):
                     writeSuppressedEdit(state, to: cached.url, in: model)
                 case .unsupportedReadOnly(let reason):
+                    syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: reason)
                     return (reason, nil, false)
                 }
             }
@@ -246,6 +261,7 @@ extension PinejayLibraryController {
         guard !model.hasUnsavedManualDraft, !model.hasPendingEditCommits else { return }
 
         if record.cleared || record.stateJSON == nil {
+            syncStore.setReadOnly(libraryID: libraryID, fingerprint: fingerprint, reason: nil)
             model.remoteReadOnlyReason = nil
             writeSuppressedEdit(nil, to: cacheURL, in: model)
             if let diskRecord = try? editStore.readState(for: cacheURL) {
@@ -264,6 +280,7 @@ extension PinejayLibraryController {
         guard let stateJSON = record.stateJSON else { return }
         switch PinejayEditCodec.decodeStateJSON(stateJSON, unknownSlicesJSON: record.unknownSlicesJSON) {
         case .decoded(let state):
+            syncStore.setReadOnly(libraryID: libraryID, fingerprint: fingerprint, reason: nil)
             model.remoteReadOnlyReason = nil
             writeSuppressedEdit(state, to: cacheURL, in: model)
             if let diskRecord = try? editStore.readState(for: cacheURL) {
@@ -278,72 +295,74 @@ extension PinejayLibraryController {
                 unknownSlicesJSON: record.unknownSlicesJSON
             )
         case .unsupportedReadOnly(let reason):
+            syncStore.setReadOnly(libraryID: libraryID, fingerprint: fingerprint, reason: reason)
             model.remoteReadOnlyReason = reason
             noticeBanner = PinejaySyncNoticeBanner(fingerprint: fingerprint, kind: .readOnlyUnsupported, message: reason)
         }
     }
 
-    // MARK: - previous 操作与松鸦冲突快照
+    // MARK: - previous 操作与松鸦冲突快照（全部走原则一统一写回队列）
 
     func acceptPendingPreviousEdit(in model: EditorModel) async {
         guard let prompt = pendingPreviousPrompt,
               let active = model.activeRemotePhoto,
               active.fingerprint == prompt.fingerprint,
+              active.libraryID == prompt.libraryID,
+              active.libraryID == connection.libraryID,
+              !syncStore.isReadOnly(libraryID: prompt.libraryID, fingerprint: prompt.fingerprint),
               let cacheURL = model.file,
               let editStore = model.editStore else { return }
 
         switch PinejayEditCodec.decodeStateJSON(prompt.previous.stateJSON, unknownSlicesJSON: prompt.previous.unknownSlicesJSON) {
         case .unsupportedReadOnly(let reason):
+            syncStore.setReadOnly(libraryID: prompt.libraryID, fingerprint: prompt.fingerprint, reason: reason)
             model.remoteReadOnlyReason = reason
             noticeBanner = PinejaySyncNoticeBanner(fingerprint: prompt.fingerprint, kind: .readOnlyUnsupported, message: reason)
             pendingPreviousPrompt = nil
             return
         case .decoded(let state):
             pendingPreviousPrompt = nil
+            _ = ParameterValueField.resolvePendingInputs()
             writeSuppressedEdit(state, to: cacheURL, in: model)
             if let diskRecord = try? editStore.readState(for: cacheURL) {
                 model.applyRemoteSyncedRecord(diskRecord)
             }
-            do {
-                _ = try await syncCoordinator.acceptPreviousEdit(prompt)
-            } catch {
-                _ = syncStore.enqueueOutbox(
-                    libraryID: prompt.libraryID,
-                    fingerprint: prompt.fingerprint,
-                    op: .put,
-                    stateJSON: prompt.previous.stateJSON,
-                    unknownSlicesJSON: prompt.previous.unknownSlicesJSON,
-                    summary: prompt.previous.summary,
-                    photoID: prompt.photoID
-                )
-                syncFooterState = syncCoordinator.footerState()
-                syncRevision &+= 1
-            }
+            await syncCoordinator.enqueueAndUploadImmediate(
+                libraryID: prompt.libraryID,
+                fingerprint: prompt.fingerprint,
+                op: .put,
+                stateJSON: prompt.previous.stateJSON,
+                unknownSlicesJSON: prompt.previous.unknownSlicesJSON,
+                summary: prompt.previous.summary,
+                photoID: prompt.photoID,
+                overrideBaseVersion: 0,
+                overrideBaseEpoch: prompt.epoch
+            )
         }
     }
 
     func dismissPendingPreviousEdit() async {
-        guard let prompt = pendingPreviousPrompt else { return }
+        guard let prompt = pendingPreviousPrompt,
+              prompt.libraryID == connection.libraryID,
+              !syncStore.isReadOnly(libraryID: prompt.libraryID, fingerprint: prompt.fingerprint) else { return }
         pendingPreviousPrompt = nil
-        do {
-            _ = try await syncCoordinator.dismissPreviousEdit(prompt)
-        } catch {
-            _ = syncStore.enqueueOutbox(
-                libraryID: prompt.libraryID,
-                fingerprint: prompt.fingerprint,
-                op: .delete,
-                stateJSON: nil,
-                unknownSlicesJSON: nil,
-                summary: nil,
-                photoID: prompt.photoID
-            )
-            syncFooterState = syncCoordinator.footerState()
-            syncRevision &+= 1
-        }
+        await syncCoordinator.enqueueAndUploadImmediate(
+            libraryID: prompt.libraryID,
+            fingerprint: prompt.fingerprint,
+            op: .delete,
+            stateJSON: nil,
+            unknownSlicesJSON: nil,
+            summary: nil,
+            photoID: prompt.photoID,
+            overrideBaseVersion: 0,
+            overrideBaseEpoch: prompt.epoch
+        )
     }
 
     func reloadRemoteSnapshots(for model: EditorModel) async {
-        guard connection.isConnected, let active = model.activeRemotePhoto else {
+        guard connection.isConnected,
+              let active = model.activeRemotePhoto,
+              active.libraryID == connection.libraryID else {
             remoteSnapshots = []
             remoteSnapshotsError = nil
             return
@@ -351,7 +370,10 @@ extension PinejayLibraryController {
         loadingRemoteSnapshots = true
         remoteSnapshotsError = nil
         do {
-            remoteSnapshots = try await syncCoordinator.listRemoteSnapshots(fingerprint: active.fingerprint)
+            remoteSnapshots = try await syncCoordinator.listRemoteSnapshots(
+                libraryID: active.libraryID,
+                fingerprint: active.fingerprint
+            )
             loadingRemoteSnapshots = false
         } catch {
             loadingRemoteSnapshots = false
@@ -361,34 +383,59 @@ extension PinejayLibraryController {
 
     @discardableResult
     func restoreRemoteSnapshot(_ meta: PinejayRemoteSnapshotMeta, in model: EditorModel) async -> Bool {
-        guard let active = model.activeRemotePhoto,
+        guard !restoringRemoteSnapshot,
+              connection.isConnected,
+              let active = model.activeRemotePhoto,
+              active.libraryID == connection.libraryID,
+              !syncStore.isReadOnly(libraryID: active.libraryID, fingerprint: active.fingerprint),
+              model.remoteReadOnlyReason == nil,
+              model.geometryDraft == nil,
               let cacheURL = model.file,
               let editStore = model.editStore else { return false }
+
+        guard ParameterValueField.resolvePendingInputs() else { return false }
+        guard model.saveEdits() else { return false }
+
+        restoringRemoteSnapshot = true
+        defer { restoringRemoteSnapshot = false }
         do {
-            let detail = try await syncCoordinator.fetchRemoteSnapshot(fingerprint: active.fingerprint, snapshotID: meta.id)
+            let detail = try await syncCoordinator.fetchRemoteSnapshot(
+                libraryID: active.libraryID,
+                fingerprint: active.fingerprint,
+                snapshotID: meta.id
+            )
+            // 拉取返回后严格核对画布仍停在同一张照片且无未保存草稿，防止切图/拖滑块串改
+            guard let currentActive = model.activeRemotePhoto,
+                  currentActive.fingerprint == active.fingerprint,
+                  currentActive.libraryID == active.libraryID,
+                  currentActive.libraryID == connection.libraryID,
+                  model.file == cacheURL,
+                  !model.hasUnsavedManualDraft,
+                  !model.hasPendingEditCommits,
+                  !syncStore.isReadOnly(libraryID: active.libraryID, fingerprint: active.fingerprint) else {
+                return false
+            }
             switch PinejayEditCodec.decodeStateJSON(detail.stateJSON, unknownSlicesJSON: detail.unknownSlicesJSON) {
             case .unsupportedReadOnly(let reason):
+                syncStore.setReadOnly(libraryID: active.libraryID, fingerprint: active.fingerprint, reason: reason)
                 model.remoteReadOnlyReason = reason
                 noticeBanner = PinejaySyncNoticeBanner(fingerprint: active.fingerprint, kind: .readOnlyUnsupported, message: reason)
                 return false
             case .decoded(let state):
-                model.remoteReadOnlyReason = nil
                 writeSuppressedEdit(state, to: cacheURL, in: model)
                 if let diskRecord = try? editStore.readState(for: cacheURL) {
                     model.applyRemoteSyncedRecord(diskRecord)
                 }
-                _ = syncStore.enqueueOutbox(
+                let summary = detail.summary ?? PinejayEditCodec.extractSummary(from: state, lookDisplayName: resolveLookDisplayName(for: state))
+                await syncCoordinator.enqueueAndUploadImmediate(
                     libraryID: active.libraryID,
                     fingerprint: active.fingerprint,
                     op: .put,
                     stateJSON: detail.stateJSON,
                     unknownSlicesJSON: detail.unknownSlicesJSON,
-                    summary: detail.summary ?? PinejayEditCodec.extractSummary(from: state, lookDisplayName: resolveLookDisplayName(for: state)),
+                    summary: summary,
                     photoID: active.photoID
                 )
-                syncFooterState = syncCoordinator.footerState()
-                syncRevision &+= 1
-                syncCoordinator.scheduleDebouncedUpload(libraryID: active.libraryID, fingerprint: active.fingerprint)
                 return true
             }
         } catch {

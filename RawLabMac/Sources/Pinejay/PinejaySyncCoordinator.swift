@@ -30,6 +30,7 @@ final class PinejaySyncCoordinator {
     private var debounceTasks: [String: Task<Void, Never>] = [:]
     private var inFlightFingerprints: Set<String> = []
     private var pullingChanges = false
+    private var pendingRepullLibraries: Set<String> = []
     private var recentSelfWrites: Set<String> = [] // "\(lib)|\(fp)|\(ver)|\(seq)"
     private var pathMonitor: NWPathMonitor?
     private let monitorQueue = DispatchQueue(label: "com.rawlab.mac.pinejay.netmonitor")
@@ -89,6 +90,7 @@ final class PinejaySyncCoordinator {
     }
 
     /// 本地编辑落盘后立刻写入持久化队列，再按 1.5 秒防抖触发发送（切图/关窗/退出时队列已在盘上不会丢）。
+    /// 只读照片直接拒绝写回；乱序旧 `notificationSeq` 直接忽略。
     func enqueueLocalChange(
         libraryID: String,
         fingerprint: String,
@@ -96,9 +98,11 @@ final class PinejaySyncCoordinator {
         isEdited: Bool,
         lookDisplayName: String?,
         photoID: Int?,
-        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        notificationSeq: UInt64? = nil
     ) {
         let fp = fingerprint.lowercased()
+        guard !syncStore.isReadOnly(libraryID: libraryID, fingerprint: fp) else { return }
         let op: PinejayOutboxOp = (state != nil && isEdited) ? .put : .delete
         let existingBase = syncStore.appliedBase(libraryID: libraryID, fingerprint: fp)
         let existingOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp)
@@ -116,7 +120,7 @@ final class PinejaySyncCoordinator {
             summary = nil
         }
 
-        _ = syncStore.enqueueOutbox(
+        guard syncStore.enqueueOutbox(
             libraryID: libraryID,
             fingerprint: fp,
             op: op,
@@ -124,10 +128,47 @@ final class PinejaySyncCoordinator {
             unknownSlicesJSON: existingOutbox?.unknownSlicesJSON ?? existingBase?.unknownSlicesJSON,
             summary: summary,
             photoID: photoID,
-            updatedAtMs: updatedAtMs
-        )
+            updatedAtMs: updatedAtMs,
+            notificationSeq: notificationSeq
+        ) != nil else {
+            return
+        }
         onSyncStateChanged()
         scheduleDebouncedUpload(libraryID: libraryID, fingerprint: fp)
+    }
+
+    /// 原则一统一写回通道：用于「沿用」「从原图开始」「恢复旧版本」等显式动作，入队后立即经由单指纹发送循环送出。
+    func enqueueAndUploadImmediate(
+        libraryID: String,
+        fingerprint: String,
+        op: PinejayOutboxOp,
+        stateJSON: String?,
+        unknownSlicesJSON: String?,
+        summary: PinejayEditSummary?,
+        photoID: Int?,
+        overrideBaseVersion: Int? = nil,
+        overrideBaseEpoch: String? = nil
+    ) async {
+        let fp = fingerprint.lowercased()
+        guard !syncStore.isReadOnly(libraryID: libraryID, fingerprint: fp) else { return }
+        let key = "\(libraryID)|\(fp)"
+        debounceTasks[key]?.cancel()
+        debounceTasks.removeValue(forKey: key)
+        guard syncStore.enqueueOutbox(
+            libraryID: libraryID,
+            fingerprint: fp,
+            op: op,
+            stateJSON: stateJSON,
+            unknownSlicesJSON: unknownSlicesJSON,
+            summary: summary,
+            photoID: photoID,
+            overrideBaseVersion: overrideBaseVersion,
+            overrideBaseEpoch: overrideBaseEpoch
+        ) != nil else {
+            return
+        }
+        onSyncStateChanged()
+        await uploadOutboxEntry(libraryID: libraryID, fingerprint: fp)
     }
 
     func scheduleDebouncedUpload(libraryID: String, fingerprint: String) {
@@ -184,17 +225,32 @@ final class PinejaySyncCoordinator {
     // MARK: - 拉取增量（GET /edits/changes）与 epoch 变更处理
 
     func pullChanges(libraryID: String) async {
-        guard connection.isConnected, connection.libraryID == libraryID, !pullingChanges else { return }
+        guard connection.isConnected, connection.libraryID == libraryID else { return }
+        if pullingChanges {
+            pendingRepullLibraries.insert(libraryID)
+            return
+        }
         pullingChanges = true
         defer { pullingChanges = false }
 
+        var runAgain = true
+        while runAgain && connection.isConnected && connection.libraryID == libraryID {
+            runAgain = false
+            await pullChangesSinglePass(libraryID: libraryID)
+            if pendingRepullLibraries.remove(libraryID) != nil {
+                runAgain = true
+            }
+        }
+    }
+
+    private func pullChangesSinglePass(libraryID: String) async {
         var (knownEpoch, cursor) = syncStore.syncCursor(for: libraryID)
         var didResetForEpoch = false
         var touchedAnyPage = false
 
         while connection.isConnected && connection.libraryID == libraryID {
             do {
-                let page = try await client.fetchEditChanges(after: cursor, limit: 200)
+                let page = try await client.fetchEditChanges(after: cursor, limit: 200, expectedLibraryID: libraryID)
                 if let prevEpoch = knownEpoch, prevEpoch != page.epoch {
                     // 只有 pullChanges 能切换 epoch，并与游标归零在同一处原子完成
                     syncStore.resetForEpochChange(libraryID: libraryID, newEpoch: page.epoch)
@@ -205,12 +261,14 @@ final class PinejaySyncCoordinator {
                     continue
                 }
                 knownEpoch = page.epoch
+                let inFlightForLib = activeInFlightFingerprints(for: libraryID)
                 let actions = syncStore.applyPulledPage(
                     libraryID: libraryID,
                     epoch: page.epoch,
                     nextAfter: page.nextAfter,
                     changes: page.changes,
                     selfWriteKeys: recentSelfWrites,
+                    inFlightFingerprints: inFlightForLib,
                     activeOpenFingerprint: activeOpenFingerprintProvider()
                 )
                 for key in actions.consumedSelfWriteKeys {
@@ -219,11 +277,21 @@ final class PinejaySyncCoordinator {
                 cursor = page.nextAfter
                 touchedAnyPage = true
 
-                for (pending, remote) in actions.conflicts {
-                    await resolveConflict(libraryID: libraryID, outbox: pending, serverEpoch: remote.epoch, serverCurrent: remote)
+                for (_, remote) in actions.conflicts {
+                    let fp = remote.fingerprint.lowercased()
+                    let flightKey = "\(libraryID)|\(fp)"
+                    guard !inFlightFingerprints.contains(flightKey) else { continue }
+                    inFlightFingerprints.insert(flightKey)
+                    if let currentOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) {
+                        await resolveConflict(libraryID: libraryID, outbox: currentOutbox, serverEpoch: remote.epoch, serverCurrent: remote)
+                    }
+                    inFlightFingerprints.remove(flightKey)
                 }
                 if let openRecord = actions.openPhotoUpdate {
-                    onRemoteEditAppliedToOpenPhoto(libraryID, openRecord.fingerprint.lowercased(), openRecord)
+                    let openFP = openRecord.fingerprint.lowercased()
+                    if !inFlightFingerprints.contains("\(libraryID)|\(openFP)") {
+                        onRemoteEditAppliedToOpenPhoto(libraryID, openFP, openRecord)
+                    }
                 }
 
                 if !page.hasMore { break }
@@ -241,25 +309,41 @@ final class PinejaySyncCoordinator {
         }
     }
 
+    private func activeInFlightFingerprints(for libraryID: String) -> Set<String> {
+        let prefix = "\(libraryID)|"
+        var fps: Set<String> = []
+        for key in inFlightFingerprints where key.hasPrefix(prefix) {
+            fps.insert(String(key.dropFirst(prefix.count)))
+        }
+        return fps
+    }
+
     private func resolveOutboxAfterEpochChange(libraryID: String, newEpoch: String) async {
         let pending = syncStore.pendingEntries(for: libraryID)
         for entry in pending {
             guard connection.isConnected, connection.libraryID == libraryID else { break }
-            let serverCurrent = syncStore.remoteEdit(libraryID: libraryID, fingerprint: entry.fingerprint)
-                ?? PinejayRemoteEditRecord(
-                    epoch: newEpoch,
-                    fingerprint: entry.fingerprint,
-                    files: [],
-                    version: 0,
-                    seq: 0,
-                    cleared: false,
-                    stateJSON: nil,
-                    unknownSlicesJSON: nil,
-                    summary: nil,
-                    updatedAt: nil,
-                    snapshotsCount: 0
-                )
-            await resolveConflict(libraryID: libraryID, outbox: entry, serverEpoch: newEpoch, serverCurrent: serverCurrent)
+            let fp = entry.fingerprint.lowercased()
+            let flightKey = "\(libraryID)|\(fp)"
+            guard !inFlightFingerprints.contains(flightKey) else { continue }
+            inFlightFingerprints.insert(flightKey)
+            if let currentOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) {
+                let serverCurrent = syncStore.remoteEdit(libraryID: libraryID, fingerprint: fp)
+                    ?? PinejayRemoteEditRecord(
+                        epoch: newEpoch,
+                        fingerprint: fp,
+                        files: [],
+                        version: 0,
+                        seq: 0,
+                        cleared: false,
+                        stateJSON: nil,
+                        unknownSlicesJSON: nil,
+                        summary: nil,
+                        updatedAt: nil,
+                        snapshotsCount: 0
+                    )
+                await resolveConflict(libraryID: libraryID, outbox: currentOutbox, serverEpoch: newEpoch, serverCurrent: serverCurrent)
+            }
+            inFlightFingerprints.remove(flightKey)
         }
     }
 
@@ -268,17 +352,19 @@ final class PinejaySyncCoordinator {
     func uploadOutboxEntry(libraryID: String, fingerprint: String) async {
         let fp = fingerprint.lowercased()
         guard connection.isConnected, connection.libraryID == libraryID else { return }
+        guard !syncStore.isReadOnly(libraryID: libraryID, fingerprint: fp) else { return }
         let flightKey = "\(libraryID)|\(fp)"
         guard !inFlightFingerprints.contains(flightKey) else { return }
         inFlightFingerprints.insert(flightKey)
 
         var needsEpochPull = false
         while connection.isConnected && connection.libraryID == libraryID {
+            guard !syncStore.isReadOnly(libraryID: libraryID, fingerprint: fp) else { break }
             guard let entry = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) else { break }
             let sentGen = entry.generation
             let (knownEpochBefore, _) = syncStore.syncCursor(for: libraryID)
             do {
-                let serverRecord = try await sendMutation(entry: entry, saveSnapshot: false)
+                let serverRecord = try await sendMutation(libraryID: libraryID, entry: entry, saveSnapshot: false)
                 recordSelfWrite(libraryID: libraryID, record: serverRecord)
                 if let prevEpoch = knownEpochBefore, prevEpoch != serverRecord.epoch {
                     needsEpochPull = true
@@ -304,6 +390,8 @@ final class PinejaySyncCoordinator {
                 )
                 if !resolved { break }
                 // 若冲突解决过程中用户又改了，循环会继续发送新 generation
+            } catch PinejayAPIError.libraryChanged {
+                break
             } catch is CancellationError {
                 break
             } catch {
@@ -325,6 +413,7 @@ final class PinejaySyncCoordinator {
     }
 
     private func sendMutation(
+        libraryID: String,
         entry: PinejayOutboxEntry,
         saveSnapshot: Bool,
         overrideVersion: Int? = nil,
@@ -342,14 +431,16 @@ final class PinejaySyncCoordinator {
                 stateJSON: stateJSON,
                 unknownSlicesJSON: entry.unknownSlicesJSON,
                 summary: entry.summary,
-                saveSnapshot: saveSnapshot
+                saveSnapshot: saveSnapshot,
+                expectedLibraryID: libraryID
             )
         case .delete:
             return try await client.deleteEdit(
                 fingerprint: entry.fingerprint,
                 expectedVersion: expVer,
                 expectedEpoch: expEpoch,
-                saveSnapshot: saveSnapshot
+                saveSnapshot: saveSnapshot,
+                expectedLibraryID: libraryID
             )
         }
     }
@@ -417,8 +508,11 @@ final class PinejaySyncCoordinator {
                     version: max(0, outbox.baseVersion),
                     stateJSON: localStateJSON,
                     unknownSlicesJSON: outbox.unknownSlicesJSON,
-                    summary: outbox.summary
+                    summary: outbox.summary,
+                    expectedLibraryID: libraryID
                 )
+            } catch PinejayAPIError.libraryChanged {
+                return false
             } catch {
                 syncStore.markOutboxError(
                     libraryID: libraryID,
@@ -470,6 +564,7 @@ final class PinejaySyncCoordinator {
         let shouldSaveRemoteSnapshot = serverCurrent.version > 0 && !serverCurrent.cleared
         do {
             let saved = try await sendMutation(
+                libraryID: libraryID,
                 entry: outbox,
                 saveSnapshot: shouldSaveRemoteSnapshot,
                 overrideVersion: serverCurrent.version,
@@ -491,6 +586,8 @@ final class PinejaySyncCoordinator {
                 ))
             }
             return true
+        } catch PinejayAPIError.libraryChanged {
+            return false
         } catch {
             syncStore.markOutboxError(
                 libraryID: libraryID,
@@ -503,67 +600,14 @@ final class PinejaySyncCoordinator {
         }
     }
 
-    // MARK: - previous 沿用 / 忽略 与 冲突快照读写
+    // MARK: - 冲突快照查询（写回动作已统一归入 enqueueAndUploadImmediate 单通道）
 
-    func acceptPreviousEdit(_ prompt: PinejayPendingPreviousPrompt) async throws -> PinejayRemoteEditRecord {
-        let (knownEpochBefore, _) = syncStore.syncCursor(for: prompt.libraryID)
-        let saved = try await client.putEdit(
-            fingerprint: prompt.fingerprint,
-            expectedVersion: 0,
-            expectedEpoch: prompt.epoch,
-            stateJSON: prompt.previous.stateJSON,
-            unknownSlicesJSON: prompt.previous.unknownSlicesJSON,
-            summary: prompt.previous.summary,
-            saveSnapshot: false
-        )
-        recordSelfWrite(libraryID: prompt.libraryID, record: saved)
-        syncStore.recordRemoteEdit(libraryID: prompt.libraryID, record: saved, persistPayload: true)
-        syncStore.recordAppliedBase(
-            libraryID: prompt.libraryID,
-            fingerprint: prompt.fingerprint,
-            version: saved.version,
-            epoch: saved.epoch,
-            stateJSON: saved.stateJSON,
-            unknownSlicesJSON: saved.unknownSlicesJSON
-        )
-        onSyncStateChanged()
-        if let prevEpoch = knownEpochBefore, prevEpoch != saved.epoch {
-            await pullChanges(libraryID: prompt.libraryID)
-        }
-        return saved
+    func listRemoteSnapshots(libraryID: String, fingerprint: String) async throws -> [PinejayRemoteSnapshotMeta] {
+        try await client.listEditSnapshots(fingerprint: fingerprint, expectedLibraryID: libraryID)
     }
 
-    func dismissPreviousEdit(_ prompt: PinejayPendingPreviousPrompt) async throws -> PinejayRemoteEditRecord {
-        let (knownEpochBefore, _) = syncStore.syncCursor(for: prompt.libraryID)
-        let cleared = try await client.deleteEdit(
-            fingerprint: prompt.fingerprint,
-            expectedVersion: 0,
-            expectedEpoch: prompt.epoch,
-            saveSnapshot: false
-        )
-        recordSelfWrite(libraryID: prompt.libraryID, record: cleared)
-        syncStore.recordRemoteEdit(libraryID: prompt.libraryID, record: cleared)
-        syncStore.recordAppliedBase(
-            libraryID: prompt.libraryID,
-            fingerprint: prompt.fingerprint,
-            version: cleared.version,
-            epoch: cleared.epoch,
-            stateJSON: nil,
-            unknownSlicesJSON: nil
-        )
-        onSyncStateChanged()
-        if let prevEpoch = knownEpochBefore, prevEpoch != cleared.epoch {
-            await pullChanges(libraryID: prompt.libraryID)
-        }
-        return cleared
-    }
-
-    func listRemoteSnapshots(fingerprint: String) async throws -> [PinejayRemoteSnapshotMeta] {
-        try await client.listEditSnapshots(fingerprint: fingerprint)
-    }
-
-    func fetchRemoteSnapshot(fingerprint: String, snapshotID: Int) async throws -> PinejayRemoteSnapshotDetail {
-        try await client.fetchEditSnapshot(fingerprint: fingerprint, snapshotID: snapshotID)
+    func fetchRemoteSnapshot(libraryID: String, fingerprint: String, snapshotID: Int) async throws -> PinejayRemoteSnapshotDetail {
+        try await client.fetchEditSnapshot(fingerprint: fingerprint, snapshotID: snapshotID, expectedLibraryID: libraryID)
     }
 
     private func recordSelfWrite(libraryID: String, record: PinejayRemoteEditRecord) {

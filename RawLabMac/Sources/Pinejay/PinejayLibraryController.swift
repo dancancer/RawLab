@@ -62,6 +62,7 @@ final class PinejayLibraryController {
     var noticeBanner: PinejaySyncNoticeBanner?
     var remoteSnapshots: [PinejayRemoteSnapshotMeta] = []
     var loadingRemoteSnapshots = false
+    var restoringRemoteSnapshot = false
     var remoteSnapshotsError: String?
 
     // 缓存统计（供设置页显示）
@@ -83,6 +84,14 @@ final class PinejayLibraryController {
         private var byPath: [String: Entry] = [:]
         private var active: Entry?
         private var suppressedPaths: Set<String> = []
+        private var nextSeq: UInt64 = 0
+
+        func nextNotificationSequence() -> UInt64 {
+            lock.withLock {
+                nextSeq &+= 1
+                return nextSeq
+            }
+        }
 
         func register(url: URL, libraryID: String, fingerprint: String, photoID: Int?) {
             let entry = Entry(libraryID: libraryID, fingerprint: fingerprint.lowercased(), photoID: photoID)
@@ -147,6 +156,7 @@ final class PinejayLibraryController {
     var detailCache: [Int: PinejayPhotoDetail] = [:]
     private var observedEditDirectoryPath: String?
     private var editPersistenceSubscription: AnyCancellable?
+    private var startupSyncTriggered = false
     private let pageSize = 100
 
     init(
@@ -176,12 +186,16 @@ final class PinejayLibraryController {
         resolvedSyncStore.setHasCachedOriginalChecker { lib, fp in
             resolvedOriginalCache.hasCachedOriginal(libraryID: lib, fingerprint: fp)
         }
+        // 启动时用原图缓存目录预先填好路径登记表，重启后未点开过的缓存原图改动也能立即识别入队
+        for item in resolvedOriginalCache.allCachedPathMappings() {
+            pathRegistry.register(url: item.url, libraryID: item.libraryID, fingerprint: item.fingerprint, photoID: nil)
+        }
         self.thumbnailCache = PinejayThumbnailCache(directory: thumbnailCacheDirectory)
 
         let resolvedClient = PinejayClient(
             configuration: urlSessionConfiguration,
-            credentials: { [weak resolvedConnection] in
-                resolvedConnection?.snapshotCredentials()
+            sessionCredentials: { [weak resolvedConnection] in
+                resolvedConnection?.snapshotSessionCredentials()
             },
             onUnauthorized: { [weak resolvedConnection] in
                 Task { @MainActor [weak resolvedConnection] in
@@ -241,11 +255,19 @@ final class PinejayLibraryController {
                         return
                     }
                     let revisions = notification.userInfo?[MacEditPersistence.editedRevisionsUserInfoKey] as? [String: String]
+                    let seq = registry.nextNotificationSequence()
+                    let arrivalMs = Int64(Date().timeIntervalSince1970 * 1000)
                     for (path, record) in changes {
                         if registry.isSuppressed(path: path) { continue }
                         let isEdited = record.state != nil && (revisions?[path] != nil)
                         if let entry = registry.lookup(path: path) {
-                            self?.enqueuePersistedEdit(entry: entry, state: record.state, isEdited: isEdited)
+                            self?.enqueuePersistedEdit(
+                                entry: entry,
+                                state: record.state,
+                                isEdited: isEdited,
+                                updatedAtMs: arrivalMs,
+                                notificationSeq: seq
+                            )
                         } else if cache.isInsideCacheDirectory(path: path) {
                             // 只有位于松鸦原图缓存目录下却未登记的路径才算异常：只记诊断并兜底保护，绝不写回任何松鸦照片
                             self?.handleUnrecognizedCacheEdit(active: registry.currentActive(), cache: cache)
@@ -265,11 +287,30 @@ final class PinejayLibraryController {
             self.remoteSnapshots = []
             Task { await self.originalCache.setActive(libraryID: nil, fingerprint: nil) }
         }
+        triggerStartupSyncIfConnected()
     }
 
-    private func enqueuePersistedEdit(entry: RemotePathRegistry.Entry, state: PhotoEditState?, isEdited: Bool) {
+    /// 启动后若已有登录信息，立即在后台自动补发/拉增量，不要求用户先切到“松鸦图库”页签。
+    func triggerStartupSyncIfConnected() {
+        guard !startupSyncTriggered, connection.isConnected else { return }
+        startupSyncTriggered = true
+        Task { @MainActor [weak self] in
+            await self?.syncCoordinator.syncNow()
+        }
+    }
+
+    private func enqueuePersistedEdit(
+        entry: RemotePathRegistry.Entry,
+        state: PhotoEditState?,
+        isEdited: Bool,
+        updatedAtMs: Int64,
+        notificationSeq: UInt64
+    ) {
         let deliver = { [weak self] in
             guard let self else { return }
+            if self.syncStore.isReadOnly(libraryID: entry.libraryID, fingerprint: entry.fingerprint) {
+                return
+            }
             if self.attachedModel?.activeRemotePhoto?.fingerprint == entry.fingerprint,
                self.attachedModel?.remoteReadOnlyReason != nil {
                 return
@@ -283,7 +324,9 @@ final class PinejayLibraryController {
                 state: state,
                 isEdited: isEdited,
                 lookDisplayName: lookName,
-                photoID: entry.photoID
+                photoID: entry.photoID,
+                updatedAtMs: updatedAtMs,
+                notificationSeq: notificationSeq
             )
         }
         if Thread.isMainThread {
@@ -357,11 +400,26 @@ final class PinejayLibraryController {
             let deviceName = Host.current().localizedName ?? "RawLab Mac"
             let token = try await client.loginDevice(baseURL: baseURL, password: password, deviceName: deviceName)
             let library = try await client.fetchLibrary(baseURL: baseURL, token: token)
+            let previousLibraryID = connection.libraryID
+            if let model = attachedModel, model.activeRemotePhoto != nil {
+                _ = ParameterValueField.resolvePendingInputs()
+                _ = model.saveEdits()
+            }
+            syncCoordinator.cancelDebounceTimers()
             try connection.saveConnectedSession(baseURL: baseURL, library: library, token: token)
+            if let model = attachedModel,
+               let activeRemote = model.activeRemotePhoto,
+               activeRemote.libraryID != library.libraryID {
+                model.closeCurrentRemotePhoto()
+            } else if !previousLibraryID.isEmpty && previousLibraryID != library.libraryID {
+                pathRegistry.setActive(libraryID: nil, fingerprint: nil)
+                Task { await originalCache.setActive(libraryID: nil, fingerprint: nil) }
+            }
             await originalCache.setLimitBytes(connection.cacheLimitGB.bytes)
             detailCache.removeAll()
             resetBrowseState()
             syncFooterState = syncCoordinator.footerState()
+            startupSyncTriggered = true
             await syncCoordinator.syncNow()
             await loadCategory(category)
             await refreshCacheStats()
@@ -376,6 +434,11 @@ final class PinejayLibraryController {
     }
 
     func disconnect(clearingRemoteSelectionIn model: EditorModel? = nil) {
+        let targetModel = model ?? attachedModel
+        if let targetModel, targetModel.activeRemotePhoto != nil {
+            _ = ParameterValueField.resolvePendingInputs()
+            _ = targetModel.saveEdits()
+        }
         cancelActiveDownload()
         cancelPrefetch()
         syncCoordinator.cancelDebounceTimers()
@@ -384,7 +447,9 @@ final class PinejayLibraryController {
         detailCache.removeAll()
         resetBrowseState()
         syncFooterState = syncCoordinator.footerState()
-        if let model, model.activeRemotePhoto == nil {
+        if let targetModel, targetModel.activeRemotePhoto != nil {
+            targetModel.closeCurrentRemotePhoto()
+        } else {
             pathRegistry.setActive(libraryID: nil, fingerprint: nil)
             Task { await originalCache.setActive(libraryID: nil, fingerprint: nil) }
         }
@@ -396,7 +461,10 @@ final class PinejayLibraryController {
     }
 
     func retrySyncNow() {
-        guard connection.isConnected else { return }
+        if connection.sessionExpired || !connection.isConnected {
+            source = .pinejay
+            return
+        }
         Task { await syncCoordinator.syncNow() }
     }
 

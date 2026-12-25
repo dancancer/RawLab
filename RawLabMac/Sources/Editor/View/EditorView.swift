@@ -440,9 +440,9 @@ struct EditorView: View {
                 .help(L10n.text("暗房助手"))
                 .accessibilityLabel(L10n.text("暗房助手"))
                 .accessibilityIdentifier("agent.assistant.toggle")
-                .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive)
+                .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive || model.remoteReadOnlyReason != nil)
                 ObservationBoundary { resetMenu }
-                    .disabled(model.isAgentTakeoverLocked)
+                    .disabled(model.isEditingLocked)
                 Button(action: toggleInspector) { Image(systemName: "sidebar.right") }
                     .buttonStyle(.borderless).help(L10n.text("收起调整栏"))
                     .accessibilityLabel(L10n.text("收起调整栏"))
@@ -476,7 +476,7 @@ struct EditorView: View {
                         Divider()
                         AdjustmentDock(model: model, resetVersion: resetVersion)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .disabled(model.exporting || model.importing || model.isEditingLocked)
                     }
                 }
             } else {
@@ -490,7 +490,7 @@ struct EditorView: View {
                 Divider()
                 AdjustmentDock(model: model, resetVersion: resetVersion)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                    .disabled(model.exporting || model.importing || model.isEditingLocked)
             }
             if model.geometryDraft == nil {
                 Divider()
@@ -503,7 +503,7 @@ struct EditorView: View {
                             }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .disabled(model.exporting || model.importing || model.isEditingLocked)
                             .help(activeLookName)
                             .accessibilityIdentifier("inspector.activeLook")
                         Button { showsProcessingSettings.toggle() } label: {
@@ -511,7 +511,7 @@ struct EditorView: View {
                                 .labelStyle(.iconOnly)
                         }.help(L10n.text("照片处理设置")).accessibilityLabel(L10n.text("照片处理设置"))
                             .accessibilityIdentifier("processing.settings")
-                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .disabled(model.exporting || model.importing || model.isEditingLocked)
                             .popover(isPresented: $showsProcessingSettings) { processingSettings }
                     }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 }

@@ -1054,6 +1054,7 @@
 "松鸦图库" = "Photothèque Pinejay";
 "松鸦登录已失效" = "Session Pinejay expirée";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Votre session Pinejay a expiré. Reconnectez-vous dans Réglages ou la barre latérale.";
+"当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "La bibliothèque Pinejay connectée a changé ; les requêtes de l’ancienne bibliothèque ont été arrêtées.";
 "松鸦磁盘上找不到这张照片的原文件。" = "Le fichier original de cette photo est introuvable sur le serveur Pinejay.";
 "松鸦访问密码" = "Mot de passe Pinejay";
 "松鸦返回了无法识别的数据。" = "Pinejay a renvoyé des données non reconnues.";

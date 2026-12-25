@@ -5,8 +5,8 @@ extension PinejayClient {
 
     // MARK: - RawLab 编辑双向同步与冲突快照接口（docs/api.md）
 
-    func fetchFileEdit(fileID: Int) async throws -> PinejayFileEditResponse {
-        let req = try authenticatedRequest(path: "/api/v1/files/\(fileID)/edit")
+    func fetchFileEdit(fileID: Int, expectedLibraryID: String? = nil) async throws -> PinejayFileEditResponse {
+        let req = try authenticatedRequest(path: "/api/v1/files/\(fileID)/edit", expectedLibraryID: expectedLibraryID)
         let obj = try await performJSONObject(req, notifyUnauthorized: true)
         guard let epoch = obj["epoch"] as? String,
               let fid = obj["file_id"] as? Int,
@@ -55,7 +55,8 @@ extension PinejayClient {
         stateJSON: String,
         unknownSlicesJSON: String?,
         summary: PinejayEditSummary?,
-        saveSnapshot: Bool = false
+        saveSnapshot: Bool = false,
+        expectedLibraryID: String? = nil
     ) async throws -> PinejayRemoteEditRecord {
         guard let stateDict = PinejayEditCodec.parseJSONObjectDict(stateJSON) else {
             throw PinejayAPIError.invalidResponse
@@ -74,7 +75,11 @@ extension PinejayClient {
         if let summary {
             payload["summary"] = summary.jsonObject()
         }
-        var req = try authenticatedRequest(path: "/api/v1/edits/\(fingerprint.lowercased())", method: "PUT")
+        var req = try authenticatedRequest(
+            path: "/api/v1/edits/\(fingerprint.lowercased())",
+            method: "PUT",
+            expectedLibraryID: expectedLibraryID
+        )
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let obj = try await performEditMutationObject(req)
@@ -85,7 +90,8 @@ extension PinejayClient {
         fingerprint: String,
         expectedVersion: Int,
         expectedEpoch: String?,
-        saveSnapshot: Bool = false
+        saveSnapshot: Bool = false,
+        expectedLibraryID: String? = nil
     ) async throws -> PinejayRemoteEditRecord {
         var query = [URLQueryItem(name: "expected_version", value: String(expectedVersion))]
         if let expectedEpoch, !expectedEpoch.isEmpty {
@@ -97,19 +103,21 @@ extension PinejayClient {
         let req = try authenticatedRequest(
             path: "/api/v1/edits/\(fingerprint.lowercased())",
             method: "DELETE",
-            queryItems: query
+            queryItems: query,
+            expectedLibraryID: expectedLibraryID
         )
         let obj = try await performEditMutationObject(req)
         return try Self.parseRemoteEditRecord(obj)
     }
 
-    func fetchEditChanges(after: Int, limit: Int = 100) async throws -> PinejayEditChangesResponse {
+    func fetchEditChanges(after: Int, limit: Int = 100, expectedLibraryID: String? = nil) async throws -> PinejayEditChangesResponse {
         let req = try authenticatedRequest(
             path: "/api/v1/edits/changes",
             queryItems: [
                 URLQueryItem(name: "after", value: String(max(0, after))),
                 URLQueryItem(name: "limit", value: String(min(500, max(1, limit))))
-            ]
+            ],
+            expectedLibraryID: expectedLibraryID
         )
         let obj = try await performJSONObject(req, notifyUnauthorized: true)
         guard let epoch = obj["epoch"] as? String,
@@ -126,8 +134,8 @@ extension PinejayClient {
         )
     }
 
-    func listEditSnapshots(fingerprint: String) async throws -> [PinejayRemoteSnapshotMeta] {
-        let req = try authenticatedRequest(path: "/api/v1/edits/\(fingerprint.lowercased())/snapshots")
+    func listEditSnapshots(fingerprint: String, expectedLibraryID: String? = nil) async throws -> [PinejayRemoteSnapshotMeta] {
+        let req = try authenticatedRequest(path: "/api/v1/edits/\(fingerprint.lowercased())/snapshots", expectedLibraryID: expectedLibraryID)
         let obj = try await performJSONObject(req, notifyUnauthorized: true)
         let list = obj["snapshots"] as? [[String: Any]] ?? []
         return list.compactMap { item in
@@ -147,7 +155,8 @@ extension PinejayClient {
         version: Int,
         stateJSON: String,
         unknownSlicesJSON: String?,
-        summary: PinejayEditSummary?
+        summary: PinejayEditSummary?,
+        expectedLibraryID: String? = nil
     ) async throws -> PinejayRemoteSnapshotMeta {
         guard let stateDict = PinejayEditCodec.parseJSONObjectDict(stateJSON) else {
             throw PinejayAPIError.invalidResponse
@@ -162,7 +171,11 @@ extension PinejayClient {
         if let summary {
             payload["summary"] = summary.jsonObject()
         }
-        var req = try authenticatedRequest(path: "/api/v1/edits/\(fingerprint.lowercased())/snapshots", method: "POST")
+        var req = try authenticatedRequest(
+            path: "/api/v1/edits/\(fingerprint.lowercased())/snapshots",
+            method: "POST",
+            expectedLibraryID: expectedLibraryID
+        )
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let obj = try await performJSONObject(req, notifyUnauthorized: true)
@@ -177,8 +190,8 @@ extension PinejayClient {
         )
     }
 
-    func fetchEditSnapshot(fingerprint: String, snapshotID: Int) async throws -> PinejayRemoteSnapshotDetail {
-        let req = try authenticatedRequest(path: "/api/v1/edits/\(fingerprint.lowercased())/snapshots/\(snapshotID)")
+    func fetchEditSnapshot(fingerprint: String, snapshotID: Int, expectedLibraryID: String? = nil) async throws -> PinejayRemoteSnapshotDetail {
+        let req = try authenticatedRequest(path: "/api/v1/edits/\(fingerprint.lowercased())/snapshots/\(snapshotID)", expectedLibraryID: expectedLibraryID)
         let obj = try await performJSONObject(req, notifyUnauthorized: true)
         guard let id = obj["id"] as? Int,
               let ver = obj["version"] as? Int,

@@ -8,7 +8,7 @@ struct PendingExternalReload: Equatable {
 
 extension EditorModel {
     var hasUnsavedManualDraft: Bool {
-        dirty || geometryDraft != nil || scheduler.interacting || interactionEntry != nil ||
+        dirty || hasPendingEditCommits || geometryDraft != nil || scheduler.interacting || interactionEntry != nil ||
             ParameterValueField.hasPendingInputs || (saveWork != nil && saveWork?.isCancelled == false)
     }
 
@@ -162,10 +162,33 @@ extension EditorModel {
     }
 
     /// 供松鸦同步引擎在远端更新或冲突/快照恢复时把已落盘的新编辑直接应用到当前打开的画布。
+    /// 清空这张照片的撤销和重做栈，以松鸦新版本作为起点，避免按 Cmd+Z 把对方修改静默抹掉。
     func applyRemoteSyncedRecord(_ diskRecord: MacPhotoEditRecord) {
         pendingExternalReload = nil
         deferredExternalReloadAccept = false
-        applyExternalReloadRecord(diskRecord)
+        guard let file, let session = try? requireAdjustmentSession() else { return }
+        _ = session.flushPendingCommits()
+        session.adoptProcessingMigration(diskRecord)
+
+        guard let targetState = try? diskRecord.state ?? MacPhotoEditState(
+            settings: defaultSettingsForOpenPhoto(file),
+            filmID: ""
+        ) else { return }
+
+        let previous = committedEdit?.state
+        committedEdit = diskRecord
+        restoreAdjustmentState(targetState)
+        recordSavedLookChange(from: previous, to: targetState)
+        dirty = false
+        saveError = nil
+        saveWork?.cancel()
+        saveWork = nil
+        pendingAllResetRevision = nil
+        adjustmentHistoryRevision &+= 1
+        editRevision = UUID()
+        reloadEditSnapshots()
+        schedule(forceExact: true)
+        invalidateEditedThumbnail(for: file)
     }
 
     private func applyExternalReloadRecord(_ diskRecord: MacPhotoEditRecord) {

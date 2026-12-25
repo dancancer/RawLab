@@ -15,7 +15,7 @@ extension EditorModel {
 
     func requestAdjustmentSheet(_ kind: AdjustmentSheetKind, preset: AdjustmentPreset? = nil, savingPreset: Bool = false) {
         if kind == .presets {
-            guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending,
+            guard !exporting, !lookLibraryBusy, !isEditingLocked, adjustmentSheet == nil, !geometryDraftDeparturePending,
                   !savingPreset || (!missingFilm && !missingMasterRecipe) else { return }
             if quickPresetState.isPreparing { cancelQuickPreset() }
             adjustmentSheetPayload = nil; adjustmentSheetTargets = nil; adjustmentSheetPreset = nil
@@ -25,6 +25,7 @@ extension EditorModel {
             return
         }
         guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending,
+              kind == .copy || kind == .history || !isEditingLocked,
               kind == .history || !aiState.isRunning,
               kind == .history || file != nil,
               kind != .copy || (!missingFilm && !missingMasterRecipe) else { return }
@@ -85,7 +86,7 @@ extension EditorModel {
     }
 
     var canImportAdjustmentTransfer: Bool {
-        file != nil && !exporting && !aiState.isRunning && geometryDraft == nil
+        file != nil && !exporting && !aiState.isRunning && !isEditingLocked && geometryDraft == nil
     }
 
     func exportAdjustmentTransferData(scope: AdjustmentTransferScope? = nil) throws -> Data {
@@ -109,6 +110,7 @@ extension EditorModel {
     }
 
     func importAdjustmentTransfer(data: Data) throws {
+        guard !isEditingLocked else { throw RenderError.failed(remoteReadOnlyReason ?? L10n.text("当前照片的设置尚不可用。")) }
         guard !aiState.isRunning else { throw RenderError.failed(L10n.text("当前照片的设置尚不可用。")) }
         guard let file, geometryDraft == nil else { throw AdjustmentTransferError.draftRequiresPreflight }
         guard ParameterValueField.resolvePendingInputs() else { throw AdjustmentTransferError.draftRequiresPreflight }

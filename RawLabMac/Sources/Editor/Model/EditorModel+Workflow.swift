@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 extension EditorModel {
     var canAutoExposure: Bool {
         file != nil && result != nil && !importing && !autoExposing && !exporting &&
-            !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
+            !aiState.isRunning && !isEditingLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
     func prepareBatch() -> Bool {
@@ -89,6 +89,37 @@ extension EditorModel {
         open(photo.cacheURL)
     }
 
+    /// 断开或切换松鸦图库时关闭画布上当前打开的旧松鸦照片。
+    func closeCurrentRemotePhoto() {
+        guard activeRemotePhoto != nil else { return }
+        cancelQuickPreset()
+        cancelHSLTarget()
+        cancelCurveTarget()
+        saveWork?.cancel()
+        saveWork = nil
+        geometryDraft = nil
+        scheduler.setInteracting(false)
+        pendingOpenID = UUID()
+        pendingRemotePhoto = nil
+        activeRemotePhoto = nil
+        remoteReadOnlyReason = nil
+        file = nil
+        result = nil
+        neutral = nil
+        committedEdit = nil
+        dirty = false
+        error = nil
+        saveError = nil
+        statusState = .none
+        editSnapshots = []
+        quarantinedEditSnapshots = []
+        pendingExternalReload = nil
+        clearReferenceView(evictCache: true)
+        editRevision = UUID()
+        sourceRevision = UUID()
+        onRemotePhotoCleared?()
+    }
+
     private func resolveMatchingRemotePhoto(for url: URL) -> ActivePinejayPhoto? {
         let targetStd = url.standardizedFileURL
         if let pending = pendingRemotePhoto, pending.cacheURL.standardizedFileURL == targetStd {
@@ -124,13 +155,13 @@ extension EditorModel {
         if file == url && result != nil, acceptedOriginalSource == referenceSource(url) {
             if activeRemotePhoto != matchingRemote {
                 activeRemotePhoto = matchingRemote
-                if matchingRemote == nil { onRemotePhotoCleared?() }
+                if matchingRemote == nil {
+                    remoteReadOnlyReason = nil
+                    onRemotePhotoCleared?()
+                }
             }
             pendingRemotePhoto = nil
             return
-        }
-        if matchingRemote == nil {
-            remoteReadOnlyReason = nil
         }
         reconcileOpenPrefetch(for: url, matchingRemote: matchingRemote)
         ParameterValueField.cancelPendingInputs()
@@ -371,6 +402,7 @@ extension EditorModel {
         pendingRemotePhoto = nil
         let hadRemote = activeRemotePhoto != nil
         activeRemotePhoto = nextRemote
+        if nextRemote == nil { remoteReadOnlyReason = nil }
         if hadRemote && nextRemote == nil { onRemotePhotoCleared?() }
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
         rawSourceSupportsDetail = stagedResult?.supportsRawDetail ?? (candidate.isHDREditing ? cameraHDR?.supportsRawDetail : nil)

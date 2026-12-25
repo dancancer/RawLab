@@ -628,10 +628,13 @@ extension EditorModel {
             ? L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
             : nil
     }
+    var isEditingLocked: Bool {
+        isAgentTakeoverLocked || remoteReadOnlyReason != nil
+    }
+
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
-            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked &&
-            remoteReadOnlyReason == nil
+            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isEditingLocked
     }
     var canApplySettings: Bool { canChangePhotoSettings && hasResult && !previewOutdated }
     var canApplyHDRCameraDevelopment: Bool {

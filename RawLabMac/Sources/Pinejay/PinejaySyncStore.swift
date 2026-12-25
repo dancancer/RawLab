@@ -31,6 +31,7 @@ private struct PinejayKnownEditsFile: Codable {
     var remoteMeta: [String: PinejayRemoteEditMeta] = [:]
     var cachedPayloads: [String: PinejayCachedEditPayload] = [:]
     var appliedBases: [String: PinejayAppliedBase] = [:]
+    var readOnlyReasons: [String: String]?
 }
 
 /// 兼容升级旧版单文件 `sync-state.json` 的结构。
@@ -74,7 +75,9 @@ final class PinejaySyncStore: @unchecked Sendable {
         var remoteMeta: [String: PinejayRemoteEditMeta] = [:]
         var cachedPayloads: [String: PinejayCachedEditPayload] = [:]
         var appliedBases: [String: PinejayAppliedBase] = [:]
+        var readOnlyReasons: [String: String] = [:]
         var outbox: [String: PinejayOutboxEntry] = [:]
+        var lastNotificationSeq: [String: UInt64] = [:]
         // O(1) 内存索引
         var outboxByPhotoID: [Int: Set<String>] = [:]
         var remoteByPhotoID: [Int: Set<String>] = [:]
@@ -137,12 +140,10 @@ final class PinejaySyncStore: @unchecked Sendable {
 
         func makeKnownEditsSnapshot() -> PinejayKnownEditsFile {
             PinejayKnownEditsFile(
-                epoch: epoch,
-                cursorSeq: cursorSeq,
-                lastSyncAt: lastSyncAt,
-                remoteMeta: remoteMeta,
-                cachedPayloads: cachedPayloads,
-                appliedBases: appliedBases
+                epoch: epoch, cursorSeq: cursorSeq, lastSyncAt: lastSyncAt,
+                remoteMeta: remoteMeta, cachedPayloads: cachedPayloads,
+                appliedBases: appliedBases,
+                readOnlyReasons: readOnlyReasons.isEmpty ? nil : readOnlyReasons
             )
         }
     }
@@ -224,6 +225,35 @@ final class PinejaySyncStore: @unchecked Sendable {
     func appliedBase(libraryID: String, fingerprint: String) -> PinejayAppliedBase? {
         let lib = Self.sanitize(libraryID)
         return lock.withLock { states[lib]?.appliedBases[fingerprint.lowercased()] }
+    }
+
+    func readOnlyReason(libraryID: String, fingerprint: String) -> String? {
+        let lib = Self.sanitize(libraryID)
+        return lock.withLock { states[lib]?.readOnlyReasons[fingerprint.lowercased()] }
+    }
+
+    func isReadOnly(libraryID: String, fingerprint: String) -> Bool {
+        readOnlyReason(libraryID: libraryID, fingerprint: fingerprint) != nil
+    }
+
+    func setReadOnly(libraryID: String, fingerprint: String, reason: String?) {
+        let lib = Self.sanitize(libraryID)
+        let fp = fingerprint.lowercased()
+        lock.withLock {
+            var s = states[lib] ?? LibraryRuntimeState()
+            let prev = s.readOnlyReasons[fp]
+            if prev == reason { return }
+            if let reason, !reason.isEmpty {
+                s.readOnlyReasons[fp] = reason
+            } else {
+                s.readOnlyReasons.removeValue(forKey: fp)
+            }
+            s.knownPersistGeneration &+= 1
+            let snap = s.makeKnownEditsSnapshot()
+            let gen = s.knownPersistGeneration
+            states[lib] = s
+            scheduleKnownEditsPersist(libraryID: lib, snapshot: snap, generation: gen)
+        }
     }
 
     func remoteEdit(libraryID: String, fingerprint: String) -> PinejayRemoteEditRecord? {
@@ -343,7 +373,8 @@ final class PinejaySyncStore: @unchecked Sendable {
     }
 
     /// 本地编辑落盘后立刻写入 `outbox.json`（只写极小的待发队列文件，主线程 < 1ms）。
-    /// `baseVersion` 与 `baseEpoch` 严格取自既有队列或已应用的 `appliedBases`，绝不使用未应用的远端增量版本。
+    /// - 只读照片直接拒绝入队；乱序旧 `notificationSeq` 直接丢弃；
+    /// - `baseVersion`/`baseEpoch` 严格取自既有队列、显式指定基线或已应用的 `appliedBases`。
     @discardableResult
     func enqueueOutbox(
         libraryID: String,
@@ -353,29 +384,33 @@ final class PinejaySyncStore: @unchecked Sendable {
         unknownSlicesJSON: String?,
         summary: PinejayEditSummary?,
         photoID: Int?,
-        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    ) -> PinejayOutboxEntry {
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        overrideBaseVersion: Int? = nil,
+        overrideBaseEpoch: String? = nil,
+        notificationSeq: UInt64? = nil
+    ) -> PinejayOutboxEntry? {
         let lib = Self.sanitize(libraryID)
         let fp = fingerprint.lowercased()
         return lock.withLock {
             var s = states[lib] ?? LibraryRuntimeState()
+            if s.readOnlyReasons[fp] != nil { return nil }
+            if let seq = notificationSeq {
+                if let prevSeq = s.lastNotificationSeq[fp], seq < prevSeq { return nil }
+                s.lastNotificationSeq[fp] = seq
+            }
             let existingOutbox = s.outbox[fp]
             let existingBase = s.appliedBases[fp]
             let nextGen = (existingOutbox?.generation ?? 0) &+ 1
-            let baseVersion = existingOutbox?.baseVersion ?? existingBase?.version ?? 0
-            let baseEpoch = existingOutbox?.baseEpoch ?? existingBase?.epoch
+            let baseVersion = overrideBaseVersion ?? existingOutbox?.baseVersion ?? existingBase?.version ?? 0
+            let baseEpoch = overrideBaseEpoch ?? existingOutbox?.baseEpoch ?? existingBase?.epoch
             let keptUnknown = unknownSlicesJSON ?? existingOutbox?.unknownSlicesJSON ?? existingBase?.unknownSlicesJSON
             let entry = PinejayOutboxEntry(
-                fingerprint: fp,
-                op: op,
+                fingerprint: fp, op: op,
                 stateJSON: op == .put ? stateJSON : nil,
                 unknownSlicesJSON: op == .put ? keptUnknown : nil,
                 summary: op == .put ? summary : nil,
-                baseVersion: baseVersion,
-                baseEpoch: baseEpoch,
-                updatedAtMs: updatedAtMs,
-                generation: nextGen,
-                lastError: nil,
+                baseVersion: baseVersion, baseEpoch: baseEpoch,
+                updatedAtMs: updatedAtMs, generation: nextGen, lastError: nil,
                 photoID: photoID ?? existingOutbox?.photoID ?? s.remoteMeta[fp]?.photoIDs.first
             )
             s.setOutbox(entry, for: fp)
@@ -530,22 +565,21 @@ final class PinejaySyncStore: @unchecked Sendable {
         }
     }
 
-    /// 整页批量应用 `GET /edits/changes`（单次加锁、O(1) 更新索引、按页后台落盘，绝不在主线程逐条写盘）。
+    /// 整页批量应用 `GET /edits/changes`（单次加锁、O(1) 更新索引、按页后台落盘，跳过正在发送中的指纹）。
     func applyPulledPage(
         libraryID: String,
         epoch: String,
         nextAfter: Int,
         changes: [PinejayRemoteEditRecord],
         selfWriteKeys: Set<String>,
+        inFlightFingerprints: Set<String>,
         activeOpenFingerprint: String?
     ) -> PinejayPulledPageActions {
         let lib = Self.sanitize(libraryID)
         let activeFP = activeOpenFingerprint?.lowercased()
         return lock.withLock {
             var s = states[lib] ?? LibraryRuntimeState()
-            if s.epoch == nil {
-                s.epoch = epoch
-            }
+            if s.epoch == nil { s.epoch = epoch }
             var conflicts: [(PinejayOutboxEntry, PinejayRemoteEditRecord)] = []
             var openUpdate: PinejayRemoteEditRecord?
             var consumedEchoes: [String] = []
@@ -554,13 +588,10 @@ final class PinejaySyncStore: @unchecked Sendable {
                 let fp = change.fingerprint.lowercased()
                 let echoKey = "\(libraryID)|\(fp)|\(change.version)|\(change.seq)"
                 let isSelfEcho = selfWriteKeys.contains(echoKey)
-                if isSelfEcho {
-                    consumedEchoes.append(echoKey)
-                }
+                if isSelfEcho { consumedEchoes.append(echoKey) }
 
                 let existing = s.remoteMeta[fp]
                 let alreadyKnownSameOrNewer = (existing != nil && existing!.epoch == change.epoch && existing!.version >= change.version)
-
                 let payload = PinejayCachedEditPayload(
                     stateJSON: change.cleared ? nil : change.stateJSON,
                     unknownSlicesJSON: change.cleared ? nil : change.unknownSlicesJSON
@@ -577,9 +608,8 @@ final class PinejaySyncStore: @unchecked Sendable {
                     }
                 }
 
-                if isSelfEcho || alreadyKnownSameOrNewer {
-                    continue
-                }
+                if isSelfEcho || alreadyKnownSameOrNewer { continue }
+                if inFlightFingerprints.contains(fp) { continue }
                 if let pending = s.outbox[fp] {
                     conflicts.append((pending, change))
                 } else if fp == activeFP {
@@ -595,11 +625,7 @@ final class PinejaySyncStore: @unchecked Sendable {
             states[lib] = s
             scheduleKnownEditsPersist(libraryID: lib, snapshot: snap, generation: gen)
 
-            return PinejayPulledPageActions(
-                conflicts: conflicts,
-                openPhotoUpdate: openUpdate,
-                consumedSelfWriteKeys: consumedEchoes
-            )
+            return PinejayPulledPageActions(conflicts: conflicts, openPhotoUpdate: openUpdate, consumedSelfWriteKeys: consumedEchoes)
         }
     }
 
@@ -676,6 +702,7 @@ final class PinejaySyncStore: @unchecked Sendable {
             runtime.remoteMeta = decoded.remoteMeta
             runtime.cachedPayloads = decoded.cachedPayloads
             runtime.appliedBases = decoded.appliedBases
+            runtime.readOnlyReasons = decoded.readOnlyReasons ?? [:]
         }
         runtime.rebuildIndexes()
         return runtime

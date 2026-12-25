@@ -156,7 +156,7 @@ struct PinejayRemoteSnapshotsSection: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(!model.canApplyEditSnapshot)
+                        .disabled(!model.canApplyEditSnapshot || pinejay.restoringRemoteSnapshot)
                         .accessibilityIdentifier("pinejay.snapshots.restore.\(snap.id)")
                     }
                 }

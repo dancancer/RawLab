@@ -25,6 +25,7 @@ enum PinejaySyncTests {
         print("PASS: 16. 第一步遗留 local-edits 镜像自动迁移到同步队列")
 
         try await PinejaySyncFixTests.runAll(root: root)
+        try await PinejayReviewFixTests.runAll(root: root)
     }
 
     // MARK: - 11. PUT 写回、DELETE 清除、unknown_slices 透传、只读保护与自身回声不覆盖

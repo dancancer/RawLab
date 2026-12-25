@@ -37,7 +37,7 @@ extension EditorModel {
     @discardableResult func beginGeometryDraft(tab: MacGeometryTab = .crop) -> Bool {
         if tab == .lens && !canUseLensPanel { return false }
         if geometryDraft != nil { return selectGeometryDraftTab(tab) }
-        guard file != nil, result != nil, !exporting, !lookLibraryBusy, saveEdits() else { return false }
+        guard file != nil, result != nil, !exporting, !lookLibraryBusy, !isEditingLocked, saveEdits() else { return false }
         setCaptureSharpeningMaskPreview(false)
         geometryDraftEntrySaveError = saveError
         geometryDraftSaveFailed = false

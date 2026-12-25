@@ -47,10 +47,10 @@ extension EditorView {
             Menu {
                 Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
                     .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe || model.isAgentTakeoverLocked)
-                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil || model.isAgentTakeoverLocked)
+                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil || model.isEditingLocked)
                 Divider()
                 Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
-                    .disabled(!model.canImportAdjustmentTransfer || model.isAgentTakeoverLocked)
+                    .disabled(!model.canImportAdjustmentTransfer || model.isEditingLocked)
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
                     .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()

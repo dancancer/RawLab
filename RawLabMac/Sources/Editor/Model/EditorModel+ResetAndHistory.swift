@@ -114,7 +114,7 @@ extension EditorModel {
 
     var canResetAllAdjustments: Bool {
         file != nil && !busy && !exporting && !lookLibraryBusy && !geometryDraftDeparturePending &&
-            !isAgentTakeoverLocked &&
+            !isEditingLocked &&
             resetConfirmation == nil && resetReturnTool == nil && adjustmentSheet == nil &&
             (isAdjustmentModified(.all) || geometryDraftHasChanges)
     }
@@ -229,6 +229,7 @@ extension EditorModel {
     @discardableResult func saveEditsAsync() -> Bool {
         saveWork?.cancel()
         saveWork = nil
+        guard remoteReadOnlyReason == nil else { dirty = false; return true }
         guard file != nil, dirty else { return true }
         let clearsMigration = pendingAllResetRevision == editRevision
         guard !scheduler.interacting,
@@ -240,6 +241,7 @@ extension EditorModel {
     @discardableResult func saveEdits() -> Bool {
         saveWork?.cancel()
         saveWork = nil
+        guard remoteReadOnlyReason == nil else { dirty = false; return true }
         let flushedOK = editStore?.flushPendingCommits() ?? true
         guard flushedOK else { return false }
         guard file != nil else { return true }

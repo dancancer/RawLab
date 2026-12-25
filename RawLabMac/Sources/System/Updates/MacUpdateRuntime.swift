@@ -65,6 +65,7 @@ final class MacUpdateRunLease {
         }
         startupError = nil; updates.retryStartup = nil
         pinejay.attach(to: candidate)
+        pinejay.triggerStartupSyncIfConnected()
         model = candidate
         delegate.model = candidate
         candidate.startAgentIpcServerIfNeeded()

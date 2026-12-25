@@ -88,6 +88,7 @@ actor PinejayOriginalCache {
     private let syncStore: PinejaySyncStore
     private let cachedKeysLock = NSLock()
     nonisolated(unsafe) private var cachedKeysMirror: Set<String> = []
+    nonisolated(unsafe) private var cachedMappingsMirror: [(url: URL, libraryID: String, fingerprint: String)] = []
     private var limitBytes: Int64
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
@@ -106,6 +107,14 @@ actor PinejayOriginalCache {
         let loaded = Self.loadAndReconcileIndex(root: directory)
         self.entries = loaded
         self.cachedKeysMirror = Set(loaded.keys)
+        self.cachedMappingsMirror = loaded.values.map {
+            (directory.appendingPathComponent($0.relativePath), $0.libraryID, $0.fingerprint)
+        }
+    }
+
+    /// 供 `PinejayLibraryController.init` 启动时预填 `RemotePathRegistry`，确保重启后未点开过的缓存原图也能被正确识别。
+    nonisolated func allCachedPathMappings() -> [(url: URL, libraryID: String, fingerprint: String)] {
+        cachedKeysLock.withLock { cachedMappingsMirror }
     }
 
     /// 供 `PinejaySyncStore` 同步 O(1) 查询某张照片在本机是否有原图缓存（零磁盘 I/O、零 actor 跳转）。
@@ -129,7 +138,14 @@ actor PinejayOriginalCache {
 
     private func syncCachedKeysMirror() {
         let keys = Set(entries.keys)
-        cachedKeysLock.withLock { cachedKeysMirror = keys }
+        let root = rootDirectory
+        let mappings = entries.values.map {
+            (root.appendingPathComponent($0.relativePath), $0.libraryID, $0.fingerprint)
+        }
+        cachedKeysLock.withLock {
+            cachedKeysMirror = keys
+            cachedMappingsMirror = mappings
+        }
     }
 
     func markFallbackProtected(libraryID: String, fingerprint: String) {

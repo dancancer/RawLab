@@ -823,6 +823,9 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceTimestampMs: Int64?,
         undoLabel: String?
     ) async throws -> [String: Any] {
+        if let readOnly = await MainActor.run(body: { remoteReadOnlyReason }) {
+            throw AgentRpcError(code: .invalidParams, message: readOnly)
+        }
         try await agentController.requestTakeoverApprovalIfNeeded(
             sessionID: sessionID,
             sourceKind: sourceKind,

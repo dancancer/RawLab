@@ -2,8 +2,14 @@ import Darwin
 import Foundation
 import Observation
 
+struct PinejaySessionCredentials: Equatable, Sendable {
+    let libraryID: String
+    let baseURL: URL
+    let token: String
+}
+
 /// 松鸦连接状态与配置存储：令牌只放钥匙串（或测试内存 store），密码绝不落盘。
-/// 内存中保留一份加锁的 `(baseURL, token)` 快照，避免后台网络请求阻塞主线程或每次都查钥匙串。
+/// 内存中保留一份加锁的 `(libraryID, baseURL, token)` 原子快照，避免后台网络请求阻塞主线程或跨库串发。
 @MainActor
 @Observable
 final class PinejayConnectionStore {
@@ -18,13 +24,13 @@ final class PinejayConnectionStore {
 
     private final class CredentialBox: @unchecked Sendable {
         private let lock = NSLock()
-        private var value: (baseURL: URL, token: String)?
+        private var value: PinejaySessionCredentials?
 
-        func get() -> (baseURL: URL, token: String)? {
+        func get() -> PinejaySessionCredentials? {
             lock.withLock { value }
         }
 
-        func set(_ next: (baseURL: URL, token: String)?) {
+        func set(_ next: PinejaySessionCredentials?) {
             lock.withLock { value = next }
         }
     }
@@ -84,7 +90,7 @@ final class PinejayConnectionStore {
         self.lastPhotoCount = defaults.integer(forKey: Keys.lastPhotoCount)
         let loadedToken = (try? loadToken()).flatMap { $0.isEmpty ? nil : $0 }
         self.hasToken = loadedToken != nil
-        updateCachedCredentials(baseURL: Self.normalizeServerURL(self.serverURLString), token: loadedToken)
+        updateCachedCredentials(libraryID: self.libraryID, baseURL: Self.normalizeServerURL(self.serverURLString), token: loadedToken)
     }
 
     /// 规范化服务地址，明确移除 URL 中可能附带的用户名密码、query 与 fragment，防止口令落盘。
@@ -128,9 +134,14 @@ final class PinejayConnectionStore {
         return false
     }
 
-    /// 后台网络线程无阻塞读取内存凭据快照，无需信号量也不触碰钥匙串。
-    nonisolated func snapshotCredentials() -> (baseURL: URL, token: String)? {
+    /// 后台网络线程无阻塞读取内存凭据快照（含原子绑定的 `libraryID`），无需信号量也不触碰钥匙串。
+    nonisolated func snapshotSessionCredentials() -> PinejaySessionCredentials? {
         credentialBox.get()
+    }
+
+    nonisolated func snapshotCredentials() -> (baseURL: URL, token: String)? {
+        guard let c = credentialBox.get() else { return nil }
+        return (c.baseURL, c.token)
     }
 
     func loadToken() throws -> String? {
@@ -149,12 +160,12 @@ final class PinejayConnectionStore {
         lastPhotoCount = library.photos
         hasToken = true
         sessionExpired = false
-        updateCachedCredentials(baseURL: sanitizedURL, token: token)
+        updateCachedCredentials(libraryID: library.libraryID, baseURL: sanitizedURL, token: token)
     }
 
     func markSessionExpired() {
         sessionExpired = true
-        updateCachedCredentials(baseURL: nil, token: nil)
+        updateCachedCredentials(libraryID: "", baseURL: nil, token: nil)
     }
 
     func disconnect() {
@@ -165,21 +176,21 @@ final class PinejayConnectionStore {
         lastPhotoCount = 0
         hasToken = false
         sessionExpired = false
-        updateCachedCredentials(baseURL: nil, token: nil)
+        updateCachedCredentials(libraryID: "", baseURL: nil, token: nil)
     }
 
     private func refreshCachedCredentials() {
         guard isConnected, let url = baseURL else {
-            updateCachedCredentials(baseURL: nil, token: nil)
+            updateCachedCredentials(libraryID: "", baseURL: nil, token: nil)
             return
         }
         let existingToken = credentialBox.get()?.token
-        updateCachedCredentials(baseURL: url, token: existingToken)
+        updateCachedCredentials(libraryID: libraryID, baseURL: url, token: existingToken)
     }
 
-    private func updateCachedCredentials(baseURL: URL?, token: String?) {
-        if let baseURL, let token, !token.isEmpty {
-            credentialBox.set((baseURL, token))
+    private func updateCachedCredentials(libraryID: String, baseURL: URL?, token: String?) {
+        if let baseURL, let token, !token.isEmpty, !libraryID.isEmpty {
+            credentialBox.set(PinejaySessionCredentials(libraryID: libraryID, baseURL: baseURL, token: token))
         } else {
             credentialBox.set(nil)
         }

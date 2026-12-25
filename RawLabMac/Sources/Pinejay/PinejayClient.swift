@@ -8,12 +8,13 @@ import RawLabKit
 /// - 按 `Data` 块流式写盘下载（`URLSessionDataDelegate`），支持 `Range`/`If-Range` 断点续传与磁盘满识别。
 final class PinejayClient: @unchecked Sendable {
     typealias CredentialsProvider = @Sendable () -> (baseURL: URL, token: String)?
+    typealias SessionCredentialsProvider = @Sendable () -> PinejaySessionCredentials?
     typealias UnauthorizedHandler = @Sendable () -> Void
     typealias ChunkWriter = @Sendable (FileHandle, Data) throws -> Void
 
     private let session: URLSession
     private let delegate: PinejaySessionDelegate
-    private let credentials: CredentialsProvider
+    private let sessionCredentials: SessionCredentialsProvider
     private let onUnauthorized: UnauthorizedHandler
     private let acceptLanguage: String
     private let chunkWriter: ChunkWriter
@@ -21,17 +22,36 @@ final class PinejayClient: @unchecked Sendable {
     init(
         configuration: URLSessionConfiguration = PinejayClient.makeDefaultConfiguration(),
         acceptLanguage: String = "zh-CN",
-        credentials: @escaping CredentialsProvider,
+        sessionCredentials: @escaping SessionCredentialsProvider,
         onUnauthorized: @escaping UnauthorizedHandler = {},
         chunkWriter: @escaping ChunkWriter = { handle, data in try handle.write(contentsOf: data) }
     ) {
         self.acceptLanguage = acceptLanguage
-        self.credentials = credentials
+        self.sessionCredentials = sessionCredentials
         self.onUnauthorized = onUnauthorized
         self.chunkWriter = chunkWriter
         let sessionDelegate = PinejaySessionDelegate()
         self.delegate = sessionDelegate
         self.session = URLSession(configuration: configuration, delegate: sessionDelegate, delegateQueue: nil)
+    }
+
+    convenience init(
+        configuration: URLSessionConfiguration = PinejayClient.makeDefaultConfiguration(),
+        acceptLanguage: String = "zh-CN",
+        credentials: @escaping CredentialsProvider,
+        onUnauthorized: @escaping UnauthorizedHandler = {},
+        chunkWriter: @escaping ChunkWriter = { handle, data in try handle.write(contentsOf: data) }
+    ) {
+        self.init(
+            configuration: configuration,
+            acceptLanguage: acceptLanguage,
+            sessionCredentials: {
+                guard let pair = credentials() else { return nil }
+                return PinejaySessionCredentials(libraryID: "", baseURL: pair.baseURL, token: pair.token)
+            },
+            onUnauthorized: onUnauthorized,
+            chunkWriter: chunkWriter
+        )
     }
 
     deinit {
@@ -45,6 +65,7 @@ final class PinejayClient: @unchecked Sendable {
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
         return config
     }
 
@@ -323,9 +344,22 @@ final class PinejayClient: @unchecked Sendable {
         return (finalURL, actual)
     }
 
-    func authenticatedRequest(path: String, method: String = "GET", queryItems: [URLQueryItem] = []) throws -> URLRequest {
-        guard let (baseURL, token) = credentials() else { throw PinejayAPIError.unauthorized }
-        return makeRequest(baseURL: baseURL, path: path, method: method, token: token, queryItems: queryItems)
+    private func credentials() -> (baseURL: URL, token: String)? {
+        guard let creds = sessionCredentials() else { return nil }
+        return (creds.baseURL, creds.token)
+    }
+
+    func authenticatedRequest(
+        path: String,
+        method: String = "GET",
+        queryItems: [URLQueryItem] = [],
+        expectedLibraryID: String? = nil
+    ) throws -> URLRequest {
+        guard let creds = sessionCredentials() else { throw PinejayAPIError.unauthorized }
+        if let expectedLibraryID, !expectedLibraryID.isEmpty, !creds.libraryID.isEmpty, creds.libraryID != expectedLibraryID {
+            throw PinejayAPIError.libraryChanged
+        }
+        return makeRequest(baseURL: creds.baseURL, path: path, method: method, token: creds.token, queryItems: queryItems)
     }
 
     private func makeRequest(
