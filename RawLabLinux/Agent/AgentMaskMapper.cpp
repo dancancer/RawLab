@@ -110,7 +110,12 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
             }
             if (match.isEmpty()) throw notFound(id);
             if (given.contains(QStringLiteral("feather"))) {
-                match.insert(QStringLiteral("feather"), given.value(QStringLiteral("feather")));
+                const QJsonValue featherVal = given.value(QStringLiteral("feather"));
+                if (featherVal.isDouble() && featherVal.toDouble() == 0.0) {
+                    match.remove(QStringLiteral("feather"));
+                } else {
+                    match.insert(QStringLiteral("feather"), featherVal);
+                }
             }
             component.insert(QStringLiteral("raster"), match);
             components.replace(ci, component);
