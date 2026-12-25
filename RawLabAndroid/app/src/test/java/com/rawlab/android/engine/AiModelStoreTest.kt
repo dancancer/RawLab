@@ -457,16 +457,15 @@ class AiModelStoreTest {
             val archive = large(seed)
             val body = archive.bytes
             val root = File(folder.root, "unlucky-$seed")
-            fun kept() = root.listFiles { file -> file.name.startsWith("partial-") }.orEmpty().sumOf { it.length() }
+            fun parts() = root.listFiles { file -> file.name.startsWith("partial-") }.orEmpty()
+            fun kept() = parts().sumOf { it.length() }
             val seen = CopyOnWriteArrayList<Luck>()
             val misplaced = CopyOnWriteArrayList<String>()
-            var spoiled = false  // 留着的部分里混进了坏的内容
             val server = Server { from ->
                 if (kept() != (from ?: 0).toLong()) misplaced += "asked for $from, kept ${kept()}"
                 val luck = Luck.entries.random(random)
                 seen += luck
                 val bytes = random.nextInt(1, body.size)
-                if (from == null || luck == Luck.NO_RANGES) spoiled = false
                 when (luck) {
                     Luck.FINE -> rest(body, from)
                     Luck.BREAKS -> rest(body, from, bytes)
@@ -478,7 +477,7 @@ class AiModelStoreTest {
                     Luck.MISSING -> TestModelReply(ByteArray(0), 404)
                     Luck.BUSY -> TestModelReply(ByteArray(0), 503)
                     Luck.TOO_MUCH -> rest(body + ByteArray(99_999), from).run { TestModelReply(sent, status, null, range) }
-                    Luck.DAMAGED -> rest(body, from, bytes).also { it.sent[0]++; spoiled = true }
+                    Luck.DAMAGED -> rest(body, from, bytes).also { it.sent[0]++ }
                 }
             }
             val store = store(archive, server, root, stallMs = 400)
@@ -486,6 +485,8 @@ class AiModelStoreTest {
             while (store.installedDirectory() == null) {
                 assertTrue("seed $seed never ends", tries++ < 100)
                 seen.clear()
+                // 直接看文件：服务器发出过坏的内容，客户端不一定收到，取消可能更早。
+                val spoiled = parts().any { part -> part.readBytes().let { !it.contentEquals(body.copyOf(it.size)) } }
                 val download = async(Dispatchers.IO) { runCatching { store.download() } }
                 if (random.nextInt(5) == 0) {
                     delay(random.nextLong(30))
@@ -499,7 +500,7 @@ class AiModelStoreTest {
                     null -> error == null || error is CancellationException
                     AiModelFailure.NETWORK -> last in setOf(Luck.BREAKS, Luck.STALLS, Luck.SILENT, Luck.NO_RANGES, Luck.DAMAGED)
                     AiModelFailure.SERVER -> last in setOf(Luck.MISSING, Luck.BUSY, Luck.REFUSED)
-                    AiModelFailure.DAMAGED -> spoiled || last in setOf(Luck.SHIFTED, Luck.REFUSED, Luck.TOO_MUCH)
+                    AiModelFailure.DAMAGED -> spoiled || Luck.DAMAGED in seen || last in setOf(Luck.SHIFTED, Luck.REFUSED, Luck.TOO_MUCH)
                     else -> false
                 }
                 assertTrue("seed $seed: $error after $seen", honest)
