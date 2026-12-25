@@ -1,5 +1,6 @@
 #include "LocalToolsController.h"
 #include "../DevelopController.h"
+#include "../SubjectMask/SubjectMaskController.h"
 
 #include <algorithm>
 #include <cmath>
@@ -267,7 +268,7 @@ MaskComponentState LocalToolsController::makeDefaultComponent(MaskComponentKind 
             c.lowSatProtect.strength = 100.0f;
             break;
         case MaskComponentKind::Raster:
-            break;  // 本端没有生成入口
+            break;  // 只由“选择主体”生成
     }
     return c.normalized();
 }

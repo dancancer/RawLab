@@ -9,6 +9,7 @@ ColumnLayout {
     required property var controller
     readonly property var lt: controller ? controller.localTools : null
     property int pendingComponentOp: 0
+    signal manageAiModelRequested()
 
     spacing: 10
 
@@ -177,6 +178,12 @@ ColumnLayout {
                 color: "#b1b1bc"
                 font.pixelSize: 10
                 font.weight: Font.Medium
+            }
+
+            SubjectSelectRow {
+                Layout.fillWidth: true
+                controller: root.controller
+                onManageAiModelRequested: root.manageAiModelRequested()
             }
 
             GridLayout {

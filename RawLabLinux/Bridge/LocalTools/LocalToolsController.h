@@ -13,15 +13,20 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace rawlab {
 
 class DevelopController;
+class SubjectMaskController;
+struct SubjectMaskPhoto;
+struct SubjectMaskRequest;
 
 class LocalToolsController : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Owned by DevelopController")
+    Q_MOC_INCLUDE("Bridge/SubjectMask/SubjectMaskController.h")
 
     Q_PROPERTY(int activeTool READ activeTool WRITE setActiveTool NOTIFY uiStateChanged)
     Q_PROPERTY(bool localMasksToolActive READ localMasksToolActive NOTIFY uiStateChanged)
@@ -39,6 +44,8 @@ class LocalToolsController : public QObject {
     Q_PROPERTY(double brushDensity READ brushDensity WRITE setBrushDensity NOTIFY uiStateChanged)
     Q_PROPERTY(bool brushAutoMask READ brushAutoMask WRITE setBrushAutoMask NOTIFY uiStateChanged)
     Q_PROPERTY(bool brushErase READ brushErase WRITE setBrushErase NOTIFY uiStateChanged)
+
+    Q_PROPERTY(rawlab::SubjectMaskController* subject READ subject CONSTANT)
 
     Q_PROPERTY(int spotMode READ spotMode WRITE setSpotMode NOTIFY uiStateChanged)
     Q_PROPERTY(double spotRadius READ spotRadius WRITE setSpotRadius NOTIFY uiStateChanged)
@@ -68,7 +75,7 @@ public:
     Q_ENUM(ActiveTool)
 
     explicit LocalToolsController(DevelopController* owner);
-    ~LocalToolsController() override = default;
+    ~LocalToolsController() override;
 
     int activeTool() const noexcept { return activeTool_; }
     bool localMasksToolActive() const noexcept { return activeTool_ == ToolLocalMasks; }
@@ -86,6 +93,7 @@ public:
     double brushDensity() const noexcept { return brushDensity_; }
     bool brushAutoMask() const noexcept { return brushAutoMask_; }
     bool brushErase() const noexcept { return brushErase_; }
+    SubjectMaskController* subject();
 
     int spotMode() const noexcept { return spotMode_; }
     double spotRadius() const noexcept { return spotRadius_; }
@@ -200,6 +208,15 @@ public:
     Q_INVOKABLE void stepActiveToolFeather(bool increase);
     Q_INVOKABLE bool handleEscape();
 
+    // 供“选择主体”使用。photo 在没有打开照片时为空；ready 表示没有在裁剪、对比、取色、导出或被 Agent 接管；
+    // handsFree 表示没有按住鼠标，也没有调到一半的参数，这时写入才会自成一步撤销。
+    std::optional<SubjectMaskPhoto> subjectPhoto() const;
+    SubjectMaskRequest subjectRequest() const;
+    bool subjectReady() const;
+    bool subjectHandsFree() const;
+    // 加成新图层、选中并立刻保存；图层或蒙版数据超过上限时返回 false，什么都不改。
+    bool addSubjectLayer(const std::shared_ptr<const RasterMaskParams>& raster);
+
     // Lifecycle hooks invoked by DevelopController
     void onPhotoReset();
     void onExternalStateReplaced();
@@ -270,6 +287,7 @@ private:
     uint64_t maskOverlayRequestedPhotoEpoch_ = 0u;
     quint64 overlayRevision_ = 0u;
     QVariantMap lastRangeSample_;
+    std::unique_ptr<SubjectMaskController> subject_;
 };
 
 }  // namespace rawlab

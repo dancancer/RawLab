@@ -48,6 +48,13 @@ Rectangle {
         syncLocalToolForActiveGroup()
     }
 
+    // 对话框开着时，识别出的主体先等着，免得在对话框背后改了照片。
+    Binding {
+        target: root.controller.localTools.subject
+        property: "dialogOpen"
+        value: root.Window.window !== null && root.Window.window.modalOpen === true
+    }
+
     Connections {
         target: root.controller
         function onPhotoStateChanged() {
@@ -404,6 +411,7 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: root.activeGroup === "masks"
                     controller: root.controller
+                    onManageAiModelRequested: root.manageAiModelRequested()
                 }
 
                 SpotHealPanel {
