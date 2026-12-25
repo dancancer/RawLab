@@ -52,6 +52,13 @@ public sealed class LocalMaskRasterTests
         Assert.NotEqual(soft, Stack(Component(Raster(source: "s/1"))));
         Assert.False(new LocalMaskRasterParams(3, 2, Data, null, -1).IsValid || new LocalMaskRasterParams(3, 2, Data, null, 100.5).IsValid);
 
+        var part = Stack(Component(new LocalMaskRasterParams(3, 2, Data, null, 12.5, new(0.1, 1.0 / 3, 0.123456789012345, 1))));
+        Assert.Equal(part, RoundTrip(part));
+        Assert.NotEqual(part, Stack(Component(new LocalMaskRasterParams(3, 2, Data, null, 12.5))));
+        Assert.Contains("\"rect\":[0.1,0.3333333333333333,0.123456789012345,1]", JsonSerializer.Serialize(part));
+        Assert.DoesNotContain("rect", JsonSerializer.Serialize(Stack(Component(new LocalMaskRasterParams(3, 2, Data, rect: new(0, 0, 1, 1))))));
+        Assert.Equal(part, new Adjustments { LocalMasks = part }.Capture().Restore().LocalMasks);
+
         var plus = string.Concat(Enumerable.Repeat("A+/9", 1000));
         Assert.Contains(plus, JsonSerializer.Serialize(Stack(Component(Raster(plus)))));
     }
@@ -92,18 +99,24 @@ public sealed class LocalMaskRasterTests
     [Fact]
     public void Rfb1PayloadMatchesTheHandWrittenContractBytes()
     {
-        var comp = new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1", op: LocalMaskOp.Intersect,
-            enabled: true, inverted: true, opacity: 50.0, raster: new LocalMaskRasterParams(1536, 1024, "AQ+/Zg==", "s/1", 12.5));
+        static byte[] Encoded(LocalMaskRasterRect? rect)
+        {
+            var comp = new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1", op: LocalMaskOp.Intersect,
+                enabled: true, inverted: true, opacity: 50.0, raster: new LocalMaskRasterParams(1536, 1024, "AQ+/Zg==", "s/1", 12.5, rect));
+            var settings = new Adjustments { LocalMasks = Stack(comp) };
+            return Payload(ParamsBinaryTlv.SdrSnapshot.FromSdr(settings, isRaster: false).EncodeFullSnapshot(), 0x0A00);
+        }
         var expected = Convert.FromHexString(string.Concat("""
             01000000  01000000
             01000000 6D  01000000 53  01  0000C842  01000000
             02000000 6331  06000000  02000000  03  00004842
-            00060000  00040000  00004841
+            00060000  00040000  00004841  00000000 00000000 0000803F 0000803F
             03000000 732F31
             08000000 41512B2F5A673D3D
             """.Where(c => !char.IsWhiteSpace(c))) + new string('0', 17 * 8));
-        var frame = ParamsBinaryTlv.SdrSnapshot.FromSdr(new Adjustments { LocalMasks = Stack(comp) }, isRaster: false).EncodeFullSnapshot();
-        Assert.Equal(Convert.ToHexString(expected), Convert.ToHexString(Payload(frame, 0x0A00)));
+        Assert.Equal(Convert.ToHexString(expected), Convert.ToHexString(Encoded(null)));
+        Convert.FromHexString("0000803E0000003F0000403F0000803F").CopyTo(expected, 58);
+        Assert.Equal(Convert.ToHexString(expected), Convert.ToHexString(Encoded(new(0.25, 0.5, 0.75, 1))));
     }
 
     private static byte[] Payload(byte[] frame, ushort wanted)
@@ -130,6 +143,8 @@ public sealed class LocalMaskRasterTests
         ];
         Assert.All(invalid, r => Assert.Throws<InvalidDataException>(r.Validate));
         Assert.False(new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1").IsValid);
+        foreach (var edge in new[] { double.NaN, double.PositiveInfinity })
+            Assert.False(new LocalMaskRasterParams(3, 2, Data, rect: new(0, 0, edge, 1)).IsValid);
 
         var rest = new string('A', 655_360 - 2 * 262_144);
         var a = Component(Raster(largest), "a");
@@ -151,6 +166,18 @@ public sealed class LocalMaskRasterTests
     [InlineData("width", "1.5")]
     [InlineData("width", "\"3\"")]
     [InlineData("data", "null")]
+    [InlineData("rect", "null")]
+    [InlineData("rect", "[0,0,1]")]
+    [InlineData("rect", "[0,0,1,1,1]")]
+    [InlineData("rect", "[\"0\",0,1,1]")]
+    [InlineData("rect", "[0.5,0,0.5,1]")]
+    [InlineData("rect", "[0,0.5,1,0.5]")]
+    [InlineData("rect", "[0.6,0,0.4,1]")]
+    [InlineData("rect", "[0,0.6,1,0.4]")]
+    [InlineData("rect", "[-0.1,0,1,1]")]
+    [InlineData("rect", "[0,0,1,1.5]")]
+    [InlineData("rect", "[0,0,1e-6,1]")]
+    [InlineData("rect", "[0.5,0,0.5000000001,1]")]
     public void RejectsRasterObjectsOutsideTheContract(string key, string json)
     {
         var node = JsonNode.Parse(JsonSerializer.Serialize(Stack(Component(Raster()))))!;

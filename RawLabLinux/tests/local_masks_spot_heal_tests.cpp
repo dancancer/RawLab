@@ -1116,6 +1116,10 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     QCOMPARE(firstRaster(rawlab::LocalMaskStackState::fromJson(rasterMasks(anonymous)).toJson()), anonymous);
     QVERIFY(p.localMasks != rawlab::LocalMaskStackState::fromJson(
         rasterMasks(rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfB=")))));
+    const QJsonArray area{0.1, 1.0 / 3, 0.123456789012345, 1};
+    const auto part = rawlab::LocalMaskStackState::fromJson(rasterMasks(withRasterField(raster, "rect", area)));
+    QVERIFY(part.rastersValid() && part != p.localMasks);
+    QCOMPARE(firstRaster(part.toJson()).value(QStringLiteral("rect")).toArray(), area);
 
     rawlab::SdrDevelopParams plain{};
     plain.localMasks = buildRichLocalMaskStack();
@@ -1135,7 +1139,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
         QCOMPARE(schemaOf(plain, rawlab::buildCanonicalEditStateJson).first, 22);
     }
 
-    // 手写的 RFB1 组件字节：kind 6、宽、高、羽化、source、data。
+    // 手写的 RFB1 组件字节：kind 6、宽、高、羽化、盖住的范围、source、data。
     QJsonObject layer = rasterMasks(withRasterField(rasterObject(1536, 1024, QStringLiteral("AQ+/Zg==")), "source", QStringLiteral("s/1")))
                             .value(QStringLiteral("layers")).toArray().at(0).toObject();
     QJsonObject component = layer.value(QStringLiteral("components")).toArray().at(0).toObject();
@@ -1150,10 +1154,18 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     rawlab::SdrDevelopParams exact{};
     exact.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{QStringLiteral("layers"), QJsonArray{layer}}});
     const std::vector<uint8_t> frame = rawlab::encodeFullSnapshot(exact);
-    QCOMPARE(rfb1Record(frame, 0x0A00).toHex(),
-             QByteArray("0100000001000000" "010000006d" "0100000053" "01" "0000c842" "01000000"
-                        "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000" "00004841"
-                        "03000000732f31" "0800000041512b2f5a673d3d") + QByteArray(17 * 8, '0'));
+    QByteArray bytes = QByteArray("0100000001000000" "010000006d" "0100000053" "01" "0000c842" "01000000"
+                                  "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000" "00004841"
+                                  "00000000" "00000000" "0000803f" "0000803f"
+                                  "03000000732f31" "0800000041512b2f5a673d3d") + QByteArray(17 * 8, '0');
+    QCOMPARE(rfb1Record(frame, 0x0A00).toHex(), bytes);
+    component.insert(QStringLiteral("raster"), withRasterField(component.value(QStringLiteral("raster")).toObject(), "rect",
+                                                               QJsonArray{0.25, 0.5, 0.75, 1}));
+    layer.insert(QStringLiteral("components"), QJsonArray{component});
+    rawlab::SdrDevelopParams partial{};
+    partial.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{QStringLiteral("layers"), QJsonArray{layer}}});
+    bytes.replace(116, 32, "0000803e" "0000003f" "0000403f" "0000803f");
+    QCOMPARE(rfb1Record(rawlab::encodeFullSnapshot(partial), 0x0A00).toHex(), bytes);
     QCOMPARE(rfb1Record(frame, 0x0001).toHex(), QByteArray("1c000000"));
 
     // 拖动别的滑块时，增量帧里不带蒙版数据。
@@ -1254,10 +1266,11 @@ void LocalMasksSpotHealTests::testRasterMaskPixelsMatchCore() {
     const QString rawPhoto = tmp.filePath(QStringLiteral("raw.dng"));
     QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), rawPhoto));
     const QString pngPhoto = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
-    const QJsonObject masks = rasterMasks(rampRaster());
 
     for (const bool isRaster : {false, true}) {
         const QString photo = isRaster ? pngPhoto : rawPhoto;
+        // 一张蒙版盖住整张照片，另一张只盖住右边一块，左上各有一截没存。
+        const QJsonObject masks = rasterMasks(isRaster ? withRasterField(rampRaster(), "rect", QJsonArray{0.25, 0.125, 1, 1}) : rampRaster());
         QString err;
         QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photo, isRaster, masks, err), qPrintable(err));
         const QImage plain = exportWithCoreCli(tmp, handWrittenRecipe(photo, isRaster, {}), err);
@@ -1398,6 +1411,10 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
     const std::vector<QJsonObject> badFields = {
         withRasterField(good, "encoding", QStringLiteral("raw")), withRasterField(good, "future", 1),
         withRasterField(good, "feather", 100.5), withRasterField(good, "feather", QStringLiteral("10")),
+        withRasterField(good, "rect", QJsonValue::Null), withRasterField(good, "rect", QJsonArray{0, 0, 1}),
+        withRasterField(good, "rect", QJsonArray{QStringLiteral("0"), 0, 1, 1}), withRasterField(good, "rect", QJsonArray{0.5, 0, 0.5, 1}),
+        withRasterField(good, "rect", QJsonArray{0, 0.6, 1, 0.4}), withRasterField(good, "rect", QJsonArray{-0.1, 0, 1, 1}),
+        withRasterField(good, "rect", QJsonArray{0, 0, 1, 1.5}), withRasterField(good, "rect", QJsonArray{0, 0, 1e-6, 1}),
         withRasterField(good, "width", 1.5), withRasterField(good, "width", QStringLiteral("2")),
         withRasterField(good, "width", 0), withRasterField(good, "height", 2049),
         withRasterField(good, "data", QJsonValue::Null), withRasterField(good, "data", QStringLiteral("")),
@@ -1406,6 +1423,9 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
         withRasterField(good, "source", QJsonValue::Null), withRasterField(good, "source", QString(65, u's')),
         withRasterField(good, "source", QStringLiteral("主体")), QJsonObject{}
     };
+    for (const QJsonObject& bad : badFields) {
+        QVERIFY2(!rawlab::LocalMaskStackState::fromJson(rasterMasks(bad)).rastersValid(), QJsonDocument(bad).toJson().constData());
+    }
     rawlab::CatalogRepository catalog;
     QString err;
 
@@ -1498,9 +1518,10 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
 void LocalMasksSpotHealTests::testAgentsEditImageMasksWithoutTheirData() {
     const QString blobs[] = {QStringLiteral("eNpj+N/gAAAEQQHA"), QStringLiteral("eNr7z9DgAAAFQAHA")};
     const auto component = [&](const char* id, int blob) {
+        const QJsonObject raster = withRasterField(rasterObject(2, 2, blobs[blob]), "source", QStringLiteral("test/%1").arg(blob));
         return QJsonObject{
             {QStringLiteral("id"), QString::fromLatin1(id)}, {QStringLiteral("kind"), QStringLiteral("raster")},
-            {QStringLiteral("raster"), withRasterField(rasterObject(2, 2, blobs[blob]), "source", QStringLiteral("test/%1").arg(blob))}
+            {QStringLiteral("raster"), blob == 1 ? withRasterField(raster, "rect", QJsonArray{0.1, 0.25, 0.7, 1}) : raster}
         };
     };
     const auto layer = [](const char* id, const QJsonArray& components, double exposure) {
@@ -1581,6 +1602,7 @@ void LocalMasksSpotHealTests::testAgentsEditImageMasksWithoutTheirData() {
         withComponent(listed, [](QJsonObject& target) { target.insert(QStringLiteral("kind"), QStringLiteral("subject")); }),
         withComponent(listed, rasterField("width", 3)),
         withComponent(listed, rasterField("source", QStringLiteral("test/1"))),
+        withComponent(listed, rasterField("rect", QJsonArray{0.1, 0.25, 0.7, 1})),
     };
     for (const QJsonArray& layers : refused) {
         for (const char* mode : {"diff", "replace"}) {

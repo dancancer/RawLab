@@ -3,9 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
-// 选择主体的全部几何和取舍规则：档位、内存够不够、裁剪框、像素进出模型。
+// 选择主体的全部几何和取舍规则：档位、内存够不够、裁剪框、像素进出模型，以及蒙版上的镜头记录。
 // 这里不碰模型和显卡，各平台共用，测试也不需要模型。
 namespace sony2fuji::subject {
 
@@ -67,5 +68,9 @@ MaskPixels maskFromNetwork(const float* network, int size, uint32_t pictureWidth
                            const Crop& crop, const std::optional<Box>& box, uint32_t longEdge);
 // 没有任何一处达到五成把握，就当作没找到主体。
 bool hasSubject(const MaskPixels& mask) noexcept;
+
+// 见 sony2fuji_subject_lens_mark。结果是 ";lens=off"，或 ";lens=" 加 8 位十六进制数。
+std::string lensMark(bool distortionActive, bool autoCrop, const std::string& profileId, std::optional<double> focal,
+                     std::optional<double> cropFactor);
 
 }

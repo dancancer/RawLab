@@ -5,6 +5,7 @@ public extension LocalMaskLimits {
     static let maxRasterDataLength = 262_144
     static let maxRasterSourceBytes = 64
     static let rasterFeatherRange = 0.0...100.0
+    static let minRasterRectSide: Float = 1.0 / 65_536
     static let maxTotalRasterDataLength = 655_360
     static let maxTotalRasterPixels = 8_388_608
 }
@@ -12,6 +13,22 @@ public extension LocalMaskLimits {
 public extension LocalMaskComponentKind {
     /// 能用默认参数新建的组件。栅格蒙版只来自识别结果，不出现在“新建”菜单里。
     static let parametricCases = allCases.filter { $0 != .raster }
+}
+
+/// 蒙版盖住照片的哪一块：未裁切、已转正的源图坐标，左上原点。
+public struct LocalMaskRasterRect: Equatable, Hashable, Sendable {
+    public static let whole = LocalMaskRasterRect(edges: [0, 0, 1, 1])!
+
+    /// 左、上、右、下。
+    public let edges: [Double]
+
+    public init?(edges: [Double]) {
+        // lutools 用单精度计算，所以宽高也按单精度检查。
+        func hasLength(_ low: Double, _ high: Double) -> Bool { Float(high) - Float(low) >= LocalMaskLimits.minRasterRectSide }
+        guard edges.count == 4, edges.allSatisfy(LocalMaskLimits.unitRange.contains),
+              hasLength(edges[0], edges[2]), hasLength(edges[1], edges[3]) else { return nil }
+        self.edges = edges
+    }
 }
 
 /// 冻结的单通道蒙版。`data` 只在 lutools 解码，客户端当作不透明字符串保存。
@@ -26,8 +43,11 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
     public let source: String?
     /// 渲染时柔化选区边缘；`data` 始终是羽化前的蒙版。
     public let feather: Double
+    /// `data` 盖住的范围，之外都没选中。
+    public let rect: LocalMaskRasterRect
 
-    public init?(width: Int, height: Int, data: String, source: String? = nil, feather: Double = 0) {
+    public init?(width: Int, height: Int, data: String, source: String? = nil, feather: Double = 0,
+                 rect: LocalMaskRasterRect = .whole) {
         var data = data
         data.makeContiguousUTF8()
         // 契约里空的 source 等同于没有，统一成 nil，写出时省略。
@@ -42,6 +62,7 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         self.data = data
         self.source = source
         self.feather = feather
+        self.rect = rect
     }
 
     private init(_ other: LocalMaskRaster, feather: Double) {
@@ -49,6 +70,7 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         height = other.height
         data = other.data
         source = other.source
+        rect = other.rect
         self.feather = feather
     }
 
@@ -72,6 +94,7 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         hasher.combine(height)
         hasher.combine(data.utf8.count)
         hasher.combine(feather)
+        hasher.combine(rect)
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -81,22 +104,26 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         case data
         case source
         case feather
+        case rect
     }
 
     public init(from decoder: Decoder) throws {
         try LocalEditLabelValidation.validateKnownKeys(
             in: decoder,
-            allowed: ["width", "height", "encoding", "data", "source", "feather"],
+            allowed: ["width", "height", "encoding", "data", "source", "feather", "rect"],
             keyType: CodingKeys.self
         )
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let edges = container.contains(.rect) ? try container.decode([Double].self, forKey: .rect) : LocalMaskRasterRect.whole.edges
         guard try container.decode(String.self, forKey: .encoding) == Self.encoding,
+              let rect = LocalMaskRasterRect(edges: edges),
               let raster = LocalMaskRaster(
                   width: try container.decode(Int.self, forKey: .width),
                   height: try container.decode(Int.self, forKey: .height),
                   data: try container.decode(String.self, forKey: .data),
                   source: try container.decodeIfPresent(String.self, forKey: .source),
-                  feather: try container.decodeIfPresent(Double.self, forKey: .feather) ?? 0
+                  feather: try container.decodeIfPresent(Double.self, forKey: .feather) ?? 0,
+                  rect: rect
               ) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid raster mask"))
         }
@@ -111,6 +138,7 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         try container.encode(data, forKey: .data)
         try container.encodeIfPresent(source, forKey: .source)
         if feather != 0 { try container.encode(feather, forKey: .feather) }
+        if rect != .whole { try container.encode(rect.edges, forKey: .rect) }
     }
 }
 

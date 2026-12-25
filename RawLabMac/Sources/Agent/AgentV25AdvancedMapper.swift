@@ -468,6 +468,7 @@ public enum AgentV25AdvancedMapper {
             ]
             fields["source"] = raster.source.map { $0 as NSString }
             if raster.feather != 0 { fields["feather"] = raster.feather as NSNumber }
+            if raster.rect != .whole { fields["rect"] = raster.rect.edges as NSArray }
             return ($0.id, fields)
         }
         func notFound(_ componentID: String) -> AgentRpcError {

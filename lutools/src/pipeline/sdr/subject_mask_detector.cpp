@@ -43,8 +43,8 @@ DetectResult encodeMask(const DetectRequest& request, const Crop& crop, Level le
 
 Runtime hardwareRuntime() {
 #ifdef SONY2FUJI_ENABLE_SUBJECT_MASK
-    return {ai::subjectGpuAvailable, ai::subjectAvailableBytes, ai::subjectLiveAvailableBytes, ai::subjectModelPath,
-            ai::runSubjectNetwork};
+    return {ai::subjectGpuAvailable, ai::subjectDeviceProblem, ai::subjectAvailableBytes, ai::subjectLiveAvailableBytes,
+            ai::subjectModelPath, ai::runSubjectNetwork};
 #else
     Runtime none;
     none.gpuAvailable = [] { return false; };
@@ -70,6 +70,11 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
     } while (!turn.try_lock_for(std::chrono::milliseconds(50)));
 
     if (!runtime.gpuAvailable()) return finish(Outcome::Unsupported, request.level);
+    // 与 AI 降噪一样，选定的显卡用不了就报错，不换一块。先查：免得用户白下载模型，也免得每一档都失败一遍。
+    if (!request.device.empty()) {
+        std::string problem = runtime.deviceProblem(request.device);
+        if (!problem.empty()) return finish(Outcome::Failed, request.level, std::move(problem));
+    }
     const Crop crop = cropFor(request.picture.width, request.picture.height, request.box);
     std::string failures;
     for (Level highest = request.level;; highest = static_cast<Level>(static_cast<int>(highest) - 1)) {
@@ -82,7 +87,7 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
         }
         // 手机上 availableBytes 是应用上次登记的系统提示，可能还停在早已过去的内存警告，或上一档占满内存的时候。
         const auto live = runtime.liveAvailableBytes();
-        const LevelChoice choice = chooseLevel(highest, installed, live ? live : runtime.availableBytes());
+        const LevelChoice choice = chooseLevel(highest, installed, live ? live : runtime.availableBytes(request.device));
         if (choice.kind == LevelChoice::Kind::ModelMissing) return finish(Outcome::ModelMissing, choice.level, failures);
         if (choice.kind == LevelChoice::Kind::OutOfMemory)
             return finish(Outcome::OutOfMemory, highest, failures.empty() ? "Not enough memory for any level" : failures);
@@ -90,7 +95,7 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
         const int size = spec(choice.level).inputSize;
         std::atomic<bool> memoryShort{false};
         const ai::SubjectRun run = runtime.run(
-            paths[static_cast<size_t>(choice.level)], size,
+            paths[static_cast<size_t>(choice.level)], size, request.device,
             [&](float* input) { fillNetworkInput(request.picture, crop, size, input); },
             [&] {
                 if (cancelled()) return true;
