@@ -806,58 +806,41 @@ LM_FN float lmEvalComponentWeight(
                 uint isErase = LM_DESC_U(sBase + 4u), autoMask = LM_DESC_U(sBase + 5u);
                 uint ptOffset = LM_DESC_U(sBase + 6u);
                 float invSpan = LM_DESC_F(sBase + 12u), strokeMax = 0.0;
-                if (ptCount == 1u) {
-                    uint pBase = pointsWordOffset + ptOffset * 8u;
-                    float dx = px - LM_DESC_F(pBase + 0u) * scaleX, dy = py - LM_DESC_F(pBase + 1u) * scaleY;
-                    float dNorm = sqrt(dx * dx + dy * dy) * invRadius;
-                    float tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
-                    float wSpat = (dNorm >= 1.0) ? 0.0 : ((dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF)));
-                    float wEdge = 1.0;
-                    if (autoMask != 0u && dNorm < 1.0) {
-                        LM_V3 dc = srgb01 - LM_V3C(LM_DESC_F(pBase + 2u), LM_DESC_F(pBase + 3u), LM_DESC_F(pBase + 4u));
-                        float dL = luma - LM_DESC_F(pBase + 5u);
-                        wEdge = exp(-(0.5 * dot(dc, dc) + 0.5 * dL * dL) * 25.51020408);
-                    }
-                    strokeMax = wSpat * wEdge;
-                } else if (autoMask == 0u) {
-                    float radius = 1.0 / max(invRadius, 1.0e-6), cutoff2 = radius * radius * 1.0001, minD2 = cutoff2;
-                    uint pBase = pointsWordOffset + ptOffset * 8u;
-                    float ax = LM_DESC_F(pBase + 0u) * scaleX, ay = LM_DESC_F(pBase + 1u) * scaleY;
-                    for (uint pi = 0u; pi + 1u < ptCount; ++pi) {
-                        uint p1Base = pBase + 8u;
-                        float bx = LM_DESC_F(p1Base + 0u) * scaleX, by = LM_DESC_F(p1Base + 1u) * scaleY;
-                        if (px >= min(ax, bx) - radius && px <= max(ax, bx) + radius &&
-                            py >= min(ay, by) - radius && py <= max(ay, by) + radius) {
-                            float abx = bx - ax, aby = by - ay, ab2 = abx * abx + aby * aby;
-                            float tSeg = clamp(((px - ax) * abx + (py - ay) * aby) * ((ab2 > 1.0e-12) ? (1.0 / ab2) : 0.0), 0.0, 1.0);
-                            float dx = px - (ax + tSeg * abx), dy = py - (ay + tSeg * aby);
-                            minD2 = min(minD2, dx * dx + dy * dy);
-                        }
-                        ax = bx; ay = by; pBase = p1Base;
-                    }
-                    if (minD2 < cutoff2) {
-                        float dNorm = sqrt(minD2) * invRadius, tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
-                        strokeMax = (dNorm >= 1.0) ? 0.0 : ((dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF)));
-                    }
-                } else {
-                    for (uint pi = 0u; pi + 1u < ptCount; ++pi) {
-                        uint p0Base = pointsWordOffset + (ptOffset + pi) * 8u, p1Base = p0Base + 8u;
-                        float ax = LM_DESC_F(p0Base + 0u) * scaleX, ay = LM_DESC_F(p0Base + 1u) * scaleY;
-                        float abx = LM_DESC_F(p1Base + 0u) * scaleX - ax, aby = LM_DESC_F(p1Base + 1u) * scaleY - ay;
-                        float ab2 = abx * abx + aby * aby;
-                        float tSeg = clamp(((px - ax) * abx + (py - ay) * aby) * ((ab2 > 1.0e-12) ? (1.0 / ab2) : 0.0), 0.0, 1.0);
+                float radius = 1.0 / max(invRadius, 1.0e-6), cutoff2 = radius * radius * 1.0001, minD2 = cutoff2;
+                uint segCount = (ptCount > 1u) ? (ptCount - 1u) : 1u;
+                for (uint pi = 0u; pi < segCount; ++pi) {
+                    uint p0Base = pointsWordOffset + (ptOffset + pi) * 8u;
+                    uint p1Base = (ptCount > 1u) ? (p0Base + 8u) : p0Base;
+                    float ax = LM_DESC_F(p0Base + 0u) * scaleX, ay = LM_DESC_F(p0Base + 1u) * scaleY;
+                    float bx = LM_DESC_F(p1Base + 0u) * scaleX, by = LM_DESC_F(p1Base + 1u) * scaleY;
+                    if (px >= min(ax, bx) - radius && px <= max(ax, bx) + radius &&
+                        py >= min(ay, by) - radius && py <= max(ay, by) + radius) {
+                        float abx = bx - ax, aby = by - ay, ab2 = abx * abx + aby * aby;
+                        float tSeg = (ab2 > 1.0e-12) ? clamp(((px - ax) * abx + (py - ay) * aby) / ab2, 0.0, 1.0) : 0.0;
                         float dx = px - (ax + tSeg * abx), dy = py - (ay + tSeg * aby);
-                        float dNorm = sqrt(dx * dx + dy * dy) * invRadius, tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
-                        float wSpat = (dNorm >= 1.0) ? 0.0 : ((dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF)));
-                        float wEdge = 1.0;
-                        if (dNorm < 1.0) {
-                            LM_V3 a0 = LM_V3C(LM_DESC_F(p0Base + 2u), LM_DESC_F(p0Base + 3u), LM_DESC_F(p0Base + 4u));
-                            LM_V3 a1 = LM_V3C(LM_DESC_F(p1Base + 2u), LM_DESC_F(p1Base + 3u), LM_DESC_F(p1Base + 4u));
-                            LM_V3 dc = srgb01 - LM_LERP(a0, a1, tSeg);
-                            float dL = luma - LM_LERP(LM_DESC_F(p0Base + 5u), LM_DESC_F(p1Base + 5u), tSeg);
-                            wEdge = exp(-(0.5 * dot(dc, dc) + 0.5 * dL * dL) * 25.51020408);
+                        float d2 = dx * dx + dy * dy;
+                        if (autoMask == 0u) {
+                            minD2 = min(minD2, d2);
+                        } else if (d2 < cutoff2) {
+                            float dNorm = sqrt(d2) * invRadius;
+                            if (dNorm < 1.0) {
+                                float tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
+                                float wSpat = (dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF));
+                                LM_V3 a0 = LM_V3C(LM_DESC_F(p0Base + 2u), LM_DESC_F(p0Base + 3u), LM_DESC_F(p0Base + 4u));
+                                LM_V3 a1 = LM_V3C(LM_DESC_F(p1Base + 2u), LM_DESC_F(p1Base + 3u), LM_DESC_F(p1Base + 4u));
+                                LM_V3 dc = srgb01 - LM_LERP(a0, a1, tSeg);
+                                float dL = luma - LM_LERP(LM_DESC_F(p0Base + 5u), LM_DESC_F(p1Base + 5u), tSeg);
+                                float wEdge = exp(-(0.5 * dot(dc, dc) + 0.5 * dL * dL) * 25.51020408);
+                                strokeMax = max(strokeMax, wSpat * wEdge);
+                            }
                         }
-                        strokeMax = max(strokeMax, wSpat * wEdge);
+                    }
+                }
+                if (autoMask == 0u && minD2 < cutoff2) {
+                    float dNorm = sqrt(minD2) * invRadius;
+                    if (dNorm < 1.0) {
+                        float tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
+                        strokeMax = (dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF));
                     }
                 }
                 float strokeVal = min(densityNorm, clamp(strokeMax * flowNorm * densityNorm, 0.0, 1.0));

@@ -168,7 +168,7 @@ void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLui
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, dstBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, descBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, auxBuf);
-    if (prog == lmMasksProgram) {
+    if (prog == lmMasksProgram || prog == lmBlurProgram) {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, prefixBuf ? prefixBuf : descBuf);
     }
     size_t kChunk = dispatchLimit * static_cast<size_t>(kWorkgroup);
@@ -282,7 +282,7 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(buildBytes),
                         brushPlan.buildDescWords.data());
         checkGL();
-        glUseProgram(lmMasksProgram);
+        glUseProgram(lmBlurProgram);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers[curIdx]);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers[curIdx]);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, lmBuildDescBuf);

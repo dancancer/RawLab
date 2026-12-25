@@ -2803,9 +2803,7 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
-#define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
-#define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
-)glsl") + photoLocalMasksShaderBody() + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+)glsl") + photoLocalMasksShaderBody() + R"glsl(
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2821,12 +2819,9 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #undef LM_SRC_LOAD
 #undef LM_AUX_LOAD
 #undef LM_PREFIX_LOAD
-#undef LM_PREFIX_LOAD_RW
-#undef LM_PREFIX_STORE_RW
 void main() {
     uint gid = lmDispatch.w + gl_GlobalInvocationID.x;
     uint passMode = lmDims.w;
-    if (passMode == 7u) { if (gid < lmDispatch.z) lmRunBrushPrefixBuildJob(lmDims.z, gid); return; }
     if (passMode == 6u) {
         if (gid >= lmDispatch.z) return;
         uint pBase = lmDesc[12u] + gid * 8u;
@@ -2856,6 +2851,7 @@ layout(std430, binding = 0) readonly buffer LmSrc { float lmSrc[]; };
 layout(std430, binding = 1) writeonly buffer LmDst { float lmDst[]; };
 layout(std430, binding = 2) readonly buffer LmDesc { uint lmDesc[]; };
 layout(std430, binding = 3) readonly buffer LmAux { float lmAux[]; };
+layout(std430, binding = 4) buffer LmPrefix { float lmPrefix[]; };
 layout(std140, binding = 0) uniform LocalMaskCb {
     uvec4 lmDims;     // width, height, layerIndex, passMode
     uvec4 lmDispatch; // blurKind, blurRadius, totalPoints, baseIndex
@@ -2890,7 +2886,11 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) 0.0
-)glsl") + photoLocalMasksShaderBody() + R"glsl(
+#define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
+#define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
+)glsl") + photoLocalMasksShaderBody() + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+#undef LM_PREFIX_STORE_RW
+#undef LM_PREFIX_LOAD_RW
 #undef LM_PREFIX_LOAD
 #undef LM_FN
 #undef LM_V2
@@ -2908,6 +2908,7 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #undef LM_AUX_LOAD
 void main() {
     uint gid = lmDispatch.w + gl_GlobalInvocationID.x;
+    if (lmDims.w == 7u) { if (gid < lmDispatch.z) lmRunBrushPrefixBuildJob(lmDims.z, gid); return; }
     uint count = lmDims.x * lmDims.y;
     if (gid >= count) return;
     int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
