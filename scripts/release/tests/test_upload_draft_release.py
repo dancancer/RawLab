@@ -14,10 +14,12 @@ VERSION = "9.8.7"
 ASSETS = [
     f"RawLab-Mac-{VERSION}-arm64.zip", f"RawLab-Mac-{VERSION}-x86_64.zip",
     "RawLab.Desktop-stable-Setup.exe", f"RawLab.Desktop-{VERSION}-stable-full.nupkg",
-    f"RawLab-Windows-{VERSION}-x64.zip", f"RawLab-Android-{VERSION}.apk",
+    f"RawLab-Windows-{VERSION}-x64.zip", f"RawLab-Linux-{VERSION}-x86_64.AppImage",
+    f"RawLab-Linux-{VERSION}-third-party-sources.tar", f"RawLab-Android-{VERSION}.apk",
     f"RawLab-iOS-{VERSION}-unsigned.ipa", f"RawLab-{VERSION}-source.tar.gz",
     "appcast-arm64.xml", "appcast-x86_64.xml", "windows-stable.json", "BUILD-PROVENANCE.json",
 ]
+TOTAL = len(ASSETS) + 1  # SHA256SUMS.txt lists the others, not itself
 
 FAKE_GH = r'''
 import hashlib, json, os, sys, time
@@ -102,7 +104,7 @@ class UploadDraftReleaseTests(unittest.TestCase):
         if release.exists():
             self.assertTrue(json.loads(release.read_text())["draft"])
 
-    def test_empty_draft_then_bounded_parallel_upload_and_13_of_13_api_verification(self):
+    def test_empty_draft_then_bounded_parallel_upload_and_full_api_verification(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         creates = [c for c in self.calls() if c[:2] == ["release", "create"]]
@@ -115,8 +117,8 @@ class UploadDraftReleaseTests(unittest.TestCase):
         peak = max(int(n) for n in (self.state / "concurrency.log").read_text().split())
         self.assertGreaterEqual(peak, 2, "uploads must overlap")
         self.assertLessEqual(peak, 3, "uploads must respect --jobs")
-        self.assertIn("local: 13/13 assets present, SHA256SUMS.txt 12/12 OK", result.stdout)
-        self.assertIn("remote: 13/13 assets match local size and sha256", result.stdout)
+        self.assertIn(f"local: {TOTAL}/{TOTAL} assets present, SHA256SUMS.txt {len(ASSETS)}/{len(ASSETS)} OK", result.stdout)
+        self.assertIn(f"remote: {TOTAL}/{TOTAL} assets match local size and sha256", result.stdout)
         self.assertNeverPublished()
 
     def test_transient_upload_failures_are_retried_until_success(self):
@@ -152,12 +154,17 @@ class UploadDraftReleaseTests(unittest.TestCase):
                 self.assertNeverPublished()
 
     def test_local_dist_problems_stop_before_any_github_write(self):
+        appimage = f"RawLab-Linux-{VERSION}-x86_64.AppImage"
         cases = {
             "missing": lambda: (self.dist / "appcast-x86_64.xml").unlink(),
+            "missing-linux": lambda: (self.dist / appimage).unlink(),
+            "empty": lambda: (self.dist / appimage).write_bytes(b""),
             "extra": lambda: (self.dist / "RawLab.Desktop-stable-Portable.zip").write_bytes(b"portable"),
             "sum-mismatch": lambda: (self.dist / "BUILD-PROVENANCE.json").write_bytes(b"tampered"),
         }
         messages = {"missing": "missing asset: appcast-x86_64.xml",
+                    "missing-linux": f"missing asset: {appimage}",
+                    "empty": f"asset is empty or not a regular file: {appimage}",
                     "extra": "unexpected file in dist: RawLab.Desktop-stable-Portable.zip",
                     "sum-mismatch": "SHA256SUMS.txt mismatch: BUILD-PROVENANCE.json"}
         for name, mutate in cases.items():
@@ -182,7 +189,7 @@ class UploadDraftReleaseTests(unittest.TestCase):
         verify = self.run_script("--verify-only")
         self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
         self.assertEqual(len([c for c in self.calls() if c[:2] == ["release", "upload"]]), before)
-        self.assertIn("remote: 13/13", verify.stdout)
+        self.assertIn(f"remote: {TOTAL}/{TOTAL}", verify.stdout)
 
     def test_verify_only_without_a_draft_says_so_and_writes_nothing(self):
         result = self.run_script("--verify-only")
