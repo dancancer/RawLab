@@ -708,6 +708,10 @@
       "formats": [],
       "source": "下载模型"
     },
+    "下载的文件不完整，已删除。请重新下载。": {
+      "formats": [],
+      "source": "下载的文件不完整，已删除。请重新下载。"
+    },
     "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。": {
       "formats": [],
       "source": "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。"
@@ -1043,6 +1047,13 @@
     "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。": {
       "formats": [],
       "source": "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。"
+    },
+    "使用「%@」要先下载识别模型，约 %@ MB，只需下载一次。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。"
     },
     "使用可调降噪": {
       "formats": [],
@@ -1766,6 +1777,10 @@
     "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。": {
       "formats": [],
       "source": "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"
+    },
+    "可用内存不够。请关掉一些应用后再试。": {
+      "formats": [],
+      "source": "可用内存不够。请关掉一些应用后再试。"
     },
     "可选颜色": {
       "formats": [],
@@ -4464,6 +4479,13 @@
       "formats": [],
       "source": "正在下载更新…"
     },
+    "正在下载识别模型… %@ / %@ MB": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "正在下载识别模型… {0} / {1} MB"
+    },
     "正在保存": {
       "formats": [],
       "source": "正在保存"
@@ -4484,6 +4506,10 @@
       "formats": [],
       "source": "正在准备导出…"
     },
+    "正在准备照片…可以先画框。": {
+      "formats": [],
+      "source": "正在准备照片…可以先画框。"
+    },
     "正在准备编辑画布…": {
       "formats": [],
       "source": "正在准备编辑画布…"
@@ -4503,6 +4529,10 @@
     "正在处理更新，编辑暂不可用。": {
       "formats": [],
       "source": "正在处理更新，编辑暂不可用。"
+    },
+    "正在处理边缘…": {
+      "formats": [],
+      "source": "正在处理边缘…"
     },
     "正在处理颜色噪声": {
       "formats": [],
@@ -4552,6 +4582,10 @@
       "formats": [],
       "source": "正在检查启动状态…"
     },
+    "正在检查并安装识别模型…": {
+      "formats": [],
+      "source": "正在检查并安装识别模型…"
+    },
     "正在检查更新…": {
       "formats": [],
       "source": "正在检查更新…"
@@ -4591,6 +4625,10 @@
     "正在识别主体…": {
       "formats": [],
       "source": "正在识别主体…"
+    },
+    "正在识别物体…": {
+      "formats": [],
+      "source": "正在识别物体…"
     },
     "正在读取目录…": {
       "formats": [],
@@ -4725,6 +4763,10 @@
     "此目录没有照片。": {
       "formats": [],
       "source": "此目录没有照片。"
+    },
+    "此设备不支持选择物体。": {
+      "formats": [],
+      "source": "此设备不支持选择物体。"
     },
     "此输入不支持镜头校正": {
       "formats": [],
@@ -4996,9 +5038,17 @@
       "formats": [],
       "source": "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。"
     },
+    "点已经够多了。先按「完成」，再用画笔修改。": {
+      "formats": [],
+      "source": "点已经够多了。先按「完成」，再用画笔修改。"
+    },
     "点曲线": {
       "formats": [],
       "source": "点曲线"
+    },
+    "点没选上的地方会加上，点多选的地方会去掉。": {
+      "formats": [],
+      "source": "点没选上的地方会加上，点多选的地方会去掉。"
     },
     "点选添加锚点": {
       "formats": [],
@@ -5068,11 +5118,23 @@
       "formats": [],
       "source": "照片设置已变化，请重新选择主体。"
     },
+    "照片设置已变化，请重新选择物体。": {
+      "formats": [],
+      "source": "照片设置已变化，请重新选择物体。"
+    },
     "版本 %@": {
       "formats": [
         "%@"
       ],
       "source": "版本 {0}"
+    },
+    "物体": {
+      "formats": [],
+      "source": "物体"
+    },
+    "物体轮廓太复杂，蒙版超出大小上限。": {
+      "formats": [],
+      "source": "物体轮廓太复杂，蒙版超出大小上限。"
     },
     "物理柔光镜": {
       "formats": [],
@@ -6285,6 +6347,10 @@
       "formats": [],
       "source": "负片非对称"
     },
+    "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。": {
+      "formats": [],
+      "source": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"
+    },
     "赛博朋克 · 极致反差": {
       "formats": [],
       "source": "赛博朋克 · 极致反差"
@@ -6429,6 +6495,10 @@
       "formats": [],
       "source": "返回选片集合"
     },
+    "还是不对？可以重新画框，或者退回到开头，直接点物体。": {
+      "formats": [],
+      "source": "还是不对？可以重新画框，或者退回到开头，直接点物体。"
+    },
     "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。": {
       "formats": [],
       "source": "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。"
@@ -6437,13 +6507,25 @@
       "formats": [],
       "source": "这台 Mac 不支持选择主体。"
     },
+    "这次的边缘没有修细，可以用画笔修整。": {
+      "formats": [],
+      "source": "这次的边缘没有修细，可以用画笔修整。"
+    },
     "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。": {
       "formats": [],
       "source": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"
     },
+    "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。": {
+      "formats": [],
+      "source": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
+    },
     "迭代次数": {
       "formats": [],
       "source": "迭代次数"
+    },
+    "退一步": {
+      "formats": [],
+      "source": "退一步"
     },
     "退出参考视图": {
       "formats": [],
@@ -6526,6 +6608,18 @@
     "选择照片和方案后显示预览": {
       "formats": [],
       "source": "选择照片和方案后显示预览"
+    },
+    "选择物体": {
+      "formats": [],
+      "source": "选择物体"
+    },
+    "选择物体失败，请重试。": {
+      "formats": [],
+      "source": "选择物体失败，请重试。"
+    },
+    "选择物体的识别模型": {
+      "formats": [],
+      "source": "选择物体的识别模型"
     },
     "选择相机 DCP 配置文件": {
       "formats": [],
@@ -8664,6 +8758,14 @@
       "ja": "倍率色収差の校正データ",
       "zh-Hans": "横向色差标定"
     },
+    "正在准备照片…可以先画框。": {
+      "de": "Foto wird vorbereitet … Sie können schon einen Rahmen ziehen.",
+      "en": "Preparing the photo… You can draw a box now.",
+      "es": "Preparando la foto… Ya puedes dibujar un recuadro.",
+      "fr": "Préparation de la photo… Vous pouvez déjà tracer un cadre.",
+      "ja": "写真を準備中… 先に枠を描けます。",
+      "zh-Hans": "正在准备照片…可以先画框。"
+    },
     "正在准备编辑画布…": {
       "de": "Bearbeitungsfläche wird vorbereitet…",
       "en": "Preparing Editing Canvas…",
@@ -8671,6 +8773,14 @@
       "fr": "Préparation du canevas de retouche…",
       "ja": "編集用の画像を準備中…",
       "zh-Hans": "正在准备编辑画布…"
+    },
+    "正在处理边缘…": {
+      "de": "Kanten werden verfeinert …",
+      "en": "Refining edges…",
+      "es": "Perfeccionando los bordes…",
+      "fr": "Affinage des contours…",
+      "ja": "輪郭を調整中…",
+      "zh-Hans": "正在处理边缘…"
     },
     "正在检查 RAW 照片…": {
       "de": "RAW-Fotos prüfen…",
@@ -8687,6 +8797,14 @@
       "fr": "Retouche d’une photo d’un autre dossier",
       "ja": "別のフォルダの写真を編集中",
       "zh-Hans": "正在编辑另一目录的照片"
+    },
+    "正在识别物体…": {
+      "de": "Objekt wird erkannt …",
+      "en": "Finding object…",
+      "es": "Detectando el objeto…",
+      "fr": "Détection de l’objet…",
+      "ja": "物体を検出中…",
+      "zh-Hans": "正在识别物体…"
     },
     "正在预览镜头校正…": {
       "de": "Vorschau der Objektivkorrektur…",
@@ -8751,6 +8869,14 @@
       "fr": "Ce dossier ne contient aucune photo RAW.",
       "ja": "このフォルダには RAW 写真がありません。",
       "zh-Hans": "此目录没有 RAW 照片。"
+    },
+    "此设备不支持选择物体。": {
+      "de": "„Objekt auswählen“ wird auf diesem Gerät nicht unterstützt.",
+      "en": "Select Object is not supported on this device.",
+      "es": "Este dispositivo no admite la selección de objetos.",
+      "fr": "La sélection d’objet n’est pas prise en charge sur cet appareil.",
+      "ja": "このデバイスでは物体の選択を利用できません。",
+      "zh-Hans": "此设备不支持选择物体。"
     },
     "每张照片自己的最终调整": {
       "de": "Endgültige Anpassungen jedes Fotos",
@@ -8888,6 +9014,22 @@
       "ja": "写真をクリックしてサンプリング（Stage 4 リニアカラー）、Esc でキャンセル。",
       "zh-Hans": "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。"
     },
+    "点已经够多了。先按「完成」，再用画笔修改。": {
+      "de": "Mehr Punkte sind nicht möglich. Wählen Sie „Fertig“ und bessern Sie den Rest mit dem Pinsel nach.",
+      "en": "That’s the maximum number of points. Choose Done, then fix the rest with the brush.",
+      "es": "Has llegado al máximo de puntos. Pulsa Listo y corrige el resto con el pincel.",
+      "fr": "Vous avez atteint le nombre maximal de points. Choisissez Terminé, puis corrigez le reste au pinceau.",
+      "ja": "点の数が上限に達しました。「完了」を押してから、ブラシで修正してください。",
+      "zh-Hans": "点已经够多了。先按「完成」，再用画笔修改。"
+    },
+    "点没选上的地方会加上，点多选的地方会去掉。": {
+      "de": "Klicken Sie auf fehlende Bereiche, um sie hinzuzufügen, oder auf überflüssige, um sie zu entfernen.",
+      "en": "Click a missed area to add it, or an extra area to remove it.",
+      "es": "Haz clic en una zona que falte para añadirla o en una que sobre para quitarla.",
+      "fr": "Cliquez sur une zone oubliée pour l’ajouter, ou sur une zone en trop pour la retirer.",
+      "ja": "足りない部分をクリックすると追加、余分な部分をクリックすると除外されます。",
+      "zh-Hans": "点没选上的地方会加上，点多选的地方会去掉。"
+    },
     "点选画布中": {
       "de": "Auswahl aktiv",
       "en": "Picking on Canvas",
@@ -8903,6 +9045,30 @@
       "fr": "La photo ou la balance des blancs a changé. Préparez à nouveau le débruitage IA.",
       "ja": "写真またはホワイトバランスが変更されました。AI ノイズ除去を再度準備してください。",
       "zh-Hans": "照片或白平衡已变化，请重新准备 AI 降噪。"
+    },
+    "照片设置已变化，请重新选择物体。": {
+      "de": "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Objekt erneut aus.",
+      "en": "The photo settings changed. Select the object again.",
+      "es": "Los ajustes de la foto han cambiado. Vuelve a seleccionar el objeto.",
+      "fr": "Les réglages de la photo ont changé. Sélectionnez à nouveau l’objet.",
+      "ja": "写真の設定が変わりました。もう一度物体を選択してください。",
+      "zh-Hans": "照片设置已变化，请重新选择物体。"
+    },
+    "物体": {
+      "de": "Objekt",
+      "en": "Object",
+      "es": "Objeto",
+      "fr": "Objet",
+      "ja": "物体",
+      "zh-Hans": "物体"
+    },
+    "物体轮廓太复杂，蒙版超出大小上限。": {
+      "de": "Der Umriss des Objekts ist zu komplex, die Maske überschreitet die maximale Größe.",
+      "en": "The object outline is too complex and the mask exceeds the size limit.",
+      "es": "El contorno del objeto es demasiado complejo y la máscara supera el tamaño máximo.",
+      "fr": "Le contour de l’objet est trop complexe et le masque dépasse la taille maximale.",
+      "ja": "物体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。",
+      "zh-Hans": "物体轮廓太复杂，蒙版超出大小上限。"
     },
     "琥珀色比例": {
       "de": "Bernstein-Anteil",
@@ -9200,6 +9366,14 @@
       "ja": "ネガ暗部グレイン強調",
       "zh-Hans": "负片欠曝增强"
     },
+    "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。": {
+      "de": "Ziehen Sie einen Rahmen eng um das ganze Objekt. Oder klicken Sie auf das Objekt.",
+      "en": "Drag a box closely around the whole object. Or click the object.",
+      "es": "Arrastra un recuadro ajustado alrededor de todo el objeto. O haz clic en el objeto.",
+      "fr": "Tracez un cadre au plus près de l’objet entier. Ou cliquez sur l’objet.",
+      "ja": "物体全体をぴったり囲むようにドラッグします。物体をクリックしてもかまいません。",
+      "zh-Hans": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"
+    },
     "跳过本次导出": {
       "de": "Bei diesem Export überspringen",
       "en": "Skip this export",
@@ -9248,6 +9422,14 @@
       "ja": "写真一覧に戻る",
       "zh-Hans": "返回选片集合"
     },
+    "还是不对？可以重新画框，或者退回到开头，直接点物体。": {
+      "de": "Stimmt es noch nicht? Ziehen Sie einen neuen Rahmen, oder gehen Sie ganz zurück und klicken Sie auf das Objekt.",
+      "en": "Still not right? Draw a new box, or step back to the start and click the object.",
+      "es": "¿Sigue sin quedar bien? Dibuja otro recuadro, o vuelve al principio y haz clic en el objeto.",
+      "fr": "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et cliquez sur l’objet.",
+      "ja": "うまくいかないときは、枠を描き直すか、最初まで戻って物体をクリックしてください。",
+      "zh-Hans": "还是不对？可以重新画框，或者退回到开头，直接点物体。"
+    },
     "这台 Mac 不支持选择主体。": {
       "de": "„Motiv auswählen“ wird auf diesem Mac nicht unterstützt.",
       "en": "Select Subject is not supported on this Mac.",
@@ -9255,6 +9437,30 @@
       "fr": "La sélection du sujet n’est pas prise en charge sur ce Mac.",
       "ja": "このMacでは被写体の選択を利用できません。",
       "zh-Hans": "这台 Mac 不支持选择主体。"
+    },
+    "这次的边缘没有修细，可以用画笔修整。": {
+      "de": "Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern.",
+      "en": "The edges weren’t refined this time. You can touch them up with the brush.",
+      "es": "Esta vez no se han perfeccionado los bordes. Puedes retocarlos con el pincel.",
+      "fr": "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.",
+      "ja": "今回は輪郭を細かく調整できませんでした。ブラシで修正できます。",
+      "zh-Hans": "这次的边缘没有修细，可以用画笔修整。"
+    },
+    "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。": {
+      "de": "Hier ist kein klares Objekt zu erkennen. Klicken Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum.",
+      "en": "No clear object here. Try another spot, or drag a box around it.",
+      "es": "Aquí no se distingue ningún objeto. Prueba en otro punto o arrastra un recuadro a su alrededor.",
+      "fr": "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.",
+      "ja": "ここにははっきりした物体が見つかりません。別の場所をクリックするか、枠で囲んでください。",
+      "zh-Hans": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
+    },
+    "退一步": {
+      "de": "Schritt zurück",
+      "en": "Step Back",
+      "es": "Paso atrás",
+      "fr": "Revenir d’un pas",
+      "ja": "一つ戻る",
+      "zh-Hans": "退一步"
     },
     "退出白平衡吸管": {
       "de": "Weißabgleich-Pipette beenden",
@@ -9279,6 +9485,30 @@
       "fr": "Choisissez des photos, puis synchronisez les réglages ou affinez chaque photo.",
       "ja": "写真を選び、調整を同期するか、1枚ずつ微調整できます。",
       "zh-Hans": "选择一组照片，再同步调整或逐张微调。"
+    },
+    "选择物体": {
+      "de": "Objekt auswählen",
+      "en": "Select Object",
+      "es": "Seleccionar objeto",
+      "fr": "Sélectionner l’objet",
+      "ja": "物体を選択",
+      "zh-Hans": "选择物体"
+    },
+    "选择物体失败，请重试。": {
+      "de": "Das Objekt konnte nicht ausgewählt werden. Versuchen Sie es erneut.",
+      "en": "Could not select the object. Try again.",
+      "es": "No se pudo seleccionar el objeto. Inténtalo de nuevo.",
+      "fr": "Impossible de sélectionner l’objet. Réessayez.",
+      "ja": "物体を選択できませんでした。もう一度お試しください。",
+      "zh-Hans": "选择物体失败，请重试。"
+    },
+    "选择物体的识别模型": {
+      "de": "Modell für „Objekt auswählen“",
+      "en": "Select Object Model",
+      "es": "Modelo para «Seleccionar objeto»",
+      "fr": "Modèle pour « Sélectionner l’objet »",
+      "ja": "「物体を選択」のモデル",
+      "zh-Hans": "选择物体的识别模型"
     },
     "选择相机 DCP 配置文件": {
       "de": "Kamera-DCP-Profil auswählen",

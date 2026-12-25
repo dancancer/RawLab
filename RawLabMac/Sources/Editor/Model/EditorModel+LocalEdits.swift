@@ -263,6 +263,7 @@ extension EditorModel {
             self.cancelWBProbe(); self.wbEyedropperEnabled = false
             self.cancelPointColorEyedropper()
             self.cancelMaskRangeEyedropper()
+            self.leaveObjectSelect()
             if mode != .none || keepCategoryOpen {
                 self.setCaptureSharpeningMaskPreview(false)
             }
@@ -315,6 +316,7 @@ extension EditorModel {
         maskRangeEyedropperSampling = false
         maskRangeEyedropperNotice = nil
         cancelSubjectMask()
+        leaveObjectSelect()
         activeBrushPreview.stroke = nil
         activeBrushPreview = ActiveBrushPreviewState()
         activeMaskBrushEntrySelection = nil

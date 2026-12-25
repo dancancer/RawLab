@@ -161,6 +161,7 @@
 "下载失败（HTTP %@），请稍后重试。" = "Échec du téléchargement (HTTP %@). Veuillez réessayer plus tard.";
 "下载或安装模型失败，请重试。" = "Échec du téléchargement ou de l’installation des modèles. Veuillez réessayer.";
 "下载模型" = "Télécharger les modèles";
+"下载的文件不完整，已删除。请重新下载。" = "Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau.";
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "La taille du fichier modèle téléchargé ne correspond pas. Les fichiers temporaires ont été supprimés ; veuillez réessayer.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "La vérification du fichier modèle téléchargé a échoué. Les fichiers temporaires ont été supprimés ; veuillez réessayer.";
 "下载超时，请检查网络后重试。" = "Le téléchargement a expiré. Vérifiez votre connexion et réessayez.";
@@ -242,6 +243,7 @@
 "低饱和度保护" = "Protection faible saturation";
 "作者的小红书主页" = "L’auteur sur Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Utilise le développement neutre de RawLab comme base, sans reproduire le style Standard de l’appareil.";
+"使用「%@」要先下载识别模型，约 %@ MB，只需下载一次。" = "« %@ » nécessite le téléchargement unique d’un modèle d’environ %@ Mo.";
 "使用可调降噪" = "Utiliser une réduction de bruit réglable";
 "使用当前调整批量导出…" = "Exporter par lots avec les réglages actuels…";
 "使用方向键移动，按住 Shift 精细调整。" = "Déplacez avec les flèches ; maintenez Maj pour ajuster précisément.";
@@ -418,6 +420,7 @@
 "受影响色域：%@" = "Plages affectées : %@";
 "另存" = "Enregistrer sous";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vous pouvez d’abord comparer visuellement. Vérifiez les conditions ci-dessous avant de calculer les écarts ; le résultat décrit seulement la proximité de cet aperçu avec la référence et ne certifie pas le rendu de l’auteur.";
+"可用内存不够。请关掉一些应用后再试。" = "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.";
 "可选颜色" = "Correction sélective";
 "史诗自然 · 雾气冷青" = "Nature épique · cyan froid brumeux";
 "同名快照已存在，请使用其他名称。" = "Un instantané portant ce nom existe déjà. Choisissez un autre nom.";
@@ -1062,16 +1065,19 @@
 "正在下载 AI 降噪模型…" = "Téléchargement des modèles de débruitage IA…";
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Téléchargement des modèles de débruitage IA… %@ / %@ Mo";
 "正在下载更新…" = "Téléchargement de la mise à jour…";
+"正在下载识别模型… %@ / %@ MB" = "Téléchargement du modèle… %@ / %@ Mo";
 "正在保存" = "Enregistrement";
 "正在保存 AI 结果" = "Enregistrement du résultat IA";
 "正在停止…" = "Arrêt…";
 "正在准备 AI 降噪" = "Préparation du débruitage IA";
 "正在准备导出…" = "Préparation de l’exportation…";
+"正在准备照片…可以先画框。" = "Préparation de la photo… Vous pouvez déjà tracer un cadre.";
 "正在准备编辑画布…" = "Préparation du canevas de retouche…";
 "正在匹配原画面…" = "Correspondance avec le rendu original…";
 "正在取色…" = "Échantillonnage…";
 "正在处理 RAW 噪声" = "Traitement du bruit RAW";
 "正在处理更新，编辑暂不可用。" = "Une mise à jour est en cours. La retouche est temporairement indisponible.";
+"正在处理边缘…" = "Affinage des contours…";
 "正在处理颜色噪声" = "Traitement du bruit chromatique";
 "正在安装 AI 降噪模型…" = "Installation des modèles de débruitage IA…";
 "正在安装更新…" = "Installation de la mise à jour…";
@@ -1084,6 +1090,7 @@
 "正在校验并准备更新…" = "Vérification et préparation de la mise à jour…";
 "正在检查 RAW 照片…" = "Vérification des photos RAW…";
 "正在检查启动状态…" = "Vérification de l’état du démarrage…";
+"正在检查并安装识别模型…" = "Vérification et installation du modèle…";
 "正在检查更新…" = "Vérification des mises à jour…";
 "正在检查照片…" = "Vérification des photos…";
 "正在检查目标…" = "Vérification des photos…";
@@ -1094,6 +1101,7 @@
 "正在编辑另一目录的照片" = "Retouche d’une photo d’un autre dossier";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Enregistrement détaillé actif (désactivation automatique après 30 minutes ou après le prochain redémarrage). Reproduisez le problème puis enregistrez ou envoyez les journaux.";
 "正在识别主体…" = "Détection du sujet…";
+"正在识别物体…" = "Détection de l’objet…";
 "正在读取目录…" = "Chargement du dossier…";
 "正在读取镜头信息…" = "Lecture des informations de l’objectif…";
 "正在预览镜头校正…" = "Aperçu de la correction optique…";
@@ -1127,6 +1135,7 @@
 "此照片的调整保留原处理版本。" = "Cette photo conserve sa version de traitement précédente.";
 "此目录没有 RAW 照片。" = "Ce dossier ne contient aucune photo RAW.";
 "此目录没有照片。" = "Ce dossier ne contient aucune photo.";
+"此设备不支持选择物体。" = "La sélection d’objet n’est pas prise en charge sur cet appareil.";
 "此输入不支持镜头校正" = "Correction optique non prise en charge pour cette image";
 "此配置与预览照片类型不匹配，请更换照片或配置。" = "Cette configuration ne correspond pas au type de photo d’aperçu. Choisissez une autre photo ou configuration.";
 "此镜头没有所选校正的标定数据" = "Aucune donnée d’étalonnage pour les corrections choisies";
@@ -1193,7 +1202,9 @@
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Cliquez ou touchez pour ajouter un point ; double-cliquez dessus ou glissez-le hors du cadre pour le supprimer.";
 "点击照片中的中性灰区域取样，按 Esc 退出。" = "Cliquez sur une zone gris neutre de la photo pour échantillonner. Échap pour quitter.";
 "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。" = "Cliquez sur la photo pour échantillonner (couleur linéaire Stage 4), Échap pour annuler.";
+"点已经够多了。先按「完成」，再用画笔修改。" = "Vous avez atteint le nombre maximal de points. Choisissez Terminé, puis corrigez le reste au pinceau.";
 "点曲线" = "Courbe à points";
+"点没选上的地方会加上，点多选的地方会去掉。" = "Cliquez sur une zone oubliée pour l’ajouter, ou sur une zone en trop pour la retirer.";
 "点选添加锚点" = "Cliquer pour épingler un repère";
 "点选画布中" = "Sélection active";
 "点选锚点" = "Choisir ancres";
@@ -1211,7 +1222,10 @@
 "照片缺少有效焦距，未应用校正" = "Distance focale invalide ; correction non appliquée";
 "照片蒙版已更改，应用时将跳过蒙版部分。" = "Les masques de la photo ont changé ; la partie masque sera ignorée lors de l'application.";
 "照片设置已变化，请重新选择主体。" = "Les réglages de la photo ont changé. Sélectionnez à nouveau le sujet.";
+"照片设置已变化，请重新选择物体。" = "Les réglages de la photo ont changé. Sélectionnez à nouveau l’objet.";
 "版本 %@" = "Version %@";
+"物体" = "Objet";
+"物体轮廓太复杂，蒙版超出大小上限。" = "Le contour de l’objet est trop complexe et le masque dépasse la taille maximale.";
 "物理柔光镜" = "Diffusion optique";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Grain couplé (Format × ISO × EV)";
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Les plages de paramètres disponibles ne permettent pas de préserver entièrement le rendu de la recette. Annulez ou confirmez séparément la réinitialisation de tous les réglages.";
@@ -1505,6 +1519,7 @@
 "负片扫描" = "Scan négatif";
 "负片欠曝增强" = "Renforcement ombres négatif";
 "负片非对称" = "Négatif asymétrique";
+"贴着物体拖一个框，把它整个圈进去。也可以直接点物体。" = "Tracez un cadre au plus près de l’objet entier. Ou cliquez sur l’objet.";
 "赛博朋克 · 极致反差" = "Cyberpunk · contraste extrême";
 "跟随系统" = "Suivre le système";
 "跳过" = "Ignorer";
@@ -1541,10 +1556,14 @@
 "近似基础 · 未验证" = "Base approchée · Non vérifié";
 "返回调整后" = "Revenir à après";
 "返回选片集合" = "Revenir à la collection de photos";
+"还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et cliquez sur l’objet.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.";
 "这台 Mac 不支持选择主体。" = "La sélection du sujet n’est pas prise en charge sur ce Mac.";
+"这次的边缘没有修细，可以用画笔修整。" = "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.";
+"这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.";
 "迭代次数" = "Itérations";
+"退一步" = "Revenir d’un pas";
 "退出参考视图" = "Quitter la vue de référence";
 "退出白平衡吸管" = "Quitter la pipette BB";
 "退出目标调整" = "Quitter le réglage ciblé";
@@ -1565,6 +1584,9 @@
 "选择此组" = "Sélectionner ce groupe";
 "选择照片…" = "Sélectionner des photos…";
 "选择照片和方案后显示预览" = "Choisissez une photo et une option pour afficher un aperçu";
+"选择物体" = "Sélectionner l’objet";
+"选择物体失败，请重试。" = "Impossible de sélectionner l’objet. Réessayez.";
+"选择物体的识别模型" = "Modèle pour « Sélectionner l’objet »";
 "选择相机 DCP 配置文件" = "Choisir un profil DCP caméra";
 "选择胶片模拟" = "Choisir une simulation de film";
 "选择要编辑的照片" = "Choisir les photos à retoucher";

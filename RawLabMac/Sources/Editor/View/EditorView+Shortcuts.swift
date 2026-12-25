@@ -44,8 +44,8 @@ extension EditorView {
         if mods == .command {
             switch key {
             case "z":
-                guard model.canUndoAdjustment else { return false }
-                model.undoAdjustment()
+                guard model.canUndoStep else { return false }
+                model.undoStep()
                 return true
             case "y":
                 guard model.canRedoAdjustment else { return false }

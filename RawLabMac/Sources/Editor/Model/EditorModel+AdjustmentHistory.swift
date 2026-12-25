@@ -212,7 +212,7 @@ extension EditorModel {
         }
     }
 
-    func acceptAdjustmentOutcomes(_ outcomes: [AdjustmentTransferOutcome]) {
+    func acceptAdjustmentOutcomes(_ outcomes: [AdjustmentTransferOutcome], selectRestoredMaskLayer: Bool = false) {
         adjustmentOutcomes = outcomes
         adjustmentHistoryRevision &+= 1
         let path = file?.resolvingSymlinksInPath().standardizedFileURL.path
@@ -225,7 +225,7 @@ extension EditorModel {
                 let restored = try saved.state ?? MacPhotoEditState(settings: defaultSettingsForOpenPhoto(file), filmID: "")
                 let previous = committedEdit?.state
                 committedEdit = saved
-                restoreAdjustmentState(restored)
+                restoreAdjustmentState(restored, selectRestoredMaskLayer: selectRestoredMaskLayer)
                 recordSavedLookChange(from: previous, to: restored)
             } catch { saveError = error.localizedDescription; return }
             dirty = false; saveError = nil
@@ -235,9 +235,10 @@ extension EditorModel {
         }
     }
 
-    func restoreAdjustmentState(_ snapshot: MacPhotoEditState) {
+    func restoreAdjustmentState(_ snapshot: MacPhotoEditState, selectRestoredMaskLayer: Bool = false) {
         let returningToCameraSDR = sourceSupportsCameraHDR && settings.isHDREditing && !snapshot.settings.isHDREditing
         let camera = settings.asShotWhiteBalance, support = settings.supportsRawNoiseReduction
+        let previousLayerIDs = Set(settings.localMaskSettings.layers.map(\.id))
         updatingMetadata = true
         settings = snapshot.settings
         if sourceUsesSDRFallback { settings.hdr?.mode = .sdr }
@@ -248,6 +249,11 @@ extension EditorModel {
         selectedFilmID = snapshot.settings.masterRecipeID != nil ? "" :
             films.first(where: { $0.id == snapshot.filmID || "builtin:\($0.url.lastPathComponent)" == snapshot.filmID })?.id ?? (snapshot.filmID ?? "")
         updatingMetadata = false
+        if selectRestoredMaskLayer,
+           let restoredLayer = settings.localMaskSettings.layers.last(where: { !previousLayerIDs.contains($0.id) }) {
+            selectedMaskLayerID = restoredLayer.id
+            selectedMaskComponentID = restoredLayer.components.first?.id
+        }
         normalizeAdjustmentNavigation()
         reconcileLocalEditSelections()
         if maskOverlayEnabled { refreshMaskOverlayIfNeeded() }

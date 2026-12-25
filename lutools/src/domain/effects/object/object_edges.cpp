@@ -264,7 +264,7 @@ void keepSides(const Bits& inside, const std::vector<Point>& points, double cell
     }
 }
 
-// 用户框住的是哪一块；没有就是 -1。被“去”点点中的碎块不算。
+// 用户框住的是哪一块；没有就是 -1。被“去”点点中的碎块不算；点中的东西已经没了时，框里剩下的碎块都是它的碎屑。
 // 框常常画得松，旁边的大物体会伸进来，所以既看它占了框里多少，也看它自己有多少在框里。
 int boxedPart(const subject::Box& box, const Bits& image, const Parts& parts, const std::vector<Point>& points, const std::vector<uint8_t>& keep) {
     const double left = box.x0 * image.width, right = box.x1 * image.width, top = box.y0 * image.height, bottom = box.y1 * image.height;
@@ -278,8 +278,12 @@ int boxedPart(const subject::Box& box, const Bits& image, const Parts& parts, co
         if (scores[part] > 0.0) scores[part] *= scores[part] / static_cast<double>(parts.areas[part]);
     }
     for (const Point& point : points) {
-        const int part = point.add ? -1 : parts.partAt(pixelAt(point, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height)));
-        if (part >= 0 && !keep[part]) scores[part] = 0.0;
+        if (point.add) continue;
+        const int part = parts.partAt(pixelAt(point, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height)));
+        const bool gone = part < 0 && point.x >= box.x0 && point.x <= box.x1 && point.y >= box.y0 && point.y <= box.y1;
+        for (size_t i = 0; i < scores.size(); ++i) {
+            if (!keep[i] && (gone || static_cast<int>(i) == part)) scores[i] = 0.0;
+        }
     }
     const auto best = std::max_element(scores.begin(), scores.end());
     return best == scores.end() || *best == 0.0 ? -1 : static_cast<int>(best - scores.begin());

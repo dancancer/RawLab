@@ -207,6 +207,7 @@ final class EditorModel {
     let settingsState = SettingsState()
     let toolState = ToolState()
     var activeBrushPreview = ActiveBrushPreviewState()
+    var objectSelect = ObjectSelectTool()
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
@@ -299,7 +300,7 @@ final class EditorModel {
     }
 
     enum CanvasProbeKind {
-        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
+        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin, object
     }
 
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }
@@ -499,6 +500,7 @@ final class EditorModel {
     @ObservationIgnored var interactionEntry: MacPhotoEditState?
     @ObservationIgnored var interactionWasDirty = false
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
+    @ObservationIgnored var maskOverlayRequestedLayerID: String?
     @ObservationIgnored var maskOverlayLoading = false
     @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
     @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
