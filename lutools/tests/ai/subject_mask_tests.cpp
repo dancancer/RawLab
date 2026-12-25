@@ -480,7 +480,13 @@ void testHardwareLooksForTheChosenDevice() {
         CHECK(!runtime.gpuAvailable(), "a build without the inference runtime finds no GPU");
         return;
     }
+#if defined(__APPLE__)
+    // 带 AI 的 Mac 版也编进了这一套，但它在 Mac 上没有显卡可用，拒绝的理由是平台不支持；Mac 用系统识别。
+    CHECK(!runtime.gpuAvailable(), "this runtime has no GPU on a Mac");
+    const auto names = [](const std::string& message) { return message.find("unavailable on this platform") != std::string::npos; };
+#else
     const auto names = [](const std::string& message) { return message.find("The selected AI GPU is ") != std::string::npos; };
+#endif
     CHECK(names(runtime.deviceProblem("no-such-gpu")), "checking an unknown GPU");
     CHECK(!runtime.availableBytes("no-such-gpu"), "the memory of an unknown GPU is unknown");
     const auto run = runtime.run("no-such-model.onnx", 512, "no-such-gpu", [](float*) {}, [] { return false; });
