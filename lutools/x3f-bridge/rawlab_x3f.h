@@ -21,6 +21,8 @@ typedef struct rawlab_x3f_image {
 
 rawlab_x3f_handle* rawlab_x3f_create(void);
 void rawlab_x3f_free(rawlab_x3f_handle* handle);
+// After a failed decode: the reason. After a successful one: empty, or which white balance
+// replaced a camera setting that has no calibration in the file.
 const char* rawlab_x3f_error(const rawlab_x3f_handle* handle);
 void rawlab_x3f_set_max_threads(uint32_t max_threads);
 rawlab_x3f_cancel_token* rawlab_x3f_cancel_create(void);

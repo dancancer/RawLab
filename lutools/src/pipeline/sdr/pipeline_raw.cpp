@@ -669,6 +669,7 @@ RenderStatus Pipeline::loadRawImage(
         }
         ++rawCache_->rawDecodeCount;
         rawCache_->rawDisplayReferred = processor.isDisplayReferred();
+        rawCache_->x3fNotice = processor.getLastError();
         fieldCaches_->rawLensReport = processor.getLensCorrectionReport();
         if (runtime_) runtime_->rawRevision = ++runtime_->gpuRevision;
         rawCache_->rawKey = (allowViewportHalfSize && halfSize && !usedFastViewportAhd) ? exactKey : key;
