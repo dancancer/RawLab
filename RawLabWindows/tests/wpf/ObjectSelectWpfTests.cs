@@ -310,6 +310,7 @@ public sealed class ObjectSelectWpfTests
         window.ResultCanvas.SetSpacePanActive(true);
         window.ResultCanvas.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
         { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+        Assert.False(window.ResultCanvas.ObjectSelectDragActive);
         window.ResultCanvas.SetSpacePanActive(false);
         Assert.True(window.ObjectSelectStateForTests.Prompt.IsEmpty);
 
