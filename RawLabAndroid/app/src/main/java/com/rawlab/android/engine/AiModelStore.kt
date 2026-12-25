@@ -68,6 +68,9 @@ class AiModelStore internal constructor(
     /** 装好的目录，没有时返回 null。只核对文件和大小，摘要在安装时已经核对过。会读磁盘，不要放在界面线程。 */
     fun installedDirectory(): File? = verifiedDirectory(verifyHashes = false)
 
+    /** 完整核对全部文件摘要。每次启动后首次装载前调用，拦住外部损坏导致的推理报错。会读磁盘，不要放在界面线程。 */
+    fun verifiedDirectory(): File? = verifiedDirectory(verifyHashes = true)
+
     /** 模型和没下完的部分一共占用的空间，没有时为 0。会读磁盘，不要放在界面线程。 */
     fun usedBytes(): Long = root.walkTopDown().filter(File::isFile).sumOf(File::length)
 
