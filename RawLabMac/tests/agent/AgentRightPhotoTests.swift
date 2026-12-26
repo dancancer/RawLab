@@ -133,6 +133,13 @@ extension MacAgentTests {
         check(abs(model.settings.exposure - 0.5) < 1e-6, "after reading the open photo the edit is applied")
         try await bench.undoOnce()
         check(model.settings == savedA, "one undo restores the photo exactly")
+
+        // 点名了打开的照片，但上次读的是另一张：等于没读过这张的蒙版。
+        await bench.open(bench.photoB)
+        try await bench.getState()
+        await bench.open(bench.photoA)
+        let reply = try await bench.edit(["local.masks": [mask("a", exposure: -1)]], target: bench.photoA.path)
+        check(reason(reply) == "changed_since_read" && model.settings == savedA, "masks read on another photo do not count for this one")
     }
 
     @MainActor
@@ -185,7 +192,7 @@ extension MacAgentTests {
     static func testPlansOfAStoppedRunOrAnotherPhotoShowNothing() async throws {
         let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
         await bench.open(bench.photoA)
-        let changes: [String: JSONValue] = ["light.exposure": .number(0.5)]
+        let changes: [String: JSONValue] = ["light.exposure": .number(-0.5)]
         func isCancelled(_ then: @escaping @MainActor @Sendable () -> Void) async -> Bool {
             do {
                 _ = try await model.runDarkroomAssistant(prompt: "x", vlmClient: LateVlmClient(changes: changes, then: then))
@@ -198,6 +205,7 @@ extension MacAgentTests {
               "a plan stopped during its last render returns no proposal")
 
         let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: FixedVlmClient(changes: changes))
+        check(!proposal.convergenceTriggered, "the plan asks and renders once, so the stop above came during its last render")
         check(agent.assistantProposal == proposal && agent.isAssistantPreviewActive, "a finished plan is kept by the window")
         await bench.open(bench.photoB)
         check(agent.assistantProposal == nil && !agent.isAssistantPreviewActive && agent.steps.isEmpty, "switching the photo drops card, preview and traces")
