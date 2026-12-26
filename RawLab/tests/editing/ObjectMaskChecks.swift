@@ -459,6 +459,30 @@ enum ObjectMaskChecks {
             prepCore.calls.filter { $0 == "open" }.count == 2 && prepCoord.objectSelect.hint == .draw
         }
 
+        // Incoming photo from Files/share closes tool while in background: .active must clear suspended so reopening works.
+        let (shareCoord, shareBackend, shareCore) = session()
+        defer { _ = (shareBackend, shareCore) }
+        shareCoord.selectObject()
+        wait("share ready") { shareCoord.objectSelect.hint == .draw }
+        let opensBeforeBg = shareCore.calls.filter { $0 == "open" }.count
+        shareCoord.handleScenePhaseChange(.background)
+        wait("share background idles core") { shareCore.calls.last == "idle" }
+        shareBackend.sourceRevision = UUID()
+        shareCoord.resetForNewSource() // mimics incoming photo closing the tool while backgrounded
+        check(!shareCoord.objectSelect.state.isOpen, "incoming photo closes tool while in background")
+        shareCoord.handleScenePhaseChange(.inactive)
+        shareCoord.handleScenePhaseChange(.active)
+        shareCoord.selectWorkspaceTool(.localMasks)
+        shareCoord.selectObject()
+        wait("reopened after background-close opens core once more") {
+            shareCore.calls.filter { $0 == "open" }.count == opensBeforeBg + 1
+                && shareCoord.objectSelect.hint == .draw
+        }
+        shareCoord.changeObjectSelect { $0.draw(brightBox) }
+        wait("box drawn after background-close produces a selection") {
+            shareCoord.objectSelect.state.selection != nil
+        }
+
         // Phase B: Download interrupted by .background auto-resumes on .active unless user cancelled.
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("obj-dl-\(UUID().uuidString)", isDirectory: true)
         let manifest = Data("{\"version\":1}\n".utf8)

@@ -216,9 +216,7 @@ extension EditorCoordinator {
             tool.resumeDownloadOnActive = false
             resolveObjectSelectPackage()?.manager.startDownload()
         }
-        if tool.state.isOpen {
-            changeObjectSelect { $0.resume() }
-        }
+        changeObjectSelect { $0.resume() }
     }
 
     /// 内存告警：打开时挂起再恢复并重绘选区（ViewModel 告警回调会清空叠加缓存）；关闭时释放模型会话。
