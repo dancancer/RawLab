@@ -209,7 +209,8 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                     previews, record, workerResult.Edited, resolveLook, aiBackend, aiDevice, request, cancellation);
             }
         }
-        catch (OperationCanceledException) { }
+        // 显影期间又改了参数：这份结果过期，不是失败，保存通知会重新加载
+        catch (Exception ex) when (ex is OperationCanceledException or AdjustmentOperationExpiredException) { }
         catch (Exception)
         {
             if (request == thumbnailRequest) PreviewNotice = "预览未更新";
