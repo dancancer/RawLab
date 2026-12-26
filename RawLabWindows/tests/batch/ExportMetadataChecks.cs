@@ -136,6 +136,7 @@ internal static class ExportMetadataChecks
             CopyDirectory(subDir, Path.Combine(destDir, Path.GetFileName(subDir)));
     }
 
+    // 靠磁盘的 8.3 短文件名绕开代码页；关掉短文件名的磁盘上，这种安装目录目前仍不能写元数据。
     private static void RunNonAcpInstallAndPhotoChecks(string output, string templateSource, Action<bool, string> check)
     {
         var bundledExifTool = Path.Combine(AppContext.BaseDirectory, "ExifTool");
