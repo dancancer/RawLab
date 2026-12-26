@@ -617,6 +617,8 @@
     <string name="object_notice_nothing_found">"Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet."</string>
     <string name="object_notice_photo_changed">"Les réglages de la photo ont changé. Sélectionnez à nouveau l’objet."</string>
     <string name="object_notice_too_many_points">"Vous avez atteint le nombre maximal de points. Choisissez Terminé, puis corrigez le reste au pinceau."</string>
+    <string name="object_pan_tip">"Pour déplacer la photo agrandie, faites glisser avec deux doigts."</string>
+    <string name="object_pan_tip_never">"Ne plus afficher"</string>
     <string name="object_select">"Sélectionner l’objet"</string>
     <string name="object_step_back">"Revenir d’un pas"</string>
     <string name="object_too_complex">"Le contour de l’objet est trop complexe et le masque dépasse la taille maximale."</string>
