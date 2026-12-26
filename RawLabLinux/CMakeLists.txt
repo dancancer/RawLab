@@ -448,6 +448,12 @@ target_compile_definitions(agent_takeover_tests PRIVATE
 target_link_libraries(agent_takeover_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME agent_takeover_tests COMMAND agent_takeover_tests)
 
+qt_add_executable(agent_edit_rules_tests tests/agent/agent_edit_rules_tests.cpp)
+target_compile_options(agent_edit_rules_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(agent_edit_rules_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(agent_edit_rules_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME agent_edit_rules_tests COMMAND agent_edit_rules_tests)
+
 qt_add_executable(dmabuf_zero_copy_tests tests/dmabuf_zero_copy_tests.cpp)
 target_compile_options(dmabuf_zero_copy_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(dmabuf_zero_copy_tests PRIVATE

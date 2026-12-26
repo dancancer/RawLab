@@ -27,6 +27,7 @@ public enum AgentV25AdvancedMapper {
         "selective_color": "color.selective_color",
         "local_masks": "local.masks",
         "masks": "local.masks",
+        "mask_stack": "local.masks",
         "straighten": "geometry.straighten_degrees",
         "crop_x": "geometry.crop.x",
         "crop_y": "geometry.crop.y",

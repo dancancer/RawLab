@@ -88,9 +88,10 @@ public sealed class AgentIpcWireTests
 
         var adj = new Adjustments();
         var radial = new LocalMaskRadialParams(new LocalMaskPoint(0.37, 0.41), 0.19, 0.24, 15.0, 62.0, 50.0);
+        // 模型测试先于原生库编译运行：组件带好编号，列出蒙版时就不用找核心补号。
         adj.LocalMasks = new LocalMaskStackSettings([
             new LocalMaskLayer("m1", "Subject", true, false, 100.0,
-                [new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, op: LocalMaskOp.Add, radial: radial)],
+                [new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, op: LocalMaskOp.Add, radial: radial, id: "m1-c1")],
                 new LocalMaskAdjustments(ExposureEv: 0.45))
         ]);
         var prov = new EditProvenance(EditSourceKind.AgentAssistant, "Geometry test", 1765800001200);
@@ -103,20 +104,8 @@ public sealed class AgentIpcWireTests
         Assert.Equal("sess-1", state["active_session_id"]);
         Assert.Equal("snap-1", state["baseline_snapshot_id"]);
         Assert.NotNull(state["provenance"]);
-
         var uiState = Assert.IsType<Dictionary<string, object?>>(state["state_ui"]);
-        var roundTripped = new Adjustments();
-        string? film = null;
-        AgentV25ParameterMapper.ApplyChanges(
-            new Dictionary<string, object?> { ["local.masks"] = uiState["local.masks"] },
-            roundTripped, ref film, mode: "diff", units: "ui");
-        var rtLayer = Assert.Single(roundTripped.LocalMasks.Layers);
-        var rtComp = Assert.Single(rtLayer.Components);
-        Assert.NotNull(rtComp.Radial);
-        Assert.Equal(0.37, rtComp.Radial!.Center.X, 4);
-        Assert.Equal(0.41, rtComp.Radial!.Center.Y, 4);
-        Assert.Equal(0.19, rtComp.Radial!.RadiusX, 4);
-        Assert.Equal(0.24, rtComp.Radial!.RadiusY, 4);
+        Assert.NotNull(uiState["local.masks"]);
     }
 
     [StaFact]
@@ -236,7 +225,7 @@ public sealed class AgentIpcWireTests
                     Assert.Equal("agent_cli", appRes.GetProperty("provenance").GetProperty("source_kind").GetString());
                     Assert.Equal("Nested provenance wire test", appRes.GetProperty("provenance").GetProperty("source_note").GetString());
 
-                    // 不涉及图像蒙版时，未知和无效的字段照旧不出现在 clamped_fields 里。
+                    // 无效蒙版值统一拒绝，不阻断其余字段，并在 clamped_fields 与 mask_edit 中汇报原因。
                     var mixedRes = (await Rpc(12, "apply_edits", new
                     {
                         session_id = "wire-sess-01",
@@ -244,7 +233,9 @@ public sealed class AgentIpcWireTests
                         provenance = new { source_kind = "agent_cli", source_note = "Nested provenance wire test", source_timestamp_ms = 1765800099000L }
                     })).GetProperty("result");
                     Assert.Equal("""["light.contrast"]""", mixedRes.GetProperty("applied_fields").GetRawText());
-                    Assert.Equal("[]", mixedRes.GetProperty("clamped_fields").GetRawText());
+                    Assert.Equal("""["local.masks"]""", mixedRes.GetProperty("clamped_fields").GetRawText());
+                    Assert.Equal("refused", mixedRes.GetProperty("mask_edit").GetProperty("status").GetString());
+                    Assert.Equal("malformed", mixedRes.GetProperty("mask_edit").GetProperty("reason").GetString());
 
                     const string maskData = "eJxjcGj4L6AAAAaDAfA";
                     async Task<JsonElement> ApplyMasks(int id, object layers) => await Rpc(id, "apply_edits", new
@@ -257,18 +248,34 @@ public sealed class AgentIpcWireTests
                           "raster":{"width":3,"height":2,"encoding":"zlib-r8","data":"{{{maskData}}}="}}],"adjustments":{"exposure_ev":0.5}}]
                         """).RootElement);
                     Assert.Contains("local.masks", maskRes.GetProperty("result").GetProperty("applied_fields").EnumerateArray().Select(f => f.GetString()));
+                    Assert.Equal("applied", maskRes.GetProperty("result").GetProperty("mask_edit").GetProperty("status").GetString());
+                    Assert.Equal(1, maskRes.GetProperty("result").GetProperty("mask_edit").GetProperty("added").GetInt32());
                     var listed = await Rpc(7, "get_state", new { });
                     Assert.DoesNotContain(maskData, maskRes.GetRawText());
                     Assert.DoesNotContain(maskData, listed.GetRawText());
                     var layers = listed.GetProperty("result").GetProperty("state_ui").GetProperty("local.masks").GetProperty("layers").GetRawText();
 
-                    Assert.True((await ApplyMasks(8, JsonDocument.Parse(layers).RootElement)).TryGetProperty("result", out _));
-                    var refused = await ApplyMasks(9, JsonDocument.Parse(layers.Replace("person", "dog")).RootElement);
-                    Assert.Contains("Image mask not found", refused.GetProperty("error").GetProperty("message").GetString());
-                    var damaged = await ApplyMasks(10, JsonDocument.Parse(layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\"")).RootElement);
-                    Assert.Contains("local.masks", damaged.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
-                    var cleared = await ApplyMasks(12, JsonDocument.Parse("null").RootElement);
-                    Assert.Contains("local.masks", cleared.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    // 规则 7：把 get_state 原样发回零变化（applied_fields 为空，added/changed/removed 均为 0）。
+                    var echo = (await ApplyMasks(8, JsonDocument.Parse(layers).RootElement)).GetProperty("result");
+                    Assert.Equal("applied", echo.GetProperty("mask_edit").GetProperty("status").GetString());
+                    Assert.Equal(0, echo.GetProperty("mask_edit").GetProperty("changed").GetInt32());
+                    Assert.Equal("[]", echo.GetProperty("applied_fields").GetRawText());
+
+                    // 规则 6：apply_edits 遇到不匹配或损坏的图像蒙版时跳过蒙版部分，在 mask_edit 与 clamped_fields 中报告拒绝。
+                    var refused = (await ApplyMasks(9, JsonDocument.Parse(layers.Replace("person", "dog")).RootElement)).GetProperty("result");
+                    Assert.Contains("local.masks", refused.GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    Assert.Equal("refused", refused.GetProperty("mask_edit").GetProperty("status").GetString());
+                    Assert.Equal("raster_mismatch", refused.GetProperty("mask_edit").GetProperty("reason").GetString());
+                    var damaged = (await ApplyMasks(10, JsonDocument.Parse(layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\"")).RootElement)).GetProperty("result");
+                    Assert.Contains("local.masks", damaged.GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    Assert.Equal("raster_mismatch", damaged.GetProperty("mask_edit").GetProperty("reason").GetString());
+
+                    // 规则 5：null / [] 是无害空操作，保留已有蒙版。
+                    var cleared = (await ApplyMasks(12, JsonDocument.Parse("null").RootElement)).GetProperty("result");
+                    Assert.Equal("applied", cleared.GetProperty("mask_edit").GetProperty("status").GetString());
+                    Assert.Equal(0, cleared.GetProperty("mask_edit").GetProperty("removed").GetInt32());
+                    Assert.Equal("[]", cleared.GetProperty("clamped_fields").GetRawText());
+
                     var shape = JsonDocument.Parse("""[{"id":"z","kind":"radial"}]""").RootElement;
                     var listInChanges = new Dictionary<string, JsonElement> { ["local.masks"] = JsonDocument.Parse(layers).RootElement };
                     var twoLists = await Rpc(15, "apply_edits", new
@@ -277,15 +284,16 @@ public sealed class AgentIpcWireTests
                         provenance = new { source_kind = "agent_cli", source_note = "Nested provenance wire test", source_timestamp_ms = 1765800099000L }
                     });
                     Assert.Contains("local.masks", twoLists.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    Assert.Equal("multiple_lists", twoLists.GetProperty("result").GetProperty("mask_edit").GetProperty("reason").GetString());
                     var twoListsPreview = await Rpc(16, "render_preview", new { adjustments_override = new { changes = listInChanges, mask_stack = shape } });
-                    Assert.Contains("Image masks in the preview override were refused", twoListsPreview.GetProperty("error").GetProperty("message").GetString());
+                    Assert.Contains("Mask edit refused (multiple_lists)", twoListsPreview.GetProperty("error").GetProperty("message").GetString());
                     async Task<JsonElement> PreviewMasks(int id, string masks) => await Rpc(id, "render_preview", new
                     {
                         max_edge_px = 64, adjustments_override = new { changes = new { }, mask_stack = JsonDocument.Parse(masks).RootElement }
                     });
                     Assert.True((await PreviewMasks(13, layers)).GetProperty("result").TryGetProperty("image_base64", out _));
                     var refusedPreview = await PreviewMasks(14, layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\""));
-                    Assert.Contains("Image masks in the preview override were refused", refusedPreview.GetProperty("error").GetProperty("message").GetString());
+                    Assert.Contains("Mask edit refused (raster_mismatch)", refusedPreview.GetProperty("error").GetProperty("message").GetString());
                     var after = await Rpc(11, "get_state", new { });
                     Assert.Equal(layers, after.GetProperty("result").GetProperty("state_ui").GetProperty("local.masks").GetProperty("layers").GetRawText());
                 });
@@ -293,7 +301,11 @@ public sealed class AgentIpcWireTests
                 PumpUntil(() => pipeTask.IsCompleted, TimeSpan.FromSeconds(25));
                 pipeTask.GetAwaiter().GetResult();
 
-                var keptMask = Assert.Single(Assert.Single(window.CurrentSettingsForTests.LocalMasks.Layers).Components).Raster!;
+                // 规则 1：追加 subject 图像蒙版图层不得删除原有的 mask-geom-1 径向蒙版图层。
+                Assert.Equal(2, window.CurrentSettingsForTests.LocalMasks.Layers.Count);
+                Assert.Equal("mask-geom-1", window.CurrentSettingsForTests.LocalMasks.Layers[0].Id);
+                Assert.Equal("subject", window.CurrentSettingsForTests.LocalMasks.Layers[1].Id);
+                var keptMask = Assert.Single(window.CurrentSettingsForTests.LocalMasks.Layers[1].Components).Raster!;
                 Assert.Equal("eJxjcGj4L6AAAAaDAfA=", keptMask.Data);
 
                 var dbProv = window.EditStoreInstance!.ReadProvenance(photoCopy);
@@ -411,6 +423,116 @@ public sealed class AgentIpcWireTests
 
                 window.RestoreBeforeAgentEdit();
                 PumpUntil(() => Math.Abs(window.CurrentSettingsForTests[Parameter.Exposure]) < 0.05, TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                try { window?.Close(); } catch { }
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void MainWindow_MaskPartRefusedAtApplyIsNotShownAsApplied()
+    {
+        var dngFixture = Path.Combine(FindRepoRoot(), "lutools", "tests", "fixtures", "bayer-demosaic.dng");
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-win-agent-refused-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            MainWindow? window = null;
+            try
+            {
+                var photoCopy = Path.Combine(root, "photo.dng");
+                File.Copy(dngFixture, photoCopy);
+                window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "win-state"), width: 1360, height: 820);
+                window.GpuMode.SelectedIndex = 1;
+                window.Show();
+                window.OpenFile(photoCopy);
+                PumpUntil(() => window.EditStoreInstance != null && window.DocumentReadyForTests && window.HasPreviewResultForTests,
+                    TimeSpan.FromSeconds(25));
+
+                static object Json(string text) => JsonDocument.Parse(text).RootElement;
+                window.ApplyAgentMutation("setup-mask",
+                    new Dictionary<string, object?> { ["local.masks"] = Json("""[{"id":"sky","kind":"linear"}]""") },
+                    "diff", "ui", true, AgentSessionSourceKind.Assistant, "Seed mask");
+
+                void SetHdr(bool on)
+                {
+                    window.CurrentSettingsForTests.SetHDRMode(on, sourceIsHDR: true, cameraRaw: true);
+                    window.MarkEditedForTests();
+                    Assert.True(window.SaveEditsForTests());
+                }
+                double Amount() => Assert.Single(window.CurrentSettingsForTests.LocalMasks.Layers).Amount;
+                FrameworkElement Part(string id) => LogicalDescendants(window.DarkroomAssistantHost).OfType<FrameworkElement>()
+                    .Single(e => AutomationProperties.GetAutomationId(e) == id);
+                string Card() => Part("assistant.proposalCard") is { Visibility: Visibility.Visible } card
+                    ? string.Join("\n", LogicalDescendants(card).OfType<TextBlock>().Select(t => t.Text))
+                    : "";
+                string Notice() => ((TextBlock)Part("assistant.noticeBanner")).Text;
+                void Run(bool preview, Dictionary<string, object?> changes, Action? whilePlanning = null)
+                {
+                    var planned = false;
+                    var run = window.RunDarkroomAssistantAsync("edit", preview, new MockScriptedVlmClient(_ =>
+                    {
+                        if (planned) return new AgentVlmPlannerResponse("Done", new Dictionary<string, object?>(), "diff", Done: true);
+                        planned = true;
+                        if (whilePlanning != null) window.Dispatcher.Invoke(whilePlanning);
+                        return new AgentVlmPlannerResponse("Edit", changes, "diff", Done: true);
+                    }));
+                    PumpUntil(() => run.IsCompleted, TimeSpan.FromSeconds(20));
+                    Assert.True(run.GetAwaiter().GetResult()?.Succeeded, window.LastAssistantErrorForTests);
+                }
+
+                var title = Loc.Text("暗房助手方案已应用");
+                var masksChanged = Loc.Text("修改 1 个蒙版");
+                var refusal = Loc.Text("HDR 模式下无法编辑蒙版，已保留原有蒙版。");
+
+                // 生成提案后切到 HDR：应用时蒙版部分被拒，卡片只列曝光，提示写拒绝原因。
+                Run(true, new() { ["local.masks"] = Json("""[{"id":"sky","amount":40}]"""), ["light.exposure"] = 0.3 });
+                Assert.Contains(masksChanged, Card());
+                SetHdr(true);
+                window.ApplyZeroWriteProposal();
+                Assert.Equal(refusal, Notice());
+                Assert.Contains(title, Card());
+                Assert.Contains("light.exposure", Card());
+                Assert.DoesNotContain(masksChanged, Card());
+                Assert.DoesNotContain("local.masks", Card());
+                Assert.Equal(100, Amount());
+
+                // 提案只有蒙版：什么都没写入，不显示“已应用”。
+                SetHdr(false);
+                Run(true, new() { ["local.masks"] = Json("""[{"id":"sky","amount":40}]""") });
+                SetHdr(true);
+                window.ApplyZeroWriteProposal();
+                Assert.Equal(refusal, Notice());
+                Assert.Equal("", Card());
+                Assert.Equal(100, Amount());
+
+                // 不经试看直接写入时同样如此。
+                SetHdr(false);
+                Run(false, new() { ["local.masks"] = Json("""[{"id":"sky","amount":40}]"""), ["light.contrast"] = 5.0 }, () => SetHdr(true));
+                Assert.Equal(refusal, Notice());
+                Assert.Contains("light.contrast", Card());
+                Assert.DoesNotContain(masksChanged, Card());
+                Assert.DoesNotContain("local.masks", Card());
+                Assert.Equal(100, Amount());
+
+                // 没被拒时照常全部列出。
+                SetHdr(false);
+                Run(false, new() { ["local.masks"] = Json("""[{"id":"sky","amount":60}]"""), ["light.contrast"] = 3.0 });
+                Assert.Equal("", Notice());
+                Assert.Contains(title, Card());
+                Assert.Contains(masksChanged, Card());
+                Assert.Contains("light.contrast", Card());
+                Assert.Equal(60, Amount());
+
+                // 助手没有改动：上一次的撤销步不能让卡片又说“已应用”。
+                Run(false, new() { ["light.exposure"] = 0.0 });
+                Assert.Equal(Loc.Text("未产生参数变化"), Notice());
+                Assert.Equal("", Card());
             }
             finally
             {

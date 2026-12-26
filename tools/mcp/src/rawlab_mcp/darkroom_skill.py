@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 
 SKILL_PROFILES: tuple[str, ...] = (
@@ -88,7 +88,9 @@ _V25_OUTPUT_CONTRACT = (
     "tone.{black_point,white_point}, color.{white_balance.*,vibrance,saturation,hsl.*,calibration.*,grading.{shadows,midtones,highlights,global,blending,balance},point_color,selective_color,bw.enabled,bw.mixer}, "
     "effects.{clarity,dehaze,texture,vignette.*,grain.*,halation.*,bloom.*}, "
     "detail.{sharpening,sharpening.luminance_v2,sharpening.radius,sharpening.detail,sharpening.masking,denoise.*}, "
-    "geometry.{straighten_degrees,crop.x,crop.y,crop.width,crop.height,perspective.horizontal,perspective.vertical,quarter_turns,flip_horizontal,flip_vertical,lens.defringe_*}. "
+    "geometry.{straighten_degrees,crop.x,crop.y,crop.width,crop.height,perspective.horizontal,perspective.vertical,quarter_turns,flip_horizontal,flip_vertical,lens.defringe_*}.\n"
+    "LOCAL MASKS RULE: current_ui_state lists the masks as local.masks; edit them only through mask_stack, never in changes. mask_stack is a differential list of layer changes — unnamed layers, components, sliders, and curves stay untouched, unknown or omitted ids add a new layer at the end, and deleting requires {'id':'...','remove':true}. "
+    "Examples — change: [{'id':'mask-1','adjustments':{'light.exposure':-0.4}}]; add: [{'id':'sky','kind':'linear_gradient','adjustments':{'light.exposure':-0.5}}]; remove: [{'id':'mask-1','remove':true}].\n"
     "Do not emit raw prose outside JSON."
 )
 
@@ -248,18 +250,26 @@ def settle_image_masks(
     current_ui: dict[str, Any],
     next_ui: dict[str, Any],
     mask_stack: list[dict[str, Any]] | None,
+    read_state: Callable[[], dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None, list[str]]:
-    """After an edit that involves an image mask, report what the window refused and go on from the masks it now holds.
-
-    The user may have added the image mask during the session, so the window's reply counts too. Any other edit comes back unchanged.
-    """
+    """After an edit that touches masks or returns mask_edit, sync local.masks from the window reply and report refusals."""
     state_ui = apply_resp.get("state_ui")
+    mask_edit = apply_resp.get("mask_edit")
+    if isinstance(mask_edit, dict) and mask_edit.get("reason") == "changed_since_read":
+        # The window accepts edits of these layers again only after a new get_state.
+        state_ui = read_state().get("state_ui")
     held = state_ui.get("local.masks") if isinstance(state_ui, dict) else None
-    if not mentions_raster([current_ui.get("local.masks"), next_ui.get("local.masks"), mask_stack, held]):
+    has_mask_part = isinstance(mask_edit, dict) or mentions_raster([current_ui.get("local.masks"), next_ui.get("local.masks"), mask_stack, held])
+    if not has_mask_part:
         return next_ui, mask_stack, []
     refused = [str(fid) for fid in apply_resp.get("clamped_fields") or []]
+    if isinstance(mask_edit, dict) and mask_edit.get("status") == "refused" and "local.masks" not in refused:
+        refused.append("local.masks")
     if isinstance(state_ui, dict):
         next_ui = {key: value for key, value in next_ui.items() if key != "local.masks"} | ({"local.masks": held} if held else {})
+        if isinstance(mask_edit, dict) and mask_stack is not None:
+            # The edit only lists changes; the finished masks are the ones the window reports back.
+            mask_stack = held.get("layers", []) if isinstance(held, dict) else list(held or [])
     return next_ui, None if "local.masks" in refused else mask_stack, refused
 
 
@@ -340,3 +350,8 @@ def resolve_diff_numeric_target(field_id: str, current_val: float, input_val: fl
         if current_val >= 50.0 and 10.0 <= input_val <= 99.5 and (current_val + input_val) > 100.5:
             return input_val
     return current_val + input_val
+
+
+def wrap_quarter_turns(field_id: str, target: float) -> float:
+    """Quarter turns go round: one more after 3 is 0, one less than 0 is 3. Other fields stay as they are."""
+    return float(round(target) % 4) if field_id == "geometry.quarter_turns" else target

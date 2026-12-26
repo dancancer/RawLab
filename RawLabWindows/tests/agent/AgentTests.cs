@@ -569,7 +569,8 @@ public sealed class AgentTests
     }
 
     [Fact]
-    [Trait("Category", "Model")]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
     public async Task DarkroomReplayFixture_AllFiveCasesMatchContractAndGuardrails()
     {
         var repoRoot = FindRepoRoot();
@@ -642,7 +643,7 @@ public sealed class AgentTests
 
                     var curUi = AgentV25ParameterMapper.SnapshotUIState(env.CurrentSettings, env.CurrentFilmId);
                     var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-                        changes, mode, curUi, isHdrEditing: false, allowLocalMasks: true);
+                        changes, mode, curUi, isHdrEditing: false);
                     clampedOrScrubbed.AddRange(report.ClampedFields);
                     clampedOrScrubbed.AddRange(report.ScrubbedFields);
 
@@ -795,7 +796,8 @@ public sealed class AgentTests
     }
 
     [Fact]
-    [Trait("Category", "Model")]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
     public void V25AdvancedMapperRoundTripsAndScrubsInvalidEnums()
     {
         var settings = new Adjustments();

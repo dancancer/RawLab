@@ -435,7 +435,7 @@ void DenoiseCache::prune(uint64_t byteLimit, const std::set<std::string>& protec
     const auto root = std::filesystem::u8path(directory_);
     if (!std::filesystem::is_directory(root, error)) return;
     for (const auto& entry : std::filesystem::directory_iterator(root, std::filesystem::directory_options::skip_permission_denied)) {
-        const auto name = entry.path().filename().string();
+        const auto name = entry.path().filename().u8string();
         if (name.size() < 73 || !validKey(name.substr(0,64)) ||
             (name.substr(64) != ".rawcache" && name.substr(64) != ".rgbcache" && name.substr(64) != ".scenecache") ||
             entry.is_symlink() || !entry.is_regular_file()) continue;

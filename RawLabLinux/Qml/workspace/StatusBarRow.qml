@@ -99,7 +99,8 @@ Rectangle {
             color: root.controller.exporting ? "#f2ce48" : "#b1b1bc"
             font.pixelSize: 11
             elide: Text.ElideRight
-            Layout.maximumWidth: 260
+            // 窗口够宽就把整句话放下；其余各项合起来不到 760
+            Layout.maximumWidth: Math.max(260, root.width - 760)
             verticalAlignment: Text.AlignVCenter
             // 出错原因里常带文件路径，放不下时悬停看全文
             HoverHandler { id: statusHover }

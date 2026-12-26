@@ -52,7 +52,7 @@ public partial class MainWindow
         var pointColorExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.PointColor) &&
             !inspectorController.IsModalMode &&
             !canvasController.Transform.Active;
-        ResultCanvas.PointColorProbeEnabled = ShowsInspector && active && pointColorExpanded && CanUsePointColorProbe;
+        ResultCanvas.PointColorProbeEnabled = ShowsInspector && active && pointColorExpanded && CanUsePointColorProbe && !IsAgentTakeoverLocked;
         if (pointColorExpanded)
         {
             PointColorEditor.Refresh(

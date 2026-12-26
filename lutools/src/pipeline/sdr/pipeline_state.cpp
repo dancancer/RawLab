@@ -171,8 +171,10 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
                 return RenderStatus::Cancelled;
             } catch (const std::bad_alloc&) {
                 return RenderStatus::OutOfMemory;
+            } catch (const std::exception& e) {
+                fieldCaches_->processingErrorDetail = std::string("resolve_recipe_wb: ") + e.what(); return RenderStatus::ProcessingError;
             } catch (...) {
-                return RenderStatus::ProcessingError;
+                fieldCaches_->processingErrorDetail = "resolve_recipe_wb: unknown_exception"; return RenderStatus::ProcessingError;
             }
         }
     }
@@ -474,7 +476,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-        fieldCaches_->gpuErrorDetail.clear();
+        fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
         state_->rawExposureMode = state.exposureMode;
         state_->rawNoiseReduction = state.rawNoiseReduction;
         state_->chromaDenoise = state.chromaDenoise;
@@ -534,8 +536,10 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
+    } catch (const std::exception& e) {
+        fieldCaches_->processingErrorDetail = std::string("apply_edit_state: ") + e.what(); return RenderStatus::ProcessingError;
     } catch (...) {
-        return RenderStatus::ProcessingError;
+        fieldCaches_->processingErrorDetail = "apply_edit_state: unknown_exception"; return RenderStatus::ProcessingError;
     }
 }
 
@@ -552,15 +556,17 @@ RenderStatus Pipeline::applyEditStateHdr(const CanonicalEditState& state) {
         std::lock_guard<std::mutex> lock(stateMutex_);
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-        fieldCaches_->gpuErrorDetail.clear();
+        fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
         state_->committedEditState = std::move(normalized);
         state_->hasCommittedEditState = true;
         ++state_->editStateRevision;
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
+    } catch (const std::exception& e) {
+        fieldCaches_->processingErrorDetail = std::string("apply_edit_state_hdr: ") + e.what(); return RenderStatus::ProcessingError;
     } catch (...) {
-        return RenderStatus::ProcessingError;
+        fieldCaches_->processingErrorDetail = "apply_edit_state_hdr: unknown_exception"; return RenderStatus::ProcessingError;
     }
 }
 
@@ -579,8 +585,10 @@ RenderStatus Pipeline::applyEditStateJson(const char* editStateJson) {
         return applyEditState(parsed, true);
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
+    } catch (const std::exception& e) {
+        fieldCaches_->processingErrorDetail = std::string("apply_edit_state_json: ") + e.what(); return RenderStatus::ProcessingError;
     } catch (...) {
-        return RenderStatus::ProcessingError;
+        fieldCaches_->processingErrorDetail = "apply_edit_state_json: unknown_exception"; return RenderStatus::ProcessingError;
     }
 }
 
@@ -623,7 +631,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
             }
             fieldCaches_->unsupportedReason = UnsupportedReason::None;
             fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-            fieldCaches_->gpuErrorDetail.clear();
+            fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
             state_->committedEditState = std::move(candidate);
             state_->hasCommittedEditState = true;
             ++state_->editStateRevision;
@@ -691,7 +699,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-        fieldCaches_->gpuErrorDetail.clear();
+        fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
         state_->rawExposureMode = candidate.exposureMode;
         state_->rawNoiseReduction = candidate.rawNoiseReduction;
         state_->chromaDenoise = candidate.chromaDenoise;
@@ -741,8 +749,10 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
+    } catch (const std::exception& e) {
+        fieldCaches_->processingErrorDetail = std::string("apply_edit_state_binary: ") + e.what(); return RenderStatus::ProcessingError;
     } catch (...) {
-        return RenderStatus::ProcessingError;
+        fieldCaches_->processingErrorDetail = "apply_edit_state_binary: unknown_exception"; return RenderStatus::ProcessingError;
     }
 }
 

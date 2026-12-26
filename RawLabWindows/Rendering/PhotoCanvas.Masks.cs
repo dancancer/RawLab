@@ -66,6 +66,7 @@ public sealed partial class PhotoCanvas
     private LocalDragKind localDragKind = LocalDragKind.None;
     private bool localDragMoved;
     private Point localDragStartCanvas;
+    private Point localDragCanvas;
     private (double X, double Y) localDragStartSource;
     private LocalMaskLinearParams? localDragInitialLinear;
     private LocalMaskRadialParams? localDragInitialRadial;
@@ -255,7 +256,7 @@ public sealed partial class PhotoCanvas
             return true;
         }
 
-        localDragStartCanvas = point;
+        localDragStartCanvas = localDragCanvas = point;
         if (localEditMode == LocalCanvasEditMode.LocalMasks)
             return BeginLocalMaskDown(point);
 
@@ -403,6 +404,7 @@ public sealed partial class PhotoCanvas
                 DrawLocalOverlay();
             return false;
         }
+        localDragCanvas = point;
         if (!TrackLocalDrag(point))
         {
             DrawLocalOverlay();
@@ -565,6 +567,9 @@ public sealed partial class PhotoCanvas
         if (ReleaseMouseCaptureOverride != null) ReleaseMouseCaptureOverride();
         else if (IsMouseCaptured) ReleaseMouseCapture();
     }
+
+    // 鼠标还没松开就要收尾时，和在当前位置松开一样提交。
+    internal bool FinishLocalDrag() => localDragKind != LocalDragKind.None && HandleLocalUp(localDragCanvas);
 
     // 放弃进行中的拖动。拖动时的预览已经写进设置，由窗口收到通知后还原。
     internal bool CancelLocalDrag()

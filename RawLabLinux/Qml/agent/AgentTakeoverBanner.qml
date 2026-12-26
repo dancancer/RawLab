@@ -58,6 +58,10 @@ Rectangle {
             font.pixelSize: 11
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
+            // 说明原因的整句话放不下时悬停看全文
+            HoverHandler { id: detailHover }
+            ToolTip.visible: detailHover.hovered && truncated
+            ToolTip.text: text
         }
 
         Button {

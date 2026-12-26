@@ -178,6 +178,55 @@ public sealed class DiagnosticSessionStoreTests
         }
     }
 
+    [Fact]
+    public void RecordError_PersistsAndRedactsNativeProcessingErrorDetailInBreadcrumbsAndErrors()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-win-diag-procerr-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new DiagnosticSessionStore(root);
+            store.SetRecordingEnabled(true);
+            var samplePath = string.Join("\\", "C:", "Users", "Alice", "Pictures", "_YVE0004.ARW");
+            var nativeFailure = Native.CreateNativeException(
+                status: 4,
+                x3fDetail: null,
+                processingError: $"raw_unpack_error_count: Data error in compressed file (decoder=unpacked_load_raw(), err_cnt=128) at {samplePath}");
+            var baseCtx = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["extension"] = ".arw",
+                ["x3fMode"] = "Normal",
+                ["gpuMode"] = "0",
+            };
+            store.RecordError("preview", "renderPreview", nativeFailure, baseCtx);
+            store.FlushPendingWrites();
+
+            var pkg = store.BuildReportPackage("test", stopActiveRecording: false);
+            var recentErrors = JsonNode.Parse(pkg.RecentErrorsJson)!.AsObject();
+            var errCtx = recentErrors["events"]![0]!["context"]!.AsObject();
+            Assert.Equal("4", (string?)errCtx["nativeStatus"]);
+            var errDetail = (string?)errCtx["nativeError"];
+            Assert.NotNull(errDetail);
+            Assert.Contains("raw_unpack_error_count", errDetail, StringComparison.Ordinal);
+            Assert.Contains("unpacked_load_raw", errDetail, StringComparison.Ordinal);
+            Assert.DoesNotContain("Alice", errDetail, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("_YVE0004", errDetail, StringComparison.OrdinalIgnoreCase);
+
+            Assert.Contains("raw_unpack_error_count", pkg.BreadcrumbsJsonl, StringComparison.Ordinal);
+            Assert.Contains("unpacked_load_raw", pkg.BreadcrumbsJsonl, StringComparison.Ordinal);
+            Assert.DoesNotContain("Alice", pkg.BreadcrumbsJsonl, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("_YVE0004", pkg.BreadcrumbsJsonl, StringComparison.OrdinalIgnoreCase);
+
+            Assert.Equal("normal", Native.FormatFileDiagnosticFlags(FileAttributes.Archive));
+            Assert.Equal(
+                "Offline,ReparsePoint,RecallOnDataAccess",
+                Native.FormatFileDiagnosticFlags((FileAttributes)(0x1000u | 0x400u | 0x400000u)));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class FakeUploadTransport : IDiagnosticUploadTransport
     {
         public byte[]? CapturedBody { get; private set; }

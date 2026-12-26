@@ -69,9 +69,11 @@ RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* out
         return recordAiError(RenderStatus::Unsupported, error.what());
 #endif
     } catch (const std::exception& error) {
+        fieldCaches_->processingErrorDetail = std::string("unhandled_exception: ") + error.what();
         recordUnhandledX3fException(params, state_->x3fMode, error.what(), fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, error.what());
     } catch (...) {
+        fieldCaches_->processingErrorDetail = "unhandled_unknown_exception";
         recordUnhandledX3fException(params, state_->x3fMode, "Unknown native processing failure", fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, "Unknown native AI failure");
     }
@@ -100,9 +102,11 @@ RenderStatus Pipeline::processToImageData(const RenderParams& params, ImageData&
         return recordAiError(RenderStatus::Unsupported, error.what());
 #endif
     } catch (const std::exception& error) {
+        fieldCaches_->processingErrorDetail = std::string("unhandled_exception: ") + error.what();
         recordUnhandledX3fException(params, state_->x3fMode, error.what(), fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, error.what());
     } catch (...) {
+        fieldCaches_->processingErrorDetail = "unhandled_unknown_exception";
         recordUnhandledX3fException(params, state_->x3fMode, "Unknown native processing failure", fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, "Unknown native AI failure");
     }
@@ -257,7 +261,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                 caches.unsupportedReason = UnsupportedReason::ForceGpu;
                 return RenderStatus::Unsupported;
             }
-            return RenderStatus::ProcessingError;
+            setProcessingErrorIfEmpty(caches, caches.gpuErrorDetail.empty() ? "force_gpu_processing_error" : caches.gpuErrorDetail); return RenderStatus::ProcessingError;
         }
         if (local_.outputTarget == RenderOutputTarget::GpuSurface) {
             return RenderStatus::Unsupported;
@@ -476,7 +480,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
     colorSpace_ = ColorSpace::sRGB;
     RenderStatus status = runCpuStageChain(image_, local_, pass);
-    if (status != RenderStatus::Ok) return status;
+    if (status != RenderStatus::Ok) { if (status == RenderStatus::ProcessingError) setProcessingErrorIfEmpty(caches, "cpu_stage_chain_failed"); return status; }
     if (preHsl_) {
         status = pipeline_.finishGeometry(local_, image_, nativeWidth_, nativeHeight_);
         if (status == RenderStatus::Ok) *preHsl_ = std::move(image_);
@@ -491,7 +495,7 @@ RenderStatus PipelineRenderEngine::finalizeAndWriteOutput(
     bool gpuAppliedOutputSharpening,
     bool gpuWroteDirectBuffer
 ) {
-    return pipeline_.finishOutput(
+    const RenderStatus status = pipeline_.finishOutput(
         local_,
         image_,
         outBuffer_,
@@ -502,6 +506,10 @@ RenderStatus PipelineRenderEngine::finalizeAndWriteOutput(
         gpuAppliedGeometry,
         gpuAppliedOutputSharpening,
         gpuWroteDirectBuffer);
+    if (status == RenderStatus::ProcessingError) {
+        setProcessingErrorIfEmpty(*pipeline_.fieldCaches_, "finish_output_failed");
+    }
+    return status;
 }
 
 RenderStatus Pipeline::processImpl(
