@@ -63,6 +63,11 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var sourceIsHDR = false
     /// 识别何时返回、返回什么由测试决定。
     var detections: [(settings: RawSettings, request: SubjectMaskRequest, finish: CheckedContinuation<LocalMaskRaster, Error>)] = []
+    var objectPackage: ObjectMaskModelPackage?
+    var objectCore: ObjectMaskCore?
+    var objectPictureImage: CGImage?
+    var objectOverlayCalls: [(settings: RawSettings?, layerID: String?, fineEdge: Bool)] = []
+    var onPreviewUpdate: ((RawSettings) -> Void)?
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
@@ -110,6 +115,15 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
         try await withCheckedThrowingContinuation { detections.append((settings, request, $0)) }
     }
 
+    var objectMaskPackage: ObjectMaskModelPackage? { objectPackage }
+    func makeObjectMaskCore(package: ObjectMaskModelPackage?) -> ObjectMaskCore? { objectCore }
+    func loadObjectMaskPicture(settings: RawSettings, request: SubjectMaskRequest, deliver: @escaping (Result<CGImage, Error>) -> Void) {
+        if let img = objectPictureImage { deliver(.success(img)) } else { deliver(.failure(ObjectMaskFailure.failed)) }
+    }
+    func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {
+        objectOverlayCalls.append((settings, layerID, fineEdge))
+    }
+
     func saveCurrentSettings(_ settings: RawSettings) -> Bool {
         guard saveShouldSucceed else { return false }
         savedSettingsHistory.append(settings)
@@ -128,10 +142,12 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
 
     func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
         previewUpdates.append((settings, includeHistogram, quality))
+        onPreviewUpdate?(settings)
     }
 
     func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
         scheduledPreviewUpdates.append((settings, delay, quality))
+        onPreviewUpdate?(settings)
     }
 
     func beginAdjustmentInteraction(settings: RawSettings) -> Bool {
@@ -310,6 +326,7 @@ struct EditorCoordinatorTests {
         testObservableSliceIsolationAndLifetime()
         testLocalMasksAndSpotHealWorkspaces()
         ImageMaskChecks.run()
+        ObjectMaskChecks.run()
         testProcessingVersionPickerAndRawDetailToggle()
         testCameraInputProfileControls()
         testInteractiveSliderSchedulingUsesZeroDelay()

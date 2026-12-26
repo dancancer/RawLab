@@ -56,7 +56,8 @@ extension RawEditorViewModel {
         visible: Bool,
         settings: RawSettings,
         layerID: String? = nil,
-        interactive: Bool = false
+        interactive: Bool = false,
+        maxLongEdge: Int = 1024
     ) {
         guard visible, hasImage, !settings.isHDREditing, !settings.localMaskSettings.isEmpty else {
             stopLocalMaskOverlay()
@@ -66,13 +67,24 @@ extension RawEditorViewModel {
         if interactive, localMaskOverlayDragging {
             // 手指移动比画一张蒙版区域快，每次都取消重来的话，停下之前什么也看不到。
             localMaskOverlayNext = { [weak self] in
-                self?.updateLocalMaskOverlay(visible: true, settings: settings, layerID: layerID, interactive: true)
+                self?.updateLocalMaskOverlay(
+                    visible: true,
+                    settings: settings,
+                    layerID: layerID,
+                    interactive: true,
+                    maxLongEdge: maxLongEdge
+                )
             }
             return
         }
         stopLocalMaskOverlay()
 
-        let longEdge = min(1024, max(384, interactive ? 512 : min(previewLongEdge, 1024)))
+        let longEdge: Int
+        if maxLongEdge > 1024 {
+            longEdge = maxLongEdge
+        } else {
+            longEdge = min(1024, max(384, interactive ? 512 : min(previewLongEdge, 1024)))
+        }
         let key = LocalMaskOverlayCacheKey(
             sourceRevision: sourceRevision,
             localMasks: settings.localMaskSettings,
@@ -169,6 +181,69 @@ extension RawEditorViewModel {
     }
 
     private static let subjectMaskQueue = DispatchQueue(label: "com.rawlab.subject-mask", qos: .userInitiated)
+
+    var objectMaskPackage: ObjectMaskModelPackage? {
+        ObjectMaskModelPackage.shared
+    }
+
+    func makeObjectMaskCore(package: ObjectMaskModelPackage?) -> ObjectMaskCore? {
+        guard ObjectMaskSession.catalogKey != nil else { return nil }
+        return package.map { pkg in ObjectMaskSession { try pkg.directory() } }
+    }
+
+    func loadObjectMaskPicture(
+        settings: RawSettings,
+        request: SubjectMaskRequest,
+        deliver: @escaping (Result<CGImage, Error>) -> Void
+    ) {
+        guard hasImage, let sourceFile else {
+            deliver(.failure(ObjectMaskFailure.failed))
+            return
+        }
+        // Core ML 编码器与裁切 SAM 需要约 700 MB 空闲内存：先释放非必要预览缓存。
+        viewportEngine.reclaimMemory(
+            releaseRaster: true,
+            keepRequest: true,
+            preservePrewarmFrameID: acceptedPreviewFrameID
+        )
+        clearSharpenMaskPreviewCache()
+        clearCaptureSharpeningMaskPreviewCache()
+        clearMasterRecipePreviews()
+        clearReferenceView(evictCache: true)
+
+        let isRaw = sourceKind == .raw
+        let processor = self.processor
+        let lease = AIModelAccessTracker.shared.beginReader()
+        renderQueue.async {
+            defer { lease.end() }
+            deliver(Result {
+                try request.checkCancellation()
+                return try sourceFile.withReadAccess { url in
+                    try processor.maskSpaceImage(
+                        url: url,
+                        isRaw: isRaw,
+                        settings: settings,
+                        longEdge: ObjectMaskSession.imageLongEdge,
+                        cancelled: { request.isCancelled }
+                    )
+                }
+            })
+        }
+    }
+
+    func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {
+        guard let settings else {
+            updateLocalMaskOverlay(visible: false, settings: .default)
+            return
+        }
+        updateLocalMaskOverlay(
+            visible: true,
+            settings: settings,
+            layerID: layerID,
+            interactive: false,
+            maxLongEdge: fineEdge ? 2048 : 1024
+        )
+    }
 
     @MainActor
     func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster {
