@@ -815,6 +815,7 @@
 "损坏的预设" = "Preajuste dañado";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "El orden no indica precisión. Los espacios de color, rangos y bases de imagen no identificados siguen siendo hipótesis.";
 "接口地址" = "URL del punto final";
+"接着修" = "Continuar";
 "接管前基准" = "Antes de la edición del agente";
 "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。" = "Los controles y la exportación se bloquearán manteniendo zoom, comparación A/B y visores. Se creará una instantánea base y podrás detenerlo en cualquier momento.";
 "控制点 %d" = "Punto %d";
@@ -1064,6 +1065,7 @@
 "松鸦中暂无照片文件夹" = "No hay carpetas de fotos en Pinejay";
 "松鸦原图缓存" = "Caché de originales de Pinejay";
 "松鸦图库" = "Biblioteca Pinejay";
+"松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay ya ha editado esta foto automáticamente. ¿Seguir desde ahí?";
 "松鸦登录已失效" = "Sesión de Pinejay caducada";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Tu sesión de Pinejay ha caducado. Vuelve a conectar desde Ajustes o la barra lateral.";
 "当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "La biblioteca de Pinejay conectada cambió; se detuvieron las solicitudes de la biblioteca anterior.";
@@ -1452,6 +1454,7 @@
 "自动 HDR" = "HDR automático";
 "自动 · %@" = "Automático · %@";
 "自动下载并在退出时安装" = "Descargar automáticamente e instalar al salir";
+"自动修图里有几项这个版本的 RawLab 认不出，画面可能和松鸦里不完全一样。这几项已经原样保留。" = "Esta versión de RawLab no reconoce algunos ajustes automáticos, así que la foto puede verse algo distinta que en Pinejay. Esos ajustes se conservan tal cual.";
 "自动匹配" = "Automático";
 "自动匹配原厂印片" = "Papel original automático";
 "自动安装默认关闭。安装前会保存已提交的编辑，并等待草稿和任务处理完成。" = "La instalación automática está desactivada de forma predeterminada. Antes de instalar, se guardan las ediciones confirmadas y se espera a que terminen los borradores y las tareas.";
@@ -1648,6 +1651,7 @@
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Estos cambios aún no se han aplicado. Aplícalos y sal, descártalos o sigue editando.";
 "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "Esta edición contiene datos no reconocidos por esta versión y se abrió en modo de solo lectura para no sobrescribir el registro original.";
 "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "Esta edición fue creada por una versión más reciente de RawLab con funciones obligatorias no compatibles aquí y se abrió en solo lectura.";
+"这份自动修图里有这个版本的 RawLab 不支持的内容，没法接着修，照片保持原样。" = "Esta edición automática contiene algo que esta versión de RawLab no admite, así que no se puede continuar. La foto no ha cambiado.";
 "这台 Mac 不支持选择主体。" = "Este Mac no admite la selección de sujeto.";
 "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。" = "Esta foto cambió en disco y Pinejay aún no la ha reindexado. Inténtalo de nuevo en unos momentos.";
 "这张照片没有可供下载的原文件。" = "No hay ningún archivo original descargable para esta foto.";

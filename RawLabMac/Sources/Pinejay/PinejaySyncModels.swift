@@ -163,6 +163,8 @@ struct PinejayFileEditResponse: Equatable, Sendable {
     let updatedAt: String?
     let snapshotsCount: Int
     let previous: PinejayPreviousEdit?
+    /// 松鸦自动修图的参数；没有自动修过，或者用户选了保留原样时为空。
+    let autoRecipeJSON: String?
 
     func asRemoteRecord(resolvedFingerprint: String) -> PinejayRemoteEditRecord {
         PinejayRemoteEditRecord(
@@ -271,6 +273,7 @@ struct PinejaySyncNoticeBanner: Equatable, Sendable {
         case conflictKeptLocal
         case conflictAdoptedRemote
         case readOnlyUnsupported
+        case autoRecipe
     }
     let id = UUID()
     let fingerprint: String
@@ -335,7 +338,7 @@ enum PinejayEditCodec {
         }
     }
 
-    private static func hasRequiredUnsupportedMarker(in data: Data?) -> Bool {
+    static func hasRequiredUnsupportedMarker(in data: Data?) -> Bool {
         guard let data,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return false

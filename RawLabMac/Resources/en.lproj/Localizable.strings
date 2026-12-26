@@ -815,6 +815,7 @@
 "损坏的预设" = "Damaged preset";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "Order does not indicate accuracy. Unidentified color spaces, ranges, and base images remain hypotheses.";
 "接口地址" = "Endpoint URL";
+"接着修" = "Continue";
 "接管前基准" = "Before agent edit";
 "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。" = "Sliders and export will lock during takeover while pan/zoom, A/B compare, and Scopes remain active. A baseline snapshot is created automatically and you can click Stop Takeover anytime.";
 "控制点 %d" = "Point %d";
@@ -1064,6 +1065,7 @@
 "松鸦中暂无照片文件夹" = "No photo folders in Pinejay";
 "松鸦原图缓存" = "Pinejay Original Cache";
 "松鸦图库" = "Pinejay Library";
+"松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay has already auto-edited this photo. Continue from there?";
 "松鸦登录已失效" = "Pinejay Session Expired";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Your Pinejay session has expired. Please reconnect in Settings or the sidebar.";
 "当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "The connected Pinejay library changed; stopped sending requests for the previous library.";
@@ -1452,6 +1454,7 @@
 "自动 HDR" = "Automatic HDR";
 "自动 · %@" = "Auto · %@";
 "自动下载并在退出时安装" = "Automatically download and install on quit";
+"自动修图里有几项这个版本的 RawLab 认不出，画面可能和松鸦里不完全一样。这几项已经原样保留。" = "Some auto-edit settings aren’t recognized by this version of RawLab, so the photo may not look exactly as it does in Pinejay. Those settings are kept as they are.";
 "自动匹配" = "Auto Match";
 "自动匹配原厂印片" = "Auto Stock Print";
 "自动安装默认关闭。安装前会保存已提交的编辑，并等待草稿和任务处理完成。" = "Automatic installation is off by default. Before installing, committed edits are saved and the app waits for drafts and tasks to finish.";
@@ -1648,6 +1651,7 @@
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
 "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "This edit contains data unrecognized by this version and was opened read-only so the original record is not overwritten.";
 "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "This edit was created by a newer version of RawLab with required features not supported here, and was opened read-only.";
+"这份自动修图里有这个版本的 RawLab 不支持的内容，没法接着修，照片保持原样。" = "This auto edit contains something this version of RawLab doesn’t support, so it can’t be continued. The photo is unchanged.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
 "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。" = "This photo changed on disk and Pinejay has not re-indexed it yet. Please try again shortly.";
 "这张照片没有可供下载的原文件。" = "No downloadable original file is available for this photo.";

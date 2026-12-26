@@ -45,6 +45,8 @@ final class FakePinejay: @unchecked Sendable {
         var renderStatuses: [Int] = []
         /// 收到成品图、核对版本之前先做的事，用来模拟别的电脑抢先改了。
         var beforeRender: (() -> Void)?
+        /// 指纹对应的自动修图参数。
+        var autoRecipes: [String: [String: Any]] = [:]
         /// 相册编号对应的照片，按顺序排。
         var albums: [Int: [Int]] = [:]
         var todoAlbumID: Int?
@@ -198,7 +200,8 @@ extension FakePinejay.Storage {
         case ("GET", "files", 3) where parts[2] == "edit":
             guard let photo = Int(parts[1]).flatMap({ photos[$0] }) else { break }
             var result = record(photo.fingerprint)
-            result.merge(["file_id": photo.id, "photo_id": photo.id, "file_name": photo.name, "previous": NSNull(), "auto_recipe": NSNull()]) { $1 }
+            result.merge(["file_id": photo.id, "photo_id": photo.id, "file_name": photo.name, "previous": NSNull(),
+                          "auto_recipe": autoRecipes[photo.fingerprint].map { $0 as Any } ?? NSNull()]) { $1 }
             return try reply(result)
         case ("POST", "files", 2) where parts[1] == "lookup" && supportsRender:
             var matches: [String: Any] = [:]

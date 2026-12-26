@@ -12,7 +12,21 @@ struct PinejayCanvasBanners: View {
         VStack(spacing: 6) {
             if let prompt = pinejay.pendingPreviousPrompt,
                model.activeRemotePhoto?.fingerprint == prompt.fingerprint {
-                previousPromptBanner(prompt)
+                promptBanner(
+                    "previous", icon: "doc.badge.clock", text: L10n.text("原文件被别的软件改过，要不要沿用之前的修图？"),
+                    acceptTitle: L10n.text("沿用"),
+                    accept: { Task { await pinejay.acceptPendingPreviousEdit(in: model) } },
+                    startFresh: { Task { await pinejay.dismissPendingPreviousEdit() } }
+                )
+            }
+            if let prompt = pinejay.autoRecipePrompt,
+               model.activeRemotePhoto?.fingerprint == prompt.fingerprint {
+                promptBanner(
+                    "autoRecipe", icon: "wand.and.stars", text: L10n.text("松鸦已经自动修过这张，要接着往下修吗？"),
+                    acceptTitle: L10n.text("接着修"),
+                    accept: { pinejay.acceptAutoRecipe(in: model) },
+                    startFresh: { pinejay.declineAutoRecipe() }
+                )
             }
             if let banner = pinejay.noticeBanner,
                model.activeRemotePhoto?.fingerprint == banner.fingerprint {
@@ -24,18 +38,23 @@ struct PinejayCanvasBanners: View {
         }
     }
 
-    private func previousPromptBanner(_ prompt: PinejayPendingPreviousPrompt) -> some View {
+    private func promptBanner(
+        _ identifier: String,
+        icon: String,
+        text: String,
+        acceptTitle: String,
+        accept: @escaping () -> Void,
+        startFresh: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "doc.badge.clock")
+            Image(systemName: icon)
                 .foregroundStyle(.yellow)
-            Text(L10n.text("原文件被别的软件改过，要不要沿用之前的修图？"))
+            Text(text)
                 .font(.callout)
                 .foregroundStyle(.primary)
                 .lineLimit(2)
-            Button {
-                Task { await pinejay.acceptPendingPreviousEdit(in: model) }
-            } label: {
-                Text(L10n.text("沿用"))
+            Button(action: accept) {
+                Text(acceptTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 10)
@@ -43,14 +62,12 @@ struct PinejayCanvasBanners: View {
                     .background(Color.yellow, in: RoundedRectangle(cornerRadius: 5))
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("pinejay.previous.accept")
+            .accessibilityIdentifier("pinejay.\(identifier).accept")
 
-            Button(L10n.text("从原图开始")) {
-                Task { await pinejay.dismissPendingPreviousEdit() }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityIdentifier("pinejay.previous.dismiss")
+            Button(L10n.text("从原图开始"), action: startFresh)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("pinejay.\(identifier).dismiss")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -62,7 +79,7 @@ struct PinejayCanvasBanners: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("pinejay.previous.banner")
+        .accessibilityIdentifier("pinejay.\(identifier).banner")
     }
 
     private func noticeBannerView(_ banner: PinejaySyncNoticeBanner) -> some View {

@@ -44,7 +44,8 @@ extension PinejayClient {
             summary: Self.decodeSummary(obj["summary"]),
             updatedAt: obj["updated_at"] as? String,
             snapshotsCount: obj["snapshots"] as? Int ?? 0,
-            previous: prev
+            previous: prev,
+            autoRecipeJSON: PinejayEditCodec.parseJSONObjectString(obj["auto_recipe"])
         )
     }
 

@@ -24,6 +24,8 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+OpenAndSync.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Renders.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Todo.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+AutoRecipe.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayAutoRecipe.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayLibraryTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncFixTests.swift" \
@@ -31,6 +33,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/workspace/PinejayFakeServer.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayRenderTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayTodoTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejayAutoRecipeTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 # 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对

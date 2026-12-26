@@ -191,7 +191,7 @@ extension PinejayLibraryController {
     }
 
     /// 同步时也用这条规则决定是发编辑还是发“没有编辑”。
-    private static func countsAsEdit(_ record: MacPhotoEditRecord) -> Bool {
+    static func countsAsEdit(_ record: MacPhotoEditRecord) -> Bool {
         MacEditPersistence.editedRevision(
             for: record.state, atPath: record.identity.path, analogAvailable: MacEditPersistence.analogAvailable
         ) != nil

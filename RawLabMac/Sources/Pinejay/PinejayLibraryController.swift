@@ -67,6 +67,8 @@ final class PinejayLibraryController {
     var remoteSnapshotsError: String?
 
     var todo = PinejayTodoState()
+    var autoRecipePrompt: PinejayAutoRecipePrompt?
+    @ObservationIgnored var declinedAutoRecipes: Set<String> = []
 
     // 缓存统计（供设置页显示）
     var cacheStats = PinejayCacheStats(totalBytes: 0, fileCount: 0, protectedBytes: 0, protectedCount: 0)
@@ -298,6 +300,7 @@ final class PinejayLibraryController {
             }
             self.pathRegistry.setActive(libraryID: nil, fingerprint: nil)
             self.pendingPreviousPrompt = nil
+            self.autoRecipePrompt = nil
             self.noticeBanner = nil
             self.remoteSnapshots = []
             Task { await self.originalCache.setActive(libraryID: nil, fingerprint: nil) }
@@ -323,6 +326,8 @@ final class PinejayLibraryController {
     ) {
         let deliver = { [weak self] in
             guard let self else { return }
+            // 用户已经自己动手了，不再问要不要接着自动修图
+            if isEdited, self.autoRecipePrompt?.fingerprint == entry.fingerprint { self.autoRecipePrompt = nil }
             if self.syncStore.isReadOnly(libraryID: entry.libraryID, fingerprint: entry.fingerprint) {
                 return
             }
@@ -755,7 +760,7 @@ final class PinejayLibraryController {
         folders = []; activeFolder = nil; activeDir = ""; folderChildren = []; folderStatusOffline = false
         albums = []; activeAlbum = nil; trips = []; activeTrip = nil
         loadingNav = false; navError = nil; openError = nil
-        pendingPreviousPrompt = nil; noticeBanner = nil; remoteSnapshots = []
+        pendingPreviousPrompt = nil; autoRecipePrompt = nil; noticeBanner = nil; remoteSnapshots = []
         todo = PinejayTodoState()
         if category == .todo { category = .folders }
         clearPhotosFeed()

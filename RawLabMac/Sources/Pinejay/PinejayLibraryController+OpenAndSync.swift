@@ -78,6 +78,7 @@ extension PinejayLibraryController {
             guard activeOpenToken == token, !Task.isCancelled else { return }
             downloading = nil
 
+            autoRecipePrompt = nil
             let (readOnlyReason, prevPrompt, shouldFlushOutbox) = await prepareLocalEditsBeforeOpen(
                 libraryID: libraryID, item: item, file: targetFile, cached: cached, in: model
             )
@@ -214,6 +215,7 @@ extension PinejayLibraryController {
                 stateJSON: nil,
                 unknownSlicesJSON: remoteResp.cleared ? nil : remoteResp.unknownSlicesJSON
             )
+            offerAutoRecipe(remoteResp, libraryID: libraryID, fingerprint: fp, cacheURL: cached.url, in: model)
             return (nil, nil, false)
         }
 
@@ -263,6 +265,7 @@ extension PinejayLibraryController {
         }
         // 不打断正在拖动的滑块、未保存草稿或尚未落盘的异步提交，且绝不推进 appliedBase
         guard !model.hasUnsavedManualDraft, !model.hasPendingEditCommits else { return }
+        autoRecipePrompt = nil
 
         if record.cleared || record.stateJSON == nil {
             syncStore.setReadOnly(libraryID: libraryID, fingerprint: fingerprint, reason: nil)
