@@ -405,7 +405,7 @@ public sealed class AgentRasterMaskTests
     }
 
     [Fact]
-    public async Task AssistantProposalSkipsStaleMasksAndKeepsPreviewMatchingApply()
+    public async Task AssistantProposalKeepsLaterMaskEditsAndPreviewMatchesApply()
     {
         var baseSettings = new Adjustments { LocalMasks = TwoImageLayers() };
         var result = await new DarkroomAgentOrchestrator(
@@ -419,7 +419,7 @@ public sealed class AgentRasterMaskTests
         Assert.True(result.NetDiff.ContainsKey("light.contrast"));
 
         var unchanged = DarkroomAgentOrchestrator.ResolveProposal(result, baseSettings, null);
-        Assert.False(unchanged.SkippedMasks);
+        Assert.Null(unchanged.MaskRefusal);
         Assert.True(unchanged.DiffChanges.ContainsKey("local.masks"));
         Assert.Equal(["subject", "sky", "darker"], unchanged.PreviewSettings.LocalMasks.Layers.Select(l => l.Id));
 
@@ -435,12 +435,11 @@ public sealed class AgentRasterMaskTests
                 adjustments: new LocalMaskAdjustments(ExposureEv: 0.35))
         ]);
 
+        // 方案只加一层：用户后来改过的和新加的图层都原样保留。
         var resolved = DarkroomAgentOrchestrator.ResolveProposal(result, userEdited, null);
-        Assert.True(resolved.MasksChanged);
-        Assert.True(resolved.SkippedMasks);
-        Assert.False(resolved.DiffChanges.ContainsKey("local.masks"));
-        Assert.True(resolved.DiffChanges.ContainsKey("light.contrast"));
-        Assert.Equal(userEdited.LocalMasks, resolved.PreviewSettings.LocalMasks);
+        Assert.Null(resolved.MaskRefusal);
+        Assert.Equal(userEdited.LocalMasks.Layers, resolved.PreviewSettings.LocalMasks.Layers.Take(3));
+        Assert.Equal(["subject", "sky", "user-added", "darker"], resolved.PreviewSettings.LocalMasks.Layers.Select(l => l.Id));
 
         var applied = userEdited.Capture().Restore();
         string? film = null;
@@ -448,6 +447,19 @@ public sealed class AgentRasterMaskTests
             resolved.DiffChanges, applied, ref film, mode: "diff", units: "ui", disambiguateDiffTargets: false);
         Assert.Equal(resolved.PreviewSettings.LocalMasks, applied.LocalMasks);
         Assert.Equal(resolved.PreviewSettings[Parameter.Contrast], applied[Parameter.Contrast], 4);
+
+        // 方案改的正是用户后来改过的图层：蒙版部分不应用，其他调整照常。
+        var touchesSubject = result with
+        {
+            NetDiff = new Dictionary<string, object?>(result.NetDiff)
+            {
+                ["local.masks"] = JsonDocument.Parse("""[{"id":"subject","amount":40}]""").RootElement
+            }
+        };
+        var skipped = DarkroomAgentOrchestrator.ResolveProposal(touchesSubject, userEdited, null);
+        Assert.Equal(Native.AgentMaskEditReason.ChangedSinceRead, skipped.MaskRefusal);
+        Assert.Equal(["light.contrast"], skipped.DiffChanges.Keys);
+        Assert.Equal(userEdited.LocalMasks, skipped.PreviewSettings.LocalMasks);
 
         var liveMasks = TwoImageLayers();
         IReadOnlyDictionary<string, object?>? committedDiff = null;
@@ -461,12 +473,45 @@ public sealed class AgentRasterMaskTests
         });
         var direct = await new DarkroomAgentOrchestrator(directClient, directEnv)
             .RunAsync("darken the sky", AgentVlmProviderConfig.Default, null, zeroWritePreview: false);
+        // 直接写入时交出的是相对计划开始时的改动，由窗口并到照片现在的蒙版上。
         Assert.True(direct.Succeeded);
-        Assert.True(direct.MasksSkippedBecauseChanged);
-        Assert.NotNull(committedDiff);
-        Assert.False(committedDiff!.ContainsKey("local.masks"));
-        Assert.True(committedDiff.ContainsKey("light.contrast"));
-        Assert.Equal(userEdited.LocalMasks, direct.FinalSettings.LocalMasks);
+        Assert.Equal(["light.contrast", "local.masks"], committedDiff!.Keys.Order());
+        var committed = AgentV25ParameterMapper.ResolveMaskEdit(committedDiff, userEdited.LocalMasks, isHdr: false, direct.BaseMasks);
+        Assert.Equal(resolved.PreviewSettings.LocalMasks, committed.Stack);
+    }
+
+    [Fact]
+    public async Task PlanStoppedDuringItsLastRenderGivesNoProposal()
+    {
+        using var stop = new CancellationTokenSource();
+        var renders = 0;
+        var environment = new MutableMaskEnvironment(() => new Adjustments { LocalMasks = TwoImageLayers() }, _ => { }, () => { if (++renders == 2) stop.Cancel(); });
+        var client = new StepSequenceClient([new AgentVlmPlannerResponse("Brighten", new Dictionary<string, object?> { ["light.exposure"] = 0.4 }, Done: true)]);
+        var run = await new DarkroomAgentOrchestrator(client, environment)
+            .RunAsync("brighten", AgentVlmProviderConfig.Default, null, zeroWritePreview: true, cancellationToken: stop.Token);
+        Assert.Equal(2, renders);
+        Assert.False(run.Succeeded);
+        Assert.True(run.CancelledByUser);
+    }
+
+    [Theory]
+    [InlineData("diff", 3, 1, 0)]
+    [InlineData("diff", 0, -1, 3)]
+    [InlineData("diff", 2, 7, 1)]
+    [InlineData("replace", 1, 5, 1)]
+    [InlineData("replace", 1, -1, 3)]
+    public void QuarterTurnsGoRoundInsteadOfBeingClamped(string mode, int current, double turns, int expected)
+    {
+        var settings = new Adjustments { Geometry = new GeometrySettings() with { QuarterTurns = current } };
+        var changes = new Dictionary<string, object?> { ["geometry.quarter_turns"] = turns };
+        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            changes, mode, AgentV25ParameterMapper.SnapshotUIState(settings, null), isHdrEditing: false);
+        Assert.Empty(report.ClampedFields);
+        Assert.Equal(mode == "diff" ? expected - current : expected, Convert.ToDouble(report.SanitizedChanges["geometry.quarter_turns"]));
+
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(changes, settings, ref film, mode: mode, units: "ui");
+        Assert.Equal(expected, settings.Geometry.QuarterTurns);
     }
 
     [Fact]
@@ -589,6 +634,16 @@ public sealed class AgentRasterMaskTests
             _ = DarkroomAgentOrchestrator.ResolveProposal(proposal, sdrLive, null, cache: cache);
         }
         Assert.Equal(1, cache.MaskDecodeCount);
+
+        // 用户改了别的图层才重新合并一次，之后拖滑块仍然不重复解压。
+        sdrLive.LocalMasks = new LocalMaskStackSettings([baseMasks.Layers[0].With(amount: 60), baseMasks.Layers[1]]);
+        for (var i = 0; i < 5; i++)
+        {
+            sdrLive.Set(Parameter.Contrast, 1.0 - i * 0.05);
+            var merged = DarkroomAgentOrchestrator.ResolveProposal(proposal, sdrLive, null, cache: cache).PreviewSettings.LocalMasks;
+            Assert.Equal([60, 100, 100], merged.Layers.Select(l => l.Amount));
+        }
+        Assert.Equal(2, cache.MaskDecodeCount);
     }
 
     [Fact]
@@ -812,16 +867,20 @@ public sealed class AgentRasterMaskTests
 
     private sealed class MutableMaskEnvironment(
         Func<Adjustments> capture,
-        Action<IReadOnlyDictionary<string, object?>> onCommit) : IDarkroomEnvironmentAdapter
+        Action<IReadOnlyDictionary<string, object?>> onCommit,
+        Action? onRender = null) : IDarkroomEnvironmentAdapter
     {
         public Adjustments CaptureCurrentSettings() => capture();
         public string? CaptureCurrentFilmId() => null;
 
         public Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
-            Adjustments candidateSettings, string? candidateFilmId, IReadOnlyList<AgentRegionAnchor> anchors, CancellationToken cancellationToken) =>
-            Task.FromResult((new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, new AgentScopesMetrics(
+            Adjustments candidateSettings, string? candidateFilmId, IReadOnlyList<AgentRegionAnchor> anchors, CancellationToken cancellationToken)
+        {
+            onRender?.Invoke();
+            return Task.FromResult((new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, new AgentScopesMetrics(
                 100, 100, 0.45, 0.1, 0.45, 0.9, 0.8, 0, 0, 0, 0, 20, 40, 1, 1, "balanced",
                 [10, 20, 40, 20, 10], new AgentSkinAnchorMetrics(false, 0, 0, true), [], 5, 20, 50, 20, 5)));
+        }
 
         public Task<bool> CommitSettingsAsync(
             Adjustments targetSettings, string? targetFilmId, IReadOnlyDictionary<string, object?> netDiffChanges,

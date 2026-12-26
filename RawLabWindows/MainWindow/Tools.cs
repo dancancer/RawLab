@@ -907,7 +907,7 @@ public partial class MainWindow
         RefreshHDRControls();
         if (!documentController.Ready) return;
         // 拖动中的快速刷新不会告诉画布换了工具，所以先结束拖动。
-        if (ResultCanvas.LocalEditMode != LocalCanvasMode) ResultCanvas.CancelLocalDrag();
+        if (ResultCanvas.LocalEditMode != EditableLocalCanvasMode) ResultCanvas.CancelLocalDrag();
         documentController.Syncing = true;
         try
         {
@@ -1477,8 +1477,10 @@ public partial class MainWindow
         BusyAnimation.Visibility = SystemParameters.ClientAreaAnimation ? Visibility.Visible : Visibility.Collapsed;
         BusyStill.Visibility = SystemParameters.ClientAreaAnimation ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetItemStatus(BusyIndicator, Loc.Text(RenderBusy ? "正在显影…" : renderFailed ? "预览未更新" : "预览已更新"));
-        RetryButton.Visibility = renderFailed && !schedulerBusy && !exporting ? Visibility.Visible : Visibility.Collapsed;
-        var showStaleBanner = file != null && renderFailed && result != null && !schedulerBusy && !exporting && ShowsPhotoWorkspace;
+        // AI 降噪还在准备（包括结果没就绪时的自动重做）就仍在显影，不能提示失败。
+        var showFailure = renderFailed && !schedulerBusy && !RenderBusy;
+        RetryButton.Visibility = showFailure && !exporting ? Visibility.Visible : Visibility.Collapsed;
+        var showStaleBanner = file != null && showFailure && result != null && !exporting && ShowsPhotoWorkspace;
         CanvasErrorBanner.Visibility = showStaleBanner ? Visibility.Visible : Visibility.Collapsed;
         var isLookDegraded = file != null && !documentController.Settings.IsHDREditing && (!LookAvailable || previewController.LookDegraded);
         LookDegradedBanner.Visibility = isLookDegraded && !exporting && ShowsPhotoWorkspace ? Visibility.Visible : Visibility.Collapsed;
@@ -1488,12 +1490,12 @@ public partial class MainWindow
         CanvasEmptyStatus.Visibility = showEmptyStatus ? Visibility.Visible : Visibility.Collapsed;
         if (showEmptyStatus)
         {
-            if (renderFailed)
+            if (showFailure)
             {
                 CanvasStatusTitle.Text = Loc.Text("预览未更新");
                 CanvasStatusSubtitle.Text = Status.Text;
                 CanvasStatusProgress.Visibility = Visibility.Collapsed;
-                CanvasStatusRetry.Visibility = !schedulerBusy && !exporting ? Visibility.Visible : Visibility.Collapsed;
+                CanvasStatusRetry.Visibility = !exporting ? Visibility.Visible : Visibility.Collapsed;
             }
             else
             {
@@ -1506,7 +1508,7 @@ public partial class MainWindow
         RefreshToolbarOverflow();
         ExportButton.ToolTip = file == null ? Loc.Text("载入照片后可用") : canvasController.Transform.Active ? Loc.Text("草稿未应用，无法导出或复制设置。") :
             !LookAvailable ? Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。") :
-            renderFailed ? Status.Text :
+            showFailure ? Status.Text :
             !documentController.ExactReady || schedulerBusy || previewResize.IsEnabled ? Loc.Text("请等待预览完成后导出。") : Loc.Text("导出");
         ToolTipService.SetShowOnDisabled(ExportButton, true);
         ToolTipService.SetShowOnDisabled(ExportJpeg, true);

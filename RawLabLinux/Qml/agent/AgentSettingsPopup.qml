@@ -299,8 +299,6 @@ Popup {
                             font.family: "monospace"
                             font.pixelSize: 10
                             wrapMode: Text.Wrap
-                            maximumLineCount: 3
-                            elide: Text.ElideRight
                         }
                     }
                 }

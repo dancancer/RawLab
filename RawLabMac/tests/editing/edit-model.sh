@@ -4,6 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_make_temp_dir OUT rawlab-edit-model
 rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
+    "$ROOT/RawLabMac/tests/editing/PreviewNoticeChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/EditModelTests.swift"
 "$OUT/test" "$@"
 
