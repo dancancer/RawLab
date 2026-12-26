@@ -121,6 +121,7 @@ internal fun LocalMasksControls(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("local-masks-controls"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (subjectMask.objectSelect.state.isOpen) { com.rawlab.android.editor.objectmask.ObjectSelectControls(subjectMask.objectSelect, enabled); return }
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -140,7 +141,7 @@ internal fun LocalMasksControls(
             }
         }
 
-        if (subjectMask.state.available) SubjectMaskControls(subjectMask, draft, enabled, comparing)
+        if (subjectMask.state.available || subjectMask.objectSelect.state.available) SubjectMaskControls(subjectMask, draft, enabled, comparing)
 
         if (layers.isEmpty()) {
             Text(

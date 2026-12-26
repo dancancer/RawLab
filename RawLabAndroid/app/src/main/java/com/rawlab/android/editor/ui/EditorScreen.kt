@@ -538,7 +538,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     BackHandler(targetMode) { hslTarget.enabled(false) }
     BackHandler(wbTargetMode) { wbProbe.enabled(false) }
     BackHandler(pointColorTargetMode) { pointColorProbe.setEnabled(false) }
-    BackHandler(subjectMask.state.handlesBack, subjectMask.back)
+    BackHandler(subjectMask.handlesBack, subjectMask::handleBack)
     val cancelAdjustment = onCancelAdjustment
     val cancelRuler: (() -> Unit) -> Unit = { restore ->
         if (liveSourceKey == sourceKey) {
@@ -735,7 +735,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             ) {
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     ToolIcon(AppIcons.Outlined.Undo, R.string.transfer_undo,
-                        (if (toolOpen) state.draft?.canUndo == true else canUndoAdjustment) && state.controlsEnabled,
+                        (if (toolOpen) (state.draft?.canUndo == true || subjectMask.objectSelect.state.canStepBack) else canUndoAdjustment) && state.controlsEnabled,
                         Modifier.testTag("workspace-undo")) {
                         if (toolOpen) onUndoDraft() else onUndoAdjustment()
                     }

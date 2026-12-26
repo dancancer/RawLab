@@ -27,6 +27,8 @@
 }
 -keep class com.rawlab.android.engine.SubjectMaskNative { *; }
 -keep class com.rawlab.android.engine.SubjectMaskNativeResult { <init>(int, int, int, int, java.lang.String, java.lang.String, java.lang.String); }
+-keep class com.rawlab.android.engine.ObjectMaskNative { *; }
+-keep class com.rawlab.android.engine.ObjectMaskNativeResult { <init>(long, int, int, int, int, float[], java.lang.String, java.lang.String, byte[], java.lang.String); }
 -keep class com.rawlab.android.engine.DomainNativeException {
     <init>(int, java.lang.String);
     <fields>;

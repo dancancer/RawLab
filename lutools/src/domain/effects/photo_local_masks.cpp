@@ -1,4 +1,6 @@
+#pragma STDC FP_CONTRACT OFF
 #include "domain/effects/photo_local_masks.h"
+#include "domain/effects/photo_local_masks_brush_cache.h"
 
 #include "base/cpu_executor.h"
 #include "domain/color/photo_point_color.h"
@@ -239,12 +241,6 @@ inline void resolveSubRectParams(
     }
 }
 
-struct PreparedBrushAnchorSlice {
-    std::vector<float> localStorage;
-    const float* data = nullptr;
-    size_t count = 0;
-};
-
 inline bool componentTightBounds(
     const MaskComponent& comp,
     float fullWorkW,
@@ -341,10 +337,10 @@ inline bool computeLayerTightBbox(
 }
 
 float evalComponentWeightCpu(
-    const MaskComponent& comp, float u, float v, float scaleX, float scaleY,
+    const MaskComponent& comp, int ix, int iy, float u, float v, float scaleX, float scaleY,
     const RGB& srgb01, float luma, float hue, float sat, float bright,
     const ImageData* fallbackAnchorImage, const SubRectMap* fallbackRoi,
-    const PreparedBrushAnchorSlice& anchors, size_t& ioPointCursor
+    const PreparedBrushAnchorSlice& anchors, const ResolvedCpuBrushComponent* resolvedBrush
 ) noexcept {
     switch (comp.kind) {
     case MaskComponentKind::LinearGradient: {
@@ -378,124 +374,86 @@ float evalComponentWeightCpu(
         return 0.5f * (1.0f + std::cos(kPi * tMid));
     }
     case MaskComponentKind::Brush: {
-        const float px = u * scaleX;
-        const float py = v * scaleY;
-        float brushAlpha = 0.0f;
-        size_t localCursor = ioPointCursor;
+        if (resolvedBrush == nullptr) return 0.0f;
+        const auto& rb = *resolvedBrush;
+        float brushAlpha = rb.prefix ? rb.prefix->sampleExact(ix, iy) : 0.0f;
+        if (!rb.hasSuffixAt(ix, iy)) return std::clamp(brushAlpha, 0.0f, 1.0f);
+        const float px = u * scaleX, py = v * scaleY;
         auto loadAnchor = [&](size_t idx, const MaskPoint& pt) noexcept -> std::pair<RGB, float> {
             if (anchors.data != nullptr && idx < anchors.count) {
                 const size_t base = idx * 4u;
-                return {RGB(anchors.data[base + 0u], anchors.data[base + 1u], anchors.data[base + 2u]), anchors.data[base + 3u]};
+                return {RGB(anchors.data[base], anchors.data[base + 1u], anchors.data[base + 2u]), anchors.data[base + 3u]};
             }
             if (fallbackAnchorImage != nullptr) {
-                float su = pt.x;
-                float sv = pt.y;
+                float su = pt.x, sv = pt.y;
                 if (fallbackRoi && fallbackRoi->active()) {
-                    const float srcW = static_cast<float>(fallbackRoi->fullWidth);
-                    const float srcH = static_cast<float>(fallbackRoi->fullHeight);
-                    const float rx0 = static_cast<float>(fallbackRoi->sourceX0) / srcW;
-                    const float ry0 = static_cast<float>(fallbackRoi->sourceY0) / srcH;
-                    const float rsx = static_cast<float>(fallbackRoi->sourceSpanX) / srcW;
-                    const float rsy = static_cast<float>(fallbackRoi->sourceSpanY) / srcH;
-                    su = (pt.x - rx0) / std::max(rsx, 1.0e-6f);
-                    sv = (pt.y - ry0) / std::max(rsy, 1.0e-6f);
+                    const float sw = static_cast<float>(fallbackRoi->fullWidth), sh = static_cast<float>(fallbackRoi->fullHeight);
+                    su = (pt.x - static_cast<float>(fallbackRoi->sourceX0) / sw) / std::max(static_cast<float>(fallbackRoi->sourceSpanX) / sw, 1.0e-6f);
+                    sv = (pt.y - static_cast<float>(fallbackRoi->sourceY0) / sh) / std::max(static_cast<float>(fallbackRoi->sourceSpanY) / sh, 1.0e-6f);
                 }
                 const RGB c = bilinearSampleSrgb01(*fallbackAnchorImage, su, sv);
                 return {c, rec709Luma(c)};
             }
             return {srgb01, luma};
         };
-
-        for (const auto& stroke : comp.brush.strokes) {
+        auto falloff = [](float dNorm, float inner) noexcept -> float {
+            if (dNorm >= 1.0f) return 0.0f;
+            if (dNorm <= inner) return 1.0f;
+            const float tF = std::clamp((dNorm - inner) / std::max(1.0f - inner, 1.0e-4f), 0.0f, 1.0f);
+            return 0.5f * (1.0f + std::cos(kPi * tF));
+        };
+        for (const auto& ps : rb.suffix) {
+            if (u < ps.minU || u > ps.maxU || v < ps.minV || v > ps.maxV || ps.source == nullptr) continue;
+            const auto& stroke = *ps.source;
             const size_t ptCount = stroke.points.size();
-            const size_t strokePtStart = localCursor;
-            localCursor += ptCount;
-            if (ptCount == 0u) continue;
-
-            const float radius = std::max(stroke.radius, 1.0e-5f);
-            const float rx = radius / std::max(scaleX, 1.0e-6f) + 1.0e-4f;
-            const float ry = radius / std::max(scaleY, 1.0e-6f) + 1.0e-4f;
-            float minX = stroke.points[0].x, maxX = stroke.points[0].x;
-            float minY = stroke.points[0].y, maxY = stroke.points[0].y;
-            for (size_t i = 1; i < ptCount; ++i) {
-                minX = std::min(minX, stroke.points[i].x);
-                maxX = std::max(maxX, stroke.points[i].x);
-                minY = std::min(minY, stroke.points[i].y);
-                maxY = std::max(maxY, stroke.points[i].y);
-            }
-            if (u < (minX - rx) || u > (maxX + rx) || v < (minY - ry) || v > (maxY + ry)) {
-                continue;
-            }
-
-            const float inner = 1.0f - std::clamp(stroke.feather * 0.01f, 0.0f, 1.0f);
-            const float flowNorm = std::clamp(stroke.flow * 0.01f, 0.0f, 1.0f);
-            const float densityNorm = std::clamp(stroke.density * 0.01f, 0.0f, 1.0f);
             float strokeMax = 0.0f;
-
             if (ptCount == 1u) {
-                const float ax = stroke.points[0].x * scaleX;
-                const float ay = stroke.points[0].y * scaleY;
-                const float dNorm = std::sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay)) / radius;
+                const float ax = stroke.points[0].x * scaleX, ay = stroke.points[0].y * scaleY;
+                const float dNorm = std::sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay)) / ps.radius;
                 if (dNorm < 1.0f) {
-                    const float wSpat = (dNorm <= inner)
-                        ? 1.0f
-                        : 0.5f * (1.0f + std::cos(kPi * std::clamp((dNorm - inner) / std::max(1.0f - inner, 1.0e-4f), 0.0f, 1.0f)));
+                    const float wSpat = falloff(dNorm, ps.inner);
                     float wEdge = 1.0f;
-                    if (stroke.autoMask) {
-                        const auto [anc, ancL] = loadAnchor(strokePtStart, stroke.points[0]);
-                        const float dr = srgb01.r - anc.r;
-                        const float dg = srgb01.g - anc.g;
-                        const float db = srgb01.b - anc.b;
-                        const float dL = luma - ancL;
-                        const float dea2 = 0.5f * (dr * dr + dg * dg + db * db) + 0.5f * dL * dL;
-                        wEdge = std::exp(-dea2 / (2.0f * 0.14f * 0.14f));
+                    if (ps.autoMask) {
+                        const auto [anc, ancL] = loadAnchor(ps.pointStartOffset, stroke.points[0]);
+                        const float dr = srgb01.r - anc.r, dg = srgb01.g - anc.g, db = srgb01.b - anc.b, dL = luma - ancL;
+                        wEdge = std::exp(-(0.5f * (dr * dr + dg * dg + db * db) + 0.5f * dL * dL) / (2.0f * 0.14f * 0.14f));
                     }
                     strokeMax = wSpat * wEdge;
                 }
+            } else if (!ps.autoMask) {
+                const float cutoffD2 = ps.radius * ps.radius * 1.0001f;
+                float minD2 = std::numeric_limits<float>::infinity();
+                for (const auto& seg : ps.segments) {
+                    if (px < seg.minPx || px > seg.maxPx || py < seg.minPy || py > seg.maxPy) continue;
+                    const float d2 = evalBrushSegmentDist2Exact(px, py, seg);
+                    if (d2 < minD2) minD2 = d2;
+                }
+                if (minD2 < cutoffD2) {
+                    const float dNorm = std::sqrt(minD2) / ps.radius;
+                    if (dNorm < 1.0f) strokeMax = falloff(dNorm, ps.inner);
+                }
             } else {
-                for (size_t pi = 0; pi + 1u < ptCount; ++pi) {
-                    const float ax = stroke.points[pi].x * scaleX;
-                    const float ay = stroke.points[pi].y * scaleY;
-                    const float bx = stroke.points[pi + 1u].x * scaleX;
-                    const float by = stroke.points[pi + 1u].y * scaleY;
-                    const float abx = bx - ax;
-                    const float aby = by - ay;
-                    const float ab2 = abx * abx + aby * aby;
-                    const float tSeg = (ab2 <= 1.0e-12f)
-                        ? 0.0f
-                        : std::clamp(((px - ax) * abx + (py - ay) * aby) / ab2, 0.0f, 1.0f);
-                    const float qx = ax + tSeg * abx;
-                    const float qy = ay + tSeg * aby;
-                    const float dNorm = std::sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy)) / radius;
+                for (size_t pi = 0; pi < ps.segments.size(); ++pi) {
+                    const auto& seg = ps.segments[pi];
+                    if (px < seg.minPx || px > seg.maxPx || py < seg.minPy || py > seg.maxPy) continue;
+                    const float tSeg = (seg.ab2 <= 1.0e-12f) ? 0.0f : std::clamp(((px - seg.ax) * seg.abx + (py - seg.ay) * seg.aby) / seg.ab2, 0.0f, 1.0f);
+                    const float qx = seg.ax + tSeg * seg.abx, qy = seg.ay + tSeg * seg.aby;
+                    const float dNorm = std::sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy)) / ps.radius;
                     if (dNorm < 1.0f) {
-                        const float wSpat = (dNorm <= inner)
-                            ? 1.0f
-                            : 0.5f * (1.0f + std::cos(kPi * std::clamp((dNorm - inner) / std::max(1.0f - inner, 1.0e-4f), 0.0f, 1.0f)));
-                        float wEdge = 1.0f;
-                        if (stroke.autoMask) {
-                            const auto [a0, l0] = loadAnchor(strokePtStart + pi, stroke.points[pi]);
-                            const auto [a1, l1] = loadAnchor(strokePtStart + pi + 1u, stroke.points[pi + 1u]);
-                            const RGB anc = rgbLerp(a0, a1, tSeg);
-                            const float ancL = l0 * (1.0f - tSeg) + l1 * tSeg;
-                            const float dr = srgb01.r - anc.r;
-                            const float dg = srgb01.g - anc.g;
-                            const float db = srgb01.b - anc.b;
-                            const float dL = luma - ancL;
-                            const float dea2 = 0.5f * (dr * dr + dg * dg + db * db) + 0.5f * dL * dL;
-                            wEdge = std::exp(-dea2 / (2.0f * 0.14f * 0.14f));
-                        }
+                        const float wSpat = falloff(dNorm, ps.inner);
+                        const auto [a0, l0] = loadAnchor(ps.pointStartOffset + pi, stroke.points[pi]);
+                        const auto [a1, l1] = loadAnchor(ps.pointStartOffset + pi + 1u, stroke.points[pi + 1u]);
+                        const RGB anc = rgbLerp(a0, a1, tSeg);
+                        const float ancL = l0 * (1.0f - tSeg) + l1 * tSeg;
+                        const float dr = srgb01.r - anc.r, dg = srgb01.g - anc.g, db = srgb01.b - anc.b, dL = luma - ancL;
+                        const float wEdge = std::exp(-(0.5f * (dr * dr + dg * dg + db * db) + 0.5f * dL * dL) / (2.0f * 0.14f * 0.14f));
                         strokeMax = std::max(strokeMax, wSpat * wEdge);
                     }
                 }
             }
-            const float strokeVal = std::min(densityNorm, std::clamp(strokeMax * flowNorm * densityNorm, 0.0f, 1.0f));
-            if (!stroke.erase) {
-                brushAlpha = 1.0f - (1.0f - brushAlpha) * (1.0f - strokeVal);
-            } else {
-                brushAlpha = brushAlpha * (1.0f - strokeVal);
-            }
+            const float strokeVal = std::min(ps.densityNorm, std::clamp(strokeMax * ps.flowNorm * ps.densityNorm, 0.0f, 1.0f));
+            brushAlpha = !ps.erase ? (1.0f - (1.0f - brushAlpha) * (1.0f - strokeVal)) : (brushAlpha * (1.0f - strokeVal));
         }
-        ioPointCursor = localCursor;
         return std::clamp(brushAlpha, 0.0f, 1.0f);
     }
     case MaskComponentKind::LuminanceRange: {
@@ -541,23 +499,28 @@ float evalComponentWeightCpu(
 }
 
 float evalLayerWeightCpu(
-    const LocalMaskLayer& layer, float u, float v, float scaleX, float scaleY,
-    const RGB& baseLinearRgb, const ImageData* fallbackAnchorImage, const SubRectMap* fallbackRoi,
-    const PreparedBrushAnchorSlice& anchors, size_t layerPointOffset
+    const LocalMaskLayer& layer, int ix, int iy, float u, float v, float scaleX, float scaleY,
+    const RGB& baseLinearRgb, bool readsColor, const ImageData* fallbackAnchorImage, const SubRectMap* fallbackRoi,
+    const PreparedBrushAnchorSlice& anchors, const std::vector<ResolvedCpuBrushComponent>& resolvedBrushes
 ) noexcept {
-    const RGB srgb01 = clamp01Rgb(extLinearToSrgb(baseLinearRgb));
-    const float luma = rec709Luma(srgb01);
-    float hue = 0.0f, sat = 0.0f, bright = 0.0f;
-    pointColorRgbToHsb(srgb01.r, srgb01.g, srgb01.b, hue, sat, bright);
+    RGB srgb01(0.0f, 0.0f, 0.0f);
+    float luma = 0.0f, hue = 0.0f, sat = 0.0f, bright = 0.0f;
+    if (readsColor) {
+        srgb01 = clamp01Rgb(extLinearToSrgb(baseLinearRgb));
+        luma = rec709Luma(srgb01);
+        pointColorRgbToHsb(srgb01.r, srgb01.g, srgb01.b, hue, sat, bright);
+    }
 
-    size_t pointCursor = layerPointOffset;
+    size_t brushCursor = 0u;
     float layerAlpha = 0.0f;
     bool hasFirst = false;
     for (const auto& comp : layer.components) {
         if (!comp.enabled || comp.opacity <= 0.0f) continue;
+        const ResolvedCpuBrushComponent* rb = (comp.kind == MaskComponentKind::Brush && brushCursor < resolvedBrushes.size())
+            ? &resolvedBrushes[brushCursor++] : nullptr;
         float rawW = evalComponentWeightCpu(
-            comp, u, v, scaleX, scaleY, srgb01, luma, hue, sat, bright,
-            fallbackAnchorImage, fallbackRoi, anchors, pointCursor);
+            comp, ix, iy, u, v, scaleX, scaleY, srgb01, luma, hue, sat, bright,
+            fallbackAnchorImage, fallbackRoi, anchors, rb);
         if (comp.inverted) {
             rawW = 1.0f - rawW;
         }
@@ -1204,16 +1167,12 @@ void applyLocalMasks(
         return;
     }
 
-    const int width = image.width;
-    const int height = image.height;
+    const int width = image.width, height = image.height;
     const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
-
-    float roiOffsetX = 0.0f, roiOffsetY = 0.0f, roiScaleX = 1.0f, roiScaleY = 1.0f;
-    float fullWorkW = 1.0f, fullWorkH = 1.0f;
+    float roiOffsetX = 0.0f, roiOffsetY = 0.0f, roiScaleX = 1.0f, roiScaleY = 1.0f, fullWorkW = 1.0f, fullWorkH = 1.0f;
     resolveSubRectParams(width, height, roiMap, roiOffsetX, roiOffsetY, roiScaleX, roiScaleY, fullWorkW, fullWorkH);
     const float refDim = std::max(fullWorkW, fullWorkH);
-    const float scaleX = fullWorkW / std::max(refDim, 1.0f);
-    const float scaleY = fullWorkH / std::max(refDim, 1.0f);
+    const float scaleX = fullWorkW / std::max(refDim, 1.0f), scaleY = fullWorkH / std::max(refDim, 1.0f);
 
     bool needAnchors = false;
     for (const auto& layer : options.layers) {
@@ -1221,10 +1180,7 @@ void applyLocalMasks(
         for (const auto& comp : layer.components) {
             if (!comp.enabled || comp.opacity <= 0.0f || comp.kind != MaskComponentKind::Brush) continue;
             for (const auto& st : comp.brush.strokes) {
-                if (st.autoMask && !st.points.empty()) {
-                    needAnchors = true;
-                    break;
-                }
+                if (st.autoMask && !st.points.empty()) { needAnchors = true; break; }
             }
             if (needAnchors) break;
         }
@@ -1302,6 +1258,9 @@ void applyLocalMasks(
         }
 
         if (!adj.hasSpatialOps()) {
+            const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
+            const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
+            const bool readsColor = layerReadsPixelColorCpu(layer);
             forEachRowRange(yStart, yEnd, [&](int y) {
                 const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
                 RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
@@ -1309,7 +1268,7 @@ void applyLocalMasks(
                     const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
                     const RGB baseLin = row[x];
                     const float finalW = evalLayerWeightCpu(
-                        layer, u, v, scaleX, scaleY, baseLin, &image, &roiMap, anchorSlice, thisLayerPointOffset);
+                        layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
                     if (finalW <= 1.0e-6f) continue;
                     const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
                     const RGB extS = extLinearToSrgb(expLin);
@@ -1501,6 +1460,9 @@ void applyLocalMasks(
             });
         }
 
+        const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
+        const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
+        const bool readsColor = layerReadsPixelColorCpu(layer);
         forEachRowRange(yStart, yEnd, [&](int y) {
             const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
             RGB* baseRow = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
@@ -1509,7 +1471,7 @@ void applyLocalMasks(
                 const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
                 const RGB baseLin = baseRow[x];
                 const float finalW = evalLayerWeightCpu(
-                    layer, u, v, scaleX, scaleY, baseLin, &image, &roiMap, anchorSlice, thisLayerPointOffset);
+                    layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
                 if (finalW <= 1.0e-6f) continue;
                 const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
                 const RGB extS = extLinearToSrgb(expLin);
@@ -1610,6 +1572,7 @@ bool evaluateLocalMaskOverlayWeights(
         globalAnchorSlice.count = precomputedAnchors->rgbaLum.size() / 4u;
     }
 
+    const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
     for (size_t idx : selectedIndices) {
         const auto& layer = options.layers[idx];
         if (!layer.maskActive()) continue;
@@ -1617,16 +1580,33 @@ bool evaluateLocalMaskOverlayWeights(
         const PreparedBrushAnchorSlice emptySlice{};
         const PreparedBrushAnchorSlice& slice = usePrecomputed ? globalAnchorSlice : emptySlice;
         const size_t ptOff = usePrecomputed ? activePointOffsets[idx] : 0u;
+        const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, ptOff);
+        const bool readsColor = layerReadsPixelColorCpu(layer);
 
-        forEachRowRange(0, height, [&](int y) {
+        float tightBbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
+        int xStart = 0, yStart = 0, xEnd = width, yEnd = height;
+        if (computeLayerTightBbox(layer, fullWorkW, fullWorkH, tightBbox)) {
+            if (tightBbox[2] < tightBbox[0] || tightBbox[3] < tightBbox[1]) continue;
+            const float fx0 = ((tightBbox[0] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
+            const float fx1 = ((tightBbox[2] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
+            const float fy0 = ((tightBbox[1] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
+            const float fy1 = ((tightBbox[3] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
+            xStart = std::max(0, static_cast<int>(std::floor(fx0)));
+            xEnd = std::min(width, static_cast<int>(std::ceil(fx1)) + 1);
+            yStart = std::max(0, static_cast<int>(std::floor(fy0)));
+            yEnd = std::min(height, static_cast<int>(std::ceil(fy1)) + 1);
+            if (xStart >= xEnd || yStart >= yEnd) continue;
+        }
+
+        forEachRowRange(yStart, yEnd, [&](int y) {
             const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
             const RGB* imgRow = stage4Image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             float* wRow = outWeights.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
-            for (int x = 0; x < width; ++x) {
+            for (int x = xStart; x < xEnd; ++x) {
                 const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
                 const float wLayer = evalLayerWeightCpu(
-                    layer, u, v, scaleX, scaleY, imgRow[x],
-                    &stage4Image, &roiMap, slice, ptOff);
+                    layer, x, y, u, v, scaleX, scaleY, imgRow[x], readsColor,
+                    &stage4Image, &roiMap, slice, resolvedBrushes);
                 if (selectedIndices.size() == 1u) {
                     wRow[x] = wLayer;
                 } else {

@@ -446,6 +446,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     if (colorSpace_ == ColorSpace::SonyNative) return RenderStatus::Unsupported;
     pipeline_.syncSourceIdentityKey(
         pipeline_.computeSourceIdentityKey(local_, colorSpace_, isLinear_));
+    pipeline_.syncPhotoIdentityKey(
+        pipeline_.computePhotoIdentityKey(local_, colorSpace_, isLinear_));
 
     const auto [canvasWidth, canvasHeight] = viewportPreview_ && local_.inputType == RenderInputType::Raw
         ? rawCache.rawNativeSize : std::pair{image_.width, image_.height};

@@ -197,7 +197,7 @@ struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11ComputeShader> chromaGaussHShader, chromaGaussVSubShader, chromaHighPassShader;
     ComPtr<ID3D11ComputeShader> chromaFineUpdateShader, chromaCoarseDsShader, chromaCoarseUsShader;
     ComPtr<ID3D11ComputeShader> chromaCoarseFinalizeShader;
-    ComPtr<ID3D11ComputeShader> localMasksExecuteShader, localMasksSampleAnchorsShader;
+    ComPtr<ID3D11ComputeShader> localMasksExecuteShader, localMasksSampleAnchorsShader, localMasksBuildBrushPrefixShader;
     ComPtr<ID3D11VertexShader> surfaceVs;
     ComPtr<ID3D11PixelShader> surfacePs;
     ComPtr<ID3D11ComputeShader> surfaceStatsCs;
@@ -211,9 +211,10 @@ struct D3D11PhotoRenderer::Impl {
     Buffer dcpData, dcpInvalid, spAux1, spAux2, spField;
     Buffer spotHealDesc, spotHealAux;
     uint64_t spotHealGpuKey = 0;
-    Buffer localMaskDesc, localMaskWork0, localMaskWork1, localMaskAux;
+    Buffer localMaskDesc, localMaskBuildDesc, localMaskPrefix, localMaskWork0, localMaskWork1, localMaskAux;
     uint64_t localMaskDescHash = 0;
     bool localMaskDescNeedsSample = false;
+    GpuBrushPrefixPool localMaskBrushPool{};
     Buffer filterDummy, filterProxyA, filterProxyTmp, filterProxyCore, filterProxyTail, filterGlowCombined;
     Buffer atmoAnalysis, atmoDark, atmoLuma, atmoTmp1, atmoTmp4A, atmoTmp4B;
     Buffer atmoHist, atmoState, atmoPartials, dehazeField, clarityField;
@@ -371,11 +372,12 @@ struct D3D11PhotoRenderer::Impl {
         const FilmOpticsOptions& options, const FilmOpticsField* precomputedField = nullptr,
         const SubRectMap& roiMap = {}, bool unbounded = false);
     void dispatchLocalMask(ID3D11ComputeShader* sh, D3DLocalMaskGpuParams p,
-        const Buffer* srvs[3], const Buffer* uavs[2], uint32_t dispatchCount);
+        const Buffer* srvs[4], const Buffer* uavs[3], uint32_t dispatchCount,
+        uint32_t maxChunkElems = 65535u * 128u);
     static uint32_t localMaskLayerBandHalo(const LocalMaskGpuLayerDispatchMeta& meta) noexcept;
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
         uint32_t w, uint32_t h, uint32_t totalPoints, Buffer*& curPtr,
-        const std::function<Buffer&()>& nextSlotFn);
+        const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf = nullptr);
     void runLocalMasksResident(Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn,
         uint32_t w, uint32_t h, const RenderParams& params);
     void runLocalMasksBanded(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params);

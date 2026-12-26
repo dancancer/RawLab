@@ -19,6 +19,9 @@ void MetalPhotoSession::releaseSourceCache() noexcept {
     sourceHostPtr = nullptr;
     lastSourceZeroCopy = false;
     sourceBufferIsZeroCopy = false;
+    localMaskPrefixBuf = nil;
+    localMaskBuildDescBuf = nil;
+    localMaskBrushPool.clear();
 }
 
 void MetalPhotoSession::releasePreLookResidentOverlap() noexcept {
@@ -33,11 +36,14 @@ void MetalPhotoSession::releasePreLookResidentOverlap() noexcept {
     spotHealAuxBuf = nil;
     spotHealGpuKey = 0;
     localMaskDescBuf = nil;
+    localMaskBuildDescBuf = nil;
+    localMaskPrefixBuf = nil;
     localMaskWork0Buf = nil;
     localMaskWork1Buf = nil;
     localMaskAuxBuf = nil;
     localMaskDescHash = 0;
     localMaskDescNeedsSample = false;
+    localMaskBrushPool.clear();
 }
 
 void MetalPhotoSession::releaseWorkspace() noexcept {
@@ -88,11 +94,14 @@ void MetalPhotoSession::releaseWorkspace() noexcept {
     spotHealAuxBuf = nil;
     spotHealGpuKey = 0;
     localMaskDescBuf = nil;
+    localMaskBuildDescBuf = nil;
+    localMaskPrefixBuf = nil;
     localMaskWork0Buf = nil;
     localMaskWork1Buf = nil;
     localMaskAuxBuf = nil;
     localMaskDescHash = 0;
     localMaskDescNeedsSample = false;
+    localMaskBrushPool.clear();
 }
 
 size_t MetalPhotoSession::sourceCacheBytes() const noexcept {
@@ -114,7 +123,8 @@ size_t MetalPhotoSession::workspaceBytes() const noexcept {
         len(chromaTileNoiseBuf) + len(chromaProfileBuf) +
         len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf) +
         len(spotHealDescBuf) + len(spotHealAuxBuf) +
-        len(localMaskDescBuf) + len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
+        len(localMaskDescBuf) + len(localMaskBuildDescBuf) + len(localMaskPrefixBuf) +
+        len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
 }
 
 namespace {
@@ -261,6 +271,8 @@ bool ensureResidentEncoder(PhotoRenderState& state) {
 }
 
 void abortResidentEncoder(PhotoRenderState& state) {
+    // 命令缓冲未提交就被丢弃：前缀构建和扩容拷贝都没有执行，整池作废。
+    if (state.activeCmd && state.session) state.session->localMaskBrushPool.clear();
     if (state.activeEnc) {
         [state.activeEnc endEncoding];
         state.activeEnc = nil;
@@ -278,7 +290,11 @@ bool flushResidentCommand(PhotoRenderState& state, bool checkDcp) {
     state.activeCmd = nil;
     [cmd commit];
     [cmd waitUntilCompleted];
-    if (state.session) ++state.session->commandBuffers;
+    if (state.session) {
+        ++state.session->commandBuffers;
+        if (cmd.status == MTLCommandBufferStatusCompleted) state.session->localMaskBrushPool.confirmFrame();
+        else state.session->localMaskBrushPool.clear();
+    }
     if (cmd.status != MTLCommandBufferStatusCompleted ||
         (checkDcp && state.useDcp && *static_cast<const uint32_t*>(state.invalid.contents) != 0)) {
         const char* detail = cmd.error ? cmd.error.localizedDescription.UTF8String : nullptr;

@@ -144,7 +144,8 @@ void AgentController::setExternalTakeoverEnabled(bool enabled) {
 }
 
 void AgentController::allowPendingTakeover() {
-    if (owner_ && owner_->localTools_) {
+    // 「选择物体」接管期间留着：画布和按键已经锁住，按过的「完成」等接管结束再写入。
+    if (owner_ && owner_->localTools_ && !owner_->localTools_->objectOpen()) {
         owner_->localTools_->deactivateTools();
     }
     session_.allowPendingTakeover();
@@ -457,7 +458,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
             QStringLiteral("Editor became busy exporting or in crop mode before apply executed")
         );
     }
-    if (owner_->localTools_ && owner_->localTools_->activeTool() != 0) {
+    if (owner_->localTools_ && owner_->localTools_->activeTool() != 0 && !owner_->localTools_->objectOpen()) {
         owner_->localTools_->deactivateTools();
     }
 

@@ -1,6 +1,7 @@
 #include "SubjectMaskController.h"
 #include "../AiDenoise/AiExportPreparer.h"
 #include "../DevelopController.h"
+#include "../ObjectMask/ObjectSelection.h"
 
 #include <QDir>
 
@@ -16,7 +17,10 @@ SubjectMaskServices SubjectMaskServices::production() {
 SubjectMaskController::SubjectMaskController(LocalToolsController* tools, DevelopController* owner)
     : tools_(tools), owner_(owner), state_(SubjectMaskHost{
           [this] { return tools_->subjectPhoto(); },
-          [this] { return tools_->subjectReady() && tools_->layerCount() < static_cast<int>(kLocalMaskMaxLayers); },
+          [this] {
+              return tools_->subjectReady() && !tools_->objectOpen() &&
+                     tools_->layerCount() < static_cast<int>(kLocalMaskMaxLayers);
+          },
           [this] { return tools_->subjectReady() && tools_->subjectHandsFree() && !dialogOpen_; },
           [this](SubjectMaskLevel limit, const SubjectMaskCancel& cancel) { startDetect(limit, cancel); },
           [this](SubjectMaskLevel level, const SubjectMaskCancel& cancel) { startDownload(level, cancel); },
@@ -185,7 +189,9 @@ double SubjectMaskController::progress() const noexcept {
 QString SubjectMaskController::noticeText() const {
     switch (state_.notice()) {
         case SubjectMaskNotice::None: break;
-        case SubjectMaskNotice::Outdated: return text("照片设置已变化，请重新选择主体。");
+        case SubjectMaskNotice::Outdated:
+            return text(selectsOnlyObjects(tools_->maskStack()) ? "照片设置已变化，请重新选择物体。"
+                                                                : "照片设置已变化，请重新选择主体。");
         case SubjectMaskNotice::NoSubject: return text("没有找到明显的主体。");
         case SubjectMaskNotice::Unsupported: return text("此设备不支持选择主体。");
         case SubjectMaskNotice::DeviceMissing: return text("所选 AI 显卡不可用，请重新选择。");

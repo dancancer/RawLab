@@ -18,6 +18,7 @@ import com.rawlab.android.editor.SubjectMaskPhase
 import com.rawlab.android.editor.SubjectMaskUiState
 import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
+import com.rawlab.android.editor.objectmask.ObjectSelectGestureSession
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.settings.MaskPoint
@@ -27,7 +28,8 @@ import com.rawlab.android.settings.MaskPoint
  * 「主体」图层不是用户动手加的，屏幕晚一两帧才跟上。这时按下的一笔要从最新的草稿画起，否则写回时会盖掉它。
  */
 internal fun MaskCanvasState.gesture(image: PhotoImageRect, pair: PreviewPair, hitRadiusPx: Float): MaskCanvasGesture =
-    if (subject.state.boxMode && subject.state.phase != SubjectMaskPhase.Detecting) SubjectBoxGestureSession(subject, image, pair, hitRadiusPx)
+    if (subject.objectSelect.state.isOpen) ObjectSelectGestureSession(subject.objectSelect, image, pair, hitRadiusPx)
+    else if (subject.state.boxMode && subject.state.phase != SubjectMaskPhase.Detecting) SubjectBoxGestureSession(subject, image, pair, hitRadiusPx)
     else MaskCanvasGestureSession(copy(draft = subject.latestDraft() ?: draft), image, pair, hitRadiusPx)
 
 /** 框记在蒙版坐标里，这里换成屏幕位置，或者反过来。 */

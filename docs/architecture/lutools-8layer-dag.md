@@ -239,6 +239,9 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/common/photo_gamut_shader.h` | `lutools/src/backends/gpu/common/photo_gamut_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_gpu.h` | `lutools/src/backends/gpu/common/photo_gpu.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_local_masks_shader.h` | `lutools/src/backends/gpu/common/photo_local_masks_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.h` | `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.h` | Layer 5 (`backends`) | Shared GPU brush prefix arena allocator and bounded dispatch planner |
+| `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp` | `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp` | Layer 5 (`backends`) | Shared GPU brush prefix arena allocator and bounded dispatch planner |
+| `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_shader.h` | `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_shader.h` | Layer 5 (`backends`) | Shared GPU brush prefix builder shader source for Metal, GLES, and D3D11 |
 | `lutools/src/backends/gpu/common/photo_log_shader.h` | `lutools/src/backends/gpu/common/photo_log_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
@@ -493,6 +496,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/photo_film_optics.cpp` | `lutools/src/domain/effects/photo_film_optics.cpp` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
 | `lutools/src/domain/effects/photo_film_optics.h` | `lutools/src/domain/effects/photo_film_optics.h` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
 | `lutools/src/domain/effects/photo_local_masks.cpp` | `lutools/src/domain/effects/photo_local_masks.cpp` | Layer 4 (`domain`) | Local brush/gradient mask operator (Sink 4 uses domain/tone math) |
+| `lutools/src/domain/effects/photo_local_masks_brush_cache.h` | `lutools/src/domain/effects/photo_local_masks_brush_cache.h` | Layer 4 (`domain`) | Local mask CPU brush prefix LRU cache and stroke geometry precomputation |
+| `lutools/src/domain/effects/photo_local_masks_brush_cache.cpp` | `lutools/src/domain/effects/photo_local_masks_brush_cache.cpp` | Layer 4 (`domain`) | Local mask CPU brush prefix LRU cache and stroke geometry precomputation |
 | `lutools/src/domain/effects/photo_local_masks.h` | `lutools/src/domain/effects/photo_local_masks.h` | Layer 4 (`domain`) | Local brush/gradient mask operator |
 | `lutools/src/domain/effects/photo_sharpen_v2.cpp` | `lutools/src/domain/effects/photo_sharpen_v2.cpp` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |
 | `lutools/src/domain/effects/photo_sharpen_v2.h` | `lutools/src/domain/effects/photo_sharpen_v2.h` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Person
+import com.rawlab.android.ui.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,9 +52,12 @@ import com.rawlab.android.editor.SubjectMaskDownload
 import com.rawlab.android.editor.SubjectMaskNotice
 import com.rawlab.android.editor.SubjectMaskPhase
 import com.rawlab.android.editor.SubjectMaskUiState
+import com.rawlab.android.editor.objectmask.ObjectSelectActions
+import com.rawlab.android.editor.objectmask.objectNoticeText
 import com.rawlab.android.engine.AiModelFailure
 import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.engine.SubjectLevel
+import com.rawlab.android.settings.selectsOnlyObjects
 
 data class SubjectMaskActions(
     val state: SubjectMaskUiState = SubjectMaskUiState(),
@@ -67,7 +71,11 @@ data class SubjectMaskActions(
     val back: () -> Unit = {},
     val setWindowReady: (Boolean) -> Unit = {},
     val latestDraft: () -> AdjustmentDraft? = { null },
-)
+    val objectSelect: ObjectSelectActions = ObjectSelectActions(),
+) {
+    val handlesBack: Boolean get() = objectSelect.state.handlesBack || state.handlesBack
+    fun handleBack() = if (objectSelect.state.handlesBack) objectSelect.back() else back()
+}
 
 private val SubjectLevel.label: Int
     get() = when (this) {
@@ -114,6 +122,16 @@ internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentD
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.subject_select))
                 }
+                if (subject.objectSelect.state.available) FilledTonalButton(
+                    onClick = subject.objectSelect.open,
+                    enabled = enabled && subject.objectSelect.state.canOpen(draft, comparing, detecting),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("object.select"),
+                ) {
+                    Icon(AppIcons.Outlined.CenterFocusStrong, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.object_select))
+                }
                 FilterChip(
                     selected = state.boxMode,
                     onClick = { subject.setBoxMode(!state.boxMode) },
@@ -141,8 +159,11 @@ internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentD
         }
         val notices = listOfNotNull(
             state.notice?.let { noticeText(it) },
+            subject.objectSelect.state.closedNotice?.let { objectNoticeText(it) },
             if (state.unsupported) stringResource(R.string.subject_unsupported) else null,
-            if (state.lensChanged && !detecting) stringResource(R.string.subject_lens_changed) else null,
+            if (state.lensChanged && !detecting) stringResource(
+                if (draft.value.localMasks.selectsOnlyObjects) R.string.object_notice_photo_changed else R.string.subject_lens_changed,
+            ) else null,
         )
         for (notice in notices) Text(
             notice,

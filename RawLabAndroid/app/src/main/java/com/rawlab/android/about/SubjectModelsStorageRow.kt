@@ -52,7 +52,7 @@ internal fun SubjectModelsStorageRow(busy: Boolean, inspect: suspend () -> Long,
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
         title = { Text(stringResource(R.string.settings_subject_models_remove)) },
-        text = { Text(stringResource(R.string.settings_subject_models_confirm, size)) },
+        text = { Text(stringResource(R.string.object_model_remove_confirm, ((bytes + 500_000) / 1_000_000).toInt().coerceAtLeast(1))) },
         confirmButton = {
             TextButton(
                 onClick = {

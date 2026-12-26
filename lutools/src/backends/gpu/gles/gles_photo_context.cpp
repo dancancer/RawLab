@@ -267,7 +267,8 @@ GlesPhotoContext::~GlesPhotoContext() {
                 glDeleteBuffers(7, buffers);
                 if (filterBuffers[0]) glDeleteBuffers(6, filterBuffers);
                 if (workBuffers[0]) glDeleteBuffers(10, workBuffers);
-                if (lmBuffers[0]) glDeleteBuffers(4, lmBuffers);
+                if (lmBuffers[0]) glDeleteBuffers(5, lmBuffers);
+                if (lmBuildDescBuf) glDeleteBuffers(1, &lmBuildDescBuf);
                 if (chromaBuffers[0]) glDeleteBuffers(8, chromaBuffers);
                 if (chromaCoarseBufs[0]) glDeleteBuffers(4, chromaCoarseBufs);
                 if (spotHealBuffers[0]) glDeleteBuffers(2, spotHealBuffers);
@@ -507,12 +508,18 @@ void GlesPhotoContext::releaseSourceCache() {
     basicFieldCacheH = 0;
     dehazeCacheKey = 0;
     clarityCacheKey = 0;
-    if (context != EGL_NO_CONTEXT && buffers[1] && capacities[1] > 0) {
+    lmBrushPool.clear();
+    if (context != EGL_NO_CONTEXT && ((buffers[1] && capacities[1] > 0) || (lmBuffers[4] && lmCapacities[4] > 0))) {
         Binding binding(display, surface, context);
         if (binding.bound) {
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers[1]);
-            glBufferData(GL_SHADER_STORAGE_BUFFER, 0, nullptr, GL_DYNAMIC_COPY);
-            capacities[1] = 0;
+            if (buffers[1] && capacities[1] > 0) {
+                glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers[1]);
+                glBufferData(GL_SHADER_STORAGE_BUFFER, 0, nullptr, GL_DYNAMIC_COPY);
+                capacities[1] = 0;
+            }
+            if (lmBuffers[4] && lmCapacities[4] > 0) {
+                shrinkSsbo(lmBuffers[4], lmCapacities[4]);
+            }
             while (glGetError() != GL_NO_ERROR) {}
         }
     }
@@ -530,7 +537,8 @@ void GlesPhotoContext::releaseWorkspace() {
                    anyBufferLive(buffers, capacities, 2, 7) ||
                    anyBufferLive(filterBuffers, filterCapacities, 1, 6) ||
                    anyBufferLive(workBuffers, workCapacities, 0, 10) ||
-                   anyBufferLive(lmBuffers, lmCapacities, 0, 4) ||
+                   anyBufferLive(lmBuffers, lmCapacities, 0, 5) ||
+                   (lmBuildDescBuf != 0 && lmBuildDescCap > 0) ||
                    anyBufferLive(chromaBuffers, chromaCapacities, 0, 8) ||
                    anyBufferLive(chromaCoarseBufs, chromaCoarseCapacities, 0, 4) ||
                    anyBufferLive(spotHealBuffers, spotHealCapacities, 0, 2);
@@ -546,7 +554,9 @@ void GlesPhotoContext::releaseWorkspace() {
         shrinkBufferGroup(buffers, capacities, 2, 7);
         shrinkBufferGroup(filterBuffers, filterCapacities, 1, 6);
         shrinkBufferGroup(workBuffers, workCapacities, 0, 10);
-        shrinkBufferGroup(lmBuffers, lmCapacities, 0, 4);
+        shrinkBufferGroup(lmBuffers, lmCapacities, 0, 5);
+        if (lmBuildDescBuf && lmBuildDescCap > 0) shrinkSsbo(lmBuildDescBuf, lmBuildDescCap);
+        lmBrushPool.clear();
         lmDescHash = 0;
         lmDescNeedsSample = false;
         shrinkBufferGroup(chromaBuffers, chromaCapacities, 0, 8);
@@ -579,6 +589,7 @@ size_t GlesPhotoContext::workspaceBytes() const noexcept {
     for (size_t cap : filterCapacities) total += cap;
     for (size_t cap : workCapacities) total += cap;
     for (size_t cap : lmCapacities) total += cap;
+    total += lmBuildDescCap;
     for (size_t cap : chromaCapacities) total += cap;
     for (size_t cap : chromaCoarseCapacities) total += cap;
     for (size_t cap : spotHealCapacities) total += cap;

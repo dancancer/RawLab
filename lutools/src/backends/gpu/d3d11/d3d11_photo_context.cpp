@@ -156,6 +156,12 @@ void D3D11PhotoRenderer::Impl::ensureLocalMaskShaders() {
     createCbBuffer(sizeof(D3DLocalMaskGpuParams), localMaskConstants);
     compileShaderEntry(device.Get(), localMasksExecuteShader, "RawLab local masks shader", kD3DLocalMaskShader, "localMasksExecute");
     compileShaderEntry(device.Get(), localMasksSampleAnchorsShader, "RawLab local masks anchor shader", kD3DLocalMaskShader, "localMasksSampleAnchors");
+    compileShaderEntry(device.Get(), localMasksBuildBrushPrefixShader, "RawLab local masks prefix shader", kD3DLocalMaskShader, "localMasksBuildBrushPrefix");
+    if (filterDummy.bytes == 0) {
+        const float dummy = 0.0f;
+        allocateTyped(filterDummy, 1, sizeof(float), false);
+        writeBytes(filterDummy, &dummy, sizeof(dummy));
+    }
 }
 
 void D3D11PhotoRenderer::Impl::ensureBasicFieldShader() {
@@ -337,7 +343,8 @@ size_t D3D11PhotoRenderer::Impl::workspaceBytes() const noexcept {
         chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
         chromaTileNoise.bytes + chromaProfile.bytes +
         spotHealDesc.bytes + spotHealAux.bytes +
-        localMaskDesc.bytes + localMaskWork0.bytes + localMaskWork1.bytes + localMaskAux.bytes +
+        localMaskDesc.bytes + localMaskBuildDesc.bytes + localMaskPrefix.bytes +
+        localMaskWork0.bytes + localMaskWork1.bytes + localMaskAux.bytes +
         surfaceStatsTotals.bytes + surfaceStatsClipDummy.bytes + surfaceStatsClipOut.bytes;
 }
 
@@ -353,11 +360,14 @@ void D3D11PhotoRenderer::Impl::trimDxgi() noexcept {
 }
 
 void D3D11PhotoRenderer::Impl::releaseSourceCache() noexcept {
-    const bool hadSource = source.data != nullptr;
+    const bool hadSource = (source.data != nullptr) || (localMaskPrefix.data != nullptr);
     revision = 0;
     sourceWidth = 0;
     sourceHeight = 0;
     source = {};
+    localMaskPrefix = {};
+    localMaskBuildDesc = {};
+    localMaskBrushPool.clear();
     basicFieldGpuKey = 0;
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
@@ -502,6 +512,9 @@ void D3D11PhotoRenderer::Impl::releaseWorkspace() noexcept {
     surfaceStatsClipDummy = {};
     surfaceStatsClipOut = {};
     localMaskDesc = {};
+    localMaskBuildDesc = {};
+    localMaskPrefix = {};
+    localMaskBrushPool.clear();
     localMaskWork0 = {};
     localMaskWork1 = {};
     localMaskAux = {};

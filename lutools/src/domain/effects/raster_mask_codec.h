@@ -22,4 +22,14 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
 RasterMaskEncodeStatus encodeRasterMask(
     const uint8_t* pixels, uint32_t width, uint32_t height, size_t rowBytes, std::string& outData);
 
+struct RasterMaskDecodeCacheStats {
+    size_t cachedBytes = 0u;
+    size_t cachedEntries = 0u;
+};
+
+// 清空栅格蒙版解码复用缓存（照片切换或内存吃紧时调用）。
+void clearRasterMaskDecodeCache() noexcept;
+void retainRasterMaskInDecodeCache(const std::shared_ptr<const RasterMaskImage>& image) noexcept;
+RasterMaskDecodeCacheStats getRasterMaskDecodeCacheStats() noexcept;
+
 }

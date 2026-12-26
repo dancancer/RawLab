@@ -456,6 +456,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         },
         editorScope: CoroutineScope = scope,
         subjectEngineFactory: () -> SubjectMaskEngine = { error("This test has no subject engine") },
+        objectEngineFactory: (SubjectMaskEngine?, () -> com.rawlab.android.engine.SubjectLevel) -> com.rawlab.android.engine.ObjectMaskEngine = { _, _ ->
+            error("This test has no object engine")
+        },
+        objectSettleDelayMs: Long = 80L,
         subjectPictureRenderer: suspend (ImportedPhoto, EditSettings) -> Bitmap = { _, _ -> TestBitmaps.stub() },
         maskOverlayRenderer: ((EditSettings, MaskOverlayRenderKey) -> Bitmap?)? = null,
         networkMetered: () -> Boolean = { false },
@@ -553,6 +557,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
             focusPointInspector = focusPointInspector,
             focusPointProjector = focusPointProjector,
             subjectEngineFactory = subjectEngineFactory,
+            objectEngineFactory = objectEngineFactory,
+            objectSettleDelayMs = objectSettleDelayMs,
             subjectPictureRenderer = subjectPictureRenderer,
             maskOverlayRenderer = maskOverlayRenderer,
             networkMetered = networkMetered,
