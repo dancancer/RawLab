@@ -591,85 +591,45 @@ public static partial class AgentV25ParameterMapper
         }
 
         var coreRes = AgentMaskEditNative.ResultV1.Create();
-        string canonicalJson;
-        string detail;
+        string canonicalJson, detail;
         int status;
-        try
-        {
-            status = Native.sony2fuji_apply_agent_mask_edit(storedJson, editJson, ref coreRes);
-        }
+        try { status = Native.sony2fuji_apply_agent_mask_edit(storedJson, editJson, ref coreRes); }
         finally
         {
             canonicalJson = Native.ConsumeBlobUtf8(ref coreRes.CanonicalMasksJson);
             detail = Native.ConsumeBlobUtf8(ref coreRes.DetailUtf8);
         }
-
         if (status != 0)
-        {
-            return new AgentMaskEditResolution(
-                resolved, null, true, Native.AgentMaskEditReason.Malformed,
-                "Core mask edit FFI failed", 0, 0, 0);
-        }
-
+            return new AgentMaskEditResolution(resolved, null, true, Native.AgentMaskEditReason.Malformed, "Core mask edit FFI failed", 0, 0, 0);
         if (coreRes.Reason != Native.AgentMaskEditReason.Ok)
-        {
             return new AgentMaskEditResolution(resolved, null, true, coreRes.Reason, detail, 0, 0, 0);
-        }
 
-        var added = (int)coreRes.AddedLayers;
-        var changed = (int)coreRes.ChangedLayers;
-        var removed = (int)coreRes.RemovedLayers;
+        int added = (int)coreRes.AddedLayers, changed = (int)coreRes.ChangedLayers, removed = (int)coreRes.RemovedLayers;
         if (isHdr)
         {
-            if (added == 0 && changed == 0 && removed == 0)
-                return new AgentMaskEditResolution(resolved, stored, true, Native.AgentMaskEditReason.Ok, detail, 0, 0, 0);
-            return new AgentMaskEditResolution(
-                resolved, null, true, Native.AgentMaskEditReason.HdrUnsupported,
-                "Masks cannot be edited in HDR mode", 0, 0, 0);
+            return (added == 0 && changed == 0 && removed == 0)
+                ? new AgentMaskEditResolution(resolved, stored, true, Native.AgentMaskEditReason.Ok, detail, 0, 0, 0)
+                : new AgentMaskEditResolution(resolved, null, true, Native.AgentMaskEditReason.HdrUnsupported, "Masks cannot be edited in HDR mode", 0, 0, 0);
         }
 
-        LocalMaskStackSettings? decoded;
-        try
-        {
-            decoded = JsonSerializer.Deserialize<LocalMaskStackSettings>(canonicalJson);
-        }
-        catch
-        {
-            decoded = null;
-        }
+        LocalMaskStackSettings? decoded = null;
+        try { decoded = JsonSerializer.Deserialize<LocalMaskStackSettings>(canonicalJson); } catch { }
         if (decoded == null || !decoded.IsValid)
-        {
-            return new AgentMaskEditResolution(
-                resolved, null, true, Native.AgentMaskEditReason.Malformed,
-                "Canonical mask output failed strict decode", 0, 0, 0);
-        }
+            return new AgentMaskEditResolution(resolved, null, true, Native.AgentMaskEditReason.Malformed, "Canonical mask output failed strict decode", 0, 0, 0);
 
-        return new AgentMaskEditResolution(
-            resolved, decoded, true, Native.AgentMaskEditReason.Ok, detail, added, changed, removed);
+        return new AgentMaskEditResolution(resolved, decoded, true, Native.AgentMaskEditReason.Ok, detail, added, changed, removed);
     }
 
     // 顶层 mask_stack 并入 changes；若 changes 里已有一份非 null 蒙版列表且本次亦非 null，则两份都保留由 ResolveMaskEdit 拒绝。
     public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings? _ = null)
     {
         var maskEntries = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
-        if (list.ValueKind == JsonValueKind.Null)
-        {
-            if (maskEntries.Count == 0) changes["local.masks"] = list;
-            return;
-        }
-        if (maskEntries.Any(kv => !IsNullJsonValue(kv.Value)))
-        {
-            foreach (var alias in new[] { "mask_stack", "local.masks", "local_masks", "masks" })
-            {
-                if (!changes.TryGetValue(alias, out var existing) || IsNullJsonValue(existing))
-                {
-                    changes[alias] = list;
-                    return;
-                }
-            }
-            return;
-        }
-        changes["local.masks"] = list;
+        if (list.ValueKind == JsonValueKind.Null) { if (maskEntries.Count == 0) changes["local.masks"] = list; return; }
+        var targetKey = maskEntries.Any(kv => !IsNullJsonValue(kv.Value))
+            ? new[] { "mask_stack", "local.masks", "local_masks", "masks" }
+                .FirstOrDefault(a => !changes.TryGetValue(a, out var ex) || IsNullJsonValue(ex))
+            : "local.masks";
+        if (targetKey != null) changes[targetKey] = list;
     }
 
     internal static string LocalizedMaskRefusal(Native.AgentMaskEditReason reason) => reason switch
