@@ -234,13 +234,13 @@ void executeChunks(size_t totalChunks, int threads, JobFn&& runChunk) {
     std::atomic<bool> failed{false};
     std::exception_ptr failure;
     executeWithChunkStealing(totalChunks, threads, [&](size_t chunk) {
-        if (failed.load(std::memory_order_relaxed)) {
+        if (failed.load(std::memory_order_acquire)) {
             return;
         }
         try {
             runChunk(chunk);
         } catch (...) {
-            if (!failed.exchange(true, std::memory_order_relaxed)) {
+            if (!failed.exchange(true, std::memory_order_acq_rel)) {
                 failure = std::current_exception();
             }
         }

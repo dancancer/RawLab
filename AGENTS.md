@@ -43,3 +43,4 @@ Cross-platform RAW/photo editor (`lutools` C++17, `Shared/RawLabKit`, `RawLab`, 
 | Isolate Merrill vs Classic X3F header contracts (`MerrillSavedSettings` vs `SavedSettings`) | Rust type system (`native_settings::merrill`) + `x3f_bridge_contracts` + `test_architecture_boundaries.py` |
 | Preserve native error diagnostics across C++ → C ABI → `errors.json` & short-circuit X3F in `inspectCameraHDR` | `x3f_render` (`librawLoadErrorDiagnostics`) + `DiagnosticSessionStoreTests` + `test_architecture_boundaries.py` |
 | Resolve the X3F white balance name once in `x3f_get_wb`; report replacements | `x3f_bridge_contracts` (`native::wb_tests`) |
+| Convert UTF-8 paths via `u8path` / `pathFromUtf8` & `.u8string()` (never implicit `fs::path(std::string)`, `.string()`, or narrow `fopen` on Windows); test non-ASCII paths with odd-CJK + emoji | `scripts/ci/test_cpp_portability_guards.py` + `gpu_diagnostics` |

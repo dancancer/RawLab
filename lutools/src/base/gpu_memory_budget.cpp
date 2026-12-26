@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <mutex>
@@ -232,7 +233,7 @@ ProcMemInfo parseProcMemInfo(const char* text, size_t length) noexcept {
 ProcMemInfo readProcMemInfo(const char* path) noexcept {
     if (!path || !*path) return {};
     try {
-        std::ifstream input(path);
+        std::ifstream input(std::filesystem::u8path(path));
         if (!input) return {};
         std::string content;
         std::string line;

@@ -59,4 +59,13 @@ class OpenFailureUiTest {
         compose.onNodeWithTag("preview.retry").performClick()
         assertEquals(2 to 1, retries to closes)
     }
+
+    @Test fun failureThatLeftThePictureIntactCanOnlyBeClosed() {
+        state = state.copy(exact = true, error = "export failed")
+        show()
+        compose.onNodeWithText("export failed").assertIsDisplayed()
+        compose.onNodeWithTag("preview.retry").assertDoesNotExist()
+        compose.onNodeWithTag("error-notice.close").performClick()
+        assertEquals(0 to 1, retries to closes)
+    }
 }

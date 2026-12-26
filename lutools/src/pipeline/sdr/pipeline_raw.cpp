@@ -241,8 +241,8 @@ ErrorCode runRawProcessWithScopes(
     return processor.process(options, decoded);
 }
 
-void captureX3fLoadError(const std::string& path, bool normalX3f, const std::string& detail, std::string& out) {
-    if (!detail.empty() && (normalX3f || hasX3fSignature(path) || hasX3fExtension(path))) out = detail;
+void captureRawLoadError(const std::string& path, bool normalX3f, const std::string& detail, PipelineFieldCaches& caches) {
+    if (!detail.empty()) { caches.processingErrorDetail = detail; if (normalX3f || hasX3fSignature(path) || hasX3fExtension(path)) caches.x3fError = detail; }
 }
 
 ErrorCode estimateRawPreviewAnchor(
@@ -494,18 +494,18 @@ RenderStatus Pipeline::loadRawImage(
     std::shared_ptr<const CameraInputProfile> resolvedInputProfile;
     if (state_->inputProfile.active()) {
         if (state_->processingVersion != ProcessingVersion::FrontEndV4) {
-            fieldCaches_->x3fError = "Camera input profile requires processing version 4";
+            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version 4";
             return RenderStatus::InvalidArgument;
         }
         if (normalX3f) {
-            fieldCaches_->x3fError = "Camera input profile is not supported for normal X3F rendering";
+            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile is not supported for normal X3F rendering";
             return RenderStatus::Unsupported;
         }
         std::string profileErr;
         const RenderStatus profStatus = detail::resolvePipelineInputProfile(
             state_->inputProfile, params.inputPath, resolvedInputProfile, profileErr);
         if (profStatus != RenderStatus::Ok) {
-            fieldCaches_->x3fError = std::move(profileErr);
+            fieldCaches_->processingErrorDetail = profileErr; fieldCaches_->x3fError = std::move(profileErr);
             return profStatus;
         }
         wbOptions.inputProfile = resolvedInputProfile.get();
@@ -550,14 +550,14 @@ RenderStatus Pipeline::loadRawImage(
             rawCache_->processorKey.clear();
             auto processor = std::make_unique<RAWProcessor>(legacySonyCrop);
             const auto loaded = processor->loadFile(params.inputPath, state_->x3fMode);
-            if (loaded != ErrorCode::Success) { captureX3fLoadError(params.inputPath, normalX3f, processor->getLastError(), fieldCaches_->x3fError); return mapErrorCode(loaded); }
+            if (loaded != ErrorCode::Success) { captureRawLoadError(params.inputPath, normalX3f, processor->getLastError(), *fieldCaches_); return mapErrorCode(loaded); }
             rawCache_->rawProcessor = std::move(processor); rawCache_->processorKey = fileKey;
         }
         auto& processor = *rawCache_->rawProcessor;
         if (resolvedInputProfile) {
             CameraInputProfileError compatReason = CameraInputProfileError::None;
             if (!processor.supportsCameraInputProfile(*resolvedInputProfile, &compatReason)) {
-                fieldCaches_->x3fError = "Camera input profile incompatible with RAW source (reason=" +
+                fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile incompatible with RAW source (reason=" +
                     std::to_string(static_cast<uint32_t>(compatReason)) + ")";
                 return RenderStatus::Unsupported;
             }
@@ -571,7 +571,7 @@ RenderStatus Pipeline::loadRawImage(
             const ErrorCode anchorResult = estimateRawPreviewAnchor(
                 processor, wbOptions, actualHalfDecode, rawNoiseReduction, *state_, *rawCache_, anchorBaselineEv);
             if (anchorResult != ErrorCode::Success) {
-                captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
+                captureRawLoadError(params.inputPath, normalX3f, processor.getLastError(), *fieldCaches_);
                 rawCache_->rawProcessor.reset(); rawCache_->processorKey.clear();
                 return mapErrorCode(anchorResult);
             }
@@ -628,7 +628,7 @@ RenderStatus Pipeline::loadRawImage(
         }
 #endif
         if (result != ErrorCode::Success) {
-            captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
+            captureRawLoadError(params.inputPath, normalX3f, processor.getLastError(), *fieldCaches_);
             rawCache_->rawProcessor.reset(); rawCache_->processorKey.clear();
             return mapErrorCode(result);
         }

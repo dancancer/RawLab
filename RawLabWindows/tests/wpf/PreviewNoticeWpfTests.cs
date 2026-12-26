@@ -1,0 +1,224 @@
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using RawLab.Windows;
+using Xunit;
+
+namespace RawLab.Windows.Tests;
+
+[Collection("Wpf")]
+public sealed class PreviewNoticeWpfTests
+{
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void SwitchingPhotosShowsTheNoticeOnlyAfterARealFailure() => RunWindow(null, (window, root, notices) =>
+    {
+        using var firstRough = new ManualResetEventSlim();
+        using var exact = new ManualResetEventSlim();
+        var fail = false;
+        window.RenderPreviewHook = (file, _, _, _, interactive, _, _) =>
+        {
+            if (Path.GetFileName(file) == "first.png")
+            {
+                firstRough.Wait(TimeSpan.FromSeconds(30));
+                throw new OperationCanceledException();
+            }
+            if (!interactive) exact.Wait(TimeSpan.FromSeconds(30));
+            if (Volatile.Read(ref fail)) throw new InvalidDataException("Fixture: decode failed");
+            return Frame();
+        };
+
+        // 第一张没显影完就切走，它的取消结果不能算到第二张头上
+        window.OpenFile(Photo(root, "first.png"));
+        WpfTestHost.PumpUntil(() => window.SchedulerHasActive);
+        window.OpenFile(Photo(root, "second.png"));
+        firstRough.Set();
+        WpfTestHost.PumpUntil(() => window.CurrentResult != null);
+        Assert.True(window.SchedulerBusy);
+        Assert.False(window.ExactReady);
+        exact.Set();
+        WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+        Assert.Empty(notices);
+
+        Volatile.Write(ref fail, true);
+        window.ScheduleForTests();
+        WpfTestHost.PumpUntil(() => window.CanvasErrorBanner.Visibility == Visibility.Visible);
+        Assert.Equal(Visibility.Visible, window.RetryButton.Visibility);
+
+        Volatile.Write(ref fail, false);
+        exact.Reset();
+        WpfTestHost.Click(window.RetryButton);
+        Assert.Equal(Visibility.Collapsed, window.CanvasErrorBanner.Visibility);
+        notices.Clear();
+        exact.Set();
+        WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+        Assert.Empty(notices);
+    });
+
+    [StaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void AutomaticAIRepreparationIsNotShownAsAFailure(bool pictureShown)
+    {
+        using var release = new ManualResetEventSlim(true);
+        var started = 0;
+        var failPreparation = false;
+        var job = new AIDenoiseJob((_, _, progress) =>
+        {
+            Interlocked.Increment(ref started);
+            release.Wait(TimeSpan.FromSeconds(30));
+            progress.Token.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref failPreparation)) throw new InvalidOperationException("Fixture: model failed");
+        });
+        RunWindow(job, (window, root, notices) =>
+        {
+            var notReady = !pictureShown;
+            window.RenderPreviewHook = (_, _, _, _, _, _, _) =>
+            {
+                if (!Volatile.Read(ref notReady)) return Frame();
+                Volatile.Write(ref notReady, false);
+                release.Reset();
+                throw new AINotReadyException("Fixture: AI result was dropped");
+            };
+            var photo = Photo(root, "ai.png");
+            var identity = OriginalIdentity.Read(photo);
+            new EditStore(window.Paths.EditsDirectory).SaveState(
+                identity, new SavedEdit(identity, new Adjustments { AIDenoiseEnabled = true }.Capture(), null));
+            window.OpenFile(photo);
+            if (pictureShown)
+            {
+                WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+                Volatile.Write(ref notReady, true);
+                window.ScheduleForTests();
+            }
+            WpfTestHost.PumpUntil(() => started == 2 && job.State.IsRunning && !window.SchedulerBusy);
+            window.RefreshControlsForTests();
+            Assert.Equal(pictureShown, window.CurrentResult != null);
+            Assert.Equal(Visibility.Visible, window.BusyIndicator.Visibility);
+            Assert.Equal(Loc.Text("正在显影…"), AutomationProperties.GetItemStatus(window.BusyIndicator));
+            if (!pictureShown) Assert.Equal(Loc.Text("正在显影…"), window.CanvasStatusTitle.Text);
+            Assert.Empty(notices);
+
+            // 重新准备也失败了才是真的失败
+            Volatile.Write(ref failPreparation, true);
+            release.Set();
+            WpfTestHost.PumpUntil(() => window.RetryButton.Visibility == Visibility.Visible);
+            Assert.Equal(AIDenoiseStatus.Failed, job.State.Status);
+            var canvasNotice = pictureShown ? (UIElement)window.CanvasErrorBanner : window.CanvasStatusRetry;
+            Assert.Equal(Visibility.Visible, canvasNotice.Visibility);
+        });
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void LibraryPreviewReplacedByANewerEditIsNotShownAsAFailure() => WpfTestHost.Run(() =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-library-notice-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var paths = TestWindowState.CreateIsolatedPaths(root);
+            var store = new EditStore(paths.EditsDirectory);
+            var photo = Path.Combine(root, "photo.png");
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(Frame().Result.Image));
+            using (var stream = File.Create(photo)) encoder.Save(stream);
+            void Save(double exposure)
+            {
+                var settings = new Adjustments();
+                settings.Set(Parameter.Exposure, exposure);
+                store.Save(photo, settings.Capture(), null);
+            }
+            Action? duringRender = () => Save(1);
+            var previews = new EditedPhotoPreviews(store, paths.EditedPhotoPreviewCacheDirectory, paths,
+                (_, _, _, _) => new HookedSession(() => duringRender?.Invoke()), () => false);
+            var entry = new LibraryEntry(photo, false);
+            void Load()
+            {
+                var load = entry.LoadThumbnail(previews, _ => null, 2, "", refresh: true);
+                WpfTestHost.PumpUntil(() => load.IsCompleted);
+            }
+
+            Save(.5);
+            Load();
+            Assert.Equal(Loc.Text("原始预览"), entry.PreviewNotice);
+
+            duringRender = () => throw new InvalidDataException("Fixture: decode failed");
+            Load();
+            Assert.Equal(Loc.Text("预览未更新"), entry.PreviewNotice);
+
+            duringRender = null;
+            Load();
+            Assert.Null(entry.PreviewNotice);
+            entry.ReleaseThumbnail();
+            _ = previews.DisposeAsync();
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    });
+
+    private sealed class HookedSession(Action render) : EditedPhotoPreviews.IPreviewRenderSession
+    {
+        public void SetCancellation(CancellationToken token) { }
+        public void PrepareAI(string path, Adjustments settings, AIPreparation progress) { }
+        public BitmapSource RenderThumbnail(string path, Adjustments settings, string? look, int edge,
+            bool interactive, bool statistics, bool clipping, bool viewportPreview)
+        {
+            render();
+            return Frame().Result.Image;
+        }
+        public void Dispose() { }
+    }
+
+    private static void RunWindow(AIDenoiseJob? job, Action<MainWindow, string, List<string>> body) => WpfTestHost.Run(() =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-preview-notice-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "state"), aiJob: job, width: 1200, height: 800);
+        var notices = new List<string>();
+        var visibility = DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
+        FrameworkElement[] parts = [window.CanvasErrorBanner, window.RetryButton, window.CanvasStatusRetry];
+        void Record(object? sender, EventArgs _)
+        {
+            if (sender is FrameworkElement { Visibility: Visibility.Visible } part) notices.Add(part.Name);
+        }
+        try
+        {
+            window.ReadEmbeddedPreviewHook = _ => new EmbeddedPreview(null, 0, 0);
+            window.Show();
+            foreach (var part in parts) visibility.AddValueChanged(part, Record);
+            body(window, root, notices);
+        }
+        finally
+        {
+            foreach (var part in parts) visibility.RemoveValueChanged(part, Record);
+            window.ResetAITaskForTests();
+            window.Close();
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    });
+
+    private static string Photo(string root, string name)
+    {
+        var path = Path.Combine(root, name);
+        File.WriteAllBytes(path, [1, 2, 3, 4]);
+        return path;
+    }
+
+    private static PreviewFrame Frame()
+    {
+        var bitmap = BitmapSource.Create(16, 16, 96, 96, PixelFormats.Pbgra32, null, new byte[16 * 16 * 4], 16 * 4);
+        bitmap.Freeze();
+        var image = new RenderedImage(bitmap, null, new uint[768], 0, 0, 0, null, 0, NativeWidth: 16, NativeHeight: 16);
+        return new PreviewFrame(image, image);
+    }
+}

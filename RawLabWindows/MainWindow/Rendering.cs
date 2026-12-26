@@ -366,15 +366,25 @@ public partial class MainWindow
 
     private Dictionary<string, string> BuildPreviewErrorContext()
     {
+        var s = documentController.Settings;
         var context = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["x3fMode"] = documentController.Settings.X3fMode.ToString(),
+            ["x3fMode"] = s.X3fMode.ToString(),
             ["gpuMode"] = RequestedGpuMode.ToString(),
+            ["processingVer"] = s.Processing.Version.ToString(),
+            ["expMode"] = s.ExposureMode.ToString(),
+            ["aiDenoise"] = s.AIDenoiseEnabled ? s.AIDenoiseMode : "off",
+            ["hdrMode"] = s.IsHDREditing ? "hdr" : "sdr",
+            ["csEnabled"] = s.CaptureSharpening.Enabled ? "true" : "false",
+            ["hasLut"] = string.IsNullOrEmpty(documentController.Lut) ? "false" : "true",
+            ["hasDcp"] = s.InputProfile != null ? "true" : "false",
+            ["hasRecipe"] = s.MasterRecipeID != null ? "true" : "false",
         };
         if (documentController.File is { Length: > 0 } currentPath)
         {
             var ext = Path.GetExtension(currentPath);
             if (!string.IsNullOrEmpty(ext)) context["extension"] = ext;
+            Native.AttachFileDiagnostics(context, currentPath);
         }
         return context;
     }
