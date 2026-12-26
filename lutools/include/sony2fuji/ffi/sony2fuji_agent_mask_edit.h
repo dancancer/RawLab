@@ -43,8 +43,10 @@ typedef struct sony2fuji_agent_mask_edit_result_v1 {
 // stored_masks_json：当前已存蒙版的 JSON（{"layers":[...]}），无蒙版时可传 NULL 或空串。
 // edit_json：Agent 提交的蒙版字段 JSON 文本（null / 数组 / {"layers":[...]}）。
 // 返回值：仅 out_result 无效、version 不匹配或 struct_size 小于本结构体时返回 INVALID_ARGUMENT，内存不足返回 OUT_OF_MEMORY，
-//         stored_masks_json 无法读取时返回 PROCESSING_ERROR；
-//         其余所有正常接受或业务拒绝均返回 SONY2FUJI_STATUS_OK，由 out_result->reason 区分。
+//         合并中出现意外的内部错误（例如已存蒙版里某个数值字段不是数字）时返回 PROCESSING_ERROR；
+//         其余所有正常接受或拒绝均返回 SONY2FUJI_STATUS_OK，由 out_result->reason 区分。
+//         stored_masks_json 不是带 layers 数组的对象时也属于拒绝，原因是 MALFORMED；嵌套过深是 LIMIT_EXCEEDED。
+//         凡状态不是 OK 或 reason 不是 OK，调用方都应保留现有蒙版。
 sony2fuji_status sony2fuji_apply_agent_mask_edit(
     const char* stored_masks_json,
     const char* edit_json,
