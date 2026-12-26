@@ -27,33 +27,45 @@ extension ContentView {
             .padding(.horizontal, 16)
             .disabled(!viewModel.hasImage || editingLocked || usesNormalX3f)
         } else if localMasksSelected && !workingSettings.isHDREditing {
-            IOSLocalMasksWorkspaceView(
-                settings: workingSettingsBinding,
-                selectedLayerID: $coordinator.selectedMaskLayerID,
-                selectedComponentID: $coordinator.selectedMaskComponentID,
-                maskOverlayVisible: $coordinator.maskOverlayVisible,
-                maskOverlaySelectedLayerOnly: $coordinator.maskOverlaySelectedLayerOnly,
-                brushRadius: $coordinator.maskBrushRadius,
-                brushFeather: $coordinator.maskBrushFeather,
-                brushFlow: $coordinator.maskBrushFlow,
-                brushDensity: $coordinator.maskBrushDensity,
-                brushAutoMask: $coordinator.maskBrushAutoMask,
-                brushErase: $coordinator.maskBrushErase,
-                rangeEyedropperActive: $coordinator.maskRangeEyedropperActive,
-                rangeSampleNotice: coordinator.maskRangeSampleNotice,
-                subjectMask: IOSSubjectMaskInput(
-                    selecting: coordinator.isSelectingSubject,
-                    available: coordinator.canSelectSubject,
-                    failure: coordinator.subjectMaskFailure,
-                    select: coordinator.selectSubject,
-                    cancel: coordinator.cancelSubjectMask
-                ),
-                onEditingChanged: setSliderEditing,
-                onAddLayer: { addLocalMaskLayer(kind: $0) },
-                onAddComponent: { addComponentToSelectedLayer(kind: $0, op: $1) },
-                onOverlayStateChanged: { refreshMaskOverlayIfNeeded(interactive: false) }
-            )
-            .disabled(!viewModel.hasImage || editingLocked)
+            if coordinator.objectSelect.state.isOpen {
+                IOSObjectSelectWorkspaceView(coordinator: coordinator)
+                    .disabled(!viewModel.hasImage || editingLocked)
+            } else {
+                IOSLocalMasksWorkspaceView(
+                    settings: workingSettingsBinding,
+                    selectedLayerID: $coordinator.selectedMaskLayerID,
+                    selectedComponentID: $coordinator.selectedMaskComponentID,
+                    maskOverlayVisible: $coordinator.maskOverlayVisible,
+                    maskOverlaySelectedLayerOnly: $coordinator.maskOverlaySelectedLayerOnly,
+                    brushRadius: $coordinator.maskBrushRadius,
+                    brushFeather: $coordinator.maskBrushFeather,
+                    brushFlow: $coordinator.maskBrushFlow,
+                    brushDensity: $coordinator.maskBrushDensity,
+                    brushAutoMask: $coordinator.maskBrushAutoMask,
+                    brushErase: $coordinator.maskBrushErase,
+                    rangeEyedropperActive: $coordinator.maskRangeEyedropperActive,
+                    rangeSampleNotice: coordinator.maskRangeSampleNotice,
+                    subjectMask: IOSSubjectMaskInput(
+                        selecting: coordinator.isSelectingSubject,
+                        available: coordinator.canSelectSubject,
+                        failure: coordinator.subjectMaskFailure,
+                        selectsOnlyObjects: workingSettings.localMaskSettings.selectsOnlyObjects,
+                        select: coordinator.selectSubject,
+                        cancel: coordinator.cancelSubjectMask
+                    ),
+                    objectSelect: IOSObjectSelectInput(
+                        supported: coordinator.isObjectSelectSupported,
+                        available: coordinator.canSelectObject,
+                        notice: coordinator.objectSelect.state.notice,
+                        select: coordinator.selectObject
+                    ),
+                    onEditingChanged: setSliderEditing,
+                    onAddLayer: { addLocalMaskLayer(kind: $0) },
+                    onAddComponent: { addComponentToSelectedLayer(kind: $0, op: $1) },
+                    onOverlayStateChanged: { refreshMaskOverlayIfNeeded(interactive: false) }
+                )
+                .disabled(!viewModel.hasImage || editingLocked)
+            }
         } else if spotHealSelected && !workingSettings.isHDREditing {
             IOSSpotHealWorkspaceView(
                 settings: workingSettingsBinding,

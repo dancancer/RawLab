@@ -217,8 +217,10 @@ extension ContentView {
                         }))
                         .accessibilityIdentifier("editor.panel")
                         if toolWorkspaceOpen {
-                            Divider()
-                            editorDraftActions.padding(.horizontal, 8)
+                            if !(localMasksSelected && coordinator.objectSelect.state.isOpen) {
+                                Divider()
+                                editorDraftActions.padding(.horizontal, 8)
+                            }
                         } else {
                             Button(L10n.text("关闭"), action: closeQuickPresets).frame(minHeight: 44)
                         }

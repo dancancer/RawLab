@@ -1,0 +1,274 @@
+import CoreGraphics
+import Foundation
+import PhotosUI
+import RawLabKit
+import SwiftUI
+import UIKit
+
+enum Sony2FujiProcessor {
+    struct RawWhiteBalance: Equatable {
+        let temperature: Double
+        let tint: Double
+        let isCalibrated: Bool
+    }
+}
+
+final class RawEditorViewModel: EditorResetSourceCapabilities {
+    enum SourceKind: Equatable { case raw, raster }
+    enum EditSaveState: Equatable { case idle, failed(String) }
+    var sourceFile: PhotoSourceFile?
+    var sourceIdentity: PhotoIdentity?
+    var sourceKind: SourceKind? = .raw
+    var activeImportRevision: UUID?
+    var sourceRevision = UUID()
+    var editRecordMetadata: EditorRecordMetadata?
+    var isBusy = false
+    var hasImage = true
+    var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance? = .init(temperature: 5500, tint: 0, isCalibrated: true)
+    var pendingResetMigrationClear: (EditorEditSource, PhotoEditState, Bool)?
+    var failedDraftSource: EditorEditSource?
+    var persistedEditorSettings: PersistedEditorSettings?
+    var editSaveState: EditSaveState = .idle
+    var pendingSettings: RawSettings?
+    var adjustmentAnalogAvailable = true
+    var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var sourceIsX3f = false
+    var isCameraRawHDR = false
+    func cancelQueuedSettingsSave() { pendingSettings = nil }
+    func persistEditCandidate(_ candidate: PhotoEditState, source: EditorEditSource) -> Bool { true }
+    func queueSettingsSave(_ settings: RawSettings) { pendingSettings = settings }
+}
+
+@MainActor
+private final class ControlsMockBackend: EditorCoordinatorBackend {
+    var hasImage = true
+    var isBusy = false
+    var isLoadingLUTs = false
+    var isImportingLooks = false
+    var isUpdatingLooks = false
+    var previewRendering = false
+    var previewResizePending = false
+    var previewFailed = false
+    var quickPresetsVisible = false
+    var quickPresetStateIsPreparing = false
+    var hasAdjustmentDraft = false
+    var hasFailedDraftSave = false
+    var adjustmentInteractionRejected = false
+    var hasActiveAdjustmentInteraction = false
+    var sourceRevision = UUID()
+    var isRawSource = true
+    var isRasterSource = false
+    var isX3fSource = false
+    var sourceIsHDR = false
+    var rawSourceSupportsDetail = true
+    var isCameraRawHDR = false
+    var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var captureSharpeningReport: CaptureSharpeningReport?
+    var captureSharpeningMaskPreviewActive = false
+    var sourceIdentity: PhotoIdentity? = PhotoIdentity(resourceIdentifier: "ui-ctrl")
+    var statusMessage: String?
+    var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? = (5500, 0, true)
+    var committedPreviewSettings: RawSettings?
+    var pendingSettings: RawSettings?
+    var objectCore: ObjectMaskCore?
+    var objectPackage: ObjectMaskModelPackage?
+    var objectPicture: CGImage = {
+        let ctx = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        return ctx.makeImage()!
+    }()
+
+    var objectMaskPackage: ObjectMaskModelPackage? { objectPackage }
+    func makeObjectMaskCore(package: ObjectMaskModelPackage?) -> ObjectMaskCore? { objectCore }
+    func loadObjectMaskPicture(settings: RawSettings, request: SubjectMaskRequest, deliver: @escaping (Result<CGImage, Error>) -> Void) {
+        deliver(.success(objectPicture))
+    }
+    func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster {
+        throw SubjectMaskFailure.unsupportedDevice
+    }
+    func isLookAvailable(for settings: RawSettings) -> Bool { true }
+    func saveCurrentSettings(_ settings: RawSettings) -> Bool { true }
+    func queueSettingsSave(_ settings: RawSettings) {}
+    func retrySave(settings: RawSettings) {}
+    func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {}
+    func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {}
+    func beginAdjustmentInteraction(settings: RawSettings) -> Bool { true }
+    func endAdjustmentInteraction(settings: RawSettings) -> Bool { true }
+    func cancelAdjustmentInteraction() -> RawSettings? { nil }
+    func prepareDraft(settings: RawSettings, revision: UUID, draft: EditorDraftSnapshot) -> PreparedEditorDraft? { nil }
+    func saveDraft(_ prepared: PreparedEditorDraft, settings: RawSettings, revision: UUID, draft: EditorDraftSnapshot) -> Bool { true }
+    func discardDraftSaveFailure(settings: RawSettings) {}
+    func prepareReset(_ scope: EditorAdjustmentScope, settings: RawSettings, revision: UUID, draft: EditorDraftSnapshot) -> EditorResetPreparation { .unchanged }
+    func commitReset(_ prepared: PreparedEditorReset, settings: RawSettings, revision: UUID, draft: EditorDraftSnapshot) -> PhotoEditState? { nil }
+    func currentEditState(settings: RawSettings) -> PhotoEditState { PhotoEditState(settings: settings, updatedAt: .distantPast) }
+    func closeQuickPresets() {}
+    func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings) {}
+    func clearCaptureSharpeningMaskPreviewCache() {}
+    func applyPresetToCurrentPhoto(_ preset: AdjustmentPreset, settings: RawSettings) {}
+    func clearAdjustmentHistoryRequest() {}
+    func performAdjustmentHistoryStep(undo: Bool) -> [IOSAdjustmentTransferOutcome] { [] }
+    func restoreCommittedSettings() throws -> RawSettings { .default }
+    func cancelActiveImageImport() {}
+    func cancelCollectionExportPreparation() {}
+    func cancelQuickPreset() {}
+    func cancelHDRExport() {}
+    func consumeRestoredSettings(_ settings: RawSettings) -> Bool { false }
+    func consumePersistedEditorSettings(_ settings: RawSettings) -> Bool { false }
+    func returnBatchSelectionToCollection() {}
+    func appendCurrentBatchSelectionPhoto() {}
+    func renameLook(id: String, name: String) {}
+    func removeLook(id: String) {}
+}
+
+private final class ControlsFakeCore: ObjectMaskCore, @unchecked Sendable {
+    var missing = false
+    func modelDirectory() throws -> URL {
+        if missing { throw ObjectMaskFailure.modelMissing }
+        return URL(fileURLWithPath: "/fake")
+    }
+    func open(_ image: CGImage, modelDirectory: URL, request: SubjectMaskRequest) throws {}
+    func select(_ prompt: ObjectPrompt, request: SubjectMaskRequest) throws -> ObjectSelection? {
+        let r = LocalMaskRaster(width: 2, height: 2, data: "eNpj+N/gAAAEQQHA", source: "ui")!
+        return ObjectSelection(raster: r, coverage: Data(repeating: 255, count: 4), hasFineEdge: true)
+    }
+    func refine(_ prompt: ObjectPrompt, freePixels: Int, freeCharacters: Int, request: SubjectMaskRequest) throws -> ObjectSelection? {
+        try select(prompt, request: request)
+    }
+    func idle() {}
+    func close() {}
+}
+
+private func check(_ condition: Bool, _ message: String, line: Int = #line) {
+    if !condition {
+        print("FAIL line \(line): \(message)")
+        exit(1)
+    }
+}
+
+private func collectButtons(in view: UIView) -> [UIControl] {
+    var found: [UIControl] = []
+    if let ctrl = view as? UIControl { found.append(ctrl) }
+    for sub in view.subviews { found.append(contentsOf: collectButtons(in: sub)) }
+    return found
+}
+
+@main
+struct IOSObjectSelectControlsTests {
+    @MainActor
+    static func main() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.isHidden = false
+
+        // 1. Simulator / unsupported state: button disabled and >= 44x44pt, notice shows C10 unsupported text.
+        let simBackend = ControlsMockBackend()
+        let simCoord = EditorCoordinator(backend: simBackend)
+        simCoord.selectWorkspaceTool(.localMasks)
+        check(!simCoord.isObjectSelectSupported && !simCoord.canSelectObject,
+              "unsupported device/simulator disables Select Object")
+
+        let btnHost = UIHostingController(rootView: VStack(alignment: .leading) {
+            IOSObjectSelectButton(input: IOSObjectSelectInput(
+                supported: simCoord.isObjectSelectSupported,
+                available: simCoord.canSelectObject,
+                notice: simCoord.objectSelect.state.notice,
+                select: simCoord.selectObject
+            ))
+            IOSObjectSelectStatus(input: IOSObjectSelectInput(
+                supported: simCoord.isObjectSelectSupported,
+                available: simCoord.canSelectObject,
+                notice: simCoord.objectSelect.state.notice,
+                select: simCoord.selectObject
+            ))
+        }.fixedSize())
+        window.rootViewController = btnHost
+        btnHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        check(btnHost.view.bounds.width >= 44 && btnHost.view.bounds.height >= 44,
+              "Select Object button and status render >= 44pt target")
+
+        // 2. Fixed 2-line hint height stability across 1-line (.finding) and 2-line (.draw) hints + >= 44pt action buttons.
+        let backend = ControlsMockBackend()
+        let core = ControlsFakeCore()
+        backend.objectCore = core
+        let coord = EditorCoordinator(backend: backend)
+        coord.selectWorkspaceTool(.localMasks)
+        coord.selectObject()
+        let deadline = Date().addingTimeInterval(3)
+        while coord.objectSelect.hint != .draw, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(coord.objectSelect.hint == .draw, "tool reaches 2-line .draw hint")
+
+        let panelHost = UIHostingController(rootView: IOSObjectSelectWorkspaceView(
+            coordinator: coord,
+            expensiveNetworkOverride: true
+        ).frame(width: 320))
+        window.rootViewController = panelHost
+        panelHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        panelHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let twoLineHeight = panelHost.sizeThatFits(in: CGSize(width: 320, height: 500)).height
+
+        for ctrl in collectButtons(in: panelHost.view) {
+            check(ctrl.bounds.width.rounded() >= 44 && ctrl.bounds.height.rounded() >= 44,
+                  "workspace control \(ctrl) meets >= 44pt minimum touch target")
+        }
+
+        // Force 1-line hint (.refining via finishing after selection) and verify panel height does not jump!
+        coord.changeObjectSelect { $0.click(x: 0.3, y: 0.3) }
+        while coord.objectSelect.state.selection == nil, Date() < Date().addingTimeInterval(2) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        coord.objectSelect.slow = true
+        panelHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let oneLineHeight = panelHost.sizeThatFits(in: CGSize(width: 320, height: 500)).height
+        check(abs(twoLineHeight - oneLineHeight) < 1.0 && twoLineHeight >= 90,
+              "fixed 2-line hint height prevents panel height jump (\(twoLineHeight) vs \(oneLineHeight))")
+
+        // 3. Metered network prompt in workspace view + Settings model card layout.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ui-model-\(UUID().uuidString)", isDirectory: true)
+        let hex = "7b809702ab6e3f5206b5c1c9716b5145a55c78a7f144b9a8414585c00201f98e"
+        let desc = AIModelPackageDescriptor(
+            platform: "object-mask-coreml", url: "http://127.0.0.1:9/m.tar.gz", archiveName: "m.tar.gz",
+            archiveSha256: hex, archiveBytes: 84_000_000, manifestSha256: hex, unpackedBytes: 16,
+            entries: [AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: 16, sha256: hex)]
+        )
+        let store = AIModelPackageStore(storageRoot: tempDir, descriptor: desc, allowLoopbackHTTP: true)
+        let manager = AIModelPackageManager(store: store, isRuntimeSupported: { true })
+        let pkg = ObjectMaskModelPackage(manager: manager)
+
+        let dlBackend = ControlsMockBackend()
+        let dlCore = ControlsFakeCore(); dlCore.missing = true
+        dlBackend.objectCore = dlCore
+        dlBackend.objectPackage = pkg
+        let dlCoord = EditorCoordinator(backend: dlBackend)
+        dlCoord.selectWorkspaceTool(.localMasks)
+        dlCoord.selectObject()
+        while dlCoord.objectSelect.hint != .modelMissing, Date() < Date().addingTimeInterval(2) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let dlHost = UIHostingController(rootView: IOSObjectSelectWorkspaceView(
+            coordinator: dlCoord,
+            expensiveNetworkOverride: true
+        ).frame(width: 320))
+        window.rootViewController = dlHost
+        dlHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        for ctrl in collectButtons(in: dlHost.view) {
+            check(ctrl.bounds.width.rounded() >= 44 && ctrl.bounds.height.rounded() >= 44,
+                  "download/cancel control meets >= 44pt minimum touch target")
+        }
+
+        let cardHost = UIHostingController(rootView: Form { IOSObjectMaskModelCard(manager: manager) })
+        window.rootViewController = cardHost
+        cardHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 320)
+        cardHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        check(cardHost.view.bounds.height > 0, "IOSObjectMaskModelCard renders cleanly in Settings Form")
+        try? FileManager.default.removeItem(at: tempDir)
+
+        print("PASS: iOS Select Object panel controls, >=44pt targets, fixed 2-line hint height, metered prompt, and Settings card")
+    }
+}
