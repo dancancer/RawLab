@@ -41,6 +41,9 @@ D3D11PhotoRenderer::Impl::~Impl() {
 }
 
 GpuMemoryBudget D3D11PhotoRenderer::Impl::currentBudget() const noexcept {
+#if defined(RAWLAB_D3D11_TESTING)
+    if (d3d11_test::photoBudget) return *d3d11_test::photoBudget;
+#endif
     if (!budgetAdapter) return budget;
     D3D11AdapterMemory memory = queryD3D11AdapterMemory(budgetAdapter.Get());
     memory.ledgerLiveBytes = ledger ? ledger->liveDeviceBytes() : 0u;

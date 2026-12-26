@@ -615,6 +615,15 @@ void stepDownPlanner() {
             GpuExecutionTier::PartialResident).tier == GpuExecutionTier::Unsupported,
         "surface output has no tier below T0");
 
+    // 常驻的 AI 模型占着 8 GB 卡的 3.6 GB：45 MP 的预览要它让出来才放得下，61 MP 的让出来也放不下。
+    const auto withModel = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 7 * kGiB, 3630 * kMiB), 0, 16 * kMiB);
+    const auto fits = [&](const GpuPlanSize& size, const GpuMemoryBudget& budget) {
+        return planGpuExecution(surface.with(S::ChromaDenoise).with(S::SharpenV2Luminance), size, budget).tier == GpuExecutionTier::Resident;
+    };
+    const auto z8 = GpuPlanSize::uniform(8256, 5504);
+    RAWLAB_CHECK(!fits(z8, withModel) && fits(z8, withoutOtherUsage(withModel)), "45 MP surface fits once the AI model has gone");
+    RAWLAB_CHECK(!fits(kA7RM5, withModel) && !fits(kA7RM5, withoutOtherUsage(withModel)), "61 MP surface does not fit even then");
+
     const auto banded = planGpuExecution(kPhoto, GpuPlanSize::uniform(1024, 1367), kDefault);
     RAWLAB_CHECK(banded.tier == GpuExecutionTier::Banded && banded.bandRows == (16u << 20) / (1024u * 12u) &&
             banded.workWidth == 1024u && banded.workHeight == 1367u,

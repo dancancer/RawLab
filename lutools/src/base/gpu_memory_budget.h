@@ -61,6 +61,9 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t ba
 
 GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept;
 
+// 同一张卡，本进程别的部分（如常驻的 AI 模型）一点不占时的预算。
+GpuMemoryBudget withoutOtherUsage(GpuMemoryBudget budget) noexcept;
+
 inline constexpr uint64_t kMobileGpuBudgetPercent = 50;
 inline constexpr uint64_t kMobileHostStagingPercent = 35;
 inline constexpr uint64_t kIosDefaultResidentBufferBytes = uint64_t(48) << 20;

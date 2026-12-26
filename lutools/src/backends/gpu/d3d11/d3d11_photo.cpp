@@ -344,7 +344,9 @@ bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, Color
             lastOomMessage = outcome.message;
             return GpuTierAttempt::DeviceOutOfMemory;
         }
-        return minTier == GpuExecutionTier::Resident ? GpuTierAttempt::DoesNotFit : GpuTierAttempt::NoTier;
+        if (minTier != GpuExecutionTier::Resident) return GpuTierAttempt::NoTier;
+        // 清空了也放不下，就不请常驻的 AI 模型让路：每一帧预览都会白白放掉它，下次修边又要装几秒。
+        return impl_ && impl_->fitsWithoutOthers ? GpuTierAttempt::DoesNotFit : GpuTierAttempt::Done;
     }, requestGpuMemoryYield);
     tierFloor_ = GpuExecutionTier::Resident;
     if (result.exhausted) {
@@ -500,10 +502,14 @@ bool D3D11PhotoRenderer::Impl::buildAndCheckExecutionPlan(
     planSize.analysisWidth = params.atmosphereSourceWidth > 0 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : setup.inputW;
     planSize.analysisHeight = params.atmosphereSourceHeight > 0 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : setup.inputH;
     budget = currentBudget();
-    lastPlan = planGpuExecution(photoGpuStages(params, setup.geomW != width || setup.geomH != height), planSize, budget, tierFloor);
+    const GpuStageSet stages = photoGpuStages(params, setup.geomW != width || setup.geomH != height);
+    lastPlan = planGpuExecution(stages, planSize, budget, tierFloor);
     lastPlanValid = true;
+    fitsWithoutOthers = false;
 
     if (lastPlan.tier == GpuExecutionTier::Unsupported) {
+        fitsWithoutOthers = planGpuExecution(stages, planSize, withoutOtherUsage(budget), tierFloor).tier !=
+            GpuExecutionTier::Unsupported;
         if (tierFloor != GpuExecutionTier::Resident) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
                 "No Direct3D 11 execution tier fits after a device out-of-memory step-down"};
