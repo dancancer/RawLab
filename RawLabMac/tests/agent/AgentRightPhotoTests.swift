@@ -70,6 +70,13 @@ extension MacAgentTests {
             return try await model.handleAgentRpc(method: "apply_edits", params: params.merging(extra) { $1 })
         }
 
+        /// 等画面渲染完再开始：示波器读到一半换了画面，方案会报忙。
+        func plan(_ client: AgentVlmClientProtocol) async throws -> DarkroomAssistantProposal {
+            let idle = await waitUntil { !self.model.busy && !self.model.workerActive }
+            check(idle, "right photo: the window is idle before a plan")
+            return try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        }
+
         /// 返回错误里的 `data.reason`；没出错时为 nil。
         func refusal(_ body: () async throws -> Void) async -> String? {
             do { try await body(); return nil } catch {
@@ -195,7 +202,7 @@ extension MacAgentTests {
         let changes: [String: JSONValue] = ["light.exposure": .number(-0.5)]
         func isCancelled(_ then: @escaping @MainActor @Sendable () -> Void) async -> Bool {
             do {
-                _ = try await model.runDarkroomAssistant(prompt: "x", vlmClient: LateVlmClient(changes: changes, then: then))
+                _ = try await bench.plan(LateVlmClient(changes: changes, then: then))
                 return false
             } catch { return error is CancellationError }
         }
@@ -204,7 +211,7 @@ extension MacAgentTests {
         check(stopped && agent.assistantProposal == nil && !agent.isAssistantPreviewActive && !model.isAgentTakeoverLocked,
               "a plan stopped during its last render returns no proposal")
 
-        let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: FixedVlmClient(changes: changes))
+        let proposal = try await bench.plan(FixedVlmClient(changes: changes))
         check(!proposal.convergenceTriggered, "the plan asks and renders once, so the stop above came during its last render")
         check(agent.assistantProposal == proposal && agent.isAssistantPreviewActive, "a finished plan is kept by the window")
         await bench.open(bench.photoB)
@@ -305,7 +312,7 @@ extension MacAgentTests {
         let client = FixedVlmClient(changes: [
             "light.exposure": .number(0.4), "local.masks": JSONValue.from(foundation: [mask("a", exposure: -1)])!,
         ])
-        var proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        var proposal = try await bench.plan(client)
 
         bench.userEdit { $0.localMaskSettings.layers[1].adjustments.exposureEv = 0.9 }
         let before = model.settings
@@ -326,7 +333,7 @@ extension MacAgentTests {
         check(model.settings == before, "one undo takes the whole proposal back")
 
         // 用户改了建议点名的图层：蒙版部分不应用，并说明。
-        proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        proposal = try await bench.plan(client)
         bench.userEdit { $0.localMaskSettings.layers[0].adjustments.exposureEv = 0.8 }
         let held = model.settings.localMaskSettings
         check(model.resolveDarkroomProposal(proposal).masksSkippedBecauseChanged && model.activeAgentPreviewSettings?.localMaskSettings == held,
@@ -337,7 +344,7 @@ extension MacAgentTests {
 
         // 生成之后照片切到 HDR：用真实的 HDR 状态判断，应用前后都说明原因。
         model.undoAdjustment()
-        proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        proposal = try await bench.plan(client)
         bench.userEdit { $0.hdr = HDRSettings() }
         let hdr = model.settings
         check(model.resolveDarkroomProposal(proposal).maskRefusal == .hdrUnsupported, "in HDR the card says that masks are left out")
@@ -478,7 +485,6 @@ extension MacAgentTests {
 
         try await bench.getState()
         beginStroke()
-        let selected = (model.selectedMaskLayerID, model.selectedMaskComponentID)
         agent.autoTakeoverDecisionForTesting = nil
         let request = Task { @MainActor in try await bench.edit(["local.masks": [mask("a", exposure: -1)]]) }
         let asked = await waitUntil(5) { agent.pendingTakeoverConfirmation != nil }
@@ -500,7 +506,6 @@ extension MacAgentTests {
         check(strokes() == 1 && model.settings.localMaskSettings.layers.first { $0.id == "a" }?.adjustments.exposureEv == 0.5, "the first undo takes the agent's edit back")
         model.undoAdjustment()
         check(model.settings == before, "the second undo takes the stroke back")
-        _ = selected
 
         bench.userEdit { $0.localMaskSettings.layers = [layer("range", shape: .luminanceRange(.init()))] }
         model.selectedMaskLayerID = "range"
@@ -511,6 +516,22 @@ extension MacAgentTests {
         check(sampling && !model.maskRangeEyedropperActive, "the range eyedropper waits during a takeover")
         model.maskRangeEyedropperEnabled = false
         try await bench.release()
+
+        // 画布上别的取色和拖动工具也一样：拖到一半的不再跟着指针改照片。
+        let tools: [(EditorAdjustmentTool, ReferenceWritableKeyPath<EditorModel, Bool>, KeyPath<EditorModel, Bool>)] = [
+            (.hsl, \.hslTargetEnabled, \.hslTargetActive), (.toneCurve, \.curveTargetEnabled, \.curveTargetActive),
+            (.whiteBalance, \.wbEyedropperEnabled, \.wbProbeActive), (.pointColor, \.pointColorEyedropperEnabled, \.pointColorEyedropperActive),
+        ]
+        for (tool, enabled, active) in tools {
+            model.selectAdjustmentTool(tool)
+            model[keyPath: enabled] = true
+            let before = model[keyPath: active]
+            agent.beginOrContinueTakeover(sessionID: "s", sourceKind: .agentMCP, label: "")
+            check(before && !model[keyPath: active], "the \(tool) tool on the canvas waits during a takeover (\(before))")
+            try await bench.release()
+            model[keyPath: enabled] = false
+        }
+        model.localEditMode = .localMasks
 
         // 会话已获准时没有询问，手柄拖到一半和污点画到一半也要留下；暗房助手自己的方案也一样。
         agent.autoTakeoverDecisionForTesting = true
@@ -526,8 +547,12 @@ extension MacAgentTests {
         check(model.settings.spotHealSettings.items.count == 1 && model.settings.exposure == 0, "a spot is kept as the user's own step")
         model.localEditMode = .localMasks
         beginStroke()
-        let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: FixedVlmClient(changes: ["light.exposure": .number(0.4)]))
-        check(strokes() == 1 && proposal.baseMasks == model.settings.localMasks, "a plan of the assistant starts from the finished stroke")
+        var proposal: DarkroomAssistantProposal?
+        for _ in 0..<5 where proposal == nil {
+            // 收笔会引起一次渲染，正好撞上读示波器时方案报忙，再来一次即可。
+            proposal = try? await model.runDarkroomAssistant(prompt: "x", vlmClient: FixedVlmClient(changes: ["light.exposure": .number(-0.4)]))
+        }
+        check(strokes() == 1 && proposal?.baseMasks == model.settings.localMasks, "a plan of the assistant starts from the finished stroke")
     }
 
     @MainActor
@@ -536,7 +561,7 @@ extension MacAgentTests {
         await bench.open(bench.photoA)
         agent.assistantSidebarOpen = true
         let client = FixedVlmClient(changes: ["light.exposure": .number(0.4)])
-        let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        let proposal = try await bench.plan(client)
         check(proposal.targetSettings.exposure > 0.1 && model.activeAgentPreviewSettings == proposal.targetSettings, "the preview is on")
         let previewed = await waitUntil { !model.busy && model.publishedResultTileRenderID == model.detailTileRenderID }
         check(previewed, "the preview renders")
@@ -552,7 +577,7 @@ extension MacAgentTests {
 
         // 分析时关掉侧栏：建议留着，试看不自己打开。
         model.undoAdjustment()
-        _ = try await model.runDarkroomAssistant(prompt: "x", vlmClient: LateVlmClient(changes: ["light.exposure": .number(0.4)]) { agent.assistantSidebarOpen = false })
+        _ = try await bench.plan(LateVlmClient(changes: ["light.exposure": .number(0.4)]) { agent.assistantSidebarOpen = false })
         check(agent.assistantProposal != nil && !agent.isAssistantPreviewActive, "a plan that ends with the sidebar closed starts no preview")
     }
 
