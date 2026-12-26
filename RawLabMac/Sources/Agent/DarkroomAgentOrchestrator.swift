@@ -248,7 +248,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             isConvergence: true
         )
 
-        var workingMasks = baseSettings.localMasks ?? .init()
+        // HDR 下 localMaskSettings 是空的，差异必须和起点取同一份，否则没改过的 SDR 蒙版会被当成新增。
+        let baseMasks = baseSettings.localMasks ?? .init()
+        var workingMasks = baseMasks
         for idx in 1...maxReasoningSteps {
             try checkCancellation(adapter)
             stepNumber = idx
@@ -282,12 +284,12 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
             if refusal != nil { allClampedFields.insert("local.masks") }
             currentParams = report.nextUIState
-            if let maskJSON = AgentV25ParameterMapper.localMasksJSON(workingMasks) {
+            if !isHDR, let maskJSON = AgentV25ParameterMapper.localMasksJSON(workingMasks) {
                 currentParams["local.masks"] = workingMasks.isEmpty ? nil : AgentV25AdvancedMapper.withoutRasterData(maskJSON)
             }
             touchedKeys.formUnion(report.sanitizedChanges.keys)
             var netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
-            netDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseSettings.localMaskSettings, to: workingMasks)
+            netDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseMasks, to: workingMasks)
             let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
@@ -336,12 +338,12 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
             if refusal != nil { allClampedFields.insert("local.masks") }
             currentParams = report.nextUIState
-            if let maskJSON = AgentV25ParameterMapper.localMasksJSON(workingMasks) {
+            if !isHDR, let maskJSON = AgentV25ParameterMapper.localMasksJSON(workingMasks) {
                 currentParams["local.masks"] = workingMasks.isEmpty ? nil : AgentV25AdvancedMapper.withoutRasterData(maskJSON)
             }
             touchedKeys.formUnion(report.sanitizedChanges.keys)
             var netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
-            netDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseSettings.localMaskSettings, to: workingMasks)
+            netDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseMasks, to: workingMasks)
             let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
@@ -365,7 +367,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         }
 
         var finalDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
-        finalDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseSettings.localMaskSettings, to: workingMasks)
+        finalDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseMasks, to: workingMasks)
         let jumpCheck = AgentV25ParameterMapper.checkLargeJump(
             changes: finalDiff,
             mode: "diff",

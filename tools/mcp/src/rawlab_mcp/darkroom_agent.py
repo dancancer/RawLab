@@ -860,13 +860,16 @@ class DarkroomAgentOrchestrator:
                 current_ui = next_ui
                 result.final_ui_state = dict(current_ui)
                 result.final_source_kind = prov["source_kind"]
+                mask_edit = apply_resp.get("mask_edit")
                 if mask_stack is not None:
                     result.final_mask_stack = mask_stack
-                    result.undo_reverts_mask_stack_v1 = True
+                    if not isinstance(mask_edit, dict) or any(mask_edit.get(key) for key in ("added", "changed", "removed")):
+                        result.undo_reverts_mask_stack_v1 = True
                 if result.baseline_snapshot_id is None:
-                    result.baseline_snapshot_id = apply_resp.get("baseline_snapshot_id") or f"baseline-{session_id}"
-                    result.baseline_snapshot_count = 1
-                    result.undo_steps_to_initial = 1
+                    # A null id means nothing has changed in this session yet, so there is no snapshot and nothing to undo.
+                    snapshot_id = apply_resp.get("baseline_snapshot_id", f"baseline-{session_id}")
+                    result.baseline_snapshot_id = snapshot_id
+                    result.baseline_snapshot_count = result.undo_steps_to_initial = int(snapshot_id is not None)
                 if is_conv:
                     result.convergence_steps_executed += 1
                 else:
@@ -878,8 +881,8 @@ class DarkroomAgentOrchestrator:
                     "step": step_idx, "action": "apply_edits", "is_convergence_step": is_conv,
                     "clamped_fields": clamped, "baseline_snapshot_id": result.baseline_snapshot_id, "provenance": prov,
                 }
-                if isinstance(apply_resp.get("mask_edit"), dict):
-                    turn_record["mask_edit"] = apply_resp["mask_edit"]
+                if isinstance(mask_edit, dict):
+                    turn_record["mask_edit"] = mask_edit
                 result.turns.append(turn_record)
 
                 if is_conv:

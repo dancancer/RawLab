@@ -52,7 +52,7 @@ public:
         const QString& windowId
     );
 
-    // mask_stack 参数顶替 changes 里的 local.masks；涉及图像蒙版时两份都留下，由 applyChanges 一起拒绝。
+    // mask_stack 参数并入 changes；changes 里已有一份非空蒙版列表时两份都留下，由 applyChanges 一起拒绝。
     static void addMaskStack(QJsonObject& changes, const QJsonValue& list, const LocalMaskStackState& storedMasks);
 
     static QString normalizeFieldAlias(const QString& rawKey);

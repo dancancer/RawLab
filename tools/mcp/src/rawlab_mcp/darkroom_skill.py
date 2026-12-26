@@ -263,6 +263,9 @@ def settle_image_masks(
         refused.append("local.masks")
     if isinstance(state_ui, dict):
         next_ui = {key: value for key, value in next_ui.items() if key != "local.masks"} | ({"local.masks": held} if held else {})
+        if isinstance(mask_edit, dict) and mask_stack is not None:
+            # The edit only lists changes; the finished masks are the ones the window reports back.
+            mask_stack = held.get("layers", []) if isinstance(held, dict) else list(held or [])
     return next_ui, None if "local.masks" in refused else mask_stack, refused
 
 

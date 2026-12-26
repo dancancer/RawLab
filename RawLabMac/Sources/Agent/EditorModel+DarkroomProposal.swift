@@ -154,35 +154,7 @@ extension EditorModel {
                     disambiguateDiffTargets: false
                 )
             }
-            let resolvedMasks: LocalMaskStackSettings
-            if let cached = darkroomProposalCache.lastMasks,
-               cached.proposalID == proposal.id,
-               cached.baseMasks == proposal.baseMasks,
-               cached.rawMaskValue == maskEntry.value {
-                resolvedMasks = cached.resolvedMasks
-            } else {
-                darkroomProposalCache.maskDecodeCount += 1
-                var maskScratch = settings
-                var scratchFilm = selectedFilmID
-                _ = try? AgentV25ParameterMapper.applyChanges(
-                    [maskEntry.key: maskEntry.value.foundationObject],
-                    to: &maskScratch,
-                    filmID: &scratchFilm,
-                    films: films,
-                    mode: "diff",
-                    units: "ui",
-                    asShotWB: settings.asShotWhiteBalance,
-                    disambiguateDiffTargets: false
-                )
-                resolvedMasks = maskScratch.localMaskSettings
-                darkroomProposalCache.lastMasks = .init(
-                    proposalID: proposal.id,
-                    baseMasks: proposal.baseMasks,
-                    rawMaskValue: maskEntry.value,
-                    resolvedMasks: resolvedMasks
-                )
-            }
-            candidateSettings.localMaskSettings = resolvedMasks
+            candidateSettings.localMaskSettings = darkroomProposalMasks(proposal, edit: maskEntry.value)
         } else if !resolvedChanges.isEmpty {
             _ = try? AgentV25ParameterMapper.applyChanges(
                 resolvedChanges.mapValues(\.foundationObject),
@@ -206,6 +178,25 @@ extension EditorModel {
             proposal: proposal, settings: settings, filmID: selectedFilmID, applied: false, resolved: resolved
         )
         return resolved
+    }
+
+    /// 提案自己算出的蒙版，不受用户此后改动影响；图像蒙版解码慢，每个提案只合并一次。
+    func darkroomProposalMasks(_ proposal: DarkroomAssistantProposal, edit: JSONValue) -> LocalMaskStackSettings {
+        if let cached = darkroomProposalCache.lastMasks,
+           cached.proposalID == proposal.id,
+           cached.baseMasks == proposal.baseMasks,
+           cached.rawMaskValue == edit {
+            return cached.resolvedMasks
+        }
+        darkroomProposalCache.maskDecodeCount += 1
+        let resolution = AgentV25AdvancedMapper.resolveMaskEdit(
+            in: ["local.masks": edit.foundationObject], stored: proposal.baseMasks, isHDREditing: false
+        )
+        let masks = (resolution.hasChanges ? resolution.stack : nil) ?? proposal.baseMasks
+        darkroomProposalCache.lastMasks = .init(
+            proposalID: proposal.id, baseMasks: proposal.baseMasks, rawMaskValue: edit, resolvedMasks: masks
+        )
+        return masks
     }
 
     /// 预览开启期间若解析结果随照片编辑而变化（例如新增零调整蒙版导致跳过提案蒙版），立即更新预览版本并清空旧高清分块。

@@ -140,6 +140,8 @@ struct MacAgentTests {
         try testRandomInterleavedAgentAndUserEditsInvariant()
         try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
         try testAgentMaskEditsFixtureAndEndToEnd()
+        try testMaskEditListRebuildsTheSameMasks()
+        try await testAssistantMaskEditsOnMasksWithoutIDsAndInHDR()
         try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
         testV25MapperAndGuardrails()
         try testDarkroomSkillAndV25AdvancedMapper()
@@ -2182,6 +2184,15 @@ struct MacAgentTests {
         check(model.darkroomProposalResolutionCountForTesting == 5 && model.darkroomProposalMaskDecodeCountForTesting == 0,
               "4c No. 7: 5 slider steps resolve once per step and never re-decode unchanged image masks (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
 
+        // 卡片只数提案自己的改动：用户随后改了蒙版，计数也不变。
+        let maskEdit = proposal.proposedChanges["local.masks"] ?? .null
+        let cardBefore = AgentV25AdvancedMapper.summarizeMaskChanges(from: proposal.baseMasks, to: model.darkroomProposalMasks(proposal, edit: maskEdit))
+        let userMasks = model.settings.localMaskSettings
+        model.settings.localMaskSettings = .init()
+        let cardAfter = AgentV25AdvancedMapper.summarizeMaskChanges(from: proposal.baseMasks, to: model.darkroomProposalMasks(proposal, edit: maskEdit))
+        model.settings.localMaskSettings = userMasks
+        check(cardBefore == L10n.text("新增 1 个蒙版") && cardAfter == cardBefore, "proposal card ignores the user's own mask changes (\(cardBefore) / \(cardAfter))")
+
         // No. 18: 缩放预览开启时，用户新增零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且像素同步更新。
         model.schedule(forceExact: true)
         let fittedReady = await waitUntil(15.0) { !model.busy && model.publishedResultTileRenderID == model.detailTileRenderID }
@@ -2914,6 +2925,86 @@ struct MacAgentTests {
             to: LocalMaskStackSettings(layers: [baseLayerA, newC])
         )
         check(summaryOnlyAdded == L10n.text("新增 1 个蒙版"), "proposal summary omits zero counts")
+    }
+
+    /// 助手把算好的蒙版写成差异列表，预览和应用再合并一次；两次的结果必须相同。
+    static func testMaskEditListRebuildsTheSameMasks() throws {
+        func raster(_ data: String, _ source: String?, _ feather: Double, _ edges: [Double]) -> LocalMaskComponentPayload {
+            .raster(LocalMaskRaster(width: 8, height: 4, data: data, source: source, feather: feather, rect: LocalMaskRasterRect(edges: edges)!)!)
+        }
+        let first = "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==", second = "eJwLDQkPCwwIDoqNiY+LjIiOcnVxd3N0cHby9fH38/Tw9gIAqoAJ8Q=="
+        let cropped = [0.1, 0.25, 0.7, 1.0], whole = [0.0, 0.0, 1.0, 1.0]
+        let base = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "img", name: "Subject", components: [
+                LocalMaskComponent(id: "i1", payload: raster(first, "test/0", 12, cropped)),
+                LocalMaskComponent(id: "tiny", payload: .brush(LocalMaskBrush(strokes: [LocalMaskBrushStroke(radius: 0.0005, points: [.init(x: 0.2, y: 0.3)])]))),
+            ], adjustments: LocalMaskAdjustments(exposureEv: 0.5)),
+            LocalMaskLayer(id: "sky", name: "Sky", components: [LocalMaskComponent(id: "s1", payload: .linear(.init()))]),
+            LocalMaskLayer(id: "twin", name: "Twin 1", components: [LocalMaskComponent(id: "t1", payload: .linear(.init()))]),
+            LocalMaskLayer(id: "twin", name: "Twin 2", components: [LocalMaskComponent(id: "t1", payload: .radial(.init()))]),
+        ])
+        let edits: [(String, (inout LocalMaskStackSettings) -> Void)] = [
+            ("slider beside a stroke of the smallest size", { $0.layers[0].adjustments.contrast = 0.2 }),
+            ("feather off", { $0.layers[0].components[0].payload = raster(first, "test/0", 0, cropped) }),
+            ("another image over the whole photo", { $0.layers[0].components[0].payload = raster(second, nil, 0, whole) }),
+            ("new image layer with its data", { $0.layers.append(LocalMaskLayer(id: "own", name: "", components: [LocalMaskComponent(id: "o1", payload: raster(second, "test/9", 0, whole))])) }),
+            ("name removed", { $0.layers[1].name = "" }),
+            ("layer removed", { $0.layers.remove(at: 1) }),
+        ]
+        for (label, change) in edits {
+            var target = base
+            change(&target)
+            let list = AgentV25AdvancedMapper.diffMaskEditList(from: base, to: target)
+            let replay = AgentV25AdvancedMapper.resolveMaskEdit(in: ["local.masks": list?.foundationObject ?? NSNull()], stored: base, isHDREditing: false)
+            check(replay.stack == target, "mask edit list rebuilds the masks: \(label) (\(replay.reason.rawValue) \(replay.detail))")
+            check(!AgentV25AdvancedMapper.summarizeMaskChanges(from: base, to: target).isEmpty, "summary with repeated ids: \(label)")
+        }
+    }
+
+    static func testAssistantMaskEditsOnMasksWithoutIDsAndInHDR() async throws {
+        let line = #"{"kind":"linear_gradient","linear":{"start":{"x":0.1,"y":0.2},"end":{"x":0.3,"y":0.9},"feather":60}}"#
+        let layer = "{\"name\":\"One\",\"components\":[\(line),\(line)],\"adjustments\":{\"exposure_ev\":0.5}}"
+        let stored = try JSONDecoder().decode(LocalMaskStackSettings.self, from: Data("{\"layers\":[\(layer),\(layer)]}".utf8))
+        check(stored.layers.allSatisfy { $0.id.isEmpty && $0.components.allSatisfy(\.id.isEmpty) }, "fixture masks have no ids")
+
+        // 列给代理的编号稳定且能点名，原样发回零变化。
+        var settings = Adjustments()
+        settings.localMaskSettings = stored
+        let listed = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: false)["state_ui"]?.objectValue?["local.masks"]
+        let layers = listed?.objectValue?["layers"]?.arrayValue ?? []
+        check(layers.compactMap { $0.objectValue?["id"]?.stringValue } == ["mask-1", "mask-2"], "get_state lists ids for masks stored without them")
+        let echo = AgentV25AdvancedMapper.resolveMaskEdit(in: ["local.masks": layers.map(\.foundationObject)], stored: stored, isHDREditing: false)
+        check(!echo.isRefused && !echo.hasChanges, "sending back masks stored without ids changes nothing")
+
+        func run(_ settings: Adjustments, _ changes: [String: JSONValue]) async throws -> DarkroomAgentRunResult {
+            let scopes = AgentScopesMetrics(
+                highlightClipPct: 0, shadowClipPct: 0, oversatPct: 0, lumaMean: 0.4,
+                dynamicSpread: 0.5, meanSatPct: 20, p95SatPct: 30, castHint: "balanced",
+                skinAnchor: AgentSkinAnchorTelemetry(detected: false, inTargetWindow: true), histogramBins: []
+            )
+            let state = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: false)
+            return try await DarkroomAgentOrchestrator(vlmClient: FixedVlmClient(changes: changes)).run(
+                userPrompt: "x", anchors: [],
+                adapter: DarkroomEnvironmentAdapter(
+                    isHDREditing: { settings.isHDREditing }, currentSettings: { settings }, currentStateUI: { state },
+                    currentScopes: { scopes }, renderZeroWritePreview: { _ in (scopes: scopes, jpegBase64: nil) }
+                )
+            )
+        }
+        let edit = JSONValue.from(foundation: [
+            ["id": "mask-2", "adjustments": ["light.exposure": 0.2]], ["id": "sky", "kind": "linear"],
+        ])!
+        let proposed = try await run(settings, ["local.masks": edit]).proposedChanges["local.masks"]
+        let merged = AgentV25AdvancedMapper.resolveMaskEdit(in: ["local.masks": proposed?.foundationObject ?? NSNull()], stored: stored, isHDREditing: false)
+        check(merged.stack?.layers.map(\.components.count) == [2, 2, 1]
+                && merged.stack?.layers.map(\.adjustments.exposureEv) == [0.5, 0.2, 0], "assistant edits masks without ids and doubles none of them")
+
+        // HDR 照片带着 SDR 蒙版：没提蒙版的方案里不能出现蒙版。
+        settings.hdr = HDRSettings()
+        check(settings.isHDREditing && settings.localMasks == stored, "fixture is an HDR photo with SDR masks")
+        let hdr = try await run(settings, ["light.contrast": .number(3)])
+        check(hdr.proposedChanges.keys.sorted() == ["light.contrast"] && hdr.finalUIState["local.masks"] == nil,
+              "HDR proposal without a mask edit has no mask part (\(hdr.proposedChanges.keys.sorted()))")
     }
 
     static func testRandomInterleavedAgentAndUserEditsInvariant() throws {

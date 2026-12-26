@@ -13,6 +13,10 @@ namespace sony2fuji {
 namespace agent_mask_detail {
 namespace {
 
+// 与严格读取用同样的双精度下限；单精度常量转回双精度会比 0.0005 略大，把滑块的最小值也拒掉。
+constexpr double kMinStrokeRadius = 0.0005;
+constexpr double kMinRadialRadius = 0.0001;
+
 bool readStrictPoint(const Json& node, double minCoord, double maxCoord, const char* path, Json& outPoint, MergeError& err) {
     if (!node.is_object()) {
         err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, std::string(path) + " must be an object with x and y"};
@@ -159,12 +163,12 @@ bool mergeRadial(Json& target, const Json& entry, MergeContext& ctx, MergeError&
     }
     if (src->contains("radius_x") && !src->at("radius_x").is_null()) {
         double rx = 0.0;
-        if (!readNumberInRange(src->at("radius_x"), kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius, "radial.radius_x", rx, err)) return false;
+        if (!readNumberInRange(src->at("radius_x"), kMinRadialRadius, kLocalMaskMaxRadialRadius, "radial.radius_x", rx, err)) return false;
         setIfChanged(target, "radius_x", rx);
     }
     if (src->contains("radius_y") && !src->at("radius_y").is_null()) {
         double ry = 0.0;
-        if (!readNumberInRange(src->at("radius_y"), kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius, "radial.radius_y", ry, err)) return false;
+        if (!readNumberInRange(src->at("radius_y"), kMinRadialRadius, kLocalMaskMaxRadialRadius, "radial.radius_y", ry, err)) return false;
         setIfChanged(target, "radius_y", ry);
     }
     if (src->contains("rotation_deg") && !src->at("rotation_deg").is_null()) {
@@ -231,7 +235,7 @@ bool parseBrushStrokes(const Json& strokesNode, Json& outStrokes, MergeContext& 
 
         double radius = 0.05;
         if (s.contains("radius") && !s.at("radius").is_null()) {
-            if (!readNumberInRange(s.at("radius"), kLocalMaskMinBrushRadius, kLocalMaskMaxBrushRadius, "stroke.radius", radius, err)) {
+            if (!readNumberInRange(s.at("radius"), kMinStrokeRadius, kLocalMaskMaxBrushRadius, "stroke.radius", radius, err)) {
                 return false;
             }
         }
@@ -306,23 +310,11 @@ bool mergeLuminanceRange(Json& target, const Json& entry, MergeContext& ctx, Mer
     if (!src) return false;
     double low = target.value("low", 0.0);
     double high = target.value("high", 1.0);
-    bool touchedLow = false, touchedHigh = false;
-    if (src->contains("low") && !src->at("low").is_null()) {
-        if (!isFiniteNumber(src->at("low"))) {
-            err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "luminance_range.low must be a finite number"};
-            return false;
-        }
-        low = clampSlider(src->at("low").get<double>(), 0.0, 1.0, "luminance_range.low", ctx);
-        touchedLow = true;
-    }
-    if (src->contains("high") && !src->at("high").is_null()) {
-        if (!isFiniteNumber(src->at("high"))) {
-            err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "luminance_range.high must be a finite number"};
-            return false;
-        }
-        high = clampSlider(src->at("high").get<double>(), 0.0, 1.0, "luminance_range.high", ctx);
-        touchedHigh = true;
-    }
+    const bool touchedLow = src->contains("low") && !src->at("low").is_null();
+    const bool touchedHigh = src->contains("high") && !src->at("high").is_null();
+    // 选区的边界和取样颜色不是滑块：越界多半是单位弄错，夹到边上会得到一块错的选区。
+    if (touchedLow && !readNumberInRange(src->at("low"), 0.0, 1.0, "luminance_range.low", low, err)) return false;
+    if (touchedHigh && !readNumberInRange(src->at("high"), 0.0, 1.0, "luminance_range.high", high, err)) return false;
     if (low > high) {
         err = {SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "luminance_range.low must not exceed high"};
         return false;
@@ -351,18 +343,21 @@ bool mergeColorRange(Json& target, const Json& entry, MergeContext& ctx, MergeEr
     double val = 0.0;
     if (!readDualSpellingNumber(*src, "src_hue", "srcHue", present, val, err)) return false;
     if (present) {
-        double wrapped = std::fmod(val, 360.0);
-        if (wrapped < 0.0) wrapped += 360.0;
-        if (wrapped >= 360.0) wrapped = 0.0;
-        wrapped = normalizeZero(wrapped);
-        if (std::fabs(wrapped - val) > 1e-6) {
-            ctx.addNote("color_range.src_hue " + formatDoubleCompact(val) + " -> " + formatDoubleCompact(wrapped));
+        // 核心按单精度存色相，359.99999 会变成 360。
+        if (val < 0.0 || val >= 360.0 || static_cast<float>(val) >= 360.0f) {
+            err = {SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "color_range.src_hue must be at least 0 and below 360"};
+            return false;
         }
-        setIfChanged(target, "src_hue", wrapped);
+        setIfChanged(target, "src_hue", val);
+    }
+    for (const auto& [snake, camel] : {std::pair{"src_saturation", "srcSaturation"}, std::pair{"src_luminance", "srcLuminance"}}) {
+        if (!readDualSpellingNumber(*src, snake, camel, present, val, err)) return false;
+        if (!present) continue;
+        if (!readNumberInRange(Json(val), 0.0, 1.0, (std::string("color_range.") + snake).c_str(), val, err)) return false;
+        setIfChanged(target, snake, val);
     }
     struct Spec { const char* snake; const char* camel; double hi; };
     const Spec specs[] = {
-        {"src_saturation", "srcSaturation", 1.0}, {"src_luminance", "srcLuminance", 1.0},
         {"range", nullptr, 100.0}, {"hue_range", "hueRange", 100.0},
         {"sat_range", "satRange", 100.0}, {"lum_range", "lumRange", 100.0},
     };
@@ -489,6 +484,10 @@ bool validateAndBuildNewRaster(const Json& src, Json& outRaster, MergeContext& c
         err = {SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "raster.data exceeds size limit"};
         return false;
     }
+    if (!ctx.newRasters.admit(static_cast<uint32_t>(w64), static_cast<uint32_t>(h64), data.size())) {
+        err = {SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "raster mask budget exceeded"};
+        return false;
+    }
     const char* decodeErr = nullptr;
     auto img = decodeRasterMask(static_cast<uint32_t>(w64), static_cast<uint32_t>(h64), data, &decodeErr, static_cast<float>(feather), rect);
     if (!img) {
@@ -518,8 +517,13 @@ bool mergeExistingRaster(Json& targetRaster, const Json& entry, MergeContext& ct
     }
     const Json& given = entry.at("raster");
     if (given.contains("data") && !given.at("data").is_null()) {
+        // 换图时没点名的宽高、来源、羽化和范围沿用已存的。
+        Json merged = given;
+        for (const char* k : {"width", "height", "encoding", "source", "feather", "rect"}) {
+            if ((!merged.contains(k) || merged.at(k).is_null()) && targetRaster.contains(k)) merged[k] = targetRaster.at(k);
+        }
         Json rebuilt;
-        if (!validateAndBuildNewRaster(given, rebuilt, ctx, err)) return false;
+        if (!validateAndBuildNewRaster(merged, rebuilt, ctx, err)) return false;
         if (!jsonSemanticallyEqual(targetRaster, rebuilt)) targetRaster = std::move(rebuilt);
         return true;
     }
@@ -601,24 +605,22 @@ const char* variantKeyForKind(const std::string& kind) {
 }
 
 bool hasShapePayloadForKind(const Json& entry, const std::string& kind) {
-    auto hasAny = [&](std::initializer_list<const char*> keys) {
-        for (const char* k : keys) {
-            if (entry.contains(k) && !entry.at(k).is_null()) return true;
-        }
-        return false;
-    };
-    if (kind == "linear_gradient") return hasAny({"linear", "start", "end", "feather"});
-    if (kind == "radial_gradient") return hasAny({"radial", "center", "radius_x", "radius_y", "rotation_deg", "feather", "midpoint"});
-    if (kind == "brush") return hasAny({"brush", "strokes"});
-    if (kind == "luminance_range") return hasAny({"luminance_range", "low", "high", "low_feather", "high_feather"});
+    const char* vkey = variantKeyForKind(kind);
+    if (!vkey) return false;
+    const bool nested = entry.contains(vkey) && !entry.at(vkey).is_null();
+    if (kind == "raster") return nested;
+    if (nested && !entry.at(vkey).is_object()) return true;  // 类型不对由合并时报 malformed
+    const Json& src = nested ? entry.at(vkey) : entry;
+    const auto has = [&](const char* k) { return src.contains(k) && !src.at(k).is_null(); };
+    if (kind == "linear_gradient") return has("start") && has("end");
+    if (kind == "radial_gradient") return has("center") && has("radius_x") && has("radius_y");
+    if (kind == "brush") return has("strokes");
+    if (kind == "luminance_range") return has("low") && has("high");
     if (kind == "color_range") {
-        return hasAny({"color_range", "src_hue", "srcHue", "src_saturation", "srcSaturation",
-                       "src_luminance", "srcLuminance", "range", "hue_range", "hueRange",
-                       "sat_range", "satRange", "lum_range", "lumRange"});
+        return (has("src_hue") || has("srcHue")) && (has("src_saturation") || has("srcSaturation")) &&
+               (has("src_luminance") || has("srcLuminance"));
     }
-    if (kind == "low_sat_protect") return hasAny({"low_sat_protect", "threshold", "feather", "strength"});
-    if (kind == "raster") return hasAny({"raster"});
-    return false;
+    return has("threshold") || has("feather") || has("strength");
 }
 
 void noteUnknownFields(const Json& obj, const std::unordered_set<std::string>& allowed, const char* context, MergeContext& ctx) {

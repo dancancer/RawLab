@@ -375,7 +375,7 @@ struct DarkroomAssistantView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                    Text(formatProposedValue(item.proposedChanges[key], key: key, item: item, resolved: resolved))
+                    Text(formatProposedValue(item.proposedChanges[key], key: key, item: item))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 }
             }
@@ -569,15 +569,13 @@ struct DarkroomAssistantView: View {
     private func formatProposedValue(
         _ val: JSONValue?,
         key: String = "",
-        item: DarkroomAssistantProposal? = nil,
-        resolved: ResolvedDarkroomProposal? = nil
+        item: DarkroomAssistantProposal? = nil
     ) -> String {
         guard let val else { return "—" }
         if AgentV25AdvancedMapper.resolveCanonicalFieldID(key) == "local.masks", let item {
-            let targetMasks = resolved?.targetSettings.localMaskSettings
-                ?? AgentV25AdvancedMapper.resolveMaskEdit(in: ["local.masks": val.foundationObject], stored: item.baseMasks, isHDREditing: false).stack
-                ?? item.targetSettings.localMaskSettings
-            let summary = AgentV25AdvancedMapper.summarizeMaskChanges(from: item.baseMasks, to: targetMasks)
+            let summary = AgentV25AdvancedMapper.summarizeMaskChanges(
+                from: item.baseMasks, to: model.darkroomProposalMasks(item, edit: val)
+            )
             return summary.isEmpty ? "—" : summary
         }
         switch val {

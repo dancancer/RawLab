@@ -83,9 +83,14 @@ bool inferExplicitKind(const Json& entry, std::string& outKind, bool& hasKind, M
     return true;
 }
 
-std::unordered_set<std::string> allowedComponentKeys(const std::string& kind) {
+// 条目里真正会被读取的键；写了嵌套形状时，旁边平铺的同类参数不起作用。
+std::unordered_set<std::string> usedEntryKeys(const Json& entry, const std::string& kind, bool fromInlineLayer) {
     std::unordered_set<std::string> s = {"id", "kind", "op", "enabled", "inverted", "opacity", "remove"};
-    if (const char* vk = variantKeyForKind(kind)) s.insert(vk);
+    if (fromInlineLayer) s.insert(layerFieldKeys().begin(), layerFieldKeys().end());
+    if (const char* vk = variantKeyForKind(kind)) {
+        s.insert(vk);
+        if (entry.contains(vk) && !entry.at(vk).is_null()) return s;
+    }
     if (kind == "linear_gradient") s.insert({"start", "end", "feather"});
     else if (kind == "radial_gradient") s.insert({"center", "radius_x", "radius_y", "rotation_deg", "feather", "midpoint"});
     else if (kind == "brush") s.insert({"strokes"});
@@ -162,11 +167,9 @@ bool patchExistingComponent(Json& targetComp, const Json& entry, bool fromInline
     }
 
     if (!mergePayloadByKind(targetComp, newKind, entry, kindChanged, ctx, err)) return false;
-    if (!fromInlineLayer) {
-        auto allowed = allowedComponentKeys(newKind);
-        if (newKind == "raster") allowed.insert("feather");
-        noteUnknownFields(entry, allowed, "component", ctx);
-    }
+    auto used = usedEntryKeys(entry, newKind, fromInlineLayer);
+    if (newKind == "raster") used.insert("feather");
+    noteUnknownFields(entry, used, fromInlineLayer ? "layer" : "component", ctx);
     return true;
 }
 
@@ -201,7 +204,7 @@ bool buildNewComponent(
     };
     if (!applyCommonComponentFields(outComp, entry, fromInlineLayer, ctx, err)) return false;
     if (!mergePayloadByKind(outComp, kind, entry, true, ctx, err)) return false;
-    if (!fromInlineLayer) noteUnknownFields(entry, allowedComponentKeys(kind), "component", ctx);
+    noteUnknownFields(entry, usedEntryKeys(entry, kind, fromInlineLayer), fromInlineLayer ? "layer" : "component", ctx);
     return true;
 }
 
@@ -233,9 +236,9 @@ bool mergeLayerComponents(Json& targetLayer, const Json& editComponents, MergeCo
         }
     }
 
-    for (const Json& ce : editComponents) {
+    for (const Json* item : removalsFirst(editComponents)) {
+        const Json& ce = *item;
         const std::string cid = (ce.contains("id") && ce.at("id").is_string()) ? ce.at("id").get<std::string>() : std::string();
-        const bool isRemove = ce.contains("remove") && ce.at("remove").is_boolean() && ce.at("remove").get<bool>();
         std::vector<size_t> matches;
         if (!cid.empty()) {
             for (size_t i = 0; i < comps.size(); ++i) {
@@ -249,7 +252,7 @@ bool mergeLayerComponents(Json& targetLayer, const Json& editComponents, MergeCo
             err = {SONY2FUJI_AGENT_MASK_EDIT_DUPLICATE_ID, "Stored layer contains duplicate component id \"" + cid + "\""};
             return false;
         }
-        if (isRemove) {
+        if (isRemoval(ce)) {
             if (matches.size() == 1u) comps.erase(comps.begin() + static_cast<std::ptrdiff_t>(matches[0]));
             else ctx.addNote("ignored remove for unknown component id \"" + cid + "\"");
             continue;

@@ -605,10 +605,7 @@ public enum AgentV25ParameterMapper {
             params["looks.reference"] = .object(["kind": .string("neutral"), "id": .null])
         }
 
-        if !settings.localMaskSettings.isEmpty,
-           let maskData = try? JSONEncoder().encode(settings.localMaskSettings),
-           let maskAny = try? JSONSerialization.jsonObject(with: maskData),
-           let maskJSON = JSONValue.from(foundation: maskAny) {
+        if !settings.localMaskSettings.isEmpty, let maskJSON = localMasksJSON(settings.localMaskSettings) {
             params["local.masks"] = AgentV25AdvancedMapper.withoutRasterData(maskJSON)
         }
         AgentV25AdvancedMapper.mergeAdvancedSnapshot(from: settings, into: &params)
@@ -936,7 +933,7 @@ public enum AgentV25ParameterMapper {
     }
 
     static func localMasksJSON(_ stack: LocalMaskStackSettings) -> JSONValue? {
-        guard let data = try? JSONEncoder().encode(stack), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        guard let data = try? JSONEncoder().encode(AgentV25AdvancedMapper.withMaskIDs(stack)), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return JSONValue.from(foundation: obj)
     }
 

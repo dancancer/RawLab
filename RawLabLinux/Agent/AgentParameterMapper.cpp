@@ -411,6 +411,7 @@ QString AgentParameterMapper::normalizeFieldAlias(const QString& rawKey) {
         {"look_strength", "looks.strength"},
         {"mask_stack", "local.masks"},
         {"local_masks", "local.masks"},
+        {"masks", "local.masks"},
     };
     const std::string key = rawKey.trimmed().toStdString();
     auto it = kAliases.find(key);

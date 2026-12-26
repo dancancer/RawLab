@@ -21,6 +21,7 @@ struct MergeError {
 
 struct MergeContext {
     std::vector<std::string> notes;
+    RasterMaskBudget newRasters;  // 本次编辑带来的图像蒙版：先扣额度再解压
 
     void addNote(std::string note) {
         if (!note.empty()) notes.push_back(std::move(note));
@@ -38,12 +39,20 @@ bool jsonSemanticallyEqual(const Json& a, const Json& b) noexcept;
 bool validateLabelString(const Json& v, size_t maxBytes, const char* label, MergeError& err);
 std::string truncateUtf8(const std::string& text, size_t maxBytes);
 std::string allocateFreeId(std::unordered_set<std::string>& taken, const std::string& prefix, const std::string& marker);
+// 给没有编号的条目补第一个空闲编号；同样的输入总是得到同样的编号。
+void fillMissingIds(Json& items, const std::string& prefix, const std::string& marker);
+bool isRemoval(const Json& entry);
+// 列表先后没有含义：删除排在最前，满 16 项时也能在同一次编辑里换掉一项。
+std::vector<const Json*> removalsFirst(const Json& editList);
 std::string formatDoubleCompact(double v);
 double clampSlider(double v, double lo, double hi, const char* name, MergeContext& ctx);
 std::string canonicalKindName(const std::string& raw);
 bool hasInlineShapeFields(const Json& obj) noexcept;
+// 图层自己的字段，不含内联形状。
+const std::unordered_set<std::string>& layerFieldKeys();
 bool setIfChanged(Json& obj, const char* key, const Json& value);
 const char* variantKeyForKind(const std::string& kind);
+// 换类型会丢掉原来的形状，所以要给全决定新形状的字段，不能拿默认值顶替。
 bool hasShapePayloadForKind(const Json& entry, const std::string& kind);
 void noteUnknownFields(const Json& obj, const std::unordered_set<std::string>& allowed, const char* context, MergeContext& ctx);
 

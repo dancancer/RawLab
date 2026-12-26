@@ -324,6 +324,84 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(Loc.Format("新增 {0} 个蒙版", 2), summary200);
     }
 
+    // 助手把算好的蒙版写成差异列表，预览和应用再合并一次；两次的结果必须相同。
+    [Fact]
+    public void MaskEditListRebuildsTheSameMasks()
+    {
+        var two = TwoImageLayers();
+        LocalMaskLayer Twin(string name) => new(id: "twin", name: name, components: [new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: "t1")]);
+        var full = new LocalMaskLayer(id: "full", name: "Full", components: Enumerable.Range(1, LocalMaskLimits.MaxComponentsPerLayer)
+            .Select(i => new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: $"f{i}")));
+        var stored = new LocalMaskStackSettings([
+            two.Layers[0], two.Layers[1].With(components: [Mask("person", 0).With(raster: new LocalMaskRasterParams(3, 2, Blobs[0], "test/0", 12, new(0.1, 0.25, 0.7, 1)))]),
+            Twin("Twin 1"), Twin("Twin 2"), full
+        ]);
+        LocalMaskStackSettings With(int index, Func<LocalMaskLayer, LocalMaskLayer> change) =>
+            new(stored.Layers.Select((l, i) => i == index ? change(l) : l));
+        LocalMaskLayer Image(LocalMaskLayer layer, LocalMaskRasterParams raster) =>
+            layer.With(components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, id: layer.Components[0].Id, raster: raster)]);
+        var targets = new Dictionary<string, LocalMaskStackSettings>
+        {
+            ["one slider"] = With(0, l => l.With(adjustments: l.Adjustments with { Contrast = 0.4 })),
+            ["feather off"] = With(1, l => Image(l, l.Components[0].Raster! with { Feather = 0 })),
+            ["another image over the whole photo"] = With(1, l => Image(l, new LocalMaskRasterParams(3, 2, Blobs[1]))),
+            ["name removed"] = With(1, l => l.With(name: "")),
+            ["one of 16 components replaced"] = With(4, l => l.With(components: l.Components.Skip(1).Append(new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, id: "f17")))),
+            ["new image layer with its data"] = new([.. stored.Layers, new LocalMaskLayer(id: "own", components: [Mask("o1", 1)])]),
+            ["layer removed"] = new(stored.Layers.Skip(1))
+        };
+        foreach (var (label, target) in targets)
+        {
+            var list = AgentV25ParameterMapper.DiffMaskEditList(stored, target);
+            var replay = AgentV25ParameterMapper.ResolveMaskEdit(new Dictionary<string, object?> { ["local.masks"] = list }, stored, isHdr: false);
+            Assert.False(replay.IsRefused, $"{label}: {replay.Reason} {replay.Detail}");
+            Assert.True(target.Equals(replay.Stack), label);
+            Assert.NotEqual("", AgentV25ParameterMapper.SummarizeMaskChanges(stored, target));
+        }
+    }
+
+    // 旧版本“选择主体”生成的图层，组件没有编号。
+    [Fact]
+    public async Task AssistantKeepsImageMasksStoredWithoutComponentIds()
+    {
+        var two = TwoImageLayers();
+        var stored = new LocalMaskStackSettings([
+            two.Layers[1].With(components: two.Layers[1].Components.Select(c => new LocalMaskComponent(c.Kind, raster: c.Raster))), two.Layers[0]
+        ]);
+        Assert.Equal("", stored.Layers[0].Components[0].Id);
+        var settings = new Adjustments { LocalMasks = stored };
+
+        var state = AgentV25ParameterMapper.SnapshotUIState(settings, null)["local.masks"];
+        var echo = AgentV25ParameterMapper.ResolveMaskEdit(
+            new Dictionary<string, object?> { ["local.masks"] = LocalMaskRasterParams.WithoutData(state) }, stored, isHdr: false);
+        Assert.False(echo.IsRefused, echo.Detail);
+        Assert.False(echo.HasChanges);
+
+        var run = await new DarkroomAgentOrchestrator(
+                new StepSequenceClient([
+                    new AgentVlmPlannerResponse("Darken", new Dictionary<string, object?>
+                    {
+                        ["local.masks"] = JsonDocument.Parse("""[{"id":"sky","adjustments":{"light.exposure":-1}}]""").RootElement
+                    }, Done: false),
+                    new AgentVlmPlannerResponse("Add", new Dictionary<string, object?>
+                    {
+                        ["local.masks"] = JsonDocument.Parse("""[{"id":"haze","kind":"linear"}]""").RootElement
+                    }, Done: true)
+                ]),
+                new MutableMaskEnvironment(() => new Adjustments { LocalMasks = stored }, _ => { }))
+            .RunAsync("darken the sky", AgentVlmProviderConfig.Default, null, zeroWritePreview: true, maxSteps: 2);
+        Assert.True(run.Succeeded, run.FailureReason);
+        var preview = DarkroomAgentOrchestrator.ResolveProposal(run, settings, null).PreviewSettings.LocalMasks;
+        Assert.Equal(run.FinalSettings.LocalMasks, preview);
+        Assert.Equal(["sky", "subject", "haze"], preview.Layers.Select(l => l.Id));
+        Assert.Equal(-1, preview.Layers[0].Adjustments.ExposureEv, 4);
+        Assert.Equal(stored.Layers[0].Components[0].Raster, Assert.Single(preview.Layers[0].Components).Raster);
+        Assert.Equal(two.Layers[0], preview.Layers[1]);
+
+        // 每一步只写这一步改了什么。
+        Assert.Equal([Loc.Text("修改 1 个蒙版"), Loc.Text("新增 1 个蒙版")], run.Steps.Select(s => s.AppliedChanges["local.masks"]));
+    }
+
     [Fact]
     public async Task AssistantProposalSkipsStaleMasksAndKeepsPreviewMatchingApply()
     {

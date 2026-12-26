@@ -62,7 +62,10 @@ double normalizeZero(double v) noexcept {
 
 bool jsonSemanticallyEqual(const Json& a, const Json& b) noexcept {
     if (a.is_number() && !a.is_boolean() && b.is_number() && !b.is_boolean()) {
-        return std::fabs(a.get<double>() - b.get<double>()) <= 1e-6;
+        // Linux 端按单精度存数，123.4 写出来是 123.4000015；差在单精度误差内就算没变。
+        const double x = a.get<double>();
+        const double y = b.get<double>();
+        return std::fabs(x - y) <= std::max(1e-6, 1.2e-7 * std::max(std::fabs(x), std::fabs(y)));
     }
     if (a.type() != b.type()) return false;
     if (a.is_array()) {
@@ -118,6 +121,36 @@ std::string allocateFreeId(std::unordered_set<std::string>& taken, const std::st
     }
 }
 
+void fillMissingIds(Json& items, const std::string& prefix, const std::string& marker) {
+    if (!items.is_array()) return;
+    const auto lacksId = [](const Json& item) {
+        const auto it = item.find("id");
+        return it == item.end() || it->is_null() || (it->is_string() && it->get_ref<const std::string&>().empty());
+    };
+    std::unordered_set<std::string> taken;
+    for (const Json& item : items) {
+        if (item.is_object() && !lacksId(item) && item.at("id").is_string()) taken.insert(item.at("id").get<std::string>());
+    }
+    for (Json& item : items) {
+        if (item.is_object() && lacksId(item)) item["id"] = allocateFreeId(taken, prefix, marker);
+    }
+}
+
+bool isRemoval(const Json& entry) {
+    return entry.contains("remove") && entry.at("remove").is_boolean() && entry.at("remove").get<bool>();
+}
+
+std::vector<const Json*> removalsFirst(const Json& editList) {
+    std::vector<const Json*> ordered;
+    ordered.reserve(editList.size());
+    for (const bool removals : {true, false}) {
+        for (const Json& entry : editList) {
+            if (isRemoval(entry) == removals) ordered.push_back(&entry);
+        }
+    }
+    return ordered;
+}
+
 std::string formatDoubleCompact(double v) {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.6g", normalizeZero(v));
@@ -153,6 +186,13 @@ bool hasInlineShapeFields(const Json& obj) noexcept {
     return false;
 }
 
+const std::unordered_set<std::string>& layerFieldKeys() {
+    static const std::unordered_set<std::string> kKeys = {
+        "id", "name", "enabled", "inverted", "amount", "components", "adjustments", "remove"
+    };
+    return kKeys;
+}
+
 namespace {
 
 bool parseToneCurveJson(const Json& node, Json& outCanonical, bool& isLegacy, MergeError& err) {
@@ -175,7 +215,7 @@ bool parseToneCurveJson(const Json& node, Json& outCanonical, bool& isLegacy, Me
     }
     const Json& ptsIn = node.at("points");
     if (ptsIn.size() < 2u || ptsIn.size() > SONY2FUJI_TONE_CURVE_MAX_POINTS) {
-        err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "tone_curve.points must have 2..16 points"};
+        err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "tone_curve.points must have 2.." + std::to_string(SONY2FUJI_TONE_CURVE_MAX_POINTS) + " points"};
         return false;
     }
     ToneCurveConfig cfg{};
@@ -190,7 +230,7 @@ bool parseToneCurveJson(const Json& node, Json& outCanonical, bool& isLegacy, Me
         }
         const double x = normalizeZero(pt[0].get<double>());
         const double y = normalizeZero(pt[1].get<double>());
-        cfg.points[i] = {static_cast<float>(x), static_cast<float>(y)};
+        cfg.points[i] = {x, y};
         ptsOut.push_back(Json::array({x, y}));
     }
     if (!validToneCurve(cfg, ToneCurveEndpoints::Free)) {
@@ -314,7 +354,8 @@ bool mergeAdjustments(Json& targetAdj, const Json& editAdj, MergeContext& ctx, M
 bool patchExistingLayer(Json& target, const Json& entry, MergeContext& ctx, MergeError& err) {
     if (entry.contains("name") && !entry.at("name").is_null()) {
         if (!validateLabelString(entry.at("name"), kLocalMaskMaxNameBytes, "layer.name", err)) return false;
-        if (!target.contains("name") || target.at("name") != entry.at("name")) target["name"] = entry.at("name");
+        const bool bothEmpty = !target.contains("name") && entry.at("name").get_ref<const std::string&>().empty();
+        if (!bothEmpty && (!target.contains("name") || target.at("name") != entry.at("name"))) target["name"] = entry.at("name");
     }
     if (entry.contains("enabled") && !entry.at("enabled").is_null()) {
         if (!entry.at("enabled").is_boolean()) {
@@ -345,27 +386,15 @@ bool patchExistingLayer(Json& target, const Json& entry, MergeContext& ctx, Merg
     const bool hasComps = entry.contains("components") && !entry.at("components").is_null();
     if (hasComps) {
         if (!mergeLayerComponents(target, entry.at("components"), ctx, err)) return false;
+        noteUnknownFields(entry, layerFieldKeys(), "layer", ctx);
     } else if (hasInlineShapeFields(entry)) {
         if (!target.contains("components") || !target.at("components").is_array() || target.at("components").size() != 1u) {
             err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "Inline shape fields require a single-component layer; use components array"};
             return false;
         }
         if (!patchExistingComponent(target["components"][0], entry, true, ctx, err)) return false;
-    }
-
-    static const std::unordered_set<std::string> kKnownLayerKeys = {
-        "id", "name", "enabled", "inverted", "amount", "components", "adjustments", "remove",
-        "kind", "op", "opacity", "linear", "radial", "brush", "luminance_range", "color_range",
-        "low_sat_protect", "raster", "start", "end", "feather", "center", "radius_x", "radius_y",
-        "rotation_deg", "midpoint", "strokes", "low", "high", "low_feather", "high_feather",
-        "src_hue", "srcHue", "src_saturation", "srcSaturation", "src_luminance", "srcLuminance",
-        "range", "hue_range", "hueRange", "sat_range", "satRange", "lum_range", "lumRange",
-        "threshold", "strength"
-    };
-    for (const auto& [k, _] : entry.items()) {
-        if (kKnownLayerKeys.find(k) == kKnownLayerKeys.end()) {
-            ctx.addNote("ignored field \"" + k + "\" in layer");
-        }
+    } else {
+        noteUnknownFields(entry, layerFieldKeys(), "layer", ctx);
     }
     return true;
 }
@@ -437,6 +466,7 @@ bool buildNewLayer(
             return false;
         }
         if (!mergeLayerComponents(outLayer, entry.at("components"), ctx, err)) return false;
+        noteUnknownFields(entry, layerFieldKeys(), "layer", ctx);
     } else {
         std::unordered_set<std::string> usedCompIds;
         Json comp;
@@ -446,20 +476,6 @@ bool buildNewLayer(
 
     if (entry.contains("adjustments") && !entry.at("adjustments").is_null()) {
         if (!mergeAdjustments(outLayer["adjustments"], entry.at("adjustments"), ctx, err)) return false;
-    }
-    static const std::unordered_set<std::string> kKnownNewLayerKeys = {
-        "id", "name", "enabled", "inverted", "amount", "components", "adjustments", "remove",
-        "kind", "op", "opacity", "linear", "radial", "brush", "luminance_range", "color_range",
-        "low_sat_protect", "raster", "start", "end", "feather", "center", "radius_x", "radius_y",
-        "rotation_deg", "midpoint", "strokes", "low", "high", "low_feather", "high_feather",
-        "src_hue", "srcHue", "src_saturation", "srcSaturation", "src_luminance", "srcLuminance",
-        "range", "hue_range", "hueRange", "sat_range", "satRange", "lum_range", "lumRange",
-        "threshold", "strength"
-    };
-    for (const auto& [k, _] : entry.items()) {
-        if (kKnownNewLayerKeys.find(k) == kKnownNewLayerKeys.end()) {
-            ctx.addNote("ignored field \"" + k + "\" in layer");
-        }
     }
     return true;
 }
@@ -525,6 +541,13 @@ AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char*
         }
     }
 
+    // 旧版本存下的图层和组件可能没有编号。先按固定规则补齐，列给代理看和合并用的就是同一批编号，原样发回不会变成新增。
+    fillMissingIds(stored["layers"], "mask", "-");
+    for (Json& layer : stored["layers"]) {
+        if (!layer.is_object() || !layer.contains("components") || !layer.at("id").is_string()) continue;
+        fillMissingIds(layer["components"], layer.at("id").get<std::string>(), "-c");
+    }
+
     if (!editJson) return fail({SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "edit_json must not be null"});
     const Json edit = Json::parse(editJson, nullptr, false);
     if (edit.is_discarded()) return fail({SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "edit_json is not valid JSON"});
@@ -573,9 +596,9 @@ AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char*
     }
 
     MergeContext ctx;
-    for (const Json& entry : *editList) {
+    for (const Json* item : removalsFirst(*editList)) {
+        const Json& entry = *item;
         const std::string id = (entry.contains("id") && entry.at("id").is_string()) ? entry.at("id").get<std::string>() : std::string();
-        const bool isRemove = entry.contains("remove") && entry.at("remove").is_boolean() && entry.at("remove").get<bool>();
 
         std::vector<size_t> matches;
         if (!id.empty()) {
@@ -589,7 +612,7 @@ AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char*
         if (matches.size() > 1u) {
             return fail({SONY2FUJI_AGENT_MASK_EDIT_DUPLICATE_ID, "Stored masks contain duplicate layer id \"" + id + "\""});
         }
-        if (isRemove) {
+        if (isRemoval(entry)) {
             if (matches.size() == 1u) {
                 resultLayers.erase(resultLayers.begin() + static_cast<std::ptrdiff_t>(matches[0]));
                 origIndexForSlot.erase(origIndexForSlot.begin() + static_cast<std::ptrdiff_t>(matches[0]));

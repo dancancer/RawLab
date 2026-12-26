@@ -1,5 +1,6 @@
 #include <QtTest/QtTest>
 
+#include "Agent/AgentMaskMapper.h"
 #include "Agent/AgentParameterMapper.h"
 #include "Bridge/CatalogModels.h"
 #include "Bridge/DevelopController.h"
@@ -1688,6 +1689,32 @@ void LocalMasksSpotHealTests::testAgentMaskIdsAndListsNextToImageMasks() {
     QVERIFY(twoLists.clampedFields.contains(QStringLiteral("local.masks")));
     QVERIFY(twoLists.appliedFields.contains(QStringLiteral("light.exposure")));
     QCOMPARE(state.params.localMasks, before);
+
+    // 四种写法都算蒙版部分，"masks" 也不例外。
+    for (const char* key : {"local.masks", "mask_stack", "local_masks", "masks"}) {
+        state.params.localMasks = before;
+        const auto named = edit(QStringLiteral(R"({"%1":[{"id":"mask-1","enabled":false}]})").arg(QString::fromLatin1(key)));
+        QVERIFY2(named.appliedFields.contains(QStringLiteral("local.masks")), key);
+        QVERIFY2(!state.params.localMasks.layers[1].enabled, key);
+    }
+
+    // 旧版本存下的蒙版可能没有编号：列给代理的编号能点名，原样发回零变化。
+    state.params.localMasks = before;
+    for (auto& layer : state.params.localMasks.layers) {
+        layer.id.clear();
+        for (auto& component : layer.components) component.id.clear();
+    }
+    const rawlab::LocalMaskStackState unnamed = state.params.localMasks;
+    const QJsonArray listed = rawlab::layersWithoutRasterData(unnamed);
+    QCOMPARE(listed.at(0)[QStringLiteral("id")].toString(), QStringLiteral("mask-1"));
+    QCOMPARE(listed.at(0)[QStringLiteral("components")][0][QStringLiteral("id")].toString(), QStringLiteral("mask-1-c1"));
+    const auto echo = edit(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("local.masks"), listed}}).toJson()));
+    QVERIFY(!echo.maskRefused);
+    QCOMPARE(state.params.localMasks, unnamed);
+    QVERIFY(!edit(QStringLiteral(R"({"local.masks":[{"id":"mask-2","adjustments":{"light.exposure":0.5}}]})")).maskRefused);
+    QCOMPARE(state.params.localMasks.layers.size(), size_t{2});
+    QCOMPARE(state.params.localMasks.layers[1].adjustments.exposureEv, 0.5f);
+    QCOMPARE(state.params.localMasks.layers[0].components[0].raster->json, before.layers[0].components[0].raster->json);
 }
 
 void LocalMasksSpotHealTests::testReplaceModePreservesUserWork() {

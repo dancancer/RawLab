@@ -161,6 +161,7 @@ public sealed partial class DarkroomAgentOrchestrator
                 var preserveMasksOnReplace = string.Equals(plan.Mode, "replace", StringComparison.OrdinalIgnoreCase) &&
                                              hadMasksBefore && !hasMaskChanges;
                 if (preserveMasksOnReplace) preservedAnyMasks = true;
+                var masksBeforeStep = workingSettings.LocalMasks;
 
                 if (report.SanitizedChanges.Count > 0 || hasMaskChanges)
                 {
@@ -185,7 +186,7 @@ public sealed partial class DarkroomAgentOrchestrator
 
                 var stepApplied = new Dictionary<string, object?>(report.SanitizedChanges, StringComparer.Ordinal);
                 if (hasMaskChanges)
-                    stepApplied["local.masks"] = AgentV25ParameterMapper.SummarizeMaskChanges(photoMasks, workingSettings.LocalMasks);
+                    stepApplied["local.masks"] = AgentV25ParameterMapper.SummarizeMaskChanges(masksBeforeStep, workingSettings.LocalMasks);
                 var trace = new DarkroomStepTrace(
                     step,
                     isConvergence,

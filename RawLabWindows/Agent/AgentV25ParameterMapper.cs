@@ -620,6 +620,12 @@ public static partial class AgentV25ParameterMapper
         return new AgentMaskEditResolution(resolved, decoded, true, Native.AgentMaskEditReason.Ok, detail, added, changed, removed);
     }
 
+    // 旧版本存下的图层和组件可能没有编号。编号由核心按固定规则补，列给代理、合并和比较用的是同一批。
+    private static LocalMaskStackSettings MasksWithIds(LocalMaskStackSettings masks) =>
+        masks.Layers.All(l => l.Id.Length > 0 && l.Components.All(c => c.Id.Length > 0))
+            ? masks
+            : ResolveMaskEdit(new Dictionary<string, object?> { ["local.masks"] = Array.Empty<object>() }, masks, isHdr: false).Stack ?? masks;
+
     // 顶层 mask_stack 并入 changes；若 changes 里已有一份非 null 蒙版列表且本次亦非 null，则两份都保留由 ResolveMaskEdit 拒绝。
     public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings? _ = null)
     {
@@ -642,21 +648,11 @@ public static partial class AgentV25ParameterMapper
     /// <summary>提案卡片仅列出 > 0 的新增/修改/删除蒙版计数，按应用当前语言的 6 语单复数格式化。</summary>
     public static string SummarizeMaskChanges(LocalMaskStackSettings baseMasks, LocalMaskStackSettings targetMasks)
     {
-        var baseById = baseMasks.Layers.ToDictionary(l => l.Id, StringComparer.Ordinal);
+        (baseMasks, targetMasks) = (MasksWithIds(baseMasks), MasksWithIds(targetMasks));
+        var baseIds = baseMasks.Layers.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         var targetIds = targetMasks.Layers.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
-        var added = 0;
-        var changed = 0;
-        foreach (var layer in targetMasks.Layers)
-        {
-            if (baseById.TryGetValue(layer.Id, out var old))
-            {
-                if (!old.Equals(layer)) changed++;
-            }
-            else
-            {
-                added++;
-            }
-        }
+        var added = targetMasks.Layers.Count(l => !baseIds.Contains(l.Id));
+        var changed = targetMasks.Layers.Count(l => baseIds.Contains(l.Id) && !baseMasks.Layers.Contains(l));
         var removed = baseMasks.Layers.Count(l => !targetIds.Contains(l.Id));
         var parts = new List<string>(3);
         if (added > 0)
@@ -671,8 +667,8 @@ public static partial class AgentV25ParameterMapper
     /// <summary>将 baseMasks -> targetMasks 的净蒙版变更编码为差分编辑列表（支持新增、修改、重置滑块/曲线/羽化及显式 remove）。</summary>
     internal static JsonElement? DiffMaskEditList(LocalMaskStackSettings baseMasks, LocalMaskStackSettings targetMasks)
     {
+        (baseMasks, targetMasks) = (MasksWithIds(baseMasks), MasksWithIds(targetMasks));
         if (baseMasks.Equals(targetMasks)) return null;
-        var baseById = baseMasks.Layers.ToDictionary(l => l.Id, StringComparer.Ordinal);
         var targetIds = targetMasks.Layers.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         var entries = new JsonArray();
         foreach (var old in baseMasks.Layers)
@@ -680,26 +676,21 @@ public static partial class AgentV25ParameterMapper
             if (!targetIds.Contains(old.Id))
                 entries.Add(new JsonObject { ["id"] = old.Id, ["remove"] = true });
         }
-        foreach (var layer in targetMasks.Layers)
+        foreach (var layer in targetMasks.Layers.Where(l => !baseMasks.Layers.Contains(l)))
         {
             var stackNode = JsonSerializer.SerializeToNode(new LocalMaskStackSettings([layer])) as JsonObject;
             var node = (stackNode?["layers"] as JsonArray)?[0]?.DeepClone() as JsonObject;
             if (node == null) continue;
-            if (baseById.TryGetValue(layer.Id, out var old))
+            node["name"] = layer.Name; // 空名字编码时会省略，核心就会保留旧名或另起一个
+            if (baseMasks.Layers.FirstOrDefault(l => l.Id == layer.Id) is { } old)
             {
-                if (old.Equals(layer)) continue;
-                var oldComps = old.Components.ToDictionary(c => c.Id, StringComparer.Ordinal);
                 var newCompIds = layer.Components.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-                var comps = node["components"] as JsonArray ?? new JsonArray();
-                foreach (var cNode in comps.OfType<JsonObject>())
+                // 没变的组件不写：没点名就原样保留，图像数据也不用再带一遍。
+                var comps = new JsonArray();
+                foreach (var (comp, encoded) in layer.Components.Zip(node["components"]!.AsArray()))
                 {
-                    var cid = cNode["id"]?.GetValue<string>() ?? "";
-                    if (oldComps.TryGetValue(cid, out var oldComp) &&
-                        oldComp.Raster is { Feather: > 0 } &&
-                        cNode["raster"] is JsonObject rObj && !rObj.ContainsKey("feather"))
-                    {
-                        rObj["feather"] = 0.0;
-                    }
+                    if (!old.Components.Contains(comp))
+                        comps.Add(MaskComponentEdit(comp, encoded!.DeepClone().AsObject(), old.Components.FirstOrDefault(c => c.Id == comp.Id)));
                 }
                 foreach (var oldComp in old.Components)
                 {
@@ -735,25 +726,27 @@ public static partial class AgentV25ParameterMapper
                 }
                 node["adjustments"] = adj;
             }
-            StripRasterDataInPlace(node);
             entries.Add(node);
         }
         return entries.Count == 0 ? null : JsonSerializer.SerializeToElement(entries);
     }
 
-    private static void StripRasterDataInPlace(JsonNode? node)
+    // 图像没变时只写羽化，不带数据；换了图像就写全，编码时省略的默认值会被核心当成沿用旧值。
+    private static JsonObject MaskComponentEdit(LocalMaskComponent component, JsonObject encoded, LocalMaskComponent? old)
     {
-        if (node is JsonArray arr)
+        if (component.Raster is not { } raster || old?.Raster is not { } oldRaster) return encoded;
+        var fields = encoded["raster"]!.AsObject();
+        fields["feather"] = raster.Feather;
+        if ((oldRaster with { Feather = raster.Feather }).Equals(raster))
         {
-            foreach (var item in arr) StripRasterDataInPlace(item);
+            fields.Remove("data");
         }
-        else if (node is JsonObject obj)
+        else
         {
-            if (obj["raster"] is JsonObject raster)
-                raster.Remove("data");
-            foreach (var kv in obj)
-                StripRasterDataInPlace(kv.Value);
+            fields["source"] = raster.Source ?? "";
+            fields["rect"] = new JsonArray(raster.Rect.X0, raster.Rect.Y0, raster.Rect.X1, raster.Rect.Y1);
         }
+        return encoded;
     }
 
     private static bool IsNullJsonValue(object? val) =>
@@ -766,6 +759,6 @@ public static partial class AgentV25ParameterMapper
     {
         if (stack.Layers.Count == 0)
             return null;
-        return JsonSerializer.SerializeToElement(stack);
+        return JsonSerializer.SerializeToElement(MasksWithIds(stack));
     }
 }

@@ -68,6 +68,7 @@ public sealed class SubjectMaskPanelTests
         Assert.Equal(("S", 1, 0), (layer.Name, panel.SelectedLayerIndex, panel.SelectedComponentIndex));
         Assert.Equal("apple-vision/subject/1;lens=off", Assert.Single(layer.Components).Raster!.Source);
         Assert.Equal("sky", commits[0].Layers[0].Id);
+        Assert.DoesNotContain("", new[] { layer.Id, layer.Components[0].Id });
     }
 
     [StaFact]

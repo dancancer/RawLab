@@ -384,6 +384,43 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(res["final_mask_stack"])
         self.assertEqual(res["turns"][-1]["mask_edit"], mask_edit_reply)
 
+    def test_result_reports_the_first_real_snapshot_and_the_finished_masks(self) -> None:
+        layers = [{"id": "a", "components": [{"id": "a-c1", "kind": "radial_gradient"}], "adjustments": {}},
+                  {"id": "b", "components": [{"id": "b-c1", "kind": "brush"}], "adjustments": {}}]
+        case = {
+            "session_id": "snap",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0, "local.masks": {"layers": layers}},
+                      "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 9.0}}] * 2,
+        }
+
+        class Window(_ReplayMockBackend):
+            """A window that changes nothing on the first edit and one layer on the second."""
+
+            def __init__(self, held):
+                super().__init__(case)
+                self.held, self.edits = held, 0
+
+            def apply_edits(self, **arguments) -> dict:
+                self.edits += 1
+                changed = int(self.edits > 1)
+                return {
+                    **super().apply_edits(**arguments), "baseline_snapshot_id": "real" if changed else None,
+                    "mask_edit": {"status": "applied", "reason": "ok", "detail": "", "added": 0, "changed": changed, "removed": 0},
+                    "state_ui": {"light.exposure": 0.0, "local.masks": self.held},
+                }
+
+        turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {}, "mask_stack": [{"id": "a", "adjustments": {"light.exposure": 0.2}}]}
+        for held in ({"layers": layers}, layers):  # Mac and Windows wrap the list, Linux does not.
+            for turns, snapshot in ((1, None), (2, "real")):
+                with self.subTest(held=type(held), turns=turns):
+                    result = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn] * turns), backend=Window(held)).run(
+                        intent="Lift the subject", session_id="snap").as_dict()
+                    self.assertEqual(result["baseline_snapshot_id"], snapshot)
+                    self.assertEqual([result["baseline_snapshot_count"], result["undo_steps_to_initial"]], [turns - 1, turns - 1])
+                    self.assertEqual(result["undo_reverts_mask_stack_v1"], snapshot is not None)
+                    self.assertEqual(result["final_mask_stack"], layers)
+
     def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
         anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]
         packed = pack_darkroom_telemetry(intent="Balance skin", photo_path="/tmp/a.ARW", region_anchors=anchors)
