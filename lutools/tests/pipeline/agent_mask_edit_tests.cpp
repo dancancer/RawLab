@@ -336,6 +336,11 @@ void testRandomSeriesInvariants() {
         CHECK(echoRes.reason == SONY2FUJI_AGENT_MASK_EDIT_OK, "echo with explicit legacy tone_curve accepted");
         CHECK(echoRes.added == 0 && echoRes.changed == 0 && echoRes.removed == 0,
               "echo with explicit legacy tone_curve has zero change count");
+        for (const char* points : {"\"x\"", "[[0,0],\"x\"]", "[[0,0],[1,0.5]]"}) {
+            const std::string edit = std::string(R"([{"id":"m1","adjustments":{"tone_curve":{"mode":"legacy","points":)") + points + "}}}]";
+            CHECK(callMaskEdit(winStored.dump().c_str(), edit.c_str()).reason == SONY2FUJI_AGENT_MASK_EDIT_MALFORMED,
+                  std::string("legacy tone_curve with points ") + points + " refused");
+        }
 
         const auto pctRes = callMaskEdit(winStored.dump().c_str(), R"([{"id":"m1","adjustments":{"light.shadows":29}}])");
         CHECK(pctRes.reason == SONY2FUJI_AGENT_MASK_EDIT_OK, "dotted light.shadows=29 accepted");

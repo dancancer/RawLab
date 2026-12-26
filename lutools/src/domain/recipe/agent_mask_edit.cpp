@@ -206,6 +206,14 @@ bool parseToneCurveJson(const Json& node, Json& outCanonical, bool& isLegacy, Me
     }
     const std::string mode = node.at("mode").get<std::string>();
     if (mode == "legacy") {
+        // legacy 表示没有曲线；带着真实控制点多半是写错了 mode，照收会把已存的曲线删掉。
+        const auto points = node.find("points");
+        const bool straight = points == node.end() || points->is_null() || (points->is_array() &&
+            (points->empty() || *points == Json::array({Json::array({0, 0}), Json::array({1, 1})})));
+        if (!straight) {
+            err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "tone_curve with mode legacy takes no points"};
+            return false;
+        }
         isLegacy = true;
         return true;
     }
