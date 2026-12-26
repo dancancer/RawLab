@@ -43,7 +43,7 @@ RenderStatus Pipeline::createHslProbe(
         UnsupportedReason unsupportedReason;
         GpuFallbackReason gpuFallbackReason;
         GpuExecutionReport gpuExecution;
-        std::string gpuErrorDetail;
+        std::string gpuErrorDetail, processingErrorDetail;
         ~Restore() {
             caches.lastBackend = backend;
             caches.geometryWidth = width;
@@ -51,11 +51,11 @@ RenderStatus Pipeline::createHslProbe(
             caches.unsupportedReason = unsupportedReason;
             caches.gpuFallbackReason = gpuFallbackReason;
             caches.gpuExecution = gpuExecution;
-            caches.gpuErrorDetail = std::move(gpuErrorDetail);
+            caches.gpuErrorDetail = std::move(gpuErrorDetail); caches.processingErrorDetail = std::move(processingErrorDetail);
         }
     } restore{*fieldCaches_, fieldCaches_->lastBackend, fieldCaches_->geometryWidth, fieldCaches_->geometryHeight,
               fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason, fieldCaches_->gpuExecution,
-              fieldCaches_->gpuErrorDetail};
+              fieldCaches_->gpuErrorDetail, fieldCaches_->processingErrorDetail};
 
     try {
         beginAiOperation("hsl_probe");
@@ -92,7 +92,7 @@ RenderStatus Pipeline::estimateAutoExposure(const RenderParams& params, float& o
     fieldCaches_->x3fError.clear();
     fieldCaches_->unsupportedReason = UnsupportedReason::None;
     fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-    fieldCaches_->gpuErrorDetail.clear();
+    fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
     if (params.wbMode < RenderWhiteBalanceMode::Camera || params.wbMode > RenderWhiteBalanceMode::Relative) {
         return RenderStatus::InvalidArgument;
     }
@@ -178,7 +178,7 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
     outResult = {};
     fieldCaches_->unsupportedReason = UnsupportedReason::None;
     fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-    fieldCaches_->gpuErrorDetail.clear();
+    fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
     if (gpuConfig_.mode == GpuMode::Force || aiEnabled()) {
         if (gpuConfig_.mode == GpuMode::Force && !aiEnabled()) {
             fieldCaches_->unsupportedReason = UnsupportedReason::ForceGpu;
@@ -551,7 +551,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         UnsupportedReason unsupportedReason;
         GpuFallbackReason gpuFallbackReason;
         GpuExecutionReport gpuExecution;
-        std::string gpuErrorDetail;
+        std::string gpuErrorDetail, processingErrorDetail;
         std::string x3fError;
         bool lastRenderRendered;
         bool lastRenderWasRaw;
@@ -566,7 +566,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             caches.unsupportedReason = unsupportedReason;
             caches.gpuFallbackReason = gpuFallbackReason;
             caches.gpuExecution = gpuExecution;
-            caches.gpuErrorDetail = std::move(gpuErrorDetail);
+            caches.gpuErrorDetail = std::move(gpuErrorDetail); caches.processingErrorDetail = std::move(processingErrorDetail);
             caches.x3fError = std::move(x3fError);
             caches.lastRenderRendered = lastRenderRendered;
             caches.lastRenderWasRaw = lastRenderWasRaw;
@@ -579,7 +579,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
               fieldCaches_->geometryWidth, fieldCaches_->geometryHeight,
               fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason,
               fieldCaches_->gpuExecution,
-              fieldCaches_->gpuErrorDetail, fieldCaches_->x3fError,
+              fieldCaches_->gpuErrorDetail, fieldCaches_->processingErrorDetail, fieldCaches_->x3fError,
               fieldCaches_->lastRenderRendered, fieldCaches_->lastRenderWasRaw,
               fieldCaches_->lastRenderWasNormalX3f,
               fieldCaches_->lensReport, fieldCaches_->rawLensReport,

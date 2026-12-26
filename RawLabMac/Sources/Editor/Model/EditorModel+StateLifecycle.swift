@@ -588,6 +588,17 @@ extension EditorModel {
             ? L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
             : nil
     }
+    /// 正在显影、正在打开另一张或正在跑 AI 降噪：新画面还在路上，不能说成没更新。
+    var previewUpdating: Bool { busy || importing || aiState.isRunning }
+    /// “预览未更新”只在画面真的停住时出现；缺外观时由上面的横幅说明。
+    var showsPreviewNotUpdated: Bool {
+        previewOutdated && !previewUpdating && (lookDegradationNotice == nil || error != nil)
+    }
+    /// 界面收起提示前仍可能点到按钮，不能让它顶掉正在进行的显影。
+    func retryPreview() {
+        guard showsPreviewNotUpdated else { return }
+        schedule()
+    }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
             !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
