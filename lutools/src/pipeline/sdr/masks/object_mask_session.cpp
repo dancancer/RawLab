@@ -193,6 +193,7 @@ bool Session::enoughFor(uint64_t bytes) const {
 }
 
 // 仅在显存充裕时保持桌面精细模型常驻：需要至少（本档峰值 + 下一张照片编码器 + 1 GiB）余量。
+// 要在装载之前问：Windows 的余量是实时的，装好以后已经扣掉了模型，再要一次峰值就重复算了。已经装着时峰值传 0。
 // 安卓绝不常驻；查不到显存数值（如 Linux 核显）绝不常驻。
 bool Session::canKeepFineModel(uint64_t peakBytes) const {
     if (runtime_.networks.releaseBeforeLargeModels) return false;
@@ -334,30 +335,28 @@ Session::Refined Session::refineWithNetwork(const Selection& coarse, const float
         const std::string path = hardware.modelPath(options.fineModelDirectories[static_cast<size_t>(level)], size);
         if (path.empty()) continue;
         triedFineModel = true;
-        if (!enoughFor(peakBytes)) {
-            release();
-            (void)requestGpuMemoryYield();
-        }
-        if (!enoughFor(peakBytes)) {
-            append(notes, name, "Not enough memory");
-            continue;
+        const auto& loaded = runtime_.networks.fineModelLoaded;
+        bool keep = loaded && loaded(path, size) && canKeepFineModel(0);
+        if (!keep) {
+            if (loaded) releaseFineModel();
+            if (!enoughFor(peakBytes)) {
+                release();
+                (void)requestGpuMemoryYield();
+            }
+            if (!enoughFor(peakBytes)) {
+                append(notes, name, "Not enough memory");
+                continue;
+            }
+            keep = canKeepFineModel(peakBytes);
         }
         const int side = size;
         const ai::SubjectRun run = stop.settled(hardware.run(
             path, side, device_, [&](float* input) { subject::fillNetworkInput(picture_, crop, side, input); }, stop.check()));
-        if (stop.cancelled()) {
-            releaseFineModel();
-            return {};
-        }
-        if (run.status == SubjectRunStatus::Ok) {
-            if (!canKeepFineModel(peakBytes)) releaseFineModel();
-            return refined(fitToCrop(run.mask.data(), size, crop), name);
-        }
+        if (!keep) releaseFineModel();
+        if (stop.cancelled()) return {};
+        if (run.status == SubjectRunStatus::Ok) return refined(fitToCrop(run.mask.data(), size, crop), name);
         append(notes, name, run.message);
-        if (run.status == SubjectRunStatus::Unsupported) {
-            releaseFineModel();
-            break;
-        }
+        if (run.status == SubjectRunStatus::Unsupported) break;
         // 失败多半是内存不够（见 subject::detect），所以放掉小模型与精细模型，再低一档试。
         release();
     }

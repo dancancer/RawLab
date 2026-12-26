@@ -58,6 +58,14 @@ struct alignas(8) VkPhysicalDevicePropertiesMinimal {
     uint8_t tailPadding[2048];  // Generous padding covering VkPhysicalDeviceLimits + SparseProperties.
 };
 
+struct VkPhysicalDeviceMemoryPropertiesMinimal {
+    uint32_t memoryTypeCount;
+    uint32_t memoryTypes[32][2];
+    uint32_t memoryHeapCount;
+    struct { uint64_t size; uint32_t flags; } memoryHeaps[16];
+};
+constexpr uint32_t kVkMemoryHeapDeviceLocalBit = 1u;
+
 struct VkFloat16Int8FeaturesMinimal {
     uint32_t sType;
     void* pNext;
@@ -110,6 +118,7 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
     using FnDestroyInstance = void (*)(void*, const void*);
     using FnEnumPhys = int32_t (*)(void*, uint32_t*, void**);
     using FnGetProps = void (*)(void*, VkPhysicalDevicePropertiesMinimal*);
+    using FnGetMemory = void (*)(void*, VkPhysicalDeviceMemoryPropertiesMinimal*);
 
     auto createInst = reinterpret_cast<FnCreateInstance>(::dlsym(lib, "vkCreateInstance"));
     auto destroyInst = reinterpret_cast<FnDestroyInstance>(::dlsym(lib, "vkDestroyInstance"));
@@ -117,7 +126,8 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
     auto getProps = reinterpret_cast<FnGetProps>(::dlsym(lib, "vkGetPhysicalDeviceProperties"));
     // Missing from loaders older than Vulkan 1.1 (Android 8), which cannot run Dawn either.
     auto getFeatures = reinterpret_cast<FnGetFeatures2>(::dlsym(lib, "vkGetPhysicalDeviceFeatures2"));
-    if (!createInst || !destroyInst || !enumPhys || !getProps) return out;
+    auto getMemory = reinterpret_cast<FnGetMemory>(::dlsym(lib, "vkGetPhysicalDeviceMemoryProperties"));
+    if (!createInst || !destroyInst || !enumPhys || !getProps || !getMemory) return out;
 
     VkApplicationInfoMinimal app{};
     app.sType = kVkStructureTypeApplicationInfo;
@@ -156,6 +166,12 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
         gpu.discrete = props.deviceType == kVkPhysicalDeviceTypeDiscreteGpu;
         gpu.shaderFloat16 = getFeatures && props.apiVersion >= kVkApiVersion1_1 &&
                             supportsShaderFloat16(devices[i], getFeatures);
+        VkPhysicalDeviceMemoryPropertiesMinimal memory{};
+        getMemory(devices[i], &memory);
+        for (uint32_t h = 0; h < memory.memoryHeapCount && h < 16u; ++h) {
+            const auto& heap = memory.memoryHeaps[h];
+            if ((heap.flags & kVkMemoryHeapDeviceLocalBit) && heap.size > gpu.localMemoryBytes) gpu.localMemoryBytes = heap.size;
+        }
         out.push_back(std::move(gpu));
     }
     return out;

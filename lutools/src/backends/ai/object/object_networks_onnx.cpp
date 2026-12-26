@@ -245,6 +245,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
                 classifySubjectError);
         };
         networks.releaseFineModel = [fine] { (void)fine->release(); };
+        networks.fineModelLoaded = [device, fine](const std::string& path, int inputSize) { return fine->holds({path, inputSize, device}); };
         networks.release = [decoder, fine] {
             (void)fine->release();
             decoder->reset();

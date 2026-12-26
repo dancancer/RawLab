@@ -209,11 +209,13 @@ inline void unregisterGpuMemoryYieldCallback(uint64_t token) noexcept {
 // 显存吃紧或大任务（AI 降噪、导出、选择主体）需要显卡时调用，只释放空闲模型。
 inline bool requestGpuMemoryYield() noexcept {
     std::vector<std::function<bool()>> snapshot;
-    {
+    try {
         auto& registry = gpu_yield_detail::gpuMemoryYieldRegistry();
         std::lock_guard<std::mutex> lock(registry.mutex);
         snapshot.reserve(registry.callbacks.size());
         for (const auto& entry : registry.callbacks) snapshot.push_back(entry.second);
+    } catch (...) {  // 正是内存不够的时候才来问，抄一份名单也可能失败
+        return false;
     }
     bool freed = false;
     for (const auto& callback : snapshot) {

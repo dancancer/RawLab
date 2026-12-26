@@ -297,6 +297,16 @@ std::string linuxAiBindingError(
     return {};
 }
 
+void addVulkanDetails(LinuxEpDeviceInfo& ep, const std::vector<LinuxVulkanDeviceInfo>& vulkanDevices) {
+    // The Vulkan driver, not the kernel module, compiles the shaders, so its version belongs to the results.
+    for (const auto& device : vulkanDevices) {
+        if (device.vendorId != ep.vendorId || device.deviceId != ep.deviceId) continue;
+        ep.driverVersion = std::to_string(device.driverVersion);
+        if (device.discrete) ep.dedicatedMemoryBytes = device.localMemoryBytes;
+        if (ep.deviceName.empty()) ep.deviceName = device.deviceName;
+    }
+}
+
 std::string linuxAiProviderBuild(const LinuxEpDeviceInfo& ep) {
     // The file name only: this string is written to diagnostics, and the directory can contain the user's name.
     return ep.epName + "|" + ep.epVersion + "|" + std::filesystem::path(ep.libraryPath).filename().string() + "|" +

@@ -982,6 +982,7 @@ void testResidentFineModel() {
         int loads = 0, runs = 0, live = 0, maxLive = 0;
         std::string device = "gpu-0";
         std::function<ai::SubjectRun(int, std::vector<float>&, const std::function<bool()>&)> execOverride;
+        std::function<void()> whileLoading;
 
         Runtime runtime() {
             Runtime out = app.runtime();
@@ -994,6 +995,7 @@ void testResidentFineModel() {
                     key, fillInput, stop,
                     [this](const ai::FineNetworkKey& wanted) {
                         ++loads;
+                        if (whileLoading) whileLoading();
                         auto g = std::make_unique<FakeFineGraph>(wanted, &live);
                         maxLive = std::max(maxLive, live);
                         return g;
@@ -1009,6 +1011,7 @@ void testResidentFineModel() {
                     [](const std::string&) { return SubjectRunStatus::Failed; });
             };
             out.networks.releaseFineModel = [sharedCache] { (void)sharedCache->release(); };
+            out.networks.fineModelLoaded = [this, sharedCache](const std::string& path, int size) { return sharedCache->holds({path, size, device}); };
             auto baseRelease = out.networks.release;
             out.networks.release = [baseRelease, sharedCache] {
                 (void)sharedCache->release();
@@ -1139,10 +1142,88 @@ void testResidentFineModel() {
 
         // 查不到显存数值（如 Linux 集成显卡 availableBytes = nullopt）：绝不保留。
         desktopVram = std::nullopt;
-        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 3 && h.live == 0,
-              "unknown VRAM (integrated GPU) releases fine model after run");
         CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 4 && h.live == 0,
+              "unknown VRAM (integrated GPU) does not keep the fine model");
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 5 && h.live == 0,
               "unknown VRAM reloads on every refine");
+    }
+
+    // Windows 的余量是实时的，装好以后就少掉模型占的那份（4090 D 实测约等于峰值）。预算 7100 MiB（8 GB 卡）装载前够 6724，
+    //      所以要留住；只看装好以后的 3400 MiB 就会每次都放掉。
+    {
+        CountingSessionHarness h;
+        int64_t budget = 7100;
+        Runtime rt = h.runtime();
+        rt.hardware.liveAvailableBytes = [] { return std::optional<uint64_t>(); };
+        rt.hardware.availableBytes = [&](const std::string&) {
+            int64_t held = 0;
+            for (const Level level : {Level::Fast, Level::Balanced, Level::Fine}) {
+                const auto& spec = subject::spec(level);
+                if (h.cache->holds({std::to_string(spec.inputSize), spec.inputSize, h.device})) held = int64_t(spec.peakBytes / kMiB);
+            }
+            return std::optional<uint64_t>(uint64_t(std::max<int64_t>(0, budget - held)) * kMiB);
+        };
+        OpenRequest req;
+        req.picture = picture.view();
+        req.modelDirectory = "model";
+        req.device = h.device;
+        Result opened;
+        auto session = Session::open(req, std::move(rt), opened);
+        REQUIRE(session && opened.outcome == Outcome::Ok, "live budget session opens");
+        for (int i = 0; i < 3; ++i) CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine, "refines on a live budget");
+        CHECK(h.loads == 1 && h.live == 1, "the loaded model is not counted twice against a live budget");
+        RefineOptions opt768 = kGenerous;
+        opt768.fineLevel = Level::Balanced;
+        (void)session->refine(click, opt768, kNever);
+        CHECK(h.loads == 2 && h.live == 1, "the model of another level is given back before the room is measured");
+        (void)session->refine(click, kGenerous, kNever);
+        CHECK(h.loads == 3 && h.live == 1, "and the other way round");
+        budget = 6723;  // 别的程序拿走了显存
+        CHECK(session->refine(click, kGenerous, kNever).source == "sam2.1-small/object/1;edge=birefnet-1024" && h.live == 0,
+              "the kept model gives way when the live budget shrinks, without a lower level");
+    }
+
+    // 装载停不下来（Windows 约 2.4 秒），期间又点了一下：装好的模型留给下一次，没有余量的卡照样放掉。
+    for (const bool room : {true, false}) {
+        CountingSessionHarness h;
+        h.app.available = (room ? 16000 : 6000) * kMiB;
+        auto session = h.open(picture);
+        std::atomic<bool> cancel{false};
+        h.whileLoading = [&] { cancel = true; };
+        CHECK(session->refine(click, kGenerous, [&] { return cancel.load(); }).outcome == Outcome::Cancelled && h.runs == 0, "cancelled while loading");
+        CHECK(h.live == (room ? 1 : 0), room ? "a model that was loaded but never ran is kept" : "but not without room");
+        h.whileLoading = nullptr;
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == (room ? 1 : 2), "the next refine uses it");
+    }
+
+    // 别的线程在装载期间来要显存：马上返回，不等装载；跑完再放。
+    {
+        CountingSessionHarness h;
+        auto session = h.open(picture);
+        std::future<bool> asked;
+        h.whileLoading = [&] {
+            asked = std::async(std::launch::async, [] { return requestGpuMemoryYield(); });
+            CHECK(asked.wait_for(std::chrono::seconds(5)) == std::future_status::ready, "asking for memory does not wait for the load");
+        };
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && !asked.get(), "the refine finishes, nothing was freed under it");
+        CHECK(h.live == 0, "and the model is given back after the run");
+    }
+
+    // 要显存的时候连抄名单的内存都没有：回答“没放掉”，不能让程序退出。
+    {
+        struct ThrowsWhenCopied {
+            std::shared_ptr<bool> armed = std::make_shared<bool>(false);
+            ThrowsWhenCopied() = default;
+            ThrowsWhenCopied(const ThrowsWhenCopied& other) : armed(other.armed) { if (*armed) throw std::bad_alloc(); }
+            bool operator()() const { return true; }
+        };
+        ThrowsWhenCopied callback;
+        const uint64_t token = registerGpuMemoryYieldCallback(callback);
+        *callback.armed = true;
+        CHECK(!requestGpuMemoryYield(), "asking for memory survives a failed allocation");
+        *callback.armed = false;
+        CHECK(requestGpuMemoryYield(), "and works again afterwards");
+        unregisterGpuMemoryYieldCallback(token);
     }
 
     // 2c. 安卓（releaseBeforeLargeModels == true）：即使显存余量充足也绝不保留。

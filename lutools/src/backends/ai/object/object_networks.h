@@ -59,6 +59,8 @@ struct ObjectNetworks {
                              const std::function<void(float*)>& fillInput,
                              const std::function<bool()>& shouldStop)> runFineModel;
     std::function<void()> releaseFineModel;
+    // 这个模型是不是已经装着。去留要看显存余量的平台才有（Windows、Linux）。
+    std::function<bool(const std::string& modelPath, int inputSize)> fineModelLoaded;
     std::function<void()> release;
     // 安卓：大模型用过的内存要等显卡上下文销毁才还给系统，而解码器留着，上下文就还在（实测占着 1.2–3.5 GB）。
     // 所以跑大模型之前要先 release。
@@ -77,7 +79,7 @@ struct FineNetworkKey {
     bool operator!=(const FineNetworkKey& other) const noexcept { return !(*this == other); }
 };
 
-// 单一所有者，持有至多一个精细边缘网络实例：键变化先放旧再装新；失败、异常或中途取消一律立即丢弃；
+// 单一所有者，持有至多一个精细边缘网络实例：键变化先放旧再装新；失败、异常或跑到一半取消一律立即丢弃；
 // release() / 析构 / requestGpuMemoryYield() 可安全释放空闲实例。
 template <typename Graph>
 class FineNetworkCache : public std::enable_shared_from_this<FineNetworkCache<Graph>> {
@@ -92,11 +94,7 @@ public:
         return cache;
     }
 
-    ~FineNetworkCache() {
-        unregisterGpuMemoryYieldCallback(yieldToken_);
-        std::lock_guard<std::mutex> lock(mutex_);
-        resetLocked();
-    }
+    ~FineNetworkCache() { unregisterGpuMemoryYieldCallback(yieldToken_); }
 
     FineNetworkCache(const FineNetworkCache&) = delete;
     FineNetworkCache& operator=(const FineNetworkCache&) = delete;
@@ -109,39 +107,27 @@ public:
                    const ExecuteFn& execute,
                    const ClassifyFn& classifyError) {
         const auto stoppedNow = [&shouldStop] { return shouldStop && shouldStop(); };
-        Graph* active = nullptr;
+        SubjectRun result{SubjectRunStatus::Stopped, {}, "Stopped before running the fine edge model"};
+        if (stoppedNow()) return result;
+        std::unique_ptr<Graph> graph;  // 装载和运行期间归这个线程，不占着锁：release() 只留话，不用等几秒
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (stoppedNow()) {
-                resetLocked();
-                return {SubjectRunStatus::Stopped, {}, "Stopped before loading the fine edge model"};
-            }
-            if (!graph_ || key_ != wanted) {
-                resetLocked();
-                try {
-                    graph_ = load(wanted);
-                } catch (const std::bad_alloc&) {
-                    return {SubjectRunStatus::OutOfMemory, {}, "Out of memory"};
-                } catch (const ModelContractError& error) {
-                    return {SubjectRunStatus::BadModel, {}, error.what()};
-                } catch (const std::exception& error) {
-                    return {classifyError(error.what()), {}, error.what()};
-                }
-                if (!graph_) return {SubjectRunStatus::Failed, {}, "Cannot create fine edge network"};
-                key_ = wanted;
-            }
-            if (stoppedNow()) {
-                resetLocked();
-                return {SubjectRunStatus::Stopped, {}, "Stopped after loading the fine edge model"};
-            }
             busy_ = true;
             yieldRequested_ = false;
-            active = graph_.get();
+            if (key_ != wanted) graph_.reset();
+            graph = std::move(graph_);
         }
-
-        SubjectRun result;
+        bool reusable = true;  // 还没跑就被叫停的照样能用；跑到一半停下或失败的不能
         try {
-            result = execute(*active, fillInput, shouldStop);
+            if (!graph) graph = load(wanted);
+            if (!graph) {
+                result = {SubjectRunStatus::Failed, {}, "Cannot create fine edge network"};
+            } else if (!stoppedNow()) {
+                reusable = false;
+                result = execute(*graph, fillInput, shouldStop);
+                if (result.status == SubjectRunStatus::Ok && stoppedNow()) result = {SubjectRunStatus::Stopped, {}, "Stopped during fine edge model run"};
+                reusable = result.status == SubjectRunStatus::Ok;
+            }
         } catch (const std::bad_alloc&) {
             result = {SubjectRunStatus::OutOfMemory, {}, "Out of memory"};
         } catch (const ModelContractError& error) {
@@ -149,46 +135,38 @@ public:
         } catch (const std::exception& error) {
             result = {stoppedNow() ? SubjectRunStatus::Stopped : classifyError(error.what()), {}, error.what()};
         }
-
-        const bool cancelled = stoppedNow();
-        if (result.status == SubjectRunStatus::Ok && cancelled) {
-            result.status = SubjectRunStatus::Stopped;
-            result.mask.clear();
-            result.message = "Stopped during fine edge model run";
-        }
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            busy_ = false;
-            if (result.status != SubjectRunStatus::Ok || cancelled || yieldRequested_) {
-                resetLocked();
-            }
-            yieldRequested_ = false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        busy_ = false;
+        if (reusable && !yieldRequested_) {
+            graph_ = std::move(graph);
+            key_ = wanted;
         }
         return result;
     }
 
+    // 返回有没有真的放掉。正在装载或运行时马上返回，跑完再放。
     bool release() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!graph_) return false;
         if (busy_) {
             yieldRequested_ = true;
             return false;
         }
-        resetLocked();
-        return true;
+        const bool held = graph_ != nullptr;
+        graph_.reset();
+        return held;
     }
 
     bool loaded() const noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         return graph_ != nullptr;
     }
+    bool holds(const FineNetworkKey& key) const noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return graph_ && key_ == key;
+    }
 
 private:
     FineNetworkCache() = default;
-    void resetLocked() noexcept {
-        graph_.reset();
-        key_ = {};
-    }
 
     mutable std::mutex mutex_;
     FineNetworkKey key_;
