@@ -502,7 +502,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
                 ? session_.baselineSnapshot(sessionId, photoKey).snapshotId
                 : QString();
             const QString stepDetail = applied.maskRefused && !applied.maskRefusalUi.isEmpty()
-                ? applied.maskRefusalUi : QStringLiteral("No changes");
+                ? applied.maskRefusalUi : owner_->trKey(QStringLiteral("未变化"));
             session_.updateStep(stepIdx, stepTitle, stepDetail, QStringLiteral("completed"));
             const QJsonObject fullState = AgentParameterMapper::snapshotStatePayload(
                 owner_->state_, owner_->currentPath_, session_.windowId(),

@@ -21,6 +21,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -139,6 +140,15 @@ bool hasCjkChars(const QString& text) {
     return false;
 }
 
+QQuickItem* findVisibleItem(QQuickItem* root, const QString& name) {
+    if (root == nullptr || !root->isVisible()) return nullptr;
+    if (root->objectName() == name) return root;
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* found = findVisibleItem(child, name)) return found;
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 class AgentTakeoverTests : public QObject {
@@ -153,6 +163,7 @@ private slots:
     void testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n();
     void testRound1ProtocolUnitsPipeliningSelfWriteAndLocks();
     void testTakeoverApprovalUsesLiveMasksForMaskStack();
+    void testStepListShowsTheWholeOutcomeInEveryLanguage();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -1142,6 +1153,58 @@ void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
              QJsonDocument(reply).toJson().left(300).constData());
     QCOMPARE(ctrl.localTools()->layerCount(), 1);
     QCOMPARE(ctrl.darkroomState().params.localMasks.layers.front().id, std::string("sky"));
+}
+
+// 步骤列表是用户在 Linux 上得知“蒙版没有改”的唯一地方：六种语言都要是译文，而且整句都看得到。
+void AgentTakeoverTests::testStepListShowsTheWholeOutcomeInEveryLanguage() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-steps-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    QQmlApplicationEngine engine;
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* ctrl = win == nullptr ? nullptr : win->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    ctrl->setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    ctrl->openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() > 0u, 8000);
+    auto* agent = ctrl->agent();
+    QVERIFY(agent->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-steps")));
+    QObject::connect(agent, &rawlab::AgentController::stateChanged, ctrl, [agent] {
+        if (agent->confirmationPending()) agent->allowPendingTakeover();
+    });
+    auto* popup = win->property("agentSettingsPopup").value<QObject*>();
+    QVERIFY(popup != nullptr && QMetaObject::invokeMethod(popup, "open"));
+    QTRY_VERIFY(popup->property("opened").toBool());
+
+    struct Outcome { const char* edit; const char* reason; const char* text; };
+    const Outcome outcomes[] = {
+        {R"([{"id":"nobody","remove":true}])", "ok", "未变化"},
+        {R"([{"kind":"raster","raster":{"width":8,"height":8,"encoding":"zlib-r8"}}])", "raster_mismatch", "找不到对应的图像蒙版，已保留当前照片中的蒙版。"},
+        {R"([{"kind":"subject"}])", "unknown_kind", "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"},
+    };
+    const QLocale before;
+    const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(before); });
+    int requestId = 1;
+    for (const QLocale::Language language : {QLocale::Chinese, QLocale::English, QLocale::German, QLocale::French, QLocale::Japanese, QLocale::Spanish}) {
+        QLocale::setDefault(QLocale(language));
+        for (const Outcome& outcome : outcomes) {
+            agent->clearStepLog();
+            const QJsonObject reply = callRpcPumpingEvents(agent->endpointPath(), agent->bearerToken(), QStringLiteral("apply_edits"), QJsonObject{
+                {QStringLiteral("session_id"), QStringLiteral("steps")},
+                {QStringLiteral("changes"), QJsonObject{}},
+                {QStringLiteral("mask_stack"), QJsonDocument::fromJson(outcome.edit).array()},
+                {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("steps")}}},
+            }, requestId++).value(QStringLiteral("result")).toObject();
+            QCOMPARE(reply.value(QStringLiteral("mask_edit"))[QStringLiteral("reason")].toString(), QString::fromUtf8(outcome.reason));
+
+            const QString expected = ctrl->trKey(QString::fromUtf8(outcome.text));
+            QVERIFY2(language == QLocale::Chinese || language == QLocale::Japanese || !hasCjkChars(expected), qPrintable(expected));
+            const auto detail = [&] { return findVisibleItem(win->contentItem(), QStringLiteral("agentStepDetail")); };
+            QTRY_COMPARE(detail() == nullptr ? QString() : detail()->property("text").toString(), expected);
+            QTRY_VERIFY2(detail() != nullptr && detail()->width() > 0.0 && !detail()->property("truncated").toBool(), qPrintable(expected));
+        }
+    }
 }
 
 QTEST_MAIN(AgentTakeoverTests)
