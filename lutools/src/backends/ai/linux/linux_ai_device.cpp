@@ -69,7 +69,9 @@ bool isDiscreteFromMeta(const std::unordered_map<std::string, std::string>& meta
 std::unordered_map<std::string, std::string> epOptionsFor(const std::string& provider, bool saveMemory) {
     if (provider == "CUDA") return {{"use_tf32", "0"}, {"cudnn_conv_algo_search", "HEURISTIC"}};
     if (provider != "WebGPU") return {};
-    std::unordered_map<std::string, std::string> options{{"preferredLayout", "NCHW"}};
+    // Without validation the plugin goes on with a buffer that could not be allocated: that corrupts the heap, hangs
+    // the GPU or returns a wrong picture. With it the run ends with an error. The time and the result stay the same.
+    std::unordered_map<std::string, std::string> options{{"preferredLayout", "NCHW"}, {"validationMode", "basic"}};
     if (saveMemory) options["storageBufferCacheMode"] = "disabled";
     return options;
 }
