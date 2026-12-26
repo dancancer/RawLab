@@ -143,6 +143,7 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "El tamaño del archivo del modelo descargado no coincide. Se eliminaron los archivos temporales; inténtalo de nuevo.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "La verificación del archivo del modelo descargado falló. Se eliminaron los archivos temporales; inténtalo de nuevo.";
 "下载超时，请检查网络后重试。" = "Se agotó el tiempo de espera de la descarga. Comprueba tu conexión e inténtalo de nuevo.";
+"不再提醒" = "No volver a mostrar";
 "不可读外观" = "Looks ilegibles";
 "不支持此 HDR 格式或颜色描述。" = "Este formato HDR o descripción de color no es compatible.";
 "不支持此处理版本，原有记录未被覆盖。" = "Esta versión de procesamiento no es compatible. Las ediciones guardadas no se han sobrescrito.";
@@ -278,6 +279,7 @@
 "关于 RawLab" = "Acerca de RawLab";
 "关闭" = "Cerrar";
 "关闭对比" = "Desactivar comparación";
+"关闭提示" = "Cerrar mensaje";
 "关闭观察层" = "Sin capa";
 "其他" = "Otros";
 "兼容导入" = "Importación compatible";
@@ -732,6 +734,7 @@
 "改用中性外观" = "Cambiar a look neutro";
 "改用内嵌矩阵" = "Usar matriz integrada";
 "放大 · 点按还原" = "Ampliada · Toca para ajustar";
+"放大后想移动照片：用两根手指拖动。" = "Para mover la foto ampliada, arrastra con dos dedos.";
 "放大预览" = "Vista previa ampliada";
 "放弃任务" = "Descartar tarea";
 "放弃修改" = "Descartar cambios";
