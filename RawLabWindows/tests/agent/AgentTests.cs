@@ -569,7 +569,8 @@ public sealed class AgentTests
     }
 
     [Fact]
-    [Trait("Category", "Model")]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
     public async Task DarkroomReplayFixture_AllFiveCasesMatchContractAndGuardrails()
     {
         var repoRoot = FindRepoRoot();
@@ -795,7 +796,8 @@ public sealed class AgentTests
     }
 
     [Fact]
-    [Trait("Category", "Model")]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
     public void V25AdvancedMapperRoundTripsAndScrubsInvalidEnums()
     {
         var settings = new Adjustments();

@@ -5,6 +5,32 @@ using System.Text.Json.Nodes;
 
 namespace RawLab.Windows.Agent;
 
+internal sealed record AgentMaskEditResolution(
+    Dictionary<string, object?> Changes,
+    LocalMaskStackSettings? Stack,
+    bool HadMaskPart,
+    Native.AgentMaskEditReason Reason,
+    string Detail,
+    int Added,
+    int Changed,
+    int Removed)
+{
+    public bool IsRefused => HadMaskPart && Reason != Native.AgentMaskEditReason.Ok;
+    public bool HasChanges => Added > 0 || Changed > 0 || Removed > 0;
+    public string? UiRefusal => IsRefused ? AgentV25ParameterMapper.LocalizedMaskRefusal(Reason) : null;
+    public Dictionary<string, object?>? ReplyObject => HadMaskPart
+        ? new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["status"] = IsRefused ? "refused" : "applied",
+            ["reason"] = Native.WireReason(Reason),
+            ["detail"] = Detail,
+            ["added"] = Added,
+            ["changed"] = Changed,
+            ["removed"] = Removed
+        }
+        : null;
+}
+
 public sealed record AgentClampSanitizeReport(
     Dictionary<string, object?> SanitizedChanges,
     IReadOnlyList<string> ClampedFields,
@@ -255,6 +281,7 @@ public static partial class AgentV25ParameterMapper
         var scrubbed = new List<string>();
         LocalMaskStackSettings? parsedMasks = null;
         var hasMaskOverride = false;
+        var maskKeysHandled = false;
 
         foreach (var (rawKey, rawVal) in rawChanges)
         {
@@ -267,20 +294,23 @@ public static partial class AgentV25ParameterMapper
 
             if (key == "local.masks")
             {
-                if (!allowLocalMasks || isHdrEditing)
+                if (maskKeysHandled) continue;
+                maskKeysHandled = true;
+                if (!allowLocalMasks)
                 {
                     scrubbed.Add(rawKey);
                     continue;
                 }
-                if (TryParseLocalMaskStack(rawVal, out var stack, storedMasks))
+                var res = ResolveMaskEdit(rawChanges, storedMasks ?? new LocalMaskStackSettings(), isHdrEditing);
+                if (res.IsRefused)
                 {
-                    parsedMasks = stack;
+                    clamped.Add("local.masks");
+                }
+                else if (res.HasChanges && res.Stack != null)
+                {
+                    parsedMasks = res.Stack;
                     hasMaskOverride = true;
                     sanitized[key] = rawVal;
-                }
-                else
-                {
-                    scrubbed.Add(rawKey);
                 }
                 continue;
             }
@@ -406,16 +436,26 @@ public static partial class AgentV25ParameterMapper
         IReadOnlyList<FilmEntry>? films = null,
         string mode = "diff",
         string units = "ui",
-        bool disambiguateDiffTargets = true)
+        bool disambiguateDiffTargets = true,
+        LocalMaskStackSettings? preResolvedMasks = null)
     {
-        rawChanges = ResolveImageMasks(rawChanges, settings.LocalMasks, settings.IsHDREditing, out _);
+        LocalMaskStackSettings? resolvedMasks = preResolvedMasks;
+        IReadOnlyDictionary<string, object?> nonMaskChanges = rawChanges;
+        if (resolvedMasks == null)
+        {
+            var maskRes = ResolveMaskEdit(rawChanges, settings.LocalMasks, settings.IsHDREditing);
+            nonMaskChanges = maskRes.Changes;
+            if (!maskRes.IsRefused && maskRes.HasChanges && maskRes.Stack != null)
+                resolvedMasks = maskRes.Stack;
+        }
+
         var currentUi = SnapshotUIState(settings, filmId);
         var report = SanitizeAndClampChangesWithReport(
-            rawChanges,
+            nonMaskChanges,
             mode,
             currentUi,
             settings.IsHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets,
+            allowLocalMasks: false, disambiguateDiffTargets: disambiguateDiffTargets,
             storedMasks: settings.LocalMasks);
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
@@ -441,17 +481,16 @@ public static partial class AgentV25ParameterMapper
         var isProtocol = string.Equals(units, "protocol", StringComparison.OrdinalIgnoreCase);
         var applied = new List<string>();
 
+        if (resolvedMasks != null)
+        {
+            settings.LocalMasks = resolvedMasks.Copy();
+            applied.Add("local.masks");
+        }
+
         foreach (var (key, value) in report.SanitizedChanges)
         {
-            if (IsGeometryField(key))
+            if (IsGeometryField(key) || key == "local.masks")
                 continue;
-
-            if (key == "local.masks" && report.ParsedLocalMasks != null)
-            {
-                settings.LocalMasks = report.ParsedLocalMasks.Copy();
-                applied.Add(key);
-                continue;
-            }
 
             if (key == "looks.reference")
             {
@@ -507,239 +546,246 @@ public static partial class AgentV25ParameterMapper
     }
 
     /// <summary>
-    /// 代理修改图像蒙版的唯一入口。照片当前的蒙版 stored 和这次修改里都没有图像蒙版时原样返回，解析和回复都不变。
-    /// 代理看到的图像蒙版没有数据，在这里从 stored 补齐；找不到唯一对应的蒙版就抛出异常，调用方不得应用这次修改。
-    /// 其他接受不了的情况去掉蒙版这一项，refused 为 true。
+    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格解码器读取结果并映射 3 条本地化拒绝提示。
     /// </summary>
-    internal static IReadOnlyDictionary<string, object?> ResolveImageMasks(
-        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused) =>
-        ResolveImageMasks(changes, stored, isHdr, out refused, out _);
-
-    internal static IReadOnlyDictionary<string, object?> ResolveImageMasks(
-        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused, out string? refusalUiMessage)
+    internal static AgentMaskEditResolution ResolveMaskEdit(
+        IReadOnlyDictionary<string, object?> changes,
+        LocalMaskStackSettings stored,
+        bool isHdr)
     {
-        refused = false;
-        refusalUiMessage = null;
-        var masks = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
-        if (!masks.Any(kv => stored.HasRaster || (kv.Value != null && MentionsRaster(ToJsonElement(kv.Value))))) return changes;
-        var resolved = changes.Where(kv => ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        var maskEntries = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
+        if (maskEntries.Count == 0)
+        {
+            var copy = new Dictionary<string, object?>(changes, StringComparer.Ordinal);
+            return new AgentMaskEditResolution(copy, null, false, Native.AgentMaskEditReason.Ok, "", 0, 0, 0);
+        }
+
+        var resolved = changes
+            .Where(kv => ResolveCanonicalKey(kv.Key) != "local.masks")
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+
+        var nonNull = maskEntries.Where(kv => !IsNullJsonValue(kv.Value)).ToList();
+        if (nonNull.Count > 1)
+        {
+            return new AgentMaskEditResolution(
+                resolved, null, true, Native.AgentMaskEditReason.MultipleLists,
+                "More than one mask list in one edit", 0, 0, 0);
+        }
+        if (nonNull.Count == 0)
+        {
+            return new AgentMaskEditResolution(resolved, stored, true, Native.AgentMaskEditReason.Ok, "", 0, 0, 0);
+        }
+
+        string storedJson;
+        string editJson;
+        try
+        {
+            storedJson = JsonSerializer.Serialize(stored);
+            editJson = SerializeJsonFragment(nonNull[0].Value);
+        }
+        catch
+        {
+            return new AgentMaskEditResolution(
+                resolved, null, true, Native.AgentMaskEditReason.Malformed,
+                "Mask edit value is not valid JSON", 0, 0, 0);
+        }
+
+        var coreRes = AgentMaskEditNative.ResultV1.Create();
+        string canonicalJson;
+        string detail;
+        int status;
+        try
+        {
+            status = Native.sony2fuji_apply_agent_mask_edit(storedJson, editJson, ref coreRes);
+        }
+        finally
+        {
+            canonicalJson = Native.ConsumeBlobUtf8(ref coreRes.CanonicalMasksJson);
+            detail = Native.ConsumeBlobUtf8(ref coreRes.DetailUtf8);
+        }
+
+        if (status != 0)
+        {
+            return new AgentMaskEditResolution(
+                resolved, null, true, Native.AgentMaskEditReason.Malformed,
+                "Core mask edit FFI failed", 0, 0, 0);
+        }
+
+        if (coreRes.Reason != Native.AgentMaskEditReason.Ok)
+        {
+            return new AgentMaskEditResolution(resolved, null, true, coreRes.Reason, detail, 0, 0, 0);
+        }
+
+        var added = (int)coreRes.AddedLayers;
+        var changed = (int)coreRes.ChangedLayers;
+        var removed = (int)coreRes.RemovedLayers;
         if (isHdr)
         {
-            refused = true;
-            refusalUiMessage = Loc.Text("HDR 模式下无法编辑图像蒙版。");
-            return resolved;
+            if (added == 0 && changed == 0 && removed == 0)
+                return new AgentMaskEditResolution(resolved, stored, true, Native.AgentMaskEditReason.Ok, detail, 0, 0, 0);
+            return new AgentMaskEditResolution(
+                resolved, null, true, Native.AgentMaskEditReason.HdrUnsupported,
+                "Masks cannot be edited in HDR mode", 0, 0, 0);
         }
-        // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。null 不表示清空图像蒙版。
-        if (masks.Count > 1)
+
+        LocalMaskStackSettings? decoded;
+        try
         {
-            refused = true;
-            refusalUiMessage = Loc.Text("已保留原有图像蒙版：本次修改包含多份蒙版列表。");
-            return resolved;
+            decoded = JsonSerializer.Deserialize<LocalMaskStackSettings>(canonicalJson);
         }
-        if (masks[0].Value is { } value && ReadImageMaskStack(ToJsonElement(value), stored) is { } stack)
-            resolved[masks[0].Key] = JsonSerializer.SerializeToElement(stack);
-        else
+        catch
         {
-            refused = true;
-            refusalUiMessage = Loc.Text("已保留原有图像蒙版：蒙版列表无效或超出上限。");
+            decoded = null;
         }
-        return resolved;
+        if (decoded == null || !decoded.IsValid)
+        {
+            return new AgentMaskEditResolution(
+                resolved, null, true, Native.AgentMaskEditReason.Malformed,
+                "Canonical mask output failed strict decode", 0, 0, 0);
+        }
+
+        return new AgentMaskEditResolution(
+            resolved, decoded, true, Native.AgentMaskEditReason.Ok, detail, added, changed, removed);
     }
 
-    private static bool MentionsRaster(JsonElement json) => json.ValueKind switch
+    // 顶层 mask_stack 并入 changes；若 changes 里已有一份非 null 蒙版列表且本次亦非 null，则两份都保留由 ResolveMaskEdit 拒绝。
+    public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings? _ = null)
     {
-        JsonValueKind.Object => json.EnumerateObject().Any(field =>
-            field.Name == "raster" || (field.Name == "kind" && field.Value.ValueKind == JsonValueKind.String && field.Value.ValueEquals("raster")) || MentionsRaster(field.Value)),
-        JsonValueKind.Array => json.EnumerateArray().Any(MentionsRaster),
-        _ => false
+        var hasOtherNonNull = changes.Any(kv =>
+            ResolveCanonicalKey(kv.Key) == "local.masks" && !IsNullJsonValue(kv.Value));
+        var listIsNull = list.ValueKind == JsonValueKind.Null;
+        changes[hasOtherNonNull && !listIsNull ? "mask_stack" : "local.masks"] = list;
+    }
+
+    internal static string LocalizedMaskRefusal(Native.AgentMaskEditReason reason) => reason switch
+    {
+        Native.AgentMaskEditReason.HdrUnsupported => Loc.Text("HDR 模式下无法编辑蒙版，已保留原有蒙版。"),
+        Native.AgentMaskEditReason.RasterMismatch => Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"),
+        _ => Loc.Text("AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。")
     };
 
-    private static LocalMaskStackSettings? ReadImageMaskStack(JsonElement json, LocalMaskStackSettings stored)
+    /// <summary>提案卡片仅列出 > 0 的新增/修改/删除蒙版计数，按应用当前语言的 6 语单复数格式化。</summary>
+    public static string SummarizeMaskChanges(LocalMaskStackSettings baseMasks, LocalMaskStackSettings targetMasks)
     {
-        var root = ToNode(json);
-        var items = root as JsonArray ?? (root as JsonObject)?["layers"] as JsonArray ?? (root as JsonObject)?["masks"] as JsonArray;
-        if (items == null || items.Any(item => item is not JsonObject)) return null;
-        foreach (var layer in items.OfType<JsonObject>()) FillRasterData(layer, stored);
-        LocalMaskStackSettings stack;
-        try
+        var baseById = baseMasks.Layers.ToDictionary(l => l.Id, StringComparer.Ordinal);
+        var targetIds = targetMasks.Layers.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+        var added = 0;
+        var changed = 0;
+        foreach (var layer in targetMasks.Layers)
         {
-            stack = new LocalMaskStackSettings(items.Select((item, index) => ReadImageMaskLayer(JsonSerializer.SerializeToElement(item), index + 1, stored)));
-            if (!stack.IsValid || !RasterDataDecodes(stack)) return null;
-        }
-        catch { return null; }
-        // 两项同 id 时分不清代理指的是哪一个，按 id 删除还会一起删掉，所以整次拒绝。
-        var twice = stack.Layers.Select(l => l.Components.Select(c => c.Id)).Prepend(stack.Layers.Select(l => l.Id))
-            .SelectMany(ids => ids.Where(id => id.Length > 0).GroupBy(id => id, StringComparer.Ordinal)).FirstOrDefault(ids => ids.Count() > 1);
-        if (twice != null)
-            throw new AgentRpcException(
-                AgentIpcErrorCode.InvalidParams,
-                $"Two mask layers or components have the id \"{twice.Key}\". Give each one its own id",
-                localizedUiMessage: Loc.Text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"));
-        return WithFreeIds(stack);
-    }
-
-    // mask_stack 参数顶替 changes 里的 local.masks；涉及图像蒙版时两份都留下，由 ResolveImageMasks 一起拒绝。
-    public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings stored)
-    {
-        var both = changes.TryGetValue("local.masks", out var other)
-            && (stored.HasRaster || MentionsRaster(list) || (other != null && MentionsRaster(ToJsonElement(other))));
-        changes[both ? "mask_stack" : "local.masks"] = list;
-    }
-
-    // 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
-    private static LocalMaskStackSettings WithFreeIds(LocalMaskStackSettings stack) => new(
-        FreeIds(stack.Layers.Select(l => l.Id).ToList(), "mask", "-").Zip(stack.Layers, (layerId, layer) => layer.With(id: layerId, components:
-            FreeIds(layer.Components.Select(c => c.Id).ToList(), layerId, "-c").Zip(layer.Components, (id, component) => component.With(id: id)).ToList())));
-
-    // 空的 id 补成 "<prefix><marker><位置>"。位置号被占用时从列表末尾往后找，超过长度上限时截短 prefix。
-    private static List<string> FreeIds(List<string> ids, string prefix, string marker)
-    {
-        var taken = ids.ToHashSet(StringComparer.Ordinal);
-        return ids.Select((id, index) =>
-        {
-            for (var number = index + 1; id.Length == 0; number = Math.Max(number, ids.Count) + 1)
+            if (baseById.TryGetValue(layer.Id, out var old))
             {
-                var suffix = FormattableString.Invariant($"{marker}{number}");
-                var free = LocalMaskValidation.TruncateUtf8Label(prefix, LocalMaskLimits.MaxIdUtf8Bytes - suffix.Length) + suffix;
-                if (taken.Add(free)) return free;
+                if (!old.Equals(layer)) changed++;
             }
-            return id;
-        }).ToList();
-    }
-
-    // 同名字段以最后一个为准，和 JsonElement 的读法一致；直接转成 JsonObject 遇到同名字段会抛异常。
-    private static JsonNode? ToNode(JsonElement json)
-    {
-        if (json.ValueKind == JsonValueKind.Array) return new JsonArray(json.EnumerateArray().Select(ToNode).ToArray());
-        if (json.ValueKind != JsonValueKind.Object) return JsonValue.Create(json);
-        var node = new JsonObject();
-        foreach (var field in json.EnumerateObject()) node[field.Name] = ToNode(field.Value);
-        return node;
-    }
-
-    // 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
-    private static LocalMaskLayer ReadImageMaskLayer(JsonElement item, int index, LocalMaskStackSettings stored)
-    {
-        var layer = ReadShorthandLayer(item, index, stored);
-        if (item.TryGetProperty("components", out var listed) && listed.ValueKind != JsonValueKind.Null)
-        {
-            var components = listed.EnumerateArray().Select(el =>
-                KeepKind(el, ReadExact(el, LocalMaskValidation.ReadComponent) ?? BuildShorthandComponent(el))).ToList();
-            var existing = FindUniqueStoredLayer(stored, layer.Id);
-            var isFullCanonical = existing == null ||
-                (item.TryGetProperty("enabled", out _) && item.TryGetProperty("inverted", out _) && item.TryGetProperty("amount", out _));
-            var exact = isFullCanonical && item.TryGetProperty("adjustments", out var adjustments)
-                ? ReadExact(adjustments, LocalMaskValidation.ReadAdjustments)
-                : null;
-            layer = layer.With(components: components, adjustments: exact);
-        }
-        else if (layer.Components.Count > 0) KeepKind(item, layer.Components[0]);
-        var isStoredWithoutName = !item.TryGetProperty("name", out _) && stored.Layers.Any(l => l.Id == layer.Id && l.Name.Length == 0);
-        return isStoredWithoutName ? layer.With(name: "") : layer;
-    }
-
-    private static T? ReadExact<T>(JsonElement json, Func<JsonElement, T> read) where T : class
-    {
-        try { return read(json); }
-        catch { return null; }
-    }
-
-    // 简写格式把认不出的 kind 和读不了的画笔都当成径向渐变，这里不接受。
-    private static LocalMaskComponent KeepKind(JsonElement el, LocalMaskComponent component)
-    {
-        if (!el.TryGetProperty("kind", out var kind) || kind.ValueKind == JsonValueKind.Null) return component;
-        var read = LocalMaskValidation.WireKind(component.Kind);
-        return kind.GetString() is { } name && (name == read || name + "_gradient" == read) ? component : throw new InvalidDataException("Unknown local mask kind.");
-    }
-
-    private static void FillRasterData(JsonObject layer, LocalMaskStackSettings stored)
-    {
-        var layerId = Text(layer["id"]) ?? "";
-        var rasters = stored.Layers.Where(l => l.Id == layerId).SelectMany(l => l.Components).Where(c => c.Raster != null).ToList();
-        AgentRpcException NotFound(string id) => new(
-            AgentIpcErrorCode.InvalidParams,
-            $"Image mask not found: layer \"{layerId}\", component \"{id}\". Send it back as listed, with the same ids, size and source",
-            localizedUiMessage: Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"));
-
-        // 空列表表示删掉全部组件；同时写了形状字段时按新形状读，不能把形状丢掉。
-        if (layer["components"] is JsonArray { Count: 0 } && layer.Any(field => !LayerKeys.Contains(field.Key))) layer.Remove("components");
-        if (layer["components"] is not JsonArray components)
-        {
-            // 没有组件列表的图层会被当成一个新形状，不能让它顶替已有的图像蒙版。
-            if (IsRaster(layer))
+            else
             {
-                if (layer["raster"] is not JsonObject flat || !flat.ContainsKey("data")) throw NotFound(layerId);
+                added++;
             }
-            else if (rasters.Count > 0 && !NamesShape(layer)) throw NotFound(rasters[0].Id);
-            return;
         }
-        foreach (var component in components.OfType<JsonObject>())
+        var removed = baseMasks.Layers.Count(l => !targetIds.Contains(l.Id));
+        var parts = new List<string>(3);
+        if (added > 0)
+            parts.Add(added == 1 ? Loc.Text("新增 1 个蒙版") : Loc.Format("新增 {0} 个蒙版", added));
+        if (changed > 0)
+            parts.Add(changed == 1 ? Loc.Text("修改 1 个蒙版") : Loc.Format("修改 {0} 个蒙版", changed));
+        if (removed > 0)
+            parts.Add(removed == 1 ? Loc.Text("删除 1 个蒙版") : Loc.Format("删除 {0} 个蒙版", removed));
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>将 baseMasks -> targetMasks 的净蒙版变更编码为差分编辑列表（支持新增、修改、重置滑块/曲线/羽化及显式 remove）。</summary>
+    internal static JsonElement? DiffMaskEditList(LocalMaskStackSettings baseMasks, LocalMaskStackSettings targetMasks)
+    {
+        if (baseMasks.Equals(targetMasks)) return null;
+        var baseById = baseMasks.Layers.ToDictionary(l => l.Id, StringComparer.Ordinal);
+        var targetIds = targetMasks.Layers.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+        var entries = new JsonArray();
+        foreach (var old in baseMasks.Layers)
         {
-            var id = Text(component["id"]) ?? "";
-            var given = component["raster"];
-            if (!IsRaster(component))
+            if (!targetIds.Contains(old.Id))
+                entries.Add(new JsonObject { ["id"] = old.Id, ["remove"] = true });
+        }
+        foreach (var layer in targetMasks.Layers)
+        {
+            var stackNode = JsonSerializer.SerializeToNode(new LocalMaskStackSettings([layer])) as JsonObject;
+            var node = (stackNode?["layers"] as JsonArray)?[0]?.DeepClone() as JsonObject;
+            if (node == null) continue;
+            if (baseById.TryGetValue(layer.Id, out var old))
             {
-                if (!NamesShape(component) && (component.All(field => ComponentKeys.Contains(field.Key)) || rasters.Any(c => c.Id == id))) throw NotFound(id);
-                continue;
+                if (old.Equals(layer)) continue;
+                var oldComps = old.Components.ToDictionary(c => c.Id, StringComparer.Ordinal);
+                var newCompIds = layer.Components.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+                var comps = node["components"] as JsonArray ?? new JsonArray();
+                foreach (var cNode in comps.OfType<JsonObject>())
+                {
+                    var cid = cNode["id"]?.GetValue<string>() ?? "";
+                    if (oldComps.TryGetValue(cid, out var oldComp) &&
+                        oldComp.Raster is { Feather: > 0 } &&
+                        cNode["raster"] is JsonObject rObj && !rObj.ContainsKey("feather"))
+                    {
+                        rObj["feather"] = 0.0;
+                    }
+                }
+                foreach (var oldComp in old.Components)
+                {
+                    if (!newCompIds.Contains(oldComp.Id))
+                        comps.Add(new JsonObject { ["id"] = oldComp.Id, ["remove"] = true });
+                }
+                node["components"] = comps;
+
+                var adj = node["adjustments"] as JsonObject ?? new JsonObject();
+                void EmitReset(string key, double before, double after)
+                {
+                    if (before != 0.0 && after == 0.0) adj[key] = 0.0;
+                }
+                EmitReset("exposure_ev", old.Adjustments.ExposureEv, layer.Adjustments.ExposureEv);
+                EmitReset("contrast", old.Adjustments.Contrast, layer.Adjustments.Contrast);
+                EmitReset("highlights", old.Adjustments.Highlights, layer.Adjustments.Highlights);
+                EmitReset("shadows", old.Adjustments.Shadows, layer.Adjustments.Shadows);
+                EmitReset("black_point", old.Adjustments.BlackPoint, layer.Adjustments.BlackPoint);
+                EmitReset("white_point", old.Adjustments.WhitePoint, layer.Adjustments.WhitePoint);
+                EmitReset("temperature", old.Adjustments.Temperature, layer.Adjustments.Temperature);
+                EmitReset("tint", old.Adjustments.Tint, layer.Adjustments.Tint);
+                EmitReset("saturation", old.Adjustments.Saturation, layer.Adjustments.Saturation);
+                EmitReset("hue_shift", old.Adjustments.HueShift, layer.Adjustments.HueShift);
+                EmitReset("texture", old.Adjustments.Texture, layer.Adjustments.Texture);
+                EmitReset("clarity", old.Adjustments.Clarity, layer.Adjustments.Clarity);
+                EmitReset("dehaze", old.Adjustments.Dehaze, layer.Adjustments.Dehaze);
+                EmitReset("sharpening", old.Adjustments.Sharpening, layer.Adjustments.Sharpening);
+                EmitReset("denoise", old.Adjustments.Denoise, layer.Adjustments.Denoise);
+                if (old.Adjustments.ToneCurve.Mode == ToneCurveMode.Custom &&
+                    layer.Adjustments.ToneCurve.Mode != ToneCurveMode.Custom)
+                {
+                    adj["tone_curve"] = new JsonObject { ["mode"] = "legacy" };
+                }
+                node["adjustments"] = adj;
             }
-            if (given != null && (given is not JsonObject fields || fields.ContainsKey("data"))) continue;
-            var matches = rasters.Where(c => c.Id == id && MatchesRaster(given as JsonObject, c.Raster!)).Select(c => c.Raster!).Distinct().ToList();
-            if (matches.Count != 1) throw NotFound(id);
-            component["kind"] = "raster";
-            var raster = matches[0].ToJson();
-            if (given is JsonObject sent && sent.ContainsKey("feather")) raster["feather"] = sent["feather"]?.DeepClone();
-            component["raster"] = raster;
+            StripRasterDataInPlace(node);
+            entries.Add(node);
+        }
+        return entries.Count == 0 ? null : JsonSerializer.SerializeToElement(entries);
+    }
+
+    private static void StripRasterDataInPlace(JsonNode? node)
+    {
+        if (node is JsonArray arr)
+        {
+            foreach (var item in arr) StripRasterDataInPlace(item);
+        }
+        else if (node is JsonObject obj)
+        {
+            if (obj["raster"] is JsonObject raster)
+                raster.Remove("data");
+            foreach (var kv in obj)
+                StripRasterDataInPlace(kv.Value);
         }
     }
 
-    private static readonly string[] LayerKeys = ["id", "name", "enabled", "inverted", "amount", "components", "adjustments"];
+    private static bool IsNullJsonValue(object? val) =>
+        val == null || val is JsonElement { ValueKind: JsonValueKind.Null };
 
-    /// <summary>只有这些字段的组件没说自己是什么形状。</summary>
-    private static readonly string[] ComponentKeys = ["id", "kind", "raster", "op", "enabled", "inverted", "opacity"];
-
-    private static bool MatchesRaster(JsonObject? given, LocalMaskRasterParams raster) =>
-        given == null || given.All(field => field.Key switch
-        {
-            "width" => Number(field.Value) == raster.Width,
-            "height" => Number(field.Value) == raster.Height,
-            "encoding" => Text(field.Value) == LocalMaskRasterParams.Encoding,
-            "source" => raster.Source != null && Text(field.Value) == raster.Source,
-            // 羽化是可以改的参数，不用来认蒙版；全图范围在核心存储中不写 rect，发送 [0,0,1,1] 按核心规则拒绝。
-            "feather" => true,
-            "rect" => raster.Rect != LocalMaskRasterRect.Whole && field.Value is JsonArray edges && edges.Select(Number).SequenceEqual(raster.Rect.Edges.Cast<double?>()),
-            _ => false
-        });
-
-    private static bool IsRaster(JsonObject node) =>
-        Text(node["kind"]) == "raster" || (node["kind"] == null && node["raster"] != null);
-
-    /// <summary>是否明确写了一种参数形状；认不出的 kind 不算，否则会被简写格式当成径向渐变。</summary>
-    private static bool NamesShape(JsonObject node) => node["kind"] is { } kind
-        ? Text(kind) is "linear" or "linear_gradient" or "radial" or "radial_gradient" or "brush" or "luminance_range" or "color_range" or "low_sat_protect"
-        : new[] { "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect" }.Any(key => node[key] != null);
-
-    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
-
-    private static double? Number(JsonNode? node) => node is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
-
-    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack, LocalMaskStackSettings? stored = null)
-    {
-        if (!TryParseFlexibleLocalMaskStack(raw, out stack, stored) || !RasterDataDecodes(stack)) return false;
-        stack = WithFreeIds(stack);
-        return true;
-    }
-
-    // 栅格数据只有 lutools 能解码；坏数据写进照片后无法渲染，所以整项不改。
-    private static bool RasterDataDecodes(LocalMaskStackSettings stack)
-    {
-        if (!stack.Layers.Any(l => l.Components.Any(c => c.Raster != null))) return true;
-        try
-        {
-            _ = new AdjustmentPayload(new AdjustmentSource("masks", false, 1), new Dictionary<AdjustmentField, JsonElement>(), localMasks: stack);
-            return true;
-        }
-        catch (AdjustmentTransferException) { return false; }
-    }
+    private static string SerializeJsonFragment(object? raw) =>
+        raw is JsonElement je ? je.GetRawText() : JsonSerializer.Serialize(raw);
 
     private static object? SerializeLocalMasksForState(LocalMaskStackSettings stack)
     {

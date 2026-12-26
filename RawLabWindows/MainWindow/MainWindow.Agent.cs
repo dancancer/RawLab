@@ -558,11 +558,12 @@ public partial class MainWindow : IAgentWindowRpcHandler
     }
 
     internal sealed record AgentMutationOutcome(
-        EditSnapshotEntry BaselineSnapshot,
+        EditSnapshotEntry? BaselineSnapshot,
         Guid? TransactionId,
         IReadOnlyList<string> AppliedFields,
         IReadOnlyList<string> ClampedFields,
-        Dictionary<string, object?> StateUi);
+        Dictionary<string, object?> StateUi,
+        AgentMaskEditResolution? MaskResolution = null);
 
     internal AgentMutationOutcome ApplyAgentMutation(
         string sessionId,
@@ -587,16 +588,16 @@ public partial class MainWindow : IAgentWindowRpcHandler
             sourceTimestampMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         provenance.Validate();
 
-        changes = AgentV25ParameterMapper.ResolveImageMasks(
-            changes, documentController.Settings.LocalMasks, documentController.Settings.IsHDREditing, out var masksRefused);
+        var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(
+            changes, documentController.Settings.LocalMasks, documentController.Settings.IsHDREditing);
         var isRaw = !LibraryEntry.IsRaster(file);
         var currentUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
         var clampReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-            changes,
+            maskRes.Changes,
             mode,
             currentUi,
             documentController.Settings.IsHDREditing,
-            allowLocalMasks: true,
+            allowLocalMasks: false,
             storedMasks: documentController.Settings.LocalMasks);
 
         if (!string.Equals(units, "protocol", StringComparison.OrdinalIgnoreCase))
@@ -628,13 +629,34 @@ public partial class MainWindow : IAgentWindowRpcHandler
             nextSettings.ResolveWhiteBalance(wb);
         var nextFilmPath = documentController.Lut;
         var appliedFields = AgentV25ParameterMapper.ApplyChanges(
-            changes,
+            maskRes.Changes,
             nextSettings,
             ref nextFilmPath,
             inspectorController.Films,
             mode,
             units,
-            disambiguateDiffTargets: disambiguateDiffTargets);
+            disambiguateDiffTargets: disambiguateDiffTargets,
+            preResolvedMasks: !maskRes.IsRefused && maskRes.HasChanges ? maskRes.Stack : null);
+
+        var beforeLookKey = documentController.Settings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(documentController.Lut) ?? documentController.Lut;
+        var beforeEdit = new SavedEdit(identity, documentController.Settings.Capture(), beforeLookKey);
+        var nextLookKey = nextSettings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(nextFilmPath) ?? nextFilmPath;
+        var targetEdit = new SavedEdit(identity, nextSettings.Capture(), nextLookKey);
+        var label = string.IsNullOrWhiteSpace(undoGroupLabel) ? sourceNote ?? sourceKind.ToWireString() : undoGroupLabel!;
+        IReadOnlyList<string> clampedFields = maskRes.IsRefused ? [.. clampReport.ClampedFields, "local.masks"] : clampReport.ClampedFields;
+
+        // 零变化不建撤销步、也不建“接管前基准”快照。
+        if (beforeEdit.SameAs(targetEdit))
+        {
+            if (maskRes.UiRefusal is { } refusalMsg)
+            {
+                SetStatus(() => refusalMsg);
+                agentController?.RecordStep(sessionId, refusalMsg, "apply_edits", []);
+            }
+            var unchangedUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
+            unchangedUi["local.masks"] = LocalMaskRasterParams.WithoutData(unchangedUi["local.masks"]);
+            return new AgentMutationOutcome(agentController?.GetBaselineSnapshot(sessionId), null, [], clampedFields, unchangedUi, maskRes);
+        }
 
         var baselineSnapshot = agentController?.GetBaselineSnapshot(sessionId);
         PreAgentAutoSnapshotOptions? baselineOptions = null;
@@ -654,9 +676,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
             }
         }
 
-        var nextLookKey = nextSettings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(nextFilmPath) ?? nextFilmPath;
-        var targetEdit = new SavedEdit(identity, nextSettings.Capture(), nextLookKey);
-        var label = string.IsNullOrWhiteSpace(undoGroupLabel) ? sourceNote ?? sourceKind.ToWireString() : undoGroupLabel!;
         var outcome = TransferSession.ApplySnapshotOperation(
             expected,
             targetEdit,
@@ -670,7 +689,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
             throw new AgentRpcException(AgentIpcErrorCode.InternalError, outcome.Error?.Message ?? "Failed to apply agent mutation.");
 
         if (outcome.Saved != null) AdoptSavedEdit(outcome.Saved);
-        agentController?.RecordStep(sessionId, label, "apply_edits", appliedFields);
+        if (maskRes.UiRefusal is { } partialRefusal)
+            SetStatus(() => partialRefusal);
+        agentController?.RecordStep(sessionId, maskRes.UiRefusal ?? label, "apply_edits", appliedFields);
         agentController?.SetRecentAgentEditBanner(new RecentAgentEditBannerState(
             file,
             baselineSnapshot.SnapshotId,
@@ -680,8 +701,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var updatedTxId = TransferSession.PhotoHistoryID(file, undo: true);
         var nextUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
         nextUi["local.masks"] = LocalMaskRasterParams.WithoutData(nextUi["local.masks"]);
-        IReadOnlyList<string> clampedFields = masksRefused ? [.. clampReport.ClampedFields, "local.masks"] : clampReport.ClampedFields;
-        return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, clampedFields, nextUi);
+        return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, clampedFields, nextUi, maskRes);
     }
 
     internal (byte[] ImageBytes, int Width, int Height, AgentScopesMetrics Scopes) RenderZeroWritePreviewAndScopes(
