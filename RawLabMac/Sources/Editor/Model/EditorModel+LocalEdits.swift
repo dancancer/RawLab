@@ -157,19 +157,26 @@ extension EditorModel {
               geometryDraft == nil,
               pendingGeometryPresentation == nil,
               !exporting,
+              !isAgentTakeoverLocked,
               adjustmentSheet == nil,
               let comp = selectedMaskComponent else { return false }
         return comp.kind == .luminanceRange || comp.kind == .colorRange
     }
 
-    var canUseLocalMaskCanvasTools: Bool {
-        localEditMode == .localMasks && !settings.isHDREditing && geometryDraft == nil &&
+    private var localEditCanvasReady: Bool {
+        localEditMode != .none && !settings.isHDREditing && geometryDraft == nil &&
             pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil && result != nil
     }
 
+    /// 接管期间不能再画；已经打开的“选择对象”照旧，所以那时画布层要留着。
+    var showsLocalEditCanvas: Bool { localEditCanvasReady && (!isAgentTakeoverLocked || objectSelect.state.isOpen) }
+
+    var canUseLocalMaskCanvasTools: Bool {
+        localEditMode == .localMasks && localEditCanvasReady && !isAgentTakeoverLocked
+    }
+
     var canUseSpotHealCanvasTools: Bool {
-        localEditMode == .spotHeal && !settings.isHDREditing && geometryDraft == nil &&
-            pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil && result != nil
+        localEditMode == .spotHeal && localEditCanvasReady && !isAgentTakeoverLocked
     }
 
     func selectLocalCategory() {

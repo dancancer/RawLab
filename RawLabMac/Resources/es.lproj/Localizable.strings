@@ -24,6 +24,9 @@
 "3:2" = "3:2";
 "4:3" = "4:3";
 "50% 中性灰" = "Gris neutro 50 %";
+"AI 助手没有看到最新的蒙版，已保留当前蒙版。" = "El asistente no había visto las máscaras más recientes; se conservaron las máscaras actuales.";
+"AI 助手的修改是给另一张照片的，没有应用。" = "La edición del asistente era para otra foto y no se aplicó.";
+"AI 助手的修改没有应用。" = "La edición del asistente no se aplicó.";
 "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。" = "La edición de máscaras del asistente no es válida o supera el límite; se conservaron las máscaras actuales.";
 "AI 已接管降噪，普通降噪参数会保留。白平衡变化需要重新处理。" = "La reducción de ruido con IA está activa. Los ajustes normales se conservan. Cambiar el balance de blancos requiere volver a procesar.";
 "AI 降噪" = "Reducción de ruido con IA";

@@ -390,6 +390,8 @@ def _map_jsonrpc_error(err_obj: dict[str, Any]) -> IpcClientError:
     data = err_obj.get("data")
     reason = data.get("reason") if isinstance(data, dict) else None
 
+    if reason in ("photo_mismatch", "photo_changed"):
+        return IpcClientError(message, reason, rpc_code=rpc_code, data=data)
     if rpc_code == -32010 or reason == "user_revoked":
         return IpcClientError(message, "user_revoked", rpc_code=-32010, data=data)
     if rpc_code == -32011 or reason == "permission_denied":

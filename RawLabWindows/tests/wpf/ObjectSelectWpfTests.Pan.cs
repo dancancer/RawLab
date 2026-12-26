@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -15,16 +16,22 @@ public sealed partial class ObjectSelectWpfTests
     private static Button TipButton(MainWindow window, string id) =>
         WpfTestHost.Descendants<Button>(window.ObjectPanTip).Single(b => AutomationProperties.GetAutomationId(b) == "mask.object.panTip." + id);
 
+    private static CheckBox OverlaySwitch(MainWindow window) =>
+        WpfTestHost.Descendants<CheckBox>(window.MaskEditor).Single(b => AutomationProperties.GetAutomationId(b) == "mask.showOverlay");
+
     private static void Invoke(Button button)
     {
         ((IInvokeProvider)UIElementAutomationPeer.CreatePeerForElement(button).GetPattern(PatternInterface.Invoke)).Invoke();
         Editor.Pump(30);
     }
 
-    private static bool Space(MainWindow window, RoutedEvent routed)
+    private static bool Space(MainWindow window, RoutedEvent routed, bool repeated = false)
     {
         var target = (UIElement)Keyboard.FocusedElement;
         var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, Environment.TickCount, Key.Space) { RoutedEvent = routed };
+        // WPF 只在自己的键盘处理里标记重复按键，没有公开的写法。
+        if (repeated) typeof(KeyEventArgs).GetMethod("SetRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(args, [true]);
+        Assert.Equal(repeated, args.IsRepeat);
         window.ModifierKeysOverrideForTests = ModifierKeys.None;
         window.SpaceKeyHeldOverrideForTests = routed == Keyboard.PreviewKeyDownEvent;
         target.RaiseEvent(args);
@@ -72,7 +79,7 @@ public sealed partial class ObjectSelectWpfTests
         SpaceDrag("just opened", new(60, 40));
 
         // 点过开关后焦点留在开关上；空格移动照片，开关不变。
-        var eye = WpfTestHost.Descendants<CheckBox>(window.MaskEditor).Single(b => AutomationProperties.GetAutomationId(b) == "mask.showOverlay");
+        var eye = OverlaySwitch(window);
         ClickForFocus(eye);
         Assert.True(eye.IsKeyboardFocused);
         var shown = eye.IsChecked;
@@ -83,6 +90,10 @@ public sealed partial class ObjectSelectWpfTests
         eye.Focus();
         pointer.Leave();
         Assert.False(Space(window, Keyboard.PreviewKeyDownEvent));
+        // 空格先在别处按下、一直没松开，指针再移到照片上，仍然是开关的。
+        pointer.Move(middle);
+        Assert.False(Space(window, Keyboard.PreviewKeyDownEvent, repeated: true));
+        Assert.False(canvas.SpacePanActive);
         canvas.Viewport.Fit();
         pointer.Move(middle);
         Assert.False(Space(window, Keyboard.PreviewKeyDownEvent));
@@ -124,6 +135,91 @@ public sealed partial class ObjectSelectWpfTests
         window.CancelObjectSelectForTests();
         eye.Focus();
         pointer.Move(middle);
+        Assert.False(Space(window, Keyboard.PreviewKeyDownEvent));
+    });
+
+    // 提示里两种办法都说了，有人会一起用：照片停在移到的地方，不会因为松开空格又缩回去。
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    [Trait("Suite", "agent-hot-reload")]
+    public void SpaceTogetherWithTheMiddleButtonKeepsTheZoom() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        editor.OpenObjectTool();
+        window.ResultCanvas.Viewport!.Magnify(3);
+        window.SetComparisonMode(true, false);
+        editor.Settle();
+        foreach (var canvas in new[] { window.ResultCanvas, window.NeutralCanvas })
+        {
+            var pointer = new CanvasPointer(canvas);
+            var middle = new Point(canvas.ActualWidth / 2, canvas.ActualHeight / 2);
+            void Check(string when, Vector by, Action steps)
+            {
+                var before = canvas.ImageBounds;
+                pointer.Move(middle);
+                steps();
+                Assert.False(canvas.SpacePanActive || canvas.MiddlePanActive, $"{canvas.Name} {when}");
+                Assert.True(before.Size == canvas.ImageBounds.Size, $"{canvas.Name} {when}: zoomed from {before} to {canvas.ImageBounds}");
+                Assert.True((canvas.ImageBounds.TopLeft - before.TopLeft - by).Length < 1e-6, $"{canvas.Name} {when}: moved to {canvas.ImageBounds}");
+            }
+            Check("middle drag while space is held", new(30, 20), () =>
+            {
+                Assert.True(Space(window, Keyboard.PreviewKeyDownEvent));
+                pointer.Drag(MouseButton.Middle, middle, middle + new Vector(30, 20));
+                Assert.True(Space(window, Keyboard.PreviewKeyUpEvent));
+            });
+            Check("space tapped during a middle drag", new(-30, -20), () =>
+            {
+                pointer.Down(MouseButton.Middle, middle);
+                pointer.Move(middle - new Vector(15, 10));
+                Assert.True(Space(window, Keyboard.PreviewKeyDownEvent));
+                Assert.True(Space(window, Keyboard.PreviewKeyUpEvent));
+                pointer.Move(middle - new Vector(30, 20));
+                pointer.Up(MouseButton.Middle, middle - new Vector(30, 20));
+            });
+            pointer.Leave();
+        }
+
+        // 单独敲一下空格照旧切换缩放。
+        var zoomed = window.ResultCanvas.ImageBounds.Size;
+        Assert.True(Space(window, Keyboard.PreviewKeyDownEvent));
+        Assert.True(Space(window, Keyboard.PreviewKeyUpEvent));
+        Assert.NotEqual(zoomed, window.ResultCanvas.ImageBounds.Size);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    [Trait("Suite", "agent-hot-reload")]
+    public void SpaceMovesThePhotoOverTheSecondCanvasToo() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        var second = window.NeutralCanvas;
+        editor.OpenObjectTool();
+        window.ResultCanvas.Viewport!.Magnify(3);
+        window.SetComparisonMode(true, false);
+        editor.Settle();
+        Assert.True(window.ObjectSelectStateForTests.IsOpen && second.IsVisible);
+        var pointer = new CanvasPointer(second);
+        var middle = new Point(second.ActualWidth / 2, second.ActualHeight / 2);
+        var before = second.ImageBounds;
+        var eye = OverlaySwitch(window);
+        ClickForFocus(eye);
+        var shown = eye.IsChecked;
+
+        pointer.Move(middle);
+        Assert.True(Space(window, Keyboard.PreviewKeyDownEvent));
+        pointer.Drag(MouseButton.Left, middle, middle + new Vector(30, 20));
+        Assert.True(Space(window, Keyboard.PreviewKeyUpEvent));
+        Assert.True((second.ImageBounds.TopLeft - before.TopLeft - new Vector(30, 20)).Length < 1e-6);
+        Assert.Equal(before.Size, second.ImageBounds.Size);
+        Assert.Equal(shown, eye.IsChecked);
+
+        eye.Focus();
+        pointer.Leave();
         Assert.False(Space(window, Keyboard.PreviewKeyDownEvent));
     });
 
@@ -199,6 +295,7 @@ public sealed partial class ObjectSelectWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
+    [Trait("Suite", "agent-hot-reload")]
     public void PanTipWaitsForTheModel() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor();
@@ -226,6 +323,7 @@ public sealed partial class ObjectSelectWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
+    [Trait("Suite", "agent-hot-reload")]
     public void PanTipStandsClearOfNoticesAndLetsClicksBesideItThrough() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor();
@@ -255,6 +353,9 @@ public sealed partial class ObjectSelectWpfTests
         string Name(UIElement element) => UIElementAutomationPeer.CreatePeerForElement(element).GetName();
         Assert.Equal(Loc.Text("不再提醒"), Name(TipButton(window, "never")));
         Assert.Equal(Loc.Text("关闭提示"), Name(TipButton(window, "close")));
+        // 点按钮或按 Tab 都不会把键盘焦点从照片上带走。
+        Assert.False(TipButton(window, "never").Focusable);
+        Assert.False(TipButton(window, "close").Focusable);
 
         // 单独出现时贴着上边缘。
         editor.Press(Key.G, ModifierKeys.Shift);

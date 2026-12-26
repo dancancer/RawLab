@@ -40,6 +40,21 @@ public:
         const QString& activeSessionId
     );
 
+    // knownMasks 是 Agent 最后看到的蒙版，nullptr 表示没读过。
+    static AgentApplyResult applyChanges(
+        const QJsonObject& rawChanges,
+        DarkroomState& inOutState,
+        const CatalogRepository& catalog,
+        const QString& mode,
+        const QString& units,
+        bool confirmLargeJump,
+        bool isRaster,
+        std::optional<std::pair<double, double>> asShotWb,
+        const QString& windowId,
+        const LocalMaskStackState* knownMasks
+    );
+
+    // 不写进照片的推演（零写入预览）：直接在 inOutState 现有的蒙版上合并，不管 Agent 看过没有。
     static AgentApplyResult applyChanges(
         const QJsonObject& rawChanges,
         DarkroomState& inOutState,
@@ -50,7 +65,10 @@ public:
         bool isRaster,
         std::optional<std::pair<double, double>> asShotWb,
         const QString& windowId
-    );
+    ) {
+        return applyChanges(rawChanges, inOutState, catalog, mode, units, confirmLargeJump, isRaster, asShotWb, windowId,
+                            &inOutState.params.localMasks);
+    }
 
     // mask_stack 参数并入 changes；changes 里已有一份非空蒙版列表时两份都留下，由 applyChanges 一起拒绝。
     static void addMaskStack(QJsonObject& changes, const QJsonValue& list, const LocalMaskStackState& storedMasks);

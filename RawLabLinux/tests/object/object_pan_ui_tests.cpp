@@ -196,6 +196,18 @@ private slots:
         w.mouse.move(w.canvasPoint(0.5, 0.5));
         QTest::keyClick(w.window, Qt::Key_Space);
         QCOMPARE(button->property("presses").toInt(), 2);
+
+        // 光标在输入框里：指针在放大的照片上，空格也还是打字，照片不动。
+        w.zoomIn();
+        QQuickItem* field = w.addFocused("TextField { width: 60 }");
+        QVERIFY(field && field->hasActiveFocus());
+        const QRectF still = w.bounds();
+        w.mouse.move(w.canvasPoint(0.6, 0.6));
+        QTest::keyPress(w.window, Qt::Key_Space);
+        QVERIFY(field->hasActiveFocus() && !w.objectOverlay->spacePanActive());
+        QTest::keyRelease(w.window, Qt::Key_Space);
+        QCOMPARE(field->property("text").toString(), QStringLiteral(" "));
+        QCOMPARE(w.bounds(), still);
     }
 
     // 移动以后，下一次点击和下一个框落在对的地方，已有的点和框跟着照片走。
@@ -444,6 +456,7 @@ private slots:
         QVERIFY(photo.contains(tip.adjusted(-30, 0, 0, 30)));
         QTest::mouseClick(w.window, Qt::LeftButton, {}, ObjectWindow::center(w.item("objectPanTipText")));
         QVERIFY(w.points().empty());
+        (void)w.core->hold("select");  // 这里没有亮块：结果先到的话会从头再来，第二个点就成了第一个
         QTest::mouseClick(w.window, Qt::LeftButton, {}, (tip.bottomLeft() + QPointF(20, 6)).toPoint());
         QCOMPARE(w.points().size(), size_t{1});
         QTest::mouseClick(w.window, Qt::LeftButton, {}, (tip.topLeft() + QPointF(-12, 10)).toPoint());

@@ -342,7 +342,14 @@ class TakeoverCapabilitiesArguments(TakeoverWindowArguments):
 
 class TakeoverApplyEditsArguments(TakeoverWindowArguments):
     session_id: str | None = Field(default=None, min_length=1, description="Active window takeover session ID")
-    target_photo_path: str | None = Field(default=None, min_length=1, description="Optional target photo path check")
+    target_photo_path: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Photo the edit was made for (photo_path from takeover_get_state). Another open photo refuses the edit with photo_mismatch, "
+            "a photo switch during the approval with photo_changed. Default: the photo last read"
+        ),
+    )
     mode: Literal["diff", "absolute"] = Field(default="diff", description="Edit application mode: 'diff' or 'absolute'")
     units: Literal["ui", "protocol"] = Field(default="ui", description="Value coordinate space: 'ui' (recommended) or 'protocol'")
     changes: dict[str, Any] = Field(
@@ -357,7 +364,9 @@ class TakeoverApplyEditsArguments(TakeoverWindowArguments):
             "unknown or omitted ids add a new layer at the end, and deleting requires {\"id\":\"...\",\"remove\":true}. "
             "Examples — change: [{\"id\":\"mask-1\",\"adjustments\":{\"light.exposure\":-0.4}}]; "
             "add: [{\"id\":\"sky\",\"kind\":\"linear_gradient\",\"adjustments\":{\"light.exposure\":-0.5}}]; "
-            "remove: [{\"id\":\"mask-1\",\"remove\":true}]."
+            "remove: [{\"id\":\"mask-1\",\"remove\":true}]. "
+            "Call takeover_get_state before naming an existing layer: if the user has changed or deleted a named layer since then, the mask part is left out, "
+            "local.masks is in clamped_fields, and mask_edit.reason is changed_since_read. Then read again and base the edit on the masks you get."
         ),
     )
     confirm_large_jump: bool = Field(default=False, description="Explicit user confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")

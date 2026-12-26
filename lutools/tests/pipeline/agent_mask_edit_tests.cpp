@@ -32,6 +32,7 @@ const char* reasonToString(sony2fuji_agent_mask_edit_reason r) {
         case SONY2FUJI_AGENT_MASK_EDIT_UNKNOWN_KIND: return "unknown_kind";
         case SONY2FUJI_AGENT_MASK_EDIT_MISSING_DATA: return "missing_data";
         case SONY2FUJI_AGENT_MASK_EDIT_RASTER_MISMATCH: return "raster_mismatch";
+        case SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ: return "changed_since_read";
     }
     return "unknown";
 }
@@ -46,12 +47,12 @@ struct CallResult {
     std::string detail;
 };
 
-CallResult callMaskEdit(const char* stored, const char* edit) {
+CallResult callMaskEditSince(const char* stored, const char* known, const char* edit) {
     sony2fuji_agent_mask_edit_result_v1 res{};
     res.version = SONY2FUJI_AGENT_MASK_EDIT_RESULT_VERSION;
     res.struct_size = sizeof(res);
     CallResult out;
-    out.status = sony2fuji_apply_agent_mask_edit(stored, edit, &res);
+    out.status = sony2fuji_apply_agent_mask_edit(stored, known, edit, &res);
     out.reason = res.reason;
     out.added = res.added_layers;
     out.changed = res.changed_layers;
@@ -65,6 +66,11 @@ CallResult callMaskEdit(const char* stored, const char* edit) {
     sony2fuji_release_blob(&res.canonical_masks_json);
     sony2fuji_release_blob(&res.detail_utf8);
     return out;
+}
+
+// 代理看到的就是现在存着的蒙版。
+CallResult callMaskEdit(const char* stored, const char* edit) {
+    return callMaskEditSince(stored, stored, edit);
 }
 
 bool jsonApproxEqual(const Json& a, const Json& b) {
@@ -134,7 +140,11 @@ void testFixtureTable() {
 
         const std::string storedStr = storedObj.dump();
         const std::string editStr = tc.at("edit").dump();
-        const CallResult r = callMaskEdit(storedStr.c_str(), editStr.c_str());
+        const Json known = tc.contains("known")
+            ? (tc.at("known").is_null() ? Json() : presets.at(tc.at("known").get<std::string>())) : storedObj;
+        // 换一种排版，逼核心真去比较，而不是因为两份文本相同就跳过。
+        const std::string knownStr = known.is_null() ? std::string() : known.dump(1);
+        const CallResult r = callMaskEditSince(storedStr.c_str(), knownStr.c_str(), editStr.c_str());
         CHECK(r.status == SONY2FUJI_STATUS_OK, id + ": FFI status OK");
         CHECK(std::string(reasonToString(r.reason)) == expectedReason,
               id + ": reason expected=" + expectedReason + " actual=" + reasonToString(r.reason) + " detail=" + r.detail);
@@ -169,11 +179,11 @@ void testCAbiAndAbuseInputs() {
     sony2fuji_agent_mask_edit_result_v1 badVer{};
     badVer.version = 99u;
     badVer.struct_size = sizeof(badVer);
-    CHECK(sony2fuji_apply_agent_mask_edit(nullptr, "[]", nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "null out_result rejected");
-    CHECK(sony2fuji_apply_agent_mask_edit(nullptr, "[]", &badVer) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "wrong version rejected");
+    CHECK(sony2fuji_apply_agent_mask_edit(nullptr, nullptr, "[]", nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "null out_result rejected");
+    CHECK(sony2fuji_apply_agent_mask_edit(nullptr, nullptr, "[]", &badVer) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "wrong version rejected");
     badVer.version = SONY2FUJI_AGENT_MASK_EDIT_RESULT_VERSION;
     badVer.struct_size = 4u;
-    CHECK(sony2fuji_apply_agent_mask_edit(nullptr, "[]", &badVer) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "small struct_size rejected");
+    CHECK(sony2fuji_apply_agent_mask_edit(nullptr, nullptr, "[]", &badVer) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "small struct_size rejected");
 
     const CallResult nullStored = callMaskEdit(nullptr, "null");
     CHECK(nullStored.status == SONY2FUJI_STATUS_OK && nullStored.reason == SONY2FUJI_AGENT_MASK_EDIT_OK, "null stored + null edit ok");
@@ -218,6 +228,59 @@ void testCAbiAndAbuseInputs() {
     CHECK(negZero.reason == SONY2FUJI_AGENT_MASK_EDIT_OK && negZero.changed == 1u, "-0.0 sets contrast to 0 cleanly");
     const CallResult hugeAmt = callMaskEdit(storedOne.c_str(), ("[{\"id\":\"a\",\"amount\":" + std::string(40, '9') + "}]").c_str());
     CHECK(hugeAmt.reason == SONY2FUJI_AGENT_MASK_EDIT_OK && hugeAmt.detail.find("amount") != std::string::npos, "40-digit amount clamps to 100");
+}
+
+// 整层比较：图像数据和这个版本不认识的字段也算；没点名的图层怎么变都不影响。
+void testNamedLayersMustBeAsLastRead() {
+    std::ifstream ifs(std::string(SHARED_FIXTURE_DIR) + "/agent-mask-edits-v1.json");
+    Json doc;
+    ifs >> doc;
+    const Json known = doc.at("stored_presets").at("three");
+    const std::string knownStr = known.dump();
+    const std::vector<std::pair<std::string, std::string>> touches = {
+        {"/name", "\"Renamed\""}, {"/enabled", "false"}, {"/amount", "12.5"}, {"/adjustments/exposure_ev", "0.01"},
+        {"/adjustments/tone_curve", R"({"mode":"custom","points":[[0,0],[0.5,0.51],[1,1]]})"},
+        {"/components/0/opacity", "99"}, {"/components/0/op", "\"subtract\""}, {"/future_field", "[1]"},
+    };
+    for (size_t li = 0; li < known.at("layers").size(); ++li) {
+        const std::string id = known.at("layers")[li].at("id").get<std::string>();
+        const std::string other = known.at("layers")[(li + 1) % known.at("layers").size()].at("id").get<std::string>();
+        for (const auto& [pointer, value] : touches) {
+            Json stored = known;
+            stored["layers"][li][Json::json_pointer(pointer)] = Json::parse(value);
+            const std::string storedStr = stored.dump();
+            const auto edit = [](const std::string& name) { return Json::array({Json{{"id", name}, {"inverted", true}}}).dump(); };
+            const CallResult named = callMaskEditSince(storedStr.c_str(), knownStr.c_str(), edit(id).c_str());
+            CHECK(named.reason == SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ && named.masksJson.empty(), id + pointer + " counts as a change");
+            const CallResult unnamed = callMaskEditSince(storedStr.c_str(), knownStr.c_str(), edit(other).c_str());
+            CHECK(unnamed.reason == SONY2FUJI_AGENT_MASK_EDIT_OK && unnamed.changed == 1u &&
+                      Json::parse(unnamed.masksJson).at("layers")[li] == stored.at("layers")[li],
+                  id + pointer + " stays when another layer is edited: " + unnamed.detail);
+        }
+    }
+
+    Json otherPixels = known;
+    std::string pixelLayer;
+    for (Json& layer : otherPixels["layers"]) {
+        for (Json& component : layer["components"]) {
+            if (!component.contains("raster")) continue;
+            pixelLayer = layer.at("id").get<std::string>();
+            component["raster"]["data"] = component.at("raster").at("data").get<std::string>() + "=";
+        }
+    }
+    REQUIRE(!pixelLayer.empty(), "preset three has an image mask");
+    const std::string pixelEdit = Json::array({Json{{"id", pixelLayer}, {"amount", 40}}}).dump();
+    CHECK(callMaskEditSince(otherPixels.dump().c_str(), knownStr.c_str(), pixelEdit.c_str()).reason ==
+              SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ, "other image data counts as a change");
+
+    for (const char* unreadable : {"nonsense", "{}", "{\"layers\":null}"}) {
+        const CallResult r = callMaskEditSince(knownStr.c_str(), unreadable, pixelEdit.c_str());
+        CHECK(r.status == SONY2FUJI_STATUS_OK && r.reason == SONY2FUJI_AGENT_MASK_EDIT_MALFORMED && r.masksJson.empty(),
+              std::string("unreadable known masks are a refusal: ") + unreadable);
+    }
+    const std::string deep = std::string(100000, '[') + std::string(100000, ']');
+    CHECK(callMaskEditSince(knownStr.c_str(), deep.c_str(), pixelEdit.c_str()).reason == SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED,
+          "deeply nested known masks refused");
 }
 
 Json maskLayer(const std::string& id, const std::string& kind, const char* shapeKey, Json shape) {
@@ -397,6 +460,7 @@ int main() {
     try {
         testFixtureTable();
         testCAbiAndAbuseInputs();
+        testNamedLayersMustBeAsLastRead();
         testLimitsCountAllLayers();
         testRandomSeriesInvariants();
     } catch (const std::exception& e) {

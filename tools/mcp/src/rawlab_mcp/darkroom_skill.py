@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 
 SKILL_PROFILES: tuple[str, ...] = (
@@ -250,11 +250,15 @@ def settle_image_masks(
     current_ui: dict[str, Any],
     next_ui: dict[str, Any],
     mask_stack: list[dict[str, Any]] | None,
+    read_state: Callable[[], dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None, list[str]]:
     """After an edit that touches masks or returns mask_edit, sync local.masks from the window reply and report refusals."""
     state_ui = apply_resp.get("state_ui")
-    held = state_ui.get("local.masks") if isinstance(state_ui, dict) else None
     mask_edit = apply_resp.get("mask_edit")
+    if isinstance(mask_edit, dict) and mask_edit.get("reason") == "changed_since_read":
+        # The window accepts edits of these layers again only after a new get_state.
+        state_ui = read_state().get("state_ui")
+    held = state_ui.get("local.masks") if isinstance(state_ui, dict) else None
     has_mask_part = isinstance(mask_edit, dict) or mentions_raster([current_ui.get("local.masks"), next_ui.get("local.masks"), mask_stack, held])
     if not has_mask_part:
         return next_ui, mask_stack, []
@@ -346,3 +350,8 @@ def resolve_diff_numeric_target(field_id: str, current_val: float, input_val: fl
         if current_val >= 50.0 and 10.0 <= input_val <= 99.5 and (current_val + input_val) > 100.5:
             return input_val
     return current_val + input_val
+
+
+def wrap_quarter_turns(field_id: str, target: float) -> float:
+    """Quarter turns go round: one more after 3 is 0, one less than 0 is 3. Other fields stay as they are."""
+    return float(round(target) % 4) if field_id == "geometry.quarter_turns" else target

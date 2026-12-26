@@ -6,8 +6,8 @@ import RawLabKit
 import RawLabNative
 import UniformTypeIdentifiers
 
-private func check(_ condition: @autoclosure () -> Bool, _ label: String) {
-    guard condition() else {
+func check(_ condition: @autoclosure () throws -> Bool, _ label: String) rethrows {
+    guard try condition() else {
         fputs("FAIL: \(label)\n", stderr)
         exit(1)
     }
@@ -15,7 +15,7 @@ private func check(_ condition: @autoclosure () -> Bool, _ label: String) {
 }
 
 @MainActor
-private func waitUntil(_ timeout: TimeInterval = 20.0, _ condition: () -> Bool) async -> Bool {
+func waitUntil(_ timeout: TimeInterval = 20.0, _ condition: () -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline {
         try? await Task.sleep(nanoseconds: 25_000_000)
@@ -23,7 +23,7 @@ private func waitUntil(_ timeout: TimeInterval = 20.0, _ condition: () -> Bool) 
     return condition()
 }
 
-private func makeRichFixturePNG(at url: URL) throws {
+func makeRichFixturePNG(at url: URL) throws {
     let width = 320
     let height = 240
     var pixels = [UInt8](repeating: 255, count: width * height * 4)
@@ -134,6 +134,17 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try await testAgentEditsLandOnTheirPhoto()
+        try await testPhotoSwitchedWhileThePromptWaits()
+        try await testPlansOfAStoppedRunOrAnotherPhotoShowNothing()
+        try await testAgentMaskEditsRespectWhatWasRead()
+        try await testProposalKeepsTheUsersLaterMaskChanges()
+        try await testSavesOfAnotherProcessAreNotLost()
+        try await testAgentEditOutcomesAreShownInTheAppsLanguage()
+        try await testRestoreGoesBackToTheStateBeforeTheLastTakeover()
+        try await testRunningStrokeIsKeptAndNoneStartsDuringATakeover()
+        try await testClosingTheSidebarEndsThePreview()
+        try await testQuarterTurnsGoRound()
         try await test4dAppliedProposalStateAndPreviewConsistency()
         try await test4cProposalCachingTilesAppliedStatePercentHdrReplaceIntClampAndTakeoverLock()
         try await testRev2BrushOmitComponentsAndApprovalRace()
@@ -1255,6 +1266,8 @@ struct MacAgentTests {
         ]
         for (name, masks, stored, appliedMask, refusedReason) in table {
             model.settings = Adjustments()
+            // 上一个用例写的图层被清掉了，等于用户删掉的；重新读过，这里才是一张没有蒙版的照片。
+            _ = try await model.handleAgentRpc(method: "get_state", params: [:])
             let reply = try await apply(masks, ["light.contrast": 2])
             let expectedApplied = appliedMask ? ["light.contrast", "local.masks"] : ["light.contrast"]
             let expectedClamped = refusedReason != nil ? ["local.masks"] : []
@@ -1318,7 +1331,7 @@ struct MacAgentTests {
         }
     }
 
-    private struct FixedVlmClient: AgentVlmClientProtocol {
+    struct FixedVlmClient: AgentVlmClientProtocol {
         let changes: [String: JSONValue]
         func planNextStep(input: AgentVlmTurnInput) async throws -> AgentVlmPlannerResponse {
             AgentVlmPlannerResponse(stepSummary: "Darken the sky", reasoning: "The sky is bright", changes: changes, done: true)
@@ -1785,7 +1798,7 @@ struct MacAgentTests {
         let sky: [String: Any] = ["id": "darker", "kind": "linear", "adjustments": ["light.exposure": -1.0]]
         let proposal = try await model.runDarkroomAssistant(
             prompt: "darken sky and boost contrast",
-            vlmClient: EchoMasksVlmClient { $0 + [sky] }
+            vlmClient: EchoMasksVlmClient { _ in [["id": "subject", "adjustments": ["light.exposure": 0.7]], sky] }
         )
 
         // User modifies masks AFTER the assistant produced the proposal.
@@ -2233,15 +2246,14 @@ struct MacAgentTests {
               "4c No. 7: 5 slider steps resolve once per step and never re-decode unchanged image masks (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
 
         // 卡片只数提案自己的改动：用户随后改了蒙版，计数也不变。
-        let maskEdit = proposal.proposedChanges["local.masks"] ?? .null
-        let cardBefore = AgentV25AdvancedMapper.summarizeMaskChanges(from: proposal.baseMasks, to: model.darkroomProposalMasks(proposal, edit: maskEdit))
+        let cardBefore = model.agentController.assistantProposal?.maskSummary ?? ""
         let userMasks = model.settings.localMaskSettings
         model.settings.localMaskSettings = .init()
-        let cardAfter = AgentV25AdvancedMapper.summarizeMaskChanges(from: proposal.baseMasks, to: model.darkroomProposalMasks(proposal, edit: maskEdit))
+        let cardAfter = model.agentController.assistantProposal?.maskSummary ?? ""
         model.settings.localMaskSettings = userMasks
         check(cardBefore == L10n.text("新增 1 个蒙版") && cardAfter == cardBefore, "proposal card ignores the user's own mask changes (\(cardBefore) / \(cardAfter))")
 
-        // No. 18: 缩放预览开启时，用户新增零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且像素同步更新。
+        // No. 18: 缩放预览开启时，用户自己加了同编号的零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且像素同步更新。
         model.schedule(forceExact: true)
         let fittedReady = await waitUntil(15.0) { !model.busy && model.publishedResultTileRenderID == model.detailTileRenderID }
         check(fittedReady, "4c No. 18: fitted preview catches up after slider steps")
@@ -2258,7 +2270,9 @@ struct MacAgentTests {
         check(tilesBeforeIdle, "4c No. 18: initial preview detail tiles load")
         let oldTileID = model.detailTileRenderID
         let oldTileBytes = model.detailTiles.first?.cgImage?.dataProvider?.data as Data?
-        _ = model.appendMaskLayer(payload: .radial(.init()), name: "Idle")
+        model.settings.localMaskSettings.layers.append(LocalMaskLayer(
+            id: "sky", name: "Idle", components: [LocalMaskComponent(id: "idle", payload: .radial(.init()))]
+        ))
         check(model.detailTileRenderID != oldTileID,
               "4c No. 18: adding zero-effect mask layer while proposal preview active renews detailTileRenderID")
         let tilesAfterIdle = await waitUntil(15.0) {
@@ -2371,6 +2385,7 @@ struct MacAgentTests {
                 requiresJumpConfirmation: false,
                 jumpConfirmed: true,
                 previewJPEGBase64: nil,
+                photoPath: model.canonicalSnapshotPhotoKey(model.file!),
                 baseMasks: model.settings.localMaskSettings
             )
         }
@@ -2600,6 +2615,7 @@ struct MacAgentTests {
             requiresJumpConfirmation: false,
             jumpConfirmed: true,
             previewJPEGBase64: nil,
+            photoPath: model.canonicalSnapshotPhotoKey(model.file!),
             baseMasks: LocalMaskStackSettings()
         )
         _ = try model.applyDarkroomProposal(p7)
@@ -2662,6 +2678,7 @@ struct MacAgentTests {
             requiresJumpConfirmation: false,
             jumpConfirmed: true,
             previewJPEGBase64: nil,
+            photoPath: model.canonicalSnapshotPhotoKey(model.file!),
             baseMasks: model.settings.localMaskSettings
         )
         _ = try model.applyDarkroomProposal(p8Hdr)
@@ -2709,6 +2726,7 @@ struct MacAgentTests {
                 requiresJumpConfirmation: false,
                 jumpConfirmed: true,
                 previewJPEGBase64: nil,
+                photoPath: model.canonicalSnapshotPhotoKey(model.file!),
                 baseMasks: LocalMaskStackSettings()
             )
             _ = try model.applyDarkroomProposal(p9)
@@ -2951,6 +2969,7 @@ struct MacAgentTests {
             model.settings.localMaskSettings = storedStack
             model.edited()
             _ = model.saveEdits()
+            _ = try await model.handleAgentRpc(method: "get_state", params: [:])
             let reply = try await model.handleAgentRpc(method: "apply_edits", params: [
                 "session_id": "mask-table",
                 "changes": ["local.masks": tc["edit"] ?? NSNull(), "light.contrast": 5.0],
@@ -3611,7 +3630,8 @@ struct MacAgentTests {
             jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0.5, shadowsDeltaUI: 0),
             requiresJumpConfirmation: false,
             jumpConfirmed: true,
-            previewJPEGBase64: nil
+            previewJPEGBase64: nil,
+            photoPath: model.canonicalSnapshotPhotoKey(model.file!)
         )
         model.toggleAssistantZeroWritePreview(proposal, enabled: true)
         check(
@@ -3708,7 +3728,8 @@ struct MacAgentTests {
             units: "ui",
             confirmLargeJump: false,
             sourceKind: .agentMCP,
-            sourceNote: "Crop to 86% height"
+            sourceNote: "Crop to 86% height",
+            knownMasks: nil
         )
         model.agentController.showRecentEditBanner(
             baselineSnapshot: agentApplied.baselineSnapshot!,

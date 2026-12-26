@@ -181,6 +181,7 @@ final class EditorModel {
         var lookImportReport: String?
         var statusState = Status.none
         var saveStatusKey = ""
+        var saveStatusNotice = ""
         var adjustmentPasteNotices: [AdjustmentTransferNotice] = []
         var saveError: String?
     }

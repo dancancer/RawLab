@@ -147,6 +147,9 @@ private final class CenterObjectCore: ObjectMaskCore, @unchecked Sendable {
         middleDrag(from: middle, by: CGSize(width: -50, height: 35))
         try check(moved(from: start, by: CGSize(width: -30, height: 5)), "the middle mouse button moves the photo")
         try check(model.objectSelect.state.prompt == prompt && model.objectSelect.drag == nil, "and draws and clicks nothing")
+        let still = photoRect
+        middleDrag(from: middle, by: .zero) { key(.keyDown); key(.keyUp) }
+        try check(photoRect == still, "tapping the space bar while the middle button is held does not change the zoom")
 
         // 移动以后，点、框和已有的点都还在照片的原处。
         let spot = CGPoint(x: middle.x + 40, y: middle.y + 25)
@@ -306,10 +309,11 @@ private final class CenterObjectCore: ObjectMaskCore, @unchecked Sendable {
         target.mouseUp(with: mouse(.leftMouseUp, steps(start, offset).last!)); pump(0.1)
     }
     private func click(at point: CGPoint) { leftDrag(from: point, by: .zero) }
-    private func middleDrag(from start: CGPoint, by offset: CGSize) {
+    private func middleDrag(from start: CGPoint, by offset: CGSize, whenPressed: () -> Void = {}) {
         guard let target = host.hitTest(start) else { return }
         window.pointer = start
         target.otherMouseDown(with: mouse(.otherMouseDown, start).withMiddleButton()); pump(0.03)
+        whenPressed()
         for step in steps(start, offset) { target.otherMouseDragged(with: mouse(.otherMouseDragged, step).withMiddleButton()); pump(0.03) }
         target.otherMouseUp(with: mouse(.otherMouseUp, steps(start, offset).last!).withMiddleButton()); pump(0.1)
     }

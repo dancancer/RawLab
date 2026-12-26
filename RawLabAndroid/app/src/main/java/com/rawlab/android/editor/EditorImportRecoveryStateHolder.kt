@@ -40,6 +40,11 @@ internal class EditorImportRecoveryStateHolder(
     }
 
     fun dismissOpenFailure() {
+        val current = mutable.value
+        if (current.openFailure == null) {
+            if (!current.lookDegraded && !current.previewOutdated) mutable.value = current.copy(error = null)
+            return
+        }
         clearX3fRecovery()
         mutable.value = mutable.value.copy(openFailure = null, retryLegacyX3f = false)
     }

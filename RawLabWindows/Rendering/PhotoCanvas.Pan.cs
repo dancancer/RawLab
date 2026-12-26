@@ -46,7 +46,7 @@ public sealed partial class PhotoCanvas
         panning |= Math.Abs(point.X - pressOrigin.X) > SystemParameters.MinimumHorizontalDragDistance ||
                    Math.Abs(point.Y - pressOrigin.Y) > SystemParameters.MinimumVerticalDragDistance;
         if (!panning) return;
-        if (panButton == MouseButton.Left) SpacePanDragged?.Invoke();
+        SpacePanDragged?.Invoke();
         if (Viewport?.IsZoomed == true) Viewport.Move(point - last, ImageBounds.Size);
         drag = point;
     }

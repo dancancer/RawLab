@@ -29,6 +29,7 @@ extern "C" {
 
 sony2fuji_status sony2fuji_apply_agent_mask_edit(
     const char* stored_masks_json,
+    const char* known_masks_json,
     const char* edit_json,
     sony2fuji_agent_mask_edit_result_v1* out_result
 ) {
@@ -49,7 +50,7 @@ sony2fuji_status sony2fuji_apply_agent_mask_edit(
 
     try {
         const sony2fuji::AgentMaskEditOutcome outcome =
-            sony2fuji::applyAgentMaskEdit(stored_masks_json, edit_json);
+            sony2fuji::applyAgentMaskEdit(stored_masks_json, known_masks_json, edit_json);
         out_result->reason = outcome.reason;
         out_result->added_layers = outcome.addedLayers;
         out_result->changed_layers = outcome.changedLayers;

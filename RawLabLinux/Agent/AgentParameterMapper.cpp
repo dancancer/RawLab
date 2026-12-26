@@ -472,12 +472,11 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
     QJsonObject stateProto;
     buildStateMaps(state, stateUi, stateProto);
 
+    const QJsonValue photoPath = activePhotoPath.isEmpty() ? QJsonValue::Null : QJsonValue(activePhotoPath);
     QJsonObject out;
     out.insert(QStringLiteral("window_id"), windowId);
-    out.insert(
-        QStringLiteral("active_photo_path"),
-        activePhotoPath.isEmpty() ? QJsonValue::Null : QJsonValue(activePhotoPath)
-    );
+    out.insert(QStringLiteral("photo_path"), photoPath);
+    out.insert(QStringLiteral("active_photo_path"), photoPath);  // 旧字段名，保持兼容
     out.insert(QStringLiteral("has_photo"), !activePhotoPath.isEmpty());
     out.insert(QStringLiteral("rendition"), QStringLiteral("sdr"));
     out.insert(QStringLiteral("is_raw"), isRaw);
@@ -528,7 +527,8 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     bool confirmLargeJump,
     bool isRaster,
     std::optional<std::pair<double, double>> asShotWb,
-    const QString& windowId
+    const QString& windowId,
+    const LocalMaskStackState* knownMasks
 ) {
     const bool diff = isDiffMode(mode);
     const bool proto = isProtocolUnits(units);
@@ -575,7 +575,7 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     QStringList applied;
     QStringList clamped;
 
-    const AgentMaskEditResolution maskRes = resolveAgentMaskEdit(rawChanges, inOutState.params.localMasks);
+    const AgentMaskEditResolution maskRes = resolveAgentMaskEdit(rawChanges, inOutState.params.localMasks, knownMasks);
     if (maskRes.isRefused()) {
         // 规则 6：蒙版部分被拒时只跳过蒙版、保留原有蒙版，其余调整字段照常应用。
         clamped.append(QStringLiteral("local.masks"));

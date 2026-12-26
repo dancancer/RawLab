@@ -39,6 +39,7 @@ internal static partial class Native
         UnknownKind = 6,
         MissingData = 7,
         RasterMismatch = 8,
+        ChangedSinceRead = 9,
     }
 
     internal static string WireReason(AgentMaskEditReason reason) => reason switch
@@ -52,12 +53,14 @@ internal static partial class Native
         AgentMaskEditReason.UnknownKind => "unknown_kind",
         AgentMaskEditReason.MissingData => "missing_data",
         AgentMaskEditReason.RasterMismatch => "raster_mismatch",
+        AgentMaskEditReason.ChangedSinceRead => "changed_since_read",
         _ => "malformed",
     };
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_apply_agent_mask_edit(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? storedMasksJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? knownMasksJson,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string editJson,
         ref AgentMaskEditNative.ResultV1 outResult);
 }
