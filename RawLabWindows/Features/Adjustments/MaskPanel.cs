@@ -129,6 +129,7 @@ public sealed partial class MaskPanel : StackPanel
     public event Action? ResetAllRequested;
     /// <summary>图层或组件即将增减、换位。窗口借此撤回画布上没松手的拖动，免得它的预览跟着保存。</summary>
     public event Action? SelectionChanging;
+    internal event Action? ObjectSelectDismissRequested;
     public event Action<int, int>? SelectionChanged;
     internal event Action<CanvasProbeMode?>? RangeEyedropperRequested;
     public event Action? BrushToolChanged;
@@ -283,6 +284,7 @@ public sealed partial class MaskPanel : StackPanel
 
     public void SelectLayerAndComponent(int layerIndex, int componentIndex)
     {
+        ObjectSelectDismissRequested?.Invoke();
         if (stack.Layers.Count == 0)
         {
             selectedLayerIndex = -1;
@@ -296,6 +298,17 @@ public sealed partial class MaskPanel : StackPanel
                 ? -1
                 : Math.Clamp(componentIndex, 0, comps.Count - 1);
         }
+        Refresh(stack, sourceIdentity, isHdr);
+        SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
+    }
+
+    /// <summary>供 Undo/Redo 选中恢复回来的图层，不触发关闭「选择物体」工具。</summary>
+    internal void SelectLayerFromHistory(int layerIndex, LocalMaskStackSettings currentStack)
+    {
+        if (layerIndex < 0 || layerIndex >= currentStack.Layers.Count) return;
+        selectedLayerIndex = layerIndex;
+        selectedComponentIndex = currentStack.Layers[layerIndex].Components.Count > 0 ? 0 : -1;
+        if (!stack.Equals(currentStack)) return;
         Refresh(stack, sourceIdentity, isHdr);
         SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
     }

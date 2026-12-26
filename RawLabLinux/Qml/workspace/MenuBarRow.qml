@@ -213,10 +213,10 @@ Rectangle {
         id: editMenu
         DarkMenuItem {
             objectName: "undoMenuItem"
-            text: root.controller.undoActionText
+            text: root.controller.localTools.object.undoStepText
             shortcutHint: "Ctrl+Z"
-            enabled: root.controller.hasPhoto && root.controller.canUndo && !root.takeoverLocked
-            onTriggered: root.controller.undo()
+            enabled: root.controller.hasPhoto && root.controller.localTools.object.canUndoStep && !root.takeoverLocked
+            onTriggered: root.controller.localTools.object.undoStep()
         }
         DarkMenuItem {
             objectName: "redoMenuItem"

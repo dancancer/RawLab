@@ -16,7 +16,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
     private DarkroomAgentRunResult? lastAssistantResult;
     private Guid? lastAssistantTransactionId;
     private string? lastAssistantError;
+    private string? lastAssistantNotice;
     private readonly List<DarkroomStepTrace> assistantTraces = [];
+    private readonly DarkroomProposalResolutionCache proposalResolutionCache = new();
 
     internal DarkroomAgentSettingsStore AgentSettingsStore => agentSettingsStore!;
     internal AgentSessionController AgentController => agentController!;
@@ -25,6 +27,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
     internal bool IsAssistantSidebarVisible => assistantSidebarVisible;
     internal IReadOnlyList<DarkroomStepTrace> AssistantTracesForTests => assistantTraces;
     internal string? LastAssistantErrorForTests => lastAssistantError;
+    internal string? LastAssistantNoticeForTests => lastAssistantNotice;
     internal bool DocumentReadyForTests => documentController.Ready;
     internal bool HasPreviewResultForTests => previewController.Result != null;
     internal Adjustments CurrentSettingsForTests => documentController.Settings;
@@ -201,6 +204,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var hasPhoto = documentController.File != null;
         var anchors = BuildCurrentScopeAnchorDisplay();
         var isLockedByExternal = agentController.ActiveExternalSessionId != null;
+        var proposalMasksSkipped = lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } activeProposal &&
+            DarkroomAgentOrchestrator.ResolveProposal(
+                activeProposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).SkippedMasks;
         DarkroomAssistantHost.RefreshTexts();
         DarkroomAssistantHost.UpdateState(
             agentSettingsStore,
@@ -212,7 +218,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
             assistantTraces,
             lastAssistantResult,
             lastAssistantTransactionId != null,
-            lastAssistantError);
+            lastAssistantError,
+            lastAssistantNotice,
+            proposalMasksSkipped);
     }
 
     private IReadOnlyList<ScopeAnchorDisplayInfo> BuildCurrentScopeAnchorDisplay()
@@ -306,6 +314,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
         var sessionId = "assistant-" + Guid.NewGuid().ToString("N")[..10];
         lastAssistantError = null;
+        lastAssistantNotice = null;
         assistantTraces.Clear();
         lastAssistantResult = null;
 
@@ -343,8 +352,18 @@ public partial class MainWindow : IAgentWindowRpcHandler
             }
             if (result.Succeeded && result.ZeroWritePreview)
             {
-                agentController.SetAssistantZeroWritePreview(result.FinalSettings, result.FinalFilmId);
+                proposalResolutionCache.Clear();
+                var resolved = DarkroomAgentOrchestrator.ResolveProposal(
+                    result, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
+                agentController.SetAssistantZeroWritePreview(resolved.PreviewSettings, resolved.PreviewFilmId);
                 Schedule();
+            }
+            else if (result.Succeeded && result.MasksSkippedBecauseChanged)
+            {
+                lastAssistantNotice = result.NetDiff.Count > 0
+                    ? Loc.Text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+                    : Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。");
+                SetStatus(() => lastAssistantNotice!);
             }
             return result;
         }
@@ -378,6 +397,28 @@ public partial class MainWindow : IAgentWindowRpcHandler
         return Dispatcher.CheckAccess() ? Ask() : Dispatcher.Invoke(Ask);
     }
 
+    internal Adjustments? ResolveActiveAssistantPreviewSettings()
+    {
+        if (agentController?.IsAssistantPreviewActive != true) return null;
+        if (lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } proposal)
+        {
+            return DarkroomAgentOrchestrator.ResolveProposal(
+                proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).PreviewSettings;
+        }
+        return agentController.AssistantPreviewSettings;
+    }
+
+    internal string? ResolveActiveAssistantPreviewLut()
+    {
+        if (agentController?.IsAssistantPreviewActive != true) return null;
+        if (lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } proposal)
+        {
+            return DarkroomAgentOrchestrator.ResolveProposal(
+                proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).PreviewFilmId;
+        }
+        return agentController.AssistantPreviewLut;
+    }
+
     internal void ApplyZeroWriteProposal()
     {
         if (lastAssistantResult is not { Succeeded: true, ZeroWritePreview: true } proposal ||
@@ -386,35 +427,68 @@ public partial class MainWindow : IAgentWindowRpcHandler
             return;
         }
 
-        var diff = proposal.NetDiff;
-        if (diff.Count == 0)
+        var resolved = DarkroomAgentOrchestrator.ResolveProposal(
+            proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
+        if (resolved.DiffChanges.Count == 0)
         {
-            DiscardZeroWritePreview();
+            agentController.ClearAssistantZeroWritePreview();
+            if (resolved.SkippedMasks)
+            {
+                lastAssistantNotice = Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。");
+                SetStatus(() => Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。"));
+                lastAssistantResult = proposal with
+                {
+                    ZeroWritePreview = false,
+                    NetDiff = resolved.DiffChanges,
+                    FinalSettings = documentController.Settings.Capture().Restore(),
+                    MasksSkippedBecauseChanged = true
+                };
+                Schedule();
+                RefreshAgentUiState();
+            }
+            else
+            {
+                DiscardZeroWritePreview();
+            }
             return;
         }
 
         var sessionId = "assistant-apply-" + Guid.NewGuid().ToString("N")[..8];
         var res = ApplyAgentMutation(
             sessionId,
-            diff,
+            resolved.DiffChanges,
             mode: "diff",
             units: "ui",
             confirmLargeJump: true,
             sourceKind: AgentSessionSourceKind.Assistant,
-            sourceNote: "Darkroom Assistant Proposal");
+            sourceNote: "Darkroom Assistant Proposal",
+            disambiguateDiffTargets: false);
 
         agentController.ClearAssistantZeroWritePreview();
         lastAssistantTransactionId = res.TransactionId;
-        lastAssistantResult = proposal with { ZeroWritePreview = false };
+        lastAssistantNotice = resolved.SkippedMasks
+            ? Loc.Text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+            : null;
+        if (lastAssistantNotice != null)
+            SetStatus(() => lastAssistantNotice!);
+        lastAssistantResult = proposal with
+        {
+            ZeroWritePreview = false,
+            NetDiff = resolved.DiffChanges,
+            FinalSettings = documentController.Settings.Capture().Restore(),
+            MasksSkippedBecauseChanged = resolved.SkippedMasks
+        };
         RefreshAgentUiState();
     }
 
     internal void DiscardZeroWritePreview()
     {
+        proposalResolutionCache.Clear();
         agentController?.ClearAssistantZeroWritePreview();
         lastAssistantResult = null;
         assistantTraces.Clear();
         lastAssistantError = null;
+        lastAssistantNotice = null;
         Schedule();
         RefreshAgentUiState();
     }
@@ -422,11 +496,10 @@ public partial class MainWindow : IAgentWindowRpcHandler
     internal void SaveAssistantProposalAsPreset()
     {
         if (documentController.File == null) return;
-        var sourceSettings = agentController?.IsAssistantPreviewActive == true && agentController.AssistantPreviewSettings != null
-            ? agentController.AssistantPreviewSettings
-            : lastAssistantResult?.FinalSettings ?? documentController.Settings;
+        var sourceSettings = ResolveActiveAssistantPreviewSettings()
+            ?? lastAssistantResult?.FinalSettings ?? documentController.Settings;
         var sourceLut = agentController?.IsAssistantPreviewActive == true
-            ? agentController.AssistantPreviewLut
+            ? ResolveActiveAssistantPreviewLut()
             : lastAssistantResult?.FinalFilmId ?? documentController.Lut;
 
         var identity = CurrentOrReadViewSource();
@@ -500,7 +573,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
         AgentSessionSourceKind sourceKind,
         string sourceNote,
         long? sourceTimestampMs = null,
-        string? undoGroupLabel = null)
+        string? undoGroupLabel = null,
+        bool disambiguateDiffTargets = true)
     {
         if (documentController.File is not { } file)
             throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
@@ -522,7 +596,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
             mode,
             currentUi,
             documentController.Settings.IsHDREditing,
-            allowLocalMasks: true);
+            allowLocalMasks: true,
+            storedMasks: documentController.Settings.LocalMasks);
 
         if (!string.Equals(units, "protocol", StringComparison.OrdinalIgnoreCase))
         {
@@ -559,7 +634,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             inspectorController.Films,
             mode,
             units,
-            preserveLocalMasksOnReplace: true);
+            disambiguateDiffTargets: disambiguateDiffTargets);
 
         var baselineSnapshot = agentController?.GetBaselineSnapshot(sessionId);
         PreAgentAutoSnapshotOptions? baselineOptions = null;

@@ -2237,6 +2237,7 @@ void glDispatchCompute(GLuint gx, GLuint gy, GLuint gz) {
     p.module.dispatch(gx, gy, gz, bindings);
 }
 void glMemoryBarrier(GLbitfield) {}
+void glFlush(void) {}
 
 }
 

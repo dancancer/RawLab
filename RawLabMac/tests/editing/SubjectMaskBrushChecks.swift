@@ -79,6 +79,7 @@ extension SubjectMaskChecks {
         try check(changed(untouched), "an erased area comes back on an inverted layer")
 
         try check(model.saveEdits(), "inverted strokes save")
+        try interactiveBrushFollowChecks(model)
         try limitChecks(model, photoChanged: { try changed($0, by: $1) })
         try sharedStrokeChecks(model)
         let count = model.settings.localMaskSettings.layers[0].components.count
@@ -343,5 +344,103 @@ extension SubjectMaskChecks {
         model.maskBrushRadius = 0.04; model.maskBrushErase = false
         model.settings.localMaskSettings = entry
         try check(model.saveEdits(), "limit fixture restores"); try rendered(model)
+    }
+
+    /// 预览长边为 2000 时拖动涂抹必须实时更新已发布画面，且抬笔后成片必须先于蒙版叠加层发布。
+    private static func interactiveBrushFollowChecks(_ model: EditorModel) throws {
+        let savedEdge = model.previewLongEdge
+        let savedMode = model.localEditMode
+        let savedOverlay = model.maskOverlayEnabled
+        let savedErase = model.maskBrushErase
+        let savedStack = model.settings.localMaskSettings
+        defer {
+            model.maskBrushErase = savedErase
+            model.maskOverlayEnabled = savedOverlay
+            model.selectLocalEditMode(savedMode)
+            model.updatePreviewLongEdge(savedEdge)
+            model.settings.localMaskSettings = savedStack
+        }
+
+        // 先构造含已有画笔组件且启用局部曝光调整的图层，确保 beginMaskBrushStroke 走交互预览路径而非新建组件路径。
+        model.selectLocalEditMode(.localMasks)
+        model.maskOverlayEnabled = true
+        model.updatePreviewLongEdge(2000)
+        var stack = savedStack
+        stack.layers[0].inverted = false
+        stack.layers[0].enabled = true
+        stack.layers[0].amount = 100
+        stack.layers[0].adjustments.exposureEv = -4
+        let seedStroke = LocalMaskBrushStroke(
+            radius: 0.03, feather: 0, flow: 100, density: 100, autoMask: false, erase: false,
+            points: [LocalMaskPoint(x: 0.1, y: 0.1), LocalMaskPoint(x: 0.12, y: 0.1)]
+        )
+        stack.layers[0].components = [
+            LocalMaskComponent(id: EditorModel.makeLocalID(), op: .add, enabled: true, inverted: false, opacity: 100,
+                               payload: .brush(LocalMaskBrush(strokes: [seedStroke])))
+        ]
+        model.settings.localMaskSettings = stack
+        model.selectedMaskLayerID = stack.layers[0].id
+        model.selectedMaskComponentID = stack.layers[0].components[0].id
+        try rendered(model)
+        try wait("initial overlay ready") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.renderPreviewLongEdge == 2000, "preview long edge is 2000 before drag")
+
+        let dragPoint = (x: 180, y: 120)
+        let beforeDragImage = model.result!.image
+        let beforeDragGray = try grayPixels(beforeDragImage)
+        let beforeVal = Int(beforeDragGray.pixels[dragPoint.y * beforeDragGray.width + dragPoint.x])
+
+        model.maskBrushErase = false
+        model.maskBrushRadius = 0.05
+        guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.72, y: 0.75)) else {
+            throw NSError(domain: "interactive brush drag did not start", code: 1)
+        }
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.75, y: 0.75))
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.78, y: 0.75))
+        // 在抬笔（endMaskBrushStroke）之前，已发布画面必须随拖动实时变化。
+        try wait("published picture updates during drag at edge 2000") {
+            !model.workerActive && model.result?.image !== beforeDragImage
+        }
+        try check(model.isMaskBrushStrokeActive, "stroke is still active when interactive preview publishes")
+        let duringDragImage = model.result!.image
+        let duringGray = try grayPixels(duringDragImage)
+        let duringVal = Int(duringGray.pixels[dragPoint.y * duringGray.width + dragPoint.x])
+        try check(abs(duringVal - beforeVal) > 8, "painted pixel darkens during drag at preview edge 2000")
+
+        // 抬笔后：精确成片必须先发布，蒙版叠加层延后到成片之后再更新。
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.84, y: 0.75))
+        let overlayBeforeRelease = model.maskOverlayImage
+        let epochBeforeRelease = model.maskOverlayRequestEpoch
+        model.endMaskBrushStroke()
+        try check(model.pendingMaskOverlayRefresh && model.maskOverlayRequestEpoch == epochBeforeRelease,
+                  "overlay refresh waits behind exact photo render on pointer release")
+
+        var photoPublishedBeforeOverlay = false
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline {
+            let exactReady = (model.publishedResultTileRenderID == model.detailTileRenderID)
+                && (model.result?.image !== duringDragImage)
+            let overlayUpdated = (model.maskOverlayImage !== overlayBeforeRelease)
+                && (model.maskOverlayRequestEpoch > epochBeforeRelease)
+            if exactReady && !overlayUpdated {
+                photoPublishedBeforeOverlay = true
+            }
+            if exactReady && overlayUpdated && !model.maskOverlayLoading && model.activeBrushPreview.stroke == nil {
+                break
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+        }
+        try check(photoPublishedBeforeOverlay, "exact photo publishes before mask overlay updates on pointer release")
+        try wait("mask overlay completes after exact photo") {
+            !model.maskOverlayLoading && model.maskOverlayRequestEpoch > epochBeforeRelease
+                && model.maskOverlayImage !== overlayBeforeRelease && model.activeBrushPreview.stroke == nil
+        }
+        try wait("interactive brush stroke saves") { !model.dirty && !model.hasPendingEditCommits }
+        model.maskBrushErase = savedErase
+        model.maskOverlayEnabled = savedOverlay
+        model.selectLocalEditMode(savedMode)
+        model.updatePreviewLongEdge(savedEdge)
+        model.settings.localMaskSettings = savedStack
+        try check(model.saveEdits(), "interactive brush fixture restores"); try rendered(model)
     }
 }

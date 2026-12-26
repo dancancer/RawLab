@@ -100,7 +100,7 @@ void DevelopWorker::processLocalMaskOverlayJob(const DevelopJob& job) {
     opts.output_target = SONY2FUJI_TARGET_BUFFER;
     opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
     opts.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE;
-    const uint32_t longEdge = std::clamp(job.previewLongEdge > 0u ? job.previewLongEdge : 1024u, 256u, 1024u);
+    const uint32_t longEdge = std::clamp(job.previewLongEdge > 0u ? job.previewLongEdge : 1024u, 256u, 2048u);
     opts.long_edge = longEdge;
     opts.preview_long_edge = longEdge;
     opts.interactive_preview = job.interactive ? 1 : 0;

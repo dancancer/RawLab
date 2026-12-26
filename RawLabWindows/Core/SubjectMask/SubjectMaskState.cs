@@ -44,7 +44,7 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
     private SubjectMaskNotice notice;
     private string? noticeMark;
     private SubjectMaskPhoto? shownPhoto;
-    private bool misaligned, unsupported, lowered;
+    private bool misaligned, onlyObjects, unsupported, lowered;
     private ulong requiredBytes;
     private int detecting;
 
@@ -100,11 +100,12 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
         if (notice != SubjectMaskNotice.None && photo != null && Phase == SubjectMaskPhase.Idle && noticeMark != MarkOf(photo))
             notice = SubjectMaskNotice.None;
         misaligned = photo != null && SubjectMaskLensMark.HasMark(masks) && SubjectMaskLensMark.IsMisaligned(masks, MarkOf(photo));
+        onlyObjects = masks.SelectsOnlyObjects();
     }
 
     internal string NoticeText() => Notice switch
     {
-        SubjectMaskNotice.Outdated => Loc.Text("照片设置已变化，请重新选择主体。"),
+        SubjectMaskNotice.Outdated => Loc.Text(onlyObjects ? "照片设置已变化，请重新选择物体。" : "照片设置已变化，请重新选择主体。"),
         SubjectMaskNotice.NoSubject => Loc.Text("没有找到明显的主体。"),
         SubjectMaskNotice.Unsupported => Loc.Text("此设备不支持选择主体。"),
         SubjectMaskNotice.DeviceMissing => Loc.Text("所选 AI 显卡不可用，请在设置中重新选择。"),

@@ -84,6 +84,13 @@ class AbiEnumMirrorTest {
     )
 
     private val constantMirrors = listOf(
+        ConstantMirror("SONY2FUJI_STATUS_OK", DomainNative.STATUS_OK, "DomainNative.STATUS_OK"),
+        ConstantMirror("SONY2FUJI_STATUS_INVALID_ARGUMENT", DomainNative.STATUS_INVALID_ARGUMENT, "DomainNative.STATUS_INVALID_ARGUMENT"),
+        ConstantMirror("SONY2FUJI_STATUS_UNSUPPORTED", DomainNative.STATUS_UNSUPPORTED, "DomainNative.STATUS_UNSUPPORTED"),
+        ConstantMirror("SONY2FUJI_STATUS_IO_ERROR", DomainNative.STATUS_IO_ERROR, "DomainNative.STATUS_IO_ERROR"),
+        ConstantMirror("SONY2FUJI_STATUS_PROCESSING_ERROR", DomainNative.STATUS_PROCESSING_ERROR, "DomainNative.STATUS_PROCESSING_ERROR"),
+        ConstantMirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", DomainNative.STATUS_OUT_OF_MEMORY, "DomainNative.STATUS_OUT_OF_MEMORY"),
+        ConstantMirror("SONY2FUJI_STATUS_OUTPUT_IO_ERROR", DomainNative.STATUS_OUTPUT_IO_ERROR, "DomainNative.STATUS_OUTPUT_IO_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_UNSUPPORTED", NativeProcessingException.UNSUPPORTED, "NativeProcessingException.UNSUPPORTED"),
         ConstantMirror("SONY2FUJI_STATUS_IO_ERROR", NativeProcessingException.IO_ERROR, "NativeProcessingException.IO_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", HDRProcessingException.STATUS_OUT_OF_MEMORY, "HDRProcessingException.STATUS_OUT_OF_MEMORY"),

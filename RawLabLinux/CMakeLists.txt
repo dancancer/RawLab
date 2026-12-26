@@ -93,6 +93,8 @@ qt_add_library(rawlab_linux_core STATIC
     Agent/AgentProtocolTypes.h
     Agent/AgentIpcServer.h
     Agent/AgentIpcServer.cpp
+    Agent/AgentMaskMapper.h
+    Agent/AgentMaskMapper.cpp
     Agent/AgentParameterMapper.h
     Agent/AgentParameterMapper.cpp
     Agent/AgentScopesHelper.h
@@ -133,6 +135,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController+Brush.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
     Bridge/LocalTools/LocalToolsController+SubjectMask.cpp
+    Bridge/LocalTools/LocalToolsController+ObjectMask.cpp
     Bridge/SubjectMask/SubjectMaskTypes.h
     Bridge/SubjectMask/SubjectMaskModels.h
     Bridge/SubjectMask/SubjectMaskModels.cpp
@@ -144,6 +147,20 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/SubjectMask/SubjectMaskCore.cpp
     Bridge/SubjectMask/SubjectMaskController.h
     Bridge/SubjectMask/SubjectMaskController.cpp
+    Bridge/ObjectMask/ObjectSelection.h
+    Bridge/ObjectMask/ObjectSelection.cpp
+    Bridge/ObjectMask/ObjectSelectState.h
+    Bridge/ObjectMask/ObjectSelectState.cpp
+    Bridge/ObjectMask/ObjectMaskModel.h
+    Bridge/ObjectMask/ObjectMaskModel.cpp
+    Bridge/ObjectMask/ObjectMaskCore.h
+    Bridge/ObjectMask/ObjectMaskCore.cpp
+    Bridge/ObjectMask/ObjectMaskRunner.h
+    Bridge/ObjectMask/ObjectMaskRunner.cpp
+    Bridge/ObjectMask/ObjectMaskOverlayWorker.h
+    Bridge/ObjectMask/ObjectMaskOverlayWorker.cpp
+    Bridge/ObjectMask/ObjectMaskController.h
+    Bridge/ObjectMask/ObjectMaskController.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
     Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
@@ -200,8 +217,11 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/LinuxColorMonitor.cpp
     Viewport/LinuxDmabufSurface.h
     Viewport/LinuxDmabufSurface.cpp
+    Viewport/LocalToolsProjection.h
     Viewport/LocalToolsOverlayItem.h
     Viewport/LocalToolsOverlayItem.cpp
+    Viewport/ObjectSelectOverlay.h
+    Viewport/ObjectSelectOverlay.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
@@ -263,6 +283,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/local/LocalMasksPanel.qml
         Qml/local/MaskComponentEditor.qml
         Qml/local/SubjectSelectRow.qml
+        Qml/local/ObjectSelectRow.qml
         Qml/local/ImageMaskSection.qml
         Qml/local/LayerOffNotice.qml
         Qml/local/MaskAdjustmentsEditor.qml
@@ -286,6 +307,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/ai/AiDenoiseSection.qml
         Qml/ai/AiModelDialog.qml
         Qml/ai/SubjectModelSection.qml
+        Qml/ai/ObjectModelSection.qml
         Qml/ai/AiCanvasStatus.qml
         Qml/workspace/AboutPopup.qml
         Qml/workspace/ProcessingPopup.qml
@@ -307,6 +329,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/SubjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
@@ -463,6 +486,14 @@ add_test(NAME ai_ui_tests COMMAND ai_ui_tests)
 
 foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush_tests subject_mask_ui_tests)
     qt_add_executable(${test} tests/subject/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
+
+foreach(test object_select_scenario_tests object_mask_model_tests object_mask_runner_tests object_mask_controller_tests object_mask_ui_tests)
+    qt_add_executable(${test} tests/object/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)

@@ -15,20 +15,12 @@ int32_t requestCancelled(void* context) {
     return static_cast<const SubjectMaskRequest*>(context)->isCancelled() ? 1 : 0;
 }
 
-bool deviceMissing(const std::string& deviceId) {
-    if (deviceId.empty()) return false;
-    const auto inventory = AiDeviceInventory::fromJson(sony2fuji_ai_get_devices());
-    return std::none_of(inventory.devices.begin(), inventory.devices.end(), [&deviceId](const AiDevice& device) {
-        return device.available && device.id.toStdString() == deviceId;
-    });
-}
-
 class NativeSubjectMaskCore final : public SubjectMaskCore {
 public:
     SubjectMaskDetection detect(const SubjectMaskRequest& request) override {
         // 先查这两项：都不用解码照片，也免得用户白下载模型。
         if (sony2fuji_subject_mask_available() == 0) return result(SubjectMaskOutcome::Unsupported);
-        if (deviceMissing(request.deviceId)) return result(SubjectMaskOutcome::DeviceMissing);
+        if (isAiDeviceMissing(request.deviceId)) return result(SubjectMaskOutcome::DeviceMissing);
         QString error;
         const QImage picture = renderSubjectPicture(request, &error);
         if (request.isCancelled()) return result(SubjectMaskOutcome::Cancelled);
@@ -64,7 +56,7 @@ public:
                 {QStringLiteral("source"), QString::fromLatin1(out.source)}
             });
             if (!found.raster->isValid()) return result(SubjectMaskOutcome::Failed, QStringLiteral("Unexpected mask from the core"));
-        } else if (found.outcome == SubjectMaskOutcome::Failed && deviceMissing(request.deviceId)) {
+        } else if (found.outcome == SubjectMaskOutcome::Failed && isAiDeviceMissing(request.deviceId)) {
             found.outcome = SubjectMaskOutcome::DeviceMissing;  // 识别期间显卡被拔掉或停用
         }
         return found;

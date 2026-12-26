@@ -11,8 +11,8 @@ public partial class MainWindow
     private PreviewRenderCoordinator.Host? previewHost;
     private PreviewRenderCoordinator.Host PreviewHost => previewHost ??= new(
         GetFile: () => documentController.File,
-        GetLut: () => agentController is { IsAssistantPreviewActive: true } ? agentController.AssistantPreviewLut : documentController.Lut,
-        GetSettings: () => agentController is { IsAssistantPreviewActive: true, AssistantPreviewSettings: { } ps } ? ps : documentController.Settings,
+        GetLut: () => agentController is { IsAssistantPreviewActive: true } ? ResolveActiveAssistantPreviewLut() : documentController.Lut,
+        GetSettings: () => ResolveActiveAssistantPreviewSettings() ?? documentController.Settings,
         GetOpenRevision: () => documentController.OpenRevision,
         GetEditRevision: () => documentController.EditRevision,
         IsReady: () => documentController.Ready,

@@ -1,0 +1,171 @@
+package com.rawlab.android.editor.objectmask
+
+import androidx.compose.ui.geometry.Offset
+import com.rawlab.android.editor.AdjustmentDraft
+import com.rawlab.android.editor.AdjustmentGroup
+import com.rawlab.android.editor.TestBitmaps
+import com.rawlab.android.editor.canvas.MaskCanvasState
+import com.rawlab.android.editor.canvas.PhotoImageRect
+import com.rawlab.android.editor.canvas.gesture
+import com.rawlab.android.editor.controls.SubjectMaskActions
+import com.rawlab.android.geometry.GeometrySettings
+import com.rawlab.android.settings.*
+import org.junit.Assert.*
+import org.junit.Test
+
+/** 验证「选择物体」画布手势：快速双击两下、双指取消、小框忽略、点中圆点移除、照片外起拖与点击、画笔图层不误画。 */
+class ObjectSelectGestureTest {
+    private val image = PhotoImageRect(100f, 50f, 900f, 650f)
+    private val brushLayer = LocalMaskLayer(
+        id = "brush-layer",
+        components = listOf(LocalMaskComponent(id = "brush-comp", kind = MaskComponentKind.BRUSH)),
+    )
+    private val draft = AdjustmentDraft.begin(
+        AdjustmentGroup.LOCAL_MASKS,
+        EditSettings(localMasks = LocalMaskStackSettings(listOf(brushLayer))),
+    ).withMaskSelection("brush-layer", "brush-comp", "brush")
+
+    private var geometry = GeometrySettings()
+    private var uiState = ObjectSelectUiState(available = true, isOpen = true)
+    private val drawnBoxes = mutableListOf<ObjectBox>()
+    private val clicks = mutableListOf<Triple<Double, Double, Int?>>()
+    private var brushUpdates = 0
+
+    private fun actions() = ObjectSelectActions(
+        state = uiState,
+        draw = { drawnBoxes += it },
+        click = { x, y, hit -> clicks += Triple(x, y, hit) },
+        setDrag = { uiState = uiState.copy(drag = it) },
+        isDragging = { uiState.drag != null },
+    )
+
+    private fun gesture() = MaskCanvasState(
+        draft = draft,
+        onUpdateDraft = { _, _ -> brushUpdates++ },
+        subject = SubjectMaskActions(objectSelect = actions()),
+    ).gesture(image, TestBitmaps.pair(renderedGeometry = geometry), hitRadiusPx = 24f)
+
+    @Test
+    fun twoQuickTapsRecordTwoPointsAndNeverDrawBrushStroke() {
+        val first = gesture()
+        assertTrue(first.tryBegin(Offset(300f, 200f)))
+        first.onUp(Offset(302f, 201f), dragged = false)
+
+        val second = gesture()
+        assertTrue(second.tryBegin(Offset(500f, 350f)))
+        second.onUp(Offset(500f, 350f), dragged = false)
+
+        assertEquals(2, clicks.size)
+        assertEquals(0.25, clicks[0].first, 1e-3)
+        assertEquals(0.25, clicks[0].second, 1e-3)
+        assertNull(clicks[0].third)
+        assertEquals(0.5, clicks[1].first, 1e-3)
+        assertEquals(0.5, clicks[1].second, 1e-3)
+        assertEquals("brush stroke must not fire while Select Object is open", 0, brushUpdates)
+    }
+
+    @Test
+    fun secondFingerCancelsDragWithoutLeavingBoxOrPoint() {
+        val session = gesture()
+        assertTrue(session.tryBegin(Offset(200f, 150f)))
+        session.onMove(Offset(500f, 400f), pastSlop = true)
+        assertNotNull(uiState.drag)
+        session.cancelOnMultiTouchOrAbort()
+        assertNull(uiState.drag)
+        assertTrue(drawnBoxes.isEmpty())
+        assertTrue(clicks.isEmpty())
+        assertEquals(0, brushUpdates)
+    }
+
+    @Test
+    fun backCancellingDragPreventsCommitOnFingerUp() {
+        val session = gesture()
+        assertTrue(session.tryBegin(Offset(200f, 150f)))
+        session.onMove(Offset(500f, 400f), pastSlop = true)
+        assertNotNull(uiState.drag)
+        // 模拟返回键清空了 drag 状态，随后用户抬手不能再提交框选。
+        uiState = uiState.copy(drag = null)
+        session.onUp(Offset(500f, 400f), dragged = true)
+        assertTrue(drawnBoxes.isEmpty())
+        assertTrue(clicks.isEmpty())
+    }
+
+    @Test
+    fun smallBoxUnder24DpIsIgnoredAndOutsideStartIsClipped() {
+        // 宽度 23 px < 24 px：忽略
+        gesture().apply {
+            tryBegin(Offset(200f, 200f))
+            onMove(Offset(223f, 260f), pastSlop = true)
+            onUp(Offset(223f, 260f), dragged = true)
+        }
+        assertTrue(drawnBoxes.isEmpty())
+
+        // 从照片外起拖到照片内：裁切到照片边缘
+        gesture().apply {
+            tryBegin(Offset(20f, 10f))
+            onMove(Offset(500f, 350f), pastSlop = true)
+            onUp(Offset(500f, 350f), dragged = true)
+        }
+        assertEquals(1, drawnBoxes.size)
+        assertEquals(0.0, drawnBoxes[0].x0, 1e-3)
+        assertEquals(0.0, drawnBoxes[0].y0, 1e-3)
+        assertEquals(0.5, drawnBoxes[0].x1, 1e-3)
+        assertEquals(0.5, drawnBoxes[0].y1, 1e-3)
+
+        // 照片外点击：什么都不做
+        gesture().apply {
+            tryBegin(Offset(20f, 10f))
+            onUp(Offset(20f, 10f), dragged = false)
+        }
+        assertTrue(clicks.isEmpty())
+    }
+
+    @Test
+    fun tapWithin12DpOfExistingPointRemovesIt() {
+        uiState = uiState.copy(
+            prompt = ObjectPrompt(
+                points = listOf(
+                    ObjectPrompt.Point(0.25, 0.25, add = true),  // 屏幕 (300, 200)
+                    ObjectPrompt.Point(0.75, 0.75, add = false), // 屏幕 (700, 500)
+                ),
+            ),
+        )
+        // 距第 1 个点 10 px <= 12 px：命中 index 1
+        gesture().apply {
+            tryBegin(Offset(706f, 508f))
+            onUp(Offset(706f, 508f), dragged = false)
+        }
+        assertEquals(1, clicks.size)
+        assertEquals(1, clicks[0].third)
+
+        // 距所有点 > 12 px：普通点击 hit = null
+        gesture().apply {
+            tryBegin(Offset(320f, 200f))
+            onUp(Offset(320f, 200f), dragged = false)
+        }
+        assertEquals(2, clicks.size)
+        assertNull(clicks[1].third)
+    }
+
+    @Test
+    fun boxUnderRotateMirrorStraightenAndCropMapsAllFourCorners() {
+        geometry = GeometrySettings(
+            cropX = 0.1f,
+            cropY = 0.1f,
+            cropWidth = 0.8f,
+            cropHeight = 0.8f,
+            straightenDegrees = 12f,
+            quarterTurns = 1,
+            flipHorizontal = true,
+        )
+        gesture().apply {
+            tryBegin(Offset(300f, 200f))
+            onMove(Offset(700f, 500f), pastSlop = true)
+            onUp(Offset(700f, 500f), dragged = true)
+        }
+        assertEquals(1, drawnBoxes.size)
+        val box = drawnBoxes.single()
+        assertTrue(box.x0 in 0.0..1.0 && box.x1 in 0.0..1.0 && box.x1 > box.x0)
+        assertTrue(box.y0 in 0.0..1.0 && box.y1 in 0.0..1.0 && box.y1 > box.y0)
+    }
+}

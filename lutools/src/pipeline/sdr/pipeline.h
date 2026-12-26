@@ -442,6 +442,7 @@ public:
     void clearViewportRawCache() noexcept;
     void releaseWorkspaces() noexcept;
     void releaseCaches() noexcept;
+    static size_t activeSessionCount() noexcept;
 
     struct MaskOverlayOptions {
         int32_t layerIndex = -1;
@@ -487,8 +488,10 @@ private:
     );
 
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
+    uint64_t computePhotoIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
+    void syncPhotoIdentityKey(uint64_t photoKey);
     void invalidateRawDerivedCaches();
 
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;

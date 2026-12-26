@@ -47,12 +47,14 @@ public:
     AgentRpcException(
         AgentRpcErrorCode code,
         const QString& message,
-        QJsonObject data = {}
+        QJsonObject data = {},
+        const QString& uiMessage = {}
     )
         : std::runtime_error(message.toStdString())
         , code_(code)
         , message_(message)
-        , data_(std::move(data)) {
+        , data_(std::move(data))
+        , uiMessage_(uiMessage) {
         if (!data_.contains(QStringLiteral("reason"))) {
             data_.insert(QStringLiteral("reason"), agentRpcReasonForCode(code));
         }
@@ -60,6 +62,7 @@ public:
 
     AgentRpcErrorCode code() const noexcept { return code_; }
     const QString& qMessage() const noexcept { return message_; }
+    const QString& uiMessage() const noexcept { return uiMessage_.isEmpty() ? message_ : uiMessage_; }
     const QJsonObject& data() const noexcept { return data_; }
 
     QJsonObject toErrorObject(const QString& defaultWindowId = {}) const {
@@ -78,6 +81,7 @@ private:
     AgentRpcErrorCode code_;
     QString message_;
     QJsonObject data_;
+    QString uiMessage_;
 };
 
 struct AgentDiscoveryRecord {

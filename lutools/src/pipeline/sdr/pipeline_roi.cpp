@@ -129,6 +129,7 @@ RenderStatus Pipeline::processPreviewRoi(
 
     const uint64_t sourceIdentityKey = computeSourceIdentityKey(local, colorSpace, isLinear);
     syncSourceIdentityKey(sourceIdentityKey);
+    syncPhotoIdentityKey(computePhotoIdentityKey(local, colorSpace, isLinear));
     const uint64_t guideAppearanceKey = computeGuideAppearanceKey(local, wb, exposure);
 
     const auto native = geometryOutputSize(canvasW, canvasH, state_->geometry);

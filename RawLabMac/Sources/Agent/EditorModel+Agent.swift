@@ -6,22 +6,6 @@ import ImageIO
 import RawLabNative
 import UniformTypeIdentifiers
 
-public struct DarkroomAssistantProposal: Equatable, Sendable {
-    public var prompt: String
-    public var proposedChanges: [String: JSONValue]
-    public var targetSettings: Adjustments
-    public var targetFilmID: String
-    public var steps: [DarkroomStepTrace]
-    public var finalScopes: AgentScopesMetrics
-    public var convergenceTriggered: Bool
-    public var jumpCheck: AgentJumpCheckResult
-    public var requiresJumpConfirmation: Bool
-    public var jumpConfirmed: Bool
-    public var previewJPEGBase64: String?
-
-    public var isEmpty: Bool { proposedChanges.isEmpty }
-}
-
 extension EditorModel: AgentWindowRpcHandler {
     public var isAgentTakeoverLocked: Bool {
         agentController.isTakeoverLocked
@@ -33,11 +17,17 @@ extension EditorModel: AgentWindowRpcHandler {
 
     public var activeAgentPreviewSettings: Adjustments? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
+        if let proposal = agentController.assistantPreviewProposal {
+            return resolveDarkroomProposal(proposal).targetSettings
+        }
         return agentController.assistantPreviewSettings
     }
 
     public var activeAgentPreviewFilmID: String? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
+        if let proposal = agentController.assistantPreviewProposal {
+            return resolveDarkroomProposal(proposal).targetFilmID
+        }
         return agentController.assistantPreviewFilmID
     }
 
@@ -313,14 +303,12 @@ extension EditorModel: AgentWindowRpcHandler {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets, storedMasks: settings.localMaskSettings
         )
 
         if units != "protocol" {
             let jump = AgentV25ParameterMapper.checkLargeJump(
-                changes: clampReport.sanitizedChanges,
-                mode: mode,
-                currentSettings: settings
+                changes: clampReport.sanitizedChanges, mode: mode, currentSettings: settings
             )
             if jump.requiresConfirmation && !confirmLargeJump {
                 throw AgentRpcError(
@@ -497,6 +485,7 @@ extension EditorModel: AgentWindowRpcHandler {
         }
 
         let initialPreview = try await renderZeroWriteAgentPreview(changes: [:], mode: "diff", units: "ui", maxEdge: 768)
+        let baseMasks = settings.localMaskSettings
         let anchors = collectAgentRegionAnchors()
 
         let controller = agentController
@@ -555,91 +544,30 @@ extension EditorModel: AgentWindowRpcHandler {
             customSkillMarkdown: customSkillMD
         )
 
-        var targetSettings = settings
-        var targetFilmID = selectedFilmID
-        try AgentV25ParameterMapper.applyChanges(
-            runResult.proposedChanges.mapValues(\.foundationObject),
-            to: &targetSettings,
-            filmID: &targetFilmID,
-            films: films,
-            mode: "diff",
-            units: "ui",
-            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: false
-        )
-
-        agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID)
-        schedule(forceExact: true)
-
-        return DarkroomAssistantProposal(
+        agentController.appliedProposalID = nil
+        agentController.appliedProposalEdit = nil
+        let rawProposal = DarkroomAssistantProposal(
             prompt: prompt,
             proposedChanges: runResult.proposedChanges,
-            targetSettings: targetSettings,
-            targetFilmID: targetFilmID,
+            targetSettings: settings,
+            targetFilmID: selectedFilmID,
             steps: runResult.steps,
             finalScopes: runResult.finalScopes,
             convergenceTriggered: runResult.convergenceTriggered,
             jumpCheck: runResult.jumpCheck,
             requiresJumpConfirmation: runResult.requiresJumpConfirmation,
             jumpConfirmed: confirmLargeJump || !runResult.requiresJumpConfirmation,
-            previewJPEGBase64: runResult.previewJPEGBase64
+            previewJPEGBase64: runResult.previewJPEGBase64,
+            baseMasks: baseMasks
         )
-    }
+        let resolved = resolveDarkroomProposal(rawProposal)
+        var proposal = rawProposal
+        proposal.targetSettings = resolved.targetSettings
+        proposal.targetFilmID = resolved.targetFilmID
 
-    @MainActor
-    public func toggleAssistantZeroWritePreview(_ proposal: DarkroomAssistantProposal?, enabled: Bool) {
-        if enabled, let proposal {
-            agentController.setPreviewOverride(settings: proposal.targetSettings, filmID: proposal.targetFilmID)
-        } else {
-            agentController.clearPreviewOverride()
-        }
+        agentController.setPreviewOverride(settings: resolved.targetSettings, filmID: resolved.targetFilmID, proposal: proposal)
         schedule(forceExact: true)
-    }
-
-    @MainActor
-    @discardableResult
-    public func applyDarkroomProposal(_ proposal: DarkroomAssistantProposal, confirmLargeJump: Bool = false) throws -> EditSnapshotEntry {
-        let sessionID = "assistant-apply-\(UUID().uuidString.lowercased())"
-        let note = proposal.prompt.isEmpty ? "Darkroom Assistant adjustment" : String(proposal.prompt.prefix(240))
-        let res = try applyAgentMutation(
-            sessionID: sessionID,
-            changes: proposal.proposedChanges.mapValues(\.foundationObject),
-            mode: "diff",
-            units: "ui",
-            confirmLargeJump: confirmLargeJump || proposal.jumpConfirmed,
-            sourceKind: .agentAssistant,
-            sourceNote: note,
-            undoGroupLabel: "Assistant: \(note)", disambiguateDiffTargets: false
-        )
-        agentController.showRecentEditBanner(
-            baselineSnapshot: res.baselineSnapshot,
-            photoPath: res.baselineSnapshot.photoKey,
-            sourceKind: .agentAssistant,
-            summary: note
-        )
-        return res.baselineSnapshot
-    }
-
-    @MainActor
-    public func saveDarkroomProposalAsPreset(_ proposal: DarkroomAssistantProposal, name: String) throws -> AdjustmentPreset {
-        guard let file else {
-            throw AgentRpcError(code: .invalidParams, message: "No photo open")
-        }
-        let targetState = MacPhotoEditState(
-            settings: proposal.targetSettings,
-            filmID: proposal.targetSettings.masterRecipeID != nil ? "" : proposal.targetFilmID,
-            updatedAt: Date()
-        )
-        let context = adjustmentTransferContext(for: file)
-        let scope = AdjustmentTransferScope.custom(adjustmentTransferFields)
-        _ = try requireAdjustmentSession()
-        guard let store = editStore else {
-            throw AgentRpcError(code: .internalError, message: "Edit store unavailable")
-        }
-        let scratchSession = AdjustmentTransferSession(store: store)
-        let payload = try scratchSession.copy(scope: scope, snapshot: targetState, context: context)
-        let preset = try presetStore.create(name: name, payload: payload)
-        presetLibraryRevision &+= 1
-        return preset
+        return proposal
     }
 
 
@@ -688,12 +616,10 @@ extension EditorModel: AgentWindowRpcHandler {
             }
 
         case "apply_edits":
-            guard var changes = params["changes"] as? [String: Any] else {
+            guard let changes = params["changes"] as? [String: Any] else {
                 throw AgentRpcError(code: .invalidParams, message: "apply_edits requires changes object")
             }
-            if let topLevelMaskStack = params["mask_stack"] {
-                AgentV25AdvancedMapper.addMaskStack(topLevelMaskStack, to: &changes, stored: await MainActor.run { settings.localMaskSettings })
-            }
+            let topLevelMaskStack = params["mask_stack"]
             let explicitSessionID = (params["session_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let sessionID: String = await MainActor.run {
                 if let explicitSessionID, !explicitSessionID.isEmpty {
@@ -722,6 +648,7 @@ extension EditorModel: AgentWindowRpcHandler {
             return try await executeApplyEditsRpc(
                 sessionID: sessionID,
                 changes: changes,
+                topLevelMaskStack: topLevelMaskStack,
                 mode: mode,
                 units: units,
                 confirmJump: confirmJump,
@@ -815,6 +742,7 @@ extension EditorModel: AgentWindowRpcHandler {
     private func executeApplyEditsRpc(
         sessionID: String,
         changes: [String: Any],
+        topLevelMaskStack: Any? = nil,
         mode: String,
         units: String,
         confirmJump: Bool,
@@ -829,18 +757,24 @@ extension EditorModel: AgentWindowRpcHandler {
             sourceNote: sourceNote
         )
 
+        var effectiveChanges = changes
+        if let topLevelMaskStack {
+            // 审批通过后再结合当前照片实时蒙版合并 mask_stack，避免审批等待期间用户新建的图像蒙版被误判为无栅格路径。
+            AgentV25AdvancedMapper.addMaskStack(topLevelMaskStack, to: &effectiveChanges, stored: settings.localMaskSettings)
+        }
+
         let stepIdx = agentController.steps.count + 1
         agentController.appendOrUpdateStep(AgentStepRecord(
             stepIndex: stepIdx,
             title: sourceNote.isEmpty ? "Apply edits (\(sourceKind.rawValue))" : sourceNote,
-            detail: "\(changes.count) parameter(s)",
+            detail: "\(effectiveChanges.count) parameter(s)",
             status: .running
         ))
 
         do {
             let applied = try applyAgentMutation(
                 sessionID: sessionID,
-                changes: changes,
+                changes: effectiveChanges,
                 mode: mode,
                 units: units,
                 confirmLargeJump: confirmJump,
@@ -880,10 +814,11 @@ extension EditorModel: AgentWindowRpcHandler {
                 "state": state,
             ]
         } catch {
+            let uiDetail = (error as? AgentRpcError)?.userFacingMessage ?? error.localizedDescription
             agentController.appendOrUpdateStep(AgentStepRecord(
                 stepIndex: stepIdx,
                 title: sourceNote.isEmpty ? "Failed" : sourceNote,
-                detail: error.localizedDescription,
+                detail: uiDetail,
                 status: .failed
             ))
             throw error

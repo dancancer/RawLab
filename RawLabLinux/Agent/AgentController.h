@@ -11,6 +11,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 
 namespace rawlab {
 
@@ -105,6 +106,7 @@ private:
         const QString& sessionId,
         const QString& expectedPhotoCanonical,
         const QJsonObject& changes,
+        const std::optional<QJsonValue>& maskStack,
         const QString& mode,
         const QString& units,
         bool confirmLargeJump,

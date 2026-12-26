@@ -96,6 +96,8 @@ void AiDenoiseController::setServices(AiDenoiseServices services) {
 void AiDenoiseController::setDataDir(const QString& dataDir) {
     if (dataDir == dataDir_) return;
     dataDir_ = dataDir;
+    deviceId_.clear();
+    deviceKnown_ = false;
     rebuildStore();
 }
 
@@ -165,6 +167,7 @@ void AiDenoiseController::startProbe() {
             capability_ = capability;
             model_ = snapshot;
             deviceId_ = device;
+            deviceKnown_ = true;
             dispatch(ai_event::Probed{
                 capability_.built, capability_.hardware, model_.location.has_value(), firstDeviceError(capability_.inventory)
             });
@@ -179,9 +182,11 @@ void AiDenoiseController::resumePhoto() {
 }
 
 void AiDenoiseController::selectDevice(const QString& deviceId) {
-    if (!canSelectDevice() || deviceId == deviceId_) return;
+    if (!canSelectDevice() || (deviceKnown_ && deviceId == deviceId_)) return;
     deviceId_ = deviceId;
+    deviceKnown_ = true;
     queue_->post([path = aiDevicePreferencePath(dataDir_), deviceId] { saveDevicePreference(path, deviceId); });
+    emit deviceSelected();
     emit changed();
     if (active()) {
         requestPhoto();

@@ -273,7 +273,10 @@ struct GlesPhotoContext {
     GLuint buffers[7]{};
     GLuint filterBuffers[6]{};
     GLuint workBuffers[10]{};
-    GLuint lmBuffers[4]{};
+    GLuint lmBuffers[5]{};
+    GLuint lmBuildDescBuf = 0;
+    size_t lmBuildDescCap = 0;
+    GpuBrushPrefixPool lmBrushPool{};
     GLuint chromaBuffers[8]{};
     GLuint chromaCoarseBufs[4]{};
     GLuint spotHealBuffers[2]{};
@@ -285,7 +288,7 @@ struct GlesPhotoContext {
     GLuint statsHistBuf = 0, statsClipBuf = 0;
     size_t statsClipCapacity = 0;
 #endif
-    size_t capacities[7]{}, filterCapacities[6]{}, workCapacities[10]{}, lmCapacities[4]{},
+    size_t capacities[7]{}, filterCapacities[6]{}, workCapacities[10]{}, lmCapacities[5]{},
            chromaCapacities[8]{}, chromaCoarseCapacities[4]{}, spotHealCapacities[2]{};
     uint64_t lmDescHash = 0;
     bool lmDescNeedsSample = false;
@@ -345,10 +348,12 @@ struct GlesPhotoContext {
                               const SharpenV2Options& opts, bool unbounded = false);
     void ensureLocalMaskPrograms();
     void allocateLmBuffer(int idx, size_t bytes);
+    bool ensureLmPrefixBuffer(size_t bytes);
     void dispatchLocalMask(GLuint prog, gles_photo_detail::GlesLocalMaskUbo ubo, GLuint srcBuf, GLuint dstBuf,
-                           GLuint descBuf, GLuint auxBuf, size_t totalCount);
+                           GLuint descBuf, GLuint auxBuf, size_t totalCount,
+                           GLuint prefixBuf = 0u, size_t maxChunkElems = 0u, bool flushPerChunk = false);
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
-                               uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx);
+                               uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u);
     void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params);
     void runLocalMasksBanded(ImageData& host, const RenderParams& params);
     void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,

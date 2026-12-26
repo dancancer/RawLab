@@ -1,4 +1,5 @@
 #include "LocalToolsOverlayItem.h"
+#include "LocalToolsProjection.h"
 
 #include <QCursor>
 #include <QHoverEvent>
@@ -122,37 +123,23 @@ bool LocalToolsOverlayItem::overlayInteractive() const noexcept {
 }
 
 std::pair<uint32_t, uint32_t> LocalToolsOverlayItem::currentOutputSize() const noexcept {
-    if (!controller_) return {1u, 1u};
-    const int w = controller_->nativeWidth() > 0 ? controller_->nativeWidth() : std::max(1, controller_->imageWidth());
-    const int h = controller_->nativeHeight() > 0 ? controller_->nativeHeight() : std::max(1, controller_->imageHeight());
-    return {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
+    return viewport::currentOutputSize(controller_.data());
 }
 
 QPointF LocalToolsOverlayItem::sourceNormToCanvas(double srcX, double srcY) const noexcept {
-    const auto [outW, outH] = currentOutputSize();
-    const GeometryState g = controller_ ? controller_->darkroomState().params.geometry.normalized() : GeometryState{};
-    const ProjectedPoint op = projectSourceNormToOutputNorm(srcX, srcY, outW, outH, g);
-    return QPointF(imageBounds_.x() + op.x * imageBounds_.width(),
-                   imageBounds_.y() + op.y * imageBounds_.height());
+    return viewport::sourceNormToCanvas(controller_.data(), imageBounds_, srcX, srcY);
 }
 
 ProjectedPoint LocalToolsOverlayItem::canvasToOutputNorm(const QPointF& pos) const noexcept {
-    const double ox = (imageBounds_.width() > 1.0) ? ((pos.x() - imageBounds_.x()) / imageBounds_.width()) : 0.5;
-    const double oy = (imageBounds_.height() > 1.0) ? ((pos.y() - imageBounds_.y()) / imageBounds_.height()) : 0.5;
-    return ProjectedPoint{ox, oy};
+    return viewport::canvasToOutputNorm(imageBounds_, pos);
 }
 
 ProjectedPoint LocalToolsOverlayItem::canvasToSourceNorm(const QPointF& pos) const noexcept {
-    const ProjectedPoint op = canvasToOutputNorm(pos);
-    const auto [outW, outH] = currentOutputSize();
-    const GeometryState g = controller_ ? controller_->darkroomState().params.geometry.normalized() : GeometryState{};
-    return projectOutputNormToSourceNorm(op.x, op.y, outW, outH, g);
+    return viewport::canvasToSourceNorm(controller_.data(), imageBounds_, pos);
 }
 
 double LocalToolsOverlayItem::radiusToCanvasPx(double srcX, double srcY, double srcRadiusNorm) const noexcept {
-    const auto [outW, outH] = currentOutputSize();
-    const GeometryState g = controller_ ? controller_->darkroomState().params.geometry.normalized() : GeometryState{};
-    return projectSourceNormRadiusToCanvas(srcX, srcY, srcRadiusNorm, outW, outH, g, imageBounds_.width(), imageBounds_.height());
+    return viewport::radiusToCanvasPx(controller_.data(), imageBounds_, srcX, srcY, srcRadiusNorm);
 }
 
 void LocalToolsOverlayItem::paintLinearGizmo(QPainter* painter, const LinearGradientMaskParams& lin, bool selected) {

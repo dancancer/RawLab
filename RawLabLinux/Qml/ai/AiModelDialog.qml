@@ -26,6 +26,7 @@ Popup {
         confirmingRemoval = false
         ai.activate()
         subjectModels.refresh()
+        objectModels.refresh()
     }
 
     background: Rectangle {
@@ -227,6 +228,12 @@ Popup {
 
                     SubjectModelSection {
                         id: subjectModels
+                        Layout.fillWidth: true
+                        controller: root.controller
+                    }
+
+                    ObjectModelSection {
+                        id: objectModels
                         Layout.fillWidth: true
                         controller: root.controller
                     }

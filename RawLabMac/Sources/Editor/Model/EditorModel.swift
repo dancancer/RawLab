@@ -340,10 +340,15 @@ final class EditorModel {
         clearDetailTiles(evictCache: true)
     } }
     @ObservationIgnored private var editKeepsPhoto = false
+    @ObservationIgnored var darkroomProposalCache = DarkroomProposalResolutionCache()
     @ObservationIgnored var renderProgressWork: DispatchWorkItem?
     @ObservationIgnored var editRevision = UUID() { didSet {
         cancelProcessingMigration()
         if !editKeepsPhoto { photoRevision = UUID() }
+        let previewChanged = syncResolvedAssistantPreviewIfNeeded()
+        if previewChanged && editKeepsPhoto && !scheduler.interacting {
+            schedule(forceExact: true)
+        }
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
@@ -497,6 +502,7 @@ final class EditorModel {
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
     @ObservationIgnored var maskOverlayRequestedLayerID: String?
     @ObservationIgnored var maskOverlayLoading = false
+    @ObservationIgnored var pendingMaskOverlayRefresh = false
     @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
     @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
     @ObservationIgnored var activeMaskBrushLastInteractiveRenderTime: CFAbsoluteTime = 0

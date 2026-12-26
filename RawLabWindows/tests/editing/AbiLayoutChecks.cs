@@ -263,6 +263,15 @@ internal static class AbiLayoutChecks
         "sony2fuji_subject_mask_detect_on",
         "sony2fuji_subject_mask_release",
         "sony2fuji_subject_lens_mark",
+        // sony2fuji_object_mask.h 不在共用的 ABI 清单里，由 ObjectMaskModelTests 用真实调用与结构体大小检查。
+        "sony2fuji_object_mask_available",
+        "sony2fuji_object_mask_catalog_key",
+        "sony2fuji_object_session_open",
+        "sony2fuji_object_session_select",
+        "sony2fuji_object_session_refine",
+        "sony2fuji_object_session_idle",
+        "sony2fuji_object_session_close",
+        "sony2fuji_object_result_release",
     };
 
     private sealed record EnumTypeMirror(

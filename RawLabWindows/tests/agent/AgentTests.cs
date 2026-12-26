@@ -1036,14 +1036,15 @@ public sealed class AgentTests
         Assert.Equal(0.0, settings.Geometry.CropX, 4);
         Assert.Equal(1.0, settings.Geometry.CropWidth, 4);
 
-        // Mode replace resets geometry cleanly.
+        // Mode replace without geometry fields preserves user geometry (crop/straighten/flip/turns).
+        var geoBeforeReplace = settings.Geometry;
         AgentV25ParameterMapper.ApplyChanges(
             new Dictionary<string, object?> { ["light.exposure"] = 0.25 },
             settings,
             ref filmId,
             mode: "replace",
             units: "ui");
-        Assert.True(settings.Geometry.IsIdentity);
+        Assert.Equal(geoBeforeReplace, settings.Geometry);
 
         // Protocol units round-trip.
         AgentV25ParameterMapper.ApplyChanges(

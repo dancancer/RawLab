@@ -1,11 +1,19 @@
 #include "pipeline/sdr/pipeline.h"
+#include "domain/effects/photo_local_masks_brush_cache.h"
+#include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_viewport_cache.h"
 #include "pipeline/sdr/pipeline_runtime.h"
 #include "pipeline/sdr/pipeline_state.h"
 
+#include <atomic>
+
 namespace sony2fuji {
+
+namespace {
+std::atomic<size_t> gLivePipelineCount{0u};
+}
 
 void PipelineRuntimeState::releaseGpuSourceCaches() noexcept {
 #if defined(SONY2FUJI_ENABLE_METAL)
@@ -37,9 +45,22 @@ Pipeline::Pipeline()
       state_(std::make_shared<PipelineEditState>()),
       rawCache_(std::make_shared<PipelineRawCache>()),
       viewportCache_(std::make_shared<PipelineViewportCache>()),
-      fieldCaches_(std::make_shared<PipelineFieldCaches>()) {}
+      fieldCaches_(std::make_shared<PipelineFieldCaches>()) {
+    gLivePipelineCount.fetch_add(1u, std::memory_order_relaxed);
+}
 
-Pipeline::~Pipeline() = default;
+Pipeline::~Pipeline() {
+    // 最后一个会话销毁时清空两类进程级缓存。还有别的会话时不清，免得缩略图、导出、选区叠加等辅助会话
+    // 结束时清掉正在编辑的照片；桌面端换照片会换会话，旧照片的笔画因此可能留着，占用由各自的预算封顶。
+    if (gLivePipelineCount.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
+        clearLocalMaskBrushPrefixCache();
+        clearRasterMaskDecodeCache();
+    }
+}
+
+size_t Pipeline::activeSessionCount() noexcept {
+    return gLivePipelineCount.load(std::memory_order_acquire);
+}
 
 void Pipeline::copyConfigurationFrom(const Pipeline& source) {
     gpuConfig_ = source.gpuConfig_;

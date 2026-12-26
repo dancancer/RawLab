@@ -20,6 +20,7 @@ Rectangle {
 
     function syncLocalToolForActiveGroup() {
         if (!controller || !controller.localTools) return
+        if (editingModeActive && takeoverLocked && activeGroup === "masks" && controller.localTools.object.open) return
         if (!editingModeActive || takeoverLocked) {
             if (controller.localTools.activeTool !== 0) {
                 controller.localTools.deactivateTools()
@@ -48,9 +49,14 @@ Rectangle {
         syncLocalToolForActiveGroup()
     }
 
-    // 对话框开着时，识别出的主体先等着，免得在对话框背后改了照片。
+    // 对话框开着时，识别出的主体和物体先等着，免得在对话框背后改了照片。
     Binding {
         target: root.controller.localTools.subject
+        property: "dialogOpen"
+        value: root.Window.window !== null && root.Window.window.modalOpen === true
+    }
+    Binding {
+        target: root.controller.localTools.object
         property: "dialogOpen"
         value: root.Window.window !== null && root.Window.window.modalOpen === true
     }

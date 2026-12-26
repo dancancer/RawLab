@@ -68,6 +68,24 @@ class AiModelStore internal constructor(
     /** 装好的目录，没有时返回 null。只核对文件和大小，摘要在安装时已经核对过。会读磁盘，不要放在界面线程。 */
     fun installedDirectory(): File? = verifiedDirectory(verifyHashes = false)
 
+    /**
+     * 完整核对全部文件摘要，对不上时返回 null。每次启动后首次装载前调用，拦住外部损坏导致的推理报错。会读磁盘，不要放在界面线程。
+     * 文件一时读不出来或内存不够都不算损坏，把 [DomainNativeException] 抛出去，免得好的模型包被删掉。
+     */
+    fun verifiedDirectory(): File? = verifiedDirectory { path, descriptor ->
+        DomainNative.nativeAiModelVerifyPackage(path, descriptor, true)
+    }
+
+    internal fun verifiedDirectory(verify: (String, String) -> Unit): File? = try {
+        packageDirectory().also { verify(it.path, descriptorJson) }
+    } catch (error: DomainNativeException) {
+        if (isConfirmedPackageDamage(error)) null else throw error
+    }
+
+    private fun isConfirmedPackageDamage(error: DomainNativeException): Boolean =
+        error.status == DomainNative.STATUS_INVALID_ARGUMENT &&
+            runCatching { JSONObject(error.message.orEmpty()).optString("reason") }.getOrNull() == "ai_model_error"
+
     /** 模型和没下完的部分一共占用的空间，没有时为 0。会读磁盘，不要放在界面线程。 */
     fun usedBytes(): Long = root.walkTopDown().filter(File::isFile).sumOf(File::length)
 

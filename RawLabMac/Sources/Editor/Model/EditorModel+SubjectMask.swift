@@ -30,7 +30,7 @@ extension EditorModel {
 
     var canAddDetectedMask: Bool {
         !settings.isHDREditing && geometryDraft == nil && pendingGeometryPresentation == nil
-            && !exporting && adjustmentSheet == nil && result != nil
+            && !exporting && adjustmentSheet == nil && result != nil && !isAgentTakeoverLocked
     }
 
     /// 正在拖动滑块或裁剪时先不写入，否则会和那次调整合成一步撤销。

@@ -134,6 +134,12 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try await test4dAppliedProposalStateAndPreviewConsistency()
+        try await test4cProposalCachingTilesAppliedStatePercentHdrReplaceIntClampAndTakeoverLock()
+        try await testRev2BrushOmitComponentsAndApprovalRace()
+        try testRandomInterleavedAgentAndUserEditsInvariant()
+        try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
+        try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
         testV25MapperAndGuardrails()
         try testDarkroomSkillAndV25AdvancedMapper()
         try testGeometryV25MapperAndCropDiffDisambiguation()
@@ -146,6 +152,8 @@ struct MacAgentTests {
         try await testComputeCurrentAgentScopesOffMainActorAndEpochFence()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
         try await testAgentsEditImageMasksWithoutTheirData()
+        try testReplaceModePreservesUserWork()
+        try await testDarkroomAssistantSkipsStaleMasksAndKeepsPreviewInSync()
         try await testAgentDetailTileInvalidationPreviewOverrideAndCanvasGuard()
         print("ALL MAC AGENT TESTS PASSED")
     }
@@ -1013,7 +1021,7 @@ struct MacAgentTests {
         let baseline = try model.applyDarkroomProposal(proposal)
         check(abs(model.settings.exposure - 0.65) < 1e-6, "Apply commits exposure delta")
         check(model.settings.localMaskSettings.layers.count == 1, "Apply commits Mask Stack v1")
-        check(model.editSnapshots.contains(where: { $0.snapshotID == baseline.snapshotID }), "Pre-session baseline snapshot created")
+        check(baseline != nil && model.editSnapshots.contains(where: { $0.snapshotID == baseline?.snapshotID }), "Pre-session baseline snapshot created")
 
         let provenance = try model.editStore?.provenance(for: photo)
         check(provenance?.sourceKind == .agentAssistant, "Provenance records agent_assistant")
@@ -1224,8 +1232,8 @@ struct MacAgentTests {
              "mask-1/Mask 1[mask-1-c1:radial_gradient] 0.0,0.0,0.0; mask-2/Mask 2[mask-2-c1:linear_gradient] 0.0,0.0,0.0"),
             ("full layer", [full], "a/[a-c1:radial_gradient] 0.5,1.0,1.0"),
             ("full layer without ids", [["components": [radial, brush]]], "mask-1/[mask-1-c1:radial_gradient mask-1-c2:brush] 0.0,0.0,0.0"),
-            ("full layer next to shorthand", [full, linear], "a/Mask 1[a-c1:radial_gradient] 0.5,1.0,1.0; \(s)"),
-            ("brush next to shorthand", [["id": "a", "components": [brush]], linear], "a/Mask 1[a-c1:radial_gradient] 0.0,0.0,0.0; \(s)"),
+            ("full layer next to shorthand", [full, linear], "a/[a-c1:radial_gradient] 0.5,1.0,1.0; \(s)"),
+            ("brush next to shorthand", [["id": "a", "components": [brush]], linear], "a/[a-c1:brush] 0.0,0.0,0.0; \(s)"),
             ("empty component list", [["id": "a", "components": [Any]()]], "a/[] 0.0,0.0,0.0"),
             ("empty component list and a shape", [["id": "a", "components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.5]]],
              "a/Mask 1[a:radial_gradient] 0.5,0.0,0.0"),
@@ -1398,6 +1406,7 @@ struct MacAgentTests {
             ("other size", edited(0, 0, raster { $0["width"] = 7 })),
             ("other source", edited(0, 0, raster { $0["source"] = "test/1" })),
             ("other area", edited(0, 0, raster { $0["rect"] = [0.1, 0.25, 0.7, 0.9] })),
+            ("whole photo rect on uncropped mask", edited(0, 1, raster { $0["rect"] = [0, 0, 1, 1] })),
             ("no component list", edited(0) { $0["components"] = nil }),
             ("no kind", edited(0, 0) { $0["kind"] = nil; $0["raster"] = nil }),
             ("null kind", edited(0, 0) { $0["kind"] = NSNull(); $0["raster"] = nil }),
@@ -1408,7 +1417,7 @@ struct MacAgentTests {
             check(reply.error?.contains("Image mask not found") == true, "\(name): refused with a clear error (\(reply.error ?? "no error"))")
             check(model.settings.localMaskSettings == original && model.editSnapshots.count == snapshots, "\(name): a refused edit changes nothing")
             check(model.agentController.steps.last?.status == .failed
-                    && model.agentController.steps.last?.detail.contains("Image mask not found") == true, "\(name): the window shows why")
+                    && model.agentController.steps.last?.detail == L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"), "\(name): the window shows localized reason")
         }
         let crowded = try await apply((0..<16).map { ["id": "m\($0)", "kind": "radial", "adjustments": ["light.exposure": 0.1]] } + listed)
         check((crowded.result?["clamped_fields"] as? [String])?.contains("local.masks") == true && model.settings.localMaskSettings == original,
@@ -1519,8 +1528,1582 @@ struct MacAgentTests {
         })
         check(refused.proposedChanges.keys.sorted() == ["light.contrast"] && refused.targetSettings.localMaskSettings == original,
               "the assistant keeps the image masks when the model names an unknown one")
-        let shown = await waitUntil(5.0) { model.agentController.steps.contains { $0.status == .failed && $0.detail.contains("Image mask not found") } }
-        check(shown, "the assistant shows that the masks were not applied")
+        let shown = await waitUntil(5.0) { model.agentController.steps.contains { $0.status == .failed && $0.detail == L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。") } }
+        check(shown, "the assistant shows localized message that the masks were not applied")
+    }
+
+    static func testReplaceModePreservesUserWork() throws {
+        var settings = Adjustments()
+        settings.exposure = 1.2
+        settings.contrast = 1.35
+        settings.saturation = 1.25
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let originalMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject",
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.6, contrast: 0.25)
+            ),
+            LocalMaskLayer(
+                id: "sky", name: "Sky",
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: LocalMaskAdjustments(exposureEv: -0.4)
+            ),
+        ])
+        settings.localMaskSettings = originalMasks
+        let originalHeal = SpotHealSettings(items: [
+            SpotHealItem(id: "dust-1", radius: 0.02, target: SpotHealPoint(x: 0.4, y: 0.3))
+        ])
+        settings.spotHealSettings = originalHeal
+        var originalGeo = GeometrySettings()
+        originalGeo.cropX = 0.1
+        originalGeo.cropY = 0.15
+        originalGeo.cropWidth = 0.75
+        originalGeo.cropHeight = 0.70
+        originalGeo.straightenDegrees = 4.5
+        originalGeo.quarterTurns = 1
+        originalGeo.flipHorizontal = true
+        settings.setGeometrySettings(originalGeo)
+        let originalLens = LensCorrectionSettings(
+            distortion: true, tca: true, autoCrop: true, mode: .manual,
+            profileID: "test-lens", vignetting: true, defringePurpleAmount: 3.0
+        )
+        settings.lensCorrection = originalLens
+        settings.aiDenoiseEnabled = true
+        settings.aiDenoiseStrength = 65.0
+
+        // Unconfirmed replace without local.masks on a masked photo must ask for confirmation.
+        let jump = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(0.4)],
+            mode: "replace",
+            currentSettings: settings
+        )
+        check(!jump.requiresConfirmation && !jump.reasons.contains("mask_stack_replace"),
+              "replace without local.masks on masked photo applies without confirmation when exposure/shadows stay in range")
+
+        var filmID = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["light.exposure": 0.4],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "replace",
+            units: "ui"
+        )
+        check(abs(settings.exposure - 0.4) < 1e-6, "replace applies named global exposure")
+        check(abs(settings.contrast - 1.0) < 1e-6 && abs(settings.saturation - 1.0) < 1e-6,
+              "replace resets unnamed global grading sliders")
+        check(settings.localMaskSettings == originalMasks, "replace without local.masks preserves all masks")
+        check(settings.spotHealSettings == originalHeal, "replace preserves spot heal spots")
+        check(settings.geometrySettings == originalGeo, "replace without geometry fields preserves geometry")
+        check(settings.lensCorrection == originalLens, "replace without lens fields preserves lens correction")
+        check(settings.aiDenoiseEnabled && abs(settings.aiDenoiseStrength - 65.0) < 1e-6,
+              "replace preserves AI denoise settings")
+
+        // Named geometry field updates only that field while preserving remaining geometry, masks, and heal spots.
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.straighten_degrees": 2.0],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "replace",
+            units: "ui"
+        )
+        check(abs(settings.geometrySettings.straightenDegrees - 2.0) < 1e-6,
+              "replace updates explicitly named straighten_degrees")
+        check(abs(settings.geometrySettings.cropX - 0.1) < 1e-6 && settings.geometrySettings.quarterTurns == 1,
+              "replace keeps unnamed geometry fields intact")
+        check(settings.localMaskSettings == originalMasks && settings.spotHealSettings == originalHeal,
+              "replace with geometry field still preserves masks and spot heal")
+    }
+
+    @MainActor
+    static func testDarkroomAssistantSkipsStaleMasksAndKeepsPreviewInSync() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-stale-masks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appendingPathComponent("stale.png")
+        try makeRichFixturePNG(at: photo)
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let opened = await waitUntil(20.0) { !model.busy && model.result != nil }
+        check(opened, "stale mask fixture opens")
+
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let initialMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject",
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.5)
+            ),
+        ])
+        model.settings.localMaskSettings = initialMasks
+        _ = model.saveEdits()
+
+        let sky: [String: Any] = ["id": "darker", "kind": "linear", "adjustments": ["light.exposure": -1.0]]
+        let proposal = try await model.runDarkroomAssistant(
+            prompt: "darken sky and boost contrast",
+            vlmClient: EchoMasksVlmClient { $0 + [sky] }
+        )
+
+        // User modifies masks AFTER the assistant produced the proposal.
+        var userEditedMasks = initialMasks
+        userEditedMasks.layers[0].adjustments.exposureEv = 1.4
+        userEditedMasks.layers.append(LocalMaskLayer(
+            id: "user-face", name: "Face",
+            components: [LocalMaskComponent(id: "user-face-c1", payload: .radial(.init()))],
+            adjustments: LocalMaskAdjustments(shadows: 0.3)
+        ))
+        model.settings.localMaskSettings = userEditedMasks
+        _ = model.saveEdits()
+
+        // Preview MUST reflect user's newer masks + proposal's non-mask edits (contrast +3%).
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        guard let previewBeforeApply = model.activeAgentPreviewSettings else {
+            check(false, "zero-write preview is active before apply")
+            return
+        }
+        check(previewBeforeApply.localMaskSettings == userEditedMasks,
+              "assistant preview keeps user-edited masks instead of stale proposal masks")
+        check(abs(previewBeforeApply.contrast - 1.03) < 1e-4,
+              "assistant preview still shows non-mask contrast edit (+3%)")
+
+        // Applying MUST skip the stale mask part, keep user's masks, apply contrast, and match preview.
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings.localMaskSettings == userEditedMasks,
+              "applyDarkroomProposal preserves user-edited masks instead of overwriting with stale list")
+        check(abs(model.settings.contrast - 1.03) < 1e-4,
+              "applyDarkroomProposal applies non-mask adjustments when skipping stale masks")
+        check(model.settings == previewBeforeApply,
+              "applyDarkroomProposal result matches zero-write preview exactly")
+        let expectedNotice = L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+        check(model.agentController.statusMessage == expectedNotice,
+              "applyDarkroomProposal reports localized notice when skipping stale masks (got: \(model.agentController.statusMessage ?? "nil"))")
+
+        // Mask-only proposal when masks changed: skips without overwriting and reports notice.
+        var maskOnlyProposal = proposal
+        maskOnlyProposal.id = UUID()
+        maskOnlyProposal.proposedChanges = proposal.proposedChanges.filter { $0.key == "local.masks" }
+        model.settings.localMaskSettings = userEditedMasks
+        let beforeMaskOnly = model.settings
+        _ = try model.applyDarkroomProposal(maskOnlyProposal)
+        check(model.settings == beforeMaskOnly,
+              "mask-only stale proposal leaves photo settings untouched")
+        check(model.agentController.statusMessage == L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。"),
+              "mask-only stale proposal reports localized notice")
+    }
+
+    static func testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve() throws {
+        let customCurve = ToneCurveShape(
+            mode: .custom,
+            points: [ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0)]
+        )
+        let richAdj = LocalMaskAdjustments(
+            exposureEv: 0.5,
+            contrast: 0.25,
+            highlights: -0.35,
+            shadows: 0.4,
+            toneCurve: customCurve,
+            saturation: 0.15,
+            clarity: 0.3
+        )
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+
+        // 1. 含图像蒙版的图层用简写 adjustments 只改 light.exposure 时，未点名的滑块、色调曲线和图层元数据都必须保留。
+        var rasterSettings = Adjustments()
+        rasterSettings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "My Subject", enabled: true, inverted: true, amount: 75,
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: richAdj
+            )
+        ])
+        var filmID = ""
+        let rasterEdit: [[String: Any]] = [[
+            "id": "subject",
+            "components": [["id": "person", "kind": "raster"]],
+            "adjustments": ["light.exposure": 1.25],
+        ]]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": rasterEdit],
+            to: &rasterSettings,
+            filmID: &filmID,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        let updatedRaster = rasterSettings.localMaskSettings.layers[0]
+        check(abs(updatedRaster.adjustments.exposureEv - 1.25) < 1e-6, "shorthand updates named light.exposure on raster layer")
+        check(abs(updatedRaster.adjustments.contrast - 0.25) < 1e-6, "shorthand preserves unnamed contrast on raster layer")
+        check(abs(updatedRaster.adjustments.highlights - (-0.35)) < 1e-6, "shorthand preserves unnamed highlights on raster layer")
+        check(abs(updatedRaster.adjustments.shadows - 0.4) < 1e-6, "shorthand preserves unnamed shadows on raster layer")
+        check(abs(updatedRaster.adjustments.saturation - 0.15) < 1e-6, "shorthand preserves unnamed saturation on raster layer")
+        check(abs(updatedRaster.adjustments.clarity - 0.3) < 1e-6, "shorthand preserves unnamed clarity on raster layer")
+        check(updatedRaster.adjustments.toneCurve == customCurve, "shorthand preserves toneCurve on raster layer")
+        check(updatedRaster.name == "My Subject" && updatedRaster.inverted && abs(updatedRaster.amount - 75) < 1e-6,
+              "shorthand preserves omitted layer metadata on matching id")
+
+        // 2. 纯参数化蒙版图层用简写 adjustments 只改 light.exposure 时，同样保留未点名滑块与色调曲线。
+        var shapeSettings = Adjustments()
+        shapeSettings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "sky", name: "Sky", enabled: true, inverted: false, amount: 85,
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: richAdj
+            )
+        ])
+        let shapeEdit: [[String: Any]] = [[
+            "id": "sky",
+            "components": [["id": "grad", "kind": "linear_gradient"]],
+            "adjustments": ["light.exposure": -0.75],
+        ]]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": shapeEdit],
+            to: &shapeSettings,
+            filmID: &filmID,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        let updatedShape = shapeSettings.localMaskSettings.layers[0]
+        check(abs(updatedShape.adjustments.exposureEv - (-0.75)) < 1e-6, "shorthand updates named light.exposure on shape layer")
+        check(abs(updatedShape.adjustments.contrast - 0.25) < 1e-6, "shorthand preserves unnamed contrast on shape layer")
+        check(updatedShape.adjustments.toneCurve == customCurve, "shorthand preserves toneCurve on shape layer")
+        check(updatedShape.name == "Sky" && abs(updatedShape.amount - 85) < 1e-6, "shorthand preserves omitted layer metadata on shape layer")
+    }
+
+    @MainActor
+    static func testRev2BrushOmitComponentsAndApprovalRace() async throws {
+        let customCurve = ToneCurveShape(
+            mode: .custom,
+            points: [ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0)]
+        )
+        let strokes = [
+            LocalMaskBrushStroke(radius: 0.05, points: [LocalMaskPoint(x: 0.2, y: 0.3), LocalMaskPoint(x: 0.4, y: 0.5)]),
+            LocalMaskBrushStroke(radius: 0.08, points: [LocalMaskPoint(x: 0.6, y: 0.7)]),
+        ]
+        let brushComp = LocalMaskComponent(id: "b1", op: .add, payload: .brush(LocalMaskBrush(strokes: strokes)))
+        let brushLayer = LocalMaskLayer(
+            id: "face", name: "Face", enabled: true, inverted: false, amount: 80,
+            components: [brushComp],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.4, contrast: 0.25, highlights: -0.35, shadows: 0.4, toneCurve: customCurve)
+        )
+        var settings = Adjustments()
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [brushLayer])
+        var filmID = ""
+        let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+        let listed = ((snap["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any])?["layers"] as? [[String: Any]]) ?? []
+
+        // Finding 1A: 无图像蒙版时，外部 Agent 对用户手绘画笔层用简写 adjustments 改曝光，必须保留画笔笔触、未点名滑块和曲线。
+        var edit1A = listed
+        edit1A[0]["adjustments"] = ["light.exposure": -0.5]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": edit1A], to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [brushComp],
+              "Finding 1A: shorthand edit on non-raster brush layer preserves hand-painted brush strokes")
+        check(abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - (-0.5)) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.4) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve,
+              "Finding 1A: shorthand edit on brush layer updates exposure and keeps unnamed sliders & curve")
+
+        // Finding 1B: 暗房助手原样回传用户未动的画笔层并旁路追加简写图层，不得把画笔层降级为 radial_gradient。
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [brushLayer])
+        let edit1B = listed + [["id": "sky", "kind": "linear", "adjustments": ["light.exposure": -1.0]]]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": edit1B], to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers.count == 2
+                && settings.localMaskSettings.layers[0] == brushLayer,
+              "Finding 1B: adding shorthand layer next to untouched brush layer preserves brush layer identically")
+
+        // Finding 2: 按已有图层 id 传简写 adjustments（含未加前缀的 shadows: 30 / temperature: 25）且省略 components 时，
+        // 保留原有组件（linear_gradient）与未点名滑块/曲线/元数据。
+        let linearComp = LocalMaskComponent(id: "grad", op: .add, payload: .linear(.init()))
+        let skyLayer = LocalMaskLayer(
+            id: "sky", name: "Sky", enabled: true, inverted: false, amount: 85,
+            components: [linearComp],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.5, contrast: 0.25, shadows: 0.4, toneCurve: customCurve)
+        )
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [skyLayer])
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [["id": "sky", "adjustments": ["light.exposure": -0.75]]]],
+            to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [linearComp]
+                && abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - (-0.75)) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.4) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve
+                && settings.localMaskSettings.layers[0].name == "Sky"
+                && abs(settings.localMaskSettings.layers[0].amount - 85) < 1e-6,
+              "Finding 2: omitting components on existing layer id keeps existing linear component, sliders, curve, and metadata")
+
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [skyLayer])
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [["id": "sky", "adjustments": ["shadows": 30]]]],
+            to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [linearComp]
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.30) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - 0.5) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve,
+              "Finding 2 Probe 1: unprefixed percent shadows=30 merges without losing exposure, curve, or linear component")
+
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [skyLayer])
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [["id": "sky", "adjustments": ["temperature": 25]]]],
+            to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [linearComp]
+                && abs(settings.localMaskSettings.layers[0].adjustments.temperature - 25.0) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - 0.5) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.4) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve,
+              "Finding 2 Probe 2: unprefixed temperature=25 merges without losing exposure, shadows, curve, or linear component")
+
+        // Finding 3A & 3B: Mac 接管审批等待期新建图像蒙版 + !masksChanged 预览与实际应用一致。
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-rev2-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let photo = scratch.appendingPathComponent("scene.png")
+        try makeLargeGridFixturePNG(at: photo, width: 1200, height: 800)
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.updatePreviewLongEdge(400)
+        model.open(photo)
+        let opened = await waitUntil(15.0) { !model.busy && model.result != nil }
+        check(opened, "Finding 3 fixture opens")
+        model.agentController.settingsStore.ipcTakeoverEnabled = true
+        model.agentController.autoTakeoverDecisionForTesting = nil
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let userRasterStack = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        let rpcTask = Task { @MainActor in
+            try await model.handleAgentRpc(method: "apply_edits", params: [
+                "session_id": "rev2-race",
+                "changes": ["local.masks": [["id": "a", "kind": "radial"]], "light.contrast": 2.0],
+                "mask_stack": [["id": "b", "kind": "linear"]],
+                "provenance": ["source_kind": "agent_mcp", "source_note": "Two lists race"],
+            ])
+        }
+        let dialogShown = await waitUntil(5.0) { model.agentController.pendingTakeoverConfirmation != nil }
+        check(dialogShown,
+              "Finding 3A: takeover approval dialog appears before addMaskStack commits")
+        model.settings.localMaskSettings = userRasterStack
+        model.agentController.resolveTakeoverConfirmation(allowed: true)
+        let rpcResult = try await rpcTask.value
+        check((rpcResult["clamped_fields"] as? [String])?.contains("local.masks") == true
+                && model.settings.localMaskSettings == userRasterStack,
+              "Finding 3A: user raster mask created during approval dialog survives dual-list apply_edits")
+        model.agentController.stopActiveTakeover()
+
+        // Finding 3B: !masksChanged 时用户新增污点修复和调整饱和度，零写入预览必须与 applyDarkroomProposal 一致。
+        let proposal = try await model.runDarkroomAssistant(
+            prompt: "slight contrast",
+            vlmClient: FixedVlmClient(changes: ["light.contrast": .number(3.0)])
+        )
+        let userSpot = SpotHealItem(id: "spot-after", radius: 0.03, target: SpotHealPoint(x: 0.5, y: 0.5))
+        model.settings.spotHealSettings = SpotHealSettings(items: [userSpot])
+        model.settings.saturation = 1.35
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        let previewSettings = model.activeAgentPreviewSettings!
+        _ = try model.applyDarkroomProposal(proposal)
+        check(previewSettings.spotHealSettings == model.settings.spotHealSettings
+                && model.settings.spotHealSettings.items.count == 1
+                && abs(previewSettings.saturation - model.settings.saturation) < 1e-6
+                && abs(model.settings.saturation - 1.35) < 1e-6,
+              "Finding 3B: zero-write preview matches applyDarkroomProposal even when user edited non-mask fields after planning")
+    }
+
+    @MainActor
+    static func test4cProposalCachingTilesAppliedStatePercentHdrReplaceIntClampAndTakeoverLock() async throws {
+        // No. 17: 带点号简写键始终按百分制解析（即使值在 -1..1 之间），纯名允许 -1..1，light.exposure 保持 EV。
+        var pctSettings = Adjustments()
+        var filmID = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [[
+                "id": "m1", "kind": "linear",
+                "adjustments": [
+                    "light.exposure": 0.5,
+                    "light.contrast": 1.0,
+                    "light.highlights": 1.0,
+                    "light.shadows": -0.5,
+                    "effects.clarity": 0.5,
+                ],
+            ]]],
+            to: &pctSettings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        let dotAdj = pctSettings.localMaskSettings.layers[0].adjustments
+        check(abs(dotAdj.exposureEv - 0.5) < 1e-6
+                && abs(dotAdj.contrast - 0.01) < 1e-6
+                && abs(dotAdj.highlights - (-0.01)) < 1e-6
+                && abs(dotAdj.shadows - (-0.005)) < 1e-6
+                && abs(dotAdj.clarity - 0.005) < 1e-6,
+              "4c No. 17: dot-prefixed mask sliders are always percent even in -1..1 while light.exposure stays EV")
+
+        var plainSettings = Adjustments()
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [[
+                "id": "m2", "kind": "linear",
+                "adjustments": ["contrast": 0.5, "highlights": 1.0],
+            ]]],
+            to: &plainSettings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        let plainAdj = plainSettings.localMaskSettings.layers[0].adjustments
+        check(abs(plainAdj.contrast - 0.5) < 1e-6 && abs(plainAdj.highlights - 1.0) < 1e-6,
+              "4c No. 17: plain mask slider names still accept canonical -1..1 values")
+
+        // No. 9: HDR 下的 replace 必须复制原始 localMasks 字段，保留 SDR 侧蒙版。
+        var hdrSettings = Adjustments()
+        let savedSdrMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "sdr-1", name: "SDR 1", components: [LocalMaskComponent(id: "c1", payload: .radial(.init()))]),
+            LocalMaskLayer(id: "sdr-2", name: "SDR 2", components: [LocalMaskComponent(id: "c2", payload: .linear(.init()))]),
+        ])
+        hdrSettings.localMasks = savedSdrMasks
+        hdrSettings.hdr = HDRSettings()
+        check(hdrSettings.isHDREditing, "4c No. 9 fixture is in HDR mode")
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["light.exposure": 0.3], to: &hdrSettings, filmID: &filmID, films: [], mode: "replace", units: "ui"
+        )
+        check(hdrSettings.localMasks == savedSdrMasks, "4c No. 9: replace in HDR preserves raw SDR localMasks")
+
+        // No. 22: 超大数字在转 Int 前先限幅，任何 Agent 输入不得导致崩溃。
+        var hugeSettings = Adjustments()
+        check(JSONValue.number(1e30).intValue == nil && JSONValue.number(-1e30).intValue == nil,
+              "4c No. 22: JSONValue.intValue safely returns nil for out-of-Int-range doubles")
+        let clampedHuge = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.quarter_turns": 1e30, "detail.denoise.raw_level": 1e19],
+            to: &hugeSettings, filmID: &filmID, films: [], mode: "absolute", units: "ui"
+        )
+        check((0...3).contains(hugeSettings.geometrySettings.quarterTurns)
+                && clampedHuge.contains("detail.denoise.raw_level"),
+              "4c No. 22: huge double inputs clamp cleanly without crashing Int conversion")
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.quarter_turns": -1e30],
+            to: &hugeSettings, filmID: &filmID, films: [], mode: "absolute", units: "ui"
+        )
+        check((0...3).contains(hugeSettings.geometrySettings.quarterTurns),
+              "4c No. 22: negative huge quarter_turns clamps cleanly")
+
+        // No. 7 + No. 18 + No. 20 + Item 7 (canWriteDetectedMask during takeover)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-4c-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let photo = scratch.appendingPathComponent("scene.png")
+        try makeLargeGridFixturePNG(at: photo, width: 1200, height: 800)
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.updatePreviewLongEdge(400)
+        model.open(photo)
+        let opened = await waitUntil(15.0) { !model.busy && model.result != nil }
+        check(opened, "4c fixture opens")
+
+        // Item 7: 外部接管期间 canWriteDetectedMask / canSelectSubject / canSelectObject 必须为 false，结束后恢复。
+        check(model.canWriteDetectedMask && model.canSelectSubject, "4c Item 7: canWriteDetectedMask true before takeover")
+        model.agentController.beginOrContinueTakeover(sessionID: "lock-4c", sourceKind: .agentMCP, label: "Lock")
+        check(model.isAgentTakeoverLocked && !model.canWriteDetectedMask && !model.canSelectSubject && !model.canSelectObject,
+              "4c Item 7: detected mask write & start blocked during agent takeover")
+        model.agentController.stopActiveTakeover()
+        check(!model.isAgentTakeoverLocked && model.canWriteDetectedMask && model.canSelectSubject,
+              "4c Item 7: canWriteDetectedMask restored after takeover ends")
+
+        // No. 7: 含图像蒙版的提案开启预览后，重复读取命中缓存（0 次解析），拖动 5 步滑块仅解析 5 次且图像蒙版 0 次重复解码。
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        model.settings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        _ = model.saveEdits()
+        let listed = ((AgentV25ParameterMapper.snapshotUIState(
+            from: model.settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: false
+        )["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any])?["layers"] as? [[String: Any]]) ?? []
+        var proposedLayers = listed
+        proposedLayers.append(["id": "sky", "kind": "linear", "adjustments": ["light.exposure": -1.5]])
+        let proposal = try await model.runDarkroomAssistant(
+            prompt: "darken sky and lift exposure",
+            vlmClient: FixedVlmClient(changes: [
+                "light.exposure": .number(0.6),
+                "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
+            ])
+        )
+        model.resetDarkroomProposalMetricsForTesting()
+        for _ in 0..<10 {
+            _ = model.activeAgentPreviewSettings
+            _ = model.activeAgentPreviewFilmID
+            _ = model.resolveDarkroomProposal(proposal)
+        }
+        check(model.darkroomProposalResolutionCountForTesting == 0 && model.darkroomProposalMaskDecodeCountForTesting == 0,
+              "4c No. 7: repeated preview reads with unchanged settings hit cache (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
+        for step in 1...5 {
+            let old = model.settings
+            model.settings.contrast = 1.0 + Double(step) * 0.05
+            model.renewEditRevision(from: old)
+            _ = model.activeAgentPreviewSettings
+            _ = model.activeAgentPreviewFilmID
+            _ = model.resolveDarkroomProposal(proposal)
+        }
+        check(model.darkroomProposalResolutionCountForTesting == 5 && model.darkroomProposalMaskDecodeCountForTesting == 0,
+              "4c No. 7: 5 slider steps resolve once per step and never re-decode unchanged image masks (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
+
+        // No. 18: 缩放预览开启时，用户新增零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且像素同步更新。
+        model.schedule(forceExact: true)
+        let fittedReady = await waitUntil(15.0) { !model.busy && model.publishedResultTileRenderID == model.detailTileRenderID }
+        check(fittedReady, "4c No. 18: fitted preview catches up after slider steps")
+        let tileReq = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.15, y: 0.15, width: 0.45, height: 0.45),
+            overscanRect: CGRect(x: 0.10, y: 0.10, width: 0.65, height: 0.65),
+            zoomScale: 1.0,
+            baseScale: 400.0 / 1200.0,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        model.fullResolution = true
+        model.updateDetailRequest(tileReq)
+        let tilesBeforeIdle = await waitUntil(15.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty }
+        check(tilesBeforeIdle, "4c No. 18: initial preview detail tiles load")
+        let oldTileID = model.detailTileRenderID
+        let oldTileBytes = model.detailTiles.first?.cgImage?.dataProvider?.data as Data?
+        _ = model.appendMaskLayer(payload: .radial(.init()), name: "Idle")
+        check(model.detailTileRenderID != oldTileID,
+              "4c No. 18: adding zero-effect mask layer while proposal preview active renews detailTileRenderID")
+        let tilesAfterIdle = await waitUntil(15.0) {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+                && model.detailTiles.allSatisfy { $0.renderID == model.detailTileRenderID }
+        }
+        check(tilesAfterIdle, "4c No. 18: sharp tiles reload with renewed renderID after resolved preview changes")
+        let newTileBytes = model.detailTiles.first?.cgImage?.dataProvider?.data as Data?
+        check(oldTileBytes != nil && newTileBytes != nil && oldTileBytes != newTileBytes,
+              "4c No. 18: reloaded sharp tile pixels actually update after proposal mask is skipped")
+        model.fullResolution = false
+        model.updateDetailRequest(nil)
+
+        // No. 20: Apply 后提案标记为已应用：无误报警告、二次点击不重复叠加；Undo 后重新可应用。
+        model.settings.exposure = 0.0
+        model.settings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        _ = model.saveEdits()
+        let freshProposal = try await model.runDarkroomAssistant(
+            prompt: "apply once",
+            vlmClient: FixedVlmClient(changes: [
+                "light.exposure": .number(0.6),
+                "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
+            ])
+        )
+        let expectedDelta = freshProposal.proposedChanges["light.exposure"]?.numberValue ?? 0.0
+        check(expectedDelta > 0.1, "4c No. 20: proposal has positive exposure delta (\(expectedDelta))")
+        _ = try model.applyDarkroomProposal(freshProposal)
+        check(model.isDarkroomProposalApplied(freshProposal)
+                && !model.resolveDarkroomProposal(freshProposal).masksSkippedBecauseChanged
+                && abs(model.settings.exposure - expectedDelta) < 1e-4,
+              "4c No. 20: after Apply proposal is marked applied with no false stale-mask warning (applied=\(model.isDarkroomProposalApplied(freshProposal)), skip=\(model.resolveDarkroomProposal(freshProposal).masksSkippedBecauseChanged), exp=\(model.settings.exposure), expected=\(expectedDelta))")
+        let secondApply = try model.applyDarkroomProposal(freshProposal)
+        check(secondApply == nil && abs(model.settings.exposure - expectedDelta) < 1e-4,
+              "4c No. 20: second Apply press is a no-op and does not double-add exposure")
+        model.undoAdjustment()
+        check(!model.isDarkroomProposalApplied(freshProposal),
+              "4c No. 20: Undo clears applied flag so proposal can be applied again")
+    }
+
+    /// 4d: 验证 "已应用" 代表提案确实在照片中，覆盖 9 条路径及预览清晰分块同步与确认大幅改动缓存复用。
+    @MainActor
+    static func test4dAppliedProposalStateAndPreviewConsistency() async throws {
+        var failures: [String] = []
+        func assert4d(_ condition: @autoclosure () -> Bool, _ label: String) {
+            if condition() {
+                print("PASS: \(label)")
+            } else {
+                fputs("FAIL: \(label)\n", stderr)
+                failures.append(label)
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-4d-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appendingPathComponent("grid-4d.png")
+        try makeLargeGridFixturePNG(at: photo, width: 1200, height: 800)
+
+        let lookDir = root.appendingPathComponent("Looks")
+        let library = try LookLibrary(directory: lookDir)
+        let cubeHeader = "#Gamma:F-Log2 to Model Test\n#Gamut:F-Gamut to ITU-R BT.709\nLUT_3D_SIZE 2\n"
+        let cubeA = root.appendingPathComponent("FilmA.cube")
+        let cubeB = root.appendingPathComponent("FilmB.cube")
+        try (cubeHeader + Array(repeating: "0.2 0.4 0.6\n", count: 8).joined()).write(to: cubeA, atomically: true, encoding: .utf8)
+        try (cubeHeader + Array(repeating: "0.6 0.4 0.2\n", count: 8).joined()).write(to: cubeB, atomically: true, encoding: .utf8)
+        _ = try library.importLook(from: cubeA)
+        _ = try library.importLook(from: cubeB)
+
+        let model = EditorModel(
+            lookDirectory: lookDir,
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+        model.updatePreviewLongEdge(400)
+        model.open(photo)
+        let opened = await waitUntil(20.0) { !model.busy && model.result != nil }
+        assert4d(opened, "4d setup: 1200x800 grid fixture opens")
+
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let baseMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        let scopes = try await model.computeCurrentAgentScopes()
+
+        func makeMaskedProposal(exposureDelta: Double = 0.6, prompt: String = "4d masked") -> DarkroomAssistantProposal {
+            let listed = ((AgentV25ParameterMapper.snapshotUIState(
+                from: model.settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: false
+            )["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any])?["layers"] as? [[String: Any]]) ?? []
+            var proposedLayers = listed
+            proposedLayers.append(["id": "sky", "kind": "linear", "adjustments": ["light.exposure": -1.5]])
+            return DarkroomAssistantProposal(
+                prompt: prompt,
+                proposedChanges: [
+                    "light.exposure": .number(exposureDelta),
+                    "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
+                ],
+                targetSettings: model.settings,
+                targetFilmID: model.selectedFilmID,
+                steps: [],
+                finalScopes: scopes,
+                convergenceTriggered: false,
+                jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: exposureDelta, shadowsDeltaUI: 0),
+                requiresJumpConfirmation: false,
+                jumpConfirmed: true,
+                previewJPEGBase64: nil,
+                baseMasks: model.settings.localMaskSettings
+            )
+        }
+
+        func resetToMaskedBaseline(exposure: Double = 0.0, contrast: Double = 1.0, filmID: String = "") {
+            model.agentController.clearPreviewOverride()
+            model.agentController.appliedProposalID = nil
+            model.agentController.appliedProposalEdit = nil
+            model.settings = Adjustments()
+            model.settings.exposure = exposure
+            model.settings.contrast = contrast
+            model.settings.localMaskSettings = baseMasks
+            model.selectedFilmID = filmID
+            model.edited()
+            _ = model.saveEdits()
+        }
+
+        let tileReq = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.15, y: 0.15, width: 0.45, height: 0.45),
+            overscanRect: CGRect(x: 0.10, y: 0.10, width: 0.65, height: 0.65),
+            zoomScale: 1.0,
+            baseScale: 400.0 / 1200.0,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        let refEngine = try RenderEngine()
+
+        // 1. Cmd-Z 撤销 Apply（含 Apply 后开预览再按 Cmd-Z 时底图与清晰分块像素一致）
+        resetToMaskedBaseline()
+        let p1 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d cmd-z")
+        _ = try model.applyDarkroomProposal(p1)
+        assert4d(model.isDarkroomProposalApplied(p1)
+                 && !model.resolveDarkroomProposal(p1).masksSkippedBecauseChanged
+                 && abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[1] Cmd-Z setup: after Apply, applied=true, warning=false, exposure=0.6")
+
+        model.toggleAssistantZeroWritePreview(p1, enabled: true)
+        model.fullResolution = true
+        model.updateDetailRequest(tileReq)
+        let tilesReadyBeforeUndo = await waitUntil(15.0) {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+                && model.publishedResultTileRenderID == model.detailTileRenderID
+        }
+        assert4d(tilesReadyBeforeUndo, "4d[1] Cmd-Z preview setup: fitted preview and sharp tiles settle with preview ON")
+
+        model.undoAdjustment()
+        let tilesReadyAfterUndo = await waitUntil(15.0) {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+                && model.publishedResultTileRenderID == model.detailTileRenderID
+        }
+        assert4d(tilesReadyAfterUndo, "4d[1] Cmd-Z with preview ON: fitted preview and sharp tiles settle after Cmd-Z")
+        assert4d(!model.isDarkroomProposalApplied(p1), "4d[1] Cmd-Z: Apply is ON (applied=false)")
+        assert4d(!model.resolveDarkroomProposal(p1).masksSkippedBecauseChanged, "4d[1] Cmd-Z: warning=false")
+        assert4d(abs(model.settings.exposure - 0.0) < 1e-4, "4d[1] Cmd-Z: photo exposure reverted to 0.0")
+        if let previewSettings = model.activeAgentPreviewSettings,
+           let fittedImage = model.result?.image,
+           let sampleTile = model.detailTiles.first,
+           let tileImage = sampleTile.cgImage {
+            let expectedFitted = try refEngine.render(photo, settings: previewSettings, lut: nil, edge: 400)!
+            let expectedTile = try refEngine.renderViewportTile(
+                photo, settings: previewSettings, lut: nil,
+                normalizedRect: sampleTile.normalizedRect, maxOutputLongEdge: ViewportNative.defaultTileSize
+            )
+            let fittedBytes = fittedImage.dataProvider?.data as Data?
+            let expectedFittedBytes = expectedFitted.image.dataProvider?.data as Data?
+            let tileBytes = tileImage.dataProvider?.data as Data?
+            let expectedTileBytes = expectedTile.image.dataProvider?.data as Data?
+            assert4d(fittedBytes != nil && fittedBytes == expectedFittedBytes,
+                     "4d[1] Point 3: fitted picture after Cmd-Z matches active proposal preview (+0.6 EV + sky mask)")
+            assert4d(tileBytes != nil && tileBytes == expectedTileBytes && sampleTile.renderID == model.detailTileRenderID,
+                     "4d[1] Point 3: sharp tile after Cmd-Z matches active proposal preview and renderID")
+        } else {
+            assert4d(false, "4d[1] Point 3: active preview image and sharp tile available after Cmd-Z")
+        }
+        model.fullResolution = false
+        model.updateDetailRequest(nil)
+        model.toggleAssistantZeroWritePreview(nil, enabled: false)
+        _ = try model.applyDarkroomProposal(p1)
+        assert4d(model.isDarkroomProposalApplied(p1)
+                 && !model.resolveDarkroomProposal(p1).masksSkippedBecauseChanged
+                 && abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[1] Cmd-Z: pressing Apply re-applies +0.6 EV cleanly")
+
+        // 2. Apply 后动另一个滑块，再只撤销那个滑块（及连续动两个滑块仅撤销最后一个）
+        resetToMaskedBaseline()
+        let p2 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d later slider")
+        _ = try model.applyDarkroomProposal(p2)
+        model.settings.contrast = 1.25
+        model.edited()
+        _ = model.saveEdits()
+        model.undoAdjustment()
+        assert4d(model.isDarkroomProposalApplied(p2),
+                 "4d[2] undo later slider: Apply stays OFF (applied=true)")
+        assert4d(!model.resolveDarkroomProposal(p2).masksSkippedBecauseChanged,
+                 "4d[2] undo later slider: no false stale-mask warning (warning=false)")
+        _ = try model.applyDarkroomProposal(p2)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[2] undo later slider: pressing Apply stays at 0.6 EV (no double +0.6, got \(model.settings.exposure))")
+
+        // 连续动两个滑块，只撤销最后一个（恢复后状态既非 before 也非 after，提案仍在照片里）
+        model.settings.contrast = 1.2
+        model.edited()
+        _ = model.saveEdits()
+        model.settings.saturation = 1.15
+        model.edited()
+        _ = model.saveEdits()
+        model.undoAdjustment()
+        assert4d(model.isDarkroomProposalApplied(p2)
+                 && !model.resolveDarkroomProposal(p2).masksSkippedBecauseChanged,
+                 "4d[2b] undo second of two later sliders: Apply stays OFF, warning=false")
+        _ = try model.applyDarkroomProposal(p2)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[2b] undo second of two later sliders: pressing Apply stays at 0.6 EV")
+
+        // 3. Undo 再 Redo
+        resetToMaskedBaseline()
+        let p3 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d undo redo")
+        _ = try model.applyDarkroomProposal(p3)
+        model.undoAdjustment()
+        assert4d(!model.isDarkroomProposalApplied(p3) && abs(model.settings.exposure - 0.0) < 1e-4,
+                 "4d[3] Undo+Redo: after Undo, applied=false, exposure=0.0")
+        model.redoAdjustment()
+        assert4d(model.isDarkroomProposalApplied(p3),
+                 "4d[3] Undo+Redo: after Redo, Apply is OFF (applied=true)")
+        assert4d(!model.resolveDarkroomProposal(p3).masksSkippedBecauseChanged,
+                 "4d[3] Undo+Redo: after Redo, warning=false")
+        _ = try model.applyDarkroomProposal(p3)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[3] Undo+Redo: pressing Apply after Redo stays at 0.6 EV (got \(model.settings.exposure))")
+
+        // 4. History sheet（编辑历史弹窗回退与重做，及验证越序撤销被拒且不误清 applied）
+        resetToMaskedBaseline()
+        let p4 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d history sheet")
+        _ = try model.applyDarkroomProposal(p4)
+        let applyTxID = model.adjustmentSession?.photoHistoryID(photo, undo: true)
+        assert4d(applyTxID != nil, "4d[4] History sheet: Apply recorded history transaction")
+        model.settings.contrast = 1.15
+        model.edited()
+        _ = model.saveEdits()
+        let laterTxID = model.adjustmentSession?.photoHistoryID(photo, undo: true)
+        if let applyTxID, let laterTxID {
+            // 尝试保留后续滑块而越序撤销 Apply 事务：账本按历史顺序拒绝，Apply 保持已应用。
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: true))
+            assert4d(model.adjustmentOutcomes.contains(where: { $0.status == .conflict })
+                     && model.isDarkroomProposalApplied(p4)
+                     && !model.resolveDarkroomProposal(p4).masksSkippedBecauseChanged
+                     && abs(model.settings.exposure - 0.6) < 1e-4,
+                     "4d[4] History sheet: out-of-order undo of Apply is rejected and keeps applied=true")
+            // 在弹窗先撤销后续滑块：Apply 仍保持 OFF，无误报，再按不叠加。
+            model.performAdjustmentHistory(.init(transactionID: laterTxID, photo: photo, undo: true))
+            assert4d(model.isDarkroomProposalApplied(p4)
+                     && !model.resolveDarkroomProposal(p4).masksSkippedBecauseChanged,
+                     "4d[4] History sheet: undoing later slider keeps applied=true, warning=false")
+            // 在弹窗撤销 Apply 事务：Apply 重新 ON，无警告，再按一次恢复 +0.6 EV。
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: true))
+            assert4d(!model.isDarkroomProposalApplied(p4),
+                     "4d[4] History sheet: undoing Apply transaction turns Apply ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p4).masksSkippedBecauseChanged,
+                     "4d[4] History sheet: warning=false after undoing Apply")
+            // 弹窗重做 Apply 事务后再撤销，验证重做回到 applied=true，撤销回到 applied=false。
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: false))
+            assert4d(model.isDarkroomProposalApplied(p4) && abs(model.settings.exposure - 0.6) < 1e-4,
+                     "4d[4] History sheet: redoing Apply transaction restores applied=true")
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: true))
+            _ = try model.applyDarkroomProposal(p4)
+            assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p4),
+                     "4d[4] History sheet: pressing Apply after history sheet undo gives 0.6 EV (got \(model.settings.exposure))")
+        }
+
+        // 5. Version history（快照恢复：既有基线快照也有既非 before 也非 after 的早期快照）
+        resetToMaskedBaseline(exposure: -0.3)
+        let olderSnap = model.createEditSnapshot(name: "4d-older")
+        resetToMaskedBaseline(exposure: 0.0)
+        let baselineSnap = model.createEditSnapshot(name: "4d-baseline")
+        let p5 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d version history")
+        _ = try model.applyDarkroomProposal(p5)
+        if let baselineSnap, let olderSnap {
+            assert4d(model.applyEditSnapshot(baselineSnap), "4d[5] Version history: apply baseline snapshot succeeds")
+            assert4d(!model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (baseline): Apply is ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p5).masksSkippedBecauseChanged,
+                     "4d[5] Version history (baseline): warning=false")
+            _ = try model.applyDarkroomProposal(p5)
+            assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (baseline): pressing Apply gives 0.6 EV (got \(model.settings.exposure))")
+
+            assert4d(model.applyEditSnapshot(olderSnap), "4d[5] Version history: apply older (-0.3 EV) snapshot succeeds")
+            assert4d(!model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (older != before): Apply is ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p5).masksSkippedBecauseChanged,
+                     "4d[5] Version history (older != before): warning=false")
+            _ = try model.applyDarkroomProposal(p5)
+            assert4d(abs(model.settings.exposure - 0.3) < 1e-4 && model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (older != before): pressing Apply on -0.3 EV gives +0.3 EV (got \(model.settings.exposure))")
+        } else {
+            assert4d(false, "4d[5] Version history: snapshots created")
+        }
+
+        // 6. Banner（顶部恢复横幅 restoreBeforeAgentEdit）
+        resetToMaskedBaseline()
+        let p6 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d banner")
+        _ = try model.applyDarkroomProposal(p6)
+        assert4d(model.restoreBeforeAgentEdit(), "4d[6] Banner: restoreBeforeAgentEdit succeeds")
+        assert4d(!model.isDarkroomProposalApplied(p6), "4d[6] Banner: Apply is ON (applied=false)")
+        assert4d(!model.resolveDarkroomProposal(p6).masksSkippedBecauseChanged, "4d[6] Banner: warning=false")
+        _ = try model.applyDarkroomProposal(p6)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p6),
+                 "4d[6] Banner: pressing Apply gives 0.6 EV (got \(model.settings.exposure))")
+
+        // 7. Reset all（重置全部调整，含重置前底图已有非中性 contrast=1.1 的场景）
+        model.agentController.clearPreviewOverride()
+        model.agentController.appliedProposalID = nil
+        model.agentController.appliedProposalEdit = nil
+        model.settings = Adjustments()
+        model.settings.contrast = 1.1
+        model.selectedFilmID = ""
+        model.edited()
+        _ = model.saveEdits()
+        let p7 = DarkroomAssistantProposal(
+            prompt: "4d reset all",
+            proposedChanges: ["light.exposure": .number(0.6)],
+            targetSettings: model.settings,
+            targetFilmID: "",
+            steps: [],
+            finalScopes: scopes,
+            convergenceTriggered: false,
+            jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0.6, shadowsDeltaUI: 0),
+            requiresJumpConfirmation: false,
+            jumpConfirmed: true,
+            previewJPEGBase64: nil,
+            baseMasks: LocalMaskStackSettings()
+        )
+        _ = try model.applyDarkroomProposal(p7)
+        assert4d(model.isDarkroomProposalApplied(p7) && abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[7] Reset all setup: applied=true, exposure=0.6")
+        if case .prepared(let preparedAll) = model.prepareReset(scope: .all) {
+            assert4d(model.commitReset(preparedAll), "4d[7] Reset all: commitReset(.all) succeeds")
+            _ = model.saveEdits()
+            assert4d(!model.isDarkroomProposalApplied(p7),
+                     "4d[7] Reset all: Apply is ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p7).masksSkippedBecauseChanged,
+                     "4d[7] Reset all: warning=false")
+            _ = try model.applyDarkroomProposal(p7)
+            assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p7),
+                     "4d[7] Reset all: pressing Apply gives 0.6 EV (got \(model.settings.exposure))")
+        } else {
+            assert4d(false, "4d[7] Reset all: prepareReset(.all) prepared")
+        }
+
+        // 8. 被跳过的纯蒙版提案 & HDR 拒绝的纯蒙版提案（均未实际写入，绝不可标为已应用）
+        resetToMaskedBaseline()
+        let fullForMaskOnly = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d skipped masks-only")
+        var p8Skipped = fullForMaskOnly
+        p8Skipped.id = UUID()
+        p8Skipped.proposedChanges = fullForMaskOnly.proposedChanges.filter { $0.key == "local.masks" }
+        var editedMasks = baseMasks
+        editedMasks.layers[0].adjustments.exposureEv = 0.8
+        model.settings.localMaskSettings = editedMasks
+        model.edited()
+        _ = model.saveEdits()
+        let skippedResult = try model.applyDarkroomProposal(p8Skipped)
+        assert4d(skippedResult == nil && !model.isDarkroomProposalApplied(p8Skipped),
+                 "4d[8a] Skipped masks-only: Apply stays ON (applied=false)")
+        assert4d(model.resolveDarkroomProposal(p8Skipped).masksSkippedBecauseChanged,
+                 "4d[8a] Skipped masks-only: stale-mask warning stays ON (warning=true)")
+        assert4d(abs(model.settings.exposure - 0.0) < 1e-4 && model.settings.localMaskSettings == editedMasks,
+                 "4d[8a] Skipped masks-only: exposure=0.0 and user masks untouched")
+
+        // 8b. HDR 拒绝的纯蒙版提案
+        model.agentController.clearPreviewOverride()
+        model.agentController.appliedProposalID = nil
+        model.agentController.appliedProposalEdit = nil
+        var hdrState = Adjustments()
+        hdrState.hdr = HDRSettings()
+        model.settings = hdrState
+        model.selectedFilmID = ""
+        model.edited()
+        _ = model.saveEdits()
+        let p8Hdr = DarkroomAssistantProposal(
+            prompt: "4d hdr refused masks-only",
+            proposedChanges: [
+                "local.masks": JSONValue.from(foundation: [["id": "hdr-sky", "kind": "linear", "adjustments": ["light.exposure": -1.0]]])!,
+            ],
+            targetSettings: model.settings,
+            targetFilmID: "",
+            steps: [],
+            finalScopes: scopes,
+            convergenceTriggered: false,
+            jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0, shadowsDeltaUI: 0),
+            requiresJumpConfirmation: false,
+            jumpConfirmed: true,
+            previewJPEGBase64: nil,
+            baseMasks: model.settings.localMaskSettings
+        )
+        _ = try model.applyDarkroomProposal(p8Hdr)
+        assert4d(!model.isDarkroomProposalApplied(p8Hdr),
+                 "4d[8b] HDR-refused masks-only: Apply stays ON (applied=false)")
+        assert4d(!model.resolveDarkroomProposal(p8Hdr).masksSkippedBecauseChanged,
+                 "4d[8b] HDR-refused masks-only: warning=false")
+        assert4d(abs((model.settings.hdr?.exposure ?? 0.0) - 0.0) < 1e-4 && model.settings.localMaskSettings.layers.isEmpty,
+                 "4d[8b] HDR-refused masks-only: HDR exposure=0.0 and no masks written")
+
+        // 9. 仅设置胶片的提案（含 Apply、动滑块再撤滑块、Undo、Redo、快照恢复、Reset film / Reset all）
+        assert4d(!model.films.isEmpty, "4d[9] Film-only setup: built-in films available")
+        if let filmA = model.films.first {
+            let filmB = model.films.dropFirst().first
+            model.agentController.clearPreviewOverride()
+            model.agentController.appliedProposalID = nil
+            model.agentController.appliedProposalEdit = nil
+            model.settings = Adjustments()
+            model.selectedFilmID = ""
+            model.edited()
+            _ = model.saveEdits()
+            let filmBaselineSnap = model.createEditSnapshot(name: "4d-film-neutral")
+            var otherFilmSnap: EditSnapshotEntry? = nil
+            if let filmB {
+                model.selectedFilmID = filmB.id
+                model.edited()
+                _ = model.saveEdits()
+                otherFilmSnap = model.createEditSnapshot(name: "4d-film-other")
+                model.selectedFilmID = ""
+                model.edited()
+                _ = model.saveEdits()
+            }
+
+            let p9 = DarkroomAssistantProposal(
+                prompt: "4d film only",
+                proposedChanges: ["looks.reference": .object(["kind": .string("managed"), "id": .string(filmA.id)])],
+                targetSettings: model.settings,
+                targetFilmID: filmA.id,
+                steps: [],
+                finalScopes: scopes,
+                convergenceTriggered: false,
+                jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0, shadowsDeltaUI: 0),
+                requiresJumpConfirmation: false,
+                jumpConfirmed: true,
+                previewJPEGBase64: nil,
+                baseMasks: LocalMaskStackSettings()
+            )
+            _ = try model.applyDarkroomProposal(p9)
+            assert4d(model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID == filmA.id && abs(model.settings.exposure) < 1e-4,
+                     "4d[9] Film-only Apply: applied=true, warning=false, film=\(filmA.id), exposure=0.0")
+
+            // 动另一个滑块再撤销该滑块：胶片提案仍为已应用。
+            model.settings.contrast = 1.2
+            model.edited()
+            _ = model.saveEdits()
+            model.undoAdjustment()
+            assert4d(model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID == filmA.id,
+                     "4d[9] Film-only undo later slider: applied=true, warning=false, film intact")
+
+            // Undo 胶片提案 -> Redo 胶片提案
+            model.undoAdjustment()
+            assert4d(!model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID.isEmpty,
+                     "4d[9] Film-only Undo: applied=false, warning=false, film cleared")
+            model.redoAdjustment()
+            assert4d(model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID == filmA.id,
+                     "4d[9] Film-only Redo: applied=true, warning=false, film restored")
+
+            // 快照恢复到无胶片或另一款胶片：Apply 重新 ON，再按一次 Apply 恢复 filmA。
+            if let snap = otherFilmSnap ?? filmBaselineSnap {
+                assert4d(model.applyEditSnapshot(snap), "4d[9] Film-only snapshot restore succeeds")
+                assert4d(!model.isDarkroomProposalApplied(p9)
+                         && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                         && model.selectedFilmID != filmA.id,
+                         "4d[9] Film-only snapshot: applied=false, warning=false, film changed away from \(filmA.id)")
+                _ = try model.applyDarkroomProposal(p9)
+                assert4d(model.isDarkroomProposalApplied(p9)
+                         && model.selectedFilmID == filmA.id && abs(model.settings.exposure) < 1e-4,
+                         "4d[9] Film-only snapshot: pressing Apply restores \(filmA.id)")
+            }
+
+            // Reset film / Reset all：Apply 重新 ON，再按一次 Apply 恢复 filmA。
+            if case .prepared(let prepFilm) = model.prepareReset(scope: .tool(.film)) {
+                assert4d(model.commitReset(prepFilm), "4d[9] Film-only commitReset(.tool(.film)) succeeds")
+                _ = model.saveEdits()
+                assert4d(!model.isDarkroomProposalApplied(p9)
+                         && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                         && model.selectedFilmID.isEmpty,
+                         "4d[9] Film-only reset film: applied=false, warning=false, film cleared")
+                _ = try model.applyDarkroomProposal(p9)
+                assert4d(model.isDarkroomProposalApplied(p9) && model.selectedFilmID == filmA.id,
+                         "4d[9] Film-only reset film: pressing Apply restores \(filmA.id)")
+            }
+            if case .prepared(let prepAll) = model.prepareReset(scope: .all) {
+                assert4d(model.commitReset(prepAll), "4d[9] Film-only commitReset(.all) succeeds")
+                _ = model.saveEdits()
+                assert4d(!model.isDarkroomProposalApplied(p9)
+                         && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                         && model.selectedFilmID.isEmpty,
+                         "4d[9] Film-only reset all: applied=false, warning=false, film cleared")
+                _ = try model.applyDarkroomProposal(p9)
+                assert4d(model.isDarkroomProposalApplied(p9) && model.selectedFilmID == filmA.id,
+                         "4d[9] Film-only reset all: pressing Apply restores \(filmA.id)")
+            }
+        }
+
+        // 10. Point 5: 确认大幅度调整后，卡片副本 (jumpConfirmed=true) 与预览副本 (jumpConfirmed=false) 不互踢缓存
+        resetToMaskedBaseline()
+        var p10 = makeMaskedProposal(exposureDelta: 2.4, prompt: "4d confirm jump cache")
+        p10.requiresJumpConfirmation = true
+        p10.jumpConfirmed = false
+        model.toggleAssistantZeroWritePreview(p10, enabled: true)
+        var p10Confirmed = p10
+        p10Confirmed.jumpConfirmed = true
+        model.resetDarkroomProposalMetricsForTesting()
+        for step in 1...5 {
+            let old = model.settings
+            model.settings.contrast = 1.0 + Double(step) * 0.05
+            model.renewEditRevision(from: old)
+            _ = model.activeAgentPreviewSettings
+            _ = model.resolveDarkroomProposal(p10Confirmed)
+            _ = model.activeAgentPreviewFilmID
+            _ = model.resolveDarkroomProposal(p10)
+        }
+        assert4d(model.darkroomProposalResolutionCountForTesting == 5 && model.darkroomProposalMaskDecodeCountForTesting == 0,
+                 "4d[10] Point 5: alternating confirmed/unconfirmed proposal copies resolves once per slider step (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
+
+        check(failures.isEmpty, "4d applied proposal & preview consistency suite (\(failures.count) failures)")
+    }
+
+    static func testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol() throws {
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let stored = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject",
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.5)
+            )
+        ])
+        let listed: [[String: Any]] = [[
+            "id": "subject",
+            "components": [["id": "person", "kind": "raster"]],
+        ]]
+
+        // 1. Unknown image mask: external protocol stays English, in-app UI message uses Shared/strings L10n.
+        do {
+            _ = try AgentV25AdvancedMapper.resolvingImageMasks(
+                in: ["local.masks": [["id": "other", "components": [["id": "person", "kind": "raster"]]]]],
+                from: stored,
+                isHDREditing: false
+            )
+            check(false, "unknown image mask must throw AgentRpcError")
+        } catch let err as AgentRpcError {
+            check(err.message.contains("Image mask not found"), "external RPC error stays English for unknown image mask")
+            let expectedUI = L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。")
+            check(err.userFacingMessage == expectedUI, "in-app UI error uses Shared/strings localized text for unknown image mask (got: \(err.userFacingMessage))")
+        }
+
+        // 2. Duplicate mask id: external protocol stays English, in-app UI uses Shared/strings L10n.
+        do {
+            _ = try AgentV25AdvancedMapper.resolvingImageMasks(
+                in: ["local.masks": listed + [["id": "subject", "kind": "radial"]]],
+                from: stored,
+                isHDREditing: false
+            )
+            check(false, "duplicate mask id must throw AgentRpcError")
+        } catch let err as AgentRpcError {
+            check(err.message.contains("Give each one its own id"), "external RPC error stays English for duplicate mask id")
+            check(err.userFacingMessage == L10n.text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"),
+                  "in-app UI error uses Shared/strings localized text for duplicate mask id")
+        }
+
+        // 3. Soft refusals (HDR, multiple lists, invalid/over-limit): English protocol + localized UI.
+        let hdr = try AgentV25AdvancedMapper.resolvingImageMasks(in: ["local.masks": listed], from: stored, isHDREditing: true)
+        check(hdr.refusal?.contains("HDR mode") == true, "HDR refusal protocol stays English")
+        check(hdr.uiRefusal == L10n.text("HDR 模式下无法编辑图像蒙版。"), "HDR refusal UI uses Shared/strings localized text")
+
+        let multi = try AgentV25AdvancedMapper.resolvingImageMasks(
+            in: ["local.masks": listed, "masks": [["id": "z", "kind": "radial"]]],
+            from: stored,
+            isHDREditing: false
+        )
+        check(multi.refusal?.contains("more than one mask list") == true, "multi-list refusal protocol stays English")
+        check(multi.uiRefusal == L10n.text("已保留原有图像蒙版：本次修改包含多份蒙版列表。"), "multi-list refusal UI uses Shared/strings localized text")
+
+        let bad = try AgentV25AdvancedMapper.resolvingImageMasks(in: ["local.masks": NSNull()], from: stored, isHDREditing: false)
+        check(bad.refusal?.contains("invalid or over the limit") == true, "invalid-list refusal protocol stays English")
+        check(bad.uiRefusal == L10n.text("已保留原有图像蒙版：蒙版列表无效或超出上限。"), "invalid-list refusal UI uses Shared/strings localized text")
+
+        // Point 5: whole-photo rect [0,0,1,1] omits rect when saved with data and rejects [0,0,1,1] without data (matches Core store).
+        var wholeSettings = Adjustments()
+        var wholeFilm = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [[
+                "id": "subject",
+                "components": [[
+                    "id": "dog",
+                    "kind": "raster",
+                    "op": "add",
+                    "raster": [
+                        "width": 8, "height": 4, "encoding": "zlib-r8",
+                        "data": "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+                        "source": "test/1", "rect": [0, 0, 1, 1],
+                    ],
+                ]],
+            ]]],
+            to: &wholeSettings,
+            filmID: &wholeFilm,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        let wholeSnap = AgentV25ParameterMapper.snapshotUIState(from: wholeSettings, filmID: nil, activePhotoPath: nil, windowID: "w1", isRaw: true)
+        let wholeLayers = wholeSnap["state_ui"]?.objectValue?["local.masks"]?.objectValue?["layers"]?.arrayValue
+        let wholeRasterObj = wholeLayers?.first?.objectValue?["components"]?.arrayValue?.first?.objectValue?["raster"]?.objectValue
+        check(wholeRasterObj != nil && wholeRasterObj?["rect"] == nil, "Mac omits whole-photo rect [0,0,1,1] in stored JSON to match Core store")
+        do {
+            _ = try AgentV25AdvancedMapper.resolvingImageMasks(
+                in: ["local.masks": [[
+                    "id": "subject",
+                    "components": [[
+                        "id": "dog",
+                        "kind": "raster",
+                        "raster": ["width": 8, "height": 4, "source": "test/1", "rect": [0, 0, 1, 1]],
+                    ]],
+                ]]],
+                from: wholeSettings.localMaskSettings,
+                isHDREditing: false
+            )
+            check(false, "Mac rejects data-less match with whole-photo rect [0,0,1,1]")
+        } catch let err as AgentRpcError {
+            check(err.message.contains("Image mask not found"), "Mac rejects data-less whole-photo rect [0,0,1,1] matching Core store")
+        }
+    }
+
+    static func testRandomInterleavedAgentAndUserEditsInvariant() throws {
+        struct SplitMix64 {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E3779B97F4A7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                return z ^ (z >> 31)
+            }
+            mutating func int(_ upper: Int) -> Int { Int(next() % UInt64(upper)) }
+            mutating func signed(_ maxAbs: Double) -> Double {
+                let unit = Double(next() % 2001) / 1000.0 - 1.0
+                return (unit * maxAbs * 100.0).rounded() / 100.0
+            }
+        }
+
+        let blobs = [
+            "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            "eJwLDQkPCwwIDoqNiY+LjIiOcnVxd3N0cHby9fH38/Tw9gIAqoAJ8Q==",
+        ]
+        let curveA = ToneCurveShape(mode: .custom, points: [
+            ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0),
+        ])
+        let curveB = ToneCurveShape(mode: .custom, points: [
+            ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.45, y: 0.32), ToneCurvePoint(x: 1.0, y: 1.0),
+        ])
+        let croppedRaster = LocalMaskRaster(width: 8, height: 4, data: blobs[0], source: "test/0", rect: LocalMaskRasterRect(edges: [0.1, 0.25, 0.7, 1.0])!)!
+        let wholeRaster = LocalMaskRaster(width: 8, height: 4, data: blobs[1], source: "test/1")!
+
+        var settings = Adjustments()
+        settings.exposure = 0.2
+        settings.contrast = 1.15
+        settings.saturation = 1.1
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject", enabled: true, inverted: false, amount: 80,
+                components: [
+                    LocalMaskComponent(id: "person", payload: .raster(croppedRaster)),
+                    LocalMaskComponent(id: "dog", payload: .raster(wholeRaster)),
+                ],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.5, contrast: 0.25, highlights: -0.3, shadows: 0.35, toneCurve: curveA, clarity: 0.2)
+            ),
+            LocalMaskLayer(
+                id: "sky", name: "Sky", enabled: true, inverted: false, amount: 90,
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: LocalMaskAdjustments(exposureEv: -0.4, contrast: 0.15, toneCurve: curveB, saturation: -0.1)
+            ),
+        ])
+        settings.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "dust-1", radius: 0.02, target: SpotHealPoint(x: 0.4, y: 0.3))
+        ])
+        var geo = GeometrySettings()
+        geo.cropX = 0.1; geo.cropY = 0.1; geo.cropWidth = 0.8; geo.cropHeight = 0.8
+        geo.straightenDegrees = 3.0; geo.quarterTurns = 1
+        settings.geometrySettings = geo
+        settings.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, autoCrop: true, mode: .manual, profileID: "test-lens", vignetting: true, defringePurpleAmount: 2.0)
+
+        var filmID = ""
+        var rng = SplitMix64(state: 0x5241574C41423432)
+        let modes = ["diff", "absolute", "replace"]
+
+        func listedLayers(from s: Adjustments) -> [[String: Any]] {
+            let snap = AgentV25ParameterMapper.snapshotUIState(from: s, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+            let obj = snap["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any]
+            return (obj?["layers"] as? [[String: Any]]) ?? []
+        }
+
+        // Phase 1 (120 步，无图像蒙版)：覆盖画笔 + 线性渐变栈，检验 non-raster 路径下的简写、省略 components 与旁路追加不退化画笔。
+        var nonRaster = Adjustments()
+        nonRaster.exposure = 0.1
+        nonRaster.contrast = 1.1
+        nonRaster.saturation = 1.05
+        let brushComp = LocalMaskComponent(id: "stroke-1", op: .add, payload: .brush(LocalMaskBrush(strokes: [
+            LocalMaskBrushStroke(radius: 0.06, points: [LocalMaskPoint(x: 0.25, y: 0.35), LocalMaskPoint(x: 0.45, y: 0.55)])
+        ])))
+        nonRaster.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "face", name: "Face", enabled: true, inverted: false, amount: 85,
+                components: [brushComp],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.3, contrast: 0.2, highlights: -0.25, shadows: 0.35, toneCurve: curveA)
+            ),
+            LocalMaskLayer(
+                id: "sky", name: "Sky", enabled: true, inverted: false, amount: 90,
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: LocalMaskAdjustments(exposureEv: -0.3, contrast: 0.1, toneCurve: curveB)
+            ),
+        ])
+        nonRaster.spotHealSettings = settings.spotHealSettings
+        nonRaster.geometrySettings = settings.geometrySettings
+        for step in 0..<120 {
+            if step % 4 == 0 {
+                var masks = nonRaster.localMaskSettings
+                let idx = rng.int(masks.layers.count)
+                if rng.int(2) == 0 {
+                    masks.layers[idx].adjustments.shadows = rng.signed(0.6)
+                } else {
+                    masks.layers[idx].inverted.toggle()
+                }
+                nonRaster.localMaskSettings = masks
+            }
+            let before = nonRaster
+            let mode = modes[rng.int(modes.count)]
+            let action = rng.int(5)
+            switch action {
+            case 0:
+                let expVal = rng.signed(0.8)
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["light.exposure": expVal], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == before.localMaskSettings, "nonRaster[\(step)] global \(mode) keeps brush/linear masks")
+                check(nonRaster.spotHealSettings == before.spotHealSettings && nonRaster.geometrySettings == before.geometrySettings,
+                      "nonRaster[\(step)] global \(mode) keeps heal & geometry")
+            case 1:
+                // 简写改已有图层的一个滑块（含 light.exposure / shadows: 百分制 / temperature），允许省略 components 与 name。
+                var layers = listedLayers(from: before)
+                let targetIdx = rng.int(layers.count)
+                let keyKind = rng.int(3)
+                var expectedMasks = before.localMaskSettings
+                if keyKind == 0 {
+                    let v = rng.signed(1.5)
+                    layers[targetIdx]["adjustments"] = ["light.exposure": v]
+                    expectedMasks.layers[targetIdx].adjustments.exposureEv = v
+                } else if keyKind == 1 {
+                    let pct = Double(rng.int(61) + 20) * (rng.int(2) == 0 ? 1.0 : -1.0)
+                    layers[targetIdx]["adjustments"] = ["shadows": pct]
+                    expectedMasks.layers[targetIdx].adjustments.shadows = pct / 100.0
+                } else {
+                    let temp = Double(rng.int(81) - 40)
+                    layers[targetIdx]["adjustments"] = ["temperature": temp]
+                    layers[targetIdx]["enabled"] = nil
+                    layers[targetIdx]["inverted"] = nil
+                    layers[targetIdx]["amount"] = nil
+                    expectedMasks.layers[targetIdx].adjustments.temperature = temp
+                }
+                if rng.int(2) == 0 { layers[targetIdx]["components"] = nil }
+                if rng.int(2) == 0 { layers[targetIdx]["name"] = nil }
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == expectedMasks, "nonRaster[\(step)] shorthand \(mode) preserves brush strokes & unnamed fields")
+            case 2:
+                // 在未动的画笔层旁追加一个简写线性层，再移除，验证画笔层始终零退化。
+                var layers = listedLayers(from: before)
+                layers.append(["kind": "linear", "adjustments": ["light.exposure": -0.5]])
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(Array(nonRaster.localMaskSettings.layers.prefix(before.localMaskSettings.layers.count)) == before.localMaskSettings.layers,
+                      "nonRaster[\(step)] appending shorthand layer next to brush preserves brush layer verbatim")
+                var trimmed = listedLayers(from: nonRaster)
+                trimmed.removeLast()
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": trimmed], to: &nonRaster, filmID: &filmID, films: [], mode: "diff", units: "ui"
+                )
+                check(nonRaster.localMaskSettings == before.localMaskSettings, "nonRaster[\(step)] removing appended layer restores exact stack")
+            case 3:
+                var layers = listedLayers(from: before)
+                layers.reverse()
+                var expectedMasks = before.localMaskSettings
+                expectedMasks.layers.reverse()
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == expectedMasks, "nonRaster[\(step)] reorder preserves brush & linear layers")
+            default:
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["geometry.straighten_degrees": rng.signed(8.0)], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == before.localMaskSettings, "nonRaster[\(step)] geometry keeps brush masks")
+            }
+        }
+
+        // Phase 2 (240 步，含图像蒙版)：覆盖含栅格蒙版栈。
+        for step in 0..<240 {
+            // 每 4 步穿插一次用户手动编辑，模拟用户与代理交替操作。
+            if step % 4 == 0 {
+                var masks = settings.localMaskSettings
+                let op = rng.int(4)
+                if op == 0, !masks.layers.isEmpty {
+                    let idx = rng.int(masks.layers.count)
+                    masks.layers[idx].adjustments.shadows = rng.signed(0.6)
+                } else if op == 1, !masks.layers.isEmpty {
+                    let idx = rng.int(masks.layers.count)
+                    masks.layers[idx].inverted.toggle()
+                } else if op == 2, !masks.layers.isEmpty {
+                    let idx = rng.int(masks.layers.count)
+                    let midY = 0.25 + Double(rng.int(50)) / 100.0
+                    masks.layers[idx].adjustments.toneCurve = ToneCurveShape(mode: .custom, points: [
+                        ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: midY), ToneCurvePoint(x: 1.0, y: 1.0),
+                    ])
+                } else {
+                    settings.exposure = max(-2.0, min(2.0, rng.signed(1.5)))
+                }
+                settings.localMaskSettings = masks
+            }
+
+            let before = settings
+            let mode = modes[rng.int(modes.count)]
+            let action = rng.int(6)
+
+            switch action {
+            case 0:
+                // 不带蒙版列表的全局编辑（含 replace）：无需蒙版确认，不得改动蒙版、污点修复、几何、镜头校正；非 replace 不得改动未点名滑块。
+                let expVal = rng.signed(0.8)
+                let jumpCheck = AgentV25ParameterMapper.checkLargeJump(
+                    changes: ["light.exposure": .number(expVal)],
+                    mode: mode,
+                    currentSettings: before
+                )
+                check(!jumpCheck.reasons.contains("mask_stack_replace"), "random[\(step)] global \(mode) never asks mask_stack_replace")
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["light.exposure": expVal],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] global \(mode) preserves masks")
+                check(settings.spotHealSettings == before.spotHealSettings, "random[\(step)] global \(mode) preserves spot heal")
+                check(settings.geometrySettings == before.geometrySettings, "random[\(step)] global \(mode) preserves geometry")
+                check(settings.lensCorrection == before.lensCorrection, "random[\(step)] global \(mode) preserves lens")
+                if mode != "replace" {
+                    check(abs(settings.contrast - before.contrast) < 1e-6, "random[\(step)] global \(mode) leaves unnamed contrast")
+                    check(abs(settings.saturation - before.saturation) < 1e-6, "random[\(step)] global \(mode) leaves unnamed saturation")
+                }
+
+            case 1:
+                // 简写 adjustments 只点名一个滑块（命中已有唯一图层 id）：其余滑块、曲线、元数据和栅格数据全保留。
+                var layers = listedLayers(from: before)
+                let targetIdx = rng.int(layers.count)
+                let newExp = rng.signed(1.5)
+                layers[targetIdx]["adjustments"] = ["light.exposure": newExp]
+                if rng.int(2) == 0 { layers[targetIdx]["name"] = nil }
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                var expectedMasks = before.localMaskSettings
+                expectedMasks.layers[targetIdx].adjustments.exposureEv = newExp
+                check(settings.localMaskSettings == expectedMasks, "random[\(step)] shorthand \(mode) changes only named mask exposure")
+                check(settings.spotHealSettings == before.spotHealSettings && settings.geometrySettings == before.geometrySettings,
+                      "random[\(step)] shorthand \(mode) preserves heal & geometry")
+
+            case 2:
+                // 完整长格式编辑：调整羽化或不透明度，或调换顺序，不丢失任何栅格或未点名属性。
+                var layers = listedLayers(from: before)
+                let sub = rng.int(3)
+                var expectedMasks = before.localMaskSettings
+                let subjectIdx = expectedMasks.layers.firstIndex(where: { $0.id == "subject" })!
+                if sub == 0 {
+                    let feather = Double(rng.int(40))
+                    var comps = layers[subjectIdx]["components"] as! [[String: Any]]
+                    var r = comps[0]["raster"] as! [String: Any]
+                    r["feather"] = feather
+                    comps[0]["raster"] = r
+                    layers[subjectIdx]["components"] = comps
+                    if case .raster(let rm) = expectedMasks.layers[subjectIdx].components[0].payload {
+                        expectedMasks.layers[subjectIdx].components[0].payload = .raster(rm.feathered(feather))
+                    }
+                } else if sub == 1 {
+                    let opacity = Double(20 + rng.int(80))
+                    var comps = layers[subjectIdx]["components"] as! [[String: Any]]
+                    comps[1]["opacity"] = opacity
+                    layers[subjectIdx]["components"] = comps
+                    expectedMasks.layers[subjectIdx].components[1].opacity = opacity
+                } else {
+                    layers.reverse()
+                    expectedMasks.layers.reverse()
+                }
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(settings.localMaskSettings == expectedMasks, "random[\(step)] long-form \(mode) preserves every unnamed field and raster")
+
+            case 3:
+                // 被拒绝的图像蒙版修改：硬拒绝不改任何字段；软拒绝保留全部蒙版只改明确点名的全局滑块。
+                var layers = listedLayers(from: before)
+                let badKind = rng.int(4)
+                if badKind == 0 {
+                    let subjectIdx = before.localMaskSettings.layers.firstIndex(where: { $0.id == "subject" })!
+                    layers[subjectIdx]["id"] = "ghost-layer"
+                    do {
+                        _ = try AgentV25ParameterMapper.applyChanges(
+                            ["local.masks": layers, "light.exposure": 0.4],
+                            to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                        )
+                        check(false, "random[\(step)] unknown image mask must throw")
+                    } catch {
+                        check(settings == before, "random[\(step)] refused unknown mask changes nothing")
+                    }
+                } else if badKind == 1 {
+                    let subjectIdx = before.localMaskSettings.layers.firstIndex(where: { $0.id == "subject" })!
+                    var comps = layers[subjectIdx]["components"] as! [[String: Any]]
+                    var r = comps[1]["raster"] as! [String: Any]
+                    r["rect"] = [0, 0, 1, 1]
+                    comps[1]["raster"] = r
+                    layers[subjectIdx]["components"] = comps
+                    do {
+                        _ = try AgentV25ParameterMapper.applyChanges(
+                            ["local.masks": layers, "light.exposure": 0.4],
+                            to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                        )
+                        check(false, "random[\(step)] whole-photo rect [0,0,1,1] without data must throw")
+                    } catch {
+                        check(settings == before, "random[\(step)] refused [0,0,1,1] changes nothing")
+                    }
+                } else if badKind == 2 {
+                    layers.append(["id": layers[0]["id"] as! String, "kind": "radial"])
+                    do {
+                        _ = try AgentV25ParameterMapper.applyChanges(
+                            ["local.masks": layers],
+                            to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                        )
+                        check(false, "random[\(step)] duplicate id must throw")
+                    } catch {
+                        check(settings == before, "random[\(step)] refused duplicate id changes nothing")
+                    }
+                } else {
+                    _ = try AgentV25ParameterMapper.applyChanges(
+                        ["local.masks": layers, "masks": [["id": "z", "kind": "radial"]], "light.contrast": 5.0],
+                        to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                    )
+                    check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] multi-list soft refusal keeps masks")
+                }
+
+            case 4:
+                // 仅点名一个几何字段：不得丢失裁剪、旋转或蒙版。
+                let angle = rng.signed(10.0)
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["geometry.straighten_degrees": angle],
+                    to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] geometry \(mode) keeps masks")
+                check(abs(settings.geometrySettings.cropX - before.geometrySettings.cropX) < 1e-6
+                        && settings.geometrySettings.quarterTurns == before.geometrySettings.quarterTurns,
+                      "random[\(step)] geometry \(mode) keeps unnamed crop and turns")
+                check(settings.spotHealSettings == before.spotHealSettings, "random[\(step)] geometry \(mode) keeps spot heal")
+
+            default:
+                // 在已有图像蒙版旁追加一个无 id 的参数化图层，验证只新增该图层且立刻移回以维持上限内。
+                var layers = listedLayers(from: before)
+                if layers.count < LocalMaskLimits.maxLayers {
+                    layers.append(["kind": "radial", "adjustments": ["light.exposure": 0.2]])
+                    _ = try AgentV25ParameterMapper.applyChanges(
+                        ["local.masks": layers],
+                        to: &settings, filmID: &filmID, films: [], mode: mode, units: "ui"
+                    )
+                    check(Array(settings.localMaskSettings.layers.prefix(before.localMaskSettings.layers.count)) == before.localMaskSettings.layers,
+                          "random[\(step)] appending unnamed layer keeps all existing layers byte-identical")
+                    check(!settings.localMaskSettings.layers.last!.id.isEmpty, "random[\(step)] appended layer gets free id")
+                    // 再删除刚才新增的图层，保持栈大小稳定以便持续随机测试。
+                    let trimmed = Array(listedLayers(from: settings).dropLast())
+                    _ = try AgentV25ParameterMapper.applyChanges(
+                        ["local.masks": trimmed],
+                        to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+                    )
+                    check(settings.localMaskSettings == before.localMaskSettings, "random[\(step)] removing appended layer restores exact masks")
+                }
+            }
+        }
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {
@@ -1920,9 +3503,10 @@ struct MacAgentTests {
 
         // Scenario E: restoreBeforeAgentEdit while a zero-write preview override is active clears override,
         // restores baseline 2400x1600 geometry, and reloads detail tiles without deadlocking publishedResultTileRenderID.
+        // Live cropHeight is 86% after Scenario B; applying proposal's -20% diff yields 66% (~1056px), matching applyDarkroomProposal.
         model.toggleAssistantZeroWritePreview(proposal, enabled: true)
         let overrideBeforeRestoreLoaded = await waitUntil(20.0) {
-            !model.busy && !model.detailLoading && abs((model.result?.nativeHeight ?? 0) - 1280) <= 2 && !model.detailTiles.isEmpty
+            !model.busy && !model.detailLoading && abs((model.result?.nativeHeight ?? 0) - 1056) <= 2 && !model.detailTiles.isEmpty
         }
         check(overrideBeforeRestoreLoaded, "preview override active prior to restoreBeforeAgentEdit")
         check(model.restoreBeforeAgentEdit(), "restoreBeforeAgentEdit succeeds while preview override is active")

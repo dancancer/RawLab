@@ -89,6 +89,9 @@ public:
     QUrl licenseDirectory() const;
     QVariantList devices() const;
     QString selectedDevice() const { return deviceId_; }
+    std::optional<QString> knownSelectedDevice() const {
+        return deviceKnown_ ? std::optional<QString>(deviceId_) : std::nullopt;
+    }
     bool canSelectDevice() const noexcept;
 
     bool supportsPhoto() const noexcept;
@@ -132,6 +135,7 @@ public:
 
 signals:
     void changed();
+    void deviceSelected();
 
 private:
     // 决定 AI 结果能否复用的输入，与 Mac 的 AIWorkIdentity 对应。其余调整只复用结果，不重新处理。
@@ -190,6 +194,7 @@ private:
     AiCapability capability_;
     ModelSnapshot model_;
     QString deviceId_;
+    bool deviceKnown_ = false;
     bool probeRequested_ = false;
     uint64_t probeId_ = 0u;
     CancelFlag modelCancel_;

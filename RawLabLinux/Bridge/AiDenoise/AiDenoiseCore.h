@@ -73,5 +73,7 @@ std::shared_ptr<AiDenoiseCore> makeNativeAiDenoiseCore();
 // 每次渲染前都要调用，否则复用的会话会沿用上一张照片的 AI 开关。
 sony2fuji_status configureAiSession(sony2fuji_session* session, const AiSessionConfig& config);
 QString aiSessionError(const sony2fuji_session* session, sony2fuji_status status);
+// 选定的 AI 显卡是否已不可用（空串表示自动选择，不视为缺失）。
+bool isAiDeviceMissing(const std::string& deviceId);
 
 }  // namespace rawlab

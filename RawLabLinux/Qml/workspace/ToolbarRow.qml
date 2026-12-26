@@ -124,9 +124,9 @@ Rectangle {
                     objectName: "undoToolbarButton"
                     iconKind: "Undo"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto && root.controller.canUndo && !root.takeoverLocked
-                    tooltipText: root.controller.undoActionText + " (Ctrl+Z)"
-                    onClicked: root.controller.undo()
+                    enabled: root.controller.hasPhoto && root.controller.localTools.object.canUndoStep && !root.takeoverLocked
+                    tooltipText: root.controller.localTools.object.undoStepText + " (Ctrl+Z)"
+                    onClicked: root.controller.localTools.object.undoStep()
                 }
 
                 ToolbarIconButton {

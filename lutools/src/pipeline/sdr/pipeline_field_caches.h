@@ -51,6 +51,7 @@ struct PipelineFieldCaches {
     uint64_t basicToneFieldBuildCount = 0;
     LocalMaskPreparedCache localMaskCache{};
     uint64_t lastSourceIdentityKey = 0;
+    uint64_t lastPhotoIdentityKey = 0;
     ClarityField clarityField{};
     DehazeAnalysis dehazeAnalysis{};
     WaveletRenderCache waveletCache{};

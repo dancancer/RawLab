@@ -1429,10 +1429,17 @@ class AgentCommands(unittest.TestCase):
             lambda layers: layers[0]["components"][0]["raster"].update(width=299),
             lambda layers: layers[0]["components"][0]["raster"].update(source="apple-vision/subject/2"),
             lambda layers: layers[0]["components"][1]["raster"].update(rect=[0.125, 0.25, 0.75, 0.875]),
+            lambda layers: layers[0]["components"][0]["raster"].update(rect=[0, 0, 1, 1]),
             lambda layers: layers[0]["components"][0]["raster"].update(rect=[0.125, 0.25, 0.75, 1.0]),
             lambda layers: layers[0].pop("components"),
         ):
             sync(edited(change), "Image mask not found")
+        # 全图范围 [0,0,1,1] 连同 data 一起写入时按核心规范省略 rect；无 data 匹配时与上文一致拒绝 [0,0,1,1]。
+        with_whole_rect = json.loads(json.dumps(full))
+        with_whole_rect["layers"][0]["components"][0]["raster"]["rect"] = [0, 0, 1, 1]
+        saved_whole = sync(with_whole_rect)
+        self.assertNotIn("rect", rasters(saved_whole)[("subject", "person")])
+        self.assertEqual(rasters(saved_whole), expected)
         sync(edited(lambda layers: layers[0]["components"][0]["raster"].update(data="")), "raster")
 
         saved = sync(edited(lambda layers: layers[1].update(components=[])))

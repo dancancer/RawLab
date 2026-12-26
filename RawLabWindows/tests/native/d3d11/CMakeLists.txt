@@ -53,7 +53,7 @@ add_library(d3d11_test_backend STATIC
     "${core}/src/domain/effects/photo_sharpen_v2.cpp" "${core}/src/domain/effects/photo_defringe.cpp"
     "${core}/src/domain/effects/photo_film_optics.cpp" "${core}/src/pipeline/sdr/analog_registry.cpp"
     "${core}/src/pipeline/sdr/analog_loader.cpp"
-    "${core}/src/domain/effects/photo_local_masks.cpp" "${core}/src/domain/effects/photo_spot_heal.cpp"
+    "${core}/src/domain/effects/photo_local_masks.cpp" "${core}/src/domain/effects/photo_local_masks_brush_cache.cpp" "${core}/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp" "${core}/src/domain/effects/photo_spot_heal.cpp"
     "${core}/src/domain/geometry/photo_geometry.cpp" "${core}/src/base/cpu_executor.cpp"
     "${core}/src/backends/cpu_hwy/simd_hwy.cpp"
     "${core}/src/domain/color/dcp_look.cpp" "${core}/src/base/pinned_source_file.cpp"
@@ -72,6 +72,8 @@ add_executable(d3d11_shader_tests "${core}/tests/d3d11_shader_tests.cpp")
 target_link_libraries(d3d11_shader_tests PRIVATE d3d11_test_backend)
 add_executable(d3d11_reuse_tests reuse_tests.cpp)
 target_link_libraries(d3d11_reuse_tests PRIVATE d3d11_test_backend)
+add_executable(d3d11_brush_prefix_tests brush_prefix_tests.cpp)
+target_link_libraries(d3d11_brush_prefix_tests PRIVATE d3d11_test_backend)
 add_test(NAME d3d11_recovery_warp COMMAND d3d11_trio_tests recovery)
 add_test(NAME d3d11_filter_recovery_warp COMMAND d3d11_trio_tests filter-recovery)
 add_test(NAME d3d11_first_render_error_warp COMMAND d3d11_trio_tests first-render-error)
@@ -82,3 +84,4 @@ add_test(NAME d3d11_shader_layout COMMAND d3d11_shader_tests)
 # 与 lutools 的 d3d11_shader 是同一个测试源码，沿用其 120 s 上限（见 lutools/CMakeLists.txt）。
 set_tests_properties(d3d11_shader_layout PROPERTIES TIMEOUT 120)
 add_test(NAME d3d11_reuse_warp COMMAND d3d11_reuse_tests)
+add_test(NAME d3d11_brush_prefix_warp COMMAND d3d11_brush_prefix_tests)

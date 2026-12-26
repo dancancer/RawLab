@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 
@@ -123,6 +124,14 @@ QString aiSessionError(const sony2fuji_session* session, sony2fuji_status status
     const QString detail = session != nullptr
         ? QString::fromUtf8(sony2fuji_session_get_ai_error(session)) : QString();
     return detail.isEmpty() ? QString::fromUtf8(sony2fuji_status_message(status)) : detail;
+}
+
+bool isAiDeviceMissing(const std::string& deviceId) {
+    if (deviceId.empty()) return false;
+    const auto inventory = AiDeviceInventory::fromJson(sony2fuji_ai_get_devices());
+    return std::none_of(inventory.devices.begin(), inventory.devices.end(), [&deviceId](const AiDevice& device) {
+        return device.available && device.id.toStdString() == deviceId;
+    });
 }
 
 }  // namespace rawlab
