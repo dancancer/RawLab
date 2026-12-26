@@ -283,7 +283,8 @@ extension EditorModel {
             disambiguateDiffTargets: false
         )
         agentController.clearPreviewOverride()
-        if settings != before || selectedFilmID != beforeFilm {
+        let changed = settings != before || selectedFilmID != beforeFilm
+        if changed {
             let txID = file.flatMap { adjustmentSession?.photoHistoryID($0, undo: true) }
             agentController.appliedProposalID = proposal.id
             agentController.appliedProposalEdit = (
@@ -295,9 +296,15 @@ extension EditorModel {
                 afterFilm: selectedFilmID
             )
         }
-        agentController.statusMessage = resolved.masksSkippedBecauseChanged
-            ? L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
-            : res.uiRefusal
+        // 界面在 statusMessage 为空时才写“已应用”；什么都没写入时要说实话，画面也要从试看退回来。
+        if resolved.masksSkippedBecauseChanged {
+            agentController.statusMessage = changed
+                ? L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+                : L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。")
+        } else {
+            agentController.statusMessage = res.uiRefusal ?? (changed ? nil : L10n.text("未变化"))
+        }
+        if !changed { schedule(forceExact: true) }
         if let baseline = res.baselineSnapshot {
             agentController.showRecentEditBanner(
                 baselineSnapshot: baseline,

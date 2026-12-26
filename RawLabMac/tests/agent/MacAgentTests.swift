@@ -1801,6 +1801,22 @@ struct MacAgentTests {
               "mask-only stale proposal leaves photo settings untouched")
         check(model.agentController.statusMessage == L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。"),
               "mask-only stale proposal reports localized notice")
+
+        // 其余修改也没有效果（滑块已到头）：不能说“已应用其他调整”，更不能落到界面默认的“已应用”。
+        model.settings.contrast = 2
+        model.edited()
+        _ = model.saveEdits()
+        let atLimit = model.settings
+        var noEffect = proposal
+        noEffect.id = UUID()
+        _ = try model.applyDarkroomProposal(noEffect)
+        check(model.settings == atLimit && model.agentController.statusMessage == L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。"),
+              "a stale proposal whose other edits have no effect does not claim them (got: \(model.agentController.statusMessage ?? "nil"))")
+        noEffect.id = UUID()
+        noEffect.proposedChanges["local.masks"] = nil
+        _ = try model.applyDarkroomProposal(noEffect)
+        check(model.settings == atLimit && model.agentController.statusMessage == L10n.text("未变化"),
+              "a proposal without effect is not reported as applied (got: \(model.agentController.statusMessage ?? "nil"))")
     }
 
     static func testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve() throws {
@@ -2623,6 +2639,8 @@ struct MacAgentTests {
                  "4d[8b] HDR-refused masks-only: warning=false")
         assert4d(abs((model.settings.hdr?.exposure ?? 0.0) - 0.0) < 1e-4 && model.settings.localMaskSettings.layers.isEmpty,
                  "4d[8b] HDR-refused masks-only: HDR exposure=0.0 and no masks written")
+        assert4d(model.agentController.statusMessage == L10n.text("HDR 模式下无法编辑蒙版，已保留原有蒙版。"),
+                 "4d[8b] HDR-refused masks-only: the window says why instead of 'applied'")
 
         // 9. 仅设置胶片的提案（含 Apply、动滑块再撤滑块、Undo、Redo、快照恢复、Reset film / Reset all）
         assert4d(!model.films.isEmpty, "4d[9] Film-only setup: built-in films available")
