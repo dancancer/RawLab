@@ -191,6 +191,8 @@ std::vector<LinuxEpDeviceInfo> collectRuntimeEpDevices(Ort::Env& env, const std:
             try {
                 Ort::SessionOptions options;
                 configureGpuOnly(env, options, epDev, std::string(provider->name));
+                // Only one thread looks for GPUs at a time, so nobody may ask for the adapters while it has a turn.
+                const WebGpuTurn turn(provider->name);
                 runLinuxAiProbe(env, options);
                 info.sessionProbePassed = true;
             } catch (const std::exception& e) {
@@ -208,37 +210,14 @@ std::string pciSnapshot(const std::vector<LinuxPciGpuInfo>& pciGpus) {
     return snapshot;
 }
 
-struct LinuxAdapterCache {
-    std::mutex mutex;
-    std::string pciSnapshot;
-    std::vector<DirectMLAdapter> adapters;
-};
-
-LinuxAdapterCache& adapterCache() {
-    static LinuxAdapterCache cache;
-    return cache;
-}
-
-struct AdapterList {
-    std::vector<DirectMLAdapter> adapters;
-    bool fresh = false;
-};
-
-AdapterList enumerateAdapters(bool forceRefresh) {
-    auto& cache = adapterCache();
-    std::lock_guard<std::mutex> lock(cache.mutex);
+LinuxAiAdapterList::Answer enumerateAdapters(bool forceRefresh) {
+    static LinuxAiAdapterList list;
     const auto pciGpus = scanLinuxPciGpus();
-    const auto snapshot = pciSnapshot(pciGpus);
-    // A list without a usable GPU is never reused: full VRAM or a driver restart must not disable AI until the
-    // app restarts.
-    const bool reusable = snapshot == cache.pciSnapshot &&
-        std::any_of(cache.adapters.begin(), cache.adapters.end(), [](const auto& adapter) { return adapter.available; });
-    if (!forceRefresh && reusable) return {cache.adapters, false};
-    auto& env = sharedOrtEnvironment();
-    const auto problems = registerPluginLibraries(env);
-    cache.adapters = buildLinuxAiAdapters(pciGpus, collectRuntimeEpDevices(env, pciGpus), problems);
-    cache.pciSnapshot = snapshot;
-    return {cache.adapters, true};
+    return list.get(pciSnapshot(pciGpus), forceRefresh, [&] {
+        auto& env = sharedOrtEnvironment();
+        const auto problems = registerPluginLibraries(env);
+        return buildLinuxAiAdapters(pciGpus, collectRuntimeEpDevices(env, pciGpus), problems);
+    });
 }
 
 }  // namespace
