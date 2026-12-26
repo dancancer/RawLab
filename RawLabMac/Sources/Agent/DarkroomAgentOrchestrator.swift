@@ -393,10 +393,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
     ) -> (report: AgentV25ParameterMapper.ClampReport, nextMasks: LocalMaskStackSettings, refusal: String?) {
         let rawChanges = response.changes.mapValues(\.foundationObject)
         let resolved = AgentV25AdvancedMapper.resolveMaskEdit(in: rawChanges, stored: stored, isHDREditing: isHDR)
-        let nonMaskChanges = resolved.changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
         let nextMasks = (!resolved.isRefused ? resolved.stack : nil) ?? stored
         let baseReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-            nonMaskChanges, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: false, storedMasks: stored
+            resolved.changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR
         )
         var sanitized = baseReport.sanitizedChanges
         var nextState = baseReport.nextUIState

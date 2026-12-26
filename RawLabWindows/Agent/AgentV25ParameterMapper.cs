@@ -34,9 +34,7 @@ internal sealed record AgentMaskEditResolution(
 public sealed record AgentClampSanitizeReport(
     Dictionary<string, object?> SanitizedChanges,
     IReadOnlyList<string> ClampedFields,
-    IReadOnlyList<string> ScrubbedFields,
-    LocalMaskStackSettings? ParsedLocalMasks = null,
-    bool HasLocalMaskOverride = false);
+    IReadOnlyList<string> ScrubbedFields);
 
 public static partial class AgentV25ParameterMapper
 {
@@ -268,20 +266,17 @@ public static partial class AgentV25ParameterMapper
         return current + input;
     }
 
+    /// <summary>只处理蒙版以外的字段；蒙版由 <see cref="ResolveMaskEdit"/> 合并。</summary>
     public static AgentClampSanitizeReport SanitizeAndClampChangesWithReport(
         IReadOnlyDictionary<string, object?> rawChanges,
         string mode,
         IReadOnlyDictionary<string, object?> currentUiState,
         bool isHdrEditing,
-        bool allowLocalMasks = true, bool disambiguateDiffTargets = true,
-        LocalMaskStackSettings? storedMasks = null)
+        bool disambiguateDiffTargets = true)
     {
         var sanitized = new Dictionary<string, object?>(StringComparer.Ordinal);
         var clamped = new List<string>();
         var scrubbed = new List<string>();
-        LocalMaskStackSettings? parsedMasks = null;
-        var hasMaskOverride = false;
-        var maskKeysHandled = false;
 
         foreach (var (rawKey, rawVal) in rawChanges)
         {
@@ -293,27 +288,7 @@ public static partial class AgentV25ParameterMapper
             }
 
             if (key == "local.masks")
-            {
-                if (maskKeysHandled) continue;
-                maskKeysHandled = true;
-                if (!allowLocalMasks)
-                {
-                    scrubbed.Add(rawKey);
-                    continue;
-                }
-                var res = ResolveMaskEdit(rawChanges, storedMasks ?? new LocalMaskStackSettings(), isHdrEditing);
-                if (res.IsRefused)
-                {
-                    clamped.Add("local.masks");
-                }
-                else if (res.HasChanges && res.Stack != null)
-                {
-                    parsedMasks = res.Stack;
-                    hasMaskOverride = true;
-                    sanitized[key] = rawVal;
-                }
                 continue;
-            }
 
             if (!IsWhitelistedField(key, out var uiMin, out var uiMax, out var hdrSupported))
             {
@@ -394,7 +369,7 @@ public static partial class AgentV25ParameterMapper
             }
         }
 
-        return new AgentClampSanitizeReport(sanitized, clamped, scrubbed, parsedMasks, hasMaskOverride);
+        return new AgentClampSanitizeReport(sanitized, clamped, scrubbed);
     }
 
     public static AgentJumpCheckResult CheckLargeJump(
@@ -455,8 +430,7 @@ public static partial class AgentV25ParameterMapper
             mode,
             currentUi,
             settings.IsHDREditing,
-            allowLocalMasks: false, disambiguateDiffTargets: disambiguateDiffTargets,
-            storedMasks: settings.LocalMasks);
+            disambiguateDiffTargets);
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
@@ -489,7 +463,7 @@ public static partial class AgentV25ParameterMapper
 
         foreach (var (key, value) in report.SanitizedChanges)
         {
-            if (IsGeometryField(key) || key == "local.masks")
+            if (IsGeometryField(key))
                 continue;
 
             if (key == "looks.reference")
@@ -627,7 +601,7 @@ public static partial class AgentV25ParameterMapper
             : ResolveMaskEdit(new Dictionary<string, object?> { ["local.masks"] = Array.Empty<object>() }, masks, isHdr: false).Stack ?? masks;
 
     // 顶层 mask_stack 并入 changes；若 changes 里已有一份非 null 蒙版列表且本次亦非 null，则两份都保留由 ResolveMaskEdit 拒绝。
-    public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings? _ = null)
+    public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list)
     {
         var maskEntries = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
         if (list.ValueKind == JsonValueKind.Null) { if (maskEntries.Count == 0) changes["local.masks"] = list; return; }
@@ -698,33 +672,6 @@ public static partial class AgentV25ParameterMapper
                         comps.Add(new JsonObject { ["id"] = oldComp.Id, ["remove"] = true });
                 }
                 node["components"] = comps;
-
-                var adj = node["adjustments"] as JsonObject ?? new JsonObject();
-                void EmitReset(string key, double before, double after)
-                {
-                    if (before != 0.0 && after == 0.0) adj[key] = 0.0;
-                }
-                EmitReset("exposure_ev", old.Adjustments.ExposureEv, layer.Adjustments.ExposureEv);
-                EmitReset("contrast", old.Adjustments.Contrast, layer.Adjustments.Contrast);
-                EmitReset("highlights", old.Adjustments.Highlights, layer.Adjustments.Highlights);
-                EmitReset("shadows", old.Adjustments.Shadows, layer.Adjustments.Shadows);
-                EmitReset("black_point", old.Adjustments.BlackPoint, layer.Adjustments.BlackPoint);
-                EmitReset("white_point", old.Adjustments.WhitePoint, layer.Adjustments.WhitePoint);
-                EmitReset("temperature", old.Adjustments.Temperature, layer.Adjustments.Temperature);
-                EmitReset("tint", old.Adjustments.Tint, layer.Adjustments.Tint);
-                EmitReset("saturation", old.Adjustments.Saturation, layer.Adjustments.Saturation);
-                EmitReset("hue_shift", old.Adjustments.HueShift, layer.Adjustments.HueShift);
-                EmitReset("texture", old.Adjustments.Texture, layer.Adjustments.Texture);
-                EmitReset("clarity", old.Adjustments.Clarity, layer.Adjustments.Clarity);
-                EmitReset("dehaze", old.Adjustments.Dehaze, layer.Adjustments.Dehaze);
-                EmitReset("sharpening", old.Adjustments.Sharpening, layer.Adjustments.Sharpening);
-                EmitReset("denoise", old.Adjustments.Denoise, layer.Adjustments.Denoise);
-                if (old.Adjustments.ToneCurve.Mode == ToneCurveMode.Custom &&
-                    layer.Adjustments.ToneCurve.Mode != ToneCurveMode.Custom)
-                {
-                    adj["tone_curve"] = new JsonObject { ["mode"] = "legacy" };
-                }
-                node["adjustments"] = adj;
             }
             entries.Add(node);
         }

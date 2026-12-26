@@ -165,9 +165,8 @@ extension EditorModel: AgentWindowRpcHandler {
             let msg = masks.detail.isEmpty ? "Mask edit refused: \(masks.reason.rawValue)" : "\(masks.reason.rawValue): \(masks.detail)"
             throw AgentRpcError(code: .invalidParams, message: msg, uiMessage: masks.uiRefusal)
         }
-        let nonMaskChanges = masks.changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
         try AgentV25ParameterMapper.applyChanges(
-            nonMaskChanges,
+            masks.changes,
             to: &candidateSettings,
             filmID: &candidateFilmID,
             films: currentFilms,
@@ -307,13 +306,12 @@ extension EditorModel: AgentWindowRpcHandler {
 
         let storedMasks = settings.localMasks ?? .init()
         let maskResolution = AgentV25AdvancedMapper.resolveMaskEdit(in: changes, stored: storedMasks, isHDREditing: settings.isHDREditing)
-        let nonMaskChanges = maskResolution.changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
         let clampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-            nonMaskChanges,
+            maskResolution.changes,
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: false, disambiguateDiffTargets: disambiguateDiffTargets, storedMasks: storedMasks
+            disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         if units != "protocol" {
@@ -336,7 +334,7 @@ extension EditorModel: AgentWindowRpcHandler {
         var nextSettings = settings
         var nextFilmID = selectedFilmID
         let appliedClamped = try AgentV25ParameterMapper.applyChanges(
-            nonMaskChanges,
+            maskResolution.changes,
             to: &nextSettings,
             filmID: &nextFilmID,
             films: films,

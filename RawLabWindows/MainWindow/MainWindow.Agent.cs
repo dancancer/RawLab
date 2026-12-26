@@ -607,9 +607,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             maskRes.Changes,
             mode,
             currentUi,
-            documentController.Settings.IsHDREditing,
-            allowLocalMasks: false,
-            storedMasks: documentController.Settings.LocalMasks);
+            documentController.Settings.IsHDREditing);
 
         if (!string.Equals(units, "protocol", StringComparison.OrdinalIgnoreCase))
         {

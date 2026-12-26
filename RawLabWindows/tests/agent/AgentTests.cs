@@ -643,7 +643,7 @@ public sealed class AgentTests
 
                     var curUi = AgentV25ParameterMapper.SnapshotUIState(env.CurrentSettings, env.CurrentFilmId);
                     var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-                        changes, mode, curUi, isHdrEditing: false, allowLocalMasks: true);
+                        changes, mode, curUi, isHdrEditing: false);
                     clampedOrScrubbed.AddRange(report.ClampedFields);
                     clampedOrScrubbed.AddRange(report.ScrubbedFields);
 

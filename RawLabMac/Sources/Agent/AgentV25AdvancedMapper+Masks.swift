@@ -3,6 +3,7 @@ import Foundation
 import RawLabNative
 
 public struct AgentMaskEditResolution {
+    /// 去掉蒙版后剩下的修改；合并好的蒙版在 `stack`。
     public let changes: [String: Any]
     public let stack: LocalMaskStackSettings?
     public let hadMaskPart: Bool
@@ -88,7 +89,7 @@ extension AgentV25AdvancedMapper {
                 changes: changes, stack: nil, hadMaskPart: false, reason: .ok, detail: "", added: 0, changed: 0, removed: 0
             )
         }
-        var resolved = changes.filter { resolveCanonicalFieldID($0.key) != "local.masks" }
+        let resolved = changes.filter { resolveCanonicalFieldID($0.key) != "local.masks" }
         let nonNullEntries = maskEntries.filter { !($0.value is NSNull) }
         if nonNullEntries.count > 1 {
             return AgentMaskEditResolution(
@@ -130,15 +131,11 @@ extension AgentV25AdvancedMapper {
             )
         }
         guard let data = core.canonicalMasksJSON.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data),
-              let obj = try? JSONSerialization.jsonObject(with: data) else {
+              let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) else {
             return AgentMaskEditResolution(
                 changes: resolved, stack: nil, hadMaskPart: true, reason: .malformed,
                 detail: "Canonical mask output failed strict decode", added: 0, changed: 0, removed: 0
             )
-        }
-        if core.hasChanges {
-            resolved["local.masks"] = obj
         }
         return AgentMaskEditResolution(
             changes: resolved, stack: decoded, hadMaskPart: true, reason: .ok,
@@ -203,31 +200,6 @@ extension AgentV25AdvancedMapper {
                     comps.append(.object(["id": .string(oldComp.id), "remove": .bool(true)]))
                 }
                 dict["components"] = .array(comps)
-                var adj = dict["adjustments"]?.objectValue ?? [:]
-                let resetChecks: [(String, Double, Double)] = [
-                    ("exposure_ev", old.adjustments.exposureEv, layer.adjustments.exposureEv),
-                    ("contrast", old.adjustments.contrast, layer.adjustments.contrast),
-                    ("highlights", old.adjustments.highlights, layer.adjustments.highlights),
-                    ("shadows", old.adjustments.shadows, layer.adjustments.shadows),
-                    ("black_point", old.adjustments.blackPoint, layer.adjustments.blackPoint),
-                    ("white_point", old.adjustments.whitePoint, layer.adjustments.whitePoint),
-                    ("temperature", old.adjustments.temperature, layer.adjustments.temperature),
-                    ("tint", old.adjustments.tint, layer.adjustments.tint),
-                    ("saturation", old.adjustments.saturation, layer.adjustments.saturation),
-                    ("hue_shift", old.adjustments.hueShift, layer.adjustments.hueShift),
-                    ("texture", old.adjustments.texture, layer.adjustments.texture),
-                    ("clarity", old.adjustments.clarity, layer.adjustments.clarity),
-                    ("dehaze", old.adjustments.dehaze, layer.adjustments.dehaze),
-                    ("sharpening", old.adjustments.sharpening, layer.adjustments.sharpening),
-                    ("denoise", old.adjustments.denoise, layer.adjustments.denoise),
-                ]
-                for (k, before, after) in resetChecks where before != 0 && after == 0 {
-                    adj[k] = .number(0)
-                }
-                if old.adjustments.toneCurve.mode == .custom && layer.adjustments.toneCurve.mode != .custom {
-                    adj["tone_curve"] = .object(["mode": .string("legacy")])
-                }
-                dict["adjustments"] = .object(adj)
             }
             entries.append(.object(dict))
         }
@@ -249,12 +221,6 @@ extension AgentV25AdvancedMapper {
         }
         object["raster"] = .object(fields)
         return .object(object)
-    }
-
-    static func decodeStrictMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        guard JSONSerialization.isValidJSONObject(rawVal),
-              let data = try? JSONSerialization.data(withJSONObject: rawVal) else { return nil }
-        return try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data)
     }
 
     private static func encodeJSONFragment(_ value: Any) -> String? {

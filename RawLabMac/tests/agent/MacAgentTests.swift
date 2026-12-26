@@ -907,9 +907,11 @@ struct MacAgentTests {
         let data = "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q=="
         let raster: [String: Any] = ["width": 8, "height": 4, "encoding": "zlib-r8", "data": data, "source": "test/1"]
         let decode = { (component: [String: Any]) in
-            AgentV25ParameterMapper.decodeLocalMaskStack([["id": "m", "components": [component], "adjustments": ["light.exposure": 0.5]]])
+            AgentV25AdvancedMapper.resolveMaskEdit(
+                in: ["local.masks": [["id": "m", "components": [component], "adjustments": ["light.exposure": 0.5]]]],
+                stored: .init(), isHDREditing: false
+            ).stack
         }
-        // adjustments 用简写单位，走的是简写解析这条路。
         let kept = decode(["kind": "raster", "inverted": true, "opacity": 40, "raster": raster])
         check(kept?.layers.first?.components.first.map { $0.kind == .raster && $0.inverted && $0.opacity == 40 } == true,
               "agent mask edits keep an image mask")
@@ -3004,13 +3006,14 @@ struct MacAgentTests {
             LocalMaskLayer(id: "img", name: "Subject", components: [
                 LocalMaskComponent(id: "i1", payload: raster(first, "test/0", 12, cropped)),
                 LocalMaskComponent(id: "tiny", payload: .brush(LocalMaskBrush(strokes: [LocalMaskBrushStroke(radius: 0.0005, points: [.init(x: 0.2, y: 0.3)])]))),
-            ], adjustments: LocalMaskAdjustments(exposureEv: 0.5)),
+            ], adjustments: LocalMaskAdjustments(exposureEv: 0.5, toneCurve: ToneCurveShape(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.72), .init(x: 1, y: 1)]))),
             LocalMaskLayer(id: "sky", name: "Sky", components: [LocalMaskComponent(id: "s1", payload: .linear(.init()))]),
             LocalMaskLayer(id: "twin", name: "Twin 1", components: [LocalMaskComponent(id: "t1", payload: .linear(.init()))]),
             LocalMaskLayer(id: "twin", name: "Twin 2", components: [LocalMaskComponent(id: "t1", payload: .radial(.init()))]),
         ])
         let edits: [(String, (inout LocalMaskStackSettings) -> Void)] = [
             ("slider beside a stroke of the smallest size", { $0.layers[0].adjustments.contrast = 0.2 }),
+            ("sliders and curve back to zero", { $0.layers[0].adjustments = .init() }),
             ("feather off", { $0.layers[0].components[0].payload = raster(first, "test/0", 0, cropped) }),
             ("another image over the whole photo", { $0.layers[0].components[0].payload = raster(second, nil, 0, whole) }),
             ("new image layer with its data", { $0.layers.append(LocalMaskLayer(id: "own", name: "", components: [LocalMaskComponent(id: "o1", payload: raster(second, "test/9", 0, whole))])) }),

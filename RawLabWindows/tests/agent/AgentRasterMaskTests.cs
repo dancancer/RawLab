@@ -333,7 +333,8 @@ public sealed class AgentRasterMaskTests
         var full = new LocalMaskLayer(id: "full", name: "Full", components: Enumerable.Range(1, LocalMaskLimits.MaxComponentsPerLayer)
             .Select(i => new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: $"f{i}")));
         var stored = new LocalMaskStackSettings([
-            two.Layers[0], two.Layers[1].With(components: [Mask("person", 0).With(raster: new LocalMaskRasterParams(3, 2, Blobs[0], "test/0", 12, new(0.1, 0.25, 0.7, 1)))]),
+            two.Layers[0].With(adjustments: two.Layers[0].Adjustments with { ToneCurve = new(ToneCurveMode.Custom, [new(0, 0), new(0.5, 0.72), new(1, 1)]) }),
+            two.Layers[1].With(components: [Mask("person", 0).With(raster: new LocalMaskRasterParams(3, 2, Blobs[0], "test/0", 12, new(0.1, 0.25, 0.7, 1)))]),
             Twin("Twin 1"), Twin("Twin 2"), full
         ]);
         LocalMaskStackSettings With(int index, Func<LocalMaskLayer, LocalMaskLayer> change) =>
@@ -343,6 +344,7 @@ public sealed class AgentRasterMaskTests
         var targets = new Dictionary<string, LocalMaskStackSettings>
         {
             ["one slider"] = With(0, l => l.With(adjustments: l.Adjustments with { Contrast = 0.4 })),
+            ["sliders and curve back to zero"] = With(0, l => l.With(adjustments: new LocalMaskAdjustments())),
             ["feather off"] = With(1, l => Image(l, l.Components[0].Raster! with { Feather = 0 })),
             ["another image over the whole photo"] = With(1, l => Image(l, new LocalMaskRasterParams(3, 2, Blobs[1]))),
             ["name removed"] = With(1, l => l.With(name: "")),

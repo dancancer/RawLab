@@ -267,7 +267,7 @@ public sealed partial class DarkroomAgentOrchestrator
     {
         var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(plan.Changes, workingMasks, isHdr);
         var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-            maskRes.Changes, plan.Mode, uiState, isHdr, allowLocalMasks: false, storedMasks: workingMasks);
+            maskRes.Changes, plan.Mode, uiState, isHdr);
         string[] masks = maskRes.IsRefused ? ["local.masks"] : [];
         return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList(), maskRes.UiRefusal, maskRes);
     }
