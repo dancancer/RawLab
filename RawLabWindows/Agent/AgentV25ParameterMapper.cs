@@ -525,7 +525,7 @@ public static partial class AgentV25ParameterMapper
     /// <summary>
     /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格解码器读取结果并映射本地化拒绝提示。
     /// </summary>
-    /// <param name="known">助手最近看到或写入的蒙版；和 <paramref name="stored"/> 不同的图层不能改。不传表示不用核对。</param>
+    /// <param name="known">助手最近看到或写入的蒙版；和 <paramref name="stored"/> 不同的图层不能改。不传表示不用核对；HDR 里反正不写蒙版，也不核对。</param>
     internal static AgentMaskEditResolution ResolveMaskEdit(
         IReadOnlyDictionary<string, object?> changes,
         LocalMaskStackSettings stored,
@@ -561,7 +561,7 @@ public static partial class AgentV25ParameterMapper
         try
         {
             storedJson = JsonSerializer.Serialize(stored);
-            knownJson = known == null || ReferenceEquals(known, stored) ? storedJson : JsonSerializer.Serialize(known);
+            knownJson = isHdr || known == null || ReferenceEquals(known, stored) ? storedJson : JsonSerializer.Serialize(known);
             editJson = SerializeJsonFragment(nonNull[0].Value);
         }
         catch
@@ -602,7 +602,7 @@ public static partial class AgentV25ParameterMapper
     }
 
     // 旧版本存下的图层和组件可能没有编号。编号由核心按固定规则补，列给代理、合并和比较用的是同一批。
-    private static LocalMaskStackSettings MasksWithIds(LocalMaskStackSettings masks) =>
+    internal static LocalMaskStackSettings MasksWithIds(LocalMaskStackSettings masks) =>
         masks.Layers.All(l => l.Id.Length > 0 && l.Components.All(c => c.Id.Length > 0))
             ? masks
             : ResolveMaskEdit(new Dictionary<string, object?> { ["local.masks"] = Array.Empty<object>() }, masks, isHdr: false).Stack ?? masks;

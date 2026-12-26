@@ -277,6 +277,11 @@ public sealed class AgentRightPhotoWpfTests
         Directory.Delete(link);
         editor.Release();
 
+        // 从没读过，但点名改过 A：之后不点名的修改也算给 A。
+        editor.Open(editor.B);
+        AssertRefused(editor.Edit(exposure: 0.3));
+        editor.Open(editor.A);
+
         // 没点名时按上次读的照片算，放开接管之后也一样。
         editor.Read();
         editor.Open(editor.B);
@@ -460,13 +465,24 @@ public sealed class AgentRightPhotoWpfTests
         editor.UserSets("b", 80);
         Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"a","amount":10}]""")));
         Assert.Equal((10, 80), (editor.Amount("a"), editor.Amount("b")));
+
+        // 用户的改动夹在中间，助手自己写过的和刚加的图层也不用重读。
+        Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"a","amount":15},{"id":"glow","kind":"radial"}]""")));
+        Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"glow","amount":60}]""")));
+        Assert.Equal((15, 60), (editor.Amount("a"), editor.Amount("glow")));
         Assert.Equal("changed_since_read", MaskReason(editor.Edit("""[{"id":"b","amount":5}]""")));
         Assert.Equal(80, editor.Amount("b"));
+
+        // 用户删掉的图层，助手改过别的图层之后也不能加回来。
+        editor.UserSets(new LocalMaskStackSettings(editor.Masks.Layers.Where(l => l.Id != "b")));
+        Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"a","amount":12}]""")));
+        Assert.Equal("changed_since_read", MaskReason(editor.Edit("""[{"id":"b","kind":"radial"}]""")));
+        Assert.DoesNotContain(editor.Masks.Layers, l => l.Id == "b");
 
         // 接管结束后蒙版要重新读。
         editor.Release();
         Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA)));
-        Assert.Equal(10, editor.Amount("a"));
+        Assert.Equal(12, editor.Amount("a"));
     });
 
     [StaFact]
@@ -525,19 +541,32 @@ public sealed class AgentRightPhotoWpfTests
     {
         editor.UserSets(Stack(Layer("a"), Layer("b")));
         editor.Read();
-        editor.SaveInOtherProcess(Stack(Layer("a", 65), Layer("b")));
+        editor.Controller.AutoTakeoverDecisionForTesting = null;
+        editor.WhenAsked(prompt =>
+        {
+            editor.SaveInOtherProcess(Stack(Layer("a", 65), Layer("b")));
+            Editor.Allow(prompt);
+        });
         const string fadeB = """[{"id":"b","amount":40}]""";
+        const string fadeA = """[{"id":"a","amount":5}]""";
         var reply = editor.Edit(fadeB, exposure: 0.1);
         if (reply.TryGetProperty("error", out _)) // 文件监视先一步接过来时会直接成功
         {
             Assert.Equal("busy", Reason(reply));
             Assert.Equal(Loc.Text(NotApplied), editor.Status);
             Assert.Equal(65, editor.Amount("a"));
+            // 什么都没写成，刚开始的接管也放开；同意过的会话再来时不用再问，但要重新读。
+            Assert.False(editor.Window.IsAgentTakeoverLocked);
+            Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA)));
+            editor.Read();
             Assert.Equal("ok", MaskReason(editor.Edit(fadeB, exposure: 0.1)));
+        }
+        else
+        {
+            Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA)));
         }
         Assert.Equal([65, 40], editor.Stored(editor.A)!.Settings.LocalMasks!.Layers.Select(l => l.Amount));
         Assert.Equal([65, 40], editor.Masks.Layers.Select(l => l.Amount));
-        Assert.Equal("changed_since_read", MaskReason(editor.Edit("""[{"id":"a","amount":5}]""")));
 
         // 没写成的那次不留下快照；恢复回到的是别的进程保存的那一份。
         Assert.Single(editor.Window.EditStoreInstance!.ListSnapshots(editor.A, EditSnapshotRendition.Sdr).Snapshots);
@@ -585,12 +614,24 @@ public sealed class AgentRightPhotoWpfTests
             editor.Release();
         }
 
-        // 用户自己拒绝了接管：不用再告诉他没有应用。
-        editor.Controller.AutoTakeoverDecisionForTesting = false;
-        var steps = editor.Controller.Steps.Count;
-        editor.Window.SetStatusForTests("x");
-        Assert.Equal("user_revoked", Reason(editor.Edit(exposure: 0.1, session: "denied")));
-        Assert.Equal((steps, "x"), (editor.Controller.Steps.Count, editor.Status));
+        void Refused(string session, string reason, int newSteps, string status)
+        {
+            var steps = editor.Controller.Steps.Count;
+            editor.Window.SetStatusForTests("x");
+            Assert.Equal(reason, Reason(editor.Edit(exposure: 0.1, session: session)));
+            Assert.Equal((steps + newSteps, status), (editor.Controller.Steps.Count, editor.Status));
+        }
+        // 编辑器正忙，还没问就拒绝：只在状态栏说。
+        editor.Window.ForegroundBusy = true;
+        Refused("busy", "busy", 0, Loc.Text(NotApplied));
+        editor.Window.ForegroundBusy = false;
+        // 用户自己拒绝了接管：不用再告诉他没有应用。没人回答时他可能不知道，要说。
+        editor.Controller.AutoTakeoverDecisionForTesting = null;
+        editor.WhenAsked(prompt => prompt.Close());
+        Refused("denied", "user_revoked", 0, "x");
+        editor.Controller.ConfirmationTimeoutSeconds = 0.3;
+        Refused("nobody", "user_revoked", 1, Loc.Text(NotApplied));
+        Assert.Equal(Loc.Text(NotApplied), editor.LastStep);
     });
 
     [StaFact]
@@ -611,6 +652,8 @@ public sealed class AgentRightPhotoWpfTests
         Assert.Equal("hdr_unsupported", MaskReason(reply));
         Assert.Equal(["local.masks"], Fields(reply, "clamped_fields"));
         Assert.Equal((Loc.Text(Hdr), Loc.Text(Hdr)), (editor.LastStep, editor.Status));
+        editor.Release();
+        Assert.Equal("hdr_unsupported", MaskReason(editor.Edit(fade))); // 没读过也一样：重新读了还是不能改
         editor.Release();
 
         void Sdr(bool on)
@@ -671,14 +714,50 @@ public sealed class AgentRightPhotoWpfTests
         editor.Read();
         editor.Edit(exposure: 0.7);
         editor.Release();
+        string? Banner() => window.RecentAgentEditBanner.Visibility != Visibility.Visible ? null
+            : string.Join("|", WpfTestHost.Descendants<TextBlock>(window.RecentAgentEditBanner).Select(t => t.Text));
+        Assert.Contains(Loc.Text("已应用"), Banner());
         editor.Open(editor.A);
+        Assert.Null(Banner()); // 在这张照片上点恢复不会有反应，横幅也不显示
         var onA = window.Settings.Capture();
         window.RestoreBeforeAgentEdit();
         Assert.True(onA.SameAs(window.Settings.Capture()));
         editor.Open(editor.B);
+        Assert.NotNull(Banner());
         window.RestoreBeforeAgentEdit();
         Assert.True(onB.SameAs(window.Settings.Capture()));
         Assert.True(onA.SameAs(editor.Stored(editor.A)!.Settings));
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void TheAgentCanOnlyUndoWhatItWroteInThisTakeover() => Run(editor =>
+    {
+        bool Undone(object session) => editor.Call("undo", session).GetProperty("result").GetProperty("undone").GetBoolean();
+        var (own, other, unnamed) = (new { session_id = "s" }, new { session_id = "stranger" }, new { });
+        editor.UserSets(Stack(Layer("a")));
+        foreach (object session in new object[] { own, other, unnamed }) Assert.False(Undone(session));
+
+        editor.Edit(exposure: 0.1);
+        editor.Edit(exposure: 0.2);
+        Assert.False(Undone(other));
+        Assert.True(Undone(own));
+        Assert.Equal(0.1, editor.Exposure);
+        Assert.True(Undone(unnamed));
+        Assert.Equal(0, editor.Exposure);
+        Assert.False(Undone(own)); // 再往前是用户画的
+        Assert.Equal(["a"], editor.Masks.Layers.Select(l => l.Id));
+
+        // 接管结束，或者换了照片，都不能再撤。
+        editor.Edit(exposure: 0.1);
+        editor.Release();
+        Assert.False(Undone(own));
+        Assert.Equal(0.1, editor.Exposure);
+        editor.Open(editor.B);
+        editor.UserSets(Stack(Layer("b")));
+        Assert.False(Undone(own));
+        Assert.Equal(["b"], editor.Masks.Layers.Select(l => l.Id));
     });
 
     [StaFact]

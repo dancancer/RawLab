@@ -163,7 +163,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
         AgentTakeoverBanner?.RefreshTexts();
         AgentTakeoverBanner?.UpdateState(agentController);
         RecentAgentEditBanner?.RefreshTexts();
-        RecentAgentEditBanner?.UpdateState(agentController.RecentAgentEditBanner, agentController.IsTakeoverActive);
+        var recent = agentController.RecentAgentEditBanner;
+        var recentIsOpen = StringComparer.OrdinalIgnoreCase.Equals(recent?.PhotoPath, documentController.File);
+        RecentAgentEditBanner?.UpdateState(recentIsOpen ? recent : null, agentController.IsTakeoverActive);
         if (MenuStopAgentTakeover != null)
             MenuStopAgentTakeover.Visibility = agentController.IsTakeoverActive ? Visibility.Visible : Visibility.Collapsed;
         RefreshAssistantPanel();
@@ -703,10 +705,10 @@ public partial class MainWindow : IAgentWindowRpcHandler
         agentController?.SetRecentAgentEditBanner(new RecentAgentEditBannerState(
             file,
             baselineSnapshot.SnapshotId,
-            $"{label} ({appliedFields.Count} fields)",
+            note ?? Loc.Text("已应用"),
             DateTimeOffset.UtcNow));
 
-        var updatedTxId = TransferSession.PhotoHistoryID(file, undo: true);
+        var updatedTxId = outcome.Status == AdjustmentStatus.Applied ? TransferSession.PhotoHistoryID(file, undo: true) : null;
         var nextUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
         nextUi["local.masks"] = LocalMaskRasterParams.WithoutData(nextUi["local.masks"]);
         return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, clampedFields, nextUi, maskRes, masksBefore);

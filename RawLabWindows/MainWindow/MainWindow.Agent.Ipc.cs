@@ -145,24 +145,33 @@ public partial class MainWindow : IAgentWindowRpcHandler
             outcome = await Dispatcher.InvokeAsync(() =>
             {
                 RequireReadyForExternalEdit(sessionId, photo, startedTakeover);
-                var applied = ApplyAgentMutation(
-                    sessionId,
-                    changes,
-                    mode,
-                    units,
-                    confirmLargeJump,
-                    sourceKind,
-                    sourceNote,
-                    sourceTimestampMs: sourceTimestampMs,
-                    undoGroupLabel: undoLabel,
-                    knownMasks: agentController.MasksLastRead(photo));
-                if (applied.MaskResolution is { HadMaskPart: true, IsRefused: false })
-                    agentController.RenewReadMasks(photo, applied.MasksBefore, documentController.Settings.LocalMasks);
+                AgentMutationOutcome applied;
+                try
+                {
+                    applied = ApplyAgentMutation(
+                        sessionId,
+                        changes,
+                        mode,
+                        units,
+                        confirmLargeJump,
+                        sourceKind,
+                        sourceNote,
+                        sourceTimestampMs: sourceTimestampMs,
+                        undoGroupLabel: undoLabel,
+                        knownMasks: agentController.MasksLastRead(photo));
+                }
+                catch (AgentRpcException error) when (startedTakeover && error.Code == AgentIpcErrorCode.Busy)
+                {
+                    agentController.ReleaseTakeover(sessionId); // 要重新读了再来，不能让用户一直锁着等
+                    throw;
+                }
+                agentController.RecordEdit(photo, applied.MasksBefore, documentController.Settings.LocalMasks, applied.TransactionId);
                 return applied;
             }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
         }
-        // 用户自己拒绝的不用再告诉他，和 Mac、Linux 一样。
-        catch (Exception error) when (error is not (OperationCanceledException or AgentRpcException { Code: AgentIpcErrorCode.UserRevoked }))
+        // 用户自己拒绝的不用再告诉他，和 Mac、Linux 一样；没人回答的带着说明。
+        catch (Exception error) when (error is not (OperationCanceledException or
+            AgentRpcException { Code: AgentIpcErrorCode.UserRevoked, LocalizedUiMessage: null }))
         {
             await Dispatcher.InvokeAsync(() => ReportAgentEditFailure(sessionId, error));
             throw;
@@ -344,15 +353,17 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
     async Task<Dictionary<string, object?>> IAgentWindowRpcHandler.HandleUndoAsync(JsonElement parameters, CancellationToken ct)
     {
-        if (parameters.TryGetProperty("session_id", out var sidEl) && sidEl.ValueKind == JsonValueKind.String)
-            agentController!.ThrowIfRevoked(sidEl.GetString()!);
+        var sessionId = parameters.TryGetProperty("session_id", out var sidEl) && sidEl.ValueKind == JsonValueKind.String
+            ? sidEl.GetString() : null;
+        if (sessionId != null) agentController!.ThrowIfRevoked(sessionId);
 
         var undone = await Dispatcher.InvokeAsync(() =>
         {
             agentController!.EnsureExternalTakeoverEnabled();
             if (documentController.File is not { } file)
                 throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
-            if (TransferSession.PhotoHistoryID(file, undo: true) is not { } id)
+            // 这个请求不询问用户，所以只能撤掉它自己在这次接管里写入的，用户的改动不归它撤。
+            if (TransferSession.PhotoHistoryID(file, undo: true) is not { } id || !agentController.IsEditOfTakeover(sessionId, id))
                 return false;
             var outcomes = TransferSession.UndoPhoto(file, id, HistoryTargetIsCurrent);
             AdoptAdjustmentOutcomes(outcomes, new Dictionary<string, Exception?>(StringComparer.OrdinalIgnoreCase));
@@ -509,7 +520,12 @@ public partial class MainWindow : IAgentWindowRpcHandler
     {
         RequireSamePhoto(photo);
         agentController!.EnsureNotBusyForExternal(sessionId);
-        EnsureEditorNotBusyForAgent();
+        try { EnsureEditorNotBusyForAgent(); }
+        catch (AgentRpcException)
+        {
+            SayAgentNotice(() => Loc.Text("AI 助手的修改没有应用。"), true);
+            throw;
+        }
         KeepUnfinishedEdits();
         return agentController.RequestTakeoverApprovalIfNeededAsync(sessionId, sourceKind, sourceNote, ct);
     }

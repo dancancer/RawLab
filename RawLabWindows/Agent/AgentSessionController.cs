@@ -23,8 +23,9 @@ public sealed class AgentSessionController
     private readonly HashSet<string> approvedSessionIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> revokedSessionIds = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Session, string Photo), EditSnapshotEntry> baselineSnapshots = [];
-    // 外部助手最近一次 get_state 看到的照片和蒙版。整个窗口一份；蒙版为 null 表示没读过，或者读过之后接管已经结束。
+    // 外部助手最近读过或改过的照片，和它认得的蒙版。整个窗口一份；蒙版为 null 表示没读过，或者读过之后接管已经结束。
     private (string Photo, LocalMaskStackSettings? Masks)? lastRead;
+    private readonly HashSet<Guid> editsOfTakeover = []; // 外部助手这次接管里写入的撤销步
     private readonly List<AgentStepRecord> steps = [];
     private CancellationTokenSource? activeOperationCts;
 
@@ -233,6 +234,7 @@ public sealed class AgentSessionController
         using var reg = timeoutCts.Token.Register(() => ResolveTakeoverConfirmation(false));
 
         var allowed = await tcs.Task.ConfigureAwait(false);
+        var timedOut = timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
         if (allowed == null) throw AgentRpcException.ForOtherPhoto(switchedWhileWaiting: true);
         var accepted = false;
         lock (gate)
@@ -251,9 +253,11 @@ public sealed class AgentSessionController
         StateChanged?.Invoke();
         if (!accepted)
         {
+            // 用户自己拒绝的不用再说；没人回答时他可能不知道有过这次请求。
             throw new AgentRpcException(AgentIpcErrorCode.UserRevoked,
                 "Agent takeover was denied or stopped by the user.",
-                new Dictionary<string, object?> { ["window_id"] = WindowId, ["session_id"] = sessionId });
+                new Dictionary<string, object?> { ["window_id"] = WindowId, ["session_id"] = sessionId },
+                localizedUiMessage: timedOut ? Loc.Text("AI 助手的修改没有应用。") : null);
         }
     }
 
@@ -366,20 +370,28 @@ public sealed class AgentSessionController
         return read is { Masks: { } masks } known && AgentPhotoPath.Same(known.Photo, photo) ? masks : new();
     }
 
-    /// <summary>外部助手自己写入之后，它就知道现在的蒙版；写入前已经和它看到的不一样时，仍以它看到的为准。</summary>
-    internal void RenewReadMasks(string photo, LocalMaskStackSettings before, LocalMaskStackSettings now)
+    /// <summary>一次修改处理完，没点名照片的下一次修改就算给这张。<paramref name="before"/> 和 <paramref name="after"/> 是这次修改前后的蒙版：
+    /// 修改前就和助手认得的不同的图层是用户后来改的，它还没读到，留着旧的去比较；其余的它都认得。</summary>
+    internal void RecordEdit(string photo, LocalMaskStackSettings before, LocalMaskStackSettings after, Guid? transaction)
     {
-        lock (gate)
-        {
-            if (lastRead is { Masks: { } masks } read && AgentPhotoPath.Same(read.Photo, photo) && masks.Equals(before))
-                lastRead = (read.Photo, now);
-        }
+        var known = AgentV25ParameterMapper.MasksWithIds(MasksLastRead(photo)).Layers;
+        var held = AgentV25ParameterMapper.MasksWithIds(before).Layers;
+        var unread = known.Where(l => !held.Contains(l)).Concat(held.Where(l => !known.Contains(l))).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+        var now = AgentV25ParameterMapper.MasksWithIds(after).Layers;
+        RecordRead(photo, new(now.Where(l => !unread.Contains(l.Id)).Concat(known.Where(l => unread.Contains(l.Id)))));
+        if (transaction is { } id) lock (gate) editsOfTakeover.Add(id);
     }
 
-    // 接管结束后用户可能接着修图：旧基准不能再拿来恢复，助手看到的蒙版也要重新读。
+    internal bool IsEditOfTakeover(string? sessionId, Guid transaction)
+    {
+        lock (gate) return (sessionId == null || sessionId == ActiveExternalSessionId) && editsOfTakeover.Contains(transaction);
+    }
+
+    // 接管结束后用户可能接着修图：旧基准不能再拿来恢复，助手看到的蒙版也要重新读，它改过的步骤也不归它撤了。
     private void ForgetTakeoverLocked()
     {
         baselineSnapshots.Clear();
+        editsOfTakeover.Clear();
         if (lastRead is { } read) lastRead = (read.Photo, null);
     }
 
