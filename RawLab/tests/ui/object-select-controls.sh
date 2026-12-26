@@ -3,8 +3,43 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$ROOT/RawLab/tests/lib/ios-harness.sh"
 rawlab_ios_sim_init
-DEVICE="${1:?Dedicated simulator UUID}"
-OUT="${2:?New output directory}"
+DEVICE="${1:-}"
+OUT="${2:-}"
+OWNED_DEVICE=0
+if [ -z "$OUT" ]; then
+    rawlab_ios_make_temp_dir OUT rawlab-ios-object-controls
+fi
+cleanup() {
+    if [ "$OWNED_DEVICE" -eq 1 ] && [ -n "$DEVICE" ]; then
+        xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
+        xcrun simctl delete "$DEVICE" >/dev/null 2>&1 || true
+    fi
+    rawlab_ios_cleanup_temp_dirs
+}
+trap cleanup EXIT
+
+if [ -z "$DEVICE" ]; then
+    SIMULATOR_PAIR="$(xcrun simctl list runtimes available -j | python3 -c '
+import json, sys
+items = json.load(sys.stdin).get("runtimes", [])
+available = [item for item in items if item.get("platform") == "iOS" and item.get("isAvailable") and item.get("identifier")]
+preferred = ("iPhone 16", "iPhone 15", "iPhone 14")
+for runtime in sorted(available, key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True):
+    phones = {device["name"]: device["identifier"] for device in runtime.get("supportedDeviceTypes", [])
+              if device.get("name", "").startswith("iPhone") and device.get("identifier")}
+    if phones:
+        name = next((name for name in preferred if name in phones), next(iter(phones)))
+        print(runtime["identifier"], phones[name])
+        break
+else:
+    sys.exit("No available iOS simulator runtime supports an iPhone device type")
+')"
+    read -r RUNTIME DEVICE_TYPE <<< "$SIMULATOR_PAIR"
+    DEVICE="$(xcrun simctl create "RawLab Object Controls $$" "$DEVICE_TYPE" "$RUNTIME")"
+    OWNED_DEVICE=1
+fi
+xcrun simctl boot "$DEVICE" >/dev/null 2>&1 || true
+xcrun simctl bootstatus "$DEVICE" -b >/dev/null
 mkdir -p "$OUT/ObjectControlsTest.app"
 OUT="$(cd "$OUT" && pwd)"
 python3 - "$OUT/ObjectControlsTest.app" <<'PY'

@@ -108,7 +108,8 @@ enum ObjectMaskChecks {
         testEveryWayOfLeaving()
         testBackgroundPhasesAndDownloadAutoResume()
         testMemoryWarningAndNoRoomAtDone()
-        print("PASS: iOS Select Object coordinator lifecycle, C7/C13, background, memory, and leaving")
+        testPanTipLifecycleAndEditIsolation()
+        print("PASS: iOS Select Object coordinator lifecycle, C7/C13, background, memory, pan tip, and leaving")
     }
 
     private static func makeTestImage(width: Int = 64, height: Int = 48) -> CGImage {
@@ -569,5 +570,98 @@ enum ObjectMaskChecks {
         let newObjID = layers(ovCoord)[1].id
         check(!doneCalls.contains(where: { $0.layerID == "base-linear" }) && doneCalls.last?.layerID == newObjID,
               "Done restores normal mask overlay directly on new object layer without flashing old layer")
+    }
+
+    // MARK: - 8. Two-finger pan tip lifecycle, unsupported/modelMissing suppression, and UserDefaults persistence outside edits
+
+    private static func testPanTipLifecycleAndEditIsolation() {
+        let suiteName = "rawlab.tests.pantip.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // 1. Unsupported device / simulator: tool cannot open and tip never shows.
+        let (unsupCoord, unsupBackend, unsupCore) = session(supported: false)
+        defer { _ = (unsupBackend, unsupCore) }
+        unsupCoord.configureObjectSelectForTesting(package: { nil }, core: { _ in nil }, defaults: defaults)
+        check(!unsupCoord.objectSelect.showsPanTip, "pan tip hidden before tool opens")
+        unsupCoord.selectObject()
+        check(!unsupCoord.objectSelect.showsPanTip && !unsupCoord.objectSelect.state.isOpen,
+              "pan tip hidden when Select Object is unsupported")
+
+        // 2. Model missing: tip suppressed while modelMissing, appears immediately when modelInstalled().
+        let (coord, backend, core) = session()
+        defer { _ = (backend, core) }
+        core.failure = .modelMissing
+        coord.configureObjectSelectForTesting(package: { nil }, core: { _ in core }, defaults: defaults)
+        check(!coord.objectSelect.showsPanTip, "pan tip hidden before opening")
+        coord.selectObject()
+        wait("tip modelMissing") { coord.objectSelect.hint == .modelMissing }
+        check(!coord.objectSelect.showsPanTip, "pan tip hidden while model is missing")
+
+        core.failure = nil
+        coord.changeObjectSelect { $0.modelInstalled() }
+        check(coord.objectSelect.showsPanTip, "pan tip appears as soon as model is installed and tool can be used")
+        wait("tip draw ready") { coord.objectSelect.hint == .draw }
+
+        // 3. Stays visible across selection until closed; Close hides only for this open session and does not come back while open.
+        coord.changeObjectSelect { $0.click(x: 0.3, y: 0.3) }
+        wait("tip selection") { coord.objectSelect.state.selection != nil }
+        check(coord.objectSelect.showsPanTip, "pan tip stays visible across taps until dismissed")
+
+        coord.objectSelect.closePanTip()
+        check(!coord.objectSelect.showsPanTip, "Close hides pan tip for current open session")
+        coord.changeObjectSelect { $0.draw(brightBox) }
+        wait("tip box after close") { coord.objectSelect.state.prompt.box == brightBox }
+        check(!coord.objectSelect.showsPanTip, "pan tip does not come back while tool stays open")
+        coord.settings.lensCorrection = LensCorrectionSettings(distortion: true)
+        check(!coord.objectSelect.showsPanTip, "pan tip stays closed on settings change while tool stays open")
+
+        // 4. Comes back next time Select Object opens; goes away with every way of leaving (Cancel, Done, tool switch, photo switch).
+        coord.cancelObjectSelect()
+        check(!coord.objectSelect.showsPanTip, "pan tip goes away on Cancel")
+        coord.selectObject()
+        wait("reopened 1") { coord.objectSelect.hint == .draw }
+        check(coord.objectSelect.showsPanTip, "Close was only for last session: pan tip returns on next open")
+
+        coord.selectWorkspaceTool(.spotHeal)
+        check(!coord.objectSelect.showsPanTip, "pan tip goes away on switching workspace tool")
+        coord.selectWorkspaceTool(.localMasks)
+        coord.selectObject()
+        wait("reopened 2") { coord.objectSelect.hint == .draw }
+        check(coord.objectSelect.showsPanTip, "pan tip returns after reopening in localMasks")
+
+        coord.changeObjectSelect { $0.draw(brightBox) }
+        wait("fine before Done") { coord.objectSelect.state.selection?.hasFineEdge == true }
+        coord.finishObjectSelect()
+        wait("Done closes tool and tip") { !coord.objectSelect.state.isOpen }
+        check(!coord.objectSelect.showsPanTip, "pan tip goes away on Done")
+
+        // 5. 不再提醒 (forever: true) persists in UserDefaults across restart and NEVER touches edits/draft/history.
+        coord.selectObject()
+        wait("reopened 3") { coord.objectSelect.hint == .draw }
+        check(coord.objectSelect.showsPanTip, "pan tip shown before tapping Don't Show Again")
+        let settingsBefore = coord.settings
+        let workingBefore = coord.workingSettings
+        let draftBefore = coord.workspaceDraft
+        let stepsBefore = steps(coord)
+        coord.objectSelect.closePanTip(forever: true)
+        check(!coord.objectSelect.showsPanTip
+              && defaults.bool(forKey: ObjectSelectTool.panTipHiddenKey)
+              && coord.settings == settingsBefore
+              && coord.workingSettings == workingBefore
+              && coord.workspaceDraft == draftBefore
+              && steps(coord) == stepsBefore,
+              "Don't Show Again persists in UserDefaults without touching photo edits or undo history")
+        coord.cancelObjectSelect()
+
+        // Simulate app restart with a fresh EditorCoordinator reading the same UserDefaults:
+        let (restarted, rBackend, rCore) = session()
+        defer { _ = (rBackend, rCore) }
+        restarted.configureObjectSelectForTesting(package: { nil }, core: { _ in rCore }, defaults: defaults)
+        restarted.selectObject()
+        wait("restarted ready") { restarted.objectSelect.hint == .draw }
+        check(restarted.objectSelect.state.isOpen && !restarted.objectSelect.showsPanTip,
+              "Don't Show Again still suppresses pan tip after app restart")
+        restarted.cancelObjectSelect()
     }
 }

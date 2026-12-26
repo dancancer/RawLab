@@ -202,3 +202,171 @@ struct IOSObjectSelectWorkspaceView: View {
         }
     }
 }
+
+struct EditorCompactActionStyle: ButtonStyle {
+    var selected = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, minHeight: 32)
+            .foregroundStyle(selected ? Color.yellow : Color.secondary)
+            .background(selected ? Color.yellow.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.yellow.opacity(0.5) : Color.secondary.opacity(0.35)) }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+/// 打开「选择物体」时浮在画布顶部的双指移动提示卡：不抢焦点，不遮挡旁侧触控，两个按钮均 >=44x44pt。
+struct IOSObjectSelectPanTip: View {
+    struct LayoutFrames: Equatable {
+        var card: CGRect = .zero
+        var neverButton: CGRect = .zero
+        var closeButton: CGRect = .zero
+    }
+
+    @Environment(\.locale) private var localizationLocale
+    let tool: ObjectSelectTool
+    var onLayout: ((LayoutFrames) -> Void)? = nil
+    @State private var measuredFrames = LayoutFrames()
+
+    var body: some View {
+        let _ = localizationLocale
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                tipLabel
+                buttonRow
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                tipLabel
+                    .padding(.trailing, 8)
+                    .padding(.top, 6)
+                HStack(spacing: 4) {
+                    Spacer(minLength: 0)
+                    buttonRow
+                }
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .modifier(PanTipFrameProbe(enabled: onLayout != nil) { rect in
+            measuredFrames.card = rect
+            onLayout?(measuredFrames)
+        })
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("localMask.selectObject.panTip")
+    }
+
+    private var tipLabel: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.draw")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.yellow)
+                .accessibilityHidden(true)
+            Text(L10n.text("放大后想移动照片：用两根手指拖动。"))
+                .font(.caption)
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("localMask.selectObject.panTip.text")
+        }
+    }
+
+    private var buttonRow: some View {
+        HStack(spacing: 0) {
+            Button {
+                tool.closePanTip(forever: true)
+            } label: {
+                Text(L10n.text("不再提醒"))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.yellow.opacity(0.2), in: Capsule())
+                    .foregroundStyle(.yellow)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .modifier(PanTipFrameProbe(enabled: onLayout != nil) { rect in
+                measuredFrames.neverButton = rect
+                onLayout?(measuredFrames)
+            })
+            .accessibilityIdentifier("localMask.selectObject.panTip.never")
+
+            Button {
+                tool.closePanTip()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .modifier(PanTipFrameProbe(enabled: onLayout != nil) { rect in
+                measuredFrames.closeButton = rect
+                onLayout?(measuredFrames)
+            })
+            .accessibilityLabel(L10n.text("关闭提示"))
+            .accessibilityIdentifier("localMask.selectObject.panTip.close")
+        }
+    }
+}
+
+private struct PanTipFrameProbe: ViewModifier {
+    let enabled: Bool
+    let onChange: (CGRect) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onChange($0) }
+        } else {
+            content
+        }
+    }
+}
+
+/// 统一排布画布顶部提示栈与左右上角照片信息/直方图：顶部提示卡出现时自动下移角落浮层，保持旁侧区域手势透传。
+struct IOSTopCanvasOverlayLayout<TopCenter: View, TopLeading: View, TopTrailing: View>: ViewModifier {
+    @ViewBuilder let topCenter: () -> TopCenter
+    @ViewBuilder let topLeading: (CGFloat) -> TopLeading
+    @ViewBuilder let topTrailing: (CGFloat) -> TopTrailing
+    @State private var topCenterHeight: CGFloat = 0
+
+    private var cornerTopInset: CGFloat {
+        max(44, topCenterHeight > 4 ? topCenterHeight + 8 : 44)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                topTrailing(cornerTopInset)
+            }
+            .overlay(alignment: .topLeading) {
+                topLeading(cornerTopInset)
+            }
+            .overlay(alignment: .top) {
+                topCenter()
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        ceil(proxy.size.height)
+                    } action: { next in
+                        if topCenterHeight != next {
+                            topCenterHeight = next
+                        }
+                    }
+            }
+    }
+}

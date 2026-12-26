@@ -20,7 +20,11 @@ final class ObjectSelectTool {
     /// 计费网络下第一次点击“下载模型”先提示，第二次点击真正开始下载。
     var meteredNetworkPromptPending = false
     var drag: Drag?
+    private var panTipOpen = false
 
+    static let panTipHiddenKey = "masks.selectObject.panTip.hidden"
+
+    @ObservationIgnored var defaults: UserDefaults = .standard
     @ObservationIgnored var downloadRequestedByUser = false
     @ObservationIgnored var isInBackground = false
     @ObservationIgnored var resumeDownloadOnActive = false
@@ -40,15 +44,33 @@ final class ObjectSelectTool {
 
     var hint: ObjectSelectState.Hint? { state.hint(slow: slow) }
 
+    /// 每次打开工具时显示，本次关闭后不再弹出；不支持或未安装模型时不显示。
+    var showsPanTip: Bool {
+        panTipOpen && state.isOpen && state.hint(slow: false) != .modelMissing
+    }
+
+    func resetPanTip() {
+        panTipOpen = !defaults.bool(forKey: Self.panTipHiddenKey)
+    }
+
+    func closePanTip(forever: Bool = false) {
+        if forever {
+            defaults.set(true, forKey: Self.panTipHiddenKey)
+        }
+        panTipOpen = false
+    }
+
     func resetOverrides(
         package: (() -> ObjectMaskModelPackage?)? = nil,
-        core: ((ObjectMaskModelPackage?) -> ObjectMaskCore?)? = nil
+        core: ((ObjectMaskModelPackage?) -> ObjectMaskCore?)? = nil,
+        defaults: UserDefaults = .standard
     ) {
         modelObserver = nil
         runner = nil
         slowTimer?.cancel()
         slowTimer = nil
         slow = false
+        self.defaults = defaults
         overridePackage = package
         overrideCore = core
         resolvedPackage = false
@@ -60,6 +82,8 @@ final class ObjectSelectTool {
         downloadRequestedByUser = false
         isInBackground = false
         resumeDownloadOnActive = false
+        isCommittingLayer = false
+        panTipOpen = false
         drag = nil
         state = ObjectSelectState()
     }
@@ -83,9 +107,10 @@ extension EditorCoordinator {
 
     func configureObjectSelectForTesting(
         package: (() -> ObjectMaskModelPackage?)? = nil,
-        core: ((ObjectMaskModelPackage?) -> ObjectMaskCore?)? = nil
+        core: ((ObjectMaskModelPackage?) -> ObjectMaskCore?)? = nil,
+        defaults: UserDefaults = .standard
     ) {
-        objectSelect.resetOverrides(package: package, core: core)
+        objectSelect.resetOverrides(package: package, core: core, defaults: defaults)
     }
 
     func selectObject() {
@@ -94,6 +119,7 @@ extension EditorCoordinator {
         maskRangeSampleNotice = nil
         objectSelect.meteredNetworkPromptPending = false
         followObjectMaskModel()
+        objectSelect.resetPanTip()
         let photo = objectMaskPhoto
         let hasRoom = workingSettings.localMaskSettings.hasRoomForObjectMask
         changeObjectSelect { $0.open(photo, hasRoom: hasRoom) }

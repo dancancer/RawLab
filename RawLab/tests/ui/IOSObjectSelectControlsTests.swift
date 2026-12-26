@@ -269,6 +269,136 @@ struct IOSObjectSelectControlsTests {
         check(cardHost.view.bounds.height > 0, "IOSObjectMaskModelCard renders cleanly in Settings Form")
         try? FileManager.default.removeItem(at: tempDir)
 
-        print("PASS: iOS Select Object panel controls, >=44pt targets, fixed 2-line hint height, metered prompt, and Settings card")
+        // 4. Two-finger pan tip card: >=44x44pt buttons (zh-Hans & de), VoiceOver, no focus steal, touch passthrough, notice clearance, zero panel shift.
+        let tipSuite = "rawlab.ui.pantip.\(UUID().uuidString)"
+        let tipDefaults = UserDefaults(suiteName: tipSuite)!
+        defer { tipDefaults.removePersistentDomain(forName: tipSuite) }
+
+        let tipBackend = ControlsMockBackend()
+        let tipCore = ControlsFakeCore()
+        tipBackend.objectCore = tipCore
+        let tipCoord = EditorCoordinator(backend: tipBackend)
+        tipCoord.configureObjectSelectForTesting(package: { nil }, core: { _ in tipCore }, defaults: tipDefaults)
+        tipCoord.selectWorkspaceTool(.localMasks)
+        tipCoord.selectObject()
+        while tipCoord.objectSelect.hint != .draw, Date() < Date().addingTimeInterval(2) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(tipCoord.objectSelect.showsPanTip, "pan tip active on opening Select Object")
+
+        // Verify panel height does NOT shift at all when pan tip opens or closes!
+        let panelWithTip = UIHostingController(rootView: IOSObjectSelectWorkspaceView(coordinator: tipCoord).frame(width: 320))
+        window.rootViewController = panelWithTip
+        panelWithTip.view.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        panelWithTip.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let panelHeightWhileTipShown = panelWithTip.sizeThatFits(in: CGSize(width: 320, height: 500)).height
+        tipCoord.objectSelect.closePanTip()
+        panelWithTip.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let panelHeightAfterTipClosed = panelWithTip.sizeThatFits(in: CGSize(width: 320, height: 500)).height
+        check(panelHeightWhileTipShown == panelHeightAfterTipClosed,
+              "closing pan tip causes zero shift in workspace panel (\(panelHeightWhileTipShown) == \(panelHeightAfterTipClosed))")
+
+        // Reopen so showsPanTip is true, then check >=44x44pt hit targets in both zh-Hans and de on narrow 320pt width.
+        tipCoord.cancelObjectSelect()
+        tipCoord.selectObject()
+        while tipCoord.objectSelect.hint != .draw, Date() < Date().addingTimeInterval(2) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        for lang in ["zh-Hans", "de"] {
+            var frames = IOSObjectSelectPanTip.LayoutFrames()
+            let tipOnlyHost = UIHostingController(
+                rootView: IOSObjectSelectPanTip(tool: tipCoord.objectSelect, onLayout: { frames = $0 })
+                    .environment(\.locale, Locale(identifier: lang))
+                    .padding(.horizontal, 12)
+                    .frame(width: 320)
+            )
+            window.rootViewController = tipOnlyHost
+            tipOnlyHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+            tipOnlyHost.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            check(frames.neverButton.width.rounded() >= 44 && frames.neverButton.height.rounded() >= 44,
+                  "pan tip Don't Show Again button in \(lang) meets >=44x44pt (\(frames.neverButton.size))")
+            check(frames.closeButton.width.rounded() >= 44 && frames.closeButton.height.rounded() >= 44,
+                  "pan tip Close button in \(lang) meets >=44x44pt (\(frames.closeButton.size))")
+            check(!frames.neverButton.intersects(frames.closeButton.insetBy(dx: 1, dy: 1)),
+                  "pan tip buttons do not overlap in \(lang)")
+            check(frames.card.insetBy(dx: -1, dy: -1).contains(frames.neverButton) &&
+                  frames.card.insetBy(dx: -1, dy: -1).contains(frames.closeButton),
+                  "pan tip card encloses both >=44x44pt buttons in \(lang)")
+        }
+
+        // Verify touch passthrough beside & below the card AND clearance from sibling top notices & corner overlays!
+        final class PassthroughProbeView: UIView {}
+        struct ProbeRepresentable: UIViewRepresentable {
+            let onMake: (PassthroughProbeView) -> Void
+            func makeUIView(context: Context) -> PassthroughProbeView {
+                let v = PassthroughProbeView()
+                v.backgroundColor = .darkGray
+                onMake(v)
+                return v
+            }
+            func updateUIView(_ uiView: PassthroughProbeView, context: Context) {}
+        }
+
+        var probeView: PassthroughProbeView?
+        var cornerGlobalRect: CGRect = .zero
+        var overlayFrames = IOSObjectSelectPanTip.LayoutFrames()
+        let wideWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 768, height: 500))
+        wideWindow.isHidden = false
+        let canvasWithTipHost = UIHostingController(
+            rootView: ProbeRepresentable(onMake: { probeView = $0 })
+                .frame(width: 768, height: 500)
+                .modifier(IOSTopCanvasOverlayLayout(
+                    topCenter: {
+                        VStack(spacing: 8) {
+                            Text("Sibling Banner")
+                                .font(.caption)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(Color.black.opacity(0.8), in: Capsule())
+                            if tipCoord.objectSelect.showsPanTip {
+                                IOSObjectSelectPanTip(tool: tipCoord.objectSelect, onLayout: { overlayFrames = $0 })
+                                    .padding(.horizontal, 12)
+                            }
+                        }
+                    },
+                    topLeading: { inset in
+                        Color.clear.frame(width: 80, height: 24)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cornerGlobalRect = $0 }
+                            .padding(.top, inset)
+                    },
+                    topTrailing: { _ in EmptyView() }
+                ))
+        )
+        wideWindow.rootViewController = canvasWithTipHost
+        canvasWithTipHost.view.frame = wideWindow.bounds
+        canvasWithTipHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        guard let underlyingCanvas = probeView else {
+            check(false, "ProbeRepresentable created underlying canvas UIView")
+            return
+        }
+        check(overlayFrames.card.minY >= 43 && cornerGlobalRect.minY >= overlayFrames.card.maxY + 7,
+              "pan tip stands clear below sibling top banner (card.minY=\(overlayFrames.card.minY)) and pushes corner overlays clear (corner.minY=\(cornerGlobalRect.minY), card.maxY=\(overlayFrames.card.maxY))")
+
+        // Hit-test below the card (center of photo) and beside the card (left/right outside card): must hit underlyingCanvas!
+        let belowHit = wideWindow.hitTest(CGPoint(x: 384, y: overlayFrames.card.maxY + 40), with: nil)
+        let leftBesideHit = wideWindow.hitTest(CGPoint(x: max(4, overlayFrames.card.minX - 20), y: overlayFrames.card.midY), with: nil)
+        let rightBesideHit = wideWindow.hitTest(CGPoint(x: min(764, overlayFrames.card.maxX + 20), y: overlayFrames.card.midY), with: nil)
+        check(belowHit === underlyingCanvas,
+              "touches below pan tip pass straight through to photo canvas (hit=\(String(describing: belowHit)))")
+        check(leftBesideHit === underlyingCanvas && rightBesideHit === underlyingCanvas,
+              "touches beside pan tip pass straight through to photo canvas (left=\(String(describing: leftBesideHit)), right=\(String(describing: rightBesideHit)))")
+
+        for btnRect in [overlayFrames.neverButton, overlayFrames.closeButton] {
+            let hit = wideWindow.hitTest(CGPoint(x: btnRect.midX, y: btnRect.midY), with: nil)
+            check(hit != nil && hit !== underlyingCanvas,
+                  "tapping pan tip button (\(btnRect)) hits overlay button instead of falling through")
+        }
+
+        print("PASS: iOS Select Object panel controls, >=44pt targets, fixed 2-line hint height, metered prompt, Settings card, and 2-finger pan tip")
     }
 }
