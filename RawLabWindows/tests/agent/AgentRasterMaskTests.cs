@@ -249,6 +249,15 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(Native.AgentMaskEditReason.MultipleLists, multiRes.Reason);
         Assert.Equal(Loc.Text("AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"), multiRes.UiRefusal);
 
+        var nestedMaskStack = new Dictionary<string, object?>
+        {
+            ["mask_stack"] = JsonDocument.Parse("""[{"id":"a","kind":"radial"}]""").RootElement
+        };
+        AgentV25ParameterMapper.AddMaskStack(nestedMaskStack, JsonDocument.Parse("""[{"id":"b","kind":"linear"}]""").RootElement);
+        var sameAliasMulti = AgentV25ParameterMapper.ResolveMaskEdit(nestedMaskStack, original, isHdr: false);
+        Assert.True(sameAliasMulti.IsRefused);
+        Assert.Equal(Native.AgentMaskEditReason.MultipleLists, sameAliasMulti.Reason);
+
         var dupRes = AgentV25ParameterMapper.ResolveMaskEdit(
             new Dictionary<string, object?> { ["local.masks"] = JsonDocument.Parse("""[{"id":"sky","kind":"radial"},{"id":"sky","kind":"linear"}]""").RootElement },
             original, isHdr: false);

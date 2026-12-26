@@ -1522,6 +1522,8 @@ struct MacAgentTests {
                   "a \(name) list in changes next to mask_stack: both are refused and reported")
             let bothPreview = try await call("render_preview", ["adjustments_override": ["changes": ["local.masks": second], "mask_stack": shape]])
             check(bothPreview.error?.contains("multiple_lists") == true, "render_preview refuses a \(name) list in changes next to mask_stack")
+            let sameKeyPreview = try await call("render_preview", ["adjustments_override": ["changes": ["mask_stack": second], "mask_stack": shape]])
+            check(sameKeyPreview.error?.contains("multiple_lists") == true, "render_preview refuses a \(name) mask_stack in changes next to outer mask_stack")
         }
 
         // Duplicate layer/component id refused cleanly (Rule 6).

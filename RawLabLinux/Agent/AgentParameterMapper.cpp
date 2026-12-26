@@ -493,14 +493,29 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
 }
 
 void AgentParameterMapper::addMaskStack(QJsonObject& changes, const QJsonValue& list, const LocalMaskStackState&) {
+    bool hasAnyMaskKey = false;
     bool hasOtherNonNull = false;
     for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
-        if (normalizeFieldAlias(it.key()) == QStringLiteral("local.masks") && !it.value().isNull()) {
-            hasOtherNonNull = true;
-            break;
+        if (normalizeFieldAlias(it.key()) == QStringLiteral("local.masks")) {
+            hasAnyMaskKey = true;
+            if (!it.value().isNull()) hasOtherNonNull = true;
         }
     }
-    changes.insert(hasOtherNonNull && !list.isNull() ? QStringLiteral("mask_stack") : QStringLiteral("local.masks"), list);
+    if (list.isNull()) {
+        if (!hasAnyMaskKey) changes.insert(QStringLiteral("local.masks"), list);
+        return;
+    }
+    if (hasOtherNonNull) {
+        for (const auto& alias : {QStringLiteral("mask_stack"), QStringLiteral("local.masks"),
+                                  QStringLiteral("local_masks"), QStringLiteral("masks")}) {
+            if (!changes.contains(alias) || changes.value(alias).isNull()) {
+                changes.insert(alias, list);
+                return;
+            }
+        }
+        return;
+    }
+    changes.insert(QStringLiteral("local.masks"), list);
 }
 
 AgentApplyResult AgentParameterMapper::applyChanges(

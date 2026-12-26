@@ -651,10 +651,25 @@ public static partial class AgentV25ParameterMapper
     // 顶层 mask_stack 并入 changes；若 changes 里已有一份非 null 蒙版列表且本次亦非 null，则两份都保留由 ResolveMaskEdit 拒绝。
     public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings? _ = null)
     {
-        var hasOtherNonNull = changes.Any(kv =>
-            ResolveCanonicalKey(kv.Key) == "local.masks" && !IsNullJsonValue(kv.Value));
-        var listIsNull = list.ValueKind == JsonValueKind.Null;
-        changes[hasOtherNonNull && !listIsNull ? "mask_stack" : "local.masks"] = list;
+        var maskEntries = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
+        if (list.ValueKind == JsonValueKind.Null)
+        {
+            if (maskEntries.Count == 0) changes["local.masks"] = list;
+            return;
+        }
+        if (maskEntries.Any(kv => !IsNullJsonValue(kv.Value)))
+        {
+            foreach (var alias in new[] { "mask_stack", "local.masks", "local_masks", "masks" })
+            {
+                if (!changes.TryGetValue(alias, out var existing) || IsNullJsonValue(existing))
+                {
+                    changes[alias] = list;
+                    return;
+                }
+            }
+            return;
+        }
+        changes["local.masks"] = list;
     }
 
     internal static string LocalizedMaskRefusal(Native.AgentMaskEditReason reason) => reason switch

@@ -1459,15 +1459,16 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
         QVERIFY(out.params == source.params);
     }
 
-    // 外部代理：残缺或超量的蒙版整次拒绝。
-    const auto apply = [&](const QJsonObject& masks, rawlab::DarkroomState& st) {
-        (void)rawlab::AgentParameterMapper::applyChanges(
+    // 外部代理（规则 6）：残缺或超量的蒙版整块跳过蒙版部分，保留照片已有蒙版并在 clamped_fields 报告 local.masks，其余字段继续应用。
+    const auto apply = [&](const QJsonObject& masks, rawlab::DarkroomState& st) -> rawlab::AgentApplyResult {
+        return rawlab::AgentParameterMapper::applyChanges(
             QJsonObject{{QStringLiteral("local.masks"), masks.value(QStringLiteral("layers"))}, {QStringLiteral("light.exposure"), 1.0}},
             st, catalog, QStringLiteral("absolute"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
     };
     rawlab::DarkroomState agentState{};
     agentState.params.rasterInput = true;
-    apply(rasterMasks(good), agentState);
+    const auto okRes = apply(rasterMasks(good), agentState);
+    QVERIFY(!okRes.maskRefused);
     QCOMPARE(firstRaster(agentState.params.localMasks.toJson()), good);
     const rawlab::DarkroomState untouched = agentState;
     QJsonObject tooMany = rasterMasks(rasterObject(2048, 2048, QStringLiteral("AAAA")));
@@ -1475,12 +1476,35 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
     layers.append(layers.at(0));
     layers.append(layers.at(0));
     tooMany.insert(QStringLiteral("layers"), layers);
-    QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(tooMany, agentState));
+    const auto tooManyRes = apply(tooMany, agentState);
+    QVERIFY(tooManyRes.maskRefused);
+    QVERIFY(tooManyRes.clampedFields.contains(QStringLiteral("local.masks")));
+    QVERIFY(tooManyRes.appliedFields.contains(QStringLiteral("light.exposure")));
+    QVERIFY(agentState.params.localMasks == untouched.params.localMasks);
     for (const QJsonObject& bad : damaged) {
         if (bad.isEmpty()) continue;  // 没有 data 时从照片当前的蒙版补齐，见 testAgentsEditImageMasksWithoutTheirData
-        QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(rasterMasks(bad), agentState));
+        // Order 14 规则：用户滑块 feather 超界钳位到 100；已知栅格上可选字段传 null 视为未指定。
+        if (bad.value(QStringLiteral("feather")).toDouble() == 100.5) {
+            rawlab::DarkroomState clampState = untouched;
+            const auto clampRes = apply(rasterMasks(bad), clampState);
+            QVERIFY(!clampRes.maskRefused);
+            QCOMPARE(firstRaster(clampState.params.localMasks.toJson()).value(QStringLiteral("feather")).toDouble(), 100.0);
+            continue;
+        }
+        if (bad.value(QStringLiteral("rect")).isNull() || bad.value(QStringLiteral("source")).isNull() ||
+            bad.value(QStringLiteral("data")).isNull()) {
+            if (bad.value(QStringLiteral("data")).isNull()) {
+                rawlab::DarkroomState freshState{};
+                freshState.params.rasterInput = true;
+                QVERIFY(apply(rasterMasks(bad), freshState).maskRefused);
+            }
+            continue;
+        }
+        const auto badRes = apply(rasterMasks(bad), agentState);
+        QVERIFY2(badRes.maskRefused, QJsonDocument(bad).toJson().constData());
+        QVERIFY(badRes.clampedFields.contains(QStringLiteral("local.masks")));
+        QVERIFY(agentState.params.localMasks == untouched.params.localMasks);
     }
-    QVERIFY(agentState.params == untouched.params);
 
     // 库里已经损坏的蒙版：核心拒绝渲染并报错，但编辑和保存都不丢掉它；用户可以从面板里删除后继续。
     const QString dataDir = tmp.filePath(QStringLiteral("data"));
@@ -1630,9 +1654,9 @@ void LocalMasksSpotHealTests::testAgentMaskIdsAndListsNextToImageMasks() {
     rawlab::CatalogRepository catalog;
     rawlab::DarkroomState state{};
     state.params.rasterInput = true;
-    const auto edit = [&](const QString& changes) {
+    const auto edit = [&](const QString& changes) -> rawlab::AgentApplyResult {
         const QJsonDocument json = QJsonDocument::fromJson(changes.toUtf8());
-        QVERIFY2(json.isObject(), qPrintable(changes));
+        Q_ASSERT(json.isObject());
         return rawlab::AgentParameterMapper::applyChanges(json.object(), state, catalog, QStringLiteral("diff"),
             QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
     };
@@ -1835,8 +1859,21 @@ void LocalMasksSpotHealTests::testWholePhotoImageMaskRectMatchesCoreStoreContrac
     const QJsonArray datalessWholeRect = QJsonDocument::fromJson(
         R"([{"id":"subject","components":[{"id":"dog","kind":"raster","raster":{"width":2,"height":2,"source":"test/1","rect":[0,0,1,1]}}]}])"
     ).array();
-    const auto res2 = rawlab::AgentParameterMapper::applyChanges(
+    const auto resWhole = rawlab::AgentParameterMapper::applyChanges(
         QJsonObject{{QStringLiteral("local.masks"), datalessWholeRect}},
+        state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    QVERIFY(!resWhole.maskRefused);
+    const QJsonObject storedAfterWhole = state.params.localMasks.toJson()
+        .value(QStringLiteral("layers")).toArray().at(0).toObject()
+        .value(QStringLiteral("components")).toArray().at(0).toObject()
+        .value(QStringLiteral("raster")).toObject();
+    QVERIFY(!storedAfterWhole.contains(QStringLiteral("rect")));
+
+    const QJsonArray datalessWrongRect = QJsonDocument::fromJson(
+        R"([{"id":"subject","components":[{"id":"dog","kind":"raster","raster":{"width":2,"height":2,"source":"test/1","rect":[0,0,0.5,0.5]}}]}])"
+    ).array();
+    const auto res2 = rawlab::AgentParameterMapper::applyChanges(
+        QJsonObject{{QStringLiteral("local.masks"), datalessWrongRect}},
         state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
     QVERIFY(res2.maskRefused);
     QCOMPARE(res2.maskRefusalReason, QStringLiteral("raster_mismatch"));

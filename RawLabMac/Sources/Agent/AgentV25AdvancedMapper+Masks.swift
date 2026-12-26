@@ -52,12 +52,22 @@ extension AgentV25AdvancedMapper {
 
     /// 顶层 mask_stack 并入 changes；若 changes 中已有一份非 null 蒙版列表且本次亦非 null，则保留两份由 resolveMaskEdit 统一拒绝。
     static func addMaskStack(_ list: Any, to changes: inout [String: Any]) {
-        let hasOtherNonNull = changes.contains { resolveCanonicalFieldID($0.key) == "local.masks" && !($0.value is NSNull) }
-        if hasOtherNonNull && !(list is NSNull) {
-            changes["mask_stack"] = list
-        } else {
-            changes["local.masks"] = list
+        let maskKeys = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
+        if list is NSNull {
+            if maskKeys.isEmpty { changes["local.masks"] = list }
+            return
         }
+        let hasOtherNonNull = maskKeys.contains { !($0.value is NSNull) }
+        if hasOtherNonNull {
+            for alias in ["mask_stack", "local.masks", "local_masks", "masks"] {
+                if changes[alias] == nil || changes[alias] is NSNull {
+                    changes[alias] = list
+                    return
+                }
+            }
+            return
+        }
+        changes["local.masks"] = list
     }
 
     /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射 3 条本地化拒绝提示。
