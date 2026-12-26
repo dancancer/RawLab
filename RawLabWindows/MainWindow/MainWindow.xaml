@@ -296,10 +296,6 @@
           <local:PhotoCanvas x:Name="ResultCanvas" Grid.Row="1" Grid.Column="1"/>
           <local:HDRSurface x:Name="NeutralHDRSurface" Grid.Row="1" Visibility="Hidden"/>
           <local:HDRSurface x:Name="ResultHDRSurface" Grid.Row="1" Grid.Column="1" Visibility="Hidden"/>
-          <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12" Panel.ZIndex="20">
-            <agent:AgentTakeoverStatusBar x:Name="AgentTakeoverBanner"/>
-            <agent:RecentAgentEditBannerView x:Name="RecentAgentEditBanner" Margin="0,6,0,0"/>
-          </StackPanel>
           <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12">
             <Border x:Name="HslTargetBanner" Visibility="Collapsed" MaxWidth="560" Padding="10" Background="{DynamicResource OverlaySurface}" CornerRadius="8" AutomationProperties.AutomationId="hsl.target.canvas">
               <StackPanel>
@@ -332,23 +328,39 @@
             <Border x:Name="NeutralLabel" Background="{DynamicResource OverlaySurface}" CornerRadius="4" Padding="9,5" Visibility="Collapsed"><TextBlock x:Name="NeutralLabelText" Text="{DynamicResource '调整前'}" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/></Border>
             <Border x:Name="FilmLabel" Background="{DynamicResource OverlaySurface}" CornerRadius="4" Padding="9,5" Visibility="Collapsed"><TextBlock x:Name="FilmLabelText" Text="{DynamicResource '调整后'}" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/></Border>
           </Canvas>
-          <Border x:Name="InfoOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14" Background="{DynamicResource OverlaySurface}" CornerRadius="5" Padding="10,7" MaxWidth="380" Visibility="Collapsed" IsHitTestVisible="False">
-            <StackPanel><TextBlock x:Name="InfoFileText" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/><TextBlock x:Name="InfoCaptureText" FontSize="{DynamicResource EditorBodySize}" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel>
-          </Border>
-          <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14">
-            <Border x:Name="InspectionOverlayChip" HorizontalAlignment="Right" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" AutomationProperties.AutomationId="inspection.overlay.chip">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="InspectionOverlayLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
-                <Button Content="{DynamicResource '关闭观察层'}" Click="InspectionOverlayClearClicked" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="22" Margin="8,0,0,0" FontSize="{DynamicResource EditorCaptionSize}"/>
-              </StackPanel>
+          <!-- 照片信息、助手横幅和观察层都占着上边缘，提示排在它们下面。 -->
+          <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" VerticalAlignment="Top" Panel.ZIndex="20">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,12,12,0" Panel.ZIndex="1">
+              <agent:AgentTakeoverStatusBar x:Name="AgentTakeoverBanner"/>
+              <agent:RecentAgentEditBannerView x:Name="RecentAgentEditBanner" Margin="0,6,0,0"/>
+            </StackPanel>
+            <Border x:Name="InfoOverlay" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,14,14,0" Background="{DynamicResource OverlaySurface}" CornerRadius="5" Padding="10,7" MaxWidth="380" Visibility="Collapsed" IsHitTestVisible="False">
+              <StackPanel><TextBlock x:Name="InfoFileText" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/><TextBlock x:Name="InfoCaptureText" FontSize="{DynamicResource EditorBodySize}" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel>
             </Border>
-            <Border x:Name="FocusPointUnavailableChip" HorizontalAlignment="Right" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AutomationId="inspection.focusPoint.unavailable">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="⚠" Foreground="#FFD60A" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="{DynamicResource EditorCaptionSize}"/>
-                <TextBlock x:Name="FocusPointUnavailableLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
-              </StackPanel>
+            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14,14,14,0">
+              <Border x:Name="InspectionOverlayChip" HorizontalAlignment="Right" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" AutomationProperties.AutomationId="inspection.overlay.chip">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock x:Name="InspectionOverlayLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
+                  <Button Content="{DynamicResource '关闭观察层'}" Click="InspectionOverlayClearClicked" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="22" Margin="8,0,0,0" FontSize="{DynamicResource EditorCaptionSize}"/>
+                </StackPanel>
+              </Border>
+              <Border x:Name="FocusPointUnavailableChip" HorizontalAlignment="Right" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AutomationId="inspection.focusPoint.unavailable">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="⚠" Foreground="#FFD60A" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="{DynamicResource EditorCaptionSize}"/>
+                  <TextBlock x:Name="FocusPointUnavailableLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+            <Border x:Name="ObjectPanTip" Grid.Row="1" HorizontalAlignment="Center" Visibility="Collapsed" MaxWidth="620" Margin="12,6,12,0" Padding="10,4,4,4" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" AutomationProperties.AutomationId="mask.object.panTip">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="{DynamicResource '放大后想移动照片：按住空格键或鼠标中键拖动。'}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="mask.object.panTip.text"/>
+                <Button Grid.Column="1" Content="{DynamicResource '不再提醒'}" Click="NeverShowObjectPanTipClicked" Focusable="False" Style="{StaticResource QuietButton}" Foreground="{DynamicResource Accent}" Padding="8,2" MinHeight="26" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.AutomationId="mask.object.panTip.never"/>
+                <Button Grid.Column="2" Content="×" Click="CloseObjectPanTipClicked" Focusable="False" Style="{StaticResource QuietButton}" Padding="8,2" MinHeight="26" Margin="2,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource '关闭提示'}" AutomationProperties.AutomationId="mask.object.panTip.close"/>
+              </Grid>
             </Border>
-          </StackPanel>
+          </Grid>
           <Border x:Name="InspectionHud" Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,8" MaxWidth="360" Visibility="Collapsed" AutomationProperties.AutomationId="inspection.hud">
             <StackPanel x:Name="InspectionContent">
               <DockPanel Margin="0,0,0,4">

@@ -324,7 +324,7 @@ public partial class MainWindow
         if (viewingKey == Key.Space && !shift)
         {
             if (previewController.Result != null && !canvasController.Transform.Active &&
-                (spaceKeyDown || CanUseSpaceForCanvas(focused, source)))
+                (spaceKeyDown || CanUseSpaceForCanvas(focused, source) || !e.IsRepeat && ObjectSelectTakesSpace))
             {
                 BeginSpacePanState();
                 e.Handled = true;

@@ -730,7 +730,8 @@ public sealed class InspectorExpansionState
 
 internal sealed record InspectorPreference(
     [property: JsonPropertyName("expansionMode")] string ExpansionMode = "exclusive",
-    [property: JsonPropertyName("photoMargins")] bool PhotoMargins = false);
+    [property: JsonPropertyName("photoMargins")] bool PhotoMargins = false,
+    [property: JsonPropertyName("objectPanTipHidden")] bool ObjectPanTipHidden = false);
 
 internal sealed class InspectorPreferenceStore(string path)
 {
@@ -757,9 +758,7 @@ internal sealed class InspectorPreferenceStore(string path)
                 return new();
             if (parsed.ExpansionMode is { Length: > 64 })
                 return new();
-            return new(
-                InspectorExpansionRules.Serialize(InspectorExpansionRules.Parse(parsed.ExpansionMode)),
-                parsed.PhotoMargins);
+            return parsed with { ExpansionMode = InspectorExpansionRules.Serialize(InspectorExpansionRules.Parse(parsed.ExpansionMode)) };
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
@@ -776,21 +775,13 @@ internal sealed class InspectorPreferenceStore(string path)
         ArgumentNullException.ThrowIfNull(value);
         if (value.ExpansionMode is not { Length: <= 64 })
             throw new ArgumentException("Invalid inspector preference.", nameof(value));
-        var normalized = new InspectorPreference(
-            InspectorExpansionRules.Serialize(InspectorExpansionRules.Parse(value.ExpansionMode)),
-            value.PhotoMargins);
-        AtomicJson.Write(PathName, normalized);
+        AtomicJson.Write(PathName, value with { ExpansionMode = InspectorExpansionRules.Serialize(InspectorExpansionRules.Parse(value.ExpansionMode)) });
     }
 
-    internal void SaveMode(InspectorExpansionMode mode)
-    {
-        var current = Read();
-        Save(new(InspectorExpansionRules.Serialize(mode), current.PhotoMargins));
-    }
+    internal void SaveMode(InspectorExpansionMode mode) =>
+        Save(Read() with { ExpansionMode = InspectorExpansionRules.Serialize(mode) });
 
-    internal void SavePhotoMargins(bool enabled)
-    {
-        var current = Read();
-        Save(new(current.ExpansionMode, enabled));
-    }
+    internal void SavePhotoMargins(bool enabled) => Save(Read() with { PhotoMargins = enabled });
+
+    internal void HideObjectPanTip() => Save(Read() with { ObjectPanTipHidden = true });
 }
