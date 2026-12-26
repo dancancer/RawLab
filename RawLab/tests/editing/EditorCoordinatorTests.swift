@@ -67,6 +67,7 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var objectCore: ObjectMaskCore?
     var objectPictureImage: CGImage?
     var objectOverlayCalls: [(settings: RawSettings?, layerID: String?, fineEdge: Bool)] = []
+    var restoreObjectMaskDetailCount = 0
     var onPreviewUpdate: ((RawSettings) -> Void)?
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
@@ -122,6 +123,9 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     }
     func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {
         objectOverlayCalls.append((settings, layerID, fineEdge))
+    }
+    func restoreObjectMaskDetailIfNeeded() {
+        restoreObjectMaskDetailCount += 1
     }
 
     func saveCurrentSettings(_ settings: RawSettings) -> Bool {

@@ -231,6 +231,11 @@ extension RawEditorViewModel {
         }
     }
 
+    func restoreObjectMaskDetailIfNeeded() {
+        guard hasImage, let request = viewportEngine.lastDetailRequest else { return }
+        updateDetailRequest(request)
+    }
+
     func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {
         guard let settings else {
             updateLocalMaskOverlay(visible: false, settings: .default)

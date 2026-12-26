@@ -29,6 +29,7 @@ final class ObjectSelectTool {
     @ObservationIgnored var isInBackground = false
     @ObservationIgnored var resumeDownloadOnActive = false
     @ObservationIgnored var isCommittingLayer = false
+    @ObservationIgnored var pendingDetailRestoreAfterOpen = false
 
     @ObservationIgnored var overridePackage: (() -> ObjectMaskModelPackage?)?
     @ObservationIgnored var overrideCore: ((ObjectMaskModelPackage?) -> ObjectMaskCore?)?
@@ -83,6 +84,7 @@ final class ObjectSelectTool {
         isInBackground = false
         resumeDownloadOnActive = false
         isCommittingLayer = false
+        pendingDetailRestoreAfterOpen = false
         panTipOpen = false
         drag = nil
         state = ObjectSelectState()
@@ -254,6 +256,10 @@ extension EditorCoordinator {
             resolveObjectSelectPackage()?.manager.refresh()
         }
         effects.forEach(performObjectSelectEffect)
+        if tool.pendingDetailRestoreAfterOpen, !tool.state.isOpening, !tool.isInBackground {
+            tool.pendingDetailRestoreAfterOpen = false
+            backend?.restoreObjectMaskDetailIfNeeded()
+        }
     }
 
     private static let emptyObjectPhotoRevision = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
@@ -351,6 +357,7 @@ extension EditorCoordinator {
             deliver(.failure(ObjectMaskFailure.failed))
             return
         }
+        objectSelect.pendingDetailRestoreAfterOpen = true
         backend.loadObjectMaskPicture(settings: workingSettings, request: request, deliver: deliver)
     }
 

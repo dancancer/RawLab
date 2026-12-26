@@ -141,6 +141,72 @@ struct ViewingRenderTests {
         }
         check(cacheModel.detailOverlay?.cgImage != nil && cacheModel.detailOverlay?.beforeCGImage != nil,
               "raster ROI detail overlay completes after recordImportedComparison")
+        // Fixed-size canvas (side-panel / landscape): loadObjectMaskPicture reclaims detail tiles and keeping the same
+        // canvas frame does not automatically re-send a detail request, so restoreObjectMaskDetailIfNeeded must re-issue it.
+        cacheModel.updateDetailRequest(nil)
+        cacheModel.updatePreviewSize(320, settings: .default)
+        wait(cacheModel)
+        cacheModel.recordImportedComparison(settings: .default)
+        let fixedWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 270))
+        let fixedCanvas = PhotoCanvasView(frame: fixedWindow.bounds)
+        fixedWindow.addSubview(fixedCanvas)
+        fixedWindow.isHidden = false
+        var fixedDetailRequests = 0
+        fixedCanvas.onDetailRequest = { req in
+            fixedDetailRequests += 1
+            cacheModel.updateDetailRequest(req)
+        }
+        let fixedViewport = PhotoViewport(relativeScale: 2.0, focus: CGPoint(x: 0.5, y: 0.5))
+        func syncFixedCanvas() {
+            fixedCanvas.configure(
+                image: cacheModel.previewImage,
+                reference: nil,
+                label: "FixedDetail",
+                state: PhotoViewingState(),
+                viewport: fixedViewport,
+                displayScale: 2,
+                isDraft: false,
+                interactionEnabled: true,
+                nativePixelSize: cacheModel.viewportNativeSize,
+                previewSourceSize: cacheModel.viewportPreviewSourceSize,
+                detailOverlay: cacheModel.detailOverlay,
+                detailTiles: cacheModel.detailTiles,
+                detailBacking: cacheModel.detailBacking
+            )
+            fixedCanvas.layoutIfNeeded()
+        }
+        syncFixedCanvas()
+        let fixedPreDeadline = Date().addingTimeInterval(6)
+        while cacheModel.detailOverlay == nil && Date() < fixedPreDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        check(cacheModel.detailOverlay != nil && fixedDetailRequests >= 1,
+              "zoomed fixed-size canvas renders sharp detail tiles before Select Object opens")
+        let reqsBeforeOpen = fixedDetailRequests
+        var objPicDone = false
+        cacheModel.loadObjectMaskPicture(settings: .default, request: SubjectMaskRequest()) { _ in
+            DispatchQueue.main.async { objPicDone = true }
+        }
+        let picDeadline = Date().addingTimeInterval(6)
+        while !objPicDone && Date() < picDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        check(cacheModel.detailOverlay == nil && cacheModel.detailTiles.isEmpty,
+              "loadObjectMaskPicture reclaims detail tiles to free memory for Core ML")
+        syncFixedCanvas()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        check(fixedDetailRequests == reqsBeforeOpen && cacheModel.detailOverlay == nil,
+              "unchanged fixed-size canvas does not re-emit detail request on its own")
+        cacheModel.restoreObjectMaskDetailIfNeeded()
+        let restoreDeadline = Date().addingTimeInterval(6)
+        while cacheModel.detailOverlay == nil && Date() < restoreDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        check(cacheModel.detailOverlay?.cgImage != nil,
+              "restoreObjectMaskDetailIfNeeded restores sharp detail tiles on unchanged fixed-size canvas")
+        fixedWindow.isHidden = true
+        print("PASS: fixed-size zoomed canvas restores sharp detail tiles after Select Object open")
+
         cacheModel.updateDetailRequest(nil)
         check(cacheModel.detailOverlay == nil, "clearing raster detail request clears detailOverlay")
         print("PASS: post-import ROI detail scheduling is not self-cancelled")

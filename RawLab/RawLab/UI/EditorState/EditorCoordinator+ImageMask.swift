@@ -15,6 +15,7 @@ protocol EditorImageMaskSource: AnyObject {
         deliver: @escaping (Result<CGImage, Error>) -> Void
     )
     func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool)
+    func restoreObjectMaskDetailIfNeeded()
 }
 
 extension EditorImageMaskSource {
@@ -28,6 +29,7 @@ extension EditorImageMaskSource {
         deliver(.failure(ObjectMaskFailure.unsupported))
     }
     func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {}
+    func restoreObjectMaskDetailIfNeeded() {}
 }
 
 extension EditorCoordinator {

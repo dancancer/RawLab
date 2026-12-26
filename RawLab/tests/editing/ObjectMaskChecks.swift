@@ -108,6 +108,7 @@ enum ObjectMaskChecks {
         testEveryWayOfLeaving()
         testBackgroundPhasesAndDownloadAutoResume()
         testMemoryWarningAndNoRoomAtDone()
+        testDetailRestoreAfterObjectSessionOpen()
         testPanTipLifecycleAndEditIsolation()
         print("PASS: iOS Select Object coordinator lifecycle, C7/C13, background, memory, pan tip, and leaving")
     }
@@ -594,6 +595,41 @@ enum ObjectMaskChecks {
         let newObjID = layers(ovCoord)[1].id
         check(!doneCalls.contains(where: { $0.layerID == "base-linear" }) && doneCalls.last?.layerID == newObjID,
               "Done restores normal mask overlay directly on new object layer without flashing old layer")
+    }
+
+    // MARK: - 7b. Detail request re-issued once session reports opened (success and failure)
+
+    private static func testDetailRestoreAfterObjectSessionOpen() {
+        // 1. Success path: detail stays reclaimed while core.open runs, then restores once opened reports ready.
+        let (coordinator, backend, core) = session()
+        defer { _ = (backend, core) }
+        let openGate = core.hold("open")
+        coordinator.selectObject()
+        wait("detail restore test enters open") { openGate.isEntered }
+        check(backend.restoreObjectMaskDetailCount == 0,
+              "detail stays reclaimed while Core ML encodes the photo")
+        openGate.release()
+        wait("detail restore test ready") { coordinator.objectSelect.hint == .draw }
+        check(backend.restoreObjectMaskDetailCount == 1,
+              "zoomed detail request is re-issued once object session reports opened")
+
+        // 2. Failure path (outOfMemory): detail also restores when opening fails.
+        let (failCoord, failBackend, failCore) = session()
+        defer { _ = (failBackend, failCore) }
+        failCore.failure = .outOfMemory
+        failCoord.selectObject()
+        wait("detail restore test open failed") { failCoord.objectSelect.hint == .notice(.outOfMemory) }
+        check(failBackend.restoreObjectMaskDetailCount == 1,
+              "zoomed detail request is also re-issued when opening fails")
+
+        // 3. Failure path (modelMissing): detail restores when model is missing.
+        let (missCoord, missBackend, missCore) = session()
+        defer { _ = (missBackend, missCore) }
+        missCore.failure = .modelMissing
+        missCoord.selectObject()
+        wait("detail restore test model missing") { missCoord.objectSelect.hint == .modelMissing }
+        check(missBackend.restoreObjectMaskDetailCount == 1,
+              "zoomed detail request is also re-issued when model is missing")
     }
 
     // MARK: - 8. Two-finger pan tip lifecycle, unsupported/modelMissing suppression, and UserDefaults persistence outside edits
