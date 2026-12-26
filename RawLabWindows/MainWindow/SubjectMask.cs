@@ -36,35 +36,50 @@ public partial class MainWindow
             ? new(file, documentController.OpenRevision, documentController.Settings.Lens, documentController.Settings.X3fMode)
             : null;
 
-    private bool CanSelectSubject =>
+    private bool CanStartMaskSelection =>
         CanUseMaskRangeEyedropper && documentController.Ready && !previewController.Compare && !IsAgentTakeoverLocked &&
-        !canvasController.CanvasProbes.AnyActive && inspectorController.PendingAllReset == null &&
+        !canvasController.CanvasProbes.AnyActive && inspectorController.PendingAllReset == null;
+
+    private bool IsSubjectMaskBusy => subjectMask is { Phase: not SubjectMaskPhase.Idle };
+
+    private bool CanSelectSubject =>
+        CanStartMaskSelection && !IsObjectSelectOpen &&
+        documentController.Settings.LocalMasks.Layers.Count < LocalMaskLimits.MaxLayers;
+
+    private bool CanSelectObject =>
+        CanStartMaskSelection && !IsSubjectMaskBusy && !IsObjectSelectOpen && !objectSelectUnsupported &&
         documentController.Settings.LocalMasks.Layers.Count < LocalMaskLimits.MaxLayers;
 
     /// <summary>
     /// 拖动、改名、对话框或上一次保存没有结束时写入，会和那次调整合成一步撤销，或者被它盖掉。
     /// 新图层会被选中，参数栏跟着换成它的，输入了一半的数字就丢了。
     /// </summary>
-    private bool CanAddSubjectLayer =>
-        CanSelectSubject && IsEnabled && !documentController.Interacting && documentController.EditGesture == null &&
-        !documentController.HasPendingEditSaves && !documentController.Syncing && !ResultCanvas.LocalDragActive && !MaskEditor.IsRenaming &&
+    private bool CanWriteDetectedMask =>
+        CanStartMaskSelection && IsEnabled && !documentController.Interacting && documentController.EditGesture == null &&
+        !documentController.HasPendingEditSaves && !documentController.Syncing && !ResultCanvas.LocalDragActive &&
+        !ResultCanvas.ObjectSelectDragActive && !MaskEditor.IsRenaming &&
         !ParameterRows(AdjustmentPanel).Any(HasActiveNumberInput) && !System.Windows.Interop.ComponentDispatcher.IsThreadModal;
+
+    private bool CanAddSubjectLayer => CanWriteDetectedMask && !IsObjectSelectOpen;
 
     // 被拒绝且已失焦的输入框仍会保持 HasPendingInput，但用户已经离开，不能让它一直拦住识别结果。
     private static bool HasActiveNumberInput(ParameterRow row) =>
         row.HasPendingInput && (row.Number.IsKeyboardFocused || !row.HasInvalidInput);
 
-    private bool AIWorkStopped => workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true;
+    private bool AIWorkStopped =>
+        workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true &&
+        !IsObjectSelectQueueBusy && !IsObjectOverlayBusy;
 
     private void StopAIWork()
     {
         ResetAITask();
         subjectMask?.Cancel();
+        StopObjectSelectForClose();
     }
 
     private void SubjectMaskChanged()
     {
-        if (!documentController.Closing) MaskEditor.RefreshSubject();
+        if (!documentController.Closing) RefreshObjectSelectUi();
         // 关闭窗口时要等识别真正停下，它还占着显卡。
         else Dispatcher.BeginInvoke(() => { if (documentController.Closing) FinishClose(); });
     }
@@ -81,7 +96,7 @@ public partial class MainWindow
             MaskEditor.SetOverlayChecked(true);
         }
         SubjectMask.Sync(documentController.Settings.LocalMasks);
-        MaskEditor.RefreshSubject();
+        SyncObjectSelect();
     }
 
     private async Task<SubjectMaskDetection> DetectOneSubjectAtATimeAsync(SubjectMaskPhoto photo, SubjectMaskLevel limit, CancellationToken token)

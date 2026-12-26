@@ -170,6 +170,12 @@ public sealed partial class PhotoCanvas
     private void DrawMaskOverlayVisual()
     {
         using var dc = maskOverlayDrawing.RenderOpen();
+        if (objectSelectActive)
+        {
+            if (objectSelectOverlayBitmap != null)
+                dc.DrawImage(objectSelectOverlayBitmap, new Rect(0, 0, 1, 1));
+            return;
+        }
         if (!showMaskOverlay || maskOverlayBitmap == null || localEditMode == LocalCanvasEditMode.SpotHeal)
             return;
         dc.DrawImage(maskOverlayBitmap, new Rect(0, 0, 1, 1));
@@ -229,6 +235,9 @@ public sealed partial class PhotoCanvas
     {
         if (GeometryEditing || ComparisonEnabled || ImageBounds.IsEmpty)
             return false;
+
+        if (HandleObjectSelectDown(point))
+            return true;
 
         if (maskRangeEyedropperEnabled)
         {
@@ -385,6 +394,9 @@ public sealed partial class PhotoCanvas
     {
         localHoverCanvasPoint = ImageBounds.Contains(point) ? point : null;
 
+        if (HandleObjectSelectMove(point))
+            return true;
+
         if (localDragKind == LocalDragKind.None)
         {
             if (localEditMode != LocalCanvasEditMode.None)
@@ -486,6 +498,9 @@ public sealed partial class PhotoCanvas
 
     internal bool HandleLocalUp(Point point)
     {
+        if (HandleObjectSelectUp(point))
+            return true;
+
         if (localDragKind == LocalDragKind.None)
             return false;
 
