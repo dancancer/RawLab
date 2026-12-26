@@ -194,6 +194,21 @@ void Pipeline::releaseCaches() noexcept {
     }
 }
 
+namespace {
+template <typename MixU64>
+void mixUtf8FileStamp(const std::string& utf8Path, MixU64&& mixU64) noexcept {
+    if (utf8Path.empty()) return;
+    try {
+        const auto fsPath = std::filesystem::u8path(utf8Path);
+        std::error_code ec;
+        const auto sz = std::filesystem::file_size(fsPath, ec);
+        if (!ec) mixU64(static_cast<uint64_t>(sz));
+        const auto mt = std::filesystem::last_write_time(fsPath, ec);
+        if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
+    } catch (...) {}
+}
+}
+
 uint64_t Pipeline::computeSourceIdentityKey(
     const RenderParams& params,
     ColorSpace cs,
@@ -221,13 +236,7 @@ uint64_t Pipeline::computeSourceIdentityKey(
             mixStr(rawCache_->rawKey);
         }
         mixStr(params.inputPath);
-        if (!params.inputPath.empty()) {
-            std::error_code ec;
-            const auto sz = std::filesystem::file_size(params.inputPath, ec);
-            if (!ec) mixU64(static_cast<uint64_t>(sz));
-            const auto mt = std::filesystem::last_write_time(params.inputPath, ec);
-            if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
-        }
+        mixUtf8FileStamp(params.inputPath, mixU64);
     } else if (params.inputPixels && params.inputWidth > 0 && params.inputHeight > 0) {
         size_t bpp = 3u;
         switch (params.inputPixelFormat) {
@@ -278,13 +287,7 @@ uint64_t Pipeline::computePhotoIdentityKey(
     mixU64(static_cast<uint64_t>(params.inputType));
     if (params.inputType == RenderInputType::Raw) {
         mixStr(params.inputPath);
-        if (!params.inputPath.empty()) {
-            std::error_code ec;
-            const auto sz = std::filesystem::file_size(params.inputPath, ec);
-            if (!ec) mixU64(static_cast<uint64_t>(sz));
-            const auto mt = std::filesystem::last_write_time(params.inputPath, ec);
-            if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
-        }
+        mixUtf8FileStamp(params.inputPath, mixU64);
     } else if (params.inputPixels && params.inputWidth > 0 && params.inputHeight > 0) {
         size_t bpp = 3u;
         switch (params.inputPixelFormat) {

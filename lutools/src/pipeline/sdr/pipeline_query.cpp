@@ -110,6 +110,10 @@ const std::string& Pipeline::gpuError() const noexcept {
     return fieldCaches_->gpuErrorDetail;
 }
 
+const std::string& Pipeline::processingError() const noexcept {
+    return fieldCaches_->processingErrorDetail;
+}
+
 uint64_t Pipeline::dehazeAnalysisBuilds() const noexcept {
     return fieldCaches_->dehazeAnalysis.builds;
 }

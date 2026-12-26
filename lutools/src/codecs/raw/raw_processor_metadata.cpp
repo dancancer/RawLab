@@ -144,9 +144,11 @@ ErrorCode RAWProcessor::Impl::loadFile(const std::string& filepath, X3fMode mode
     if (ret != LIBRAW_SUCCESS) {
         const char* reason = libraw_strerror(ret);
         std::cerr << "无法打开 RAW 文件: " << (reason ? reason : "unknown error") << std::endl;
+        std::string detail = unpackFailureDetail_.empty()
+            ? formatLibRawStageError("raw_open", ret, *rawProcessor_, filepath_) : std::move(unpackFailureDetail_);
         invalidateState();
         if (ret == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
-        lastError_ = std::string("LibRaw open failed: ") + (reason && *reason ? reason : "unknown error");
+        lastError_ = std::move(detail);
         return decodeError(ret);
     }
 
@@ -412,7 +414,7 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     // Explicitly close the previous stream first (Windows otherwise leaks a
     // file handle on camera/custom WB mode switches).
     rawProcessor_->recycle();
-    sourceUnpacked_ = false;
+    sourceUnpacked_ = false; unpackFailureDetail_.clear();
     dualNoise_.clear();
 
     RawOpenOptions openOpts;
@@ -453,10 +455,10 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
 
 int RAWProcessor::Impl::unpackPixels() {
     const int unpackResult = rawProcessor_->unpack();
-    if (unpackResult != LIBRAW_SUCCESS) return unpackResult;
+    if (unpackResult != LIBRAW_SUCCESS) { unpackFailureDetail_ = formatLibRawStageError("raw_unpack", unpackResult, *rawProcessor_, filepath_); return unpackResult; }
     sdkStage3_ = (rawProcessor_->imgdata.process_warnings & LIBRAW_WARN_DNG_STAGE3_APPLIED) != 0;
     // 部分解码器只记录损坏计数却返回成功，不能继续导出损坏的像素。
-    if (rawProcessor_->error_count() != 0) return LIBRAW_DATA_ERROR;
+    if (rawProcessor_->error_count() != 0) { unpackFailureDetail_ = formatLibRawStageError("raw_unpack_error_count", LIBRAW_DATA_ERROR, *rawProcessor_, filepath_); return LIBRAW_DATA_ERROR; }
     rawProcessor_->adjust_to_raw_inset_crop(3);
     sourceUnpacked_ = true;
     return LIBRAW_SUCCESS;
