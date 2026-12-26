@@ -509,9 +509,9 @@ class AiModelStoreTest {
                 if (random.nextInt(5) == 0) {
                     delay(random.nextLong(30))
                     download.cancel()
-                    delay(20)  // 服务器可能还在看已经作废的请求
                 }
                 val error = try { download.await().exceptionOrNull() } catch (cancelled: CancellationException) { cancelled }
+                assertTrue("seed $seed: server finished cancelled request", server.awaitIdle())
                 val failure = (error as? AiModelException)?.failure
                 val last = seen.lastOrNull()
                 val honest = when (failure) {
