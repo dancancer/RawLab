@@ -1985,6 +1985,10 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: EditorModel persistent restore, unseen defaults, reset and failed-save protection")
         try referenceFrameCapChecks(root: root)
         try rawDetailToggleChecks(root: root)
+        try autoreleasepool {
+            try PreviewNoticeChecks.run(root: root, raw: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../lutools/tests/fixtures/bayer-demosaic.dng").standardizedFileURL)
+        }
         let detailRAW = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) :
             URL(fileURLWithPath: #filePath).deletingLastPathComponent()
                 .appendingPathComponent("../../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL

@@ -936,7 +936,7 @@ struct ViewingRenderTests {
         model.importImage(from: .raw(raw), identity: editedID, onImported: {
             stage1Captured = true
             stage1HadPreview = model.hasImage && !model.isBusy && model.previewImage != nil
-            stage1WasRenderingStage2 = model.previewRendering
+            stage1WasRenderingStage2 = model.previewRendering && !model.previewFailed
             stage1SkippedLens = model.lensInfo == nil
             stage1SkippedNeutral = model.basePreviewImage == nil
         })

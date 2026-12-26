@@ -218,7 +218,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
             state.operation == Operation.PREPARE_EXPORT || state.operation == Operation.EXPORT -> R.string.exporting
             state.matchingProcessing -> R.string.processing_migration_matching
             showsProgressLine -> R.string.rendering
-            state.hasBlockingError -> R.string.editor_preview_outdated
+            state.previewOutdated -> R.string.editor_preview_outdated
             else -> R.string.editor_preview_updated
         })
         if (state.preview != null || showsProgressLine) {
@@ -347,7 +347,7 @@ internal fun RenderError(
     (state.openFailure ?: state.error)?.let { error ->
         Row(modifier.fillMaxWidth().heightIn(max = 96.dp).background(MaterialTheme.colorScheme.errorContainer)
             .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val message = if (state.openFailure != null || state.lookDegraded) error else "${stringResource(R.string.editor_preview_outdated)}\n$error"
+            val message = if (state.openFailure == null && state.previewOutdated) "${stringResource(R.string.editor_preview_outdated)}\n$error" else error
             Text(message, Modifier.weight(1f).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer)
             if (state.openFailure != null) {
@@ -365,9 +365,11 @@ internal fun RenderError(
                 ) {
                     Text(stringResource(R.string.switch_to_neutral_look))
                 }
-            } else if (state.photo != null) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
+            } else if (state.previewOutdated) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
                 modifier = Modifier.testTag("preview.retry")) {
                 Text(stringResource(R.string.retry))
+            } else if (!state.lookDegraded) TextButton(onClick = onDismissOpenFailure, modifier = Modifier.testTag("error-notice.close")) {
+                Text(stringResource(R.string.message_close))
             }
         }
     }
