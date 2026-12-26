@@ -388,10 +388,12 @@ public partial class MainWindow : IAgentWindowRpcHandler
     private bool IsForOpenPhoto(DarkroomAgentRunResult result) =>
         documentController.File != null && StringComparer.OrdinalIgnoreCase.Equals(result.PhotoPath, documentController.File);
 
-    /// <summary>按下没松开的一笔、没结束的滑块先收尾，自成一步撤销；不收尾的话，接管一锁上画布就会把它丢掉。</summary>
+    /// <summary>按下没松开的一笔、没结束的目标调整和滑块先收尾，自成一步撤销；不收尾的话，接管一锁上画布就会把它丢掉。</summary>
     private bool KeepUnfinishedEdits()
     {
         ResultCanvas.FinishLocalDrag();
+        if (canvasController.CanvasProbes.IsHslTarget) EndHslTarget();
+        if (canvasController.CanvasProbes.IsCurveTarget) EndCurveTarget();
         documentController.EditGesture = null;
         documentController.Interacting = false;
         return SaveEdits();

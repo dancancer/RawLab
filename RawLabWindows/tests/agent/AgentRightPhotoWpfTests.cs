@@ -52,7 +52,7 @@ public sealed class AgentRightPhotoWpfTests
             Directory.CreateDirectory(root);
             (A, B) = (Path.Combine(root, raw ? "a.dng" : "a.png"), Path.Combine(root, raw ? "b.dng" : "b.png"));
             var image = BitmapSource.Create(240, 160, 96, 96, PixelFormats.Pbgra32, null,
-                Enumerable.Repeat((byte)255, 240 * 160 * 4).ToArray(), 240 * 4);
+                Enumerable.Repeat(new byte[] { 60, 90, 200, 255 }, 240 * 160).SelectMany(pixel => pixel).ToArray(), 240 * 4); // 有颜色，目标调整才取得到样
             image.Freeze();
             foreach (var photo in new[] { A, B })
             {
@@ -764,7 +764,7 @@ public sealed class AgentRightPhotoWpfTests
         WpfTestHost.Click(pick);
         Assert.True(canvas.MaskRangeEyedropperEnabled);
         editor.Edit(exposure: 0.1, session: "asked");
-        Assert.False(canvas.MaskRangeEyedropperEnabled);
+        Assert.False(canvas.MaskRangeEyedropperEnabled || window.MaskEditor.IsEnabled);
         Assert.False(canvas.HandleLocalDown(At(0.5, 0.5)));
         editor.Release("asked");
         Assert.True(canvas.MaskRangeEyedropperEnabled);
@@ -781,6 +781,53 @@ public sealed class AgentRightPhotoWpfTests
         editor.Undo();
         WpfTestHost.PumpUntil(() => editor.Exposure == 0.3);
         Assert.Single(window.Settings.SpotHeal.Items);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void PickersOnTheCanvasWaitAndTheirDragIsKept() => Run(editor =>
+    {
+        var window = editor.Window;
+        var canvas = window.ResultCanvas;
+        (string Id, EditorAdjustmentTool Tool, FrameworkElement Panel, Func<bool> Active)[] pickers =
+        [
+            ("wb.eyedropper", EditorAdjustmentTool.WhiteBalance, window.WhiteBalanceEditor, () => canvas.WbProbeEnabled),
+            ("pointColor.eyedropper", EditorAdjustmentTool.PointColor, window.PointColorEditor, () => canvas.PointColorProbeEnabled),
+            ("curve.target", EditorAdjustmentTool.ToneCurve, window.CurveEditor, () => canvas.HslTargetEnabled),
+            ("hsl.target", EditorAdjustmentTool.Hsl, window.HslEditor, () => canvas.HslTargetEnabled),
+        ];
+        foreach (var (id, tool, panel, active) in pickers)
+        {
+            window.SelectToolForTests(tool);
+            editor.Settle();
+            var toggle = WpfTestHost.Descendants<ToggleButton>(panel).Single(b => AutomationProperties.GetAutomationId(b) == id);
+            toggle.IsChecked = true;
+            WpfTestHost.Click(toggle);
+            Assert.True(active(), id);
+            editor.Edit(exposure: 0.1);
+            Assert.False(active(), id);
+            editor.Release();
+            Assert.True(active(), id);
+        }
+
+        // 目标调整拖到一半：收成用户自己的一步，之后的移动不再改照片。
+        editor.Settle();
+        window.BeginHslTargetForTests(new Point(0.5, 0.5));
+        WpfTestHost.PumpUntil(() => !window.SchedulerBusy);
+        window.MoveHslTargetForTests(20);
+        var dragged = window.Settings.Hsl;
+        Assert.False(dragged.IsIdentity);
+        editor.Edit(exposure: 0.1);
+        window.MoveHslTargetForTests(40);
+        Assert.Equal((dragged, 0.5), (window.Settings.Hsl, editor.Exposure));
+        editor.Release();
+        editor.Undo();
+        WpfTestHost.PumpUntil(() => editor.Exposure == 0.4);
+        Assert.Equal(dragged, window.Settings.Hsl);
+        editor.Undo();
+        WpfTestHost.PumpUntil(() => window.Settings.Hsl.IsIdentity);
+        Assert.Equal(0.4, editor.Exposure);
     });
 
     [StaFact]
