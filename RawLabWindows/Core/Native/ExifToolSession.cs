@@ -8,7 +8,10 @@ namespace RawLab.Windows;
 
 internal static class ExifToolSession
 {
+    private const string ScriptName = "exiftool.pl";
+
     internal static Func<ProcessStartInfo, Process?>? LauncherForTests;
+    internal static string? BaseDirectoryForTests;
     internal static int CommandTimeoutMilliseconds = 60_000;
 
     private static readonly object Gate = new();
@@ -34,12 +37,35 @@ internal static class ExifToolSession
         }
     };
 
+    private static (string WorkingDirectory, string Executable, string Script) ResolveRuntime()
+    {
+        var workingDirectory = Path.Combine(BaseDirectoryForTests ?? AppContext.BaseDirectory, "ExifTool", "exiftool_files");
+        return (workingDirectory, Path.Combine(workingDirectory, "perl.exe"), Path.Combine(workingDirectory, ScriptName));
+    }
+
     internal static string ExecutablePath()
     {
-        var executable = Path.Combine(AppContext.BaseDirectory, "ExifTool", "ExifTool.exe");
-        if (LauncherForTests is null && !File.Exists(executable))
+        var (_, executable, script) = ResolveRuntime();
+        if (LauncherForTests is null && (!File.Exists(executable) || !File.Exists(script)))
             throw new OutputWriteException(Loc.Text("缺少 EXIF 导出组件，请重新解压完整的 RawLab 安装包。"));
         return executable;
+    }
+
+    private static ProcessStartInfo CreateStartInfo(params string[] arguments)
+    {
+        var (workingDirectory, _, _) = ResolveRuntime();
+        var start = new ProcessStartInfo(ExecutablePath())
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        start.ArgumentList.Add(ScriptName);
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        start.Environment["LC_ALL"] = "C";
+        return start;
     }
 
     internal static string Run(IEnumerable<string> arguments)
@@ -156,15 +182,7 @@ internal static class ExifToolSession
     private static void Start()
     {
         var launcher = LauncherForTests;
-        var start = new ProcessStartInfo(ExecutablePath())
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-            RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var arg in new[] { "-config", "", "-stay_open", "True", "-@", "-" }) start.ArgumentList.Add(arg);
-        start.Environment["LC_ALL"] = "C";
+        var start = CreateStartInfo("-config", "", "-stay_open", "True", "-@", "-");
         try
         {
             process = launcher?.Invoke(start) ?? Process.Start(start) ?? throw new IOException(Loc.Text("无法启动 EXIF 导出组件。"));
@@ -205,18 +223,15 @@ internal static class ExifToolSession
 
     internal static void RetireForTests() { lock (Gate) Retire(); }
 
+    internal static int? ActiveProcessIdForTests
+    {
+        get { lock (Gate) return process is { HasExited: false } active ? active.Id : null; }
+    }
+
     private static string RunSingleShot(string[] lines, Exception startupFailure)
     {
         var launcher = LauncherForTests;
-        var start = new ProcessStartInfo(ExecutablePath())
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-            RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var arg in new[] { "-config", "", "-charset", "filename=utf8", "-@", "-" }) start.ArgumentList.Add(arg);
-        start.Environment["LC_ALL"] = "C";
+        var start = CreateStartInfo("-config", "", "-charset", "filename=utf8", "-@", "-");
         Process started;
         try
         {

@@ -123,5 +123,113 @@ internal static class ExportMetadataChecks
         try { ExportMetadata.Preserve(source,source); throw new Exception("Source overwrite accepted"); }
         catch (InvalidOperationException) { check(true,"EXIF source overwrite rejected"); }
         check(original.SequenceEqual(File.ReadAllBytes(source)),"Metadata source remains byte-identical");
+
+        RunNonAcpInstallAndPhotoChecks(output, source, check);
+    }
+
+    private static void CopyDirectory(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in Directory.GetFiles(sourceDir))
+            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: true);
+        foreach (var subDir in Directory.GetDirectories(sourceDir))
+            CopyDirectory(subDir, Path.Combine(destDir, Path.GetFileName(subDir)));
+    }
+
+    private static void RunNonAcpInstallAndPhotoChecks(string output, string templateSource, Action<bool, string> check)
+    {
+        var bundledExifTool = Path.Combine(AppContext.BaseDirectory, "ExifTool");
+        var unicodeInstallRoot = Path.Combine(output, "Install_2026年10月_名1_한글📷");
+        var unicodePhotoDir = Path.Combine(output, "Photos_2026年10月_名1_한글📷");
+        CopyDirectory(bundledExifTool, Path.Combine(unicodeInstallRoot, "ExifTool"));
+        Directory.CreateDirectory(unicodePhotoDir);
+
+        var unicodeSource = Path.Combine(unicodePhotoDir, "原图_2026年10月_名1_한글📷.jpg");
+        File.Copy(templateSource, unicodeSource, overwrite: true);
+
+        ExifToolSession.RetireForTests();
+        ExifToolSession.BaseDirectoryForTests = unicodeInstallRoot;
+        try
+        {
+            var resolved = ExportMetadata.VerifyAvailable();
+            check(resolved.StartsWith(unicodeInstallRoot, StringComparison.OrdinalIgnoreCase),
+                "VerifyAvailable resolves ExifTool under a non-ACP install directory");
+
+            // Read and write both JPEG and PNG via -stay_open session across non-ACP install & photo paths.
+            var srcTags = Read(unicodeSource);
+            var sessionPid = ExifToolSession.ActiveProcessIdForTests;
+            check(sessionPid is > 0 && srcTags.GetProperty("Make").GetString() == "Fixture Camera",
+                "stay_open reads EXIF from a non-ACP photo path when installed in a non-ACP directory");
+
+            foreach (var png in new[] { false, true })
+            {
+                var dest = Path.Combine(unicodePhotoDir, png ? "导出_2026年10月_名1_한글📷.png" : "导出_2026年10月_名1_한글📷.jpg");
+                Encode(dest, png);
+                ExportMetadata.Preserve(unicodeSource, dest);
+                var tags = Read(dest);
+                check(ExifToolSession.ActiveProcessIdForTests == sessionPid &&
+                    tags.GetProperty("Make").GetString() == "Fixture Camera" &&
+                    tags.GetProperty("LensModel").GetString() == "Fixture 50mm" &&
+                    tags.GetProperty("ISO").GetInt32() == 400,
+                    $"stay_open reuses one perl.exe process to preserve {Path.GetExtension(dest)} EXIF across non-ACP paths");
+            }
+
+            // Retire (cancel/close) the stay_open process and verify it exits cleanly and restarts on the next call.
+            ExifToolSession.RetireForTests();
+            check(ExifToolSession.ActiveProcessIdForTests is null,
+                "Retire closes the stay_open perl.exe session cleanly");
+            var afterRetire = Read(unicodeSource);
+            var restartedPid = ExifToolSession.ActiveProcessIdForTests;
+            check(restartedPid is > 0 && restartedPid != sessionPid &&
+                afterRetire.GetProperty("Make").GetString() == "Fixture Camera",
+                "stay_open restarts a fresh perl.exe process after Retire in a non-ACP install directory");
+
+            // Prove time-limit enforcement kills real perl.exe cleanly and recovers on the next command.
+            var timeoutDest = Path.Combine(unicodePhotoDir, "超时_2026年10月_名1_한글📷.jpg");
+            Encode(timeoutDest, false);
+            var timedOut = false;
+            ExifToolSession.CommandTimeoutMilliseconds = 1;
+            try { ExportMetadata.Preserve(unicodeSource, timeoutDest); }
+            catch (IOException ex) { timedOut = ex.Message == Loc.Text("写入 EXIF 超时，未保存导出结果。"); }
+            finally { ExifToolSession.CommandTimeoutMilliseconds = 60_000; }
+            check(timedOut && ExifToolSession.ActiveProcessIdForTests is null,
+                "Command timeout retires real perl.exe in a non-ACP install directory");
+            var afterTimeout = Read(unicodeSource);
+            var recoveredPid = ExifToolSession.ActiveProcessIdForTests;
+            check(recoveredPid is > 0 && recoveredPid != restartedPid &&
+                afterTimeout.GetProperty("Make").GetString() == "Fixture Camera",
+                "Real perl.exe session recovers with a fresh process after timeout");
+
+            // Prove single-shot fallback also works with real perl.exe under non-ACP install & photo paths.
+            ExifToolSession.RetireForTests();
+            var forcedSingleShot = false;
+            ExifToolSession.LauncherForTests = start =>
+            {
+                if (start.ArgumentList.Contains("-stay_open"))
+                {
+                    forcedSingleShot = true;
+                    throw new IOException("force single-shot fallback");
+                }
+                return System.Diagnostics.Process.Start(start);
+            };
+            try
+            {
+                var singleShotDest = Path.Combine(unicodePhotoDir, "单次_2026年10月_名1_한글📷.jpg");
+                Encode(singleShotDest, false);
+                ExportMetadata.Preserve(unicodeSource, singleShotDest);
+                var ssTags = Read(singleShotDest);
+                check(forcedSingleShot && ssTags.GetProperty("Make").GetString() == "Fixture Camera",
+                    "Single-shot fallback writes and reads JPEG EXIF when both install and photo paths are non-ACP");
+            }
+            finally
+            {
+                ExifToolSession.LauncherForTests = null;
+            }
+        }
+        finally
+        {
+            ExifToolSession.RetireForTests();
+            ExifToolSession.BaseDirectoryForTests = null;
+        }
     }
 }
