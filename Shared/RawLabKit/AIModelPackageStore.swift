@@ -1354,6 +1354,7 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
     private let overrideProvider: () -> URL?
     private let bundledProvider: () -> URL?
     private let postInstallWarmup: (@Sendable (URL, AIModelInstallCancellation) throws -> Void)?
+    public var hasPostInstallWarmup: Bool { postInstallWarmup != nil }
     public var onInstallStateChanged: (() -> Void)?
 
     private var activeTask: Task<Void, Never>?

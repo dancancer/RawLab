@@ -158,19 +158,12 @@ public final class ObjectMaskSession: ObjectMaskCore, @unchecked Sendable {
 
 public extension ObjectMaskModelPackage {
     static let shared: ObjectMaskModelPackage? = ObjectMaskSession.catalogKey.map { key in
-        let store = AIModelPackageStore(
+        makeConfigured(
             storageRoot: ObjectMaskModelPackage.defaultStorageRoot,
             descriptor: AIModelCatalog.bundledDescriptor(platform: key),
-            resumePartialDownloads: true,
-            excludeFromBackup: true
-        )
-        let manager = AIModelPackageManager(
-            store: store,
-            isRuntimeSupported: { true },
             postInstallWarmup: { dir, cancellation in
                 ObjectMaskSession.warmUpInstalledModel(at: dir, cancellation: cancellation)
             }
         )
-        return ObjectMaskModelPackage(manager: manager)
     }
 }

@@ -123,20 +123,30 @@ extension ContentView {
         }
 
         // 选择物体期间保持 scope 恒定，避免识别结果异步返回时中断正在拖出的框。
-        let scope = objectOpen
-            ? "\(source)-\(draftID)-objectSelect"
-            : "\(source)-\(draftID)-\(isMasks)-\(isSpots)-\(coordinator.selectedMaskLayerID ?? "")-\(coordinator.selectedMaskComponentID ?? "")-\(coordinator.maskRangeEyedropperActive)"
+        if objectOpen {
+            return ObjectSelectCanvas.makeToolInput(
+                scope: "\(source)-\(draftID)-objectSelect",
+                isCurrent: isCurrent,
+                makeCanvas: { [self] imageRect in makeObjectSelectCanvas(imageRect: imageRect) },
+                onTracking: { [self] in coordinator.objectSelect.fingerDown = $0 },
+                onCancel: { [self] in
+                    if coordinator.objectSelect.drag != nil {
+                        coordinator.objectSelect.drag = nil
+                    }
+                    cancelMaskCanvasGesture()
+                }
+            )
+        }
+
+        let scope = "\(source)-\(draftID)-\(isMasks)-\(isSpots)-\(coordinator.selectedMaskLayerID ?? "")-\(coordinator.selectedMaskComponentID ?? "")-\(coordinator.maskRangeEyedropperActive)"
 
         return MaskCanvasToolInput(
             scope: scope,
-            touchSlop: objectOpen ? ObjectSelectCanvas.touchSlop : 5.0,
-            allowsHoldCommit: !objectOpen,
-            coversCanvas: objectOpen,
+            touchSlop: 5.0,
+            allowsHoldCommit: true,
+            coversCanvas: false,
             canAcceptPoint: { [self] viewPoint, imageRect in
                 guard isCurrent() else { return false }
-                if objectOpen {
-                    return true
-                }
                 let state = maskRenderState
                 if MaskCanvasGeometry.hitTestHandle(atViewPoint: viewPoint, state: state, imageRect: imageRect) != nil {
                     return true
@@ -152,41 +162,21 @@ extension ContentView {
             },
             begin: { [self] viewPoint, outputNorm, imageRect in
                 guard isCurrent() else { return }
-                if objectOpen {
-                    makeObjectSelectCanvas(imageRect: imageRect).down(at: viewPoint)
-                    return
-                }
                 beginMaskCanvasGesture(viewPoint: viewPoint, outputNorm: outputNorm, imageRect: imageRect)
             },
             change: { [self] viewPoint, outputNorm, imageRect in
                 guard isCurrent() else { return }
-                if objectOpen {
-                    makeObjectSelectCanvas(imageRect: imageRect).drag(to: viewPoint)
-                    return
-                }
                 updateMaskCanvasGesture(outputNorm: outputNorm)
             },
             end: { [self] viewPoint, outputNorm, imageRect in
                 guard isCurrent() else { return }
-                if objectOpen {
-                    makeObjectSelectCanvas(imageRect: imageRect).up(at: viewPoint, movedPastSlop: false)
-                    return
-                }
                 endMaskCanvasGesture(outputNorm: outputNorm)
             },
-            endWithMovement: { [self] viewPoint, outputNorm, imageRect, movedPastSlop in
+            endWithMovement: { [self] viewPoint, outputNorm, imageRect, _ in
                 guard isCurrent() else { return }
-                if objectOpen {
-                    makeObjectSelectCanvas(imageRect: imageRect).up(at: viewPoint, movedPastSlop: movedPastSlop)
-                    return
-                }
                 endMaskCanvasGesture(outputNorm: outputNorm)
             },
-            tracking: objectOpen ? { [self] in coordinator.objectSelect.fingerDown = $0 } : nil,
             cancel: { [self] in
-                if coordinator.objectSelect.drag != nil {
-                    coordinator.objectSelect.drag = nil
-                }
                 cancelMaskCanvasGesture()
             }
         )

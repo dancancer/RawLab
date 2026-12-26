@@ -23,6 +23,28 @@ public final class ObjectMaskModelPackage: @unchecked Sendable {
         }
     }
 
+    public static func makeConfigured(
+        storageRoot: URL = defaultStorageRoot,
+        descriptor: AIModelPackageDescriptor?,
+        allowLoopbackHTTP: Bool = false,
+        isRuntimeSupported: @escaping () -> Bool = { true },
+        postInstallWarmup: (@Sendable (URL, AIModelInstallCancellation) throws -> Void)? = nil
+    ) -> ObjectMaskModelPackage {
+        let store = AIModelPackageStore(
+            storageRoot: storageRoot,
+            descriptor: descriptor,
+            allowLoopbackHTTP: allowLoopbackHTTP,
+            resumePartialDownloads: true,
+            excludeFromBackup: true
+        )
+        let manager = AIModelPackageManager(
+            store: store,
+            isRuntimeSupported: isRuntimeSupported,
+            postInstallWarmup: postInstallWarmup
+        )
+        return ObjectMaskModelPackage(manager: manager)
+    }
+
     /// 每次启动后第一次使用前核对全部内容：权重坏掉时 Core ML 会让整个应用退出，核心拦不住。在后台线程上调用。
     public func directory() throws -> URL {
         guard let directory = manager.store.installedPackageURL(), let entries = manager.store.descriptor?.entries else {

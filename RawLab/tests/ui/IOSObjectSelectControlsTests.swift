@@ -146,13 +146,6 @@ private func check(_ condition: Bool, _ message: String, line: Int = #line) {
     }
 }
 
-private func collectButtons(in view: UIView) -> [UIControl] {
-    var found: [UIControl] = []
-    if let ctrl = view as? UIControl { found.append(ctrl) }
-    for sub in view.subviews { found.append(contentsOf: collectButtons(in: sub)) }
-    return found
-}
-
 @main
 struct IOSObjectSelectControlsTests {
     @MainActor
@@ -167,27 +160,30 @@ struct IOSObjectSelectControlsTests {
         check(!simCoord.isObjectSelectSupported && !simCoord.canSelectObject,
               "unsupported device/simulator disables Select Object")
 
+        let simInput = IOSObjectSelectInput(
+            supported: simCoord.isObjectSelectSupported,
+            available: simCoord.canSelectObject,
+            notice: simCoord.objectSelect.state.notice,
+            select: simCoord.selectObject
+        )
+        let statusView = IOSObjectSelectStatus(input: simInput)
+        check(statusView.shownNotice == .unsupported
+              && statusView.shownNotice?.text == L10n.text("此设备不支持选择物体。"),
+              "C10: unsupported device/simulator surfaces exact unsupported notice text")
+
+        var outerButtonRect: CGRect = .zero
         let btnHost = UIHostingController(rootView: VStack(alignment: .leading) {
-            IOSObjectSelectButton(input: IOSObjectSelectInput(
-                supported: simCoord.isObjectSelectSupported,
-                available: simCoord.canSelectObject,
-                notice: simCoord.objectSelect.state.notice,
-                select: simCoord.selectObject
-            ))
-            IOSObjectSelectStatus(input: IOSObjectSelectInput(
-                supported: simCoord.isObjectSelectSupported,
-                available: simCoord.canSelectObject,
-                notice: simCoord.objectSelect.state.notice,
-                select: simCoord.selectObject
-            ))
+            IOSObjectSelectButton(input: simInput, onLayout: { outerButtonRect = $0 })
+            statusView
         }.fixedSize())
         window.rootViewController = btnHost
+        btnHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 140)
         btnHost.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        check(btnHost.view.bounds.width >= 44 && btnHost.view.bounds.height >= 44,
-              "Select Object button and status render >= 44pt target")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        check(outerButtonRect.width.rounded() >= 44 && outerButtonRect.height.rounded() >= 44,
+              "outer Select Object button meets >=44x44pt (\(outerButtonRect.size))")
 
-        // 2. Fixed 2-line hint height stability across 1-line (.finding) and 2-line (.draw) hints + >= 44pt action buttons.
+        // 2. Fixed drawing-hint height stability + real >=44pt measurements for all 3 drawing buttons + disabled Done check.
         let backend = ControlsMockBackend()
         let core = ControlsFakeCore()
         backend.objectCore = core
@@ -198,28 +194,38 @@ struct IOSObjectSelectControlsTests {
         while coord.objectSelect.hint != .draw, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        check(coord.objectSelect.hint == .draw, "tool reaches 2-line .draw hint")
+        check(coord.objectSelect.hint == .draw, "tool reaches .draw hint")
 
-        let panelHost = UIHostingController(rootView: IOSObjectSelectWorkspaceView(
+        var drawButtonFrames: [String: CGRect] = [:]
+        let drawWorkspaceView = IOSObjectSelectWorkspaceView(
             coordinator: coord,
-            expensiveNetworkOverride: true
-        ).frame(width: 320))
+            expensiveNetworkOverride: true,
+            onButtonLayout: { drawButtonFrames = $0 }
+        )
+        check(drawWorkspaceView.isDoneDisabled, "Done button is disabled before any selection exists")
+
+        let panelHost = UIHostingController(rootView: drawWorkspaceView.frame(width: 320))
         window.rootViewController = panelHost
         panelHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
         panelHost.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
         let twoLineHeight = panelHost.sizeThatFits(in: CGSize(width: 320, height: 500)).height
 
-        for ctrl in collectButtons(in: panelHost.view) {
-            check(ctrl.bounds.width.rounded() >= 44 && ctrl.bounds.height.rounded() >= 44,
-                  "workspace control \(ctrl) meets >= 44pt minimum touch target")
+        let expectedDrawButtons = ["stepBack", "cancel", "done"]
+        check(Set(expectedDrawButtons).isSubset(of: Set(drawButtonFrames.keys)),
+              "all 3 drawing workspace buttons reported frames (got \(Array(drawButtonFrames.keys)))")
+        for key in expectedDrawButtons {
+            let rect = drawButtonFrames[key] ?? .zero
+            check(rect.width.rounded() >= 44 && rect.height.rounded() >= 44,
+                  "drawing button '\(key)' meets >=44x44pt (\(rect.size))")
         }
 
-        // Force 1-line hint (.refining via finishing after selection) and verify panel height does not jump!
+        // Force selection -> Done becomes enabled; toggle slow hint and verify panel height does not jump!
         coord.changeObjectSelect { $0.click(x: 0.3, y: 0.3) }
         while coord.objectSelect.state.selection == nil, Date() < Date().addingTimeInterval(2) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
+        check(!drawWorkspaceView.isDoneDisabled, "Done button enables once selection exists")
         coord.objectSelect.slow = true
         panelHost.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -282,17 +288,39 @@ struct IOSObjectSelectControlsTests {
         while dlCoord.objectSelect.hint != .modelMissing, Date() < Date().addingTimeInterval(2) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        let dlHost = UIHostingController(rootView: IOSObjectSelectWorkspaceView(
+        var dlButtonFrames: [String: CGRect] = [:]
+        let dlWorkspaceView = IOSObjectSelectWorkspaceView(
             coordinator: dlCoord,
-            expensiveNetworkOverride: true
-        ).frame(width: 320))
+            expensiveNetworkOverride: true,
+            onButtonLayout: { dlButtonFrames = $0 }
+        )
+        let dlHost = UIHostingController(rootView: dlWorkspaceView.frame(width: 320))
         window.rootViewController = dlHost
+        dlHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
         dlHost.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        for ctrl in collectButtons(in: dlHost.view) {
-            check(ctrl.bounds.width.rounded() >= 44 && ctrl.bounds.height.rounded() >= 44,
-                  "download/cancel control meets >= 44pt minimum touch target")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        let expectedDlButtons = ["download", "cancel"]
+        check(Set(expectedDlButtons).isSubset(of: Set(dlButtonFrames.keys)),
+              "both missing-model buttons reported frames (got \(Array(dlButtonFrames.keys)))")
+        for key in expectedDlButtons {
+            let rect = dlButtonFrames[key] ?? .zero
+            check(rect.width.rounded() >= 44 && rect.height.rounded() >= 44,
+                  "missing-model button '\(key)' meets >=44x44pt (\(rect.size))")
         }
+
+        // Trigger the real Download button action twice under expensiveNetworkOverride = true:
+        // 1st tap shows metered prompt without downloading; 2nd tap starts download!
+        check(!dlCoord.objectSelect.meteredNetworkPromptPending && !dlCoord.objectSelect.modelState.isBusy,
+              "metered prompt starts clear before first tap")
+        dlWorkspaceView.performDownloadAction()
+        check(dlCoord.objectSelect.meteredNetworkPromptPending
+              && dlWorkspaceView.hintText == L10n.text("当前网络可能按流量计费。")
+              && !dlCoord.objectSelect.modelState.isBusy,
+              "1st tap on Download over metered network displays metered warning without starting download")
+        dlWorkspaceView.performDownloadAction()
+        check(!dlCoord.objectSelect.meteredNetworkPromptPending && dlCoord.objectSelect.downloadRequestedByUser,
+              "2nd tap on Download over metered network confirms and starts download")
+        dlCoord.cancelObjectSelect()
 
         let cardHost = UIHostingController(rootView: Form { IOSObjectMaskModelCard(manager: manager) })
         window.rootViewController = cardHost
@@ -377,6 +405,7 @@ struct IOSObjectSelectControlsTests {
 
         var probeView: PassthroughProbeView?
         var cornerGlobalRect: CGRect = .zero
+        var histogramGlobalRect: CGRect = .zero
         var overlayFrames = IOSObjectSelectPanTip.LayoutFrames()
         let wideWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 768, height: 500))
         wideWindow.isHidden = false
@@ -402,7 +431,13 @@ struct IOSObjectSelectControlsTests {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cornerGlobalRect = $0 }
                             .padding(.top, inset)
                     },
-                    topTrailing: { _ in EmptyView() }
+                    topTrailing: { inset in
+                        Color.black.opacity(0.75)
+                            .frame(width: 180, height: 110)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { histogramGlobalRect = $0 }
+                            .padding(12)
+                            .padding(.top, inset)
+                    }
                 ))
         )
         wideWindow.rootViewController = canvasWithTipHost
@@ -414,8 +449,11 @@ struct IOSObjectSelectControlsTests {
             check(false, "ProbeRepresentable created underlying canvas UIView")
             return
         }
-        check(overlayFrames.card.minY >= 43 && cornerGlobalRect.minY >= overlayFrames.card.maxY + 7,
-              "pan tip stands clear below sibling top banner (card.minY=\(overlayFrames.card.minY)) and pushes corner overlays clear (corner.minY=\(cornerGlobalRect.minY), card.maxY=\(overlayFrames.card.maxY))")
+        check(overlayFrames.card.minY >= 43
+              && cornerGlobalRect.minY >= overlayFrames.card.maxY + 7
+              && histogramGlobalRect.minY >= overlayFrames.card.maxY + 7
+              && !histogramGlobalRect.intersects(overlayFrames.card),
+              "B14: pan tip stands clear below sibling top banner and above both photo info (minY=\(cornerGlobalRect.minY)) and RGB histogram (minY=\(histogramGlobalRect.minY), card.maxY=\(overlayFrames.card.maxY))")
 
         // Hit-test below the card (center of photo) and beside the card (left/right outside card): must hit underlyingCanvas!
         let belowHit = wideWindow.hitTest(CGPoint(x: 384, y: overlayFrames.card.maxY + 40), with: nil)

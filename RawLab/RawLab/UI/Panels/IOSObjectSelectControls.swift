@@ -13,6 +13,7 @@ struct IOSObjectSelectInput {
 
 struct IOSObjectSelectButton: View {
     let input: IOSObjectSelectInput
+    var onLayout: ((CGRect) -> Void)? = nil
 
     var body: some View {
         Button(action: input.select) {
@@ -26,6 +27,7 @@ struct IOSObjectSelectButton: View {
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
         .disabled(!input.available)
+        .modifier(PanTipFrameProbe(enabled: onLayout != nil) { onLayout?($0) })
         .accessibilityIdentifier("localMask.selectObject")
     }
 }
@@ -34,7 +36,7 @@ struct IOSObjectSelectButton: View {
 struct IOSObjectSelectStatus: View {
     let input: IOSObjectSelectInput
 
-    private var shownNotice: ObjectSelectState.Notice? {
+    var shownNotice: ObjectSelectState.Notice? {
         input.supported ? input.notice : .unsupported
     }
 
@@ -98,7 +100,9 @@ struct IOSObjectSelectWorkspaceView: View {
     let coordinator: EditorCoordinator
     var expensiveNetworkOverride: Bool? = nil
     var isSidePanel: Bool? = nil
+    var onButtonLayout: (([String: CGRect]) -> Void)? = nil
     @State private var networkMonitor = IOSExpensiveNetworkMonitor()
+    @State private var measuredButtons: [String: CGRect] = [:]
 
     private var tool: ObjectSelectTool { coordinator.objectSelect }
 
@@ -141,11 +145,24 @@ struct IOSObjectSelectWorkspaceView: View {
         }
     }
 
-    private var hintText: String {
+    var hintText: String {
         if tool.meteredNetworkPromptPending && tool.hint == .modelMissing && !tool.modelState.isBusy {
             return L10n.text("当前网络可能按流量计费。")
         }
         return tool.hint?.text(modelState: tool.modelState) ?? ""
+    }
+
+    var isDoneDisabled: Bool {
+        !tool.state.canFinish
+    }
+
+    func performDownloadAction() {
+        coordinator.downloadObjectSelectModel(isExpensiveNetwork: isExpensiveNetwork)
+    }
+
+    private func recordButtonFrame(_ id: String, _ rect: CGRect) {
+        measuredButtons[id] = rect
+        onButtonLayout?(measuredButtons)
     }
 
     @ViewBuilder
@@ -208,9 +225,7 @@ struct IOSObjectSelectWorkspaceView: View {
     private var actionButtons: some View {
         if tool.hint == .modelMissing {
             if !tool.modelState.isBusy {
-                Button {
-                    coordinator.downloadObjectSelectModel(isExpensiveNetwork: isExpensiveNetwork)
-                } label: {
+                Button(action: performDownloadAction) {
                     Text(L10n.text("下载模型"))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12)
@@ -221,6 +236,7 @@ struct IOSObjectSelectWorkspaceView: View {
                 .foregroundStyle(.black)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
+                .modifier(PanTipFrameProbe(enabled: onButtonLayout != nil) { recordButtonFrame("download", $0) })
                 .accessibilityIdentifier("localMask.selectObject.download")
             }
         } else {
@@ -234,6 +250,7 @@ struct IOSObjectSelectWorkspaceView: View {
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
             .disabled(!tool.state.canStepBack)
+            .modifier(PanTipFrameProbe(enabled: onButtonLayout != nil) { recordButtonFrame("stepBack", $0) })
             .accessibilityIdentifier("localMask.selectObject.stepBack")
         }
 
@@ -246,6 +263,7 @@ struct IOSObjectSelectWorkspaceView: View {
         .buttonStyle(.bordered)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
+        .modifier(PanTipFrameProbe(enabled: onButtonLayout != nil) { recordButtonFrame("cancel", $0) })
         .accessibilityIdentifier("localMask.selectObject.cancel")
 
         if tool.hint != .modelMissing {
@@ -261,7 +279,8 @@ struct IOSObjectSelectWorkspaceView: View {
             .foregroundStyle(.black)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
-            .disabled(!tool.state.canFinish)
+            .disabled(isDoneDisabled)
+            .modifier(PanTipFrameProbe(enabled: onButtonLayout != nil) { recordButtonFrame("done", $0) })
             .accessibilityIdentifier("localMask.selectObject.done")
         }
     }

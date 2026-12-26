@@ -346,13 +346,42 @@ enum ObjectMaskChecks {
         check(layers(coordinator).count == 2 && coordinator.selectedMaskLayerID == objectLayerID,
               "C13: redo selects the mask layer that came back")
 
-        // Keep layer 0 selected, simulate external/agent settings replacement adding a layer -> selection stays on layer 0!
-        coordinator.selectedMaskLayerID = "old-linear"
+        // C13: Undo of a deleted layer inside the draft selects the restored layer ("two").
+        coordinator.workingSettings.localMaskSettings = .init(layers: [linearLayer(id: "one"), linearLayer(id: "two")])
+        coordinator.selectedMaskLayerID = "two"
+        coordinator.workingSettings.localMaskSettings = .init(layers: [linearLayer(id: "one")])
+        coordinator.selectedMaskLayerID = "one"
+        coordinator.undoEditorDraft()
+        check(layers(coordinator).count == 2 && coordinator.selectedMaskLayerID == "two",
+              "C13: undo of a deleted mask layer inside draft selects restored layer 'two'")
+
+        // C13: Undo outside the mask draft (performAdjustmentHistoryStep with delayed settings sync) also selects restored layer 'two'.
+        let (outCoord, outBackend, outCore) = session()
+        defer { _ = (outBackend, outCore) }
+        outCoord.cancelEditorDraft()
+        outCoord.settings.localMaskSettings = .init(layers: [linearLayer(id: "one")])
+        outCoord.selectedMaskLayerID = "one"
+        var restoredSettings = outCoord.settings
+        restoredSettings.localMaskSettings = .init(layers: [linearLayer(id: "one"), linearLayer(id: "two")])
+        let restoredRecord = PhotoEditRecord(
+            identity: outBackend.sourceIdentity!,
+            state: PhotoEditState(settings: restoredSettings, updatedAt: Date())
+        )
+        outBackend.historyActionOutcomes = [
+            IOSAdjustmentTransferOutcome(targetID: "p1", status: .applied, saved: restoredRecord, error: nil)
+        ]
+        // Note: backend does NOT mutate outCoord.settings synchronously (matches real ContentView delayed sync).
+        outCoord.requestAdjustmentAction(.undo)
+        check(outCoord.selectedMaskLayerID == "two",
+              "C13: undo outside draft selects restored layer from history outcome even before settings sync")
+
+        // Keep layer "one" selected, simulate external/agent settings replacement adding a layer -> selection stays on "one"!
+        coordinator.selectedMaskLayerID = "one"
         var agentEdited = coordinator.workingSettings
         agentEdited.localMaskSettings.layers.append(linearLayer(id: "agent-added"))
         coordinator.workingSettings = agentEdited
         coordinator.syncLocalWorkspaceSelectionFromSettings()
-        check(coordinator.selectedMaskLayerID == "old-linear",
+        check(coordinator.selectedMaskLayerID == "one",
               "C13: non-undo/redo edits do not move selectedMaskLayerID to newly added layer")
         _ = core
     }
@@ -428,6 +457,47 @@ enum ObjectMaskChecks {
                 c.normalizeHDRNavigation(isHDREditing: true)
             }),
         ]
+
+        // Final check before writing (mayWrite guard in writeObject): Done -> edge ready -> slider held ->
+        // leave (Cancel / new photo / background) -> release slider: 0 layers after Cancel, new photo, and in background;
+        // and exactly 1 layer after returning from background to .active!
+        for leaveCase in ["cancel", "newPhoto", "background"] {
+            let (mc, mb, mcore) = session()
+            defer { _ = (mb, mcore) }
+            mc.selectObject()
+            wait("mayWrite ready (\(leaveCase))") { mc.objectSelect.hint == .draw }
+            mc.changeObjectSelect { $0.draw(brightBox) }
+            wait("mayWrite edge ready (\(leaveCase))") { mc.objectSelect.state.selection?.hasFineEdge == true }
+            mc.setSliderEditing(true)
+            let stepsBeforeDone = steps(mc)
+            mc.finishObjectSelect()
+            settle(0.15)
+            check(layers(mc).isEmpty && mc.objectSelect.state.isOpen,
+                  "mayWrite (\(leaveCase)): writeObject waits while slider is held")
+            switch leaveCase {
+            case "cancel":
+                mc.cancelObjectSelect()
+            case "newPhoto":
+                mb.sourceRevision = UUID()
+                mc.updateObjectSelectPhoto()
+            case "background":
+                mc.handleScenePhaseChange(.background)
+            default:
+                break
+            }
+            mc.setSliderEditing(false)
+            settle(0.25)
+            check(layers(mc).isEmpty && steps(mc) == stepsBeforeDone,
+                  "mayWrite (\(leaveCase)): 0 layers written after slider release following \(leaveCase)")
+            if leaveCase == "background" {
+                mc.handleScenePhaseChange(.active)
+                wait("mayWrite (background->active): pending Done writes exactly 1 layer after returning") {
+                    !mc.objectSelect.state.isOpen && layers(mc).count == 1
+                }
+                check(steps(mc) == stepsBeforeDone + 1,
+                      "mayWrite (background->active): writes exactly 1 undo step, not 2")
+            }
+        }
 
         for (label, leave) in ways {
             let (coordinator, backend, core) = session()
@@ -911,13 +981,21 @@ enum ObjectMaskChecks {
         check(backend.objectOverlayCalls.last?.fineEdge == true, "fine edge requests 2048 overlay")
 
         let overlayCountBeforeWarning = backend.objectOverlayCalls.count
+        let idleCountBeforeWarning = core.calls.filter { $0 == "idle" }.count
         coordinator.handleObjectSelectMemoryWarning()
+        wait("memory warning idles core") { core.calls.filter { $0 == "idle" }.count > idleCountBeforeWarning }
         settle(0.1)
         check(coordinator.objectSelect.state.isOpen
               && coordinator.objectSelect.state.selection != nil
               && backend.objectOverlayCalls.count > overlayCountBeforeWarning
               && backend.objectOverlayCalls.last?.settings != nil,
-              "memory warning suspends/resumes and re-requests overlay area after cache eviction")
+              "memory warning suspends/resumes, idles core, and re-requests overlay area after cache eviction")
+        coordinator.changeObjectSelect { $0.click(x: 0.25, y: 0.25) }
+        wait("tap after memory warning works and refines") {
+            coordinator.objectSelect.state.prompt.points.count == 1
+                && coordinator.objectSelect.state.selection?.raster.source?.contains("-1-") == true
+                && coordinator.objectSelect.state.selection?.hasFineEdge == true
+        }
 
         // Fill stack to maxLayers - 1, then fill remaining layer before Done so Done hits stackFull: tool & selection stay!
         coordinator.workingSettings.localMaskSettings = .init(layers: (0..<LocalMaskLimits.maxLayers).map {

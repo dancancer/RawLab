@@ -79,6 +79,41 @@ struct ObjectSelectCanvas {
         setDrag(nil)
     }
 
+    /// 正式画布与触控契约测试共用的 `MaskCanvasToolInput` 构造入口，避免规则漂移。
+    static func makeToolInput(
+        scope: String,
+        isCurrent: @escaping () -> Bool,
+        makeCanvas: @escaping (_ imageRect: CGRect) -> ObjectSelectCanvas,
+        onTracking: @escaping (Bool) -> Void,
+        onCancel: @escaping () -> Void
+    ) -> MaskCanvasToolInput {
+        MaskCanvasToolInput(
+            scope: scope,
+            touchSlop: Self.touchSlop,
+            allowsHoldCommit: false,
+            coversCanvas: true,
+            canAcceptPoint: { _, _ in isCurrent() },
+            begin: { viewPoint, _, imageRect in
+                guard isCurrent() else { return }
+                makeCanvas(imageRect).down(at: viewPoint)
+            },
+            change: { viewPoint, _, imageRect in
+                guard isCurrent() else { return }
+                makeCanvas(imageRect).drag(to: viewPoint)
+            },
+            end: { viewPoint, _, imageRect in
+                guard isCurrent() else { return }
+                makeCanvas(imageRect).up(at: viewPoint, movedPastSlop: false)
+            },
+            endWithMovement: { viewPoint, _, imageRect, movedPastSlop in
+                guard isCurrent() else { return }
+                makeCanvas(imageRect).up(at: viewPoint, movedPastSlop: movedPastSlop)
+            },
+            tracking: onTracking,
+            cancel: onCancel
+        )
+    }
+
     static func box(of drag: Drag, in imageRect: CGRect) -> CGRect? {
         let raw = CGRect(
             x: min(drag.start.x, drag.end.x),

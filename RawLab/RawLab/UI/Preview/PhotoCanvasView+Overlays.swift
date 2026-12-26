@@ -189,7 +189,7 @@ extension PhotoCanvasView {
         }
     }
     @objc func maskToolGestured(_ recognizer: PhotoMaskToolRecognizer) {
-        handleMaskToolState(recognizer.state)
+        handleMaskToolState(recognizer.state == .possible ? recognizer.lastAppliedState : recognizer.state)
     }
 
     func handleMaskToolState(_ resolvedState: UIGestureRecognizer.State) {

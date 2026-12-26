@@ -997,7 +997,8 @@ final class AIModelPackageStoreTests: XCTestCase {
                 sharedRoots.insert(commonRoot.appendingPathComponent(".cache/shared"), at: 0)
             }
         }
-        var candidates: [(String, URL)] = []
+        let syntheticFixture = try makeSyntheticArchive(label: "tar-parity")
+        var candidates: [(String, URL)] = [("synthetic", syntheticFixture.archiveURL)]
         for (label, rel) in [
             ("object-coreml", "sam21/object/archives/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz"),
             ("mac-denoise", "ai-models/archives/rawlab-ai-macos-arm64-049e6acf5d19.tar.gz"),
@@ -1051,6 +1052,112 @@ final class AIModelPackageStoreTests: XCTestCase {
             let tarSnap = try snapshotTree(tarDir)
             XCTAssertFalse(streamSnap.isEmpty, "Extracted tree for \(label) must not be empty")
             XCTAssertEqual(streamSnap, tarSnap, "Streaming unpacker must match /usr/bin/tar bit-for-bit on \(label)")
+        }
+        print("tar parity compared: \(candidates.map(\.0).joined(separator: ", "))")
+    }
+
+    func testDirectUnpackerGuardsRejectMalformedAndHostileArchives() throws {
+        // 1. Unsafe paths (../ and absolute) with generous size limit must fail specifically on path check.
+        for (idx, unsafe) in ["../escape.txt", "/etc/passwd"].enumerated() {
+            let url = tempRoot.appendingPathComponent("direct-unsafe-\(idx).tar.gz")
+            try writeRawUstarGz(to: url, entries: [(name: unsafe, payload: Data("x".utf8))])
+            let stage = tempRoot.appendingPathComponent("direct-unsafe-stage-\(idx)", isDirectory: true)
+            try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+            XCTAssertThrowsError(try AIModelPackageArchive.extract(at: url, to: stage, maxUnpackedBytes: 1_000_000, maxEntries: 16, cancellation: AIModelInstallCancellation())) { err in
+                guard case AIModelPackageError.memberVerificationFailed(let msg) = err else {
+                    XCTFail("Expected memberVerificationFailed for \(unsafe), got \(err)"); return
+                }
+                XCTAssertTrue(msg.contains("Unsafe archive entry path"), "Unexpected detail: \(msg)")
+            }
+        }
+
+        // 2. Bad header checksum.
+        let badChk = tempRoot.appendingPathComponent("direct-badchk.tar.gz")
+        try writeRawUstarGz(to: badChk, entries: [(name: "a.txt", payload: Data("hello".utf8))], corruptChecksum: true)
+        let badChkStage = tempRoot.appendingPathComponent("direct-badchk-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: badChkStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: badChk, to: badChkStage, maxUnpackedBytes: 1_000_000, maxEntries: 16, cancellation: AIModelInstallCancellation())) { err in
+            XCTAssertEqual(err as? AIModelPackageError, .archiveExtractionFailed(1))
+        }
+
+        // 3. Missing end-of-archive zero marker & non-zero block after end marker.
+        let noEnd = tempRoot.appendingPathComponent("direct-noend.tar.gz")
+        try writeRawUstarGz(to: noEnd, entries: [(name: "a.txt", payload: Data("hello".utf8))], includeEndMarker: false)
+        let noEndStage = tempRoot.appendingPathComponent("direct-noend-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: noEndStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: noEnd, to: noEndStage, maxUnpackedBytes: 1_000_000, maxEntries: 16, cancellation: AIModelInstallCancellation())) { err in
+            XCTAssertEqual(err as? AIModelPackageError, .archiveExtractionFailed(1))
+        }
+
+        let afterEnd = tempRoot.appendingPathComponent("direct-afterend.tar.gz")
+        try writeRawUstarGz(to: afterEnd, entries: [(name: "a.txt", payload: Data("hello".utf8))], includeEndMarker: true, trailingNonZeroAfterEnd: true)
+        let afterEndStage = tempRoot.appendingPathComponent("direct-afterend-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: afterEndStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: afterEnd, to: afterEndStage, maxUnpackedBytes: 1_000_000, maxEntries: 16, cancellation: AIModelInstallCancellation())) { err in
+            guard case AIModelPackageError.memberVerificationFailed(let msg) = err else {
+                XCTFail("Expected memberVerificationFailed for trailing non-zero block, got \(err)"); return
+            }
+            XCTAssertTrue(msg.contains("Non-zero tar block"), "Unexpected detail: \(msg)")
+        }
+
+        // 4. Number of entries exceeding entry cap (maxEntries = 1 -> entryCap = 64; 65 files must fail).
+        let manyEntries = (0..<65).map { (name: "f\($0).txt", payload: Data("x".utf8)) }
+        let tooMany = tempRoot.appendingPathComponent("direct-toomany.tar.gz")
+        try writeRawUstarGz(to: tooMany, entries: manyEntries)
+        let tooManyStage = tempRoot.appendingPathComponent("direct-toomany-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: tooManyStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: tooMany, to: tooManyStage, maxUnpackedBytes: 1_000_000, maxEntries: 1, cancellation: AIModelInstallCancellation())) { err in
+            guard case AIModelPackageError.memberVerificationFailed(let msg) = err else {
+                XCTFail("Expected memberVerificationFailed for entry cap, got \(err)"); return
+            }
+            XCTAssertTrue(msg.contains("Archive entry count exceeds catalog limit"), "Unexpected detail: \(msg)")
+        }
+
+        // 5. Second file of the same name must fail (O_EXCL refuses overwrite).
+        let dupURL = tempRoot.appendingPathComponent("direct-dup.tar.gz")
+        try writeRawUstarGz(to: dupURL, entries: [(name: "same.txt", payload: Data("first".utf8)), (name: "same.txt", payload: Data("second".utf8))])
+        let dupStage = tempRoot.appendingPathComponent("direct-dup-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: dupStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: dupURL, to: dupStage, maxUnpackedBytes: 1_000_000, maxEntries: 16, cancellation: AIModelInstallCancellation()))
+
+        // 6. Unpacked size limit AND inflated stream cap (huge trailing zero padding bomb).
+        let overFile = tempRoot.appendingPathComponent("direct-overfile.tar.gz")
+        try writeRawUstarGz(to: overFile, entries: [(name: "big.bin", payload: Data(repeating: 0x42, count: 4096))])
+        let overFileStage = tempRoot.appendingPathComponent("direct-overfile-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: overFileStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: overFile, to: overFileStage, maxUnpackedBytes: 1024, maxEntries: 16, cancellation: AIModelInstallCancellation())) { err in
+            guard case AIModelPackageError.memberVerificationFailed(let msg) = err else {
+                XCTFail("Expected memberVerificationFailed for file size cap, got \(err)"); return
+            }
+            XCTAssertTrue(msg.contains("Unpacked size exceeds catalog limit"), "Unexpected detail: \(msg)")
+        }
+
+        // Stream cap check: 300 KB of zero blocks compresses tiny in gzip but exceeds headerAllowance (~196 KB) for maxUnpackedBytes=128, maxEntries=1.
+        let paddedTar = Data(count: 300 * 1024)
+        var z = z_stream()
+        XCTAssertEqual(deflateInit2_(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)), Z_OK)
+        defer { deflateEnd(&z) }
+        var zOut = Data(count: 32768)
+        var zProd = 0
+        paddedTar.withUnsafeBytes { src in
+            zOut.withUnsafeMutableBytes { dst in
+                z.next_in = UnsafeMutablePointer(mutating: src.bindMemory(to: Bytef.self).baseAddress!)
+                z.avail_in = uInt(paddedTar.count)
+                z.next_out = dst.bindMemory(to: Bytef.self).baseAddress!
+                z.avail_out = uInt(dst.count)
+                XCTAssertEqual(deflate(&z, Z_FINISH), Z_STREAM_END)
+                zProd = Int(z.total_out)
+            }
+        }
+        let bombURL = tempRoot.appendingPathComponent("direct-streambomb.tar.gz")
+        try zOut.prefix(zProd).write(to: bombURL)
+        let bombStage = tempRoot.appendingPathComponent("direct-streambomb-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: bombStage, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try AIModelPackageArchive.extract(at: bombURL, to: bombStage, maxUnpackedBytes: 128, maxEntries: 1, cancellation: AIModelInstallCancellation())) { err in
+            guard case AIModelPackageError.memberVerificationFailed(let msg) = err else {
+                XCTFail("Expected memberVerificationFailed for stream cap, got \(err)"); return
+            }
+            XCTAssertTrue(msg.contains("Decompressed tar exceeds catalog size bounds"), "Unexpected detail: \(msg)")
         }
     }
 
@@ -1210,11 +1317,20 @@ final class AIModelPackageStoreTests: XCTestCase {
                           "AIModelPackageArchive.extract retained \(extractLiveDelta / (1024 * 1024)) MB of autoreleased chunks in outer pool")
     }
 
+    @MainActor
     func testExcludeFromBackupMarkedBeforeFirstByteAndObjectCatalogLoads() async throws {
-        // 1. Verify bundledDescriptor loads object-mask-coreml from Shared/ai-models/catalog.json and defaultStorageRoot ends in RawLab/AI/ObjectMask.
+        // 1. Verify bundledDescriptor loads object-mask-coreml from Shared/ai-models/catalog.json and makeConfigured sets backup mark, partial resume, and warmup.
         XCTAssertTrue(ObjectMaskModelPackage.defaultStorageRoot.path.hasSuffix("RawLab/AI/ObjectMask"))
         let objectDesc = AIModelCatalog.bundledDescriptor(platform: "object-mask-coreml")
         XCTAssertNotNil(objectDesc, "object-mask-coreml must load from Shared/ai-models/catalog.json")
+        let configuredPkg = ObjectMaskModelPackage.makeConfigured(
+            storageRoot: tempRoot.appendingPathComponent("RawLab/AI/ObjectMask", isDirectory: true),
+            descriptor: objectDesc,
+            postInstallWarmup: { _, _ in }
+        )
+        XCTAssertTrue(configuredPkg.manager.store.excludeFromBackup)
+        XCTAssertTrue(configuredPkg.manager.store.resumePartialDownloads)
+        XCTAssertTrue(configuredPkg.manager.hasPostInstallWarmup)
 
         // 2. Verify storageRoot is marked isExcludedFromBackup=true BEFORE the first byte is downloaded (checked while download is stalled at 64 bytes).
         let fixture = try makeSyntheticArchive(label: "backup-flag")
