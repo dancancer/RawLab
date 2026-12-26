@@ -43,16 +43,21 @@ public sealed class AgentRpcException : Exception
 {
     public AgentIpcErrorCode Code { get; }
     public IReadOnlyDictionary<string, object?>? ErrorData { get; }
+    public string? LocalizedUiMessage { get; }
+    /// <summary>应用界面显示的本地化文案；对外 JSON-RPC 协议仍保持英文 Message。</summary>
+    public string UserFacingMessage => LocalizedUiMessage ?? Message;
 
     public AgentRpcException(
         AgentIpcErrorCode code,
         string message,
         IReadOnlyDictionary<string, object?>? data = null,
-        Exception? inner = null)
+        Exception? inner = null,
+        string? localizedUiMessage = null)
         : base(message, inner)
     {
         Code = code;
         ErrorData = data;
+        LocalizedUiMessage = localizedUiMessage;
     }
 
     public int RpcCode => (int)Code;

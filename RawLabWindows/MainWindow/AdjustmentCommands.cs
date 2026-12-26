@@ -203,6 +203,7 @@ public partial class MainWindow
 
     private void RunPhotoHistory(bool undo)
     {
+        if (undo && HandleObjectSelectUndo()) return;
         // 和 Mac 一样，蒙版或污点没松手时不撤销，否则拖动会接着改撤销前的样子。
         if (ResultCanvas.LocalDragActive || !PrepareAdjustmentCommand() || TransferSession.PhotoHistoryID(documentController.File!, undo) is not { } id) return;
         RunAdjustmentHistory(id, documentController.File, undo, this);
@@ -222,15 +223,35 @@ public partial class MainWindow
         var adopted = new Dictionary<string, Exception?>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<AdjustmentOutcome> Run(IReadOnlySet<string> skipped)
         {
+            var previousFile = documentController.File;
+            var previousLayerIds = documentController.Settings.LocalMasks.Layers
+                .Select(l => l.Id)
+                .ToHashSet(StringComparer.Ordinal);
             var results = photo != null
                 ? skipped.Contains(photo)
                     ? new[] { new AdjustmentOutcome(photo, AdjustmentStatus.Skipped) }
                     : undo ? TransferSession.UndoPhoto(photo, id, HistoryTargetIsCurrent) : TransferSession.RedoPhoto(photo, id, HistoryTargetIsCurrent)
                 : undo ? TransferSession.UndoTransaction(id, skipped, HistoryTargetIsCurrent) : TransferSession.RedoTransaction(id, skipped, HistoryTargetIsCurrent);
-            return AdoptAdjustmentOutcomes(results, adopted);
+            var outcomes = AdoptAdjustmentOutcomes(results, adopted);
+            if (string.Equals(previousFile, documentController.File, StringComparison.OrdinalIgnoreCase))
+                SelectRestoredMaskLayer(previousLayerIds);
+            return outcomes;
         }
         var initial = Run(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         if (initial.Any(o => o.Error != null)) new AdjustmentResultDialog(owner, undo ? "撤销" : "重做", initial, false, Run).ShowDialog();
+    }
+
+    private void SelectRestoredMaskLayer(HashSet<string> previousLayerIds)
+    {
+        var masks = documentController.Settings.LocalMasks;
+        for (var i = masks.Layers.Count - 1; i >= 0; i--)
+        {
+            if (previousLayerIds.Contains(masks.Layers[i].Id)) continue;
+            // 仅由 Undo/Redo 选中恢复回来的图层（不改动 ApplyAdoptedEditToUi，外部热重载/Agent 保持原选中）。
+            MaskEditor.SelectLayerFromHistory(i, masks);
+            RefreshLocalTools();
+            return;
+        }
     }
 
     private void ShowAdjustmentError(Exception error) =>
@@ -243,7 +264,7 @@ public partial class MainWindow
         var enabled = documentController.File != null && !documentController.Exporting && !documentController.Closing &&
             !workspaceController.AiJob.State.IsRunning && !locked;
         SnapshotsAdjustmentMenu.IsEnabled = enabled && !canvasController.Transform.Active;
-        UndoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
+        UndoAdjustmentMenu.IsEnabled = enabled && (objectSelectState.CanStepBack || documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null);
         RedoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
         CopyAdjustmentMenu.IsEnabled = enabled && LookAvailable;
         HistoryAdjustmentMenu.IsEnabled = enabled;

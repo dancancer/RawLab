@@ -336,9 +336,10 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
     if (!params.value(QStringLiteral("changes")).isObject()) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("apply_edits requires a changes object"));
     }
-    QJsonObject changes = params.value(QStringLiteral("changes")).toObject();
+    const QJsonObject changes = params.value(QStringLiteral("changes")).toObject();
+    std::optional<QJsonValue> maskStack;
     if (params.contains(QStringLiteral("mask_stack")) && !params.value(QStringLiteral("mask_stack")).isNull()) {
-        AgentParameterMapper::addMaskStack(changes, params.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
+        maskStack = params.value(QStringLiteral("mask_stack"));
     }
     if (!params.value(QStringLiteral("provenance")).isObject()) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("apply_edits requires provenance object"));
@@ -366,7 +367,7 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
         sourceKind,
         sourceNote,
         owner_->fileName_,
-        [self, sessionId, expectedPhotoCanonical, changes, mode, units, confirmJump, sourceKind, sourceNote, sourceTsMs, undoLabel, reply = std::move(reply)](
+        [self, sessionId, expectedPhotoCanonical, changes, maskStack, mode, units, confirmJump, sourceKind, sourceNote, sourceTsMs, undoLabel, reply = std::move(reply)](
             bool approved,
             AgentRpcErrorCode errCode,
             const QString& errMsg
@@ -380,7 +381,7 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
             }
             try {
                 const QJsonObject res = self->executeApprovedApplyEdits(
-                    sessionId, expectedPhotoCanonical, changes, mode, units, confirmJump, sourceKind, sourceNote, sourceTsMs, undoLabel
+                    sessionId, expectedPhotoCanonical, changes, maskStack, mode, units, confirmJump, sourceKind, sourceNote, sourceTsMs, undoLabel
                 );
                 reply(res, nullptr);
             } catch (const AgentRpcException& ex) {
@@ -399,6 +400,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
     const QString& sessionId,
     const QString& expectedPhotoCanonical,
     const QJsonObject& changes,
+    const std::optional<QJsonValue>& maskStack,
     const QString& mode,
     const QString& units,
     bool confirmLargeJump,
@@ -426,12 +428,18 @@ QJsonObject AgentController::executeApprovedApplyEdits(
         owner_->localTools_->deactivateTools();
     }
 
+    // 审批通过后再用当前最新蒙版合并 mask_stack，避免审批期间用户改动的蒙版被过期状态覆盖。
+    QJsonObject effectiveChanges = changes;
+    if (maskStack.has_value()) {
+        AgentParameterMapper::addMaskStack(effectiveChanges, *maskStack, owner_->state_.params.localMasks);
+    }
+
     const QString stepTitle = sourceNote.isEmpty()
-        ? QStringLiteral("Apply %1 adjustment(s)").arg(changes.size())
+        ? QStringLiteral("Apply %1 adjustment(s)").arg(effectiveChanges.size())
         : sourceNote;
     const int stepIdx = session_.appendStep(
         stepTitle,
-        QStringLiteral("%1 parameter(s)").arg(changes.size()),
+        QStringLiteral("%1 parameter(s)").arg(effectiveChanges.size()),
         QStringLiteral("running"),
         sourceKind
     );
@@ -444,7 +452,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
 
         DarkroomState nextState = owner_->state_;
         const AgentApplyResult applied = AgentParameterMapper::applyChanges(
-            changes, nextState, owner_->catalog_, mode, units, confirmLargeJump,
+            effectiveChanges, nextState, owner_->catalog_, mode, units, confirmLargeJump,
             owner_->isRasterPhoto_, asShot, session_.windowId()
         );
 
@@ -532,7 +540,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
         out.insert(QStringLiteral("state"), fullState);
         return out;
     } catch (const AgentRpcException& ex) {
-        session_.updateStep(stepIdx, stepTitle, ex.qMessage(), QStringLiteral("failed"));
+        session_.updateStep(stepIdx, stepTitle, ex.uiMessage(), QStringLiteral("failed"));
         throw;
     }
 }

@@ -2,8 +2,11 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private void ActivateCanvasProbe(CanvasProbeMode mode) =>
+    private void ActivateCanvasProbe(CanvasProbeMode mode)
+    {
+        CloseObjectSelect();
         canvasController.ActivateCanvasProbe(mode, CleanupDeactivatedProbe, EndHoldingBefore, RefreshInspection);
+    }
 
     private void CancelAllCanvasProbes(bool includeInspectionPin = false) =>
         canvasController.CancelAllCanvasProbes(includeInspectionPin, CleanupDeactivatedProbe, RefreshInspection);

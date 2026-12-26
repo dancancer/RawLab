@@ -405,7 +405,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     units: "ui",
                     confirmLargeJump: true,
                     sourceKind: AgentSessionSourceKind.Assistant,
-                    sourceNote: summaryLabel);
+                    sourceNote: summaryLabel,
+                    disambiguateDiffTargets: false);
                 owner.lastAssistantTransactionId = outcome.TransactionId;
                 return true;
             }, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task.ConfigureAwait(false);
