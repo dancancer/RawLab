@@ -201,7 +201,7 @@ Window {
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: root.editKeysEnabled && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
     Shortcut { sequence: "Ctrl+Shift+R"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.hasModifiedAdjustments; onActivated: developController.resetAdjustments() }
     Shortcut { sequence: "Ctrl+A"; enabled: root.editKeysEnabled && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.localTools.object.canUndoStep; onActivated: developController.localTools.object.undoStep() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: root.editKeysEnabled && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
     Shortcut { sequence: "G"; enabled: root.keysEnabled; onActivated: root.setWorkspaceMode("selection") }
     Shortcut { sequence: "D"; enabled: root.keysEnabled; onActivated: root.setWorkspaceMode("editing") }
@@ -261,6 +261,8 @@ Window {
                 if (developController.cropToolActive) {
                     developController.setCropToolActive(false)
                     event.accepted = true
+                } else if (objectSelectOverlay.cancelDrag() || developController.localTools.object.cancelFromUi()) {
+                    event.accepted = true
                 } else if (localToolsOverlayItem.cancelActiveDrag() || developController.localTools.handleEscape()) {
                     event.accepted = true
                 } else if (developController.loupe.handleEscape()) {
@@ -272,9 +274,14 @@ Window {
                     root.setWorkspaceMode(root.lastNonPreviewMode)
                     event.accepted = true
                 }
-            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && developController.cropToolActive) {
-                developController.setCropToolActive(false)
-                event.accepted = true
+            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !root.textInputFocused) {
+                if (developController.cropToolActive) {
+                    developController.setCropToolActive(false)
+                    event.accepted = true
+                } else if (developController.localTools.object.open) {
+                    developController.localTools.object.finish()
+                    event.accepted = true
+                }
             } else if (event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier && root.keysEnabled) {
                 if (!event.isAutoRepeat) root.toggleBothSidebars()
                 event.accepted = true
@@ -484,10 +491,37 @@ Window {
                             z: 4
                             visible: developController.hasPhoto && root.workspaceMode === "editing" &&
                                      !root.takeoverLocked && !developController.cropToolActive &&
-                                     developController.localTools.activeTool !== 0
+                                     developController.localTools.activeTool !== 0 &&
+                                     !developController.localTools.object.open
                             controller: developController
                             imageBounds: rawViewport.targetImageRect
                             spacePanActive: keyScope.spaceHeld
+                        }
+
+                        // Select Object mask overlay (separate item to avoid repainting 2048px bitmap during drag)
+                        ObjectSelectMaskItem {
+                            id: objectSelectMaskItem
+                            objectName: "objectSelectMaskItem"
+                            anchors.fill: rawViewport
+                            z: 4
+                            visible: developController.hasPhoto && root.workspaceMode === "editing" &&
+                                     !root.takeoverLocked && !developController.cropToolActive &&
+                                     developController.localTools.object.open
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                        }
+
+                        // Select Object interactive box & point marks overlay
+                        ObjectSelectOverlay {
+                            id: objectSelectOverlay
+                            objectName: "objectSelectOverlay"
+                            anchors.fill: rawViewport
+                            z: 4
+                            visible: objectSelectMaskItem.visible
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                            spacePanActive: keyScope.spaceHeld
+                            onInteractionStarted: keyScope.forceActiveFocus()
                         }
 
                         // Interactive Geometry Crop & Straighten Overlay

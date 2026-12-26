@@ -60,6 +60,9 @@ void DevelopController::undo() {
         return;
     }
     const EditableSnapshot before = EditableSnapshot::fromState(state_);
+    std::vector<std::string> prevLayerIds;
+    prevLayerIds.reserve(state_.params.localMasks.layers.size());
+    for (const auto& layer : state_.params.localMasks.layers) prevLayerIds.push_back(layer.id);
     const GeometryState prevGeom = state_.params.geometry;
     const LensCorrectionState prevLens = state_.params.lensCorrection;
     const uint32_t prevPv = state_.params.processingVersion;
@@ -79,7 +82,7 @@ void DevelopController::undo() {
     }
     emit adjustmentsChanged();
     emit historyChanged();
-    if (localTools_) localTools_->onExternalStateReplaced();
+    if (localTools_) localTools_->onHistoryStateReplaced(prevLayerIds);
     if (loupe_) {
         if (!(prevGeom == state_.params.geometry) || !(prevLens == state_.params.lensCorrection)) {
             loupe_->onGeometryOrLensChanged();
@@ -102,6 +105,9 @@ void DevelopController::redo() {
         return;
     }
     const EditableSnapshot before = EditableSnapshot::fromState(state_);
+    std::vector<std::string> prevLayerIds;
+    prevLayerIds.reserve(state_.params.localMasks.layers.size());
+    for (const auto& layer : state_.params.localMasks.layers) prevLayerIds.push_back(layer.id);
     const GeometryState prevGeom = state_.params.geometry;
     const LensCorrectionState prevLens = state_.params.lensCorrection;
     const uint32_t prevPv = state_.params.processingVersion;
@@ -121,7 +127,7 @@ void DevelopController::redo() {
     }
     emit adjustmentsChanged();
     emit historyChanged();
-    if (localTools_) localTools_->onExternalStateReplaced();
+    if (localTools_) localTools_->onHistoryStateReplaced(prevLayerIds);
     if (loupe_) {
         if (!(prevGeom == state_.params.geometry) || !(prevLens == state_.params.lensCorrection)) {
             loupe_->onGeometryOrLensChanged();
