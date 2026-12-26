@@ -238,6 +238,7 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME local_masks_brush_cache
         SOURCES tests/pipeline/local_masks_brush_cache_tests.cpp
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         INCLUDES src third_party
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}

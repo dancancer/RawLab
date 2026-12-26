@@ -204,6 +204,11 @@ public:
         totalBytes_ = 0;
     }
 
+    RasterMaskDecodeCacheStats stats() noexcept {
+        std::lock_guard<std::mutex> lock(mu_);
+        return RasterMaskDecodeCacheStats{totalBytes_, lru_.size()};
+    }
+
 private:
     struct Entry {
         uint64_t keyHash = 0;
@@ -270,6 +275,19 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
 
 void clearRasterMaskDecodeCache() noexcept {
     rasterDecodeCache().clear();
+}
+
+void retainRasterMaskInDecodeCache(const std::shared_ptr<const RasterMaskImage>& image) noexcept {
+    if (!image) return;
+    try {
+        const uint64_t key = hashDecodeKey(image->width, image->height, image->feather, image->rect, image->data);
+        rasterDecodeCache().put(key, image);
+    } catch (...) {
+    }
+}
+
+RasterMaskDecodeCacheStats getRasterMaskDecodeCacheStats() noexcept {
+    return rasterDecodeCache().stats();
 }
 
 RasterMaskEncodeStatus encodeRasterMask(

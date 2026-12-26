@@ -19,6 +19,7 @@
 #include <cstring>
 #include <iostream>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -645,6 +646,249 @@ void testMemoryBoundsExportBypassAndLifecycleClear() {
     }
 }
 
+std::string makeBrushAndRasterMaskJson() {
+    std::vector<uint8_t> rasterPx(32u * 32u, 0u);
+    for (size_t y = 6u; y < 26u; ++y) {
+        for (size_t x = 6u; x < 26u; ++x) rasterPx[y * 32u + x] = 220u;
+    }
+    std::string encoded;
+    check(encodeRasterMask(rasterPx.data(), 32u, 32u, 32u, encoded) == RasterMaskEncodeStatus::Ok,
+          "encodeRasterMask for lifecycle cache test");
+    return std::string(R"json({
+        "schema_version": 28,
+        "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+        "edits": {
+            "exposure": {"mode": "preview", "ev": 0.0},
+            "local_masks": {
+                "layers": [{
+                    "id": "m1", "name": "M1", "enabled": true, "inverted": false, "amount": 100.0,
+                    "components": [
+                        {
+                            "id": "r1", "kind": "raster", "op": "add", "inverted": false, "opacity": 100.0,
+                            "raster": {"width": 32, "height": 32, "encoding": "zlib-r8", "data": ")json") +
+           encoded +
+           R"json("}
+                        },
+                        {
+                            "id": "c1", "kind": "brush", "op": "add", "inverted": false, "opacity": 100.0,
+                            "brush": {
+                                "strokes": [
+                                    {"radius": 0.06, "feather": 50.0, "flow": 80.0, "density": 100.0, "auto_mask": false, "erase": false, "points": [{"x": 0.2, "y": 0.2}, {"x": 0.45, "y": 0.35}]},
+                                    {"radius": 0.06, "feather": 50.0, "flow": 80.0, "density": 100.0, "auto_mask": false, "erase": false, "points": [{"x": 0.5, "y": 0.5}, {"x": 0.75, "y": 0.65}]},
+                                    {"radius": 0.06, "feather": 50.0, "flow": 80.0, "density": 100.0, "auto_mask": false, "erase": false, "points": [{"x": 0.25, "y": 0.7}, {"x": 0.65, "y": 0.85}]}
+                                ]
+                            }
+                        }
+                    ],
+                    "adjustments": {"exposure_ev": 1.0}
+                }]
+            }
+        }
+    })json";
+}
+
+// 场景 (a)：同一会话切换到另一张照片（包括经过 invalidateRawDerivedCaches 的 RAW -> RAW 与 RAW -> Buffer），
+// 必须清空画笔前缀缓存与已解码图像蒙版缓存。
+void testPhotoSwitchClearsBrushAndRasterCaches() {
+    clearLocalMaskBrushPrefixCache();
+    clearRasterMaskDecodeCache();
+    setLocalMaskBrushCacheEnabledForTesting(true);
+    setLocalMaskBrushCacheBudgetForTesting(16u * 1024u * 1024u);
+
+    const std::string rawA = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
+    const std::string rawB = std::string(TEST_FIXTURE_DIR) + "/linear-uncompressed.dng";
+    const std::string maskJson = makeBrushAndRasterMaskJson();
+    const char* emptyJson =
+        R"json({"schema_version": 22, "processing": {"family": "rawlab", "version": 3, "quality": "standard"}, "edits": {"exposure": {"mode": "preview", "ev": 0.0}}})json";
+
+    Pipeline pipe;
+    pipe.setGpuConfig(GpuMode::Off);
+    Pipeline::RenderExecutionOptions roRawA{};
+    roRawA.inputType = RenderInputType::Raw;
+    roRawA.inputPath = rawA;
+    roRawA.outputTarget = RenderOutputTarget::Buffer;
+    roRawA.outputFormat = RenderOutputFormat::RGB8;
+    roRawA.sizeMode = RenderSizeMode::Native;
+    roRawA.intent = RenderIntent::Preview;
+
+    OwnedPixelBuffer outA;
+    check(pipe.renderWithOptions(roRawA, maskJson.c_str(), &outA) == RenderStatus::Ok,
+          "Case (a): RAW A with brush + raster renders");
+    check(getLocalMaskBrushCacheStats().cachedBytes > 0u && getLocalMaskBrushCacheStats().cachedEntries > 0u,
+          "Case (a): RAW A populates brush prefix cache");
+    check(getRasterMaskDecodeCacheStats().cachedBytes > 0u && getRasterMaskDecodeCacheStats().cachedEntries > 0u,
+          "Case (a): RAW A populates decoded raster mask cache");
+
+    Pipeline::RenderExecutionOptions roRawB = roRawA;
+    roRawB.inputPath = rawB;
+    OwnedPixelBuffer outB;
+    check(pipe.renderWithOptions(roRawB, emptyJson, &outB) == RenderStatus::Ok,
+          "Case (a): switching same session to RAW B without masks renders");
+    check(getLocalMaskBrushCacheStats().cachedBytes == 0u && getLocalMaskBrushCacheStats().cachedEntries == 0u,
+          "Case (a): switching session RAW A -> RAW B frees brush prefix cache");
+    check(getRasterMaskDecodeCacheStats().cachedBytes == 0u && getRasterMaskDecodeCacheStats().cachedEntries == 0u,
+          "Case (a): switching session RAW A -> RAW B frees decoded raster mask cache");
+
+    // 再测 RAW A -> DisplayBuffer B 切换。
+    check(pipe.renderWithOptions(roRawA, maskJson.c_str(), &outA) == RenderStatus::Ok,
+          "Case (a): re-render RAW A with brush + raster");
+    check(getLocalMaskBrushCacheStats().cachedBytes > 0u && getRasterMaskDecodeCacheStats().cachedBytes > 0u,
+          "Case (a): both caches populated before RAW -> Buffer switch");
+    std::vector<uint8_t> rgbB(96u * 64u * 3u, 128u);
+    Pipeline::RenderExecutionOptions roBufB{};
+    roBufB.inputType = RenderInputType::DisplayBuffer;
+    roBufB.inputPixelFormat = PixelBufferFormat::RGB8;
+    roBufB.inputPixels = rgbB.data(); roBufB.inputWidth = 96u; roBufB.inputHeight = 64u;
+    roBufB.outputTarget = RenderOutputTarget::Buffer;
+    roBufB.outputFormat = RenderOutputFormat::RGB8;
+    roBufB.sizeMode = RenderSizeMode::Native;
+    roBufB.intent = RenderIntent::Preview;
+    OwnedPixelBuffer outBufB;
+    check(pipe.renderWithOptions(roBufB, emptyJson, &outBufB) == RenderStatus::Ok,
+          "Case (a): switching RAW A -> DisplayBuffer B renders");
+    check(getLocalMaskBrushCacheStats().cachedBytes == 0u && getLocalMaskBrushCacheStats().cachedEntries == 0u,
+          "Case (a): switching session RAW A -> Buffer B frees brush prefix cache");
+    check(getRasterMaskDecodeCacheStats().cachedBytes == 0u && getRasterMaskDecodeCacheStats().cachedEntries == 0u,
+          "Case (a): switching session RAW A -> Buffer B frees decoded raster mask cache");
+}
+
+// 场景 (b)：最后一个会话销毁时，两类缓存彻底清空（也是内存告警释放两类缓存的途径）。
+void testLastSessionDestroyClearsBrushAndRasterCaches() {
+    clearLocalMaskBrushPrefixCache();
+    clearRasterMaskDecodeCache();
+    setLocalMaskBrushCacheEnabledForTesting(true);
+    setLocalMaskBrushCacheBudgetForTesting(16u * 1024u * 1024u);
+
+    const std::string rawA = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
+    const std::string maskJson = makeBrushAndRasterMaskJson();
+    {
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        Pipeline::RenderExecutionOptions roA{};
+        roA.inputType = RenderInputType::Raw;
+        roA.inputPath = rawA;
+        roA.outputTarget = RenderOutputTarget::Buffer;
+        roA.outputFormat = RenderOutputFormat::RGB8;
+        roA.sizeMode = RenderSizeMode::Native;
+        roA.intent = RenderIntent::Preview;
+        OwnedPixelBuffer outA;
+        check(pipe.renderWithOptions(roA, maskJson.c_str(), &outA) == RenderStatus::Ok,
+              "Case (b): sole session renders photo with brush + raster");
+        check(getLocalMaskBrushCacheStats().cachedBytes > 0u && getLocalMaskBrushCacheStats().cachedEntries > 0u,
+              "Case (b): brush prefix cache populated before last session destroy");
+        check(getRasterMaskDecodeCacheStats().cachedBytes > 0u && getRasterMaskDecodeCacheStats().cachedEntries > 0u,
+              "Case (b): decoded raster mask cache populated before last session destroy");
+    }
+    check(getLocalMaskBrushCacheStats().cachedBytes == 0u && getLocalMaskBrushCacheStats().cachedEntries == 0u,
+          "Case (b): destroying last session empties brush prefix cache");
+    check(getRasterMaskDecodeCacheStats().cachedBytes == 0u && getRasterMaskDecodeCacheStats().cachedEntries == 0u,
+          "Case (b): destroying last session empties decoded raster mask cache");
+}
+
+// 场景 (c)：照片仍打开期间，缩略图、导出或选区叠加辅助会话结束销毁时，绝不能清空两类缓存。
+void testAuxiliarySessionEndPreservesOpenPhotoCaches() {
+    clearLocalMaskBrushPrefixCache();
+    clearRasterMaskDecodeCache();
+    setLocalMaskBrushCacheEnabledForTesting(true);
+    setLocalMaskBrushCacheBudgetForTesting(16u * 1024u * 1024u);
+
+    const std::string rawA = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
+    const std::string rawB = std::string(TEST_FIXTURE_DIR) + "/linear-uncompressed.dng";
+    const std::string maskJson = makeBrushAndRasterMaskJson();
+    const char* emptyJson =
+        R"json({"schema_version": 22, "processing": {"family": "rawlab", "version": 3, "quality": "standard"}, "edits": {"exposure": {"mode": "preview", "ev": 0.0}}})json";
+
+    {
+        Pipeline openPhoto;
+        openPhoto.setGpuConfig(GpuMode::Off);
+        Pipeline::RenderExecutionOptions roA{};
+        roA.inputType = RenderInputType::Raw;
+        roA.inputPath = rawA;
+        roA.outputTarget = RenderOutputTarget::Buffer;
+        roA.outputFormat = RenderOutputFormat::RGB8;
+        roA.sizeMode = RenderSizeMode::Native;
+        roA.intent = RenderIntent::Preview;
+        OwnedPixelBuffer outA;
+        check(openPhoto.renderWithOptions(roA, maskJson.c_str(), &outA) == RenderStatus::Ok,
+              "Case (c): open photo session renders brush + raster");
+        const auto brushBefore = getLocalMaskBrushCacheStats();
+        const auto rasterBefore = getRasterMaskDecodeCacheStats();
+        check(brushBefore.cachedBytes > 0u && rasterBefore.cachedBytes > 0u,
+              "Case (c): both caches populated for open photo");
+
+        // 1) 缩略图会话（Final + LongEdge）渲染另一张照片后销毁，不得清空正在打开照片的缓存。
+        {
+            Pipeline thumbSession;
+            thumbSession.setGpuConfig(GpuMode::Off);
+            Pipeline::RenderExecutionOptions roThumb{};
+            roThumb.inputType = RenderInputType::Raw;
+            roThumb.inputPath = rawB;
+            roThumb.outputTarget = RenderOutputTarget::Buffer;
+            roThumb.outputFormat = RenderOutputFormat::RGB8;
+            roThumb.sizeMode = RenderSizeMode::FitLongEdge;
+            roThumb.longEdge = 32u;
+            roThumb.intent = RenderIntent::Final;
+            OwnedPixelBuffer outThumb;
+            check(thumbSession.renderWithOptions(roThumb, emptyJson, &outThumb) == RenderStatus::Ok,
+                  "Case (c): thumbnail auxiliary session renders");
+        }
+        check(getLocalMaskBrushCacheStats().cachedBytes >= brushBefore.cachedBytes &&
+              getLocalMaskBrushCacheStats().cachedEntries >= brushBefore.cachedEntries,
+              "Case (c): thumbnail session ending preserves brush prefix cache");
+        check(getRasterMaskDecodeCacheStats().cachedBytes >= rasterBefore.cachedBytes &&
+              getRasterMaskDecodeCacheStats().cachedEntries >= rasterBefore.cachedEntries,
+              "Case (c): thumbnail session ending preserves decoded raster mask cache");
+
+        // 2) 导出会话（Final + Native）结束后销毁，不得清空正在打开照片的缓存。
+        {
+            Pipeline exportSession;
+            exportSession.setGpuConfig(GpuMode::Off);
+            Pipeline::RenderExecutionOptions roExport{};
+            roExport.inputType = RenderInputType::Raw;
+            roExport.inputPath = rawB;
+            roExport.outputTarget = RenderOutputTarget::Buffer;
+            roExport.outputFormat = RenderOutputFormat::RGB8;
+            roExport.sizeMode = RenderSizeMode::Native;
+            roExport.intent = RenderIntent::Final;
+            OwnedPixelBuffer outExport;
+            check(exportSession.renderWithOptions(roExport, emptyJson, &outExport) == RenderStatus::Ok,
+                  "Case (c): export auxiliary session renders");
+        }
+        check(getLocalMaskBrushCacheStats().cachedBytes >= brushBefore.cachedBytes &&
+              getLocalMaskBrushCacheStats().cachedEntries >= brushBefore.cachedEntries,
+              "Case (c): export session ending preserves brush prefix cache");
+        check(getRasterMaskDecodeCacheStats().cachedBytes >= rasterBefore.cachedBytes &&
+              getRasterMaskDecodeCacheStats().cachedEntries >= rasterBefore.cachedEntries,
+              "Case (c): export session ending preserves decoded raster mask cache");
+
+        // 3) 选区叠加/区域辅助会话渲染叠加层后销毁，不得清空正在打开照片的缓存。
+        {
+            Pipeline areaSession;
+            areaSession.setGpuConfig(GpuMode::Off);
+            check(areaSession.applyEditStateJson(maskJson.c_str()) == RenderStatus::Ok,
+                  "Case (c): area session applies committed edit state");
+            Pipeline::MaskOverlayOptions ov{};
+            ov.layerId = "m1";
+            ov.opacity = 0.6f;
+            ov.tintR = 1.0f;
+            OwnedPixelBuffer outOv;
+            check(areaSession.renderMaskOverlayWithOptions(roA, ov, nullptr, outOv) == RenderStatus::Ok,
+                  "Case (c): area auxiliary session renders mask overlay");
+        }
+        check(getLocalMaskBrushCacheStats().cachedBytes >= brushBefore.cachedBytes &&
+              getLocalMaskBrushCacheStats().cachedEntries >= brushBefore.cachedEntries,
+              "Case (c): area session ending preserves brush prefix cache");
+        check(getRasterMaskDecodeCacheStats().cachedBytes >= rasterBefore.cachedBytes &&
+              getRasterMaskDecodeCacheStats().cachedEntries >= rasterBefore.cachedEntries,
+              "Case (c): area session ending preserves decoded raster mask cache");
+    }
+    // 当最后打开的照片会话也销毁后，两类缓存才应被彻底清空。
+    check(getLocalMaskBrushCacheStats().cachedBytes == 0u && getLocalMaskBrushCacheStats().cachedEntries == 0u,
+          "Case (c): brush prefix cache clears once the last open photo session is destroyed");
+    check(getRasterMaskDecodeCacheStats().cachedBytes == 0u && getRasterMaskDecodeCacheStats().cachedEntries == 0u,
+          "Case (c): decoded raster mask cache clears once the last open photo session is destroyed");
+}
+
 void testTwoThreadConcurrency() {
     clearLocalMaskBrushPrefixCache();
     setLocalMaskBrushCacheEnabledForTesting(true);
@@ -934,6 +1178,9 @@ int main() {
     testBoundedGpuDispatchInvariant();
     testCpuBitIdenticalRandomSequences();
     testMemoryBoundsExportBypassAndLifecycleClear();
+    testPhotoSwitchClearsBrushAndRasterCaches();
+    testLastSessionDestroyClearsBrushAndRasterCaches();
+    testAuxiliarySessionEndPreservesOpenPhotoCaches();
     testTwoThreadConcurrency();
 #if defined(SONY2FUJI_ENABLE_METAL)
     testMetalGpuParityAndColdWarmUndo();
