@@ -315,7 +315,7 @@ ErrorCode RAWProcessor::Impl::processFromCaptureCache(
     checkProcessingCancellation();
     std::unique_ptr<uint16_t[][4]> working;
     const ErrorCode unpackStatus = unpackCaptureCacheToWorking(working);
-    if (unpackStatus != ErrorCode::Success) return unpackStatus;
+    if (unpackStatus != ErrorCode::Success) { if (unpackStatus == ErrorCode::ProcessingError && lastError_.empty()) lastError_ = "capture_cache_invalid"; return unpackStatus; }
     restoreCachedProcessMetadata();
     const int width = captureCache_.width;
     const int height = captureCache_.height;

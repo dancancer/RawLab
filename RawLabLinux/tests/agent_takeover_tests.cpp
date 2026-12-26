@@ -1,3 +1,5 @@
+#include "agent/agent_rpc_client.h"
+
 #include "Agent/AgentController.h"
 #include "Agent/AgentIpcServer.h"
 #include "Agent/AgentScopesHelper.h"
@@ -21,6 +23,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -40,103 +43,11 @@
 
 namespace {
 
-QString repoRootPath() {
-    return QDir::cleanPath(QString::fromUtf8(RAWLAB_SOURCE_ROOT));
-}
-
-QString fixtureDngPath() {
-    return QDir(repoRootPath()).filePath(QStringLiteral("lutools/tests/fixtures/bayer-demosaic.dng"));
-}
-
 QString sony2fujiCliPath() {
     const QDir buildDir(QString::fromUtf8(RAWLAB_LUTOOLS_BUILD_DIR));
     const QString inBin = buildDir.filePath(QStringLiteral("bin/sony2fuji"));
     if (QFileInfo::exists(inBin)) return inBin;
     return buildDir.filePath(QStringLiteral("sony2fuji"));
-}
-
-QJsonObject sendUdsRpc(
-    const QString& socketPath,
-    const QString& token,
-    const QString& method,
-    QJsonObject params = {},
-    int reqId = 1,
-    bool includeAuth = true
-) {
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return {};
-    struct sockaddr_un addr {};
-    addr.sun_family = AF_UNIX;
-    const QByteArray sockUtf8 = socketPath.toUtf8();
-    if (static_cast<size_t>(sockUtf8.size()) >= sizeof(addr.sun_path)) {
-        ::close(fd);
-        return {};
-    }
-    std::memcpy(addr.sun_path, sockUtf8.constData(), static_cast<size_t>(sockUtf8.size()));
-    const socklen_t len = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + sockUtf8.size() + 1u);
-    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) != 0) {
-        ::close(fd);
-        return {};
-    }
-
-    if (includeAuth) {
-        QJsonObject auth;
-        auth.insert(QStringLiteral("token"), token);
-        params.insert(QStringLiteral("_auth"), auth);
-    }
-    QJsonObject req;
-    req.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
-    req.insert(QStringLiteral("id"), reqId);
-    req.insert(QStringLiteral("method"), method);
-    req.insert(QStringLiteral("params"), params);
-    QByteArray line = QJsonDocument(req).toJson(QJsonDocument::Compact);
-    line.append('\n');
-
-    qsizetype sent = 0;
-    while (sent < line.size()) {
-        const ssize_t n = ::send(fd, line.constData() + sent, static_cast<size_t>(line.size() - sent), MSG_NOSIGNAL);
-        if (n <= 0) break;
-        sent += static_cast<qsizetype>(n);
-    }
-
-    QByteArray resp;
-    char buf[8192];
-    while (!resp.contains('\n')) {
-        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        resp.append(buf, static_cast<qsizetype>(n));
-    }
-    ::close(fd);
-    const qsizetype nl = resp.indexOf('\n');
-    const QByteArray payload = (nl >= 0) ? resp.left(nl) : resp;
-    return QJsonDocument::fromJson(payload).object();
-}
-
-QJsonObject callRpcPumpingEvents(
-    const QString& socketPath,
-    const QString& token,
-    const QString& method,
-    const QJsonObject& params = {},
-    int reqId = 1,
-    bool includeAuth = true
-) {
-    auto fut = std::async(std::launch::async, [=] {
-        return sendUdsRpc(socketPath, token, method, params, reqId, includeAuth);
-    });
-    while (fut.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return fut.get();
-}
-
-bool hasCjkChars(const QString& text) {
-    for (const QChar ch : text) {
-        const ushort u = ch.unicode();
-        if ((u >= 0x4E00 && u <= 0x9FFF) || (u >= 0x3400 && u <= 0x4DBF) || (u >= 0x3000 && u <= 0x303F)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 }  // namespace
@@ -153,6 +64,8 @@ private slots:
     void testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n();
     void testRound1ProtocolUnitsPipeliningSelfWriteAndLocks();
     void testTakeoverApprovalUsesLiveMasksForMaskStack();
+    void testStepListShowsTheWholeOutcomeInEveryLanguage();
+    void testMouseStrokeIsKeptWhenThePromptOpens();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -702,11 +615,11 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QCOMPARE(aiScopes.value(QStringLiteral("histogram")).toArray().size(), 256);
     QCOMPARE(aiScopes.value(QStringLiteral("ai_denoise_applied")), QJsonValue(false));
 
-    // 没有图像蒙版时，预览和 apply_edits 对两份蒙版列表的取舍一致：changes 里的 mask_stack 生效。
+    // 规则 6：一次编辑同时给两份非 null 蒙版列表时，render_preview 报错，apply_edits 拒绝蒙版部分并回报 multiple_lists。
     const auto previewImage = [&](const QJsonObject& override, int id) {
         return callRpcPumpingEvents(ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("render_preview"), QJsonObject{
             {QStringLiteral("max_edge_px"), 128}, {QStringLiteral("adjustments_override"), override}
-        }, id).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString();
+        }, id);
     };
     const auto darken = [](double centerX) {
         return QJsonDocument::fromJson(QStringLiteral(R"([{"id":"a","components":[{"id":"b","kind":"radial_gradient","op":"add",
@@ -715,16 +628,17 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     const QJsonObject nested{{QStringLiteral("changes"), QJsonObject{{QStringLiteral("mask_stack"), darken(0.25)}}}};
     QJsonObject nestedAndOuter = nested;
     nestedAndOuter.insert(QStringLiteral("mask_stack"), darken(0.75));
-    const QString nestedImage = previewImage(nested, 40);
+    const QString nestedImage = previewImage(nested, 40).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString();
     QVERIFY(!nestedImage.isEmpty());
-    QVERIFY(nestedImage != previewImage(QJsonObject{{QStringLiteral("mask_stack"), darken(0.75)}}, 41));
-    QCOMPARE(previewImage(nestedAndOuter, 42), nestedImage);
+    QVERIFY(nestedImage != previewImage(QJsonObject{{QStringLiteral("mask_stack"), darken(0.75)}}, 41).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString());
+    QVERIFY(previewImage(nestedAndOuter, 42).value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("multiple_lists")));
     const QJsonObject flat{{QStringLiteral("local_masks"), darken(0.75)}, {QStringLiteral("mask_stack"), darken(0.25)}};
-    QCOMPARE(previewImage(flat, 43), nestedImage);
-    QVERIFY2(previewImage(QJsonObject{{QStringLiteral("mask_stack"), QJsonValue::Null}, {QStringLiteral("light.exposure"), 1.0}}, 44).isEmpty(),
-             "a null mask list is refused, not ignored");
+    QVERIFY(previewImage(flat, 43).value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("multiple_lists")));
+    // 规则 5：null 是无害空操作，render_preview 正常渲染其余调整。
+    QVERIFY(!previewImage(QJsonObject{{QStringLiteral("mask_stack"), QJsonValue::Null}, {QStringLiteral("light.exposure"), 1.0}}, 44)
+                 .value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString().isEmpty());
 
-    // 照片有图像蒙版时，预览接受列出来的蒙版；接受不了的要报错，不能回一张没改过的画面。
+    // 照片有图像蒙版时，预览接受按差异合并的蒙版；接受不了的要报错，不能回一张没改过的画面。
     rawlab::DarkroomState withMask;
     withMask.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(R"({"layers":[{"id":"subject",
         "components":[{"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA"}}],
@@ -749,9 +663,9 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QVERIFY2(!shown.value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString().isEmpty(), QJsonDocument(shown).toJson().left(300).constData());
     const QJsonObject refusedPreview = preview(R"({"id":"cat","kind":"raster"})");
     QVERIFY(!refusedPreview.contains(QStringLiteral("result")));
-    QVERIFY(refusedPreview.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("Image mask not found")));
+    QVERIFY(refusedPreview.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("raster_mismatch")));
 
-    // changes 和 mask_stack 各带一份蒙版列表时，不能让后一份悄悄顶替图像蒙版。
+    // changes 和 mask_stack 各带一份非 null 蒙版列表时：render_preview 报错；apply_edits 跳过蒙版部分、回报 mask_edit 且零变化不建撤销步/基准快照。
     const QJsonArray listed = QJsonDocument::fromJson(R"([{"id":"subject","components":[{"id":"person","kind":"raster"}]}])").array();
     const QJsonArray sky = QJsonDocument::fromJson(R"([{"id":"sky","components":[{"id":"s","kind":"radial_gradient"}]}])").array();
     const QJsonObject twoLists{{QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.masks"), listed}}}, {QStringLiteral("mask_stack"), sky}};
@@ -764,16 +678,63 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
         if (maskCtrl.agent()->confirmationPending()) maskCtrl.agent()->allowPendingTakeover();
     });
     allowTakeover.start(20);
-    for (const auto& [method, params] : {
-        std::pair{QStringLiteral("render_preview"), QJsonObject{{QStringLiteral("adjustments_override"), twoLists}}},
-        std::pair{QStringLiteral("apply_edits"), applyParams}
-    }) {
-        const QJsonObject reply = callRpcPumpingEvents(
-            maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), method, params, requestId++);
-        QVERIFY2(reply.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("more than one mask list")),
-                 QJsonDocument(reply).toJson().left(300).constData());
-    }
+    const QJsonObject twoListsPreviewReply = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("render_preview"),
+        QJsonObject{{QStringLiteral("adjustments_override"), twoLists}}, requestId++);
+    QVERIFY2(twoListsPreviewReply.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("multiple_lists")),
+             QJsonDocument(twoListsPreviewReply).toJson().left(300).constData());
+
+    const QJsonObject twoListsApplyReply = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("apply_edits"), applyParams, requestId++);
+    const QJsonObject twoListsRes = twoListsApplyReply.value(QStringLiteral("result")).toObject();
+    QVERIFY2(twoListsRes.value(QStringLiteral("applied")).toBool(), QJsonDocument(twoListsApplyReply).toJson().left(300).constData());
+    QCOMPARE(twoListsRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("refused"));
+    QCOMPARE(twoListsRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("reason")).toString(), QStringLiteral("multiple_lists"));
+    QVERIFY(twoListsRes.value(QStringLiteral("clamped_fields")).toArray().contains(QStringLiteral("local.masks")));
+    QVERIFY(twoListsRes.value(QStringLiteral("baseline_snapshot_id")).isNull());
     QVERIFY(!maskCtrl.canUndo());
+
+    // 改已有的图层要先读过蒙版。
+    const auto readState = [&] {
+        return callRpcPumpingEvents(maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("get_state"), {}, requestId++)
+            .value(QStringLiteral("result")).toObject();
+    };
+    QVERIFY(!readState().isEmpty());
+
+    // 规则 7：把 get_state 原样发回零变化，不建撤销步也不建基准快照。
+    QJsonObject echoParams{
+        {QStringLiteral("session_id"), QStringLiteral("sess-two-lists")},
+        {QStringLiteral("changes"), QJsonObject{}},
+        {QStringLiteral("mask_stack"), listed},
+        {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("echo")}}}
+    };
+    const QJsonObject echoRes = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("apply_edits"), echoParams, requestId++)
+        .value(QStringLiteral("result")).toObject();
+    QCOMPARE(echoRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("applied"));
+    QCOMPARE(echoRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("changed")).toInt(), 0);
+    QVERIFY(echoRes.value(QStringLiteral("baseline_snapshot_id")).isNull());
+    QVERIFY(!maskCtrl.canUndo());
+
+    // 规则 6：蒙版被拒但同时有非蒙版调整时，只跳过蒙版部分、应用其余字段，并创建基准快照与 1 步撤销。
+    QJsonObject partialParams{
+        {QStringLiteral("session_id"), QStringLiteral("sess-two-lists")},
+        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.exposure"), 0.5}}},
+        {QStringLiteral("mask_stack"), QJsonDocument::fromJson(R"([{"id":"subject","components":[{"id":"person","kind":"raster","raster":{"width":99}}]}])").array()},
+        {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("partial")}}}
+    };
+    const QJsonObject partialRes = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("apply_edits"), partialParams, requestId++)
+        .value(QStringLiteral("result")).toObject();
+    QVERIFY(partialRes.value(QStringLiteral("applied")).toBool());
+    QCOMPARE(partialRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("refused"));
+    QCOMPARE(partialRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("reason")).toString(), QStringLiteral("raster_mismatch"));
+    QVERIFY(partialRes.value(QStringLiteral("clamped_fields")).toArray().contains(QStringLiteral("local.masks")));
+    QVERIFY(partialRes.value(QStringLiteral("applied_fields")).toArray().contains(QStringLiteral("light.exposure")));
+    QVERIFY(!partialRes.value(QStringLiteral("baseline_snapshot_id")).toString().isEmpty());
+    QVERIFY(std::abs(maskCtrl.exposureEv() - 0.5) < 1e-4);
+    QCOMPARE(maskCtrl.localTools()->layerCount(), 1);
+    QVERIFY(maskCtrl.canUndo());
 }
 
 void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n() {
@@ -883,7 +844,7 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
         const QString pyCode = QStringLiteral(
             "import json, sys; sys.path.insert(0, sys.argv[1]); from rawlab_mcp.ipc_client import IpcTakeoverClient; "
             "c = IpcTakeoverClient(ipc_dir=sys.argv[2]); caps, st, sc = c.capabilities(), c.get_state(), c.get_scopes(); "
-            "print(json.dumps({'win': caps['window_id'], 'has_photo': st['has_photo'], 'bins': len(sc['histogram'])}))"
+            "print(json.dumps({'win': caps['window_id'], 'photo': st['photo_path'], 'bins': len(sc['histogram'])}))"
         );
         QProcess pyProc;
         pyProc.start(QStringLiteral("python3"), {QStringLiteral("-c"), pyCode, QDir(repoRootPath()).filePath(QStringLiteral("tools/mcp/src")), ipcDir});
@@ -892,7 +853,7 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
         QCOMPARE(pyProc.exitCode(), 0);
         const QJsonObject mcpOut = QJsonDocument::fromJson(pyProc.readAllStandardOutput()).object();
         QCOMPARE(mcpOut.value(QStringLiteral("win")).toString(), QStringLiteral("win-cli"));
-        QVERIFY(mcpOut.value(QStringLiteral("has_photo")).toBool());
+        QCOMPARE(mcpOut.value(QStringLiteral("photo")).toString(), fixtureDngPath());
         QCOMPARE(mcpOut.value(QStringLiteral("bins")).toInt(), 256);
     }
 
@@ -1074,12 +1035,11 @@ void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
     QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u, 8000);
     QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-live-mask")));
 
-    // 审批弹窗出现后、用户点击允许前，用户删除了原来的图像蒙版；审批通过时应以当前最新蒙版为准。
-    const QJsonArray radialA = QJsonDocument::fromJson(R"([{"id":"a","components":[{"id":"a-c1","kind":"radial_gradient"}]}])").array();
+    // 审批弹窗出现后、用户点击允许前，用户删除了原来的图像蒙版；审批通过时以最新蒙版为准合并单份 mask_stack。
     const QJsonArray radialB = QJsonDocument::fromJson(R"([{"id":"sky","components":[{"id":"s","kind":"radial_gradient"}]}])").array();
     QJsonObject params{
         {QStringLiteral("session_id"), QStringLiteral("sess-live-mask")},
-        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.masks"), radialA}}},
+        {QStringLiteral("changes"), QJsonObject{}},
         {QStringLiteral("mask_stack"), radialB},
         {QStringLiteral("provenance"), QJsonObject{
             {QStringLiteral("source_kind"), QStringLiteral("agent_mcp")},
@@ -1097,10 +1057,143 @@ void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
 
     const QJsonObject reply = callRpcPumpingEvents(
         ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"), params, 77);
-    QVERIFY2(mutatedDuringApproval, "Takeover confirmation must run before addMaskStack rejects on stale masks");
+    QVERIFY2(mutatedDuringApproval, "Takeover confirmation must run before mask merge uses live masks");
     QVERIFY2(reply.value(QStringLiteral("result")).toObject().value(QStringLiteral("applied")).toBool(),
              QJsonDocument(reply).toJson().left(300).constData());
     QCOMPARE(ctrl.localTools()->layerCount(), 1);
+    QCOMPARE(ctrl.darkroomState().params.localMasks.layers.front().id, std::string("sky"));
+}
+
+// 用户在步骤列表、接管横条和状态栏里得知“蒙版没有改”：六种语言都要是译文，步骤列表里整句都看得到。
+void AgentTakeoverTests::testStepListShowsTheWholeOutcomeInEveryLanguage() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-steps-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    QQmlApplicationEngine engine;
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* ctrl = win == nullptr ? nullptr : win->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    ctrl->setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    ctrl->openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() > 0u, 8000);
+    auto* agent = ctrl->agent();
+    QVERIFY(agent->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-steps")));
+    QObject::connect(agent, &rawlab::AgentController::stateChanged, ctrl, [agent] {
+        if (agent->confirmationPending()) agent->allowPendingTakeover();
+    });
+    auto* popup = win->property("agentSettingsPopup").value<QObject*>();
+    QVERIFY(popup != nullptr && QMetaObject::invokeMethod(popup, "open"));
+    QTRY_VERIFY(popup->property("opened").toBool());
+
+    struct Outcome { const char* edit; const char* reason; const char* text; QStringList alsoChanged = {}; };
+    const Outcome outcomes[] = {
+        {R"([{"id":"nobody","remove":true}])", "ok", "未变化"},
+        {R"([{"kind":"raster","raster":{"width":8,"height":8,"encoding":"zlib-r8"}}])", "raster_mismatch", "找不到对应的图像蒙版，已保留当前照片中的蒙版。"},
+        {R"([{"kind":"subject"}])", "unknown_kind", "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"},
+        // 原因排在字段名后面，字段再多也不能把它截掉。
+        {R"([{"kind":"subject"}])", "unknown_kind", "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。",
+         {QStringLiteral("color.grading.balance"), QStringLiteral("color.hsl.hue.aqua"), QStringLiteral("color.hsl.hue.blue"),
+          QStringLiteral("color.hsl.saturation.orange"), QStringLiteral("effects.clarity"), QStringLiteral("effects.vignette.amount"),
+          QStringLiteral("light.contrast"), QStringLiteral("light.highlights"), QStringLiteral("light.shadows")}},
+    };
+    const QLocale before;
+    const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(before); });
+    int requestId = 1;
+    for (const QLocale::Language language : {QLocale::Chinese, QLocale::English, QLocale::German, QLocale::French, QLocale::Japanese, QLocale::Spanish}) {
+        QLocale::setDefault(QLocale(language));
+        for (const Outcome& outcome : outcomes) {
+            agent->clearStepLog();
+            QJsonObject changes;
+            for (const QString& field : outcome.alsoChanged) changes.insert(field, 1.0);
+            const QJsonObject reply = callRpcPumpingEvents(agent->endpointPath(), agent->bearerToken(), QStringLiteral("apply_edits"), QJsonObject{
+                {QStringLiteral("session_id"), QStringLiteral("steps")},
+                {QStringLiteral("changes"), changes},
+                {QStringLiteral("mask_stack"), QJsonDocument::fromJson(outcome.edit).array()},
+                {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("steps")}}},
+            }, requestId++).value(QStringLiteral("result")).toObject();
+            QCOMPARE(reply.value(QStringLiteral("mask_edit"))[QStringLiteral("reason")].toString(), QString::fromUtf8(outcome.reason));
+
+            const QString expected = ctrl->trKey(QString::fromUtf8(outcome.text));
+            QVERIFY2(language == QLocale::Chinese || language == QLocale::Japanese || !hasCjkChars(expected), qPrintable(expected));
+            const auto detail = [&] { return findVisibleItem(win->contentItem(), QStringLiteral("agentStepDetail")); };
+            const QString fields = outcome.alsoChanged.isEmpty() ? QString() : outcome.alsoChanged.join(QStringLiteral(", ")) + QStringLiteral(" · ");
+            QTRY_COMPARE(detail() == nullptr ? QString() : detail()->property("text").toString(), fields + expected);
+            QTRY_VERIFY2(detail() != nullptr && detail()->width() > 0.0 && !detail()->property("truncated").toBool(), qPrintable(expected));
+            const auto shownIn = [&](const char* name) {
+                const QQuickItem* item = findVisibleItem(win->contentItem(), QString::fromLatin1(name));
+                return item == nullptr ? QString() : item->property("text").toString();
+            };
+            const bool refused = qstrcmp(outcome.reason, "ok") != 0;
+            QTRY_COMPARE(shownIn("persistenceStatusLabel"), expected);
+            QTRY_COMPARE(shownIn("agentTakeoverBannerDetail"), refused ? expected : QStringLiteral("steps"));
+        }
+    }
+}
+
+// 用户按着鼠标画到一半，询问窗口弹出来：这一笔要留下，自成一步撤销；接管期间画布上不能再画。
+void AgentTakeoverTests::testMouseStrokeIsKeptWhenThePromptOpens() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-stroke-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    QQmlApplicationEngine engine;
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* ctrl = win == nullptr ? nullptr : win->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    ctrl->setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    ctrl->openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() > 0u, 8000);
+    auto* agent = ctrl->agent();
+    QVERIFY(agent->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-stroke")));
+    auto* tools = ctrl->localTools();
+    QCOMPARE(tools->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::Brush)), 0);
+    const auto strokes = [&] { return ctrl->darkroomState().params.localMasks.layers.at(0).components.at(0).brush.strokes; };
+    auto* canvas = win->findChild<QQuickItem*>(QStringLiteral("localToolsOverlayItem"));
+    QVERIFY(canvas != nullptr);
+    const QPoint middle = canvas->mapToScene(QPointF(canvas->width() / 2.0, canvas->height() / 2.0)).toPoint();
+    const int undoBefore = ctrl->undoCount();
+    QTest::mousePress(win, Qt::LeftButton, {}, middle);
+    QTest::mouseMove(win, middle + QPoint(20, 10));
+    QTest::mouseMove(win, middle + QPoint(40, 20));
+    QCOMPARE(strokes().size(), size_t{1});
+
+    const QJsonObject params{
+        {QStringLiteral("session_id"), QStringLiteral("stroke")},
+        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.contrast"), 10.0}}},
+        {QStringLiteral("mask_stack"), QJsonDocument::fromJson(R"([{"id":"sky","kind":"linear_gradient"}])").array()},
+        {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("stroke")}}},
+    };
+    auto pending = std::async(std::launch::async, [=, socket = agent->endpointPath(), token = agent->bearerToken()] {
+        return sendUdsRpc(socket, token, QStringLiteral("apply_edits"), params, 1);
+    });
+    auto* dialog = win->findChild<QObject*>(QStringLiteral("agentTakeoverConfirmDialog"));
+    QVERIFY(dialog != nullptr);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QVERIFY(agent->confirmationPending());
+    agent->allowPendingTakeover();
+    while (pending.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    const QJsonObject reply = pending.get();
+    QCOMPARE(reply.value(QStringLiteral("result"))[QStringLiteral("mask_edit")][QStringLiteral("added")].toInt(), 1);
+    QCOMPARE(strokes().size(), size_t{1});
+    QVERIFY(strokes().at(0).points.size() >= 2u);
+    QCOMPARE(ctrl->undoCount(), undoBefore + 2);
+
+    QTest::mouseMove(win, middle + QPoint(60, 30));
+    QTest::mouseRelease(win, Qt::LeftButton, {}, middle + QPoint(60, 30));
+    QTRY_VERIFY(!dialog->property("visible").toBool());
+    QTest::mousePress(win, Qt::LeftButton, {}, middle - QPoint(30, 0));
+    QTest::mouseMove(win, middle - QPoint(60, 0));
+    QTest::mouseRelease(win, Qt::LeftButton, {}, middle - QPoint(60, 0));
+    QCOMPARE(strokes().size(), size_t{1});
+    QCOMPARE(ctrl->undoCount(), undoBefore + 2);
+
+    agent->stopActiveTakeover();
+    ctrl->undo();
+    QCOMPARE(ctrl->localTools()->layerCount(), 1);
+    QCOMPARE(strokes().size(), size_t{1});
+    ctrl->undo();
+    QVERIFY(strokes().empty());
 }
 
 QTEST_MAIN(AgentTakeoverTests)

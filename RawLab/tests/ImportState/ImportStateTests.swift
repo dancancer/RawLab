@@ -210,7 +210,7 @@ struct ImportStateTests {
         try check(f.model.previewRendering && f.model.sourceIdentity == f.bIdentity, "B has its own active preview before old results are released")
         try deliver(old)
         try check(PublishedContent(f.model) == publishedB && f.model.sourceRevision == revision &&
-                  f.model.previewRendering && f.model.statusMessage == nil && !f.model.isBusy,
+                  f.model.previewRendering && !f.model.previewFailed && f.model.statusMessage == nil && !f.model.isBusy,
                   "Old \(fails ? "error/finish" : "image/histogram/finish") cannot alter B or finish B's newer preview")
         try deliver(current)
         try check(!f.model.previewRendering && f.model.previewImage?.pngData() != publishedB.preview &&

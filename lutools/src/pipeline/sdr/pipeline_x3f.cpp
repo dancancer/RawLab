@@ -67,6 +67,7 @@ RenderStatus Pipeline::setX3fMode(X3fMode mode) {
     fieldCaches_->unsupportedReason = UnsupportedReason::None;
     fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
     fieldCaches_->gpuErrorDetail.clear();
+    fieldCaches_->processingErrorDetail.clear();
     return RenderStatus::Ok;
 }
 

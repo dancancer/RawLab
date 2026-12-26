@@ -369,7 +369,8 @@ struct MacUISmokeRunner {
                 jumpCheck: .none,
                 requiresJumpConfirmation: false,
                 jumpConfirmed: true,
-                previewJPEGBase64: nil
+                previewJPEGBase64: nil,
+                photoPath: model.canonicalSnapshotPhotoKey(photo)
             )
 
             let (win, host) = MacUITestRobot.window(
@@ -431,6 +432,7 @@ struct MacUISmokeRunner {
 
             model.agentController.dismissRecentEditBanner()
             model.agentController.assistantSidebarOpen = true
+            model.toggleAssistantZeroWritePreview(seededProposal, enabled: true)
             model.agentController.steps = [
                 AgentStepRecord(
                     stepIndex: 1,

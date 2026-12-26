@@ -331,7 +331,7 @@ ErrorCode RAWProcessor::Impl::applyProcessCaptureSharpening(
     const ErrorCode sharpened = applyCaptureSharpening(
         image, width, height, channels, cameraToRgb, &clipMask, params, &stats, &noise,
         gpuFn, options.captureSharpeningGpuContext, options.captureSharpeningForceGpu, cleanPacked);
-    if (sharpened != ErrorCode::Success) return sharpened;
+    if (sharpened != ErrorCode::Success) { if (lastError_.empty()) lastError_ = "capture_sharpening_failed (code=" + std::to_string(static_cast<int>(sharpened)) + ")"; return sharpened; }
     lastCaptureSharpening_.applied = stats.applied;
     lastCaptureSharpening_.noiseTiles = stats.noiseTiles;
     lastCaptureSharpening_.clippedPixels = stats.clippedPixels;
@@ -725,10 +725,10 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     if (processed != LIBRAW_SUCCESS) {
         // Fatal LibRaw processing errors may recycle unpacked data internally.
         // Require a fresh load rather than advertising a reusable source.
-        const char* reason = libraw_strerror(processed);
+        std::string detail = formatLibRawStageError("dcraw_process", processed, *rawProcessor_, filepath_);
         invalidateState();
         if (processed == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
-        lastError_ = std::string("LibRaw process failed: ") + (reason && *reason ? reason : "unknown error");
+        lastError_ = std::move(detail);
         if (processed == LIBRAW_UNSUFFICIENT_MEMORY || processed == LIBRAW_MEMPOOL_OVERFLOW)
             return ErrorCode::OutOfMemory;
         return ErrorCode::ProcessingError;
@@ -740,6 +740,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
         return ErrorCode::InvalidFormat;
     }
     if (!data.image || !data.color.maximum) {
+        lastError_ = !data.image ? "dcraw_process: null output image" : "dcraw_process: zero color.maximum";
         rawProcessor_->free_image();
         return ErrorCode::ProcessingError;
     }
@@ -756,6 +757,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
         return ErrorCode::InvalidFormat;
     }
     if (width <= 0 || height <= 0) {
+        lastError_ = "dcraw_process: invalid output dimensions";
         rawProcessor_->free_image();
         return ErrorCode::ProcessingError;
     }
@@ -763,6 +765,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
         ? ((std::isfinite(data.color.pre_mul[0]) && data.color.pre_mul[0] > 0.0f) ? data.color.pre_mul[0] : 1.0f)
         : data.color.pre_mul[1];
     if (!std::isfinite(green) || green <= 0) {
+        lastError_ = "dcraw_process: non-finite or non-positive green pre_mul";
         rawProcessor_->free_image();
         return ErrorCode::ProcessingError;
     }

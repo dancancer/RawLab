@@ -1,5 +1,6 @@
 import Foundation
 @preconcurrency import RawLabKit
+import RawLabNative
 
 public struct DarkroomAssistantProposal: Equatable, Sendable {
     public var id: UUID
@@ -14,6 +15,8 @@ public struct DarkroomAssistantProposal: Equatable, Sendable {
     public var requiresJumpConfirmation: Bool
     public var jumpConfirmed: Bool
     public var previewJPEGBase64: String?
+    /// 建议是给哪张照片的（规范路径），以及分析开始时那张照片的蒙版。
+    public var photoPath: String
     public var baseMasks: LocalMaskStackSettings
 
     public init(
@@ -29,6 +32,7 @@ public struct DarkroomAssistantProposal: Equatable, Sendable {
         requiresJumpConfirmation: Bool,
         jumpConfirmed: Bool,
         previewJPEGBase64: String?,
+        photoPath: String,
         baseMasks: LocalMaskStackSettings = .init()
     ) {
         self.id = id
@@ -43,17 +47,25 @@ public struct DarkroomAssistantProposal: Equatable, Sendable {
         self.requiresJumpConfirmation = requiresJumpConfirmation
         self.jumpConfirmed = jumpConfirmed
         self.previewJPEGBase64 = previewJPEGBase64
+        self.photoPath = photoPath
         self.baseMasks = baseMasks
     }
 
     public var isEmpty: Bool { proposedChanges.isEmpty }
+
+    /// 只数建议自己的蒙版改动：和生成时的照片比，用户之后改了什么都不影响。
+    public var maskSummary: String {
+        AgentV25AdvancedMapper.summarizeMaskChanges(from: baseMasks, to: targetSettings.localMasks ?? .init())
+    }
 }
 
 public struct ResolvedDarkroomProposal: Equatable, Sendable {
     public var changes: [String: JSONValue]
     public var targetSettings: Adjustments
     public var targetFilmID: String
-    public var masksSkippedBecauseChanged: Bool
+    /// 蒙版部分没被接受的原因；nil 表示没有蒙版部分或已并入。
+    public var maskRefusal: AgentMaskEditReason?
+    public var masksSkippedBecauseChanged: Bool { maskRefusal == .changedSinceRead }
 }
 
 struct DarkroomProposalResolutionCache {
@@ -69,7 +81,9 @@ struct DarkroomProposalResolutionCache {
         let proposalID: UUID
         let baseMasks: LocalMaskStackSettings
         let rawMaskValue: JSONValue
-        let resolvedMasks: LocalMaskStackSettings
+        let heldMasks: LocalMaskStackSettings
+        let isHDREditing: Bool
+        let resolution: AgentMaskEditResolution
     }
 
     var lastEntry: Entry?
@@ -96,7 +110,11 @@ extension EditorModel {
         agentController.appliedProposalID == proposal.id
     }
 
-    /// 照片蒙版在提案生成后被用户改动过时，跳过蒙版部分只保留其余修改，确保预览与应用一致。
+    public func isDarkroomProposalForOpenPhoto(_ proposal: DarkroomAssistantProposal) -> Bool {
+        file.map(canonicalSnapshotPhotoKey) == proposal.photoPath
+    }
+
+    /// 提案点名的图层在生成后被用户改过时，跳过蒙版部分只保留其余修改；没点名的图层怎么改都不影响。
     /// 同一 (proposal, settings, filmID, applied) 组合复用缓存，且未变动的提案蒙版只解码一次，避免拖动滑块卡顿主线程。
     public func resolveDarkroomProposal(_ proposal: DarkroomAssistantProposal) -> ResolvedDarkroomProposal {
         let applied = isDarkroomProposalApplied(proposal)
@@ -115,8 +133,7 @@ extension EditorModel {
             let resolved = ResolvedDarkroomProposal(
                 changes: [:],
                 targetSettings: settings,
-                targetFilmID: selectedFilmID,
-                masksSkippedBecauseChanged: false
+                targetFilmID: selectedFilmID
             )
             darkroomProposalCache.lastEntry = .init(
                 proposal: proposal, settings: settings, filmID: selectedFilmID, applied: true, resolved: resolved
@@ -127,65 +144,17 @@ extension EditorModel {
         let maskEntry = proposal.proposedChanges.first {
             AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) == "local.masks"
         }
-        let touchesMasks = maskEntry != nil
-        let masksChanged = settings.localMaskSettings != proposal.baseMasks
-        let skipMasks = touchesMasks && masksChanged
-        let resolvedChanges = skipMasks
-            ? proposal.proposedChanges.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
-            : proposal.proposedChanges
+        // 照片蒙版未变时只对提案蒙版解码一次并复用，后续拖动全局滑块仅增量应用非蒙版字段，不重复解压栅格数据。
+        let masks = maskEntry.map { darkroomProposalMasks(proposal, edit: $0.value) }
+        let nonMaskChanges = proposal.proposedChanges.filter {
+            AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks"
+        }
 
         var candidateSettings = settings
         var candidateFilmID = selectedFilmID
-
-        if let maskEntry, !skipMasks, !settings.isHDREditing {
-            // 照片蒙版未变时只对提案蒙版解码一次并复用，后续拖动全局滑块仅增量应用非蒙版字段，不重复解压栅格数据。
-            let nonMaskChanges = resolvedChanges.filter {
-                AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks"
-            }
-            if !nonMaskChanges.isEmpty {
-                _ = try? AgentV25ParameterMapper.applyChanges(
-                    nonMaskChanges.mapValues(\.foundationObject),
-                    to: &candidateSettings,
-                    filmID: &candidateFilmID,
-                    films: films,
-                    mode: "diff",
-                    units: "ui",
-                    asShotWB: settings.asShotWhiteBalance,
-                    disambiguateDiffTargets: false
-                )
-            }
-            let resolvedMasks: LocalMaskStackSettings
-            if let cached = darkroomProposalCache.lastMasks,
-               cached.proposalID == proposal.id,
-               cached.baseMasks == proposal.baseMasks,
-               cached.rawMaskValue == maskEntry.value {
-                resolvedMasks = cached.resolvedMasks
-            } else {
-                darkroomProposalCache.maskDecodeCount += 1
-                var maskScratch = settings
-                var scratchFilm = selectedFilmID
-                _ = try? AgentV25ParameterMapper.applyChanges(
-                    [maskEntry.key: maskEntry.value.foundationObject],
-                    to: &maskScratch,
-                    filmID: &scratchFilm,
-                    films: films,
-                    mode: "diff",
-                    units: "ui",
-                    asShotWB: settings.asShotWhiteBalance,
-                    disambiguateDiffTargets: false
-                )
-                resolvedMasks = maskScratch.localMaskSettings
-                darkroomProposalCache.lastMasks = .init(
-                    proposalID: proposal.id,
-                    baseMasks: proposal.baseMasks,
-                    rawMaskValue: maskEntry.value,
-                    resolvedMasks: resolvedMasks
-                )
-            }
-            candidateSettings.localMaskSettings = resolvedMasks
-        } else if !resolvedChanges.isEmpty {
+        if !nonMaskChanges.isEmpty {
             _ = try? AgentV25ParameterMapper.applyChanges(
-                resolvedChanges.mapValues(\.foundationObject),
+                nonMaskChanges.mapValues(\.foundationObject),
                 to: &candidateSettings,
                 filmID: &candidateFilmID,
                 films: films,
@@ -196,16 +165,44 @@ extension EditorModel {
             )
         }
 
+        if let masks, masks.hasChanges, let stack = masks.stack {
+            candidateSettings.localMaskSettings = stack
+        }
+
+        let refusal = masks.flatMap { $0.isRefused ? $0.reason : nil }
         let resolved = ResolvedDarkroomProposal(
-            changes: resolvedChanges,
+            changes: refusal == nil ? proposal.proposedChanges : nonMaskChanges,
             targetSettings: candidateSettings,
             targetFilmID: candidateFilmID,
-            masksSkippedBecauseChanged: skipMasks
+            maskRefusal: refusal
         )
         darkroomProposalCache.lastEntry = .init(
             proposal: proposal, settings: settings, filmID: selectedFilmID, applied: false, resolved: resolved
         )
         return resolved
+    }
+
+    /// 把提案的蒙版部分并入照片现在的蒙版；图像蒙版解码慢，照片蒙版不变就只合并一次。
+    private func darkroomProposalMasks(_ proposal: DarkroomAssistantProposal, edit: JSONValue) -> AgentMaskEditResolution {
+        let held = settings.localMasks ?? .init()
+        if let cached = darkroomProposalCache.lastMasks,
+           cached.proposalID == proposal.id,
+           cached.isHDREditing == settings.isHDREditing,
+           cached.heldMasks == held,
+           cached.baseMasks == proposal.baseMasks,
+           cached.rawMaskValue == edit {
+            return cached.resolution
+        }
+        darkroomProposalCache.maskDecodeCount += 1
+        let resolution = AgentV25AdvancedMapper.resolveMaskEdit(
+            in: ["local.masks": edit.foundationObject],
+            stored: held, known: proposal.baseMasks, isHDREditing: settings.isHDREditing
+        )
+        darkroomProposalCache.lastMasks = .init(
+            proposalID: proposal.id, baseMasks: proposal.baseMasks, rawMaskValue: edit,
+            heldMasks: held, isHDREditing: settings.isHDREditing, resolution: resolution
+        )
+        return resolution
     }
 
     /// 预览开启期间若解析结果随照片编辑而变化（例如新增零调整蒙版导致跳过提案蒙版），立即更新预览版本并清空旧高清分块。
@@ -249,6 +246,9 @@ extension EditorModel {
     @MainActor
     public func toggleAssistantZeroWritePreview(_ proposal: DarkroomAssistantProposal?, enabled: Bool) {
         if enabled, let proposal {
+            guard isDarkroomProposalForOpenPhoto(proposal) else {
+                return showAgentNotice(L10n.text("AI 助手的修改是给另一张照片的，没有应用。"))
+            }
             let resolved = resolveDarkroomProposal(proposal)
             agentController.setPreviewOverride(
                 settings: resolved.targetSettings,
@@ -264,15 +264,20 @@ extension EditorModel {
     @MainActor
     @discardableResult
     public func applyDarkroomProposal(_ proposal: DarkroomAssistantProposal, confirmLargeJump: Bool = false) throws -> EditSnapshotEntry? {
+        guard isDarkroomProposalForOpenPhoto(proposal) else {
+            let notice = L10n.text("AI 助手的修改是给另一张照片的，没有应用。")
+            agentController.statusMessage = notice
+            showAgentNotice(notice)
+            return nil
+        }
         if isDarkroomProposalApplied(proposal) {
             return nil
         }
+        try settleBeforeAgentEdit()
         let resolved = resolveDarkroomProposal(proposal)
         if resolved.changes.isEmpty {
             agentController.clearPreviewOverride()
-            if resolved.masksSkippedBecauseChanged {
-                agentController.statusMessage = L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。")
-            }
+            agentController.statusMessage = proposalOutcomeText(resolved.maskRefusal, changed: false)
             schedule(forceExact: true)
             return nil
         }
@@ -288,11 +293,13 @@ extension EditorModel {
             confirmLargeJump: confirmLargeJump || proposal.jumpConfirmed,
             sourceKind: .agentAssistant,
             sourceNote: note,
+            knownMasks: proposal.baseMasks,
             undoGroupLabel: "Assistant: \(note)",
             disambiguateDiffTargets: false
         )
         agentController.clearPreviewOverride()
-        if settings != before || selectedFilmID != beforeFilm {
+        let changed = settings != before || selectedFilmID != beforeFilm
+        if changed {
             let txID = file.flatMap { adjustmentSession?.photoHistoryID($0, undo: true) }
             agentController.appliedProposalID = proposal.id
             agentController.appliedProposalEdit = (
@@ -304,16 +311,22 @@ extension EditorModel {
                 afterFilm: selectedFilmID
             )
         }
-        agentController.statusMessage = resolved.masksSkippedBecauseChanged
-            ? L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
-            : nil
-        agentController.showRecentEditBanner(
-            baselineSnapshot: res.baselineSnapshot,
-            photoPath: res.baselineSnapshot.photoKey,
-            sourceKind: .agentAssistant,
-            summary: note
-        )
+        // 界面在 statusMessage 为空时才写“已应用”；什么都没写入时要说实话，画面也要从试看退回来。
+        agentController.statusMessage = proposalOutcomeText(resolved.maskRefusal, changed: changed)
+        if !changed { schedule(forceExact: true) }
+        agentController.finishBaselines(forSession: sessionID, sourceKind: .agentAssistant, summary: note)
         return res.baselineSnapshot
+    }
+
+    private func proposalOutcomeText(_ maskRefusal: AgentMaskEditReason?, changed: Bool) -> String? {
+        switch maskRefusal {
+        case .changedSinceRead?:
+            return changed
+                ? L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+                : L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。")
+        case let reason?: return AgentV25AdvancedMapper.localizedRefusal(for: reason)
+        case nil: return changed ? nil : L10n.text("未变化")
+        }
     }
 
     @MainActor
@@ -321,6 +334,7 @@ extension EditorModel {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo open")
         }
+        guard isDarkroomProposalForOpenPhoto(proposal) else { throw Self.agentPhotoMismatch }
         let resolved = resolveDarkroomProposal(proposal)
         let targetState = MacPhotoEditState(
             settings: resolved.targetSettings,

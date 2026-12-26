@@ -12,7 +12,7 @@ extension EditorModel {
     var wbProbeActive: Bool {
         wbEyedropperEnabled && canUseWBProbe && isAdjustmentToolExpanded(.whiteBalance) &&
         geometryDraft == nil &&
-        pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil
+        pendingGeometryPresentation == nil && !exporting && !isAgentTakeoverLocked && adjustmentSheet == nil
     }
 
     func sampleWBProbe(at point: CGPoint) {

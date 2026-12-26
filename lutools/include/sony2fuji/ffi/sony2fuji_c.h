@@ -798,6 +798,9 @@ sony2fuji_gpu_fallback_reason sony2fuji_session_get_gpu_fallback_reason(const so
 // UTF-8 diagnostic detail for the last GPU fallback or Force GPU failure on this session.
 // Valid until the next getter call on the calling thread; always returns a non-null string.
 const char* sony2fuji_session_get_gpu_error(const sony2fuji_session* session);
+// UTF-8 diagnostic detail for the last processing failure on this session (empty on success or invalid session).
+// Valid until the next getter call on the calling thread; always returns a non-null string.
+const char* sony2fuji_session_get_processing_error(const sony2fuji_session* session);
 
 // GPU execution tier of the last render on this session (diagnostics only). The values are the
 // tier numbers T0..T3 of the shared VRAM planner; NOT_PLANNED means the last render did not consult

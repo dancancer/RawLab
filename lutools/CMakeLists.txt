@@ -173,6 +173,9 @@ set(CORE_SOURCES
     src/domain/recipe/render_params.cpp
     src/domain/recipe/capture_sharpening_recipe.cpp
     src/domain/recipe/local_masks_recipe.cpp
+    src/domain/recipe/agent_mask_edit.cpp
+    src/domain/recipe/agent_mask_edit_components.cpp
+    src/domain/recipe/agent_mask_edit_shapes.cpp
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
@@ -263,6 +266,7 @@ set(CORE_SOURCES
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
     src/ffi/raster_mask_ffi.cpp
+    src/ffi/agent_mask_edit_ffi.cpp
     src/ffi/object_mask_ffi.cpp
     src/ffi/subject_mask_ffi.cpp
     src/backends/gpu/common/lut_gpu.cpp

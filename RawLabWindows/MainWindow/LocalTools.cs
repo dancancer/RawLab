@@ -78,12 +78,16 @@ public partial class MainWindow
                 _ => LocalCanvasEditMode.None
             };
 
+    // 助手接管期间画布上不能改照片。“选取物体”看的是上面那个：接管不关掉已经打开的会话。
+    private LocalCanvasEditMode EditableLocalCanvasMode => IsAgentTakeoverLocked ? LocalCanvasEditMode.None : LocalCanvasMode;
+
     private bool CanUseMaskRangeEyedropper =>
         documentController.File != null &&
         !documentController.Closing &&
         !documentController.Exporting &&
         !documentController.Settings.IsHDREditing &&
         !canvasController.Transform.Active &&
+        !IsAgentTakeoverLocked &&
         previewController.Result != null;
 
     private void LocalMaskToolClicked(object sender, RoutedEventArgs e) =>
@@ -297,7 +301,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetItemStatus(InspectorExpansionModeButton, modeStatus);
 
         ResultCanvas.SetLocalOverlayState(
-            LocalCanvasMode,
+            EditableLocalCanvasMode,
             showMaskOverlay && !hdrEditing && toolMode == EditorToolMode.LocalMasks,
             settings.LocalMasks,
             MaskEditor.SelectedLayerIndex,
@@ -331,14 +335,14 @@ public partial class MainWindow
 
         if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.LocalMasks))
         {
-            MaskEditor.IsEnabled = file != null && !exporting;
+            MaskEditor.IsEnabled = file != null && !exporting && !IsAgentTakeoverLocked;
             MaskEditor.SetOverlayChecked(showMaskOverlay);
             MaskEditor.Refresh(settings.LocalMasks, (file, openRev, hdrEditing), hdrEditing);
         }
 
         if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.SpotHeal))
         {
-            SpotHealEditor.IsEnabled = file != null && !exporting;
+            SpotHealEditor.IsEnabled = file != null && !exporting && !IsAgentTakeoverLocked;
             SpotHealEditor.Refresh(settings.SpotHeal, (file, openRev, hdrEditing), hdrEditing);
         }
     }
@@ -412,7 +416,7 @@ public partial class MainWindow
 
         CancelMaskRangeEyedropper();
         if (documentController.Closing || documentController.File != file ||
-            documentController.Settings.IsHDREditing ||
+            documentController.Settings.IsHDREditing || IsAgentTakeoverLocked ||
             sample is not { Availability: HslTargetAvailability.Available or HslTargetAvailability.NearGray } s)
             return;
 
