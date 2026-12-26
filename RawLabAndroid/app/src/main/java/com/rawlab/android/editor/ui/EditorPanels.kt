@@ -301,7 +301,9 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             }
-            CanvasTopNotices(subjectMask.objectSelect, state.preview != null && !compare, photoInfo, infoMode, Modifier.align(Alignment.TopCenter)) {
+            // 打开的直方图会盖住提示，等它关上再显示；HDR 照片不画直方图。
+            val histogramCovers = histogramExpanded == true && state.preview?.hdr == null
+            CanvasTopNotices(subjectMask.objectSelect, state.preview != null && !compare && !histogramCovers, photoInfo, infoMode, Modifier.align(Alignment.TopCenter)) {
                 RenderError(
                     state = state,
                     onRetry = onRetry, onDismissOpenFailure = onDismissOpenFailure,

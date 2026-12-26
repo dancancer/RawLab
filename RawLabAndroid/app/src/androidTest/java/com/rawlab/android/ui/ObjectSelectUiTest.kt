@@ -36,10 +36,12 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -64,6 +66,8 @@ import com.rawlab.android.editor.objectmask.ObjectPrompt
 import com.rawlab.android.editor.objectmask.ObjectSelectActions
 import com.rawlab.android.editor.objectmask.ObjectSelectState
 import com.rawlab.android.editor.objectmask.ObjectSelectUiState
+import com.rawlab.android.editor.render.HDRPreview
+import com.rawlab.android.editor.render.HDRPreviewFrame
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.ui.EditorCanvas
 import com.rawlab.android.engine.AiModelFailure
@@ -413,16 +417,18 @@ class ObjectSelectUiTest {
         }
     }
 
-    /** 提示卡在照片顶上：按钮放得完整，点卡片不算点照片，点旁边照常，不挡住照片信息和出错说明。 */
-    @Test
-    fun panTipSitsAboveThePhotoAndLetsTouchesBesideItThrough() {
+    private var infoMode by mutableStateOf(0)
+    private var error by mutableStateOf<String?>(null)
+    private var histogram by mutableStateOf(false)
+    private var hdr by mutableStateOf<HDRPreview?>(null)
+    private val clicked = mutableListOf<Pair<Double, Double>>()
+    private val closed = mutableListOf<Boolean>()
+
+    /** 320 dp 宽的编辑画布，刚打开「选择物体」。 */
+    private fun showCanvas(height: Dp = 600.dp) {
         val bitmap = Bitmap.createBitmap(320, 600, Bitmap.Config.ARGB_8888)
-        val clicked = mutableListOf<Pair<Double, Double>>()
-        val closed = mutableListOf<Boolean>()
         val draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, EditSettings())
         objState = openState.copy(hint = ObjectSelectState.Hint.Draw, panTipOpen = true)
-        var infoMode by mutableStateOf(0)
-        var error by mutableStateOf<String?>(null)
         compose.setContent {
             val base = LocalContext.current
             val context = remember(language, fontScale) { contextIn(base, language, fontScale) }
@@ -435,15 +441,16 @@ class ObjectSelectUiTest {
                     EditorCanvas(
                         EditorState(
                             photo = ImportedPhoto(Uri.parse("content://rawlab.test/pan"), "pan.dng", File("pan.dng")),
-                            preview = PreviewPair(bitmap, bitmap, 5500f, 0f),
-                            exact = true,
+                            preview = PreviewPair(bitmap, bitmap, 5500f, 0f, hdr = hdr),
+                            exact = error == null,
                             draft = draft,
                             error = error,
                         ),
                         compare = false, remember { PhotoCanvasState() },
                         photoInfo = PhotoInfo("pan.dng", camera = "Camera", lens = "Lens"), infoMode = infoMode, onInfoClick = {},
-                        modifier = Modifier.size(320.dp, 600.dp), onAlbum = {}, onFile = {}, onLicenses = {}, onPreviewSizeChange = {},
+                        modifier = Modifier.size(320.dp, height), onAlbum = {}, onFile = {}, onLicenses = {}, onPreviewSizeChange = {},
                         onDraftEdit = { _, _ -> }, onSaveRetry = {}, workspaceControls = true,
+                        histogramExpanded = histogram, onHistogramExpandedChange = { histogram = it },
                         subjectMask = SubjectMaskActions(
                             objectSelect = ObjectSelectActions(
                                 state = objState,
@@ -457,7 +464,14 @@ class ObjectSelectUiTest {
                 }
             }
         }
-        fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    }
+
+    private fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    /** 提示卡在照片顶上：按钮放得完整，点卡片不算点照片，点旁边照常，不挡住照片信息和出错说明。 */
+    @Test
+    fun panTipSitsAboveThePhotoAndLetsTouchesBesideItThrough() {
+        showCanvas()
         for (tag in LANGUAGES.keys) for (scale in listOf(1f, 1.5f)) {
             compose.runOnIdle { language = tag; fontScale = scale }
             compose.waitForIdle()
@@ -490,6 +504,48 @@ class ObjectSelectUiTest {
         for (hidden in listOf(objState.copy(panTipOpen = false), objState.copy(hint = ObjectSelectState.Hint.ModelMissing), objState.copy(isOpen = false))) {
             compose.runOnIdle { objState = hidden }
             compose.onNodeWithTag("object.panTip").assertDoesNotExist()
+        }
+    }
+
+    /** 直方图小窗会盖住提示卡：开着时先不显示提示，关上后再显示。 */
+    @Test
+    fun panTipWaitsUntilTheHistogramIsClosed() {
+        histogram = true
+        showCanvas()
+        compose.onNodeWithTag("rgb-histogram-popup").assertIsDisplayed()
+        compose.onNodeWithTag("object.panTip").assertDoesNotExist()
+        compose.onNodeWithTag("rgb-histogram-close").performClick()
+        compose.onNodeWithTag("rgb-histogram-popup").assertDoesNotExist()
+        compose.onNodeWithTag("object.panTip").assertIsDisplayed()
+
+        // HDR 照片不画直方图，这个开关留着也不该挡住提示。
+        val frame = HDRPreviewFrame(8, 8, FloatArray(8 * 8 * 3) { 1f }, FloatArray(8 * 8 * 3) { 0.5f }, 1f, 4f)
+        compose.runOnIdle { histogram = true; hdr = HDRPreview(frame, frame) }
+        compose.onNodeWithTag("rgb-histogram-popup").assertDoesNotExist()
+        compose.onNodeWithTag("object.panTip").assertIsDisplayed()
+        compose.onNodeWithTag("object.panTip.close").performClick()
+        compose.runOnIdle { assertEquals(listOf(false), closed) }
+    }
+
+    /** 手机横放、字号最大时画布很矮，卡片放不下也要能滚到按钮、关得掉。 */
+    @Test
+    fun panTipCanBeClosedInALowCanvasWithTheLargestText() {
+        fontScale = 2f
+        showCanvas(height = 170.dp)
+        val hidden = compose.onNodeWithTag("object.panTip.close").fetchSemanticsNode()
+        assertTrue("the button is cut off before scrolling: ${hidden.boundsInRoot}", hidden.boundsInRoot.height < hidden.size.height / 2)
+        for (tag in listOf("de", "zh-Hans")) {
+            compose.runOnIdle { language = tag; closed.clear() }
+            compose.waitForIdle()
+            assertTrue("$tag: the card stays in the canvas", bounds("object.panTip").bottom <= bounds("editor-canvas").bottom + 1f)
+            for ((button, forever) in listOf("object.panTip.never" to true, "object.panTip.close" to false)) {
+                compose.onNodeWithTag(button).performScrollTo()
+                val at = bounds(button).center
+                assertTrue("$tag: $button at $at", bounds("object.panTip").contains(at))
+                compose.onRoot().performTouchInput { click(at) }
+                compose.runOnIdle { assertEquals("$tag: $button", forever, closed.lastOrNull()) }
+            }
+            compose.runOnIdle { assertEquals("$tag: no point on the photo", 0, clicked.size) }
         }
     }
 

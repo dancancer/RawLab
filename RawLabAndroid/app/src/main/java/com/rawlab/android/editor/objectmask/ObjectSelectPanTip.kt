@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
@@ -69,8 +71,10 @@ private fun ObjectSelectPanTip(actions: ObjectSelectActions, modifier: Modifier)
         // 点在卡片上不会落到照片上，旁边照常。
         modifier.widthIn(max = 560.dp).pointerInput(Unit) { }
             .background(Color.Black.copy(alpha = .72f), RoundedCornerShape(10.dp))
-            .padding(start = 12.dp)
-            .testTag("object.panTip"),
+            .testTag("object.panTip")
+            // 字号最大、画布又矮时放不下整张卡片，滚动后仍能点到按钮。
+            .verticalScroll(rememberScrollState())
+            .padding(start = 12.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
