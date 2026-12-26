@@ -576,9 +576,22 @@ int main() {
             sony2fuji_buffer u8Out{};
             const auto st = sony2fuji_process(session, &unicodeReq, &u8Out);
             assert(st == SONY2FUJI_STATUS_OK);
-            assert(u8Out.width > 0 && u8Out.height > 0);
+            const auto expectedW = u8Out.width;
+            const auto expectedH = u8Out.height;
+            assert(expectedW > 0 && expectedH > 0);
             assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
             sony2fuji_release_buffer(&u8Out);
+
+            sony2fuji_buffer switchOut{};
+            assert(sony2fuji_process(session, &bufferReq, &switchOut) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&switchOut);
+
+            sony2fuji_buffer returnOut{};
+            const auto st2 = sony2fuji_process(session, &unicodeReq, &returnOut);
+            assert(st2 == SONY2FUJI_STATUS_OK);
+            assert(returnOut.width == expectedW && returnOut.height == expectedH);
+            assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+            sony2fuji_release_buffer(&returnOut);
         }
     }
 
