@@ -35,6 +35,9 @@ struct MacPinejaySettingsTab: View {
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1) }
 
+                if pinejay.connection.isConnected {
+                    PinejayImportView(pinejay: pinejay, state: pinejay.localImport)
+                }
                 MacPinejayCacheSettingsCard(pinejay: pinejay)
             }
             .padding(20)

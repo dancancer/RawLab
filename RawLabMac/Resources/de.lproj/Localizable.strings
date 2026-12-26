@@ -306,6 +306,7 @@
 "元数据隐私" = "Metadaten-Datenschutz";
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Klären Sie die ungespeicherten Anpassungen jedes Fotos und prüfen Sie dann die endgültigen Einstellungen. Überspringen gilt nur für diesen Export.";
 "先开启畸变、横向色差或暗角校正" = "Zuerst Verzeichnung, laterale chromatische Aberration oder Vignettierung aktivieren";
+"先查找这台 Mac 上的编辑，确认后才导入。不会覆盖松鸦已有的编辑。" = "Suche zuerst auf diesem Mac nach Bearbeitungen. Erst nach Bestätigung wird importiert. Vorhandene Bearbeitungen in Pinejay bleiben erhalten.";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Vergleichen Sie die Kandidatenergebnisse vor dem Import. Sie enthalten Annahmen und belegen nicht, dass der Look des Autors reproduziert wurde.";
 "光学暗房" = "Analoge Dunkelkammer";
 "光晕" = "Lichthof";
@@ -437,6 +438,8 @@
 "取色失败，请重试。" = "Die Farbe konnte nicht erfasst werden. Versuchen Sie es erneut.";
 "受影响色域：%@" = "Betroffene Farbbereiche: %@";
 "另存" = "Speichern unter";
+"可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。" = "Unter „Einstellungen“ > „Pinejay-Mediathek“ kannst du frühere Bearbeitungen von diesem Mac importieren.";
+"可以导入 %@ 张" = "Importierbar: %@";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vergleichen Sie zunächst visuell. Prüfen Sie vor der Differenzberechnung die folgenden Bedingungen. Das Ergebnis beschreibt nur die Nähe dieser Vorschau zur Referenz und bestätigt nicht den Look des Autors.";
 "可用内存不够。请关掉一些应用后再试。" = "Es ist nicht genügend Arbeitsspeicher frei. Schließen Sie einige Apps und versuchen Sie es erneut.";
 "可选颜色" = "Selektive Farbkorrektur";
@@ -556,6 +559,7 @@
 "导入 Enhanced Profile 外观" = "Enhanced Profile als Look importieren";
 "导入 XMP 预设" = "XMP-Preset importieren";
 "导入 XMP 预设…" = "XMP-Preset importieren…";
+"导入以前修过的照片" = "Frühere Fotobearbeitungen importieren";
 "导入到我的预设…" = "In Meine Presets importieren…";
 "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Nach dem Import wird dieser Look in der RawLab-Bibliothek gespeichert und vollständig von der XMP-Datei getrennt. Es werden keine Sidecar-Dateien neben der XMP-Datei oder den Fotos erstellt.";
 "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Nach dem Import wird dieses Preset in der RawLab-Bibliothek gespeichert und vollständig von der XMP-Datei getrennt. Es werden keine Sidecar-Dateien neben der XMP-Datei oder den Fotos erstellt.";
@@ -641,6 +645,7 @@
 "已复制" = "Kopiert";
 "已安全存入 macOS 钥匙串" = "Sicher im macOS-Schlüsselbund gespeichert";
 "已导入 %@ 个外观，%@ 个文件导入失败：\n" = "Importierte Looks: %@; nicht importierte Dateien: %@\n";
+"已导入 %@ 张，松鸦已有记录，跳过 %@ 张。打开照片时再补传成片。" = "Importiert: %@. Bereits in Pinejay: %@ übersprungen. Bearbeitete Bilder werden beim Öffnen hochgeladen.";
 "已导出" = "Exportiert";
 "已导出 %@ 个渲染型 DNG" = "Entwickelte DNG-Dateien exportiert: %@";
 "已导出渲染型 DNG。" = "Entwickeltes DNG exportiert.";
@@ -938,6 +943,7 @@
 "无法读取已保存的外观库，原有记录未被覆盖。" = "Die gespeicherte Look-Bibliothek kann nicht gelesen werden; die ursprünglichen Einträge wurden nicht überschrieben.";
 "无法读取已保存的调整，原有记录未被覆盖。" = "Gespeicherte Anpassungen konnten nicht gelesen werden; der vorhandene Datensatz wurde nicht überschrieben.";
 "无法读取或写入文件，请检查路径和访问权限。" = "Die Datei kann nicht gelesen oder geschrieben werden. Bitte überprüfen Sie den Pfad und die Zugriffsberechtigungen.";
+"无法读取或过大的编辑 %@ 张，已跳过" = "Unlesbare oder zu große Bearbeitungen übersprungen: %@";
 "无法读取文件以校验指纹：%@" = "Datei konnte für die Fingerabdruckprüfung nicht gelesen werden: %@";
 "无法读取此快照，已跳过应用" = "Schnappschuss nicht lesbar; Anwendung übersprungen.";
 "无法读取此条目，原文已保留" = "Dieser Eintrag konnte nicht gelesen werden; der Originaltext bleibt erhalten.";
@@ -1030,6 +1036,7 @@
 "最近使用" = "Zuletzt verwendet";
 "最近由 Agent 调整" = "Letzte Agent-Bearbeitung";
 "有 %@ 张照片打不开，请检查照片和所在文件夹。" = "%@ Fotos konnten nicht geöffnet werden. Prüfe die Fotos und ihre Ordner.";
+"有不同修法的照片 %@ 张，请选择要保留的版本" = "Fotos mit verschiedenen Bearbeitungen: %@. Wähle die gewünschten Versionen aus.";
 "有可用更新" = "Update verfügbar";
 "有多个匹配镜头，请手动选择" = "Mehrere passende Objektive; bitte manuell auswählen";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "Die Modelldatei wurde auf dem Server nicht gefunden (HTTP 404). Versuche es später erneut oder aktualisiere die App.";
@@ -1056,6 +1063,7 @@
 "未配置" = "Nicht konfiguriert";
 "本地文件" = "Lokale Dateien";
 "本地离线 VLM（Ollama / LM Studio）" = "Lokales Offline-VLM (Ollama / LM Studio)";
+"本机文件找不到或已变更 %@ 张，可稍后再试" = "Lokale Dateien fehlen oder wurden geändert: %@. Versuche es später erneut.";
 "本机磁盘空间不足，无法下载原图，请先清理空间。" = "Nicht genügend Speicherplatz auf diesem Mac, um das Original zu laden. Bitte Speicher freigeben.";
 "本次会话历史" = "Sitzungsverlauf";
 "本次会话历史…" = "Sitzungsverlauf…";
@@ -1070,6 +1078,7 @@
 "松鸦中暂无照片文件夹" = "Keine Fotoordner in Pinejay";
 "松鸦原图缓存" = "Pinejay-Originalcache";
 "松鸦图库" = "Pinejay-Mediathek";
+"松鸦已有记录（含清除过的），跳过 %@ 张" = "Bereits in Pinejay (auch zurückgesetzte Bearbeitungen): %@ übersprungen";
 "松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay hat dieses Foto bereits automatisch bearbeitet. Darauf aufbauen?";
 "松鸦登录已失效" = "Pinejay-Anmeldung abgelaufen";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Deine Pinejay-Sitzung ist abgelaufen. Bitte in den Einstellungen oder der Seitenleiste neu verbinden.";
@@ -1077,6 +1086,7 @@
 "松鸦访问密码" = "Pinejay-Passwort";
 "松鸦返回了无法识别的数据。" = "Pinejay hat eine nicht erkannte Antwort zurückgegeben.";
 "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。" = "Um das Zugriffstoken zu schützen, wurde eine Weiterleitung an eine andere Herkunft oder auf HTTP blockiert.";
+"松鸦里没找到 %@ 张" = "Nicht in Pinejay gefunden: %@";
 "松鸦链接无效，请重新选择照片。" = "Ungültiger Pinejay-Link. Wähle die Fotos erneut aus.";
 "极简禅意 · 日系街拍" = "Minimalistisches Zen · japanische Streetfotografie";
 "极致细节" = "Maximale Details";
@@ -1086,6 +1096,7 @@
 "柔光半径" = "Bloom-Radius";
 "柔光强度" = "Diffusionsstärke";
 "柔光阈值" = "Bloom-Schwellenwert";
+"查找本机编辑" = "Auf diesem Mac suchen";
 "查看任务" = "Aufgabe anzeigen";
 "查看保留的更新状态文件" = "Aufbewahrte Update-Statusdatei anzeigen";
 "查看其他方案（包括 Log 输入）" = "Weitere Optionen anzeigen (einschließlich Log-Eingang)";
@@ -1151,11 +1162,13 @@
 "正在处理颜色噪声" = "Farbrauschen wird verarbeitet";
 "正在安装 AI 降噪模型…" = "KI-Entrauschungsmodelle werden installiert…";
 "正在安装更新…" = "Update wird installiert…";
+"正在导入编辑…" = "Bearbeitungen werden importiert …";
 "正在导出" = "Wird exportiert";
 "正在导出…" = "Wird exportiert…";
 "正在恢复更新前的数据…" = "Daten vom Stand vor dem Update werden wiederhergestellt…";
 "正在显影" = "Wird entwickelt";
 "正在显影…" = "Wird entwickelt…";
+"正在查找本机编辑…" = "Bearbeitungen werden gesucht …";
 "正在校验 AI 降噪模型…" = "KI-Entrauschungsmodelle werden überprüft…";
 "正在校验并准备更新…" = "Update wird überprüft und vorbereitet…";
 "正在检查 RAW 照片…" = "RAW-Fotos prüfen…";
@@ -1366,6 +1379,7 @@
 "确认上传缩放预览图到云端 VLM？" = "Skalierte Vorschau an Cloud-VLM senden?";
 "确认兼容导入" = "Mit diesen Einstellungen importieren";
 "确认大幅度调整" = "Große Änderung bestätigen";
+"确认导入 %@ 张" = "%@ Fotos importieren";
 "确认并冻结任务" = "Bestätigen und Aufgabe festschreiben";
 "磁盘可用空间不足，至少需要约 %@ MB。" = "Nicht genügend freier Speicherplatz. Mindestens ca. %@ MB erforderlich.";
 "磁盘可用空间不足，请清理空间后重试。" = "Nicht genügend freier Speicherplatz. Gib Speicherplatz frei und versuche es erneut.";
@@ -1587,6 +1601,7 @@
 "请选择左侧文件夹" = "Links einen Ordner auswählen";
 "请选择旅行" = "Reise auswählen";
 "请选择相册" = "Album auswählen";
+"请重新查找，已导入的照片会自动跳过。" = "Suche erneut. Bereits importierte Fotos werden übersprungen.";
 "调整亮度、色彩和粗色斑降噪" = "Luminanz-, Farb- und Farbfleck-Rauschreduzierung einstellen";
 "调整内容无法读取，请重新复制。" = "Die Anpassungen können nicht gelesen werden. Kopieren Sie sie erneut.";
 "调整前" = "Vorher";

@@ -9,6 +9,8 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     -parse-as-library \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayFingerprint.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayOpenLink.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayImport.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayImportState.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayConnectionStore.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySyncModels.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySyncStore.swift" \
@@ -35,6 +37,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/workspace/PinejayRenderTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayTodoTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayOpenTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejayImportTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayAutoRecipeTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 

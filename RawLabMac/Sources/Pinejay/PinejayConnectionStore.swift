@@ -169,6 +169,13 @@ final class PinejayConnectionStore {
         updateCachedCredentials(libraryID: library.libraryID, baseURL: sanitizedURL, token: token)
     }
 
+    func takeImportHint() -> Bool {
+        let key = "pinejay.didSuggestImport"
+        guard !defaults.bool(forKey: key) else { return false }
+        defaults.set(true, forKey: key)
+        return true
+    }
+
     func markSessionExpired() {
         sessionExpired = true
         updateCachedCredentials(libraryID: "", baseURL: nil, token: nil)

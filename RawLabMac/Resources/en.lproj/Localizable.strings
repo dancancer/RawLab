@@ -306,6 +306,7 @@
 "元数据隐私" = "Metadata Privacy";
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Resolve each photo’s unsaved adjustments, then review the final settings. Skipping only affects this export.";
 "先开启畸变、横向色差或暗角校正" = "Enable Distortion, Lateral Chromatic Aberration, or Vignetting Correction First";
+"先查找这台 Mac 上的编辑，确认后才导入。不会覆盖松鸦已有的编辑。" = "Find edits on this Mac first. Import only after confirmation. Existing Pinejay edits are never overwritten.";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Compare candidate results before importing. Candidates include assumptions and do not prove that the author's look has been reproduced.";
 "光学暗房" = "Analog Darkroom";
 "光晕" = "Halation";
@@ -437,6 +438,8 @@
 "取色失败，请重试。" = "Could not sample. Try again.";
 "受影响色域：%@" = "Affected ranges: %@";
 "另存" = "Save As";
+"可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。" = "Import previous edits from this Mac in Settings under Pinejay Library.";
+"可以导入 %@ 张" = "Ready to import: %@";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "You can compare visually first. Before calculating differences, check the conditions below; the result describes only how close this preview is to the reference and does not certify the author's look.";
 "可用内存不够。请关掉一些应用后再试。" = "There isn’t enough free memory. Close some apps and try again.";
 "可选颜色" = "Selective Color";
@@ -556,6 +559,7 @@
 "导入 Enhanced Profile 外观" = "Import Enhanced Profile Look";
 "导入 XMP 预设" = "Import XMP Preset";
 "导入 XMP 预设…" = "Import XMP Preset…";
+"导入以前修过的照片" = "Import previous photo edits";
 "导入到我的预设…" = "Import to My Presets…";
 "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Once imported, this look is stored in RawLab's library and completely detached from the source XMP file. No sidecar files are written next to the XMP or photos.";
 "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Once imported, this preset is stored in RawLab's preset library and completely detached from the source XMP file. No sidecar files are written next to the XMP or photos.";
@@ -641,6 +645,7 @@
 "已复制" = "Copied";
 "已安全存入 macOS 钥匙串" = "Saved securely to macOS Keychain";
 "已导入 %@ 个外观，%@ 个文件导入失败：\n" = "Looks imported: %@; files not imported: %@\n";
+"已导入 %@ 张，松鸦已有记录，跳过 %@ 张。打开照片时再补传成片。" = "Imported %@. Skipped %@ already in Pinejay. Edited images will upload when you open the photos.";
 "已导出" = "Exported";
 "已导出 %@ 个渲染型 DNG" = "Rendered DNG Files Exported: %@";
 "已导出渲染型 DNG。" = "Rendered DNG Exported.";
@@ -938,6 +943,7 @@
 "无法读取已保存的外观库，原有记录未被覆盖。" = "The saved look library cannot be read; the original records were not overwritten.";
 "无法读取已保存的调整，原有记录未被覆盖。" = "Unable to Read Saved Adjustments; Existing Record Was Not Overwritten.";
 "无法读取或写入文件，请检查路径和访问权限。" = "Unable to read or write the file. Check the path and access permissions.";
+"无法读取或过大的编辑 %@ 张，已跳过" = "Unreadable or oversized edits skipped: %@";
 "无法读取文件以校验指纹：%@" = "Could not read file for fingerprint verification: %@";
 "无法读取此快照，已跳过应用" = "Unreadable snapshot; skipped applying.";
 "无法读取此条目，原文已保留" = "This entry could not be read; the original text is preserved.";
@@ -1030,6 +1036,7 @@
 "最近使用" = "Recent";
 "最近由 Agent 调整" = "Recent Agent Edit";
 "有 %@ 张照片打不开，请检查照片和所在文件夹。" = "Couldn’t open %@ photos. Check the photos and their folders.";
+"有不同修法的照片 %@ 张，请选择要保留的版本" = "Photos with different edits: %@. Choose which versions to keep.";
 "有可用更新" = "Update available";
 "有多个匹配镜头，请手动选择" = "Multiple Lens Matches; Choose Manually";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "The model archive was not found on the server (HTTP 404). Try again later or update the app.";
@@ -1056,6 +1063,7 @@
 "未配置" = "Not Set";
 "本地文件" = "Local Files";
 "本地离线 VLM（Ollama / LM Studio）" = "Local Offline VLM (Ollama / LM Studio)";
+"本机文件找不到或已变更 %@ 张，可稍后再试" = "Local files missing or changed: %@. Try again later.";
 "本机磁盘空间不足，无法下载原图，请先清理空间。" = "Not enough disk space on this Mac to download the original photo. Free up some space and try again.";
 "本次会话历史" = "Session History";
 "本次会话历史…" = "Session History…";
@@ -1070,6 +1078,7 @@
 "松鸦中暂无照片文件夹" = "No photo folders in Pinejay";
 "松鸦原图缓存" = "Pinejay Original Cache";
 "松鸦图库" = "Pinejay Library";
+"松鸦已有记录（含清除过的），跳过 %@ 张" = "Already in Pinejay, including cleared edits: %@ skipped";
 "松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay has already auto-edited this photo. Continue from there?";
 "松鸦登录已失效" = "Pinejay Session Expired";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Your Pinejay session has expired. Please reconnect in Settings or the sidebar.";
@@ -1077,6 +1086,7 @@
 "松鸦访问密码" = "Pinejay password";
 "松鸦返回了无法识别的数据。" = "Pinejay returned an unrecognized response.";
 "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。" = "Blocked a cross-origin or HTTPS-downgrade redirect from Pinejay to protect your access token.";
+"松鸦里没找到 %@ 张" = "Not found in Pinejay: %@";
 "松鸦链接无效，请重新选择照片。" = "Invalid Pinejay link. Select the photos again.";
 "极简禅意 · 日系街拍" = "Minimalist Zen · Japanese street photography";
 "极致细节" = "Ultra Detail";
@@ -1086,6 +1096,7 @@
 "柔光半径" = "Bloom Radius";
 "柔光强度" = "Diffusion Intensity";
 "柔光阈值" = "Bloom Threshold";
+"查找本机编辑" = "Find edits on this Mac";
 "查看任务" = "View Task";
 "查看保留的更新状态文件" = "View the preserved update state file";
 "查看其他方案（包括 Log 输入）" = "Show other options (including Log input)";
@@ -1151,11 +1162,13 @@
 "正在处理颜色噪声" = "Processing color noise";
 "正在安装 AI 降噪模型…" = "Installing AI denoise models…";
 "正在安装更新…" = "Installing update…";
+"正在导入编辑…" = "Importing edits…";
 "正在导出" = "Exporting";
 "正在导出…" = "Exporting…";
 "正在恢复更新前的数据…" = "Restoring data from before the update…";
 "正在显影" = "Developing";
 "正在显影…" = "Developing…";
+"正在查找本机编辑…" = "Finding edits on this Mac…";
 "正在校验 AI 降噪模型…" = "Verifying AI denoise models…";
 "正在校验并准备更新…" = "Verifying and preparing update…";
 "正在检查 RAW 照片…" = "Checking RAW photos…";
@@ -1366,6 +1379,7 @@
 "确认上传缩放预览图到云端 VLM？" = "Upload Downscaled Preview to Cloud VLM?";
 "确认兼容导入" = "Import with these settings";
 "确认大幅度调整" = "Confirm Large Jump";
+"确认导入 %@ 张" = "Import %@ photos";
 "确认并冻结任务" = "Confirm and freeze task";
 "磁盘可用空间不足，至少需要约 %@ MB。" = "Not enough free disk space. At least about %@ MB is required.";
 "磁盘可用空间不足，请清理空间后重试。" = "Not enough free disk space. Free up space and try again.";
@@ -1587,6 +1601,7 @@
 "请选择左侧文件夹" = "Select a folder on the left";
 "请选择旅行" = "Select Trip";
 "请选择相册" = "Select Album";
+"请重新查找，已导入的照片会自动跳过。" = "Search again. Previously imported photos will be skipped.";
 "调整亮度、色彩和粗色斑降噪" = "Adjust luma, chroma and coarse artifact noise reduction";
 "调整内容无法读取，请重新复制。" = "The adjustments cannot be read. Copy them again.";
 "调整前" = "Before";

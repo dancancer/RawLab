@@ -57,6 +57,18 @@ struct PinejaySidebarView: View {
             if !pinejay.connection.isConnected {
                 connectPanel
             } else {
+                if pinejay.localImport.showHint {
+                    HStack {
+                        Text(L10n.text("可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。"))
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        Button { pinejay.localImport.showHint = false } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.text("关闭"))
+                    }
+                    .padding(8)
+                }
                 connectedBody
             }
             Divider()

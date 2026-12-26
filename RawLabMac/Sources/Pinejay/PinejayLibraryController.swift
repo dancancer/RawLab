@@ -66,6 +66,7 @@ final class PinejayLibraryController {
     var restoringRemoteSnapshot = false
     var remoteSnapshotsError: String?
 
+    let localImport = PinejayImportState()
     var linkedPhotos: [PinejayPhotoItem] = []
     var todo = PinejayTodoState()
     var autoRecipePrompt: PinejayAutoRecipePrompt?
@@ -440,6 +441,7 @@ final class PinejayLibraryController {
             await originalCache.setLimitBytes(connection.cacheLimitGB.bytes)
             detailCache.removeAll()
             resetBrowseState()
+            localImport.showHint = connection.takeImportHint()
             refreshSyncFooter()
             startupSyncTriggered = true
             await syncCoordinator.syncNow()
@@ -775,6 +777,7 @@ final class PinejayLibraryController {
         loadingNav = false; navError = nil; openError = nil
         pendingPreviousPrompt = nil; autoRecipePrompt = nil; noticeBanner = nil; remoteSnapshots = []
         todo = PinejayTodoState()
+        localImport.cancel()
         linkedPhotos = []
         if category == .todo || category == .linked { category = .folders }
         clearPhotosFeed()

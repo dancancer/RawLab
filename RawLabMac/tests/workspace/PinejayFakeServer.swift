@@ -37,6 +37,8 @@ final class FakePinejay: @unchecked Sendable {
         var seq = 0
         var renders: [String: Render] = [:]
         var uploads: [Render] = []
+        var delayLookup = false
+        var importBatches: [(Int, Int)] = []
         var lastRenderBody = Data()
         var requests: [String] = []
         var offline = false
@@ -104,6 +106,7 @@ final class FakePinejay: @unchecked Sendable {
             defer { storage.beforeRender = nil }
             return storage.beforeRender
         }
+        if path == "/files/lookup", read(\.delayLookup) { Thread.sleep(forTimeInterval: 0.4) }
         beforeRender?()
         return try lock.withLock { try storage.respond(method: method, path: path, query: query, body: body, url: url, libraryID: libraryID) }
     }
@@ -213,6 +216,17 @@ extension FakePinejay.Storage {
             let after = Int(query["after"] ?? "0") ?? 0
             let changes = edits.filter { $0.value.seq > after }.sorted { $0.value.seq < $1.value.seq }.map { record($0.key) }
             return try reply(["epoch": "ep-fake", "changes": changes, "next_after": seq, "has_more": false, "latest_seq": seq])
+        case ("POST", "edits", 2) where parts[1] == "import":
+            let items = object["items"] as? [[String: Any]] ?? []
+            importBatches.append((items.count, body.count))
+            var imported: [[String: String]] = [], skipped: [[String: String]] = []
+            for item in items {
+                guard let fp = item["fingerprint"] as? String, let state = item["state"] else { return try fail(400, "invalid", "编辑不完整") }
+                if edits[fp] != nil { skipped.append(["fingerprint": fp]); continue }
+                saveEdit(fp, state: state, unknown: item["unknown_slices"] ?? NSNull(), cleared: false)
+                imported.append(["fingerprint": fp])
+            }
+            return try reply(["imported": imported, "skipped": skipped])
         case ("PUT", "edits", 2), ("DELETE", "edits", 2):
             let expected = object["expected_version"] as? Int ?? Int(query["expected_version"] ?? "") ?? -1
             guard expected == edits[parts[1]]?.version ?? 0 else {

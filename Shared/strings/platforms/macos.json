@@ -1321,6 +1321,10 @@
       "formats": [],
       "source": "先开启畸变、横向色差或暗角校正"
     },
+    "先查找这台 Mac 上的编辑，确认后才导入。不会覆盖松鸦已有的编辑。": {
+      "formats": [],
+      "source": "先查找这台 Mac 上的编辑，确认后才导入。不会覆盖松鸦已有的编辑。"
+    },
     "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。": {
       "formats": [],
       "source": "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。"
@@ -1864,6 +1868,16 @@
       "formats": [],
       "source": "另存"
     },
+    "可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。": {
+      "formats": [],
+      "source": "可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。"
+    },
+    "可以导入 %@ 张": {
+      "formats": [
+        "%@"
+      ],
+      "source": "可以导入 {0} 张"
+    },
     "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。": {
       "formats": [],
       "source": "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"
@@ -2354,6 +2368,10 @@
       "formats": [],
       "source": "导入 XMP 预设…"
     },
+    "导入以前修过的照片": {
+      "formats": [],
+      "source": "导入以前修过的照片"
+    },
     "导入到我的预设…": {
       "formats": [],
       "source": "导入到我的预设…"
@@ -2718,6 +2736,13 @@
         "%@"
       ],
       "source": "已导入 {0} 个外观，{1} 个文件导入失败：\n"
+    },
+    "已导入 %@ 张，松鸦已有记录，跳过 %@ 张。打开照片时再补传成片。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "已导入 {0} 张，松鸦已有记录，跳过 {1} 张。打开照片时再补传成片。"
     },
     "已导出": {
       "formats": [],
@@ -3977,6 +4002,12 @@
       "formats": [],
       "source": "无法读取或写入文件，请检查路径和访问权限。"
     },
+    "无法读取或过大的编辑 %@ 张，已跳过": {
+      "formats": [
+        "%@"
+      ],
+      "source": "无法读取或过大的编辑 {0} 张，已跳过"
+    },
     "无法读取文件以校验指纹：%@": {
       "formats": [
         "%@"
@@ -4359,6 +4390,12 @@
       ],
       "source": "有 {0} 张照片打不开，请检查照片和所在文件夹。"
     },
+    "有不同修法的照片 %@ 张，请选择要保留的版本": {
+      "formats": [
+        "%@"
+      ],
+      "source": "有不同修法的照片 {0} 张，请选择要保留的版本"
+    },
     "有可用更新": {
       "formats": [],
       "source": "有可用更新"
@@ -4463,6 +4500,12 @@
       "formats": [],
       "source": "本地离线 VLM（Ollama / LM Studio）"
     },
+    "本机文件找不到或已变更 %@ 张，可稍后再试": {
+      "formats": [
+        "%@"
+      ],
+      "source": "本机文件找不到或已变更 {0} 张，可稍后再试"
+    },
     "本机磁盘空间不足，无法下载原图，请先清理空间。": {
       "formats": [],
       "source": "本机磁盘空间不足，无法下载原图，请先清理空间。"
@@ -4524,6 +4567,12 @@
       "formats": [],
       "source": "松鸦图库"
     },
+    "松鸦已有记录（含清除过的），跳过 %@ 张": {
+      "formats": [
+        "%@"
+      ],
+      "source": "松鸦已有记录（含清除过的），跳过 {0} 张"
+    },
     "松鸦已经自动修过这张，要接着往下修吗？": {
       "formats": [],
       "source": "松鸦已经自动修过这张，要接着往下修吗？"
@@ -4551,6 +4600,12 @@
     "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。": {
       "formats": [],
       "source": "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。"
+    },
+    "松鸦里没找到 %@ 张": {
+      "formats": [
+        "%@"
+      ],
+      "source": "松鸦里没找到 {0} 张"
     },
     "松鸦链接无效，请重新选择照片。": {
       "formats": [],
@@ -4587,6 +4642,10 @@
     "柔光阈值": {
       "formats": [],
       "source": "柔光阈值"
+    },
+    "查找本机编辑": {
+      "formats": [],
+      "source": "查找本机编辑"
     },
     "查看任务": {
       "formats": [],
@@ -4860,6 +4919,10 @@
       "formats": [],
       "source": "正在安装更新…"
     },
+    "正在导入编辑…": {
+      "formats": [],
+      "source": "正在导入编辑…"
+    },
     "正在导出": {
       "formats": [],
       "source": "正在导出"
@@ -4879,6 +4942,10 @@
     "正在显影…": {
       "formats": [],
       "source": "正在显影…"
+    },
+    "正在查找本机编辑…": {
+      "formats": [],
+      "source": "正在查找本机编辑…"
     },
     "正在校验 AI 降噪模型…": {
       "formats": [],
@@ -5740,6 +5807,12 @@
     "确认大幅度调整": {
       "formats": [],
       "source": "确认大幅度调整"
+    },
+    "确认导入 %@ 张": {
+      "formats": [
+        "%@"
+      ],
+      "source": "确认导入 {0} 张"
     },
     "确认并冻结任务": {
       "formats": [],
@@ -6657,6 +6730,10 @@
     "请选择相册": {
       "formats": [],
       "source": "请选择相册"
+    },
+    "请重新查找，已导入的照片会自动跳过。": {
+      "formats": [],
+      "source": "请重新查找，已导入的照片会自动跳过。"
     },
     "调整亮度、色彩和粗色斑降噪": {
       "formats": [],
@@ -8373,6 +8450,14 @@
       "ja": "先に歪曲収差・倍率色収差・周辺光量補正のいずれかをオンにしてください",
       "zh-Hans": "先开启畸变、横向色差或暗角校正"
     },
+    "先查找这台 Mac 上的编辑，确认后才导入。不会覆盖松鸦已有的编辑。": {
+      "de": "Suche zuerst auf diesem Mac nach Bearbeitungen. Erst nach Bestätigung wird importiert. Vorhandene Bearbeitungen in Pinejay bleiben erhalten.",
+      "en": "Find edits on this Mac first. Import only after confirmation. Existing Pinejay edits are never overwritten.",
+      "es": "Busca ediciones en este Mac. La importación requiere confirmación y no sobrescribe las ediciones de Pinejay.",
+      "fr": "Recherchez les retouches sur ce Mac. L’importation nécessite votre confirmation et ne remplace aucune retouche dans Pinejay.",
+      "ja": "この Mac の編集を検索し、確認後に読み込みます。Pinejay の編集は上書きしません。",
+      "zh-Hans": "先查找这台 Mac 上的编辑，确认后才导入。不会覆盖松鸦已有的编辑。"
+    },
     "光晕扩散半径": {
       "de": "Halationsradius",
       "en": "Halation Spread",
@@ -8548,6 +8633,22 @@
       "fr": "Annuler les réglages de géométrie et d’objectif",
       "ja": "ジオメトリとレンズの編集をキャンセル",
       "zh-Hans": "取消几何和镜头编辑"
+    },
+    "可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。": {
+      "de": "Unter „Einstellungen“ > „Pinejay-Mediathek“ kannst du frühere Bearbeitungen von diesem Mac importieren.",
+      "en": "Import previous edits from this Mac in Settings under Pinejay Library.",
+      "es": "En Ajustes, en Fototeca de Pinejay, puedes importar las ediciones anteriores de este Mac.",
+      "fr": "Dans les réglages de la photothèque Pinejay, importez les retouches précédentes de ce Mac.",
+      "ja": "設定の Pinejay ライブラリで、この Mac の以前の編集を読み込めます。",
+      "zh-Hans": "可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。"
+    },
+    "可以导入 {0} 张": {
+      "de": "Importierbar: {0}",
+      "en": "Ready to import: {0}",
+      "es": "Listas para importar: {0}",
+      "fr": "Prêtes à importer : {0}",
+      "ja": "読み込み可能：{0} 枚",
+      "zh-Hans": "可以导入 {0} 张"
     },
     "同步历史…": {
       "de": "Synchronisierungsverlauf…",
@@ -8749,6 +8850,14 @@
       "ja": "パスワードの試行回数が多すぎます。しばらくしてから再試行してください。",
       "zh-Hans": "密码尝试次数过多，请稍后再试。"
     },
+    "导入以前修过的照片": {
+      "de": "Frühere Fotobearbeitungen importieren",
+      "en": "Import previous photo edits",
+      "es": "Importar ediciones anteriores",
+      "fr": "Importer les retouches précédentes",
+      "ja": "以前の写真編集を読み込む",
+      "zh-Hans": "导入以前修过的照片"
+    },
     "导出 16 位 PNG…": {
       "de": "16-Bit-PNG exportieren…",
       "en": "Export 16-bit PNG…",
@@ -8884,6 +8993,14 @@
       "fr": "Enregistré en toute sécurité dans le Trousseau macOS",
       "ja": "macOS キーチェーンに安全に保存しました",
       "zh-Hans": "已安全存入 macOS 钥匙串"
+    },
+    "已导入 {0} 张，松鸦已有记录，跳过 {1} 张。打开照片时再补传成片。": {
+      "de": "Importiert: {0}. Bereits in Pinejay: {1} übersprungen. Bearbeitete Bilder werden beim Öffnen hochgeladen.",
+      "en": "Imported {0}. Skipped {1} already in Pinejay. Edited images will upload when you open the photos.",
+      "es": "Se importaron {0}. Se omitieron {1} ya registradas en Pinejay. Las imágenes editadas se subirán al abrirlas.",
+      "fr": "Photos importées : {0}. Déjà dans Pinejay et ignorées : {1}. Les images retouchées seront envoyées à l’ouverture.",
+      "ja": "{0} 枚を読み込み、登録済みの {1} 枚をスキップしました。仕上がり画像は写真を開くと送信されます。",
+      "zh-Hans": "已导入 {0} 张，松鸦已有记录，跳过 {1} 张。打开照片时再补传成片。"
     },
     "已导出的文件会保留。剩余照片不再继续导出。": {
       "de": "Exportierte Dateien bleiben erhalten. Die übrigen Fotos werden nicht mehr exportiert.",
@@ -9373,6 +9490,14 @@
       "ja": "基本露出を読み取ることができません",
       "zh-Hans": "无法读取基础曝光"
     },
+    "无法读取或过大的编辑 {0} 张，已跳过": {
+      "de": "Unlesbare oder zu große Bearbeitungen übersprungen: {0}",
+      "en": "Unreadable or oversized edits skipped: {0}",
+      "es": "Ediciones ilegibles o demasiado grandes omitidas: {0}",
+      "fr": "Retouches illisibles ou trop volumineuses ignorées : {0}",
+      "ja": "読み取れないか大きすぎる編集：{0} 枚スキップ",
+      "zh-Hans": "无法读取或过大的编辑 {0} 张，已跳过"
+    },
     "无法读取文件以校验指纹：{0}": {
       "de": "Datei konnte für die Fingerabdruckprüfung nicht gelesen werden: {0}",
       "en": "Could not read file for fingerprint verification: {0}",
@@ -9525,6 +9650,14 @@
       "ja": "{0} 枚の写真を開けません。写真とフォルダを確認してください。",
       "zh-Hans": "有 {0} 张照片打不开，请检查照片和所在文件夹。"
     },
+    "有不同修法的照片 {0} 张，请选择要保留的版本": {
+      "de": "Fotos mit verschiedenen Bearbeitungen: {0}. Wähle die gewünschten Versionen aus.",
+      "en": "Photos with different edits: {0}. Choose which versions to keep.",
+      "es": "Fotos con ediciones diferentes: {0}. Elige las versiones que quieras conservar.",
+      "fr": "Photos avec différentes retouches : {0}. Choisissez les versions à garder.",
+      "ja": "異なる編集がある写真：{0} 枚。残すバージョンを選択してください。",
+      "zh-Hans": "有不同修法的照片 {0} 张，请选择要保留的版本"
+    },
     "服务地址": {
       "de": "Serveradresse",
       "en": "Server URL",
@@ -9572,6 +9705,14 @@
       "fr": "Fichiers locaux",
       "ja": "ローカルファイル",
       "zh-Hans": "本地文件"
+    },
+    "本机文件找不到或已变更 {0} 张，可稍后再试": {
+      "de": "Lokale Dateien fehlen oder wurden geändert: {0}. Versuche es später erneut.",
+      "en": "Local files missing or changed: {0}. Try again later.",
+      "es": "Archivos locales no encontrados o modificados: {0}. Inténtalo más tarde.",
+      "fr": "Fichiers locaux introuvables ou modifiés : {0}. Réessayez plus tard.",
+      "ja": "ローカルファイルが見つからないか変更されています：{0} 枚。後でもう一度お試しください。",
+      "zh-Hans": "本机文件找不到或已变更 {0} 张，可稍后再试"
     },
     "本机磁盘空间不足，无法下载原图，请先清理空间。": {
       "de": "Nicht genügend Speicherplatz auf diesem Mac, um das Original zu laden. Bitte Speicher freigeben.",
@@ -9653,6 +9794,14 @@
       "ja": "Pinejay ライブラリ",
       "zh-Hans": "松鸦图库"
     },
+    "松鸦已有记录（含清除过的），跳过 {0} 张": {
+      "de": "Bereits in Pinejay (auch zurückgesetzte Bearbeitungen): {0} übersprungen",
+      "en": "Already in Pinejay, including cleared edits: {0} skipped",
+      "es": "Ya registradas en Pinejay, incluidas las ediciones borradas: {0} omitidas",
+      "fr": "Déjà enregistrées dans Pinejay, retouches effacées comprises : {0} ignorées",
+      "ja": "Pinejay に記録済み（消去済みを含む）：{0} 枚スキップ",
+      "zh-Hans": "松鸦已有记录（含清除过的），跳过 {0} 张"
+    },
     "松鸦已经自动修过这张，要接着往下修吗？": {
       "de": "Pinejay hat dieses Foto bereits automatisch bearbeitet. Darauf aufbauen?",
       "en": "Pinejay has already auto-edited this photo. Continue from there?",
@@ -9709,6 +9858,14 @@
       "ja": "アクセストークン保護のため、別オリジンまたは HTTP へのダウングレードリダイレクトをブロックしました。",
       "zh-Hans": "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。"
     },
+    "松鸦里没找到 {0} 张": {
+      "de": "Nicht in Pinejay gefunden: {0}",
+      "en": "Not found in Pinejay: {0}",
+      "es": "No encontradas en Pinejay: {0}",
+      "fr": "Introuvables dans Pinejay : {0}",
+      "ja": "Pinejay にない写真：{0} 枚",
+      "zh-Hans": "松鸦里没找到 {0} 张"
+    },
     "松鸦链接无效，请重新选择照片。": {
       "de": "Ungültiger Pinejay-Link. Wähle die Fotos erneut aus.",
       "en": "Invalid Pinejay link. Select the photos again.",
@@ -9716,6 +9873,14 @@
       "fr": "Lien Pinejay non valide. Sélectionnez à nouveau les photos.",
       "ja": "Pinejay のリンクが無効です。写真を選び直してください。",
       "zh-Hans": "松鸦链接无效，请重新选择照片。"
+    },
+    "查找本机编辑": {
+      "de": "Auf diesem Mac suchen",
+      "en": "Find edits on this Mac",
+      "es": "Buscar en este Mac",
+      "fr": "Rechercher sur ce Mac",
+      "ja": "この Mac の編集を検索",
+      "zh-Hans": "查找本机编辑"
     },
     "校正后裁去空白边缘": {
       "de": "Leere Ränder nach der Korrektur beschneiden",
@@ -9820,6 +9985,22 @@
       "fr": "Affinage des contours…",
       "ja": "輪郭を調整中…",
       "zh-Hans": "正在处理边缘…"
+    },
+    "正在导入编辑…": {
+      "de": "Bearbeitungen werden importiert …",
+      "en": "Importing edits…",
+      "es": "Importando ediciones…",
+      "fr": "Importation des retouches…",
+      "ja": "編集を読み込み中…",
+      "zh-Hans": "正在导入编辑…"
+    },
+    "正在查找本机编辑…": {
+      "de": "Bearbeitungen werden gesucht …",
+      "en": "Finding edits on this Mac…",
+      "es": "Buscando ediciones en este Mac…",
+      "fr": "Recherche des retouches sur ce Mac…",
+      "ja": "この Mac の編集を検索中…",
+      "zh-Hans": "正在查找本机编辑…"
     },
     "正在检查 RAW 照片…": {
       "de": "RAW-Fotos prüfen…",
@@ -10253,6 +10434,14 @@
       "ja": "大幅な調整を承認",
       "zh-Hans": "确认大幅度调整"
     },
+    "确认导入 {0} 张": {
+      "de": "{0} Fotos importieren",
+      "en": "Import {0} photos",
+      "es": "Importar {0} fotos",
+      "fr": "Importer {0} photos",
+      "ja": "{0} 枚の読み込みを確定",
+      "zh-Hans": "确认导入 {0} 张"
+    },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
       "en": "Strokes: {0} / {1}",
@@ -10540,6 +10729,14 @@
       "fr": "Sélectionner un album",
       "ja": "アルバムを選択",
       "zh-Hans": "请选择相册"
+    },
+    "请重新查找，已导入的照片会自动跳过。": {
+      "de": "Suche erneut. Bereits importierte Fotos werden übersprungen.",
+      "en": "Search again. Previously imported photos will be skipped.",
+      "es": "Vuelve a buscar. Las fotos ya importadas se omitirán.",
+      "fr": "Relancez la recherche. Les photos déjà importées seront ignorées.",
+      "ja": "もう一度検索してください。読み込み済みの写真はスキップされます。",
+      "zh-Hans": "请重新查找，已导入的照片会自动跳过。"
     },
     "调整亮度、色彩和粗色斑降噪": {
       "de": "Luminanz-, Farb- und Farbfleck-Rauschreduzierung einstellen",
