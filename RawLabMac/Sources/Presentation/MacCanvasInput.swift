@@ -23,7 +23,88 @@ final class MacContextMenuActionItem: NSMenuItem {
     }
 }
 
-protocol MacPhotoCanvasResponder: AnyObject {}
+protocol MacPhotoCanvasResponder: AnyObject {
+    /// 照片在这个视图里的位置。
+    var photoRect: CGRect { get }
+}
+
+/// 两个画布视图共用的移动照片：按住空格用左键拖，或者直接用鼠标中键拖。只听开始拖的那个键。
+class MacPanCanvasView: NSView, MacPhotoCanvasResponder {
+    private static let middleButton = 2
+    private var pan: (origin: CGPoint, button: Int)?
+    var isPanning: Bool { pan != nil }
+    var isMiddlePanning: Bool { pan?.button == Self.middleButton }
+
+    // 下面几个由子类给出。
+    var photoRect: CGRect { .zero }
+    var isLeftDragging: Bool { false }
+    func panMoved(by translation: CGSize, isDrag: Bool) {}
+    func panEnded() {}
+    func middlePanChanged(at point: CGPoint) {}
+
+    func beginPan(with event: NSEvent) {
+        pan = (convert(event.locationInWindow, from: nil), event.buttonNumber)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// 正在移动照片时返回 true，别的键的事件也到此为止。
+    func continuePan(with event: NSEvent) -> Bool {
+        guard let pan else { return false }
+        guard event.buttonNumber == pan.button else { return true }
+        let point = convert(event.locationInWindow, from: nil)
+        let translation = CGSize(width: point.x - pan.origin.x, height: point.y - pan.origin.y)
+        panMoved(by: translation, isDrag: hypot(translation.width, translation.height) >= 1.5)
+        return true
+    }
+
+    func endPan(with event: NSEvent) -> Bool {
+        guard let pan else { return false }
+        guard event.buttonNumber == pan.button else { return true }
+        cancelPan()
+        panEnded()
+        return true
+    }
+
+    func cancelPan() {
+        pan = nil
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == Self.middleButton else { return super.otherMouseDown(with: event) }
+        guard !isPanning, !isLeftDragging else { return }
+        beginPan(with: event)
+        middlePanChanged(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if !continuePan(with: event) { super.otherMouseDragged(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        let wasMiddlePanning = isMiddlePanning
+        guard endPan(with: event) else { return super.otherMouseUp(with: event) }
+        if wasMiddlePanning, !isPanning { middlePanChanged(at: convert(event.locationInWindow, from: nil)) }
+    }
+
+    /// 滚轮缩放，触控板双指移动。没用上这个事件时返回 false。
+    func handleScroll(_ event: NSEvent, onMagnify: ((CGFloat, CGPoint) -> Void)?, onScrollPan: ((CGSize) -> Void)?) -> Bool {
+        let zoomModifier = event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command)
+        if !event.hasPreciseScrollingDeltas || zoomModifier, let onMagnify {
+            guard event.scrollingDeltaY.isFinite, abs(event.scrollingDeltaY) > 0.001 else { return false }
+            let steps = event.hasPreciseScrollingDeltas
+                ? max(-4.0, min(4.0, event.scrollingDeltaY / 30.0))
+                : (event.scrollingDeltaY > 0 ? 1.0 : -1.0)
+            onMagnify(pow(1.18, steps), convert(event.locationInWindow, from: nil))
+            return true
+        }
+        guard event.hasPreciseScrollingDeltas, let onScrollPan,
+              event.scrollingDeltaX.isFinite, event.scrollingDeltaY.isFinite,
+              abs(event.scrollingDeltaX) > 0.001 || abs(event.scrollingDeltaY) > 0.001 else { return false }
+        onScrollPan(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
+        return true
+    }
+}
 
 struct MacCanvasInput: NSViewRepresentable {
     var imageRect: CGRect
@@ -50,7 +131,7 @@ struct MacCanvasInput: NSViewRepresentable {
         view.configure(self)
     }
     static func dismantleNSView(_ view: InputView, coordinator: ()) { view.cancelInput() }
-    final class InputView: NSView, MacPhotoCanvasResponder {
+    final class InputView: MacPanCanvasView {
         var owner: MacCanvasInput?
         private var observers: [NSObjectProtocol] = []
         private var trackingArea: NSTrackingArea?
@@ -60,7 +141,6 @@ struct MacCanvasInput: NSViewRepresentable {
         private var pendingPinViewLocation: CGPoint?
         private var pendingClickPoint: CGPoint?
         private var pendingClickViewLocation: CGPoint?
-        private var spaceDragOrigin: CGPoint?
         private var pannedSinceMouseDown = false
         private var heldBeforeDuringPress = false
         private var isRecognizerPanning = false
@@ -73,8 +153,8 @@ struct MacCanvasInput: NSViewRepresentable {
                 owner?.isZoomed != next.isZoomed ||
                 owner?.spacePanActive != next.spacePanActive
             if owner?.target?.scope != next.target?.scope { cancelInput() }
-            if owner?.spacePanActive == true && !next.spacePanActive && spaceDragOrigin != nil {
-                spaceDragOrigin = nil
+            if owner?.spacePanActive == true && !next.spacePanActive && isPanning && !isMiddlePanning {
+                cancelPan()
                 next.onPanEnd()
             }
             owner = next
@@ -83,8 +163,28 @@ struct MacCanvasInput: NSViewRepresentable {
                 window?.invalidateCursorRects(for: self)
             }
         }
+        override var photoRect: CGRect { owner?.imageRect ?? .zero }
+        override var isLeftDragging: Bool {
+            targetOrigin != nil || gestureRecognizers.contains { $0.state == .began || $0.state == .changed }
+        }
+        override func panMoved(by translation: CGSize, isDrag: Bool) {
+            if isDrag {
+                pannedSinceMouseDown = true
+                owner?.onSpacePanActivity?()
+            }
+            owner?.onPan(translation)
+        }
+        override func panEnded() { owner?.onPanEnd() }
+        override func middlePanChanged(at point: CGPoint) {
+            // 左键已经按下、还没拖动时，这一下也不再算点击。
+            pendingPinPoint = nil
+            pendingPinViewLocation = nil
+            pendingClickPoint = nil
+            pendingClickViewLocation = nil
+            updateRecognizerStates()
+        }
         private func updateRecognizerStates() {
-            let spaceMode = owner?.spacePanActive == true
+            let spaceMode = owner?.spacePanActive == true || isMiddlePanning
             for recognizer in gestureRecognizers {
                 if recognizer === pressRecognizer {
                     recognizer.isEnabled = !spaceMode && owner?.target == nil && owner?.pinMode != true
@@ -100,8 +200,8 @@ struct MacCanvasInput: NSViewRepresentable {
             guard let owner, owner.imageRect.width > 0, owner.imageRect.height > 0 else { return }
             let clipped = owner.imageRect.intersection(bounds)
             guard !clipped.isEmpty else { return }
-            if owner.spacePanActive {
-                addCursorRect(clipped, cursor: spaceDragOrigin != nil ? .closedHand : .openHand)
+            if owner.spacePanActive || isPanning {
+                addCursorRect(clipped, cursor: isPanning ? .closedHand : .openHand)
             } else if owner.target != nil || owner.pinMode {
                 addCursorRect(clipped, cursor: .crosshair)
             } else if owner.isZoomed {
@@ -177,7 +277,7 @@ struct MacCanvasInput: NSViewRepresentable {
             pendingPinViewLocation = nil
             pendingClickPoint = nil
             pendingClickViewLocation = nil
-            spaceDragOrigin = nil
+            cancelPan()
             pannedSinceMouseDown = false
             heldBeforeDuringPress = false
             isRecognizerPanning = false
@@ -223,18 +323,17 @@ struct MacCanvasInput: NSViewRepresentable {
             }
         }
         override func mouseDown(with event: NSEvent) {
+            if isPanning { return }
             owner?.onHold(false)
             pendingPinPoint = nil
             pendingPinViewLocation = nil
             pendingClickPoint = nil
             pendingClickViewLocation = nil
-            spaceDragOrigin = nil
             pannedSinceMouseDown = false
             heldBeforeDuringPress = false
             if let owner, owner.spacePanActive {
                 window?.makeFirstResponder(self)
-                spaceDragOrigin = convert(event.locationInWindow, from: nil)
-                window?.invalidateCursorRects(for: self)
+                beginPan(with: event)
                 return
             }
             if let owner, let target = owner.target {
@@ -289,15 +388,8 @@ struct MacCanvasInput: NSViewRepresentable {
             }
         }
         override func mouseDragged(with event: NSEvent) {
-            if let origin = spaceDragOrigin {
-                let point = convert(event.locationInWindow, from: nil)
-                let delta = CGSize(width: point.x - origin.x, height: point.y - origin.y)
-                if hypot(delta.width, delta.height) >= 1.5 {
-                    pannedSinceMouseDown = true
-                    owner?.onSpacePanActivity?()
-                }
-                owner?.onPan(delta)
-            } else if let origin = targetOrigin {
+            if continuePan(with: event) { return }
+            if let origin = targetOrigin {
                 let point = convert(event.locationInWindow, from: nil)
                 owner?.target?.change(Double(origin.y-point.y) * (targetFine ? 0.125 : 0.5))
             } else {
@@ -319,31 +411,13 @@ struct MacCanvasInput: NSViewRepresentable {
             }
         }
         override func scrollWheel(with event: NSEvent) {
+            if isMiddlePanning { return }  // 按着滚轮拖动时难免带动它
             cancelInput()
-            let point = convert(event.locationInWindow, from: nil)
-            let zoomModifier = event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command)
-            if (!event.hasPreciseScrollingDeltas || zoomModifier), let onMagnify = owner?.onMagnify {
-                if event.scrollingDeltaY.isFinite, abs(event.scrollingDeltaY) > 0.001 {
-                    let steps = event.hasPreciseScrollingDeltas
-                        ? max(-4.0, min(4.0, event.scrollingDeltaY / 30.0))
-                        : (event.scrollingDeltaY > 0 ? 1.0 : -1.0)
-                    onMagnify(pow(1.18, steps), point)
-                    return
-                }
-            } else if event.hasPreciseScrollingDeltas, let onScrollPan = owner?.onScrollPan {
-                if event.scrollingDeltaX.isFinite, event.scrollingDeltaY.isFinite,
-                   abs(event.scrollingDeltaX) > 0.001 || abs(event.scrollingDeltaY) > 0.001 {
-                    onScrollPan(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
-                    return
-                }
-            }
-            super.scrollWheel(with: event)
+            if !handleScroll(event, onMagnify: owner?.onMagnify, onScrollPan: owner?.onScrollPan) { super.scrollWheel(with: event) }
         }
         override func mouseUp(with event: NSEvent) {
-            if spaceDragOrigin != nil {
-                spaceDragOrigin = nil
-                owner?.onPanEnd()
-                window?.invalidateCursorRects(for: self)
+            if endPan(with: event) {
+                if isPanning { return }
             } else if let origin = targetOrigin {
                 let point = convert(event.locationInWindow, from: nil)
                 owner?.target?.change(Double(origin.y-point.y) * (targetFine ? 0.125 : 0.5))
@@ -379,6 +453,8 @@ struct MacCanvasInput: NSViewRepresentable {
 struct MacViewingKeyboard: NSViewRepresentable {
     var canHold: Bool
     var canSpacePan: Bool = false
+    /// 键盘焦点在按钮之类的控件上、指针在照片上时，空格也用来移动照片。
+    var takesSpaceFromControls: () -> Bool = { false }
     var onHold: (Bool) -> Void
     var onSpaceHoldChanged: ((_ held: Bool, _ cancelled: Bool) -> Void)? = nil
     var onInformation: () -> Void
@@ -426,6 +502,14 @@ struct MacViewingKeyboard: NSViewRepresentable {
         return false
     }
 
+    /// 指针下面就是照片，没有隔着按钮或提示。
+    static func isOverPhoto(_ pointInWindow: CGPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView,
+              let view = content.hitTest(content.superview?.convert(pointInWindow, from: nil) ?? pointInWindow),
+              let canvas = view as? MacPhotoCanvasResponder else { return false }
+        return canvas.photoRect.contains(view.convert(pointInWindow, from: nil))
+    }
+
     static func hasActiveModalOrPopover(
         in window: NSWindow?,
         modalWindow: NSWindow? = NSApp?.modalWindow,
@@ -463,7 +547,8 @@ struct MacViewingKeyboard: NSViewRepresentable {
             isTargetKeyWindow: Bool? = nil,
             modalWindow: NSWindow? = NSApp?.modalWindow,
             keyWindow: NSWindow? = NSApp?.keyWindow,
-            firstResponderOverride: NSResponder? = nil
+            firstResponderOverride: NSResponder? = nil,
+            pointer: CGPoint? = nil
         ) -> NSEvent? {
             guard let owner else { return event }
             if event.type == .keyUp {
@@ -511,14 +596,14 @@ struct MacViewingKeyboard: NSViewRepresentable {
                !event.isARepeat, owner.onEscape() { return nil }
 
             let interactiveControl = MacViewingKeyboard.isInteractiveControlResponder(responder)
-            if !interactiveControl,
-               event.keyCode == 49,
+            if event.keyCode == 49, spaceKeyDown { return nil }
+            if event.keyCode == 49,
                event.modifierFlags.intersection([.option, .shift]).isEmpty,
-               owner.canSpacePan {
-                if !spaceKeyDown {
-                    spaceKeyDown = true
-                    owner.onSpaceHoldChanged?(true, false)
-                }
+               owner.canSpacePan,
+               !interactiveControl || (!event.isARepeat && owner.takesSpaceFromControls() &&
+                   MacViewingKeyboard.isOverPhoto(pointer ?? targetWindow.mouseLocationOutsideOfEventStream, in: targetWindow)) {
+                spaceKeyDown = true
+                owner.onSpaceHoldChanged?(true, false)
                 return nil
             }
             if interactiveControl && [UInt16(123), 124, 125, 126, 115, 119].contains(event.keyCode) {

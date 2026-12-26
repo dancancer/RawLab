@@ -20,24 +20,14 @@ extension EditorView {
                 }
             }
             .background(Color(nsColor: NSColor(white: 0.12, alpha: 1)))
-            .overlay(alignment: .topLeading) {
-                if infoMode != .hidden, let photoInformation {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(photoInformation.lines(for: infoMode).enumerated()), id: \.offset) { index, line in
-                            Text(line).font(.system(size: index == 0 ? 14 : 12, weight: index == 0 ? .semibold : .regular))
-                                .lineLimit(2).truncationMode(.middle)
-                        }
-                    }.foregroundStyle(.white).shadow(color: .black, radius: 2, y: 1)
-                        .padding(10).background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
-                        .frame(maxWidth: 360, alignment: .leading).padding(10)
-                        .allowsHitTesting(false).accessibilityElement(children: .combine)
-                }
-            }
+            .overlay(alignment: .topLeading) { photoInformationCard }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
                     if model.showsRenderProgress || model.importing {
                         if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
                         else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
+                    } else if showsPanTip {
+                        Color.clear.frame(height: 2).allowsHitTesting(false)  // 进度条来去时提示不跟着跳
                     }
                     agentCanvasOverlayBanners
                     if let notice = model.lookDegradationNotice {
@@ -77,14 +67,19 @@ extension EditorView {
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("lookDegradation.banner")
                     }
+                    if showsPanTip {
+                        VStack(spacing: 0) {
+                            // 左右上角的照片信息和观察层也占着这里，提示排在它们下面。
+                            ZStack {
+                                photoInformationCard
+                                inspectionChip
+                            }.hidden()
+                            ObjectSelectPanTip(tool: model.objectSelect).padding(.horizontal, 12)
+                        }
+                    }
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                if model.result != nil && model.geometryDraft == nil {
-                    MacInspectionOverlayChip(model: model)
-                        .padding(10)
-                }
-            }
+            .overlay(alignment: .topTrailing) { inspectionChip }
             .overlay(alignment: .bottomLeading) {
                 if model.result != nil && model.geometryDraft == nil {
                     let compareLabelAtBottomLeft = (viewing.enabled && model.canComparePreview) || viewing.holdingBefore
@@ -167,6 +162,29 @@ extension EditorView {
             .accessibilityLabel(L10n.text("照片"))
             .accessibilityIdentifier("workspace.canvas")
             .accessibilityValue(model.busy ? L10n.text("正在显影…") : model.previewOutdated ? L10n.text("预览未更新") : L10n.text("预览已更新"))
+    }
+
+    private var showsPanTip: Bool { model.result != nil && model.objectSelect.showsPanTip }
+
+    @ViewBuilder private var photoInformationCard: some View {
+        if infoMode != .hidden, let photoInformation {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(photoInformation.lines(for: infoMode).enumerated()), id: \.offset) { index, line in
+                    Text(line).font(.system(size: index == 0 ? 14 : 12, weight: index == 0 ? .semibold : .regular))
+                        .lineLimit(2).truncationMode(.middle)
+                }
+            }.foregroundStyle(.white).shadow(color: .black, radius: 2, y: 1)
+                .padding(10).background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                .frame(maxWidth: 360, alignment: .leading).padding(10)
+                .allowsHitTesting(false).accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder private var inspectionChip: some View {
+        if model.result != nil && model.geometryDraft == nil {
+            MacInspectionOverlayChip(model: model)
+                .padding(10)
+        }
     }
 
     var isReferenceCompareActive: Bool {

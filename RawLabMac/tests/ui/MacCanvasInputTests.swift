@@ -145,6 +145,51 @@ import SwiftUI
         guard samples.count == targetSamplesBeforeSpace && spaceActivities > 0 && spacePans.last == CGSize(width: 30, height: 15) else {
             fatalError("Spacebar Hand pan did not override active canvas probe or deliver pan delta")
         }
+        // 鼠标中键：不用空格也能移动，别的什么都不做。
+        var panEnds = 0, activities = 0, middlePins = 0, zooms = 0
+        func middle(_ type: NSEvent.EventType, _ point: CGPoint) {
+            let event = barePointer(type, point).withMiddleButton()
+            switch type {
+            case .otherMouseDown: input.otherMouseDown(with: event)
+            case .otherMouseDragged: input.otherMouseDragged(with: event)
+            default: input.otherMouseUp(with: event)
+            }
+        }
+        for (mode, activeTarget, pins) in [("plain canvas", nil, false), ("canvas probe", target, false), ("pin mode", nil, true)] as [(String, HSLTargetCanvasInput?, Bool)] {
+            input.configure(MacCanvasInput(
+                imageRect: CGRect(x: 0, y: 0, width: 400, height: 240), target: activeTarget, pinMode: pins, isZoomed: true, canHold: true,
+                onHold: { if $0 { fatalError("A middle press showed the photo before the edits") } },
+                onPan: { spacePans.append($0) }, onPanEnd: { panEnds += 1 },
+                onSingleClickPoint: { singleClicks.append($0) }, onSpacePanActivity: { activities += 1 },
+                onMagnify: { _, _ in zooms += 1 }, onPin: { _ in middlePins += 1 }))
+            spacePans = []; panEnds = 0
+            let clicks = singleClicks.count, sampled = samples.count
+            middle(.otherMouseDown, CGPoint(x: 100, y: 100)); middle(.otherMouseUp, CGPoint(x: 100, y: 100))
+            guard spacePans.isEmpty else { fatalError("A middle click moved the photo: \(mode)") }
+            middle(.otherMouseDown, CGPoint(x: 100, y: 100))
+            guard input.isPanning, input.gestureRecognizers.allSatisfy({ !$0.isEnabled }) else { fatalError("The middle button did not take the photo: \(mode)") }
+            middle(.otherMouseDragged, CGPoint(x: 130, y: 115))
+            input.mouseDown(with: barePointer(.leftMouseDown, CGPoint(x: 200, y: 100)))
+            input.mouseDragged(with: barePointer(.leftMouseDragged, CGPoint(x: 300, y: 200)))
+            input.mouseUp(with: barePointer(.leftMouseUp, CGPoint(x: 200, y: 100)))
+            input.scrollWheel(with: NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0)!)!)
+            guard input.isPanning, spacePans == [CGSize(width: 30, height: 15)], zooms == 0 else {
+                fatalError("The left button or the wheel broke into a middle drag: \(mode)")
+            }
+            middle(.otherMouseUp, CGPoint(x: 130, y: 115))
+            guard !input.isPanning, panEnds > 0, activities > 0, singleClicks.count == clicks, samples.count == sampled, middlePins == 0 else {
+                fatalError("A middle drag did more than move the photo: \(mode)")
+            }
+        }
+        input.configure(MacCanvasInput(imageRect: CGRect(x: 0, y: 0, width: 400, height: 240), target: target, isZoomed: true, canHold: false,
+            onHold: { _ in }, onPan: { spacePans.append($0) }, onPanEnd: {}))
+        spacePans = []
+        let endsBeforeMiddle = targetEnds
+        input.mouseDown(with: barePointer(.leftMouseDown, CGPoint(x: 100, y: 100)))
+        middle(.otherMouseDown, CGPoint(x: 100, y: 100)); middle(.otherMouseDragged, CGPoint(x: 150, y: 100)); middle(.otherMouseUp, CGPoint(x: 150, y: 100))
+        input.mouseUp(with: barePointer(.leftMouseUp, CGPoint(x: 100, y: 90)))
+        guard spacePans.isEmpty, targetEnds == endsBeforeMiddle + 1 else { fatalError("The middle button broke into a left drag") }
+
         input.configure(MacCanvasInput(
             imageRect: CGRect(x: 0, y: 0, width: 400, height: 240),
             canHold: false,
@@ -307,6 +352,27 @@ import SwiftUI
                 fatalError("MacViewingKeyboard hijacked Spacebar from focused \(type(of: control))")
             }
         }
+        // 焦点在按钮上：指针在照片上、又允许时空格归照片，别处仍然归按钮。
+        input.frame = hostContainer.bounds
+        input.configure(MacCanvasInput(imageRect: CGRect(x: 220, y: 20, width: 160, height: 200), canHold: false, onHold: { _ in }, onPan: { _ in }, onPanEnd: {}))
+        let overPhoto = input.convert(CGPoint(x: 300, y: 100), to: nil), besidePhoto = input.convert(CGPoint(x: 390, y: 5), to: nil)
+        let overButton = button.convert(CGPoint(x: 40, y: 12), to: nil)
+        func space(_ event: NSEvent, at pointer: CGPoint) -> Bool {
+            kbView.routeKeyEvent(event, in: window, isAppActive: true, isTargetKeyWindow: true, modalWindow: nil, keyWindow: window,
+                                 firstResponderOverride: button, pointer: pointer) == nil
+        }
+        spaceHeldEvents = []
+        guard !space(spaceDown, at: overPhoto) else { fatalError("The space bar left a focused button without the object tool") }
+        kbView.owner?.takesSpaceFromControls = { true }
+        let repeated = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: true, keyCode: 49)!
+        guard !space(spaceDown, at: overButton), !space(spaceDown, at: besidePhoto), !space(repeated, at: overPhoto), spaceHeldEvents.isEmpty else {
+            fatalError("The space bar no longer presses a focused button away from the photo")
+        }
+        guard space(spaceDown, at: overPhoto), space(repeated, at: overButton), space(spaceUp, at: overButton), spaceHeldEvents == [true, false] else {
+            fatalError("The space bar over the photo went to the focused button")
+        }
+
         _ = window.makeFirstResponder(nil)
         guard !MacViewingKeyboard.isInteractiveControlResponder(window.firstResponder) &&
               kbView.routeKeyEvent(leftKey, in: window, isAppActive: true, isTargetKeyWindow: true, modalWindow: nil, keyWindow: window) == nil &&

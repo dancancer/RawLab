@@ -269,6 +269,7 @@ struct EditorView: View {
         .background(MacViewingKeyboard(
             canHold: canHoldBefore,
             canSpacePan: showsPhotoWorkspace && model.hasResult && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram && !showsSnapshots,
+            takesSpaceFromControls: { model.objectSelect.state.isOpen && viewport.isZoomed(fitRatio: actualToFitRatio) },
             onHold: { viewing.hold($0, allowed: canHoldBefore) },
             onSpaceHoldChanged: { held, cancelled in
                 if held {
