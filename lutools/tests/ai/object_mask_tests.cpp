@@ -969,6 +969,17 @@ void testResidentFineModel() {
         };
         CHECK(cache->run(kDev, noopFill, kNever, load, yieldWhileBusy, defaultClassify).status == SubjectRunStatus::Ok, "in-flight run finishes");
         CHECK(live == 0 && !cache->loaded(), "graph is dropped as soon as in-flight run finishes after yield");
+
+        const int loadsBefore = loads;
+        for (int i = 0; i < 2; ++i) CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "runs after the yield");
+        CHECK(loads == loadsBefore + 1 && live == 1, "a yield during a run counts for that run only");
+
+        // ONNX Runtime 的失败和中途叫停都以异常出来，同样不能再用。
+        const auto throwExec = [](FakeFineGraph&, const std::function<void(float*)>&, const std::function<bool()>&) -> ai::SubjectRun {
+            throw std::runtime_error("device removed");
+        };
+        CHECK(cache->run(kDev, noopFill, kNever, load, throwExec, defaultClassify).status == SubjectRunStatus::Failed && live == 0 && !cache->loaded(),
+              "a run that throws drops the cached network");
     }
 
     // 2. 通过 Session 端到端验证：装入次数、全部释放点、显存门槛（峰值 + 编码器 + 1 GiB）、Linux 核显（无数值）与安卓。
@@ -1107,10 +1118,11 @@ void testResidentFineModel() {
         CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.live == 1, "resident before yield");
         CHECK(requestGpuMemoryYield() && h.live == 0, "external GPU memory yield releases resident fine model");
 
-        // 重新驻留后关闭会话（close / ~Session）：释放精细模型。
+        // 重新驻留后关闭会话：和产品里一样，模型只归会话所有，会话没了它就没了。
         CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.live == 1, "resident before close");
+        h.cache.reset();
         session.reset();
-        CHECK(h.live == 0 && !h.cache->loaded(), "closing session releases resident fine model");
+        CHECK(h.live == 0, "closing session releases resident fine model");
     }
 
     // 2b. 显存余量精确门槛（走桌面端 availableBytes，liveAvailableBytes 为空）：
@@ -1194,6 +1206,22 @@ void testResidentFineModel() {
         CHECK(h.live == (room ? 1 : 0), room ? "a model that was loaded but never ran is kept" : "but not without room");
         h.whileLoading = nullptr;
         CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == (room ? 1 : 2), "the next refine uses it");
+    }
+
+    // 显存不够看照片或修边时，先请别处（如另一个窗口的常驻模型）让出来；让出来了就不必省着跑，也不降档。
+    {
+        FakeApp app;
+        app.savingBytes = 1600 * kMiB;
+        app.available = 1700 * kMiB;
+        const uint64_t token = registerGpuMemoryYieldCallback([&app] {
+            app.available = 16000 * kMiB;
+            return true;
+        });
+        auto session = app.open(picture);
+        CHECK(app.model->encodes == std::vector<bool>{false}, "reading the picture asks for memory before it saves memory");
+        app.available = 3000 * kMiB;
+        CHECK(session->refine(click, kGenerous, kNever).source == "sam2.1-small/object/1;edge=birefnet-1024", "refining asks for memory before it steps down");
+        unregisterGpuMemoryYieldCallback(token);
     }
 
     // 别的线程在装载期间来要显存：马上返回，不等装载；跑完再放。
