@@ -78,6 +78,7 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
     outReport = {};
     fieldCaches_->x3fError.clear();
     fieldCaches_->unsupportedReason = UnsupportedReason::None;
+    fieldCaches_->processingErrorDetail.clear();
     const bool raw = params.inputType == RenderInputType::Raw;
     // 自动调整总是从拍摄时白平衡出发，结果才不随调用顺序变化。
     if ((!raw && params.inputType != RenderInputType::DisplayBuffer) ||

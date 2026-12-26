@@ -11,7 +11,6 @@ ANNOTATION = re.compile(r"gpu-portability:\s*metal-only\s+\S")
 NEGATED_METAL = re.compile(r"!\s*defined\s*\(?\s*SONY2FUJI_ENABLE_METAL\b")
 
 NON_WINDOWS_SRC_DIRS = (
-    "lutools/src/backends/ai/linux/",
     "lutools/src/backends/gpu/gles/",
     "lutools/src/backends/gpu/metal/",
 )
@@ -29,6 +28,7 @@ NOT_WIN32_RE = re.compile(r"!\s*defined\s*(?:\(\s*_WIN32\s*\)|_WIN32\b)")
 NON_WIN_OS = r"(?:__APPLE__|__linux__|__ANDROID__|__unix__|TARGET_OS_IPHONE)"
 POS_NON_WIN_OS_RE = re.compile(rf"(?<!!)\bdefined\s*(?:\(\s*{NON_WIN_OS}\s*\)|{NON_WIN_OS}\b)")
 NEG_NON_WIN_OS_RE = re.compile(rf"!\s*defined\s*(?:\(\s*{NON_WIN_OS}\s*\)|{NON_WIN_OS}\b)")
+LINUX_DESKTOP_RE = re.compile(r"\(?\s*defined\s*\(?\s*__linux__\s*\)?\s*&&\s*!\s*defined\s*\(?\s*__ANDROID__\s*\)?\s*\)?")
 
 CPP_TOKEN_RE = re.compile(
     r'R"([A-Za-z0-9_]{0,16})\(.*?\)\1"'
@@ -60,6 +60,29 @@ NARROW_PATH_ARG_RE = re.compile(
     r"recipeFile|requestFile|infoFile|previewFile)\b"
     r"|\b(?:filepath_|modelDirectory_|inputPathStr)\b"
 )
+# A bare name (or name.c_str()) as the first argument of a filesystem call, path or stream.
+BARE_NAME_ARG_RE = re.compile(
+    rf"(?:{FS_CALL_HEAD_RE.pattern}|\b(?:std::filesystem|fs)::path(?:\s+\w+)?\s*[({{]"
+    r"|\bstd::(?:i|o)?fstream(?:\s+\w+)?\s*[({]|\b(?:std::filesystem|fs)::path\s+\w+\s*=)"
+    r"\s*([A-Za-z_]\w*)\s*[,;)}+]"
+)
+NOT_A_TYPE = frozenset({"return", "throw", "new", "delete", "else", "case", "co_return", "co_yield"})
+NARROW_TYPES = frozenset({"char", "std::string", "std::string_view"})
+
+
+def _narrow_name_lines(code: str) -> set[int]:
+    """Lines that hand a name to the filesystem whose nearest declaration above, in the same function, is narrow."""
+    lines = set()
+    for call in BARE_NAME_ARG_RE.finditer(code):
+        name = call.group(1)
+        above = code[code.rfind("\n}", 0, call.start()) + 1:call.start()]
+        declared = re.compile(
+            rf"\bauto\b[\s&]*\[[^\]]*\b{name}\b|([\w:]+)\s*>*(?:\s+const)?(?:\s*[*&]+\s*(?:const\s+)?|\s+){name}\b(?!\s*\()"
+        )
+        types = [m.group(1) for m in declared.finditer(above) if m.group(1) not in NOT_A_TYPE]
+        if types and types[-1] in NARROW_TYPES:
+            lines.add(code.count("\n", 0, call.start()))
+    return lines
 
 
 def _without_block_comments(text):
@@ -186,7 +209,7 @@ def _is_non_windows_cond(kind: str, rest: str) -> bool:
     if kind == "ifdef":
         return stripped in {"__APPLE__", "__linux__", "__ANDROID__", "__unix__", "TARGET_OS_IPHONE"}
     if kind in ("if", "elif"):
-        if stripped == "0":
+        if stripped == "0" or LINUX_DESKTOP_RE.fullmatch(stripped):
             return True
         clauses = stripped.split("||")
         if "_WIN32" in stripped:
@@ -224,7 +247,9 @@ def _is_windows_compiled_source(path: Path) -> bool:
 
 def windows_utf8_path_violations(text: str) -> list[tuple[int, str, str]]:
     raw_lines = text.splitlines()
-    code_lines = _strip_cpp_comments_and_literals(text).splitlines()
+    code_text = _strip_cpp_comments_and_literals(text)
+    code_lines = code_text.splitlines()
+    narrow_name_lines = _narrow_name_lines(code_text)
     stack: list[dict[str, bool]] = []
     findings: list[tuple[int, str, str]] = []
 
@@ -259,6 +284,9 @@ def windows_utf8_path_violations(text: str) -> list[tuple[int, str, str]]:
             continue
         if NARROW_FOPEN_RE.search(code):
             findings.append((number, "narrow-fopen", snippet))
+            continue
+        if index in narrow_name_lines:
+            findings.append((number, "narrow-fs-arg", snippet))
             continue
         for head_re in (FS_CALL_HEAD_RE, FS_PATH_HEAD_RE, FSTREAM_HEAD_RE):
             flagged = False
@@ -303,6 +331,9 @@ class WindowsUtf8PathGuardTests(unittest.TestCase):
             "std::ifstream in(filepath_, std::ios::binary);\n": "narrow-fs-arg",
             "bool ok = std::filesystem::exists(p.u8string(), ec);\n": "narrow-fs-arg",
             "// win-utf8-path: allow\nconst auto s = p.string();\n": "path-narrow-string",
+            "void f(const char* path) {\n    std::ifstream input(path);\n}\n": "narrow-fs-arg",
+            "void f(const std::string& u8) {\n    file_size(u8);\n    std::filesystem::path p(\n        u8);\n}\n": "narrow-fs-arg",
+            "void f(std::string_view name) {\n    std::filesystem::path p = name;\n}\n": "narrow-fs-arg",
         }
         for snippet, expected_kind in bad_cases.items():
             with self.subTest(snippet=snippet):
@@ -320,10 +351,26 @@ class WindowsUtf8PathGuardTests(unittest.TestCase):
             "// win-utf8-path: allow ASCII-only temp stem\nconst auto s = p.string();\n",
             "const auto s = p.string(); // win-utf8-path: allow ASCII-only enum key\n",
             'const char* doc = "entry.path().string() std::fopen(x)";\n',
+            "void f(const std::filesystem::path& path) {\n    std::ifstream in(path);\n}\n",
+            "void f(const std::string& path) {\n    use(path);\n}\nvoid g() {\n    std::ifstream in(path);\n}\n",
+            "void log(const std::string& path);\nvoid f() {\n    for (const auto& path : all()) std::filesystem::remove(path);\n}\n",
+            "std::filesystem::path cacheDir(const std::string& root);\n",
+            "#if defined(__linux__) && !defined(__ANDROID__)\nconst auto s = p.string();\n#endif\n",
         )
         for snippet in good_cases:
             with self.subTest(snippet=snippet):
                 self.assertEqual(windows_utf8_path_violations(snippet), [])
+
+    def test_repaired_calls_are_flagged_when_put_back(self) -> None:
+        self.assertTrue(_is_windows_compiled_source(LUTOOLS_SRC / "backends/ai/linux/linux_ai_device_policy.cpp"))
+        for file, fixed, broken in (
+            ("base/gpu_memory_budget.cpp", "input(std::filesystem::u8path(path))", "input(path)"),
+            ("pipeline/sdr/pipeline_helpers.cpp", "file_size(fsPath, ec)", "file_size(utf8Path, ec)"),
+        ):
+            with self.subTest(file=file):
+                text = (LUTOOLS_SRC / file).read_text(encoding="utf-8")
+                self.assertIn(fixed, text)
+                self.assertEqual(len(windows_utf8_path_violations(text.replace(fixed, broken))), 1)
 
 
 if __name__ == "__main__":
