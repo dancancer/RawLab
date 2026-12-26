@@ -230,6 +230,8 @@
 "从侧栏移除此目录" = "Remove Folder from Sidebar";
 "从列表移除" = "Remove from list";
 "从原图开始" = "Start Fresh";
+"从松鸦选的 %@ 张" = "Selected in Pinejay (%@)";
+"从松鸦选的照片" = "Selected in Pinejay";
 "从照片库选择" = "Choose from photo library";
 "令牌将存放在 macOS 钥匙串，密码不落盘。" = "The access token is stored in the macOS Keychain; your password is never saved.";
 "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。" = "Your token has expired or been revoked. Re-enter your password to reconnect; local edits cached on this Mac are preserved.";
@@ -1027,6 +1029,7 @@
 "最终导出：%@ 张" = "Final export · Photos: %@";
 "最近使用" = "Recent";
 "最近由 Agent 调整" = "Recent Agent Edit";
+"有 %@ 张照片打不开，请检查照片和所在文件夹。" = "Couldn’t open %@ photos. Check the photos and their folders.";
 "有可用更新" = "Update available";
 "有多个匹配镜头，请手动选择" = "Multiple Lens Matches; Choose Manually";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "The model archive was not found on the server (HTTP 404). Try again later or update the app.";
@@ -1074,6 +1077,7 @@
 "松鸦访问密码" = "Pinejay password";
 "松鸦返回了无法识别的数据。" = "Pinejay returned an unrecognized response.";
 "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。" = "Blocked a cross-origin or HTTPS-downgrade redirect from Pinejay to protect your access token.";
+"松鸦链接无效，请重新选择照片。" = "Invalid Pinejay link. Select the photos again.";
 "极简禅意 · 日系街拍" = "Minimalist Zen · Japanese street photography";
 "极致细节" = "Ultra Detail";
 "极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Ultra Detail applies to Bayer RAW (slower with finer detail); other formats automatically use the Fast model.";
@@ -1650,6 +1654,7 @@
 "还有修改未同步" = "Unsynced Edits Remaining";
 "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。" = "This folder is currently offline. Thumbnails remain visible, but original files cannot be downloaded for editing.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
+"这些照片来自另一个松鸦，请先到设置里连接。" = "These photos are from another Pinejay library. Connect to it in Settings first.";
 "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "This edit contains data unrecognized by this version and was opened read-only so the original record is not overwritten.";
 "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "This edit was created by a newer version of RawLab with required features not supported here, and was opened read-only.";
 "这份自动修图里有这个版本的 RawLab 不支持的内容，没法接着修，照片保持原样。" = "This auto edit contains something this version of RawLab doesn’t support, so it can’t be continued. The photo is unchanged.";

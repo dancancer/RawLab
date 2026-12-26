@@ -66,6 +66,7 @@ final class PinejayLibraryController {
     var restoringRemoteSnapshot = false
     var remoteSnapshotsError: String?
 
+    var linkedPhotos: [PinejayPhotoItem] = []
     var todo = PinejayTodoState()
     var autoRecipePrompt: PinejayAutoRecipePrompt?
     @ObservationIgnored var declinedAutoRecipes: Set<String> = []
@@ -417,7 +418,7 @@ final class PinejayLibraryController {
                 connectionError = L10n.text("请输入松鸦密码。")
                 return false
             }
-            let deviceName = Host.current().localizedName ?? "RawLab Mac"
+            let deviceName = "RawLab Mac" + (Host.current().localizedName.map { " · " + $0 } ?? "")
             let token = try await client.loginDevice(baseURL: baseURL, password: password, deviceName: deviceName)
             let library = try await client.fetchLibrary(baseURL: baseURL, token: token)
             let previousLibraryID = connection.libraryID
@@ -541,7 +542,7 @@ final class PinejayLibraryController {
             case .trips:
                 if let trip = activeTrip { await openTrip(trip) }
                 else { await loadCategory(.trips) }
-            case .starred, .todo:
+            case .starred, .todo, .linked:
                 await loadCategory(category)
             }
             await refreshCacheStats()
@@ -595,6 +596,8 @@ final class PinejayLibraryController {
                 } else {
                     activeTrip = nil; clearPhotosFeed()
                 }
+            case .linked:
+                showLinkedPhotos()
             case .starred:
                 loadingNav = false
                 await loadPhotosFeed(query: [URLQueryItem(name: "starred", value: "true")])
@@ -749,6 +752,16 @@ final class PinejayLibraryController {
         return fetched
     }
 
+    func showLinkedPhotos() {
+        navGeneration = UUID()
+        loadingNav = false
+        navError = nil
+        category = .linked
+        clearPhotosFeed()
+        photos = linkedPhotos
+        totalPhotos = photos.count
+    }
+
     private func clearPhotosFeed() {
         feedGeneration = UUID(); currentFeedQuery = []
         photos = []; totalPhotos = nil; nextCursor = nil
@@ -762,7 +775,8 @@ final class PinejayLibraryController {
         loadingNav = false; navError = nil; openError = nil
         pendingPreviousPrompt = nil; autoRecipePrompt = nil; noticeBanner = nil; remoteSnapshots = []
         todo = PinejayTodoState()
-        if category == .todo { category = .folders }
+        linkedPhotos = []
+        if category == .todo || category == .linked { category = .folders }
         clearPhotosFeed()
     }
 }

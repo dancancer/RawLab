@@ -227,6 +227,18 @@ struct PinejaySidebarView: View {
     private var connectedBody: some View {
         GeometryReader { area in
             VStack(spacing: 0) {
+                if pinejay.linkedPhotos.count > 1 {
+                    Button { pinejay.selectCategory(.linked) } label: {
+                        Label(L10n.format("从松鸦选的 %@ 张", String(pinejay.linkedPhotos.count)), systemImage: "photo.stack")
+                            .font(.system(size: 12, weight: pinejay.category == .linked ? .semibold : .regular))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pinejay.linked")
+                    Divider()
+                }
                 if let album = pinejay.todo.album {
                     PinejayTodoRow(pinejay: pinejay, album: album)
                     Divider()
@@ -309,7 +321,7 @@ struct PinejaySidebarView: View {
             case .folders: foldersList
             case .albums: albumsList
             case .trips: tripsList
-            case .starred, .todo: EmptyView()
+            case .starred, .todo, .linked: EmptyView()
             }
         }
     }
@@ -582,8 +594,8 @@ struct PinejaySidebarView: View {
             return pinejay.activeTrip?.title ?? L10n.text("请选择旅行")
         case .starred:
             return L10n.text("星标照片")
-        case .todo:
-            return PinejayBrowseCategory.todo.title
+        case .todo, .linked:
+            return pinejay.category.title
         }
     }
 

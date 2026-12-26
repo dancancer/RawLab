@@ -230,6 +230,8 @@
 "从侧栏移除此目录" = "Retirer ce dossier de la barre latérale";
 "从列表移除" = "Supprimer de la liste";
 "从原图开始" = "Repartir de l'original";
+"从松鸦选的 %@ 张" = "Sélection dans Pinejay (%@)";
+"从松鸦选的照片" = "Sélection dans Pinejay";
 "从照片库选择" = "Choisir dans la photothèque";
 "令牌将存放在 macOS 钥匙串，密码不落盘。" = "Le jeton d'accès est enregistré dans le trousseau macOS ; le mot de passe n'est jamais stocké.";
 "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。" = "Votre jeton a expiré ou été révoqué. Saisissez à nouveau le mot de passe pour vous reconnecter ; les modifications locales sur ce Mac sont conservées.";
@@ -1027,6 +1029,7 @@
 "最终导出：%@ 张" = "Export final · Photos : %@";
 "最近使用" = "Récents";
 "最近由 Agent 调整" = "Modification récente de l'agent";
+"有 %@ 张照片打不开，请检查照片和所在文件夹。" = "Impossible d’ouvrir %@ photos. Vérifiez les photos et leurs dossiers.";
 "有可用更新" = "Mise à jour disponible";
 "有多个匹配镜头，请手动选择" = "Plusieurs objectifs correspondent ; choisissez manuellement";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "Le fichier du modèle est introuvable sur le serveur (HTTP 404). Réessayez plus tard ou mettez à jour l’app.";
@@ -1074,6 +1077,7 @@
 "松鸦访问密码" = "Mot de passe Pinejay";
 "松鸦返回了无法识别的数据。" = "Pinejay a renvoyé des données non reconnues.";
 "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。" = "Redirection inter-origines ou rétrogradation HTTP bloquée pour protéger votre jeton d'accès.";
+"松鸦链接无效，请重新选择照片。" = "Lien Pinejay non valide. Sélectionnez à nouveau les photos.";
 "极简禅意 · 日系街拍" = "Zen minimaliste · photo de rue japonaise";
 "极致细节" = "Détails extrêmes";
 "极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Détails extrêmes s'applique aux RAW Bayer (plus lent, plus fin) ; les autres formats utilisent automatiquement le modèle rapide.";
@@ -1650,6 +1654,7 @@
 "还有修改未同步" = "Modifications non synchronisées";
 "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。" = "Ce dossier est actuellement hors ligne. Les vignettes restent visibles, mais les originaux ne peuvent pas être téléchargés pour édition.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.";
+"这些照片来自另一个松鸦，请先到设置里连接。" = "Ces photos viennent d’une autre photothèque Pinejay. Connectez-la d’abord dans les réglages.";
 "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "Cette modification contient des données non reconnues par cette version et a été ouverte en lecture seule afin de ne pas écraser l'enregistrement d'origine.";
 "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "Cette modification provient d'une version plus récente de RawLab utilisant des fonctions requises non prises en charge ici et a été ouverte en lecture seule.";
 "这份自动修图里有这个版本的 RawLab 不支持的内容，没法接着修，照片保持原样。" = "Cette retouche automatique contient un élément que cette version de RawLab ne prend pas en charge. Impossible de la continuer, la photo reste inchangée.";

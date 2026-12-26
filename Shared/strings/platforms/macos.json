@@ -1008,6 +1008,16 @@
       "formats": [],
       "source": "从原图开始"
     },
+    "从松鸦选的 %@ 张": {
+      "formats": [
+        "%@"
+      ],
+      "source": "从松鸦选的 {0} 张"
+    },
+    "从松鸦选的照片": {
+      "formats": [],
+      "source": "从松鸦选的照片"
+    },
     "从照片库选择": {
       "formats": [],
       "source": "从照片库选择"
@@ -4343,6 +4353,12 @@
       "formats": [],
       "source": "最近由 Agent 调整"
     },
+    "有 %@ 张照片打不开，请检查照片和所在文件夹。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "有 {0} 张照片打不开，请检查照片和所在文件夹。"
+    },
     "有可用更新": {
       "formats": [],
       "source": "有可用更新"
@@ -4535,6 +4551,10 @@
     "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。": {
       "formats": [],
       "source": "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。"
+    },
+    "松鸦链接无效，请重新选择照片。": {
+      "formats": [],
+      "source": "松鸦链接无效，请重新选择照片。"
     },
     "极简禅意 · 日系街拍": {
       "formats": [],
@@ -6910,6 +6930,10 @@
       "formats": [],
       "source": "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。"
     },
+    "这些照片来自另一个松鸦，请先到设置里连接。": {
+      "formats": [],
+      "source": "这些照片来自另一个松鸦，请先到设置里连接。"
+    },
     "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。": {
       "formats": [],
       "source": "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。"
@@ -8197,6 +8221,22 @@
       "ja": "原本から始める",
       "zh-Hans": "从原图开始"
     },
+    "从松鸦选的 {0} 张": {
+      "de": "In Pinejay ausgewählt ({0})",
+      "en": "Selected in Pinejay ({0})",
+      "es": "Selección de Pinejay ({0})",
+      "fr": "Sélection dans Pinejay ({0})",
+      "ja": "Pinejay で選択した {0} 枚",
+      "zh-Hans": "从松鸦选的 {0} 张"
+    },
+    "从松鸦选的照片": {
+      "de": "In Pinejay ausgewählt",
+      "en": "Selected in Pinejay",
+      "es": "Selección de Pinejay",
+      "fr": "Sélection dans Pinejay",
+      "ja": "Pinejay で選択した写真",
+      "zh-Hans": "从松鸦选的照片"
+    },
     "令牌将存放在 macOS 钥匙串，密码不落盘。": {
       "de": "Das Zugriffstoken wird im macOS-Schlüsselbund gespeichert; das Passwort wird nicht abgelegt.",
       "en": "The access token is stored in the macOS Keychain; your password is never saved.",
@@ -9477,6 +9517,14 @@
       "ja": "書き出し対象：{0}枚",
       "zh-Hans": "最终导出：{0} 张"
     },
+    "有 {0} 张照片打不开，请检查照片和所在文件夹。": {
+      "de": "{0} Fotos konnten nicht geöffnet werden. Prüfe die Fotos und ihre Ordner.",
+      "en": "Couldn’t open {0} photos. Check the photos and their folders.",
+      "es": "No se pudieron abrir {0} fotos. Comprueba las fotos y sus carpetas.",
+      "fr": "Impossible d’ouvrir {0} photos. Vérifiez les photos et leurs dossiers.",
+      "ja": "{0} 枚の写真を開けません。写真とフォルダを確認してください。",
+      "zh-Hans": "有 {0} 张照片打不开，请检查照片和所在文件夹。"
+    },
     "服务地址": {
       "de": "Serveradresse",
       "en": "Server URL",
@@ -9660,6 +9708,14 @@
       "fr": "Redirection inter-origines ou rétrogradation HTTP bloquée pour protéger votre jeton d'accès.",
       "ja": "アクセストークン保護のため、別オリジンまたは HTTP へのダウングレードリダイレクトをブロックしました。",
       "zh-Hans": "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。"
+    },
+    "松鸦链接无效，请重新选择照片。": {
+      "de": "Ungültiger Pinejay-Link. Wähle die Fotos erneut aus.",
+      "en": "Invalid Pinejay link. Select the photos again.",
+      "es": "Enlace de Pinejay no válido. Vuelve a seleccionar las fotos.",
+      "fr": "Lien Pinejay non valide. Sélectionnez à nouveau les photos.",
+      "ja": "Pinejay のリンクが無効です。写真を選び直してください。",
+      "zh-Hans": "松鸦链接无效，请重新选择照片。"
     },
     "校正后裁去空白边缘": {
       "de": "Leere Ränder nach der Korrektur beschneiden",
@@ -10636,6 +10692,14 @@
       "fr": "Ce dossier est actuellement hors ligne. Les vignettes restent visibles, mais les originaux ne peuvent pas être téléchargés pour édition.",
       "ja": "このフォルダは現在オフラインです。サムネイルは閲覧できますが、編集用の原本はダウンロードできません。",
       "zh-Hans": "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。"
+    },
+    "这些照片来自另一个松鸦，请先到设置里连接。": {
+      "de": "Diese Fotos stammen aus einer anderen Pinejay-Mediathek. Verbinde sie zuerst in den Einstellungen.",
+      "en": "These photos are from another Pinejay library. Connect to it in Settings first.",
+      "es": "Estas fotos pertenecen a otra fototeca de Pinejay. Conéctala primero en Ajustes.",
+      "fr": "Ces photos viennent d’une autre photothèque Pinejay. Connectez-la d’abord dans les réglages.",
+      "ja": "別の Pinejay ライブラリの写真です。先に設定で接続してください。",
+      "zh-Hans": "这些照片来自另一个松鸦，请先到设置里连接。"
     },
     "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。": {
       "de": "Diese Bearbeitung enthält von dieser Version nicht erkannte Daten und wurde schreibgeschützt geöffnet, damit der Originaldatensatz nicht überschrieben wird.",

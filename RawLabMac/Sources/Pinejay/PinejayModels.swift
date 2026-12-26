@@ -380,6 +380,8 @@ struct PinejayPhotoDetail: Equatable, Sendable {
     var render: PinejayPhotoRender?
     /// 旧版松鸦的详情里没有 `render` 这一项，也收不了成品图。
     var supportsRender = false
+    var thumbnail: String?
+    var isVideo = false
 
     /// 按既定优先级挑选编辑文件：已有编辑记录的文件优先，其次 RAW，再次 JPEG，最后回落 primary/首项。
     func preferredFile() -> PinejayPhotoFile? {
@@ -411,7 +413,9 @@ struct PinejayPhotoDetail: Equatable, Sendable {
 
 extension PinejayPhotoDetail: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case id, available, files, edits, render
+        case id, available, files, edits, render, video
+        case smallURL = "small_url"
+        case thumbURL = "thumb_url"
     }
 
     init(from decoder: Decoder) throws {
@@ -422,6 +426,8 @@ extension PinejayPhotoDetail: Decodable {
         edits = try c.decode([PinejayPhotoEditSummary].self, forKey: .edits)
         render = try c.decodeIfPresent(PinejayPhotoRender.self, forKey: .render)
         supportsRender = c.contains(.render)
+        thumbnail = try c.decodeIfPresent(String.self, forKey: .smallURL) ?? c.decodeIfPresent(String.self, forKey: .thumbURL)
+        isVideo = c.contains(.video) && (try? c.decodeNil(forKey: .video)) == false
     }
 }
 
@@ -474,11 +480,12 @@ enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
     case trips
     case starred
     case todo
+    case linked
 
     /// 分类栏里的几项；待修在最上方单独一行。
     static let allCases: [PinejayBrowseCategory] = [.folders, .albums, .trips, .starred]
 
-    var hasNavigation: Bool { self != .starred && self != .todo }
+    var hasNavigation: Bool { self != .starred && self != .todo && self != .linked }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -487,6 +494,7 @@ enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
         case .trips: return L10n.text("旅行")
         case .starred: return L10n.text("星标")
         case .todo: return L10n.text("待修")
+        case .linked: return L10n.text("从松鸦选的照片")
         }
     }
 }
