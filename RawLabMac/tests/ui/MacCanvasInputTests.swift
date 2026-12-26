@@ -252,14 +252,17 @@ import SwiftUI
             override var acceptsFirstResponder: Bool { true }
         }
         var zoomInCount = 0
-        var spaceHeldEvents: [Bool] = []
+        var spaceHeldEvents: [Bool] = [], spaceTaps: [Bool] = []
         var arrowForwardedCount = 0
         let kbView = MacViewingKeyboard.KeyboardView()
         kbView.owner = MacViewingKeyboard(
             canHold: true,
             canSpacePan: true,
             onHold: { _ in },
-            onSpaceHoldChanged: { held, _ in spaceHeldEvents.append(held) },
+            onSpaceHoldChanged: { held, cancelled in
+                spaceHeldEvents.append(held)
+                if !held { spaceTaps.append(!cancelled) }
+            },
             onInformation: {},
             onZoomIn: { zoomInCount += 1; return true },
             onEscape: { false },
@@ -371,6 +374,13 @@ import SwiftUI
         }
         guard space(spaceDown, at: overPhoto), space(repeated, at: overButton), space(spaceUp, at: overButton), spaceHeldEvents == [true, false] else {
             fatalError("The space bar over the photo went to the focused button")
+        }
+        // 单独敲一下空格会切换缩放；中键正按着移动照片时不算。
+        middle(.otherMouseDown, CGPoint(x: 300, y: 100))
+        guard space(spaceDown, at: overPhoto), space(spaceUp, at: overPhoto) else { fatalError("The space bar was not taken during a middle drag") }
+        middle(.otherMouseUp, CGPoint(x: 300, y: 100))
+        guard space(spaceDown, at: overPhoto), space(spaceUp, at: overPhoto), spaceTaps.suffix(3) == [true, false, true] else {
+            fatalError("Only a tap on the space bar without the middle button may change the zoom: \(spaceTaps)")
         }
 
         _ = window.makeFirstResponder(nil)

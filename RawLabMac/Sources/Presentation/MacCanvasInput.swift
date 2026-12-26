@@ -510,6 +510,11 @@ struct MacViewingKeyboard: NSViewRepresentable {
         return canvas.photoRect.contains(view.convert(pointInWindow, from: nil))
     }
 
+    static func isMiddlePanning(in view: NSView?) -> Bool {
+        guard let view else { return false }
+        return (view as? MacPanCanvasView)?.isMiddlePanning == true || view.subviews.contains { isMiddlePanning(in: $0) }
+    }
+
     static func hasActiveModalOrPopover(
         in window: NSWindow?,
         modalWindow: NSWindow? = NSApp?.modalWindow,
@@ -559,7 +564,8 @@ struct MacViewingKeyboard: NSViewRepresentable {
                 }
                 if event.keyCode == 49 && spaceKeyDown {
                     spaceKeyDown = false
-                    owner.onSpaceHoldChanged?(false, false)
+                    // 中键正按着移动照片时，空格不算单独敲了一下。
+                    owner.onSpaceHoldChanged?(false, MacViewingKeyboard.isMiddlePanning(in: targetWindow?.contentView))
                     return nil
                 }
                 return event
