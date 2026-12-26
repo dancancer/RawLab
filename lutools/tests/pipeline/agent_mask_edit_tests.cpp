@@ -1,5 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_agent_mask_edit.h"
 
+#include "domain/effects/raster_mask_codec.h"
 #include "tests/test_harness.h"
 
 #define CHECK RAWLAB_CHECK
@@ -181,6 +182,12 @@ void testCAbiAndAbuseInputs() {
     const CallResult nullEdit = callMaskEdit("{\"layers\":[]}", nullptr);
     CHECK(nullEdit.status == SONY2FUJI_STATUS_OK && nullEdit.reason == SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "null edit_json malformed");
 
+    for (const char* unreadable : {"nonsense", "{}", "[]", "{\"layers\":null}"}) {
+        const CallResult r = callMaskEdit(unreadable, "[{\"kind\":\"linear\"}]");
+        CHECK(r.status == SONY2FUJI_STATUS_OK && r.reason == SONY2FUJI_AGENT_MASK_EDIT_MALFORMED && r.masksJson.empty(),
+              std::string("unreadable stored masks are a refusal: ") + unreadable);
+    }
+
     // 100000 层嵌套 JSON 必须在递归解析前被拦截，不崩溃。
     const std::string deep100k = std::string(100000, '[') + std::string(100000, ']');
     const CallResult deepRes = callMaskEdit("{\"layers\":[]}", deep100k.c_str());
@@ -213,6 +220,39 @@ void testCAbiAndAbuseInputs() {
     CHECK(hugeAmt.reason == SONY2FUJI_AGENT_MASK_EDIT_OK && hugeAmt.detail.find("amount") != std::string::npos, "40-digit amount clamps to 100");
 }
 
+Json maskLayer(const std::string& id, const std::string& kind, const char* shapeKey, Json shape) {
+    return Json{{"id", id}, {"name", id}, {"enabled", true}, {"inverted", false}, {"amount", 100.0},
+                {"components", Json::array({Json{{"id", id + "-c1"}, {"kind", kind}, {"op", "add"}, {"enabled", true},
+                                                 {"inverted", false}, {"opacity", 100.0}, {shapeKey, std::move(shape)}}})},
+                {"adjustments", Json::object()}};
+}
+
+// 画笔点数和图像像素的上限是整张照片合计的；单个图层都没超，加起来超了也要拒绝。
+void testLimitsCountAllLayers() {
+    const auto brushLayer = [](const std::string& id, size_t strokes) {
+        const Json stroke{{"radius", 0.05}, {"feather", 50.0}, {"flow", 100.0}, {"density", 100.0}, {"auto_mask", false},
+                          {"erase", false}, {"points", Json(512, Json{{"x", 0.5}, {"y", 0.5}})}};
+        return maskLayer(id, "brush", "brush", Json{{"strokes", Json(strokes, stroke)}});
+    };
+    const std::string halfPainted = Json{{"layers", Json::array({brushLayer("a", 32)})}}.dump();
+    const CallResult full = callMaskEdit(halfPainted.c_str(), Json::array({brushLayer("b", 32)}).dump().c_str());
+    CHECK(full.reason == SONY2FUJI_AGENT_MASK_EDIT_OK && full.added == 1u, "32768 points in two layers accepted: " + full.detail);
+    const char* onePoint = R"([{"id":"c","brush":{"strokes":[{"points":[{"x":0.5,"y":0.5}]}]}}])";
+    CHECK(callMaskEdit(full.masksJson.c_str(), onePoint).reason == SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "one more point refused");
+
+    const std::vector<uint8_t> pixels(2048u * 2048u, 255u);
+    std::string data;
+    REQUIRE(sony2fuji::encodeRasterMask(pixels.data(), 2048u, 2048u, 2048u, data) == sony2fuji::RasterMaskEncodeStatus::Ok, "encode image");
+    const auto imageLayer = [&](const std::string& id) {
+        return maskLayer(id, "raster", "raster", Json{{"width", 2048}, {"height", 2048}, {"encoding", "zlib-r8"}, {"data", data}});
+    };
+    const std::string oneImage = Json{{"layers", Json::array({imageLayer("a")})}}.dump();
+    const CallResult twoImages = callMaskEdit(oneImage.c_str(), Json::array({imageLayer("b")}).dump().c_str());
+    CHECK(twoImages.reason == SONY2FUJI_AGENT_MASK_EDIT_OK && twoImages.added == 1u, "two largest images accepted: " + twoImages.detail);
+    CHECK(callMaskEdit(twoImages.masksJson.c_str(), Json::array({imageLayer("c")}).dump().c_str()).reason ==
+              SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "a third one refused");
+}
+
 void testRandomSeriesInvariants() {
     const std::string path = std::string(SHARED_FIXTURE_DIR) + "/agent-mask-edits-v1.json";
     std::ifstream ifs(path);
@@ -220,6 +260,7 @@ void testRandomSeriesInvariants() {
     ifs >> doc;
     Json state = doc.at("stored_presets").at("all");
     // 注入未来版本未知字段，验证未点名图层和组件按原样 JSON 值透传。
+    state["future_stack_meta"] = "keep-me-too";
     state["layers"][0]["future_layer_meta"] = Json{{"tag", "keep-me"}, {"rev", 42}};
     state["layers"][1]["components"][0]["future_comp_meta"] = Json::array({1, "opaque", true});
 
@@ -356,6 +397,7 @@ int main() {
     try {
         testFixtureTable();
         testCAbiAndAbuseInputs();
+        testLimitsCountAllLayers();
         testRandomSeriesInvariants();
     } catch (const std::exception& e) {
         std::cerr << "agent_mask_edit_tests aborted: " << e.what() << '\n';
