@@ -5,6 +5,11 @@ function Invoke-CheckProcess {
     function Quote-Argument([string]$Value) {
         '"'+[regex]::Replace([regex]::Replace($Value,'(\\*)"','$1$1\"'),'(\\+)$','$1$1')+'"'
     }
+    function Stop-ProcessTree([int]$Id) {
+        # 子进程一结束，父进程可能先自行退出，taskkill 就会报错；是否真的停下由调用处判断。
+        $ErrorActionPreference='Continue'
+        & taskkill.exe /PID $Id /T /F 2>&1
+    }
     $command=(Get-Command $Executable -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
     $info=New-Object Diagnostics.ProcessStartInfo
     $info.FileName=$command
@@ -42,7 +47,7 @@ function Invoke-CheckProcess {
             }
             if(!$process.HasExited -and $watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
                 $timedOut=$true;Record "TIMEOUT after ${TimeoutSeconds}s; terminating owned process tree pid=$($process.Id)"
-                & taskkill.exe /PID $process.Id /T /F 2>&1 | ForEach-Object {Record "$_"}
+                Stop-ProcessTree $process.Id | ForEach-Object {Record "$_"}
                 if(!$process.WaitForExit(5000)){throw "Cannot stop timed-out check $Name (pid=$($process.Id))"}
             }
             if($process.HasExited) {
@@ -56,7 +61,7 @@ function Invoke-CheckProcess {
         return [pscustomobject]@{exitCode=$code;timedOut=$timedOut;durationSeconds=[Math]::Round($watch.Elapsed.TotalSeconds,2);pid=$process.Id;stdout=$stdout.ToArray()}
     }
     finally {
-        if($started -and !$process.HasExited){& taskkill.exe /PID $process.Id /T /F 2>&1 | Out-Null}
+        if($started -and !$process.HasExited){Stop-ProcessTree $process.Id | Out-Null}
         $writer.Dispose();$process.Dispose()
     }
 }
