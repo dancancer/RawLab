@@ -225,7 +225,40 @@ struct IOSObjectSelectControlsTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         let oneLineHeight = panelHost.sizeThatFits(in: CGSize(width: 320, height: 500)).height
         check(abs(twoLineHeight - oneLineHeight) < 1.0 && twoLineHeight >= 90,
-              "fixed 2-line hint height prevents panel height jump (\(twoLineHeight) vs \(oneLineHeight))")
+              "fixed drawing-hint height prevents panel height jump (\(twoLineHeight) vs \(oneLineHeight))")
+
+        // B9: German at narrow width + XXXL Dynamic Type must wrap without clipping to 2 lines, stay equal across drawing hints,
+        // and allow side panel (.lineLimit(2...)) and modelMissing to expand freely without inflating drawing steps.
+        let deDrawHost = UIHostingController(
+            rootView: IOSObjectSelectWorkspaceView(coordinator: coord, expensiveNetworkOverride: false, isSidePanel: false)
+                .environment(\.locale, Locale(identifier: "de"))
+                .environment(\.dynamicTypeSize, .xxxLarge)
+                .frame(width: 280)
+        )
+        window.rootViewController = deDrawHost
+        deDrawHost.view.frame = CGRect(x: 0, y: 0, width: 280, height: 400)
+        deDrawHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deFindingH = deDrawHost.sizeThatFits(in: CGSize(width: 280, height: 600)).height
+        coord.objectSelect.slow = false
+        deDrawHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deCorrectH = deDrawHost.sizeThatFits(in: CGSize(width: 280, height: 600)).height
+        check(abs(deFindingH - deCorrectH) < 1.0 && deFindingH > 120,
+              "B9: upright German XXXL keeps constant height across drawing hints without 2-line truncation (\(deFindingH) vs \(deCorrectH))")
+
+        let deSideHost = UIHostingController(
+            rootView: IOSObjectSelectWorkspaceView(coordinator: coord, expensiveNetworkOverride: false, isSidePanel: true)
+                .environment(\.locale, Locale(identifier: "de"))
+                .environment(\.dynamicTypeSize, .xxxLarge)
+                .frame(width: 240)
+        )
+        window.rootViewController = deSideHost
+        deSideHost.view.frame = CGRect(x: 0, y: 0, width: 240, height: 400)
+        deSideHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deSideH = deSideHost.sizeThatFits(in: CGSize(width: 240, height: 600)).height
+        check(deSideH > 100, "B9: side panel wraps German XXXL with .lineLimit(2...) (\(deSideH))")
 
         // 3. Metered network prompt in workspace view + Settings model card layout.
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ui-model-\(UUID().uuidString)", isDirectory: true)

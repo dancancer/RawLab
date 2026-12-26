@@ -208,6 +208,7 @@ extension ContentView {
                         )
                         ScrollView(.vertical) {
                             adjustmentPanel
+                                .environment(\.editorUsesSidePanel, side)
                                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { parameterContentHeight = $0 }
                         }
                         .id("\(currentWorkspaceTool.stableID).\(coordinator.geometryPerspective).\(coordinator.geometryRotation).\(viewModel.quickPresetsVisible)")

@@ -76,14 +76,35 @@ final class IOSExpensiveNetworkMonitor {
     }
 }
 
-/// 「选择物体」打开时替换整个局部蒙版面板与底部 X/✓ 栏：两行固定高度提示 + 一排 >=44pt 操作按钮。
+private struct EditorUsesSidePanelKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var editorUsesSidePanel: Bool {
+        get { self[EditorUsesSidePanelKey.self] }
+        set { self[EditorUsesSidePanelKey.self] = newValue }
+    }
+}
+
+/// 「选择物体」打开时替换整个局部蒙版面板与底部 X/✓ 栏：绘制步骤等高防抖提示 + 一排 >=44pt 操作按钮。
 struct IOSObjectSelectWorkspaceView: View {
+    private static let drawingHints: [ObjectSelectState.Hint] = [
+        .preparing, .draw, .finding, .correct, .stillWrong, .refining
+    ]
+
     @Environment(\.locale) private var localizationLocale
+    @Environment(\.editorUsesSidePanel) private var environmentSidePanel
     let coordinator: EditorCoordinator
     var expensiveNetworkOverride: Bool? = nil
+    var isSidePanel: Bool? = nil
     @State private var networkMonitor = IOSExpensiveNetworkMonitor()
 
     private var tool: ObjectSelectTool { coordinator.objectSelect }
+
+    private var effectiveSidePanel: Bool {
+        isSidePanel ?? environmentSidePanel
+    }
 
     private var isExpensiveNetwork: Bool {
         expensiveNetworkOverride ?? networkMonitor.isExpensive
@@ -92,20 +113,7 @@ struct IOSObjectSelectWorkspaceView: View {
     var body: some View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if isWorking {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Text(hintText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("localMask.selectObject.hint")
-            }
-            // 固定两行提示高度，避免单行与双行切换时画布在手指下跳动。
-            .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
+            hintRow
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { actionButtons }
@@ -138,6 +146,62 @@ struct IOSObjectSelectWorkspaceView: View {
             return L10n.text("当前网络可能按流量计费。")
         }
         return tool.hint?.text(modelState: tool.modelState) ?? ""
+    }
+
+    @ViewBuilder
+    private var hintRow: some View {
+        if effectiveSidePanel {
+            // 侧栏（iPad、横屏手机）高度不影响照片位置：至少两行，不截断。
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if isWorking { ProgressView().controlSize(.small) }
+                Text(hintText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2...)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("localMask.selectObject.hint")
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        } else if tool.hint == .modelMissing {
+            // 缺模型/下载/错误提示不设行数上限，避免“84 MB”与报错被截断。
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if isWorking { ProgressView().controlSize(.small) }
+                Text(hintText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("localMask.selectObject.hint")
+            }
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
+        } else {
+            // 竖屏手机绘制阶段按各绘制提示中最长一条定高（不含下载/报错文案），防止画布在手指下跳动且不截断。
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(Self.drawingHints.enumerated()), id: \.offset) { _, sample in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if sample == .preparing || sample == .finding || sample == .refining {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(sample.text(modelState: .unavailable))
+                            .font(.caption)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .hidden()
+                    .accessibilityHidden(true)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if isWorking { ProgressView().controlSize(.small) }
+                    Text(hintText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("localMask.selectObject.hint")
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
+        }
     }
 
     @ViewBuilder
