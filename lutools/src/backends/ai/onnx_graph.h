@@ -55,8 +55,9 @@ struct GpuNetworkKind {
     bool saveMemory;
 };
 // 一个装好的网络，建和跑都自己排队；销毁要由主人交给 WebGpuTurn::destroy。
-// Linux 的 WebGPU 每次轮到时先问显卡此刻还剩多少。不够就把进程里的网络全卸下来，别的网络下次轮到时自己装回去：
-// 结果一样，只是多花一两秒。要卸就全卸，因为用过的显存留在共用的缓存里，最后一个网络走了才还给系统；分配失败过以后，
+// Linux 的 WebGPU 装网络之前先问显卡此刻还剩多少。不够就把进程里的网络全卸下来，别的网络下次轮到时自己装回去：
+// 结果一样，只是多花一两秒。装好的不再问：要的多半已经占着，再要求空出这么多，别的程序占满显存时就会白白停下来；
+// 真分不到就全卸了再来一次。要卸就全卸，因为用过的显存留在共用的缓存里，最后一个网络走了才还给系统；分配失败过以后，
 // 缓存里还会留下无效的缓冲区，谁拿到谁失败，也只有这样才清得掉。全卸了还是不够就抛出显存不足，由调用方降档。
 class GpuNetwork {
 public:
@@ -75,14 +76,12 @@ private:
     void loadAndUse(const Use& use);
     void runInTurn(const Use& use);
     void makeRoom();
-    void unload();
     void unloadAll();
 
     const std::string path_;
     HardwareProvider provider_;  // 先于选项和会话声明：它们用着它的显卡，要先析构
     const std::unique_ptr<Ort::SessionOptions> options_;
     const GpuNetworkKind kind_;
-    uint64_t heldBytes_ = 0;     // 已经占着的，再跑一次不用重新要
     bool listed_ = false;
     std::unique_ptr<Ort::Session> session_;
 };

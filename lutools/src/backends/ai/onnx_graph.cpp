@@ -134,7 +134,7 @@ GpuNetwork::GpuNetwork(std::string path, Ort::SessionOptions options, HardwarePr
         if (provider_.sharesMemory) webGpuQueue().sharing.push_back(this);
         listed_ = provider_.sharesMemory;
     } catch (...) {
-        unload();  // 趁还轮到自己
+        session_.reset();  // 趁还轮到自己
         throw;
     }
 }
@@ -147,24 +147,21 @@ void GpuNetwork::run(const std::function<bool()>& stopWaiting, const Use& use) {
     const WebGpuTurn turn(provider_.name, stopWaiting);
     runInTurn(use);
 }
-void GpuNetwork::unload() {
-    session_.reset();
-    heldBytes_ = 0;
-}
 void GpuNetwork::unloadAll() {
-    for (GpuNetwork* network : webGpuQueue().sharing) network->unload();
-    unload();  // 正在建的还不在名单里
+    for (GpuNetwork* network : webGpuQueue().sharing) network->session_.reset();
+    session_.reset();  // 正在建的还不在名单里
 }
 void GpuNetwork::makeRoom() {
     auto& queue = webGpuQueue();
     std::optional<LinuxGpuMemory> memory;
     uint64_t needed = 0;
     const auto fits = [&] {
-        if (!session_ && std::none_of(queue.sharing.begin(), queue.sharing.end(), [](const GpuNetwork* other) { return other->session_ != nullptr; }))
-            queue.savesMemory = kind_.saveMemory;
+        const bool others = std::any_of(queue.sharing.begin(), queue.sharing.end(), [](const GpuNetwork* other) { return other->session_ != nullptr; });
+        if (!others) queue.savesMemory = kind_.saveMemory;
         needed = linuxAiNeededBytes(kind_.name, kind_.size, queue.savesMemory);
         memory = linuxAiGpuMemory();
-        return !memory || memory->free + std::min(heldBytes_, memory->own) >= needed;
+        // 别的网络占着的先当成能接着用：缓存是共用的，一起放得下的就不必卸。猜错了，跑的时候会报错，再全卸。
+        return !memory || memory->free + (others ? memory->own : 0) >= needed;
     };
     if (fits()) return;
     unloadAll();
@@ -179,13 +176,9 @@ void GpuNetwork::loadAndUse(const Use& use) {
 void GpuNetwork::runInTurn(const Use& use) {
     if (!provider_.sharesMemory) return loadAndUse(use);
     for (bool again = false;; again = true) {
-        makeRoom();
-        const auto before = linuxAiGpuMemory();
+        if (!session_) makeRoom();
         try {
-            loadAndUse(use);
-            const auto after = linuxAiGpuMemory();
-            if (before && after && after->own > before->own) heldBytes_ += after->own - before->own;
-            return;
+            return loadAndUse(use);
         } catch (const Ort::Exception& error) {
             if (classifySubjectError(error.what()) != SubjectRunStatus::OutOfMemory) throw;
             unloadAll();

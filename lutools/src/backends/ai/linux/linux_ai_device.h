@@ -77,7 +77,8 @@ struct LinuxVulkanDeviceInfo {
 std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices();
 
 // Graphics memory at this moment. free is what the driver still gives to this process, with what other programs hold
-// already taken off; own is what this process holds through Vulkan, which is the WebGPU networks.
+// already taken off; own is what this process holds: the WebGPU networks, and with the NVIDIA driver also what the photo
+// renderer takes through OpenGL.
 struct LinuxGpuMemory {
     uint64_t free = 0, own = 0;
 };

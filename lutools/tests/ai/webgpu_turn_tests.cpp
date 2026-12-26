@@ -57,13 +57,14 @@ public:
         events_.clear();
         overlaps_ = inside_ = most_ = 0;
         hold_ = {};
-        capacity_ = spike_ = 0;
+        capacity_ = photo_ = spike_ = 0;
     }
     // 这块卡一共有多少显存（MB），0 是驱动不说，也不会不够。和真的插件一样：跑过的显存留在所有网络共用的缓存里，最后一个网络
-    // 销毁才还；分配失败时照样往下走，坏掉的缓冲区也留在缓存里，之后谁跑都失败。
-    void memory(int capacity) {
+    // 销毁才还；分配失败时照样往下走，坏掉的缓冲区也留在缓存里，之后谁跑都失败。photo 是本进程画照片占着的，也算在 own 里。
+    void memory(int capacity, int photo = 0) {
         std::lock_guard<std::mutex> lock(mutex_);
         capacity_ = capacity;
+        photo_ = photo;
     }
     // 下一次跑 network 的时候，别的程序正好占走这么多，跑完就还。
     void spike(const std::string& network, int megabytes) {
@@ -75,13 +76,13 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (capacity_ == 0) return std::nullopt;
         const auto bytes = [](int megabytes) { return uint64_t(std::max(megabytes, 0)) << 20; };
-        return LinuxGpuMemory{bytes(capacity_ - loaded_ - cached_), bytes(loaded_ + cached_)};
+        return LinuxGpuMemory{bytes(capacity_ - photo_ - loaded_ - cached_), bytes(photo_ + loaded_ + cached_)};
     }
     void load(int megabytes) {
         std::lock_guard<std::mutex> lock(mutex_);
         loaded_ += megabytes;
         ++networks_;
-        broken_ = broken_ || (capacity_ != 0 && loaded_ + cached_ > capacity_);
+        broken_ = broken_ || (capacity_ != 0 && photo_ + loaded_ + cached_ > capacity_);
     }
     void unload(int megabytes) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -93,7 +94,7 @@ public:
     bool allocate(const std::string& network, int megabytes) {
         std::lock_guard<std::mutex> lock(mutex_);
         const int taken = network == spikeAt_ ? std::exchange(spike_, 0) : 0;
-        broken_ = broken_ || (capacity_ != 0 && loaded_ + std::max(cached_, megabytes) + taken > capacity_);
+        broken_ = broken_ || (capacity_ != 0 && photo_ + loaded_ + std::max(cached_, megabytes) + taken > capacity_);
         if (!broken_) cached_ = std::max(cached_, megabytes);
         return !broken_;
     }
@@ -152,7 +153,7 @@ private:
     std::string provider_, hold_, spikeAt_;
     std::vector<Event> events_;
     int inside_ = 0, overlaps_ = 0, most_ = 0;
-    int capacity_ = 0, loaded_ = 0, cached_ = 0, networks_ = 0, spike_ = 0;
+    int capacity_ = 0, photo_ = 0, loaded_ = 0, cached_ = 0, networks_ = 0, spike_ = 0;
     bool broken_ = false;
 };
 
@@ -652,20 +653,32 @@ void testNeedsFollowTheSharedContext(const Jobs& jobs) {
     const ObjectNetworks networks = objectNetworks({});
     ObjectFeatures features;
     REQUIRE(jobs.encode(networks, features).status == SubjectRunStatus::Ok && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "The object tool failed alone");
-    card().memory(1090);
+    card().memory(950);  // 省显存的跑法要 917，平常的要 980
     CHECK(good(jobs.realEdge(networks)) && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "The edge network did not run beside the decoder");
     CHECK(card().count("Decoder", "create") == 1, "The decoder was unloaded although both fit");
 }
 
-// 放得下，或者驱动不说还剩多少，就谁也不卸。
+// 放得下，或者驱动不说还剩多少，就谁也不卸。3500 是共用一份缓存才放得下：各自要的加起来不止这么多。
 void testNobodyIsUnloadedWithoutNeed(const Jobs& jobs) {
-    for (const int capacity : {8000, 0}) {
+    for (const int capacity : {8000, 3500, 0}) {
         card().reset("WebGPU");
         card().memory(capacity);
         const auto denoise = jobs.realDenoise();
         const ObjectNetworks networks = objectNetworks({});
         for (int i = 0; i < 2; ++i) CHECK(Jobs::tile(*denoise) && good(jobs.realEdge(networks)) && good(jobs.realSubject()), "A job failed although there is room");
         CHECK(card().count("RealDenoise", "create") == 1 && card().count("RealSubject", "create") == 3, "A network was loaded again although there is room");
+    }
+}
+
+// 要的都已经占着：别的程序把剩下的全拿走，也照样接着跑，不停下，也不重装。
+void testLoadedNetworkGoesOn(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(8000);
+    const auto denoise = jobs.realDenoise();
+    REQUIRE(Jobs::tile(*denoise), "The denoise failed alone");
+    for (const int left : {60, 10}) {
+        card().memory(static_cast<int>(card().memoryNow()->own >> 20) + left);
+        CHECK(Jobs::tile(*denoise) && card().count("RealDenoise", "create") == 1, "A denoise that has its memory was disturbed by another program");
     }
 }
 
@@ -689,6 +702,9 @@ void testTooLittleMemoryIsRefused(const Jobs& jobs) {
     card().memory(600);
     const SubjectRun refused = jobs.realSubject();
     CHECK(refused.status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "A selection was loaded without room for it");
+    networks.release();
+    card().memory(1700, 800);
+    CHECK(jobs.realSubject().status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "The memory of the photo was counted as free");
 }
 
 // 别的程序在跑的中途占走显存：坏掉的缓冲区不能留给后面的人，这一次等它还了再来。
@@ -758,6 +774,7 @@ int main() {
         testNetworksMakeRoom(jobs);
         testNeedsFollowTheSharedContext(jobs);
         testNobodyIsUnloadedWithoutNeed(jobs);
+        testLoadedNetworkGoesOn(jobs);
         testTooLittleMemoryIsRefused(jobs);
         testFailedAllocationIsNotLeftToOthers(jobs);
         testOtherProvidersRunTogether(jobs);

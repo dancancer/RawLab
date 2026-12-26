@@ -216,8 +216,8 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
 }
 
 std::optional<LinuxGpuMemory> readVulkanMemory() {
-    // Creating an instance takes about 0.1 s and this is asked before every run, so one is kept. It is never destroyed:
-    // at process exit the driver can be gone first.
+    // Creating an instance takes about 0.1 s and this is asked before every network is loaded, so one is kept. It is
+    // never destroyed: at process exit the driver can be gone first.
     static std::mutex& mutex = *new std::mutex;
     static std::unique_ptr<Vulkan>& kept = *new std::unique_ptr<Vulkan>;
     std::lock_guard<std::mutex> lock(mutex);
