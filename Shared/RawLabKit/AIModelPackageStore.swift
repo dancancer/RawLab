@@ -164,10 +164,10 @@ public struct AIModelPackageDescriptor: Codable, Equatable, Sendable {
                 return false
             }
         }
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !components.isEmpty else { return false }
-        for part in components {
-            if part.isEmpty || part == "." || part == ".." {
+        let parts = path.utf8.split(separator: 0x2F, omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return false }
+        for part in parts {
+            if part.isEmpty || part.elementsEqual([0x2E]) || part.elementsEqual([0x2E, 0x2E]) {
                 return false
             }
         }
@@ -990,7 +990,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
             if cancellation.isCancelled { throw AIModelPackageError.cancelled }
             let chunk: Data?
             do {
-                chunk = try handle.read(upToCount: chunkSize)
+                chunk = try autoreleasepool { try handle.read(upToCount: chunkSize) }
             } catch {
                 throw mapFileSystemError(error)
             }

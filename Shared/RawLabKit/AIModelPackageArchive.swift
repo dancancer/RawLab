@@ -141,7 +141,7 @@ enum AIModelPackageArchive {
         cancellation: AIModelInstallCancellation,
         writer: ChunkWriter
     ) throws {
-        let parts = header.path.split(separator: "/").map(String.init)
+        let parts = header.path.utf8.split(separator: 0x2F).map { String(decoding: $0, as: UTF8.self) }
         switch header.kind {
         case .directory:
             _ = try ensureSafeDirectoryChain(root: stagingURL, components: parts)
@@ -387,7 +387,7 @@ private final class SingleMemberGzipReader {
         if inputOffset >= inputBuffer.count {
             let nextChunk: Data?
             do {
-                nextChunk = try handle.read(upToCount: 64 * 1024)
+                nextChunk = try autoreleasepool { try handle.read(upToCount: 64 * 1024) }
             } catch {
                 throw AIModelPackageStore.mapFileSystemError(error)
             }

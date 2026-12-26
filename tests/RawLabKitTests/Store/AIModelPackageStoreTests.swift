@@ -4,6 +4,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import XCTest
+import zlib
 @testable import RawLabKit
 
 final class AIModelPackageStoreTests: XCTestCase {
@@ -1051,6 +1052,162 @@ final class AIModelPackageStoreTests: XCTestCase {
             XCTAssertFalse(streamSnap.isEmpty, "Extracted tree for \(label) must not be empty")
             XCTAssertEqual(streamSnap, tarSnap, "Streaming unpacker must match /usr/bin/tar bit-for-bit on \(label)")
         }
+    }
+
+    func testCombiningCharacterTraversalPathsAreRejectedDirectly() throws {
+        // B8: '/' followed by combining marks (U+0301, U+FE0F, U+200D) merges with '/' in Swift Character grapheme
+        // clustering, so String.split(separator: "/") fails to isolate "..". UTF-8 byte splitting at 0x2F must reject all three.
+        let evilPaths = [
+            "../\u{0301}evil",
+            "../\u{FE0F}evil",
+            "../\u{200D}evil",
+            "a/../\u{0301}b",
+            "./\u{0301}a",
+        ]
+        for path in evilPaths {
+            XCTAssertFalse(AIModelPackageDescriptor.isSafeRelativePath(path), "Must reject unsafe UTF-8 path: \(path.debugDescription)")
+        }
+        XCTAssertTrue(AIModelPackageDescriptor.isSafeRelativePath("ok/é/file"))
+
+        for (idx, evilPath) in evilPaths.prefix(3).enumerated() {
+            let archiveURL = tempRoot.appendingPathComponent("combining-\(idx).tar.gz")
+            try writeRawUstarGz(to: archiveURL, entries: [(name: evilPath, payload: Data("pwned".utf8))])
+            let parentDir = tempRoot.appendingPathComponent("combining-stage-\(idx)", isDirectory: true)
+            let stagingDir = parentDir.appendingPathComponent("staging", isDirectory: true)
+            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            XCTAssertThrowsError(
+                try AIModelPackageArchive.extract(
+                    at: archiveURL,
+                    to: stagingDir,
+                    maxUnpackedBytes: 1_000_000,
+                    maxEntries: 16,
+                    cancellation: AIModelInstallCancellation()
+                )
+            ) { error in
+                guard case AIModelPackageError.memberVerificationFailed(let detail) = error else {
+                    XCTFail("Expected memberVerificationFailed for \(evilPath.debugDescription), got \(error)")
+                    return
+                }
+                XCTAssertTrue(detail.contains("Unsafe archive entry path"), "Unexpected detail: \(detail)")
+            }
+            let parentEntries = try FileManager.default.contentsOfDirectory(atPath: parentDir.path)
+            XCTAssertEqual(parentEntries, ["staging"], "No escaped file may be written beside staging for \(evilPath.debugDescription)")
+        }
+    }
+
+    private func writeRawUstarGz(
+        to url: URL,
+        entries: [(name: String, payload: Data)],
+        corruptChecksum: Bool = false,
+        includeEndMarker: Bool = true,
+        trailingNonZeroAfterEnd: Bool = false
+    ) throws {
+        var tar = Data()
+        for entry in entries {
+            var header = Data(count: 512)
+            let nameBytes = Array(entry.name.utf8)
+            precondition(nameBytes.count <= 100)
+            header.replaceSubrange(0..<nameBytes.count, with: nameBytes)
+            header.replaceSubrange(100..<108, with: Data("0000644\0".utf8))
+            header.replaceSubrange(108..<116, with: Data("0000000\0".utf8))
+            header.replaceSubrange(116..<124, with: Data("0000000\0".utf8))
+            header.replaceSubrange(124..<136, with: Data(String(format: "%011o\0", entry.payload.count).utf8))
+            header.replaceSubrange(136..<148, with: Data("00000000000\0".utf8))
+            header.replaceSubrange(148..<156, with: Data(repeating: 0x20, count: 8))
+            header[156] = 0x30
+            header.replaceSubrange(257..<263, with: Data("ustar\0".utf8))
+            header.replaceSubrange(263..<265, with: Data("00".utf8))
+            var checksum = header.reduce(0) { $0 + Int($1) }
+            if corruptChecksum { checksum += 7 }
+            header.replaceSubrange(148..<156, with: Data(String(format: "%06o\0 ", checksum).utf8))
+            tar.append(header)
+            tar.append(entry.payload)
+            let rem = entry.payload.count % 512
+            if rem != 0 { tar.append(Data(count: 512 - rem)) }
+        }
+        if includeEndMarker {
+            tar.append(Data(count: 1024))
+        }
+        if trailingNonZeroAfterEnd {
+            var junk = Data(count: 512)
+            junk[0] = 0x41
+            tar.append(junk)
+        }
+        var stream = z_stream()
+        XCTAssertEqual(deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)), Z_OK)
+        defer { deflateEnd(&stream) }
+        var out = Data(count: tar.count + 1024)
+        var produced = 0
+        tar.withUnsafeBytes { src in
+            out.withUnsafeMutableBytes { dst in
+                stream.next_in = UnsafeMutablePointer(mutating: src.bindMemory(to: Bytef.self).baseAddress!)
+                stream.avail_in = uInt(tar.count)
+                stream.next_out = dst.bindMemory(to: Bytef.self).baseAddress!
+                stream.avail_out = uInt(dst.count)
+                XCTAssertEqual(deflate(&stream, Z_FINISH), Z_STREAM_END)
+                produced = Int(stream.total_out)
+            }
+        }
+        try out.prefix(produced).write(to: url)
+    }
+
+    func testUnpackAndSha256DoNotRetainAutoreleasedReadChunks() throws {
+        // B7: Reading chunks via FileHandle.read(upToCount:) without an inner autoreleasepool retains every byte
+        // in the enclosing autorelease pool until it drains. Measure live malloc bytes inside an outer pool!
+        let payloadBytes = 24 * 1024 * 1024
+        var state: UInt64 = 0xD1B54A32D192ED03
+        var raw = Data(count: payloadBytes)
+        raw.withUnsafeMutableBytes { buf in
+            let ptr = buf.bindMemory(to: UInt64.self)
+            for i in 0..<ptr.count {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                ptr[i] = state
+            }
+        }
+        let rawFile = tempRoot.appendingPathComponent("big-random.bin")
+        try raw.write(to: rawFile)
+        raw = Data()
+
+        let archiveURL = tempRoot.appendingPathComponent("big-random.tar.gz")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        proc.arguments = ["-czf", archiveURL.path, "-C", tempRoot.path, "big-random.bin"]
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+
+        let extractDir = tempRoot.appendingPathComponent("big-extract", isDirectory: true)
+        try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+        func liveMallocBytes() -> Int64 {
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats)
+            return Int64(stats.size_in_use)
+        }
+
+        // Measure live bytes retained INSIDE the outer autoreleasepool immediately after sha256File + extract!
+        var shaLiveDelta: Int64 = 0
+        var extractLiveDelta: Int64 = 0
+        try autoreleasepool {
+            let beforeSha = liveMallocBytes()
+            _ = try AIModelPackageStore.sha256File(at: archiveURL, cancellation: AIModelInstallCancellation())
+            shaLiveDelta = liveMallocBytes() - beforeSha
+        }
+        try autoreleasepool {
+            let beforeExtract = liveMallocBytes()
+            try AIModelPackageArchive.extract(
+                at: archiveURL,
+                to: extractDir,
+                maxUnpackedBytes: UInt64(payloadBytes + 4096),
+                maxEntries: 8,
+                cancellation: AIModelInstallCancellation()
+            )
+            extractLiveDelta = liveMallocBytes() - beforeExtract
+        }
+        XCTAssertLessThan(shaLiveDelta, 8 * 1024 * 1024,
+                          "sha256File retained \(shaLiveDelta / (1024 * 1024)) MB of autoreleased chunks in outer pool")
+        XCTAssertLessThan(extractLiveDelta, 8 * 1024 * 1024,
+                          "AIModelPackageArchive.extract retained \(extractLiveDelta / (1024 * 1024)) MB of autoreleased chunks in outer pool")
     }
 
     func testExcludeFromBackupMarkedBeforeFirstByteAndObjectCatalogLoads() async throws {
