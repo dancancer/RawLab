@@ -1860,6 +1860,12 @@
       "symbol": "sony2fuji_session_get_gpu_error"
     },
     {
+      "name": "sony2fuji_session_get_processing_error",
+      "return_type": "const char*",
+      "params": ["const sony2fuji_session*"],
+      "symbol": "sony2fuji_session_get_processing_error"
+    },
+    {
       "name": "sony2fuji_session_get_gpu_execution_report",
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_session*", "sony2fuji_gpu_execution_report_v1*"],

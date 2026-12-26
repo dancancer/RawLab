@@ -86,6 +86,7 @@ struct PipelineFieldCaches {
     GpuFallbackReason gpuFallbackReason = GpuFallbackReason::None;
     GpuExecutionReport gpuExecution{};
     std::string gpuErrorDetail;
+    std::string processingErrorDetail;
     std::string x3fError;
 
     bool lastRenderRendered = false;
@@ -96,6 +97,10 @@ struct PipelineFieldCaches {
     LensCorrectionReport lensReport{};
     LensCorrectionReport rawLensReport{};
 };
+
+inline void setProcessingErrorIfEmpty(PipelineFieldCaches& caches, const std::string& detail) {
+    if (caches.processingErrorDetail.empty() && !detail.empty()) caches.processingErrorDetail = detail;
+}
 
 namespace detail_source_identity {
 

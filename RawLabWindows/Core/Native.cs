@@ -703,15 +703,10 @@ internal static partial class Native
     private const string NativeErrorContextKey = "RawLab.NativeErrorContext";
     internal static InvalidOperationException CreateNativeException(
         int status, string? x3fDetail, UnsupportedReason unsupportedReason = UnsupportedReason.None,
-        GpuFallbackReason fallbackReason = GpuFallbackReason.None, string? gpuError = null)
+        GpuFallbackReason fallbackReason = GpuFallbackReason.None, string? gpuError = null, string? processingError = null)
     {
         var ex = new InvalidOperationException(FormatErrorMessage(status, x3fDetail, unsupportedReason, gpuError));
-        var ctx = new Dictionary<string, string>(StringComparer.Ordinal) { ["nativeStatus"] = status.ToString() };
-        if (unsupportedReason != UnsupportedReason.None) ctx["unsupportedReason"] = unsupportedReason.ToString();
-        if (fallbackReason != GpuFallbackReason.None) ctx["gpuFallbackReason"] = fallbackReason.ToString();
-        if (!string.IsNullOrEmpty(x3fDetail)) ctx["hasX3fError"] = "true";
-        if (!string.IsNullOrWhiteSpace(gpuError)) ctx["hasGpuError"] = "true";
-        ex.Data[NativeErrorContextKey] = ctx;
+        ex.Data[NativeErrorContextKey] = BuildNativeErrorContext(status, x3fDetail, unsupportedReason, fallbackReason, gpuError, processingError);
         return ex;
     }
     internal static Dictionary<string, string>? WithErrorContext(Exception error, Dictionary<string, string>? baseContext = null)
@@ -736,7 +731,7 @@ internal static partial class Native
         var fallbackReason = (GpuFallbackReason)sony2fuji_session_get_gpu_fallback_reason(session);
         if (fallbackReason != GpuFallbackReason.None || !string.IsNullOrWhiteSpace(gpuError))
             Trace.WriteLine($"Native GPU failure status={status} unsupported={unsupportedReason} fallback={fallbackReason} detail={gpuError}");
-        throw CreateNativeException(status, detail, unsupportedReason, fallbackReason, gpuError);
+        throw CreateNativeException(status, detail, unsupportedReason, fallbackReason, gpuError, GetProcessingError(session));
     }
     internal static void CheckWithoutSession(int status)
     {

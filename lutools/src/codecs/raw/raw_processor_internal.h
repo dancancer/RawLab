@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -91,6 +92,35 @@ inline ErrorCode decodeError(int ret) {
     if (ret == LIBRAW_IO_ERROR) return ErrorCode::FileNotFound;
     if (ret == LIBRAW_UNSUFFICIENT_MEMORY || ret == LIBRAW_MEMPOOL_OVERFLOW) return ErrorCode::OutOfMemory;
     return ErrorCode::ProcessingError;
+}
+
+inline std::string formatLibRawStageError(
+    const char* stage, int code, LibRaw& raw, const std::string& filepath
+) {
+    const char* reason = libraw_strerror(code);
+    const bool isOpen = stage && std::strcmp(stage, "raw_open") == 0;
+    std::string out = std::string(isOpen ? "LibRaw open failed" : (stage ? stage : "raw")) + ": " +
+        (reason && *reason ? reason : "unknown error") +
+        (isOpen ? " (stage=raw_open, code=" : " (code=") + std::to_string(code);
+    if (const char* dec = raw.unpack_function_name(); dec && *dec) {
+        out += ", decoder=";
+        out += dec;
+    }
+    if (const int errs = raw.error_count(); errs != 0) {
+        out += ", err_cnt=" + std::to_string(errs);
+    }
+    const auto& sz = raw.imgdata.sizes;
+    if (sz.raw_width > 0 || sz.raw_height > 0) {
+        out += ", raw=" + std::to_string(sz.raw_width) + "x" + std::to_string(sz.raw_height);
+    }
+    if (!filepath.empty()) {
+        std::error_code ec;
+        const auto szBytes = std::filesystem::file_size(std::filesystem::u8path(filepath), ec);
+        if (!ec) out += ", bytes=" + std::to_string(szBytes);
+        else out += ", stat_err=" + std::to_string(ec.value());
+    }
+    out += ")";
+    return out;
 }
 
 class RawCancellationScope {
@@ -535,6 +565,7 @@ private:
     bool legacySonyCrop_ = false;
     bool displayReferred_ = false;
     std::string lastError_;
+    std::string unpackFailureDetail_;
     std::string filepath_;
     std::string cameraMake_;
     std::string cameraModel_;

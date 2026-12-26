@@ -233,6 +233,7 @@ public:
     GpuFallbackReason gpuFallbackReason() const noexcept;
     GpuExecutionReport gpuExecutionReport() const noexcept;
     const std::string& gpuError() const noexcept;
+    const std::string& processingError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
     uint64_t demosaicCount() const noexcept;
     bool hasWarmCaptureSharpeningCache() const noexcept;
