@@ -1142,6 +1142,7 @@
 "横向色差标定不可用" = "Lateral Chromatic Aberration Calibration Unavailable";
 "橙" = "Orange";
 "正在上传…" = "Uploading…";
+"正在下载" = "Downloading";
 "正在下载 %@" = "Downloading %@";
 "正在下载 AI 降噪模型…" = "Downloading AI denoise models…";
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Downloading AI denoise models… %@ / %@ MB";

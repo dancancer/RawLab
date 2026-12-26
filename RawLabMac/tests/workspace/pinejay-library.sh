@@ -24,11 +24,17 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayRenderJob.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayRenderUploader.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+DownloadReveal.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+OpenAndSync.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Renders.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Todo.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+AutoRecipe.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAutoRecipe.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejaySidebarView.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayPhotoGridView.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayTodoViews.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayDownloadIndicators.swift" \
+    "$ROOT/RawLabMac/Sources/Editor/View/WorkspacePillLabel.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayLibraryTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncFixTests.swift" \
@@ -39,6 +45,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/workspace/PinejayOpenTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayImportTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayAutoRecipeTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejaySidebarLayoutTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 # 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对

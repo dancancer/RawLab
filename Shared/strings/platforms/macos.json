@@ -4829,6 +4829,10 @@
       "formats": [],
       "source": "正在上传…"
     },
+    "正在下载": {
+      "formats": [],
+      "source": "正在下载"
+    },
     "正在下载 %@": {
       "formats": [
         "%@"
@@ -9957,6 +9961,14 @@
       "fr": "Étalonnage de l’aberration chromatique latérale",
       "ja": "倍率色収差の校正データ",
       "zh-Hans": "横向色差标定"
+    },
+    "正在下载": {
+      "de": "Lädt",
+      "en": "Downloading",
+      "es": "Descargando",
+      "fr": "Téléchargement",
+      "ja": "ダウンロード中",
+      "zh-Hans": "正在下载"
     },
     "正在下载 {0}": {
       "de": "Lade {0} herunter",

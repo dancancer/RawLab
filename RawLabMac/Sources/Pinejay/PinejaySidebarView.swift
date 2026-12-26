@@ -112,64 +112,94 @@ struct PinejaySidebarView: View {
         .accessibilityIdentifier("workspace.pinejay")
     }
 
+    /// 状态行固定一行高，同步、传图、拒收、下载切换时上面的列表不动。
+    static let footerHeight: CGFloat = 24
+
     @ViewBuilder
     private var syncFooterBar: some View {
         HStack(spacing: 5) {
-            switch pinejay.syncFooterState {
-            case .synced:
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Text(L10n.text("已同步"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            case .pending(let count):
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.yellow)
-                Text(L10n.format("%@ 张等待同步", String(count)))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            case .sendingRenders(let count):
-                Image(systemName: "arrow.up.circle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.yellow)
-                Text(L10n.format("正在传修好的图，还剩 %@ 张", String(count)))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            case .renderRefused(let message):
-                Image(systemName: "exclamationmark.circle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.yellow)
-                Text(message)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .help(message)
-            case .failed(_, _):
-                Button {
-                    pinejay.retrySyncNow()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
-                        Text(L10n.text("同步失败，点这里重试"))
-                            .font(.system(size: 10))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.yellow)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("pinejay.sync.retry")
+            if let download = pinejay.visibleDownload {
+                downloadFooter(download)
+            } else {
+                syncFooterContent
             }
         }
+        .font(.system(size: 10))
+        .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.footerHeight)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pinejay.syncFooter")
+    }
+
+    private func downloadFooter(_ download: PinejayDownloadProgress) -> some View {
+        HStack(spacing: 5) {
+            Text(L10n.text("正在下载"))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Text(download.fileName)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(download.fraction.map { "\(Int(($0 * 100).rounded(.down)))%" } ?? "")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 30, alignment: .trailing)
+            Button { pinejay.cancelActiveDownload() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(L10n.text("取消"))
+            .accessibilityLabel(L10n.text("取消"))
+            .accessibilityIdentifier("pinejay.download.cancel")
+        }
+        .help(download.totalBytes > 0
+              ? "\(L10n.format("正在下载 %@", download.fileName))  \(Self.formatBytes(download.receivedBytes)) / \(Self.formatBytes(download.totalBytes))"
+              : L10n.format("正在下载 %@", download.fileName))
+    }
+
+    @ViewBuilder
+    private var syncFooterContent: some View {
+        switch pinejay.syncFooterState {
+        case .synced:
+            Image(systemName: "checkmark.circle")
+                .foregroundStyle(.secondary)
+            Text(L10n.text("已同步"))
+                .foregroundStyle(.secondary)
+        case .pending(let count):
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.yellow)
+            Text(L10n.format("%@ 张等待同步", String(count)))
+                .foregroundStyle(.secondary)
+        case .sendingRenders(let count):
+            Image(systemName: "arrow.up.circle")
+                .foregroundStyle(.yellow)
+            Text(L10n.format("正在传修好的图，还剩 %@ 张", String(count)))
+                .foregroundStyle(.secondary)
+        case .renderRefused(let message):
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(.yellow)
+            Text(message)
+                .foregroundStyle(.secondary)
+                .truncationMode(.tail)
+                .help(message)
+        case .failed(_, _):
+            Button {
+                pinejay.retrySyncNow()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text(L10n.text("同步失败，点这里重试"))
+                }
+                .foregroundStyle(.yellow)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("pinejay.sync.retry")
+        }
     }
 
     private var connectPanel: some View {
@@ -280,7 +310,6 @@ struct PinejaySidebarView: View {
                 }
                 if !foldersOnly {
                     if pinejay.category.hasNavigation { Divider() }
-                    downloadAndErrorBanner
                     photosHeader
                     PinejayPhotoGridView(
                         pinejay: pinejay,
@@ -294,6 +323,11 @@ struct PinejaySidebarView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .bottom) {
+                if let message = pinejay.openError {
+                    PinejayOpenErrorToast(message: message) { pinejay.openError = nil }
+                }
+            }
         }
     }
 
@@ -532,64 +566,6 @@ struct PinejaySidebarView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-        }
-    }
-
-    @ViewBuilder
-    private var downloadAndErrorBanner: some View {
-        if let dl = pinejay.downloading {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(L10n.format("正在下载 %@", dl.fileName))
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Button(L10n.text("取消")) {
-                        pinejay.cancelActiveDownload()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.yellow)
-                    .accessibilityIdentifier("pinejay.download.cancel")
-                }
-                if let fraction = dl.fraction {
-                    ProgressView(value: fraction).tint(.yellow).controlSize(.small)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-                if dl.totalBytes > 0 {
-                    Text("\(Self.formatBytes(dl.receivedBytes)) / \(Self.formatBytes(dl.totalBytes))")
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.75))
-            Divider()
-        }
-        if let err = pinejay.openError {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.yellow)
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button {
-                    pinejay.openError = nil
-                } label: {
-                    Image(systemName: "xmark").font(.system(size: 10))
-                }
-                .buttonStyle(.borderless)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.yellow.opacity(0.10))
-            Divider()
         }
     }
 

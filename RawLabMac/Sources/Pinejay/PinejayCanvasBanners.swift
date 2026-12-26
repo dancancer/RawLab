@@ -6,10 +6,15 @@ struct PinejayCanvasBanners: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var pinejay: PinejayLibraryController
     @Bindable var model: EditorModel
+    /// 看不到松鸦侧栏（收起、纯预览、切到本地文件）时，打开出错的提示改在这里显示。
+    var showsOpenError = false
 
     var body: some View {
         let _ = localizationLocale
         VStack(spacing: 6) {
+            if showsOpenError, let message = pinejay.openError {
+                noticeBannerView(PinejaySyncNoticeBanner(fingerprint: "", kind: .openFailed, message: message))
+            }
             if let prompt = pinejay.pendingPreviousPrompt,
                model.activeRemotePhoto?.fingerprint == prompt.fingerprint {
                 promptBanner(
@@ -89,10 +94,10 @@ struct PinejayCanvasBanners: View {
             Text(banner.message)
                 .font(.callout)
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(banner.kind == .openFailed ? nil : 2)
             if banner.kind != .readOnlyUnsupported {
                 Button {
-                    pinejay.noticeBanner = nil
+                    if banner.kind == .openFailed { pinejay.openError = nil } else { pinejay.noticeBanner = nil }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))

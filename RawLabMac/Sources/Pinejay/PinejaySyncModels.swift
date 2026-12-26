@@ -274,6 +274,8 @@ struct PinejaySyncNoticeBanner: Equatable, Sendable {
         case conflictAdoptedRemote
         case readOnlyUnsupported
         case autoRecipe
+        /// 侧栏看不到时，画布顶部显示的打开出错提示。
+        case openFailed
     }
     let id = UUID()
     let fingerprint: String

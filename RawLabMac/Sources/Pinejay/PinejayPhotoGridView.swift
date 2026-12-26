@@ -80,7 +80,7 @@ struct PinejayPhotoGridView: View {
                                 pinejay: pinejay,
                                 item: item,
                                 active: model.activeRemotePhoto?.photoID == item.id,
-                                downloading: pinejay.downloading?.photoID == item.id,
+                                download: pinejay.visibleDownload.flatMap { $0.photoID == item.id ? $0 : nil },
                                 grid: adaptive,
                                 onOpen: { onOpen(item) }
                             )
@@ -119,7 +119,8 @@ private struct PinejayPhotoTile: View {
     let pinejay: PinejayLibraryController
     let item: PinejayPhotoItem
     let active: Bool
-    let downloading: Bool
+    /// 等过 0.4 秒仍在下载的这一张；只盖一层，不改变缩略图尺寸。
+    let download: PinejayDownloadProgress?
     let grid: Bool
     let onOpen: () -> Void
     @State private var image: NSImage?
@@ -175,11 +176,12 @@ private struct PinejayPhotoTile: View {
                                 .padding(4)
                         }
                     }
-                    .overlay {
-                        if downloading {
+                    .overlay(alignment: .bottom) {
+                        if let download {
                             Color.black.opacity(0.45)
-                                .overlay { ProgressView().controlSize(.small) }
+                                .overlay(alignment: .bottom) { PinejayDownloadBar(fraction: download.fraction) }
                                 .clipShape(RoundedRectangle(cornerRadius: 3))
+                                .allowsHitTesting(false)
                         }
                     }
 
@@ -194,6 +196,7 @@ private struct PinejayPhotoTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("pinejay.photo.\(item.id)")
         .contextMenu {
             Button(L10n.text("打开照片"), action: onOpen)
                 .disabled(active)

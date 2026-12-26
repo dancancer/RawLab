@@ -1142,6 +1142,7 @@
 "横向色差标定不可用" = "Étalonnage de l’aberration chromatique latérale indisponible";
 "橙" = "Orange";
 "正在上传…" = "Envoi en cours…";
+"正在下载" = "Téléchargement";
 "正在下载 %@" = "Téléchargement de %@";
 "正在下载 AI 降噪模型…" = "Téléchargement des modèles de débruitage IA…";
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Téléchargement des modèles de débruitage IA… %@ / %@ Mo";

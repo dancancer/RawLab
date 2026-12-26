@@ -4,6 +4,11 @@ import SwiftUI
 import AppKit
 
 extension EditorView {
+    /// 侧栏正显示松鸦图库时，打开出错的提示浮在侧栏照片列表底部；否则放到画布顶部提示条，两处不同时出现。
+    var sidebarShowsPinejay: Bool {
+        showFiles && workspaceLayout.mode != .preview && pinejay.source == .pinejay && pinejay.connection.isConnected
+    }
+
     var photoPane: some View {
         workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -35,13 +40,10 @@ extension EditorView {
                 }
             }
             .overlay(alignment: .top) {
+                // 细进度线单独一层，提示条的位置不再跟着它出现、消失而上下跳。
                 VStack(spacing: 8) {
-                    if model.showsRenderProgress || model.importing {
-                        if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
-                        else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
-                    }
                     agentCanvasOverlayBanners
-                    PinejayCanvasBanners(pinejay: pinejay, model: model)
+                    PinejayCanvasBanners(pinejay: pinejay, model: model, showsOpenError: !sidebarShowsPinejay)
                     if let notice = model.lookDegradationNotice {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -79,6 +81,15 @@ extension EditorView {
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("lookDegradation.banner")
                     }
+                }
+            }
+            .overlay(alignment: .top) {
+                if model.showsRenderProgress || model.importing || pinejay.visibleDownload != nil {
+                    Group {
+                        if reduceMotion { Rectangle().fill(.yellow) }
+                        else { ProgressView().progressViewStyle(.linear).clipped() }
+                    }
+                    .frame(height: 2).allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .topTrailing) {

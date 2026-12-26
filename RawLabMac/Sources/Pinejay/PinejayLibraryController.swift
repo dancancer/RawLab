@@ -52,8 +52,12 @@ final class PinejayLibraryController {
     var loadingMorePhotos = false
     var photosError: String?
 
-    // 点开原图下载状态
-    var downloading: PinejayDownloadProgress?
+    // 点开原图下载状态；三处提示看 visibleDownload（等过 0.4 秒才出现）
+    var downloading: PinejayDownloadProgress? { didSet { downloadingDidChange(from: oldValue) } }
+    var downloadRevealed = false
+    @ObservationIgnored var downloadRevealedPhotoID: Int?
+    @ObservationIgnored var downloadRevealTask: Task<Void, Never>?
+    @ObservationIgnored var downloadRevealDelayNanoseconds: UInt64 = 400_000_000
     var openError: String?
 
     // 同步状态、画布横幅与冲突快照 UI 状态
