@@ -157,6 +157,32 @@ public sealed partial class ObjectSelectWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
+    public void AgentTakeoverKeepsTheOpenObjectTool() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        editor.OpenObjectTool();
+        editor.DragBox(0.2, 0.2, 0.6, 0.6);
+        WpfTestHost.PumpUntil(() => window.ObjectSelectStateForTests.Selection != null);
+
+        window.AgentController.AutoTakeoverDecisionForTesting = true;
+        Assert.True(window.AgentController.RequestTakeoverApprovalIfNeededAsync("s", Agent.AgentSessionSourceKind.Mcp, "test").IsCompletedSuccessfully);
+        window.ApplyAgentMutation("s", new Dictionary<string, object?> { ["light.exposure"] = 0.2 }, "diff", "ui", true, Agent.AgentSessionSourceKind.Mcp, "test");
+        editor.Settle();
+        Assert.True(window.IsAgentTakeoverLocked);
+        Assert.True(window.ObjectSelectStateForTests.IsOpen);
+        Assert.NotNull(window.ObjectSelectStateForTests.Selection);
+
+        window.AgentController.ReleaseTakeover("s");
+        window.ResultCanvas.Focus();
+        editor.Press(Key.Enter);
+        WpfTestHost.PumpUntil(() => !window.ObjectSelectStateForTests.IsOpen && editor.Layers.Count == 1);
+        Assert.Equal(0.2, window.Settings[Parameter.Exposure], 4);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
     public void GridViewKeysLeaveTheHiddenObjectTool() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor();

@@ -24,6 +24,9 @@
 "3:2" = "3:2";
 "4:3" = "4:3";
 "50% 中性灰" = "50 % Neutralgrau";
+"AI 助手没有看到最新的蒙版，已保留当前蒙版。" = "Der KI-Assistent hatte den neuesten Stand der Masken nicht gelesen; die aktuellen Masken wurden beibehalten.";
+"AI 助手的修改是给另一张照片的，没有应用。" = "Die Änderung des KI-Assistenten war für ein anderes Foto bestimmt und wurde nicht angewendet.";
+"AI 助手的修改没有应用。" = "Die Änderung des KI-Assistenten wurde nicht angewendet.";
 "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。" = "Die Maskenänderung des KI-Assistenten ist ungültig oder überschreitet das Limit; die bisherigen Masken wurden beibehalten.";
 "AI 已接管降噪，普通降噪参数会保留。白平衡变化需要重新处理。" = "KI-Entrauschen ist aktiv. Die üblichen Einstellungen bleiben erhalten. Änderungen am Weißabgleich erfordern eine erneute Verarbeitung.";
 "AI 降噪" = "KI-Entrauschen";

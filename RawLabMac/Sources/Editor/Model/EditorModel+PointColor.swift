@@ -6,7 +6,7 @@ extension EditorModel {
     var pointColorEyedropperActive: Bool {
         pointColorEyedropperEnabled && isAdjustmentToolExpanded(.pointColor) &&
             geometryDraft == nil &&
-            pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil &&
+            pendingGeometryPresentation == nil && !exporting && !isAgentTakeoverLocked && adjustmentSheet == nil &&
             !settings.isHDREditing
     }
 

@@ -466,7 +466,7 @@ public sealed class DarkroomAssistantPanel : Border
         bool hasAssistantUndo,
         string? errorMessage,
         string? noticeMessage = null,
-        bool proposalMasksChanged = false)
+        string? proposalMaskNotice = null)
     {
         var cfg = settingsStore.VlmConfig;
         providerBadgeText.Text = cfg.OfflineOnly || !cfg.ProviderKind.IsCloud()
@@ -545,8 +545,8 @@ public sealed class DarkroomAssistantPanel : Border
                     }
                     return $"{kv.Key}: {FormatParameterValue(kv.Value)}";
                 }));
-            proposalNoticeText.Text = proposalMasksChanged ? Loc.Text("照片蒙版已更改，应用时将跳过蒙版部分。") : "";
-            proposalNoticeText.Visibility = proposalMasksChanged ? Visibility.Visible : Visibility.Collapsed;
+            proposalNoticeText.Text = proposalMaskNotice ?? "";
+            proposalNoticeText.Visibility = proposalMaskNotice != null ? Visibility.Visible : Visibility.Collapsed;
 
             applyProposalButton.Visibility = lastResult.ZeroWritePreview ? Visibility.Visible : Visibility.Collapsed;
             discardPreviewButton.Visibility = lastResult.ZeroWritePreview ? Visibility.Visible : Visibility.Collapsed;

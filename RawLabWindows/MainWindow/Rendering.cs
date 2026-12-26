@@ -70,7 +70,7 @@ public partial class MainWindow
         Report: Report,
         SetStatus: SetStatus,
         RenderScheduled: () => developingStatusPending = true,
-        DeliverRenderNotices: inspectorController.DeliverRenderNotices,
+        DeliverRenderNotices: StatusAfterRender,
         AfterRenderFailure: inspectorController.AfterRenderFailure,
         ClearPendingAllReset: ClearPendingAllReset,
         QueuePendingReset: QueuePendingReset,
@@ -152,8 +152,10 @@ public partial class MainWindow
             ClearMasterRecipePreviews();
             ResetCameraInputProfileUiState();
             previewResize.Stop();
+            var otherPhoto = !StringComparer.OrdinalIgnoreCase.Equals(documentController.File, path);
             documentController.File = path;
-            agentController?.ClearAssistantZeroWritePreview();
+            ForgetAssistantProposal();
+            if (otherPhoto) agentController?.CancelTakeoverConfirmation();
             agentIpcServer?.UpdatePhotoPath(path);
             ReloadEditSnapshots();
             sourceChanged = true;

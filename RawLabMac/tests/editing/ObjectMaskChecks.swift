@@ -559,7 +559,7 @@ extension SubjectMaskChecks {
                 sessionID: "mask-selection-check",
                 changes: ["local.masks": preserved + [agentAdded]],
                 mode: "diff", units: "ui", confirmLargeJump: false,
-                sourceKind: .agentMCP, sourceNote: "Add one mask layer"
+                sourceKind: .agentMCP, sourceNote: "Add one mask layer", knownMasks: model.settings.localMasks
             )
         }
         try wait("overlay after agent edit") { !model.maskOverlayLoading && model.maskOverlayImage != nil }

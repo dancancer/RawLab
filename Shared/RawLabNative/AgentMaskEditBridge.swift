@@ -11,6 +11,7 @@ public enum AgentMaskEditReason: String, Sendable, Equatable {
     case unknownKind = "unknown_kind"
     case missingData = "missing_data"
     case rasterMismatch = "raster_mismatch"
+    case changedSinceRead = "changed_since_read"
 
     init(cReason: sony2fuji_agent_mask_edit_reason) {
         switch cReason {
@@ -23,6 +24,7 @@ public enum AgentMaskEditReason: String, Sendable, Equatable {
         case SONY2FUJI_AGENT_MASK_EDIT_UNKNOWN_KIND: self = .unknownKind
         case SONY2FUJI_AGENT_MASK_EDIT_MISSING_DATA: self = .missingData
         case SONY2FUJI_AGENT_MASK_EDIT_RASTER_MISMATCH: self = .rasterMismatch
+        case SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ: self = .changedSinceRead
         default: self = .malformed
         }
     }
@@ -41,7 +43,8 @@ public struct AgentMaskEditCoreResult: Sendable, Equatable {
 }
 
 public enum AgentMaskEditBridge {
-    public static func apply(storedMasksJSON: String, editJSON: String) -> AgentMaskEditCoreResult {
+    /// knownMasksJSON 是代理最后看到的蒙版；空串表示从没读过，与 storedMasksJSON 相同表示不检查。
+    public static func apply(storedMasksJSON: String, knownMasksJSON: String, editJSON: String) -> AgentMaskEditCoreResult {
         var res = sony2fuji_agent_mask_edit_result_v1()
         res.version = SONY2FUJI_AGENT_MASK_EDIT_RESULT_VERSION
         res.struct_size = UInt32(MemoryLayout<sony2fuji_agent_mask_edit_result_v1>.size)
@@ -50,8 +53,10 @@ public enum AgentMaskEditBridge {
             sony2fuji_release_blob(&res.detail_utf8)
         }
         let status = storedMasksJSON.withCString { sPtr in
-            editJSON.withCString { ePtr in
-                sony2fuji_apply_agent_mask_edit(sPtr, ePtr, &res)
+            knownMasksJSON.withCString { kPtr in
+                editJSON.withCString { ePtr in
+                    sony2fuji_apply_agent_mask_edit(sPtr, kPtr, ePtr, &res)
+                }
             }
         }
         guard status == SONY2FUJI_STATUS_OK else {
