@@ -7,7 +7,8 @@ namespace RawLab.Windows;
 /// <summary>「选择主体」按钮、进度、下载提示和结果说明，内容都来自 <see cref="SubjectMaskState"/>。</summary>
 public sealed partial class MaskPanel
 {
-    private readonly Button subjectButton = SubjectButton("mask.subject.select", new Thickness(0, 0, 0, 4));
+    private readonly WrapPanel subjectSelectButtons = new();
+    private readonly Button subjectButton = SubjectButton("mask.subject.select", new Thickness(0, 0, 6, 4));
     private readonly StackPanel subjectProgress = new() { Margin = new Thickness(0, 0, 0, 4) };
     private readonly TextBlock subjectProgressText = Note("mask.subject.progress");
     private readonly ProgressBar subjectProgressBar = new() { Height = 3, Margin = new Thickness(0, 0, 0, 6) };
@@ -35,13 +36,18 @@ public sealed partial class MaskPanel
         var buttons = new WrapPanel();
         buttons.Children.Add(subjectDownload);
         buttons.Children.Add(subjectCancel);
-        subjectProgress.Children.Add(subjectProgressText);
-        subjectProgress.Children.Add(subjectProgressBar);
         subjectProgress.Children.Add(buttons);
         var section = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
-        section.Children.Add(subjectButton);
+        subjectSelectButtons.Children.Add(subjectButton);
+        BuildObjectControls(subjectSelectButtons);
+        section.Children.Add(subjectSelectButtons);
+        section.Children.Add(subjectProgressText);
+        section.Children.Add(objectHintText);
+        section.Children.Add(subjectProgressBar);
         section.Children.Add(subjectProgress);
+        section.Children.Add(objectButtonsPanel);
         section.Children.Add(subjectNotice);
+        section.Children.Add(objectNotice);
         RefreshSubject();
         return section;
     }
@@ -54,18 +60,22 @@ public sealed partial class MaskPanel
 
     internal void RefreshSubject()
     {
+        var objectOpen = objectUi?.IsOpen == true;
         var phase = subject?.Phase ?? SubjectMaskPhase.Idle;
-        subjectButton.Visibility = Shown(phase == SubjectMaskPhase.Idle);
+        subjectSelectButtons.Visibility = Shown(!objectOpen && phase == SubjectMaskPhase.Idle);
+        subjectButton.Visibility = Shown(!objectOpen && phase == SubjectMaskPhase.Idle);
         subjectButton.IsEnabled = subject?.CanSelect == true;
-        subjectProgress.Visibility = Shown(phase != SubjectMaskPhase.Idle);
+        subjectProgress.Visibility = Shown(!objectOpen && phase != SubjectMaskPhase.Idle);
+        subjectProgressText.Visibility = Shown(!objectOpen && phase != SubjectMaskPhase.Idle);
         subjectProgressText.Text = subject?.ProgressText() ?? "";
-        subjectProgressBar.Visibility = Shown(phase is not (SubjectMaskPhase.Idle or SubjectMaskPhase.NeedsModel));
+        subjectProgressBar.Visibility = Shown(!objectOpen && phase is not (SubjectMaskPhase.Idle or SubjectMaskPhase.NeedsModel));
         subjectProgressBar.IsIndeterminate = phase != SubjectMaskPhase.Downloading;
         subjectProgressBar.Maximum = Math.Max(1, subject?.TotalMegabytes ?? 1);
         subjectProgressBar.Value = subject?.DoneMegabytes ?? 0;
-        subjectDownload.Visibility = Shown(phase == SubjectMaskPhase.NeedsModel);
+        subjectDownload.Visibility = Shown(!objectOpen && phase == SubjectMaskPhase.NeedsModel);
         subjectNotice.Text = subject?.NoticeText() ?? "";
-        subjectNotice.Visibility = Shown(subjectNotice.Text.Length > 0);
+        subjectNotice.Visibility = Shown(!objectOpen && subjectNotice.Text.Length > 0);
+        RefreshObjectControls();
     }
 
     private void LocalizeSubject()
@@ -73,6 +83,7 @@ public sealed partial class MaskPanel
         subjectButton.Content = Loc.Text("选择主体");
         subjectDownload.Content = Loc.Text("下载并选择");
         subjectCancel.Content = Loc.Text("取消");
+        LocalizeObject();
         RefreshSubject();
     }
 

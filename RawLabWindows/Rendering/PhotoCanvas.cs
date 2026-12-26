@@ -206,6 +206,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     {
         if(SpacePanActive==active)return;
         SpacePanActive=active;
+        if(active)CancelObjectSelectDrag();
         if(!active && spacePanning)EndPointer();
         UpdateCanvasCursor(lastHoverCanvasPoint);
         if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();
@@ -406,9 +407,9 @@ public sealed partial class PhotoCanvas : FrameworkElement
             else if(shouldZoomClick && ImageBounds.Contains(upPoint))Viewport?.ToggleActualPixelsAt(upPoint,ImageBounds);
             UpdateCanvasCursor(upPoint);
         };
-        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;DrawLocalOverlay();};
+        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelObjectSelectDrag();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;DrawLocalOverlay();};
         MouseLeave+=(_,_)=>{lastHoverCanvasPoint=null;localHoverCanvasPoint=null;if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();InspectionHoverChanged?.Invoke(null);};
-        LostKeyboardFocus+=(_,_)=>{CancelHslPointer();CancelHold();};
+        LostKeyboardFocus+=(_,_)=>{CancelHslPointer();CancelObjectSelectDrag();CancelHold();};
         TouchDown+=(_,_)=>{CancelHslPointer();CancelHold();};
         IsVisibleChanged+=(_,_)=>{if(!IsVisible)CancelPointer();else UpdateTransform();};
         KeyDown+=(_,e)=> { if(HandleHslKey(e)){e.Handled=true;return;}if(WbProbeEnabled && e.Key==Key.Escape){WbProbeCancelled?.Invoke();e.Handled=true;return;}if(PointColorProbeEnabled && e.Key==Key.Escape){PointColorProbeCancelled?.Invoke();e.Handled=true;return;}if(MaskRangeEyedropperEnabled && e.Key==Key.Escape){MaskRangeEyedropperCancelled?.Invoke();e.Handled=true;return;}if(HandleCropKey(e)){CancelHold();e.Handled=true;return;}if(!ComparisonEnabled)return;if(e.Key is Key.Left or Key.Right){Divider+=e.Key==Key.Left ? -.025 : .025;e.Handled=true;}if(e.Key==Key.Home){Divider=.5;e.Handled=true;} };
@@ -420,12 +421,12 @@ public sealed partial class PhotoCanvas : FrameworkElement
         if(SpacePanActive){Cursor=Cursors.Hand;return;}
         if(point is {} next && ComparisonEnabled && VisibleImageBounds.Contains(next) && (draggingDivider || Math.Abs(next.X-DividerX)<=18))
         {Cursor=Cursors.SizeWE;return;}
-        if(WbProbeEnabled || PointColorProbeEnabled || MaskRangeEyedropperEnabled || HslTargetEnabled || inspectionPinMode || localEditMode!=LocalCanvasEditMode.None)
+        if(WbProbeEnabled || PointColorProbeEnabled || MaskRangeEyedropperEnabled || HslTargetEnabled || inspectionPinMode || objectSelectActive || localEditMode!=LocalCanvasEditMode.None)
         {Cursor=Cursors.Cross;return;}
         Cursor=Viewport?.IsZoomed==true ? Cursors.Hand : Cursors.Arrow;
     }
     internal void CancelHold(){holdTimer.Stop();HoldEnded?.Invoke();}
-    internal void CancelPointer(){CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;if(IsMouseCaptured)ReleaseMouseCapture();DrawLocalOverlay();}
+    internal void CancelPointer(){CancelHslPointer();CancelObjectSelectDrag();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;if(IsMouseCaptured)ReleaseMouseCapture();DrawLocalOverlay();}
     private void EndPointer(){CancelPointer();}
     protected override int VisualChildrenCount=>layers.Count;
     protected override Visual GetVisualChild(int index)=>layers[index];
