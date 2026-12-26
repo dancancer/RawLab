@@ -96,6 +96,74 @@ class ImageMaskUiTest {
         compose.runOnIdle { assertEquals(painted, draft) }
     }
 
+    @Test fun aCancelledBrushStrokeLeavesNoStrokeAndNoUndoStep() {
+        val pair = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).let { PreviewPair(it, it, 5500f, 0f) }
+        val brushOnly = AdjustmentDraft.begin(
+            AdjustmentGroup.LOCAL_MASKS,
+            EditSettings(localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "layer", components = listOf(
+                LocalMaskComponent(id = "brush", kind = MaskComponentKind.BRUSH),
+            ))))),
+        )
+        draft = brushOnly
+        compose.setChineseContent {
+            val canvas = remember { PhotoCanvasState() }
+            RawLabTheme {
+                Box(Modifier.size(with(LocalDensity.current) { 600.toDp() })) {
+                    PhotoCanvas(
+                        pair = pair, compare = false, filename = "test.jpg", state = canvas, showOverlays = false,
+                        maskCanvas = MaskCanvasState(draft, onUpdateDraft = { next, _ -> draft = next }),
+                    )
+                }
+            }
+        }
+        val canvas = compose.onNodeWithTag("photo-canvas")
+
+        // 系统取消（来电、切换应用、手掌误触）：轻点取消与拖动中途取消都不留笔画，也不留撤销步。
+        canvas.performTouchInput { down(0, Offset(150f, 300f)); advanceEventTime(80); cancel() }
+        compose.runOnIdle {
+            assertEquals("tap cancelled by system leaves nothing", brushOnly, draft)
+            assertTrue(layer.components.single().brush.strokes.isEmpty())
+            assertTrue(draft.undoSteps.isEmpty())
+        }
+        canvas.performTouchInput { down(0, Offset(150f, 300f)); moveTo(0, Offset(250f, 300f)); moveTo(0, Offset(350f, 300f)); cancel() }
+        compose.runOnIdle {
+            assertEquals("drag cancelled by system leaves nothing", brushOnly, draft)
+            assertTrue(layer.components.single().brush.strokes.isEmpty())
+            assertTrue(draft.undoSteps.isEmpty())
+            assertFalse(draft.interacting)
+        }
+        // 第二根手指按下取消当前笔画：同样不留笔画与撤销步。
+        canvas.performTouchInput { down(0, Offset(150f, 300f)); moveTo(0, Offset(250f, 300f)) }
+        compose.runOnIdle { assertEquals(1, layer.components.single().brush.strokes.size) }
+        canvas.performTouchInput { down(1, Offset(450f, 400f)); moveTo(1, Offset(480f, 430f)); up(1); up(0) }
+        compose.runOnIdle {
+            assertEquals("second finger cancels brush stroke", brushOnly, draft)
+            assertTrue(layer.components.single().brush.strokes.isEmpty())
+            assertTrue(draft.undoSteps.isEmpty())
+            assertFalse(draft.interacting)
+        }
+        // 正常抬手后笔画仍能落下去并记一步撤销。
+        canvas.performTouchInput { down(0, Offset(150f, 300f)); moveTo(0, Offset(300f, 300f)); up(0) }
+        compose.runOnIdle {
+            assertEquals(1, layer.components.single().brush.strokes.size)
+            assertEquals(1, draft.undoSteps.size)
+            assertFalse(draft.interacting)
+        }
+
+        // 图像蒙版上的手动笔画同样在系统取消时不留笔画、不留撤销步。
+        val rasterOnly = AdjustmentDraft.begin(
+            AdjustmentGroup.LOCAL_MASKS,
+            EditSettings(localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "layer", components = listOf(
+                LocalMaskComponent(id = "image", kind = MaskComponentKind.RASTER, raster = RasterMask(4, 4, "AQ+/Zg==")),
+            ))))),
+        )
+        compose.runOnIdle { draft = rasterOnly }
+        canvas.performTouchInput { down(0, Offset(150f, 200f)); advanceEventTime(80); cancel() }
+        compose.runOnIdle { assertEquals("raster tap cancelled leaves nothing", rasterOnly, draft) }
+        canvas.performTouchInput { down(0, Offset(150f, 200f)); moveTo(0, Offset(300f, 200f)); cancel() }
+        compose.runOnIdle { assertEquals("raster drag cancelled leaves nothing", rasterOnly, draft) }
+    }
+
     @Test fun besideAnotherPhotoOnlyTheEditedOneIsPainted() {
         val pair = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).let { PreviewPair(it, it, 5500f, 0f) }
         var gap = 0

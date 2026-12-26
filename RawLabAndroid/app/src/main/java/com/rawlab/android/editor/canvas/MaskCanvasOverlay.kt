@@ -458,10 +458,15 @@ internal class MaskCanvasGestureSession(
 
     override fun cancelOnMultiTouchOrAbort() {
         activeHandle = null
+        activeSpotIdForDrag = null
         brushStrokeActive = false
+        imageMaskStroke = false
+        imageMaskBrush = null
+        brushFullReported = false
         spotStrokeActive = false
         spotCirclePending = false
         eyedropperPending = false
+        downSourcePoint = null
         pendingBrushPoints.clear()
         pendingSpotPoints.clear()
         if (mutatedDraft) {
