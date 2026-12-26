@@ -91,7 +91,7 @@ std::string driverNameFromSymlink(const std::filesystem::path& devDir) {
     std::error_code ec;
     const auto linkTarget = std::filesystem::read_symlink(devDir / "driver", ec);
     if (ec || linkTarget.empty()) return {};
-    return linkTarget.filename().string();
+    return linkTarget.filename().u8string();
 }
 
 uint64_t readAmdVramBytes(const std::filesystem::path& devDir) {
@@ -104,7 +104,7 @@ uint64_t readAmdVramBytes(const std::filesystem::path& devDir) {
     if (!std::filesystem::is_directory(drmDir, ec)) return 0;
     for (const auto& entry : std::filesystem::directory_iterator(drmDir, ec)) {
         if (ec) break;
-        const std::string name = entry.path().filename().string();
+        const std::string name = entry.path().filename().u8string();
         if (name.rfind("card", 0) != 0) continue;
         if (parseHexOrDecU64(readSmallTextFile(entry.path() / "device" / "mem_info_vram_total"), bytes)) {
             return bytes;
@@ -242,7 +242,7 @@ std::vector<LinuxPciGpuInfo> scanLinuxPciGpus(
         }
 
         LinuxPciGpuInfo info;
-        info.pciSlot = normalizeLinuxPciSlot(devDir.filename().string());
+        info.pciSlot = normalizeLinuxPciSlot(devDir.filename().u8string());
         info.pciClass = static_cast<uint32_t>(pciClass);
         info.vendor = static_cast<uint32_t>(vendor);
         info.device = static_cast<uint32_t>(device);
@@ -299,7 +299,8 @@ std::string linuxAiBindingError(
 
 std::string linuxAiProviderBuild(const LinuxEpDeviceInfo& ep) {
     // The file name only: this string is written to diagnostics, and the directory can contain the user's name.
-    return ep.epName + "|" + ep.epVersion + "|" + std::filesystem::path(ep.libraryPath).filename().string() + "|" +
+    return ep.epName + "|" + ep.epVersion + "|" +
+           std::filesystem::u8path(ep.libraryPath).filename().u8string() + "|" +
            ep.libraryStamp;
 }
 
