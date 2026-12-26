@@ -196,7 +196,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
             const FineNetworkKey key{path, inputSize, device};
             return fine->run(
                 key, fillInput, shouldStop,
-                [](const FineNetworkKey& wanted) {
+                [](const FineNetworkKey& wanted) {  // 网络比这一次调用活得久，别把这次的 shouldStop 交给它留着
                     std::optional<DirectMLAdapter> chosen;
                     if (!wanted.device.empty()) {
                         chosen = kBackend == Backend::DirectML ? findDirectMLAdapter(wanted.device) : findLinuxAiAdapter(wanted.device);

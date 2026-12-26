@@ -63,7 +63,6 @@ public:
     Result refine(const Prompt& prompt, const RefineOptions& options, const std::function<bool()>& cancelled);
     // 放掉模型，留着照片、特征和答案。不排队：别的会话在跑也能马上放。
     void idle();
-    ~Session();
 
 private:
     class Stop;

@@ -155,8 +155,6 @@ Session::Session(const OpenRequest& request, Runtime runtime)
     picture_ = {pixels_.data(), from.width, from.height, rowBytes, from.channels, from.bgr};
 }
 
-Session::~Session() { releaseFineModel(); }
-
 std::unique_ptr<Session> Session::open(const OpenRequest& request, Runtime runtime, Result& result) {
     std::unique_ptr<Session> session(new Session(request, std::move(runtime)));
     Stop stop(request.cancelled, session->runtime_.hardware);
@@ -198,7 +196,6 @@ bool Session::enoughFor(uint64_t bytes) const {
 bool Session::canKeepFineModel(uint64_t peakBytes) const {
     if (runtime_.networks.releaseBeforeLargeModels) return false;
     if (!runtime_.networks.releaseFineModel) return false;
-    if (runtime_.networks.fineMask) return true;
     const auto live = runtime_.hardware.liveAvailableBytes();
     const auto available = live ? live : runtime_.hardware.availableBytes(device_);
     if (!available) return false;
@@ -250,7 +247,6 @@ void Session::releaseFineModel() {
 }
 
 void Session::release() {
-    releaseFineModel();
     runtime_.networks.release();
     decoderLoaded_ = false;
 }
