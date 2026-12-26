@@ -860,8 +860,7 @@ public sealed class AgentRightPhotoWpfTests
         // 再次运行时上一个方案的卡片没了，画面也回到照片本身。
         editor.Plan(true, new() { ["light.exposure"] = 0.1 }, () =>
         {
-            Assert.False(editor.Controller.IsAssistantPreviewActive);
-            Assert.Equal("", editor.Card);
+            Assert.Equal(("", 0.3), (editor.Card, editor.ShownExposure()));
         });
         Assert.Equal(0.4, editor.ShownExposure());
     });
