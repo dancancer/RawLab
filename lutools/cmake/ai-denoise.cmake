@@ -258,6 +258,18 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         target_include_directories(linux_ai_probe_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
+        if(NOT WIN32)
+            # 测试自己定义 linux_ai_device.cpp 的全部函数，链接时用它的，不用库里的。苹果的库里没有跑在 ONNX Runtime 上的“选择物体”。
+            rawlab_add_test(
+                NAME webgpu_turn
+                SOURCES tests/ai/webgpu_turn_tests.cpp $<$<BOOL:${APPLE}>:src/backends/ai/object/object_networks_onnx.cpp>
+                INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
+                LIBRARIES rawlab_dualdn_runtime rawlab_dualdn_core sony2fuji_core
+                TIMEOUT 120
+                LABELS ai ci_macos_arm64 ci_macos_x86_64
+            )
+            target_include_directories(webgpu_turn_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
+        endif()
         if(APPLE)
             rawlab_add_test(
                 NAME coreml_gpu_placement
