@@ -139,10 +139,10 @@ extension EditorView {
                         .padding(8)
                         .accessibilityIdentifier("externalReload.banner")
                     }
-                    if model.previewOutdated && (model.lookDegradationNotice == nil || model.error != nil) {
+                    if model.showsPreviewNotUpdated {
                         HStack(spacing: 8) {
                             Label(L10n.text("预览未更新"), systemImage: "exclamationmark.triangle")
-                            Button(L10n.text("重试"), action: model.schedule)
+                            Button(L10n.text("重试"), action: model.retryPreview)
                         }.font(.callout).padding(8).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 8)).padding(8)
                     }
                 }
@@ -166,7 +166,7 @@ extension EditorView {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(L10n.text("照片"))
             .accessibilityIdentifier("workspace.canvas")
-            .accessibilityValue(model.busy ? L10n.text("正在显影…") : model.previewOutdated ? L10n.text("预览未更新") : L10n.text("预览已更新"))
+            .accessibilityValue(model.previewUpdating ? L10n.text("正在显影…") : model.previewOutdated ? L10n.text("预览未更新") : L10n.text("预览已更新"))
     }
 
     var isReferenceCompareActive: Bool {
