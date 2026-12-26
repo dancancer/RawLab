@@ -4,8 +4,23 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_native_env
 rawlab_mac_make_temp_dir OUT rawlab-mac-pinejay
+APP="$OUT/PinejayLibraryTests.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+for lproj in "$ROOT"/RawLabMac/Resources/*.lproj; do
+    ln -s "$lproj" "$APP/Contents/Resources/$(basename "$lproj")"
+done
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.rawlab.pinejay-library-tests</string>
+<key>CFBundleExecutable</key><string>test</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSBackgroundOnly</key><true/>
+</dict></plist>
+PLIST
 
-rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
+rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test" -- \
     -parse-as-library \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayFingerprint.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayOpenLink.swift" \
@@ -70,4 +85,4 @@ print(f"export PINEJAY_EXPECTED_LARGE_FP='{fp(large)}'")
 PY
 )"
 
-(cd "$ROOT" && "$OUT/test")
+(cd "$ROOT" && "$APP/Contents/MacOS/test")

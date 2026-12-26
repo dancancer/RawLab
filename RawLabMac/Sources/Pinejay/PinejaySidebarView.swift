@@ -302,7 +302,7 @@ struct PinejaySidebarView: View {
                     PinejayTodoRow(pinejay: pinejay, album: album)
                     Divider()
                 }
-                categoryBar
+                PinejayCategoryBar(pinejay: pinejay)
                 Divider()
                 if pinejay.category.hasNavigation {
                     navigationSection
@@ -331,25 +331,21 @@ struct PinejaySidebarView: View {
         }
     }
 
-    private var categoryBar: some View {
-        HStack(spacing: 4) {
-            ForEach(PinejayBrowseCategory.allCases) { item in
-                let active = pinejay.category == item
-                Button {
-                    pinejay.selectCategory(item)
-                } label: {
-                    Text(item.title)
-                        .font(.system(size: 11, weight: active ? .semibold : .regular))
-                        .foregroundStyle(active ? Color.yellow : Color.primary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background(active ? Color.yellow.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("pinejay.category.\(item.rawValue)")
+}
+
+/// 松鸦侧栏的“文件夹 / 相册 / 旅行 / 星标”分类行：放得下全显文字，放不下自动切为图标加当前选中项文字，始终单行、34pt 高。
+struct PinejayCategoryBar: View {
+    @Environment(\.locale) private var localizationLocale
+    @Bindable var pinejay: PinejayLibraryController
+
+    var body: some View {
+        let _ = localizationLocale
+        HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                buttons(compact: false)
+                buttons(compact: true)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
             Button {
                 pinejay.refreshCurrentView()
             } label: {
@@ -357,12 +353,52 @@ struct PinejaySidebarView: View {
                     .font(.system(size: 11))
             }
             .buttonStyle(.borderless)
+            .fixedSize()
+            .layoutPriority(1)
             .help(L10n.text("刷新松鸦图库"))
             .accessibilityIdentifier("pinejay.refresh")
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 34)
     }
+
+    func buttons(compact: Bool) -> some View {
+        HStack(spacing: compact ? 2 : 4) {
+            ForEach(PinejayBrowseCategory.allCases) { item in
+                let active = pinejay.category == item
+                Button {
+                    pinejay.selectCategory(item)
+                } label: {
+                    HStack(spacing: 3) {
+                        if compact {
+                            Image(systemName: item.symbol)
+                        }
+                        if !compact || active {
+                            Text(item.title)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .font(.system(size: 11, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? Color.yellow : Color.primary)
+                    .padding(.horizontal, compact ? (active ? 5 : 3.5) : 6)
+                    .padding(.vertical, 4)
+                    .background(active ? Color.yellow.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(item.title)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("pinejay.category.\(item.rawValue)")
+            }
+        }
+        .fixedSize()
+    }
+}
+
+extension PinejaySidebarView {
 
     @ViewBuilder
     private var navigationSection: some View {

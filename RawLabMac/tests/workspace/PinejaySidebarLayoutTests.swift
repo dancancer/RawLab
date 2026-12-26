@@ -217,6 +217,68 @@ enum PinejaySidebarLayoutTests {
             try check(value == before, "状态行 \(state) 时高度或列表变了：\(value)，原来 \(before)")
         }
         print("PASS: 56. 状态行同步、等待、传图、拒收长文、失败都是一行同一高度")
+
+        try testCategoryBarAcrossLocales(controller: controller)
+    }
+
+    // MARK: - 分类栏六语 × 三宽度 × 首尾选中
+
+    static func testCategoryBarAcrossLocales(controller: PinejayLibraryController) throws {
+        let savedArgDomain = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(savedArgDomain, forName: UserDefaults.argumentDomain) }
+
+        let languages: [(AppLanguage, String)] = [
+            (.zhHans, "文件夹"), (.en, "Folders"), (.de, "Ordner"),
+            (.fr, "Dossiers"), (.ja, "フォルダ"), (.es, "Carpetas")
+        ]
+        let widths: [CGFloat] = [200, 232, 288]
+        let categories: [PinejayBrowseCategory] = [.folders, .starred]
+
+        for (lang, expectedFolders) in languages {
+            var domain = savedArgDomain
+            domain[L10n.preferenceKey] = lang.rawValue
+            UserDefaults.standard.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+            try check(L10n.text("文件夹") == expectedFolders,
+                      "\(lang.rawValue) 本地化未加载：期望 \(expectedFolders)，实际 \(L10n.text("文件夹"))")
+
+            for category in categories {
+                controller.category = category
+                let bar = PinejayCategoryBar(pinejay: controller)
+                let locale = Locale(identifier: lang.rawValue)
+                let fullSize = fittingSize(of: bar.buttons(compact: false), locale: locale)
+                let compactSize = fittingSize(of: bar.buttons(compact: true), locale: locale)
+                let refreshWidth = fittingSize(of: Image(systemName: "arrow.clockwise").font(.system(size: 11)).fixedSize(), locale: locale).width
+
+                try check(compactSize.height <= 34, "\(lang.rawValue)/\(category.rawValue) 紧凑形态高度超限：\(compactSize)")
+                // 200 点宽下：图标+当前项文字+刷新按钮必须放得下（不截断）
+                let minCompactTotal = compactSize.width + 4 + refreshWidth + 16
+                try check(minCompactTotal <= 200,
+                          "\(lang.rawValue)/\(category.rawValue) 紧凑形态 200pt 放不下：需 \(minCompactTotal)pt（按钮 \(compactSize.width)）")
+                if lang == .zhHans {
+                    let fullTotal = fullSize.width + 4 + refreshWidth + 16
+                    try check(fullTotal <= 200, "中文全文字 200pt 必须仍放得下：需 \(fullTotal)pt")
+                }
+
+                for w in widths {
+                    let barHost = NSHostingView(rootView: bar.frame(width: w).environment(\.locale, locale).preferredColorScheme(.dark))
+                    barHost.appearance = NSAppearance(named: .darkAqua)
+                    barHost.layoutSubtreeIfNeeded()
+                    let rendered = barHost.fittingSize
+                    try check(abs(rendered.height - 34) < 0.5,
+                              "\(lang.rawValue)/\(category.rawValue) @\(Int(w))pt 分类行换行或变高：\(rendered)")
+                    try check(rendered.width <= w + 0.5,
+                              "\(lang.rawValue)/\(category.rawValue) @\(Int(w))pt 分类行超宽溢出：\(rendered)")
+                }
+            }
+        }
+        print("PASS: 57. 六语 × 200/232/288 × 首尾选中分类栏均单行 34pt、无截断无溢出")
+    }
+
+    private static func fittingSize<V: View>(of view: V, locale: Locale) -> CGSize {
+        let host = NSHostingView(rootView: view.environment(\.locale, locale).preferredColorScheme(.dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
     }
 
     // MARK: - 像素

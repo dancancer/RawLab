@@ -510,4 +510,14 @@ enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
         case .linked: return L10n.text("从松鸦选的照片")
         }
     }
+    var symbol: String {
+        switch self {
+        case .folders: return "folder"
+        case .albums: return "rectangle.stack"
+        case .trips: return "airplane"
+        case .starred: return "star"
+        case .todo: return "checklist"
+        case .linked: return "photo.stack"
+        }
+    }
 }
