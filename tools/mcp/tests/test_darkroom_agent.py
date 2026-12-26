@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from fnmatch import filter as matching
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -25,6 +27,7 @@ from rawlab_mcp.darkroom_agent import (  # noqa: E402
     HttpVlmClient,
     RegionAnchor,
     VlmProviderConfig,
+    load_agent_spec_v25,
     needs_auto_convergence,
     pack_darkroom_telemetry,
     redact_secrets,
@@ -383,6 +386,34 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("local.masks", res["clamped_or_scrubbed_fields"])
         self.assertIsNone(res["final_mask_stack"])
         self.assertEqual(res["turns"][-1]["mask_edit"], mask_edit_reply)
+
+    def test_a_model_that_follows_the_prompt_is_not_refused(self) -> None:
+        prompt = build_darkroom_system_prompt(requested_profile="landscape_depth")
+
+        def spelled_out(name: str) -> list[str]:
+            braces = re.search(r"\{([^{}]*)\}", name)
+            if braces is None:
+                return [name]
+            return [full for part in braces[1].split(",") for full in spelled_out(name[:braces.start()] + part + name[braces.end():])]
+
+        parameters = load_agent_spec_v25()["parameters"]
+        offered = prompt.split("field families in changes: ", 1)[1].split(".\n", 1)[0].split(", ")
+        for name in [full for family in offered for full in spelled_out(family)]:
+            with self.subTest(field=name):
+                self.assertTrue(matching(parameters, name), "the session refuses this field in changes")
+
+        examples = re.findall(r"(?:change|add|remove): (\[\{.*?\}\])(?=[;.])", prompt)
+        self.assertEqual(len(examples), 3)
+        case = {"session_id": "prompt", "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}, "initial_scopes": {}},
+                "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 0.0}}]}
+        for example in examples:
+            with self.subTest(example=example):
+                masks = json.loads(example.replace("'", '"'))
+                backend = _ReplayMockBackend(case)
+                turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1}, "mask_stack": masks}
+                result = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn]), backend=backend).run(intent="Sky", session_id="prompt")
+                self.assertTrue(result.ok, result.error_message)
+                self.assertEqual(backend.mask_stack, masks)
 
     def test_result_reports_the_first_real_snapshot_and_the_finished_masks(self) -> None:
         layers = [{"id": "a", "components": [{"id": "a-c1", "kind": "radial_gradient"}], "adjustments": {}},
