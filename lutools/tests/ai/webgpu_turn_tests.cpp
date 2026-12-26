@@ -25,6 +25,8 @@
 #include <thread>
 #include <vector>
 
+#include <unistd.h>
+
 #define CHECK(condition, message) rawlab::test::check((condition), (message), __FILE__, __LINE__)
 #define REQUIRE(condition, message) rawlab::test::require((condition), (message), __FILE__, __LINE__)
 
@@ -201,7 +203,8 @@ std::string modelBytes(const NodeType& type) {
 }
 
 struct Models {
-    std::filesystem::path root = std::filesystem::temp_directory_path() / ("rawlab-webgpu-turn-" + std::to_string(Clock::now().time_since_epoch().count()));
+    // 同时跑几份时，先跑完的会删掉自己的文件夹，所以不能同名。
+    std::filesystem::path root = std::filesystem::temp_directory_path() / ("rawlab-webgpu-turn-" + std::to_string(::getpid()));
     Models() {
         std::filesystem::create_directories(root);
         for (const auto& type : nodeTypes()) std::ofstream(root / (type->name + ".onnx"), std::ios::binary) << modelBytes(*type);
