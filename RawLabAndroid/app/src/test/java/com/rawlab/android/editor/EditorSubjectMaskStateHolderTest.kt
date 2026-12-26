@@ -872,7 +872,11 @@ class EditorSubjectMaskStateHolderTest {
     }
 
     @Test fun onlyTheCancelButtonStopsADownload() {
-        val server = server(BALANCED, limit = 1000, stall = true)
+        val bytes = archives.getValue(BALANCED).bytes
+        val server = TestModelServer { from ->
+            if (from == null) TestModelReply(bytes.copyOf(1000), length = bytes.size, keepOpen = true)
+            else TestModelReply(bytes.copyOfRange(from, bytes.size), 206, range = "bytes $from-")
+        }
         scene(emptySet(), mapOf(BALANCED to server)) {
             openTool()
             awaitReady()
@@ -881,7 +885,8 @@ class EditorSubjectMaskStateHolderTest {
             await("nothing arrived") { stores.sumOf { it.usedBytes() } == 1000L }
             ui({ holder.cancelDownload() })
             assertEquals(listOf(null, null, SubjectMaskPhase.Idle), subject.run { listOf(download, notice, phase) })
-            server.resume()
+            // 断开发生在别的线程上，机器忙时会晚一点：等到真的断开再看留下了什么。
+            assertTrue("the connection stays open", server.hungUp.await(10, TimeUnit.SECONDS))
             settle()
             assertEquals("kept for the next time", 1000L, stores.sumOf { it.usedBytes() })
             assertEquals(1, detections.size)
@@ -890,6 +895,7 @@ class EditorSubjectMaskStateHolderTest {
             selectWithoutModel()
             ui({ holder.download() })
             await("it cannot be downloaded again") { detections.size == 3 }
+            assertEquals("only the rest is asked for", listOf(null, 1000), server.requests.toList())
         }
     }
 
