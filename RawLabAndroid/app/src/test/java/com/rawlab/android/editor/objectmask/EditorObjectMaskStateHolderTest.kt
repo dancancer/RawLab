@@ -679,6 +679,28 @@ class EditorObjectMaskStateHolderTest {
         assertEquals("edgesNotRefined notice survives Home and return", ObjectSelectState.Notice.EDGES_NOT_REFINED, s.ui.closedNotice)
     }
 
+    @Test
+    fun temporaryObjectOverlayRefreshesWhenVisibleGeometryChanges() = Scene(settleDelayMs = 20L).use { s ->
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.2, 0.6, 0.8)) })
+        s.await("refined object overlay rendered") {
+            s.calls.refineCount.get() >= 1 &&
+                s.overlayKeys.lastOrNull() == ("__object_select_preview__" to listOf("BBBB"))
+        }
+        assertEquals(0, s.overlayEdits.last().geometry.quarterTurns)
+        val countBefore = s.overlayEdits.size
+
+        s.ui({
+            val cur = s.model.state.value
+            val rotated = cur.edits.copy(geometry = cur.edits.geometry.copy(quarterTurns = 1))
+            s.model.session.mutable.value = cur.copy(edits = rotated)
+        })
+        s.await("object overlay re-rendered for updated geometry") {
+            s.overlayEdits.size > countBefore && s.overlayEdits.last().geometry.quarterTurns == 1
+        }
+        assertTrue("tool stays open with its box", s.ui.isOpen && s.ui.prompt.box != null)
+    }
+
     companion object {
         private fun coarseResult(data: String, source: String) = ObjectMaskNativeResult(
             0L, 0, 0, 2, 1, floatArrayOf(0f, 0f, 1f, 1f), data, source, byteArrayOf(255.toByte(), 0), null,

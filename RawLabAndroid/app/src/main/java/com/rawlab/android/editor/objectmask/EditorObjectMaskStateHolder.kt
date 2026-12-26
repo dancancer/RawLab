@@ -331,10 +331,12 @@ internal class EditorObjectMaskStateHolder(
         activeSelectionRaster = nextSelection
         val ownedOverlay = ownsOverlay
         ownsOverlay = ruleState.isOpen
-        lastOverlayGeometry = session.state.value.visibleEdits.geometry
         updateSlowTimer()
         syncUiState()
-        if (prevSelection != nextSelection || ownedOverlay != ownsOverlay) onOverlayChanged()
+        if (prevSelection != nextSelection || ownedOverlay != ownsOverlay) {
+            lastOverlayGeometry = if (nextSelection != null) session.state.value.visibleEdits.geometry else null
+            onOverlayChanged()
+        }
         for (effect in effects) perform(effect)
     }
 
