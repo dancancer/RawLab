@@ -139,7 +139,7 @@ struct MacAgentTests {
         try await testRev2BrushOmitComponentsAndApprovalRace()
         try testRandomInterleavedAgentAndUserEditsInvariant()
         try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
-        try testAgentMaskEditsFixtureAndEndToEnd()
+        try await testAgentMaskEditsFixtureAndEndToEnd()
         try testMaskEditListRebuildsTheSameMasks()
         try await testAssistantMaskEditsOnMasksWithoutIDsAndInHDR()
         try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
@@ -1566,6 +1566,36 @@ struct MacAgentTests {
         check((removeSky.result?["mask_edit"] as? [String: Any])?["removed"] as? Int == 1
                 && model.settings.localMaskSettings.layers == [original.layers[0]],
               "Rule 5: an agent removes one image mask layer with remove:true and keeps the others")
+        let oldList = try await apply(listed)
+        check((oldList.result?["mask_edit"] as? [String: Any])?["reason"] as? String == "raster_mismatch"
+                && model.settings.localMaskSettings.layers == [original.layers[0]],
+              "a removed image mask is not invented again from its old listing")
+
+        // 新图层和组件拿到空着的 id，按 id 删除时只少它自己；64 字节的 id 截短后也不能撞上。
+        let longID = String(repeating: "x", count: 64), shortened = String(repeating: "x", count: 61)
+        _ = try await apply([
+            ["id": "mask-2", "components": [component("mask-2-c2", 0), ring]], ["components": [ring]],
+            ["id": longID, "components": [component("person", 1), ring, ring]],
+        ])
+        let stored = model.settings.localMaskSettings
+        check(stored.layers.dropFirst().map(\.id) == ["mask-2", "mask-1", longID]
+                && stored.layers.dropFirst().map { $0.components.map(\.id) }
+                    == [["mask-2-c2", "mask-2-c1"], ["mask-1-c1"], ["person", "\(shortened)-c1", "\(shortened)-c2"]],
+              "new layers and components get ids nobody has: \(describeMasks(stored.layers))")
+        for (index, layer) in stored.layers.enumerated() {
+            model.deleteMaskLayer(id: layer.id)
+            var left = stored
+            left.layers.remove(at: index)
+            check(model.settings.localMaskSettings == left, "deleting \(layer.id) removes only that layer")
+            for (number, part) in layer.components.enumerated() {
+                model.settings.localMaskSettings = stored
+                model.deleteMaskComponent(layerID: layer.id, componentID: part.id)
+                left = stored
+                left.layers[index].components.remove(at: number)
+                check(model.settings.localMaskSettings == left, "deleting \(part.id) removes only that component")
+            }
+            model.settings.localMaskSettings = stored
+        }
         model.agentController.stopActiveTakeover()
 
         // Built-in assistant: Rule 1 (new layer only keeps stored) & Rule 8 (multi-step plan sees step 1 layer).
@@ -2877,8 +2907,9 @@ struct MacAgentTests {
         check(mismatchedRect.isRefused && mismatchedRect.reason == .rasterMismatch, "Mac rejects mismatched raster rect with raster_mismatch")
     }
 
-    static func testAgentMaskEditsFixtureAndEndToEnd() throws {
-        // 1. Replay all client_smoke cases from Shared/fixtures/agent-mask-edits-v1.json through Mac's real mapper.
+    @MainActor
+    static func testAgentMaskEditsFixtureAndEndToEnd() async throws {
+        // 1. Replay all client_smoke cases from Shared/fixtures/agent-mask-edits-v1.json through the window's apply_edits.
         let fixtureURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("Shared/fixtures/agent-mask-edits-v1.json")
         let fixtureData = try Data(contentsOf: fixtureURL)
@@ -2888,6 +2919,24 @@ struct MacAgentTests {
             check(false, "Shared/fixtures/agent-mask-edits-v1.json failed to parse")
             return
         }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-agent-mask-table-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let photo = scratch.appendingPathComponent("scene.png")
+        try makeRichFixturePNG(at: photo)
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let opened = await waitUntil(20.0) { !model.busy && model.result != nil }
+        check(opened, "mask table photo opens")
+        model.agentController.settingsStore.ipcTakeoverEnabled = true
+        model.agentController.autoTakeoverDecisionForTesting = true
+        let blank = model.settings
+
         var smokeCount = 0
         for tc in cases where (tc["client_smoke"] as? Bool) == true {
             guard let id = tc["id"] as? String,
@@ -2895,33 +2944,32 @@ struct MacAgentTests {
                   let storedObj = presets[presetKey],
                   let expectedReason = tc["expected_reason"] as? String else { continue }
             smokeCount += 1
-            let storedData = try JSONSerialization.data(withJSONObject: storedObj)
-            let storedStack = try JSONDecoder().decode(LocalMaskStackSettings.self, from: storedData)
-            var settings = Adjustments()
-            settings.localMaskSettings = storedStack
-            var filmID = ""
-            let editVal = tc["edit"] ?? NSNull()
-            let clamped = try AgentV25ParameterMapper.applyChanges(
-                ["local.masks": editVal, "light.contrast": 5.0],
-                to: &settings,
-                filmID: &filmID,
-                films: [],
-                mode: "diff",
-                units: "ui"
-            )
+            let storedStack = try JSONDecoder().decode(LocalMaskStackSettings.self, from: JSONSerialization.data(withJSONObject: storedObj))
+            model.settings = blank
+            model.settings.localMaskSettings = storedStack
+            model.edited()
+            _ = model.saveEdits()
+            let reply = try await model.handleAgentRpc(method: "apply_edits", params: [
+                "session_id": "mask-table",
+                "changes": ["local.masks": tc["edit"] ?? NSNull(), "light.contrast": 5.0],
+                "provenance": ["source_kind": "agent_mcp", "source_note": "Mask table"],
+            ])
+            let maskEdit = reply["mask_edit"] as? [String: Any]
+            check(maskEdit?["reason"] as? String == expectedReason, "Mac fixture \(id): reason \(expectedReason) (got \(maskEdit ?? [:]))")
             // Non-mask edits always apply regardless of mask acceptance/refusal (Rule 6).
-            check(abs(settings.contrast - 1.05) < 1e-4, "Mac fixture \(id): non-mask edit applied")
-            if expectedReason == "ok" {
-                check(!clamped.contains("local.masks"), "Mac fixture \(id): accepted without clamping local.masks")
-                let expectedObj = (tc["expected_unchanged"] as? Bool) == true ? storedObj : tc["expected_masks"]!
-                let expectedData = try JSONSerialization.data(withJSONObject: expectedObj)
-                let expectedStack = try JSONDecoder().decode(LocalMaskStackSettings.self, from: expectedData)
-                check(settings.localMaskSettings == expectedStack, "Mac fixture \(id): resulting masks match canonical expectation")
-            } else {
-                check(clamped.contains("local.masks"), "Mac fixture \(id): refused reports local.masks in clamped")
-                check(settings.localMaskSettings == storedStack, "Mac fixture \(id): refused keeps stored masks untouched")
+            check(abs(model.settings.contrast - 1.05) < 1e-4, "Mac fixture \(id): non-mask edit applied")
+            let refused = expectedReason != "ok"
+            check(maskEdit?["status"] as? String == (refused ? "refused" : "applied")
+                    && reply["clamped_fields"] as? [String] == (refused ? ["local.masks"] : []),
+                  "Mac fixture \(id): reply says whether the masks were applied")
+            if let counts = tc["expected_counts"] as? [String: Int] {
+                check(counts.allSatisfy { maskEdit?[$0.key] as? Int == $0.value }, "Mac fixture \(id): counts \(counts) (got \(maskEdit ?? [:]))")
             }
+            let expectedObj = refused || (tc["expected_unchanged"] as? Bool) == true ? storedObj : tc["expected_masks"]!
+            let expectedStack = try JSONDecoder().decode(LocalMaskStackSettings.self, from: JSONSerialization.data(withJSONObject: expectedObj))
+            check(model.settings.localMaskSettings == expectedStack, "Mac fixture \(id): resulting masks match canonical expectation")
         }
+        model.agentController.stopActiveTakeover()
         check(smokeCount >= 10, "Mac replayed at least 10 client_smoke fixture cases (ran \(smokeCount))")
 
         // 2. Proposal card localized non-zero summary (singular & plural).
