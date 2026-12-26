@@ -1,5 +1,6 @@
 #include "backends/ai/subject/subject_mask_network.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/dualdn_geometry.h"
 #include "backends/ai/linux/linux_ai_device.h"
 #include "backends/ai/onnx_graph.h"
 #include "backends/ai/stop_watch.h"
@@ -113,7 +114,7 @@ SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize, const 
     try {
         std::optional<DirectMLAdapter> chosen;
         if (!device.empty()) chosen = findAdapter(device);
-        OnnxGraph graph(modelPath, GraphKind::SubjectMask, inputSize, kBackend, {chosen ? &*chosen : nullptr, nullptr});
+        OnnxGraph graph(modelPath, GraphKind::SubjectMask, inputSize, kBackend, {chosen ? &*chosen : nullptr, nullptr, false, shouldStop});
         if (shouldStop()) {
             result.status = SubjectRunStatus::Stopped;
             return result;
@@ -129,6 +130,9 @@ SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize, const 
             throw;
         }
         return result;
+    } catch (const Cancelled&) {
+        result.status = SubjectRunStatus::Stopped;
+        result.message = "Stopped while waiting for the GPU";
     } catch (const std::bad_alloc&) {
         result.status = SubjectRunStatus::OutOfMemory;
         result.message = "Out of memory";

@@ -1,16 +1,22 @@
 #include "backends/ai/onnx_graph.h"
 #include "base/cpu_executor.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/dualdn_geometry.h"
 #include "backends/ai/linux/linux_ai_device.h"
 #include "base/simulated_vram.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <list>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #ifdef SONY2FUJI_ENABLE_DIRECTML
@@ -44,6 +50,78 @@ Ort::Env& sharedOrtEnvironment() {
 }
 
 namespace {
+struct WebGpuQueue {
+    std::mutex mutex;
+    std::condition_variable moved;
+    std::list<char> waiting;                       // 先来的在前
+    std::vector<std::shared_ptr<void>> leftovers;  // 轮到的人走之前要销毁的网络
+    bool busy = false;
+
+    void pass() {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (!leftovers.empty()) {  // 会结束：没轮到就建不了新网络，留下的只会越来越少
+            std::vector<std::shared_ptr<void>> networks;
+            networks.swap(leftovers);
+            lock.unlock();
+            networks.clear();
+            lock.lock();
+        }
+        busy = false;
+        moved.notify_all();
+    }
+};
+WebGpuQueue& webGpuQueue() {
+    static WebGpuQueue& queue = *new WebGpuQueue;  // 不销毁：程序退出时，别的线程可能还在用
+    return queue;
+}
+}
+
+WebGpuTurn::WebGpuTurn(std::string_view provider, const std::function<bool()>& stopWaiting) : held_(needed(provider)) {
+    if (!held_) return;
+    auto& queue = webGpuQueue();
+    std::unique_lock<std::mutex> lock(queue.mutex);
+    const auto place = queue.waiting.insert(queue.waiting.end(), 0);
+    const auto leave = [&] {
+        queue.waiting.erase(place);
+        queue.moved.notify_all();
+    };
+    while (!queue.moved.wait_for(lock, std::chrono::milliseconds(20), [&] { return !queue.busy && place == queue.waiting.begin(); })) {
+        if (!stopWaiting) continue;
+        lock.unlock();
+        bool stop = false;
+        try {
+            stop = stopWaiting();
+        } catch (...) {
+            lock.lock();
+            leave();
+            throw;
+        }
+        lock.lock();
+        if (!stop) continue;
+        leave();
+        throw Cancelled();
+    }
+    queue.waiting.erase(place);
+    queue.busy = true;
+}
+
+WebGpuTurn::~WebGpuTurn() {
+    if (held_) webGpuQueue().pass();
+}
+
+void WebGpuTurn::destroy(std::string_view provider, std::shared_ptr<void> network) {
+    if (!needed(provider)) return;
+    auto& queue = webGpuQueue();
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        queue.leftovers.push_back(std::move(network));
+        if (queue.busy) return;
+        queue.busy = true;
+    }
+    queue.pass();
+}
+
+namespace {
 
 size_t elements(const std::vector<int64_t>& shape) {
     return std::accumulate(shape.begin(), shape.end(), size_t(1), std::multiplies<size_t>());
@@ -59,7 +137,9 @@ bool allFiniteFloats(const float* data, size_t count) noexcept {
 }
 void ORT_API_CALL logRuntime(void* context, OrtLoggingLevel severity, const char* category,
                             const char*, const char*, const char* message) {
-    try { static_cast<AIDiagnostics*>(context)->log(static_cast<int>(severity),category ? category : "ORT",message ? message : ""); }
+    auto* diagnostics = *static_cast<AIDiagnostics**>(context);
+    if (!diagnostics) return;
+    try { diagnostics->log(static_cast<int>(severity),category ? category : "ORT",message ? message : ""); }
     catch (...) {}
 }
 const char* graphName(GraphKind kind) {
@@ -274,13 +354,15 @@ struct OnnxGraph::Impl {
     std::array<Slot, OnnxGraph::kRingSlots> slots;
     std::mutex slotMutex;
     std::mutex runMutex;
+    std::atomic<bool> terminated{false};
+    std::function<bool()> stopWaiting;
     AIDiagnostics* diagnostics = nullptr;
     GraphKind kind;
     uint64_t runs = 0;
 
     Impl(const std::string& path, GraphKind graphKind, int size, Backend requested, AIExecution execution)
         : cpuMemory(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
-          diagnostics(execution.diagnostics), kind(graphKind) {
+          stopWaiting(execution.stopWaiting), diagnostics(execution.diagnostics), kind(graphKind) {
         if (requested == Backend::Cpu && kind != GraphKind::ISP)
             throw std::invalid_argument("CPU neural inference is not supported");
         if (requested != Backend::Cpu && requested != Backend::DirectML && requested != Backend::LinuxGpu &&
@@ -295,7 +377,7 @@ struct OnnxGraph::Impl {
         if (diagnostics) {
             diagnostics->field("graph_kind",graphName(kind)); diagnostics->field("stage","create_session");
             diagnostics->field("tile_size",static_cast<uint64_t>(size));
-            Ort::ThrowOnError(Ort::GetApi().SetUserLoggingFunction(options,logRuntime,diagnostics));
+            Ort::ThrowOnError(Ort::GetApi().SetUserLoggingFunction(options,logRuntime,&diagnostics));
         }
         options.DisablePerSessionThreads();
         options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
@@ -303,12 +385,16 @@ struct OnnxGraph::Impl {
         provider.name = requested == Backend::DirectML ? "DirectML" :
                         requested == Backend::LinuxGpu ? "LinuxGPU" :
                         requested == Backend::WebGpu ? "WebGPU" : "CPU";
+        std::optional<WebGpuTurn> turn;  // 比 loaded 先声明：下面核对不上时，会话要趁轮到的时候销毁
+        Ort::Session loaded{nullptr};
         try {
             appendHardwareProvider(options, requested, execution, provider);
             // 不把整张图融合成一个节点：1024 档的显存从 8.8 GB 降到 3.6 GB，每张只多花约 0.1 秒。
             if (requested == Backend::DirectML && kind == GraphKind::SubjectMask)
                 options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
-            session = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
+            // 上面认显卡可能要试跑一个小网络，那一次自己排队，所以认完了才排。
+            turn.emplace(provider.name, stopWaiting);
+            loaded = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
         } catch (const Ort::Exception& error) {
             auto detail = nativeErrorText(error.what());
             if (diagnostics) diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
@@ -328,20 +414,21 @@ struct OnnxGraph::Impl {
             }
             throw std::runtime_error(std::string("Cannot initialize ") + provider.name + " graph: " + detail);
         }
-        if (session.GetInputCount() != inputNames.size() || session.GetOutputCount() != 1)
+        if (loaded.GetInputCount() != inputNames.size() || loaded.GetOutputCount() != 1)
             throw ModelContractError("DualDn graph input/output count mismatch");
         Ort::AllocatorWithDefaultOptions allocator;
         for (size_t i = 0; i <= inputNames.size(); ++i) {
             const bool output = i == inputNames.size();
-            const auto name = output ? session.GetOutputNameAllocated(0, allocator) :
-                session.GetInputNameAllocated(i, allocator);
-            const auto info = output ? session.GetOutputTypeInfo(0) : session.GetInputTypeInfo(i);
+            const auto name = output ? loaded.GetOutputNameAllocated(0, allocator) :
+                loaded.GetInputNameAllocated(i, allocator);
+            const auto info = output ? loaded.GetOutputTypeInfo(0) : loaded.GetInputTypeInfo(i);
             const auto tensor = info.GetTensorTypeAndShapeInfo();
             if (name.get() != (output ? outputName : inputNames[i]) ||
                 tensor.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
                 tensor.GetShape() != (output ? outputShape : inputShapes[i]))
                 throw ModelContractError("DualDn graph tensor contract mismatch");
         }
+        session = std::move(loaded);
     }
 
     Slot& ensureSlot(int slotIndex) {
@@ -372,10 +459,15 @@ struct OnnxGraph::Impl {
 
 OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend backend, AIExecution execution)
     : impl_(std::make_unique<Impl>(path, kind, size, backend, execution)) {}
-OnnxGraph::~OnnxGraph() = default;
+OnnxGraph::~OnnxGraph() {
+    impl_->diagnostics = nullptr;  // 销毁可能要晚一点，那时它已经不在了
+    const std::string provider = impl_->provider.name;
+    WebGpuTurn::destroy(provider, std::move(impl_));
+}
 std::string OnnxGraph::backend() const { return impl_->provider.name; }
 std::string OnnxGraph::runtimeVersion() { return OrtGetApiBase()->GetVersionString(); }
 void OnnxGraph::terminate() noexcept {
+    impl_->terminated = true;
     try { impl_->runOptions.SetTerminate(); } catch (...) {}
 }
 size_t OnnxGraph::outputElementCount() const noexcept { return impl_->outputCount; }
@@ -414,6 +506,7 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
+        const WebGpuTurn turn(impl_->provider.name, [&] { return impl_->terminated || (impl_->stopWaiting && impl_->stopWaiting()); });
         // GPU providers copy an input to the GPU when it is bound, not when the graph runs.
         for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
             slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);

@@ -34,7 +34,8 @@ void validateAnselInputs(const RAWBayerSource& source, const ModelPackage& packa
 
 RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& package,
                               const NoiseParameters& noise, Backend backend, RuntimeReport& report,
-                              const Progress& progress, AIExecution execution) {
+                              const Progress& callback, AIExecution execution) {
+    const Progress progress = cancellableWhileWaiting(callback, execution);
     validateAnselInputs(source, package, noise);
     report = {};
     const auto start = Clock::now();

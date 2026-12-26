@@ -43,6 +43,23 @@ void validateNoise(const NoiseParameters& noise) {
         throw std::invalid_argument("invalid DualDn noise parameters");
 }
 
+// 网络在另一个线程上等显卡时，只有这个线程能问调用方要不要取消。不排队的显卡照旧一直等。
+template <typename Ready>
+std::unique_lock<std::mutex> lockWhenReady(std::mutex& mutex, std::condition_variable& changed, const NetworkGraph& graph,
+                                           const AIExecution& execution, const Ready& ready) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (!execution.stopWaiting || !WebGpuTurn::needed(graph.backend())) {
+        changed.wait(lock, ready);
+        return lock;
+    }
+    while (!changed.wait_for(lock, std::chrono::milliseconds(50), ready)) {
+        lock.unlock();
+        if (execution.stopWaiting()) throw Cancelled();
+        lock.lock();
+    }
+    return lock;
+}
+
 PackedBayer packedSource(const RAWBayerSource& source) {
     return packBayer({source.width, source.height, source.pixels, source.pattern, source.black, source.white});
 }
@@ -112,9 +129,31 @@ void scatterOfficialLinearCore(const float* resultValues, int side, int halo,
 }
 }
 
+Progress cancellableWhileWaiting(const Progress& callback, AIExecution& execution) {
+    if (!callback) return {};
+    struct Last {
+        const std::thread::id job = std::this_thread::get_id();
+        size_t done = 0, total = 0;
+        std::atomic<bool> cancelled{false};
+    };
+    const auto last = std::make_shared<Last>();
+    const Progress progress = [callback, last](size_t done, size_t total) {
+        last->done = done;
+        last->total = total;
+        if (!callback(done, total)) last->cancelled = true;
+        return !last->cancelled;
+    };
+    execution.stopWaiting = [progress, last] {
+        if (std::this_thread::get_id() == last->job) (void)progress(last->done, last->total);
+        return last->cancelled.load();
+    };
+    return progress;
+}
+
 RAWBayerOverride denoiseRaw(const RAWBayerSource& source, const ModelPackage& package,
                             const NoiseParameters& noise, Backend backend, RuntimeReport& report,
-                            const Progress& progress, AIExecution execution) {
+                            const Progress& callback, AIExecution execution) {
+    const Progress progress = cancellableWhileWaiting(callback, execution);
     validateNoise(noise);
     report = {};
     const auto start = Clock::now();
@@ -255,8 +294,7 @@ RAWBayerOverride denoiseRaw(const RAWBayerSource& source, const ModelPackage& pa
             int top = 0, left = 0;
             const float* resultPtr = nullptr;
             {
-                std::unique_lock<std::mutex> lock(mtx);
-                cvScatter.wait(lock, [&] {
+                const auto lock = lockWhenReady(mtx, cvScatter, graph, execution, [&] {
                     return aborted || (slots[s].stage == RawSlotStage::GpuReady && slots[s].tileIndex == t);
                 });
                 if (aborted) break;
@@ -288,7 +326,8 @@ RAWBayerOverride denoiseRaw(const RAWBayerSource& source, const ModelPackage& pa
 
 Tensor denoiseRgb(const RAWBayerSource& source, const RAWBayerOverride& denoised,
                    const ModelPackage& package, const NoiseParameters& noise, Backend backend,
-                   RGBOutput mode, RuntimeReport& report, const Progress& progress, AIExecution execution) {
+                   RGBOutput mode, RuntimeReport& report, const Progress& callback, AIExecution execution) {
+    const Progress progress = cancellableWhileWaiting(callback, execution);
     validateNoise(noise);
     report = {};
     const auto start = Clock::now();
@@ -479,8 +518,7 @@ Tensor denoiseRgb(const RAWBayerSource& source, const RAWBayerOverride& denoised
             int top = 0, left = 0;
             const float* resultPtr = nullptr;
             {
-                std::unique_lock<std::mutex> lock(mtx);
-                cvBridge.wait(lock, [&] {
+                const auto lock = lockWhenReady(mtx, cvBridge, rgb, execution, [&] {
                     return aborted || (slots[s].stage == RgbSlotStage::GpuReady && slots[s].tileIndex == t);
                 });
                 if (aborted) break;
@@ -519,7 +557,8 @@ Tensor denoiseRgb(const RAWBayerSource& source, const RAWBayerOverride& denoised
     return output;
 }
 Tensor denoiseSceneRGB(const ImageData& source, float gain, const ModelPackage& package,
-                       Backend backend, RuntimeReport& report, const Progress& progress, AIExecution execution) {
+                       Backend backend, RuntimeReport& report, const Progress& callback, AIExecution execution) {
+    const Progress progress = cancellableWhileWaiting(callback, execution);
     report = {};
     const auto start = Clock::now();
     auto graph = std::make_unique<NetworkGraph>(package,GraphKind::BlindRGB,backend,execution);
