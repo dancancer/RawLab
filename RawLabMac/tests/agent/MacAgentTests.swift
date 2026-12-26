@@ -1488,11 +1488,13 @@ struct MacAgentTests {
         check(model.settings.localMaskSettings == original, "removing added shapes restores original masks")
 
         for mode in ["diff", "replace"] {
-            let damaged = try await apply(edited(0, 0, raster { $0["data"] = "AAAA" }), mode: mode, changes: ["light.contrast": 2])
+            let targetContrast = (mode == "diff") ? 2 : 4
+            let damaged = try await apply(edited(0, 0, raster { $0["data"] = "AAAA" }), mode: mode, changes: ["light.contrast": targetContrast])
             let me = damaged.result?["mask_edit"] as? [String: Any]
             check(damaged.result?["applied_fields"] as? [String] == ["light.contrast"]
                     && damaged.result?["clamped_fields"] as? [String] == ["local.masks"]
                     && me?["status"] as? String == "refused" && me?["reason"] as? String == "raster_mismatch"
+                    && abs(model.settings.contrast - (1.0 + Double(targetContrast) / 100.0)) < 1e-4
                     && model.settings.localMaskSettings == original,
                   "\(mode): a damaged image mask is reported and other fields still apply")
         }
@@ -1615,7 +1617,7 @@ struct MacAgentTests {
         model.settings.localMaskSettings = original
         _ = model.saveEdits()
         let refused = try await model.runDarkroomAssistant(prompt: "darken the sky", vlmClient: EchoMasksVlmClient { layers in
-            layers.map { $0.merging(["id": "renamed"]) { $1 } }
+            layers.enumerated().map { idx, layer in layer.merging(["id": "renamed-\(idx)"]) { $1 } }
         })
         check(refused.proposedChanges.keys.sorted() == ["light.contrast"] && refused.targetSettings.localMaskSettings == original,
               "the assistant keeps the image masks when the model names an unknown one")
