@@ -88,9 +88,10 @@ public sealed class AgentIpcWireTests
 
         var adj = new Adjustments();
         var radial = new LocalMaskRadialParams(new LocalMaskPoint(0.37, 0.41), 0.19, 0.24, 15.0, 62.0, 50.0);
+        // 模型测试先于原生库编译运行：组件带好编号，列出蒙版时就不用找核心补号。
         adj.LocalMasks = new LocalMaskStackSettings([
             new LocalMaskLayer("m1", "Subject", true, false, 100.0,
-                [new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, op: LocalMaskOp.Add, radial: radial)],
+                [new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, op: LocalMaskOp.Add, radial: radial, id: "m1-c1")],
                 new LocalMaskAdjustments(ExposureEv: 0.45))
         ]);
         var prov = new EditProvenance(EditSourceKind.AgentAssistant, "Geometry test", 1765800001200);
