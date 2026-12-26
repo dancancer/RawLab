@@ -79,7 +79,7 @@ class ObjectSelectUiTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.0f)) {
                 RawLabTheme {
-                    Column(Modifier.size(360.dp, 640.dp)) {
+                    Column(Modifier.size(320.dp, 640.dp)) {
                         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { photoSize = it })
                         LocalMasksControls(
                             draft = draft,
@@ -105,13 +105,14 @@ class ObjectSelectUiTest {
             objState.copy(hint = ObjectSelectState.Hint.Finding, canStepBack = true, canFinish = true),
             objState.copy(hint = ObjectSelectState.Hint.Correct, canStepBack = true, canFinish = true),
             objState.copy(hint = ObjectSelectState.Hint.StillWrong, canStepBack = true, canFinish = true),
-            objState.copy(hint = ObjectSelectState.Hint.Refining, isFinishing = true),
+            objState.copy(hint = ObjectSelectState.Hint.Refining, isFinishing = true, canStepBack = true),
             objState.copy(hint = ObjectSelectState.Hint.NoticeHint(ObjectSelectState.Notice.NOTHING_FOUND)),
             objState.copy(hint = ObjectSelectState.Hint.NoticeHint(ObjectSelectState.Notice.TOO_MANY_POINTS)),
             objState.copy(hint = ObjectSelectState.Hint.NoticeHint(ObjectSelectState.Notice.PHOTO_CHANGED)),
             objState.copy(hint = ObjectSelectState.Hint.NoticeHint(ObjectSelectState.Notice.FAILED)),
             objState.copy(hint = ObjectSelectState.Hint.NoticeHint(ObjectSelectState.Notice.OUT_OF_MEMORY)),
             objState.copy(hint = ObjectSelectState.Hint.ModelMissing),
+            objState.copy(hint = ObjectSelectState.Hint.ModelMissing, meteredPrompt = true),
             objState.copy(hint = ObjectSelectState.Hint.ModelMissing, damagedModel = true),
             objState.copy(hint = ObjectSelectState.Hint.ModelMissing, download = ObjectModelDownload(35, 73)),
             objState.copy(hint = ObjectSelectState.Hint.ModelMissing, download = ObjectModelDownload(73, 73)),

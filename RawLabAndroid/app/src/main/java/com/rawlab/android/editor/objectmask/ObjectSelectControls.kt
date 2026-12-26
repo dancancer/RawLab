@@ -2,11 +2,10 @@ package com.rawlab.android.editor.objectmask
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,16 +22,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.editor.SubjectMaskNotice
 import com.rawlab.android.engine.AiModelFailure
 
+private val COMPACT_BUTTON_PADDING = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+
 /**
- * 「选择物体」打开时替代整个蒙版面板：固定高度提示行 + 操作按钮行，让底部面板收矮、照片变大，
- * 且提示文字长短变化时不引起照片上下跳动。
+ * 「选择物体」打开时替代整个蒙版面板：固定高度提示区 + 单行固定高度操作按钮栏，
+ * 确保在 320 dp 窄屏、多语言（如德语）及移动流量二次确认等所有状态下总高度完全恒定，绝不引起照片缩放跳动。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean) {
     val state = actions.state
@@ -44,11 +45,11 @@ internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean
 
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).testTag("object.controls"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 固定最小高度，保证单行与两行提示来回切换时照片尺寸不变。
+        // 固定提示区高度（容纳德语 320 dp 下模型说明 + 计费网络询问共 5 行文本），任何状态切换都不改变高度。
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            Modifier.fillMaxWidth().height(86.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -78,47 +79,52 @@ internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean
             }
         }
 
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.Center,
+        Row(
+            Modifier.fillMaxWidth().height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             if (missing) {
                 if (state.download == null) {
                     FilledTonalButton(
                         onClick = actions.download,
                         enabled = enabled,
+                        contentPadding = COMPACT_BUTTON_PADDING,
                         modifier = Modifier.testTag("object.download"),
                     ) {
-                        Text(stringResource(R.string.object_download_model))
+                        Text(stringResource(R.string.object_download_model), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 TextButton(
                     onClick = actions.cancel,
+                    contentPadding = COMPACT_BUTTON_PADDING,
                     modifier = Modifier.testTag("object.cancel"),
                 ) {
-                    Text(stringResource(R.string.cancel))
+                    Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             } else {
                 TextButton(
                     onClick = actions.stepBack,
                     enabled = enabled && state.canStepBack,
+                    contentPadding = COMPACT_BUTTON_PADDING,
                     modifier = Modifier.testTag("object.stepBack"),
                 ) {
-                    Text(stringResource(R.string.object_step_back))
+                    Text(stringResource(R.string.object_step_back), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(
                     onClick = actions.cancel,
+                    contentPadding = COMPACT_BUTTON_PADDING,
                     modifier = Modifier.testTag("object.cancel"),
                 ) {
-                    Text(stringResource(R.string.cancel))
+                    Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(
                     onClick = actions.finish,
                     enabled = enabled && state.canFinish,
+                    contentPadding = COMPACT_BUTTON_PADDING,
                     modifier = Modifier.testTag("object.done"),
                 ) {
-                    Text(stringResource(R.string.object_done))
+                    Text(stringResource(R.string.object_done), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

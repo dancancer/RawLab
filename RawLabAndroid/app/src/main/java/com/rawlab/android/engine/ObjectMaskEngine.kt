@@ -72,6 +72,7 @@ internal open class ObjectMaskEngine internal constructor(
     val store: AiModelStore?,
     private val fineDirectories: () -> Array<String?> = { arrayOfNulls(SubjectLevel.entries.size) },
     private val fineLevel: () -> SubjectLevel = { SubjectLevel.BALANCED },
+    private val verifyOverride: ((String, String) -> Unit)? = null,
 ) : ObjectMaskCore {
 
     private var sessionHandle: Long = 0L
@@ -112,8 +113,19 @@ internal open class ObjectMaskEngine internal constructor(
         val modelStore = store ?: throw ObjectMaskException(ObjectMaskFailure.UNSUPPORTED)
         if (!verifiedThisLaunch) {
             val present = modelStore.installedDirectory()
-            if (present == null) throw ObjectMaskException(ObjectMaskFailure.MODEL_MISSING)
-            val verified = modelStore.verifiedDirectory()
+            if (present == null) {
+                damagedOnVerify = false
+                throw ObjectMaskException(ObjectMaskFailure.MODEL_MISSING)
+            }
+            val verified = try {
+                val customVerify = verifyOverride
+                if (customVerify != null) modelStore.verifiedDirectory(customVerify) else modelStore.verifiedDirectory()
+            } catch (error: DomainNativeException) {
+                if (error.status == DomainNative.STATUS_OUT_OF_MEMORY) {
+                    throw ObjectMaskException(ObjectMaskFailure.OUT_OF_MEMORY, error.message)
+                }
+                throw error
+            }
             if (verified == null) {
                 Log.w(OBJECT_TAG, "Object model failed SHA-256 verification; removing damaged files")
                 runCatching { runBlocking { modelStore.remove() } }
@@ -128,6 +140,7 @@ internal open class ObjectMaskEngine internal constructor(
         if (directory == null) {
             // 文件在运行期间被外部删掉，下一次重装后重新核对一次。
             verifiedThisLaunch = false
+            damagedOnVerify = false
             throw ObjectMaskException(ObjectMaskFailure.MODEL_MISSING)
         }
         return directory

@@ -197,6 +197,24 @@ class ObjectSelectEditorTest {
         assertEquals("物体", layers.single().name)
     }
 
+    /** 手掌、三指截屏等会让系统收回触摸，这不是用户点的一下或画的一个框。 */
+    @Test
+    fun touchCancelledBySystemIsNeitherPointNorBox() {
+        compose.onNodeWithTag("object.select").performScrollTo().performClick()
+        compose.waitUntil(5_000) { model.objectMask.state.value.hint == ObjectSelectState.Hint.Draw }
+        val canvas = compose.onNodeWithTag("photo-canvas")
+        canvas.performTouchInput { down(center); advanceEventTime(80); cancel() }
+        compose.waitForIdle()
+        assertTrue("no point: ${model.objectMask.state.value.prompt}", model.objectMask.state.value.prompt.isEmpty)
+        canvas.performTouchInput { down(center - Offset(100f, 80f)); moveTo(center); moveTo(center + Offset(100f, 80f)); cancel() }
+        compose.waitForIdle()
+        assertTrue("no box: ${model.objectMask.state.value.prompt}", model.objectMask.state.value.prompt.isEmpty)
+        assertNull(model.objectMask.state.value.drag)
+        canvas.performTouchInput { down(center); up() }
+        compose.waitForIdle()
+        assertEquals("a real tap still counts", 1, model.objectMask.state.value.prompt.points.size)
+    }
+
     companion object {
         /** 8x8 的蒙版，左半边选中。 */
         private val SQUARE_DATA: String = java.io.ByteArrayOutputStream().also { out ->

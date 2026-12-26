@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 
@@ -83,6 +84,44 @@ class ObjectMaskEngineTest {
             }
             val installed = store.installedDirectory()
             assertNotNull(installed)
+            // 一时读不出来或内存不够都不是损坏：按 status 与 reason 判定，报错但不删，恢复后照样能用。
+            val oomEngine = ObjectMaskEngine(
+                FakeCalls(),
+                store,
+                verifyOverride = { _, _ ->
+                    throw DomainNativeException(
+                        DomainNative.STATUS_OUT_OF_MEMORY,
+                        """{"reason":"ai_model_error","message":"out of memory during sha256"}""",
+                    )
+                },
+            )
+            val oomErr = assertThrows(ObjectMaskException::class.java) { oomEngine.modelDirectory() }
+            assertEquals(ObjectMaskFailure.OUT_OF_MEMORY, oomErr.failure)
+            assertFalse("OOM must never mark model damaged", oomEngine.damagedOnVerify)
+            assertNotNull("OOM must keep model files on disk", store.installedDirectory())
+
+            val msgTextEngine = ObjectMaskEngine(
+                FakeCalls(),
+                store,
+                verifyOverride = { _, _ ->
+                    throw DomainNativeException(
+                        DomainNative.STATUS_INVALID_ARGUMENT,
+                        """{"reason":"invalid_argument","message":"text mentions ai_model_error but reason is not"}""",
+                    )
+                },
+            )
+            assertThrows(IOException::class.java) { msgTextEngine.modelDirectory() }
+            assertFalse("must decide by status and reason, not message text", msgTextEngine.damagedOnVerify)
+            assertNotNull("non-damage error keeps model files", store.installedDirectory())
+
+            val busy = File(installed!!, "encoder.onnx")
+            assertTrue(busy.setReadable(false, false) && !busy.canRead())
+            val engineWhileBusy = ObjectMaskEngine(FakeCalls(), store)
+            assertThrows(IOException::class.java) { engineWhileBusy.modelDirectory() }
+            assertFalse("a good file is not called damaged", engineWhileBusy.damagedOnVerify)
+            assertTrue(busy.setReadable(true, false))
+            assertEquals(installed, engineWhileBusy.modelDirectory())
+
             // 保持长度不变，只篡改字节内容：installedDirectory() 看大小不会发现，verifiedDirectory() 必须拦住。
             val weights = File(installed!!, "encoder.onnx")
             weights.writeBytes("X".repeat(weights.length().toInt()).toByteArray())

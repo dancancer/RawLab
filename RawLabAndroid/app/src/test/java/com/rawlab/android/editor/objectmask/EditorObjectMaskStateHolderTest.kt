@@ -1,10 +1,12 @@
 package com.rawlab.android.editor.objectmask
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import com.rawlab.android.R
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorViewModel
 import com.rawlab.android.editor.EditorViewModelTestHarness
+import com.rawlab.android.editor.SubjectMaskPhase
 import com.rawlab.android.editor.TestBitmaps
 import com.rawlab.android.engine.AiModelStore
 import com.rawlab.android.engine.ObjectMaskCalls
@@ -80,9 +82,11 @@ class EditorObjectMaskStateHolderTest {
         installedObjectModel: Boolean = true,
         damageObjectModel: Boolean = false,
         settleDelayMs: Long = 60L,
+        subjectModelUrl: String = "http://127.0.0.1:1/m.tar.gz",
     ) : AutoCloseable {
         val harness = EditorViewModelTestHarness()
         val calls = ScriptedCalls()
+        val subjectFound = AtomicInteger(0)
         val overlayKeys = CopyOnWriteArrayList<Pair<String?, List<String?>>>()
         private val main = harness.onMain { Thread.currentThread() }
         val scope = CoroutineScope(SupervisorJob() + object : CoroutineDispatcher() {
@@ -106,7 +110,7 @@ class EditorObjectMaskStateHolderTest {
             }
         }
         val subjectStores = SubjectLevel.entries.map { level ->
-            AiModelStore(File(harness.root, "AiModels/subject-$level"), archive.catalog("http://127.0.0.1:1/m.tar.gz", 0), TestModelArchive.KEY, allowLoopbackHttp = true)
+            AiModelStore(File(harness.root, "AiModels/subject-$level"), archive.catalog(subjectModelUrl, 0), TestModelArchive.KEY, allowLoopbackHttp = true)
         }
         val model = harness.onMain {
             EditorViewModel(
@@ -118,7 +122,8 @@ class EditorObjectMaskStateHolderTest {
                             object : SubjectMaskCalls {
                                 override fun available() = true
                                 override fun detect(b: Bitmap, w: Int, h: Int, l: Int, box: FloatArray?, d: Array<String?>, c: ByteBuffer) =
-                                    SubjectMaskNativeResult(1, l, 0, 0, null, null, null)
+                                    if (d[l] == null) SubjectMaskNativeResult(3, l, 0, 0, null, null, null)
+                                    else SubjectMaskNativeResult(0, l, 2, 1, "FFFF", "birefnet-768/subject/1", null).also { subjectFound.incrementAndGet() }
                             },
                             subjectStores,
                         )
@@ -138,12 +143,14 @@ class EditorObjectMaskStateHolderTest {
                     objectSettleDelayMs = settleDelayMs,
                     subjectPictureRenderer = { _, _ -> TestBitmaps.stub() },
                     maskOverlayRenderer = { edits, key ->
+                        overlayEdits += edits
                         overlayKeys += key.layerId to edits.localMasks.layers.flatMap { it.components }.map { it.raster?.data }
                         TestBitmaps.stub()
                     },
                 ),
             )
         }
+        val overlayEdits = CopyOnWriteArrayList<EditSettings>()
         val holder get() = model.objectMask
         val ui get() = harness.onMain { holder.state.value }
         val draft get() = harness.onMain { model.state.value.draft!! }
@@ -324,6 +331,81 @@ class EditorObjectMaskStateHolderTest {
     }
 
     @Test
+    fun leavingTheAppKeepsTheStepsWhenTheSystemAsksForMemory() = Scene(settleDelayMs = 5000L).use { s ->
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.2, 0.2, 0.6, 0.6)) }, { s.holder.click(0.3, 0.3, null) })
+        s.await("selection ready") { s.holder.activeSelectionRaster != null && s.ui.prompt.points.size == 1 }
+        val prompt = s.ui.prompt
+
+        // 每次退到后台，系统停下界面之后都会发这个信号。
+        s.ui({ s.model.setEditorActive(false) }, { s.harness.app.dispatchTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) },
+            { s.harness.app.dispatchLowMemory() }, { s.model.setEditorActive(true) })
+        assertTrue("tool still open", s.ui.isOpen)
+        assertEquals("box and point kept", prompt, s.ui.prompt)
+        s.ui({ s.holder.finish() })
+        s.await("the tool goes on working") { !s.ui.isOpen && s.layers.size == 1 }
+
+        // 工具关着时没有步骤可丢，收到同样的信号就把留下的照片特征也放掉。
+        val closes = s.calls.closeCount.get()
+        s.ui({ s.model.setEditorActive(false) }, { s.harness.app.dispatchTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) })
+        s.await("closed tool releases the session") { s.calls.closeCount.get() == closes + 1 }
+    }
+
+    @Test
+    fun donePressedBeforeLeavingTheAppIsWrittenOnceAfterComingBack() = Scene(settleDelayMs = 20L).use { s ->
+        val started = CountDownLatch(1)
+        s.calls.refineHandler = { _, _, _, _, _, _, cancelled ->
+            if (s.calls.refineCount.get() > 1) fineResult("BBBB", "sam2.1-small/object/1;edge=sam", edge = 1)
+            else {
+                started.countDown()
+                while (cancelled.get(0) == 0.toByte()) Thread.sleep(1)
+                ObjectMaskNativeResult(0L, 5, 0, 0, 0, null, null, null, null, null)
+            }
+        }
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.5, 0.5)) }, { s.holder.finish() })
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        s.ui({ s.model.setEditorActive(false) }, { s.harness.app.dispatchTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) })
+        Thread.sleep(100)
+        assertEquals("nothing is written in the background", 0, s.layers.size)
+        assertTrue("Done is not forgotten", s.ui.isFinishing)
+        s.ui({ s.model.setEditorActive(true) })
+        s.await("written after coming back") { !s.ui.isOpen && s.layers.size == 1 }
+        Thread.sleep(150)
+        assertEquals("written once", 1, s.layers.size)
+    }
+
+    @Test
+    fun aSubjectModelThatArrivesWhileTheObjectToolIsOpenStartsNothing() {
+        val bytes = TestModelArchive(mapOf("manifest.json" to "{}".toByteArray(), "encoder.onnx" to "sam-weights-data".toByteArray())).bytes
+        for (toolOpen in listOf(true, false)) TestModelServer(bytes, limit = 10, stall = true).use { server ->
+            Scene(settleDelayMs = 5000L, subjectModelUrl = server.url).use { s ->
+                fun subject() = s.harness.onMain { s.model.subjectMask.state.value }
+                s.await("subject available") { subject().available }
+                s.ui({ s.model.subjectMask.select() })
+                s.await("asks for the subject model") { subject().phase is SubjectMaskPhase.NeedsModel }
+                s.ui({ s.model.subjectMask.download() })
+                assertTrue(server.started.await(5, TimeUnit.SECONDS))
+                s.openObjectReady()
+                s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.5, 0.5)) })
+                s.await("selection ready") { s.holder.activeSelectionRaster != null }
+                if (!toolOpen) s.ui({ s.holder.cancel() })
+
+                server.resume()
+                s.await("subject model installed") { subject().download == null && subject().installed.isNotEmpty() }
+                if (toolOpen) {
+                    Thread.sleep(600)
+                    assertEquals("both tools never work at the same time", 0, s.subjectFound.get())
+                    assertEquals("no layer the user is not waiting for", 0, s.layers.size)
+                    assertTrue(s.ui.isOpen && s.ui.canFinish)
+                } else {
+                    s.await("the subject still follows when the object tool is closed again") { s.layers.size == 1 }
+                }
+            }
+        }
+    }
+
+    @Test
     fun fullStackIsReportedBeforeWorkAndDamagedModelStaysOpen() {
         Scene().use { s ->
             val sixteen = List(LocalMaskConstants.MAX_LAYERS) { LocalMaskLayer(id = "l$it") }
@@ -343,6 +425,13 @@ class EditorObjectMaskStateHolderTest {
                 s.ui.isOpen && s.ui.hint == ObjectSelectState.Hint.ModelMissing && s.ui.damagedModel
             }
             assertNull("damaged model package removed", s.objectStore.installedDirectory())
+            // 关闭工具后再打开：包已不在，不应继续显示「文件不完整」，而应回到常规下载提示（LOW-2）。
+            s.ui({ s.holder.cancel() })
+            assertFalse(s.ui.isOpen)
+            s.ui({ s.holder.open() })
+            s.await("reopened after cancel shows normal missing prompt") {
+                s.ui.isOpen && s.ui.hint == ObjectSelectState.Hint.ModelMissing && !s.ui.damagedModel
+            }
             // 重新下载后自动继续打开。
             s.ui({ s.holder.download() })
             s.await("re-downloaded and ready") { s.ui.isOpen && s.ui.hint == ObjectSelectState.Hint.Draw }
@@ -351,6 +440,16 @@ class EditorObjectMaskStateHolderTest {
 
     @Test
     fun removingAiModelsWaitsForInFlightObjectRefine() = Scene(settleDelayMs = 30L).use { s ->
+        val subjectStore = s.subjectStores[SubjectLevel.BALANCED.ordinal]
+        // 先装好一档「选择主体」模型，验证第 909 行等待精修结束前主体模型文件绝不被提前删掉。
+        val installedSubject = AiModelStore(
+            File(s.harness.root, "AiModels/subject-${SubjectLevel.BALANCED}"),
+            s.archive.catalog(s.server.url, 0),
+            TestModelArchive.KEY,
+            allowLoopbackHttp = true,
+        )
+        runBlocking { installedSubject.download() }
+        assertNotNull(subjectStore.installedDirectory())
         val started = CountDownLatch(1)
         val gate = CountDownLatch(1)
         s.calls.refineHandler = { _, _, _, _, _, _, _ ->
@@ -361,7 +460,7 @@ class EditorObjectMaskStateHolderTest {
         s.openObjectReady()
         s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.5, 0.5)) })
         assertTrue(started.await(5, TimeUnit.SECONDS))
-        // 关闭工具（触发 cancel + idle），在 refine 还没退出时从设置页删模型：必须等后台线程完成。
+        // 关闭工具（触发 cancel + idle），在 refine 还没退出时从设置页删模型：必须等后台线程完成，主体模型文件在此期间仍在。
         s.ui({ s.holder.cancel() })
         var removed = false
         val deleter = Thread {
@@ -370,11 +469,131 @@ class EditorObjectMaskStateHolderTest {
         }
         deleter.start()
         Thread.sleep(80)
-        assertFalse("must not delete model files while refine is still running", removed)
+        assertFalse("must not finish deleting while refine is still running", removed)
+        assertNotNull("Select Subject files must still exist while object refine is blocked", subjectStore.installedDirectory())
         gate.countDown()
         deleter.join(5_000)
         assertTrue(removed)
+        assertNull(subjectStore.installedDirectory())
         assertEquals(0L, runBlocking { s.model.aiModelBytes() })
+    }
+
+    @Test
+    fun whileDoneWaitsForRefineScreenSaysSoAndCancelBackAndLeavingPhotoWorkAtOnce() {
+        for (exitAction in listOf("cancel", "back", "leavePhoto")) {
+            Scene(settleDelayMs = 5_000L).use { s ->
+                val refineStarted = CountDownLatch(1)
+                val releaseRefine = CountDownLatch(1)
+                s.calls.refineHandler = { _, _, _, _, _, _, _ ->
+                    refineStarted.countDown()
+                    releaseRefine.await(5, TimeUnit.SECONDS)
+                    fineResult("FFFF", "birefnet-768/object/1;edge=birefnet-768", edge = 2)
+                }
+                s.openObjectReady()
+                s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.6, 0.6)) })
+                s.await("coarse selection ready") { s.holder.activeSelectionRaster != null && s.ui.canFinish }
+                s.ui({ s.holder.finish() })
+                assertTrue("refine started for Done", refineStarted.await(5, TimeUnit.SECONDS))
+                assertEquals(ObjectSelectState.Hint.Refining, s.ui.hint)
+                assertTrue(s.ui.isFinishing && s.ui.canStepBack && !s.ui.canFinish)
+
+                // 后台精修仍卡在 GPU 推理中时，取消、返回键和切走照片都必须在界面线程立刻生效。
+                when (exitAction) {
+                    "cancel" -> s.ui({ s.holder.cancel() })
+                    "back" -> s.ui({ s.holder.back() })
+                    "leavePhoto" -> {
+                        s.ui({ s.model.discardDraft() })
+                        s.openPhoto("other-$exitAction.raw")
+                    }
+                }
+                assertFalse("exit=$exitAction must close tool immediately while refine is still blocked", s.ui.isOpen)
+                releaseRefine.countDown()
+                Thread.sleep(100)
+                if (exitAction != "leavePhoto") assertEquals("no layer written after $exitAction", 0, s.layers.size)
+            }
+        }
+    }
+
+    @Test
+    fun newTapDuringRefiningShowsPointAtOnceBeforeAreaFollows() = Scene(settleDelayMs = 20L).use { s ->
+        val refineStarted = CountDownLatch(1)
+        val releaseRefine = CountDownLatch(1)
+        s.calls.refineHandler = { _, _, _, _, _, _, _ ->
+            refineStarted.countDown()
+            releaseRefine.await(5, TimeUnit.SECONDS)
+            ObjectMaskNativeResult(0L, 5, 0, 0, 0, null, null, null, null, null)
+        }
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.6, 0.6)) })
+        assertTrue("background refine started", refineStarted.await(5, TimeUnit.SECONDS))
+        assertEquals("AAAA", s.holder.activeSelectionRaster?.data)
+
+        // 精修进行中点击新点：点位立刻出现在 UI prompt 中，选区等排队 select 回来后跟上。
+        s.ui({ s.holder.click(0.85, 0.45, null) })
+        assertEquals("point visible at once while refine is still running", 1, s.ui.prompt.points.size)
+        assertEquals(0.85, s.ui.prompt.points.single().x, 1e-6)
+        assertEquals("coarse selection kept until new select finishes", "AAAA", s.holder.activeSelectionRaster?.data)
+
+        s.calls.selectHandler = { _, _, _, _, _ -> coarseResult("DDDD", "sam2.1-small/object/2") }
+        releaseRefine.countDown()
+        s.await("updated area follows once blocked refine exits") { s.holder.activeSelectionRaster?.data == "DDDD" }
+    }
+
+    @Test
+    fun otherLayersAreNotColouredWhileTheToolIsOpen() = Scene(settleDelayMs = 5000L).use { s ->
+        fun shown() = s.harness.onMain { s.model.localMaskOverlay.value } != null
+        s.ui({
+            val draft = s.model.state.value.draft!!
+            val component = LocalMaskComponent(id = "old-part", kind = MaskComponentKind.RASTER, raster = RasterMask(4, 4, "CCCC"))
+            val stack = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "old", components = listOf(component))))
+            s.model.updateWorkspaceDraft(draft.update(draft.value.copy(localMasks = stack)).withMaskSelection("old", "old-part", "raster"))
+        })
+        s.await("area of the old layer") { shown() }
+
+        s.openObjectReady()
+        assertFalse("nothing is selected yet, so nothing may be coloured", shown())
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.5, 0.5)) })
+        s.await("area of the object") { shown() && s.overlayKeys.last().second == listOf("AAAA") }
+        s.ui({ s.holder.stepBack() })
+        assertFalse("back at the start", shown())
+
+        s.ui({ s.holder.cancel() })
+        s.await("area of the old layer is back") { shown() && s.overlayKeys.last().first == "old" }
+    }
+
+    @Test
+    fun areaOfNormalX3fDoesNotDecodeThePhoto() = Scene(settleDelayMs = 5000L).use { s ->
+        s.ui({ s.model.discardDraft() })
+        s.openPhoto("photo.x3f")
+        s.openMaskTool()
+        s.await("available") { s.ui.available }
+        assertEquals(X3fMode.NORMAL, s.harness.onMain { s.model.state.value.visibleEdits.x3fMode })
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.5, 0.5)) })
+        s.await("area") { s.overlayEdits.isNotEmpty() }
+        assertEquals("only the header is read", X3fMode.LEGACY, s.overlayEdits.last().x3fMode)
+        s.ui({ s.holder.finish() })
+        s.await("layer written") { !s.ui.isOpen && s.layers.size == 1 && s.overlayKeys.last().first == s.layers[0].id }
+        assertEquals(X3fMode.LEGACY, s.overlayEdits.last().x3fMode)
+        assertEquals("the edits stay as they are", X3fMode.NORMAL, s.draft.value.x3fMode)
+
+        // 带自动蒙版的画笔图层要看照片像素，必须保持 Normal 模式。
+        val beforeBrush = s.overlayEdits.size
+        s.ui({
+            val current = s.model.state.value.draft!!
+            val brushComp = LocalMaskComponent(
+                id = "auto-brush-comp",
+                kind = MaskComponentKind.BRUSH,
+                brush = com.rawlab.android.settings.BrushMask(
+                    listOf(com.rawlab.android.settings.BrushStroke(autoMask = true, points = listOf(com.rawlab.android.settings.MaskPoint(0.4f, 0.4f), com.rawlab.android.settings.MaskPoint(0.6f, 0.6f)))),
+                ),
+            )
+            val brushLayer = LocalMaskLayer(id = "auto-brush", components = listOf(brushComp))
+            val next = current.value.copy(localMasks = LocalMaskStackSettings(current.value.localMasks.layers + brushLayer))
+            s.model.updateWorkspaceDraft(current.update(next).withMaskSelection("auto-brush", "auto-brush-comp", "brush"))
+        })
+        s.await("auto-mask brush area") { s.overlayEdits.size > beforeBrush && s.overlayKeys.last().first == "auto-brush" }
+        assertEquals("an area with auto mask reads pixels and stays in Normal mode", X3fMode.NORMAL, s.overlayEdits.last().x3fMode)
     }
 
     companion object {

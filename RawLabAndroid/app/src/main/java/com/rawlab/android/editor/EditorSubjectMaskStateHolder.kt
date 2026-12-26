@@ -337,7 +337,7 @@ internal class EditorSubjectMaskStateHolder(
         SubjectMaskNotice.DownloadFailed(known?.failure ?: AiModelFailure.FILE_SYSTEM, megabytes(known?.requiredBytes ?: 0))
     }
 
-    /** 换过照片、离开过工具或改过框，都不再是用户当时要识别的内容。 */
+    /** 换过照片、离开过工具或改过框，都不再是用户当时要识别的内容；正在选择物体时也不识别，两者不能同时进行。 */
     private suspend fun detectAfterDownload() {
         val request = afterDownload ?: return
         // 退到后台时不能识别，会占 1.3 到 3.7 GB 内存。
@@ -346,7 +346,7 @@ internal class EditorSubjectMaskStateHolder(
         val draft = session.state.value.draft
         if (afterDownload !== request) return
         afterDownload = null
-        if (request.tool == tool && request.box == state.box && draft != null && state.canSelect(draft)) detect(request)
+        if (request.tool == tool && request.box == state.box && draft != null && !isObjectOpen() && state.canSelect(draft)) detect(request)
     }
 
     /** 蒙版工具开着才说，并留在询问下载那一步。 */

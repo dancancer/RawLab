@@ -1,6 +1,8 @@
 package com.rawlab.android.editor.objectmask
 
 import android.graphics.Bitmap
+import com.rawlab.android.engine.DomainNative
+import com.rawlab.android.engine.DomainNativeException
 import com.rawlab.android.engine.ObjectMaskCore
 import com.rawlab.android.engine.ObjectMaskRequest
 import com.rawlab.android.settings.RasterMaskBudget
@@ -183,6 +185,7 @@ internal class ObjectMaskRunner(
     private fun classify(request: ObjectMaskRequest, error: Throwable): ObjectMaskFailure = when {
         request.isCancelled -> ObjectMaskFailure.CANCELLED
         error is ObjectMaskException -> error.failure
+        error is DomainNativeException && error.status == DomainNative.STATUS_OUT_OF_MEMORY -> ObjectMaskFailure.OUT_OF_MEMORY
         error is OutOfMemoryError -> ObjectMaskFailure.OUT_OF_MEMORY
         else -> ObjectMaskFailure.FAILED
     }

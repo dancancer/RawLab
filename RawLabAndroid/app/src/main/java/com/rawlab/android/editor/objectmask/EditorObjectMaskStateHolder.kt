@@ -64,6 +64,10 @@ internal class EditorObjectMaskStateHolder(
     @Volatile var activeSelectionRaster: RasterMask? = null
         private set
 
+    /** 工具打开着，照片上别的图层的区域都不画。 */
+    var ownsOverlay = false
+        private set
+
     val canStepBack: Boolean get() = ruleState.canStepBack
 
     private var runner: ObjectMaskRunner? = null
@@ -210,13 +214,12 @@ internal class EditorObjectMaskStateHolder(
     }
 
     fun onMemoryPressure(inForeground: Boolean) {
-        if (inForeground && ruleState.isOpen) {
-            writeJob?.cancel()
-            writeJob = null
-            changeState { it.suspend() + it.resume() }
-        } else {
-            leave()
-        }
+        if (!ruleState.isOpen) return leave()
+        // 每次退到后台都会收到这个信号。[onBackground] 已经停下并放掉模型，关掉工具只会丢掉步骤和按下的「完成」（C12）。
+        if (!inForeground) return
+        writeJob?.cancel()
+        writeJob = null
+        changeState { it.suspend() + it.resume() }
     }
 
     fun download() {
@@ -302,22 +305,28 @@ internal class EditorObjectMaskStateHolder(
         )
     }
 
+    private fun completedEngine(): ObjectMaskEngine? =
+        if (engineTask.isCompleted && !engineTask.isCancelled) runCatching { engineTask.getCompleted() }.getOrNull() else null
+
     private fun changeState(change: (ObjectSelectState) -> List<ObjectSelectState.Effect>) {
+        val wasOpen = ruleState.isOpen
         val prevSelection = ruleState.selection?.raster
         val effects = change(ruleState)
+        if (wasOpen && !ruleState.isOpen) completedEngine()?.clearDamagedFlag()
         openedRevision = if (ruleState.isOpen) session.sourceRevision else null
         val nextSelection = if (ruleState.isOpen) ruleState.selection?.raster else null
         activeSelectionRaster = nextSelection
+        val ownedOverlay = ownsOverlay
+        ownsOverlay = ruleState.isOpen
         lastOverlayGeometry = session.state.value.visibleEdits.geometry
         updateSlowTimer()
         syncUiState()
-        if (prevSelection != nextSelection) onOverlayChanged()
+        if (prevSelection != nextSelection || ownedOverlay != ownsOverlay) onOverlayChanged()
         for (effect in effects) perform(effect)
     }
 
     private fun syncUiState() {
-        val engine = if (engineTask.isCompleted && !engineTask.isCancelled) runCatching { engineTask.getCompleted() }.getOrNull() else null
-        val damaged = engine?.damagedOnVerify == true
+        val damaged = completedEngine()?.damagedOnVerify == true
         mutableState.update { current ->
             val hint = ruleState.hint(slow)
             current.copy(
@@ -420,6 +429,7 @@ internal class EditorObjectMaskStateHolder(
                     beforeWrite = {
                         // 写入草稿前撤掉临时选区，确保紧接着的刷新直接显示新图层。
                         activeSelectionRaster = null
+                        ownsOverlay = false
                     },
                     selectLayer = { true },
                 )

@@ -199,7 +199,10 @@ class EditorViewModel internal constructor(
         isSubjectDetecting = { subjectMask.state.value.phase == SubjectMaskPhase.Detecting },
         subjectEngineProvider = subjectMask::engineOrNull,
         subjectLevelProvider = { subjectMask.state.value.level },
-    ).also { holder -> maskOverlayHolder.objectSelectionProvider = { holder.activeSelectionRaster } }
+    ).also { holder ->
+        maskOverlayHolder.objectSelectionProvider = { holder.activeSelectionRaster }
+        maskOverlayHolder.objectToolShown = { holder.ownsOverlay }
+    }
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {

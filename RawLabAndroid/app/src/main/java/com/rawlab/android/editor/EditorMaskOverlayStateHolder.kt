@@ -8,12 +8,14 @@ import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.BrushMask
 import com.rawlab.android.settings.BrushStroke
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.LensSettings
 import com.rawlab.android.settings.LocalMaskComponent
 import com.rawlab.android.settings.LocalMaskLayer
 import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.MaskComponentKind
 import com.rawlab.android.settings.MaskPoint
 import com.rawlab.android.settings.RasterMask
+import com.rawlab.android.settings.X3fMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,6 +46,9 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
 
     /** 「选择物体」工具打开且有选区时提供临时栅格蒙版，覆盖常规蒙版叠加设置。 */
     var objectSelectionProvider: () -> RasterMask? = { null }
+
+    /** 「选择物体」打开着：照片上只有它的选区，还没有选区时什么都不画，免得把别的图层当成选中的物体。 */
+    var objectToolShown: () -> Boolean = { false }
 
     fun clear(releaseProcessor: Boolean = false) {
         cancelRender()
@@ -125,7 +130,7 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
                 OBJECT_PREVIEW_LAYER_ID, 0, interactive = false,
             )
         }
-        if (!draft.maskOverlayVisible || draft.value.localMasks.layers.isEmpty()) return null
+        if (objectToolShown() || !draft.maskOverlayVisible || draft.value.localMasks.layers.isEmpty()) return null
         val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.first().id
         // 拖动时画小图，跟得上手指；停下后补一张清楚的。
         val edge = if (draft.interacting) 512 else
@@ -151,9 +156,13 @@ internal class EditorMaskOverlayStateHolder(private val session: EditorDocumentS
     }
 
     private suspend fun draw(photo: ImportedPhoto, edits: EditSettings, key: MaskOverlayRenderKey): Bitmap? {
-        val renderEdits = if (key.layerId == OBJECT_PREVIEW_LAYER_ID && key.activeLayerShape != null) {
+        var renderEdits = if (key.layerId == OBJECT_PREVIEW_LAYER_ID && key.activeLayerShape != null) {
             edits.copy(localMasks = LocalMaskStackSettings(listOf(key.activeLayerShape)))
         } else edits
+        // 不看像素的区域只要照片的长宽比：普通模式要解码整张 X3F 才知道尺寸，Legacy 读文件头就有。
+        if (photo.isX3f && edits.x3fMode == X3fMode.NORMAL && key.layerId != null && !key.readsPhoto) {
+            renderEdits = renderEdits.copy(x3fMode = X3fMode.LEGACY, lens = LensSettings())
+        }
         session.dependencies.maskOverlayRenderer?.let { render -> return withContext(worker) { render(renderEdits, key) } }
         return withProcessor { processor ->
             processor.renderMaskOverlay(
