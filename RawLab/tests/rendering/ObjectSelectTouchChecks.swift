@@ -44,6 +44,7 @@ enum ObjectSelectTouchChecks {
         var sourceSize = CGSize(width: 1280, height: 960)
         var brushStrokesStarted = 0
         var hapticTicks = 0
+        var fingerDown = false
         var viewport = PhotoViewport()
 
         init() {
@@ -104,6 +105,7 @@ enum ObjectSelectTouchChecks {
                         self.makeCanvas(imageRect: imageRect).up(at: viewPoint, movedPastSlop: movedPastSlop)
                     }
                 },
+                tracking: isOpen ? { self.fingerDown = $0 } : nil,
                 cancel: {
                     self.drag = nil
                 }
@@ -398,6 +400,37 @@ enum ObjectSelectTouchChecks {
             canvas.maskCanvasOverlayView.layer.render(in: ctx.cgContext)
         }
         check(drawnOverlay.cgImage != nil, "MaskOverlayCanvasView renders Select Object frame and points")
+
+        // 7. A3: recognizer sets tracking at touch-down (tentative) and clears on reset(); scope change drops resting finger.
+        harness.geometry = GeometrySettings()
+        harness.viewport = PhotoViewport()
+        syncCanvas()
+        let restRect = canvas.result.imageView.convert(canvas.result.imageView.bounds, to: canvas)
+        let restPt = CGPoint(x: restRect.midX, y: restRect.midY)
+        let restTouch = Touch(location: restPt, phase: .began)
+        let restEvent = Event(touches: [restTouch])
+        canvas.maskToolRecognizer.touchesBegan([restTouch], with: restEvent)
+        check(harness.fingerDown, "A3: touch-down sets fingerDown while recognizer is tentative")
+        // Scope changes from Select Object to brush while finger is still resting: recognizer must be reset so lift never paints.
+        _ = harness.state.cancel()
+        syncCanvas()
+        check(!harness.fingerDown, "A3: scope change resets recognizer and clears fingerDown")
+        restTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([restTouch], with: restEvent)
+        canvas.handleMaskToolState(canvas.maskToolRecognizer.lastAppliedState)
+        canvas.maskToolRecognizer.reset()
+        check(harness.brushStrokesStarted == 0,
+              "A3: lifting a finger that touched down before scope change never paints a brush dot")
+        // Next fresh touch on brush scope still works normally.
+        let freshBrushTouch = Touch(location: restPt, phase: .began)
+        let freshBrushEvent = Event(touches: [freshBrushTouch])
+        canvas.maskToolRecognizer.touchesBegan([freshBrushTouch], with: freshBrushEvent)
+        freshBrushTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([freshBrushTouch], with: freshBrushEvent)
+        canvas.handleMaskToolState(canvas.maskToolRecognizer.lastAppliedState)
+        canvas.maskToolRecognizer.reset()
+        check(harness.brushStrokesStarted == 1, "A3: next brush touch after scope change paints normally")
+
         print("PASS: iOS Select Object touch slop, 1s hold, drag-back-to-start, 2-finger pan/zoom at 300%, left edge, brush guard, and full geometry")
     }
 }

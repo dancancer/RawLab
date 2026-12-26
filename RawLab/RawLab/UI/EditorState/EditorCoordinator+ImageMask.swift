@@ -55,6 +55,7 @@ extension EditorCoordinator {
 
     var canWriteDetectedMask: Bool {
         localMaskToolActive && !isAdjustingSlider && toolState.maskCanvasSession == nil
+            && !objectSelect.fingerDown && objectSelect.drag == nil
     }
 
     /// 写入识别出的图像蒙版（C7：先清理临时工具态并选中新图层，最后更新 `workingSettings`，避免闪现旧图层区域）。

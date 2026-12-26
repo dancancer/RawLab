@@ -16,6 +16,12 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
         }
     }
     var allowsHoldCommit = true
+    var onTracking: ((Bool) -> Void)?
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { reset() }
+        }
+    }
     private(set) var point = CGPoint.zero
     private(set) var pendingBeginPoint: CGPoint?
     private(set) var didMovePastSlop = false
@@ -55,6 +61,7 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
         arbitrator.touchSlop = touchSlop
         let action = arbitrator.touchesBegan(activeTouchCount: 1, point: loc, canBegin: canBegin?(loc) == true)
         apply(action)
+        if case .tentative = arbitrator.phase { onTracking?(true) }
         if allowsHoldCommit, case .tentative = arbitrator.phase {
             cancelCommitTimer()
             let timer = DispatchWorkItem { [weak self] in
@@ -126,6 +133,7 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
         lastAppliedState = .possible
         recognizerBegan = false
         arbitrator = MaskGestureArbitrator(touchSlop: touchSlop)
+        onTracking?(false)
         super.reset()
     }
 

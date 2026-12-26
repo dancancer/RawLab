@@ -49,6 +49,7 @@ struct MaskCanvasToolInput {
     let change: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
     let end: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
     let endWithMovement: ((_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect, _ movedPastSlop: Bool) -> Void)?
+    let tracking: ((Bool) -> Void)?
     let cancel: () -> Void
 
     init(
@@ -60,6 +61,7 @@ struct MaskCanvasToolInput {
         change: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
         end: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
         endWithMovement: ((_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect, _ movedPastSlop: Bool) -> Void)? = nil,
+        tracking: ((Bool) -> Void)? = nil,
         cancel: @escaping () -> Void
     ) {
         self.scope = scope
@@ -70,6 +72,7 @@ struct MaskCanvasToolInput {
         self.change = change
         self.end = end
         self.endWithMovement = endWithMovement
+        self.tracking = tracking
         self.cancel = cancel
     }
 }

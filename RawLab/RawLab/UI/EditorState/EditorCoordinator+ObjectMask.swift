@@ -20,6 +20,7 @@ final class ObjectSelectTool {
     /// 计费网络下第一次点击“下载模型”先提示，第二次点击真正开始下载。
     var meteredNetworkPromptPending = false
     var drag: Drag?
+    @ObservationIgnored var fingerDown = false
     private var panTipOpen = false
 
     static let panTipHiddenKey = "masks.selectObject.panTip.hidden"
@@ -86,6 +87,7 @@ final class ObjectSelectTool {
         isCommittingLayer = false
         pendingDetailRestoreAfterOpen = false
         panTipOpen = false
+        fingerDown = false
         drag = nil
         state = ObjectSelectState()
     }
@@ -193,6 +195,7 @@ extension EditorCoordinator {
     func suspendObjectSelectForBackground() {
         let tool = objectSelect
         tool.isInBackground = true
+        tool.fingerDown = false
         tool.drag = nil
         if tool.modelState.isBusy {
             tool.resumeDownloadOnActive = tool.downloadRequestedByUser
@@ -246,6 +249,7 @@ extension EditorCoordinator {
         if state != tool.state { tool.state = state }
         if !state.isOpen {
             tool.drag = nil
+            tool.fingerDown = false
             tool.meteredNetworkPromptPending = false
         }
         if !tool.isCommittingLayer, selectionChanged || openChanged {

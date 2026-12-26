@@ -228,6 +228,38 @@ enum ObjectMaskChecks {
         }
         wait("core session idles after Done") { core.calls.last == "idle" }
 
+        // A3: Done must wait while a finger is resting on the photo (even before moving past slop) or dragging a box.
+        let (touchCoord, touchBackend, touchCore) = session()
+        defer { _ = (touchBackend, touchCore) }
+        touchCoord.selectObject()
+        wait("touch guard ready") { touchCoord.objectSelect.hint == .draw }
+        let touchRefineGate = touchCore.hold("refine")
+        touchCoord.changeObjectSelect { $0.draw(brightBox) }
+        wait("touch guard refine entered") { touchRefineGate.isEntered }
+        touchCoord.finishObjectSelect()
+        touchCoord.objectSelect.fingerDown = true
+        touchRefineGate.release()
+        settle(0.25)
+        check(!touchCoord.canWriteDetectedMask && layers(touchCoord).isEmpty && touchCoord.objectSelect.state.isOpen,
+              "A3: Done waits while a finger is resting on the photo")
+        // Lifted finger registers a correction tap, taking Done back before fingerDown clears.
+        touchCoord.changeObjectSelect { $0.click(x: 0.28, y: 0.28) }
+        touchCoord.objectSelect.fingerDown = false
+        settle(0.25)
+        check(layers(touchCoord).isEmpty && touchCoord.objectSelect.state.isOpen,
+              "A3: correction tap after Done takes Done back instead of writing under the finger")
+        // Now Done again while fingerDown is true, then finger cancels (no prompt change): writes once after lift.
+        wait("touch guard re-refined") { touchCoord.objectSelect.state.selection?.hasFineEdge == true }
+        touchCoord.objectSelect.fingerDown = true
+        touchCoord.finishObjectSelect()
+        settle(0.25)
+        check(layers(touchCoord).isEmpty && touchCoord.objectSelect.state.isOpen,
+              "A3: Done waits while finger is down even when edge is already refined")
+        touchCoord.objectSelect.fingerDown = false
+        wait("A3: Done writes once finger lifts without correction") {
+            !touchCoord.objectSelect.state.isOpen && layers(touchCoord).count == 1
+        }
+
         // Verify C7 order on Select Subject too.
         selectedAtSettingsWrite = nil
         armSettingsWriteProbe()

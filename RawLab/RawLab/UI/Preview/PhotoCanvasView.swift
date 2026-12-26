@@ -317,6 +317,9 @@ final class PhotoCanvasView: UIView {
         }
         if self.maskToolInput?.scope != maskToolInput?.scope || !interactionEnabled || isDraft || externalViewportChange {
             cancelMaskToolInput()
+            if self.maskToolInput?.scope != maskToolInput?.scope {
+                maskToolRecognizer.isEnabled = false
+            }
         }
         let ctx = buildConfigureContext(
             image: image, surface: surface, imageBefore: imageBefore, surfaceBefore: surfaceBefore,
@@ -453,6 +456,7 @@ final class PhotoCanvasView: UIView {
         self.localMaskOverlayImage = ctx.displayState.holdingBefore ? nil : localMaskOverlayImage
         maskToolRecognizer.touchSlop = self.maskToolInput?.touchSlop ?? 5.0
         maskToolRecognizer.allowsHoldCommit = self.maskToolInput?.allowsHoldCommit ?? true
+        maskToolRecognizer.onTracking = { [weak self] in self?.maskToolInput?.tracking?($0) }
         maskToolRecognizer.isEnabled = self.maskToolInput != nil
         self.inspectionOverlay = ctx.activeOverlay
         self.inspectionProbeEnabled = inspectionProbeEnabled && interactionEnabled && !isDraft

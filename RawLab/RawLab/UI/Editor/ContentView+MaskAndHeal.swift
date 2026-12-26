@@ -179,6 +179,7 @@ extension ContentView {
                 }
                 endMaskCanvasGesture(outputNorm: outputNorm)
             },
+            tracking: objectOpen ? { [self] in coordinator.objectSelect.fingerDown = $0 } : nil,
             cancel: { [self] in
                 if coordinator.objectSelect.drag != nil {
                     coordinator.objectSelect.drag = nil
