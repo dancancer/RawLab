@@ -1,3 +1,4 @@
+#include "sony2fuji/auto_adjust.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <cassert>
@@ -530,6 +531,40 @@ int main() {
         assert(!procErr.empty());
         assert(procErr.find("raw_") != std::string::npos);
         assert(procErr.find("rawlab_trunc_diag_test") == std::string::npos);
+
+        const auto missingWbUtf8 = (std::filesystem::temp_directory_path() / "rawlab_missing_wb_diag_test.arw").u8string();
+        const std::string missingWbStr(reinterpret_cast<const char*>(missingWbUtf8.data()), missingWbUtf8.size());
+        sony2fuji_recipe_wb_request wbReq{};
+        wbReq.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
+        wbReq.struct_size = sizeof(wbReq);
+        wbReq.input_path = missingWbStr.c_str();
+        wbReq.processing_version = SONY2FUJI_PROCESSING_BASIC_V3;
+        wbReq.x3f_mode = SONY2FUJI_X3F_LEGACY;
+        wbReq.exposure_mode = SONY2FUJI_EXPOSURE_PREVIEW;
+        wbReq.recipe_active = 1;
+        wbReq.recipe_strength = 1.0f;
+        wbReq.custom_wb = 0;
+        wbReq.temperature = 6500.0f;
+        wbReq.tint = 10.0f;
+        sony2fuji_recipe_wb_result wbRes{};
+        wbRes.version = SONY2FUJI_RECIPE_WB_RESULT_VERSION;
+        wbRes.struct_size = sizeof(wbRes);
+        assert(sony2fuji_session_resolve_recipe_wb(session, &wbReq, &wbRes) == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+
+        // Re-populate photo A's failure and verify estimateAutoAdjust also clears stale error text.
+        sony2fuji_buffer rawOut2{};
+        const auto truncStatus2 = sony2fuji_process(session, &rawReq, &rawOut2);
+        sony2fuji_release_buffer(&rawOut2);
+        assert(truncStatus2 == SONY2FUJI_STATUS_PROCESSING_ERROR || truncStatus2 == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strlen(sony2fuji_session_get_processing_error(session)) > 0);
+        sony2fuji_request unsupportedAutoReq = rawReq;
+        unsupportedAutoReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+        sony2fuji::AutoAdjustReport autoReport{};
+        assert(sony2fuji::sessionEstimateAutoAdjust(
+                   session, &unsupportedAutoReq, sony2fuji::AutoAdjustScene::Auto, autoReport) ==
+               SONY2FUJI_STATUS_UNSUPPORTED);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
 
         sony2fuji_buffer okOut{};
         assert(sony2fuji_process(session, &bufferReq, &okOut) == SONY2FUJI_STATUS_OK);
