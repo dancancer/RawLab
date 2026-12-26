@@ -22,11 +22,13 @@ public sealed class AgentSessionController
     private readonly object gate = new();
     private readonly HashSet<string> approvedSessionIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> revokedSessionIds = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, EditSnapshotEntry> baselineSnapshots = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Session, string Photo), EditSnapshotEntry> baselineSnapshots = [];
+    // 外部助手最近一次 get_state 看到的照片和蒙版。整个窗口一份；蒙版为 null 表示没读过，或者读过之后接管已经结束。
+    private (string Photo, LocalMaskStackSettings? Masks)? lastRead;
     private readonly List<AgentStepRecord> steps = [];
     private CancellationTokenSource? activeOperationCts;
 
-    private TaskCompletionSource<bool>? takeoverTcs;
+    private TaskCompletionSource<bool?>? takeoverTcs;
     private TaskCompletionSource<bool>? cloudConsentTcs;
 
     public AgentSessionController(
@@ -124,6 +126,12 @@ public sealed class AgentSessionController
                     $"Another external Agent session ('{ActiveExternalSessionId}') is active.",
                     new Dictionary<string, object?> { ["window_id"] = WindowId, ["active_session_id"] = ActiveExternalSessionId });
             }
+            if (PendingTakeoverConfirmation != null)
+            {
+                throw new AgentRpcException(AgentIpcErrorCode.Busy,
+                    "A takeover confirmation dialog is already awaiting user response.",
+                    new Dictionary<string, object?> { ["window_id"] = WindowId });
+            }
         }
     }
 
@@ -152,6 +160,7 @@ public sealed class AgentSessionController
         lock (gate)
         {
             IsNativeAssistantRunning = false;
+            ForgetTakeoverLocked();
             if (ActiveExternalSessionId == null)
             {
                 ActiveSourceLabel = "";
@@ -207,18 +216,12 @@ public sealed class AgentSessionController
         }
 
         PendingTakeoverConfirmation prompt;
-        TaskCompletionSource<bool> tcs;
+        TaskCompletionSource<bool?> tcs;
         lock (gate)
         {
-            if (PendingTakeoverConfirmation != null)
-            {
-                throw new AgentRpcException(AgentIpcErrorCode.Busy,
-                    "A takeover confirmation dialog is already awaiting user response.",
-                    new Dictionary<string, object?> { ["window_id"] = WindowId });
-            }
             prompt = new PendingTakeoverConfirmation(sessionId, sourceKind, sourceNote, WindowId);
             PendingTakeoverConfirmation = prompt;
-            tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            tcs = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
             takeoverTcs = tcs;
         }
 
@@ -230,10 +233,11 @@ public sealed class AgentSessionController
         using var reg = timeoutCts.Token.Register(() => ResolveTakeoverConfirmation(false));
 
         var allowed = await tcs.Task.ConfigureAwait(false);
+        if (allowed == null) throw AgentRpcException.ForOtherPhoto(switchedWhileWaiting: true);
         var accepted = false;
         lock (gate)
         {
-            if (allowed && !revokedSessionIds.Contains(sessionId) && SettingsStore.IpcTakeoverEnabled && !IsNativeAssistantRunning)
+            if (allowed == true && !revokedSessionIds.Contains(sessionId) && SettingsStore.IpcTakeoverEnabled && !IsNativeAssistantRunning)
             {
                 approvedSessionIds.Add(sessionId);
                 BeginOrContinueExternalLocked(sessionId, sourceKind, sourceNote);
@@ -253,9 +257,17 @@ public sealed class AgentSessionController
         }
     }
 
-    public void ResolveTakeoverConfirmation(bool allowed)
+    public void ResolveTakeoverConfirmation(bool allowed) => CompleteTakeoverConfirmation(allowed);
+
+    /// <summary>等待确认时换了照片：这次请求作废，但用户没有拒绝，同一个会话之后可以再问。</summary>
+    public void CancelTakeoverConfirmation()
     {
-        TaskCompletionSource<bool>? tcs;
+        if (PendingTakeoverConfirmation != null) CompleteTakeoverConfirmation(null);
+    }
+
+    private void CompleteTakeoverConfirmation(bool? allowed)
+    {
+        TaskCompletionSource<bool?>? tcs;
         lock (gate)
         {
             PendingTakeoverConfirmation = null;
@@ -324,14 +336,51 @@ public sealed class AgentSessionController
         StateChanged?.Invoke();
     }
 
-    public EditSnapshotEntry? GetBaselineSnapshot(string sessionId)
+    public EditSnapshotEntry? GetBaselineSnapshot(string sessionId, string photo)
     {
-        lock (gate) { return baselineSnapshots.TryGetValue(sessionId, out var entry) ? entry : null; }
+        lock (gate) { return baselineSnapshots.GetValueOrDefault(BaselineKey(sessionId, photo)); }
     }
 
-    public void RecordBaselineSnapshot(string sessionId, EditSnapshotEntry entry)
+    public void RecordBaselineSnapshot(string sessionId, string photo, EditSnapshotEntry entry)
     {
-        lock (gate) { baselineSnapshots[sessionId] = entry; }
+        lock (gate) { baselineSnapshots[BaselineKey(sessionId, photo)] = entry; }
+    }
+
+    private static (string, string) BaselineKey(string sessionId, string photo) => (sessionId, photo.ToUpperInvariant());
+
+    internal string? LastReadPhoto
+    {
+        get { lock (gate) return lastRead?.Photo; }
+    }
+
+    internal void RecordRead(string photo, LocalMaskStackSettings masks)
+    {
+        lock (gate) { lastRead = (photo, masks); }
+    }
+
+    /// <summary>外部助手看到的这张照片的蒙版；没读过就是空的一叠，核心会拒绝改动任何已有图层。</summary>
+    internal LocalMaskStackSettings MasksLastRead(string photo)
+    {
+        (string Photo, LocalMaskStackSettings? Masks)? read;
+        lock (gate) { read = lastRead; }
+        return read is { Masks: { } masks } known && AgentPhotoPath.Same(known.Photo, photo) ? masks : new();
+    }
+
+    /// <summary>外部助手自己写入之后，它就知道现在的蒙版；写入前已经和它看到的不一样时，仍以它看到的为准。</summary>
+    internal void RenewReadMasks(string photo, LocalMaskStackSettings before, LocalMaskStackSettings now)
+    {
+        lock (gate)
+        {
+            if (lastRead is { Masks: { } masks } read && AgentPhotoPath.Same(read.Photo, photo) && masks.Equals(before))
+                lastRead = (read.Photo, now);
+        }
+    }
+
+    // 接管结束后用户可能接着修图：旧基准不能再拿来恢复，助手看到的蒙版也要重新读。
+    private void ForgetTakeoverLocked()
+    {
+        baselineSnapshots.Clear();
+        if (lastRead is { } read) lastRead = (read.Photo, null);
     }
 
     public void SetRecentAgentEditBanner(RecentAgentEditBannerState? banner)
@@ -365,7 +414,7 @@ public sealed class AgentSessionController
     public void StopActiveTakeover()
     {
         CancellationTokenSource? cts;
-        TaskCompletionSource<bool>? tcs;
+        TaskCompletionSource<bool?>? tcs;
         lock (gate)
         {
             if (ActiveExternalSessionId != null)
@@ -373,6 +422,7 @@ public sealed class AgentSessionController
                 revokedSessionIds.Add(ActiveExternalSessionId);
                 approvedSessionIds.Remove(ActiveExternalSessionId);
             }
+            ForgetTakeoverLocked();
             ActiveExternalSessionId = null;
             IsNativeAssistantRunning = false;
             ActiveSourceLabel = "";
@@ -394,6 +444,7 @@ public sealed class AgentSessionController
         {
             if (sessionId == null || string.Equals(ActiveExternalSessionId, sessionId, StringComparison.Ordinal))
             {
+                ForgetTakeoverLocked();
                 ActiveExternalSessionId = null;
                 if (!IsNativeAssistantRunning)
                     ActiveSourceLabel = "";

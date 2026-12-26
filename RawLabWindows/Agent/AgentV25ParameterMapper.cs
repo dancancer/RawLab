@@ -349,6 +349,9 @@ public static partial class AgentV25ParameterMapper
             {
                 targetVal = disambiguateDiffTargets ? ResolveDiffNumericTarget(key, currVal, numericVal) : (currVal + numericVal);
             }
+            // 转满一圈就回到原位，再转一次不算超出范围。
+            if (key == "geometry.quarter_turns")
+                targetVal = (Math.Round(targetVal, MidpointRounding.AwayFromZero) % 4 + 4) % 4;
 
             if (uiMin.HasValue && uiMax.HasValue)
             {
@@ -522,10 +525,12 @@ public static partial class AgentV25ParameterMapper
     /// <summary>
     /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格解码器读取结果并映射本地化拒绝提示。
     /// </summary>
+    /// <param name="known">助手最近看到或写入的蒙版；和 <paramref name="stored"/> 不同的图层不能改。不传表示不用核对。</param>
     internal static AgentMaskEditResolution ResolveMaskEdit(
         IReadOnlyDictionary<string, object?> changes,
         LocalMaskStackSettings stored,
-        bool isHdr)
+        bool isHdr,
+        LocalMaskStackSettings? known = null)
     {
         var maskEntries = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
         if (maskEntries.Count == 0)
@@ -551,10 +556,12 @@ public static partial class AgentV25ParameterMapper
         }
 
         string storedJson;
+        string knownJson;
         string editJson;
         try
         {
             storedJson = JsonSerializer.Serialize(stored);
+            knownJson = known == null || ReferenceEquals(known, stored) ? storedJson : JsonSerializer.Serialize(known);
             editJson = SerializeJsonFragment(nonNull[0].Value);
         }
         catch
@@ -567,7 +574,7 @@ public static partial class AgentV25ParameterMapper
         var coreRes = AgentMaskEditNative.ResultV1.Create();
         string canonicalJson, detail;
         int status;
-        try { status = Native.sony2fuji_apply_agent_mask_edit(storedJson, storedJson, editJson, ref coreRes); }
+        try { status = Native.sony2fuji_apply_agent_mask_edit(storedJson, knownJson, editJson, ref coreRes); }
         finally
         {
             canonicalJson = Native.ConsumeBlobUtf8(ref coreRes.CanonicalMasksJson);

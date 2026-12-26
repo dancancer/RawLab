@@ -132,29 +132,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
             Dispatcher.BeginInvoke(RefreshAgentUiState);
     }
 
-    private void OnAgentTakeoverConfirmationRequested(PendingTakeoverConfirmation prompt)
-    {
-        if (documentController.Closing || Dispatcher.HasShutdownStarted)
-        {
-            agentController?.ResolveTakeoverConfirmation(false);
-            return;
-        }
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (documentController.Closing)
-            {
-                agentController?.ResolveTakeoverConfirmation(false);
-                return;
-            }
-            var modal = new AgentTakeoverConfirmationWindow(prompt)
-            {
-                Owner = IsVisible ? this : null
-            };
-            var result = modal.ShowDialog() == true && modal.Allowed;
-            agentController?.ResolveTakeoverConfirmation(result);
-        });
-    }
-
     private void OnAgentCloudConsentRequested(PendingCloudUploadConsent prompt)
     {
         if (documentController.Closing || Dispatcher.HasShutdownStarted)
@@ -181,6 +158,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
     internal void RefreshAgentUiState()
     {
         if (agentController == null) return;
+        // 等待期间换了照片、超时或窗口关闭：问题已经作废，提示窗跟着关掉。
+        if (agentController.PendingTakeoverConfirmation == null) takeoverPrompt?.Close();
         AgentTakeoverBanner?.RefreshTexts();
         AgentTakeoverBanner?.UpdateState(agentController);
         RecentAgentEditBanner?.RefreshTexts();
@@ -204,9 +183,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var hasPhoto = documentController.File != null;
         var anchors = BuildCurrentScopeAnchorDisplay();
         var isLockedByExternal = agentController.ActiveExternalSessionId != null;
-        var proposalMasksSkipped = lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } activeProposal &&
-            DarkroomAgentOrchestrator.ResolveProposal(
-                activeProposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).SkippedMasks;
         DarkroomAssistantHost.RefreshTexts();
         DarkroomAssistantHost.UpdateState(
             agentSettingsStore,
@@ -220,7 +196,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             lastAssistantTransactionId != null,
             lastAssistantError,
             lastAssistantNotice,
-            proposalMasksSkipped);
+            ProposalMaskNotice());
     }
 
     private IReadOnlyList<ScopeAnchorDisplayInfo> BuildCurrentScopeAnchorDisplay()
@@ -274,6 +250,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             AssistantToggleButton.Tag = visible ? "selected" : null;
         if (MenuAssistant != null)
             MenuAssistant.IsChecked = visible;
+        SyncAssistantPreviewWithSidebar();
         RefreshAssistantPanel();
     }
 
@@ -299,7 +276,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         IAgentVlmClient? vlmOverride = null)
     {
         if (agentController == null || agentSettingsStore == null) return null;
-        if (documentController.File == null)
+        if (documentController.File is not { } photo)
         {
             lastAssistantError = Loc.Text("载入照片后可用");
             RefreshAssistantPanel();
@@ -313,15 +290,20 @@ public partial class MainWindow : IAgentWindowRpcHandler
         }
 
         var sessionId = "assistant-" + Guid.NewGuid().ToString("N")[..10];
-        lastAssistantError = null;
-        lastAssistantNotice = null;
-        assistantTraces.Clear();
-        lastAssistantResult = null;
+        // 上一个方案的卡片没了，画面也不再停在它的试看上。
+        var wasPreviewing = agentController.IsAssistantPreviewActive;
+        ForgetAssistantProposal();
+        if (wasPreviewing) Schedule();
 
+        var ct = CancellationToken.None;
+        // 停下之后可以马上换照片或重新运行，这次计划晚到的步骤和结果不能再写进面板。
+        bool StillCurrent() => !ct.IsCancellationRequested &&
+            StringComparer.OrdinalIgnoreCase.Equals(documentController.File, photo);
         try
         {
+            KeepUnfinishedEdits();
             agentController.BeginNativeAssistantSession(sessionId, "Darkroom Assistant");
-            var ct = agentController.BeginOrGetOperationToken();
+            ct = agentController.BeginOrGetOperationToken();
             var vlm = vlmOverride ?? new HttpAgentVlmClient();
             var adapter = new MainWindowDarkroomEnvironmentAdapter(this, sessionId);
             var orchestrator = new DarkroomAgentOrchestrator(vlm, adapter);
@@ -337,6 +319,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 confirmLargeJumpAsync: jump => Task.FromResult(ConfirmLargeJumpOnUi(jump)),
                 onStepCompleted: trace => Dispatcher.BeginInvoke(() =>
                 {
+                    if (!StillCurrent()) return;
                     assistantTraces.Add(trace);
                     agentController.RecordStep(sessionId, trace.Reasoning, "assistant.step", trace.AppliedChanges.Keys.ToList());
                     RefreshAssistantPanel();
@@ -345,6 +328,10 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 customSkillMarkdown: agentSettingsStore.LoadActiveCustomSkillMarkdown(),
                 cancellationToken: ct);
 
+            result = result with { PhotoPath = photo };
+            // 已经写进照片的照常说明；还没写的方案，停下或换了照片之后不再给出。
+            if (!StillCurrent() && adapter.CommitOutcome == null)
+                return result with { Succeeded = false, CancelledByUser = true };
             lastAssistantResult = result;
             if (!result.Succeeded && !result.CancelledByUser)
             {
@@ -353,30 +340,29 @@ public partial class MainWindow : IAgentWindowRpcHandler
             if (result.Succeeded && result.ZeroWritePreview)
             {
                 proposalResolutionCache.Clear();
-                var resolved = DarkroomAgentOrchestrator.ResolveProposal(
-                    result, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
-                agentController.SetAssistantZeroWritePreview(resolved.PreviewSettings, resolved.PreviewFilmId);
-                Schedule();
+                SyncAssistantPreviewWithSidebar();
             }
             else if (result.Succeeded)
             {
-                ShowAssistantOutcome(result, result.NetDiff, adapter.CommitOutcome, result.MasksSkippedBecauseChanged);
+                ShowAssistantOutcome(result, result.NetDiff, adapter.CommitOutcome);
             }
             return lastAssistantResult;
         }
-        catch (AgentVlmClientException vlmErr)
-        {
-            lastAssistantError = vlmErr.Message;
-            return null;
-        }
         catch (Exception err)
         {
-            lastAssistantError = AgentSecretRedactor.Redact(err.Message, agentSettingsStore.GetApiKey());
+            if (StillCurrent())
+                lastAssistantError = err switch
+                {
+                    AgentVlmClientException => err.Message,
+                    AgentRpcException => Loc.Text("AI 助手的修改没有应用。"),
+                    _ => AgentSecretRedactor.Redact(err.Message, agentSettingsStore.GetApiKey())
+                };
             return null;
         }
         finally
         {
-            agentController.EndNativeAssistantSession();
+            // 停下时接管已经结束，这时开着的可能是下一次运行。
+            if (!ct.IsCancellationRequested) agentController.EndNativeAssistantSession();
             RefreshAgentUiState();
         }
     }
@@ -397,42 +383,37 @@ public partial class MainWindow : IAgentWindowRpcHandler
     internal Adjustments? ResolveActiveAssistantPreviewSettings()
     {
         if (agentController?.IsAssistantPreviewActive != true) return null;
-        if (lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } proposal)
-        {
-            return DarkroomAgentOrchestrator.ResolveProposal(
-                proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).PreviewSettings;
-        }
+        if (ActiveProposal is { } proposal)
+            return IsForOpenPhoto(proposal) ? ResolveProposalOnCurrentPhoto(proposal).PreviewSettings : null;
         return agentController.AssistantPreviewSettings;
     }
 
     internal string? ResolveActiveAssistantPreviewLut()
     {
         if (agentController?.IsAssistantPreviewActive != true) return null;
-        if (lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } proposal)
-        {
-            return DarkroomAgentOrchestrator.ResolveProposal(
-                proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).PreviewFilmId;
-        }
+        if (ActiveProposal is { } proposal)
+            return IsForOpenPhoto(proposal) ? ResolveProposalOnCurrentPhoto(proposal).PreviewFilmId : documentController.Lut;
         return agentController.AssistantPreviewLut;
     }
 
     internal void ApplyZeroWriteProposal()
     {
-        if (lastAssistantResult is not { Succeeded: true, ZeroWritePreview: true } proposal ||
-            documentController.File == null || agentController == null)
+        if (ActiveProposal is not { } proposal || documentController.File == null || agentController == null)
+            return;
+        if (!IsForOpenPhoto(proposal))
         {
+            SayAgentNotice(() => Loc.Text("AI 助手的修改是给另一张照片的，没有应用。"), true);
             return;
         }
 
-        var resolved = DarkroomAgentOrchestrator.ResolveProposal(
-            proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
+        var resolved = ResolveProposalOnCurrentPhoto(proposal);
         if (resolved.DiffChanges.Count == 0)
         {
             agentController.ClearAssistantZeroWritePreview();
-            if (resolved.SkippedMasks)
+            if (resolved.MaskRefusal != null)
             {
-                ShowAssistantOutcome(proposal, resolved.DiffChanges, null, masksSkipped: true);
                 Schedule();
+                ShowAssistantOutcome(proposal, resolved.DiffChanges, null, resolved.MaskRefusal);
                 RefreshAgentUiState();
             }
             else
@@ -443,19 +424,34 @@ public partial class MainWindow : IAgentWindowRpcHandler
         }
 
         var sessionId = "assistant-apply-" + Guid.NewGuid().ToString("N")[..8];
-        var res = ApplyAgentMutation(
-            sessionId,
-            resolved.DiffChanges,
-            mode: "diff",
-            units: "ui",
-            confirmLargeJump: true,
-            sourceKind: AgentSessionSourceKind.Assistant,
-            sourceNote: "Darkroom Assistant Proposal",
-            disambiguateDiffTargets: false);
-
+        // 写入时就会重绘：试看先关掉，否则方案会在已经写入的结果上再叠一遍。
         agentController.ClearAssistantZeroWritePreview();
-        ShowAssistantOutcome(proposal, resolved.DiffChanges, res, resolved.SkippedMasks);
+        AgentMutationOutcome res;
+        try
+        {
+            res = ApplyAgentMutation(
+                sessionId,
+                resolved.DiffChanges,
+                mode: "diff",
+                units: "ui",
+                confirmLargeJump: true,
+                sourceKind: AgentSessionSourceKind.Assistant,
+                sourceNote: "Darkroom Assistant Proposal",
+                disambiguateDiffTargets: false,
+                knownMasks: proposal.BaseMasks ?? new());
+        }
+        catch (AgentRpcException)
+        {
+            // 编辑器正忙或照片刚被别处改过：方案留着，之后可以再点。
+            lastAssistantNotice = Loc.Text("AI 助手的修改没有应用。");
+            SyncAssistantPreviewWithSidebar();
+            SayAgentNotice(() => Loc.Text("AI 助手的修改没有应用。"), true);
+            RefreshAgentUiState();
+            return;
+        }
+
         if (res.TransactionId == null) Schedule(); // 什么都没写入时没有别处重绘，画面会停在试看效果上
+        ShowAssistantOutcome(proposal, resolved.DiffChanges, res, resolved.MaskRefusal);
         RefreshAgentUiState();
     }
 
@@ -464,12 +460,14 @@ public partial class MainWindow : IAgentWindowRpcHandler
         DarkroomAgentRunResult result,
         IReadOnlyDictionary<string, object?> requested,
         AgentMutationOutcome? outcome,
-        bool masksSkipped)
+        Native.AgentMaskEditReason? maskRefusal = null)
     {
+        if (outcome?.MaskResolution is { IsRefused: true } refused) maskRefusal = refused.Reason;
+        var masksSkipped = maskRefusal == Native.AgentMaskEditReason.ChangedSinceRead;
         var applied = requested
             .Where(kv => outcome?.AppliedFields.Contains(AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key)) == true)
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-        string? notice = outcome?.MaskResolution?.UiRefusal;
+        string? notice = maskRefusal is { } reason ? AgentV25ParameterMapper.LocalizedMaskRefusal(reason) : null;
         if (masksSkipped)
         {
             notice = applied.Count > 0
@@ -481,12 +479,13 @@ public partial class MainWindow : IAgentWindowRpcHandler
             notice = Loc.Text("未产生参数变化");
         }
         lastAssistantNotice = notice;
-        if (notice != null) SetStatus(() => notice);
+        if (notice != null) SayAgentNotice(() => notice);
         lastAssistantTransactionId = outcome?.TransactionId;
         lastAssistantResult = result with
         {
             ZeroWritePreview = false,
             NetDiff = applied,
+            BaseMasks = outcome?.MasksBefore ?? result.BaseMasks,
             FinalSettings = documentController.Settings.Capture().Restore(),
             MasksSkippedBecauseChanged = masksSkipped
         };
@@ -494,12 +493,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
     internal void DiscardZeroWritePreview()
     {
-        proposalResolutionCache.Clear();
-        agentController?.ClearAssistantZeroWritePreview();
-        lastAssistantResult = null;
-        assistantTraces.Clear();
-        lastAssistantError = null;
-        lastAssistantNotice = null;
+        ForgetAssistantProposal();
         Schedule();
         RefreshAgentUiState();
     }
@@ -507,6 +501,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
     internal void SaveAssistantProposalAsPreset()
     {
         if (documentController.File == null) return;
+        if (lastAssistantResult is { } last && !IsForOpenPhoto(last))
+        {
+            SayAgentNotice(() => Loc.Text("AI 助手的修改是给另一张照片的，没有应用。"), true);
+            return;
+        }
         var sourceSettings = ResolveActiveAssistantPreviewSettings()
             ?? lastAssistantResult?.FinalSettings ?? documentController.Settings;
         var sourceLut = agentController?.IsAssistantPreviewActive == true
@@ -574,7 +573,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
         IReadOnlyList<string> AppliedFields,
         IReadOnlyList<string> ClampedFields,
         Dictionary<string, object?> StateUi,
-        AgentMaskEditResolution? MaskResolution = null);
+        AgentMaskEditResolution MaskResolution,
+        LocalMaskStackSettings MasksBefore);
 
     internal AgentMutationOutcome ApplyAgentMutation(
         string sessionId,
@@ -586,12 +586,14 @@ public partial class MainWindow : IAgentWindowRpcHandler
         string sourceNote,
         long? sourceTimestampMs = null,
         string? undoGroupLabel = null,
-        bool disambiguateDiffTargets = true)
+        bool disambiguateDiffTargets = true,
+        LocalMaskStackSettings? knownMasks = null)
     {
         if (documentController.File is not { } file)
             throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
-        if (documentController.Exporting || documentController.Closing || workspaceController.AiJob.State.IsRunning || canvasController.Transform.Active)
-            throw new AgentRpcException(AgentIpcErrorCode.Busy, "Editor is currently busy or in geometry draft.");
+        EnsureEditorNotBusyForAgent();
+        if (!KeepUnfinishedEdits())
+            throw new AgentRpcException(AgentIpcErrorCode.Busy, "The user's latest changes could not be saved yet.");
 
         var provenance = new EditProvenance(
             sourceKind.ToEditSourceKind(),
@@ -599,8 +601,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
             sourceTimestampMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         provenance.Validate();
 
+        var masksBefore = documentController.Settings.LocalMasks;
         var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(
-            changes, documentController.Settings.LocalMasks, documentController.Settings.IsHDREditing);
+            changes, masksBefore, documentController.Settings.IsHDREditing, knownMasks);
         var isRaw = !LibraryEntry.IsRaster(file);
         var currentUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
         var clampReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
@@ -626,9 +629,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
             }
         }
 
-        if (documentController.Interacting) documentController.Interacting = false;
-        _ = SaveEdits();
-
         var store = documentController.Persistence.EnsureStore();
         var identity = CurrentOrReadViewSource();
         var expected = documentController.CurrentEditRecord ?? store.ReadState(identity);
@@ -652,37 +652,28 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var nextLookKey = nextSettings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(nextFilmPath) ?? nextFilmPath;
         var targetEdit = new SavedEdit(identity, nextSettings.Capture(), nextLookKey);
         var label = string.IsNullOrWhiteSpace(undoGroupLabel) ? sourceNote ?? sourceKind.ToWireString() : undoGroupLabel!;
+        var note = label == sourceKind.ToWireString() ? null : label; // 没写说明时，说明里填的是来源代号
         IReadOnlyList<string> clampedFields = maskRes.IsRefused ? [.. clampReport.ClampedFields, "local.masks"] : clampReport.ClampedFields;
 
         // 零变化不建撤销步、也不建“接管前基准”快照。
         if (beforeEdit.SameAs(targetEdit))
         {
-            if (maskRes.UiRefusal is { } refusalMsg)
-            {
-                SetStatus(() => refusalMsg);
-                agentController?.RecordStep(sessionId, refusalMsg, "apply_edits", []);
-            }
+            var said = maskRes.UiRefusal ?? Loc.Text("未变化");
+            SayAgentNotice(() => said);
+            agentController?.RecordStep(sessionId, maskRes.UiRefusal ?? note ?? said, "apply_edits", []);
             var unchangedUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
             unchangedUi["local.masks"] = LocalMaskRasterParams.WithoutData(unchangedUi["local.masks"]);
-            return new AgentMutationOutcome(agentController?.GetBaselineSnapshot(sessionId), null, [], clampedFields, unchangedUi, maskRes);
+            return new AgentMutationOutcome(agentController?.GetBaselineSnapshot(sessionId, file), null, [], clampedFields, unchangedUi, maskRes, masksBefore);
         }
 
-        var baselineSnapshot = agentController?.GetBaselineSnapshot(sessionId);
-        PreAgentAutoSnapshotOptions? baselineOptions = null;
+        var baselineSnapshot = agentController?.GetBaselineSnapshot(sessionId, file);
+        var newBaseline = baselineSnapshot == null && store.IsNativeSqliteBacked;
         if (baselineSnapshot == null)
         {
             var baseName = Loc.Text("接管前基准");
-            var opts = new PreAgentAutoSnapshotOptions(sessionId, baseName, CurrentSnapshotRendition);
-            if (store.IsNativeSqliteBacked)
-            {
-                baselineSnapshot = store.EnsurePreAgentBaselineSnapshot(identity, opts, expected.Edit);
-                agentController?.RecordBaselineSnapshot(sessionId, baselineSnapshot);
-                baselineOptions = null;
-            }
-            else
-            {
-                baselineSnapshot = new EditSnapshotEntry("memory-baseline", file, CurrentSnapshotRendition, baseName, 23, "{}", 0, 0);
-            }
+            baselineSnapshot = newBaseline
+                ? store.EnsurePreAgentBaselineSnapshot(identity, new(sessionId, baseName, CurrentSnapshotRendition), expected.Edit)
+                : new EditSnapshotEntry("memory-baseline", file, CurrentSnapshotRendition, baseName, 23, "{}", 0, 0);
         }
 
         var outcome = TransferSession.ApplySnapshotOperation(
@@ -691,16 +682,24 @@ public partial class MainWindow : IAgentWindowRpcHandler
             label,
             preserveDormantHdr: true,
             isCurrent: null,
-            provenance: provenance,
-            autoSnapshot: baselineOptions);
+            provenance: provenance);
 
         if (outcome.Status is not (AdjustmentStatus.Applied or AdjustmentStatus.Unchanged))
-            throw new AgentRpcException(AgentIpcErrorCode.InternalError, outcome.Error?.Message ?? "Failed to apply agent mutation.");
+        {
+            if (newBaseline) store.DeleteSnapshot(baselineSnapshot.SnapshotId);
+            if (outcome.Error is not AdjustmentOperationExpiredException)
+                throw new AgentRpcException(AgentIpcErrorCode.InternalError, outcome.Error?.Message ?? "Failed to apply agent mutation.");
+            // 别的进程刚保存过。上面建快照已经把它记成自己的写入，文件监视不会再提醒，要在这里接过来。
+            EvaluateExternalEditsRecord(store.ReadState(identity));
+            throw new AgentRpcException(AgentIpcErrorCode.Busy, "Another process has just saved this photo; call get_state and send the edit again.");
+        }
 
+        if (newBaseline) agentController?.RecordBaselineSnapshot(sessionId, file, baselineSnapshot);
         if (outcome.Saved != null) AdoptSavedEdit(outcome.Saved);
+        agentNotice = null;
         if (maskRes.UiRefusal is { } partialRefusal)
-            SetStatus(() => partialRefusal);
-        agentController?.RecordStep(sessionId, maskRes.UiRefusal ?? label, "apply_edits", appliedFields);
+            SayAgentNotice(() => partialRefusal);
+        agentController?.RecordStep(sessionId, maskRes.UiRefusal ?? note ?? Loc.Text("已应用"), "apply_edits", appliedFields);
         agentController?.SetRecentAgentEditBanner(new RecentAgentEditBannerState(
             file,
             baselineSnapshot.SnapshotId,
@@ -710,7 +709,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var updatedTxId = TransferSession.PhotoHistoryID(file, undo: true);
         var nextUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
         nextUi["local.masks"] = LocalMaskRasterParams.WithoutData(nextUi["local.masks"]);
-        return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, clampedFields, nextUi, maskRes);
+        return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, clampedFields, nextUi, maskRes, masksBefore);
     }
 
     internal (byte[] ImageBytes, int Width, int Height, AgentScopesMetrics Scopes) RenderZeroWritePreviewAndScopes(
