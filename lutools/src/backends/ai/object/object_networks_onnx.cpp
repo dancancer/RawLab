@@ -207,14 +207,18 @@ ObjectNetworks objectNetworks(const std::string& device) {
             const FineNetworkKey key{path, inputSize, device};
             return fine->run(
                 key, fillInput, shouldStop,
-                [](const FineNetworkKey& wanted) {  // 网络比这一次调用活得久，别把这次的 shouldStop 交给它留着
+                [&shouldStop](const FineNetworkKey& wanted) {
                     std::optional<DirectMLAdapter> chosen;
                     if (!wanted.device.empty()) {
                         chosen = kBackend == Backend::DirectML ? findDirectMLAdapter(wanted.device) : findLinuxAiAdapter(wanted.device);
                     }
-                    return std::make_unique<OnnxGraph>(
+                    // 网络比这一次调用活得久，别把这次的 shouldStop 交给它留着：只在装载前排队时借用，装好就收回。
+                    const auto asked = std::make_shared<const std::function<bool()>*>(&shouldStop);
+                    auto graph = std::make_unique<OnnxGraph>(
                         wanted.path, GraphKind::SubjectMask, wanted.inputSize, kBackend,
-                        AIExecution{chosen ? &*chosen : nullptr, nullptr});
+                        AIExecution{chosen ? &*chosen : nullptr, nullptr, false, [asked] { return *asked && (**asked)(); }});
+                    *asked = nullptr;
+                    return graph;
                 },
                 [](OnnxGraph& graph, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
                     fill(graph.inputSlotData(0, 0));
