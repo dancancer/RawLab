@@ -1,5 +1,6 @@
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_pool.h"
 #include "backends/gpu/d3d11/d3d11_photo.h"
+#include "base/processing_cancellation.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_local_masks_brush_cache.h"
@@ -113,10 +114,82 @@ LocalMaskStackOptions makeEightMasksStrongStack(uint32_t seed) {
     return opts;
 }
 
+// D3D11 WARP：在每一个取消点取消一次，随后的画面（含中间穿插无蒙版帧）必须与全新渲染器一致。
+void testD3d11CancelledRenderLeavesNoStalePrefix() {
+    const int w = 320, h = 214;
+    const ImageData base = makePatternImage(w, h);
+    std::mt19937 rng(701u);
+    const auto before = makeManyStrokesStack(40, 12, false, 700u);
+    auto after = before;
+    after.layers[0].components.back().brush.strokes.push_back(makeStroke(rng, 12, false, false, 60.0f));
+    const LocalMaskStackOptions emptyMasks{};
+
+    auto render = [&](D3D11PhotoRenderer& renderer, const LocalMaskStackOptions& masks, ImageData& out) {
+        RenderParams params{};
+        params.inputType = RenderInputType::DisplayBuffer;
+        params.outputTarget = RenderOutputTarget::Buffer;
+        params.outputFormat = RenderOutputFormat::RGB8;
+        params.sizeMode = RenderSizeMode::Native;
+        params.intent = RenderIntent::Preview;
+        params.displayInput = true;
+        params.processingVersion = ProcessingVersion::C5V2;
+        params.localMasks = masks;
+        return renderer.render(base, ColorSpace::sRGB, params,
+            static_cast<uint32_t>(w), static_cast<uint32_t>(h), 101u, out);
+    };
+
+    ImageData want;
+    {
+        D3D11PhotoRenderer fresh;
+        check(render(fresh, after, want), "D3D11 WARP cancel test reference render succeeds");
+    }
+
+    struct Trip { int at = 0; int polls = 0; } trip;
+    int cancelledRounds = 0;
+    int wrongAfter = 0;
+    for (int at = 1; at < 200; ++at) {
+        D3D11PhotoRenderer renderer;
+        ImageData scratch, got;
+        check(render(renderer, before, scratch), "D3D11 WARP cancel test first render succeeds");
+        bool cancelled = false;
+        trip = {at, 0};
+        try {
+            ProcessingCancellationScope scope({[](void* ctx) -> int32_t {
+                auto& t = *static_cast<Trip*>(ctx);
+                return ++t.polls >= t.at ? 1 : 0;
+            }, &trip});
+            (void)render(renderer, after, scratch);
+        } catch (const ProcessingCancelled&) {
+            cancelled = true;
+        }
+        if (!cancelled) break;
+        ++cancelledRounds;
+        if ((at & 1) == 0) {
+            check(render(renderer, emptyMasks, scratch),
+                  "D3D11 WARP non-mask render after cancel succeeds");
+        }
+        check(render(renderer, after, got), "D3D11 WARP render after a cancelled one succeeds");
+        float maxDiff = 0.0f;
+        for (size_t i = 0; i < want.pixels.size(); ++i) {
+            maxDiff = std::max({maxDiff, std::abs(got.pixels[i].r - want.pixels[i].r),
+                std::abs(got.pixels[i].g - want.pixels[i].g), std::abs(got.pixels[i].b - want.pixels[i].b)});
+        }
+        if (maxDiff > 2.0e-3f) {
+            ++wrongAfter;
+            std::cerr << "[D3D11 WARP cancel] poll " << at << ": maxDiff=" << maxDiff << "\n";
+        }
+    }
+    std::cout << "[D3D11 WARP cancel] cancelledRounds=" << cancelledRounds
+              << " wrongAfter=" << wrongAfter << "\n";
+    check(cancelledRounds > 0, "D3D11 WARP cancellation was exercised");
+    check(wrongAfter == 0, "D3D11 WARP cancelled render leaves no stale brush prefix behind");
+}
+
 } // namespace
 
 int main() {
     clearLocalMaskBrushPrefixCache();
+    testD3d11CancelledRenderLeavesNoStalePrefix();
     const int w = 240;
     const int h = 160;
     D3D11PhotoRenderer renderer;

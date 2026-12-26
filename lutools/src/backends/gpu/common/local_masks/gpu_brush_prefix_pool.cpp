@@ -333,6 +333,19 @@ void GpuBrushPrefixPool::clear() noexcept {
     freeSpans_.clear();
     allocatedFloats_ = 0u;
     seenFullKeys_.clear();
+    unconfirmedFrameId_ = 0u;
+}
+
+void GpuBrushPrefixPool::discardUnconfirmedFrame() noexcept {
+    if (unconfirmedFrameId_ == 0u) return;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (it->second.builtFrameId != unconfirmedFrameId_) { ++it; continue; }
+        const uint32_t off = it->second.offsetFloats, cap = it->second.capacityFloats;
+        it = entries_.erase(it);
+        freeFloats(off, cap);
+    }
+    seenFullKeys_.clear(); // 否则重试会直接要求整段前缀，接不上仍有效的上一段，退化成冷建
+    unconfirmedFrameId_ = 0u;
 }
 
 GpuBrushPrefixPool::Entry* GpuBrushPrefixPool::findEntry(const GpuBrushPrefixKey& key) noexcept {
@@ -474,7 +487,7 @@ void GpuBrushPrefixPool::planSingleBrushComponent(
                         asmBuf.emitInitOrCopy(dstOff, uBx0, uBy0, bw, bh, 0u, 0, 0, 0u, 0u);
                     }
                     asmBuf.emitStrokeBatches(vis, buildStart, prefixLen, dstOff, uBx0, uBy0, bw, bh);
-                    Entry e{preKey, dstOff, needFloats, uBx0, uBy0, uBx1, uBy1, hasTight, {}, ++lruClock_, curFrame};
+                    Entry e{preKey, dstOff, needFloats, uBx0, uBy0, uBx1, uBy1, hasTight, {}, ++lruClock_, curFrame, curFrame};
                     std::memcpy(e.tightBbox, tight, sizeof(tight));
                     entries_[preKey] = e;
                     attachEntry(e);
@@ -565,7 +578,7 @@ bool GpuBrushPrefixPool::planFoldedAddRun(
                            std::clamp(doneComps[k]->opacity * 0.01f, 0.0f, 1.0f));
         freeFloats(scratchOff, cbw * cbh);
     }
-    Entry e{runKey, dstOff, needFloats, uBx0, uBy0, uBx1, uBy1, true, {}, ++lruClock_, curFrame};
+    Entry e{runKey, dstOff, needFloats, uBx0, uBy0, uBx1, uBy1, true, {}, ++lruClock_, curFrame, curFrame};
     std::memcpy(e.tightBbox, tight, sizeof(tight));
     entries_[runKey] = e;
     pushFoldedEntry(e);
@@ -575,10 +588,12 @@ bool GpuBrushPrefixPool::planFoldedAddRun(
 GpuBrushPrefixFramePlan GpuBrushPrefixPool::planFrame(
     const LocalMaskStackOptions& options, int width, int height, const float roiRect[4], bool allowCache
 ) {
+    discardUnconfirmedFrame();
     GpuBrushPrefixFramePlan plan{};
     if (width <= 0 || height <= 0 || !options.valid() || !options.active()) return plan;
     const BrushGridKey grid = BrushGridKey::makeFromRoiRect(width, height, roiRect);
     const uint32_t curFrame = ++frameId_;
+    unconfirmedFrameId_ = curFrame;
     BuildBufferAssembler asmBuf;
     DualHash planKeyHash;
 

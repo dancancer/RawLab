@@ -75,7 +75,6 @@ const char* encodeMetalLocalMaskLayers(
         const NSUInteger tg = std::min<NSUInteger>(256, maxT);
         const size_t chunkCap = std::max<size_t>(4096u, static_cast<size_t>(maxChunkPixels));
         for (size_t off = 0u; off < count; off += chunkCap) {
-            checkProcessingCancellation();
             const size_t chunk = std::min(chunkCap, count - off);
             lp.rowOffset = static_cast<uint32_t>(off);
             lp.srcRows = static_cast<uint32_t>(off + chunk);
@@ -333,8 +332,8 @@ bool prepareMetalBrushPrefixPool(
     std::memcpy(buildDescBuf.contents, brushPlan.buildDescWords.data(), buildDescBytes);
     id<MTLComputePipelineState> buildPl = context.localMasksBuildBrushPrefixPipeline;
     const NSUInteger tg = std::min<NSUInteger>(256u, buildPl.maxTotalThreadsPerThreadgroup);
+    // 这里只是编码，GPU 要到提交才开工：中途取消省不下时间，却会丢掉已登记为可复用的驻留缓冲内容。
     for (const auto& d : brushPlan.buildDispatches) {
-        checkProcessingCancellation();
         LocalMaskDispatchParams bp{};
         bp.layerIndex = d.jobIndex;
         bp.rowOffset = d.pixelOffset;

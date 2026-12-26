@@ -2,6 +2,10 @@
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_pool.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
+#if defined(SONY2FUJI_ENABLE_GLES)
+#include "backends/gpu/gles/gles_photo.h"
+#endif
+#include "base/processing_cancellation.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_local_masks_brush_cache.h"
 #include "domain/effects/raster_mask_codec.h"
@@ -277,6 +281,7 @@ void testIncrementalWorkBoundsCpuAndGpu() {
     GpuBrushPrefixPool pool(64u * 1024u * 1024u);
     const float fullRoi[4]{0.0f, 0.0f, 1.0f, 1.0f};
     const auto coldGpuPlan = pool.planFrame(opts, 2000, 1333, fullRoi, true);
+    pool.confirmFrame();
     check(!coldGpuPlan.buildDispatches.empty(), "GPU cold 480 strokes emits build dispatches");
     check(coldGpuPlan.layers.size() == 1u && coldGpuPlan.layers[0].components.size() == 2u,
           "GPU 480 strokes (4 components) folds completed Add components into <= 2 prefix slots");
@@ -286,6 +291,7 @@ void testIncrementalWorkBoundsCpuAndGpu() {
         const auto lastPt = activeStroke.points.back();
         activeStroke.points.push_back(MaskPoint{std::min(0.95f, lastPt.x + 0.002f), lastPt.y});
         const auto p = pool.planFrame(opts, 2000, 1333, fullRoi, true);
+        pool.confirmFrame();
         check(p.buildDispatches.empty(), "GPU warm drag must emit 0 prefix build dispatches");
         check(p.layers[0].components.back().suffixStrokeIndices.size() <= 1u,
               "GPU warm drag must emit <= 1 direct suffix stroke");
@@ -298,6 +304,7 @@ void testIncrementalWorkBoundsCpuAndGpu() {
     pool.resetStats();
     opts.layers[0].components.back().brush.strokes.push_back(makeStroke(rng, 4, false, false, false, 60.0f));
     const auto incPlan = pool.planFrame(opts, 2000, 1333, fullRoi, true);
+    pool.confirmFrame();
     const auto incGpu = pool.stats();
     check(incGpu.incrementalAppends == 1u, "GPU stroke 481 uses incremental append");
     check(incGpu.strokesBuilt == 1u, "GPU stroke 481 builds exactly 1 stroke");
@@ -317,7 +324,9 @@ void testIncrementalWorkBoundsCpuAndGpu() {
     }
     GpuBrushPrefixPool pool8(128u * 1024u * 1024u);
     (void)pool8.planFrame(eightOpts, 1600, 1067, fullRoi, true);
+    pool8.confirmFrame();
     (void)pool8.planFrame(eightOpts, 1600, 1067, fullRoi, true); // 第 2 帧将静止组件提升为完整命中
+    pool8.confirmFrame();
     pool8.resetStats();
     auto& l8Stroke = eightOpts.layers[7].components.back().brush.strokes.back();
     l8Stroke.points.push_back(MaskPoint{0.5f, 0.5f});
@@ -327,6 +336,28 @@ void testIncrementalWorkBoundsCpuAndGpu() {
         check(l8Plan.layers[static_cast<size_t>(li)].directBrushPoints == 0u,
               "8-mask unchanged layers 1..7 emit 0 direct brush points");
     }
+}
+
+// 被取消的帧没有提交构建指令：它登记的前缀不能被后面的帧命中，更早帧的前缀仍可续建。
+void testUnconfirmedGpuFrameIsRebuilt() {
+    const float fullRoi[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    std::mt19937 rng(611u);
+    GpuBrushPrefixPool pool(64u * 1024u * 1024u);
+    auto opts = makeManyStrokesStack(40, 12, false, false, 610u);
+    (void)pool.planFrame(opts, 1600, 1067, fullRoi, true);
+    pool.confirmFrame();
+
+    opts.layers[0].components.back().brush.strokes.push_back(makeStroke(rng, 8, false, false, false, 60.0f));
+    check(!pool.planFrame(opts, 1600, 1067, fullRoi, true).buildDispatches.empty(), "Stroke 41 needs a build");
+    pool.resetStats();
+    const auto retry = pool.planFrame(opts, 1600, 1067, fullRoi, true);
+    check(!retry.buildDispatches.empty() && retry.layers[0].components.back().suffixStrokeIndices.size() == 1u,
+          "A frame that was never confirmed is built again from the last confirmed prefix");
+    check(pool.stats().strokesBuilt <= 2u, "Prefixes of confirmed frames survive a cancelled frame");
+    pool.confirmFrame();
+    (void)pool.planFrame(opts, 1600, 1067, fullRoi, true); // 同一画面第 2 帧才把最后一笔并入前缀
+    pool.confirmFrame();
+    check(pool.planFrame(opts, 1600, 1067, fullRoi, true).buildDispatches.empty(), "A confirmed frame is reused");
 }
 
 void testBoundedGpuDispatchInvariant() {
@@ -662,6 +693,64 @@ void testTwoThreadConcurrency() {
 }
 
 #if defined(SONY2FUJI_ENABLE_METAL)
+// 在每一个取消点取消一次，随后的画面必须与全新渲染器一致。
+void testMetalCancelledRenderLeavesNoStalePrefix() {
+    const int w = 320, h = 214;
+    if (!queryMetalPhotoCapabilities(static_cast<uint32_t>(w), static_cast<uint32_t>(h)).ready) return;
+    const ImageData base = makePatternImage(w, h, 0.4f);
+    std::mt19937 rng(701u);
+    const auto before = makeManyStrokesStack(40, 12, false, false, 700u);
+    auto after = before;
+    after.layers[0].components.back().brush.strokes.push_back(makeStroke(rng, 12, false, false, false, 60.0f));
+
+    auto render = [&](MetalPhotoRenderer& renderer, const LocalMaskStackOptions& masks, ImageData& out) {
+        RenderParams params{};
+        params.inputType = RenderInputType::DisplayBuffer;
+        params.outputTarget = RenderOutputTarget::Buffer;
+        params.outputFormat = RenderOutputFormat::RGB8;
+        params.sizeMode = RenderSizeMode::Native;
+        params.intent = RenderIntent::Preview;
+        params.displayInput = true;
+        params.processingVersion = ProcessingVersion::C5V2;
+        params.localMasks = masks;
+        return renderer.renderWithOutcome(base, ColorSpace::sRGB, params,
+            static_cast<uint32_t>(w), static_cast<uint32_t>(h), 101u, out).succeeded();
+    };
+    ImageData want;
+    {
+        MetalPhotoRenderer fresh;
+        check(render(fresh, after, want), "Reference render succeeds");
+    }
+    struct Trip { int at = 0; int polls = 0; } trip;
+    int cancelledRounds = 0;
+    for (int at = 1; at < 200; ++at) {
+        MetalPhotoRenderer renderer;
+        ImageData scratch, got;
+        check(render(renderer, before, scratch), "First render succeeds");
+        bool cancelled = false;
+        trip = {at, 0};
+        try {
+            ProcessingCancellationScope scope({[](void* ctx) -> int32_t {
+                auto& t = *static_cast<Trip*>(ctx);
+                return ++t.polls >= t.at ? 1 : 0;
+            }, &trip});
+            (void)render(renderer, after, scratch);
+        } catch (const ProcessingCancelled&) {
+            cancelled = true;
+        }
+        if (!cancelled) break;
+        ++cancelledRounds;
+        check(render(renderer, after, got), "Render after a cancelled one succeeds");
+        float maxDiff = 0.0f;
+        for (size_t i = 0; i < want.pixels.size(); ++i) {
+            maxDiff = std::max({maxDiff, std::abs(got.pixels[i].r - want.pixels[i].r),
+                std::abs(got.pixels[i].g - want.pixels[i].g), std::abs(got.pixels[i].b - want.pixels[i].b)});
+        }
+        check(maxDiff <= 2.0e-3f, "A cancelled render leaves no stale brush prefix behind");
+    }
+    check(cancelledRounds > 0, "Cancellation was exercised");
+}
+
 void testMetalGpuParityAndColdWarmUndo() {
     clearLocalMaskBrushPrefixCache();
     const int w = 320, h = 214;
@@ -762,16 +851,96 @@ void testMetalGpuParityAndColdWarmUndo() {
 }
 #endif
 
+#if defined(SONY2FUJI_ENABLE_GLES)
+// GLES：在每一个取消点取消一次，随后的画面（含中间穿插无蒙版帧）必须与全新渲染器一致。
+void testGlesCancelledRenderLeavesNoStalePrefix() {
+    const int w = 320, h = 214;
+    const ImageData base = makePatternImage(w, h, 0.4f);
+    std::mt19937 rng(701u);
+    const auto before = makeManyStrokesStack(40, 12, false, false, 700u);
+    auto after = before;
+    after.layers[0].components.back().brush.strokes.push_back(makeStroke(rng, 12, false, false, false, 60.0f));
+    const LocalMaskStackOptions emptyMasks{};
+
+    auto renderOutcome = [&](GlesPhotoRenderer& renderer, const LocalMaskStackOptions& masks, ImageData& out) {
+        RenderParams params{};
+        params.inputType = RenderInputType::DisplayBuffer;
+        params.outputTarget = RenderOutputTarget::Buffer;
+        params.outputFormat = RenderOutputFormat::RGB8;
+        params.sizeMode = RenderSizeMode::Native;
+        params.intent = RenderIntent::Preview;
+        params.displayInput = true;
+        params.processingVersion = ProcessingVersion::C5V2;
+        params.localMasks = masks;
+        return renderer.renderWithOutcome(base, ColorSpace::sRGB, params,
+            static_cast<uint32_t>(w), static_cast<uint32_t>(h), 101u, out);
+    };
+
+    ImageData want;
+    {
+        GlesPhotoRenderer fresh;
+        const auto refOut = renderOutcome(fresh, after, want);
+        if (refOut.fault == GpuBackendFault::NoAdapter) return;
+        check(refOut.succeeded(), "GLES cancel test reference render succeeds");
+    }
+
+    struct Trip { int at = 0; int polls = 0; } trip;
+    int cancelledRounds = 0;
+    int wrongAfter = 0;
+    for (int at = 1; at < 200; ++at) {
+        GlesPhotoRenderer renderer;
+        ImageData scratch, got;
+        check(renderOutcome(renderer, before, scratch).succeeded(), "GLES cancel test first render succeeds");
+        bool cancelled = false;
+        trip = {at, 0};
+        try {
+            ProcessingCancellationScope scope({[](void* ctx) -> int32_t {
+                auto& t = *static_cast<Trip*>(ctx);
+                return ++t.polls >= t.at ? 1 : 0;
+            }, &trip});
+            (void)renderOutcome(renderer, after, scratch);
+        } catch (const ProcessingCancelled&) {
+            cancelled = true;
+        }
+        if (!cancelled) break;
+        ++cancelledRounds;
+        // 偶数轮在取消后穿插一帧无蒙版渲染，确保后续 confirmFrame 不会误确认已取消的前缀槽位。
+        if ((at & 1) == 0) {
+            check(renderOutcome(renderer, emptyMasks, scratch).succeeded(),
+                  "GLES non-mask render after cancel succeeds");
+        }
+        check(renderOutcome(renderer, after, got).succeeded(), "GLES render after a cancelled one succeeds");
+        float maxDiff = 0.0f;
+        for (size_t i = 0; i < want.pixels.size(); ++i) {
+            maxDiff = std::max({maxDiff, std::abs(got.pixels[i].r - want.pixels[i].r),
+                std::abs(got.pixels[i].g - want.pixels[i].g), std::abs(got.pixels[i].b - want.pixels[i].b)});
+        }
+        if (maxDiff > 2.0e-3f) {
+            ++wrongAfter;
+            std::cerr << "[GLES cancel] poll " << at << ": maxDiff=" << maxDiff << "\n";
+        }
+    }
+    std::cout << "[GLES cancel] cancelledRounds=" << cancelledRounds << " wrongAfter=" << wrongAfter << "\n";
+    check(cancelledRounds > 0, "GLES cancellation was exercised");
+    check(wrongAfter == 0, "GLES cancelled render leaves no stale brush prefix behind");
+}
+#endif
+
 } // namespace
 
 int main() {
     testIncrementalWorkBoundsCpuAndGpu();
+    testUnconfirmedGpuFrameIsRebuilt();
     testBoundedGpuDispatchInvariant();
     testCpuBitIdenticalRandomSequences();
     testMemoryBoundsExportBypassAndLifecycleClear();
     testTwoThreadConcurrency();
 #if defined(SONY2FUJI_ENABLE_METAL)
     testMetalGpuParityAndColdWarmUndo();
+    testMetalCancelledRenderLeavesNoStalePrefix();
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    testGlesCancelledRenderLeavesNoStalePrefix();
 #endif
     if (gFailures != 0) {
         std::cerr << gFailures << " check(s) failed\n";

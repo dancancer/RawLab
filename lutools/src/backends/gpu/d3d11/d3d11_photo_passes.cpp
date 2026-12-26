@@ -306,6 +306,16 @@ void D3D11PhotoRenderer::Impl::dispatchLocalMask(
     for (int i = 0; i < 3; ++i) uViews[i] = uavs[i] ? uavs[i]->uav.Get() : nullptr;
     context->CSSetShaderResources(0, 4, sViews);
     context->CSSetUnorderedAccessViews(0, 3, uViews, nullptr);
+    // 取消抛异常时也要解绑 SRV/UAV，防止下一帧把仍在槽位上的前缀 UAV 当作 SRV 绑定触发 D3D11 读写冲突置空。
+    struct UnbindGuard {
+        ID3D11DeviceContext* ctx;
+        ~UnbindGuard() noexcept {
+            ID3D11ShaderResourceView* emptyS[4]{};
+            ID3D11UnorderedAccessView* emptyU[3]{};
+            ctx->CSSetShaderResources(0, 4, emptyS);
+            ctx->CSSetUnorderedAccessViews(0, 3, emptyU, nullptr);
+        }
+    } unbind{context.Get()};
     const uint32_t kChunk = std::max<uint32_t>(4096u, std::min<uint32_t>(65535u * 128u, maxChunkElems));
     const uint32_t initBase = p.baseIndex;
     for (uint32_t off = 0; off < dispatchCount; off += kChunk) {
@@ -315,10 +325,6 @@ void D3D11PhotoRenderer::Impl::dispatchLocalMask(
         context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
         context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
     }
-    ID3D11ShaderResourceView* emptyS[4]{};
-    ID3D11UnorderedAccessView* emptyU[3]{};
-    context->CSSetShaderResources(0, 4, emptyS);
-    context->CSSetUnorderedAccessViews(0, 3, emptyU, nullptr);
     checked(d3d11DeviceStatus(*device.Get()));
 }
 

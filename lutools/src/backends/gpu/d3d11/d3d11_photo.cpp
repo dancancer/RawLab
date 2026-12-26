@@ -589,17 +589,24 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             ok = c.renderBandedPath(input, params, width, height, revision, setup, output, outcome);
         }
         if (ok) {
+            c.localMaskBrushPool.confirmFrame();
             retry_.succeeded();
             initUnavailable_ = false;
             lastInitError_.clear();
+        } else {
+            c.localMaskBrushPool.discardUnconfirmedFrame();
         }
         return ok;
     } catch (const ProcessingCancelled&) {
-        if (impl_ && impl_->lastPlan.tier != GpuExecutionTier::Resident) {
-            impl_->releaseBandScratch();
+        if (impl_) {
+            impl_->localMaskBrushPool.discardUnconfirmedFrame();
+            if (impl_->lastPlan.tier != GpuExecutionTier::Resident) {
+                impl_->releaseBandScratch();
+            }
         }
         throw;
     } catch (const std::bad_alloc&) {
+        if (impl_) impl_->localMaskBrushPool.discardUnconfirmedFrame();
         throw;
     } catch (const GpuUnavailableError& error) {
         OutputDebugStringA(error.what());
@@ -616,8 +623,11 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         return false;
     } catch (const GpuCapabilityLimitError& error) {
         OutputDebugStringA(error.what());
-        if (impl_ && impl_->lastPlan.tier != GpuExecutionTier::Resident) {
-            impl_->releaseBandScratch();
+        if (impl_) {
+            impl_->localMaskBrushPool.discardUnconfirmedFrame();
+            if (impl_->lastPlan.tier != GpuExecutionTier::Resident) {
+                impl_->releaseBandScratch();
+            }
         }
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, error.what()};
         return false;
@@ -641,6 +651,8 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 extCtx->nativeQueue = nullptr;
             }
             impl_.reset();
+        } else if (impl_) {
+            impl_->localMaskBrushPool.discardUnconfirmedFrame();
         }
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
         return false;

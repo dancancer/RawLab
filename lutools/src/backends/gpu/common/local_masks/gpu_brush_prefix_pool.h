@@ -133,6 +133,11 @@ public:
         bool allowCache
     );
 
+    // 本帧的构建指令已随整帧成功提交。未确认的帧（取消、报错、异常）新建的槽位没有可靠内容，
+    // 由失败路径或下一次 planFrame 丢弃；更早帧的前缀保留，下一帧仍可增量续建。
+    void confirmFrame() noexcept { unconfirmedFrameId_ = 0u; }
+    void discardUnconfirmedFrame() noexcept;
+
     GpuBrushPrefixPoolStats stats() const noexcept;
     void resetStats() noexcept;
 
@@ -154,6 +159,7 @@ private:
         float tightBbox[4]{1.0f, 1.0f, 0.0f, 0.0f};
         uint64_t lruTick = 0u;
         uint32_t pinnedFrameId = 0u;
+        uint32_t builtFrameId = 0u;
     };
 
     static constexpr uint32_t kInvalidOffset = std::numeric_limits<uint32_t>::max();
@@ -188,6 +194,7 @@ private:
     uint32_t allocatedFloats_ = 0u;
     uint64_t lruClock_ = 0u;
     uint32_t frameId_ = 0u;
+    uint32_t unconfirmedFrameId_ = 0u;
     std::vector<Span> freeSpans_;
     std::unordered_map<GpuBrushPrefixKey, Entry, GpuBrushPrefixKeyHash> entries_;
     std::unordered_set<GpuBrushPrefixKey, GpuBrushPrefixKeyHash> seenFullKeys_;

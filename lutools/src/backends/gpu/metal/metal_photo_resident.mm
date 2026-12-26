@@ -271,6 +271,8 @@ bool ensureResidentEncoder(PhotoRenderState& state) {
 }
 
 void abortResidentEncoder(PhotoRenderState& state) {
+    // 命令缓冲未提交就被丢弃：前缀构建和扩容拷贝都没有执行，整池作废。
+    if (state.activeCmd && state.session) state.session->localMaskBrushPool.clear();
     if (state.activeEnc) {
         [state.activeEnc endEncoding];
         state.activeEnc = nil;
@@ -288,7 +290,11 @@ bool flushResidentCommand(PhotoRenderState& state, bool checkDcp) {
     state.activeCmd = nil;
     [cmd commit];
     [cmd waitUntilCompleted];
-    if (state.session) ++state.session->commandBuffers;
+    if (state.session) {
+        ++state.session->commandBuffers;
+        if (cmd.status == MTLCommandBufferStatusCompleted) state.session->localMaskBrushPool.confirmFrame();
+        else state.session->localMaskBrushPool.clear();
+    }
     if (cmd.status != MTLCommandBufferStatusCompleted ||
         (checkDcp && state.useDcp && *static_cast<const uint32_t*>(state.invalid.contents) != 0)) {
         const char* detail = cmd.error ? cmd.error.localizedDescription.UTF8String : nullptr;
