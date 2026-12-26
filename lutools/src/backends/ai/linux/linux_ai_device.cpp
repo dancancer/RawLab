@@ -191,6 +191,8 @@ std::vector<LinuxEpDeviceInfo> collectRuntimeEpDevices(Ort::Env& env, const std:
             try {
                 Ort::SessionOptions options;
                 configureGpuOnly(env, options, epDev, std::string(provider->name));
+                // Callers hold the cache mutex here, so nobody may ask for the adapters while it has a turn.
+                const WebGpuTurn turn(provider->name);
                 runLinuxAiProbe(env, options);
                 info.sessionProbePassed = true;
             } catch (const std::exception& e) {

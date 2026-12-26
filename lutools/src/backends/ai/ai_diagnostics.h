@@ -1,6 +1,7 @@
 #pragma once
 #include "backends/ai/directml_device.h"
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -31,5 +32,6 @@ struct AIExecution {
     const DirectMLAdapter* device = nullptr;
     AIDiagnostics* diagnostics = nullptr;
     bool saveMemory = false;  // 只有 Linux 的 WebGPU 有：不留用过的显存，占得少，但慢
+    std::function<bool()> stopWaiting = {};  // 排队等显卡时反复问，建网络和跑网络的线程都会问；返回真就不等了，抛 Cancelled
 };
 }
