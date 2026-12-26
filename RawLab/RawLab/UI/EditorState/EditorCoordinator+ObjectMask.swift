@@ -24,6 +24,7 @@ final class ObjectSelectTool {
     @ObservationIgnored var downloadRequestedByUser = false
     @ObservationIgnored var isInBackground = false
     @ObservationIgnored var resumeDownloadOnActive = false
+    @ObservationIgnored var isCommittingLayer = false
 
     @ObservationIgnored var overridePackage: (() -> ObjectMaskModelPackage?)?
     @ObservationIgnored var overrideCore: ((ObjectMaskModelPackage?) -> ObjectMaskCore?)?
@@ -221,7 +222,7 @@ extension EditorCoordinator {
             tool.drag = nil
             tool.meteredNetworkPromptPending = false
         }
-        if selectionChanged || openChanged {
+        if !tool.isCommittingLayer, selectionChanged || openChanged {
             refreshObjectOverlay()
         }
         updateObjectSelectTimer()
@@ -246,7 +247,15 @@ extension EditorCoordinator {
         let tool = objectSelect
         let current = workingSettings
         tool.overlayGeometry = current.geometrySettings
-        guard tool.state.isOpen, let selection = tool.state.selection else {
+        guard tool.state.isOpen else {
+            if localMasksSelected && maskOverlayVisible && !current.isHDREditing && !current.localMaskSettings.isEmpty {
+                backend?.updateObjectSelectOverlay(settings: current, layerID: maskOverlayLayerID, fineEdge: false)
+            } else {
+                backend?.updateObjectSelectOverlay(settings: nil, layerID: nil, fineEdge: false)
+            }
+            return
+        }
+        guard let selection = tool.state.selection else {
             backend?.updateObjectSelectOverlay(settings: nil, layerID: nil, fineEdge: false)
             return
         }
@@ -330,10 +339,14 @@ extension EditorCoordinator {
             return
         }
         let mark = objectMaskPhoto.lens
+        objectSelect.isCommittingLayer = true
         let written = writeDetectedMask(selection.raster, mark: mark, name: L10n.text("物体")) {
             changeObjectSelect { $0.written(ticket) }
         }
-        if !written {
+        objectSelect.isCommittingLayer = false
+        if written {
+            refreshObjectOverlay()
+        } else {
             changeObjectSelect { $0.notWritten(ticket) }
         }
     }

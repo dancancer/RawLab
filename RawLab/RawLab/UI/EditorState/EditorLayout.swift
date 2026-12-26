@@ -252,7 +252,7 @@ extension ContentView {
 
             Spacer(minLength: 0)
 
-            if toolWorkspaceOpen && localMasksSelected && !workingSettings.isHDREditing {
+            if toolWorkspaceOpen && localMasksSelected && !coordinator.objectSelect.state.isOpen && !workingSettings.isHDREditing {
                 Button {
                     coordinator.maskOverlayVisible.toggle()
                     refreshMaskOverlayIfNeeded(interactive: false)

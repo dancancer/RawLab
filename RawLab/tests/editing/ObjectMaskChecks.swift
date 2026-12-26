@@ -536,5 +536,38 @@ enum ObjectMaskChecks {
         coordinator.cancelObjectSelect()
         coordinator.handleObjectSelectMemoryWarning()
         wait("closed tool memory warning closes session") { core.calls.last == "close" }
+
+        // Step 7: Normal mask overlay area restoration after Cancel & Done when maskOverlayVisible is ON vs OFF.
+        let (ovCoord, ovBackend, ovCore) = session()
+        defer { _ = (ovBackend, ovCore) }
+        ovCoord.workingSettings.localMaskSettings = .init(layers: [linearLayer(id: "base-linear")])
+        ovCoord.selectedMaskLayerID = "base-linear"
+        ovCoord.maskOverlayVisible = true
+
+        ovCoord.selectObject()
+        check(ovBackend.objectOverlayCalls.last?.settings == nil, "opening Select Object hides base-linear overlay")
+        wait("ov ready") { ovCoord.objectSelect.hint == .draw }
+        ovCoord.changeObjectSelect { $0.draw(brightBox) }
+        wait("ov fine") { ovCoord.objectSelect.state.selection?.hasFineEdge == true }
+        check(ovBackend.objectOverlayCalls.last?.layerID == "object-select-preview" && ovBackend.objectOverlayCalls.last?.fineEdge == true,
+              "temporary object overlay uses single preview layer at 2048 fine edge")
+
+        // Cancel restores base-linear normal area immediately when maskOverlayVisible == true!
+        ovCoord.cancelObjectSelect()
+        check(ovBackend.objectOverlayCalls.last?.layerID == "base-linear" && ovBackend.objectOverlayCalls.last?.settings?.localMaskSettings.layers.count == 1,
+              "Cancel restores normal mask overlay area when 蒙版叠加 is enabled")
+
+        // Done transitions directly from temporary object preview to new object layer WITHOUT ever flashing base-linear!
+        ovCoord.selectObject()
+        wait("ov ready 2") { ovCoord.objectSelect.hint == .draw }
+        ovCoord.changeObjectSelect { $0.draw(brightBox) }
+        wait("ov fine 2") { ovCoord.objectSelect.state.selection?.hasFineEdge == true }
+        let beforeDoneIdx = ovBackend.objectOverlayCalls.count
+        ovCoord.finishObjectSelect()
+        wait("ov done") { !ovCoord.objectSelect.state.isOpen && layers(ovCoord).count == 2 }
+        let doneCalls = Array(ovBackend.objectOverlayCalls.dropFirst(beforeDoneIdx))
+        let newObjID = layers(ovCoord)[1].id
+        check(!doneCalls.contains(where: { $0.layerID == "base-linear" }) && doneCalls.last?.layerID == newObjID,
+              "Done restores normal mask overlay directly on new object layer without flashing old layer")
     }
 }

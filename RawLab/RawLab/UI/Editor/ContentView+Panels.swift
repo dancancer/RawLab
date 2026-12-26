@@ -491,7 +491,7 @@ extension ContentView {
                                   coordinator.inspection.liveOutputPoint = pt
                               }
                           },
-                          localMaskOverlayImage: (localMasksSelected && coordinator.maskOverlayVisible && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
+                          localMaskOverlayImage: (localMasksSelected && (coordinator.maskOverlayVisible || coordinator.objectSelect.state.isOpen) && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
                           maskToolInput: maskToolInput,
                           maskRenderState: maskRenderState,
                           referenceLabel: refComparing ? viewModel.referenceDisplayTitle : nil,
