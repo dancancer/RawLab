@@ -224,7 +224,10 @@ internal class EditorObjectMaskStateHolder(
     }
 
     fun onMemoryPressure(inForeground: Boolean) {
-        if (!ruleState.isOpen) return leave()
+        if (!ruleState.isOpen) {
+            changeState { it.releaseClosedSession() }
+            return
+        }
         // 每次退到后台都会收到这个信号。[onBackground] 已经停下并放掉模型，关掉工具只会丢掉步骤和按下的「完成」（C12）。
         if (!inForeground) return
         writeJob?.cancel()
