@@ -161,7 +161,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 return applied;
             }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        // 用户自己拒绝的不用再告诉他，和 Mac、Linux 一样。
+        catch (Exception error) when (error is not (OperationCanceledException or AgentRpcException { Code: AgentIpcErrorCode.UserRevoked }))
         {
             await Dispatcher.InvokeAsync(() => ReportAgentEditFailure(sessionId, error));
             throw;

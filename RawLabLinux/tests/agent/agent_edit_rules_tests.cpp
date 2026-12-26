@@ -361,7 +361,7 @@ void AgentEditRulesTests::whatAnotherProgramHasSavedIsNotLost() {
         QVERIFY(near(w.savedExposure(), -0.5));
     }
     {
-        // 窗口里还有没保存的改动：两边都不能覆盖，这次修改改天再来。
+        // 窗口里还有没保存的改动：两边都不能覆盖，这次修改以后再来。
         AgentWindow w;
         QVERIFY(w.ready);
         QVERIFY(w.putMasks(kFaceAndSky));

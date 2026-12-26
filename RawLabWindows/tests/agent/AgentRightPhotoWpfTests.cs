@@ -585,10 +585,12 @@ public sealed class AgentRightPhotoWpfTests
             editor.Release();
         }
 
-        // 用户拒绝接管。
+        // 用户自己拒绝了接管：不用再告诉他没有应用。
         editor.Controller.AutoTakeoverDecisionForTesting = false;
+        var steps = editor.Controller.Steps.Count;
+        editor.Window.SetStatusForTests("x");
         Assert.Equal("user_revoked", Reason(editor.Edit(exposure: 0.1, session: "denied")));
-        Assert.Equal((Loc.Text(NotApplied), Loc.Text(NotApplied)), (editor.LastStep, editor.Status));
+        Assert.Equal((steps, "x"), (editor.Controller.Steps.Count, editor.Status));
     });
 
     [StaFact]
