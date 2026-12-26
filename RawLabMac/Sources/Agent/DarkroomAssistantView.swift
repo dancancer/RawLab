@@ -365,6 +365,7 @@ struct DarkroomAssistantView: View {
     @ViewBuilder
     private func proposalChangeRows(_ item: DarkroomAssistantProposal) -> some View {
         let sortedKeys = item.proposedChanges.keys.sorted()
+        let resolved = model.resolveDarkroomProposal(item)
         VStack(alignment: .leading, spacing: 4) {
             ForEach(sortedKeys, id: \.self) { key in
                 HStack {
@@ -374,12 +375,12 @@ struct DarkroomAssistantView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                    Text(formatProposedValue(item.proposedChanges[key]))
+                    Text(formatProposedValue(item.proposedChanges[key], key: key, item: item, resolved: resolved))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 }
             }
         }
-        if !model.isDarkroomProposalApplied(item), model.resolveDarkroomProposal(item).masksSkippedBecauseChanged {
+        if !model.isDarkroomProposalApplied(item), resolved.masksSkippedBecauseChanged {
             Text(L10n.text("照片蒙版已更改，应用时将跳过蒙版部分。"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -565,8 +566,20 @@ struct DarkroomAssistantView: View {
         }
     }
 
-    private func formatProposedValue(_ val: JSONValue?) -> String {
+    private func formatProposedValue(
+        _ val: JSONValue?,
+        key: String = "",
+        item: DarkroomAssistantProposal? = nil,
+        resolved: ResolvedDarkroomProposal? = nil
+    ) -> String {
         guard let val else { return "—" }
+        if AgentV25AdvancedMapper.resolveCanonicalFieldID(key) == "local.masks", let item {
+            let targetMasks = resolved?.targetSettings.localMaskSettings
+                ?? AgentV25AdvancedMapper.resolveMaskEdit(in: ["local.masks": val.foundationObject], stored: item.baseMasks, isHDREditing: false).stack
+                ?? item.targetSettings.localMaskSettings
+            let summary = AgentV25AdvancedMapper.summarizeMaskChanges(from: item.baseMasks, to: targetMasks)
+            return summary.isEmpty ? "—" : summary
+        }
         switch val {
         case .number(let n):
             return String(format: "%.2f", n)
@@ -574,10 +587,7 @@ struct DarkroomAssistantView: View {
             return b ? "true" : "false"
         case .string(let s):
             return s
-        case .object(let obj):
-            if let layers = obj["layers"]?.arrayValue {
-                return "\(layers.count) mask(s)"
-            }
+        case .object:
             return "{…}"
         case .array(let arr):
             return "[\(arr.count)]"

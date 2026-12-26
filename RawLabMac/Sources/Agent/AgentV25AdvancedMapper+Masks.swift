@@ -1,5 +1,37 @@
 import Foundation
 @preconcurrency import RawLabKit
+import RawLabNative
+
+public struct AgentMaskEditResolution {
+    public let changes: [String: Any]
+    public let stack: LocalMaskStackSettings?
+    public let hadMaskPart: Bool
+    public let reason: AgentMaskEditReason
+    public let detail: String
+    public let added: Int
+    public let changed: Int
+    public let removed: Int
+
+    public var isRefused: Bool { hadMaskPart && reason != .ok }
+    public var hasChanges: Bool { added > 0 || changed > 0 || removed > 0 }
+
+    public var uiRefusal: String? {
+        guard isRefused else { return nil }
+        return AgentV25AdvancedMapper.localizedRefusal(for: reason)
+    }
+
+    public var replyObject: [String: Any]? {
+        guard hadMaskPart else { return nil }
+        return [
+            "status": isRefused ? "refused" : "applied",
+            "reason": reason.rawValue,
+            "detail": detail,
+            "added": added,
+            "changed": changed,
+            "removed": removed,
+        ]
+    }
+}
 
 extension AgentV25AdvancedMapper {
     /// 代理看到的蒙版不含栅格数据：它有上百 KB，对模型没有意义。
@@ -18,408 +50,201 @@ extension AgentV25AdvancedMapper {
         }
     }
 
-    /// 代理修改图像蒙版的唯一入口。照片当前的蒙版 stored 和这次修改里都没有图像蒙版时原样返回，解析和回复都不变。
-    /// 代理看到的图像蒙版没有数据，在这里从 stored 补齐；找不到唯一对应的蒙版就抛错，调用方不得应用这次修改。
-    /// 其他接受不了的情况去掉蒙版这一项：refusal 供外部协议保持英文，uiRefusal 供应用界面显示本地化文案。
-    static func resolvingImageMasks(
-        in changes: [String: Any], from stored: LocalMaskStackSettings, isHDREditing: Bool
-    ) throws -> (changes: [String: Any], refusal: String?, uiRefusal: String?) {
-        let masks = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
-        guard let (key, value) = masks.first, stored.containsRaster || masks.values.contains(where: mentionsRaster) else { return (changes, nil, nil) }
-        var resolved = changes.filter { masks[$0.key] == nil }
-        guard !isHDREditing else {
-            return (resolved, "Image masks cannot be edited in HDR mode", L10n.text("HDR 模式下无法编辑图像蒙版。"))
-        }
-        // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。
-        guard masks.count == 1 else {
-            return (resolved, "Image masks were left unchanged: the edit has more than one mask list", L10n.text("已保留原有图像蒙版：本次修改包含多份蒙版列表。"))
-        }
-        guard let stack = try decodeImageMaskStack(value, from: stored).flatMap(AgentV25ParameterMapper.localMasksJSON),
-              let list = AgentV25ParameterMapper.sanitizeLocalMasksJSON(stack.foundationObject, stored: stored) else {
-            return (resolved, "Image masks were left unchanged: the mask list is invalid or over the limit", L10n.text("已保留原有图像蒙版：蒙版列表无效或超出上限。"))
-        }
-        resolved[key] = list.foundationObject
-        return (resolved, nil, nil)
-    }
-
-    private static func mentionsRaster(_ value: Any) -> Bool {
-        if let dict = value as? [String: Any] {
-            return dict["raster"] != nil || dict["kind"] as? String == "raster" || dict.values.contains(where: mentionsRaster)
-        }
-        return (value as? [Any])?.contains(where: mentionsRaster) ?? false
-    }
-
-    private static func decodeImageMaskStack(_ value: Any, from stored: LocalMaskStackSettings) throws -> LocalMaskStackSettings? {
-        guard var items = ((value as? [String: Any])?["layers"] ?? value) as? [[String: Any]] else { return nil }
-        for index in items.indices { try fillRasterData(in: &items[index], from: stored) }
-        var stack = LocalMaskStackSettings()
-        for (index, item) in items.enumerated() {
-            guard var layer = imageMaskLayer(item, index: index, stored: stored) else { return nil }
-            if item["name"] == nil, stored.layers.contains(where: { $0.id == layer.id && $0.name.isEmpty }) { layer.name = "" }
-            stack.layers.append(layer)
-        }
-        guard stack.isValid else { return nil }
-        // 两项同 id 时分不清代理指的是哪一个，按 id 删除还会一起删掉，所以整次拒绝。
-        for ids in [stack.layers.map(\.id)] + stack.layers.map({ $0.components.map(\.id) }) {
-            var seen = Set<String>()
-            for id in ids where !id.isEmpty && !seen.insert(id).inserted {
-                throw AgentRpcError(
-                    code: .invalidParams,
-                    message: "Two mask layers or components have the id \"\(id)\". Give each one its own id",
-                    uiMessage: L10n.text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。")
-                )
-            }
-        }
-        return givingFreeIDs(to: stack)
-    }
-
-    /// mask_stack 参数顶替 changes 里的 local.masks；涉及图像蒙版时两份都留下，由 resolvingImageMasks 一起拒绝。
-    static func addMaskStack(_ list: Any, to changes: inout [String: Any], stored: LocalMaskStackSettings) {
-        if let other = changes["local.masks"], stored.containsRaster || mentionsRaster(other) || mentionsRaster(list) { changes["local_masks"] = other }
-        changes["local.masks"] = list
-    }
-
-    /// 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
-    static func givingFreeIDs(to stack: LocalMaskStackSettings) -> LocalMaskStackSettings {
-        var stack = stack
-        let layerIDs = freeIDs(for: stack.layers.map(\.id), prefix: "mask", marker: "-")
-        for (index, layerID) in layerIDs.enumerated() {
-            stack.layers[index].id = layerID
-            let componentIDs = freeIDs(for: stack.layers[index].components.map(\.id), prefix: layerID, marker: "-c")
-            for (number, id) in componentIDs.enumerated() { stack.layers[index].components[number].id = id }
-        }
-        return stack
-    }
-
-    /// 空的 id 补成 "<prefix><marker><位置>"。位置号被占用时从列表末尾往后找，超过长度上限时截短 prefix。
-    private static func freeIDs(for ids: [String], prefix: String, marker: String) -> [String] {
-        var taken = Set(ids)
-        return ids.enumerated().map { index, id in
-            guard id.isEmpty else { return id }
-            var number = index + 1
-            while true {
-                let suffix = "\(marker)\(number)"
-                var head = prefix
-                while head.utf8.count + suffix.utf8.count > LocalMaskLimits.maxIDBytes { head.removeLast() }
-                if taken.insert(head + suffix).inserted { return head + suffix }
-                number = max(number, ids.count) + 1
-            }
+    /// 顶层 mask_stack 并入 changes；若 changes 中已有一份非 null 蒙版列表且本次亦非 null，则保留两份由 resolveMaskEdit 统一拒绝。
+    static func addMaskStack(_ list: Any, to changes: inout [String: Any]) {
+        let hasOtherNonNull = changes.contains { resolveCanonicalFieldID($0.key) == "local.masks" && !($0.value is NSNull) }
+        if hasOtherNonNull && !(list is NSNull) {
+            changes["mask_stack"] = list
+        } else {
+            changes["local.masks"] = list
         }
     }
 
-    private static func findUniqueStoredLayer(id: String, in stored: LocalMaskStackSettings) -> LocalMaskLayer? {
-        guard !id.isEmpty else { return nil }
-        let matches = stored.layers.filter { $0.id == id }
-        return matches.count == 1 ? matches[0] : nil
-    }
-
-    /// 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
-    private static func imageMaskLayer(_ dict: [String: Any], index: Int, stored: LocalMaskStackSettings) -> LocalMaskLayer? {
-        guard var layer = shorthandLayer(dict, index: index, stored: stored) else { return nil }
-        guard !isAbsent(dict["components"]) else {
-            return (layer.components.first.map { keepsKind(dict, $0) } ?? true) ? layer : nil
-        }
-        guard let items = dict["components"] as? [[String: Any]], items.count <= LocalMaskLimits.maxComponentsPerLayer else { return nil }
-        layer.components = []
-        for item in items {
-            guard let component = decodeStrict(LocalMaskComponent.self, from: item) ?? buildComponent(from: item),
-                  keepsKind(item, component) else { return nil }
-            layer.components.append(component)
-        }
-        let existing = findUniqueStoredLayer(id: layer.id, in: stored)
-        let isFullCanonicalLayer = existing == nil || (dict["enabled"] != nil && dict["inverted"] != nil && dict["amount"] != nil)
-        if isFullCanonicalLayer,
-           let adjustments = dict["adjustments"],
-           let exact = decodeStrict(LocalMaskAdjustments.self, from: adjustments) {
-            layer.adjustments = exact
-        }
-        return layer
-    }
-
-    /// 简写格式把认不出的 kind 和读不了的画笔都当成径向渐变，这里不接受。
-    private static func keepsKind(_ dict: [String: Any], _ component: LocalMaskComponent) -> Bool {
-        guard !isAbsent(dict["kind"]) else { return true }
-        let kind = component.kind.rawValue
-        return dict["kind"] as? String == kind || (dict["kind"] as? String).map { "\($0)_gradient" == kind } ?? false
-    }
-
-    private static func fillRasterData(in layer: inout [String: Any], from stored: LocalMaskStackSettings) throws {
-        let layerID = layer["id"] as? String ?? ""
-        let rasters: [(id: String, fields: [String: NSObject])] = stored.layers.filter { $0.id == layerID }.flatMap(\.components).compactMap {
-            guard case .raster(let raster) = $0.payload else { return nil }
-            var fields: [String: NSObject] = [
-                "width": raster.width as NSNumber, "height": raster.height as NSNumber,
-                "encoding": LocalMaskRaster.encoding as NSString, "data": raster.data as NSString,
-            ]
-            fields["source"] = raster.source.map { $0 as NSString }
-            if raster.feather != 0 { fields["feather"] = raster.feather as NSNumber }
-            if raster.rect != .whole { fields["rect"] = raster.rect.edges as NSArray }
-            return ($0.id, fields)
-        }
-        func notFound(_ componentID: String) -> AgentRpcError {
-            AgentRpcError(
-                code: .invalidParams,
-                message: "Image mask not found: layer \"\(layerID)\", component \"\(componentID)\". "
-                    + "Send it back as listed, with the same ids, size and source",
-                uiMessage: L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。")
+    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射 3 条本地化拒绝提示。
+    public static func resolveMaskEdit(
+        in changes: [String: Any],
+        stored: LocalMaskStackSettings,
+        isHDREditing: Bool
+    ) -> AgentMaskEditResolution {
+        let maskEntries = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
+        guard !maskEntries.isEmpty else {
+            return AgentMaskEditResolution(
+                changes: changes, stack: nil, hadMaskPart: false, reason: .ok, detail: "", added: 0, changed: 0, removed: 0
             )
         }
-        // 空列表表示删掉全部组件；同时写了形状字段时按新形状读，不能把形状丢掉。
-        if (layer["components"] as? [Any])?.isEmpty == true, !layerKeys.isSuperset(of: layer.keys) { layer["components"] = nil }
-        guard var components = layer["components"] as? [[String: Any]] else {
-            // 没有组件列表的图层会被当成一个新形状，不能让它顶替已有的图像蒙版。
-            if isRaster(layer) {
-                if (layer["raster"] as? [String: Any])?["data"] == nil { throw notFound(layerID) }
-            } else if let raster = rasters.first, !namesShape(layer) {
-                throw notFound(raster.id)
+        var resolved = changes.filter { resolveCanonicalFieldID($0.key) != "local.masks" }
+        let nonNullEntries = maskEntries.filter { !($0.value is NSNull) }
+        if nonNullEntries.count > 1 {
+            return AgentMaskEditResolution(
+                changes: resolved, stack: nil, hadMaskPart: true, reason: .multipleLists,
+                detail: "More than one mask list in one edit", added: 0, changed: 0, removed: 0
+            )
+        }
+        guard let (_, rawValue) = nonNullEntries.first else {
+            return AgentMaskEditResolution(
+                changes: resolved, stack: stored, hadMaskPart: true, reason: .ok, detail: "", added: 0, changed: 0, removed: 0
+            )
+        }
+        guard let storedData = try? JSONEncoder().encode(stored),
+              let storedJSON = String(data: storedData, encoding: .utf8),
+              let editJSON = encodeJSONFragment(rawValue) else {
+            return AgentMaskEditResolution(
+                changes: resolved, stack: nil, hadMaskPart: true, reason: .malformed,
+                detail: "Mask edit value is not valid JSON", added: 0, changed: 0, removed: 0
+            )
+        }
+
+        let core = AgentMaskEditBridge.apply(storedMasksJSON: storedJSON, editJSON: editJSON)
+        guard core.isAccepted else {
+            return AgentMaskEditResolution(
+                changes: resolved, stack: nil, hadMaskPart: true, reason: core.reason,
+                detail: core.detail, added: 0, changed: 0, removed: 0
+            )
+        }
+        if isHDREditing {
+            if !core.hasChanges {
+                return AgentMaskEditResolution(
+                    changes: resolved, stack: stored, hadMaskPart: true, reason: .ok,
+                    detail: core.detail, added: 0, changed: 0, removed: 0
+                )
             }
-            return
+            return AgentMaskEditResolution(
+                changes: resolved, stack: nil, hadMaskPart: true, reason: .hdrUnsupported,
+                detail: "Masks cannot be edited in HDR mode", added: 0, changed: 0, removed: 0
+            )
         }
-        for index in components.indices {
-            let id = components[index]["id"] as? String ?? ""
-            guard isRaster(components[index]) else {
-                let isBare = componentKeys.isSuperset(of: components[index].keys)
-                if !namesShape(components[index]), isBare || rasters.contains(where: { $0.id == id }) { throw notFound(id) }
-                continue
-            }
-            let raster = components[index]["raster"]
-            guard let given = isAbsent(raster) ? [:] : raster as? [String: Any], given["data"] == nil else { continue }
-            // 羽化是可以改的参数，不用来认蒙版。
-            let matches = rasters.filter { raster in
-                raster.id == id && given.allSatisfy { $0.key == "feather" || raster.fields[$0.key] == $0.value as? NSObject }
-            }
-            guard let match = matches.first, matches.allSatisfy({ $0.fields == match.fields }) else { throw notFound(id) }
-            components[index]["kind"] = "raster"
-            var fields: [String: Any] = match.fields
-            if let feather = given["feather"] { fields["feather"] = feather }
-            components[index]["raster"] = fields
+        guard let data = core.canonicalMasksJSON.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data),
+              let obj = try? JSONSerialization.jsonObject(with: data) else {
+            return AgentMaskEditResolution(
+                changes: resolved, stack: nil, hadMaskPart: true, reason: .malformed,
+                detail: "Canonical mask output failed strict decode", added: 0, changed: 0, removed: 0
+            )
         }
-        layer["components"] = components
+        if core.hasChanges {
+            resolved["local.masks"] = obj
+        }
+        return AgentMaskEditResolution(
+            changes: resolved, stack: decoded, hadMaskPart: true, reason: .ok,
+            detail: core.detail, added: core.addedLayers, changed: core.changedLayers, removed: core.removedLayers
+        )
     }
 
-    private static let layerKeys: Set<String> = ["id", "name", "enabled", "inverted", "amount", "components", "adjustments"]
-    /// 只有这些字段的组件没说自己是什么形状。
-    private static let componentKeys: Set<String> = ["id", "kind", "raster", "op", "enabled", "inverted", "opacity"]
-
-    private static func isRaster(_ dict: [String: Any]) -> Bool {
-        dict["kind"] as? String == "raster" || (isAbsent(dict["kind"]) && !isAbsent(dict["raster"]))
-    }
-
-    /// 是否明确写了一种参数形状。认不出的 kind 不算，否则会被简写格式当成径向渐变。
-    private static func namesShape(_ dict: [String: Any]) -> Bool {
-        let shapes = ["linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect"]
-        guard isAbsent(dict["kind"]) else {
-            return (dict["kind"] as? String).map { shapes.contains($0) || $0 == "linear_gradient" || $0 == "radial_gradient" } ?? false
-        }
-        return shapes.contains { !isAbsent(dict[$0]) }
-    }
-
-    private static func isAbsent(_ value: Any?) -> Bool { value == nil || value is NSNull }
-
-    private static func decodeStrict<T: Decodable>(_ type: T.Type, from object: Any) -> T? {
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
-    }
-
-    public static func decodeFlexibleLocalMaskStack(_ rawVal: Any, stored: LocalMaskStackSettings = .init()) -> LocalMaskStackSettings? {
-        let obj: Any = (rawVal as? [Any]).map { ["layers": $0] } ?? rawVal
-        guard let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] else {
-            return nil
-        }
-        var layers: [LocalMaskLayer] = []
-        for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
-            guard let layer = flexibleLayer(layerDict, index: idx, stored: stored) else { return nil }
-            layers.append(layer)
-        }
-        let stack = LocalMaskStackSettings(layers: layers).canonicalClamped()
-        return stack.isValid ? stack : nil
-    }
-
-    /// 逐层判断：完整正式层优先严格解码（保留画笔等所有原样组件与数值），局部简写层走合并路径以保留未点名滑块与组件。
-    private static func flexibleLayer(_ layerDict: [String: Any], index: Int, stored: LocalMaskStackSettings) -> LocalMaskLayer? {
-        let id = layerDict["id"] as? String ?? ""
-        let existing = findUniqueStoredLayer(id: id, in: stored)
-        let isFullCanonicalCandidate = !isAbsent(layerDict["components"])
-            && (existing == nil || (layerDict["enabled"] != nil && layerDict["inverted"] != nil && layerDict["amount"] != nil))
-        if isFullCanonicalCandidate, let exact = decodeStrict(LocalMaskLayer.self, from: layerDict) {
-            return exact
-        }
-        return shorthandLayer(layerDict, index: index, stored: stored)
-    }
-
-    /// 没写 id 的图层和组件先留空，读完整个列表后由 givingFreeIDs 统一补。
-    /// 命中已有唯一图层 id 时，省略的组件、图层元数据和简写 adjustments 未点名的滑块与曲线保持原值。
-    private static func shorthandLayer(_ layerDict: [String: Any], index: Int, stored: LocalMaskStackSettings) -> LocalMaskLayer? {
-        let id = layerDict["id"] as? String ?? ""
-        let existing = findUniqueStoredLayer(id: id, in: stored)
-        let name = (layerDict["name"] as? String) ?? existing?.name ?? "Mask \(index + 1)"
-        let enabled = (layerDict["enabled"] as? Bool) ?? existing?.enabled ?? true
-        let inverted = (layerDict["inverted"] as? Bool) ?? existing?.inverted ?? false
-        let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? existing?.amount ?? 100.0, 0, 100)
-        // 简写格式补不出蒙版数据。数据缺失或无效时整项不改，免得把已有蒙版换成别的形状。
-        guard let components = parseShorthandComponents(layerDict, existing: existing) else { return nil }
-        let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any], base: existing?.adjustments)
-        return LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj)
-    }
-
-    private static func parseShorthandComponents(_ layerDict: [String: Any], existing: LocalMaskLayer?) -> [LocalMaskComponent]? {
-        if isAbsent(layerDict["components"]) {
-            if let existing, !namesShape(layerDict) {
-                return existing.components
-            }
-            guard let single = buildComponent(from: layerDict) else { return nil }
-            return [single]
-        }
-        guard let rawComps = layerDict["components"] as? [[String: Any]] else { return nil }
-        if rawComps.isEmpty {
-            // 空组件列表同时带内联形状字段时按旧简写兼容解析该形状，否则保持空列表。
-            if !layerKeys.isSuperset(of: layerDict.keys) {
-                guard let single = buildComponent(from: layerDict) else { return nil }
-                return [single]
-            }
-            return []
-        }
-        var components: [LocalMaskComponent] = []
-        for cDict in rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer) {
-            guard let component = decodeStrict(LocalMaskComponent.self, from: cDict) ?? buildComponent(from: cDict) else { return nil }
-            components.append(component)
-        }
-        return components
-    }
-
-    private static func buildComponent(from dict: [String: Any]) -> LocalMaskComponent? {
-        let id = dict["id"] as? String ?? ""
-        let op = LocalMaskBooleanOp(rawValue: (dict["op"] as? String) ?? "add") ?? .add
-        let enabled = (dict["enabled"] as? Bool) ?? true
-        let inverted = (dict["inverted"] as? Bool) ?? false
-        let opacity = clamp(AgentV25ParameterMapper.numericValue(dict["opacity"] as Any) ?? 100.0, 0, 100)
-        let kind = (dict["kind"] as? String) ?? inferComponentKind(dict)
-        let payload: LocalMaskComponentPayload
-        switch kind {
-        case "linear", "linear_gradient":
-            let l = (dict["linear"] as? [String: Any]) ?? dict
-            payload = .linear(LocalMaskLinear(
-                start: parsePoint(l["start"], fallback: LocalMaskPoint(x: 0.5, y: 0.0)),
-                end: parsePoint(l["end"], fallback: LocalMaskPoint(x: 0.5, y: 1.0)),
-                feather: clamp(AgentV25ParameterMapper.numericValue(l["feather"] as Any) ?? 100.0, 0, 100)
-            ))
-        case "luminance_range":
-            let lr = (dict["luminance_range"] as? [String: Any]) ?? dict
-            let low = clamp(AgentV25ParameterMapper.numericValue(lr["low"] as Any) ?? 0.0, 0, 1)
-            let high = clamp(AgentV25ParameterMapper.numericValue(lr["high"] as Any) ?? 1.0, low, 1)
-            payload = .luminanceRange(LocalMaskLuminanceRange(
-                low: low,
-                high: high,
-                lowFeather: clamp(AgentV25ParameterMapper.numericValue(lr["low_feather"] as Any) ?? 0.1, 0, 1),
-                highFeather: clamp(AgentV25ParameterMapper.numericValue(lr["high_feather"] as Any) ?? 0.1, 0, 1)
-            ))
-        case "color_range":
-            let cr = (dict["color_range"] as? [String: Any]) ?? dict
-            let hue = wrapHue(AgentV25ParameterMapper.numericValue(cr["src_hue"] ?? cr["srcHue"] as Any) ?? 0.0)
-            payload = .colorRange(LocalMaskColorRange(
-                srcHue: hue,
-                srcSaturation: clamp(AgentV25ParameterMapper.numericValue(cr["src_saturation"] ?? cr["srcSaturation"] as Any) ?? 0.5, 0, 1),
-                srcLuminance: clamp(AgentV25ParameterMapper.numericValue(cr["src_luminance"] ?? cr["srcLuminance"] as Any) ?? 0.5, 0, 1),
-                range: clamp(AgentV25ParameterMapper.numericValue(cr["range"] as Any) ?? 50.0, 0, 100),
-                hueRange: clamp(AgentV25ParameterMapper.numericValue(cr["hue_range"] ?? cr["hueRange"] as Any) ?? 50.0, 0, 100),
-                satRange: clamp(AgentV25ParameterMapper.numericValue(cr["sat_range"] ?? cr["satRange"] as Any) ?? 50.0, 0, 100),
-                lumRange: clamp(AgentV25ParameterMapper.numericValue(cr["lum_range"] ?? cr["lumRange"] as Any) ?? 50.0, 0, 100)
-            ))
-        case "low_sat_protect":
-            let ls = (dict["low_sat_protect"] as? [String: Any]) ?? dict
-            payload = .lowSatProtect(LocalMaskLowSatProtect(
-                threshold: clamp(AgentV25ParameterMapper.numericValue(ls["threshold"] as Any) ?? 0.35, 0, 1),
-                feather: clamp(AgentV25ParameterMapper.numericValue(ls["feather"] as Any) ?? 0.25, 0, 1),
-                strength: clamp(AgentV25ParameterMapper.numericValue(ls["strength"] as Any) ?? 100.0, 0, 100)
-            ))
-        case "brush":
-            if let rawBrush = dict["brush"], let brush = decodeStrict(LocalMaskBrush.self, from: rawBrush), !brush.strokes.isEmpty {
-                payload = .brush(brush)
-            } else if let rawBrush = dict["brush"] as? [String: Any],
-                      let rawStrokes = rawBrush["strokes"] as? [[String: Any]], !rawStrokes.isEmpty {
-                let strokes = rawStrokes.compactMap(parseShorthandBrushStroke)
-                if !strokes.isEmpty {
-                    payload = .brush(LocalMaskBrush(strokes: strokes))
-                } else {
-                    payload = .radial(LocalMaskRadial())
-                }
-            } else {
-                payload = .radial(LocalMaskRadial())
-            }
-        case "raster":
-            guard let raw = dict["raster"] as? [String: Any],
-                  let data = try? JSONSerialization.data(withJSONObject: raw),
-                  let raster = try? JSONDecoder().decode(LocalMaskRaster.self, from: data) else { return nil }
-            payload = .raster(raster)
+    static func localizedRefusal(for reason: AgentMaskEditReason) -> String {
+        switch reason {
+        case .hdrUnsupported:
+            return L10n.text("HDR 模式下无法编辑蒙版，已保留原有蒙版。")
+        case .rasterMismatch:
+            return L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。")
         default:
-            let r = (dict["radial"] as? [String: Any]) ?? dict
-            payload = .radial(LocalMaskRadial(
-                center: parsePoint(r["center"], fallback: LocalMaskPoint(x: 0.5, y: 0.5)),
-                radiusX: clamp(AgentV25ParameterMapper.numericValue(r["radius_x"] as Any) ?? 0.25, 0.0001, 4.0),
-                radiusY: clamp(AgentV25ParameterMapper.numericValue(r["radius_y"] as Any) ?? 0.25, 0.0001, 4.0),
-                rotationDeg: clamp(AgentV25ParameterMapper.numericValue(r["rotation_deg"] as Any) ?? 0.0, -180, 180),
-                feather: clamp(AgentV25ParameterMapper.numericValue(r["feather"] as Any) ?? 50.0, 0, 100),
-                midpoint: clamp(AgentV25ParameterMapper.numericValue(r["midpoint"] as Any) ?? 50.0, 0, 100)
-            ))
+            return L10n.text("AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。")
         }
-        return LocalMaskComponent(id: id, op: op, enabled: enabled, inverted: inverted, opacity: opacity, payload: payload)
     }
 
-    private static func parseShorthandBrushStroke(_ dict: [String: Any]) -> LocalMaskBrushStroke? {
-        guard let rawPoints = dict["points"] as? [Any], !rawPoints.isEmpty else { return nil }
-        let points = rawPoints.map { parsePoint($0, fallback: LocalMaskPoint(x: 0.5, y: 0.5)) }
-        let radius = clamp(AgentV25ParameterMapper.numericValue(dict["radius"] as Any) ?? 0.05, 0.001, 0.5)
-        let feather = clamp(AgentV25ParameterMapper.numericValue(dict["feather"] as Any) ?? 50.0, 0, 100)
-        let flow = clamp(AgentV25ParameterMapper.numericValue(dict["flow"] as Any) ?? 100.0, 0, 100)
-        let density = clamp(AgentV25ParameterMapper.numericValue(dict["density"] as Any) ?? 100.0, 0, 100)
-        let autoMask = (dict["auto_mask"] as? Bool) ?? false
-        let erase = (dict["erase"] as? Bool) ?? false
-        return LocalMaskBrushStroke(radius: radius, feather: feather, flow: flow, density: density, autoMask: autoMask, erase: erase, points: points)
-    }
-
-    private static func inferComponentKind(_ dict: [String: Any]) -> String {
-        if dict["brush"] != nil { return "brush" }
-        if dict["luminance_range"] != nil { return "luminance_range" }
-        if dict["color_range"] != nil { return "color_range" }
-        if dict["low_sat_protect"] != nil { return "low_sat_protect" }
-        if dict["linear"] != nil { return "linear_gradient" }
-        if dict["raster"] != nil { return "raster" }
-        return "radial_gradient"
-    }
-
-    /// 简写 adjustments 只覆盖明确点名的滑块；传入已有图层的 base 时，未点名滑块与色调曲线全部保留。
-    /// 带点号的 UI 键（如 light.contrast）始终按百分制解析；仅纯名（如 contrast）允许 -1..1 规范值；light.exposure 保持 EV。
-    private static func parseShorthandMaskAdjustments(_ adjDict: [String: Any]?, base: LocalMaskAdjustments? = nil) -> LocalMaskAdjustments {
-        var adj = base ?? LocalMaskAdjustments()
-        guard let d = adjDict else { return adj }
-        func parseUnit(dotKey: String, plainKey: String, invertPercent: Bool = false) -> Double? {
-            if let v = AgentV25ParameterMapper.numericValue(d[dotKey] as Any) {
-                return clamp((invertPercent ? -v : v) / 100.0, -1, 1)
+    /// 提案卡片仅列出 > 0 的新增/修改/删除蒙版计数，按应用当前语言的 6 语单复数格式化。
+    public static func summarizeMaskChanges(from base: LocalMaskStackSettings, to target: LocalMaskStackSettings) -> String {
+        let baseByID = Dictionary(uniqueKeysWithValues: base.layers.map { ($0.id, $0) })
+        let targetIDs = Set(target.layers.map(\.id))
+        var added = 0
+        var changed = 0
+        for layer in target.layers {
+            if let old = baseByID[layer.id] {
+                if old != layer { changed += 1 }
+            } else {
+                added += 1
             }
-            if let v = AgentV25ParameterMapper.numericValue(d[plainKey] as Any) {
-                return clamp(abs(v) > 1 ? (invertPercent ? -v : v) / 100.0 : v, -1, 1)
+        }
+        let removed = base.layers.filter { !targetIDs.contains($0.id) }.count
+        var parts: [String] = []
+        if added > 0 {
+            parts.append(added == 1 ? L10n.text("新增 1 个蒙版") : L10n.format("新增 %@ 个蒙版", String(added)))
+        }
+        if changed > 0 {
+            parts.append(changed == 1 ? L10n.text("修改 1 个蒙版") : L10n.format("修改 %@ 个蒙版", String(changed)))
+        }
+        if removed > 0 {
+            parts.append(removed == 1 ? L10n.text("删除 1 个蒙版") : L10n.format("删除 %@ 个蒙版", String(removed)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// 将 base -> target 的净蒙版变更编码为差分编辑列表（支持新增、修改、重置滑块/曲线及显式 remove），
+    /// 供多步暗房助手生成可重放的 netDiff，预览与应用结果严格一致。
+    static func diffMaskEditList(from base: LocalMaskStackSettings, to target: LocalMaskStackSettings) -> JSONValue? {
+        guard base != target else { return nil }
+        let baseByID = Dictionary(uniqueKeysWithValues: base.layers.map { ($0.id, $0) })
+        let targetIDs = Set(target.layers.map(\.id))
+        var entries: [JSONValue] = []
+        for old in base.layers where !targetIDs.contains(old.id) {
+            entries.append(.object(["id": .string(old.id), "remove": .bool(true)]))
+        }
+        for layer in target.layers {
+            guard let data = try? JSONEncoder().encode(layer),
+                  let raw = try? JSONSerialization.jsonObject(with: data),
+                  var dict = JSONValue.from(foundation: raw)?.objectValue else { continue }
+            if let old = baseByID[layer.id] {
+                guard old != layer else { continue }
+                let oldCompsByID = Dictionary(uniqueKeysWithValues: old.components.map { ($0.id, $0) })
+                let newCompIDs = Set(layer.components.map(\.id))
+                let rawComps: [JSONValue] = dict["components"]?.arrayValue ?? []
+                var comps: [JSONValue] = rawComps.map { compVal in
+                    guard var cObj = compVal.objectValue,
+                          let cid = cObj["id"]?.stringValue,
+                          let oldComp = oldCompsByID[cid],
+                          case .raster(let oldRaster) = oldComp.payload, oldRaster.feather > 0,
+                          var rObj = cObj["raster"]?.objectValue, rObj["feather"] == nil else {
+                        return compVal
+                    }
+                    rObj["feather"] = .number(0)
+                    cObj["raster"] = .object(rObj)
+                    return .object(cObj)
+                }
+                for oldComp in old.components where !newCompIDs.contains(oldComp.id) {
+                    comps.append(.object(["id": .string(oldComp.id), "remove": .bool(true)]))
+                }
+                dict["components"] = .array(comps)
+                var adj = dict["adjustments"]?.objectValue ?? [:]
+                let resetChecks: [(String, Double, Double)] = [
+                    ("exposure_ev", old.adjustments.exposureEv, layer.adjustments.exposureEv),
+                    ("contrast", old.adjustments.contrast, layer.adjustments.contrast),
+                    ("highlights", old.adjustments.highlights, layer.adjustments.highlights),
+                    ("shadows", old.adjustments.shadows, layer.adjustments.shadows),
+                    ("black_point", old.adjustments.blackPoint, layer.adjustments.blackPoint),
+                    ("white_point", old.adjustments.whitePoint, layer.adjustments.whitePoint),
+                    ("temperature", old.adjustments.temperature, layer.adjustments.temperature),
+                    ("tint", old.adjustments.tint, layer.adjustments.tint),
+                    ("saturation", old.adjustments.saturation, layer.adjustments.saturation),
+                    ("hue_shift", old.adjustments.hueShift, layer.adjustments.hueShift),
+                    ("texture", old.adjustments.texture, layer.adjustments.texture),
+                    ("clarity", old.adjustments.clarity, layer.adjustments.clarity),
+                    ("dehaze", old.adjustments.dehaze, layer.adjustments.dehaze),
+                    ("sharpening", old.adjustments.sharpening, layer.adjustments.sharpening),
+                    ("denoise", old.adjustments.denoise, layer.adjustments.denoise),
+                ]
+                for (k, before, after) in resetChecks where before != 0 && after == 0 {
+                    adj[k] = .number(0)
+                }
+                if old.adjustments.toneCurve.mode == .custom && layer.adjustments.toneCurve.mode != .custom {
+                    adj["tone_curve"] = .object(["mode": .string("legacy")])
+                }
+                dict["adjustments"] = .object(adj)
             }
-            return nil
+            entries.append(withoutRasterData(.object(dict)))
         }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.exposure"] ?? d["exposure_ev"] ?? d["exposure"] as Any) { adj.exposureEv = clamp(v, -4, 4) }
-        if let v = parseUnit(dotKey: "light.contrast", plainKey: "contrast") { adj.contrast = v }
-        if let v = parseUnit(dotKey: "light.highlights", plainKey: "highlights", invertPercent: true) { adj.highlights = v }
-        if let v = parseUnit(dotKey: "light.shadows", plainKey: "shadows") { adj.shadows = v }
-        if let v = parseUnit(dotKey: "tone.black_point", plainKey: "black_point") { adj.blackPoint = v }
-        if let v = parseUnit(dotKey: "tone.white_point", plainKey: "white_point") { adj.whitePoint = v }
-        if let v = AgentV25ParameterMapper.numericValue(d["temperature"] as Any) { adj.temperature = clamp(v, -100, 100) }
-        if let v = AgentV25ParameterMapper.numericValue(d["tint"] as Any) { adj.tint = clamp(v, -100, 100) }
-        if let v = parseUnit(dotKey: "color.saturation", plainKey: "saturation") { adj.saturation = v }
-        if let v = AgentV25ParameterMapper.numericValue(d["hue_shift"] as Any) { adj.hueShift = clamp(v, -180, 180) }
-        if let v = parseUnit(dotKey: "effects.texture", plainKey: "texture") { adj.texture = v }
-        if let v = parseUnit(dotKey: "effects.clarity", plainKey: "clarity") { adj.clarity = v }
-        if let v = parseUnit(dotKey: "effects.dehaze", plainKey: "dehaze") { adj.dehaze = v }
-        if let v = parseUnit(dotKey: "detail.sharpening", plainKey: "sharpening") { adj.sharpening = v }
-        if let v = AgentV25ParameterMapper.numericValue(d["denoise"] as Any) { adj.denoise = clamp(v > 1 ? v / 100.0 : v, 0, 1) }
-        if let rawCurve = d["tone_curve"], let curve = decodeStrict(ToneCurveShape.self, from: rawCurve), curve.isValid {
-            adj.toneCurve = curve
-        }
-        return adj
+        return entries.isEmpty ? nil : .array(entries)
+    }
+
+    static func decodeStrictMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
+        guard JSONSerialization.isValidJSONObject(rawVal),
+              let data = try? JSONSerialization.data(withJSONObject: rawVal) else { return nil }
+        return try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data)
+    }
+
+    private static func encodeJSONFragment(_ value: Any) -> String? {
+        guard JSONSerialization.isValidJSONObject([value]),
+              let data = try? JSONSerialization.data(withJSONObject: [value]),
+              let wrapped = String(data: data, encoding: .utf8),
+              wrapped.count >= 2 else { return nil }
+        return String(wrapped.dropFirst().dropLast())
     }
 }

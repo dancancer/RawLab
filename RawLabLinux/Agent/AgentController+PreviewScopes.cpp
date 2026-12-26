@@ -138,7 +138,7 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
             rawChanges = ov.value(QStringLiteral("changes")).toObject();
             units = ov.value(QStringLiteral("units")).toString(units);
             mode = ov.value(QStringLiteral("mode")).toString(mode);
-            if (ov.contains(QStringLiteral("mask_stack")) && !ov.value(QStringLiteral("mask_stack")).isNull()) {
+            if (ov.contains(QStringLiteral("mask_stack"))) {
                 AgentParameterMapper::addMaskStack(rawChanges, ov.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
             }
         } else {
@@ -152,10 +152,21 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
     }
     DarkroomState candidate = owner_->state_;
     if (!rawChanges.isEmpty()) {
-        (void)AgentParameterMapper::applyChanges(
+        const AgentApplyResult pvRes = AgentParameterMapper::applyChanges(
             rawChanges, candidate, owner_->catalog_, mode, units, true,
             owner_->isRasterPhoto_, asShot, session_.windowId()
         );
+        if (pvRes.maskRefused) {
+            const QString detailSuffix = pvRes.maskRefusalDetail.isEmpty()
+                ? QString()
+                : QStringLiteral(": ") + pvRes.maskRefusalDetail;
+            throw AgentRpcException(
+                AgentRpcErrorCode::InvalidParams,
+                QStringLiteral("Mask edit refused (%1)%2").arg(pvRes.maskRefusalReason, detailSuffix),
+                {},
+                pvRes.maskRefusalUi
+            );
+        }
     }
 
     const int rawEdge = params.contains(QStringLiteral("max_edge_px"))

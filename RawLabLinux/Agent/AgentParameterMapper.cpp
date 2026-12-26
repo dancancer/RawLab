@@ -262,7 +262,6 @@ void applySingleAgentField(
     const QString& key,
     const QJsonValue& val,
     DarkroomState& candidate,
-    const LocalMaskStackState& storedMasks,
     const CatalogRepository& catalog,
     bool diff,
     bool proto,
@@ -375,9 +374,7 @@ void applySingleAgentField(
         candidate.params.geometry.quarterTurns = ((diff ? (candidate.params.geometry.quarterTurns + q) : q) % 4 + 4) % 4;
     } else if (key == QStringLiteral("geometry.flip_horizontal")) candidate.params.geometry.flipHorizontal = val.toBool(false);
     else if (key == QStringLiteral("geometry.flip_vertical")) candidate.params.geometry.flipVertical = val.toBool(false);
-    else if (key == QStringLiteral("local.masks")) {
-        candidate.params.localMasks = masksFromAgent(val, storedMasks);
-    } else {
+    else {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Unsupported or unknown adjustment field: %1").arg(key));
     }
 }
@@ -495,11 +492,15 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
     return out;
 }
 
-void AgentParameterMapper::addMaskStack(QJsonObject& changes, const QJsonValue& list, const LocalMaskStackState& storedMasks) {
-    const QString masks = QStringLiteral("local.masks");
-    const bool both = changes.contains(masks) &&
-        (storedMasks.hasRaster() || mentionsRaster(list) || mentionsRaster(changes.value(masks)));
-    changes.insert(both ? QStringLiteral("mask_stack") : masks, list);
+void AgentParameterMapper::addMaskStack(QJsonObject& changes, const QJsonValue& list, const LocalMaskStackState&) {
+    bool hasOtherNonNull = false;
+    for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
+        if (normalizeFieldAlias(it.key()) == QStringLiteral("local.masks") && !it.value().isNull()) {
+            hasOtherNonNull = true;
+            break;
+        }
+    }
+    changes.insert(hasOtherNonNull && !list.isNull() ? QStringLiteral("mask_stack") : QStringLiteral("local.masks"), list);
 }
 
 AgentApplyResult AgentParameterMapper::applyChanges(
@@ -558,20 +559,19 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     QStringList applied;
     QStringList clamped;
 
-    QJsonArray maskLists;
-    for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
-        if (normalizeFieldAlias(it.key()) == QStringLiteral("local.masks")) maskLists.append(it.value());
-    }
-    // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。
-    if (maskLists.size() > 1 && (inOutState.params.localMasks.hasRaster() || mentionsRaster(maskLists))) {
-        throw AgentRpcException(AgentRpcErrorCode::InvalidParams,
-            QStringLiteral("Image masks were left unchanged: the edit has more than one mask list"),
-            {}, localizedText(QStringLiteral("已保留原有图像蒙版：本次修改包含多份蒙版列表。")));
+    const AgentMaskEditResolution maskRes = resolveAgentMaskEdit(rawChanges, inOutState.params.localMasks);
+    if (maskRes.isRefused()) {
+        // 规则 6：蒙版部分被拒时只跳过蒙版、保留原有蒙版，其余调整字段照常应用。
+        clamped.append(QStringLiteral("local.masks"));
+    } else if (maskRes.hadMaskPart && maskRes.hasChanges()) {
+        candidate.params.localMasks = maskRes.stack;
+        applied.append(QStringLiteral("local.masks"));
     }
 
     for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
         const QString key = normalizeFieldAlias(it.key());
-        applySingleAgentField(key, it.value(), candidate, inOutState.params.localMasks, catalog, diff, proto, isRaster, windowId, clamped);
+        if (key == QStringLiteral("local.masks")) continue;
+        applySingleAgentField(key, it.value(), candidate, catalog, diff, proto, isRaster, windowId, clamped);
         applied.append(key);
     }
 
@@ -610,6 +610,13 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     res.clampedFields = std::move(clamped);
     res.exposureDeltaEv = expDelta;
     res.shadowsDeltaUi = shDelta;
+    if (maskRes.hadMaskPart) {
+        res.maskEditReply = maskRes.replyObject();
+        res.maskRefused = maskRes.isRefused();
+        res.maskRefusalReason = maskRes.reasonWireString();
+        res.maskRefusalDetail = maskRes.detail;
+        res.maskRefusalUi = maskRes.uiRefusal();
+    }
     return res;
 }
 

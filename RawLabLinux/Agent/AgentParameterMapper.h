@@ -17,6 +17,11 @@ struct AgentApplyResult {
     QStringList clampedFields;
     double exposureDeltaEv = 0.0;
     double shadowsDeltaUi = 0.0;
+    std::optional<QJsonObject> maskEditReply;
+    bool maskRefused = false;
+    QString maskRefusalReason;
+    QString maskRefusalDetail;
+    QString maskRefusalUi;
 };
 
 class AgentParameterMapper {

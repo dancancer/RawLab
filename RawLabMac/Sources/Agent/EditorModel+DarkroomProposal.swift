@@ -306,13 +306,15 @@ extension EditorModel {
         }
         agentController.statusMessage = resolved.masksSkippedBecauseChanged
             ? L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
-            : nil
-        agentController.showRecentEditBanner(
-            baselineSnapshot: res.baselineSnapshot,
-            photoPath: res.baselineSnapshot.photoKey,
-            sourceKind: .agentAssistant,
-            summary: note
-        )
+            : res.uiRefusal
+        if let baseline = res.baselineSnapshot {
+            agentController.showRecentEditBanner(
+                baselineSnapshot: baseline,
+                photoPath: baseline.photoKey,
+                sourceKind: .agentAssistant,
+                summary: note
+            )
+        }
         return res.baselineSnapshot
     }
 
