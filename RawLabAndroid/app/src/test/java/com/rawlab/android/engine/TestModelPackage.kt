@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 internal class TestModelReply(
     val sent: ByteArray, val status: Int = 200, val length: Int? = sent.size, val range: String? = null,
     val stall: Boolean = false, val rest: ByteArray = ByteArray(0), val everyMs: Long = 0, val keepOpen: Boolean = false,
+    val chunks: Int = 10,
 )
 
 /** 只认一个地址的本机服务器。[reply] 收到的是请求从第几个字节开始，没有要求时为 null；它返回 null 时不回答就断开。 */
@@ -79,8 +80,19 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
         reply.length?.let { output.write("Content-Length: $it\r\n".toByteArray()) }
         reply.range?.let { output.write("Content-Range: $it\r\n".toByteArray()) }
         output.write("\r\n".toByteArray())
-        if (reply.everyMs == 0L) output.write(reply.sent)
-        else reply.sent.asList().chunked(reply.sent.size / 10 + 1).forEach { output.write(it.toByteArray()); Thread.sleep(reply.everyMs) }
+        if (reply.everyMs == 0L) {
+            output.write(reply.sent)
+        } else {
+            val step = (reply.sent.size / reply.chunks.coerceAtLeast(1) + 1).coerceAtLeast(1)
+            var offset = 0
+            while (offset < reply.sent.size) {
+                val count = minOf(step, reply.sent.size - offset)
+                output.write(reply.sent, offset, count)
+                output.flush()
+                offset += count
+                if (offset < reply.sent.size) Thread.sleep(reply.everyMs)
+            }
+        }
         output.flush()
         started.countDown()
         onHandled()

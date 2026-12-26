@@ -260,15 +260,16 @@ class AiModelStoreTest {
     fun aStalledConnectionIsReplacedButASlowOneIsKept() = runBlocking {
         val archive = large(1)
         val stalling = Server { from -> rest(archive.bytes, from, if (from == null) 100_000 else archive.bytes.size, stall = from == null) }
-        withTimeout(15_000) { store(archive, stalling, stallMs = 500).download() }
+        withTimeout(15_000) { store(archive, stalling, stallMs = 1_500).download() }
         assertInstalled(archive)
         assertEquals(listOf(null, 100_000), stalling.requests.toList())
 
         val next = large(2)
-        val slow = Server { TestModelReply(next.bytes, everyMs = 200) }
-        store(next, slow, stallMs = 1_000).download()
+        // 总时长超过 stallMs（约 2.5 s > 2.0 s），但每 100 ms 都有新字节，单段空闲余量充足，不应因机器忙而误断。
+        val slow = Server { TestModelReply(next.bytes, everyMs = 100, chunks = 26) }
+        store(next, slow, stallMs = 2_000).download()
         assertInstalled(next)
-        assertEquals("two seconds in all, but never silent for long", 1, slow.requests.size)
+        assertEquals("longer than stallMs in all, but never silent for long", 1, slow.requests.size)
     }
 
     @Test
