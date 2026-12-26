@@ -134,6 +134,8 @@ data class EditorState(
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
     }
     val hasBlockingError: Boolean get() = error != null && !lookDegraded
+    /** 画面真的没画出来。[error] 也装着导出、外观库等失败，那时画面没有问题；还在显影时也不算。 */
+    val previewOutdated: Boolean get() = photo != null && hasBlockingError && !exact && !rendering
     val canBeginDraft: Boolean get() = photo != null && preview != null && exact && !rendering && !previewResizePending &&
         operation == Operation.NONE && !committingAdjustments && draft == null && saveState != EditSaveState.FAILED
     val canExport: Boolean get() = canBeginDraft && !lookDegraded

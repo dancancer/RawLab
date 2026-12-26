@@ -50,6 +50,7 @@ internal class ViewportRenderEngine(
         private set
 
     private val detailRevisions = HashSet<Long>()
+    private var exportRevision = -1L
     private var detailDebounceJob: Job? = null
     private var inFlightHdrDetailRequest: ViewportRoiRequest? = null
     private var scheduledHdrDetailRequest: ViewportRoiRequest? = null
@@ -91,7 +92,8 @@ internal class ViewportRenderEngine(
                     session.mutable.value = current.copy(preview = pair, exact = false)
                 } else {
                     result.fold({ onLateExportCompleted(it) }, { error ->
-                        if (!session.disposed && !isExportCancellation(error)) {
+                        // 被换掉的预览失败与现在的照片无关；导出失败仍要告诉用户。
+                        if (!session.disposed && revision == exportRevision && !isExportCancellation(error)) {
                             session.mutable.value = session.withFailure(session.mutable.value, error)
                         }
                     })
@@ -119,6 +121,7 @@ internal class ViewportRenderEngine(
             latestRender = work
         }
         val submitted = queue.submit(work)
+        if (work is Work.Export) exportRevision = submitted
         if (work is Work.DetailPreview) {
             inFlightDetailTileKey = work.tileKey
             inFlightHdrDetailRequest = if (work.tileKey == null) work.roi else null
