@@ -366,6 +366,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
         private readonly MainWindow owner;
         private readonly string sessionId;
 
+        public AgentMutationOutcome? CommitOutcome { get; private set; }
+
         public MainWindowDarkroomEnvironmentAdapter(MainWindow owner, string sessionId)
         {
             this.owner = owner;
@@ -409,7 +411,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         {
             return await owner.Dispatcher.InvokeAsync(() =>
             {
-                var outcome = owner.ApplyAgentMutation(
+                CommitOutcome = owner.ApplyAgentMutation(
                     sessionId,
                     netDiffChanges,
                     mode: "diff",
@@ -418,7 +420,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     sourceKind: AgentSessionSourceKind.Assistant,
                     sourceNote: summaryLabel,
                     disambiguateDiffTargets: false);
-                owner.lastAssistantTransactionId = outcome.TransactionId;
                 return true;
             }, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task.ConfigureAwait(false);
         }

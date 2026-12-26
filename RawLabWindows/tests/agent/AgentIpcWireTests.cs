@@ -431,6 +431,116 @@ public sealed class AgentIpcWireTests
         });
     }
 
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void MainWindow_MaskPartRefusedAtApplyIsNotShownAsApplied()
+    {
+        var dngFixture = Path.Combine(FindRepoRoot(), "lutools", "tests", "fixtures", "bayer-demosaic.dng");
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-win-agent-refused-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            MainWindow? window = null;
+            try
+            {
+                var photoCopy = Path.Combine(root, "photo.dng");
+                File.Copy(dngFixture, photoCopy);
+                window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "win-state"), width: 1360, height: 820);
+                window.GpuMode.SelectedIndex = 1;
+                window.Show();
+                window.OpenFile(photoCopy);
+                PumpUntil(() => window.EditStoreInstance != null && window.DocumentReadyForTests && window.HasPreviewResultForTests,
+                    TimeSpan.FromSeconds(25));
+
+                static object Json(string text) => JsonDocument.Parse(text).RootElement;
+                window.ApplyAgentMutation("setup-mask",
+                    new Dictionary<string, object?> { ["local.masks"] = Json("""[{"id":"sky","kind":"linear"}]""") },
+                    "diff", "ui", true, AgentSessionSourceKind.Assistant, "Seed mask");
+
+                void SetHdr(bool on)
+                {
+                    window.CurrentSettingsForTests.SetHDRMode(on, sourceIsHDR: true, cameraRaw: true);
+                    window.MarkEditedForTests();
+                    Assert.True(window.SaveEditsForTests());
+                }
+                double Amount() => Assert.Single(window.CurrentSettingsForTests.LocalMasks.Layers).Amount;
+                FrameworkElement Part(string id) => LogicalDescendants(window.DarkroomAssistantHost).OfType<FrameworkElement>()
+                    .Single(e => AutomationProperties.GetAutomationId(e) == id);
+                string Card() => Part("assistant.proposalCard") is { Visibility: Visibility.Visible } card
+                    ? string.Join("\n", LogicalDescendants(card).OfType<TextBlock>().Select(t => t.Text))
+                    : "";
+                string Notice() => ((TextBlock)Part("assistant.noticeBanner")).Text;
+                void Run(bool preview, Dictionary<string, object?> changes, Action? whilePlanning = null)
+                {
+                    var planned = false;
+                    var run = window.RunDarkroomAssistantAsync("edit", preview, new MockScriptedVlmClient(_ =>
+                    {
+                        if (planned) return new AgentVlmPlannerResponse("Done", new Dictionary<string, object?>(), "diff", Done: true);
+                        planned = true;
+                        if (whilePlanning != null) window.Dispatcher.Invoke(whilePlanning);
+                        return new AgentVlmPlannerResponse("Edit", changes, "diff", Done: true);
+                    }));
+                    PumpUntil(() => run.IsCompleted, TimeSpan.FromSeconds(20));
+                    Assert.True(run.GetAwaiter().GetResult()?.Succeeded, window.LastAssistantErrorForTests);
+                }
+
+                var title = Loc.Text("暗房助手方案已应用");
+                var masksChanged = Loc.Text("修改 1 个蒙版");
+                var refusal = Loc.Text("HDR 模式下无法编辑蒙版，已保留原有蒙版。");
+
+                // 生成提案后切到 HDR：应用时蒙版部分被拒，卡片只列曝光，提示写拒绝原因。
+                Run(true, new() { ["local.masks"] = Json("""[{"id":"sky","amount":40}]"""), ["light.exposure"] = 0.3 });
+                Assert.Contains(masksChanged, Card());
+                SetHdr(true);
+                window.ApplyZeroWriteProposal();
+                Assert.Equal(refusal, Notice());
+                Assert.Contains(title, Card());
+                Assert.Contains("light.exposure", Card());
+                Assert.DoesNotContain(masksChanged, Card());
+                Assert.DoesNotContain("local.masks", Card());
+                Assert.Equal(100, Amount());
+
+                // 提案只有蒙版：什么都没写入，不显示“已应用”。
+                SetHdr(false);
+                Run(true, new() { ["local.masks"] = Json("""[{"id":"sky","amount":40}]""") });
+                SetHdr(true);
+                window.ApplyZeroWriteProposal();
+                Assert.Equal(refusal, Notice());
+                Assert.Equal("", Card());
+                Assert.Equal(100, Amount());
+
+                // 不经试看直接写入时同样如此。
+                SetHdr(false);
+                Run(false, new() { ["local.masks"] = Json("""[{"id":"sky","amount":40}]"""), ["light.contrast"] = 5.0 }, () => SetHdr(true));
+                Assert.Equal(refusal, Notice());
+                Assert.Contains("light.contrast", Card());
+                Assert.DoesNotContain(masksChanged, Card());
+                Assert.DoesNotContain("local.masks", Card());
+                Assert.Equal(100, Amount());
+
+                // 没被拒时照常全部列出。
+                SetHdr(false);
+                Run(false, new() { ["local.masks"] = Json("""[{"id":"sky","amount":60}]"""), ["light.contrast"] = 3.0 });
+                Assert.Equal("", Notice());
+                Assert.Contains(title, Card());
+                Assert.Contains(masksChanged, Card());
+                Assert.Contains("light.contrast", Card());
+                Assert.Equal(60, Amount());
+
+                // 助手没有改动：上一次的撤销步不能让卡片又说“已应用”。
+                Run(false, new() { ["light.exposure"] = 0.0 });
+                Assert.Equal(Loc.Text("未产生参数变化"), Notice());
+                Assert.Equal("", Card());
+            }
+            finally
+            {
+                try { window?.Close(); } catch { }
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+    }
+
     private static void PumpUntil(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;

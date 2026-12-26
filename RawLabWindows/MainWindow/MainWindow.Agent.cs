@@ -358,14 +358,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 agentController.SetAssistantZeroWritePreview(resolved.PreviewSettings, resolved.PreviewFilmId);
                 Schedule();
             }
-            else if (result.Succeeded && result.MasksSkippedBecauseChanged)
+            else if (result.Succeeded)
             {
-                lastAssistantNotice = result.NetDiff.Count > 0
-                    ? Loc.Text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
-                    : Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。");
-                SetStatus(() => lastAssistantNotice!);
+                ShowAssistantOutcome(result, result.NetDiff, adapter.CommitOutcome, result.MasksSkippedBecauseChanged);
             }
-            return result;
+            return lastAssistantResult;
         }
         catch (AgentVlmClientException vlmErr)
         {
@@ -434,15 +431,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             agentController.ClearAssistantZeroWritePreview();
             if (resolved.SkippedMasks)
             {
-                lastAssistantNotice = Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。");
-                SetStatus(() => Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。"));
-                lastAssistantResult = proposal with
-                {
-                    ZeroWritePreview = false,
-                    NetDiff = resolved.DiffChanges,
-                    FinalSettings = documentController.Settings.Capture().Restore(),
-                    MasksSkippedBecauseChanged = true
-                };
+                ShowAssistantOutcome(proposal, resolved.DiffChanges, null, masksSkipped: true);
                 Schedule();
                 RefreshAgentUiState();
             }
@@ -465,20 +454,42 @@ public partial class MainWindow : IAgentWindowRpcHandler
             disambiguateDiffTargets: false);
 
         agentController.ClearAssistantZeroWritePreview();
-        lastAssistantTransactionId = res.TransactionId;
-        lastAssistantNotice = resolved.SkippedMasks
-            ? Loc.Text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
-            : null;
-        if (lastAssistantNotice != null)
-            SetStatus(() => lastAssistantNotice!);
-        lastAssistantResult = proposal with
+        ShowAssistantOutcome(proposal, resolved.DiffChanges, res, resolved.SkippedMasks);
+        if (res.TransactionId == null) Schedule(); // 什么都没写入时没有别处重绘，画面会停在试看效果上
+        RefreshAgentUiState();
+    }
+
+    // 面板只列真正写入的修改：蒙版部分被拒时说明原因，什么都没写入时不显示“已应用”。
+    private void ShowAssistantOutcome(
+        DarkroomAgentRunResult result,
+        IReadOnlyDictionary<string, object?> requested,
+        AgentMutationOutcome? outcome,
+        bool masksSkipped)
+    {
+        var applied = requested
+            .Where(kv => outcome?.AppliedFields.Contains(AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key)) == true)
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        string? notice = outcome?.MaskResolution?.UiRefusal;
+        if (masksSkipped)
+        {
+            notice = applied.Count > 0
+                ? Loc.Text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
+                : Loc.Text("蒙版在生成建议后已被修改，已保留当前蒙版。");
+        }
+        else if (notice == null && applied.Count == 0)
+        {
+            notice = Loc.Text("未产生参数变化");
+        }
+        lastAssistantNotice = notice;
+        if (notice != null) SetStatus(() => notice);
+        lastAssistantTransactionId = outcome?.TransactionId;
+        lastAssistantResult = result with
         {
             ZeroWritePreview = false,
-            NetDiff = resolved.DiffChanges,
+            NetDiff = applied,
             FinalSettings = documentController.Settings.Capture().Restore(),
-            MasksSkippedBecauseChanged = resolved.SkippedMasks
+            MasksSkippedBecauseChanged = masksSkipped
         };
-        RefreshAgentUiState();
     }
 
     internal void DiscardZeroWritePreview()
