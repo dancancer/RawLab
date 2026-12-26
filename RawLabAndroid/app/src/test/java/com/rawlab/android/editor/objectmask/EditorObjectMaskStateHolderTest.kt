@@ -602,6 +602,60 @@ class EditorObjectMaskStateHolderTest {
         assertEquals("an area with auto mask reads pixels and stays in Normal mode", X3fMode.NORMAL, s.overlayEdits.last().x3fMode)
     }
 
+    @Test
+    fun panTipComesWithTheToolUntilItIsTurnedOffForGood() {
+        val preferences = Scene().use { s ->
+            assertFalse(s.ui.showsPanTip)
+            s.ui({ s.holder.open() })
+            assertTrue("shown at once, before the photo is ready", s.ui.showsPanTip)
+            s.await("ready to draw") { s.ui.hint == ObjectSelectState.Hint.Draw }
+            assertTrue(s.ui.showsPanTip)
+
+            // 关掉后这一次不再出现，照片设置变了要重新选时也一样。
+            s.ui({ s.holder.closePanTip(false) }, { s.holder.click(0.3, 0.3, null) })
+            s.ui({
+                val cur = s.model.state.value
+                val nextEdits = cur.edits.copy(lens = cur.edits.lens.copy(distortion = true))
+                s.model.session.mutable.value = cur.copy(edits = nextEdits, draft = cur.draft?.update(nextEdits))
+            })
+            s.await("photo changed") { s.ui.hint == ObjectSelectState.Hint.NoticeHint(ObjectSelectState.Notice.PHOTO_CHANGED) }
+            assertTrue(s.ui.isOpen && !s.ui.showsPanTip)
+
+            // 下次打开又有，跟着工具一起消失。
+            s.ui({ s.holder.cancel() })
+            s.openObjectReady()
+            assertTrue(s.ui.showsPanTip)
+            s.ui({ s.holder.back() })
+            assertFalse(s.ui.isOpen || s.ui.showsPanTip)
+
+            s.openObjectReady()
+            val before = s.draft.value
+            s.ui({ s.holder.closePanTip(true) })
+            assertTrue(s.ui.isOpen && !s.ui.showsPanTip)
+            assertEquals("not part of the edits", before, s.draft.value)
+            s.ui({ s.holder.cancel() })
+            s.openObjectReady()
+            assertFalse(s.ui.showsPanTip)
+            s.harness.app.sharedPrefsMap.getValue("editor")
+        }
+        // 重启：新的一套对象，只有存下来的设置还在。
+        Scene().use { s ->
+            s.harness.app.sharedPrefsMap["editor"] = preferences
+            s.openObjectReady()
+            assertFalse("still off after a restart", s.ui.showsPanTip)
+        }
+    }
+
+    @Test
+    fun panTipStaysAwayWhileTheModelIsMissing() = Scene(installedObjectModel = false).use { s ->
+        s.ui({ s.holder.open() })
+        s.await("model missing") { s.ui.hint == ObjectSelectState.Hint.ModelMissing }
+        assertTrue(s.ui.isOpen && !s.ui.showsPanTip)
+        s.ui({ s.holder.download() })
+        s.await("ready to draw") { s.ui.hint == ObjectSelectState.Hint.Draw }
+        assertTrue("shown once the tool can be used", s.ui.showsPanTip)
+    }
+
     companion object {
         private fun coarseResult(data: String, source: String) = ObjectMaskNativeResult(
             0L, 0, 0, 2, 1, floatArrayOf(0f, 0f, 1f, 1f), data, source, byteArrayOf(255.toByte(), 0), null,

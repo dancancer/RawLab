@@ -26,6 +26,7 @@ internal fun rememberSubjectMaskActions(model: EditorViewModel): SubjectMaskActi
             back = ::back,
             download = ::download,
             cancelDownload = ::cancelDownload,
+            closePanTip = ::closePanTip,
         )
     }
     return model.subjectMask.run {
