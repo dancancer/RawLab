@@ -699,15 +699,15 @@ extension EditorModel: AgentWindowRpcHandler {
             if let nested = overrideObj?["changes"] as? [String: Any] {
                 rawChanges = nested
                 units = (overrideObj?["units"] as? String) ?? "ui"
+                if let maskStack = overrideObj?["mask_stack"] {
+                    AgentV25AdvancedMapper.addMaskStack(maskStack, to: &rawChanges)
+                }
             } else if let overrideObj {
                 rawChanges = overrideObj
                 units = (params["units"] as? String) ?? "ui"
             } else {
                 rawChanges = [:]
                 units = "ui"
-            }
-            if let maskStack = overrideObj?["mask_stack"] {
-                AgentV25AdvancedMapper.addMaskStack(maskStack, to: &rawChanges)
             }
             let maxEdge = (params["max_edge_px"] as? NSNumber)?.intValue
                 ?? (params["max_edge"] as? NSNumber)?.intValue
