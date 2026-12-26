@@ -209,7 +209,7 @@ extension RawEditorViewModel {
         clearSharpenMaskPreviewCache()
         clearCaptureSharpeningMaskPreviewCache()
         clearMasterRecipePreviews()
-        clearReferenceView(evictCache: true)
+        releaseReferenceProcessorForMemory()
 
         let isRaw = sourceKind == .raw
         let processor = self.processor

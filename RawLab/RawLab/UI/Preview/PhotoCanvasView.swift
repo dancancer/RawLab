@@ -583,6 +583,9 @@ final class PhotoCanvasView: UIView {
         let sideChanged = lastLayoutSide != side
         lastLayoutBounds = bounds.size
         lastLayoutSide = side
+        if boundsChanged || sideChanged, maskToolInput?.coversCanvas == true {
+            cancelMaskToolInput()
+        }
         let layout = PhotoComparisonLayout(size: bounds.size, enabled: side)
         syncingViewport = true
         let refFrame = CGRect(origin: .zero, size: layout.paneSize)

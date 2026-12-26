@@ -183,6 +183,8 @@ struct ViewingRenderTests {
         check(cacheModel.detailOverlay != nil && fixedDetailRequests >= 1,
               "zoomed fixed-size canvas renders sharp detail tiles before Select Object opens")
         let reqsBeforeOpen = fixedDetailRequests
+        cacheModel.referenceSource = .externalImage(viewportURL)
+        cacheModel.referencePreviewImage = fitImage
         var objPicDone = false
         cacheModel.loadObjectMaskPicture(settings: .default, request: SubjectMaskRequest()) { _ in
             DispatchQueue.main.async { objPicDone = true }
@@ -193,6 +195,9 @@ struct ViewingRenderTests {
         }
         check(cacheModel.detailOverlay == nil && cacheModel.detailTiles.isEmpty,
               "loadObjectMaskPicture reclaims detail tiles to free memory for Core ML")
+        check(cacheModel.referenceSource == .externalImage(viewportURL) && cacheModel.referencePreviewImage === fitImage,
+              "B10: loadObjectMaskPicture preserves referenceSource and reference preview picture while freeing processor")
+        cacheModel.clearReferenceView(evictCache: true)
         syncFixedCanvas()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         check(fixedDetailRequests == reqsBeforeOpen && cacheModel.detailOverlay == nil,

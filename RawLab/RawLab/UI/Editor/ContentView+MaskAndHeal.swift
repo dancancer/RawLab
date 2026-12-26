@@ -91,7 +91,9 @@ extension ContentView {
                 coordinator.changeObjectSelect { $0.draw(area) }
             },
             onTapPoint: { clicked, hit in
+                let before = coordinator.objectSelect.state.prompt
                 coordinator.changeObjectSelect { $0.click(x: clicked.x, y: clicked.y, hit: hit) }
+                return coordinator.objectSelect.state.prompt != before
             }
         )
     }

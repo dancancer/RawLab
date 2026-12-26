@@ -33,8 +33,9 @@ extension EditorCoordinator {
     }
 
     /// C13：仅在撤销或重做带回某个蒙版图层时主动选中该图层，外部/代理编辑不改当前选中图层。
-    func selectRestoredMaskLayerIfNeeded(previousLayerIDs: Set<String>) {
-        if let restored = workingSettings.localMaskSettings.layers.last(where: { !previousLayerIDs.contains($0.id) }) {
+    func selectRestoredMaskLayerIfNeeded(previousLayerIDs: Set<String>, in candidate: RawSettings? = nil) {
+        let layers = (candidate ?? workingSettings).localMaskSettings.layers
+        if let restored = layers.last(where: { !previousLayerIDs.contains($0.id) }) {
             selectedMaskLayerID = restored.id
             selectedMaskComponentID = restored.components.first?.id
         }

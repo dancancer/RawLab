@@ -224,8 +224,9 @@ extension EditorCoordinator {
         changeObjectSelect { $0.resume() }
     }
 
-    /// 内存告警：打开时挂起再恢复并重绘选区（ViewModel 告警回调会清空叠加缓存）；关闭时释放模型会话。
+    /// 内存告警：后台不触发 GPU 推理；前台打开时挂起再恢复并重绘选区（ViewModel 告警回调会清空叠加缓存）；关闭时释放模型会话。
     func handleObjectSelectMemoryWarning() {
+        guard !objectSelect.isInBackground else { return }
         guard objectSelect.state.isOpen else {
             leaveObjectSelect()
             return

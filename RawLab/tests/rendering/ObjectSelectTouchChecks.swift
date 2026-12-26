@@ -64,7 +64,11 @@ enum ObjectSelectTouchChecks {
                 getDrag: { self.drag },
                 setDrag: { self.drag = $0 },
                 onDrawBox: { area in _ = self.state.draw(area) },
-                onTapPoint: { pt, hit in _ = self.state.click(x: pt.x, y: pt.y, hit: hit) },
+                onTapPoint: { pt, hit in
+                    let before = self.state.prompt
+                    _ = self.state.click(x: pt.x, y: pt.y, hit: hit)
+                    return self.state.prompt != before
+                },
                 onHapticTick: {
                     if ObjectSelectCanvas.isHapticEnabled() {
                         self.hapticTicks += 1
@@ -521,6 +525,55 @@ enum ObjectSelectTouchChecks {
               "A4: side-by-side comparison rejects touches in before/reference pane")
         check(tallCanvas.canBeginMaskTool(at: resMid),
               "A4: side-by-side comparison still accepts touches in after/result pane")
+
+        // 9. B11: refused 31st point plays NO haptic tick.
+        syncTall(open: true)
+        var maxPrompt = ObjectPrompt(box: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+        for i in 0..<ObjectPrompt.maxPoints {
+            maxPrompt.points.append(.init(x: 0.05 + Double(i % 10) * 0.09, y: 0.05 + Double(i / 10) * 0.25, add: true))
+        }
+        // Populate 30 points directly through ObjectSelectState.click
+        _ = tallHarness.state.draw(CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9))
+        for pt in maxPrompt.points {
+            _ = tallHarness.state.click(x: pt.x, y: pt.y)
+        }
+        check(tallHarness.state.prompt.points.count == ObjectPrompt.maxPoints,
+              "B11 setup reached \(ObjectPrompt.maxPoints) points")
+        let ticksAtMax = tallHarness.hapticTicks
+        let extraTapPt = CGPoint(x: tallImgRect.minX + tallImgRect.width * 0.92, y: tallImgRect.minY + tallImgRect.height * 0.92)
+        let extraTouch = Touch(location: extraTapPt, phase: .began)
+        let extraEvent = Event(touches: [extraTouch])
+        tallCanvas.maskToolRecognizer.touchesBegan([extraTouch], with: extraEvent)
+        extraTouch.currentPhase = .ended
+        tallCanvas.maskToolRecognizer.touchesEnded([extraTouch], with: extraEvent)
+        tallCanvas.handleMaskToolState(.ended)
+        tallCanvas.maskToolRecognizer.reset()
+        check(tallHarness.state.prompt.points.count == ObjectPrompt.maxPoints
+              && tallHarness.state.hint(slow: false) == .notice(.tooManyPoints)
+              && tallHarness.hapticTicks == ticksAtMax,
+              "B11: refused point beyond maxPoints plays zero haptic ticks")
+
+        // 10. B12: canvas size change under a running drag drops the drag cleanly without committing a distorted box.
+        _ = tallHarness.state.draw(CGRect(x: 0.2, y: 0.2, width: 0.2, height: 0.2))
+        let boxBeforeResize = tallHarness.state.prompt.box
+        let rzStart = CGPoint(x: tallImgRect.minX + 40, y: tallImgRect.minY + 40)
+        let rzTouch = Touch(location: rzStart, phase: .began)
+        let rzEvent = Event(touches: [rzTouch])
+        tallCanvas.maskToolRecognizer.touchesBegan([rzTouch], with: rzEvent)
+        rzTouch.fixedLocation = CGPoint(x: rzStart.x + 50, y: rzStart.y + 50)
+        rzTouch.currentPhase = .moved
+        tallCanvas.maskToolRecognizer.touchesMoved([rzTouch], with: rzEvent)
+        tallCanvas.handleMaskToolState(.began)
+        check(tallHarness.drag != nil, "B12: drag is active before canvas resize")
+        tallCanvas.frame = CGRect(x: 0, y: 0, width: 420, height: 500)
+        tallCanvas.layoutIfNeeded()
+        check(tallHarness.drag == nil, "B12: layoutSubviews bounds change drops running Select Object drag")
+        rzTouch.currentPhase = .ended
+        tallCanvas.maskToolRecognizer.touchesEnded([rzTouch], with: rzEvent)
+        tallCanvas.handleMaskToolState(tallCanvas.maskToolRecognizer.lastAppliedState)
+        tallCanvas.maskToolRecognizer.reset()
+        check(tallHarness.state.prompt.box == boxBeforeResize,
+              "B12: lifting finger after resize-cancelled drag writes no distorted box")
         tallWindow.isHidden = true
 
         print("PASS: iOS Select Object touch slop, 1s hold, drag-back-to-start, 2-finger pan/zoom at 300%, left edge, brush guard, and full geometry")

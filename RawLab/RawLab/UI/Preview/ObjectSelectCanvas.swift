@@ -29,7 +29,7 @@ struct ObjectSelectCanvas {
     let getDrag: () -> Drag?
     let setDrag: (Drag?) -> Void
     let onDrawBox: (CGRect) -> Void
-    let onTapPoint: (_ sourcePoint: CGPoint, _ hit: Int?) -> Void
+    let onTapPoint: (_ sourcePoint: CGPoint, _ hit: Int?) -> Bool
     var onHapticTick: () -> Void = ObjectSelectCanvas.playLightTickIfEnabled
 
     func down(at point: CGPoint) {
@@ -69,8 +69,9 @@ struct ObjectSelectCanvas {
             }
             let nearest = distances.indices.min { distances[$0] < distances[$1] }
             let hit = nearest.flatMap { distances[$0] <= Self.hitRadius ? $0 : nil }
-            onTapPoint(clicked, hit)
-            onHapticTick()
+            if onTapPoint(clicked, hit) {
+                onHapticTick()
+            }
         }
     }
 

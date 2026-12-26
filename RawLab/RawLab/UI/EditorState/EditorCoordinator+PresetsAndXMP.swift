@@ -88,7 +88,8 @@ extension EditorCoordinator {
         case .undo, .redo:
             let previousLayerIDs = Set(settings.localMaskSettings.layers.map(\.id))
             let results = backend.performAdjustmentHistoryStep(undo: action == .undo)
-            selectRestoredMaskLayerIfNeeded(previousLayerIDs: previousLayerIDs)
+            let restored = results.last { $0.saved != nil }?.saved?.state?.settings ?? settings
+            selectRestoredMaskLayerIfNeeded(previousLayerIDs: previousLayerIDs, in: restored)
             if results.contains(where: { [.failed, .blocked, .conflict].contains($0.status) }) {
                 adjustmentSheet = .history
             }

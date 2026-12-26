@@ -590,6 +590,28 @@ enum ObjectMaskChecks {
               && coordinator.objectSelect.hint == .notice(.stackFull),
               "no room at Done keeps tool open, preserves selection, and reports stackFull")
 
+        // B5: Memory warning in the background must NOT trigger GPU work (open/refine/close), and pending Done survives to .active.
+        let (bgMemCoord, bgMemBackend, bgMemCore) = session()
+        defer { _ = (bgMemBackend, bgMemCore) }
+        bgMemCoord.selectObject()
+        wait("bgMem ready") { bgMemCoord.objectSelect.hint == .draw }
+        let bgRefGate = bgMemCore.hold("refine")
+        bgMemCoord.changeObjectSelect { $0.draw(brightBox) }
+        wait("bgMem refine entered") { bgRefGate.isEntered }
+        bgMemCoord.finishObjectSelect()
+        bgMemCoord.handleScenePhaseChange(.background)
+        bgRefGate.release()
+        wait("bgMem background idles core") { bgMemCore.calls.last == "idle" }
+        let callsInBgBeforeWarn = bgMemCore.calls
+        bgMemCoord.handleObjectSelectMemoryWarning()
+        settle(0.15)
+        check(bgMemCore.calls == callsInBgBeforeWarn,
+              "B5: memory warning in background performs zero GPU/core work")
+        bgMemCoord.handleScenePhaseChange(.active)
+        wait("B5: pending Done survives background memory warning and writes once on active") {
+            !bgMemCoord.objectSelect.state.isOpen && layers(bgMemCoord).count == 1
+        }
+
         // Closed tool + memory warning releases session cleanly.
         coordinator.cancelObjectSelect()
         coordinator.handleObjectSelectMemoryWarning()
