@@ -28,6 +28,30 @@ constexpr LinuxAiProvider kProviders[] = {
     {"cuda", "CUDA", 0x10deu},
 };
 
+// Peaks in MiB on a Tesla T10 with ONNX Runtime 1.28.3 and its WebGPU plugin 0.2.1, from loading to the end of a run.
+// saving: in a context without a buffer cache, measured beside the object decoder that starts such a context. Another run
+// of a subject_mask network can take up to 900 MiB more; where that is missing, GpuNetwork loads it again instead. The
+// other platforms use the numbers in subject_mask_plan.h and object_mask_session.cpp.
+struct NetworkPeak {
+    std::string_view network;
+    int size;
+    uint32_t normal, saving;
+};
+constexpr NetworkPeak kNetworkPeaks[] = {
+    {"subject_mask", 512, 916, 853},
+    {"subject_mask", 768, 1832, 1270},
+    {"subject_mask", 1024, 2683, 1881},
+    {"object_encoder", 1024, 1686, 1267},
+    {"object_decoder", 1024, 108, 152},
+    {"raw", 320, 3002, 2580},
+    {"blind_rgb", 512, 628, 1117},
+    {"ansel_coarse_bayer", 120, 36, 40},
+    {"ansel_coarse_xtrans", 80, 24, 24},
+    {"ansel_fine", 480, 354, 359},
+};
+// The same run differs by up to 25 MiB, and the driver keeps some memory for itself.
+constexpr uint32_t kReserveMebibytes = 64;
+
 std::string hexLower(uint64_t value) {
     std::ostringstream out;
     out << std::hex << value;
@@ -179,6 +203,14 @@ const LinuxAiProvider* findLinuxAiProvider(std::string_view epName) {
         if (lower.find(provider.token) != std::string::npos) return &provider;
     }
     return nullptr;
+}
+
+uint64_t linuxAiNeededBytes(std::string_view network, int size, bool savingContext) {
+    for (const NetworkPeak& peak : kNetworkPeaks) {
+        if (peak.network == network && peak.size == size)
+            return uint64_t((savingContext ? peak.saving : peak.normal) + kReserveMebibytes) << 20;
+    }
+    return 0;
 }
 
 std::string normalizeLinuxPciSlot(std::string_view rawSlot) {

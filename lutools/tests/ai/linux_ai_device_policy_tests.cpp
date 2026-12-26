@@ -352,6 +352,25 @@ void testMemoryFromVulkan() {
     require(iris.dedicatedMemoryBytes == 0u, "System memory of an integrated GPU is not dedicated memory");
 }
 
+// The amounts of free memory at which each network was seen to work or to fail on a Tesla T10.
+void testNeededMemoryMatchesTheMeasuredLimits() {
+    const auto fits = [](const char* network, int size, bool savingContext, uint64_t freeMebibytes) {
+        const uint64_t needed = linuxAiNeededBytes(network, size, savingContext);
+        require(needed != 0, "A network the app uses has no measured amount");
+        return needed <= freeMebibytes << 20;
+    };
+    require(fits("subject_mask", 1024, false, 3000) && !fits("subject_mask", 1024, false, 2600), "Select Subject at 1024 works with 3.0 GB and not with 2.6 GB");
+    require(fits("subject_mask", 768, false, 2200) && fits("subject_mask", 512, false, 1000), "The lower levels must run where 1024 does not fit");
+    require(fits("subject_mask", 1024, true, 2500), "The edge network at 1024 works beside the object decoder with 2.6 GB");
+    require(fits("object_encoder", 1024, false, 1800) && !fits("object_encoder", 1024, false, 1500), "The object encoder does not work with 1.5 GB");
+    require(fits("object_encoder", 1024, true, 1500), "The saving encoder must run where the normal one does not fit");
+    require(fits("object_decoder", 1024, true, 250) && fits("object_decoder", 1024, false, 200), "The decoder must fit beside everything else");
+    require(fits("raw", 320, false, 3100) && !fits("raw", 320, false, 3000), "A Quality tile fills 3.0 GB");
+    require(fits("blind_rgb", 512, false, 1000) && fits("ansel_fine", 480, false, 500) && fits("ansel_coarse_bayer", 120, false, 500) &&
+                fits("ansel_coarse_xtrans", 80, false, 500), "The other denoise networks run with 1.0 GB");
+    require(linuxAiNeededBytes("subject_mask", 640, false) == 0, "A network that was never measured must not be refused");
+}
+
 void testProviderBuildIdentity() {
     const auto amd = pciGpu("0000:01:00.0", 0x1002u, 0x744cu);
     LinuxEpDeviceInfo plugin{};
@@ -533,6 +552,7 @@ int main() {
         testBindingRankingAndSelection();
         testSingleTargetBinding();
         testMemoryFromVulkan();
+        testNeededMemoryMatchesTheMeasuredLimits();
         testProviderBuildIdentity();
         testUnavailableReasonsReachTheUser();
         testListStaysReadableDuringALook();
