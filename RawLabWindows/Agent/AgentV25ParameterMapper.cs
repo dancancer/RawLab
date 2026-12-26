@@ -520,7 +520,7 @@ public static partial class AgentV25ParameterMapper
     }
 
     /// <summary>
-    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格解码器读取结果并映射 3 条本地化拒绝提示。
+    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格解码器读取结果并映射本地化拒绝提示。
     /// </summary>
     internal static AgentMaskEditResolution ResolveMaskEdit(
         IReadOnlyDictionary<string, object?> changes,
@@ -567,7 +567,7 @@ public static partial class AgentV25ParameterMapper
         var coreRes = AgentMaskEditNative.ResultV1.Create();
         string canonicalJson, detail;
         int status;
-        try { status = Native.sony2fuji_apply_agent_mask_edit(storedJson, editJson, ref coreRes); }
+        try { status = Native.sony2fuji_apply_agent_mask_edit(storedJson, storedJson, editJson, ref coreRes); }
         finally
         {
             canonicalJson = Native.ConsumeBlobUtf8(ref coreRes.CanonicalMasksJson);
@@ -616,6 +616,7 @@ public static partial class AgentV25ParameterMapper
     {
         Native.AgentMaskEditReason.HdrUnsupported => Loc.Text("HDR 模式下无法编辑蒙版，已保留原有蒙版。"),
         Native.AgentMaskEditReason.RasterMismatch => Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"),
+        Native.AgentMaskEditReason.ChangedSinceRead => Loc.Text("AI 助手没有看到最新的蒙版，已保留当前蒙版。"),
         _ => Loc.Text("AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。")
     };
 

@@ -31,6 +31,7 @@ QString AgentMaskEditResolution::reasonWireString() const {
         case SONY2FUJI_AGENT_MASK_EDIT_UNKNOWN_KIND: return QStringLiteral("unknown_kind");
         case SONY2FUJI_AGENT_MASK_EDIT_MISSING_DATA: return QStringLiteral("missing_data");
         case SONY2FUJI_AGENT_MASK_EDIT_RASTER_MISMATCH: return QStringLiteral("raster_mismatch");
+        case SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ: return QStringLiteral("changed_since_read");
     }
     return QStringLiteral("malformed");
 }
@@ -42,6 +43,8 @@ QString AgentMaskEditResolution::uiRefusal() const {
             return localizedText(QStringLiteral("HDR 模式下无法编辑蒙版，已保留原有蒙版。"));
         case SONY2FUJI_AGENT_MASK_EDIT_RASTER_MISMATCH:
             return localizedText(QStringLiteral("找不到对应的图像蒙版，已保留当前照片中的蒙版。"));
+        case SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ:
+            return localizedText(QStringLiteral("AI 助手没有看到最新的蒙版，已保留当前蒙版。"));
         default:
             return localizedText(QStringLiteral("AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"));
     }
@@ -87,7 +90,7 @@ QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks) {
     return layers;
 }
 
-// 统一通过 lutools 单源核心按差异合并蒙版；客户端只用严格解码器读取核心输出并映射 3 条本地化拒绝提示。
+// 统一通过 lutools 单源核心按差异合并蒙版；客户端只用严格解码器读取核心输出并映射本地化拒绝提示。
 AgentMaskEditResolution resolveAgentMaskEdit(const QJsonObject& rawChanges, const LocalMaskStackState& storedMasks) {
     AgentMaskEditResolution out;
     std::vector<QJsonValue> nonNullValues;
@@ -120,7 +123,7 @@ AgentMaskEditResolution resolveAgentMaskEdit(const QJsonObject& rawChanges, cons
     coreRes.version = SONY2FUJI_AGENT_MASK_EDIT_RESULT_VERSION;
     coreRes.struct_size = sizeof(coreRes);
     const sony2fuji_status status = sony2fuji_apply_agent_mask_edit(
-        storedJson.constData(), editJson.constData(), &coreRes);
+        storedJson.constData(), storedJson.constData(), editJson.constData(), &coreRes);
 
     const QByteArray canonicalJson = (coreRes.canonical_masks_json.data && coreRes.canonical_masks_json.size_bytes > 0u)
         ? QByteArray(static_cast<const char*>(coreRes.canonical_masks_json.data),

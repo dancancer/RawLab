@@ -77,7 +77,7 @@ extension AgentV25AdvancedMapper {
         changes["local.masks"] = list
     }
 
-    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射 3 条本地化拒绝提示。
+    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射本地化拒绝提示。
     public static func resolveMaskEdit(
         in changes: [String: Any],
         stored: LocalMaskStackSettings,
@@ -111,7 +111,7 @@ extension AgentV25AdvancedMapper {
             )
         }
 
-        let core = AgentMaskEditBridge.apply(storedMasksJSON: storedJSON, editJSON: editJSON)
+        let core = AgentMaskEditBridge.apply(storedMasksJSON: storedJSON, knownMasksJSON: storedJSON, editJSON: editJSON)
         guard core.isAccepted else {
             return AgentMaskEditResolution(
                 changes: resolved, stack: nil, hadMaskPart: true, reason: core.reason,
@@ -149,6 +149,8 @@ extension AgentV25AdvancedMapper {
             return L10n.text("HDR 模式下无法编辑蒙版，已保留原有蒙版。")
         case .rasterMismatch:
             return L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。")
+        case .changedSinceRead:
+            return L10n.text("AI 助手没有看到最新的蒙版，已保留当前蒙版。")
         default:
             return L10n.text("AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。")
         }
