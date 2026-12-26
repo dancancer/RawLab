@@ -1,7 +1,10 @@
 import CoreGraphics
+import CryptoKit
+import Darwin
 import Foundation
 import RawLabKit
 import SwiftUI
+import zlib
 
 /// iOS 端「选择物体」协调器契约测试：识别替身代替 Core ML，不依赖 RawLabNative 与真机 GPU。
 private final class FakeIOSObjectCore: ObjectMaskCore, @unchecked Sendable {
@@ -516,48 +519,384 @@ enum ObjectMaskChecks {
             shareCoord.objectSelect.state.selection != nil
         }
 
-        // Phase B: Download interrupted by .background auto-resumes on .active unless user cancelled.
+        // Phase B: Real slow loopback HTTP server for background pause/resume, B13 quick return, B6 metered network, install & delete.
+        testDownloadBackgroundMeteredAndInstallLifecycle()
+    }
+
+    private final class SlowLoopbackArchiveServer: @unchecked Sendable {
+        let port: UInt16
+        private let payload: Data
+        private let listenFD: Int32
+        private let lock = NSLock()
+        private var stopped = false
+        private var holdChunkCount = 0
+        private var chunkHoldSem: DispatchSemaphore?
+        private var firstChunkSent = false
+        private var seenRanges: [String] = []
+        private var requestCount = 0
+
+        var requests: Int { lock.withLock { requestCount } }
+        var ranges: [String] { lock.withLock { seenRanges } }
+        var sentFirstChunk: Bool { lock.withLock { firstChunkSent } }
+
+        init(payload: Data) {
+            self.payload = payload
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            precondition(fd >= 0)
+            var yes: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            precondition(bound == 0)
+            precondition(Darwin.listen(fd, 8) == 0)
+            var actual = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &actual) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.getsockname(fd, $0, &len)
+                }
+            }
+            self.port = UInt16(bigEndian: actual.sin_port)
+            self.listenFD = fd
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.acceptLoop() }
+        }
+
+        func holdAfterFirstBytes(_ bytes: Int) {
+            lock.withLock {
+                holdChunkCount = bytes
+                firstChunkSent = false
+                chunkHoldSem = DispatchSemaphore(value: 0)
+            }
+        }
+
+        func releaseHold() {
+            let sem: DispatchSemaphore? = lock.withLock {
+                let s = chunkHoldSem
+                chunkHoldSem = nil
+                holdChunkCount = 0
+                return s
+            }
+            sem?.signal()
+        }
+
+        func stop() {
+            lock.withLock { stopped = true }
+            releaseHold()
+            Darwin.shutdown(listenFD, SHUT_RDWR)
+            Darwin.close(listenFD)
+        }
+
+        private func acceptLoop() {
+            while true {
+                let client = Darwin.accept(listenFD, nil, nil)
+                if client < 0 {
+                    if lock.withLock({ stopped }) { return }
+                    continue
+                }
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    self?.handle(client)
+                }
+            }
+        }
+
+        private func handle(_ fd: Int32) {
+            defer { Darwin.close(fd) }
+            var noSigPipe: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            var buf = [UInt8](repeating: 0, count: 4096)
+            let n = Darwin.read(fd, &buf, buf.count)
+            guard n > 0 else { return }
+            let req = String(decoding: buf.prefix(n), as: UTF8.self)
+            var startOffset = 0
+            for line in req.split(separator: "\r\n") {
+                if line.lowercased().hasPrefix("range:") {
+                    let value = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                    lock.withLock { seenRanges.append(value) }
+                    if value.hasPrefix("bytes="), let dash = value.firstIndex(of: "-") {
+                        let startStr = value[value.index(value.startIndex, offsetBy: 6)..<dash]
+                        startOffset = Int(startStr) ?? 0
+                    }
+                }
+            }
+            let (holdBytes, sem) = lock.withLock { () -> (Int, DispatchSemaphore?) in
+                requestCount += 1
+                let h = holdChunkCount
+                let s = chunkHoldSem
+                holdChunkCount = 0
+                chunkHoldSem = nil
+                return (h, s)
+            }
+            let slice = payload.subdata(in: min(startOffset, payload.count)..<payload.count)
+            let header: String
+            if startOffset > 0 {
+                header = "HTTP/1.1 206 Partial Content\r\nContent-Length: \(slice.count)\r\nContent-Range: bytes \(startOffset)-\(payload.count - 1)/\(payload.count)\r\nConnection: close\r\n\r\n"
+            } else {
+                header = "HTTP/1.1 200 OK\r\nContent-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
+            }
+            let headerBytes = Array(header.utf8)
+            _ = headerBytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+            if holdBytes > 0, holdBytes < slice.count, let sem {
+                let first = slice.prefix(holdBytes)
+                _ = first.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+                lock.withLock { firstChunkSent = true }
+                _ = sem.wait(timeout: .now() + 5)
+                let rest = slice.dropFirst(holdBytes)
+                _ = rest.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+            } else {
+                _ = slice.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+            }
+        }
+    }
+
+    private final class ExpensiveRejectURLProtocol: URLProtocol {
+        static let lock = NSLock()
+        static var rejectWhenExpensiveDisallowed = false
+        static var observedAllowsExpensive: [Bool] = []
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canInit(with task: URLSessionTask) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            let shouldReject = Self.lock.withLock { Self.rejectWhenExpensiveDisallowed }
+            if shouldReject {
+                let err = URLError(.notConnectedToInternet, userInfo: [
+                    NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.expensive.rawValue
+                ])
+                client?.urlProtocol(self, didFailWithError: err)
+                return
+            }
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+        }
+        override func stopLoading() {}
+    }
+
+    private static func makeSyntheticObjectArchive(payloadSize: Int = 16384) -> (archive: Data, manifestSha256: String, archiveSha256: String, fileBytes: UInt64) {
+        var manifest = Data("{\"version\":1,\"pad\":\"".utf8)
+        // Deterministic pseudo-random base36 payload so gzip stays large (~24KB) for real partial-chunk 206 resume.
+        let alphabet = Array("0123456789abcdefghijklmnopqrstuvwxyz".utf8)
+        var state: UInt64 = 0x9E3779B97F4A7C15
+        var pad = [UInt8](repeating: 0, count: payloadSize)
+        for i in 0..<payloadSize {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            pad[i] = alphabet[Int((state >> 33) % UInt64(alphabet.count))]
+        }
+        manifest.append(contentsOf: pad)
+        manifest.append(Data("\"}\n".utf8))
+        let manifestSha = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
+
+        // Build 1-file USTAR tar stream.
+        var header = Data(count: 512)
+        let name = "manifest.json"
+        header.replaceSubrange(0..<name.utf8.count, with: Data(name.utf8))
+        header.replaceSubrange(100..<108, with: Data("0000644\0".utf8))
+        header.replaceSubrange(108..<116, with: Data("0000000\0".utf8))
+        header.replaceSubrange(116..<124, with: Data("0000000\0".utf8))
+        let sizeOctal = String(format: "%011o\0", manifest.count)
+        header.replaceSubrange(124..<136, with: Data(sizeOctal.utf8))
+        header.replaceSubrange(136..<148, with: Data("00000000000\0".utf8))
+        header.replaceSubrange(148..<156, with: Data(repeating: 0x20, count: 8))
+        header[156] = 0x30
+        header.replaceSubrange(257..<263, with: Data("ustar\0".utf8))
+        header.replaceSubrange(263..<265, with: Data("00".utf8))
+        let checksum = header.reduce(0) { $0 + Int($1) }
+        let chkStr = String(format: "%06o\0 ", checksum)
+        header.replaceSubrange(148..<156, with: Data(chkStr.utf8))
+
+        var tar = Data()
+        tar.append(header)
+        tar.append(manifest)
+        let rem = manifest.count % 512
+        if rem != 0 { tar.append(Data(count: 512 - rem)) }
+        tar.append(Data(count: 1024))
+
+        // Gzip compress via zlib (windowBits = 15 + 16).
+        var stream = z_stream()
+        precondition(deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK)
+        defer { deflateEnd(&stream) }
+        var out = Data(count: tar.count + 1024)
+        var produced = 0
+        tar.withUnsafeBytes { src in
+            out.withUnsafeMutableBytes { dst in
+                stream.next_in = UnsafeMutablePointer(mutating: src.bindMemory(to: Bytef.self).baseAddress!)
+                stream.avail_in = uInt(tar.count)
+                stream.next_out = dst.bindMemory(to: Bytef.self).baseAddress!
+                stream.avail_out = uInt(dst.count)
+                let rc = deflate(&stream, Z_FINISH)
+                precondition(rc == Z_STREAM_END)
+                produced = Int(stream.total_out)
+            }
+        }
+        let gz = out.prefix(produced)
+        let gzSha = SHA256.hash(data: gz).map { String(format: "%02x", $0) }.joined()
+        return (Data(gz), manifestSha, gzSha, UInt64(manifest.count))
+    }
+
+    private static func testDownloadBackgroundMeteredAndInstallLifecycle() {
+        let built = makeSyntheticObjectArchive(payloadSize: 32768)
+        let server = SlowLoopbackArchiveServer(payload: built.archive)
+        defer { server.stop() }
+
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("obj-dl-\(UUID().uuidString)", isDirectory: true)
-        let manifest = Data("{\"version\":1}\n".utf8)
-        let manifestHex = "7b809702ab6e3f5206b5c1c9716b5145a55c78a7f144b9a8414585c00201f98e"
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
         let desc = AIModelPackageDescriptor(
             platform: "object-mask-coreml",
-            url: "http://127.0.0.1:9/unreachable.tar.gz",
+            url: "http://127.0.0.1:\(server.port)/m.tar.gz",
             archiveName: "m.tar.gz",
-            archiveSha256: manifestHex,
-            archiveBytes: 1024,
-            manifestSha256: manifestHex,
-            unpackedBytes: UInt64(manifest.count),
-            entries: [AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifest.count), sha256: manifestHex)]
+            archiveSha256: built.archiveSha256,
+            archiveBytes: UInt64(built.archive.count),
+            manifestSha256: built.manifestSha256,
+            unpackedBytes: built.fileBytes,
+            entries: [AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: built.fileBytes, sha256: built.manifestSha256)]
         )
-        let store = AIModelPackageStore(storageRoot: tempDir, descriptor: desc, allowLoopbackHTTP: true, resumePartialDownloads: true)
-        let pkg = ObjectMaskModelPackage(manager: AIModelPackageManager(store: store, isRuntimeSupported: { true }))
-        let (dlCoord, dlBackend, dlCore) = session()
-        defer { _ = (dlBackend, dlCore) }
-        dlCore.failure = .modelMissing
-        dlCoord.configureObjectSelectForTesting(package: { pkg }, core: { _ in dlCore })
-        dlCoord.selectObject()
-        wait("missing model prompt") { dlCoord.objectSelect.hint == .modelMissing }
 
-        // Metered network requires two taps before starting download.
-        dlCoord.downloadObjectSelectModel(isExpensiveNetwork: true)
-        check(dlCoord.objectSelect.meteredNetworkPromptPending && !dlCoord.objectSelect.downloadRequestedByUser,
+        final class SessionFlagRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var flags: [Bool] = []
+            var blockWhenDisallowed = false
+            func record(_ flag: Bool) -> Bool {
+                lock.withLock {
+                    flags.append(flag)
+                    return blockWhenDisallowed && !flag
+                }
+            }
+            func setBlock(_ value: Bool) { lock.withLock { blockWhenDisallowed = value } }
+            var snapshot: [Bool] { lock.withLock { flags } }
+        }
+
+        // 1. Slow loopback server: Wi-Fi start sets allowsExpensiveNetworkAccess = false; VERY QUICK .background -> .active
+        // (zero settle delay, B13) cancels, resumes from partial file (Range 206), finishes installation, and tool leaves .modelMissing -> .draw!
+        let store1 = AIModelPackageStore(storageRoot: tempDir.appendingPathComponent("s1", isDirectory: true), descriptor: desc, allowLoopbackHTTP: true, resumePartialDownloads: true, diskSpaceMarginBytes: 1024)
+        let rec1 = SessionFlagRecorder()
+        store1.configureDownloadSession = { cfg in _ = rec1.record(cfg.allowsExpensiveNetworkAccess) }
+        let mgr1 = AIModelPackageManager(store: store1, isRuntimeSupported: { true })
+        let pkg1 = ObjectMaskModelPackage(manager: mgr1)
+        let (coord1, backend1, core1) = session()
+        defer { _ = (backend1, core1) }
+        core1.directory = {
+            guard let dir = store1.installedPackageURL() else { throw ObjectMaskFailure.modelMissing }
+            return dir
+        }
+        coord1.configureObjectSelectForTesting(package: { pkg1 }, core: { _ in core1 })
+        coord1.selectObject()
+        wait("loopback modelMissing") { coord1.objectSelect.hint == .modelMissing }
+
+        server.holdAfterFirstBytes(max(1024, built.archive.count / 3))
+        coord1.downloadObjectSelectModel(isExpensiveNetwork: false)
+        wait("first chunk written to disk over slow loopback") {
+            if case .downloading(let done, _) = mgr1.state { return server.sentFirstChunk && done > 0 }
+            return false
+        }
+        check(rec1.snapshot == [false],
+              "B6: Wi-Fi download sets allowsExpensiveNetworkAccess = false on URLSessionConfiguration")
+
+        // B13: immediate .background followed immediately by .active with NO 0.1s sleep!
+        coord1.handleScenePhaseChange(.background)
+        coord1.handleScenePhaseChange(.active)
+        server.releaseHold()
+        wait("B13: quick background->active resumes partial download and completes install", timeout: 8) {
+            mgr1.state.isInstalled && coord1.objectSelect.hint == .draw
+        }
+        check(server.requests >= 2 && server.ranges.contains(where: { $0.hasPrefix("bytes=") }),
+              "background pause kept partial file and resumed with HTTP Range 206 (\(server.ranges))")
+
+        // Deleting installed model while tool is open closes the tool!
+        try? store1.removeInstalledPackages()
+        mgr1.refresh()
+        wait("deleting model closes open Select Object tool") { !coord1.objectSelect.state.isOpen }
+
+        // 2. B6: Download started on Wi-Fi, then network becomes expensive -> URLSession stops with .expensiveNetworkUnavailable,
+        // keeps partial file, sets meteredNetworkPromptPending = true; next tap allows expensive & installs from partial file!
+        let store2 = AIModelPackageStore(storageRoot: tempDir.appendingPathComponent("s2", isDirectory: true), descriptor: desc, allowLoopbackHTTP: true, resumePartialDownloads: true, diskSpaceMarginBytes: 1024)
+        let rec2 = SessionFlagRecorder()
+        store2.configureDownloadSession = { cfg in
+            if rec2.record(cfg.allowsExpensiveNetworkAccess) {
+                ExpensiveRejectURLProtocol.lock.withLock { ExpensiveRejectURLProtocol.rejectWhenExpensiveDisallowed = true }
+                cfg.protocolClasses = [ExpensiveRejectURLProtocol.self]
+            }
+        }
+        let mgr2 = AIModelPackageManager(store: store2, isRuntimeSupported: { true })
+        let pkg2 = ObjectMaskModelPackage(manager: mgr2)
+        let (coord2, backend2, core2) = session()
+        defer { _ = (backend2, core2) }
+        core2.directory = {
+            guard let dir = store2.installedPackageURL() else { throw ObjectMaskFailure.modelMissing }
+            return dir
+        }
+        coord2.configureObjectSelectForTesting(package: { pkg2 }, core: { _ in core2 })
+        coord2.selectObject()
+        wait("B6 modelMissing") { coord2.objectSelect.hint == .modelMissing }
+
+        server.holdAfterFirstBytes(max(1024, built.archive.count / 3))
+        coord2.downloadObjectSelectModel(isExpensiveNetwork: false)
+        wait("B6 Wi-Fi partial chunk written to disk") {
+            if case .downloading(let done, _) = mgr2.state { return server.sentFirstChunk && done > 0 }
+            return false
+        }
+        coord2.handleScenePhaseChange(.background)
+        server.releaseHold()
+        wait("B6 manager stopped in background") { !mgr2.state.isBusy }
+
+        // Now simulate returning to .active on cellular/expensive network: allowsExpensiveNetworkAccess is still false!
+        rec2.setBlock(true)
+        coord2.handleScenePhaseChange(.active)
+        wait("B6 returning on expensive network stops with expensiveNetworkUnavailable and sets meteredNetworkPromptPending") {
+            if case .failed(.expensiveNetworkUnavailable, _, _) = mgr2.state {
+                return coord2.objectSelect.meteredNetworkPromptPending && !mgr2.state.isBusy
+            }
+            return false
+        }
+        // Partial file must still exist on disk!
+        let partialPath = tempDir.appendingPathComponent("s2/partial-\(built.archiveSha256)")
+        check(FileManager.default.fileExists(atPath: partialPath.path),
+              "B6: stopping for expensive network keeps partial download file")
+
+        // Next tap on 下载模型 agrees to metered network (allowsExpensiveNetworkAccess = true) and finishes from partial file!
+        let rangesBeforeAgree = server.ranges.count
+        coord2.downloadObjectSelectModel(isExpensiveNetwork: true)
+        wait("B6 second tap resumes from partial file with allowsExpensiveNetworkAccess = true and installs", timeout: 8) {
+            mgr2.state.isInstalled && coord2.objectSelect.hint == .draw
+        }
+        check(rec2.snapshot == [false, false, true],
+              "B6: URLSession allowsExpensiveNetworkAccess was [false (Wi-Fi), false (active on cellular), true (after tap)]")
+        check(server.ranges.count > rangesBeforeAgree,
+              "B6: resumed download after metered confirmation sent HTTP Range from partial file")
+
+        // 3. Explicit Cancel stops running download and prevents auto-resume on subsequent .background -> .active.
+        let store3 = AIModelPackageStore(storageRoot: tempDir.appendingPathComponent("s3", isDirectory: true), descriptor: desc, allowLoopbackHTTP: true, resumePartialDownloads: true, diskSpaceMarginBytes: 1024)
+        let mgr3 = AIModelPackageManager(store: store3, isRuntimeSupported: { true })
+        let pkg3 = ObjectMaskModelPackage(manager: mgr3)
+        let (coord3, backend3, core3) = session()
+        defer { _ = (backend3, core3) }
+        core3.failure = .modelMissing
+        coord3.configureObjectSelectForTesting(package: { pkg3 }, core: { _ in core3 })
+        coord3.selectObject()
+        wait("cancel test modelMissing") { coord3.objectSelect.hint == .modelMissing }
+        // First tap on metered asks; second tap downloads.
+        coord3.downloadObjectSelectModel(isExpensiveNetwork: true)
+        check(coord3.objectSelect.meteredNetworkPromptPending && !mgr3.state.isBusy,
               "first tap on expensive network shows metered notice without downloading")
-        dlCoord.downloadObjectSelectModel(isExpensiveNetwork: true)
-        check(!dlCoord.objectSelect.meteredNetworkPromptPending && dlCoord.objectSelect.downloadRequestedByUser,
-              "second tap on expensive network starts download")
-
-        dlCoord.handleScenePhaseChange(.background)
-        check(dlCoord.objectSelect.resumeDownloadOnActive, "background marks active download for auto-resume")
-        settle(0.1)
-        dlCoord.handleScenePhaseChange(.active)
-        check(!dlCoord.objectSelect.resumeDownloadOnActive && dlCoord.objectSelect.downloadRequestedByUser,
-              "returning to .active resumes interrupted download automatically")
-
-        // User cancel prevents auto-resume on next .background -> .active.
-        dlCoord.cancelObjectSelect()
-        check(!dlCoord.objectSelect.downloadRequestedByUser, "user cancel clears auto-resume flag")
-        try? FileManager.default.removeItem(at: tempDir)
+        server.holdAfterFirstBytes(max(64, built.archive.count / 3))
+        coord3.downloadObjectSelectModel(isExpensiveNetwork: true)
+        wait("cancel test downloading") { server.sentFirstChunk && mgr3.state.isBusy }
+        coord3.cancelObjectSelect()
+        server.releaseHold()
+        wait("cancel stops manager cleanly") { !mgr3.state.isBusy && !coord3.objectSelect.downloadRequestedByUser }
+        let reqsAfterCancel = server.requests
+        coord3.handleScenePhaseChange(.background)
+        coord3.handleScenePhaseChange(.active)
+        settle(0.15)
+        check(!mgr3.state.isBusy && server.requests == reqsAfterCancel,
+              "explicit user Cancel stops download and never auto-resumes on background->active")
     }
 
     // MARK: - 7. Memory warning re-requests 2048/1024 area; no room at Done keeps tool and selection

@@ -36,7 +36,7 @@ extension AIModelPackageStore {
         if error is CancellationError { return true }
         guard let pkgError = error as? AIModelPackageError else { return false }
         switch pkgError {
-        case .cancelled, .networkUnavailable, .networkTimeout, .httpStatus, .networkError:
+        case .cancelled, .networkUnavailable, .expensiveNetworkUnavailable, .networkTimeout, .httpStatus, .networkError:
             return true
         default:
             return false
@@ -78,6 +78,7 @@ extension AIModelPackageStore {
         expectedBytes: UInt64,
         resume: Bool = false,
         initialBytes: UInt64 = 0,
+        allowsExpensiveNetworkAccess: Bool = true,
         cancellation: AIModelInstallCancellation,
         onBytesWritten: @escaping @Sendable (UInt64) -> Void
     ) async throws {
@@ -94,8 +95,10 @@ extension AIModelPackageStore {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
         config.waitsForConnectivity = false
+        config.allowsExpensiveNetworkAccess = allowsExpensiveNetworkAccess
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
+        configureDownloadSession?(config)
 
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1

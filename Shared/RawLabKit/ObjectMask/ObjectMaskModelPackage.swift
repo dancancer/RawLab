@@ -100,6 +100,8 @@ public extension AIModelPackageError {
         switch self {
         case .networkUnavailable:
             return L10n.text("无法连接网络，请检查网络后重试。")
+        case .expensiveNetworkUnavailable:
+            return L10n.text("当前网络可能按流量计费。")
         case .networkTimeout:
             return L10n.text("下载超时，请检查网络后重试。")
         case .httpNotFound:

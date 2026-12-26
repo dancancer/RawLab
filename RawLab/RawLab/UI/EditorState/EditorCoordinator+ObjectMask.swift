@@ -27,6 +27,7 @@ final class ObjectSelectTool {
 
     @ObservationIgnored var defaults: UserDefaults = .standard
     @ObservationIgnored var downloadRequestedByUser = false
+    @ObservationIgnored var meteredDownloadAllowed = false
     @ObservationIgnored var isInBackground = false
     @ObservationIgnored var resumeDownloadOnActive = false
     @ObservationIgnored var isCommittingLayer = false
@@ -82,6 +83,7 @@ final class ObjectSelectTool {
         modelState = .unavailable
         meteredNetworkPromptPending = false
         downloadRequestedByUser = false
+        meteredDownloadAllowed = false
         isInBackground = false
         resumeDownloadOnActive = false
         isCommittingLayer = false
@@ -121,8 +123,12 @@ extension EditorCoordinator {
         guard canSelectObject else { return }
         maskRangeEyedropperActive = false
         maskRangeSampleNotice = nil
-        objectSelect.meteredNetworkPromptPending = false
         followObjectMaskModel()
+        if case .failed(.expensiveNetworkUnavailable, _, _) = objectSelect.modelState {
+            objectSelect.meteredNetworkPromptPending = true
+        } else {
+            objectSelect.meteredNetworkPromptPending = false
+        }
         objectSelect.resetPanTip()
         let photo = objectMaskPhoto
         let hasRoom = workingSettings.localMaskSettings.hasRoomForObjectMask
@@ -140,6 +146,7 @@ extension EditorCoordinator {
             return
         }
         objectSelect.meteredNetworkPromptPending = false
+        objectSelect.meteredDownloadAllowed = false
         objectSelect.downloadRequestedByUser = false
         objectSelect.resumeDownloadOnActive = false
         if objectSelect.state.isOpen, objectSelect.modelState.isBusy {
@@ -166,14 +173,19 @@ extension EditorCoordinator {
 
     func downloadObjectSelectModel(isExpensiveNetwork: Bool = false) {
         guard !objectSelect.modelState.isBusy else { return }
-        if isExpensiveNetwork && !objectSelect.meteredNetworkPromptPending {
+        if isExpensiveNetwork && !objectSelect.meteredNetworkPromptPending && !objectSelect.meteredDownloadAllowed {
             objectSelect.meteredNetworkPromptPending = true
             return
+        }
+        if isExpensiveNetwork || objectSelect.meteredNetworkPromptPending {
+            objectSelect.meteredDownloadAllowed = true
         }
         objectSelect.meteredNetworkPromptPending = false
         objectSelect.downloadRequestedByUser = true
         objectSelect.resumeDownloadOnActive = false
-        resolveObjectSelectPackage()?.manager.startDownload()
+        resolveObjectSelectPackage()?.manager.startDownload(
+            allowsExpensiveNetworkAccess: objectSelect.meteredDownloadAllowed
+        )
     }
 
     /// 每次照片设置变化后同步检查镜头标记、X3F 模式、HDR 与几何变化（C3）。
@@ -200,7 +212,7 @@ extension EditorCoordinator {
         if tool.modelState.isBusy {
             tool.resumeDownloadOnActive = tool.downloadRequestedByUser
             resolveObjectSelectPackage()?.manager.cancelDownload()
-        } else if tool.downloadRequestedByUser && !tool.modelState.isInstalled {
+        } else if tool.downloadRequestedByUser && !tool.modelState.isInstalled && !tool.meteredNetworkPromptPending {
             tool.resumeDownloadOnActive = true
         }
         if tool.state.isOpen {
@@ -210,16 +222,22 @@ extension EditorCoordinator {
         }
     }
 
-    /// 回到 `.active` 时恢复会话，并在用户未取消的前提下自动接续未完成的模型下载。
+    /// 回到 `.active` 时恢复会话，并在用户未取消的前提下按先前计费授权自动接续未完成的模型下载。
     func resumeObjectSelectFromBackground() {
         let tool = objectSelect
         guard tool.isInBackground else { return }
         tool.isInBackground = false
         if (tool.resumeDownloadOnActive || tool.downloadRequestedByUser),
            !tool.modelState.isInstalled,
-           !tool.modelState.isBusy {
-            tool.resumeDownloadOnActive = false
-            resolveObjectSelectPackage()?.manager.startDownload()
+           !tool.meteredNetworkPromptPending {
+            if !tool.modelState.isBusy {
+                tool.resumeDownloadOnActive = false
+                resolveObjectSelectPackage()?.manager.startDownload(
+                    allowsExpensiveNetworkAccess: tool.meteredDownloadAllowed
+                )
+            } else {
+                tool.resumeDownloadOnActive = true
+            }
         }
         changeObjectSelect { $0.resume() }
     }
@@ -251,7 +269,9 @@ extension EditorCoordinator {
         if !state.isOpen {
             tool.drag = nil
             tool.fingerDown = false
-            tool.meteredNetworkPromptPending = false
+            if openChanged {
+                tool.meteredNetworkPromptPending = false
+            }
         }
         if !tool.isCommittingLayer, selectionChanged || openChanged {
             refreshObjectOverlay()
@@ -413,9 +433,32 @@ extension EditorCoordinator {
             if state.isInstalled {
                 self.objectSelect.downloadRequestedByUser = false
                 self.objectSelect.resumeDownloadOnActive = false
+                self.objectSelect.meteredDownloadAllowed = false
+                self.objectSelect.meteredNetworkPromptPending = false
+            } else if case .failed(.expensiveNetworkUnavailable, _, _) = state {
+                self.objectSelect.meteredNetworkPromptPending = true
+                self.objectSelect.resumeDownloadOnActive = false
             } else if case .failed(let err, _, _) = state, !self.objectSelect.isInBackground {
                 if !AIModelPackageStore.canResume(error: err) {
                     self.objectSelect.downloadRequestedByUser = false
+                    self.objectSelect.resumeDownloadOnActive = false
+                }
+            }
+            if !state.isBusy, !state.isInstalled,
+               self.objectSelect.resumeDownloadOnActive,
+               !self.objectSelect.isInBackground,
+               !self.objectSelect.meteredNetworkPromptPending {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          self.objectSelect.resumeDownloadOnActive,
+                          !self.objectSelect.isInBackground,
+                          !self.objectSelect.meteredNetworkPromptPending,
+                          !self.objectSelect.modelState.isBusy,
+                          !self.objectSelect.modelState.isInstalled else { return }
+                    self.objectSelect.resumeDownloadOnActive = false
+                    self.resolveObjectSelectPackage()?.manager.startDownload(
+                        allowsExpensiveNetworkAccess: self.objectSelect.meteredDownloadAllowed
+                    )
                 }
             }
             guard wasInstalled != state.isInstalled else { return }
@@ -438,7 +481,7 @@ extension EditorCoordinator {
 private extension AIModelPackageStore {
     static func canResume(error: AIModelPackageError) -> Bool {
         switch error {
-        case .cancelled, .networkUnavailable, .networkTimeout, .httpStatus, .networkError:
+        case .cancelled, .networkUnavailable, .expensiveNetworkUnavailable, .networkTimeout, .httpStatus, .networkError:
             return true
         default:
             return false

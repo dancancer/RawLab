@@ -258,6 +258,7 @@ public enum AIModelPackageError: Error, Equatable, Sendable, LocalizedError {
     case invalidCatalog(String)
     case insecureURL
     case networkUnavailable
+    case expensiveNetworkUnavailable
     case networkTimeout
     case httpNotFound
     case httpStatus(Int)
@@ -276,6 +277,8 @@ public enum AIModelPackageError: Error, Equatable, Sendable, LocalizedError {
         switch self {
         case .networkUnavailable:
             return "Network unavailable"
+        case .expensiveNetworkUnavailable:
+            return "Expensive network requires confirmation"
         case .networkTimeout:
             return "Download timed out"
         case .httpNotFound:
@@ -498,6 +501,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
     public let diskSpaceMarginBytes: UInt64
     public let resumePartialDownloads: Bool
     public let excludeFromBackup: Bool
+    public var configureDownloadSession: (@Sendable (URLSessionConfiguration) -> Void)?
     let allowLoopbackHTTP: Bool
     private let hasCustomAvailableSpaceProvider: Bool
     private let hasCustomRemoveItemHandler: Bool
@@ -612,6 +616,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
     @discardableResult
     public func downloadAndInstall(
         cancellation: AIModelInstallCancellation = AIModelInstallCancellation(),
+        allowsExpensiveNetworkAccess: Bool = true,
         onProgress: @escaping @Sendable (InstallPhase) -> Void = { _ in }
     ) async throws -> URL {
         guard let descriptor else {
@@ -664,6 +669,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
                     expectedBytes: descriptor.archiveBytes,
                     resume: resumePartialDownloads,
                     initialBytes: initialBytes,
+                    allowsExpensiveNetworkAccess: allowsExpensiveNetworkAccess,
                     cancellation: cancellation
                 ) { completed in
                     onProgress(.downloading(completedBytes: completed, totalBytes: descriptor.archiveBytes))
@@ -1310,6 +1316,9 @@ final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchec
     }
 
     private static func mapURLError(_ error: Error) -> AIModelPackageError {
+        if let urlError = error as? URLError, urlError.networkUnavailableReason == .expensive {
+            return .expensiveNetworkUnavailable
+        }
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else {
             return .networkError(error.localizedDescription)
@@ -1397,7 +1406,7 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
     }
 
     /// 仅由用户显式点击“下载模型”或“重试”触发。
-    public func startDownload() {
+    public func startDownload(allowsExpensiveNetworkAccess: Bool = true) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !state.isBusy, !state.isInstalled, isRuntimeSupported(), let descriptor = store.descriptor else { return }
         guard isHardwareAvailable() else {
@@ -1412,7 +1421,10 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
         activeTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             do {
-                let destination = try await self.store.downloadAndInstall(cancellation: cancellation) { [weak self] phase in
+                let destination = try await self.store.downloadAndInstall(
+                    cancellation: cancellation,
+                    allowsExpensiveNetworkAccess: allowsExpensiveNetworkAccess
+                ) { [weak self] phase in
                     DispatchQueue.main.async {
                         guard let self, self.activeCancellation === cancellation, !cancellation.isCancelled else { return }
                         switch phase {
