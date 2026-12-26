@@ -206,41 +206,12 @@ ObjectNetworks objectNetworks(const std::string& device) {
                         AIExecution{chosen ? &*chosen : nullptr, nullptr});
                 },
                 [](OnnxGraph& graph, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
-                    SubjectRun result;
-                    bool stopped = false;
-                    try {
-                        fill(graph.inputSlotData(0, 0));
-                        if (stop && stop()) {
-                            result.status = SubjectRunStatus::Stopped;
-                            result.message = "Stopped before running the fine edge model";
-                            return result;
-                        }
-                        StopWatch watch([&graph] { graph.terminate(); }, stop);
-                        try {
-                            const float* output = graph.runSlot(0);
-                            stopped = watch.finish();
-                            if (stopped || (stop && stop())) {
-                                result.status = SubjectRunStatus::Stopped;
-                                result.message = "Stopped during fine edge model run";
-                                return result;
-                            }
-                            result.mask.assign(output, output + graph.outputElementCount());
-                            result.status = SubjectRunStatus::Ok;
-                        } catch (...) {
-                            stopped = watch.finish();
-                            throw;
-                        }
-                    } catch (const std::bad_alloc&) {
-                        result.status = SubjectRunStatus::OutOfMemory;
-                        result.message = "Out of memory";
-                    } catch (const ModelContractError& error) {
-                        result.status = SubjectRunStatus::BadModel;
-                        result.message = error.what();
-                    } catch (const std::exception& error) {
-                        result.status = stopped ? SubjectRunStatus::Stopped : classifySubjectError(error.what());
-                        result.message = error.what();
-                    }
-                    return result;
+                    fill(graph.inputSlotData(0, 0));
+                    if (stop && stop()) return SubjectRun{SubjectRunStatus::Stopped, {}, "Stopped before running the fine edge model"};
+                    StopWatch watch([&graph] { graph.terminate(); }, stop);
+                    const float* output = graph.runSlot(0);
+                    if (watch.finish()) return SubjectRun{SubjectRunStatus::Stopped, {}, "Stopped during fine edge model run"};
+                    return SubjectRun{SubjectRunStatus::Ok, {output, output + graph.outputElementCount()}, {}};
                 },
                 classifySubjectError);
         };

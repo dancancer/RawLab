@@ -82,7 +82,7 @@ struct FineNetworkKey {
 // 单一所有者，持有至多一个精细边缘网络实例：键变化先放旧再装新；失败、异常或跑到一半取消一律立即丢弃；
 // release() / 析构 / requestGpuMemoryYield() 可安全释放空闲实例。
 template <typename Graph>
-class FineNetworkCache : public std::enable_shared_from_this<FineNetworkCache<Graph>> {
+class FineNetworkCache {
 public:
     static std::shared_ptr<FineNetworkCache> create() {
         auto cache = std::shared_ptr<FineNetworkCache>(new FineNetworkCache());

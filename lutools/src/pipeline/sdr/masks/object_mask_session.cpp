@@ -210,10 +210,7 @@ ObjectRun Session::encode(const Crop& crop, Stop& stop, ai::ObjectFeatures& feat
     for (const bool saving : {false, true}) {
         const uint64_t needed = saving ? runtime_.savingEncodeBytes : runtime_.encodeBytes;
         if (saving && needed == 0u) break;
-        if (!enoughFor(needed)) {
-            releaseFineModel();
-            (void)requestGpuMemoryYield();
-        }
+        if (!enoughFor(needed)) (void)requestGpuMemoryYield();
         if (!enoughFor(needed)) continue;
         run = stop.settled(runtime_.networks.encode(
             model_.encoder, saving, [&](float* input) { subject::fillNetworkInput(picture_, crop, kNetworkSize, input); }, stop.check(), features));
