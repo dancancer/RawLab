@@ -304,6 +304,8 @@ struct ViewingRenderTests {
         check(recordedEvents == ["begin", "end"],
               "normal drag after .began does not duplicate begin on .ended")
 
+        ObjectSelectTouchChecks.run(viewportImage: viewportImage)
+
         print("PASS: M4 gesture arbitrator, quick-tap coalescing, >=24pt handle hits, stroke decimation, async overlay, Stage-4 sampler & memory warning cleanup")
         let buffer = try model.processor.loadRasterBuffer(url: url).buffer
         model.sourceFile = .externallyManaged(url)

@@ -212,7 +212,11 @@ extension PhotoCanvasView {
                 let beginNorm = MaskCanvasGeometry.viewPointToOutputNorm(beginPoint, imageRect: imageRect) ?? outNorm
                 maskToolInput.begin(beginPoint, beginNorm, imageRect)
             }
-            maskToolInput.end(maskToolRecognizer.point, outNorm, imageRect)
+            if let endWithMovement = maskToolInput.endWithMovement {
+                endWithMovement(maskToolRecognizer.point, outNorm, imageRect, maskToolRecognizer.didMovePastSlop)
+            } else {
+                maskToolInput.end(maskToolRecognizer.point, outNorm, imageRect)
+            }
         case .cancelled, .failed:
             _ = maskToolRecognizer.consumePendingBeginPoint()
             maskToolInput.cancel()

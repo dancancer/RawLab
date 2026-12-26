@@ -196,6 +196,7 @@ final class PhotoCanvasView: UIView {
         divider.onChange = { [weak self] value in
             guard let self, self.state.enabled, self.state.preferredMode == .wipe else { return }
             self.cancelTargetInput()
+            self.cancelMaskToolInput()
             self.state.setSplit(value)
             self.divider.position = self.state.split
             self.result.wipePosition = self.state.split
@@ -205,6 +206,7 @@ final class PhotoCanvasView: UIView {
         let handleScrollViewport: (PhotoScrollView, PhotoViewport, Bool) -> Void = { [weak self] scroll, value, commitToSwiftUI in
             guard let self, !self.syncingViewport else { return }
             self.cancelTargetInput()
+            self.cancelMaskToolInput()
             self.viewport = value
             self.needsViewportApply = false
             self.syncingViewport = true
@@ -217,7 +219,10 @@ final class PhotoCanvasView: UIView {
             }
         }
         for scroll in [result, reference] {
-            scroll.onGestureCancel = { [weak self] in self?.cancelTargetInput() }
+            scroll.onGestureCancel = { [weak self] in
+                self?.cancelTargetInput()
+                self?.cancelMaskToolInput()
+            }
             scroll.onInteractiveViewportSync = { [weak scroll] value in
                 guard let scroll else { return }
                 handleScrollViewport(scroll, value, false)
@@ -446,6 +451,8 @@ final class PhotoCanvasView: UIView {
         self.maskToolInput = interactionEnabled && !isDraft ? maskToolInput : nil
         self.maskRenderState = maskRenderState
         self.localMaskOverlayImage = ctx.displayState.holdingBefore ? nil : localMaskOverlayImage
+        maskToolRecognizer.touchSlop = self.maskToolInput?.touchSlop ?? 5.0
+        maskToolRecognizer.allowsHoldCommit = self.maskToolInput?.allowsHoldCommit ?? true
         maskToolRecognizer.isEnabled = self.maskToolInput != nil
         self.inspectionOverlay = ctx.activeOverlay
         self.inspectionProbeEnabled = inspectionProbeEnabled && interactionEnabled && !isDraft

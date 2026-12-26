@@ -158,6 +158,7 @@ rawlab_ios_processor_export_sources() {
                 "$ROOT/RawLab/RawLab/UI/Preview/PhotoHSLTargetInput.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/MaskAndSpotCanvasSupport.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/MaskCanvasOverlayView.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/ObjectSelectCanvas.swift"
             )
             ;;
         *)

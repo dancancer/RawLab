@@ -8,8 +8,18 @@ import UIKit
 
 final class PhotoMaskToolRecognizer: UIGestureRecognizer {
     var canBegin: ((CGPoint) -> Bool)?
+    var touchSlop: CGFloat = 5.0 {
+        didSet {
+            if case .idle = arbitrator.phase {
+                arbitrator.touchSlop = touchSlop
+            }
+        }
+    }
+    var allowsHoldCommit = true
     private(set) var point = CGPoint.zero
     private(set) var pendingBeginPoint: CGPoint?
+    private(set) var didMovePastSlop = false
+    private(set) var lastAppliedState: UIGestureRecognizer.State = .possible
     private var recognizerBegan = false
     private var arbitrator = MaskGestureArbitrator(touchSlop: 5.0)
     private var commitTimer: DispatchWorkItem?
@@ -41,9 +51,11 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
         let loc = touch.location(in: view)
         point = loc
         trackedTouch = touch
+        didMovePastSlop = false
+        arbitrator.touchSlop = touchSlop
         let action = arbitrator.touchesBegan(activeTouchCount: 1, point: loc, canBegin: canBegin?(loc) == true)
         apply(action)
-        if case .tentative = arbitrator.phase {
+        if allowsHoldCommit, case .tentative = arbitrator.phase {
             cancelCommitTimer()
             let timer = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -67,6 +79,7 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
         point = loc
         let action = arbitrator.touchesMoved(activeTouchCount: 1, point: loc)
         if case .begin = action {
+            didMovePastSlop = true
             cancelCommitTimer()
         }
         apply(action)
@@ -90,6 +103,7 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
             pendingBeginPoint = start
             recognizerBegan = false
             point = end
+            lastAppliedState = .ended
             state = .ended
             return
         }
@@ -108,8 +122,10 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
         cancelCommitTimer()
         trackedTouch = nil
         pendingBeginPoint = nil
+        didMovePastSlop = false
+        lastAppliedState = .possible
         recognizerBegan = false
-        arbitrator = MaskGestureArbitrator(touchSlop: 5.0)
+        arbitrator = MaskGestureArbitrator(touchSlop: touchSlop)
         super.reset()
     }
 
@@ -124,30 +140,37 @@ final class PhotoMaskToolRecognizer: UIGestureRecognizer {
             point = pt
             pendingBeginPoint = pt
             recognizerBegan = true
+            lastAppliedState = .began
             state = .began
         case .move(let pt):
             point = pt
             if recognizerBegan {
+                lastAppliedState = .changed
                 state = .changed
             }
         case .end(let pt):
             point = pt
             if recognizerBegan {
                 recognizerBegan = false
+                lastAppliedState = .ended
                 state = .ended
             } else {
+                lastAppliedState = .failed
                 state = .failed
             }
         case .cancel:
             if recognizerBegan {
                 recognizerBegan = false
+                lastAppliedState = .cancelled
                 state = .cancelled
             } else {
+                lastAppliedState = .failed
                 state = .failed
             }
         case .fail:
             recognizerBegan = false
             pendingBeginPoint = nil
+            lastAppliedState = .failed
             state = .failed
         }
     }
@@ -165,14 +188,29 @@ final class MaskOverlayCanvasView: UIView {
             geometry: renderState.geometry
         )
 
+        if renderState.isObjectSelectOpen {
+            ObjectSelectCanvas.drawOverlay(
+                in: ctx,
+                imageRect: imageRect,
+                sourceSize: srcSize,
+                geometry: renderState.geometry,
+                prompt: renderState.objectPrompt,
+                drag: renderState.objectDrag
+            )
+            return
+        }
+
+        #if !RAWLAB_INSPECTION_NATIVE_ONLY
         if renderState.isLocalMasksActive {
             drawLocalMaskHandles(in: ctx, srcSize: srcSize)
         }
         if renderState.isSpotHealActive {
             drawSpotHealMarkers(in: ctx, srcSize: srcSize)
         }
+        #endif
     }
 
+    #if !RAWLAB_INSPECTION_NATIVE_ONLY
     private func drawLocalMaskHandles(in ctx: CGContext, srcSize: CGSize) {
         guard let layerID = renderState.selectedMaskLayerID,
               let layer = renderState.localMasks.layers.first(where: { $0.id == layerID }),
@@ -420,4 +458,5 @@ final class MaskOverlayCanvasView: UIView {
         ctx.strokeEllipse(in: dotRect)
         ctx.restoreGState()
     }
+    #endif
 }

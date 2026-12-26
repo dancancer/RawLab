@@ -456,6 +456,10 @@ struct ViewingCanvasTests {
         focusCanvas.layoutIfNeeded()
         check(focusOverlay.isHidden, "Full-wipe reference coverage hides AF overlay completely")
 
+        MainActor.assumeIsolated {
+            ObjectSelectTouchChecks.run(viewportImage: base1280)
+        }
+
         exit(failures == 0 ? 0 : 1)
     }
 }

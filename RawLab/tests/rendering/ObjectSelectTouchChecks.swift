@@ -1,0 +1,403 @@
+import CoreGraphics
+import Foundation
+import RawLabKit
+#if RAWLAB_INSPECTION_NATIVE_ONLY
+import RawLabInspectionNative
+#else
+import RawLabNative
+#endif
+import UIKit
+
+@MainActor
+enum ObjectSelectTouchChecks {
+    private static func check(_ condition: Bool, _ message: String = "contract", line: Int = #line) {
+        if !condition {
+            print("FAIL line \(line): \(message)")
+            exit(1)
+        }
+    }
+    private final class Touch: UITouch {
+        var fixedLocation: CGPoint
+        var currentPhase: UITouch.Phase
+        init(location: CGPoint, phase: UITouch.Phase = .began) {
+            self.fixedLocation = location
+            self.currentPhase = phase
+            super.init()
+        }
+        override var phase: UITouch.Phase { currentPhase }
+        override func location(in view: UIView?) -> CGPoint { fixedLocation }
+    }
+
+    private final class Event: UIEvent {
+        let syntheticTouches: Set<UITouch>
+        init(touches: Set<UITouch>) {
+            self.syntheticTouches = touches
+            super.init()
+        }
+        override var allTouches: Set<UITouch>? { syntheticTouches }
+    }
+
+    private final class Harness {
+        var state = ObjectSelectState()
+        var drag: ObjectSelectCanvas.Drag?
+        var geometry = GeometrySettings()
+        var sourceSize = CGSize(width: 1280, height: 960)
+        var brushStrokesStarted = 0
+        var hapticTicks = 0
+        var viewport = PhotoViewport()
+
+        init() {
+            let photo = ObjectMaskPhoto(revision: UUID(), lens: SubjectMaskLensMark(.init(), correctionAvailable: true), x3fMode: .normal)
+            let effects = state.open(photo, hasRoom: true)
+            if case .open(let ticket)? = effects.first {
+                _ = state.opened(ticket, nil)
+            }
+        }
+
+        func makeCanvas(imageRect: CGRect) -> ObjectSelectCanvas {
+            ObjectSelectCanvas(
+                imageRect: imageRect,
+                sourceSize: sourceSize,
+                geometry: geometry,
+                prompt: state.prompt,
+                getDrag: { self.drag },
+                setDrag: { self.drag = $0 },
+                onDrawBox: { area in _ = self.state.draw(area) },
+                onTapPoint: { pt, hit in _ = self.state.click(x: pt.x, y: pt.y, hit: hit) },
+                onHapticTick: {
+                    if ObjectSelectCanvas.isHapticEnabled() {
+                        self.hapticTicks += 1
+                    }
+                }
+            )
+        }
+
+        func makeToolInput(scope: String = "photo-draft-objectSelect", brushLayerSelected: Bool = false) -> MaskCanvasToolInput {
+            let isOpen = state.isOpen
+            return MaskCanvasToolInput(
+                scope: isOpen ? scope : "\(scope)-brush",
+                touchSlop: isOpen ? ObjectSelectCanvas.touchSlop : 5.0,
+                allowsHoldCommit: !isOpen,
+                canAcceptPoint: { _, _ in
+                    if isOpen { return true }
+                    return brushLayerSelected
+                },
+                begin: { viewPoint, _, imageRect in
+                    if isOpen {
+                        self.makeCanvas(imageRect: imageRect).down(at: viewPoint)
+                        return
+                    }
+                    if brushLayerSelected { self.brushStrokesStarted += 1 }
+                },
+                change: { viewPoint, _, imageRect in
+                    if isOpen {
+                        self.makeCanvas(imageRect: imageRect).drag(to: viewPoint)
+                    }
+                },
+                end: { viewPoint, _, imageRect in
+                    if isOpen {
+                        self.makeCanvas(imageRect: imageRect).up(at: viewPoint, movedPastSlop: false)
+                    }
+                },
+                endWithMovement: { viewPoint, _, imageRect, movedPastSlop in
+                    if isOpen {
+                        self.makeCanvas(imageRect: imageRect).up(at: viewPoint, movedPastSlop: movedPastSlop)
+                    }
+                },
+                cancel: {
+                    self.drag = nil
+                }
+            )
+        }
+
+        func renderState() -> MaskCanvasRenderOverlayState {
+            var s = MaskCanvasRenderOverlayState()
+            s.isLocalMasksActive = true
+            s.isObjectSelectOpen = state.isOpen
+            s.geometry = geometry
+            s.sourceNativeSize = sourceSize
+            s.outputNativeSize = sourceSize
+            s.objectPrompt = state.prompt
+            s.objectDrag = drag
+            s.selectedMaskLayerID = "bg-brush"
+            s.selectedMaskComponentID = "bg-comp"
+            s.localMasks = LocalMaskStackSettings(layers: [
+                LocalMaskLayer(id: "bg-brush", components: [
+                    LocalMaskComponent(id: "bg-comp", payload: .linear(.init()))
+                ])
+            ])
+            return s
+        }
+    }
+
+    static func run(viewportImage: UIImage) {
+        UserDefaults.standard.set(true, forKey: ObjectSelectCanvas.hapticsDefaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: ObjectSelectCanvas.hapticsDefaultsKey) }
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 270))
+        let canvas = PhotoCanvasView(frame: window.bounds)
+        window.addSubview(canvas)
+        window.isHidden = false
+
+        let harness = Harness()
+        func syncCanvas() {
+            canvas.configure(
+                image: viewportImage,
+                reference: nil,
+                label: "Object Select",
+                state: PhotoViewingState(),
+                viewport: harness.viewport,
+                displayScale: 2,
+                isDraft: false,
+                interactionEnabled: true,
+                nativePixelSize: harness.sourceSize,
+                maskToolInput: harness.makeToolInput(brushLayerSelected: true),
+                maskRenderState: harness.renderState()
+            )
+            canvas.layoutIfNeeded()
+        }
+        syncCanvas()
+
+        // 0. Two-finger targetMode active while Select Object is open; background linear handles do not intercept touches.
+        check(canvas.result.targetMode && canvas.result.panGestureRecognizer.minimumNumberOfTouches == 2,
+              "Select Object activates PhotoScrollView.targetMode so two fingers pan/zoom while one finger draws/taps")
+        let imgRect0 = canvas.result.imageView.convert(canvas.result.imageView.bounds, to: canvas)
+        let center0 = CGPoint(x: imgRect0.midX, y: imgRect0.midY)
+        check(MaskCanvasGeometry.hitTestHandle(
+            atViewPoint: CGPoint(x: imgRect0.midX, y: imgRect0.minY + imgRect0.height * 0.5),
+            state: harness.renderState(),
+            imageRect: imgRect0
+        ) == nil, "Select Object hides and disables handles of other mask layers")
+
+        // 1. Hold 1.05 s within <10pt slop = a point (no 55ms commit timer) + light haptic tick; brush layer never paints.
+        let holdTouch = Touch(location: center0, phase: .began)
+        let holdEvent = Event(touches: [holdTouch])
+        canvas.maskToolRecognizer.touchesBegan([holdTouch], with: holdEvent)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.05))
+        check(canvas.maskToolRecognizer.state == .possible && harness.drag == nil,
+              "holding 1s with Select Object open does not fire 55ms drawing timer")
+        holdTouch.fixedLocation = CGPoint(x: center0.x + 7, y: center0.y + 5) // hypot ~8.6 < 10pt slop
+        holdTouch.currentPhase = .moved
+        canvas.maskToolRecognizer.touchesMoved([holdTouch], with: holdEvent)
+        check(canvas.maskToolRecognizer.state == .possible, "movement below 10pt slop stays tentative")
+        holdTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([holdTouch], with: holdEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+        check(harness.state.prompt.points.count == 1 && harness.state.prompt.box == nil,
+              "1s hold within 10pt slop lands one point instead of a box")
+        check(harness.hapticTicks == 1 && harness.brushStrokesStarted == 0,
+              "landing a point plays one light haptic tick and never paints on selected brush layer")
+
+        // 1b. Point hit radius 12pt removes existing point; haptics off suppresses tick.
+        UserDefaults.standard.set(false, forKey: ObjectSelectCanvas.hapticsDefaultsKey)
+        let hitTouch = Touch(location: CGPoint(x: center0.x + 9, y: center0.y - 6), phase: .began) // hypot ~10.8 <= 12pt
+        let hitEvent = Event(touches: [hitTouch])
+        canvas.maskToolRecognizer.touchesBegan([hitTouch], with: hitEvent)
+        hitTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([hitTouch], with: hitEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+        check(harness.state.prompt.points.isEmpty && harness.hapticTicks == 1,
+              "tapping within 12pt hits and removes existing point, respecting disabled haptics setting")
+        UserDefaults.standard.set(true, forKey: ObjectSelectCanvas.hapticsDefaultsKey)
+
+        // 2. Drag past 10pt slop and return to start: MUST NOT become a tap (both staged .began->.ended and coalesced .ended).
+        for coalesced in [false, true] {
+            let backTouch = Touch(location: center0, phase: .began)
+            let backEvent = Event(touches: [backTouch])
+            canvas.maskToolRecognizer.touchesBegan([backTouch], with: backEvent)
+            backTouch.fixedLocation = CGPoint(x: center0.x + 18, y: center0.y + 4) // >= 10pt slop
+            backTouch.currentPhase = .moved
+            canvas.maskToolRecognizer.touchesMoved([backTouch], with: backEvent)
+            if !coalesced {
+                canvas.handleMaskToolState(.began)
+            }
+            backTouch.fixedLocation = center0
+            canvas.maskToolRecognizer.touchesMoved([backTouch], with: backEvent)
+            if !coalesced {
+                canvas.handleMaskToolState(.changed)
+            }
+            backTouch.currentPhase = .ended
+            canvas.maskToolRecognizer.touchesEnded([backTouch], with: backEvent)
+            canvas.handleMaskToolState(.ended)
+            canvas.maskToolRecognizer.reset()
+            check(harness.state.prompt.isEmpty && harness.hapticTicks == 1,
+                  "drag past 10pt returning to start never becomes a tap (coalesced=\(coalesced))")
+        }
+
+        // 3. Box < 24pt is ignored; second finger during active drag cancels cleanly (no box, no tap, no tick).
+        let tinyTouch = Touch(location: center0, phase: .began)
+        let tinyEvent = Event(touches: [tinyTouch])
+        canvas.maskToolRecognizer.touchesBegan([tinyTouch], with: tinyEvent)
+        tinyTouch.fixedLocation = CGPoint(x: center0.x + 18, y: center0.y + 18) // >= 10pt slop, < 24pt side
+        tinyTouch.currentPhase = .moved
+        canvas.maskToolRecognizer.touchesMoved([tinyTouch], with: tinyEvent)
+        canvas.handleMaskToolState(.began)
+        tinyTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([tinyTouch], with: tinyEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+        check(harness.state.prompt.isEmpty && harness.hapticTicks == 1, "box smaller than 24pt is ignored")
+
+        let f1 = Touch(location: CGPoint(x: imgRect0.minX + 40, y: imgRect0.minY + 40), phase: .began)
+        let e1 = Event(touches: [f1])
+        canvas.maskToolRecognizer.touchesBegan([f1], with: e1)
+        f1.fixedLocation = CGPoint(x: imgRect0.minX + 110, y: imgRect0.minY + 110)
+        f1.currentPhase = .moved
+        canvas.maskToolRecognizer.touchesMoved([f1], with: e1)
+        canvas.handleMaskToolState(.began)
+        canvas.handleMaskToolState(.changed)
+        check(harness.drag != nil, "1-finger drag begins live box")
+        let f2 = Touch(location: CGPoint(x: imgRect0.minX + 160, y: imgRect0.minY + 120), phase: .began)
+        let e2 = Event(touches: [f1, f2])
+        canvas.maskToolRecognizer.touchesBegan([f2], with: e2)
+        check(canvas.maskToolRecognizer.lastAppliedState == .cancelled,
+              "second finger transitions active recognizer to .cancelled")
+        canvas.handleMaskToolState(canvas.maskToolRecognizer.lastAppliedState)
+        canvas.maskToolRecognizer.reset()
+        check(harness.drag == nil && harness.state.prompt.isEmpty && harness.hapticTicks == 1,
+              "second finger landing mid-drag cancels drag leaving neither box nor tap nor haptic tick")
+
+        // 4. Left-edge drag (>80pt from x=0) + running drag scope stability while async results update renderState.
+        let leftStart = CGPoint(x: max(0, imgRect0.minX - 6), y: imgRect0.minY + 30)
+        let leftEnd = CGPoint(x: imgRect0.minX + 96, y: imgRect0.minY + 110)
+        let leftTouch = Touch(location: leftStart, phase: .began)
+        let leftEvent = Event(touches: [leftTouch])
+        canvas.maskToolRecognizer.touchesBegan([leftTouch], with: leftEvent)
+        leftTouch.fixedLocation = CGPoint(x: imgRect0.minX + 50, y: imgRect0.minY + 70)
+        leftTouch.currentPhase = .moved
+        canvas.maskToolRecognizer.touchesMoved([leftTouch], with: leftEvent)
+        canvas.handleMaskToolState(.began)
+        canvas.handleMaskToolState(.changed)
+        // Simulate async selection update reconfiguring PhotoCanvasView with identical scope while finger is still dragging:
+        syncCanvas()
+        check(harness.drag != nil && canvas.maskToolRecognizer.isEnabled,
+              "stable scope preserves running drag across async overlay updates")
+        leftTouch.fixedLocation = leftEnd
+        leftTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([leftTouch], with: leftEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+        check(harness.state.prompt.box != nil && abs(harness.state.prompt.box!.minX) < 1e-4,
+              "left-edge drag clamps cleanly to photo border without closing tool")
+
+        // 5. 300% zoom + two-finger pan offset -> next 1-finger tap lands on exact source coordinate!
+        _ = harness.state.stepBack()
+        canvas.onViewportChange = { harness.viewport = $0 }
+        harness.viewport = PhotoViewport(relativeScale: 3.0, focus: CGPoint(x: 0.72, y: 0.66))
+        syncCanvas()
+        let zoomedImageRect = canvas.result.imageView.convert(canvas.result.imageView.bounds, to: canvas)
+        check(zoomedImageRect.width > canvas.bounds.width * 2.2,
+              "300% relative zoom expands displayed image beyond viewport")
+        // Also simulate scrollViewWillBeginDragging (two-finger pan interrupting a tentative/active drag):
+        harness.drag = ObjectSelectCanvas.Drag(start: center0, end: CGPoint(x: center0.x + 40, y: center0.y + 40), moved: true)
+        canvas.result.scrollViewWillBeginDragging(canvas.result)
+        check(harness.drag == nil, "two-finger scroll start cancels active object drag")
+
+        // Pan further with two-finger scroll contentOffset change, then tap at screen center and verify exact coordinate!
+        let maxOffX = max(0, canvas.result.contentSize.width - canvas.result.bounds.width)
+        let maxOffY = max(0, canvas.result.contentSize.height - canvas.result.bounds.height)
+        canvas.result.setContentOffset(CGPoint(x: maxOffX * 0.8, y: maxOffY * 0.75), animated: false)
+        canvas.result.scrollViewDidScroll(canvas.result)
+        canvas.layoutIfNeeded()
+
+        let tapScreenPt = CGPoint(x: canvas.bounds.midX + 24, y: canvas.bounds.midY - 18)
+        let pannedImageRect = canvas.result.imageView.convert(canvas.result.imageView.bounds, to: canvas)
+        let expectedX = (tapScreenPt.x - pannedImageRect.minX) / pannedImageRect.width
+        let expectedY = (tapScreenPt.y - pannedImageRect.minY) / pannedImageRect.height
+        let zoomTap = Touch(location: tapScreenPt, phase: .began)
+        let zoomTapEvent = Event(touches: [zoomTap])
+        canvas.maskToolRecognizer.touchesBegan([zoomTap], with: zoomTapEvent)
+        zoomTap.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([zoomTap], with: zoomTapEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+        guard let landedZoomPt = harness.state.prompt.points.last else {
+            check(false, "tap after 300% zoom and two-finger pan lands a point")
+            return
+        }
+        check(abs(landedZoomPt.x - Double(expectedX)) < 1e-4 && abs(landedZoomPt.y - Double(expectedY)) < 1e-4,
+              "tap at 300% zoom after two-finger pan lands on exact panned photo coordinate")
+
+        // 6. Crop + quarter turn + mirror + perspective round-trip & fixed-size overlay rendering.
+        _ = harness.state.stepBack()
+        harness.viewport = PhotoViewport()
+        harness.geometry = GeometrySettings(
+            cropX: 0.12,
+            cropY: 0.14,
+            cropWidth: 0.74,
+            cropHeight: 0.70,
+            quarterTurns: 1,
+            flipHorizontal: true,
+            flipVertical: false,
+            straightenDegrees: 3.5,
+            perspectiveHorizontal: 0.25,
+            perspectiveVertical: -0.18
+        )
+        syncCanvas()
+        let geomImageRect = canvas.result.imageView.convert(canvas.result.imageView.bounds, to: canvas)
+        let geomBoxScreen = CGRect(
+            x: geomImageRect.minX + geomImageRect.width * 0.25,
+            y: geomImageRect.minY + geomImageRect.height * 0.22,
+            width: max(36, geomImageRect.width * 0.42),
+            height: max(36, geomImageRect.height * 0.40)
+        )
+        let gTouch = Touch(location: geomBoxScreen.origin, phase: .began)
+        let gEvent = Event(touches: [gTouch])
+        canvas.maskToolRecognizer.touchesBegan([gTouch], with: gEvent)
+        gTouch.fixedLocation = CGPoint(x: geomBoxScreen.maxX, y: geomBoxScreen.maxY)
+        gTouch.currentPhase = .moved
+        canvas.maskToolRecognizer.touchesMoved([gTouch], with: gEvent)
+        canvas.handleMaskToolState(.began)
+        gTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([gTouch], with: gEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+
+        let expectedCorners = ObjectSelectCanvas.corners(of: geomBoxScreen).compactMap {
+            MaskCanvasGeometry.viewPointToSource($0, sourceSize: harness.sourceSize, geometry: harness.geometry, imageRect: geomImageRect)
+        }
+        check(expectedCorners.count == 4 && harness.state.prompt.box != nil,
+              "crop + quarter turn + mirror + perspective maps all four box corners")
+        if let drawnBox = harness.state.prompt.box {
+            let xs = expectedCorners.map(\.x), ys = expectedCorners.map(\.y)
+            check(abs(drawnBox.minX - xs.min()!) < 1e-5 &&
+                  abs(drawnBox.maxX - xs.max()!) < 1e-5 &&
+                  abs(drawnBox.minY - ys.min()!) < 1e-5 &&
+                  abs(drawnBox.maxY - ys.max()!) < 1e-5,
+                  "drawn box under crop + quarter turn + mirror + perspective equals exact 4-corner source bounding box")
+        }
+
+        let geomTapScreen = CGPoint(x: geomImageRect.midX + 14, y: geomImageRect.midY - 11)
+        let gtTouch = Touch(location: geomTapScreen, phase: .began)
+        let gtEvent = Event(touches: [gtTouch])
+        canvas.maskToolRecognizer.touchesBegan([gtTouch], with: gtEvent)
+        gtTouch.currentPhase = .ended
+        canvas.maskToolRecognizer.touchesEnded([gtTouch], with: gtEvent)
+        canvas.handleMaskToolState(.ended)
+        canvas.maskToolRecognizer.reset()
+        if let pt = harness.state.prompt.points.last,
+           let projectedBack = MaskCanvasGeometry.sourcePointToView(
+               CGPoint(x: pt.x, y: pt.y),
+               sourceSize: harness.sourceSize,
+               geometry: harness.geometry,
+               imageRect: geomImageRect
+           ) {
+            check(hypot(projectedBack.x - geomTapScreen.x, projectedBack.y - geomTapScreen.y) < 0.5,
+                  "point under crop + quarter turn + mirror + perspective round-trips within 0.5pt")
+        } else {
+            check(false, "point under crop + quarter turn + mirror + perspective projects back to view")
+        }
+
+        // Render MaskOverlayCanvasView to verify fixed-screen-size frame and point marks draw cleanly.
+        syncCanvas()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let drawnOverlay = UIGraphicsImageRenderer(size: canvas.bounds.size, format: format).image { ctx in
+            canvas.maskCanvasOverlayView.layer.render(in: ctx.cgContext)
+        }
+        check(drawnOverlay.cgImage != nil, "MaskOverlayCanvasView renders Select Object frame and points")
+        print("PASS: iOS Select Object touch slop, 1s hold, drag-back-to-start, 2-finger pan/zoom at 300%, left edge, brush guard, and full geometry")
+    }
+}
