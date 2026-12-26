@@ -172,8 +172,12 @@ extension PhotoCanvasView {
               divider.isHidden || !divider.frame.contains(point) else { return false }
         let imageRect = result.imageView.convert(result.imageView.bounds, to: self)
         guard imageRect.width > 0, imageRect.height > 0 else { return false }
-        let hitZone = result.visiblePhotoRect(in: self).insetBy(dx: -28, dy: -28)
-        guard hitZone.contains(point) else { return false }
+        if maskToolInput.coversCanvas {
+            if state.enabled, state.preferredMode == .wipe || !result.frame.contains(point) { return false }
+        } else {
+            let hitZone = result.visiblePhotoRect(in: self).insetBy(dx: -28, dy: -28)
+            guard hitZone.contains(point) else { return false }
+        }
         return maskToolInput.canAcceptPoint(point, imageRect)
     }
     func cancelMaskToolInput() {

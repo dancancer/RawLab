@@ -129,6 +129,7 @@ extension ContentView {
             scope: scope,
             touchSlop: objectOpen ? ObjectSelectCanvas.touchSlop : 5.0,
             allowsHoldCommit: !objectOpen,
+            coversCanvas: objectOpen,
             canAcceptPoint: { [self] viewPoint, imageRect in
                 guard isCurrent() else { return false }
                 if objectOpen {

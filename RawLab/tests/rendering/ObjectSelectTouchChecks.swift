@@ -79,6 +79,7 @@ enum ObjectSelectTouchChecks {
                 scope: isOpen ? scope : "\(scope)-brush",
                 touchSlop: isOpen ? ObjectSelectCanvas.touchSlop : 5.0,
                 allowsHoldCommit: !isOpen,
+                coversCanvas: isOpen,
                 canAcceptPoint: { _, _ in
                     if isOpen { return true }
                     return brushLayerSelected
@@ -430,6 +431,97 @@ enum ObjectSelectTouchChecks {
         canvas.handleMaskToolState(canvas.maskToolRecognizer.lastAppliedState)
         canvas.maskToolRecognizer.reset()
         check(harness.brushStrokesStarted == 1, "A3: next brush touch after scope change paints normally")
+
+        // 8. A4: box starting > 28pt outside photo works for Select Object (not brush); tap outside adds nothing;
+        // compare views ignore wipe completely and ignore reference pane in side-by-side.
+        let tallWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 640))
+        let tallCanvas = PhotoCanvasView(frame: tallWindow.bounds)
+        tallWindow.addSubview(tallCanvas)
+        tallWindow.isHidden = false
+        let tallHarness = Harness()
+        func syncTall(viewing: PhotoViewingState = PhotoViewingState(), reference: UIImage? = nil, open: Bool = true) {
+            if open && !tallHarness.state.isOpen {
+                let photo = ObjectMaskPhoto(revision: UUID(), lens: SubjectMaskLensMark(.init(), correctionAvailable: true), x3fMode: .normal)
+                let effects = tallHarness.state.open(photo, hasRoom: true)
+                if case .open(let ticket)? = effects.first { _ = tallHarness.state.opened(ticket, nil) }
+            } else if !open && tallHarness.state.isOpen {
+                _ = tallHarness.state.cancel()
+            }
+            tallCanvas.configure(
+                image: viewportImage,
+                reference: reference,
+                label: "Object Select Tall",
+                state: viewing,
+                viewport: PhotoViewport(),
+                displayScale: 2,
+                isDraft: false,
+                interactionEnabled: true,
+                nativePixelSize: tallHarness.sourceSize,
+                maskToolInput: tallHarness.makeToolInput(brushLayerSelected: true),
+                maskRenderState: tallHarness.renderState()
+            )
+            tallCanvas.layoutIfNeeded()
+        }
+        syncTall()
+        let tallImgRect = tallCanvas.result.imageView.convert(tallCanvas.result.imageView.bounds, to: tallCanvas)
+        check(tallImgRect.minY > 80, "upright canvas with landscape photo leaves >80pt band above photo")
+
+        // 8a. Drag starting 60pt above photo clamps cleanly into a valid box.
+        let farAbove = CGPoint(x: tallImgRect.minX + 30, y: tallImgRect.minY - 60)
+        let insideEnd = CGPoint(x: tallImgRect.minX + 120, y: tallImgRect.minY + 90)
+        let farTouch = Touch(location: farAbove, phase: .began)
+        let farEvent = Event(touches: [farTouch])
+        tallCanvas.maskToolRecognizer.touchesBegan([farTouch], with: farEvent)
+        farTouch.fixedLocation = insideEnd
+        farTouch.currentPhase = .moved
+        tallCanvas.maskToolRecognizer.touchesMoved([farTouch], with: farEvent)
+        tallCanvas.handleMaskToolState(.began)
+        farTouch.currentPhase = .ended
+        tallCanvas.maskToolRecognizer.touchesEnded([farTouch], with: farEvent)
+        tallCanvas.handleMaskToolState(.ended)
+        tallCanvas.maskToolRecognizer.reset()
+        check(tallHarness.state.prompt.box != nil && abs(tallHarness.state.prompt.box!.minY) < 1e-4,
+              "A4: drag starting 60pt outside photo produces a box clamped to top edge")
+
+        // 8b. Tap 40pt outside photo still adds NO point and NO haptic tick.
+        let ticksBeforeOutsideTap = tallHarness.hapticTicks
+        let outTapPt = CGPoint(x: tallImgRect.midX, y: tallImgRect.minY - 40)
+        let outTapTouch = Touch(location: outTapPt, phase: .began)
+        let outTapEvent = Event(touches: [outTapTouch])
+        tallCanvas.maskToolRecognizer.touchesBegan([outTapTouch], with: outTapEvent)
+        outTapTouch.currentPhase = .ended
+        tallCanvas.maskToolRecognizer.touchesEnded([outTapTouch], with: outTapEvent)
+        tallCanvas.handleMaskToolState(.ended)
+        tallCanvas.maskToolRecognizer.reset()
+        check(tallHarness.state.prompt.points.isEmpty && tallHarness.hapticTicks == ticksBeforeOutsideTap,
+              "A4: tap 40pt outside photo adds no point and plays no haptic tick")
+
+        // 8c. Brush tool (coversCanvas == false) still enforces the 28pt band outside photo.
+        syncTall(open: false)
+        check(!tallCanvas.canBeginMaskTool(at: farAbove),
+              "A4: brush tool keeps 28pt hit-zone limit outside photo")
+
+        // 8d. Compare wipe view rejects all touches for Select Object.
+        var wipeViewing = PhotoViewingState()
+        wipeViewing.selectMode(.wipe)
+        syncTall(viewing: wipeViewing, reference: viewportImage, open: true)
+        let wipeImgRect = tallCanvas.result.imageView.convert(tallCanvas.result.imageView.bounds, to: tallCanvas)
+        check(!tallCanvas.canBeginMaskTool(at: CGPoint(x: wipeImgRect.minX + 20, y: wipeImgRect.midY))
+              && !tallCanvas.canBeginMaskTool(at: CGPoint(x: wipeImgRect.maxX - 20, y: wipeImgRect.midY)),
+              "A4: wipe comparison view rejects Select Object touches on both halves")
+
+        // 8e. Side-by-side comparison rejects reference pane and still accepts result pane.
+        var sideViewing = PhotoViewingState()
+        sideViewing.selectMode(.sideBySide)
+        syncTall(viewing: sideViewing, reference: viewportImage, open: true)
+        let refMid = CGPoint(x: tallCanvas.reference.frame.midX, y: tallCanvas.reference.frame.midY)
+        let resImgRect = tallCanvas.result.imageView.convert(tallCanvas.result.imageView.bounds, to: tallCanvas)
+        let resMid = CGPoint(x: resImgRect.midX, y: resImgRect.midY)
+        check(!tallCanvas.canBeginMaskTool(at: refMid),
+              "A4: side-by-side comparison rejects touches in before/reference pane")
+        check(tallCanvas.canBeginMaskTool(at: resMid),
+              "A4: side-by-side comparison still accepts touches in after/result pane")
+        tallWindow.isHidden = true
 
         print("PASS: iOS Select Object touch slop, 1s hold, drag-back-to-start, 2-finger pan/zoom at 300%, left edge, brush guard, and full geometry")
     }

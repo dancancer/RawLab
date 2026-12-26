@@ -44,6 +44,7 @@ struct MaskCanvasToolInput {
     let scope: String
     let touchSlop: CGFloat
     let allowsHoldCommit: Bool
+    let coversCanvas: Bool
     let canAcceptPoint: (_ viewPoint: CGPoint, _ imageRect: CGRect) -> Bool
     let begin: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
     let change: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
@@ -56,6 +57,7 @@ struct MaskCanvasToolInput {
         scope: String,
         touchSlop: CGFloat = 5.0,
         allowsHoldCommit: Bool = true,
+        coversCanvas: Bool = false,
         canAcceptPoint: @escaping (_ viewPoint: CGPoint, _ imageRect: CGRect) -> Bool,
         begin: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
         change: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
@@ -67,6 +69,7 @@ struct MaskCanvasToolInput {
         self.scope = scope
         self.touchSlop = touchSlop
         self.allowsHoldCommit = allowsHoldCommit
+        self.coversCanvas = coversCanvas
         self.canAcceptPoint = canAcceptPoint
         self.begin = begin
         self.change = change
