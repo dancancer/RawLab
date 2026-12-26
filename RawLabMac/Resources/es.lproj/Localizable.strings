@@ -1,3 +1,4 @@
+/* 由 scripts/localization/generate.py 生成，勿手改 */
 "%@ · %@" = "%@ · %@";
 "%@ · %@ 张（受保护 %@ 张）" = "%@ · %@ fotos (%@ protegidas)";
 "%@ · %@%%" = "%@ · %@%%";
@@ -732,6 +733,7 @@
 "当前照片或调整记录无效，无法安全重置。" = "La foto actual o su registro de ajustes no son válidos y no se pueden restablecer de forma segura.";
 "当前照片的设置尚不可用。" = "La configuración de la foto actual aún no está disponible.";
 "当前编辑" = "Edición actual";
+"当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "La biblioteca de Pinejay conectada cambió; se detuvieron las solicitudes de la biblioteca anterior.";
 "当前通道 %@，修改仅作用于该颜色。" = "Canal actual: %@. Los cambios solo se aplican a este color.";
 "当前配方不可用，无法安全重置外观。" = "La receta actual no está disponible, por lo que su aspecto no se puede restablecer de forma segura.";
 "当前配方暂时无法导出。" = "La receta actual no se puede exportar por ahora.";
@@ -1068,7 +1070,6 @@
 "松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay ya ha editado esta foto automáticamente. ¿Seguir desde ahí?";
 "松鸦登录已失效" = "Sesión de Pinejay caducada";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Tu sesión de Pinejay ha caducado. Vuelve a conectar desde Ajustes o la barra lateral.";
-"当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "La biblioteca de Pinejay conectada cambió; se detuvieron las solicitudes de la biblioteca anterior.";
 "松鸦磁盘上找不到这张照片的原文件。" = "No se encontró el archivo original de esta foto en el servidor de Pinejay.";
 "松鸦访问密码" = "Contraseña de Pinejay";
 "松鸦返回了无法识别的数据。" = "Pinejay devolvió datos no reconocidos.";

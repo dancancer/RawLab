@@ -1,3 +1,4 @@
+/* 由 scripts/localization/generate.py 生成，勿手改 */
 "%@ · %@" = "%@ · %@";
 "%@ · %@ 张（受保护 %@ 张）" = "%@ · %@ Fotos (%@ geschützt)";
 "%@ · %@%%" = "%@ · %@%%";
@@ -732,6 +733,7 @@
 "当前照片或调整记录无效，无法安全重置。" = "Das aktuelle Foto oder der gespeicherte Bearbeitungsstand ist ungültig und kann nicht sicher zurückgesetzt werden.";
 "当前照片的设置尚不可用。" = "Die Einstellungen für das aktuelle Foto sind noch nicht verfügbar.";
 "当前编辑" = "Aktuelle Bearbeitung";
+"当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "Die verbundene Pinejay-Mediathek wurde gewechselt. Anfragen für die vorherige Mediathek wurden gestoppt.";
 "当前通道 %@，修改仅作用于该颜色。" = "Aktueller Kanal: %@. Änderungen gelten nur für diese Farbe.";
 "当前配方不可用，无法安全重置外观。" = "Das aktuelle Rezept ist nicht verfügbar. Der Look kann daher nicht sicher zurückgesetzt werden.";
 "当前配方暂时无法导出。" = "Das aktuelle Rezept kann derzeit nicht exportiert werden.";
@@ -867,7 +869,7 @@
 "文件已有完整颜色参数，仅缺少参考依据；这些参数将原样保留。" = "Die Farbparameter sind vollständig, aber es fehlen Referenznachweise. Die Parameter bleiben unverändert.";
 "文件树" = "Dateibaum";
 "断开此连接" = "Verbindung trennen";
-"断开连接" = "Trennen";
+"断开连接" = "Verbindung trennen";
 "新建任务" = "Neue Aufgabe erstellen";
 "新建蒙版" = "Neue Maske";
 "新预设" = "Neue Vorgabe";
@@ -1068,7 +1070,6 @@
 "松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay hat dieses Foto bereits automatisch bearbeitet. Darauf aufbauen?";
 "松鸦登录已失效" = "Pinejay-Anmeldung abgelaufen";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Deine Pinejay-Sitzung ist abgelaufen. Bitte in den Einstellungen oder der Seitenleiste neu verbinden.";
-"当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "Die verbundene Pinejay-Mediathek wurde gewechselt. Anfragen für die vorherige Mediathek wurden gestoppt.";
 "松鸦磁盘上找不到这张照片的原文件。" = "Die Originaldatei dieses Fotos wurde auf dem Pinejay-Server nicht gefunden.";
 "松鸦访问密码" = "Pinejay-Passwort";
 "松鸦返回了无法识别的数据。" = "Pinejay hat eine nicht erkannte Antwort zurückgegeben.";

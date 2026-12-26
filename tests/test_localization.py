@@ -107,6 +107,11 @@ def untranslated(files, catalog, call, internal=lambda path, line, text: False):
                   if CJK.search(text) and text not in catalog and call not in line and not internal(path, line, text))
 
 
+def apple_internal_literal(path, line, text):
+    """松鸦服务端的原文，用来认出它的版本太旧，不显示"""
+    return path.name == "PinejayModels.swift" and text == "没有这个地址"
+
+
 def windows_internal_group(path, line, text):
     return text == "输入" and (
         path.name == "Adjustments.cs" and ("new(Parameter." in line or 'if (group ==' in line)
@@ -372,7 +377,7 @@ class LocalizationTests(unittest.TestCase):
         for client, sources in APPLE_CLIENTS.items():
             catalog = apple_catalog(ROOT / client / "Resources/en.lproj/Localizable.strings")
             files = list((ROOT / sources).rglob("*.swift")) + shared_swift_sources_for(client)
-            self.assertEqual(untranslated(files, catalog, "L10n."), [], client)
+            self.assertEqual(untranslated(files, catalog, "L10n.", apple_internal_literal), [], client)
         windows = ROOT / "RawLabWindows"
         self.assertEqual(untranslated(windows_sources(), windows_catalog("en"), "Loc.", windows_internal_group), [], "RawLabWindows")
         self.assertEqual([hit for path in windows_xaml_sources() for hit in xaml_literals(path)], [], "XAML")

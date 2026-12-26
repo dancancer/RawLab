@@ -67,7 +67,7 @@ extension PinejayClient {
         case 409:
             return .versionChanged
         case 404:
-            if error?.message == "没有这个地址" { throw PinejayAPIError.serverTooOld }
+            if PinejayErrorEnvelope.isUnknownAddress(code: error?.code, message: error?.message) { throw PinejayAPIError.serverTooOld }
             return .editMissing
         case 400, 413:
             return .refused(error?.message ?? L10n.format("请求失败（HTTP %@）", String(http.statusCode)))

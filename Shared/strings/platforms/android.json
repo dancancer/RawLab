@@ -10247,6 +10247,17 @@
         "zh-Hans": "局部蒙版"
       }
     },
+    "已连接": {
+      "reason": "Android 指已连接的相机，西班牙语用阴性",
+      "values": {
+        "de": "Verbunden",
+        "en": "Connected",
+        "es": "Conectada",
+        "fr": "Connecté",
+        "ja": "接続済み",
+        "zh-Hans": "已连接"
+      }
+    },
     "照片图库": {
       "reason": "Android 保存到 MediaStore 图库，不是 iOS Photos 应用；保留该端的 Photo gallery 说法。",
       "values": {
@@ -10256,6 +10267,17 @@
         "fr": "Galerie photo",
         "ja": "フォトギャラリー",
         "zh-Hans": "照片图库"
+      }
+    },
+    "相册": {
+      "reason": "Android 指单个系统相册，Mac 的松鸦图库列出的是多本相册",
+      "values": {
+        "de": "Album",
+        "en": "Album",
+        "es": "Álbum",
+        "fr": "Album",
+        "ja": "アルバム",
+        "zh-Hans": "相册"
       }
     }
   },
@@ -10971,14 +10993,6 @@
       "fr": "Le masque « Sujet » a été ajouté. « Incrustation du masque » est désactivé, la photo semble donc inchangée.",
       "ja": "マスク「被写体」を追加しました。「マスクオーバーレイ」がオフのため、写真の見た目は変わりません。",
       "zh-Hans": "已新建蒙版「主体」。「蒙版叠加」关着，所以照片上看不到变化。"
-    },
-    "已连接": {
-      "de": "Verbunden",
-      "en": "Connected",
-      "es": "Conectada",
-      "fr": "Connecté",
-      "ja": "接続済み",
-      "zh-Hans": "已连接"
     },
     "已选 {0} 张 · {1}": {
       "de": "{0} ausgewählt · {1}",
@@ -11707,14 +11721,6 @@
       "fr": "Photos cibles ({0} sélectionnées)",
       "ja": "対象写真（{0} 枚選択）",
       "zh-Hans": "目标照片（已选 {0} 张）"
-    },
-    "相册": {
-      "de": "Album",
-      "en": "Album",
-      "es": "Álbum",
-      "fr": "Album",
-      "ja": "アルバム",
-      "zh-Hans": "相册"
     },
     "相册保存需要 Android 10 或更高版本": {
       "de": "Zum Speichern in der Fotogalerie ist Android 10 oder höher erforderlich",

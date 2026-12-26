@@ -218,7 +218,7 @@ extension PinejayClient {
         guard let http = response as? HTTPURLResponse else { throw PinejayAPIError.invalidResponse }
         if http.statusCode == 404 {
             let envelope = try? JSONDecoder().decode(PinejayErrorEnvelope.self, from: data)
-            if envelope?.error.code == "not_found" && envelope?.error.message == "没有这个地址" {
+            if PinejayErrorEnvelope.isUnknownAddress(code: envelope?.error.code, message: envelope?.error.message) {
                 throw PinejayAPIError.serverTooOld
             }
         }

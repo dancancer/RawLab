@@ -5023,6 +5023,14 @@
     "ja": "近似マッピング項目（{0} 件）",
     "zh-Hans": "已近似映射项（{0} 项）"
   },
+  "已连接": {
+    "de": "Verbunden",
+    "en": "Connected",
+    "es": "Conectado",
+    "fr": "Connecté",
+    "ja": "接続済み",
+    "zh-Hans": "已连接"
+  },
   "已连接 · 自动接收原件": {
     "de": "Verbunden · Originale empfangen",
     "en": "Connected · Receiving originals",
@@ -9862,6 +9870,14 @@
     "fr": "Histogramme",
     "ja": "ヒストグラム",
     "zh-Hans": "直方图"
+  },
+  "相册": {
+    "de": "Alben",
+    "en": "Albums",
+    "es": "Álbumes",
+    "fr": "Albums",
+    "ja": "アルバム",
+    "zh-Hans": "相册"
   },
   "相对": {
     "de": "Relativ",

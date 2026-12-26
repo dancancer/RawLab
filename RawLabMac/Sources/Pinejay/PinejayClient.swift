@@ -134,7 +134,7 @@ final class PinejayClient: @unchecked Sendable {
         do {
             return try await decodeJSON(PinejayFolderChildrenResponse.self, for: req)
         } catch PinejayAPIError.serverError(let status, let code, let message)
-            where status == 404 && code == "not_found" && message == "没有这个地址" {
+            where status == 404 && PinejayErrorEnvelope.isUnknownAddress(code: code, message: message) {
             throw PinejayAPIError.serverTooOld
         }
     }

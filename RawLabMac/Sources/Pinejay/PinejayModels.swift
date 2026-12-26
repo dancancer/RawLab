@@ -96,6 +96,11 @@ struct PinejayErrorEnvelope: Decodable, Sendable {
         }
     }
     let error: Body
+
+    /// 松鸦对不存在的接口只回这句原文（code 和“照片不存在”是同一个），说明它的版本太旧。只用来比对，不显示。
+    static func isUnknownAddress(code: String?, message: String?) -> Bool {
+        code == "not_found" && message == "没有这个地址"
+    }
 }
 
 struct PinejaySessionInfo: Decodable, Equatable, Sendable {
