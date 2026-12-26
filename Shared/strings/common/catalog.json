@@ -87,6 +87,30 @@
     "ja": "50% ニュートラルグレー",
     "zh-Hans": "50% 中性灰"
   },
+  "AI 助手没有看到最新的蒙版，已保留当前蒙版。": {
+    "de": "Der KI-Assistent hatte den neuesten Stand der Masken nicht gelesen; die aktuellen Masken wurden beibehalten.",
+    "en": "The assistant had not seen the latest masks; the current masks were kept.",
+    "es": "El asistente no había visto las máscaras más recientes; se conservaron las máscaras actuales.",
+    "fr": "L’assistant n’avait pas vu la dernière version des masques ; les masques actuels ont été conservés.",
+    "ja": "AI アシスタントが最新のマスクを確認していなかったため、現在のマスクを保持しました。",
+    "zh-Hans": "AI 助手没有看到最新的蒙版，已保留当前蒙版。"
+  },
+  "AI 助手的修改是给另一张照片的，没有应用。": {
+    "de": "Die Änderung des KI-Assistenten war für ein anderes Foto bestimmt und wurde nicht angewendet.",
+    "en": "The assistant’s edit was made for another photo and was not applied.",
+    "es": "La edición del asistente era para otra foto y no se aplicó.",
+    "fr": "La modification de l’assistant concernait une autre photo et n’a pas été appliquée.",
+    "ja": "AI アシスタントの変更は別の写真用だったため、適用しませんでした。",
+    "zh-Hans": "AI 助手的修改是给另一张照片的，没有应用。"
+  },
+  "AI 助手的修改没有应用。": {
+    "de": "Die Änderung des KI-Assistenten wurde nicht angewendet.",
+    "en": "The assistant’s edit was not applied.",
+    "es": "La edición del asistente no se aplicó.",
+    "fr": "La modification de l’assistant n’a pas été appliquée.",
+    "ja": "AI アシスタントの変更は適用されませんでした。",
+    "zh-Hans": "AI 助手的修改没有应用。"
+  },
   "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。": {
     "de": "Die Maskenänderung des KI-Assistenten ist ungültig oder überschreitet das Limit; die bisherigen Masken wurden beibehalten.",
     "en": "The assistant’s mask edit is invalid or over the limit; the current masks were kept.",

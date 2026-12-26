@@ -721,7 +721,7 @@ struct EditorView: View {
                 } label: { Label(L10n.text("调整未保存 · 重试"), systemImage: "exclamationmark.triangle") }
                     .buttonStyle(.plain).foregroundStyle(.yellow).help(failure)
             } else if !model.saveStatus.isEmpty {
-                Label(model.saveStatus, systemImage: "checkmark").foregroundStyle(.secondary)
+                Label(model.saveStatus, systemImage: model.saveStatusIsNotice ? "info.circle" : "checkmark").foregroundStyle(.secondary)
             }
             if model.batch?.job.interrupted == true {
                 Button(L10n.text("继续上次批量任务")) { openWindow(id: "batch-export") }

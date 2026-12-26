@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .adapter import load_agent_spec_v25
-from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, settle_image_masks, strip_thinking_blocks, without_raster_data
+from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, settle_image_masks, strip_thinking_blocks, without_raster_data, wrap_quarter_turns
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
@@ -458,7 +458,7 @@ def sanitize_and_clamp_changes(
             lo, hi = _ui_bounds(desc, rendition=rendition, platform=platform)
             cur_raw = next_state.get(fid, _ui_spec_for_platform(desc, platform).get("default", 0.0))
             cur = float(cur_raw) if isinstance(cur_raw, (int, float)) and not isinstance(cur_raw, bool) else 0.0
-            target = resolve_diff_numeric_target(fid, cur, val) if mode == "diff" else val
+            target = wrap_quarter_turns(fid, resolve_diff_numeric_target(fid, cur, val) if mode == "diff" else val)
             was_clamped = False
             if lo is not None and target < lo:
                 target = lo
@@ -854,7 +854,8 @@ class DarkroomAgentOrchestrator:
                     provenance=prov,
                     undo_group_label=f"Agent: {prov['source_note'][:64] or 'Darkroom Edit'}",
                 )
-                next_ui, mask_stack, refused = settle_image_masks(apply_resp, current_ui=current_ui, next_ui=next_ui, mask_stack=mask_stack)
+                next_ui, mask_stack, refused = settle_image_masks(
+                    apply_resp, current_ui=current_ui, next_ui=next_ui, mask_stack=mask_stack, read_state=self.backend.get_state)
                 clamped += [fid for fid in refused if fid not in clamped]
                 result.clamped_or_scrubbed_fields += [fid for fid in refused if fid not in result.clamped_or_scrubbed_fields]
                 current_ui = next_ui

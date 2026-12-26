@@ -467,7 +467,7 @@ extension EditorView {
             model.adjustmentSheet == nil &&
             activeTargetInput == nil &&
             !model.inspection.pinModeEnabled &&
-            (model.canUseLocalMaskCanvasTools || model.canUseSpotHealCanvasTools) &&
+            model.showsLocalEditCanvas &&
             localEditSourceSize != nil
         let localOverlayBuilder = localEditOverlayActive
             ? makeLocalEditOverlayBuilder(sourceSize: localEditSourceSize ?? CGSize(width: frame.pixelWidth, height: frame.pixelHeight))

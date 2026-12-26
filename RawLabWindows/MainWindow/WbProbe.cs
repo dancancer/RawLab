@@ -48,7 +48,7 @@ public partial class MainWindow
         var wbExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.WhiteBalance) &&
             !inspectorController.IsModalMode &&
             !canvasController.Transform.Active;
-        ResultCanvas.WbProbeEnabled = ShowsInspector && active && wbExpanded && CanUseWbProbe;
+        ResultCanvas.WbProbeEnabled = ShowsInspector && active && wbExpanded && CanUseWbProbe && !IsAgentTakeoverLocked;
         if (wbExpanded)
         {
             var raster = file != null && PhotoInput.IsRaster(file) && !settings.IsHDREditing;

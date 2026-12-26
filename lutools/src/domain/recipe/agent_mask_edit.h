@@ -16,6 +16,6 @@ struct AgentMaskEditOutcome {
     std::string detailUtf8;
 };
 
-AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char* editJson);
+AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char* knownMasksJson, const char* editJson);
 
 }  // namespace sony2fuji
