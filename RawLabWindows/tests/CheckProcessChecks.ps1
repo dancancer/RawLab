@@ -22,14 +22,20 @@ Start-Sleep -Seconds 90
 param([string]$Mode)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CheckProcess.ps1')
+if($Mode -eq 'parent-gone') {
+    function taskkill.exe {
+        & "$env:SystemRoot/System32/taskkill.exe" @args
+        & $env:ComSpec /d /c 'echo ERROR: The process could not be terminated. 1>&2 & exit 128'
+    }
+}
 $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'child.ps1'),'-Root',$PSScriptRoot,'-Mode',$Mode,'-Value','space and trailing slash\')
 $timeout=if($Mode -eq 'live'){15}else{2}
 $result=Invoke-CheckProcess $Mode (Get-Process -Id $PID).Path $arguments $PSScriptRoot (Join-Path $PSScriptRoot ($Mode+'.log')) $timeout
 $result|ConvertTo-Json|Set-Content (Join-Path $PSScriptRoot ($Mode+'.json'))
 '@)
 function Check([bool]$Value,[string]$Name){if(!$Value){throw $Name};Write-Output "PASS $Name"}
-function Launch([string]$Mode) {
-    $p=Start-Process $hostExe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$root\host.ps1`" $Mode" -PassThru -RedirectStandardOutput "$root\$Mode-console.log" -RedirectStandardError "$root\$Mode-console.stderr.log"
+function Launch([string]$Mode,[string]$Shell=$hostExe) {
+    $p=Start-Process $Shell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$root\host.ps1`" $Mode" -PassThru -RedirectStandardOutput "$root\$Mode-console.log" -RedirectStandardError "$root\$Mode-console.stderr.log"
     $null=$p.Handle;return $p
 }
 function Contains([string]$Path,[string]$Text){(Test-Path -LiteralPath $Path) -and (Get-Content -LiteralPath $Path -Raw) -like "*$Text*"}
@@ -64,6 +70,11 @@ try {
     Check ($result.exitCode -eq 124 -and $result.timedOut -and $result.durationSeconds -lt 10) 'Timeout is explicit in the result'
     Check (!(Get-Process -Id $ids.parent,$ids.child -ErrorAction SilentlyContinue)) 'Timeout terminates only the owned child and grandchild'
     Check ((Contains "$root\timeout.log" 'tree ready') -and (Contains "$root\timeout-console.log" 'TIMEOUT')) 'Timeout preserves preceding output and a visible diagnostic'
+    # taskkill reports an error when the parent has already left by itself. Windows PowerShell, which runs run-v08.ps1, must not stop there.
+    $p.Dispose();$p=Launch 'parent-gone' "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe"
+    Check ($p.WaitForExit(10000) -and $p.ExitCode -eq 0) 'An error from taskkill does not stop the supervisor'
+    $result=Get-Content "$root\parent-gone.json" -Raw|ConvertFrom-Json
+    Check ($result.exitCode -eq 124 -and $result.timedOut -and (Contains "$root\parent-gone.log" 'could not be terminated')) 'The timeout and the message of taskkill are kept'
     Write-Output "PASS process supervision checks; evidence: $root"
 }
 finally {
