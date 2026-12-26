@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -116,6 +118,24 @@ std::string linuxAiAdapterIdentity(const DirectMLAdapter& adapter);
 std::string formatLinuxAiDevicesJSON(
     const std::vector<DirectMLAdapter>& adapters,
     const std::string& topLevelError = {});
+
+// The GPUs found last. Looking again probes each GPU, and a probe can wait seconds for its turn on the GPU, so only
+// callers that need a new look wait for one. The others keep getting the list that is there.
+class LinuxAiAdapterList {
+public:
+    struct Answer {
+        std::vector<DirectMLAdapter> adapters;
+        bool fresh = false;  // Found by this call.
+    };
+    Answer get(const std::string& pciSnapshot, bool forceRefresh,
+               const std::function<std::vector<DirectMLAdapter>()>& look);
+
+private:
+    std::mutex lookMutex_;  // Taken before listMutex_, and held during a look.
+    std::mutex listMutex_;
+    std::string pciSnapshot_;
+    std::vector<DirectMLAdapter> adapters_;
+};
 
 bool isLinuxGpuProducerName(std::string_view producer) noexcept;
 bool isLinuxAiOutOfMemoryMessage(const std::string& message);

@@ -1,5 +1,6 @@
 #include "backends/ai/object/object_networks.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/dualdn_geometry.h"
 #include "backends/ai/linux/linux_ai_device.h"
 #include "backends/ai/onnx_graph.h"
 #include "backends/ai/stop_watch.h"
@@ -56,7 +57,7 @@ const std::vector<Tensor>& answerTensors() {
 class Network {
 public:
     Network(const std::string& path, const std::string& device, bool saveMemory, const std::vector<Tensor>& inputs,
-            const std::vector<Tensor>& outputs)
+            const std::vector<Tensor>& outputs, const std::function<bool()>& shouldStop)
         : inputs_(inputs), outputs_(outputs) {
         std::optional<DirectMLAdapter> chosen;
         if (!device.empty()) chosen = kBackend == Backend::DirectML ? findDirectMLAdapter(device) : findLinuxAiAdapter(device);
@@ -70,9 +71,16 @@ public:
         appendHardwareProvider(options, kBackend, execution, provider_);
         // 与 BiRefNet 一致：不把整张图融合成一个节点。
         if (kBackend == Backend::DirectML) options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
-        session_ = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
-        checkContract();
+        const WebGpuTurn turn(provider_.name, shouldStop);
+        try {
+            session_ = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
+            checkContract();
+        } catch (...) {
+            session_ = Ort::Session{nullptr};  // 趁还轮到自己
+            throw;
+        }
     }
+    ~Network() { WebGpuTurn::destroy(provider_.name, std::make_shared<Ort::Session>(std::move(session_))); }
 
     // in 和 out 按张量表的顺序；结果直接写进 out。返回是不是在运行库报错时叫过停。
     void run(const std::vector<const float*>& in, const std::vector<float*>& out, const std::function<bool()>& shouldStop, bool& stopped) {
@@ -90,6 +98,7 @@ public:
         std::vector<Ort::Value> inputValues, outputValues;
         bind(inputs_, in, inputNames, inputValues);
         bind(outputs_, out, outputNames, outputValues);
+        const WebGpuTurn turn(provider_.name, shouldStop);
         Ort::RunOptions options;  // 每次新建：叫停过的不能再用
         StopWatch watch([&options] { options.SetTerminate(); }, shouldStop);
         try {
@@ -135,6 +144,8 @@ ObjectRun guarded(const Body& body) {
     try {
         body(stopped);
         return {SubjectRunStatus::Ok, {}};
+    } catch (const Cancelled&) {
+        return {SubjectRunStatus::Stopped, "Stopped while waiting for the GPU"};
     } catch (const std::bad_alloc&) {
         return {SubjectRunStatus::OutOfMemory, "Out of memory"};
     } catch (const ModelContractError& error) {
@@ -158,7 +169,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
     networks.encode = [device](const std::string& path, bool saveMemory, const std::function<void(float*)>& fillInput,
                                const std::function<bool()>& shouldStop, ObjectFeatures& features) {
         return guarded([&](bool& stopped) {
-            Network encoder(path, device, saveMemory, imageTensors(), featureTensors());
+            Network encoder(path, device, saveMemory, imageTensors(), featureTensors(), shouldStop);
             stopped = shouldStop();
             if (stopped) throw std::runtime_error("Stopped before the picture was read");
             std::vector<float> input(3u * kSide * kSide);
@@ -174,7 +185,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
     networks.decode = [device, decoder](const std::string& path, const ObjectFeatures& features, const object::Question& question,
                                         const std::function<bool()>& shouldStop, ObjectAnswer& answer) {
         return guarded([&](bool& stopped) {
-            if (!*decoder) *decoder = std::make_unique<Network>(path, device, kDecoderSavesMemory, questionTensors(), answerTensors());
+            if (!*decoder) *decoder = std::make_unique<Network>(path, device, kDecoderSavesMemory, questionTensors(), answerTensors(), shouldStop);
             std::vector<float> none;
             if (question.mask.empty()) none.resize(static_cast<size_t>(kLogitSide * kLogitSide));
             const float hasMask = question.mask.empty() ? 0.0f : 1.0f;

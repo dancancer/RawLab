@@ -3,9 +3,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -377,6 +379,81 @@ void testUnavailableReasonsReachTheUser() {
             "An explicitly selected GPU must say why it is unusable");
 }
 
+// A new look waits for its turn on the GPU. A selection or a denoise that only reads the list must not wait with it,
+// because it cannot be cancelled there.
+void testListStaysReadableDuringALook() {
+    const auto adapters = [](const char* id, bool available) {
+        DirectMLAdapter adapter;
+        adapter.id = id;
+        adapter.available = available;
+        return std::vector<DirectMLAdapter>{adapter};
+    };
+    const auto isReady = [](auto& future, int milliseconds) {
+        return future.wait_for(std::chrono::milliseconds(milliseconds)) == std::future_status::ready;
+    };
+    const auto mustNotLook = []() -> std::vector<DirectMLAdapter> { throw std::logic_error("Looked without a reason"); };
+    LinuxAiAdapterList list;
+
+    // Two callers without a list: one looks, the other waits and takes what was found.
+    std::promise<void> firstLooks, firstMayEnd;
+    auto first = std::async(std::launch::async, [&] {
+        return list.get("a", false, [&] {
+            firstLooks.set_value();
+            firstMayEnd.get_future().wait();
+            return adapters("old", true);
+        });
+    });
+    firstLooks.get_future().wait();
+    auto second = std::async(std::launch::async, [&] { return list.get("a", false, mustNotLook); });
+    const bool secondWaited = !isReady(second, 100);
+    firstMayEnd.set_value();
+    require(first.get().fresh, "The caller that looked must know that its list is new");
+    const auto shared = second.get();
+    require(secondWaited && !shared.fresh && shared.adapters[0].id == "old", "Two callers must share one look");
+
+    // A look that takes long: the old list stays readable, another look waits.
+    std::promise<void> refreshLooks, refreshMayEnd;
+    std::atomic<int> looking{0};
+    std::atomic<bool> together{false};
+    auto refresh = std::async(std::launch::async, [&] {
+        return list.get("a", true, [&] {
+            ++looking;
+            refreshLooks.set_value();
+            refreshMayEnd.get_future().wait();
+            --looking;
+            return adapters("new", true);
+        });
+    });
+    refreshLooks.get_future().wait();
+    auto reader = std::async(std::launch::async, [&] { return list.get("a", false, mustNotLook); });
+    auto otherRefresh = std::async(std::launch::async, [&] {
+        return list.get("a", true, [&] {
+            together = looking > 0;
+            return adapters("newest", true);
+        });
+    });
+    const bool readable = isReady(reader, 2000);
+    const bool otherWaited = !isReady(otherRefresh, 100);
+    refreshMayEnd.set_value();
+    require(readable && reader.get().adapters[0].id == "old", "Reading the list waited for a look");
+    require(refresh.get().adapters[0].id == "new" && otherRefresh.get().adapters[0].id == "newest", "A look was lost");
+    require(otherWaited && !together, "Two looks ran at the same time");
+    require(list.get("a", false, mustNotLook).adapters[0].id == "newest", "The last look must be kept");
+
+    // A failed look keeps the old list and lets the next caller in.
+    bool threw = false;
+    try {
+        (void)list.get("a", true, mustNotLook);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw && list.get("a", false, mustNotLook).adapters[0].id == "newest", "A failed look must change nothing");
+
+    // Other hardware, or no usable GPU the last time: look again.
+    require(list.get("b", false, [&] { return adapters("none", false); }).fresh, "Changed hardware must be looked at");
+    require(list.get("b", false, [&] { return adapters("back", true); }).fresh, "A list without a usable GPU was reused");
+}
+
 void testProducerAndOomHelpers() {
     require(isLinuxGpuProducerName("WebGPU"), "WebGPU must be valid GPU producer");
     require(isLinuxGpuProducerName("CUDA"), "CUDA must be valid GPU producer");
@@ -430,8 +507,9 @@ int main() {
         testSingleTargetBinding();
         testProviderBuildIdentity();
         testUnavailableReasonsReachTheUser();
+        testListStaysReadableDuringALook();
         testProducerAndOomHelpers();
-        std::cout << "PASS Linux AI GPU hardware policy, sysfs scan, EP binding, ranking, and OOM diagnostics\n";
+        std::cout << "PASS Linux AI GPU hardware policy, sysfs scan, EP binding, ranking, GPU list, and OOM diagnostics\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

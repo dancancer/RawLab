@@ -458,6 +458,30 @@ std::string formatLinuxAiDevicesJSON(
     return result.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
+LinuxAiAdapterList::Answer LinuxAiAdapterList::get(
+    const std::string& pciSnapshot, bool forceRefresh, const std::function<std::vector<DirectMLAdapter>()>& look) {
+    Answer answer;
+    const auto reuse = [&] {
+        std::lock_guard<std::mutex> lock(listMutex_);
+        // A list without a usable GPU is never reused: full VRAM or a driver restart must not disable AI until the
+        // app restarts.
+        if (forceRefresh || pciSnapshot != pciSnapshot_ ||
+            std::none_of(adapters_.begin(), adapters_.end(), [](const auto& adapter) { return adapter.available; })) {
+            return false;
+        }
+        answer.adapters = adapters_;
+        return true;
+    };
+    if (reuse()) return answer;
+    std::lock_guard<std::mutex> looking(lookMutex_);
+    if (reuse()) return answer;  // Another caller looked while this one waited.
+    answer = {look(), true};
+    std::lock_guard<std::mutex> lock(listMutex_);
+    adapters_ = answer.adapters;
+    pciSnapshot_ = pciSnapshot;
+    return answer;
+}
+
 bool isLinuxGpuProducerName(std::string_view producer) noexcept {
     return std::any_of(std::begin(kProviders), std::end(kProviders),
         [&](const LinuxAiProvider& provider) { return provider.name == producer; });
