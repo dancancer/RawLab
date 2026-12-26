@@ -470,6 +470,10 @@ void OnnxGraph::terminate() noexcept {
     impl_->terminated = true;
     try { impl_->runOptions.SetTerminate(); } catch (...) {}
 }
+void OnnxGraph::resume() {
+    impl_->runOptions.UnsetTerminate();
+    impl_->terminated = false;
+}
 size_t OnnxGraph::outputElementCount() const noexcept { return impl_->outputCount; }
 
 float* OnnxGraph::inputSlotData(int slotIndex, size_t inputIndex) {

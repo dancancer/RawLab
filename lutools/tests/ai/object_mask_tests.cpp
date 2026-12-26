@@ -896,7 +896,7 @@ void testResidentFineModel() {
     const auto defaultClassify = [](const std::string&) { return SubjectRunStatus::Failed; };
 
     // 1. 直接验证 FineNetworkCache：以 (path, inputSize, device) 为唯一键；切换任一字段先释放旧实例再装载；
-    //    失败/取消/礼让均立刻丢弃；运行中收到礼让则在跑完后立刻释放。
+    //    失败/礼让均立刻丢弃，被叫停的留着；运行中收到礼让则在跑完后立刻释放。
     {
         int loads = 0, runs = 0, live = 0, maxLive = 0;
         auto cache = ai::FineNetworkCache<FakeFineGraph>::create();
@@ -943,7 +943,7 @@ void testResidentFineModel() {
         CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 5 && live == 1,
               "next run reloads cleanly after device loss");
 
-        // 中途取消（即使底层推理返回 Ok，只要 shouldStop 为真也必须丢弃并报 Stopped）。
+        // 中途取消（即使底层推理返回 Ok，只要 shouldStop 为真也必须报 Stopped）：结果不要，网络留着。
         std::atomic<bool> cancel{false};
         const auto cancelDuringExec = [&](FakeFineGraph& g, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
             cancel = true;
@@ -952,14 +952,17 @@ void testResidentFineModel() {
         };
         CHECK(cache->run(kDev, noopFill, [&] { return cancel.load(); }, load, cancelDuringExec, defaultClassify).status == SubjectRunStatus::Stopped,
               "cancelled run reports Stopped");
-        CHECK(live == 0 && !cache->loaded(), "cancelled run drops the cached network");
-        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 6 && live == 1,
-              "reloads after cancellation");
+        const auto stoppedExec = [](FakeFineGraph&, const std::function<void(float*)>&, const std::function<bool()>&) {
+            return ai::SubjectRun{SubjectRunStatus::Stopped, {}, "terminated"};
+        };
+        CHECK(cache->run(kDev, noopFill, kNever, load, stoppedExec, defaultClassify).status == SubjectRunStatus::Stopped, "stopped run reports Stopped");
+        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 5 && live == 1,
+              "a stopped run does not cost a reload");
 
         // 空闲时收到外部显存礼让请求：立刻释放；运行中收到礼让：绝不中途销毁，跑完立刻释放。
         CHECK(requestGpuMemoryYield() && live == 0 && !cache->loaded(), "idle yield releases the resident network");
         CHECK(!requestGpuMemoryYield(), "second yield is a no-op when already empty");
-        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 7 && live == 1,
+        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 6 && live == 1,
               "reloads after yield");
 
         const auto yieldWhileBusy = [&](FakeFineGraph& g, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
@@ -974,7 +977,7 @@ void testResidentFineModel() {
         for (int i = 0; i < 2; ++i) CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "runs after the yield");
         CHECK(loads == loadsBefore + 1 && live == 1, "a yield during a run counts for that run only");
 
-        // ONNX Runtime 的失败和中途叫停都以异常出来，同样不能再用。
+        // ONNX Runtime 的失败以异常出来，同样不能再用。
         const auto throwExec = [](FakeFineGraph&, const std::function<void(float*)>&, const std::function<bool()>&) -> ai::SubjectRun {
             throw std::runtime_error("device removed");
         };
@@ -1088,17 +1091,16 @@ void testResidentFineModel() {
         CHECK(sameMask(session->refine(click, kGenerous, kNever), r1) && h.loads == 4 && h.live == 1,
               "recovers and reloads after device loss");
 
-        // 中途取消释放，下次 refine 重新装载。
+        // 中途取消不释放，下次 refine 接着用。
         std::atomic<bool> cancel{false};
         h.execOverride = [&](int size, std::vector<float>& input, const std::function<bool()>& stop) {
             cancel = true;
             return h.app.fine(size, input, stop);
         };
         CHECK(session->refine(click, kGenerous, [&] { return cancel.load(); }).outcome == Outcome::Cancelled, "cancelled refine");
-        CHECK(h.live == 0 && !h.cache->loaded(), "cancelled refine drops resident fine model");
         h.execOverride = nullptr;
-        CHECK(session->refine(click, kGenerous, kNever).outcome == Outcome::Ok && h.loads == 5 && h.live == 1,
-              "reloads after cancelled refine");
+        CHECK(sameMask(session->refine(click, kGenerous, kNever), r1) && h.loads == 4 && h.live == 1,
+              "a cancelled refine does not cost a reload");
 
         // 下一步显存吃紧（不足 1024 档峰值）：释放旧常驻模型并降档，降档后因仍不满足常驻门槛不保留。
         h.app.available = 3000 * kMiB;

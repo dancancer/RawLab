@@ -337,6 +337,41 @@ void testKeptNetworkTakesTurns(const Jobs& jobs) {
     CHECK(balanced("Edge"), "A kept network was never destroyed");
 }
 
+// 来要显存的不等显卡，网络在别人用完之后才销毁。叫停过的网络接着用，不再装；也不再问以前那一次要不要停。
+void testKeptNetworkIsStoppedAndGivenBack(const Jobs& jobs) {
+    card().reset("WebGPU");
+    const ObjectNetworks networks = objectNetworks({});
+    std::atomic<int> askedFirst{0};
+    CHECK(jobs.edge(networks, [&] { ++askedFirst; return false; }).status == SubjectRunStatus::Ok, "The edge network failed");
+    const int askedBefore = askedFirst;
+
+    card().hold("Edge", "run");
+    std::atomic<bool> stop{false};
+    auto running = std::async(std::launch::async, [&] { return jobs.edge(networks, [&] { return stop.load(); }); });
+    REQUIRE(card().waitFor("Edge", "run", 2), "The edge network did not run again");
+    stop = true;
+    std::this_thread::sleep_for(milliseconds(150));  // 这时已经叫停了
+    card().release();
+    CHECK(running.get().status == SubjectRunStatus::Stopped, "A stopped run gave a result");
+    CHECK(jobs.edge(networks).status == SubjectRunStatus::Ok && card().count("Edge", "create") == 1, "A stopped network was not used again");
+
+    card().hold("Subject", "run");
+    auto holder = std::async(std::launch::async, [&] { return jobs.subject(); });
+    REQUIRE(card().waitFor("Subject", "run"), "The selection did not start");
+    const auto waiting = Clock::now();
+    CHECK(jobs.edge(networks, [&] { return since(waiting) > 100; }).status == SubjectRunStatus::Stopped, "A waiting run did not stop");
+    CHECK(askedFirst == askedBefore, "The kept network still asks the call that loaded it");
+    auto asking = std::async(std::launch::async, [] { return requestGpuMemoryYield(); });
+    const bool atOnce = asking.wait_for(milliseconds(500)) == std::future_status::ready;
+    CHECK(atOnce, "Asking for memory waited for the running network");
+    CHECK(card().count("Edge", "destroy") == 0, "The kept network was destroyed while another one was running");
+    card().release();
+    CHECK(asking.get() && holder.get().status == SubjectRunStatus::Ok, "The kept network was not given back");
+    CHECK(jobs.edge(networks).status == SubjectRunStatus::Ok && card().count("Edge", "create") == 2 && card().count("Edge", "destroy") == 1,
+          "The network was not gone before it was loaded again");
+    CHECK(card().overlaps() == 0, "Giving the network back let two networks use the context at the same time");
+}
+
 // 每一步最多让前面的一块先走，不用等整张降完。
 void testSelectionGoesBetweenTiles(const Jobs& jobs) {
     card().reset("WebGPU");
@@ -549,6 +584,7 @@ int main() {
         const Jobs jobs;
         testNothingOverlaps(jobs);
         testKeptNetworkTakesTurns(jobs);
+        testKeptNetworkIsStoppedAndGivenBack(jobs);
         testSelectionGoesBetweenTiles(jobs);
         testCancelWhileWaiting(jobs);
         testDestroyDoesNotWait(jobs);

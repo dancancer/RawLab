@@ -79,7 +79,7 @@ struct FineNetworkKey {
     bool operator!=(const FineNetworkKey& other) const noexcept { return !(*this == other); }
 };
 
-// 单一所有者，持有至多一个精细边缘网络实例：键变化先放旧再装新；失败、异常或跑到一半取消一律立即丢弃；
+// 单一所有者，持有至多一个精细边缘网络实例：键变化先放旧再装新；失败或异常立即丢弃，被叫停的接着用；
 // release() / 析构 / requestGpuMemoryYield() 可安全释放空闲实例。
 template <typename Graph>
 class FineNetworkCache {
@@ -117,7 +117,7 @@ public:
             if (key_ != wanted) graph_.reset();
             graph = std::move(graph_);
         }
-        bool reusable = true;  // 还没跑就被叫停的照样能用；跑到一半停下或失败的不能
+        bool reusable = true;
         try {
             if (!graph) graph = load(wanted);
             if (!graph) {
@@ -125,8 +125,8 @@ public:
             } else if (!stoppedNow()) {
                 reusable = false;
                 result = execute(*graph, fillInput, shouldStop);
+                reusable = result.status == SubjectRunStatus::Ok || result.status == SubjectRunStatus::Stopped;
                 if (result.status == SubjectRunStatus::Ok && stoppedNow()) result = {SubjectRunStatus::Stopped, {}, "Stopped during fine edge model run"};
-                reusable = result.status == SubjectRunStatus::Ok;
             }
         } catch (const std::bad_alloc&) {
             result = {SubjectRunStatus::OutOfMemory, {}, "Out of memory"};

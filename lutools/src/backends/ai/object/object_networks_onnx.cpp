@@ -223,8 +223,14 @@ ObjectNetworks objectNetworks(const std::string& device) {
                 [](OnnxGraph& graph, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
                     fill(graph.inputSlotData(0, 0));
                     if (stop && stop()) return SubjectRun{SubjectRunStatus::Stopped, {}, "Stopped before running the fine edge model"};
+                    graph.resume();  // 上一次可能是被叫停的
                     StopWatch watch([&graph] { graph.terminate(); }, stop);
-                    const float* output = graph.runSlot(0);
+                    const float* output = nullptr;
+                    try {
+                        output = graph.runSlot(0);
+                    } catch (...) {
+                        if (!watch.finish()) throw;
+                    }
                     if (watch.finish()) return SubjectRun{SubjectRunStatus::Stopped, {}, "Stopped during fine edge model run"};
                     return SubjectRun{SubjectRunStatus::Ok, {output, output + graph.outputElementCount()}, {}};
                 },
