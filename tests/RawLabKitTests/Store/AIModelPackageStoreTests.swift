@@ -1094,6 +1094,79 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertFalse(AIModelPackageError.diskFull.localizedMessage.isEmpty)
     }
 
+    @MainActor
+    func testPostInstallWarmupRunsOffMainThreadWhileInstallingAndFailureStillCounts() async throws {
+        let fixture = try makeSyntheticArchive(label: "warmup-ok")
+        let server = try LoopbackHTTPServer(mode: .file(fixture.archiveURL))
+        defer { server.stop() }
+
+        // 1. Warmup runs on background queue after files are committed, while manager.state stays .installing.
+        let storage1 = tempRoot.appendingPathComponent("warmup-store-1", isDirectory: true)
+        let store1 = AIModelPackageStore(
+            storageRoot: storage1,
+            descriptor: fixture.descriptor(url: server.url(path: "/m.tar.gz")),
+            allowLoopbackHTTP: true,
+            diskSpaceMarginBytes: 1024
+        )
+        let enteredWarmup = DispatchSemaphore(value: 0)
+        let releaseWarmup = DispatchSemaphore(value: 0)
+        var warmupWasOffMainThread = false
+        var filesExistedDuringWarmup = false
+        var readerLeaseHeldDuringWarmup = false
+
+        let manager1 = AIModelPackageManager(
+            store: store1,
+            isRuntimeSupported: { true },
+            postInstallWarmup: { dir, _ in
+                warmupWasOffMainThread = !Thread.isMainThread
+                filesExistedDuringWarmup = FileManager.default.fileExists(atPath: dir.appendingPathComponent("manifest.json").path)
+                readerLeaseHeldDuringWarmup = AIModelAccessTracker.shared.hasActiveReaders
+                enteredWarmup.signal()
+                _ = releaseWarmup.wait(timeout: .now() + 5)
+            }
+        )
+        var installedCallbackCount = 0
+        manager1.onInstallStateChanged = { installedCallbackCount += 1 }
+        manager1.startDownload()
+
+        while enteredWarmup.wait(timeout: .now() + 0.01) == .timedOut {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(manager1.state, .installing, "State must stay .installing while first-run warmup executes")
+        XCTAssertTrue(warmupWasOffMainThread, "First-run warmup must never run on the main thread")
+        XCTAssertTrue(filesExistedDuringWarmup, "Installed files must already be in place during warmup")
+        XCTAssertTrue(readerLeaseHeldDuringWarmup, "Reader lease must guard model directory during warmup")
+
+        releaseWarmup.signal()
+        for _ in 0..<200 where !manager1.state.isInstalled {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(manager1.state.isInstalled)
+        XCTAssertEqual(installedCallbackCount, 1)
+
+        // 2. If warmup throws (e.g. low memory or backgrounded GPU error), installation still counts.
+        let storage2 = tempRoot.appendingPathComponent("warmup-store-2", isDirectory: true)
+        let store2 = AIModelPackageStore(
+            storageRoot: storage2,
+            descriptor: fixture.descriptor(url: server.url(path: "/m.tar.gz")),
+            allowLoopbackHTTP: true,
+            diskSpaceMarginBytes: 1024
+        )
+        let manager2 = AIModelPackageManager(
+            store: store2,
+            isRuntimeSupported: { true },
+            postInstallWarmup: { _, _ in
+                throw ObjectMaskFailure.outOfMemory
+            }
+        )
+        manager2.startDownload()
+        for _ in 0..<200 where !manager2.state.isInstalled {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(manager2.state.isInstalled, "Warmup failure must not invalidate a verified installation")
+        XCTAssertNotNil(store2.installedPackageURL())
+    }
+
 
     @discardableResult
     private func assertHostileArchiveRejected(

@@ -440,6 +440,7 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var task: URLSessionTask?
+    private var cancelHandler: (@Sendable () -> Void)?
 
     public init() {}
 
@@ -453,8 +454,10 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
         lock.lock()
         cancelled = true
         let activeTask = task
+        let handler = cancelHandler
         lock.unlock()
         activeTask?.cancel()
+        handler?()
     }
 
     func attach(task newTask: URLSessionTask?) {
@@ -463,6 +466,14 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
         let shouldCancel = cancelled
         lock.unlock()
         if shouldCancel { newTask?.cancel() }
+    }
+
+    public func attachCancelHandler(_ handler: (@Sendable () -> Void)?) {
+        lock.lock()
+        cancelHandler = handler
+        let shouldCancel = cancelled
+        lock.unlock()
+        if shouldCancel { handler?() }
     }
 }
 
@@ -1324,6 +1335,8 @@ final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchec
 
 
 public final class AIModelPackageManager: ObservableObject, @unchecked Sendable {
+    private static let warmupQueue = DispatchQueue(label: "rawlab.ai.model.warmup", qos: .userInitiated)
+
     @Published public private(set) var state: AIModelPackageState = .unavailable
 
     public let store: AIModelPackageStore
@@ -1331,6 +1344,7 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
     private let isHardwareAvailable: () -> Bool
     private let overrideProvider: () -> URL?
     private let bundledProvider: () -> URL?
+    private let postInstallWarmup: (@Sendable (URL, AIModelInstallCancellation) throws -> Void)?
     public var onInstallStateChanged: (() -> Void)?
 
     private var activeTask: Task<Void, Never>?
@@ -1341,13 +1355,15 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
         isRuntimeSupported: @escaping () -> Bool,
         isHardwareAvailable: @escaping () -> Bool = { true },
         overrideProvider: @escaping () -> URL? = { nil },
-        bundledProvider: @escaping () -> URL? = { nil }
+        bundledProvider: @escaping () -> URL? = { nil },
+        postInstallWarmup: (@Sendable (URL, AIModelInstallCancellation) throws -> Void)? = nil
     ) {
         self.store = store
         self.isRuntimeSupported = isRuntimeSupported
         self.isHardwareAvailable = isHardwareAvailable
         self.overrideProvider = overrideProvider
         self.bundledProvider = bundledProvider
+        self.postInstallWarmup = postInstallWarmup
         refresh()
     }
 
@@ -1396,7 +1412,7 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
         activeTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             do {
-                _ = try await self.store.downloadAndInstall(cancellation: cancellation) { [weak self] phase in
+                let destination = try await self.store.downloadAndInstall(cancellation: cancellation) { [weak self] phase in
                     DispatchQueue.main.async {
                         guard let self, self.activeCancellation === cancellation, !cancellation.isCancelled else { return }
                         switch phase {
@@ -1406,6 +1422,25 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
                             self.state = .verifying
                         case .installing:
                             self.state = .installing
+                        }
+                    }
+                }
+                if let warmup = self.postInstallWarmup, !cancellation.isCancelled {
+                    await MainActor.run {
+                        if self.activeCancellation === cancellation, !cancellation.isCancelled {
+                            self.state = .installing
+                        }
+                    }
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        Self.warmupQueue.async {
+                            let lease = AIModelAccessTracker.shared.beginReader()
+                            defer {
+                                lease.end()
+                                continuation.resume()
+                            }
+                            if !cancellation.isCancelled {
+                                try? warmup(destination, cancellation)
+                            }
                         }
                     }
                 }

@@ -74,6 +74,33 @@ public final class ObjectMaskSession: ObjectMaskCore, @unchecked Sendable {
         session = nil
     }
 
+    /// 模型刚落盘、界面仍显示“正在安装”时在后台队列预热一次小图，隐藏首次 Core ML 编译延迟；内存或后台中断不影响已安装结果。
+    public static func warmUpInstalledModel(at directory: URL, cancellation: AIModelInstallCancellation) {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        guard sony2fuji_object_mask_available() != 0, !cancellation.isCancelled,
+              let image = makeWarmupImage() else { return }
+        let request = SubjectMaskRequest()
+        cancellation.attachCancelHandler { request.cancel() }
+        defer { cancellation.attachCancelHandler(nil) }
+        let session = ObjectMaskSession { directory }
+        try? session.open(image, modelDirectory: directory, request: request)
+        session.close()
+    }
+
+    private static func makeWarmupImage() -> CGImage? {
+        let side = 64
+        guard let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        context.setFillColor(red: 0.18, green: 0.2, blue: 0.24, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        context.setFillColor(red: 0.85, green: 0.82, blue: 0.76, alpha: 1)
+        context.fill(CGRect(x: 16, y: 16, width: 32, height: 32))
+        return context.makeImage()
+    }
+
     private static let isCancelled: sony2fuji_cancel_callback = { context in
         context.map { Unmanaged<SubjectMaskRequest>.fromOpaque($0).takeUnretainedValue().isCancelled } == true ? 1 : 0
     }
@@ -137,6 +164,13 @@ public extension ObjectMaskModelPackage {
             resumePartialDownloads: true,
             excludeFromBackup: true
         )
-        return ObjectMaskModelPackage(manager: AIModelPackageManager(store: store, isRuntimeSupported: { true }))
+        let manager = AIModelPackageManager(
+            store: store,
+            isRuntimeSupported: { true },
+            postInstallWarmup: { dir, cancellation in
+                ObjectMaskSession.warmUpInstalledModel(at: dir, cancellation: cancellation)
+            }
+        )
+        return ObjectMaskModelPackage(manager: manager)
     }
 }
