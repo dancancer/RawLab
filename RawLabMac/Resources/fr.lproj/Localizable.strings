@@ -166,6 +166,7 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "La taille du fichier modèle téléchargé ne correspond pas. Les fichiers temporaires ont été supprimés ; veuillez réessayer.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "La vérification du fichier modèle téléchargé a échoué. Les fichiers temporaires ont été supprimés ; veuillez réessayer.";
 "下载超时，请检查网络后重试。" = "Le téléchargement a expiré. Vérifiez votre connexion et réessayez.";
+"不再提醒" = "Ne plus afficher";
 "不可读外观" = "Looks illisibles";
 "不支持此 HDR 格式或颜色描述。" = "Ce format HDR ou cette description colorimétrique n’est pas pris en charge.";
 "不支持此 X3F 显影模式。" = "Ce mode de développement X3F n’est pas pris en charge.";
@@ -818,6 +819,8 @@
 "改用中性外观" = "Passer au look neutre";
 "改用内嵌矩阵" = "Utiliser la matrice intégrée";
 "放大" = "Zoom avant";
+"放大后想移动照片：按住空格键或鼠标中键拖动。" = "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser.";
+"放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。" = "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser, ou faites glisser deux doigts sur le trackpad.";
 "放弃修改" = "Abandonner les modifications";
 "放弃草稿" = "Abandonner le brouillon";
 "放弃输入" = "Abandonner la saisie";

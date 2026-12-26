@@ -3,6 +3,7 @@ package com.rawlab.android.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -22,13 +23,18 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -36,10 +42,12 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.R
 import com.rawlab.android.RawLabTheme
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.editor.AdjustmentGroup
+import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.SubjectMaskUiState
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.MaskProjection
@@ -57,8 +65,12 @@ import com.rawlab.android.editor.objectmask.ObjectSelectActions
 import com.rawlab.android.editor.objectmask.ObjectSelectState
 import com.rawlab.android.editor.objectmask.ObjectSelectUiState
 import com.rawlab.android.editor.render.PreviewPair
+import com.rawlab.android.editor.ui.EditorCanvas
 import com.rawlab.android.engine.AiModelFailure
 import com.rawlab.android.geometry.GeometrySettings
+import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.photo.PhotoInfo
+import java.io.File
 import com.rawlab.android.settings.*
 import com.rawlab.android.testing.ForegroundTestRule
 import com.rawlab.android.testing.LanguageTestRule
@@ -326,9 +338,166 @@ class ObjectSelectUiTest {
         }
     }
 
+    /** 放大后的照片加上「选择物体」，手势走真实的画布。 */
+    @Test
+    fun twoFingersMoveThePhotoAndLeaveNeitherBoxNorPoint() {
+        val bitmap = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
+        val drawn = mutableListOf<ObjectBox>()
+        val clicked = mutableListOf<Pair<Double, Double>>()
+        val canvasState = PhotoCanvasState()
+        var state by mutableStateOf(ObjectSelectUiState(available = true, isOpen = true, hint = ObjectSelectState.Hint.Draw))
+        compose.setChineseContent {
+            RawLabTheme {
+                Box(Modifier.size(with(LocalDensity.current) { 600.toDp() })) {
+                    PhotoCanvas(
+                        pair = PreviewPair(bitmap, bitmap, 5500f, 0f), compare = false, filename = "pan.dng", state = canvasState, showOverlays = false,
+                        maskCanvas = MaskCanvasState(
+                            draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, EditSettings()),
+                            subject = SubjectMaskActions(
+                                objectSelect = ObjectSelectActions(
+                                    state = state,
+                                    draw = { drawn += it },
+                                    click = { x, y, _ -> clicked += x to y },
+                                    setDrag = { state = state.copy(drag = it) },
+                                    isDragging = { state.drag != null },
+                                ),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { canvasState.zoom = PhotoZoom(3f) }
+        val canvas = compose.onNodeWithTag("photo-canvas")
+
+        // 第一根手指已经拖出一个框，第二根再放下：框作废，照片跟着两根手指走。
+        canvas.performTouchInput {
+            down(0, Offset(200f, 300f))
+            moveTo(0, Offset(260f, 300f))
+        }
+        compose.runOnIdle { assertTrue(state.drag != null) }
+        canvas.performTouchInput {
+            down(1, Offset(400f, 300f))
+            repeat(5) { step ->
+                updatePointerTo(0, Offset(260f + 24f * (step + 1), 300f - 16f * (step + 1)))
+                updatePointerTo(1, Offset(400f + 24f * (step + 1), 300f - 16f * (step + 1)))
+                move()
+            }
+            up(1)
+            moveTo(0, Offset(500f, 100f))
+            up(0)
+        }
+        compose.runOnIdle {
+            val zoom = canvasState.zoom!!
+            assertEquals(3f, zoom.scale, 0.01f)
+            assertEquals(120f, zoom.x, 1f)
+            assertEquals(-80f, zoom.y, 1f)
+            assertNull(state.drag)
+            assertTrue("no box: $drawn", drawn.isEmpty())
+            assertTrue("no point: $clicked", clicked.isEmpty())
+        }
+
+        // 照片宽 1800，左上角现在在 (-600 + 120, -600 - 80)。下一次点和下一个框都按新位置算。
+        canvas.performTouchInput { down(Offset(330f, 220f)); up() }
+        canvas.performTouchInput { down(Offset(150f, 130f)); moveTo(Offset(300f, 300f)); moveTo(Offset(420f, 400f)); up() }
+        compose.runOnIdle {
+            val (x, y) = clicked.single()
+            assertEquals((330.0 + 480.0) / 1800.0, x, 2e-3)
+            assertEquals((220.0 + 680.0) / 1800.0, y, 2e-3)
+            val box = drawn.single()
+            assertEquals((150.0 + 480.0) / 1800.0, box.x0, 2e-3)
+            assertEquals((130.0 + 680.0) / 1800.0, box.y0, 2e-3)
+            assertEquals((420.0 + 480.0) / 1800.0, box.x1, 2e-3)
+            assertEquals((400.0 + 680.0) / 1800.0, box.y1, 2e-3)
+        }
+    }
+
+    /** 提示卡在照片顶上：按钮放得完整，点卡片不算点照片，点旁边照常，不挡住照片信息和出错说明。 */
+    @Test
+    fun panTipSitsAboveThePhotoAndLetsTouchesBesideItThrough() {
+        val bitmap = Bitmap.createBitmap(320, 600, Bitmap.Config.ARGB_8888)
+        val clicked = mutableListOf<Pair<Double, Double>>()
+        val closed = mutableListOf<Boolean>()
+        val draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, EditSettings())
+        objState = openState.copy(hint = ObjectSelectState.Hint.Draw, panTipOpen = true)
+        var infoMode by mutableStateOf(0)
+        var error by mutableStateOf<String?>(null)
+        compose.setContent {
+            val base = LocalContext.current
+            val context = remember(language, fontScale) { contextIn(base, language, fontScale) }
+            CompositionLocalProvider(
+                LocalContext provides context,
+                LocalConfiguration provides context.resources.configuration,
+                LocalDensity provides Density(context),
+            ) {
+                RawLabTheme {
+                    EditorCanvas(
+                        EditorState(
+                            photo = ImportedPhoto(Uri.parse("content://rawlab.test/pan"), "pan.dng", File("pan.dng")),
+                            preview = PreviewPair(bitmap, bitmap, 5500f, 0f),
+                            exact = true,
+                            draft = draft,
+                            error = error,
+                        ),
+                        compare = false, remember { PhotoCanvasState() },
+                        photoInfo = PhotoInfo("pan.dng", camera = "Camera", lens = "Lens"), infoMode = infoMode, onInfoClick = {},
+                        modifier = Modifier.size(320.dp, 600.dp), onAlbum = {}, onFile = {}, onLicenses = {}, onPreviewSizeChange = {},
+                        onDraftEdit = { _, _ -> }, onSaveRetry = {}, workspaceControls = true,
+                        subjectMask = SubjectMaskActions(
+                            objectSelect = ObjectSelectActions(
+                                state = objState,
+                                click = { x, y, _ -> clicked += x to y },
+                                setDrag = { objState = objState.copy(drag = it) },
+                                isDragging = { objState.drag != null },
+                                closePanTip = { closed += it },
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        for (tag in LANGUAGES.keys) for (scale in listOf(1f, 1.5f)) {
+            compose.runOnIdle { language = tag; fontScale = scale }
+            compose.waitForIdle()
+            for (part in listOf("object.panTip.text", "object.panTip.never")) assertComplete(part, "$tag, font $scale")
+            val tip = bounds("object.panTip")
+            val canvas = bounds("editor-canvas")
+            assertTrue("$tag: $tip in $canvas", tip.left >= canvas.left && tip.right <= canvas.right && tip.top > canvas.top && tip.bottom < canvas.bottom / 2)
+            compose.onNodeWithTag("object.panTip.close").assertHasClickAction()
+                .assert(hasContentDescription(contextIn(baseContext(), tag, 1f).getString(R.string.message_close)))
+        }
+
+        val tip = bounds("object.panTip")
+        val root = compose.onRoot()
+        root.performTouchInput { click(bounds("object.panTip.text").center) }
+        compose.runOnIdle { assertTrue("a tap on the card is not a point: $clicked", clicked.isEmpty()) }
+        root.performTouchInput { click(Offset(tip.center.x, tip.bottom + 12f)) }
+        compose.runOnIdle { assertEquals("a tap below it is", 1, clicked.size) }
+        root.performTouchInput { click(Offset(tip.center.x, tip.top - 12f)) }
+        compose.runOnIdle { assertEquals("a tap above it is", 2, clicked.size) }
+
+        compose.runOnIdle { infoMode = 2 }
+        assertTrue("clear of the photo information", bounds("object.panTip").top >= bounds("photo-info-panel").bottom)
+        compose.runOnIdle { infoMode = 0; error = "Something went wrong while rendering this photo" }
+        assertTrue("clear of the error", bounds("object.panTip").top >= bounds("preview.retry").bottom - 1f)
+        compose.runOnIdle { error = null }
+
+        compose.onNodeWithTag("object.panTip.close").performClick()
+        compose.onNodeWithTag("object.panTip.never").performClick()
+        compose.runOnIdle { assertEquals(listOf(false, true), closed) }
+        for (hidden in listOf(objState.copy(panTipOpen = false), objState.copy(hint = ObjectSelectState.Hint.ModelMissing), objState.copy(isOpen = false))) {
+            compose.runOnIdle { objState = hidden }
+            compose.onNodeWithTag("object.panTip").assertDoesNotExist()
+        }
+    }
+
+    private fun baseContext(): Context = InstrumentationRegistry.getInstrumentation().targetContext
+
     private companion object {
         val LANGUAGES = mapOf("en" to "Language", "zh-Hans" to "语言", "de" to "Sprache", "es" to "Idioma", "fr" to "Langue", "ja" to "言語")
-        val BUTTONS = listOf("object.stepBack", "object.cancel", "object.done", "object.download")
+        val BUTTONS = listOf("object.stepBack", "object.cancel", "object.done", "object.download", "object.panTip.never")
 
         fun contextIn(base: Context, language: String, fontScale: Float): Context {
             val wanted = Locale.forLanguageTag(language)

@@ -166,6 +166,7 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "The downloaded model file size did not match. Temporary files were removed; please retry.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "The downloaded model file failed verification. Temporary files were removed; please retry.";
 "下载超时，请检查网络后重试。" = "The download timed out. Check your connection and try again.";
+"不再提醒" = "Don’t Show Again";
 "不可读外观" = "Unreadable looks";
 "不支持此 HDR 格式或颜色描述。" = "This HDR format or color description is not supported.";
 "不支持此 X3F 显影模式。" = "This X3F rendering mode is not supported.";
@@ -818,6 +819,8 @@
 "改用中性外观" = "Switch to Neutral Look";
 "改用内嵌矩阵" = "Use Embedded Matrix";
 "放大" = "Zoom in";
+"放大后想移动照片：按住空格键或鼠标中键拖动。" = "To move the photo while zoomed in, hold the space bar or the middle mouse button and drag.";
+"放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。" = "To move the photo while zoomed in, hold the space bar or the middle mouse button and drag, or slide two fingers on the trackpad.";
 "放弃修改" = "Discard Changes";
 "放弃草稿" = "Discard Draft";
 "放弃输入" = "Discard Input";

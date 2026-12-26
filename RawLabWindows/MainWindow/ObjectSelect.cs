@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -31,6 +32,7 @@ public partial class MainWindow
     private ObjectMaskRunner? objectSelectRunner;
     private bool objectSelectSlow;
     private bool objectSelectUnsupported;
+    private bool objectPanTipOpen;
     private (string? File, long OpenRevision) objectSelectPhotoKey;
     private (string Path, long OpenRevision, LensSettings Lens, X3fMode X3fMode, string Mark)? objectLensMarkCache;
 
@@ -70,6 +72,8 @@ public partial class MainWindow
 
     private ObjectMaskModel ObjectModel => objectMaskModel ??= ObjectMaskModel.Create(documentController.Paths.ObjectMaskModelDirectory);
     private bool IsObjectSelectOpen => objectSelectState.IsOpen;
+    /// <summary>点过面板上的开关后键盘焦点留在那里；指针在放大的照片上时，空格仍用来移动照片，而不是再按一次开关。</summary>
+    private bool ObjectSelectTakesSpace => IsObjectSelectOpen && viewport.IsZoomed && ResultCanvas.PointerOverPhoto;
     private bool IsObjectSelectQueueBusy => objectSelectRunner?.IsBusy == true;
     private bool IsObjectOverlayBusy => Volatile.Read(ref objectOverlayInFlight) > 0;
     private bool IsObjectSelectModelDownloading => objectDownloadPhase != ObjectMaskDownloadPhase.Idle;
@@ -118,6 +122,7 @@ public partial class MainWindow
         if (ObjectMaskPhotoNow() is not { } photo) return;
         var hasRoom = documentController.Settings.LocalMasks.HasRoomForObjectMask();
         objectDownloadError = null;
+        objectPanTipOpen = !workspaceController.InspectorPreferenceStore.Read().ObjectPanTipHidden;
         ChangeObjectSelect(s => s.Open(photo, hasRoom));
         // 点击按钮后把焦点交回画布，否则按回车或空格会再次触发按钮。
         if (objectSelectState.IsOpen) ResultCanvas.Focus();
@@ -619,6 +624,25 @@ public partial class MainWindow
     private void RefreshObjectSelectUi()
     {
         MaskEditor.RefreshObject(CurrentObjectSelectUi());
+        // 模型还没装好或所选显卡不在时工具用不了，先不提示怎样移动照片。
+        ObjectPanTip.Visibility = objectPanTipOpen && objectSelectState.IsOpen &&
+            objectSelectState.GetHint(slow: false) != ObjectSelectState.Hint.ModelMissing &&
+            objectSelectState.Notice != ObjectSelectState.NoticeKind.DeviceMissing
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void CloseObjectPanTipClicked(object sender, RoutedEventArgs e)
+    {
+        objectPanTipOpen = false;
+        RefreshObjectSelectUi();
+    }
+
+    private void NeverShowObjectPanTipClicked(object sender, RoutedEventArgs e)
+    {
+        CloseObjectPanTipClicked(sender, e);
+        try { workspaceController.InspectorPreferenceStore.HideObjectPanTip(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Report(error); }
     }
 
     private static int ObjectModelMegabytes(ulong bytes) => (int)((bytes + 500_000UL) / 1_000_000UL);

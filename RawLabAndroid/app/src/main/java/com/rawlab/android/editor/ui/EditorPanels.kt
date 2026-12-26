@@ -50,6 +50,7 @@ import com.rawlab.android.editor.canvas.rememberPhotoHDRPreview
 import com.rawlab.android.editor.geometry.GeometryCropCanvas
 import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.InspectionSessionState
+import com.rawlab.android.editor.objectmask.CanvasTopNotices
 import com.rawlab.android.photo.PhotoInfo
 import com.rawlab.android.settings.EditSettings
 import kotlinx.coroutines.delay
@@ -300,12 +301,14 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             }
-            RenderError(
-                state = state,
-                onRetry = onRetry, onDismissOpenFailure = onDismissOpenFailure,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-                onSwitchToNeutralLook = onSwitchToNeutralLook,
-            )
+            CanvasTopNotices(subjectMask.objectSelect, state.preview != null && !compare, photoInfo, infoMode, Modifier.align(Alignment.TopCenter)) {
+                RenderError(
+                    state = state,
+                    onRetry = onRetry, onDismissOpenFailure = onDismissOpenFailure,
+                    modifier = Modifier.padding(top = 4.dp),
+                    onSwitchToNeutralLook = onSwitchToNeutralLook,
+                )
+            }
         }
         if (state.preview == null || (state.draft?.group == AdjustmentGroup.GEOMETRY && state.saveState == EditSaveState.FAILED)) EditorSaveNotice(state, onSaveRetry, Modifier.align(Alignment.BottomCenter)
             .padding(start = 12.dp, end = 12.dp, bottom = comparisonInset))

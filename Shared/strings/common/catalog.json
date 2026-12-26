@@ -1263,6 +1263,14 @@
     "ja": "ダウンロードがタイムアウトしました。接続を確認して再試行してください。",
     "zh-Hans": "下载超时，请检查网络后重试。"
   },
+  "不再提醒": {
+    "de": "Nicht mehr anzeigen",
+    "en": "Don’t Show Again",
+    "es": "No volver a mostrar",
+    "fr": "Ne plus afficher",
+    "ja": "今後表示しない",
+    "zh-Hans": "不再提醒"
+  },
   "不可读外观": {
     "de": "Nicht lesbare Looks",
     "en": "Unreadable looks",
@@ -6446,6 +6454,14 @@
     "fr": "Agrandie · Toucher pour ajuster",
     "ja": "拡大中 · タップで全体表示",
     "zh-Hans": "放大 · 点按还原"
+  },
+  "放大后想移动照片：按住空格键或鼠标中键拖动。": {
+    "de": "Vergrößertes Foto verschieben: Ziehen Sie mit gedrückter Leertaste oder mittlerer Maustaste.",
+    "en": "To move the photo while zoomed in, hold the space bar or the middle mouse button and drag.",
+    "es": "Para mover la foto ampliada, mantén pulsada la barra espaciadora o el botón central del ratón y arrastra.",
+    "fr": "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser.",
+    "ja": "拡大した写真を動かすには、スペースキーかマウスの中ボタンを押しながらドラッグします。",
+    "zh-Hans": "放大后想移动照片：按住空格键或鼠标中键拖动。"
   },
   "放大预览": {
     "de": "Vergrößerte Vorschau",

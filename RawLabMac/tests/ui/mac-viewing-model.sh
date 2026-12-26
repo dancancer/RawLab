@@ -10,6 +10,9 @@ else
 fi
 rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
     -parse-as-library -module-cache-path "$OUT/ModuleCache" \
+    "$ROOT/RawLabMac/tests/lib/MiddleButtonEvent.swift" \
+    "$ROOT/RawLabMac/tests/ui/MacUITestRobot.swift" \
+    "$ROOT/RawLabMac/tests/ui/ObjectSelectPanChecks.swift" \
     "$ROOT/RawLabMac/tests/ui/MacViewingModelTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 "$OUT/test" "${1:?Pass RAW fixture}" "$OUT"

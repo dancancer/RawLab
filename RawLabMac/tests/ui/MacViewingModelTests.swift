@@ -120,6 +120,7 @@ import Observation
     static func main() throws {
         setbuf(stdout, nil)
         let fixture = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath(), output = URL(fileURLWithPath: CommandLine.arguments[2])
+        try MainActor.assumeIsolated { try ObjectSelectPanChecks.run(output: output) }
         try statisticsChecks(fixture)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try statisticsRecoveryChecks(fixture, output: output)

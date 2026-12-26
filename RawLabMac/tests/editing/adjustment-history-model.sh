@@ -8,6 +8,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/editing/SubjectMaskChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/SubjectMaskBrushChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/ObjectMaskChecks.swift" \
+    "$ROOT/RawLabMac/tests/lib/MiddleButtonEvent.swift" \
     "$ROOT/RawLabMac/Sources/Controls/MaskCanvasOverlay.swift" \
     "$ROOT/RawLabMac/Sources/Controls/MaskCanvasGeometry.swift" \
     "$ROOT/RawLabMac/Sources/Controls/ObjectSelectCanvas.swift" \

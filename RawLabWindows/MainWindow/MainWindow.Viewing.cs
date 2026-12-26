@@ -19,9 +19,11 @@ public partial class MainWindow
     // 窗口外松键不会清掉 WPF 的 repeat 缓存；激活和焦点恢复时以真实键状态同步。
     private void SyncBeforeKeyState() => previewController.BeforeKeyDown = (GetAsyncKeyState(0xdc) & 0x8000) != 0;
 
+    internal bool? SpaceKeyHeldOverrideForTests { get; set; }
+
     private void SyncSpaceKeyState()
     {
-        if (spaceKeyDown && (GetAsyncKeyState(0x20) & 0x8000) == 0)
+        if (spaceKeyDown && !(SpaceKeyHeldOverrideForTests ?? (GetAsyncKeyState(0x20) & 0x8000) != 0))
             CancelSpacePanState();
     }
 
