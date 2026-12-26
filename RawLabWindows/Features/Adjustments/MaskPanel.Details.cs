@@ -237,6 +237,7 @@ public sealed partial class MaskPanel
     private void CreateLayerWithComponent(LocalMaskComponentKind kind)
     {
         if (isHdr || stack.Layers.Count >= LocalMaskLimits.MaxLayers) return;
+        ObjectSelectDismissRequested?.Invoke();
         SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         var comp = LocalMaskComponent.CreateDefault(kind);
@@ -254,6 +255,7 @@ public sealed partial class MaskPanel
     private void AddComponentToCurrentLayer(LocalMaskComponentKind kind)
     {
         if (isHdr || CurrentLayer == null || CurrentLayer.Components.Count >= LocalMaskLimits.MaxComponentsPerLayer) return;
+        ObjectSelectDismissRequested?.Invoke();
         SelectionChanging?.Invoke();
         var comp = LocalMaskComponent.CreateDefault(kind);
         var nextComps = CurrentLayer.Components.Concat([comp]).ToList();

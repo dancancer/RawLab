@@ -470,7 +470,10 @@ public partial class MainWindow
         canvasController.Inspection.MonitorEnabled = true;
         canvasController.Inspection.PinModeEnabled = !canvasController.Inspection.PinModeEnabled;
         if (canvasController.Inspection.PinModeEnabled)
+        {
+            CloseObjectSelect();
             CancelAllCanvasProbes();
+        }
         RefreshInspection();
     }
 

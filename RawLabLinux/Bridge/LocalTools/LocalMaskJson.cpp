@@ -383,6 +383,10 @@ std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonOb
         out->height = height;
         out->dataChars = static_cast<size_t>(data.size());
         out->rect = *rect;
+        // 与核心存储一致：覆盖整张图的 [0,0,1,1] 不写 rect 字段。
+        if (*rect == std::array<float, 4>{0.0f, 0.0f, 1.0f, 1.0f}) {
+            out->json.remove(QStringLiteral("rect"));
+        }
     }
     return out;
 }

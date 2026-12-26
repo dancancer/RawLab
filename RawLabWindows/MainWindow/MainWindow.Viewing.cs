@@ -293,7 +293,7 @@ public partial class MainWindow
 
         menu.Items.Add(new Separator());
 
-        var canUndo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
+        var canUndo = fileReady && (objectSelectState.CanStepBack || documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null);
         var canRedo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
         menu.Items.Add(MakeItem(Loc.Text("撤销"), () => RunPhotoHistory(true), enabled: canUndo));
         menu.Items.Add(MakeItem(Loc.Text("重做"), () => RunPhotoHistory(false), enabled: canRedo));

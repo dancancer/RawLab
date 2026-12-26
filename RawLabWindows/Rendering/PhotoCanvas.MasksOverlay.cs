@@ -11,6 +11,12 @@ public sealed partial class PhotoCanvas
         if (ImageBounds.IsEmpty || GeometryEditing || ComparisonEnabled)
             return;
 
+        if (objectSelectActive)
+        {
+            DrawObjectSelectOverlay(dc);
+            return;
+        }
+
         if (localEditMode == LocalCanvasEditMode.LocalMasks)
             DrawLocalMaskOverlay(dc);
         else if (localEditMode == LocalCanvasEditMode.SpotHeal)
