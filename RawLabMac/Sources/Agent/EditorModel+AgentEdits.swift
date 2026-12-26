@@ -95,6 +95,7 @@ extension EditorModel {
             guard approved, file.map(canonicalSnapshotPhotoKey) == photo else { throw Self.agentPhotoChanged }
             try agentController.ensureSessionNotRevoked(sessionID)
             try ensureAgentCanEdit(sourceNote: sourceNote)
+            try settleBeforeAgentEdit()
         } catch {
             if startedHere { agentController.releaseTakeover(sessionID: sessionID) }
             throw error

@@ -147,6 +147,16 @@ extension MacAgentTests {
         await bench.open(bench.photoA)
         let reply = try await bench.edit(["local.masks": [mask("a", exposure: -1)]], target: bench.photoA.path)
         check(reason(reply) == "changed_since_read" && model.settings == savedA, "masks read on another photo do not count for this one")
+
+        // 从没读过的 agent 点名改过 A，之后不点名的修改也算给 A。
+        let fresh = try RightPhotoBench()
+        await fresh.open(fresh.photoA)
+        _ = try await fresh.edit(["light.exposure": 0.5], target: fresh.photoA.path)
+        try await fresh.release()
+        await fresh.open(fresh.photoB)
+        why = await fresh.refusal { _ = try await fresh.edit(["light.exposure": 0.5]) }
+        try check(why == "photo_mismatch" && fresh.model.settings.exposure == 0 && fresh.stored(fresh.photoB) == nil,
+                  "an edit without a target belongs to the photo last edited (\(why ?? "applied"))")
     }
 
     @MainActor
@@ -296,12 +306,38 @@ extension MacAgentTests {
         reply = try await bench.edit(["local.masks": [mask("a", exposure: 0.1)]])
         check(reason(reply) == "ok" && model.settings.localMaskSettings.layers.map(\.adjustments.exposureEv) == [0.1, 0.7, 0.5],
               "a change of another layer does not matter and stays")
+        // 用户的改动夹在中间，agent 自己写过的和新加的图层也不用重读。
+        reply = try await bench.edit(["local.masks": [mask("a", exposure: 0.2), ["id": "sky", "kind": "linear_gradient"]]])
+        check(reason(reply) == "ok" && model.settings.localMaskSettings.layers[0].adjustments.exposureEv == 0.2,
+              "the agent's own layer needs no read either, although the user changed another one (\(reply["mask_edit"] ?? "nothing"))")
+        reply = try await bench.edit(["local.masks": [mask("sky", exposure: -0.3)]])
+        check(reason(reply) == "ok" && model.settings.localMaskSettings.layers.last?.adjustments.exposureEv == -0.3, "nor does a layer it has just added")
         reply = try await bench.edit(["local.masks": [mask("b", exposure: 0.1)]])
         check(reason(reply) == "changed_since_read" && model.settings.localMaskSettings.layers[1].adjustments.exposureEv == 0.7,
               "an accepted edit does not count as having read the user's change")
         try await bench.release()
-        for _ in 0..<4 { model.undoAdjustment() }
+        for _ in 0..<6 { model.undoAdjustment() }
         check(model.settings == beforeEdit, "undo goes back step by step to the state before the edits")
+
+        // 用户删掉的图层，在 agent 改过别的图层之后也不能被它加回来。
+        try await bench.getState()
+        bench.userEdit { $0.localMaskSettings.layers.remove(at: 1) }
+        let edits: [([String: Any], String)] = [(mask("a", exposure: 0.3), "ok"), (["id": "b", "kind": "radial"], "changed_since_read")]
+        for (edit, expected) in edits {
+            reply = try await bench.edit(["local.masks": [edit]])
+            check(reason(reply) == expected && model.settings.localMaskSettings.layers.map(\.id) == ["a", "c"], "a layer the user deleted stays deleted")
+        }
+        try await bench.release()
+
+        // HDR 里的回复不列蒙版：读到的还是以前那份。
+        try await bench.getState()
+        bench.userEdit { $0.localMaskSettings.layers[0].adjustments.exposureEv = 0.9; $0.hdr = HDRSettings() }
+        let state = try await bench.getState()
+        check((state["state_ui"] as? [String: Any])?["local.masks"] == nil, "in HDR the state lists no masks")
+        bench.userEdit { $0.hdr = nil }
+        reply = try await bench.edit(["local.masks": [mask("a", exposure: -1)]])
+        check(reason(reply) == "changed_since_read" && model.settings.localMaskSettings.layers[0].adjustments.exposureEv == 0.9,
+              "a read in HDR does not count as having read the masks")
     }
 
     @MainActor
@@ -385,6 +421,26 @@ extension MacAgentTests {
         check(why == AgentIpcErrorCode.busy.reason && model.pendingExternalReload != nil && model.settings.saturation == 1.2 && model.settings.exposure == 0,
               "with an unsaved change of the user the edit waits for the user's decision (\(why ?? "applied"))")
         try check(abs(bench.stored(bench.photoA)!.contrast - 1.4) < 1e-6, "and overwrites nothing")
+
+        // 询问期间才遇到同样的情况：没写成，刚开始的接管也放开，用户才能去选。
+        let late = try RightPhotoBench()
+        await late.open(late.photoA)
+        late.userEdit { $0.saturation = 1.1 }
+        late.agent.autoTakeoverDecisionForTesting = nil
+        let request = Task { @MainActor in await late.refusal { _ = try await late.edit(["light.exposure": 0.5]) } }
+        let asked = await waitUntil(5) { late.agent.pendingTakeoverConfirmation != nil }
+        late.model.setInteracting(true)
+        late.model.settings.saturation = 1.2
+        let other = try MacEditPersistence(directory: late.root.appendingPathComponent("Edits"))
+        let record = try other.readState(for: late.photoA)
+        var theirs = record.state!
+        theirs.settings.contrast = 1.4
+        _ = try other.saveState(identity: record.identity, state: theirs)
+        late.agent.resolveTakeoverConfirmation(allowed: true)
+        let lateWhy = await request.value
+        check(asked && lateWhy == AgentIpcErrorCode.busy.reason && late.model.pendingExternalReload != nil && late.model.settings.exposure == 0
+                && !late.agent.isTakeoverActive && !late.model.isAgentTakeoverLocked && !late.agent.isSessionRevoked("s"),
+              "a takeover whose first edit has to wait is released (\(lateWhy ?? "applied"))")
     }
 
     @MainActor
@@ -423,7 +479,33 @@ extension MacAgentTests {
                 check(why == AgentIpcErrorCode.jumpConfirmationRequired.reason, "\(language): a large jump is refused (\(why ?? "applied"))")
                 row("refused", title: note.isEmpty ? notApplied : note, detail: notApplied, .failed, line: notApplied)
             }
+
+            // 还没问就拒绝的只在状态栏说；没人回答的另留一步；用户自己拒绝的不用再说。
+            let notApplied = L10n.text(RightPhotoBench.notAppliedText)
+            func refused(_ session: String = "s", while change: () async -> Void = {}) async -> (why: String?, steps: Int, line: String) {
+                let steps = agent.steps.count
+                model.saveStatusKey = ""
+                let request = Task { @MainActor in await bench.refusal { _ = try await bench.edit(edit, session: session) } }
+                await change()
+                let why = await request.value
+                return (why, agent.steps.count - steps, model.saveStatus)
+            }
+            model.exporting = true
+            let duringExport = await refused()
+            check(duringExport == (AgentIpcErrorCode.busy.reason, 0, notApplied), "\(language): an edit that comes during an export is not dropped silently")
+            model.exporting = false
             try await bench.release()
+            agent.autoTakeoverDecisionForTesting = nil
+            agent.confirmationTimeoutSeconds = 0.2
+            let unanswered = await refused("nobody")
+            check(unanswered == (AgentIpcErrorCode.userRevoked.reason, 1, notApplied), "\(language): the window says that nobody answered")
+            agent.confirmationTimeoutSeconds = 60
+            let denied = await refused("denied") {
+                _ = await waitUntil(5) { agent.pendingTakeoverConfirmation != nil }
+                agent.resolveTakeoverConfirmation(allowed: false)
+            }
+            check(denied == (AgentIpcErrorCode.userRevoked.reason, 0, ""), "\(language): a user who denied is not told again")
+            agent.autoTakeoverDecisionForTesting = true
 
             bench.userEdit { $0.hdr = HDRSettings() }
             try await bench.getState()

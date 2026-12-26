@@ -109,10 +109,11 @@ public final class AgentSessionController {
     private var approvedSessionIDs: Set<String> = []
     private var revokedSessionIDs: Set<String> = []
     private var sessionBaselineSnapshots: [String: [EditSnapshotEntry]] = [:]
-    /// 外部 agent 最近一次 get_state 读到的照片和完整蒙版；`masks` 为 nil 表示要重新读。
+    /// 外部 agent 最近读到或改过的照片，和它认得的蒙版；`masks` 为 nil 表示要重新读。
     @ObservationIgnored private(set) var agentRead: (photo: String, masks: LocalMaskStackSettings?)?
     private var takeoverConfirmationContinuation: CheckedContinuation<Bool?, Never>?
     private var takeoverTimeoutTask: Task<Void, Never>?
+    private var takeoverTimedOut = false
     private var cloudConsentContinuation: CheckedContinuation<Bool, Never>?
     private var activeTasks: [String: Task<Void, Never>] = [:]
     private var activeCancellationFlags: [String: LockedCancellationFlag] = [:]
@@ -230,6 +231,7 @@ public final class AgentSessionController {
             windowID: windowID
         )
         pendingTakeoverConfirmation = prompt
+        takeoverTimedOut = false
 
         let decision = await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
             self.takeoverConfirmationContinuation = continuation
@@ -239,6 +241,7 @@ public final class AgentSessionController {
                 try? await Task.sleep(nanoseconds: timeoutNs)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
+                    self?.takeoverTimedOut = true
                     self?.resolveTakeoverConfirmation(allowed: false)
                 }
             }
@@ -251,10 +254,12 @@ public final class AgentSessionController {
             return true
         } else {
             revokedSessionIDs.insert(sessionID)
+            // 用户自己拒绝的不用再说；没人回答时他可能不知道有过这次请求。
             throw AgentRpcError(
                 code: .userRevoked,
                 message: "Agent takeover was denied or stopped by the user",
-                data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
+                data: ["window_id": .string(windowID), "session_id": .string(sessionID)],
+                uiMessage: takeoverTimedOut ? L10n.text("AI 助手的修改没有应用。") : nil
             )
         }
     }
@@ -346,14 +351,18 @@ public final class AgentSessionController {
         )
     }
 
-    func recordAgentRead(photo: String?, masks: LocalMaskStackSettings) {
+    func recordAgentRead(photo: String?, masks: LocalMaskStackSettings?) {
         agentRead = photo.map { ($0, masks) }
     }
 
-    /// agent 改完后手里的蒙版就是最新的；`held` 是改之前的蒙版，与它读到的不同说明还有用户的改动没读，不能更新。
-    func renewAgentRead(photo: String, held: LocalMaskStackSettings, now: LocalMaskStackSettings) {
-        guard let read = agentRead, read.photo == photo, read.masks == held else { return }
-        agentRead?.masks = now
+    /// 一次修改处理完，没点名照片的下一次修改就算给这张。`before` 和 `after` 是这次修改前后的蒙版：
+    /// 修改前就和 agent 认得的不同的图层是用户后来改的，它还没读到，留着旧的去比较；其余的它都认得。
+    func recordAgentEdit(photo: String, before: LocalMaskStackSettings, after: LocalMaskStackSettings) {
+        let read = agentRead.flatMap { $0.photo == photo ? $0.masks : nil } ?? .init()
+        let known = AgentV25AdvancedMapper.withMaskIDs(read).layers
+        let unread = Set(Set(known).symmetricDifference(AgentV25AdvancedMapper.withMaskIDs(before).layers).map(\.id))
+        let now = AgentV25AdvancedMapper.withMaskIDs(after).layers
+        agentRead = (photo, .init(layers: now.filter { !unread.contains($0.id) } + known.filter { unread.contains($0.id) }))
     }
 
     public func stopActiveTakeover() {

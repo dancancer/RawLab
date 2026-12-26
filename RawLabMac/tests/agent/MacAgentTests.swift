@@ -1266,6 +1266,8 @@ struct MacAgentTests {
         ]
         for (name, masks, stored, appliedMask, refusedReason) in table {
             model.settings = Adjustments()
+            // 上一个用例写的图层被清掉了，等于用户删掉的；重新读过，这里才是一张没有蒙版的照片。
+            _ = try await model.handleAgentRpc(method: "get_state", params: [:])
             let reply = try await apply(masks, ["light.contrast": 2])
             let expectedApplied = appliedMask ? ["light.contrast", "local.masks"] : ["light.contrast"]
             let expectedClamped = refusedReason != nil ? ["local.masks"] : []

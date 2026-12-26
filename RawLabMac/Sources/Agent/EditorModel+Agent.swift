@@ -654,7 +654,10 @@ extension EditorModel: AgentWindowRpcHandler {
                     windowID: agentController.windowID,
                     isRaw: isRaw
                 ).mapValues(\.foundationObject)
-                agentController.recordAgentRead(photo: file.map(canonicalSnapshotPhotoKey), masks: settings.localMasks ?? .init())
+                // HDR 里的回复不列蒙版，不能算读过。
+                agentController.recordAgentRead(
+                    photo: file.map(canonicalSnapshotPhotoKey), masks: settings.isHDREditing ? nil : settings.localMasks ?? .init()
+                )
                 payload["takeover_locked"] = agentController.isTakeoverLocked
                 payload["active_session_id"] = agentController.activeSessionID ?? NSNull()
                 return payload
@@ -791,14 +794,27 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceTimestampMs: Int64?,
         undoLabel: String?
     ) async throws -> [String: Any] {
-        try ensureAgentCanEdit(sourceNote: sourceNote)
-        try settleBeforeAgentEdit()
         let startedHere = agentController.activeSessionID != sessionID
-        let approved = try await agentController.requestTakeoverApprovalIfNeeded(
-            sessionID: sessionID,
-            sourceKind: sourceKind,
-            sourceNote: sourceNote
-        )
+        let approved: Bool
+        do {
+            try ensureAgentCanEdit(sourceNote: sourceNote)
+            try settleBeforeAgentEdit()
+            approved = try await agentController.requestTakeoverApprovalIfNeeded(
+                sessionID: sessionID,
+                sourceKind: sourceKind,
+                sourceNote: sourceNote
+            )
+        } catch let error as AgentRpcError {
+            // 问过用户的（没人回答）留一步，还没问就拒绝的只在状态栏说。
+            if let notice = error.uiMessage {
+                if error.code == .userRevoked {
+                    reportAgentEdit(sourceNote: sourceNote, fields: [], notice: notice, failed: true)
+                } else {
+                    showAgentNotice(notice)
+                }
+            }
+            throw error
+        }
 
         var effectiveChanges = changes
         if let topLevelMaskStack {
@@ -821,9 +837,7 @@ extension EditorModel: AgentWindowRpcHandler {
                 knownMasks: agentController.agentRead.flatMap { $0.photo == photo ? $0.masks : nil },
                 undoGroupLabel: undoLabel
             )
-            if applied.maskEdit != nil, applied.uiRefusal == nil {
-                agentController.renewAgentRead(photo: photo, held: applied.heldMasks, now: settings.localMasks ?? .init())
-            }
+            agentController.recordAgentEdit(photo: photo, before: applied.heldMasks, after: settings.localMasks ?? .init())
             reportAgentEdit(sourceNote: sourceNote, fields: applied.appliedFields, notice: applied.uiRefusal)
             let isRaw = file.map { !RenderEngine.isRasterInput($0) } ?? false
             let state = AgentV25ParameterMapper.snapshotUIState(

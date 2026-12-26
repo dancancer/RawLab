@@ -87,7 +87,7 @@ extension AgentV25AdvancedMapper {
     }
 
     /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射本地化拒绝提示。
-    /// `known` 是对方读到的蒙版，点名的图层与它不同就整体拒绝；nil 表示从没读过。
+    /// `known` 是对方读到的蒙版，点名的图层与它不同就整体拒绝；nil 表示从没读过。HDR 里反正不写蒙版，不核对：重读也没用。
     public static func resolveMaskEdit(
         in changes: [String: Any],
         stored: LocalMaskStackSettings,
@@ -114,7 +114,7 @@ extension AgentV25AdvancedMapper {
             )
         }
         guard let storedJSON = encodeMasks(stored),
-              let knownJSON = known == stored ? storedJSON : known.map(encodeMasks) ?? "",
+              let knownJSON = isHDREditing || known == stored ? storedJSON : known.map(encodeMasks) ?? "",
               let editJSON = encodeJSONFragment(rawValue) else {
             return AgentMaskEditResolution(
                 changes: resolved, stack: nil, hadMaskPart: true, reason: .malformed,
