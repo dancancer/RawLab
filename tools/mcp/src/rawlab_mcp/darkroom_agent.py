@@ -459,6 +459,8 @@ def sanitize_and_clamp_changes(
             cur_raw = next_state.get(fid, _ui_spec_for_platform(desc, platform).get("default", 0.0))
             cur = float(cur_raw) if isinstance(cur_raw, (int, float)) and not isinstance(cur_raw, bool) else 0.0
             target = resolve_diff_numeric_target(fid, cur, val) if mode == "diff" else val
+            if fid == "geometry.quarter_turns":
+                target = float(round(target) % 4)  # A turn goes round: one more after 3 is 0, one less than 0 is 3.
             was_clamped = False
             if lo is not None and target < lo:
                 target = lo
@@ -861,6 +863,10 @@ class DarkroomAgentOrchestrator:
                 result.final_ui_state = dict(current_ui)
                 result.final_source_kind = prov["source_kind"]
                 mask_edit = apply_resp.get("mask_edit")
+                if isinstance(mask_edit, dict) and mask_edit.get("reason") == "changed_since_read":
+                    # The window takes edits of these layers again only after a new get_state.
+                    current_ui = dict(self.backend.get_state().get("state_ui") or {})
+                    result.final_ui_state = dict(current_ui)
                 if mask_stack is not None:
                     result.final_mask_stack = mask_stack
                     if not isinstance(mask_edit, dict) or any(mask_edit.get(key) for key in ("added", "changed", "removed")):
