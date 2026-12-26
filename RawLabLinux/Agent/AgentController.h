@@ -102,19 +102,28 @@ private:
     void handleApplyEdits(const QJsonObject& params, AgentIpcServer::RpcReplyFn reply);
     void handleRenderPreview(const QJsonObject& params, AgentIpcServer::RpcReplyFn reply);
     void handleGetScopes(const QJsonObject& params, AgentIpcServer::RpcReplyFn reply);
-    QJsonObject executeApprovedApplyEdits(
-        const QString& sessionId,
-        const QString& expectedPhotoCanonical,
-        const QJsonObject& changes,
-        const std::optional<QJsonValue>& maskStack,
-        const QString& mode,
-        const QString& units,
-        bool confirmLargeJump,
-        const QString& sourceKind,
-        const QString& sourceNote,
-        qint64 sourceTimestampMs,
-        const QString& undoGroupLabel
-    );
+
+    struct ApplyEditsRequest {
+        QString sessionId;
+        QString photo;  // 请求到达时打开的照片，规范路径
+        QJsonObject changes;
+        std::optional<QJsonValue> maskStack;
+        QString mode;
+        QString units;
+        bool confirmLargeJump = false;
+        QString sourceKind;
+        QString sourceNote;
+        qint64 sourceTimestampMs = 0;
+        QString undoGroupLabel;
+        bool startsTakeover = false;
+    };
+    QJsonObject executeApprovedApplyEdits(const ApplyEditsRequest& request);
+    void requireStillApplicable(const ApplyEditsRequest& request);
+    void takeInExternalSave();
+    QJsonObject applyToOpenPhoto(const ApplyEditsRequest& request);
+    void showOutcome(const QString& text);
+    QString lastOutcomeText() const;
+    bool isOpenPhoto(const QString& path) const;
     void verifyTargetPhotoMatches(const QJsonObject& params) const;
     static void validateProvenance(const QJsonObject& provObj, QString& outKind, QString& outNote, qint64& outTsMs);
 

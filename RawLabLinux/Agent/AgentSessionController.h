@@ -10,6 +10,7 @@
 #include <QVariantList>
 
 #include <functional>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -74,11 +75,18 @@ public:
     bool hasBaselineSnapshot(const QString& sessionId, const QString& photoKey) const;
     EditSnapshotSummary baselineSnapshot(const QString& sessionId, const QString& photoKey) const;
     void recordBaselineSnapshot(const QString& sessionId, const QString& photoKey, const EditSnapshotSummary& snap);
+
+    // Agent 最后读取的照片和它的全部蒙版，整个窗口只有一份。照片用规范路径，没有打开照片时为空。
+    void rememberRead(const QString& photo, const LocalMaskStackState& masks);
+    QString readPhoto() const { return readPhoto_; }
+    // 没读过这张照片，或接管结束后还没重新读取时为空。
+    const LocalMaskStackState* readMasks(const QString& photo) const;
+
     void showRecentEditBanner(const QString& snapshotId, const QString& photoPath, const QString& summary);
     void dismissRecentBanner();
 
-    int appendStep(const QString& title, const QString& detail, const QString& status, const QString& sourceKind);
-    void updateStep(int stepIndex, const QString& title, const QString& detail, const QString& status);
+    // summary 是接管横条上显示的话，留空就显示标题。
+    void appendStep(const QString& title, const QString& detail, const QString& status, const QString& sourceKind, const QString& summary);
     void clearSteps();
 
 signals:
@@ -91,6 +99,7 @@ private:
     void saveSettings() const;
     QString settingsFilePath() const;
     void finishPendingApproval(bool approved, AgentRpcErrorCode errCode, const QString& errMsg);
+    void endActiveTakeover();
     void onConfirmCountdownTick();
     void onConfirmTimeout();
 
@@ -124,6 +133,8 @@ private:
     QSet<QString> approvedSessions_;
     QSet<QString> revokedSessions_;
     std::unordered_map<std::string, EditSnapshotSummary> baselineBySessionPhoto_;
+    QString readPhoto_;
+    std::optional<LocalMaskStackState> readMasks_;
     std::vector<AgentStepEntry> steps_;
 };
 

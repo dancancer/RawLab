@@ -62,7 +62,8 @@ public:
 
     AgentRpcErrorCode code() const noexcept { return code_; }
     const QString& qMessage() const noexcept { return message_; }
-    const QString& uiMessage() const noexcept { return uiMessage_.isEmpty() ? message_ : uiMessage_; }
+    // 给用户看的译文；message 是写给 Agent 的英文，没有译文时这里为空。
+    const QString& uiMessage() const noexcept { return uiMessage_; }
     const QJsonObject& data() const noexcept { return data_; }
 
     QJsonObject toErrorObject(const QString& defaultWindowId = {}) const {
@@ -116,7 +117,7 @@ struct AgentStepEntry {
     int stepIndex = 0;
     QString title;
     QString detail;
-    QString status;  // "running" | "completed" | "failed"
+    QString status;  // "completed" | "failed"
     QString sourceKind;
     QString timestampText;
 

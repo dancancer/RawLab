@@ -28,6 +28,8 @@ struct AgentMaskEditResolution {
 };
 
 QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks);
-AgentMaskEditResolution resolveAgentMaskEdit(const QJsonObject& rawChanges, const LocalMaskStackState& storedMasks);
+// knownMasks 是 Agent 最后看到的蒙版，nullptr 表示没读过；传 &storedMasks 就不比较。
+AgentMaskEditResolution resolveAgentMaskEdit(
+    const QJsonObject& rawChanges, const LocalMaskStackState& storedMasks, const LocalMaskStackState* knownMasks);
 
 }  // namespace rawlab

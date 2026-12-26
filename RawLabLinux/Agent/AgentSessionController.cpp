@@ -259,11 +259,19 @@ void AgentSessionController::stopActiveTakeover() {
         revokedSessions_.insert(activeSessionId_);
         approvedSessions_.remove(activeSessionId_);
     }
+    endActiveTakeover();
+}
+
+// 接管结束就忘掉这次的基准和 Agent 看过的蒙版：同一个会话编号再来时，基准从那时的照片重新开始，已有的蒙版要先读再改。
+// 照片还记着，迟到的修改才不会落到另一张照片上。
+void AgentSessionController::endActiveTakeover() {
     takeoverActive_ = false;
     takeoverLocked_ = false;
     activeSessionId_.clear();
     activeSourceKind_.clear();
     activeSourceLabel_.clear();
+    baselineBySessionPhoto_.clear();
+    readMasks_.reset();
     emit stateChanged();
 }
 
@@ -280,14 +288,7 @@ void AgentSessionController::releaseTakeover(const QString& sessionId, bool revo
         }
         finishPendingApproval(false, AgentRpcErrorCode::UserRevoked, QStringLiteral("Agent takeover stopped"));
     }
-    if (sessionId.isEmpty() || activeSessionId_ == sessionId) {
-        takeoverActive_ = false;
-        takeoverLocked_ = false;
-        activeSessionId_.clear();
-        activeSourceKind_.clear();
-        activeSourceLabel_.clear();
-        emit stateChanged();
-    }
+    if (takeoverActive_ && (sessionId.isEmpty() || activeSessionId_ == sessionId)) endActiveTakeover();
 }
 
 bool AgentSessionController::hasBaselineSnapshot(const QString& sessionId, const QString& photoKey) const {
@@ -305,6 +306,15 @@ void AgentSessionController::recordBaselineSnapshot(
     const EditSnapshotSummary& snap
 ) {
     baselineBySessionPhoto_[baselineMapKey(sessionId, photoKey)] = snap;
+}
+
+void AgentSessionController::rememberRead(const QString& photo, const LocalMaskStackState& masks) {
+    readPhoto_ = photo;
+    readMasks_ = masks;
+}
+
+const LocalMaskStackState* AgentSessionController::readMasks(const QString& photo) const {
+    return readMasks_ && readPhoto_ == photo ? &*readMasks_ : nullptr;
 }
 
 void AgentSessionController::showRecentEditBanner(
@@ -325,11 +335,12 @@ void AgentSessionController::dismissRecentBanner() {
     emit stateChanged();
 }
 
-int AgentSessionController::appendStep(
+void AgentSessionController::appendStep(
     const QString& title,
     const QString& detail,
     const QString& status,
-    const QString& sourceKind
+    const QString& sourceKind,
+    const QString& summary
 ) {
     AgentStepEntry entry;
     entry.stepIndex = static_cast<int>(steps_.size()) + 1;
@@ -339,31 +350,9 @@ int AgentSessionController::appendStep(
     entry.sourceKind = sourceKind;
     entry.timestampText = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
     steps_.push_back(entry);
-    if (!title.isEmpty()) {
-        lastStepSummary_ = title;
-    }
+    lastStepSummary_ = summary.isEmpty() ? title : summary;
     emit stepsChanged();
     emit stateChanged();
-    return entry.stepIndex;
-}
-
-void AgentSessionController::updateStep(
-    int stepIndex,
-    const QString& title,
-    const QString& detail,
-    const QString& status
-) {
-    for (auto& s : steps_) {
-        if (s.stepIndex == stepIndex) {
-            if (!title.isEmpty()) s.title = title;
-            s.detail = detail;
-            s.status = status;
-            if (!s.title.isEmpty()) lastStepSummary_ = s.title;
-            emit stepsChanged();
-            emit stateChanged();
-            return;
-        }
-    }
 }
 
 void AgentSessionController::clearSteps() {
