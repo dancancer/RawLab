@@ -727,16 +727,26 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         } else {
             ok = executeSimplePipeline(context, setup, output, outcome, lastReport_);
         }
-        if (!ok) return false;
+        if (!ok) {
+            context.lmBrushPool.discardUnconfirmedFrame();
+            return false;
+        }
+        context.lmBrushPool.confirmFrame();
         retry_.succeeded();
         initUnavailable_ = false;
         lastInitError_.clear();
         return true;
     } catch (const ProcessingCancelled&) {
-        if (impl_) impl_->clearStickyErrors();
+        if (impl_) {
+            impl_->lmBrushPool.discardUnconfirmedFrame();
+            impl_->clearStickyErrors();
+        }
         throw;
     } catch (const std::bad_alloc&) {
-        if (impl_) impl_->clearStickyErrors();
+        if (impl_) {
+            impl_->lmBrushPool.discardUnconfirmedFrame();
+            impl_->clearStickyErrors();
+        }
         throw;
     } catch (const GpuUnavailableError& error) {
         glesLogWarn("%s; falling back when Auto is selected", error.what());
@@ -748,7 +758,10 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         return false;
     } catch (const GpuCapabilityLimitError& error) {
         glesLogWarn("%s; falling back when Auto is selected", error.what());
-        if (impl_) impl_->clearStickyErrors();
+        if (impl_) {
+            impl_->lmBrushPool.discardUnconfirmedFrame();
+            impl_->clearStickyErrors();
+        }
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, error.what()};
         return false;
     } catch (const std::exception& error) {
@@ -759,6 +772,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             retry_.failed(glesRetryNow());
             impl_.reset();
         } else if (impl_) {
+            impl_->lmBrushPool.discardUnconfirmedFrame();
             impl_->clearStickyErrors();
         }
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};

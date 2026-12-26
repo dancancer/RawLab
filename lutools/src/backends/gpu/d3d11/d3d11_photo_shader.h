@@ -9,6 +9,7 @@
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
+#include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
 #include <cstdint>
 namespace sony2fuji {
 inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + photoGamutShader(ShaderDialect::Hlsl) + R"hlsl(
@@ -2409,8 +2410,10 @@ cbuffer LocalMaskCb : register(b0) {
 StructuredBuffer<float3> lmSrc : register(t0);
 StructuredBuffer<uint> lmDesc : register(t1);
 StructuredBuffer<float3> lmAux : register(t2);
+StructuredBuffer<float> lmPrefix : register(t3);
 RWStructuredBuffer<float3> lmDst : register(u0);
 RWStructuredBuffer<uint> lmDescRW : register(u1);
+RWStructuredBuffer<float> lmPrefixRW : register(u2);
 
 float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uint h) {
     uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
@@ -2432,6 +2435,7 @@ float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uin
 #define LM_CTX_ARG
 #define LM_SRC_LOAD(ix, iy) lmLoadBufferPixel(lmSrc, (ix), (iy), lmWidth, lmHeight)
 #define LM_AUX_LOAD(ix, iy) lmLoadBufferPixel(lmAux, (ix), (iy), lmWidth, lmHeight)
+#define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 )hlsl") + photoLocalMasksShaderBody() + R"hlsl(
 #undef LM_FN
 #undef LM_V2
@@ -2447,46 +2451,32 @@ float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uin
 #undef LM_CTX_ARG
 #undef LM_SRC_LOAD
 #undef LM_AUX_LOAD
-
+#undef LM_PREFIX_LOAD
 [numthreads(128, 1, 1)]
 void localMasksExecute(uint3 id : SV_DispatchThreadID) {
     uint gid = lmBaseIndex + id.x;
     uint count = lmWidth * lmHeight;
     if (gid >= count) return;
-    int x = int(gid % lmWidth);
-    int y = int(gid / lmWidth);
+    int x = int(gid % lmWidth), y = int(gid / lmWidth);
     float3 outCol = float3(0.0, 0.0, 0.0);
-    if (lmPassMode == 0u) {
-        outCol = lmNonSpatialLayerPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
-    } else if (lmPassMode == 1u) {
-        outCol = lmPrepSrgbPixel(x, y, lmLayerIndex);
-    } else if (lmPassMode == 2u) {
-        outCol = lmBlurHPixel(x, y, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
-    } else if (lmPassMode == 3u) {
-        outCol = lmBlurVApplyPixel(x, y, lmLayerIndex, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
-    } else if (lmPassMode == 4u) {
-        outCol = lmDenoise5x5Pixel(x, y, lmLayerIndex);
-    } else {
-        outCol = lmSpatialBlendPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
-    }
+    if (lmPassMode == 0u) outCol = lmNonSpatialLayerPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
+    else if (lmPassMode == 1u) outCol = lmPrepSrgbPixel(x, y, lmLayerIndex);
+    else if (lmPassMode == 2u) outCol = lmBlurHPixel(x, y, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
+    else if (lmPassMode == 3u) outCol = lmBlurVApplyPixel(x, y, lmLayerIndex, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
+    else if (lmPassMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmLayerIndex);
+    else outCol = lmSpatialBlendPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
     lmDst[gid] = outCol;
 }
-
 [numthreads(128, 1, 1)]
 void localMasksSampleAnchors(uint3 id : SV_DispatchThreadID) {
     uint gid = lmBaseIndex + id.x;
     if (gid >= lmTotalPoints) return;
-    uint ptsOff = lmDescRW[12u];
-    uint pBase = ptsOff + gid * 8u;
-    float u = asfloat(lmDescRW[pBase + 0u]);
-    float v = asfloat(lmDescRW[pBase + 1u]);
-    float4 anc = lmSampleAnchorColor(u, v, lmWidth, lmHeight);
-    lmDescRW[pBase + 2u] = asuint(anc.x);
-    lmDescRW[pBase + 3u] = asuint(anc.y);
-    lmDescRW[pBase + 4u] = asuint(anc.z);
-    lmDescRW[pBase + 5u] = asuint(anc.w);
+    uint pBase = lmDescRW[12u] + gid * 8u;
+    float4 anc = lmSampleAnchorColor(asfloat(lmDescRW[pBase + 0u]), asfloat(lmDescRW[pBase + 1u]), lmWidth, lmHeight);
+    lmDescRW[pBase + 2u] = asuint(anc.x); lmDescRW[pBase + 3u] = asuint(anc.y);
+    lmDescRW[pBase + 4u] = asuint(anc.z); lmDescRW[pBase + 5u] = asuint(anc.w);
 }
-)hlsl";
+)hlsl" + d3d11BrushPrefixKernelSource();
 // 共享表面呈现（vs/ps）与 8 位统计（cs），d3d11_photo.cpp 使用；放在头文件里让 d3d11_shader_tests 能冷编译它。
 inline const char* kD3DSurfaceShaderSource = R"hlsl(
 cbuffer SurfaceCb : register(b0) {

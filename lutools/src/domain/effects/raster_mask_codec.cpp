@@ -8,7 +8,10 @@
 #include <array>
 #include <cstring>
 #include <iterator>
+#include <list>
+#include <mutex>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -126,6 +129,104 @@ uint64_t hashContent(const RasterMaskImage& image) noexcept {
     return h;
 }
 
+uint64_t hashDecodeKey(
+    uint32_t width, uint32_t height, float feather, const std::array<float, 4>& rect, const std::string& data
+) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    const auto combine = [&](uint32_t value) noexcept {
+        h ^= value;
+        h *= 1099511628211ULL;
+    };
+    const auto combineFloat = [&](float value) noexcept {
+        const float canonical = (value == 0.0f) ? 0.0f : value;
+        uint32_t bits = 0;
+        std::memcpy(&bits, &canonical, sizeof(bits));
+        combine(bits);
+    };
+    combine(width);
+    combine(height);
+    combineFloat(feather);
+    for (float edge : rect) combineFloat(edge);
+    combine(static_cast<uint32_t>(data.size()));
+    for (const char c : data) combine(static_cast<unsigned char>(c));
+    return h;
+}
+
+class RasterMaskDecodeCache {
+public:
+    static constexpr size_t kMaxEntries = 32u;
+    static constexpr size_t kMaxBytes = 32u * 1024u * 1024u;
+
+    std::shared_ptr<const RasterMaskImage> find(
+        uint64_t keyHash, uint32_t width, uint32_t height, float feather,
+        const std::array<float, 4>& rect, const std::string& data
+    ) {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = index_.find(keyHash);
+        if (it == index_.end()) return nullptr;
+        const auto& img = it->second->image;
+        if (!img || img->width != width || img->height != height ||
+            img->feather != feather || img->rect != rect || img->data != data) {
+            return nullptr;
+        }
+        lru_.splice(lru_.begin(), lru_, it->second);
+        return img;
+    }
+
+    void put(uint64_t keyHash, std::shared_ptr<const RasterMaskImage> image) {
+        if (!image) return;
+        const size_t bytes = image->pixels.size() + image->data.size();
+        if (bytes > kMaxBytes) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = index_.find(keyHash);
+        if (it != index_.end()) {
+            totalBytes_ -= it->second->bytes;
+            it->second->image = std::move(image);
+            it->second->bytes = bytes;
+            totalBytes_ += bytes;
+            lru_.splice(lru_.begin(), lru_, it->second);
+        } else {
+            lru_.push_front(Entry{keyHash, std::move(image), bytes});
+            index_[keyHash] = lru_.begin();
+            totalBytes_ += bytes;
+        }
+        while (!lru_.empty() && (totalBytes_ > kMaxBytes || lru_.size() > kMaxEntries)) {
+            totalBytes_ -= lru_.back().bytes;
+            index_.erase(lru_.back().keyHash);
+            lru_.pop_back();
+        }
+    }
+
+    void clear() noexcept {
+        std::lock_guard<std::mutex> lock(mu_);
+        lru_.clear();
+        index_.clear();
+        totalBytes_ = 0;
+    }
+
+    RasterMaskDecodeCacheStats stats() noexcept {
+        std::lock_guard<std::mutex> lock(mu_);
+        return RasterMaskDecodeCacheStats{totalBytes_, lru_.size()};
+    }
+
+private:
+    struct Entry {
+        uint64_t keyHash = 0;
+        std::shared_ptr<const RasterMaskImage> image;
+        size_t bytes = 0;
+    };
+    std::mutex mu_;
+    std::list<Entry> lru_;
+    std::unordered_map<uint64_t, std::list<Entry>::iterator> index_;
+    size_t totalBytes_ = 0;
+};
+
+RasterMaskDecodeCache& rasterDecodeCache() {
+    // 故意不析构，原因同画笔前缀缓存：静态对象持有的会话在退出阶段才销毁并清空本缓存。
+    static auto* cache = new RasterMaskDecodeCache();
+    return *cache;
+}
+
 }
 
 std::shared_ptr<const RasterMaskImage> decodeRasterMask(
@@ -142,6 +243,10 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
     if (data.size() > kRasterMaskMaxDataChars) return fail("data exceeds 262144 characters");
     if (!(feather >= 0.0f && feather <= kRasterMaskMaxFeather)) return fail("feather must be in [0, 100]");
     if (!validRect(rect)) return fail("rect must be [left, top, right, bottom] within 0..1 and not empty");
+    const uint64_t cacheKey = hashDecodeKey(width, height, feather, rect, data);
+    if (auto cached = rasterDecodeCache().find(cacheKey, width, height, feather, rect, data)) {
+        return cached;
+    }
     std::vector<uint8_t> compressed;
     if (!decodeBase64(data, compressed)) return fail("data is not canonical base64");
     auto image = std::make_shared<RasterMaskImage>();
@@ -165,7 +270,25 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
         if (feather > 0.0f) content = nonZeroRect(*image);
         if (content) computeBounds(*image, *content);
     }
+    rasterDecodeCache().put(cacheKey, image);
     return image;
+}
+
+void clearRasterMaskDecodeCache() noexcept {
+    rasterDecodeCache().clear();
+}
+
+void retainRasterMaskInDecodeCache(const std::shared_ptr<const RasterMaskImage>& image) noexcept {
+    if (!image) return;
+    try {
+        const uint64_t key = hashDecodeKey(image->width, image->height, image->feather, image->rect, image->data);
+        rasterDecodeCache().put(key, image);
+    } catch (...) {
+    }
+}
+
+RasterMaskDecodeCacheStats getRasterMaskDecodeCacheStats() noexcept {
+    return rasterDecodeCache().stats();
 }
 
 RasterMaskEncodeStatus encodeRasterMask(

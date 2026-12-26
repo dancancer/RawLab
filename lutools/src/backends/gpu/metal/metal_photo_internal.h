@@ -235,6 +235,7 @@ struct MetalContext {
     id<MTLComputePipelineState> sharpenApplyPipeline = nil;
     id<MTLComputePipelineState> localMasksExecutePipeline = nil;
     id<MTLComputePipelineState> localMasksSampleAnchorsPipeline = nil;
+    id<MTLComputePipelineState> localMasksBuildBrushPrefixPipeline = nil;
 
     id<MTLComputePipelineState> basicFieldGuidePipeline = nil;
     id<MTLComputePipelineState> boxMean2HPipeline = nil;
@@ -382,11 +383,14 @@ struct MetalPhotoSession {
     id<MTLBuffer> spotHealAuxBuf = nil;
     uint64_t spotHealGpuKey = 0;
     id<MTLBuffer> localMaskDescBuf = nil;
+    id<MTLBuffer> localMaskBuildDescBuf = nil;
+    id<MTLBuffer> localMaskPrefixBuf = nil;
     id<MTLBuffer> localMaskWork0Buf = nil;
     id<MTLBuffer> localMaskWork1Buf = nil;
     id<MTLBuffer> localMaskAuxBuf = nil;
     uint64_t localMaskDescHash = 0;
     bool localMaskDescNeedsSample = false;
+    GpuBrushPrefixPool localMaskBrushPool{};
 
     uint64_t sourceUploads = 0;
     uint64_t commandBuffers = 0;
@@ -687,7 +691,7 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output);
 const char* encodeMetalLocalMaskLayers(
     id<MTLComputeCommandEncoder> encoder, const MetalContext& context,
     const LocalMaskGpuPackResult& pack, uint32_t layerBegin, uint32_t layerEnd,
-    uint32_t width, uint32_t height, id<MTLBuffer> descBuf,
+    uint32_t width, uint32_t height, id<MTLBuffer> descBuf, id<MTLBuffer> prefixBuf,
     __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
     id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux);
 bool encodeResidentSpotHeal(PhotoRenderState& state);

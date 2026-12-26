@@ -500,6 +500,7 @@ void glDispatchCompute(GLuint, GLuint, GLuint) {
 }
 
 void glMemoryBarrier(GLbitfield) {}
+void glFlush(void) {}
 
 }
 #endif

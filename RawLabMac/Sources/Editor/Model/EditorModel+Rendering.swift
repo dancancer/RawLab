@@ -27,7 +27,7 @@ extension EditorModel {
                 message: "Adjustment interaction committed"
             )
             schedule(forceExact: true)
-            if maskOverlayEnabled { refreshMaskOverlayIfNeeded() }
+            if maskOverlayEnabled { scheduleMaskOverlayAfterPhotoIfNeeded() }
         }
     }
     func schedule() {
@@ -495,6 +495,10 @@ extension EditorModel {
             break
         }
         launchNextRender()
+        if pendingMaskOverlayRefresh && !workerActive && !scheduler.isBusy && !immediateRenderScheduled {
+            pendingMaskOverlayRefresh = false
+            refreshMaskOverlayIfNeeded()
+        }
         refreshBusy()
         startProcessingMigrationIfNeeded()
         if !workerActive && masterRecipePreviewPanelVisible {
