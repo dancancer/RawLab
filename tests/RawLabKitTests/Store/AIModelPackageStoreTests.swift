@@ -1053,6 +1053,47 @@ final class AIModelPackageStoreTests: XCTestCase {
         }
     }
 
+    func testExcludeFromBackupMarkedBeforeFirstByteAndObjectCatalogLoads() async throws {
+        // 1. Verify bundledDescriptor loads object-mask-coreml from Shared/ai-models/catalog.json and defaultStorageRoot ends in RawLab/AI/ObjectMask.
+        XCTAssertTrue(ObjectMaskModelPackage.defaultStorageRoot.path.hasSuffix("RawLab/AI/ObjectMask"))
+        let objectDesc = AIModelCatalog.bundledDescriptor(platform: "object-mask-coreml")
+        XCTAssertNotNil(objectDesc, "object-mask-coreml must load from Shared/ai-models/catalog.json")
+
+        // 2. Verify storageRoot is marked isExcludedFromBackup=true BEFORE the first byte is downloaded (checked while download is stalled at 64 bytes).
+        let fixture = try makeSyntheticArchive(label: "backup-flag")
+        let server = try LoopbackHTTPServer(mode: .stalledFile(fixture.archiveURL))
+        defer { server.stop() }
+        let objectRoot = tempRoot.appendingPathComponent("RawLab/AI/ObjectMask", isDirectory: true)
+        let store = AIModelPackageStore(
+            storageRoot: objectRoot,
+            descriptor: fixture.descriptor(url: server.url(path: "/m.tar.gz")),
+            allowLoopbackHTTP: true,
+            resumePartialDownloads: true,
+            excludeFromBackup: true,
+            diskSpaceMarginBytes: 1024
+        )
+        let cancellation = AIModelInstallCancellation()
+        var excludedAtFirstProgress = false
+        let task = Task {
+            try await store.downloadAndInstall(cancellation: cancellation) { phase in
+                if case .downloading(let done, _) = phase, done == 0 {
+                    let vals = try? objectRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
+                    excludedAtFirstProgress = (vals?.isExcludedFromBackup == true)
+                    cancellation.cancel()
+                }
+            }
+        }
+        _ = try? await task.value
+        XCTAssertTrue(excludedAtFirstProgress, "ObjectMask storageRoot must be marked isExcludedFromBackup=true before the first byte is written")
+        let finalVals = try objectRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(finalVals.isExcludedFromBackup, true)
+
+        // 3. Shared hint/notice/error texts are accessible from RawLabKit.
+        XCTAssertFalse(ObjectSelectState.Hint.draw.text(modelState: .unavailable).isEmpty)
+        XCTAssertFalse(ObjectSelectState.Notice.outOfMemory.text.isEmpty)
+        XCTAssertFalse(AIModelPackageError.diskFull.localizedMessage.isEmpty)
+    }
+
 
     @discardableResult
     private func assertHostileArchiveRejected(

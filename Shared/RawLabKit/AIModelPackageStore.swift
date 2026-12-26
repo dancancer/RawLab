@@ -1,4 +1,3 @@
-#if os(macOS)
 import Combine
 import CryptoKit
 import Darwin
@@ -487,6 +486,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
     public let descriptor: AIModelPackageDescriptor?
     public let diskSpaceMarginBytes: UInt64
     public let resumePartialDownloads: Bool
+    public let excludeFromBackup: Bool
     let allowLoopbackHTTP: Bool
     private let hasCustomAvailableSpaceProvider: Bool
     private let hasCustomRemoveItemHandler: Bool
@@ -500,6 +500,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
         descriptor: AIModelPackageDescriptor?,
         allowLoopbackHTTP: Bool = false,
         resumePartialDownloads: Bool = false,
+        excludeFromBackup: Bool = false,
         diskSpaceMarginBytes: UInt64 = AIModelPackageStore.defaultDiskSpaceMarginBytes,
         availableSpaceProvider: ((URL) throws -> UInt64)? = nil,
         onBeforeUnpack: (() -> Void)? = nil,
@@ -510,6 +511,7 @@ public final class AIModelPackageStore: @unchecked Sendable {
         self.descriptor = descriptor
         self.allowLoopbackHTTP = allowLoopbackHTTP
         self.resumePartialDownloads = resumePartialDownloads
+        self.excludeFromBackup = excludeFromBackup
         self.diskSpaceMarginBytes = diskSpaceMarginBytes
         self.hasCustomAvailableSpaceProvider = availableSpaceProvider != nil
         self.hasCustomRemoveItemHandler = removeItemHandler != nil
@@ -613,6 +615,12 @@ public final class AIModelPackageStore: @unchecked Sendable {
 
         do {
             try FileManager.default.createDirectory(at: storageRoot, withIntermediateDirectories: true)
+            if excludeFromBackup {
+                var root = storageRoot
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? root.setResourceValues(values)
+            }
         } catch {
             throw Self.mapFileSystemError(error)
         }
@@ -1495,4 +1503,3 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
         }
     }
 }
-#endif

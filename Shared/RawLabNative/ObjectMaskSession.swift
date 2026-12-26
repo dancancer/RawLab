@@ -128,3 +128,15 @@ public final class ObjectMaskSession: ObjectMaskCore, @unchecked Sendable {
                                hasFineEdge: result.edge != SONY2FUJI_OBJECT_EDGE_COARSE)
     }
 }
+
+public extension ObjectMaskModelPackage {
+    static let shared: ObjectMaskModelPackage? = ObjectMaskSession.catalogKey.map { key in
+        let store = AIModelPackageStore(
+            storageRoot: ObjectMaskModelPackage.defaultStorageRoot,
+            descriptor: AIModelCatalog.bundledDescriptor(platform: key),
+            resumePartialDownloads: true,
+            excludeFromBackup: true
+        )
+        return ObjectMaskModelPackage(manager: AIModelPackageManager(store: store, isRuntimeSupported: { true }))
+    }
+}

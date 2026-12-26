@@ -1,4 +1,3 @@
-#if os(macOS)
 import Darwin
 import Foundation
 
@@ -127,4 +126,3 @@ extension AIModelPackageStore {
         }
     }
 }
-#endif
