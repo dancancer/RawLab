@@ -1071,6 +1071,7 @@
 "来源有未完成的调整，请先应用或放弃。" = "Apply or discard unfinished source adjustments first.";
 "来源：%@" = "Source: %@";
 "来源：%@ · %@ 项调整" = "Source: %@ · %@ adjustments";
+"松鸦" = "Pinejay";
 "松鸦上也有改动，已保留你的修改，旧版本已存进快照。" = "Pinejay also had changes. Your edits were kept, and the older version was saved as a snapshot.";
 "松鸦上暂无冲突旧版本。" = "No previous conflict versions on Pinejay.";
 "松鸦上有更新的修改，已换成松鸦版本，你刚才的修改已存进快照。" = "Pinejay had newer edits and is now active. Your recent edits were saved as a snapshot.";

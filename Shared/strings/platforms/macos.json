@@ -4539,6 +4539,10 @@
       ],
       "source": "来源：{0} · {1} 项调整"
     },
+    "松鸦": {
+      "formats": [],
+      "source": "松鸦"
+    },
     "松鸦上也有改动，已保留你的修改，旧版本已存进快照。": {
       "formats": [],
       "source": "松鸦上也有改动，已保留你的修改，旧版本已存进快照。"
@@ -9737,6 +9741,14 @@
       "fr": "Appliquez ou abandonnez d’abord les réglages en cours de la source.",
       "ja": "先に元の写真の未確定の調整を適用するか破棄してください。",
       "zh-Hans": "来源有未完成的调整，请先应用或放弃。"
+    },
+    "松鸦": {
+      "de": "Pinejay",
+      "en": "Pinejay",
+      "es": "Pinejay",
+      "fr": "Pinejay",
+      "ja": "Pinejay",
+      "zh-Hans": "松鸦"
     },
     "松鸦上也有改动，已保留你的修改，旧版本已存进快照。": {
       "de": "Auch auf Pinejay gab es Änderungen. Deine Bearbeitungen wurden behalten und die ältere Version als Schnappschuss gesichert.",

@@ -1071,6 +1071,7 @@
 "来源有未完成的调整，请先应用或放弃。" = "Appliquez ou abandonnez d’abord les réglages en cours de la source.";
 "来源：%@" = "Source : %@";
 "来源：%@ · %@ 项调整" = "Source : %@ · %@ réglages";
+"松鸦" = "Pinejay";
 "松鸦上也有改动，已保留你的修改，旧版本已存进快照。" = "Pinejay avait aussi des modifications. Les vôtres ont été conservées et l'ancienne version enregistrée en instantané.";
 "松鸦上暂无冲突旧版本。" = "Aucune ancienne version de conflit sur Pinejay.";
 "松鸦上有更新的修改，已换成松鸦版本，你刚才的修改已存进快照。" = "Des modifications plus récentes sur Pinejay ont été appliquées. Vos réglages récents ont été enregistrés en instantané.";

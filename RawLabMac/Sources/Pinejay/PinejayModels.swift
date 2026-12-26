@@ -472,6 +472,19 @@ enum WorkspaceSource: String, CaseIterable, Identifiable, Sendable {
         case .pinejay: return L10n.text("松鸦图库")
         }
     }
+    /// 侧栏顶部切换按钮上的短名；悬停和辅助功能仍用 `title`。
+    var shortTitle: String {
+        switch self {
+        case .local: return L10n.text("本地文件")
+        case .pinejay: return L10n.text("松鸦")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .local: return "folder"
+        case .pinejay: return "photo.on.rectangle.angled"
+        }
+    }
 }
 
 enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {

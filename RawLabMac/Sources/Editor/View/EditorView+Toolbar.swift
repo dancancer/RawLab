@@ -284,11 +284,7 @@ extension EditorView {
         }
         let active = workspaceLayout.mode == mode
         return Button { switchWorkspace(to: mode) } label: {
-            HStack(spacing: 4) { Image(systemName: symbol); Text(title) }
-                .font(.system(size: 12, weight: active ? .semibold : .regular)).fixedSize()
-                .padding(.horizontal, 8).frame(minHeight: 25)
-                .background(active ? Color.primary.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                .contentShape(Rectangle())
+            WorkspacePillLabel(title: title, symbol: symbol, active: active)
         }.buttonStyle(.plain).help(title)
             .accessibilityLabel(title).accessibilityIdentifier("workspace.mode.\(mode.rawValue)")
             .accessibilityAddTraits(active ? .isSelected : [])

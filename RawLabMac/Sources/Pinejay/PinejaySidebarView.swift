@@ -2,7 +2,7 @@ import AppKit
 import RawLabKit
 import SwiftUI
 
-/// 左侧栏顶部分段切换容器（本地文件 | 松鸦图库），保持原有本地文件树原封不动。
+/// 左侧栏顶部切换容器（本地文件 | 松鸦），保持原有本地文件树原封不动。
 struct PinejayWorkspaceSidebar<LocalContent: View>: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var pinejay: PinejayLibraryController
@@ -14,15 +14,16 @@ struct PinejayWorkspaceSidebar<LocalContent: View>: View {
     var body: some View {
         let _ = localizationLocale
         VStack(spacing: 0) {
-            Picker("", selection: $pinejay.source) {
-                Text(WorkspaceSource.local.title).tag(WorkspaceSource.local)
-                Text(WorkspaceSource.pinejay.title).tag(WorkspaceSource.pinejay)
+            // 和工具栏“编辑 / 选片 / 纯预览”同一种按钮，按文字自然宽度靠左；放不下时去掉图标只留文字，不截断。
+            ViewThatFits(in: .horizontal) {
+                sourceButtons(showsIcons: true)
+                sourceButtons(showsIcons: false)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .background(Color(nsColor: .windowBackgroundColor))
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("workspace.library.sourcePicker")
             Divider()
             if pinejay.source == .local {
@@ -34,6 +35,22 @@ struct PinejayWorkspaceSidebar<LocalContent: View>: View {
                     foldersOnly: foldersOnly,
                     onPhotoOpened: onPhotoOpened
                 )
+            }
+        }
+    }
+
+    private func sourceButtons(showsIcons: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(WorkspaceSource.allCases) { source in
+                let active = pinejay.source == source
+                Button { pinejay.source = source } label: {
+                    WorkspacePillLabel(title: source.shortTitle, symbol: showsIcons ? source.symbol : nil, active: active)
+                }
+                .buttonStyle(.plain)
+                .help(source.title)
+                .accessibilityLabel(source.title)
+                .accessibilityIdentifier("workspace.library.source.\(source.rawValue)")
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
     }
@@ -310,7 +327,7 @@ struct PinejaySidebarView: View {
             .accessibilityIdentifier("pinejay.refresh")
         }
         .padding(.horizontal, 8)
-        .frame(minHeight: 32)
+        .frame(minHeight: 34)
     }
 
     @ViewBuilder
