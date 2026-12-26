@@ -31,7 +31,10 @@ import com.rawlab.android.editor.render.WorkResult
 import com.rawlab.android.editor.render.runLookWork
 import com.rawlab.android.editor.render.uncroppedGeometrySize
 import com.rawlab.android.editor.storage.EditorEditStore
+import com.rawlab.android.editor.objectmask.ObjectMaskRunner
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.engine.ObjectMaskEngine
+import com.rawlab.android.engine.SubjectLevel
 import com.rawlab.android.engine.SubjectMaskEngine
 import com.rawlab.android.engine.renderSubjectPicture
 import com.rawlab.android.geometry.GeometrySettings
@@ -209,6 +212,18 @@ internal class EditorDependencies(
         com.rawlab.android.engine.DefaultCameraInputProfileNativeGateway,
     /** 要读文件并加载本机库，不能在界面线程上调用。 */
     val subjectEngineFactory: () -> SubjectMaskEngine = { SubjectMaskEngine.create(storage.appContext) },
+    val objectEngineFactory: (SubjectMaskEngine?, () -> SubjectLevel) -> ObjectMaskEngine = { subjectEngine, level ->
+        ObjectMaskEngine.create(
+            context = storage.appContext,
+            fineDirectories = {
+                Array(SubjectLevel.entries.size) { index ->
+                    subjectEngine?.model(SubjectLevel.entries[index])?.installedDirectory()?.path
+                }
+            },
+            fineLevel = level,
+        )
+    },
+    val objectSettleDelayMs: Long = ObjectMaskRunner.DEFAULT_SETTLE_DELAY_MS,
     val subjectPictureRenderer: suspend (ImportedPhoto, EditSettings) -> Bitmap = { photo, edits ->
         renderSubjectPicture(photo.file, photo.inputKind, edits) {
             batchProcessorFactory(NativeProcessor.CPU, storage.lensDatabase())

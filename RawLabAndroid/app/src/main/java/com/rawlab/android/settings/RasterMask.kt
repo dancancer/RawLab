@@ -104,8 +104,35 @@ data class RasterMask(
     }
 }
 
+internal data class RasterMaskBudget(val pixels: Long, val characters: Int)
+
 internal val LocalMaskStackSettings.hasRaster: Boolean
     get() = layers.any { layer -> layer.components.any { it.raster != null } }
+
+internal val LocalMaskStackSettings.freeRasterBudget: RasterMaskBudget
+    get() {
+        val rasters = layers.flatMap { layer -> layer.components.mapNotNull { it.raster } }
+        val usedPixels = rasters.sumOf { it.width.toLong() * it.height }
+        val usedChars = rasters.sumOf { it.data.length }
+        return RasterMaskBudget(
+            pixels = (RasterMask.MAX_STACK_PIXELS - usedPixels).coerceAtLeast(0L),
+            characters = (RasterMask.MAX_STACK_DATA_CHARS - usedChars).coerceAtLeast(0),
+        )
+    }
+
+/** 还能不能再加一个物体：图层没满，剩下的额度放得下一张长边 512 的蒙版。 */
+internal val LocalMaskStackSettings.hasRoomForObjectMask: Boolean
+    get() {
+        val free = freeRasterBudget
+        return layers.size < LocalMaskConstants.MAX_LAYERS && free.pixels >= 512L * 512L && free.characters >= 32_768
+    }
+
+/** 识别出来的蒙版都来自「选择物体」，没有一个是主体。 */
+internal val LocalMaskStackSettings.selectsOnlyObjects: Boolean
+    get() {
+        val sources = layers.flatMap { layer -> layer.components.mapNotNull { it.raster?.source } }
+        return sources.any { "/object/" in it } && sources.none { "/subject/" in it }
+    }
 
 internal fun requireRasterBudget(layers: List<LocalMaskLayer>) {
     val rasters = layers.flatMap { layer -> layer.components.mapNotNull { it.raster } }

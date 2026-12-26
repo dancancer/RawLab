@@ -25,6 +25,8 @@ import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionColorMath
 import com.rawlab.android.editor.inspection.InspectionColorSample
 import com.rawlab.android.editor.inspection.InspectionNative
+import com.rawlab.android.editor.objectmask.DetectedMaskWriter
+import com.rawlab.android.editor.objectmask.EditorObjectMaskStateHolder
 import com.rawlab.android.editor.render.EditorRenderer
 import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.engine.NativeProcessor
@@ -184,7 +186,23 @@ class EditorViewModel internal constructor(
     )
     private val captureSharpeningHolder = EditorCaptureSharpeningStateHolder(session, scope) { _sharpenMaskOverlay.value = it }
     private val maskOverlayHolder: EditorMaskOverlayStateHolder = EditorMaskOverlayStateHolder(session)
-    internal val subjectMask = EditorSubjectMaskStateHolder(session, maskColorEyedropperState, ::updateWorkspaceDraft)
+    private val detectedMaskWriter = DetectedMaskWriter(session, ::updateWorkspaceDraft)
+    internal val subjectMask: EditorSubjectMaskStateHolder = EditorSubjectMaskStateHolder(
+        session, maskColorEyedropperState, ::updateWorkspaceDraft, detectedMaskWriter, isObjectOpen = { objectMask.state.value.isOpen },
+    )
+    internal val objectMask: EditorObjectMaskStateHolder = EditorObjectMaskStateHolder(
+        session = session,
+        maskWriter = detectedMaskWriter,
+        colorEyedropper = maskColorEyedropperState,
+        onOverlayChanged = maskOverlayHolder::refresh,
+        closeSubjectBoxMode = { subjectMask.setBoxMode(false) },
+        isSubjectDetecting = { subjectMask.state.value.phase == SubjectMaskPhase.Detecting },
+        subjectEngineProvider = subjectMask::engineOrNull,
+        subjectLevelProvider = { subjectMask.state.value.level },
+    ).also { holder ->
+        maskOverlayHolder.objectSelectionProvider = { holder.activeSelectionRaster }
+        maskOverlayHolder.objectToolShown = { holder.ownsOverlay }
+    }
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
@@ -192,6 +210,7 @@ class EditorViewModel internal constructor(
             viewport.reclaimMemory(level, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
+            objectMask.onMemoryPressure(session.editorActive)
             if (session.editorActive) maskOverlayHolder.refresh()
         }
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
@@ -201,6 +220,7 @@ class EditorViewModel internal constructor(
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
+            objectMask.onMemoryPressure(session.editorActive)
             if (session.editorActive) maskOverlayHolder.refresh()
         }
     }
@@ -841,6 +861,10 @@ class EditorViewModel internal constructor(
         }
     }
     fun undoDraft() {
+        if (objectMask.canStepBack) {
+            objectMask.stepBack()
+            return
+        }
         draftHolder.undoDraft()
         if (state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS) maskOverlayHolder.refresh()
     }
@@ -875,13 +899,26 @@ class EditorViewModel internal constructor(
         if (session.editorActive != active) session.activationRevision += 1
         session.editorActive = active
         masterRecipePreviewController.setEditorActive(active)
-        if (!active) processingMigrationHolder.cancel(skipCurrentSource = true)
-        else {
+        if (!active) {
+            processingMigrationHolder.cancel(skipCurrentSource = true)
+            objectMask.onBackground()
+        } else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()
             processingMigrationHolder.startIfNeeded()
             viewport.scheduleDetailIfNeeded()
+            objectMask.onForeground()
             maskOverlayHolder.refresh()  // 退到后台时清掉了
         }
+    }
+
+    suspend fun aiModelBytes(): Long = subjectMask.modelBytes() + objectMask.modelBytes()
+
+    /** 删除全部主体与物体识别模型：先等物体后台线程结束精修并关闭会话，再同步删除文件。 */
+    suspend fun removeAiModels() {
+        if (subjectMask.state.value.busy || objectMask.state.value.busy) return
+        objectMask.awaitBackendIdle()
+        subjectMask.removeModels()
+        objectMask.removeModel()
     }
     fun rollbackProcessingMigration() = processingMigrationHolder.rollback()
 
@@ -1049,6 +1086,7 @@ class EditorViewModel internal constructor(
 
     override fun onCleared() {
         appContext.unregisterComponentCallbacks(memoryCallbacks)
+        objectMask.onCleared()
         clearTransientCaches()
         draftHolder.preserveEditorDraft()
         previewCache.setForegroundBusy(photoPreviewOwner, false)

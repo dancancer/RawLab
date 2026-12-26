@@ -7,7 +7,7 @@ import java.security.MessageDigest
  * 生成蒙版时的镜头设置记在它的 source 末尾。写法必须与 SubjectMaskLensMark.swift 相同，否则换设备打开会误报。
  */
 internal class SubjectMaskLensMark(settings: EditSettings, isX3f: Boolean) {
-    private val text: String
+    internal val text: String
 
     init {
         // X3F 的普通模式不能校正镜头，留在设置里的开关不起作用。
@@ -19,6 +19,10 @@ internal class SubjectMaskLensMark(settings: EditSettings, isX3f: Boolean) {
                 .take(4).joinToString("") { "%02x".format(it) }
         }
     }
+
+    override fun equals(other: Any?): Boolean = other is SubjectMaskLensMark && text == other.text
+    override fun hashCode(): Int = text.hashCode()
+    override fun toString(): String = text
 
     /** 加上记录后 source 超出长度上限时保持原样：蒙版本身可用，只是以后不再提醒。 */
     fun addTo(raster: RasterMask): RasterMask {

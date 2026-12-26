@@ -46,7 +46,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import com.rawlab.android.about.AboutDialog
 import com.rawlab.android.about.SettingsDialog
-import com.rawlab.android.about.SubjectModelsStorageRow
+import com.rawlab.android.editor.objectmask.AiModelsStorageRow
+import com.rawlab.android.editor.objectmask.rememberSubjectMaskActions
 import com.rawlab.android.about.UpdateViewModel
 import com.rawlab.android.album.AlbumScreen
 import com.rawlab.android.analytics.UsageAnalytics
@@ -335,7 +336,6 @@ private fun RawLabApp(
         val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
         val captureSharpeningMaskActive by model.captureSharpeningMaskPreview.collectAsStateWithLifecycle()
         val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
-        val subjectMask by model.subjectMask.state.collectAsStateWithLifecycle()
         val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
         val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
         val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
@@ -370,8 +370,7 @@ private fun RawLabApp(
             maskColorEyedropperEnabled = maskColorEyedropper, onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
             onPickMaskColorRange = model::sampleMaskColorRange, onMaskBrushFull = model::reportMaskBrushFull,
-            subjectMask = model.subjectMask.run { SubjectMaskActions(subjectMask, ::select, ::cancel, ::download, ::cancelDownload,
-                ::setLevel, ::setBoxMode, ::setBox, ::back, ::setWindowReady) { model.state.value.draft } },
+            subjectMask = rememberSubjectMaskActions(model),
             masterRecipePreviews = masterRecipePreviews,
             onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
             snapshotLibrary = snapshotLibrary,
@@ -695,7 +694,7 @@ private fun RawLabApp(
             cameraOriginalsInspect = camera::inspectOriginals,
             cameraOriginalsPending = camera::pendingOriginalsCleanup,
             cameraOriginalsPrune = camera::pruneOriginals,
-            subjectModels = { SubjectModelsStorageRow(model.subjectMask.state.collectAsStateWithLifecycle().value.busy, model.subjectMask::modelBytes, model.subjectMask::removeModels) },
+            subjectModels = { AiModelsStorageRow(model) },
             usageState = usageState,
             onUsage = usage::setEnabled,
             diagnosticState = diagnosticState,
