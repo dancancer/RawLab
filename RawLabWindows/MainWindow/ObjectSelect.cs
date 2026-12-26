@@ -73,7 +73,7 @@ public partial class MainWindow
     private ObjectMaskModel ObjectModel => objectMaskModel ??= ObjectMaskModel.Create(documentController.Paths.ObjectMaskModelDirectory);
     private bool IsObjectSelectOpen => objectSelectState.IsOpen;
     /// <summary>点过面板上的开关后键盘焦点留在那里；指针在放大的照片上时，空格仍用来移动照片，而不是再按一次开关。</summary>
-    private bool ObjectSelectTakesSpace => IsObjectSelectOpen && viewport.IsZoomed && ResultCanvas.PointerOverPhoto;
+    private bool ObjectSelectTakesSpace => IsObjectSelectOpen && viewport.IsZoomed && (ResultCanvas.PointerOverPhoto || NeutralCanvas.PointerOverPhoto);
     private bool IsObjectSelectQueueBusy => objectSelectRunner?.IsBusy == true;
     private bool IsObjectOverlayBusy => Volatile.Read(ref objectOverlayInFlight) > 0;
     private bool IsObjectSelectModelDownloading => objectDownloadPhase != ObjectMaskDownloadPhase.Idle;

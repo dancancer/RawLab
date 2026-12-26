@@ -202,7 +202,9 @@ public partial class MainWindow
         {
             var didDrag = spacePanDragged;
             CancelSpacePanState();
-            if (!didDrag && ShowsPhotoWorkspace && previewController.Result != null &&
+            // 中键正按着移动照片时，空格也不算单独敲了一下。
+            if (!didDrag && !ResultCanvas.MiddlePanActive && !NeutralCanvas.MiddlePanActive &&
+                ShowsPhotoWorkspace && previewController.Result != null &&
                 !canvasController.Transform.Active && !ViewInputBlocked)
             {
                 ToggleZoomAtHoverOrCenter();
