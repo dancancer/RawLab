@@ -62,6 +62,8 @@ class ObjectMaskController : public QObject {
     Q_PROPERTY(bool deviceMissing READ deviceMissing NOTIFY changed)
     Q_PROPERTY(QString hintText READ hintText NOTIFY changed)
     Q_PROPERTY(QString noticeText READ noticeText NOTIFY changed)
+    // 照片上方「怎样移动照片」的提示。
+    Q_PROPERTY(bool panTipVisible READ panTipVisible NOTIFY changed)
 
     // 三处撤销入口（快捷键、工具栏、编辑菜单）统一绑定这里；重做保持不动。
     Q_PROPERTY(bool canUndoStep READ canUndoStep NOTIFY changed)
@@ -96,6 +98,7 @@ public:
     bool deviceMissing() const noexcept;
     QString hintText() const;
     QString noticeText() const;
+    bool panTipVisible() const noexcept;
 
     bool canUndoStep() const;
     QString undoStepText() const;
@@ -119,6 +122,7 @@ public:
     Q_INVOKABLE void leave();
     Q_INVOKABLE void downloadModel();
     Q_INVOKABLE void undoStep();
+    Q_INVOKABLE void closePanTip(bool persist = false);
     Q_INVOKABLE void refreshModels();
     Q_INVOKABLE void removeModels();
 
@@ -183,6 +187,7 @@ private:
     bool unsupported_ = false;
     bool slow_ = false;
     bool dialogOpen_ = false;
+    bool panTipOpen_ = false;
 
     QTimer slowTimer_;
     QTimer writeTimer_;

@@ -6,12 +6,37 @@
 #include "../SubjectMask/SubjectMaskModels.h"
 
 #include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
+#include <QSaveFile>
 
 #include <algorithm>
 
 namespace rawlab {
+namespace {
+
+QString panTipPreferencePath(const QString& dataDir) {
+    return QDir(dataDir).filePath(QStringLiteral("object-select.json"));
+}
+
+bool loadPanTipHidden(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    return QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("pan_tip_hidden")).toBool();
+}
+
+void savePanTipHidden(const QString& path) {
+    (void)QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return;
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("pan_tip_hidden"), true}}).toJson());
+    (void)file.commit();
+}
+
+}  // namespace
 
 ObjectMaskServices ObjectMaskServices::production() {
     ObjectMaskServices s;
@@ -178,7 +203,19 @@ void ObjectMaskController::select() {
     if (!photo) return;
     const bool hasRoom = hasRoomForObjectMask(tools_->maskStack());
     downloadNotice_ = DownloadNotice::None;
+    panTipOpen_ = !loadPanTipHidden(panTipPreferencePath(owner_->dataDir()));
     change([&photo, hasRoom](ObjectSelectState& s) { return s.open(*photo, hasRoom); });
+}
+
+// 模型还没装好、所选显卡不在时工具用不了，先不显示。
+bool ObjectMaskController::panTipVisible() const noexcept {
+    return panTipOpen_ && isOpen() && !needsModel() && !deviceMissing();
+}
+
+void ObjectMaskController::closePanTip(bool persist) {
+    if (persist) savePanTipHidden(panTipPreferencePath(owner_->dataDir()));
+    panTipOpen_ = false;
+    emit changed();
 }
 
 void ObjectMaskController::stepBack() {

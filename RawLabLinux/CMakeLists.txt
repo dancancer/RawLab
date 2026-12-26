@@ -283,6 +283,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/local/LocalMasksPanel.qml
         Qml/local/MaskComponentEditor.qml
         Qml/local/SubjectSelectRow.qml
+        Qml/local/ObjectSelectPanTip.qml
         Qml/local/ObjectSelectRow.qml
         Qml/local/ImageMaskSection.qml
         Qml/local/LayerOffNotice.qml
@@ -492,7 +493,7 @@ foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
 
-foreach(test object_select_scenario_tests object_mask_model_tests object_mask_runner_tests object_mask_controller_tests object_mask_ui_tests)
+foreach(test object_select_scenario_tests object_mask_model_tests object_mask_runner_tests object_mask_controller_tests object_mask_ui_tests object_pan_ui_tests)
     qt_add_executable(${test} tests/object/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
