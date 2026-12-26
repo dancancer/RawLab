@@ -1,5 +1,7 @@
 package com.rawlab.android.ui
 
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -16,17 +18,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.rawlab.android.R
 import com.rawlab.android.RawLabTheme
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.editor.AdjustmentGroup
@@ -57,27 +67,35 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
+import java.util.Locale
 
 /** 「选择物体」面板布局稳定（提示切换不改变照片尺寸）及带几何变换 + 300% 缩放画布坐标对齐验证。 */
 class ObjectSelectUiTest {
     private val compose = createComposeRule()
     @get:Rule val rule = RuleChain.outerRule(LanguageTestRule("de")).around(ForegroundTestRule()).around(compose)
 
-    @Test
-    fun messagesNeverResizeThePhotoAcrossEveryHint() {
+    private val openState = ObjectSelectUiState(
+        available = true,
+        isOpen = true,
+        hint = ObjectSelectState.Hint.Preparing,
+        megabytes = 73,
+    )
+    private var language by mutableStateOf("de")
+    private var fontScale by mutableStateOf(1f)
+    private var objState by mutableStateOf(openState)
+    private var photoSize = IntSize.Zero
+
+    /** 320 dp 宽的蒙版面板，上面是照片。 */
+    private fun showPanel() {
         var draft by mutableStateOf(AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, EditSettings()))
-        var objState by mutableStateOf(
-            ObjectSelectUiState(
-                available = true,
-                isOpen = true,
-                hint = ObjectSelectState.Hint.Preparing,
-                megabytes = 73,
-            ),
-        )
-        var photoSize = IntSize.Zero
-        compose.setChineseContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.0f)) {
+        compose.setContent {
+            val base = LocalContext.current
+            val context = remember(language, fontScale) { contextIn(base, language, fontScale) }
+            CompositionLocalProvider(
+                LocalContext provides context,
+                LocalConfiguration provides context.resources.configuration,
+                LocalDensity provides Density(context),
+            ) {
                 RawLabTheme {
                     Column(Modifier.size(320.dp, 640.dp)) {
                         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { photoSize = it })
@@ -95,10 +113,38 @@ class ObjectSelectUiTest {
                 }
             }
         }
-        compose.waitForIdle()
-        val baselineHeight = photoSize.height
-        assertTrue("photo area must have positive height", baselineHeight > 200)
+    }
 
+    private fun assertComplete(tag: String, where: String) {
+        val node = compose.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed()
+        val text = if (tag in BUTTONS) node.onChildren().onFirst() else node
+        val layouts = mutableListOf<TextLayoutResult>()
+        text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val paragraph = layouts.single().multiParagraph
+        val size = text.fetchSemanticsNode().size
+        val fits = paragraph.height <= size.height + 1 && (paragraph.lineCount > 1 || paragraph.maxIntrinsicWidth <= size.width + 1)
+        assertTrue("$tag is cut: $where, text $size", fits)
+    }
+
+    @Test
+    fun everyHintAndButtonStaysCompleteWithALargeSystemFont() {
+        showPanel()
+        val working = openState.copy(hint = ObjectSelectState.Hint.StillWrong, canStepBack = true, canFinish = true)
+        val metered = openState.copy(hint = ObjectSelectState.Hint.ModelMissing, meteredPrompt = true)
+        for (tag in LANGUAGES.keys) for (scale in listOf(1f, 1.3f, 1.5f, 2f)) {
+            val where = "$tag, font $scale"
+            compose.runOnIdle { language = tag; fontScale = scale; objState = working }
+            compose.waitForIdle()
+            for (part in listOf("object.hint", "object.stepBack", "object.cancel", "object.done")) assertComplete(part, where)
+            compose.runOnIdle { objState = metered }
+            compose.waitForIdle()
+            for (part in listOf("object.hint", "object.metered", "object.download", "object.cancel")) assertComplete(part, where)
+        }
+    }
+
+    @Test
+    fun messagesNeverResizeThePhotoAcrossEveryHint() {
+        showPanel()
         val states = listOf(
             objState.copy(hint = ObjectSelectState.Hint.Preparing),
             objState.copy(hint = ObjectSelectState.Hint.Draw),
@@ -121,10 +167,16 @@ class ObjectSelectUiTest {
                 downloadFailure = com.rawlab.android.editor.SubjectMaskNotice.DownloadFailed(AiModelFailure.NETWORK, 0),
             ),
         )
-        for (candidate in states) {
-            compose.runOnIdle { objState = candidate }
+        for (tag in LANGUAGES.keys) {
+            compose.runOnIdle { language = tag; objState = openState }
             compose.waitForIdle()
-            assertEquals("photo height changed for hint=${candidate.hint}", baselineHeight, photoSize.height)
+            val baselineHeight = photoSize.height
+            assertTrue("photo area must have positive height", baselineHeight > 200)
+            for (candidate in states) {
+                compose.runOnIdle { objState = candidate }
+                compose.waitForIdle()
+                assertEquals("photo height changed for hint=${candidate.hint} in $tag", baselineHeight, photoSize.height)
+            }
         }
     }
 
@@ -271,6 +323,24 @@ class ObjectSelectUiTest {
             assertEquals(1, drawn.size)
             val box = drawn.single()
             assertTrue("box $box must contain marker $marker", marker.x in box.x0..box.x1 && marker.y in box.y0..box.y1)
+        }
+    }
+
+    private companion object {
+        val LANGUAGES = mapOf("en" to "Language", "zh-Hans" to "语言", "de" to "Sprache", "es" to "Idioma", "fr" to "Langue", "ja" to "言語")
+        val BUTTONS = listOf("object.stepBack", "object.cancel", "object.done", "object.download")
+
+        fun contextIn(base: Context, language: String, fontScale: Float): Context {
+            val wanted = Locale.forLanguageTag(language)
+            val configuration = Configuration(base.resources.configuration)
+            configuration.setLocale(wanted)
+            // 测试平板的系统只认这个旧字段：只用 setLocale(s) 时语言还是系统的。
+            @Suppress("DEPRECATION")
+            configuration.locale = wanted
+            configuration.fontScale = fontScale
+            return base.createConfigurationContext(configuration).also {
+                check(it.resources.getString(R.string.language) == LANGUAGES[language]) { "No $language texts" }
+            }
         }
     }
 }

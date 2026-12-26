@@ -568,10 +568,16 @@ class EditorObjectMaskStateHolderTest {
         s.openMaskTool()
         s.await("available") { s.ui.available }
         assertEquals(X3fMode.NORMAL, s.harness.onMain { s.model.state.value.visibleEdits.x3fMode })
+        s.ui({
+            val cur = s.model.state.value
+            val withLens = cur.edits.copy(lens = cur.edits.lens.copy(distortion = true))
+            s.model.session.mutable.value = cur.copy(edits = withLens, draft = cur.draft?.update(withLens))
+        })
         s.openObjectReady()
         s.ui({ s.holder.draw(ObjectBox(0.1, 0.1, 0.5, 0.5)) })
         s.await("area") { s.overlayEdits.isNotEmpty() }
         assertEquals("only the header is read", X3fMode.LEGACY, s.overlayEdits.last().x3fMode)
+        assertEquals("a Normal photo is shown without lens correction, so is its area", LensSettings(), s.overlayEdits.last().lens)
         s.ui({ s.holder.finish() })
         s.await("layer written") { !s.ui.isOpen && s.layers.size == 1 && s.overlayKeys.last().first == s.layers[0].id }
         assertEquals(X3fMode.LEGACY, s.overlayEdits.last().x3fMode)

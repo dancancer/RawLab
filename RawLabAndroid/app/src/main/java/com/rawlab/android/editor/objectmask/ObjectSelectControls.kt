@@ -2,10 +2,12 @@ package com.rawlab.android.editor.objectmask
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
@@ -17,6 +19,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -28,12 +31,13 @@ import com.rawlab.android.R
 import com.rawlab.android.editor.SubjectMaskNotice
 import com.rawlab.android.engine.AiModelFailure
 
-private val COMPACT_BUTTON_PADDING = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+private val COMPACT_BUTTON_PADDING = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
 
 /**
- * 「选择物体」打开时替代整个蒙版面板：固定高度提示区 + 单行固定高度操作按钮栏，
- * 确保在 320 dp 窄屏、多语言（如德语）及移动流量二次确认等所有状态下总高度完全恒定，绝不引起照片缩放跳动。
+ * 「选择物体」打开时替代整个蒙版面板。标准字号下，320 dp 宽时每种语言的提示都放得进预留高度、按钮都排得成一行，
+ * 切换状态不会让照片缩放。系统字号调大后放不下就长高、换行，「完成」和提示必须始终完整。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean) {
     val state = actions.state
@@ -44,12 +48,12 @@ internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean
         hint == ObjectSelectState.Hint.Refining
 
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).testTag("object.controls"),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("object.controls"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 固定提示区高度（容纳德语 320 dp 下模型说明 + 计费网络询问共 5 行文本），任何状态切换都不改变高度。
+        // 预留最长的提示：德语 320 dp 下模型说明加计费网络询问共 5 行。
         Row(
-            Modifier.fillMaxWidth().height(86.dp),
+            Modifier.fillMaxWidth().heightIn(min = 86.dp * LocalDensity.current.fontScale),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -79,11 +83,7 @@ internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean
             }
         }
 
-        Row(
-            Modifier.fillMaxWidth().height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (missing) {
                 if (state.download == null) {
                     FilledTonalButton(
@@ -92,7 +92,7 @@ internal fun ObjectSelectControls(actions: ObjectSelectActions, enabled: Boolean
                         contentPadding = COMPACT_BUTTON_PADDING,
                         modifier = Modifier.testTag("object.download"),
                     ) {
-                        Text(stringResource(R.string.object_download_model), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.object_download_model))
                     }
                 }
                 TextButton(
