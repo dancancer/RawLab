@@ -222,8 +222,9 @@ private:
 };
 
 RasterMaskDecodeCache& rasterDecodeCache() {
-    static RasterMaskDecodeCache cache;
-    return cache;
+    // 故意不析构，原因同画笔前缀缓存：静态对象持有的会话在退出阶段才销毁并清空本缓存。
+    static auto* cache = new RasterMaskDecodeCache();
+    return *cache;
 }
 
 }

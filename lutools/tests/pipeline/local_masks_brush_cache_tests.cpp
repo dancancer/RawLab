@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
@@ -1170,6 +1171,34 @@ void testGlesCancelledRenderLeavesNoStalePrefix() {
 }
 #endif
 
+// 与 Linux 胶片条相同的退出顺序：静态对象先于两类缓存构造，因此晚于它们析构，最后一个会话在那时才结束。
+// 缓存若已析构，进程会在 main 返回后崩溃，退出码不为 0。
+struct SessionHeldUntilExit {
+    std::unique_ptr<Pipeline> session;
+} gSessionHeldUntilExit;
+
+void testSessionHeldByStaticObjectSurvivesProcessExit() {
+    setLocalMaskBrushCacheEnabledForTesting(true);
+    setLocalMaskBrushCacheBudgetForTesting(16u * 1024u * 1024u);
+    gSessionHeldUntilExit.session = std::make_unique<Pipeline>();
+    Pipeline& pipe = *gSessionHeldUntilExit.session;
+    pipe.setGpuConfig(GpuMode::Off);
+    std::vector<uint8_t> rgb(96u * 64u * 3u, 128u);
+    Pipeline::RenderExecutionOptions ro{};
+    ro.inputType = RenderInputType::DisplayBuffer;
+    ro.inputPixelFormat = PixelBufferFormat::RGB8;
+    ro.inputPixels = rgb.data(); ro.inputWidth = 96u; ro.inputHeight = 64u;
+    ro.outputTarget = RenderOutputTarget::Buffer;
+    ro.outputFormat = RenderOutputFormat::RGB8;
+    ro.sizeMode = RenderSizeMode::Native;
+    ro.intent = RenderIntent::Preview;
+    OwnedPixelBuffer out;
+    check(pipe.renderWithOptions(ro, makeBrushAndRasterMaskJson().c_str(), &out) == RenderStatus::Ok,
+          "Session held until exit renders brush + raster");
+    check(getLocalMaskBrushCacheStats().cachedEntries > 0u && getRasterMaskDecodeCacheStats().cachedEntries > 0u,
+          "Both caches still hold entries when main returns");
+}
+
 } // namespace
 
 int main() {
@@ -1189,6 +1218,7 @@ int main() {
 #if defined(SONY2FUJI_ENABLE_GLES)
     testGlesCancelledRenderLeavesNoStalePrefix();
 #endif
+    testSessionHeldByStaticObjectSurvivesProcessExit();
     if (gFailures != 0) {
         std::cerr << gFailures << " check(s) failed\n";
         return 1;

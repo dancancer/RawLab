@@ -50,8 +50,8 @@ Pipeline::Pipeline()
 }
 
 Pipeline::~Pipeline() {
-    // 最后一个会话销毁时清空两类进程级缓存（照片关闭与内存告警重建会话均经由此处释放）；
-    // 仍有其他会话打开照片时，缩略图/导出/选区叠加等辅助会话结束绝不清空正在打开照片的缓存。
+    // 最后一个会话销毁时清空两类进程级缓存。还有别的会话时不清，免得缩略图、导出、选区叠加等辅助会话
+    // 结束时清掉正在编辑的照片；桌面端换照片会换会话，旧照片的笔画因此可能留着，占用由各自的预算封顶。
     if (gLivePipelineCount.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
         clearLocalMaskBrushPrefixCache();
         clearRasterMaskDecodeCache();

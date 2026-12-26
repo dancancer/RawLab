@@ -397,8 +397,9 @@ private:
 };
 
 CpuBrushPrefixLru& cpuBrushCache() {
-    static CpuBrushPrefixLru instance;
-    return instance;
+    // 故意不析构：Linux 缩略图等静态对象持有的会话在退出阶段才销毁，~Pipeline 那时仍会清空本缓存。
+    static auto* instance = new CpuBrushPrefixLru();
+    return *instance;
 }
 
 std::atomic<bool> gCpuBrushCacheEnabled{true};
