@@ -122,7 +122,7 @@ public sealed partial class DarkroomAgentOrchestrator
                 }
 
                 var currentUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
-                var netDiff = ComputeNetDiff(initialUiState, currentUiState);
+                var netDiff = ComputeNetDiff(initialUiState, currentUiState, photoMasks, workingSettings.LocalMasks);
                 var planRequest = new AgentVlmPlanRequest(
                     userGoal, step, boundedMaxSteps, isConvergence, previewJpeg, currentScopes,
                     currentUiState, netDiff, workingSettings.IsHDREditing, effectiveConfig, apiKey,
@@ -131,7 +131,8 @@ public sealed partial class DarkroomAgentOrchestrator
                 var plan = await vlmClient.PlanNextStepAsync(planRequest, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var (report, clampedThisStep, maskRefusalNotice) = Sanitize(plan, currentUiState, photoMasks, workingSettings.IsHDREditing);
+                // 规则 8：多步计划中每一步看到上一步留下的最新蒙版 workingSettings.LocalMasks。
+                var (report, clampedThisStep, maskRefusalNotice, maskRes) = Sanitize(plan, currentUiState, workingSettings.LocalMasks, workingSettings.IsHDREditing);
                 allClampedOrScrubbed.AddRange(clampedThisStep);
 
                 var hadMasksBefore = !workingSettings.LocalMasks.IsDefault;
@@ -147,27 +148,22 @@ public sealed partial class DarkroomAgentOrchestrator
                             new Dictionary<string, object?>(), clampedThisStep, hadMasksBefore, currentScopes, maskRefusalNotice);
                         steps.Add(traceDenied);
                         onStepCompleted?.Invoke(traceDenied);
+                        var deniedUi = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
                         return new DarkroomAgentRunResult(
-                            Succeeded: false,
-                            ZeroWritePreview: zeroWritePreview,
-                            CancelledByUser: true,
-                            FailureReason: "Large parameter jump rejected by guardrail.",
-                            Steps: steps,
-                            FinalUiState: AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId),
-                            NetDiff: ComputeNetDiff(initialUiState, AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId)),
-                            AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
-                            PreservedExistingMasks: preservedAnyMasks || hadMasksBefore,
-                            FinalSettings: workingSettings,
-                            FinalFilmId: workingFilmId,
-                            BaseMasks: photoMasks);
+                            false, zeroWritePreview, true, "Large parameter jump rejected by guardrail.", steps,
+                            deniedUi, ComputeNetDiff(initialUiState, deniedUi, photoMasks, workingSettings.LocalMasks),
+                            allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
+                            preservedAnyMasks || hadMasksBefore, workingSettings, workingFilmId, photoMasks);
                     }
                 }
 
+                var hasMaskChanges = !maskRes.IsRefused && maskRes.HasChanges && maskRes.Stack != null;
                 var preserveMasksOnReplace = string.Equals(plan.Mode, "replace", StringComparison.OrdinalIgnoreCase) &&
-                                             hadMasksBefore && !report.HasLocalMaskOverride;
+                                             hadMasksBefore && !hasMaskChanges;
                 if (preserveMasksOnReplace) preservedAnyMasks = true;
+                var masksBeforeStep = workingSettings.LocalMasks;
 
-                if (report.SanitizedChanges.Count > 0)
+                if (report.SanitizedChanges.Count > 0 || hasMaskChanges)
                 {
                     AgentV25ParameterMapper.ApplyChanges(
                         report.SanitizedChanges,
@@ -176,10 +172,11 @@ public sealed partial class DarkroomAgentOrchestrator
                         films: null,
                         mode: plan.Mode,
                         units: "ui",
-                        disambiguateDiffTargets: false);
+                        disambiguateDiffTargets: false,
+                        preResolvedMasks: hasMaskChanges ? maskRes.Stack : null);
                 }
 
-                if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !report.HasLocalMaskOverride)
+                if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !hasMaskChanges)
                 {
                     preservedAnyMasks = true;
                 }
@@ -187,12 +184,15 @@ public sealed partial class DarkroomAgentOrchestrator
                 (previewJpeg, currentScopes) = await environment.RenderAndDiagnoseAsync(
                     workingSettings, workingFilmId, activeAnchors, cancellationToken).ConfigureAwait(false);
 
+                var stepApplied = new Dictionary<string, object?>(report.SanitizedChanges, StringComparer.Ordinal);
+                if (hasMaskChanges)
+                    stepApplied["local.masks"] = AgentV25ParameterMapper.SummarizeMaskChanges(masksBeforeStep, workingSettings.LocalMasks);
                 var trace = new DarkroomStepTrace(
                     step,
                     isConvergence,
                     plan.Reasoning,
                     plan.Mode,
-                    report.SanitizedChanges,
+                    stepApplied,
                     clampedThisStep,
                     preservedAnyMasks,
                     currentScopes,
@@ -207,7 +207,7 @@ public sealed partial class DarkroomAgentOrchestrator
             }
 
             var finalUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
-            var finalNetDiff = ComputeNetDiff(initialUiState, finalUiState);
+            var finalNetDiff = ComputeNetDiff(initialUiState, finalUiState, photoMasks, workingSettings.LocalMasks);
             var masksSkippedBecauseChanged = false;
 
             if (!zeroWritePreview)
@@ -252,7 +252,7 @@ public sealed partial class DarkroomAgentOrchestrator
                 FailureReason: "Cancelled by user.",
                 Steps: steps,
                 FinalUiState: finalUi,
-                NetDiff: ComputeNetDiff(initialUiState, finalUi),
+                NetDiff: ComputeNetDiff(initialUiState, finalUi, photoMasks, workingSettings.LocalMasks),
                 AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
                 PreservedExistingMasks: preservedAnyMasks,
                 FinalSettings: workingSettings,
@@ -261,35 +261,39 @@ public sealed partial class DarkroomAgentOrchestrator
         }
     }
 
-    // 模型看到的图像蒙版没有数据，先从照片当前的蒙版补齐；接受不了时只去掉蒙版这一项，并把本地化原因显示给用户。
-    private static (AgentClampSanitizeReport Report, List<string> Refused, string? MaskRefusalNotice) Sanitize(
-        AgentVlmPlannerResponse plan, IReadOnlyDictionary<string, object?> uiState, LocalMaskStackSettings photoMasks, bool isHdr)
+    // 统一经 lutools 核心合并蒙版；接受不了时只跳过蒙版部分，并把本地化原因显示给用户。
+    private static (AgentClampSanitizeReport Report, List<string> Refused, string? MaskRefusalNotice, AgentMaskEditResolution MaskResolution) Sanitize(
+        AgentVlmPlannerResponse plan, IReadOnlyDictionary<string, object?> uiState, LocalMaskStackSettings workingMasks, bool isHdr)
     {
-        IReadOnlyDictionary<string, object?> changes;
-        bool refused;
-        string? refusalNotice;
-        try { changes = AgentV25ParameterMapper.ResolveImageMasks(plan.Changes, photoMasks, isHdr, out refused, out refusalNotice); }
-        catch (AgentRpcException ex)
-        {
-            changes = plan.Changes.Where(kv => AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value);
-            refused = true;
-            refusalNotice = ex.UserFacingMessage;
-        }
+        var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(plan.Changes, workingMasks, isHdr);
         var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-            changes, plan.Mode, uiState, isHdr, allowLocalMasks: true, storedMasks: photoMasks);
-        string[] masks = refused ? ["local.masks"] : [];
-        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList(), refusalNotice);
+            maskRes.Changes, plan.Mode, uiState, isHdr);
+        string[] masks = maskRes.IsRefused ? ["local.masks"] : [];
+        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList(), maskRes.UiRefusal, maskRes);
     }
 
     public static Dictionary<string, object?> ComputeNetDiff(
         IReadOnlyDictionary<string, object?> initialUi,
-        IReadOnlyDictionary<string, object?> currentUi)
+        IReadOnlyDictionary<string, object?> currentUi) =>
+        ComputeNetDiff(initialUi, currentUi, null, null);
+
+    internal static Dictionary<string, object?> ComputeNetDiff(
+        IReadOnlyDictionary<string, object?> initialUi,
+        IReadOnlyDictionary<string, object?> currentUi,
+        LocalMaskStackSettings? baseMasks,
+        LocalMaskStackSettings? currentMasks)
     {
         var diff = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, currVal) in currentUi)
         {
             if (!key.Contains('.', StringComparison.Ordinal))
                 continue;
+            if (key == "local.masks" && baseMasks != null && currentMasks != null)
+            {
+                if (AgentV25ParameterMapper.DiffMaskEditList(baseMasks, currentMasks) is { } maskEdit)
+                    diff[key] = maskEdit;
+                continue;
+            }
             if (!initialUi.TryGetValue(key, out var initVal))
             {
                 if (currVal != null) diff[key] = currVal;
@@ -437,13 +441,13 @@ internal sealed class DarkroomProposalResolutionCache
             }
             else
             {
-                var maskScratch = currentSettings.Capture().Restore();
-                var scratchFilm = currentFilmId;
-                AgentV25ParameterMapper.ApplyChanges(
+                var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(
                     new Dictionary<string, object?>(StringComparer.Ordinal) { [maskEntry.Value.Key] = maskEntry.Value.Value },
-                    maskScratch, ref scratchFilm, films: films,
-                    mode: "diff", units: "ui", disambiguateDiffTargets: false);
-                masksToApply = maskScratch.LocalMasks.Copy();
+                    currentSettings.LocalMasks,
+                    isHdr: false);
+                masksToApply = (!maskRes.IsRefused && maskRes.HasChanges && maskRes.Stack != null)
+                    ? maskRes.Stack.Copy()
+                    : currentSettings.LocalMasks.Copy();
                 onMasksDecoded?.Invoke(masksToApply);
             }
             preview.LocalMasks = masksToApply;

@@ -532,7 +532,19 @@ public sealed class DarkroomAssistantPanel : Border
                 : Loc.Text("暗房助手方案已应用");
             proposalDiffText.Text = lastResult.NetDiff.Count == 0
                 ? Loc.Text("未产生参数变化")
-                : string.Join(" · ", lastResult.NetDiff.Select(kv => $"{kv.Key}: {FormatParameterValue(kv.Value)}"));
+                : string.Join(" · ", lastResult.NetDiff.Select(kv =>
+                {
+                    if (kv.Key == "local.masks")
+                    {
+                        var summary = AgentV25ParameterMapper.SummarizeMaskChanges(
+                            lastResult.BaseMasks ?? new LocalMaskStackSettings(),
+                            lastResult.FinalSettings.LocalMasks);
+                        return string.IsNullOrEmpty(summary)
+                            ? $"{kv.Key}: {FormatParameterValue(kv.Value)}"
+                            : summary;
+                    }
+                    return $"{kv.Key}: {FormatParameterValue(kv.Value)}";
+                }));
             proposalNoticeText.Text = proposalMasksChanged ? Loc.Text("照片蒙版已更改，应用时将跳过蒙版部分。") : "";
             proposalNoticeText.Visibility = proposalMasksChanged ? Visibility.Visible : Visibility.Collapsed;
 

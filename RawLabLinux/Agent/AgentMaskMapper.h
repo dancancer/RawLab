@@ -2,14 +2,32 @@
 
 #include "AgentProtocolTypes.h"
 #include "Bridge/LocalTools/LocalMaskTypes.h"
+#include "sony2fuji_agent_mask_edit.h"
 
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonValue>
+#include <QString>
 
 namespace rawlab {
 
+struct AgentMaskEditResolution {
+    bool hadMaskPart = false;
+    sony2fuji_agent_mask_edit_reason reason = SONY2FUJI_AGENT_MASK_EDIT_OK;
+    QString detail;
+    int addedLayers = 0;
+    int changedLayers = 0;
+    int removedLayers = 0;
+    LocalMaskStackState stack;
+
+    bool isRefused() const { return hadMaskPart && reason != SONY2FUJI_AGENT_MASK_EDIT_OK; }
+    bool hasChanges() const { return addedLayers > 0 || changedLayers > 0 || removedLayers > 0; }
+    QString reasonWireString() const;
+    QString uiRefusal() const;
+    QJsonObject replyObject() const;
+};
+
 QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks);
-bool mentionsRaster(const QJsonValue& value);
-LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStackState& storedMasks);
+AgentMaskEditResolution resolveAgentMaskEdit(const QJsonObject& rawChanges, const LocalMaskStackState& storedMasks);
 
 }  // namespace rawlab

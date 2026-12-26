@@ -136,7 +136,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var outcome = await Dispatcher.InvokeAsync(() =>
         {
             agentController.ThrowIfRevoked(sessionId);
-            if (maskStack is { } list) AgentV25ParameterMapper.AddMaskStack(changes, list, documentController.Settings.LocalMasks);
+            if (maskStack is { } list) AgentV25ParameterMapper.AddMaskStack(changes, list);
             return ApplyAgentMutation(
                 sessionId,
                 changes,
@@ -149,11 +149,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 undoGroupLabel: undoLabel);
         }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
 
-        return new Dictionary<string, object?>
+        var reply = new Dictionary<string, object?>
         {
             ["ok"] = true,
             ["session_id"] = sessionId,
-            ["baseline_snapshot_id"] = outcome.BaselineSnapshot.SnapshotId,
+            ["baseline_snapshot_id"] = outcome.BaselineSnapshot?.SnapshotId,
             ["applied_fields"] = outcome.AppliedFields,
             ["clamped_fields"] = outcome.ClampedFields,
             ["provenance"] = new Dictionary<string, object?>
@@ -164,6 +164,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
             },
             ["state_ui"] = outcome.StateUi
         };
+        if (outcome.MaskResolution?.ReplyObject is { } maskEditReply)
+            reply["mask_edit"] = maskEditReply;
+        return reply;
     }
 
     async Task<Dictionary<string, object?>> IAgentWindowRpcHandler.HandleRenderPreviewAsync(JsonElement parameters, CancellationToken ct)
@@ -213,12 +216,20 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     }
                 }
                 if (ovEl.TryGetProperty("mask_stack", out var ovMsEl))
-                    AgentV25ParameterMapper.AddMaskStack(ovChanges, ovMsEl.Clone(), cloned.LocalMasks);
-                // 预览没有 clamped_fields，蒙版没被接受时只能报错，否则代理会把没改过的画面当成结果。
-                var accepted = AgentV25ParameterMapper.ResolveImageMasks(ovChanges, cloned.LocalMasks, cloned.IsHDREditing, out var masksRefused);
-                if (masksRefused)
-                    throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, "Image masks in the preview override were refused: send one valid mask list, and not in HDR mode");
-                AgentV25ParameterMapper.ApplyChanges(accepted, cloned, ref lut, inspectorController.Films, mode: "diff", units: effectiveUnits);
+                    AgentV25ParameterMapper.AddMaskStack(ovChanges, ovMsEl.Clone());
+                // 预览没有 mask_edit 回复，蒙版被拒时返回 InvalidParams 错误，避免代理把未改动的画面当成结果。
+                var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(ovChanges, cloned.LocalMasks, cloned.IsHDREditing);
+                if (maskRes.IsRefused)
+                {
+                    var detailSuffix = string.IsNullOrWhiteSpace(maskRes.Detail) ? "" : $": {maskRes.Detail}";
+                    throw new AgentRpcException(
+                        AgentIpcErrorCode.InvalidParams,
+                        $"Mask edit refused ({Native.WireReason(maskRes.Reason)}){detailSuffix}",
+                        localizedUiMessage: maskRes.UiRefusal);
+                }
+                AgentV25ParameterMapper.ApplyChanges(
+                    maskRes.Changes, cloned, ref lut, inspectorController.Films, mode: "diff", units: effectiveUnits,
+                    preResolvedMasks: maskRes.HasChanges ? maskRes.Stack : null);
             }
             return (cloned, lut, BuildAgentAnchorsFromInspection(), cloned.IsHDREditing ? "hdr" : "sdr");
         }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
@@ -355,6 +366,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
         private readonly MainWindow owner;
         private readonly string sessionId;
 
+        public AgentMutationOutcome? CommitOutcome { get; private set; }
+
         public MainWindowDarkroomEnvironmentAdapter(MainWindow owner, string sessionId)
         {
             this.owner = owner;
@@ -398,7 +411,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         {
             return await owner.Dispatcher.InvokeAsync(() =>
             {
-                var outcome = owner.ApplyAgentMutation(
+                CommitOutcome = owner.ApplyAgentMutation(
                     sessionId,
                     netDiffChanges,
                     mode: "diff",
@@ -407,7 +420,6 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     sourceKind: AgentSessionSourceKind.Assistant,
                     sourceNote: summaryLabel,
                     disambiguateDiffTargets: false);
-                owner.lastAssistantTransactionId = outcome.TransactionId;
                 return true;
             }, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task.ConfigureAwait(false);
         }

@@ -556,6 +556,11 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/edit_recipe_params.h` | `lutools/src/domain/recipe/edit_recipe_params.h` | Layer 4 (`domain`) | EditRecipe <-> RenderParams domain types |
 | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | Layer 4 (`domain`) | EditRecipe <-> RenderParams conversion |
 | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | Layer 4 (`domain`) | EditRecipe schema & range validator |
+| `lutools/src/domain/recipe/agent_mask_edit.cpp` | `lutools/src/domain/recipe/agent_mask_edit.cpp` | Layer 4 (`domain`) | Single-source JSON diff-merge engine for agent local mask edits |
+| `lutools/src/domain/recipe/agent_mask_edit.h` | `lutools/src/domain/recipe/agent_mask_edit.h` | Layer 4 (`domain`) | Single-source JSON diff-merge engine for agent local mask edits |
+| `lutools/src/domain/recipe/agent_mask_edit_components.cpp` | `lutools/src/domain/recipe/agent_mask_edit_components.cpp` | Layer 4 (`domain`) | Component-level diff-merge and final stack validation for agent mask edits |
+| `lutools/src/domain/recipe/agent_mask_edit_internal.h` | `lutools/src/domain/recipe/agent_mask_edit_internal.h` | Layer 4 (`domain`) | Internal helpers shared by agent mask edit modules |
+| `lutools/src/domain/recipe/agent_mask_edit_shapes.cpp` | `lutools/src/domain/recipe/agent_mask_edit_shapes.cpp` | Layer 4 (`domain`) | Shape payload merge and raster mask matching for agent mask edits |
 | `lutools/src/domain/recipe/local_masks_recipe.cpp` | `lutools/src/domain/recipe/local_masks_recipe.cpp` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
 | `lutools/src/domain/recipe/local_masks_recipe.h` | `lutools/src/domain/recipe/local_masks_recipe.h` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
 | `lutools/src/domain/recipe/params_binary_tlv.cpp` | `lutools/src/domain/recipe/params_binary_tlv.cpp` | Layer 4 (`domain`) | RFB1 unified binary TLV encoder/decoder |
@@ -616,6 +621,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/ffi/object_mask_ffi.cpp` | `lutools/src/ffi/object_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_object_* C ABI entrypoints |
 | `lutools/src/ffi/object_mask_handle.h` | `lutools/src/ffi/object_mask_handle.h` | Layer 7 (`ffi`) | Private layout of the opaque sony2fuji_object_session |
 | `lutools/src/ffi/raw_focus_point_c.cpp` | `lutools/src/ffi/raw_focus_point_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
+| `lutools/src/ffi/agent_mask_edit_ffi.cpp` | `lutools/src/ffi/agent_mask_edit_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_apply_agent_mask_edit C ABI entrypoint |
 | `lutools/src/ffi/raster_mask_ffi.cpp` | `lutools/src/ffi/raster_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_raster_mask_* C ABI entrypoints |
 | `lutools/src/ffi/subject_mask_ffi.cpp` | `lutools/src/ffi/subject_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_subject_mask_* C ABI entrypoints |
 | `lutools/src/ffi/scopes_ffi.cpp` | `lutools/src/ffi/scopes_ffi.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |

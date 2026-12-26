@@ -92,7 +92,7 @@ public sealed partial class MaskPanel
     {
         var next = new LocalMaskStackSettings([.. stack.Layers, new LocalMaskLayer(
             id: Guid.NewGuid().ToString("N")[..12], name: name,
-            components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, raster: raster)])]);
+            components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, id: Guid.NewGuid().ToString("N")[..12], raster: raster)])]);
         if (isHdr || !next.IsValid) return false;
         selectedLayerIndex = next.Layers.Count - 1;
         selectedComponentIndex = 0;

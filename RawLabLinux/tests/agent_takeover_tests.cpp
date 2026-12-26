@@ -21,6 +21,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -139,6 +140,15 @@ bool hasCjkChars(const QString& text) {
     return false;
 }
 
+QQuickItem* findVisibleItem(QQuickItem* root, const QString& name) {
+    if (root == nullptr || !root->isVisible()) return nullptr;
+    if (root->objectName() == name) return root;
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* found = findVisibleItem(child, name)) return found;
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 class AgentTakeoverTests : public QObject {
@@ -153,6 +163,7 @@ private slots:
     void testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n();
     void testRound1ProtocolUnitsPipeliningSelfWriteAndLocks();
     void testTakeoverApprovalUsesLiveMasksForMaskStack();
+    void testStepListShowsTheWholeOutcomeInEveryLanguage();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -702,11 +713,11 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QCOMPARE(aiScopes.value(QStringLiteral("histogram")).toArray().size(), 256);
     QCOMPARE(aiScopes.value(QStringLiteral("ai_denoise_applied")), QJsonValue(false));
 
-    // 没有图像蒙版时，预览和 apply_edits 对两份蒙版列表的取舍一致：changes 里的 mask_stack 生效。
+    // 规则 6：一次编辑同时给两份非 null 蒙版列表时，render_preview 报错，apply_edits 拒绝蒙版部分并回报 multiple_lists。
     const auto previewImage = [&](const QJsonObject& override, int id) {
         return callRpcPumpingEvents(ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("render_preview"), QJsonObject{
             {QStringLiteral("max_edge_px"), 128}, {QStringLiteral("adjustments_override"), override}
-        }, id).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString();
+        }, id);
     };
     const auto darken = [](double centerX) {
         return QJsonDocument::fromJson(QStringLiteral(R"([{"id":"a","components":[{"id":"b","kind":"radial_gradient","op":"add",
@@ -715,16 +726,17 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     const QJsonObject nested{{QStringLiteral("changes"), QJsonObject{{QStringLiteral("mask_stack"), darken(0.25)}}}};
     QJsonObject nestedAndOuter = nested;
     nestedAndOuter.insert(QStringLiteral("mask_stack"), darken(0.75));
-    const QString nestedImage = previewImage(nested, 40);
+    const QString nestedImage = previewImage(nested, 40).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString();
     QVERIFY(!nestedImage.isEmpty());
-    QVERIFY(nestedImage != previewImage(QJsonObject{{QStringLiteral("mask_stack"), darken(0.75)}}, 41));
-    QCOMPARE(previewImage(nestedAndOuter, 42), nestedImage);
+    QVERIFY(nestedImage != previewImage(QJsonObject{{QStringLiteral("mask_stack"), darken(0.75)}}, 41).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString());
+    QVERIFY(previewImage(nestedAndOuter, 42).value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("multiple_lists")));
     const QJsonObject flat{{QStringLiteral("local_masks"), darken(0.75)}, {QStringLiteral("mask_stack"), darken(0.25)}};
-    QCOMPARE(previewImage(flat, 43), nestedImage);
-    QVERIFY2(previewImage(QJsonObject{{QStringLiteral("mask_stack"), QJsonValue::Null}, {QStringLiteral("light.exposure"), 1.0}}, 44).isEmpty(),
-             "a null mask list is refused, not ignored");
+    QVERIFY(previewImage(flat, 43).value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("multiple_lists")));
+    // 规则 5：null 是无害空操作，render_preview 正常渲染其余调整。
+    QVERIFY(!previewImage(QJsonObject{{QStringLiteral("mask_stack"), QJsonValue::Null}, {QStringLiteral("light.exposure"), 1.0}}, 44)
+                 .value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString().isEmpty());
 
-    // 照片有图像蒙版时，预览接受列出来的蒙版；接受不了的要报错，不能回一张没改过的画面。
+    // 照片有图像蒙版时，预览接受按差异合并的蒙版；接受不了的要报错，不能回一张没改过的画面。
     rawlab::DarkroomState withMask;
     withMask.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(R"({"layers":[{"id":"subject",
         "components":[{"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA"}}],
@@ -749,9 +761,9 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QVERIFY2(!shown.value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString().isEmpty(), QJsonDocument(shown).toJson().left(300).constData());
     const QJsonObject refusedPreview = preview(R"({"id":"cat","kind":"raster"})");
     QVERIFY(!refusedPreview.contains(QStringLiteral("result")));
-    QVERIFY(refusedPreview.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("Image mask not found")));
+    QVERIFY(refusedPreview.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("raster_mismatch")));
 
-    // changes 和 mask_stack 各带一份蒙版列表时，不能让后一份悄悄顶替图像蒙版。
+    // changes 和 mask_stack 各带一份非 null 蒙版列表时：render_preview 报错；apply_edits 跳过蒙版部分、回报 mask_edit 且零变化不建撤销步/基准快照。
     const QJsonArray listed = QJsonDocument::fromJson(R"([{"id":"subject","components":[{"id":"person","kind":"raster"}]}])").array();
     const QJsonArray sky = QJsonDocument::fromJson(R"([{"id":"sky","components":[{"id":"s","kind":"radial_gradient"}]}])").array();
     const QJsonObject twoLists{{QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.masks"), listed}}}, {QStringLiteral("mask_stack"), sky}};
@@ -764,16 +776,56 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
         if (maskCtrl.agent()->confirmationPending()) maskCtrl.agent()->allowPendingTakeover();
     });
     allowTakeover.start(20);
-    for (const auto& [method, params] : {
-        std::pair{QStringLiteral("render_preview"), QJsonObject{{QStringLiteral("adjustments_override"), twoLists}}},
-        std::pair{QStringLiteral("apply_edits"), applyParams}
-    }) {
-        const QJsonObject reply = callRpcPumpingEvents(
-            maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), method, params, requestId++);
-        QVERIFY2(reply.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("more than one mask list")),
-                 QJsonDocument(reply).toJson().left(300).constData());
-    }
+    const QJsonObject twoListsPreviewReply = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("render_preview"),
+        QJsonObject{{QStringLiteral("adjustments_override"), twoLists}}, requestId++);
+    QVERIFY2(twoListsPreviewReply.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("multiple_lists")),
+             QJsonDocument(twoListsPreviewReply).toJson().left(300).constData());
+
+    const QJsonObject twoListsApplyReply = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("apply_edits"), applyParams, requestId++);
+    const QJsonObject twoListsRes = twoListsApplyReply.value(QStringLiteral("result")).toObject();
+    QVERIFY2(twoListsRes.value(QStringLiteral("applied")).toBool(), QJsonDocument(twoListsApplyReply).toJson().left(300).constData());
+    QCOMPARE(twoListsRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("refused"));
+    QCOMPARE(twoListsRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("reason")).toString(), QStringLiteral("multiple_lists"));
+    QVERIFY(twoListsRes.value(QStringLiteral("clamped_fields")).toArray().contains(QStringLiteral("local.masks")));
+    QVERIFY(twoListsRes.value(QStringLiteral("baseline_snapshot_id")).isNull());
     QVERIFY(!maskCtrl.canUndo());
+
+    // 规则 7：把 get_state 原样发回零变化，不建撤销步也不建基准快照。
+    QJsonObject echoParams{
+        {QStringLiteral("session_id"), QStringLiteral("sess-two-lists")},
+        {QStringLiteral("changes"), QJsonObject{}},
+        {QStringLiteral("mask_stack"), listed},
+        {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("echo")}}}
+    };
+    const QJsonObject echoRes = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("apply_edits"), echoParams, requestId++)
+        .value(QStringLiteral("result")).toObject();
+    QCOMPARE(echoRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("applied"));
+    QCOMPARE(echoRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("changed")).toInt(), 0);
+    QVERIFY(echoRes.value(QStringLiteral("baseline_snapshot_id")).isNull());
+    QVERIFY(!maskCtrl.canUndo());
+
+    // 规则 6：蒙版被拒但同时有非蒙版调整时，只跳过蒙版部分、应用其余字段，并创建基准快照与 1 步撤销。
+    QJsonObject partialParams{
+        {QStringLiteral("session_id"), QStringLiteral("sess-two-lists")},
+        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.exposure"), 0.5}}},
+        {QStringLiteral("mask_stack"), QJsonDocument::fromJson(R"([{"id":"subject","components":[{"id":"person","kind":"raster","raster":{"width":99}}]}])").array()},
+        {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("partial")}}}
+    };
+    const QJsonObject partialRes = callRpcPumpingEvents(
+        maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("apply_edits"), partialParams, requestId++)
+        .value(QStringLiteral("result")).toObject();
+    QVERIFY(partialRes.value(QStringLiteral("applied")).toBool());
+    QCOMPARE(partialRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("refused"));
+    QCOMPARE(partialRes.value(QStringLiteral("mask_edit")).toObject().value(QStringLiteral("reason")).toString(), QStringLiteral("raster_mismatch"));
+    QVERIFY(partialRes.value(QStringLiteral("clamped_fields")).toArray().contains(QStringLiteral("local.masks")));
+    QVERIFY(partialRes.value(QStringLiteral("applied_fields")).toArray().contains(QStringLiteral("light.exposure")));
+    QVERIFY(!partialRes.value(QStringLiteral("baseline_snapshot_id")).toString().isEmpty());
+    QVERIFY(std::abs(maskCtrl.exposureEv() - 0.5) < 1e-4);
+    QCOMPARE(maskCtrl.localTools()->layerCount(), 1);
+    QVERIFY(maskCtrl.canUndo());
 }
 
 void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n() {
@@ -1074,12 +1126,11 @@ void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
     QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u, 8000);
     QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-live-mask")));
 
-    // 审批弹窗出现后、用户点击允许前，用户删除了原来的图像蒙版；审批通过时应以当前最新蒙版为准。
-    const QJsonArray radialA = QJsonDocument::fromJson(R"([{"id":"a","components":[{"id":"a-c1","kind":"radial_gradient"}]}])").array();
+    // 审批弹窗出现后、用户点击允许前，用户删除了原来的图像蒙版；审批通过时以最新蒙版为准合并单份 mask_stack。
     const QJsonArray radialB = QJsonDocument::fromJson(R"([{"id":"sky","components":[{"id":"s","kind":"radial_gradient"}]}])").array();
     QJsonObject params{
         {QStringLiteral("session_id"), QStringLiteral("sess-live-mask")},
-        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.masks"), radialA}}},
+        {QStringLiteral("changes"), QJsonObject{}},
         {QStringLiteral("mask_stack"), radialB},
         {QStringLiteral("provenance"), QJsonObject{
             {QStringLiteral("source_kind"), QStringLiteral("agent_mcp")},
@@ -1097,10 +1148,63 @@ void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
 
     const QJsonObject reply = callRpcPumpingEvents(
         ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"), params, 77);
-    QVERIFY2(mutatedDuringApproval, "Takeover confirmation must run before addMaskStack rejects on stale masks");
+    QVERIFY2(mutatedDuringApproval, "Takeover confirmation must run before mask merge uses live masks");
     QVERIFY2(reply.value(QStringLiteral("result")).toObject().value(QStringLiteral("applied")).toBool(),
              QJsonDocument(reply).toJson().left(300).constData());
     QCOMPARE(ctrl.localTools()->layerCount(), 1);
+    QCOMPARE(ctrl.darkroomState().params.localMasks.layers.front().id, std::string("sky"));
+}
+
+// 步骤列表是用户在 Linux 上得知“蒙版没有改”的唯一地方：六种语言都要是译文，而且整句都看得到。
+void AgentTakeoverTests::testStepListShowsTheWholeOutcomeInEveryLanguage() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-steps-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    QQmlApplicationEngine engine;
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* ctrl = win == nullptr ? nullptr : win->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    ctrl->setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    ctrl->openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() > 0u, 8000);
+    auto* agent = ctrl->agent();
+    QVERIFY(agent->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-steps")));
+    QObject::connect(agent, &rawlab::AgentController::stateChanged, ctrl, [agent] {
+        if (agent->confirmationPending()) agent->allowPendingTakeover();
+    });
+    auto* popup = win->property("agentSettingsPopup").value<QObject*>();
+    QVERIFY(popup != nullptr && QMetaObject::invokeMethod(popup, "open"));
+    QTRY_VERIFY(popup->property("opened").toBool());
+
+    struct Outcome { const char* edit; const char* reason; const char* text; };
+    const Outcome outcomes[] = {
+        {R"([{"id":"nobody","remove":true}])", "ok", "未变化"},
+        {R"([{"kind":"raster","raster":{"width":8,"height":8,"encoding":"zlib-r8"}}])", "raster_mismatch", "找不到对应的图像蒙版，已保留当前照片中的蒙版。"},
+        {R"([{"kind":"subject"}])", "unknown_kind", "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"},
+    };
+    const QLocale before;
+    const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(before); });
+    int requestId = 1;
+    for (const QLocale::Language language : {QLocale::Chinese, QLocale::English, QLocale::German, QLocale::French, QLocale::Japanese, QLocale::Spanish}) {
+        QLocale::setDefault(QLocale(language));
+        for (const Outcome& outcome : outcomes) {
+            agent->clearStepLog();
+            const QJsonObject reply = callRpcPumpingEvents(agent->endpointPath(), agent->bearerToken(), QStringLiteral("apply_edits"), QJsonObject{
+                {QStringLiteral("session_id"), QStringLiteral("steps")},
+                {QStringLiteral("changes"), QJsonObject{}},
+                {QStringLiteral("mask_stack"), QJsonDocument::fromJson(outcome.edit).array()},
+                {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("steps")}}},
+            }, requestId++).value(QStringLiteral("result")).toObject();
+            QCOMPARE(reply.value(QStringLiteral("mask_edit"))[QStringLiteral("reason")].toString(), QString::fromUtf8(outcome.reason));
+
+            const QString expected = ctrl->trKey(QString::fromUtf8(outcome.text));
+            QVERIFY2(language == QLocale::Chinese || language == QLocale::Japanese || !hasCjkChars(expected), qPrintable(expected));
+            const auto detail = [&] { return findVisibleItem(win->contentItem(), QStringLiteral("agentStepDetail")); };
+            QTRY_COMPARE(detail() == nullptr ? QString() : detail()->property("text").toString(), expected);
+            QTRY_VERIFY2(detail() != nullptr && detail()->width() > 0.0 && !detail()->property("truncated").toBool(), qPrintable(expected));
+        }
+    }
 }
 
 QTEST_MAIN(AgentTakeoverTests)

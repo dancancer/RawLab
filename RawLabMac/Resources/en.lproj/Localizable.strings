@@ -24,6 +24,7 @@
 "3:2" = "3:2";
 "4:3" = "4:3";
 "50% 中性灰" = "50% Neutral Gray";
+"AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。" = "The assistant’s mask edit is invalid or over the limit; the current masks were kept.";
 "AI 已接管降噪，普通降噪参数会保留。白平衡变化需要重新处理。" = "AI denoising is active. Standard denoise settings are retained. White balance changes require reprocessing.";
 "AI 降噪" = "AI denoise";
 "AI 降噪仅支持 RAW 照片。" = "AI denoising only supports RAW photos.";
@@ -89,7 +90,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "The HDR gain map is damaged. This photo cannot be reconstructed.";
 "HDR 处理失败（%@）。" = "HDR processing failed (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "HDR display is unavailable. Showing SDR.";
-"HDR 模式下无法编辑图像蒙版。" = "Image masks cannot be edited in HDR mode.";
+"HDR 模式下无法编辑蒙版，已保留原有蒙版。" = "Masks cannot be edited in HDR mode; the current masks were kept.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Local masks and spot heal are not supported in HDR mode. Uncheck them and try again.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "16-bit TIFF export is not supported in HDR mode.";
 "HDR 模式暂不支持局部蒙版。" = "Local masks are unavailable in HDR mode.";
@@ -275,6 +276,8 @@
 "修图意图" = "Prompt";
 "修复" = "Heal";
 "修复模式" = "Mode";
+"修改 %@ 个蒙版" = "%@ masks changed";
+"修改 1 个蒙版" = "1 mask changed";
 "修正直线弯曲" = "Straighten Curved Lines";
 "候选效果" = "Candidate results";
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "False color: blue for shadows, amber above reference white, pink beyond display capacity.";
@@ -352,6 +355,8 @@
 "切换至处理 v4" = "Switch to Processing v4";
 "初始半径" = "Initial Radius";
 "删除" = "Delete";
+"删除 %@ 个蒙版" = "%@ masks removed";
+"删除 1 个蒙版" = "1 mask removed";
 "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。" = "This frees about %@ MB of disk space. You can download them again anytime.";
 "删除图层" = "Delete Layer";
 "删除已下载模型" = "Remove Downloaded Models";
@@ -502,7 +507,6 @@
 "存为预设" = "Save Preset";
 "存储与缓存" = "Storage & Cache";
 "存入钥匙串" = "Save to Keychain";
-"存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。" = "Two mask layers or components share the same ID, so the photo’s current masks were kept.";
 "安装支持与恢复说明" = "Installation support and recovery instructions";
 "安装更新" = "Install update";
 "完成" = "Done";
@@ -600,8 +604,6 @@
 "已保存至钥匙串" = "Saved in Keychain";
 "已保存调色快照" = "Saved Edit Snapshot";
 "已保存预设：%@" = "Saved preset: %@";
-"已保留原有图像蒙版：本次修改包含多份蒙版列表。" = "Image masks were left unchanged because the edit included more than one mask list.";
-"已保留原有图像蒙版：蒙版列表无效或超出上限。" = "Image masks were left unchanged because the mask list is invalid or over the limit.";
 "已停用" = "Disabled";
 "已允许使用统计；可随时关闭。" = "Usage analytics is allowed; you can turn it off at any time.";
 "已关闭" = "Off";
@@ -834,6 +836,8 @@
 "文件已有参数 · 效果未验证" = "File parameters · Appearance unverified";
 "文件已有完整颜色参数，仅缺少参考依据；这些参数将原样保留。" = "The file has complete color parameters but no reference evidence. Its parameters will be preserved.";
 "文件树" = "File tree";
+"新增 %@ 个蒙版" = "%@ masks added";
+"新增 1 个蒙版" = "1 mask added";
 "新建任务" = "Create new task";
 "新建蒙版" = "New Mask";
 "新预设" = "New Preset";

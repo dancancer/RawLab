@@ -291,12 +291,15 @@ Popup {
                         }
 
                         Text {
+                            objectName: "agentStepDetail"
                             Layout.fillWidth: true
                             visible: modelData.detail && modelData.detail.length > 0
                             text: modelData.detail
                             color: modelData.status === "failed" ? "#ff9b9b" : "#9ea1ae"
                             font.family: "monospace"
                             font.pixelSize: 10
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3
                             elide: Text.ElideRight
                         }
                     }

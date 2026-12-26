@@ -273,15 +273,13 @@ public enum AgentV25ParameterMapper {
     /// Validates, drops readonly/unknown keys, and clamps numeric values against `AdjustmentFieldSpec.v25ParametersById` (`macosUI` bounds).
     public static func sanitizeAndClampChanges(
         _ rawChanges: [String: Any],
-        isHDREditing: Bool,
-        allowLocalMasks: Bool = true
+        isHDREditing: Bool
     ) -> [String: JSONValue] {
         sanitizeAndClampChangesWithReport(
             rawChanges,
             mode: "absolute",
             currentUIState: [:],
-            isHDREditing: isHDREditing,
-            allowLocalMasks: allowLocalMasks
+            isHDREditing: isHDREditing
         ).sanitizedChanges
     }
 
@@ -310,13 +308,13 @@ public enum AgentV25ParameterMapper {
         return current + input
     }
 
+    /// 只处理蒙版以外的字段；蒙版由 `resolveMaskEdit` 合并。
     public static func sanitizeAndClampChangesWithReport(
         _ rawChanges: [String: Any],
         mode: String = "diff",
         currentUIState: [String: JSONValue],
         isHDREditing: Bool,
-        allowLocalMasks: Bool = true, disambiguateDiffTargets: Bool = true,
-        storedMasks: LocalMaskStackSettings = .init()
+        disambiguateDiffTargets: Bool = true
     ) -> ClampReport {
         var sanitized: [String: JSONValue] = [:]
         var nextState = currentUIState
@@ -325,18 +323,7 @@ public enum AgentV25ParameterMapper {
 
         for (rawFieldID, rawVal) in rawChanges {
             let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
-            if fieldID == "local.masks" {
-                guard allowLocalMasks, !isHDREditing else { continue }
-                if let clampedMask = sanitizeLocalMasksJSON(rawVal, stored: storedMasks) {
-                    sanitized[fieldID] = clampedMask
-                    nextState[fieldID] = clampedMask
-                } else {
-                    clampedFields.append(fieldID)
-                }
-                continue
-            }
-
-            guard let desc = AdjustmentFieldSpec.v25ParametersById[fieldID] else {
+            guard fieldID != "local.masks", let desc = AdjustmentFieldSpec.v25ParametersById[fieldID] else {
                 continue
             }
             guard !desc.readonly else {
@@ -595,10 +582,7 @@ public enum AgentV25ParameterMapper {
             params["looks.reference"] = .object(["kind": .string("neutral"), "id": .null])
         }
 
-        if !settings.localMaskSettings.isEmpty,
-           let maskData = try? JSONEncoder().encode(settings.localMaskSettings),
-           let maskAny = try? JSONSerialization.jsonObject(with: maskData),
-           let maskJSON = JSONValue.from(foundation: maskAny) {
+        if !settings.localMaskSettings.isEmpty, let maskJSON = localMasksJSON(settings.localMaskSettings) {
             params["local.masks"] = AgentV25AdvancedMapper.withoutRasterData(maskJSON)
         }
         AgentV25AdvancedMapper.mergeAdvancedSnapshot(from: settings, into: &params)
@@ -647,8 +631,9 @@ public enum AgentV25ParameterMapper {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
         }
-        let (rawChanges, maskRefusal, _) = try AgentV25AdvancedMapper.resolvingImageMasks(
-            in: rawChanges, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing
+        let storedMasks = settings.localMasks ?? .init()
+        let maskResolution = AgentV25AdvancedMapper.resolveMaskEdit(
+            in: rawChanges, stored: storedMasks, isHDREditing: settings.isHDREditing
         )
 
         if mode == "replace" {
@@ -659,9 +644,9 @@ public enum AgentV25ParameterMapper {
         let isUI = (units != "protocol")
         let uiDeltaOrValueChanges: [String: Any]
         if isUI {
-            uiDeltaOrValueChanges = rawChanges
+            uiDeltaOrValueChanges = maskResolution.changes
         } else {
-            uiDeltaOrValueChanges = convertProtocolToUI(rawChanges, isDelta: mode == "diff")
+            uiDeltaOrValueChanges = convertProtocolToUI(maskResolution.changes, isDelta: mode == "diff")
         }
 
         let currentUI = snapshotUIState(
@@ -677,8 +662,7 @@ public enum AgentV25ParameterMapper {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets,
-            storedMasks: settings.localMaskSettings
+            disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         var normalizedChanges: [String: Any] = [:]
@@ -866,8 +850,6 @@ public enum AgentV25ParameterMapper {
                 if let v = numericValue(val) { settings.hdr?.tint = v }
             case "hdr.peak_limit_ev":
                 if let v = numericValue(val) { settings.hdr?.renditionSettings.peakLimitEV = v }
-            case "local.masks":
-                if let decoded = decodeLocalMaskStack(val) { settings.localMaskSettings = decoded }
             default:
                 if AgentV25AdvancedMapper.applyAdvancedField(fieldID, value: val, to: &settings) { break }
                 if fieldID.hasPrefix("color.hsl.") {
@@ -888,7 +870,10 @@ public enum AgentV25ParameterMapper {
             }
         }
         AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
-        return (clampReport.clampedOrScrubbedFields + (maskRefusal == nil ? [] : ["local.masks"])).sorted()
+        if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
+            settings.localMaskSettings = nextMasks
+        }
+        return Array(Set(clampReport.clampedOrScrubbedFields + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
     }
 
     private static func convertProtocolToUI(_ raw: [String: Any], isDelta: Bool = false) -> [String: Any] {
@@ -912,19 +897,9 @@ public enum AgentV25ParameterMapper {
         return out
     }
 
-    public static func sanitizeLocalMasksJSON(_ rawVal: Any, stored: LocalMaskStackSettings = .init()) -> JSONValue? {
-        decodeLocalMaskStack(rawVal, stored: stored).flatMap(localMasksJSON)
-    }
-
     static func localMasksJSON(_ stack: LocalMaskStackSettings) -> JSONValue? {
-        guard let data = try? JSONEncoder().encode(stack), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        guard let data = try? JSONEncoder().encode(AgentV25AdvancedMapper.withMaskIDs(stack)), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return JSONValue.from(foundation: obj)
-    }
-
-    public static func decodeLocalMaskStack(_ rawVal: Any, stored: LocalMaskStackSettings = .init()) -> LocalMaskStackSettings? {
-        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal, stored: stored),
-              (try? AdjustmentTransferPayload.validateRasterData(in: stack)) != nil else { return nil }
-        return AgentV25AdvancedMapper.givingFreeIDs(to: stack)
     }
 
     public static func numericValue(_ value: Any) -> Double? {

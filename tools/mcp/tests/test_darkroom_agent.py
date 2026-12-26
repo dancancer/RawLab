@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from fnmatch import filter as matching
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -25,6 +27,7 @@ from rawlab_mcp.darkroom_agent import (  # noqa: E402
     HttpVlmClient,
     RegionAnchor,
     VlmProviderConfig,
+    load_agent_spec_v25,
     needs_auto_convergence,
     pack_darkroom_telemetry,
     redact_secrets,
@@ -347,6 +350,107 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([seen["current_ui_state"] for seen in client.observed_telemetry], [{"light.exposure": 0.0}, {"light.exposure": 0.1}])
                     self.assertEqual(result["clamped_or_scrubbed_fields"], [])
                     self.assertEqual(result["final_mask_stack"], mask_stack)
+
+    def test_mask_edit_reply_passthrough_and_prompt_contract(self) -> None:
+        from rawlab_mcp.darkroom_skill import build_darkroom_system_prompt
+        from rawlab_mcp.server import TakeoverApplyEditsArguments
+
+        schema = TakeoverApplyEditsArguments.model_json_schema()
+        mask_desc = schema["properties"]["mask_stack"]["description"]
+        self.assertIn("differential", mask_desc.lower())
+        self.assertIn('"remove":true', mask_desc)
+        self.assertNotIn("send them back as listed", mask_desc.lower())
+
+        prompt = build_darkroom_system_prompt(requested_profile="landscape_depth")
+        self.assertIn("LOCAL MASKS RULE", prompt)
+        self.assertIn('"remove":true', prompt.replace("'", '"'))
+
+        case = {
+            "session_id": "mask-edit-meta",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}, "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 0.0}}],
+        }
+        mask_edit_reply = {"status": "refused", "reason": "unknown_kind", "detail": "Unknown mask kind", "added": 0, "changed": 0, "removed": 0}
+
+        class MaskEditWindow(_ReplayMockBackend):
+            def apply_edits(self, **arguments) -> dict:
+                return {
+                    **super().apply_edits(**arguments),
+                    "clamped_fields": ["local.masks"],
+                    "mask_edit": mask_edit_reply,
+                    "state_ui": {"light.exposure": 0.1},
+                }
+
+        turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1}, "mask_stack": [{"id": "x", "kind": "bogus"}]}
+        res = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn]), backend=MaskEditWindow(case)).run(intent="Test", session_id="mask-edit-meta").as_dict()
+        self.assertIn("local.masks", res["clamped_or_scrubbed_fields"])
+        self.assertIsNone(res["final_mask_stack"])
+        self.assertEqual(res["turns"][-1]["mask_edit"], mask_edit_reply)
+
+    def test_a_model_that_follows_the_prompt_is_not_refused(self) -> None:
+        prompt = build_darkroom_system_prompt(requested_profile="landscape_depth")
+
+        def spelled_out(name: str) -> list[str]:
+            braces = re.search(r"\{([^{}]*)\}", name)
+            if braces is None:
+                return [name]
+            return [full for part in braces[1].split(",") for full in spelled_out(name[:braces.start()] + part + name[braces.end():])]
+
+        parameters = load_agent_spec_v25()["parameters"]
+        offered = prompt.split("field families in changes: ", 1)[1].split(".\n", 1)[0].split(", ")
+        for name in [full for family in offered for full in spelled_out(family)]:
+            with self.subTest(field=name):
+                self.assertTrue(matching(parameters, name), "the session refuses this field in changes")
+
+        examples = re.findall(r"(?:change|add|remove): (\[\{.*?\}\])(?=[;.])", prompt)
+        self.assertEqual(len(examples), 3)
+        case = {"session_id": "prompt", "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}, "initial_scopes": {}},
+                "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 0.0}}]}
+        for example in examples:
+            with self.subTest(example=example):
+                masks = json.loads(example.replace("'", '"'))
+                backend = _ReplayMockBackend(case)
+                turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1}, "mask_stack": masks}
+                result = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn]), backend=backend).run(intent="Sky", session_id="prompt")
+                self.assertTrue(result.ok, result.error_message)
+                self.assertEqual(backend.mask_stack, masks)
+
+    def test_result_reports_the_first_real_snapshot_and_the_finished_masks(self) -> None:
+        layers = [{"id": "a", "components": [{"id": "a-c1", "kind": "radial_gradient"}], "adjustments": {}},
+                  {"id": "b", "components": [{"id": "b-c1", "kind": "brush"}], "adjustments": {}}]
+        case = {
+            "session_id": "snap",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0, "local.masks": {"layers": layers}},
+                      "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 9.0}}] * 2,
+        }
+
+        class Window(_ReplayMockBackend):
+            """A window that changes nothing on the first edit and one layer on the second."""
+
+            def __init__(self, held):
+                super().__init__(case)
+                self.held, self.edits = held, 0
+
+            def apply_edits(self, **arguments) -> dict:
+                self.edits += 1
+                changed = int(self.edits > 1)
+                return {
+                    **super().apply_edits(**arguments), "baseline_snapshot_id": "real" if changed else None,
+                    "mask_edit": {"status": "applied", "reason": "ok", "detail": "", "added": 0, "changed": changed, "removed": 0},
+                    "state_ui": {"light.exposure": 0.0, "local.masks": self.held},
+                }
+
+        turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {}, "mask_stack": [{"id": "a", "adjustments": {"light.exposure": 0.2}}]}
+        for held in ({"layers": layers}, layers):  # Mac and Windows wrap the list, Linux does not.
+            for turns, snapshot in ((1, None), (2, "real")):
+                with self.subTest(held=type(held), turns=turns):
+                    result = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn] * turns), backend=Window(held)).run(
+                        intent="Lift the subject", session_id="snap").as_dict()
+                    self.assertEqual(result["baseline_snapshot_id"], snapshot)
+                    self.assertEqual([result["baseline_snapshot_count"], result["undo_steps_to_initial"]], [turns - 1, turns - 1])
+                    self.assertEqual(result["undo_reverts_mask_stack_v1"], snapshot is not None)
+                    self.assertEqual(result["final_mask_stack"], layers)
 
     def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
         anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]

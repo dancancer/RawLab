@@ -25,6 +25,39 @@ QString canonicalExistingPath(const QString& rawPath) {
     return QFileInfo(rawPath).absoluteFilePath();
 }
 
+QJsonObject buildApplyEditsReply(
+    const QString& windowId,
+    const QString& sessionId,
+    const QString& baselineSnapshotId,
+    const QStringList& appliedFields,
+    const QStringList& clampedFields,
+    const std::optional<QJsonObject>& maskEditReply,
+    const QJsonObject& fullState,
+    const QString& sourceKind,
+    const QString& sourceNote,
+    qint64 sourceTimestampMs
+) {
+    QJsonObject provJson;
+    provJson.insert(QStringLiteral("source_kind"), sourceKind);
+    provJson.insert(QStringLiteral("source_note"), sourceNote);
+    provJson.insert(QStringLiteral("source_timestamp_ms"), sourceTimestampMs);
+    QJsonObject out;
+    out.insert(QStringLiteral("applied"), true);
+    out.insert(QStringLiteral("window_id"), windowId);
+    out.insert(QStringLiteral("session_id"), sessionId);
+    out.insert(QStringLiteral("baseline_snapshot_id"),
+               baselineSnapshotId.isEmpty() ? QJsonValue::Null : QJsonValue(baselineSnapshotId));
+    out.insert(QStringLiteral("applied_fields"), QJsonArray::fromStringList(appliedFields));
+    out.insert(QStringLiteral("clamped_fields"), QJsonArray::fromStringList(clampedFields));
+    if (maskEditReply.has_value()) {
+        out.insert(QStringLiteral("mask_edit"), *maskEditReply);
+    }
+    out.insert(QStringLiteral("state_ui"), fullState.value(QStringLiteral("state_ui")).toObject());
+    out.insert(QStringLiteral("provenance"), provJson);
+    out.insert(QStringLiteral("state"), fullState);
+    return out;
+}
+
 }  // namespace
 
 AgentController::AgentController(DevelopController* owner, QObject* parent)
@@ -339,7 +372,7 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
     }
     const QJsonObject changes = params.value(QStringLiteral("changes")).toObject();
     std::optional<QJsonValue> maskStack;
-    if (params.contains(QStringLiteral("mask_stack")) && !params.value(QStringLiteral("mask_stack")).isNull()) {
+    if (params.contains(QStringLiteral("mask_stack"))) {
         maskStack = params.value(QStringLiteral("mask_stack"));
     }
     if (!params.value(QStringLiteral("provenance")).isObject()) {
@@ -457,7 +490,27 @@ QJsonObject AgentController::executeApprovedApplyEdits(
             owner_->isRasterPhoto_, asShot, session_.windowId()
         );
 
+        const bool stateChanged = !(nextState.params == owner_->state_.params) ||
+                                  nextState.lookKind != owner_->state_.lookKind ||
+                                  nextState.lookId != owner_->state_.lookId ||
+                                  nextState.masterRecipeSettingsVersion != owner_->state_.masterRecipeSettingsVersion;
         const QString photoKey = canonicalExistingPath(owner_->currentPath_);
+
+        // 零变化不建撤销步、不写库、也不建“Before agent edit”基线快照。
+        if (!stateChanged) {
+            const QString existingSnapId = session_.hasBaselineSnapshot(sessionId, photoKey)
+                ? session_.baselineSnapshot(sessionId, photoKey).snapshotId
+                : QString();
+            const QString stepDetail = applied.maskRefused && !applied.maskRefusalUi.isEmpty()
+                ? applied.maskRefusalUi : owner_->trKey(QStringLiteral("未变化"));
+            session_.updateStep(stepIdx, stepTitle, stepDetail, QStringLiteral("completed"));
+            const QJsonObject fullState = AgentParameterMapper::snapshotStatePayload(
+                owner_->state_, owner_->currentPath_, session_.windowId(),
+                !owner_->isRasterPhoto_, session_.takeoverLocked(), sessionId);
+            return buildApplyEditsReply(session_.windowId(), sessionId, existingSnapId, {},
+                applied.clampedFields, applied.maskEditReply, fullState, sourceKind, sourceNote, sourceTimestampMs);
+        }
+
         EditSnapshotSummary baselineSnap;
         bool createdNewSnapshot = false;
         if (session_.hasBaselineSnapshot(sessionId, photoKey)) {
@@ -474,10 +527,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
         }
 
         owner_->saveTimer_.stop();
-        EditProvenanceRecord prov;
-        prov.sourceKind = sourceKind;
-        prov.sourceNote = sourceNote;
-        prov.sourceTimestampMs = sourceTimestampMs;
+        EditProvenanceRecord prov{sourceKind, sourceNote, sourceTimestampMs};
         EditWriteStamp stamp{};
         QString saveErr;
         if (!owner_->editStore_.savePhotoEditWithProvenance(
@@ -499,10 +549,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
 
         if (stamp.valid && owner_->storeWatcher_) {
             owner_->storeWatcher_->recordSelfWriteStamp(
-                stamp.editsNotifySeq,
-                stamp.editsJsonSha256,
-                createdNewSnapshot ? 2u : 1u
-            );
+                stamp.editsNotifySeq, stamp.editsJsonSha256, createdNewSnapshot ? 2u : 1u);
         }
         owner_->lastCommittedState_ = owner_->state_;
         ++owner_->editGeneration_;
@@ -518,28 +565,15 @@ QJsonObject AgentController::executeApprovedApplyEdits(
         }
         owner_->scheduleRender(false);
 
-        session_.updateStep(stepIdx, stepTitle, applied.appliedFields.join(QStringLiteral(", ")), QStringLiteral("completed"));
-
+        const QString stepDetail = applied.maskRefused && !applied.maskRefusalUi.isEmpty()
+            ? applied.maskRefusalUi : applied.appliedFields.join(QStringLiteral(", "));
+        session_.updateStep(stepIdx, stepTitle, stepDetail, QStringLiteral("completed"));
         const QJsonObject fullState = AgentParameterMapper::snapshotStatePayload(
             owner_->state_, owner_->currentPath_, session_.windowId(),
-            !owner_->isRasterPhoto_, session_.takeoverLocked(), sessionId
-        );
-        QJsonObject provJson;
-        provJson.insert(QStringLiteral("source_kind"), sourceKind);
-        provJson.insert(QStringLiteral("source_note"), sourceNote);
-        provJson.insert(QStringLiteral("source_timestamp_ms"), sourceTimestampMs);
-
-        QJsonObject out;
-        out.insert(QStringLiteral("applied"), true);
-        out.insert(QStringLiteral("window_id"), session_.windowId());
-        out.insert(QStringLiteral("session_id"), sessionId);
-        out.insert(QStringLiteral("baseline_snapshot_id"), baselineSnap.snapshotId);
-        out.insert(QStringLiteral("applied_fields"), QJsonArray::fromStringList(applied.appliedFields));
-        out.insert(QStringLiteral("clamped_fields"), QJsonArray::fromStringList(applied.clampedFields));
-        out.insert(QStringLiteral("state_ui"), fullState.value(QStringLiteral("state_ui")).toObject());
-        out.insert(QStringLiteral("provenance"), provJson);
-        out.insert(QStringLiteral("state"), fullState);
-        return out;
+            !owner_->isRasterPhoto_, session_.takeoverLocked(), sessionId);
+        return buildApplyEditsReply(session_.windowId(), sessionId, baselineSnap.snapshotId,
+            applied.appliedFields, applied.clampedFields, applied.maskEditReply, fullState,
+            sourceKind, sourceNote, sourceTimestampMs);
     } catch (const AgentRpcException& ex) {
         session_.updateStep(stepIdx, stepTitle, ex.uiMessage(), QStringLiteral("failed"));
         throw;

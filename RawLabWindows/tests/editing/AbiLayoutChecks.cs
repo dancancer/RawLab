@@ -272,6 +272,8 @@ internal static class AbiLayoutChecks
         "sony2fuji_object_session_idle",
         "sony2fuji_object_session_close",
         "sony2fuji_object_result_release",
+        // sony2fuji_agent_mask_edit.h 不在共用的 ABI 清单里，由 AgentRasterMaskTests 用真实调用检查。
+        "sony2fuji_apply_agent_mask_edit",
     };
 
     private sealed record EnumTypeMirror(
