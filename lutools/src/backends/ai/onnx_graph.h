@@ -11,6 +11,7 @@
 
 namespace Ort {
 struct Env;
+struct Session;
 struct SessionOptions;
 }
 
@@ -23,6 +24,7 @@ struct HardwareProvider {
     std::string name;                 // 出现在报错和诊断里
     std::string luid;                 // 只有 DirectML 有
     std::shared_ptr<void> keepAlive;  // 必须比用它的会话活得久
+    bool sharesMemory = false;        // Linux 的 WebGPU：装不下时网络之间互相让显存，见 GpuNetwork
 };
 // 选显卡，并且不许退回处理器。CPU 后端什么都不做。中途失败时 provider 里已经填好的部分仍可用来报错。
 void appendHardwareProvider(Ort::SessionOptions& options, Backend backend, const AIExecution& execution, HardwareProvider& provider);
@@ -44,6 +46,45 @@ public:
     static void destroy(std::string_view provider, std::shared_ptr<void> network);
 private:
     const bool held_;
+};
+
+// linuxAiNeededBytes 认的网络：名字、边长、是不是要省显存的跑法。
+struct GpuNetworkKind {
+    const char* name;
+    int size;
+    bool saveMemory;
+};
+// 一个装好的网络，建和跑都自己排队；销毁要由主人交给 WebGpuTurn::destroy。
+// Linux 的 WebGPU 每次轮到时先问显卡此刻还剩多少。不够就把进程里的网络全卸下来，别的网络下次轮到时自己装回去：
+// 结果一样，只是多花一两秒。要卸就全卸，因为用过的显存留在共用的缓存里，最后一个网络走了才还给系统；分配失败过以后，
+// 缓存里还会留下无效的缓冲区，谁拿到谁失败，也只有这样才清得掉。全卸了还是不够就抛出显存不足，由调用方降档。
+class GpuNetwork {
+public:
+    using Use = std::function<void(Ort::Session&)>;
+    // check 在装好以后核对模型，抛出的异常原样交给调用方。
+    GpuNetwork(std::string path, Ort::SessionOptions options, HardwareProvider provider, const GpuNetworkKind& kind,
+               const std::function<bool()>& stopWaiting, const Use& check);
+    ~GpuNetwork();
+    GpuNetwork(const GpuNetwork&) = delete;
+    GpuNetwork& operator=(const GpuNetwork&) = delete;
+    // 显存不够时会卸掉重装，再调用一次 use，所以 use 不能把会话和从它来的东西留到外面。
+    void run(const std::function<bool()>& stopWaiting, const Use& use);
+    const HardwareProvider& provider() const noexcept { return provider_; }
+
+private:
+    void loadAndUse(const Use& use);
+    void runInTurn(const Use& use);
+    void makeRoom();
+    void unload();
+    void unloadAll();
+
+    const std::string path_;
+    HardwareProvider provider_;  // 先于选项和会话声明：它们用着它的显卡，要先析构
+    const std::unique_ptr<Ort::SessionOptions> options_;
+    const GpuNetworkKind kind_;
+    uint64_t heldBytes_ = 0;     // 已经占着的，再跑一次不用重新要
+    bool listed_ = false;
+    std::unique_ptr<Ort::Session> session_;
 };
 
 enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine, SubjectMask };

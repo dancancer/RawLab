@@ -22,8 +22,10 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -55,6 +57,45 @@ public:
         events_.clear();
         overlaps_ = inside_ = most_ = 0;
         hold_ = {};
+        capacity_ = spike_ = 0;
+    }
+    // 这块卡一共有多少显存（MB），0 是驱动不说，也不会不够。和真的插件一样：跑过的显存留在所有网络共用的缓存里，最后一个网络
+    // 销毁才还；分配失败时照样往下走，坏掉的缓冲区也留在缓存里，之后谁跑都失败。
+    void memory(int capacity) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        capacity_ = capacity;
+    }
+    // 下一次跑 network 的时候，别的程序正好占走这么多，跑完就还。
+    void spike(const std::string& network, int megabytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        spikeAt_ = network;
+        spike_ = megabytes;
+    }
+    std::optional<LinuxGpuMemory> memoryNow() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (capacity_ == 0) return std::nullopt;
+        const auto bytes = [](int megabytes) { return uint64_t(std::max(megabytes, 0)) << 20; };
+        return LinuxGpuMemory{bytes(capacity_ - loaded_ - cached_), bytes(loaded_ + cached_)};
+    }
+    void load(int megabytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        loaded_ += megabytes;
+        ++networks_;
+        broken_ = broken_ || (capacity_ != 0 && loaded_ + cached_ > capacity_);
+    }
+    void unload(int megabytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        loaded_ -= megabytes;
+        if (--networks_ > 0) return;
+        cached_ = 0;
+        broken_ = false;
+    }
+    bool allocate(const std::string& network, int megabytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const int taken = network == spikeAt_ ? std::exchange(spike_, 0) : 0;
+        broken_ = broken_ || (capacity_ != 0 && loaded_ + std::max(cached_, megabytes) + taken > capacity_);
+        if (!broken_) cached_ = std::max(cached_, megabytes);
+        return !broken_;
     }
     std::string provider() {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -108,9 +149,11 @@ private:
 
     std::mutex mutex_;
     std::condition_variable changed_;
-    std::string provider_, hold_;
+    std::string provider_, hold_, spikeAt_;
     std::vector<Event> events_;
     int inside_ = 0, overlaps_ = 0, most_ = 0;
+    int capacity_ = 0, loaded_ = 0, cached_ = 0, networks_ = 0, spike_ = 0;
+    bool broken_ = false;
 };
 
 Card& card() {
@@ -123,33 +166,47 @@ struct Port {
     std::string name;
     Shape shape;
 };
+struct Memory {  // MB，比 linuxAiNeededBytes 里真显卡的数略小
+    int load = 0, run = 0;
+};
 
 struct Node {
     std::string network;
     std::vector<Shape> outputs;
+    Memory memory;
 
-    Node(const std::string& name, const std::vector<Port>& ports) : network(name) {
+    Node(const std::string& name, const std::vector<Port>& ports, Memory needs) : network(name), memory(needs) {
         for (const Port& port : ports) outputs.push_back(port.shape);
+        card().load(memory.load);
         card().use(network, "create", milliseconds(3));
     }
-    ~Node() { card().use(network, "destroy", milliseconds(3)); }
-    void Compute(OrtKernelContext* raw) {
+    ~Node() {
+        card().use(network, "destroy", milliseconds(3));
+        card().unload(memory.load);
+    }
+    OrtStatusPtr ComputeV2(OrtKernelContext* raw) {
         const Ort::KernelContext context(raw);
         for (size_t i = 0; i < outputs.size(); ++i) {
             auto output = context.GetOutput(i, outputs[i]);
             std::fill_n(output.GetTensorMutableData<float>(), output.GetTensorTypeAndShapeInfo().GetElementCount(), 0.25f);
         }
         card().use(network, "run", milliseconds(8));
+        if (card().allocate(network, memory.run)) return nullptr;
+        return Ort::GetApi().CreateStatus(ORT_FAIL, "WebGPU validation failed. [Invalid Buffer (unlabeled)] is invalid due to a previous error.");
     }
 };
 
-struct NodeType : Ort::CustomOpBase<NodeType, Node> {
+struct NodeType : Ort::CustomOpBase<NodeType, Node, true> {
     std::string name;
     std::vector<Port> inputs, outputs;
+    Memory memory;
 
-    NodeType(std::string type, std::vector<Port> in, std::vector<Port> out)
-        : name(std::move(type)), inputs(std::move(in)), outputs(std::move(out)) {}
-    void* CreateKernel(const OrtApi&, const OrtKernelInfo*) const { return new Node(name, outputs); }
+    NodeType(std::string type, std::vector<Port> in, std::vector<Port> out, Memory needs = {})
+        : name(std::move(type)), inputs(std::move(in)), outputs(std::move(out)), memory(needs) {}
+    OrtStatusPtr CreateKernelV2(const OrtApi&, const OrtKernelInfo*, void** kernel) const {
+        *kernel = new Node(name, outputs, memory);
+        return nullptr;
+    }
     const char* GetName() const { return name.c_str(); }
     size_t GetInputTypeCount() const { return inputs.size(); }
     size_t GetOutputTypeCount() const { return outputs.size(); }
@@ -159,6 +216,7 @@ struct NodeType : Ort::CustomOpBase<NodeType, Node> {
 
 constexpr const char* kDomain = "rawlab.test";
 constexpr int kTile = 32, kHalo = 8, kSubject = 64;
+constexpr int kRealTile = 320, kRealSubject = 512;  // 产品里的大小，量过要多少显存
 
 const std::vector<std::unique_ptr<NodeType>>& nodeTypes() {
     static const auto& types = *[] {
@@ -172,9 +230,12 @@ const std::vector<std::unique_ptr<NodeType>>& nodeTypes() {
         all->push_back(std::make_unique<NodeType>("Subject", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"mask", {1, 1, kSubject, kSubject}}}));
         all->push_back(std::make_unique<NodeType>("Edge", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"mask", {1, 1, kSubject, kSubject}}}));
         all->push_back(std::make_unique<NodeType>("Wrong", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"other", {1, 1, kSubject, kSubject}}}));
-        all->push_back(std::make_unique<NodeType>("Encoder", std::vector<Port>{{"image", {1, 3, object::kNetworkSize, object::kNetworkSize}}}, features));
+        const Shape tile{1, 4, kRealTile, kRealTile};
+        all->push_back(std::make_unique<NodeType>("RealDenoise", std::vector<Port>{{"packed_raw", tile}, {"k", {1}}, {"b", {1}}}, std::vector<Port>{{"denoised_packed", tile}}, Memory{150, 2850}));
+        all->push_back(std::make_unique<NodeType>("RealSubject", std::vector<Port>{{"image", {1, 3, kRealSubject, kRealSubject}}}, std::vector<Port>{{"mask", {1, 1, kRealSubject, kRealSubject}}}, Memory{240, 670}));
+        all->push_back(std::make_unique<NodeType>("Encoder", std::vector<Port>{{"image", {1, 3, object::kNetworkSize, object::kNetworkSize}}}, features, Memory{210, 1050}));
         all->push_back(std::make_unique<NodeType>("Decoder", question, std::vector<Port>{
-            {"masks", {1, object::kCandidates, object::kLogitSize, object::kLogitSize}}, {"quality", {1, object::kCandidates}}}));
+            {"masks", {1, object::kCandidates, object::kLogitSize, object::kLogitSize}}, {"quality", {1, object::kCandidates}}}, Memory{30, 90}));
         return all;
     }();
     return types;
@@ -245,8 +306,8 @@ struct Jobs {
     SubjectRun subject(const std::function<bool()>& stop = kNever) const {
         return runSubjectNetwork(models.path("Subject"), kSubject, {}, [](float* input) { std::fill_n(input, 3 * kSubject * kSubject, 0.5f); }, stop);
     }
-    ObjectRun encode(const ObjectNetworks& networks, ObjectFeatures& features, const std::function<bool()>& stop = kNever) const {
-        return networks.encode(models.path("Encoder"), false, [](float* input) { std::fill_n(input, 3 * object::kNetworkSize * object::kNetworkSize, 0.5f); }, stop, features);
+    ObjectRun encode(const ObjectNetworks& networks, ObjectFeatures& features, const std::function<bool()>& stop = kNever, bool saveMemory = false) const {
+        return networks.encode(models.path("Encoder"), saveMemory, [](float* input) { std::fill_n(input, 3 * object::kNetworkSize * object::kNetworkSize, 0.5f); }, stop, features);
     }
     ObjectRun decode(const ObjectNetworks& networks, const ObjectFeatures& features, const std::function<bool()>& stop = kNever) const {
         ObjectAnswer answer;
@@ -255,6 +316,22 @@ struct Jobs {
     // “选择物体”修边缘的网络，用完留着。
     SubjectRun edge(const ObjectNetworks& networks, const std::function<bool()>& stop = kNever) const {
         return networks.runFineModel(models.path("Edge"), kSubject, [](float* input) { std::fill_n(input, 3 * kSubject * kSubject, 0.5f); }, stop);
+    }
+    // 下面几个用产品里的大小，显存不够时才看得出差别。
+    SubjectRun realSubject() const {
+        return runSubjectNetwork(models.path("RealSubject"), kRealSubject, {}, [](float* input) { std::fill_n(input, 3 * kRealSubject * kRealSubject, 0.5f); }, kNever);
+    }
+    SubjectRun realEdge(const ObjectNetworks& networks) const {
+        return networks.runFineModel(models.path("RealSubject"), kRealSubject, [](float* input) { std::fill_n(input, 3 * kRealSubject * kRealSubject, 0.5f); }, kNever);
+    }
+    std::unique_ptr<OnnxGraph> realDenoise() const { return std::make_unique<OnnxGraph>(models.path("RealDenoise"), GraphKind::Raw, kRealTile, Backend::LinuxGpu); }
+    static bool tile(OnnxGraph& denoise) {
+        try {
+            return denoise.runSlot(0)[0] == 0.25f;
+        } catch (const std::exception& error) {
+            std::cout << "A tile failed: " << error.what() << '\n';
+            return false;
+        }
     }
     OnnxGraph graph() const { return OnnxGraph(models.path("Subject"), GraphKind::SubjectMask, kSubject, Backend::LinuxGpu); }
 };
@@ -542,6 +619,93 @@ void testFirstComeFirstServed(const Jobs& jobs) {
     CHECK(created == (std::vector<std::string>{"Subject", "Encoder", "Denoise", "Subject"}), "A later job went first");
 }
 
+bool good(const SubjectRun& run) { return run.status == SubjectRunStatus::Ok && run.mask[0] == 0.25f; }
+
+// 两个一起放不下：后来的那个照样跑得成，先来的下一块自己装回去，谁也不失败。留着的网络也一样让。
+void testNetworksMakeRoom(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(3100);
+    auto denoise = jobs.realDenoise();
+    const ObjectNetworks networks = objectNetworks({});
+    CHECK(Jobs::tile(*denoise) && Jobs::tile(*denoise), "The denoise failed alone");
+    CHECK(card().count("RealDenoise", "create") == 1, "A network was loaded again because of the memory it holds itself");
+    CHECK(good(jobs.realEdge(networks)), "The edge network got no memory beside a denoise");
+    CHECK(Jobs::tile(*denoise), "The denoise got no memory back from the kept edge network");
+    CHECK(good(jobs.realEdge(networks)), "The kept edge network was not loaded again");
+    CHECK(good(jobs.realSubject()) && Jobs::tile(*denoise), "A selection and a denoise did not make room for each other");
+
+    std::atomic<int> failures{0};
+    std::thread selecting([&] { for (int i = 0; i < 6; ++i) if (!good(jobs.realSubject())) ++failures; });
+    for (int i = 0; i < 12; ++i) if (!Jobs::tile(*denoise)) ++failures;
+    selecting.join();
+    CHECK(failures == 0, "Two jobs counted the same free memory");
+    CHECK(card().overlaps() == 0, "Making room let two networks use the context at the same time");
+    denoise.reset();
+    networks.release();
+    CHECK(balanced("RealDenoise") && balanced("RealSubject"), "A network was never destroyed");
+}
+
+// 先装的是省显存的解码网络，后来的网络跟着它省，要的显存也按省的算：放得下就不该把它卸掉。
+void testNeedsFollowTheSharedContext(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(8000);
+    const ObjectNetworks networks = objectNetworks({});
+    ObjectFeatures features;
+    REQUIRE(jobs.encode(networks, features).status == SubjectRunStatus::Ok && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "The object tool failed alone");
+    card().memory(1090);
+    CHECK(good(jobs.realEdge(networks)) && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "The edge network did not run beside the decoder");
+    CHECK(card().count("Decoder", "create") == 1, "The decoder was unloaded although both fit");
+}
+
+// 放得下，或者驱动不说还剩多少，就谁也不卸。
+void testNobodyIsUnloadedWithoutNeed(const Jobs& jobs) {
+    for (const int capacity : {8000, 0}) {
+        card().reset("WebGPU");
+        card().memory(capacity);
+        const auto denoise = jobs.realDenoise();
+        const ObjectNetworks networks = objectNetworks({});
+        for (int i = 0; i < 2; ++i) CHECK(Jobs::tile(*denoise) && good(jobs.realEdge(networks)) && good(jobs.realSubject()), "A job failed although there is room");
+        CHECK(card().count("RealDenoise", "create") == 1 && card().count("RealSubject", "create") == 3, "A network was loaded again although there is room");
+    }
+}
+
+// 全让出来也不够：不去装，说显存不够，由调用方降档或者换省显存的跑法；别的任务不受影响。
+void testTooLittleMemoryIsRefused(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(1500);
+    const ObjectNetworks networks = objectNetworks({});
+    ObjectFeatures features;
+    CHECK(jobs.encode(networks, features).status == SubjectRunStatus::OutOfMemory && card().count("Encoder", "create") == 0, "The encoder was loaded without room for it");
+    CHECK(jobs.encode(networks, features, kNever, true).status == SubjectRunStatus::Ok && jobs.decode(networks, features).status == SubjectRunStatus::Ok,
+          "The encoder was refused although it fits when it saves memory");
+    std::string message;
+    try {
+        (void)jobs.realDenoise();
+    } catch (const std::exception& error) {
+        message = error.what();
+    }
+    CHECK(isLinuxAiOutOfMemoryMessage(message) && message.find("Quality to Fast") != std::string::npos, "A denoise without room did not say so: " + message);
+    CHECK(card().count("RealDenoise", "create") == 0 && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "A refused denoise disturbed the open tool");
+    card().memory(600);
+    const SubjectRun refused = jobs.realSubject();
+    CHECK(refused.status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "A selection was loaded without room for it");
+}
+
+// 别的程序在跑的中途占走显存：坏掉的缓冲区不能留给后面的人，这一次等它还了再来。
+void testFailedAllocationIsNotLeftToOthers(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(8000);
+    const auto denoise = jobs.realDenoise();
+    const ObjectNetworks networks = objectNetworks({});
+    ObjectFeatures features;
+    REQUIRE(Jobs::tile(*denoise) && jobs.encode(networks, features).status == SubjectRunStatus::Ok && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "A job failed alone");
+    card().spike("RealSubject", 7000);
+    CHECK(good(jobs.realSubject()), "A selection was not tried again after another program gave the memory back");
+    CHECK(Jobs::tile(*denoise) && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "A failed selection broke the other jobs");
+    card().spike("RealDenoise", 7000);
+    CHECK(Jobs::tile(*denoise), "A tile was not tried again after another program gave the memory back");
+}
+
 // 别的后端每个会话各有一份，照旧同时跑。
 void testOtherProvidersRunTogether(const Jobs& jobs) {
     card().reset("CUDA");
@@ -569,6 +733,7 @@ DirectMLAdapter findLinuxAiAdapter(const std::string&, bool) {
 bool linuxAiHardwareAvailable(bool) { return true; }
 std::string linuxAiDevicesJSON(bool) { return {}; }
 std::string linuxAiRuntimeVersion(const DirectMLAdapter*) { return "test"; }
+std::optional<LinuxGpuMemory> linuxAiGpuMemory() { return card().memoryNow(); }
 void appendLinuxAiExecutionProvider(Ort::Env&, Ort::SessionOptions& options, const DirectMLAdapter&, AIDiagnostics*, bool) {
     static const Ort::CustomOpDomain& domain = *[] {
         auto* value = new Ort::CustomOpDomain(kDomain);
@@ -590,6 +755,11 @@ int main() {
         testDestroyDoesNotWait(jobs);
         testTurnIsGivenBack(jobs);
         testFirstComeFirstServed(jobs);
+        testNetworksMakeRoom(jobs);
+        testNeedsFollowTheSharedContext(jobs);
+        testNobodyIsUnloadedWithoutNeed(jobs);
+        testTooLittleMemoryIsRefused(jobs);
+        testFailedAllocationIsNotLeftToOthers(jobs);
         testOtherProvidersRunTogether(jobs);
     } catch (const std::exception& error) {
         std::cerr << "webgpu_turn_tests aborted: " << error.what() << '\n';

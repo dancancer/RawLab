@@ -3,6 +3,7 @@
 #include "backends/ai/directml_device.h"
 #include "backends/ai/dualdn_geometry.h"
 #include "backends/ai/linux/linux_ai_device.h"
+#include "backends/ai/subject/subject_mask_network.h"
 #include "base/simulated_vram.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
@@ -55,6 +56,9 @@ struct WebGpuQueue {
     std::condition_variable moved;
     std::list<char> waiting;                       // 先来的在前
     std::vector<std::shared_ptr<void>> leftovers;  // 轮到的人走之前要销毁的网络
+    // 下面两个只有轮到的人才能碰。
+    std::vector<GpuNetwork*> sharing;              // 互相让显存的网络
+    bool savesMemory = false;                      // 共用的上下文是不是省显存的跑法，由最先装进去的网络定，后来的跟着它
     bool busy = false;
 
     void pass() {
@@ -119,6 +123,75 @@ void WebGpuTurn::destroy(std::string_view provider, std::shared_ptr<void> networ
         queue.busy = true;
     }
     queue.pass();
+}
+
+GpuNetwork::GpuNetwork(std::string path, Ort::SessionOptions options, HardwareProvider provider, const GpuNetworkKind& kind,
+                       const std::function<bool()>& stopWaiting, const Use& check)
+    : path_(std::move(path)), provider_(std::move(provider)), options_(std::make_unique<Ort::SessionOptions>(std::move(options))), kind_(kind) {
+    const WebGpuTurn turn(provider_.name, stopWaiting);
+    try {
+        runInTurn(check);
+        if (provider_.sharesMemory) webGpuQueue().sharing.push_back(this);
+        listed_ = provider_.sharesMemory;
+    } catch (...) {
+        unload();  // 趁还轮到自己
+        throw;
+    }
+}
+GpuNetwork::~GpuNetwork() {
+    if (!listed_) return;
+    auto& sharing = webGpuQueue().sharing;
+    sharing.erase(std::find(sharing.begin(), sharing.end(), this));
+}
+void GpuNetwork::run(const std::function<bool()>& stopWaiting, const Use& use) {
+    const WebGpuTurn turn(provider_.name, stopWaiting);
+    runInTurn(use);
+}
+void GpuNetwork::unload() {
+    session_.reset();
+    heldBytes_ = 0;
+}
+void GpuNetwork::unloadAll() {
+    for (GpuNetwork* network : webGpuQueue().sharing) network->unload();
+    unload();  // 正在建的还不在名单里
+}
+void GpuNetwork::makeRoom() {
+    auto& queue = webGpuQueue();
+    std::optional<LinuxGpuMemory> memory;
+    uint64_t needed = 0;
+    const auto fits = [&] {
+        if (!session_ && std::none_of(queue.sharing.begin(), queue.sharing.end(), [](const GpuNetwork* other) { return other->session_ != nullptr; }))
+            queue.savesMemory = kind_.saveMemory;
+        needed = linuxAiNeededBytes(kind_.name, kind_.size, queue.savesMemory);
+        memory = linuxAiGpuMemory();
+        return !memory || memory->free + std::min(heldBytes_, memory->own) >= needed;
+    };
+    if (fits()) return;
+    unloadAll();
+    if (fits()) return;
+    throw Ort::Exception("Not enough memory on the GPU: " + std::to_string(needed >> 20) + " MB needed, " +
+                             std::to_string(memory->free >> 20) + " MB free", ORT_EP_FAIL);
+}
+void GpuNetwork::loadAndUse(const Use& use) {
+    if (!session_) session_ = std::make_unique<Ort::Session>(sharedOrtEnvironment(), std::filesystem::u8path(path_).c_str(), *options_);
+    use(*session_);
+}
+void GpuNetwork::runInTurn(const Use& use) {
+    if (!provider_.sharesMemory) return loadAndUse(use);
+    for (bool again = false;; again = true) {
+        makeRoom();
+        const auto before = linuxAiGpuMemory();
+        try {
+            loadAndUse(use);
+            const auto after = linuxAiGpuMemory();
+            if (before && after && after->own > before->own) heldBytes_ += after->own - before->own;
+            return;
+        } catch (const Ort::Exception& error) {
+            if (classifySubjectError(error.what()) != SubjectRunStatus::OutOfMemory) throw;
+            unloadAll();
+            if (again) throw Ort::Exception(std::string("Out of memory on the GPU: ") + error.what(), error.GetOrtErrorCode());
+        }
+    }
 }
 
 namespace {
@@ -270,6 +343,7 @@ void appendHardwareProvider(Ort::SessionOptions& options, Backend requested, con
         }
         if (diagnostics) diagnostics->device(adapter);
         provider.name = adapter.provider.empty() ? "LinuxGPU" : adapter.provider;
+        provider.sharesMemory = WebGpuTurn::needed(provider.name);
         appendLinuxAiExecutionProvider(sharedOrtEnvironment(), options, adapter, diagnostics, execution.saveMemory);
     } else if (requested == Backend::WebGpu) {
         (void)sharedOrtEnvironment();  // 这个提供者在登记时就要写日志，环境必须先建好
@@ -337,12 +411,8 @@ struct OnnxGraph::Impl {
         std::vector<float> outputBuffer;
         std::vector<Ort::Value> inputTensors;
         Ort::Value outputTensor{nullptr};
-        Ort::IoBinding ioBinding{nullptr};
     };
 
-    // Declared before session so Ort::Session releases its DML references before SharedDmlRuntime tears down.
-    HardwareProvider provider;
-    Ort::Session session{nullptr};
     Ort::RunOptions runOptions;
     Ort::MemoryInfo cpuMemory{nullptr};
     std::vector<std::string> inputNames;
@@ -359,6 +429,7 @@ struct OnnxGraph::Impl {
     AIDiagnostics* diagnostics = nullptr;
     GraphKind kind;
     uint64_t runs = 0;
+    std::optional<GpuNetwork> network;  // 排在 diagnostics 后面，先析构：会话销毁时还会写日志
 
     Impl(const std::string& path, GraphKind graphKind, int size, Backend requested, AIExecution execution)
         : cpuMemory(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
@@ -382,19 +453,18 @@ struct OnnxGraph::Impl {
         options.DisablePerSessionThreads();
         options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        HardwareProvider provider;
         provider.name = requested == Backend::DirectML ? "DirectML" :
                         requested == Backend::LinuxGpu ? "LinuxGPU" :
                         requested == Backend::WebGpu ? "WebGPU" : "CPU";
-        std::optional<WebGpuTurn> turn;  // 比 loaded 先声明：下面核对不上时，会话要趁轮到的时候销毁
-        Ort::Session loaded{nullptr};
         try {
             appendHardwareProvider(options, requested, execution, provider);
             // 不把整张图融合成一个节点：1024 档的显存从 8.8 GB 降到 3.6 GB，每张只多花约 0.1 秒。
             if (requested == Backend::DirectML && kind == GraphKind::SubjectMask)
                 options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
             // 上面认显卡可能要试跑一个小网络，那一次自己排队，所以认完了才排。
-            turn.emplace(provider.name, stopWaiting);
-            loaded = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
+            network.emplace(path, std::move(options), provider, GpuNetworkKind{graphName(kind), size, execution.saveMemory},
+                            stopWaiting, [this](Ort::Session& loaded) { checkContract(loaded); });
         } catch (const Ort::Exception& error) {
             auto detail = nativeErrorText(error.what());
             if (diagnostics) diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
@@ -414,6 +484,9 @@ struct OnnxGraph::Impl {
             }
             throw std::runtime_error(std::string("Cannot initialize ") + provider.name + " graph: " + detail);
         }
+    }
+
+    void checkContract(Ort::Session& loaded) const {
         if (loaded.GetInputCount() != inputNames.size() || loaded.GetOutputCount() != 1)
             throw ModelContractError("DualDn graph input/output count mismatch");
         Ort::AllocatorWithDefaultOptions allocator;
@@ -428,7 +501,6 @@ struct OnnxGraph::Impl {
                 tensor.GetShape() != (output ? outputShape : inputShapes[i]))
                 throw ModelContractError("DualDn graph tensor contract mismatch");
         }
-        session = std::move(loaded);
     }
 
     Slot& ensureSlot(int slotIndex) {
@@ -441,7 +513,6 @@ struct OnnxGraph::Impl {
         slot.inputBuffers.resize(inputShapes.size());
         slot.inputTensors.reserve(inputShapes.size());
         slot.outputBuffer.resize(outputCount);
-        slot.ioBinding = Ort::IoBinding(session);
         for (size_t i = 0; i < inputShapes.size(); ++i) {
             slot.inputBuffers[i].resize(inputCounts[i]);
             slot.inputTensors.push_back(Ort::Value::CreateTensor<float>(
@@ -451,7 +522,6 @@ struct OnnxGraph::Impl {
         slot.outputTensor = Ort::Value::CreateTensor<float>(
             cpuMemory, slot.outputBuffer.data(), slot.outputBuffer.size(),
             outputShape.data(), outputShape.size());
-        slot.ioBinding.BindOutput(outputName.c_str(), slot.outputTensor);
         slot.initialized = true;
         return slot;
     }
@@ -461,10 +531,10 @@ OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend 
     : impl_(std::make_unique<Impl>(path, kind, size, backend, execution)) {}
 OnnxGraph::~OnnxGraph() {
     impl_->diagnostics = nullptr;  // 销毁可能要晚一点，那时它已经不在了
-    const std::string provider = impl_->provider.name;
+    const std::string provider = backend();
     WebGpuTurn::destroy(provider, std::move(impl_));
 }
-std::string OnnxGraph::backend() const { return impl_->provider.name; }
+std::string OnnxGraph::backend() const { return impl_->network->provider().name; }
 std::string OnnxGraph::runtimeVersion() { return OrtGetApiBase()->GetVersionString(); }
 void OnnxGraph::terminate() noexcept {
     impl_->terminated = true;
@@ -510,26 +580,30 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
-        const WebGpuTurn turn(impl_->provider.name, [&] { return impl_->terminated || (impl_->stopWaiting && impl_->stopWaiting()); });
-        // GPU providers copy an input to the GPU when it is bound, not when the graph runs.
-        for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
-            slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
-        }
-        slot.ioBinding.SynchronizeInputs();
-        impl_->session.Run(impl_->runOptions, slot.ioBinding);
-        slot.ioBinding.SynchronizeOutputs();
+        const auto stop = [&] { return impl_->terminated || (impl_->stopWaiting && impl_->stopWaiting()); };
+        impl_->network->run(stop, [&](Ort::Session& session) {
+            Ort::IoBinding binding(session);
+            binding.BindOutput(impl_->outputName.c_str(), slot.outputTensor);
+            // GPU providers copy an input to the GPU when it is bound, not when the graph runs.
+            for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
+                binding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
+            }
+            binding.SynchronizeInputs();
+            session.Run(impl_->runOptions, binding);
+            binding.SynchronizeOutputs();
+        });
     } catch (const Ort::Exception& error) {
         if (impl_->diagnostics) impl_->diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
         auto detail = nativeErrorText(error.what());
 #ifdef SONY2FUJI_ENABLE_DIRECTML
-        if (impl_->provider.name == "DirectML") {
+        if (backend() == "DirectML") {
             uint64_t vramBudget = 0, vramUsage = 0;
-            queryAdapterVram(impl_->provider.luid, vramBudget, vramUsage);
+            queryAdapterVram(impl_->network->provider().luid, vramBudget, vramUsage);
             detail = enrichDirectMLMemoryError(
                 detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, vramBudget, vramUsage);
         }
 #endif
-        if (isLinuxGpuProducerName(impl_->provider.name)) {
+        if (isLinuxGpuProducerName(backend())) {
             detail = enrichLinuxAiMemoryError(
                 detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, 0, 0);
         }
