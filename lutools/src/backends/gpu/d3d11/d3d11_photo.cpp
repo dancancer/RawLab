@@ -325,18 +325,17 @@ bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, Color
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     lastReport_ = {};
-    deviceOomTierMask_ = simulatedDeviceOomTierMask();
     bool rendered = false;
     bool planned = false;
     std::string lastOomMessage;
     const GpuTierRetryResult result = runWithGpuTierStepDown([&](GpuExecutionTier minTier, GpuExecutionPlan& plan) {
         tierFloor_ = minTier;
+        deviceOomTierMask_ = simulatedDeviceOomTierMask();
         rendered = renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
         const bool attemptPlanned = impl_ && impl_->lastPlanValid;
         planned = planned || attemptPlanned;
         plan = attemptPlanned ? impl_->lastPlan : GpuExecutionPlan{};
         if (outcome.fault != GpuBackendFault::VramBudget) return GpuTierAttempt::Done;
-        (void)requestGpuMemoryYield();
         if (outcome.failure == GpuFailureKind::OutOfMemory) {
             if (impl_) {
                 impl_->releaseSourceCache();
@@ -345,8 +344,8 @@ bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, Color
             lastOomMessage = outcome.message;
             return GpuTierAttempt::DeviceOutOfMemory;
         }
-        return minTier == GpuExecutionTier::Resident ? GpuTierAttempt::Done : GpuTierAttempt::NoTier;
-    });
+        return minTier == GpuExecutionTier::Resident ? GpuTierAttempt::DoesNotFit : GpuTierAttempt::NoTier;
+    }, requestGpuMemoryYield);
     tierFloor_ = GpuExecutionTier::Resident;
     if (result.exhausted) {
         rendered = false;

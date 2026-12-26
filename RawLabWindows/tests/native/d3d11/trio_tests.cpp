@@ -1,11 +1,13 @@
 #include "backends/gpu/d3d11/d3d11_photo.h"
 #include "backends/gpu/common/compute_denoise.h"
+#include "base/gpu_memory_budget.h"
 #include "base/processing_cancellation.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <dxgi.h>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <string>
 
@@ -155,6 +157,23 @@ void diagnostics() {
             require(rep.planned && rep.tier == GpuExecutionTier::Banded &&
                     rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 2 && rep.bandRows > 0,
                 "T0+T1 OOM report must record T2, planned T0, 2 retries");
+        }
+        {
+            ScopedOomTiers oom("0");
+            int asked = 0;
+            const uint64_t token = registerGpuMemoryYieldCallback([&asked] {
+                _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", "");
+                return ++asked == 1;
+            });
+            ImageData again;
+            const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, again);
+            unregisterGpuMemoryYieldCallback(token);
+            rep = renderer.lastExecutionReport();
+            require(outcome.succeeded() && asked == 1 && rep.tier == GpuExecutionTier::Resident && rep.retries == 0,
+                "a T0 OOM that made an idle AI model give way must render at T0 again");
+            require(again.pixels.size() == outT0.pixels.size() &&
+                    std::memcmp(again.pixels.data(), outT0.pixels.data(), again.pixels.size() * sizeof(RGB)) == 0,
+                "the repeated T0 render must equal the undisturbed one");
         }
         require(outT0.pixels.size() == outT1.pixels.size() && outT0.pixels.size() == outT2.pixels.size(),
             "step-down tiers must preserve output dimensions");

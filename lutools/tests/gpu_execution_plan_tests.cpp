@@ -20,6 +20,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
@@ -681,6 +682,40 @@ void stepDownDriver() {
     });
     RAWLAB_CHECK(bandedOom.exhausted && bandedOom.retries == 0 && bandedOom.plannedTier == T::Banded,
         "a T2 plan that runs out of memory has nowhere to step down to");
+
+    // 常驻的 AI 模型让出显存：原档再试一次。model 为 true 表示它还占着；needsRoom 是放不下时的回答。
+    const auto withModel = [&](bool model, GpuTierAttempt needsRoom, bool stillShort = false) {
+        floors.clear();
+        const auto result = runWithGpuTierStepDown([&](T minTier, GpuExecutionPlan& plan) {
+            floors.push_back(minTier);
+            plan.tier = needsRoom == GpuTierAttempt::DoesNotFit && model ? T::Unsupported : minTier;
+            return minTier == T::Resident && (model || stillShort) ? needsRoom : GpuTierAttempt::Done;
+        }, [&] { return std::exchange(model, false); });
+        return std::make_pair(result, floors);
+    };
+    const auto [freed, freedFloors] = withModel(true, GpuTierAttempt::DeviceOutOfMemory);
+    RAWLAB_CHECK(!freed.exhausted && freed.retries == 0 && freed.plan.tier == T::Resident &&
+            freedFloors == (std::vector<T>{T::Resident, T::Resident}),
+        "T0 OOM while an AI model gives its memory back: T0 again, no step down");
+    const auto [fits, fitsFloors] = withModel(true, GpuTierAttempt::DoesNotFit);
+    RAWLAB_CHECK(!fits.exhausted && fits.plan.tier == T::Resident && fits.plannedTier == T::Resident &&
+            fitsFloors.size() == 2u,
+        "a plan that did not fit is made once more after the model has gone");
+    const auto [never, neverFloors] = withModel(false, GpuTierAttempt::DoesNotFit, true);
+    RAWLAB_CHECK(!never.exhausted && never.retries == 0 && neverFloors.size() == 1u,
+        "nothing to give back: a plan that does not fit ends the frame as before");
+    const auto [once, onceFloors] = withModel(true, GpuTierAttempt::DeviceOutOfMemory, true);
+    RAWLAB_CHECK(!once.exhausted && once.retries == 1 && once.plan.tier == T::PartialResident &&
+            onceFloors == (std::vector<T>{T::Resident, T::Resident, T::PartialResident}),
+        "still out of memory after the model has gone: one step down");
+    attempts = 0;
+    const auto generous = runWithGpuTierStepDown([&](T minTier, GpuExecutionPlan& plan) {
+        ++attempts;
+        plan.tier = minTier;
+        return GpuTierAttempt::DeviceOutOfMemory;
+    }, [] { return true; });
+    RAWLAB_CHECK(generous.exhausted && generous.retries == kMaxGpuTierRetries && attempts == 4,
+        "at most one extra attempt per frame, attempts=" + std::to_string(attempts));
 }
 
 void executionReport() {
