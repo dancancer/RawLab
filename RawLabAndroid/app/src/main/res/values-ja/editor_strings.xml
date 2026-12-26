@@ -617,6 +617,8 @@
     <string name="object_notice_nothing_found">"ここにははっきりした物体が見つかりません。別の場所をタップするか、枠で囲んでください。"</string>
     <string name="object_notice_photo_changed">"写真の設定が変わりました。もう一度物体を選択してください。"</string>
     <string name="object_notice_too_many_points">"点の数が上限に達しました。「完了」を押してから、ブラシで修正してください。"</string>
+    <string name="object_pan_tip">"拡大した写真を動かすには、2本の指でドラッグします。"</string>
+    <string name="object_pan_tip_never">"今後表示しない"</string>
     <string name="object_select">"物体を選択"</string>
     <string name="object_step_back">"一つ戻る"</string>
     <string name="object_too_complex">"物体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。"</string>

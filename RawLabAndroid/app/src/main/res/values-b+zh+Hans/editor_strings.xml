@@ -617,6 +617,8 @@
     <string name="object_notice_nothing_found">"这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"</string>
     <string name="object_notice_photo_changed">"照片设置已变化，请重新选择物体。"</string>
     <string name="object_notice_too_many_points">"点已经够多了。先按「完成」，再用画笔修改。"</string>
+    <string name="object_pan_tip">"放大后想移动照片：用两根手指拖动。"</string>
+    <string name="object_pan_tip_never">"不再提醒"</string>
     <string name="object_select">"选择物体"</string>
     <string name="object_step_back">"退一步"</string>
     <string name="object_too_complex">"物体轮廓太复杂，蒙版超出大小上限。"</string>

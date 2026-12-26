@@ -728,6 +728,10 @@
       "formats": [],
       "source": "下载超时，请检查网络后重试。"
     },
+    "不再提醒": {
+      "formats": [],
+      "source": "不再提醒"
+    },
     "不可读外观": {
       "formats": [],
       "source": "不可读外观"
@@ -3462,6 +3466,14 @@
     "放大": {
       "formats": [],
       "source": "放大"
+    },
+    "放大后想移动照片：按住空格键或鼠标中键拖动。": {
+      "formats": [],
+      "source": "放大后想移动照片：按住空格键或鼠标中键拖动。"
+    },
+    "放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。": {
+      "formats": [],
+      "source": "放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。"
     },
     "放弃修改": {
       "formats": [],
@@ -8475,6 +8487,14 @@
       "fr": "Masquer les réglages fins",
       "ja": "微調整を折りたたむ",
       "zh-Hans": "收起精细调整"
+    },
+    "放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。": {
+      "de": "Vergrößertes Foto verschieben: Ziehen Sie mit gedrückter Leertaste oder mittlerer Maustaste, oder streichen Sie mit zwei Fingern über das Trackpad.",
+      "en": "To move the photo while zoomed in, hold the space bar or the middle mouse button and drag, or slide two fingers on the trackpad.",
+      "es": "Para mover la foto ampliada, mantén pulsada la barra espaciadora o el botón central del ratón y arrastra, o desliza dos dedos por el trackpad.",
+      "fr": "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser, ou faites glisser deux doigts sur le trackpad.",
+      "ja": "拡大した写真を動かすには、スペースキーかマウスの中ボタンを押しながらドラッグします。トラックパッドでは2本指でスライドします。",
+      "zh-Hans": "放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。"
     },
     "放弃输入": {
       "de": "Eingabe verwerfen",

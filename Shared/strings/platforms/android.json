@@ -6958,6 +6958,18 @@
       "source": "点已经够多了。先按「完成」，再用画笔修改。",
       "types": []
     },
+    "object_pan_tip": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "放大后想移动照片：用两根手指拖动。",
+      "types": []
+    },
+    "object_pan_tip_never": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "不再提醒",
+      "types": []
+    },
     "object_select": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -11291,6 +11303,14 @@
       "fr": "Fermer la recherche",
       "ja": "検索を閉じる",
       "zh-Hans": "收起搜索"
+    },
+    "放大后想移动照片：用两根手指拖动。": {
+      "de": "Vergrößertes Foto verschieben: Ziehen Sie mit zwei Fingern.",
+      "en": "To move the photo while zoomed in, drag with two fingers.",
+      "es": "Para mover la foto ampliada, arrastra con dos dedos.",
+      "fr": "Pour déplacer la photo agrandie, faites glisser avec deux doigts.",
+      "ja": "拡大した写真を動かすには、2本の指でドラッグします。",
+      "zh-Hans": "放大后想移动照片：用两根手指拖动。"
     },
     "放弃": {
       "de": "Verwerfen",

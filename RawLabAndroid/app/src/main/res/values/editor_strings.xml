@@ -617,6 +617,8 @@
     <string name="object_notice_nothing_found">"No clear object here. Try another spot, or drag a box around it."</string>
     <string name="object_notice_photo_changed">"The photo settings changed. Select the object again."</string>
     <string name="object_notice_too_many_points">"That’s the maximum number of points. Choose Done, then fix the rest with the brush."</string>
+    <string name="object_pan_tip">"To move the photo while zoomed in, drag with two fingers."</string>
+    <string name="object_pan_tip_never">"Don’t Show Again"</string>
     <string name="object_select">"Select Object"</string>
     <string name="object_step_back">"Step Back"</string>
     <string name="object_too_complex">"The object outline is too complex and the mask exceeds the size limit."</string>
