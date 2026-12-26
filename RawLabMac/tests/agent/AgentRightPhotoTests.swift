@@ -1,0 +1,571 @@
+import AppKit
+import Foundation
+import RawLabKit
+import RawLabNative
+
+/// 代理的修改落在它要改的照片上，用户后来的改动优先，没应用的部分用界面语言说清楚（#785）。
+/// 全部走真实入口：`handleAgentRpc`、`runDarkroomAssistant`、`applyDarkroomProposal`。
+extension MacAgentTests {
+    /// 同一个窗口、两张照片，外加一份能扮演别的进程的存档。
+    @MainActor
+    final class RightPhotoBench {
+        static let wrongPhotoText = "AI 助手的修改是给另一张照片的，没有应用。"
+        static let notAppliedText = "AI 助手的修改没有应用。"
+        static let changedText = "AI 助手没有看到最新的蒙版，已保留当前蒙版。"
+
+        let root: URL, photoA: URL, photoB: URL
+        let model: EditorModel
+        var agent: AgentSessionController { model.agentController }
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-right-photo-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            photoA = root.appendingPathComponent("a.png")
+            photoB = root.appendingPathComponent("b.png")
+            try makeRichFixturePNG(at: photoA)
+            try makeRichFixturePNG(at: photoB)
+            model = EditorModel(
+                lookDirectory: root.appendingPathComponent("Looks"),
+                editDirectory: root.appendingPathComponent("Edits"),
+                batchDirectory: root.appendingPathComponent("Batch"),
+                presetDirectory: root.appendingPathComponent("Presets")
+            )
+            agent.settingsStore.ipcTakeoverEnabled = true
+            agent.autoTakeoverDecisionForTesting = true
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        func open(_ photo: URL) async {
+            model.open(photo)
+            let ready = await waitUntil { !self.model.busy && self.model.result != nil && self.model.file == photo }
+            check(ready, "right photo: \(photo.lastPathComponent) opens")
+        }
+
+        /// 用户自己改并存好，算一个撤销步。
+        func userEdit(_ change: (inout Adjustments) -> Void) {
+            change(&model.settings)
+            check(model.saveEdits(), "right photo: the user's own change is saved")
+        }
+
+        func stored(_ photo: URL) throws -> Adjustments? {
+            try MacEditPersistence(directory: root.appendingPathComponent("Edits")).readState(for: photo).state?.settings
+        }
+
+        @discardableResult
+        func getState() async throws -> [String: Any] { try await model.handleAgentRpc(method: "get_state", params: [:]) }
+
+        func release(_ session: String = "s") async throws {
+            _ = try await model.handleAgentRpc(method: "release", params: ["session_id": session])
+        }
+
+        func edit(
+            _ changes: [String: Any], session: String = "s", note: String = "note", target: String? = nil, extra: [String: Any] = [:]
+        ) async throws -> [String: Any] {
+            var params: [String: Any] = [
+                "session_id": session, "changes": changes,
+                "provenance": ["source_kind": "agent_mcp", "source_note": note],
+            ]
+            params["target_photo_path"] = target
+            return try await model.handleAgentRpc(method: "apply_edits", params: params.merging(extra) { $1 })
+        }
+
+        /// 返回错误里的 `data.reason`；没出错时为 nil。
+        func refusal(_ body: () async throws -> Void) async -> String? {
+            do { try await body(); return nil } catch {
+                return (error as? AgentRpcError)?.data["reason"]?.stringValue ?? "\(error)"
+            }
+        }
+
+        /// 结束接管后撤销一步。
+        func undoOnce(_ session: String = "s") async throws {
+            try await release(session)
+            model.undoAdjustment()
+        }
+    }
+
+    private static func layer(_ id: String, exposure: Double = 0.5, shape: LocalMaskComponentPayload = .radial(.init())) -> LocalMaskLayer {
+        LocalMaskLayer(
+            id: id, name: id.uppercased(), components: [LocalMaskComponent(id: "\(id)-c", payload: shape)],
+            adjustments: LocalMaskAdjustments(exposureEv: exposure)
+        )
+    }
+
+    private static func mask(_ id: String, exposure: Double) -> [String: Any] { ["id": id, "adjustments": ["light.exposure": exposure]] }
+
+    private static func reason(_ reply: [String: Any]) -> String? { (reply["mask_edit"] as? [String: Any])?["reason"] as? String }
+
+    @MainActor
+    static func testAgentEditsLandOnTheirPhoto() async throws {
+        let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+        await bench.open(bench.photoA)
+        bench.userEdit { $0.localMaskSettings.layers = [layer("a")] }
+        let savedA = model.settings
+        await bench.open(bench.photoB)
+
+        // 点名另一张照片：不询问用户，两张都不变。
+        agent.autoTakeoverDecisionForTesting = nil
+        var why = await bench.refusal { _ = try await bench.edit(["light.exposure": 0.5], target: bench.photoA.path) }
+        check(why == "photo_mismatch" && agent.pendingTakeoverConfirmation == nil && !agent.isTakeoverActive && agent.steps.isEmpty,
+              "an edit that names another photo is refused before the user is asked (\(why ?? "applied"))")
+        try check(model.settings.exposure == 0 && bench.stored(bench.photoA) == savedA, "both photos stay as they were")
+        check(model.saveStatus == L10n.text(RightPhotoBench.wrongPhotoText) && model.saveStatusIsNotice, "the status line says why (\(model.saveStatus))")
+        model.saveStatusKey = ""
+        for method in ["render_preview", "get_scopes"] {
+            why = await bench.refusal { _ = try await model.handleAgentRpc(method: method, params: ["target_photo_path": bench.photoA.path]) }
+            check(why == "photo_mismatch" && model.saveStatus.isEmpty, "\(method) for another photo is refused (\(why ?? "ok"))")
+        }
+
+        // 没点名时，算是给上次读到的那张；接管结束也不忘。
+        agent.autoTakeoverDecisionForTesting = true
+        let link = bench.root.appendingPathComponent("link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bench.photoB)
+        _ = try await bench.edit(["light.exposure": 0.5], target: link.path)
+        check(abs(model.settings.exposure - 0.5) < 1e-6, "a link to the open photo names the open photo")
+        try await bench.getState()
+        try await bench.release()
+        await bench.open(bench.photoA)
+        why = await bench.refusal { _ = try await bench.edit(["light.exposure": 0.5]) }
+        try check(why == "photo_mismatch" && model.settings == savedA && bench.stored(bench.photoA) == savedA,
+              "an edit without a target belongs to the photo last read, also after a release (\(why ?? "applied"))")
+        try await bench.getState()
+        _ = try await bench.edit(["light.exposure": 0.5])
+        check(abs(model.settings.exposure - 0.5) < 1e-6, "after reading the open photo the edit is applied")
+        try await bench.undoOnce()
+        check(model.settings == savedA, "one undo restores the photo exactly")
+    }
+
+    @MainActor
+    static func testPhotoSwitchedWhileThePromptWaits() async throws {
+        for approvedFirst in [false, true] {
+            let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+            await bench.open(bench.photoA)
+            try await bench.getState()
+            agent.autoTakeoverDecisionForTesting = nil
+            let request = Task { @MainActor in await bench.refusal { _ = try await bench.edit(["light.exposure": 0.5]) } }
+            let asked = await waitUntil(5) { agent.pendingTakeoverConfirmation != nil }
+            check(asked, "the user is asked")
+            // 点了允许、请求还没来得及继续时也可能换照片。
+            if approvedFirst { agent.resolveTakeoverConfirmation(allowed: true) }
+            model.open(bench.photoB)
+            let why = await request.value
+            check(why == "photo_changed" && agent.pendingTakeoverConfirmation == nil, "a switch while the prompt waits refuses the edit (\(why ?? "applied"))")
+            try check(model.file == bench.photoB && model.settings.exposure == 0 && bench.stored(bench.photoB) == nil && bench.stored(bench.photoA) == nil,
+                  "neither photo is changed")
+            check(!agent.isTakeoverActive && !model.isAgentTakeoverLocked && !agent.isSessionRevoked("s"), "the window is free and the session is not revoked")
+            check(model.saveStatus == L10n.text(RightPhotoBench.wrongPhotoText) && agent.steps.last?.status == .failed, "the window says that the edit was for another photo")
+
+            let ready = await waitUntil { !model.busy && model.result != nil }
+            check(ready, "the second photo renders")
+            try await bench.getState()
+            let again = Task { @MainActor in try await bench.edit(["light.exposure": 0.5]) }
+            let askedAgain = await waitUntil(5) { agent.pendingTakeoverConfirmation != nil || agent.isTakeoverActive }
+            check(askedAgain, "the session may ask again")
+            agent.resolveTakeoverConfirmation(allowed: true)
+            _ = try await again.value
+            check(abs(model.settings.exposure - 0.5) < 1e-6, "and its new edit is applied")
+        }
+    }
+
+    /// 回答之后占住主线程一会儿，再做 `then`：这时方案已经过了取消检查，正等着最后一次渲染。
+    private struct LateVlmClient: AgentVlmClientProtocol {
+        let changes: [String: JSONValue]
+        let then: @MainActor @Sendable () -> Void
+        func planNextStep(input: AgentVlmTurnInput) async throws -> AgentVlmPlannerResponse {
+            let then = then
+            DispatchQueue.main.async {
+                Thread.sleep(forTimeInterval: 0.2)
+                MainActor.assumeIsolated(then)
+            }
+            return AgentVlmPlannerResponse(stepSummary: "Late", reasoning: "Late", changes: changes, done: true)
+        }
+    }
+
+    @MainActor
+    static func testPlansOfAStoppedRunOrAnotherPhotoShowNothing() async throws {
+        let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+        await bench.open(bench.photoA)
+        let changes: [String: JSONValue] = ["light.exposure": .number(0.5)]
+        func isCancelled(_ then: @escaping @MainActor @Sendable () -> Void) async -> Bool {
+            do {
+                _ = try await model.runDarkroomAssistant(prompt: "x", vlmClient: LateVlmClient(changes: changes, then: then))
+                return false
+            } catch { return error is CancellationError }
+        }
+
+        let stopped = await isCancelled { agent.stopActiveTakeover() }
+        check(stopped && agent.assistantProposal == nil && !agent.isAssistantPreviewActive && !model.isAgentTakeoverLocked,
+              "a plan stopped during its last render returns no proposal")
+
+        let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: FixedVlmClient(changes: changes))
+        check(agent.assistantProposal == proposal && agent.isAssistantPreviewActive, "a finished plan is kept by the window")
+        await bench.open(bench.photoB)
+        check(agent.assistantProposal == nil && !agent.isAssistantPreviewActive && agent.steps.isEmpty, "switching the photo drops card, preview and traces")
+
+        // 卡片已经清掉，下面是第二道锁。
+        let before = model.settings
+        _ = try model.applyDarkroomProposal(proposal)
+        try check(model.settings == before && bench.stored(bench.photoB) == nil && agent.statusMessage == L10n.text(RightPhotoBench.wrongPhotoText),
+              "a proposal for another photo is not applied")
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        check(!agent.isAssistantPreviewActive && model.saveStatus == L10n.text(RightPhotoBench.wrongPhotoText), "nor previewed")
+        let saved = await bench.refusal { _ = try model.saveDarkroomProposalAsPreset(proposal, name: "Other") }
+        check(saved == "photo_mismatch", "nor saved as a preset (\(saved ?? "saved"))")
+
+        let switched = await isCancelled {
+            agent.isTakeoverLocked = false
+            model.open(bench.photoA)
+        }
+        let ready = await waitUntil { !model.busy && model.result != nil }
+        check(ready && switched && model.file == bench.photoA && agent.assistantProposal == nil && !agent.isAssistantPreviewActive
+                && !agent.isTakeoverActive && agent.steps.isEmpty,
+              "a plan whose photo was switched returns no proposal and leaves nothing behind")
+    }
+
+    @MainActor
+    static func testAgentMaskEditsRespectWhatWasRead() async throws {
+        let bench = try RightPhotoBench(), model = bench.model
+        await bench.open(bench.photoA)
+
+        // 共享用例：读到 known，之后用户把蒙版改成 stored。
+        let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Shared/fixtures/agent-mask-edits-v1.json")
+        let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        let presets = fixture["stored_presets"] as! [String: Any]
+        func stack(_ object: Any?) throws -> LocalMaskStackSettings {
+            try JSONDecoder().decode(LocalMaskStackSettings.self, from: JSONSerialization.data(withJSONObject: object!))
+        }
+        var count = 0
+        for item in fixture["cases"] as! [[String: Any]] where item["client_known"] as? Bool == true {
+            let id = item["id"] as! String, expected = item["expected_reason"] as! String
+            count += 1
+            if let known = item["known"] as? String {
+                bench.userEdit { $0 = Adjustments(); $0.localMasks = try? stack(presets[known]) }
+                try await bench.getState()
+            }
+            let held = try stack(presets[item["stored"] as! String])
+            bench.userEdit { $0 = Adjustments(); $0.localMasks = held }
+            let before = model.settings
+            let reply = try await bench.edit(["local.masks": item["edit"]!, "light.contrast": 5.0])
+            let refused = expected != "ok"
+            check(reason(reply) == expected, "fixture \(id): \(expected) (got \(reply["mask_edit"] ?? "nothing"))")
+            try check(model.settings.localMaskSettings == (refused ? held : stack(item["expected_masks"])), "fixture \(id): masks")
+            check(abs(model.settings.contrast - 1.05) < 1e-6 && (reply["clamped_fields"] as? [String] ?? []).contains("local.masks") == refused,
+                  "fixture \(id): the slider is applied and the reply says whether the masks were left out")
+            try await bench.undoOnce()
+            check(model.settings == before, "fixture \(id): one undo restores the photo")
+        }
+        check(count == 12, "all \(count) client_known cases are replayed")
+
+        // 用户改了点名的图层又加了一层：拒绝，再发一次还是拒绝，读过之后才应用。
+        bench.userEdit { $0 = Adjustments(); $0.localMaskSettings.layers = [layer("a"), layer("b")] }
+        try await bench.getState()
+        bench.userEdit { $0.localMaskSettings.layers[0].adjustments.exposureEv = 0.6; $0.localMaskSettings.layers.append(layer("c")) }
+        let users = model.settings
+        let editA: [String: Any] = ["local.masks": [mask("a", exposure: -1)], "light.contrast": 5.0]
+        for round in 1...2 {
+            let reply = try await bench.edit(editA)
+            check(reason(reply) == "changed_since_read" && model.settings.localMaskSettings == users.localMaskSettings,
+                  "round \(round): a layer the user changed since the read is kept")
+        }
+        check(abs(model.settings.contrast - 1.1) < 1e-6, "the sliders of both edits are applied")
+        try await bench.getState()
+        let beforeEdit = model.settings
+        var reply = try await bench.edit(editA)
+        check(reason(reply) == "ok" && model.settings.localMaskSettings.layers.map(\.adjustments.exposureEv) == [-1, 0.5, 0.5], "after a new read the layer is edited")
+
+        // 自己刚写过的图层不用重读；没读过的用户改动仍然受保护。
+        reply = try await bench.edit(["local.masks": [mask("a", exposure: -0.5)]])
+        check(reason(reply) == "ok" && model.settings.localMaskSettings.layers[0].adjustments.exposureEv == -0.5, "a second edit of the same layer needs no read")
+        model.agentController.isTakeoverLocked = false
+        model.settings.localMaskSettings.layers[1].adjustments.exposureEv = 0.7
+        reply = try await bench.edit(["local.masks": [mask("a", exposure: 0.1)]])
+        check(reason(reply) == "ok" && model.settings.localMaskSettings.layers.map(\.adjustments.exposureEv) == [0.1, 0.7, 0.5],
+              "a change of another layer does not matter and stays")
+        reply = try await bench.edit(["local.masks": [mask("b", exposure: 0.1)]])
+        check(reason(reply) == "changed_since_read" && model.settings.localMaskSettings.layers[1].adjustments.exposureEv == 0.7,
+              "an accepted edit does not count as having read the user's change")
+        try await bench.release()
+        for _ in 0..<4 { model.undoAdjustment() }
+        check(model.settings == beforeEdit, "undo goes back step by step to the state before the edits")
+    }
+
+    @MainActor
+    static func testProposalKeepsTheUsersLaterMaskChanges() async throws {
+        let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+        await bench.open(bench.photoA)
+        bench.userEdit { $0.localMaskSettings.layers = [layer("a"), layer("b")] }
+        let client = FixedVlmClient(changes: [
+            "light.exposure": .number(0.4), "local.masks": JSONValue.from(foundation: [mask("a", exposure: -1)])!,
+        ])
+        var proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+
+        bench.userEdit { $0.localMaskSettings.layers[1].adjustments.exposureEv = 0.9 }
+        let before = model.settings
+        let preview = model.activeAgentPreviewSettings
+        check(preview?.localMaskSettings.layers.map(\.adjustments.exposureEv) == [-1, 0.9], "the preview shows the proposal on the masks held now")
+        check(proposal.maskSummary == L10n.text("修改 1 个蒙版"), "the card counts the proposal's own changes (\(proposal.maskSummary))")
+        model.resetDarkroomProposalMetricsForTesting()
+        for step in 1...5 {
+            model.settings.contrast = 1 + Double(step) * 0.02
+            _ = model.activeAgentPreviewSettings
+        }
+        check(model.darkroomProposalMaskDecodeCountForTesting == 0, "slider steps do not merge the masks again")
+        model.settings.contrast = before.contrast
+        check(model.saveEdits(), "the slider is saved")
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings == preview && agent.statusMessage == nil, "the result is what the preview showed (\(agent.statusMessage ?? "no text"))")
+        model.undoAdjustment()
+        check(model.settings == before, "one undo takes the whole proposal back")
+
+        // 用户改了建议点名的图层：蒙版部分不应用，并说明。
+        proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        bench.userEdit { $0.localMaskSettings.layers[0].adjustments.exposureEv = 0.8 }
+        let held = model.settings.localMaskSettings
+        check(model.resolveDarkroomProposal(proposal).masksSkippedBecauseChanged && model.activeAgentPreviewSettings?.localMaskSettings == held,
+              "a changed layer leaves the masks out of the preview")
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings.localMaskSettings == held && abs(model.settings.exposure - proposal.proposedChanges["light.exposure"]!.numberValue!) < 1e-6
+                && agent.statusMessage == L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。"), "and out of the photo, and the window says so (\(agent.statusMessage ?? "nil"), \(model.settings.exposure))")
+
+        // 生成之后照片切到 HDR：用真实的 HDR 状态判断，应用前后都说明原因。
+        model.undoAdjustment()
+        proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        bench.userEdit { $0.hdr = HDRSettings() }
+        let hdr = model.settings
+        check(model.resolveDarkroomProposal(proposal).maskRefusal == .hdrUnsupported, "in HDR the card says that masks are left out")
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings.localMasks == hdr.localMasks && model.settings != hdr
+                && agent.statusMessage == L10n.text("HDR 模式下无法编辑蒙版，已保留原有蒙版。"), "in HDR the rest is applied and the window says why the masks are not (\(agent.statusMessage ?? "nil"))")
+    }
+
+    @MainActor
+    static func testSavesOfAnotherProcessAreNotLost() async throws {
+        let bench = try RightPhotoBench(), model = bench.model
+        await bench.open(bench.photoA)
+        bench.userEdit { $0.localMaskSettings.layers = [layer("a"), layer("b")] }
+        try await bench.getState()
+        func saveElsewhere(_ change: (inout Adjustments) -> Void) throws {
+            let other = try MacEditPersistence(directory: bench.root.appendingPathComponent("Edits"))
+            let record = try other.readState(for: bench.photoA)
+            var state = record.state!
+            change(&state.settings)
+            _ = try other.saveState(identity: record.identity, state: state)
+        }
+
+        try saveElsewhere { $0.contrast = 1.3; $0.localMaskSettings.layers[0].adjustments.exposureEv = 0.9 }
+        let reply = try await bench.edit(["light.exposure": 0.5, "local.masks": [mask("a", exposure: -1)]])
+        check(abs(model.settings.contrast - 1.3) < 1e-6 && abs(model.settings.exposure - 0.5) < 1e-6
+                && model.settings.localMaskSettings.layers[0].adjustments.exposureEv == 0.9 && reason(reply) == "changed_since_read",
+              "what another process saved after the read stays, masks included")
+        try check(bench.stored(bench.photoA) == model.settings, "and is in the store")
+        try await bench.undoOnce()
+        check(abs(model.settings.contrast - 1.3) < 1e-6 && model.settings.exposure == 0, "undo takes only the agent's edit back")
+
+        // 用户自己还有没存的改动：由用户决定留哪份，代理稍后再来。
+        try await bench.getState()
+        model.setInteracting(true)
+        model.settings.saturation = 1.2
+        try saveElsewhere { $0.contrast = 1.4 }
+        let why = await bench.refusal { _ = try await bench.edit(["light.exposure": 0.5]) }
+        check(why == AgentIpcErrorCode.busy.reason && model.pendingExternalReload != nil && model.settings.saturation == 1.2 && model.settings.exposure == 0,
+              "with an unsaved change of the user the edit waits for the user's decision (\(why ?? "applied"))")
+        try check(abs(bench.stored(bench.photoA)!.contrast - 1.4) < 1e-6, "and overwrites nothing")
+    }
+
+    @MainActor
+    static func testAgentEditOutcomesAreShownInTheAppsLanguage() async throws {
+        defer { UserDefaults.standard.removeVolatileDomain(forName: UserDefaults.argumentDomain) }
+        for language in ["zh-Hans", "en"] {
+            UserDefaults.standard.setVolatileDomain([L10n.preferenceKey: language], forName: UserDefaults.argumentDomain)
+            check((L10n.text(RightPhotoBench.changedText) == RightPhotoBench.changedText) == (language == "zh-Hans"), "\(language): the texts are translated")
+            let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+            await bench.open(bench.photoA)
+            bench.userEdit { $0.localMaskSettings.layers = [layer("a")] }
+            func row(_ label: String, title: String, detail: String, _ status: AgentStepRecord.Status, line: String?) {
+                let step = agent.steps.last
+                check(step?.title == title && step?.detail == detail && step?.status == status,
+                      "\(language), \(label): step (got \(step?.title ?? "none") | \(step?.detail ?? "") | \(step?.status.rawValue ?? ""))")
+                check(model.saveStatusIsNotice == (line != nil) && (line == nil || model.saveStatus == line), "\(language), \(label): status line (got \(model.saveStatus))")
+                check(step?.notice == (status == .failed || line != nil && line != L10n.text("未变化") ? line : nil), "\(language), \(label): takeover bar")
+            }
+            let changed = L10n.text(RightPhotoBench.changedText), unchanged = L10n.text("未变化")
+            let edit: [String: Any] = ["local.masks": [mask("a", exposure: -1)]]
+
+            for note in ["note", ""] {
+                let sliders = edit.merging(["light.exposure": 0.2]) { $1 }
+                _ = try await bench.edit(sliders, note: note)
+                row("changed, masks left out", title: note.isEmpty ? L10n.text("已应用") : note, detail: "light.exposure · \(changed)", .completed, line: changed)
+                let reply = try await bench.edit(edit, note: note)
+                row("only masks, left out", title: note.isEmpty ? unchanged : note, detail: changed, .failed, line: changed)
+                check(reply["applied"] as? Bool == true && (reply["applied_fields"] as? [String])?.isEmpty == true
+                        && reply["clamped_fields"] as? [String] == ["local.masks"], "\(language): the reply says that nothing was applied")
+                _ = try await bench.edit(["light.exposure": 0.2], note: note)
+                row("changed", title: note.isEmpty ? L10n.text("已应用") : note, detail: "light.exposure", .completed, line: nil)
+                _ = try await bench.edit(["light.exposure": 0.0], note: note)
+                row("nothing changed", title: note.isEmpty ? unchanged : note, detail: unchanged, .completed, line: unchanged)
+                let notApplied = L10n.text(RightPhotoBench.notAppliedText)
+                let why = await bench.refusal { _ = try await bench.edit(["light.exposure": 3.0], note: note) }
+                check(why == AgentIpcErrorCode.jumpConfirmationRequired.reason, "\(language): a large jump is refused (\(why ?? "applied"))")
+                row("refused", title: note.isEmpty ? notApplied : note, detail: notApplied, .failed, line: notApplied)
+            }
+            try await bench.release()
+
+            bench.userEdit { $0.hdr = HDRSettings() }
+            try await bench.getState()
+            _ = try await bench.edit(edit)
+            let hdr = L10n.text("HDR 模式下无法编辑蒙版，已保留原有蒙版。")
+            row("HDR", title: "note", detail: hdr, .failed, line: hdr)
+        }
+    }
+
+    @MainActor
+    static func testRestoreGoesBackToTheStateBeforeTheLastTakeover() async throws {
+        let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+        await bench.open(bench.photoA)
+        try await bench.getState()
+        let first = try await bench.edit(["light.exposure": 0.5])
+        let same = try await bench.edit(["light.exposure": 0.1])
+        check(first["baseline_snapshot_id"] as? String != nil && first["baseline_snapshot_id"] as? String == same["baseline_snapshot_id"] as? String,
+              "edits of one takeover share a baseline")
+        try await bench.release()
+        bench.userEdit { $0.localMaskSettings.layers = [layer("a")] }
+        let users = model.settings
+        let second = try await bench.edit(["light.contrast": 10.0])
+        check(second["baseline_snapshot_id"] as? String != first["baseline_snapshot_id"] as? String, "the next takeover of the session has its own baseline")
+        try await bench.release()
+        check(model.restoreBeforeAgentEdit() && model.settings == users, "restore keeps what the user did between two takeovers")
+
+        // 同一会话换到另一张照片：基准是那张照片自己的，另一张照片上点恢复不起作用。
+        _ = try await bench.edit(["light.contrast": 10.0])
+        try await bench.release()
+        let onA = model.settings
+        await bench.open(bench.photoB)
+        try await bench.getState()
+        let idle = try await bench.edit(["light.contrast": 0.0])
+        check(idle["baseline_snapshot_id"] is NSNull, "an edit without effect on the second photo reports no baseline of the first")
+        _ = try await bench.edit(["light.contrast": 10.0])
+        try await bench.release()
+        check(agent.recentAgentEditBanner?.photoPath == model.canonicalSnapshotPhotoKey(bench.photoB)
+                && agent.recentAgentEditBanner?.baselineSnapshot.photoKey == model.canonicalSnapshotPhotoKey(bench.photoB), "the second photo has its own baseline")
+        await bench.open(bench.photoA)
+        check(!model.restoreBeforeAgentEdit() && model.settings == onA, "restore does nothing on the other photo")
+        await bench.open(bench.photoB)
+        check(model.restoreBeforeAgentEdit() && model.settings.contrast == 1, "and works on its own")
+    }
+
+    @MainActor
+    static func testRunningStrokeIsKeptAndNoneStartsDuringATakeover() async throws {
+        let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+        await bench.open(bench.photoA)
+        model.localEditMode = .localMasks
+        bench.userEdit { $0.localMaskSettings.layers = [layer("a")] }
+        let before = model.settings
+        func beginStroke() {
+            model.selectedMaskLayerID = nil
+            model.selectedMaskComponentID = nil
+            check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.2)), "a stroke starts")
+            model.appendMaskBrushPoint(LocalMaskPoint(x: 0.5, y: 0.5))
+        }
+        func strokes() -> Int { model.settings.localMaskSettings.layers.flatMap(\.components).reduce(0) { $0 + $1.brush.strokes.count } }
+
+        try await bench.getState()
+        beginStroke()
+        let selected = (model.selectedMaskLayerID, model.selectedMaskComponentID)
+        agent.autoTakeoverDecisionForTesting = nil
+        let request = Task { @MainActor in try await bench.edit(["local.masks": [mask("a", exposure: -1)]]) }
+        let asked = await waitUntil(5) { agent.pendingTakeoverConfirmation != nil }
+        check(asked && !model.isMaskBrushStrokeActive && strokes() == 1 && !model.scheduler.interacting, "the running stroke is finished before the user is asked")
+        agent.resolveTakeoverConfirmation(allowed: true)
+        let reply = try await request.value
+        check(reason(reply) == "ok" && strokes() == 1 && model.settings.localMaskSettings.layers.first { $0.id == "a" }?.adjustments.exposureEv == -1,
+              "the stroke is kept and the agent's own layer is edited")
+
+        // 锁住时画布上不能再画，已经打开的“选择对象”除外。
+        check(!model.canUseLocalMaskCanvasTools && !model.showsLocalEditCanvas && !model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.3, y: 0.3)),
+              "no stroke starts during a takeover")
+        model.localEditMode = .spotHeal
+        check(!model.canUseSpotHealCanvasTools && !model.beginSpotHealGesture(at: SpotHealPoint(x: 0.3, y: 0.3)), "nor a spot")
+        model.localEditMode = .localMasks
+        try await bench.release()
+        check(model.canUseLocalMaskCanvasTools && model.showsLocalEditCanvas, "after the takeover the tools are back")
+        model.undoAdjustment()
+        check(strokes() == 1 && model.settings.localMaskSettings.layers.first { $0.id == "a" }?.adjustments.exposureEv == 0.5, "the first undo takes the agent's edit back")
+        model.undoAdjustment()
+        check(model.settings == before, "the second undo takes the stroke back")
+        _ = selected
+
+        bench.userEdit { $0.localMaskSettings.layers = [layer("range", shape: .luminanceRange(.init()))] }
+        model.selectedMaskLayerID = "range"
+        model.selectedMaskComponentID = "range-c"
+        model.maskRangeEyedropperEnabled = true
+        let sampling = model.maskRangeEyedropperActive
+        agent.beginOrContinueTakeover(sessionID: "s", sourceKind: .agentMCP, label: "")
+        check(sampling && !model.maskRangeEyedropperActive, "the range eyedropper waits during a takeover")
+        model.maskRangeEyedropperEnabled = false
+        try await bench.release()
+
+        // 会话已获准时没有询问，手柄拖到一半和污点画到一半也要留下；暗房助手自己的方案也一样。
+        agent.autoTakeoverDecisionForTesting = true
+        model.setInteracting(true)
+        model.settings.localMaskSettings.layers[0].adjustments.exposureEv = 0.7
+        _ = try await bench.edit(["light.exposure": 0.5])
+        try await bench.undoOnce()
+        check(model.settings.localMaskSettings.layers[0].adjustments.exposureEv == 0.7 && model.settings.exposure == 0, "a dragged handle is kept as the user's own step")
+        model.localEditMode = .spotHeal
+        check(model.beginSpotHealGesture(at: SpotHealPoint(x: 0.3, y: 0.3)), "a spot starts")
+        _ = try await bench.edit(["light.exposure": 0.5])
+        try await bench.undoOnce()
+        check(model.settings.spotHealSettings.items.count == 1 && model.settings.exposure == 0, "a spot is kept as the user's own step")
+        model.localEditMode = .localMasks
+        beginStroke()
+        let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: FixedVlmClient(changes: ["light.exposure": .number(0.4)]))
+        check(strokes() == 1 && proposal.baseMasks == model.settings.localMasks, "a plan of the assistant starts from the finished stroke")
+    }
+
+    @MainActor
+    static func testClosingTheSidebarEndsThePreview() async throws {
+        let bench = try RightPhotoBench(), model = bench.model, agent = bench.agent
+        await bench.open(bench.photoA)
+        agent.assistantSidebarOpen = true
+        let client = FixedVlmClient(changes: ["light.exposure": .number(0.4)])
+        let proposal = try await model.runDarkroomAssistant(prompt: "x", vlmClient: client)
+        check(proposal.targetSettings.exposure > 0.1 && model.activeAgentPreviewSettings == proposal.targetSettings, "the preview is on")
+        let previewed = await waitUntil { !model.busy && model.publishedResultTileRenderID == model.detailTileRenderID }
+        check(previewed, "the preview renders")
+        let shown = model.result?.storageIdentity
+        agent.assistantSidebarOpen.toggle()
+        check(!agent.isAssistantPreviewActive && model.activeAgentPreviewSettings == nil, "closing the sidebar turns the preview off")
+        let rendered = await waitUntil { !model.busy && model.result?.storageIdentity !== shown && model.publishedResultTileRenderID == model.detailTileRenderID }
+        check(rendered, "and the photo is rendered as it is stored")
+        agent.assistantSidebarOpen.toggle()
+        check(agent.assistantProposal == proposal && !agent.isAssistantPreviewActive, "the card is back with the preview off")
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings == proposal.targetSettings, "and can be applied")
+
+        // 分析时关掉侧栏：建议留着，试看不自己打开。
+        model.undoAdjustment()
+        _ = try await model.runDarkroomAssistant(prompt: "x", vlmClient: LateVlmClient(changes: ["light.exposure": .number(0.4)]) { agent.assistantSidebarOpen = false })
+        check(agent.assistantProposal != nil && !agent.isAssistantPreviewActive, "a plan that ends with the sidebar closed starts no preview")
+    }
+
+    @MainActor
+    static func testQuarterTurnsGoRound() async throws {
+        let bench = try RightPhotoBench(), model = bench.model
+        await bench.open(bench.photoA)
+        for (from, mode, value, expected) in [(3, "diff", 1.0, 0), (0, "diff", -1.0, 3), (2, "absolute", 5.0, 1), (1, "absolute", -1.0, 3)] {
+            bench.userEdit {
+                $0 = Adjustments()
+                var geometry = $0.geometrySettings
+                geometry.quarterTurns = from
+                $0.setGeometrySettings(geometry)
+                $0.contrast = 1.01 + Double(from) * 0.01
+            }
+            let before = model.settings
+            let reply = try await bench.edit(["geometry.quarter_turns": value], extra: ["mode": mode])
+            check(model.settings.geometrySettings.quarterTurns == expected && (reply["clamped_fields"] as? [String]) == [],
+                  "\(mode) \(value) from \(from) turns to \(expected) (got \(model.settings.geometrySettings.quarterTurns), \(reply["clamped_fields"] ?? ""))")
+            try await bench.undoOnce()
+            check(model.settings == before, "one undo turns the photo back")
+        }
+    }
+}

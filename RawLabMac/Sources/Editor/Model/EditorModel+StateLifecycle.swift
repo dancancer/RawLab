@@ -475,6 +475,8 @@ extension EditorModel {
         set { statusStateSlice.adjustmentPasteNotices = newValue }
     }
     var saveStatus: String { L10n.text(saveStatusKey) }
+    /// 状态栏里是一句提醒，不是“已保存”，所以不带对勾。
+    var saveStatusIsNotice: Bool { !saveStatusKey.isEmpty && saveStatusKey == statusStateSlice.saveStatusNotice }
     var saveError: String? {
         get { statusStateSlice.saveError }
         set { statusStateSlice.saveError = newValue }

@@ -77,10 +77,21 @@ extension AgentV25AdvancedMapper {
         changes["local.masks"] = list
     }
 
-    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射本地化拒绝提示。
+    /// 不核对“读过之后有没有改动”：补编号、方案自己的中间步骤和零写入预览用。
     public static func resolveMaskEdit(
         in changes: [String: Any],
         stored: LocalMaskStackSettings,
+        isHDREditing: Bool
+    ) -> AgentMaskEditResolution {
+        resolveMaskEdit(in: changes, stored: stored, known: stored, isHDREditing: isHDREditing)
+    }
+
+    /// 统一通过 lutools 单源核心按差异合并蒙版；客户端仅用严格 JSONDecoder 读结果并映射本地化拒绝提示。
+    /// `known` 是对方读到的蒙版，点名的图层与它不同就整体拒绝；nil 表示从没读过。
+    public static func resolveMaskEdit(
+        in changes: [String: Any],
+        stored: LocalMaskStackSettings,
+        known: LocalMaskStackSettings?,
         isHDREditing: Bool
     ) -> AgentMaskEditResolution {
         let maskEntries = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
@@ -102,8 +113,8 @@ extension AgentV25AdvancedMapper {
                 changes: resolved, stack: stored, hadMaskPart: true, reason: .ok, detail: "", added: 0, changed: 0, removed: 0
             )
         }
-        guard let storedData = try? JSONEncoder().encode(stored),
-              let storedJSON = String(data: storedData, encoding: .utf8),
+        guard let storedJSON = encodeMasks(stored),
+              let knownJSON = known == stored ? storedJSON : known.map(encodeMasks) ?? "",
               let editJSON = encodeJSONFragment(rawValue) else {
             return AgentMaskEditResolution(
                 changes: resolved, stack: nil, hadMaskPart: true, reason: .malformed,
@@ -111,7 +122,7 @@ extension AgentV25AdvancedMapper {
             )
         }
 
-        let core = AgentMaskEditBridge.apply(storedMasksJSON: storedJSON, knownMasksJSON: storedJSON, editJSON: editJSON)
+        let core = AgentMaskEditBridge.apply(storedMasksJSON: storedJSON, knownMasksJSON: knownJSON, editJSON: editJSON)
         guard core.isAccepted else {
             return AgentMaskEditResolution(
                 changes: resolved, stack: nil, hadMaskPart: true, reason: core.reason,
@@ -223,6 +234,10 @@ extension AgentV25AdvancedMapper {
         }
         object["raster"] = .object(fields)
         return .object(object)
+    }
+
+    private static func encodeMasks(_ masks: LocalMaskStackSettings) -> String? {
+        (try? JSONEncoder().encode(masks)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     private static func encodeJSONFragment(_ value: Any) -> String? {

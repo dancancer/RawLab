@@ -258,9 +258,9 @@ extension EditorModel {
         return true
     }
 
-    func clearSaveStatusLater() {
+    func clearSaveStatusLater(after seconds: Double = 3) {
         let message = saveStatusKey
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.saveStatusKey == message { self?.saveStatusKey = "" }
         }
     }
