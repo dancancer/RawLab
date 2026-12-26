@@ -441,7 +441,6 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var task: URLSessionTask?
-    private var process: Process?
 
     public init() {}
 
@@ -455,12 +454,8 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
         lock.lock()
         cancelled = true
         let activeTask = task
-        let activeProcess = process
         lock.unlock()
         activeTask?.cancel()
-        if let activeProcess, activeProcess.isRunning {
-            activeProcess.terminate()
-        }
     }
 
     func attach(task newTask: URLSessionTask?) {
@@ -469,16 +464,6 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
         let shouldCancel = cancelled
         lock.unlock()
         if shouldCancel { newTask?.cancel() }
-    }
-
-    func attach(process newProcess: Process?) {
-        lock.lock()
-        process = newProcess
-        let shouldCancel = cancelled
-        lock.unlock()
-        if shouldCancel, let newProcess, newProcess.isRunning {
-            newProcess.terminate()
-        }
     }
 }
 
@@ -676,7 +661,13 @@ public final class AIModelPackageStore: @unchecked Sendable {
 
             onBeforeUnpack?()
 
-            try extractArchive(at: partURL, to: stagingURL, cancellation: cancellation)
+            try extractArchive(
+                at: partURL,
+                to: stagingURL,
+                maxUnpackedBytes: descriptor.unpackedBytes,
+                maxEntries: descriptor.entries.count,
+                cancellation: cancellation
+            )
 
             if cancellation.isCancelled { throw AIModelPackageError.cancelled }
             try verifyAndNormalizeStagingTree(at: stagingURL, descriptor: descriptor, cancellation: cancellation)
@@ -786,6 +777,8 @@ public final class AIModelPackageStore: @unchecked Sendable {
     func extractArchive(
         at archiveURL: URL,
         to stagingURL: URL,
+        maxUnpackedBytes: UInt64,
+        maxEntries: Int = 4096,
         cancellation: AIModelInstallCancellation
     ) throws {
         do {
@@ -798,17 +791,11 @@ public final class AIModelPackageStore: @unchecked Sendable {
             throw Self.mapFileSystemError(error)
         }
 
-        try runTar(
-            arguments: [
-                "-xzf", archiveURL.path,
-                "-C", stagingURL.path,
-                "--no-same-permissions",
-                "--no-same-owner",
-                "--no-xattrs",
-                "--no-acls",
-                "--no-fflags",
-                "--no-mac-metadata",
-            ],
+        try AIModelPackageArchive.extract(
+            at: archiveURL,
+            to: stagingURL,
+            maxUnpackedBytes: maxUnpackedBytes,
+            maxEntries: maxEntries,
             cancellation: cancellation
         )
     }
@@ -963,50 +950,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
         }
     }
 
-    private func runTar(
-        arguments: [String],
-        cancellation: AIModelInstallCancellation
-    ) throws {
-        if cancellation.isCancelled { throw AIModelPackageError.cancelled }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-        process.arguments = arguments
-        process.environment = [
-            "LC_ALL": "C",
-            "LANG": "C",
-            "TZ": "UTC",
-            "PATH": "/usr/bin:/bin",
-        ]
-        let stderrPipe = Pipe()
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = stderrPipe
-
-        defer { cancellation.attach(process: nil) }
-
-        do {
-            try process.run()
-        } catch {
-            throw AIModelPackageError.fileSystemError(error.localizedDescription)
-        }
-        cancellation.attach(process: process)
-
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        if cancellation.isCancelled {
-            throw AIModelPackageError.cancelled
-        }
-
-        guard process.terminationStatus == 0 else {
-            let errText = String(data: stderrData, encoding: .utf8) ?? ""
-            if errText.localizedCaseInsensitiveContains("No space left on device") {
-                throw AIModelPackageError.diskFull
-            }
-            throw AIModelPackageError.archiveExtractionFailed(process.terminationStatus)
-        }
-    }
-
     static func sha256File(at url: URL, cancellation: AIModelInstallCancellation) throws -> String {
         let handle: FileHandle
         do {
@@ -1106,6 +1049,10 @@ public final class AIModelPackageStore: @unchecked Sendable {
             return .diskFull
         }
         return .fileSystemError(error.localizedDescription)
+    }
+
+    static func mapPosixErrno(_ code: Int32) -> AIModelPackageError {
+        mapErrno(code)
     }
 
     private static func mapErrno(_ code: Int32) -> AIModelPackageError {

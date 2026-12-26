@@ -856,22 +856,201 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(notifications, 2)
     }
 
-    func testCancellationTerminatesAlreadyRunningProcessAttachedAfterCancel() throws {
+    func testArchiveUnpackStopsImmediatelyOnCancellationAndMapsDiskFull() throws {
+        let fixture = try makeSyntheticArchive(label: "archive-guards")
+
+        // 1. Mid-unpack cancellation stops streaming immediately without finishing remaining files.
+        let cancelStaging = tempRoot.appendingPathComponent("cancel-staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: cancelStaging, withIntermediateDirectories: true)
         let cancellation = AIModelInstallCancellation()
-        cancellation.cancel()
+        var chunksSeen = 0
+        XCTAssertThrowsError(
+            try AIModelPackageArchive.extract(
+                at: fixture.archiveURL,
+                to: cancelStaging,
+                maxUnpackedBytes: fixture.unpackedBytes,
+                cancellation: cancellation
+            ) { _, _ in
+                chunksSeen += 1
+                cancellation.cancel()
+            }
+        ) { error in
+            XCTAssertEqual(error as? AIModelPackageError, .cancelled)
+        }
+        XCTAssertEqual(chunksSeen, 1, "Unpacker must stop after cancellation without writing further entries")
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["10"]
-        try process.run()
-        let started = Date()
-        cancellation.attach(process: process)
-        defer { cancellation.attach(process: nil) }
-        process.waitUntilExit()
+        // 2. ENOSPC during streaming write maps cleanly to .diskFull.
+        let fullStaging = tempRoot.appendingPathComponent("full-staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: fullStaging, withIntermediateDirectories: true)
+        XCTAssertThrowsError(
+            try AIModelPackageArchive.extract(
+                at: fixture.archiveURL,
+                to: fullStaging,
+                maxUnpackedBytes: fixture.unpackedBytes,
+                cancellation: AIModelInstallCancellation()
+            ) { _, _ in
+                throw AIModelPackageStore.mapPosixErrno(ENOSPC)
+            }
+        ) { error in
+            XCTAssertEqual(error as? AIModelPackageError, .diskFull)
+        }
+    }
 
-        XCTAssertLessThan(Date().timeIntervalSince(started), 3.0,
-                          "Process attached after cancel() must be terminated immediately")
-        XCTAssertNotEqual(process.terminationStatus, 0)
+    func testStreamingArchiveRejectsCutOffSecondMemberLinksAndOversizedPayload() throws {
+        let fixture = try makeSyntheticArchive(label: "archive-edges")
+        let validBytes = try Data(contentsOf: fixture.archiveURL)
+
+        // 1. Cut-off / truncated gzip stream.
+        for cut in [10, validBytes.count / 2, validBytes.count - 3] where cut > 0 && cut < validBytes.count {
+            let cutURL = tempRoot.appendingPathComponent("cutoff-\(cut).tar.gz")
+            try validBytes.prefix(cut).write(to: cutURL)
+            let staging = tempRoot.appendingPathComponent("staging-cut-\(cut)", isDirectory: true)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            XCTAssertThrowsError(
+                try AIModelPackageArchive.extract(
+                    at: cutURL,
+                    to: staging,
+                    maxUnpackedBytes: fixture.unpackedBytes,
+                    cancellation: AIModelInstallCancellation()
+                ),
+                "Cut-off archive at \(cut) bytes must fail"
+            )
+        }
+
+        // 2. Second concatenated gzip member and trailing bytes.
+        for (suffixName, extra) in [("second-member", validBytes), ("trailing-junk", Data([0x42, 0x00]))] {
+            let multiURL = tempRoot.appendingPathComponent("\(suffixName).tar.gz")
+            var combined = validBytes
+            combined.append(extra)
+            try combined.write(to: multiURL)
+            let staging = tempRoot.appendingPathComponent("staging-\(suffixName)", isDirectory: true)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            XCTAssertThrowsError(
+                try AIModelPackageArchive.extract(
+                    at: multiURL,
+                    to: staging,
+                    maxUnpackedBytes: fixture.unpackedBytes * 4,
+                    cancellation: AIModelInstallCancellation()
+                )
+            ) { error in
+                guard case .memberVerificationFailed = error as? AIModelPackageError else {
+                    return XCTFail("Expected memberVerificationFailed for \(suffixName), got \(error)")
+                }
+            }
+        }
+
+        // 3. Too long: unpacked bytes exceed catalog limit by even 1 byte.
+        let tooLongStaging = tempRoot.appendingPathComponent("staging-toolong", isDirectory: true)
+        try FileManager.default.createDirectory(at: tooLongStaging, withIntermediateDirectories: true)
+        XCTAssertThrowsError(
+            try AIModelPackageArchive.extract(
+                at: fixture.archiveURL,
+                to: tooLongStaging,
+                maxUnpackedBytes: fixture.unpackedBytes - 1,
+                cancellation: AIModelInstallCancellation()
+            )
+        ) { error in
+            guard case .memberVerificationFailed = error as? AIModelPackageError else {
+                return XCTFail("Expected memberVerificationFailed when exceeding maxUnpackedBytes, got \(error)")
+            }
+        }
+
+        // 4. Direct archive-level rejection of symlink and hard link before verifyAndNormalizeStagingTree.
+        for kind in [HostileKind.symlinkAtDescribedPath, .hardLinkAtDescribedPath] {
+            let hostile = try makeHostileArchive(kind: kind)
+            let staging = tempRoot.appendingPathComponent("staging-link-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            XCTAssertThrowsError(
+                try AIModelPackageArchive.extract(
+                    at: hostile.archiveURL,
+                    to: staging,
+                    maxUnpackedBytes: hostile.unpackedBytes + 4096,
+                    cancellation: AIModelInstallCancellation()
+                )
+            ) { error in
+                guard case .memberVerificationFailed = error as? AIModelPackageError else {
+                    return XCTFail("Expected memberVerificationFailed for link archive, got \(error)")
+                }
+            }
+        }
+    }
+
+    func testRealModelPackagesMatchSystemTarBitForBit() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        var sharedRoots: [URL] = [repoRoot.appendingPathComponent(".cache/shared")]
+        let gitProc = Process()
+        let gitPipe = Pipe()
+        gitProc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        gitProc.arguments = ["-C", repoRoot.path, "rev-parse", "--path-format=absolute", "--git-common-dir"]
+        gitProc.standardOutput = gitPipe
+        if (try? gitProc.run()) != nil {
+            gitProc.waitUntilExit()
+            let text = String(decoding: gitPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                let commonRoot = URL(fileURLWithPath: text).deletingLastPathComponent()
+                sharedRoots.insert(commonRoot.appendingPathComponent(".cache/shared"), at: 0)
+            }
+        }
+        var candidates: [(String, URL)] = []
+        for (label, rel) in [
+            ("object-coreml", "sam21/object/archives/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz"),
+            ("mac-denoise", "ai-models/archives/rawlab-ai-macos-arm64-049e6acf5d19.tar.gz"),
+        ] {
+            if let found = sharedRoots.map({ $0.appendingPathComponent(rel) }).first(where: { FileManager.default.isReadableFile(atPath: $0.path) }) {
+                candidates.append((label, found))
+            }
+        }
+
+        func snapshotTree(_ root: URL) throws -> [String: String] {
+            var out: [String: String] = [:]
+            let fm = FileManager.default
+            guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]) else {
+                return out
+            }
+            for case let item as URL in enumerator {
+                let rel = String(item.path.dropFirst(root.path.count + 1))
+                let vals = try item.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                if vals.isDirectory == true {
+                    out[rel] = "dir"
+                } else if vals.isRegularFile == true {
+                    let digest = try AIModelPackageStore.sha256File(at: item, cancellation: AIModelInstallCancellation())
+                    out[rel] = "file:\(digest)"
+                }
+            }
+            return out
+        }
+
+        for (label, archiveURL) in candidates where FileManager.default.isReadableFile(atPath: archiveURL.path) {
+            let streamDir = tempRoot.appendingPathComponent("real-stream-\(label)", isDirectory: true)
+            let tarDir = tempRoot.appendingPathComponent("real-tar-\(label)", isDirectory: true)
+            try FileManager.default.createDirectory(at: streamDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: tarDir, withIntermediateDirectories: true)
+
+            try AIModelPackageArchive.extract(
+                at: archiveURL,
+                to: streamDir,
+                maxUnpackedBytes: 1024 * 1024 * 1024,
+                maxEntries: 4096,
+                cancellation: AIModelInstallCancellation()
+            )
+
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            proc.arguments = ["-xzf", archiveURL.path, "-C", tarDir.path]
+            try proc.run()
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0, "Reference /usr/bin/tar failed on \(label)")
+
+            let streamSnap = try snapshotTree(streamDir)
+            let tarSnap = try snapshotTree(tarDir)
+            XCTAssertFalse(streamSnap.isEmpty, "Extracted tree for \(label) must not be empty")
+            XCTAssertEqual(streamSnap, tarSnap, "Streaming unpacker must match /usr/bin/tar bit-for-bit on \(label)")
+        }
     }
 
 
