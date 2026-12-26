@@ -215,23 +215,23 @@ bool mergeAdjustments(Json& targetAdj, const Json& editAdj, MergeContext& ctx, M
         const char* alias;
         double lo;
         double hi;
-        double dottedScale;
+        double dottedDivisor;
     };
     static const SliderSpec kSliders[] = {
         {"exposure_ev", "light.exposure", "exposure", -4.0, 4.0, 1.0},
-        {"contrast", "light.contrast", nullptr, -1.0, 1.0, 0.01},
-        {"highlights", "light.highlights", nullptr, -1.0, 1.0, -0.01},
-        {"shadows", "light.shadows", nullptr, -1.0, 1.0, 0.01},
-        {"black_point", "tone.black_point", nullptr, -1.0, 1.0, 0.01},
-        {"white_point", "tone.white_point", nullptr, -1.0, 1.0, 0.01},
+        {"contrast", "light.contrast", nullptr, -1.0, 1.0, 100.0},
+        {"highlights", "light.highlights", nullptr, -1.0, 1.0, -100.0},
+        {"shadows", "light.shadows", nullptr, -1.0, 1.0, 100.0},
+        {"black_point", "tone.black_point", nullptr, -1.0, 1.0, 100.0},
+        {"white_point", "tone.white_point", nullptr, -1.0, 1.0, 100.0},
         {"temperature", nullptr, nullptr, -100.0, 100.0, 1.0},
         {"tint", nullptr, nullptr, -100.0, 100.0, 1.0},
-        {"saturation", "color.saturation", nullptr, -1.0, 1.0, 0.01},
+        {"saturation", "color.saturation", nullptr, -1.0, 1.0, 100.0},
         {"hue_shift", nullptr, nullptr, -180.0, 180.0, 1.0},
-        {"texture", "effects.texture", nullptr, -1.0, 1.0, 0.01},
-        {"clarity", "effects.clarity", nullptr, -1.0, 1.0, 0.01},
-        {"dehaze", "effects.dehaze", nullptr, -1.0, 1.0, 0.01},
-        {"sharpening", "detail.sharpening", nullptr, -1.0, 1.0, 0.01},
+        {"texture", "effects.texture", nullptr, -1.0, 1.0, 100.0},
+        {"clarity", "effects.clarity", nullptr, -1.0, 1.0, 100.0},
+        {"dehaze", "effects.dehaze", nullptr, -1.0, 1.0, 100.0},
+        {"sharpening", "detail.sharpening", nullptr, -1.0, 1.0, 100.0},
         {"denoise", nullptr, nullptr, 0.0, 1.0, 1.0},
     };
 
@@ -244,16 +244,18 @@ bool mergeAdjustments(Json& targetAdj, const Json& editAdj, MergeContext& ctx, M
 
     for (const auto& sp : kSliders) {
         std::vector<std::pair<const char*, double>> values;
-        auto checkKey = [&](const char* k, double scale) -> bool {
+        auto checkKey = [&](const char* k, double divisor) -> bool {
             if (!k || !editAdj.contains(k) || editAdj.at(k).is_null()) return true;
             if (!isFiniteNumber(editAdj.at(k))) {
                 err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, std::string("adjustments.") + k + " must be a finite number"};
                 return false;
             }
-            values.emplace_back(k, normalizeZero(editAdj.at(k).get<double>() * scale));
+            const double raw = editAdj.at(k).get<double>();
+            const double scaled = (divisor == 1.0) ? raw : (raw / divisor);
+            values.emplace_back(k, normalizeZero(scaled));
             return true;
         };
-        if (!checkKey(sp.canonical, 1.0) || !checkKey(sp.dotted, sp.dottedScale) || !checkKey(sp.alias, 1.0)) {
+        if (!checkKey(sp.canonical, 1.0) || !checkKey(sp.dotted, sp.dottedDivisor) || !checkKey(sp.alias, 1.0)) {
             return false;
         }
         if (values.empty()) continue;
@@ -288,7 +290,14 @@ bool mergeAdjustments(Json& targetAdj, const Json& editAdj, MergeContext& ctx, M
         const bool isLegacy = hasSnakeCurve ? leg1 : leg2;
         const Json& curve = hasSnakeCurve ? c1 : c2;
         if (isLegacy) {
-            targetAdj.erase("tone_curve");
+            if (targetAdj.contains("tone_curve")) {
+                Json existingCurve;
+                bool existingLegacy = false;
+                MergeError ignoreErr;
+                if (!parseToneCurveJson(targetAdj.at("tone_curve"), existingCurve, existingLegacy, ignoreErr) || !existingLegacy) {
+                    targetAdj.erase("tone_curve");
+                }
+            }
         } else if (!targetAdj.contains("tone_curve") || !jsonSemanticallyEqual(targetAdj.at("tone_curve"), curve)) {
             targetAdj["tone_curve"] = curve;
         }
@@ -554,6 +563,12 @@ AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char*
     for (const Json& l : resultLayers) {
         if (l.is_object() && l.contains("id") && l.at("id").is_string() && !l.at("id").get<std::string>().empty()) {
             usedLayerIds.insert(l.at("id").get<std::string>());
+        }
+    }
+    // 预留本次编辑中已显式指定的图层 id，避免前面未命名的新图层抢占后面显式命名的 id。
+    for (const Json& e : *editList) {
+        if (e.is_object() && e.contains("id") && e.at("id").is_string() && !e.at("id").get<std::string>().empty()) {
+            usedLayerIds.insert(e.at("id").get<std::string>());
         }
     }
 

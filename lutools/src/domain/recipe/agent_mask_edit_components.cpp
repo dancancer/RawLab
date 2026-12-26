@@ -226,6 +226,12 @@ bool mergeLayerComponents(Json& targetLayer, const Json& editComponents, MergeCo
             usedIds.insert(c.at("id").get<std::string>());
         }
     }
+    // 预留本次编辑中已显式指定的组件 id，避免未命名新组件抢占后面显式命名的 id。
+    for (const Json& ce : editComponents) {
+        if (ce.is_object() && ce.contains("id") && ce.at("id").is_string() && !ce.at("id").get<std::string>().empty()) {
+            usedIds.insert(ce.at("id").get<std::string>());
+        }
+    }
 
     for (const Json& ce : editComponents) {
         const std::string cid = (ce.contains("id") && ce.at("id").is_string()) ? ce.at("id").get<std::string>() : std::string();

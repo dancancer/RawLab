@@ -400,7 +400,7 @@ bool mergeLowSatProtect(Json& target, const Json& entry, MergeContext& ctx, Merg
     return true;
 }
 
-bool readRectArray(const Json& node, std::array<float, 4>& outRect, MergeError& err) {
+bool readRectArray(const Json& node, std::array<float, 4>& outRect, MergeError& err, std::array<double, 4>* outDouble = nullptr) {
     if (!node.is_array() || node.size() != 4u) {
         err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "raster.rect must be four numbers"};
         return false;
@@ -410,12 +410,13 @@ bool readRectArray(const Json& node, std::array<float, 4>& outRect, MergeError& 
             err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "raster.rect elements must be finite numbers"};
             return false;
         }
-        const double v = node[i].get<double>();
+        const double v = normalizeZero(node[i].get<double>());
         if (v < 0.0 || v > 1.0) {
             err = {SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "raster.rect must be within 0..1"};
             return false;
         }
         outRect[i] = static_cast<float>(v);
+        if (outDouble) (*outDouble)[i] = v;
     }
     if (outRect[2] - outRect[0] < kRasterMaskMinRectSide || outRect[3] - outRect[1] < kRasterMaskMinRectSide) {
         err = {SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "raster.rect is empty"};
@@ -479,8 +480,9 @@ bool validateAndBuildNewRaster(const Json& src, Json& outRaster, MergeContext& c
         feather = clampSlider(src.at("feather").get<double>(), 0.0, 100.0, "raster.feather", ctx);
     }
     std::array<float, 4> rect = kRasterMaskWholePhoto;
+    std::array<double, 4> rectDouble = {0.0, 0.0, 1.0, 1.0};
     if (src.contains("rect") && !src.at("rect").is_null()) {
-        if (!readRectArray(src.at("rect"), rect, err)) return false;
+        if (!readRectArray(src.at("rect"), rect, err, &rectDouble)) return false;
     }
     const std::string data = src.at("data").get<std::string>();
     if (data.size() > kRasterMaskMaxDataChars) {
@@ -501,7 +503,7 @@ bool validateAndBuildNewRaster(const Json& src, Json& outRaster, MergeContext& c
     };
     if (!source.empty()) outRaster["source"] = source;
     if (feather != 0.0) outRaster["feather"] = feather;
-    if (rect != kRasterMaskWholePhoto) outRaster["rect"] = rect;
+    if (rect != kRasterMaskWholePhoto) outRaster["rect"] = rectDouble;
     return true;
 }
 

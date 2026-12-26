@@ -321,6 +321,28 @@ void testRandomSeriesInvariants() {
         }
         state = next;
     }
+
+    // 回归：Windows 等客户端序列化完整 legacy tone_curve 时原样发回必须零变化，且点号百分制用精确 /100.0（如 29 -> 0.29）。
+    {
+        const Json winStored = Json::parse(R"({
+            "layers": [{
+                "id": "m1", "name": "Face", "enabled": true, "inverted": false, "amount": 100.0,
+                "components": [{"id": "c1", "kind": "radial_gradient", "op": "add", "enabled": true, "inverted": false, "opacity": 100.0,
+                    "radial": {"center": {"x": 0.42, "y": 0.36}, "radius_x": 0.16, "radius_y": 0.21, "rotation_deg": 0.0, "feather": 55.0, "midpoint": 50.0}}],
+                "adjustments": {"exposure_ev": 0.25, "shadows": 0.0, "tone_curve": {"mode": "legacy", "points": [[0.0, 0.0], [1.0, 1.0]]}}
+            }]
+        })");
+        const auto echoRes = callMaskEdit(winStored.dump().c_str(), winStored["layers"].dump().c_str());
+        CHECK(echoRes.reason == SONY2FUJI_AGENT_MASK_EDIT_OK, "echo with explicit legacy tone_curve accepted");
+        CHECK(echoRes.added == 0 && echoRes.changed == 0 && echoRes.removed == 0,
+              "echo with explicit legacy tone_curve has zero change count");
+
+        const auto pctRes = callMaskEdit(winStored.dump().c_str(), R"([{"id":"m1","adjustments":{"light.shadows":29}}])");
+        CHECK(pctRes.reason == SONY2FUJI_AGENT_MASK_EDIT_OK, "dotted light.shadows=29 accepted");
+        const Json pctOut = Json::parse(pctRes.masksJson);
+        CHECK(pctOut["layers"][0]["adjustments"]["shadows"].get<double>() == 29.0 / 100.0,
+              "dotted light.shadows=29 divides by 100.0 without double rounding");
+    }
 }
 
 }  // namespace
