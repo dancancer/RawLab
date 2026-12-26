@@ -21,7 +21,8 @@ class AgentSessionController : public QObject {
 
 public:
     static constexpr int kDefaultConfirmTimeoutSeconds = 60;
-    using ApprovalCallback = std::function<void(bool approved, AgentRpcErrorCode errorCode, const QString& message)>;
+    // uiMessage 是要说给用户听的话；用户自己拒绝时为空。
+    using ApprovalCallback = std::function<void(bool approved, AgentRpcErrorCode errorCode, const QString& message, const QString& uiMessage)>;
 
     explicit AgentSessionController(QObject* parent = nullptr);
 
@@ -76,8 +77,10 @@ public:
     EditSnapshotSummary baselineSnapshot(const QString& sessionId, const QString& photoKey) const;
     void recordBaselineSnapshot(const QString& sessionId, const QString& photoKey, const EditSnapshotSummary& snap);
 
-    // Agent 最后读取的照片和它的全部蒙版，整个窗口只有一份。照片用规范路径，没有打开照片时为空。
+    // Agent 最后读过或改过的照片，和它认得的蒙版，整个窗口只有一份。照片用规范路径，没有打开照片时为空。
     void rememberRead(const QString& photo, const LocalMaskStackState& masks);
+    // 一次修改处理完，before 和 after 是这次修改前后的蒙版。
+    void rememberEdit(const QString& photo, const LocalMaskStackState& before, const LocalMaskStackState& after);
     QString readPhoto() const { return readPhoto_; }
     // 没读过这张照片，或接管结束后还没重新读取时为空。
     const LocalMaskStackState* readMasks(const QString& photo) const;
@@ -98,7 +101,7 @@ private:
     void loadSettings();
     void saveSettings() const;
     QString settingsFilePath() const;
-    void finishPendingApproval(bool approved, AgentRpcErrorCode errCode, const QString& errMsg);
+    void finishPendingApproval(bool approved, AgentRpcErrorCode errCode, const QString& errMsg, const QString& uiMessage = {});
     void endActiveTakeover();
     void onConfirmCountdownTick();
     void onConfirmTimeout();

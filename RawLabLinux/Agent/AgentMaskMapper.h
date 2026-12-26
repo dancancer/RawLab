@@ -27,6 +27,7 @@ struct AgentMaskEditResolution {
     QJsonObject replyObject() const;
 };
 
+LocalMaskStackState withMaskIds(const LocalMaskStackState& masks);
 QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks);
 // knownMasks 是 Agent 最后看到的蒙版，nullptr 表示没读过；传 &storedMasks 就不比较。
 AgentMaskEditResolution resolveAgentMaskEdit(

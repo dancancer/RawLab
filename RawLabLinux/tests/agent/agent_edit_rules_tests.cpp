@@ -151,6 +151,7 @@ private slots:
     void whatTheAgentWroteCountsAsReadUnlessTheUserChangedSomething();
     void whatAnotherProgramHasSavedIsNotLost();
     void everyOutcomeIsSaidInTheLanguageOfTheApp();
+    void aRequestThatNeverStartsIsNotDroppedSilently();
     void theRefusalStaysInTheStatusLine();
     void aSessionUsedAgainGetsItsOwnBaseline();
     void aRunningStrokeIsKeptAsItsOwnStep();
@@ -209,6 +210,15 @@ void AgentEditRulesTests::anEditWithoutATargetIsForThePhotoLastRead() {
     QCOMPARE(w.read().value(QStringLiteral("photo_path")).toString(), w.otherPhoto);
     QVERIFY(w.edit(changes).contains(QStringLiteral("result")));
     QVERIFY(near(w.ctrl.exposureEv(), 0.5));
+
+    // 从没读过的助手点名改过一张，之后不点名的修改也算给那张。
+    AgentWindow unread;
+    QVERIFY(unread.ready);
+    QVERIFY(unread.edit(changes, {{QStringLiteral("target_photo_path"), unread.photo}}).contains(QStringLiteral("result")));
+    (void)unread.release();
+    unread.ctrl.openFile(unread.otherPhoto);
+    QCOMPARE(reasonOf(unread.edit(changes)), QStringLiteral("photo_mismatch"));
+    QVERIFY(near(unread.ctrl.exposureEv(), 0.0));
 }
 
 void AgentEditRulesTests::switchingThePhotoWhileThePromptWaitsEndsTheRequest() {
@@ -328,9 +338,21 @@ void AgentEditRulesTests::whatTheAgentWroteCountsAsReadUnlessTheUserChangedSomet
     // 用户改了 sky，助手只改 face：照常写入，但 sky 仍算没读过，不能被这次写入带成“读过”。
     w.ctrl.localTools()->setLocalAdjustment(1, QStringLiteral("contrast"), 0.6);
     QCOMPARE(reasonOf(w.editMasks(jsonArray(R"([{"id":"glow","kind":"radial"}])"), 7.0)), QStringLiteral("ok"));
+    // 用户的改动夹在中间，助手自己写过的和刚加的图层也不用重读。
+    QCOMPARE(reasonOf(w.editMasks(jsonArray(R"([{"id":"face","amount":50},{"id":"glow","amount":40}])"), 7.5)), QStringLiteral("ok"));
+    QCOMPARE(w.masks().layers.at(0).amount, 50.0f);
+    QCOMPARE(w.masks().layers.at(2).amount, 40.0f);
     const rawlab::LocalMaskStackState byUser = w.masks();
     QCOMPARE(reasonOf(w.editMasks(kEditSky, 8.0)), QStringLiteral("changed_since_read"));
     QVERIFY(w.masks() == byUser);
+
+    // 用户删掉的图层，助手改过别的图层之后也不能加回来。
+    w.ctrl.localTools()->removeLayer(1);
+    QCOMPARE(w.masks().layers.size(), size_t{2});
+    QCOMPARE(reasonOf(w.editMasks(kEditFace, 8.5)), QStringLiteral("ok"));
+    QCOMPARE(reasonOf(w.editMasks(jsonArray(R"([{"id":"sky","kind":"radial"}])"), 8.6)), QStringLiteral("changed_since_read"));
+    QCOMPARE(w.masks().layers.size(), size_t{2});
+    QVERIFY(w.putMasks(kFaceAndSky));
 
     // 接管结束就忘掉看过的蒙版。
     (void)w.read();
@@ -479,6 +501,39 @@ void AgentEditRulesTests::everyOutcomeIsSaidInTheLanguageOfTheApp() {
         (void)w.release();
         QCOMPARE(w.ctrl.agent()->recentSummary(), w.ctrl.trKey(QString::fromUtf8(kNotApplied)));
     }
+}
+
+// 编辑器正忙、没人回答、等待时重新打开同一张照片：修改没有应用，都要说；用户自己拒绝的不用再说。
+void AgentEditRulesTests::aRequestThatNeverStartsIsNotDroppedSilently() {
+    AgentWindow w;
+    QVERIFY(w.ready);
+    const QString notApplied = w.ctrl.trKey(QString::fromUtf8(kNotApplied));
+    const auto refused = [&](const char* session, const char* reason, const QString& line, int newSteps) {
+        w.ctrl.setExposureEv(w.ctrl.exposureEv() + 0.1, false);  // 状态栏换回“已保存”
+        QVERIFY(w.ctrl.flushPendingSave());
+        const qsizetype steps = w.ctrl.agent()->stepsModel().size();
+        const QString before = w.ctrl.saveStatusText();
+        QVERIFY(before != notApplied);
+        const QJsonObject reply = w.edit({{QStringLiteral("light.contrast"), 10.0}}, {{QStringLiteral("session_id"), QString::fromLatin1(session)}});
+        QVERIFY2(reasonOf(reply) == QString::fromLatin1(reason), text(reply));
+        QVERIFY2(w.ctrl.saveStatusText() == (line.isEmpty() ? before : line), session);
+        QCOMPARE(w.ctrl.agent()->stepsModel().size(), steps + newSteps);
+        if (newSteps > 0) QCOMPARE(w.lastStep().value(QStringLiteral("detail")).toString(), line);
+        QVERIFY(!w.ctrl.agent()->takeoverLocked());
+        QVERIFY(near(w.ctrl.contrast(), 0.0));
+    };
+    w.ctrl.setCropToolActive(true);
+    refused("busy", "busy", notApplied, 0);
+    w.ctrl.setCropToolActive(false);
+    QCOMPARE(w.prompts, 0);
+
+    w.whilePrompting = [&] { w.ctrl.openFile(w.photo); };
+    refused("reopened", "busy", notApplied, 1);
+    w.answerPrompt = false;
+    w.whilePrompting = [&] { w.ctrl.agent()->denyPendingTakeover(); };
+    refused("denied", "user_revoked", {}, 0);
+    w.ctrl.agent()->setConfirmTimeoutMsForTest(120);
+    refused("nobody", "user_revoked", notApplied, 1);
 }
 
 // 状态栏先显示导出提示，再显示保存状态。上次导出的提示不能挡住原因；

@@ -395,6 +395,7 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
     validateProvenance(params.value(QStringLiteral("provenance")).toObject(),
                        request.sourceKind, request.sourceNote, request.sourceTimestampMs);
     if (owner_->exporting_ || owner_->cropToolActive_) {
+        showOutcome(localizedText(QStringLiteral("AI 助手的修改没有应用。")));
         throw AgentRpcException(AgentRpcErrorCode::Busy, QStringLiteral("Editor is currently busy exporting or in crop mode"));
     }
 
@@ -418,12 +419,16 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
         [self, request, reply = std::move(reply)](
             bool approved,
             AgentRpcErrorCode errCode,
-            const QString& errMsg
+            const QString& errMsg,
+            const QString& uiMessage
         ) mutable {
             if (!self) return;
             try {
                 // 换照片时弹窗跟着关掉，那不是用户拒绝，由后面的检查报 photo_changed。
-                if (!approved && self->isOpenPhoto(request.photo)) throw AgentRpcException(errCode, errMsg);
+                if (!approved && self->isOpenPhoto(request.photo)) {
+                    if (!uiMessage.isEmpty()) self->recordFailure(request, uiMessage);
+                    throw AgentRpcException(errCode, errMsg);
+                }
                 reply(self->executeApprovedApplyEdits(request), nullptr);
             } catch (const AgentRpcException& ex) {
                 const QJsonObject errObj = ex.toErrorObject(self->session_.windowId());
@@ -438,22 +443,23 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
 }
 
 // 没有写入照片的每一次失败，都在步骤、横条和状态栏里用界面语言说一遍。
+void AgentController::recordFailure(const ApplyEditsRequest& request, const QString& reason) {
+    const QString notApplied = localizedText(QStringLiteral("AI 助手的修改没有应用。"));
+    const QString text = reason.isEmpty() ? notApplied : reason;
+    session_.appendStep(request.sourceNote.isEmpty() ? notApplied : request.sourceNote, text,
+                        QStringLiteral("failed"), request.sourceKind, text);
+    showOutcome(text);
+}
+
 QJsonObject AgentController::executeApprovedApplyEdits(const ApplyEditsRequest& request) {
-    const auto recordFailure = [&](const QString& reason) {
-        const QString notApplied = localizedText(QStringLiteral("AI 助手的修改没有应用。"));
-        const QString text = reason.isEmpty() ? notApplied : reason;
-        session_.appendStep(request.sourceNote.isEmpty() ? notApplied : request.sourceNote, text,
-                            QStringLiteral("failed"), request.sourceKind, text);
-        showOutcome(text);
-    };
     try {
         requireStillApplicable(request);
         return applyToOpenPhoto(request);
     } catch (const AgentRpcException& ex) {
-        recordFailure(ex.uiMessage());
+        recordFailure(request, ex.uiMessage());
         throw;
     } catch (const std::exception&) {
-        recordFailure({});
+        recordFailure(request, {});
         throw;
     }
 }
@@ -552,6 +558,7 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
 
     // 零变化不建撤销步、不写库、也不建“Before agent edit”基线快照。
     if (!stateChanged) {
+        session_.rememberEdit(photoKey, owner_->state_.params.localMasks, owner_->state_.params.localMasks);
         const QString unchanged = localizedText(QStringLiteral("未变化"));
         const QString detail = applied.maskRefused ? applied.maskRefusalUi : unchanged;
         recordStep(unchanged, detail, applied.maskRefused ? QStringLiteral("failed") : QStringLiteral("completed"));
@@ -584,8 +591,7 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
         throw AgentRpcException(AgentRpcErrorCode::InternalError, saveErr.isEmpty() ? QStringLiteral("Provenance save failed") : saveErr);
     }
 
-    // 写入前的蒙版 Agent 全都看过，写入后的它才算看过；否则用户有改动是它没读到的，要留着原来的记录去比较。
-    const bool agentKnowsMasks = knownMasks && *knownMasks == owner_->state_.params.localMasks;
+    session_.rememberEdit(photoKey, owner_->state_.params.localMasks, nextState.params.localMasks);
     const QString historyLabel = !request.undoGroupLabel.trimmed().isEmpty()
         ? request.undoGroupLabel.trimmed()
         : (request.sourceNote.isEmpty() ? QStringLiteral("Agent 编辑") : request.sourceNote);
@@ -593,7 +599,6 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
     owner_->recordHistoryBefore(historyLabel, {}, false);
     owner_->state_ = std::move(nextState);
     owner_->finalizeHistoryAfter();
-    if (agentKnowsMasks) session_.rememberRead(photoKey, owner_->state_.params.localMasks);
     emit owner_->adjustmentsChanged();
     if (owner_->localTools_) owner_->localTools_->onExternalStateReplaced();
     if (owner_->loupe_) owner_->loupe_->onGeometryOrLensChanged();

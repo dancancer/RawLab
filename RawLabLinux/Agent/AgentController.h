@@ -118,6 +118,7 @@ private:
         bool startsTakeover = false;
     };
     QJsonObject executeApprovedApplyEdits(const ApplyEditsRequest& request);
+    void recordFailure(const ApplyEditsRequest& request, const QString& reason);
     void requireStillApplicable(const ApplyEditsRequest& request);
     void takeInExternalSave();
     QJsonObject applyToOpenPhoto(const ApplyEditsRequest& request);

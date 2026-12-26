@@ -61,18 +61,21 @@ QJsonObject AgentMaskEditResolution::replyObject() const {
     };
 }
 
-// 给代理看的蒙版不带 raster.data：它有上百 KB，对模型没有意义。
-// 旧版本存下的图层和组件可能没有编号；编号由核心按固定规则补，列给代理和合并时用的是同一批。
-QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks) {
+// 旧版本存下的图层和组件可能没有编号；编号由核心按固定规则补，列给代理、合并和比较时用的是同一批。
+LocalMaskStackState withMaskIds(const LocalMaskStackState& masks) {
     const auto unnamed = [](const auto& item) { return item.id.empty(); };
-    LocalMaskStackState listed = masks;
     if (std::any_of(masks.layers.begin(), masks.layers.end(), [&](const LocalMaskLayerState& layer) {
             return unnamed(layer) || std::any_of(layer.components.begin(), layer.components.end(), unnamed);
         })) {
         const auto filled = resolveAgentMaskEdit(QJsonObject{{QStringLiteral("local.masks"), QJsonArray{}}}, masks, &masks);
-        if (!filled.isRefused()) listed = filled.stack;
+        if (!filled.isRefused()) return filled.stack;
     }
-    QJsonArray layers = listed.toJson().value(QStringLiteral("layers")).toArray();
+    return masks;
+}
+
+// 给代理看的蒙版不带 raster.data：它有上百 KB，对模型没有意义。
+QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks) {
+    QJsonArray layers = withMaskIds(masks).toJson().value(QStringLiteral("layers")).toArray();
     for (qsizetype li = 0; li < layers.size(); ++li) {
         QJsonObject layer = layers.at(li).toObject();
         QJsonArray components = layer.value(QStringLiteral("components")).toArray();
