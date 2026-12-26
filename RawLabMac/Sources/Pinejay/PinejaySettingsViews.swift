@@ -74,6 +74,20 @@ struct MacPinejaySettingsTab: View {
 
             Divider()
 
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(L10n.text("把修好的全尺寸图传回松鸦"), isOn: Binding(
+                    get: { pinejay.connection.sendsFullSizeRender },
+                    set: { pinejay.connection.sendsFullSizeRender = $0 }
+                ))
+                    .accessibilityIdentifier("settings.pinejay.fullSizeRender")
+                Text(L10n.text("关掉后只传长边 2048 的图，松鸦里仍能看到修好的样子。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
             HStack {
                 Text(L10n.text("访问令牌已保存在本机钥匙串中，不保存密码。"))
                     .font(.caption)

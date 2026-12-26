@@ -217,12 +217,43 @@ struct PinejayEditConflict: Error, Equatable, Sendable {
     let current: PinejayRemoteEditRecord
 }
 
+// MARK: - 待发队列
+
+enum PinejayOutboxOp: String, Codable, Equatable, Sendable {
+    case put
+    case delete
+}
+
+struct PinejayOutboxEntry: Codable, Equatable, Sendable {
+    let fingerprint: String
+    var op: PinejayOutboxOp
+    var stateJSON: String?
+    var unknownSlicesJSON: String?
+    var summary: PinejayEditSummary?
+    var baseVersion: Int
+    var baseEpoch: String?
+    var updatedAtMs: Int64
+    var generation: UInt64
+    var lastError: String?
+    var photoID: Int?
+}
+
+struct PinejayPulledPageActions: Sendable {
+    let conflicts: [(PinejayOutboxEntry, PinejayRemoteEditRecord)]
+    let openPhotoUpdate: PinejayRemoteEditRecord?
+    let consumedSelfWriteKeys: [String]
+}
+
 // MARK: - 同步状态与画布横幅状态
 
 enum PinejaySyncFooterState: Equatable, Sendable {
     case synced
     case pending(Int)
     case failed(Int, String)
+    /// 编辑都同步了，正在传修好的图，还剩几张。
+    case sendingRenders(Int)
+    /// 有一张修好的图松鸦不收，附一句原因。
+    case renderRefused(String)
 }
 
 struct PinejayPendingPreviousPrompt: Equatable, Sendable {

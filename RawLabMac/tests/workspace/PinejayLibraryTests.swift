@@ -279,6 +279,7 @@ struct PinejayLibraryTests {
         print("PASS: 10. 不存在缓存目录、符号链接上级目录登记识别与未识别路径兜底保护+诊断")
 
         try await PinejaySyncTests.runAll(root: root)
+        try await PinejayRenderTests.runAll(root: root)
     }
 
     // 1. BLAKE2b-128 三段指纹测试

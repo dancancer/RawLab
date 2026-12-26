@@ -103,6 +103,23 @@ struct PinejaySidebarView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            case .sendingRenders(let count):
+                Image(systemName: "arrow.up.circle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.yellow)
+                Text(L10n.format("正在传修好的图，还剩 %@ 张", String(count)))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            case .renderRefused(let message):
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.yellow)
+                Text(message)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(message)
             case .failed(_, _):
                 Button {
                     pinejay.retrySyncNow()

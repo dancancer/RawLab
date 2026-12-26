@@ -159,8 +159,8 @@ final class PinejayClient: @unchecked Sendable {
         return try await decodeJSON(PinejayPhotosPage.self, for: req)
     }
 
-    func fetchPhotoDetail(id: Int) async throws -> PinejayPhotoDetail {
-        let req = try authenticatedRequest(path: "/api/v1/photos/\(id)")
+    func fetchPhotoDetail(id: Int, expectedLibraryID: String? = nil) async throws -> PinejayPhotoDetail {
+        let req = try authenticatedRequest(path: "/api/v1/photos/\(id)", expectedLibraryID: expectedLibraryID)
         return try await decodeJSON(PinejayPhotoDetail.self, for: req)
     }
 
@@ -405,6 +405,14 @@ final class PinejayClient: @unchecked Sendable {
             throw CancellationError()
         } catch let err as URLError where err.code == .cancelled {
             throw CancellationError()
+        } catch {
+            throw mapNetworkError(error, requestURL: req.url)
+        }
+    }
+
+    func performUpload(_ req: URLRequest, file: URL) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.upload(for: req, fromFile: file)
         } catch {
             throw mapNetworkError(error, requestURL: req.url)
         }

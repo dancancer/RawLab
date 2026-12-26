@@ -145,6 +145,7 @@
 "XMP 文件超出安全限制。" = "The XMP file exceeds security limits.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "The XMP file exceeds the 16 MiB size limit.";
 "sRGB" = "sRGB";
+"“%@”修好的图没能传回松鸦：%@" = "Couldn’t send the edited “%@” to Pinejay: %@";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contains %@ mappable develop settings (crs:*), but no RGBTable or LookTable. You can import it into My Presets, completely detached from the original file.";
 "一键云端上传" = "Upload to Cloud";
 "三分网格" = "Rule of Thirds Grid";
@@ -322,6 +323,7 @@
 "关" = "Off";
 "关于 RawLab" = "About RawLab";
 "关于 RawLab…" = "About RawLab…";
+"关掉后只传长边 2048 的图，松鸦里仍能看到修好的样子。" = "When off, only a version with a 2048-pixel long edge is sent, so Pinejay still shows the edited look.";
 "关闭" = "Close";
 "关闭 AI 降噪" = "Turn off AI denoise";
 "关闭对比" = "Turn off comparison";
@@ -458,6 +460,7 @@
 "回到迁移前" = "Restore original settings";
 "图像蒙版" = "Image Mask";
 "图库编号" = "Library ID";
+"图片超过松鸦能收的大小（80 MB）。" = "The photo is larger than Pinejay accepts (80 MB).";
 "圆度" = "Roundness";
 "在 Finder 中打开" = "Open in Finder";
 "在参考视图中对比" = "Compare in Reference View";
@@ -780,6 +783,7 @@
 "批量编辑…" = "Batch editing…";
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "The imported camera input profile is missing. Please re-import it.";
+"把修好的全尺寸图传回松鸦" = "Send full-size edited photos to Pinejay";
 "拆分点" = "Split Points";
 "拉直" = "Straighten";
 "拍摄参数" = "Capture Settings";
@@ -1116,6 +1120,7 @@
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Downloading AI denoise models… %@ / %@ MB";
 "正在下载更新…" = "Downloading update…";
 "正在下载识别模型… %@ / %@ MB" = "Downloading model… %@ / %@ MB";
+"正在传修好的图，还剩 %@ 张" = "Sending edited photos, %@ left";
 "正在保存" = "Saving";
 "正在保存 AI 结果" = "Saving AI result";
 "正在停止…" = "Stopping…";

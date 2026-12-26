@@ -13,15 +13,21 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySyncStore.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayClient.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayClient+Edits.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayClient+Renders.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayOriginalCache.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayThumbnailCache.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySyncCoordinator.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRenderJob.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRenderUploader.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+OpenAndSync.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Renders.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayLibraryTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySyncFixTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayReviewFixTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejayFakeServer.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejayRenderTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 # 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对

@@ -11,7 +11,7 @@ final class RenderEngine {
     var displayCache: (key: RawWhiteBalanceCacheKey, edge: Int?, image: DisplayImage)?
     var thumbnailDisplayCache: (key: RawWhiteBalanceCacheKey, edge: Int, image: DisplayImage)?
     var cachedRasterBytes: Int { Int(displayCache?.image.buffer.size_bytes ?? 0) + Int(thumbnailDisplayCache?.image.buffer.size_bytes ?? 0) }
-    let hdrSources = HDRSourceCache.shared
+    var hdrSources = HDRSourceCache.shared
 
     var session: OpaquePointer?
     let sessionHandleLock = NSLock()

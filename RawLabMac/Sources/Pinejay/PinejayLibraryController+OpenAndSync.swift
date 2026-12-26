@@ -16,6 +16,7 @@ extension PinejayLibraryController {
         }
         cancelActiveDownload()
         cancelPrefetch(exceptPhotoID: item.id)
+        renderUploader.yieldToForeground()
         openError = nil
 
         if !item.available {
@@ -103,6 +104,8 @@ extension PinejayLibraryController {
             if shouldFlushOutbox {
                 Task { await self.syncCoordinator.uploadOutboxEntry(libraryID: libraryID, fingerprint: cached.fingerprint) }
             }
+            renderUploader.enqueueIfOutdated(libraryID: libraryID, fingerprint: cached.fingerprint, detail: detail)
+            refreshSyncFooter()
             scheduleAdjacentPrefetch(aroundPhotoID: item.id)
         } catch is CancellationError {
             if activeOpenToken == token { downloading = nil }

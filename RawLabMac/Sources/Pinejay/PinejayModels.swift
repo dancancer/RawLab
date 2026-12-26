@@ -358,11 +358,21 @@ struct PinejayPhotoEditSummary: Decodable, Equatable, Sendable {
     }
 }
 
-struct PinejayPhotoDetail: Decodable, Equatable, Sendable {
+/// 松鸦已经收到的成品图。
+struct PinejayPhotoRender: Decodable, Equatable, Sendable {
+    let version: Int
+    let current: Bool
+    let full: Bool
+}
+
+struct PinejayPhotoDetail: Equatable, Sendable {
     let id: Int
     let available: Bool
     let files: [PinejayPhotoFile]
     let edits: [PinejayPhotoEditSummary]
+    var render: PinejayPhotoRender?
+    /// 旧版松鸦的详情里没有 `render` 这一项，也收不了成品图。
+    var supportsRender = false
 
     /// 按既定优先级挑选编辑文件：已有编辑记录的文件优先，其次 RAW，再次 JPEG，最后回落 primary/首项。
     func preferredFile() -> PinejayPhotoFile? {
@@ -389,6 +399,22 @@ struct PinejayPhotoDetail: Decodable, Equatable, Sendable {
             return primary
         }
         return files.first
+    }
+}
+
+extension PinejayPhotoDetail: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case id, available, files, edits, render
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        available = try c.decode(Bool.self, forKey: .available)
+        files = try c.decode([PinejayPhotoFile].self, forKey: .files)
+        edits = try c.decode([PinejayPhotoEditSummary].self, forKey: .edits)
+        render = try c.decodeIfPresent(PinejayPhotoRender.self, forKey: .render)
+        supportsRender = c.contains(.render)
     }
 }
 

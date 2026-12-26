@@ -212,7 +212,7 @@ extension PinejayClient {
 
     // MARK: - 内部 JSON 与 409 冲突解析
 
-    private func performJSONObject(_ req: URLRequest, notifyUnauthorized: Bool) async throws -> [String: Any] {
+    func performJSONObject(_ req: URLRequest, notifyUnauthorized: Bool) async throws -> [String: Any] {
         let (data, response) = try await performData(req)
         guard let http = response as? HTTPURLResponse else { throw PinejayAPIError.invalidResponse }
         if http.statusCode == 404 {

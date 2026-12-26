@@ -19,6 +19,7 @@ final class PinejaySyncCoordinator {
     private let debounceNanoseconds: UInt64
 
     var onSyncStateChanged: () -> Void = {}
+    var onSyncPassFinished: () -> Void = {}
     var onNoticeBanner: (PinejaySyncNoticeBanner) -> Void = { _ in }
     var onRemoteEditAppliedToOpenPhoto: (
         _ libraryID: String,
@@ -193,6 +194,7 @@ final class PinejaySyncCoordinator {
         syncStore.retryPersistOutboxIfNeeded(for: lib)
         await pullChanges(libraryID: lib)
         await flushPendingOutbox(libraryID: lib)
+        onSyncPassFinished()
     }
 
     /// 切换照片时把刚才那张还没到 1.5 秒防抖的修改立即送出（若连着网）。

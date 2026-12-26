@@ -18,6 +18,7 @@ final class PinejayLibraryController {
     let thumbnailCache: PinejayThumbnailCache
     let client: PinejayClient
     let syncCoordinator: PinejaySyncCoordinator
+    let renderUploader: PinejayRenderUploader
 
     /// 侧栏顶部切换：本地文件 | 松鸦图库（默认本地文件，不改变既有体验）。
     var source: WorkspaceSource = .local
@@ -212,15 +213,25 @@ final class PinejayLibraryController {
             debounceNanoseconds: syncDebounceNanoseconds,
             enableNetworkMonitor: enableNetworkMonitor
         )
+        self.renderUploader = PinejayRenderUploader(
+            client: resolvedClient,
+            connection: resolvedConnection,
+            syncStore: resolvedSyncStore,
+            originalCache: resolvedOriginalCache,
+            temporaryDirectory: originalCacheDirectory.deletingLastPathComponent()
+                .appendingPathComponent("PinejayRenders", isDirectory: true)
+        )
         self.syncFooterState = syncCoordinator.footerState()
         wireCoordinatorCallbacks()
+        wireRenderUploader()
     }
 
     private func wireCoordinatorCallbacks() {
         syncCoordinator.onSyncStateChanged = { [weak self] in
             guard let self else { return }
-            self.syncFooterState = self.syncCoordinator.footerState()
+            self.refreshSyncFooter()
             self.syncRevision &+= 1
+            self.renderUploader.syncStateChanged()
             Task { await self.refreshCacheStats() }
         }
         syncCoordinator.onNoticeBanner = { [weak self] banner in
@@ -242,6 +253,8 @@ final class PinejayLibraryController {
 
     func attach(to model: EditorModel) {
         attachedModel = model
+        renderUploader.model = model
+        model.onForegroundWork = { [weak self] in self?.yieldRenderToForeground() }
         let canonicalDir = model.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         if observedEditDirectoryPath != canonicalDir || editPersistenceSubscription == nil {
             observedEditDirectoryPath = canonicalDir
@@ -406,6 +419,7 @@ final class PinejayLibraryController {
                 _ = model.saveEdits()
             }
             syncCoordinator.cancelDebounceTimers()
+            renderUploader.stop()
             try connection.saveConnectedSession(baseURL: baseURL, library: library, token: token)
             if let model = attachedModel,
                let activeRemote = model.activeRemotePhoto,
@@ -418,7 +432,7 @@ final class PinejayLibraryController {
             await originalCache.setLimitBytes(connection.cacheLimitGB.bytes)
             detailCache.removeAll()
             resetBrowseState()
-            syncFooterState = syncCoordinator.footerState()
+            refreshSyncFooter()
             startupSyncTriggered = true
             await syncCoordinator.syncNow()
             await loadCategory(category)
@@ -442,11 +456,12 @@ final class PinejayLibraryController {
         cancelActiveDownload()
         cancelPrefetch()
         syncCoordinator.cancelDebounceTimers()
+        renderUploader.stop()
         connection.disconnect()
         connectionError = nil
         detailCache.removeAll()
         resetBrowseState()
-        syncFooterState = syncCoordinator.footerState()
+        refreshSyncFooter()
         if let targetModel, targetModel.activeRemotePhoto != nil {
             targetModel.closeCurrentRemotePhoto()
         } else {

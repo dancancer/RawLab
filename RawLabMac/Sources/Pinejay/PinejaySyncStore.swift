@@ -1,27 +1,10 @@
 import Foundation
 import RawLabKit
 
-enum PinejayOutboxOp: String, Codable, Equatable, Sendable {
-    case put
-    case delete
-}
-
-struct PinejayOutboxEntry: Codable, Equatable, Sendable {
-    let fingerprint: String
-    var op: PinejayOutboxOp
-    var stateJSON: String?
-    var unknownSlicesJSON: String?
-    var summary: PinejayEditSummary?
-    var baseVersion: Int
-    var baseEpoch: String?
-    var updatedAtMs: Int64
-    var generation: UInt64
-    var lastError: String?
-    var photoID: Int?
-}
-
 private struct PinejayOutboxFile: Codable {
     var outbox: [String: PinejayOutboxEntry] = [:]
+    /// 编辑已经同步、修好的图还没传的照片：指纹 → 编辑版本。旧文件里没有这一项。
+    var renders: [String: Int]?
 }
 
 private struct PinejayKnownEditsFile: Codable {
@@ -43,14 +26,8 @@ private struct LegacyPinejayLibrarySyncState: Codable {
     var outbox: [String: PinejayOutboxEntry] = [:]
 }
 
-struct PinejayPulledPageActions: Sendable {
-    let conflicts: [(PinejayOutboxEntry, PinejayRemoteEditRecord)]
-    let openPhotoUpdate: PinejayRemoteEditRecord?
-    let consumedSelfWriteKeys: [String]
-}
-
 /// 按 `library_id` 隔离持久化的松鸦同步存储：
-/// - `outbox.json`：仅保存待发队列（极小），每次改动同步原子落盘，落盘失败立即报错并记诊断；
+/// - `outbox.json`：仅保存待发队列和待传成品图的指纹与版本（极小），每次改动同步原子落盘，落盘失败立即报错并记诊断；
 /// - `known-edits.json`：保存游标、`remoteMeta`（精简元数据）、有原图缓存照片的完整编辑体与 `appliedBases`（已应用基线），按页在后台串行队列合并落盘；
 /// - 损坏文件先改名保留（`*.corrupt.<ts>.bak`）再从头开始，绝不静默覆盖；
 /// - 按 `photoID` 维护 O(1) 角标索引，支持 2000+ 张已修照片流畅同步与渲染；
@@ -77,6 +54,7 @@ final class PinejaySyncStore: @unchecked Sendable {
         var appliedBases: [String: PinejayAppliedBase] = [:]
         var readOnlyReasons: [String: String] = [:]
         var outbox: [String: PinejayOutboxEntry] = [:]
+        var pendingRenders: [String: Int] = [:]
         var lastNotificationSeq: [String: UInt64] = [:]
         // O(1) 内存索引
         var outboxByPhotoID: [Int: Set<String>] = [:]
@@ -213,7 +191,7 @@ final class PinejaySyncStore: @unchecked Sendable {
         let lib = Self.sanitize(libraryID)
         lock.withLock {
             guard outboxPersistErrors[lib] != nil, let s = states[lib] else { return }
-            persistOutboxLocked(libraryID: lib, outbox: s.outbox)
+            persistOutboxLocked(libraryID: lib, state: s)
         }
     }
 
@@ -415,7 +393,7 @@ final class PinejaySyncStore: @unchecked Sendable {
             )
             s.setOutbox(entry, for: fp)
             states[lib] = s
-            persistOutboxLocked(libraryID: lib, outbox: s.outbox)
+            persistOutboxLocked(libraryID: lib, state: s)
             return entry
         }
     }
@@ -428,7 +406,24 @@ final class PinejaySyncStore: @unchecked Sendable {
             entry.lastError = message
             s.setOutbox(entry, for: fp)
             states[lib] = s
-            persistOutboxLocked(libraryID: lib, outbox: s.outbox)
+            persistOutboxLocked(libraryID: lib, state: s)
+        }
+    }
+
+    func pendingRenders(for libraryID: String) -> [String: Int] {
+        let lib = Self.sanitize(libraryID)
+        return lock.withLock { states[lib]?.pendingRenders ?? [:] }
+    }
+
+    func updatePendingRenders(for libraryID: String, _ change: (inout [String: Int]) -> Void) {
+        let lib = Self.sanitize(libraryID)
+        lock.withLock {
+            var s = states[lib] ?? LibraryRuntimeState()
+            let before = s.pendingRenders
+            change(&s.pendingRenders)
+            guard s.pendingRenders != before else { return }
+            states[lib] = s
+            persistOutboxLocked(libraryID: lib, state: s)
         }
     }
 
@@ -441,7 +436,7 @@ final class PinejaySyncStore: @unchecked Sendable {
             entry.baseEpoch = baseEpoch
             s.setOutbox(entry, for: fp)
             states[lib] = s
-            persistOutboxLocked(libraryID: lib, outbox: s.outbox)
+            persistOutboxLocked(libraryID: lib, state: s)
         }
     }
 
@@ -495,11 +490,13 @@ final class PinejaySyncStore: @unchecked Sendable {
             } else {
                 removed = true
             }
+            // 和删掉队列项写在同一次落盘里：中途退出也不会出现编辑传了、成品图却忘了传
+            if removed { s.pendingRenders[fp] = serverRecord.cleared ? nil : serverRecord.version }
             s.knownPersistGeneration &+= 1
             let snap = s.makeKnownEditsSnapshot()
             let gen = s.knownPersistGeneration
             states[lib] = s
-            persistOutboxLocked(libraryID: lib, outbox: s.outbox)
+            persistOutboxLocked(libraryID: lib, state: s)
             scheduleKnownEditsPersist(libraryID: lib, snapshot: snap, generation: gen)
             return removed
         }
@@ -512,7 +509,7 @@ final class PinejaySyncStore: @unchecked Sendable {
             guard var s = states[lib], s.outbox[fp]?.generation == expectedGeneration else { return }
             s.removeOutbox(for: fp)
             states[lib] = s
-            persistOutboxLocked(libraryID: lib, outbox: s.outbox)
+            persistOutboxLocked(libraryID: lib, state: s)
         }
     }
 
@@ -682,7 +679,7 @@ final class PinejaySyncStore: @unchecked Sendable {
                     }
                 }
                 runtime.rebuildIndexes()
-                persistOutboxLocked(libraryID: sanitizedLib, outbox: runtime.outbox)
+                persistOutboxLocked(libraryID: sanitizedLib, state: runtime)
                 runtime.knownPersistGeneration &+= 1
                 scheduleKnownEditsPersist(libraryID: sanitizedLib, snapshot: runtime.makeKnownEditsSnapshot(), generation: runtime.knownPersistGeneration)
                 try? fm.removeItem(at: legacyURL)
@@ -693,6 +690,7 @@ final class PinejaySyncStore: @unchecked Sendable {
         if fm.fileExists(atPath: outboxURL.path),
            let decoded: PinejayOutboxFile = decodeOrQuarantine(at: outboxURL, stage: "pinejay.loadOutbox") {
             runtime.outbox = decoded.outbox
+            runtime.pendingRenders = decoded.renders ?? [:]
         }
         if fm.fileExists(atPath: knownURL.path),
            let decoded: PinejayKnownEditsFile = decodeOrQuarantine(at: knownURL, stage: "pinejay.loadKnownEdits") {
@@ -731,13 +729,14 @@ final class PinejaySyncStore: @unchecked Sendable {
                                           message: "Quarantined corrupt sync file to \(backupURL.lastPathComponent)")
     }
 
-    private func persistOutboxLocked(libraryID sanitizedLib: String, outbox: [String: PinejayOutboxEntry]) {
+    private func persistOutboxLocked(libraryID sanitizedLib: String, state: LibraryRuntimeState) {
         let url = outboxFileURL(for: sanitizedLib)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(PinejayOutboxFile(outbox: outbox)).write(to: url, options: .atomic)
+            let file = PinejayOutboxFile(outbox: state.outbox, renders: state.pendingRenders.isEmpty ? nil : state.pendingRenders)
+            try encoder.encode(file).write(to: url, options: .atomic)
             outboxPersistErrors.removeValue(forKey: sanitizedLib)
         } catch {
             outboxPersistErrors[sanitizedLib] = error.localizedDescription

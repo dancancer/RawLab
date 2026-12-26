@@ -3,7 +3,8 @@ import RawLabNative
 import RawLabNativeTypes
 import Foundation
 
-final class AIPreparation {
+/// 取消标记由锁保护，可以在发起方和渲染线程之间共用。
+final class AIPreparation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     let progress: (Int, UInt64, UInt64) -> Void

@@ -18,6 +18,7 @@ final class PinejayConnectionStore {
         static let libraryID = "pinejay.libraryID"
         static let cacheLimitGB = "pinejay.cacheLimitGB"
         static let lastPhotoCount = "pinejay.lastPhotoCount"
+        static let sendsFullSizeRender = "pinejay.sendsFullSizeRender"
     }
 
     nonisolated static let keychainService = "com.rawlab.mac.pinejay"
@@ -54,6 +55,10 @@ final class PinejayConnectionStore {
     var lastPhotoCount: Int {
         didSet { defaults.set(lastPhotoCount, forKey: Keys.lastPhotoCount) }
     }
+    /// 关掉时只传长边 2048 的，让松鸦里至少看得到修好的样子。
+    var sendsFullSizeRender: Bool {
+        didSet { defaults.set(sendsFullSizeRender, forKey: Keys.sendsFullSizeRender) }
+    }
     private(set) var hasToken: Bool = false
     var sessionExpired: Bool = false
 
@@ -88,6 +93,7 @@ final class PinejayConnectionStore {
         let storedGB = defaults.integer(forKey: Keys.cacheLimitGB)
         self.cacheLimitGB = storedGB > 0 ? PinejayCacheLimitGB.parse(storedGB) : .gb10
         self.lastPhotoCount = defaults.integer(forKey: Keys.lastPhotoCount)
+        self.sendsFullSizeRender = defaults.object(forKey: Keys.sendsFullSizeRender) as? Bool ?? true
         let loadedToken = (try? loadToken()).flatMap { $0.isEmpty ? nil : $0 }
         self.hasToken = loadedToken != nil
         updateCachedCredentials(libraryID: self.libraryID, baseURL: Self.normalizeServerURL(self.serverURLString), token: loadedToken)

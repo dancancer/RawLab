@@ -145,6 +145,7 @@
 "XMP 文件超出安全限制。" = "El archivo XMP supera los límites de seguridad.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "El archivo XMP supera el límite de 16 MiB.";
 "sRGB" = "sRGB";
+"“%@”修好的图没能传回松鸦：%@" = "No se pudo enviar a Pinejay la versión editada de «%@»: %@";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contiene %@ ajustes de revelado asignables (crs:*), pero no incluye RGBTable ni LookTable. Puedes importarlo a Mis ajustes preestablecidos, totalmente desvinculado del archivo original.";
 "一键云端上传" = "Subir a la nube";
 "三分网格" = "Cuadrícula de tercios";
@@ -322,6 +323,7 @@
 "关" = "Desactivado";
 "关于 RawLab" = "Acerca de RawLab";
 "关于 RawLab…" = "Acerca de RawLab...";
+"关掉后只传长边 2048 的图，松鸦里仍能看到修好的样子。" = "Si está desactivado, solo se envía una versión con lado largo de 2048 píxeles; Pinejay seguirá mostrando el resultado editado.";
 "关闭" = "Cerrar";
 "关闭 AI 降噪" = "Desactivar reducción de ruido con IA";
 "关闭对比" = "Desactivar comparación";
@@ -458,6 +460,7 @@
 "回到迁移前" = "Restaurar ajustes originales";
 "图像蒙版" = "Máscara de imagen";
 "图库编号" = "ID de biblioteca";
+"图片超过松鸦能收的大小（80 MB）。" = "La imagen supera el tamaño que admite Pinejay (80 MB).";
 "圆度" = "Redondez";
 "在 Finder 中打开" = "Abrir en el Finder";
 "在参考视图中对比" = "Comparar en la vista de referencia";
@@ -780,6 +783,7 @@
 "批量编辑…" = "Edición por lotes…";
 "找不到 HDR 相机配置，请重新导入。" = "Falta el perfil de cámara HDR. Impórtalo de nuevo.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "No se encuentra el perfil de entrada de cámara importado. Vuelve a importarlo.";
+"把修好的全尺寸图传回松鸦" = "Enviar a Pinejay las fotos editadas a tamaño completo";
 "拆分点" = "Puntos de división";
 "拉直" = "Enderezar";
 "拍摄参数" = "Parámetros de captura";
@@ -1116,6 +1120,7 @@
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Descargando modelos de reducción de ruido por IA… %@ / %@ MB";
 "正在下载更新…" = "Descargando actualización…";
 "正在下载识别模型… %@ / %@ MB" = "Descargando el modelo… %@ / %@ MB";
+"正在传修好的图，还剩 %@ 张" = "Enviando fotos editadas, quedan %@";
 "正在保存" = "Guardando";
 "正在保存 AI 结果" = "Guardando resultado de IA";
 "正在停止…" = "Deteniendo…";

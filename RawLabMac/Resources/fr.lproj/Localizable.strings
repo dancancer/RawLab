@@ -145,6 +145,7 @@
 "XMP 文件超出安全限制。" = "Le fichier XMP dépasse les limites de sécurité.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "Le fichier XMP dépasse la taille maximale de 16 Mio.";
 "sRGB" = "sRGB";
+"“%@”修好的图没能传回松鸦：%@" = "Impossible d’envoyer la version retouchée de « %@ » à Pinejay : %@";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "« %@ » contient %@ réglages de développement mappables (crs:*), mais aucune table RGBTable ou LookTable. Vous pouvez l'importer dans Mes préréglages, totalement détaché du fichier source.";
 "一键云端上传" = "Envoyer vers le cloud";
 "三分网格" = "Grille des tiers";
@@ -322,6 +323,7 @@
 "关" = "Désactivé";
 "关于 RawLab" = "À propos de RawLab";
 "关于 RawLab…" = "À propos de RawLab…";
+"关掉后只传长边 2048 的图，松鸦里仍能看到修好的样子。" = "Si cette option est désactivée, seule une version de 2048 pixels de grand côté est envoyée ; Pinejay affiche tout de même le résultat retouché.";
 "关闭" = "Fermer";
 "关闭 AI 降噪" = "Désactiver le débruitage IA";
 "关闭对比" = "Désactiver la comparaison";
@@ -458,6 +460,7 @@
 "回到迁移前" = "Restaurer les réglages d’origine";
 "图像蒙版" = "Masque image";
 "图库编号" = "ID de photothèque";
+"图片超过松鸦能收的大小（80 MB）。" = "L’image dépasse la taille acceptée par Pinejay (80 Mo).";
 "圆度" = "Rondeur";
 "在 Finder 中打开" = "Ouvrir dans le Finder";
 "在参考视图中对比" = "Comparer dans la vue de référence";
@@ -780,6 +783,7 @@
 "批量编辑…" = "Retouche par lot…";
 "找不到 HDR 相机配置，请重新导入。" = "Le profil de caméra HDR est introuvable. Importez-le à nouveau.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "Le profil d'entrée caméra importé est introuvable. Veuillez le réimporter.";
+"把修好的全尺寸图传回松鸦" = "Envoyer à Pinejay les photos retouchées en taille réelle";
 "拆分点" = "Points de séparation";
 "拉直" = "Redresser";
 "拍摄参数" = "Paramètres de prise de vue";
@@ -1116,6 +1120,7 @@
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Téléchargement des modèles de débruitage IA… %@ / %@ Mo";
 "正在下载更新…" = "Téléchargement de la mise à jour…";
 "正在下载识别模型… %@ / %@ MB" = "Téléchargement du modèle… %@ / %@ Mo";
+"正在传修好的图，还剩 %@ 张" = "Envoi des photos retouchées, %@ restantes";
 "正在保存" = "Enregistrement";
 "正在保存 AI 结果" = "Enregistrement du résultat IA";
 "正在停止…" = "Arrêt…";
