@@ -18,6 +18,9 @@ struct PinejayCanvasBanners: View {
                model.activeRemotePhoto?.fingerprint == banner.fingerprint {
                 noticeBannerView(banner)
             }
+            if pinejay.showsTodoBar(in: model) {
+                PinejayTodoBar(pinejay: pinejay, model: model)
+            }
         }
     }
 

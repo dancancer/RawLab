@@ -66,6 +66,8 @@ final class PinejayLibraryController {
     var restoringRemoteSnapshot = false
     var remoteSnapshotsError: String?
 
+    var todo = PinejayTodoState()
+
     // 缓存统计（供设置页显示）
     var cacheStats = PinejayCacheStats(totalBytes: 0, fileCount: 0, protectedBytes: 0, protectedCount: 0)
     private(set) var unrecognizedEditNotificationCount = 0
@@ -534,8 +536,8 @@ final class PinejayLibraryController {
             case .trips:
                 if let trip = activeTrip { await openTrip(trip) }
                 else { await loadCategory(.trips) }
-            case .starred:
-                await loadCategory(.starred)
+            case .starred, .todo:
+                await loadCategory(category)
             }
             await refreshCacheStats()
         }
@@ -591,6 +593,9 @@ final class PinejayLibraryController {
             case .starred:
                 loadingNav = false
                 await loadPhotosFeed(query: [URLQueryItem(name: "starred", value: "true")])
+            case .todo:
+                loadingNav = false
+                if let album = todo.album { await loadPhotosFeed(query: Self.albumQuery(album)) } else { clearPhotosFeed() }
             }
         } catch is CancellationError {
             loadingNav = false
@@ -653,10 +658,11 @@ final class PinejayLibraryController {
 
     func openAlbum(_ album: PinejayAlbum) async {
         activeAlbum = album; openError = nil
-        await loadPhotosFeed(query: [
-            URLQueryItem(name: "album_id", value: String(album.id)),
-            URLQueryItem(name: "sort", value: "album")
-        ])
+        await loadPhotosFeed(query: Self.albumQuery(album))
+    }
+
+    private static func albumQuery(_ album: PinejayAlbum) -> [URLQueryItem] {
+        [URLQueryItem(name: "album_id", value: String(album.id)), URLQueryItem(name: "sort", value: "album")]
     }
 
     func openTrip(_ trip: PinejayTrip) async {
@@ -750,6 +756,8 @@ final class PinejayLibraryController {
         albums = []; activeAlbum = nil; trips = []; activeTrip = nil
         loadingNav = false; navError = nil; openError = nil
         pendingPreviousPrompt = nil; noticeBanner = nil; remoteSnapshots = []
+        todo = PinejayTodoState()
+        if category == .todo { category = .folders }
         clearPhotosFeed()
     }
 }

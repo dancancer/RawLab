@@ -115,10 +115,12 @@ struct PinejayLibraryInfo: Decodable, Equatable, Sendable {
     let photos: Int
     let starred: Int
     let albums: Int
+    var todoAlbumID: Int?
 
     enum CodingKeys: String, CodingKey {
         case version, platform, photos, starred, albums
         case libraryID = "library_id"
+        case todoAlbumID = "todo_album_id"
     }
 }
 
@@ -192,7 +194,7 @@ struct PinejayFolderChildrenResponse: Decodable, Equatable, Sendable {
 struct PinejayAlbum: Decodable, Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
-    let photos: Int
+    var photos: Int
     let notFound: Int?
     let coverPhotoID: Int?
 
@@ -466,7 +468,12 @@ enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
     case albums
     case trips
     case starred
+    case todo
 
+    /// 分类栏里的几项；待修在最上方单独一行。
+    static let allCases: [PinejayBrowseCategory] = [.folders, .albums, .trips, .starred]
+
+    var hasNavigation: Bool { self != .starred && self != .todo }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -474,6 +481,7 @@ enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
         case .albums: return L10n.text("相册")
         case .trips: return L10n.text("旅行")
         case .starred: return L10n.text("星标")
+        case .todo: return L10n.text("待修")
         }
     }
 }

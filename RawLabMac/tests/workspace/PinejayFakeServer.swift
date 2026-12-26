@@ -45,6 +45,11 @@ final class FakePinejay: @unchecked Sendable {
         var renderStatuses: [Int] = []
         /// 收到成品图、核对版本之前先做的事，用来模拟别的电脑抢先改了。
         var beforeRender: (() -> Void)?
+        /// 相册编号对应的照片，按顺序排。
+        var albums: [Int: [Int]] = [:]
+        var todoAlbumID: Int?
+        /// 改相册的请求按“add / remove / move”直接回错。
+        var failingAlbumActions: Set<String> = []
     }
 
     init(host: String, libraryID: String, root: URL) {
@@ -119,6 +124,10 @@ extension FakePinejay.Storage {
         ]
     }
 
+    private func album(_ id: Int) -> [String: Any] {
+        ["id": id, "title": "待修", "photos": albums[id]?.count ?? 0, "not_found": 0, "cover_photo_id": NSNull()]
+    }
+
     private func detail(_ photo: FakePinejay.Photo) -> [String: Any] {
         let edit = edits[photo.fingerprint]
         var result: [String: Any] = [
@@ -151,7 +160,34 @@ extension FakePinejay.Storage {
         case ("GET", "session", 1): return try reply(["authenticated": false, "mode": "password"])
         case ("POST", "session", 1): return try reply(["authenticated": true, "token": "tok_\(libraryID)"])
         case ("GET", "library", 1):
-            return try reply(["version": "0.1", "platform": "linux", "library_id": libraryID, "photos": photos.count, "starred": 0, "albums": 0])
+            return try reply([
+                "version": "0.1", "platform": "linux", "library_id": libraryID, "photos": photos.count, "starred": 0,
+                "albums": albums.count, "todo_album_id": todoAlbumID.map { $0 as Any } ?? NSNull()
+            ])
+        case ("GET", "photos", 1):
+            let ids = Int(query["album_id"] ?? "").flatMap { albums[$0] } ?? photos.keys.sorted()
+            let start = Int(query["cursor"] ?? "0") ?? 0, end = min(ids.count, start + (Int(query["limit"] ?? "") ?? 100))
+            let page = ids[min(start, end)..<end].map { [
+                "id": $0, "width": 120, "height": 80, "adjusted": false, "edited": false, "starred": false, "available": true, "has_raw": false, "burst": 1
+            ] as [String: Any] }
+            return try reply(["photos": page, "total": ids.count, "next_cursor": end < ids.count ? String(end) as Any : NSNull()])
+        case ("GET", "albums", 2):
+            guard let id = Int(parts[1]), albums[id] != nil else { break }
+            return try reply(album(id))
+        case ("POST", "albums", 3), ("POST", "albums", 4):
+            guard let id = Int(parts[1]), let old = albums[id] else { break }
+            let moved = object["photo_ids"] as? [Int] ?? [], action = parts.count == 3 ? "add" : parts[3]
+            if failingAlbumActions.contains(action) { return try fail(500, "internal", "松鸦出错了") }
+            switch action {
+            case "add": albums[id] = old + moved.filter { !old.contains($0) }
+            case "remove": albums[id] = old.filter { !moved.contains($0) }
+            default:
+                var rest = old.filter { !moved.contains($0) }
+                guard let before = object["before"] as? Int, let index = rest.firstIndex(of: before) else { return try fail(404, "not_found", "相册里没有这张") }
+                rest.insert(contentsOf: moved, at: index)
+                albums[id] = rest
+            }
+            return try reply(album(id))
         case ("GET", "folders", 1): return try reply(["folders": []])
         case ("GET", "photos", 2):
             guard let photo = Int(parts[1]).flatMap({ photos[$0] }) else { break }

@@ -436,7 +436,7 @@ final class PinejayClient: @unchecked Sendable {
         return PinejayAPIError.network(error.localizedDescription)
     }
 
-    private func decodeJSON<T: Decodable>(_ type: T.Type, for req: URLRequest, notifyUnauthorized: Bool = true) async throws -> T {
+    func decodeJSON<T: Decodable>(_ type: T.Type, for req: URLRequest, notifyUnauthorized: Bool = true) async throws -> T {
         let (data, response) = try await performData(req)
         guard let http = response as? HTTPURLResponse else { throw PinejayAPIError.invalidResponse }
         try validateStatus(http, body: data, notifyUnauthorized: notifyUnauthorized)

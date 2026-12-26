@@ -280,6 +280,7 @@ struct PinejayLibraryTests {
 
         try await PinejaySyncTests.runAll(root: root)
         try await PinejayRenderTests.runAll(root: root)
+        try await PinejayTodoTests.runAll(root: root)
     }
 
     // 1. BLAKE2b-128 三段指纹测试

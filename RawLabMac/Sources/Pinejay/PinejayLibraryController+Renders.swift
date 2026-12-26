@@ -13,7 +13,10 @@ extension PinejayLibraryController {
             // 详情里记着旧的成品图状态，下次打开重新取
             self?.detailCache.removeValue(forKey: photoID)
         }
-        syncCoordinator.onSyncPassFinished = { [weak self] in self?.renderUploader.resume() }
+        syncCoordinator.onSyncPassFinished = { [weak self] in
+            self?.renderUploader.resume()
+            Task { await self?.refreshTodoAlbum() }
+        }
     }
 
     nonisolated func yieldRenderToForeground() {

@@ -147,6 +147,7 @@
 "sRGB" = "sRGB";
 "“%@”修好的图没能传回松鸦：%@" = "Couldn’t send the edited “%@” to Pinejay: %@";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contains %@ mappable develop settings (crs:*), but no RGBTable or LookTable. You can import it into My Presets, completely detached from the original file.";
+"“%@”没能移出待修，还留在清单里：%@" = "Couldn’t take “%@” off the to-edit list, it’s still there: %@";
 "一键云端上传" = "Upload to Cloud";
 "三分网格" = "Rule of Thirds Grid";
 "三线性" = "Trilinear";
@@ -284,6 +285,7 @@
 "修复" = "Heal";
 "修复模式" = "Mode";
 "修改暂时只保存在这台 Mac 上" = "Edits are currently saved only on this Mac";
+"修改还没有保存好，这张先留在待修里。" = "The changes aren’t saved yet, so this photo stays on the to-edit list.";
 "修正直线弯曲" = "Straighten Curved Lines";
 "候选效果" = "Candidate results";
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "False color: blue for shadows, amber above reference white, pink beyond display capacity.";
@@ -522,6 +524,7 @@
 "安装支持与恢复说明" = "Installation support and recovery instructions";
 "安装更新" = "Install update";
 "完成" = "Done";
+"完成并下一张" = "Done, Next";
 "完整范围" = "Full range";
 "官方手动下载" = "Download manually from the official site";
 "实时执行步骤" = "Live Steps";
@@ -733,6 +736,9 @@
 "当前配方不可用，无法安全重置外观。" = "The current recipe is unavailable, so its look cannot be reset safely.";
 "当前配方暂时无法导出。" = "The current recipe can’t be exported right now.";
 "径向渐变" = "Radial Gradient";
+"待修" = "To Edit";
+"待修的都修完了" = "Everything on the to-edit list is done";
+"待修还剩 %@ 张" = "%@ left to edit";
 "待处理" = "Needs attention";
 "待选择的镜头配置" = "Lens profile selection required";
 "快照 · %@" = "Snapshot · %@";
@@ -784,6 +790,7 @@
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "The imported camera input profile is missing. Please re-import it.";
 "把修好的全尺寸图传回松鸦" = "Send full-size edited photos to Pinejay";
+"把刚才那张放回待修里原来的位置" = "Put the last photo back where it was in the to-edit list";
 "拆分点" = "Split Points";
 "拉直" = "Straighten";
 "拍摄参数" = "Capture Settings";
@@ -817,6 +824,7 @@
 "插值方式" = "Interpolation";
 "搜索外观" = "Search looks";
 "搜索镜头" = "Search Lenses";
+"撤回" = "Put Back";
 "撤销" = "Undo";
 "撤销 %@ 张" = "Undo photos: %@";
 "撤销上传授权" = "Revoke Upload Consent";
@@ -1217,6 +1225,7 @@
 "没有找到明显的主体。" = "No clear subject was found.";
 "没有更深层子文件夹" = "No deeper subfolders";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
+"没能撤回：%@" = "Couldn’t put it back: %@";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
 "沿用" = "Keep Edits";
 "洋红" = "Magenta";
@@ -1273,6 +1282,7 @@
 "照片信息" = "Photo Information";
 "照片四周留白" = "Space around photo";
 "照片处理设置" = "Photo processing settings";
+"照片已经放回待修，但没能回到原来的位置。" = "The photo is back on the to-edit list, but not in its old position.";
 "照片库为空，请先在主窗口添加照片目录。" = "Your photo library is empty. Add a photo folder in the main window first.";
 "照片或白平衡已变化，请重新准备 AI 降噪。" = "The photo or white balance changed. Prepare AI denoising again.";
 "照片或调整已变化，请重新确认重置。" = "The photo or its adjustments have changed. Confirm the reset again.";

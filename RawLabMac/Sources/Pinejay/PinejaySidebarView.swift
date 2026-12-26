@@ -227,14 +227,18 @@ struct PinejaySidebarView: View {
     private var connectedBody: some View {
         GeometryReader { area in
             VStack(spacing: 0) {
+                if let album = pinejay.todo.album {
+                    PinejayTodoRow(pinejay: pinejay, album: album)
+                    Divider()
+                }
                 categoryBar
                 Divider()
-                if pinejay.category != .starred {
+                if pinejay.category.hasNavigation {
                     navigationSection
                         .frame(height: foldersOnly ? nil : min(area.size.height * 0.34, 220))
                 }
                 if !foldersOnly {
-                    if pinejay.category != .starred { Divider() }
+                    if pinejay.category.hasNavigation { Divider() }
                     downloadAndErrorBanner
                     photosHeader
                     PinejayPhotoGridView(
@@ -305,7 +309,7 @@ struct PinejaySidebarView: View {
             case .folders: foldersList
             case .albums: albumsList
             case .trips: tripsList
-            case .starred: EmptyView()
+            case .starred, .todo: EmptyView()
             }
         }
     }
@@ -578,6 +582,8 @@ struct PinejaySidebarView: View {
             return pinejay.activeTrip?.title ?? L10n.text("请选择旅行")
         case .starred:
             return L10n.text("星标照片")
+        case .todo:
+            return PinejayBrowseCategory.todo.title
         }
     }
 

@@ -18,6 +18,7 @@ extension PinejayLibraryController {
         cancelPrefetch(exceptPhotoID: item.id)
         renderUploader.yieldToForeground()
         openError = nil
+        if category == .todo { todo.opened.insert(item.id) } else { todo.opened.remove(item.id) }
 
         if !item.available {
             openError = PinejayAPIError.folderOffline.localizedDescription

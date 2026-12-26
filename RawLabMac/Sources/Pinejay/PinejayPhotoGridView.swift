@@ -110,6 +110,7 @@ struct PinejayPhotoGridView: View {
         if pinejay.category == .trips && pinejay.activeTrip == nil {
             return L10n.text("请选择上方旅行")
         }
+        if pinejay.category == .todo { return L10n.text("待修的都修完了") }
         return L10n.text("无照片")
     }
 }

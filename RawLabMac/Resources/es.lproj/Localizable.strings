@@ -147,6 +147,7 @@
 "sRGB" = "sRGB";
 "“%@”修好的图没能传回松鸦：%@" = "No se pudo enviar a Pinejay la versión editada de «%@»: %@";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contiene %@ ajustes de revelado asignables (crs:*), pero no incluye RGBTable ni LookTable. Puedes importarlo a Mis ajustes preestablecidos, totalmente desvinculado del archivo original.";
+"“%@”没能移出待修，还留在清单里：%@" = "No se pudo quitar “%@” de la lista; sigue ahí: %@";
 "一键云端上传" = "Subir a la nube";
 "三分网格" = "Cuadrícula de tercios";
 "三线性" = "Trilineal";
@@ -284,6 +285,7 @@
 "修复" = "Corregir";
 "修复模式" = "Modo";
 "修改暂时只保存在这台 Mac 上" = "Los cambios se guardan por ahora solo en este Mac";
+"修改还没有保存好，这张先留在待修里。" = "Los cambios aún no se han guardado, así que la foto sigue en la lista.";
 "修正直线弯曲" = "Corregir la curvatura de las líneas";
 "候选效果" = "Resultados candidatos";
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "Color falso: azul en sombras, ámbar sobre el blanco de referencia, rosa sobre la capacidad de la pantalla.";
@@ -522,6 +524,7 @@
 "安装支持与恢复说明" = "Asistencia para la instalación e instrucciones de recuperación";
 "安装更新" = "Instalar actualización";
 "完成" = "Listo";
+"完成并下一张" = "Listo, siguiente";
 "完整范围" = "Rango completo";
 "官方手动下载" = "Descargar manualmente desde el sitio oficial";
 "实时执行步骤" = "Pasos en directo";
@@ -733,6 +736,9 @@
 "当前配方不可用，无法安全重置外观。" = "La receta actual no está disponible, por lo que su aspecto no se puede restablecer de forma segura.";
 "当前配方暂时无法导出。" = "La receta actual no se puede exportar por ahora.";
 "径向渐变" = "Degradado radial";
+"待修" = "Por editar";
+"待修的都修完了" = "Ya no queda nada por editar";
+"待修还剩 %@ 张" = "Quedan %@ por editar";
 "待处理" = "Requiere atención";
 "待选择的镜头配置" = "Se debe elegir un perfil de lente";
 "快照 · %@" = "Instantánea · %@";
@@ -784,6 +790,7 @@
 "找不到 HDR 相机配置，请重新导入。" = "Falta el perfil de cámara HDR. Impórtalo de nuevo.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "No se encuentra el perfil de entrada de cámara importado. Vuelve a importarlo.";
 "把修好的全尺寸图传回松鸦" = "Enviar a Pinejay las fotos editadas a tamaño completo";
+"把刚才那张放回待修里原来的位置" = "Devolver la última foto a su lugar en la lista por editar";
 "拆分点" = "Puntos de división";
 "拉直" = "Enderezar";
 "拍摄参数" = "Parámetros de captura";
@@ -817,6 +824,7 @@
 "插值方式" = "Interpolación";
 "搜索外观" = "Buscar aspectos";
 "搜索镜头" = "Buscar lentes";
+"撤回" = "Devolver";
 "撤销" = "Deshacer";
 "撤销 %@ 张" = "Deshacer fotos: %@";
 "撤销上传授权" = "Revocar consentimiento";
@@ -1217,6 +1225,7 @@
 "没有找到明显的主体。" = "No se encontró un sujeto claro.";
 "没有更深层子文件夹" = "No hay más subcarpetas";
 "没有被忽略或不支持的项。" = "No hay elementos omitidos ni no compatibles.";
+"没能撤回：%@" = "No se pudo devolver: %@";
 "油润复古 · 城市胶片" = "Vintage cálido · película urbana";
 "沿用" = "Reutilizar";
 "洋红" = "Magenta";
@@ -1273,6 +1282,7 @@
 "照片信息" = "Información de la foto";
 "照片四周留白" = "Espacio alrededor de la foto";
 "照片处理设置" = "Ajustes de procesamiento";
+"照片已经放回待修，但没能回到原来的位置。" = "La foto ha vuelto a la lista, pero no a su posición original.";
 "照片库为空，请先在主窗口添加照片目录。" = "La biblioteca de fotos está vacía. Añade primero una carpeta de fotos en la ventana principal.";
 "照片或白平衡已变化，请重新准备 AI 降噪。" = "La foto o el balance de blancos han cambiado. Prepara de nuevo la reducción de ruido con IA.";
 "照片或调整已变化，请重新确认重置。" = "La foto o sus ajustes han cambiado. Confirma de nuevo el restablecimiento.";
