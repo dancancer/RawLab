@@ -227,7 +227,8 @@ extension EditorView {
                     } else if comparingReference, viewing.preferredMode == .wipe {
                         if let refFrame = model.referenceFrame {
                             imagePane(result, title: model.referenceDisplayTitle, showMask: false,
-                                      wipe: true, wipeFrame: refFrame, activeTitle: L10n.text("当前编辑"))
+                                      wipe: true, wipeFrame: refFrame, activeTitle: L10n.text("当前编辑"),
+                                      referenceBorrowAction: activeReferenceBorrowAction)
                         } else {
                             referencePane(title: model.referenceDisplayTitle)
                         }
@@ -425,14 +426,28 @@ extension EditorView {
         viewing.selectReference(.snapshot(id: snapshot.snapshotID, name: snapshot.name))
     }
 
+    private var activeReferenceBorrowAction: (() -> Void)? {
+        guard model.isPinejayReferenceActive, let ref = model.pinejayReference else { return nil }
+        return { model.requestBorrowPinejayReference(ref) }
+    }
+
+    private var isReferenceBorrowDisabled: Bool {
+        model.isEditingLocked || model.exporting || model.geometryDraft != nil || model.aiState.isRunning
+    }
+
     private func referenceImagePane(_ refFrame: RenderedImage, title: String) -> some View {
-        PhotoCanvas(
+        let borrowAction = activeReferenceBorrowAction
+        return PhotoCanvas(
             frame: refFrame,
             viewport: $viewport,
             sourceWidth: refFrame.nativeWidth ?? refFrame.pixelWidth,
             clipping: false,
             margins: viewing.margins,
             comparisonLabel: title,
+            comparisonActionTitle: borrowAction != nil ? L10n.text("借用调整…") : nil,
+            comparisonAction: borrowAction,
+            comparisonActionDisabled: isReferenceBorrowDisabled,
+            comparisonActionIdentifier: "pinejay.reference.borrow",
             canHold: false,
             spacePanActive: spacePanHeld,
             onSingleClickPoint: { point in
@@ -459,7 +474,7 @@ extension EditorView {
         .accessibilityIdentifier("reference.pane")
     }
 
-    private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false, wipeFrame: RenderedImage? = nil, activeTitle: String? = nil) -> some View {
+    private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false, wipeFrame: RenderedImage? = nil, activeTitle: String? = nil, referenceBorrowAction: (() -> Void)? = nil) -> some View {
         let activeTargetInput: HSLTargetCanvasInput? = {
             guard model.result?.storageIdentity === frame.storageIdentity else { return nil }
             if model.pointColorEyedropperActive { return pointColorEyedropperInput }
@@ -494,6 +509,10 @@ extension EditorView {
                     split: wipe ? $viewing.split : nil,
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
                     activeComparisonLabel: activeTitle,
+                    comparisonActionTitle: referenceBorrowAction != nil ? L10n.text("借用调整…") : nil,
+                    comparisonAction: referenceBorrowAction,
+                    comparisonActionDisabled: isReferenceBorrowDisabled,
+                    comparisonActionIdentifier: "pinejay.reference.borrow",
                     hslTarget: activeTargetInput,
                     hslTargetPoint: activeTargetPoint,
                     canHold: canHoldBefore, spacePanActive: spacePanHeld,

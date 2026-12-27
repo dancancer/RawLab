@@ -183,6 +183,7 @@ struct EditorView: View {
         .modifier(BurstZoomEditorObserver(pinejay: pinejay, model: model, isZoomed: isCanvasZoomed, onOrientationMismatch: { fit() }))
         .onChange(of: model.sourceRevision) { _, _ in
             queuedQuickPreset = nil
+            pinejay.referenceFinder.handleSourcePhotoChanged()
             viewing.sourceChanged()
             applyViewportForSourceChange()
             workspaceLayout.photoOpened()
@@ -260,10 +261,13 @@ struct EditorView: View {
     private var presentedEditor: some View {
         observedEditor
         .sheet(item: adjustmentSheetBinding, onDismiss: applyQueuedQuickPreset) { kind in
-            if kind == .presets { AdjustmentPresetView(model: model, startSaving: model.adjustmentSheetStartsPresetSave) { preset in
-                queuedQuickPreset = (preset, model.sourceRevision); model.adjustmentSheet = nil
-            } }
-            else { AdjustmentTransferView(model: model, kind: kind, preset: model.adjustmentSheetPreset) }
+            if kind == .presets {
+                AdjustmentPresetView(model: model, startSaving: model.adjustmentSheetStartsPresetSave) { preset in
+                    queuedQuickPreset = (preset, model.sourceRevision); model.adjustmentSheet = nil
+                }
+            } else if kind == .borrowReference, let ref = model.adjustmentSheetBorrowReference {
+                PinejayBorrowAdjustmentsView(model: model, pinejay: pinejay, reference: ref)
+            } else { AdjustmentTransferView(model: model, kind: kind, preset: model.adjustmentSheetPreset) }
         }
         .onExitCommand {
             exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
@@ -317,35 +321,22 @@ struct EditorView: View {
             },
             onCommandKeyDown: handleCommandShortcut,
             onEscape: {
+                if pinejay.referenceFinder.isOpen { pinejay.referenceFinder.close(); return true }
                 if showsSnapshots { showsSnapshots = false; return true }
                 if showsPhotoWorkspace, model.objectSelect.state.isOpen { model.cancelObjectSelect(); return true }
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
-                if model.isMaskBrushStrokeActive {
-                    model.cancelMaskBrushStroke()
-                    return true
-                }
+                if model.isMaskBrushStrokeActive { model.cancelMaskBrushStroke(); return true }
                 if model.cancelLocalEditDrag() { return true }
-                if model.maskRangeEyedropperActive {
-                    model.cancelMaskRangeEyedropper()
-                    return true
-                }
+                if model.maskRangeEyedropperActive { model.cancelMaskRangeEyedropper(); return true }
                 if model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive {
                     exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
-                    model.cancelAdjustmentInteraction()
-                    return true
+                    model.cancelAdjustmentInteraction(); return true
                 }
-                if model.geometryDraft != nil {
-                    model.requestLeavingGeometryDraft { model.cancelGeometryDraft() }
-                    return true
-                }
+                if model.geometryDraft != nil { model.requestLeavingGeometryDraft { model.cancelGeometryDraft() }; return true }
                 if model.inspection.handleEscape() { return true }
                 if workspaceLayout.dismissTransient() { return true }
-                if viewing.enabled {
-                    viewing.close()
-                    model.clearReferenceView(evictCache: true)
-                    return true
-                }
+                if viewing.enabled { viewing.close(); model.clearReferenceView(evictCache: true); return true }
                 return false
             },
             onKeyDown: handleEditorShortcut).frame(width: 0, height: 0))

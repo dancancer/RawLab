@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum AdjustmentSheetKind: String, Identifiable {
-    case copy, paste, history, presets, synchronize
+    case copy, paste, history, presets, synchronize, borrowReference
     var id: String { rawValue }
 }
 
@@ -51,12 +51,33 @@ extension EditorModel {
         adjustmentSheetPayload = nil
         adjustmentSheetTargets = targets
         adjustmentSheetPreset = nil
+        adjustmentSheetBorrowReference = nil
         adjustmentSheetStartsPresetSave = false
         adjustmentSheetExcludedSource = nil
         adjustmentSheetExcludedIdentity = nil
         pendingAdjustmentHistory = nil
         adjustmentSheetInCollection = false
         adjustmentSheet = .paste
+    }
+
+    func requestBorrowPinejayReference(_ reference: PinejayReferenceContext) {
+        guard !exporting, !lookLibraryBusy, !isEditingLocked, !aiState.isRunning,
+              adjustmentSheet == nil, !geometryDraftDeparturePending,
+              file != nil, geometryDraft == nil else { return }
+        if quickPresetState.isPreparing { cancelQuickPreset() }
+        guard ParameterValueField.resolvePendingInputs() else { return }
+        if scheduler.interacting { setInteracting(false) }
+        guard saveEdits() else { return }
+        adjustmentSheetPayload = nil
+        adjustmentSheetTargets = nil
+        adjustmentSheetPreset = nil
+        adjustmentSheetBorrowReference = reference
+        adjustmentSheetStartsPresetSave = false
+        adjustmentSheetExcludedSource = nil
+        adjustmentSheetExcludedIdentity = nil
+        pendingAdjustmentHistory = nil
+        adjustmentSheetInCollection = false
+        adjustmentSheet = .borrowReference
     }
     var availableAdjustmentLooks: Set<String> {
         var ids = Set(films.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }

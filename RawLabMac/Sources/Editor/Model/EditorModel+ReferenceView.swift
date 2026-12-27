@@ -35,7 +35,25 @@ extension EditorModel {
         set { canvasState.referenceSourceSize = newValue }
     }
 
+    var pinejayReference: PinejayReferenceContext? {
+        get { canvasState.pinejayReference }
+        set { canvasState.pinejayReference = newValue }
+    }
+
+    var isPinejayReferenceActive: Bool {
+        guard let ref = pinejayReference,
+              case .externalImage(let url) = referenceSource else {
+            return false
+        }
+        return url.standardizedFileURL == ref.cachedURL.standardizedFileURL
+    }
+
     var referenceDisplayTitle: String {
+        if let ref = pinejayReference,
+           case .externalImage(let url) = referenceSource,
+           url.standardizedFileURL == ref.cachedURL.standardizedFileURL {
+            return ref.displayLabel
+        }
         switch referenceSource {
         case .folderPhoto(let url):
             return L10n.format("参考 · %@", url.lastPathComponent)
@@ -88,15 +106,31 @@ extension EditorModel {
     }
 
     func pinFolderReferencePhoto(_ url: URL, edge: Int? = nil) {
+        clearPinejayReferenceMetadata()
         pinReferencePhoto(url, kind: .folderPhoto(url), readSavedEdits: true, edge: edge)
     }
 
     func pinExternalReferenceImage(_ url: URL, edge: Int? = nil) {
+        clearPinejayReferenceMetadata()
         pinReferencePhoto(url, kind: .externalImage(url), readSavedEdits: false, edge: edge)
+    }
+
+    func pinPinejayReference(_ context: PinejayReferenceContext, edge: Int? = nil) {
+        guard file != nil, geometryDraft == nil else { return }
+        pinejayReference = context
+        pinReferencePhoto(context.cachedURL, kind: .externalImage(context.cachedURL), readSavedEdits: false, edge: edge)
+    }
+
+    private func clearPinejayReferenceMetadata() {
+        if pinejayReference != nil {
+            pinejayReference = nil
+            onPinejayReferenceCleared?()
+        }
     }
 
     func pinSnapshotReference(_ snapshot: EditSnapshotEntry, edge: Int? = nil) {
         guard let file, geometryDraft == nil else { return }
+        clearPinejayReferenceMetadata()
         let kind = ReferenceSourceKind.snapshot(id: snapshot.snapshotID, name: snapshot.name)
         evictCurrentReferenceSamplerCache()
         let generation = UUID()
@@ -268,6 +302,7 @@ extension EditorModel {
     func clearReferenceView(evictCache: Bool = true) {
         referenceRenderGeneration = UUID()
         evictCurrentReferenceSamplerCache()
+        clearPinejayReferenceMetadata()
         referenceSource = nil
         referenceFrame = nil
         referenceLoading = false

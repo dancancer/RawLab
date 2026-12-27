@@ -201,6 +201,12 @@ extension EditorView {
                         viewing.selectReference(kind)
                     }
                 }
+                Button(L10n.text("从松鸦找修过的参考…")) {
+                    openPinejayReferencePopover()
+                }
+                .disabled(!canOpenPinejayReference)
+                .help(pinejayReferenceUnavailableReason ?? L10n.text("从松鸦找修过的参考"))
+                .accessibilityIdentifier("compare.pinejayReference")
                 Menu(L10n.text("对比已保存快照")) {
                     if model.editSnapshots.isEmpty {
                         Text(L10n.text("暂无快照"))
@@ -230,6 +236,18 @@ extension EditorView {
                 .help(L10n.text("对比与参考视图")).accessibilityLabel(L10n.text("对比"))
                 .accessibilityValue(viewing.enabled ? L10n.text("已开启") : L10n.text("已关闭"))
                 .accessibilityIdentifier("compare.toggle").disabled(!model.hasResult || !model.canComparePreview || !showsPhotoWorkspace)
+                .popover(isPresented: pinejayReferencePopoverBinding, arrowEdge: .bottom) {
+                    PinejayReferencePopover(
+                        pinejay: pinejay,
+                        model: model,
+                        onSelectReference: { kind in
+                            viewing.selectReference(kind)
+                        },
+                        onClose: {
+                            pinejay.referenceFinder.close()
+                        }
+                    )
+                }
             Button { infoMode = infoMode.next } label: { Image(systemName: "info.circle").activeTint(infoMode != .hidden) }
                 .help(L10n.text("照片信息")).accessibilityLabel(L10n.text("照片信息")).accessibilityValue(infoMode.title)
                 .accessibilityIdentifier("photo.information")
@@ -411,6 +429,39 @@ extension EditorView {
             if !conversions.isEmpty { message += "\n" + L10n.format("将以下项目转为独立调整，以保留其他分组的当前效果：%@", conversions.joined(separator: "、")) }
         }
         return message
+    }
+
+    var pinejayReferenceUnavailableReason: String? {
+        if model.activeRemotePhoto == nil {
+            return L10n.text("仅对从松鸦打开的照片可用。")
+        }
+        if !pinejay.connection.isConnected || pinejay.connection.sessionExpired {
+            return L10n.text("请先连接松鸦图库。")
+        }
+        if model.geometryDraft != nil {
+            return L10n.text("请先应用或放弃几何草稿。")
+        }
+        return nil
+    }
+
+    var canOpenPinejayReference: Bool {
+        pinejayReferenceUnavailableReason == nil
+    }
+
+    var pinejayReferencePopoverBinding: Binding<Bool> {
+        Binding(
+            get: { pinejay.referenceFinder.isOpen },
+            set: { open in
+                if !open {
+                    pinejay.referenceFinder.close()
+                }
+            }
+        )
+    }
+
+    func openPinejayReferencePopover() {
+        guard canOpenPinejayReference, let activeRemote = model.activeRemotePhoto else { return }
+        pinejay.referenceFinder.open(for: activeRemote)
     }
 
     func openHistogram() {
