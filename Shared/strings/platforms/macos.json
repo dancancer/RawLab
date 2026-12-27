@@ -966,6 +966,10 @@
       "formats": [],
       "source": "仅大类互斥（细项可多开）"
     },
+    "仅对从松鸦打开的照片可用。": {
+      "formats": [],
+      "source": "仅对从松鸦打开的照片可用。"
+    },
     "仅已修改": {
       "formats": [],
       "source": "仅已修改"
@@ -1007,6 +1011,14 @@
     "从原图开始": {
       "formats": [],
       "source": "从原图开始"
+    },
+    "从松鸦找修过的参考": {
+      "formats": [],
+      "source": "从松鸦找修过的参考"
+    },
+    "从松鸦找修过的参考…": {
+      "formats": [],
+      "source": "从松鸦找修过的参考…"
     },
     "从松鸦选的 %@ 张": {
       "formats": [
@@ -1260,6 +1272,14 @@
     "候选效果": {
       "formats": [],
       "source": "候选效果"
+    },
+    "借用调整": {
+      "formats": [],
+      "source": "借用调整"
+    },
+    "借用调整…": {
+      "formats": [],
+      "source": "借用调整…"
     },
     "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。": {
       "formats": [],
@@ -1768,6 +1788,13 @@
       ],
       "source": "参考 · {0}"
     },
+    "参考 · %@ · %@": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "参考 · {0} · {1}"
+    },
     "参考图": {
       "formats": [],
       "source": "参考图"
@@ -1783,6 +1810,28 @@
     "参考来源、软件版本及处理条件": {
       "formats": [],
       "source": "参考来源、软件版本及处理条件"
+    },
+    "参考来源：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "参考来源：{0}"
+    },
+    "参考照片使用了本机没有的外观文件（%@），外观项无法勾选，其他调整仍可借用。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "参考照片使用了本机没有的外观文件（{0}），外观项无法勾选，其他调整仍可借用。"
+    },
+    "参考照片包含当前版本不认识的参数（%@），这些项无法勾选，其他调整仍可借用。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "参考照片包含当前版本不认识的参数（{0}），这些项无法勾选，其他调整仍可借用。"
+    },
+    "参考照片里没有本机可借用的调整项。": {
+      "formats": [],
+      "source": "参考照片里没有本机可借用的调整项。"
     },
     "参考白": {
       "formats": [],
@@ -1893,6 +1942,14 @@
     "史诗自然 · 雾气冷青": {
       "formats": [],
       "source": "史诗自然 · 雾气冷青"
+    },
+    "同一个人": {
+      "formats": [],
+      "source": "同一个人"
+    },
+    "同一次旅行": {
+      "formats": [],
+      "source": "同一次旅行"
     },
     "同名快照已存在，请使用其他名称。": {
       "formats": [],
@@ -2710,6 +2767,12 @@
       "formats": [],
       "source": "已取消下载 AI 降噪模型。"
     },
+    "已合并照片中 %@ 位人物的修图，按拍摄时间从近到远排列": {
+      "formats": [
+        "%@"
+      ],
+      "source": "已合并照片中 {0} 位人物的修图，按拍摄时间从近到远排列"
+    },
     "已同步": {
       "formats": [],
       "source": "已同步"
@@ -3003,6 +3066,12 @@
       "formats": [],
       "source": "应用到当前照片"
     },
+    "应用到当前照片：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "应用到当前照片：{0}"
+    },
     "应用并保存": {
       "formats": [],
       "source": "应用并保存"
@@ -3147,6 +3216,10 @@
       "formats": [],
       "source": "当前照片或调整记录无效，无法安全重置。"
     },
+    "当前照片暂时没有可用的参考来源": {
+      "formats": [],
+      "source": "当前照片暂时没有可用的参考来源"
+    },
     "当前照片的设置尚不可用。": {
       "formats": [],
       "source": "当前照片的设置尚不可用。"
@@ -3260,6 +3333,10 @@
     "恢复饱和度": {
       "formats": [],
       "source": "恢复饱和度"
+    },
+    "恢复默认选择": {
+      "formats": [],
+      "source": "恢复默认选择"
     },
     "成功 %@ 张 · 失败 %@ 张 · 未处理 %@ 张": {
       "formats": [
@@ -3753,6 +3830,12 @@
     "旅行": {
       "formats": [],
       "source": "旅行"
+    },
+    "旅行：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "旅行：{0}"
     },
     "旋转": {
       "formats": [],
@@ -4506,6 +4589,20 @@
       ],
       "source": "本机文件找不到或已变更 {0} 张，可稍后再试"
     },
+    "本机没有外观文件“%@”，无法借用此项": {
+      "formats": [
+        "%@"
+      ],
+      "source": "本机没有外观文件“{0}”，无法借用此项"
+    },
+    "本机版本不认识此参数，无法借用": {
+      "formats": [],
+      "source": "本机版本不认识此参数，无法借用"
+    },
+    "本机版本不认识的参数": {
+      "formats": [],
+      "source": "本机版本不认识的参数"
+    },
     "本机磁盘空间不足，无法下载原图，请先清理空间。": {
       "formats": [],
       "source": "本机磁盘空间不足，无法下载原图，请先清理空间。"
@@ -4581,6 +4678,10 @@
       "formats": [],
       "source": "松鸦已经自动修过这张，要接着往下修吗？"
     },
+    "松鸦正在准备“用一句话找图”，请稍后再试。": {
+      "formats": [],
+      "source": "松鸦正在准备“用一句话找图”，请稍后再试。"
+    },
     "松鸦登录已失效": {
       "formats": [],
       "source": "松鸦登录已失效"
@@ -4604,6 +4705,10 @@
     "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。": {
       "formats": [],
       "source": "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。"
+    },
+    "松鸦还没有分析完这张照片，请稍后再试。": {
+      "formats": [],
+      "source": "松鸦还没有分析完这张照片，请稍后再试。"
     },
     "松鸦里没找到 %@ 张": {
       "formats": [
@@ -4951,6 +5056,10 @@
       "formats": [],
       "source": "正在显影…"
     },
+    "正在查找修过的参考照片…": {
+      "formats": [],
+      "source": "正在查找修过的参考照片…"
+    },
     "正在查找本机编辑…": {
       "formats": [],
       "source": "正在查找本机编辑…"
@@ -5018,6 +5127,10 @@
     "正在识别物体…": {
       "formats": [],
       "source": "正在识别物体…"
+    },
+    "正在读取参考照片的调整…": {
+      "formats": [],
+      "source": "正在读取参考照片的调整…"
     },
     "正在读取目录…": {
       "formats": [],
@@ -5619,6 +5732,10 @@
     "画面比例": {
       "formats": [],
       "source": "画面比例"
+    },
+    "画面相似": {
+      "formats": [],
+      "source": "画面相似"
     },
     "画面锐度估算": {
       "formats": [],
@@ -6451,6 +6568,10 @@
       "formats": [],
       "source": "裁切"
     },
+    "裁切、旋转、局部调整和修补默认不勾选。": {
+      "formats": [],
+      "source": "裁切、旋转、局部调整和修补默认不勾选。"
+    },
     "裁切、旋转、翻转和拉直": {
       "formats": [],
       "source": "裁切、旋转、翻转和拉直"
@@ -6601,6 +6722,10 @@
       "formats": [],
       "source": "请先完成此照片的 AI 降噪，再预览或导出。"
     },
+    "请先应用或放弃几何草稿。": {
+      "formats": [],
+      "source": "请先应用或放弃几何草稿。"
+    },
     "请先应用或放弃未完成的输入和几何草稿。": {
       "formats": [],
       "source": "请先应用或放弃未完成的输入和几何草稿。"
@@ -6617,6 +6742,10 @@
       "formats": [],
       "source": "请先纠正无效数值"
     },
+    "请先连接松鸦图库。": {
+      "formats": [],
+      "source": "请先连接松鸦图库。"
+    },
     "请先退出其他 RawLab 实例": {
       "formats": [],
       "source": "请先退出其他 RawLab 实例"
@@ -6628,6 +6757,10 @@
     "请在左侧连接松鸦图库后浏览照片": {
       "formats": [],
       "source": "请在左侧连接松鸦图库后浏览照片"
+    },
+    "请在松鸦设置里开启“用一句话找图”。": {
+      "formats": [],
+      "source": "请在松鸦设置里开启“用一句话找图”。"
     },
     "请在照片区域内点击取样。": {
       "formats": [],
@@ -7007,6 +7140,14 @@
       "formats": [],
       "source": "还有修改未同步"
     },
+    "还没传上来": {
+      "formats": [],
+      "source": "还没传上来"
+    },
+    "还没有修过的类似照片": {
+      "formats": [],
+      "source": "还没有修过的类似照片"
+    },
     "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。": {
       "formats": [],
       "source": "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。"
@@ -7035,6 +7176,22 @@
       "formats": [],
       "source": "这台 Mac 不支持选择主体。"
     },
+    "这张参考照片修好的图还没传上来。": {
+      "formats": [],
+      "source": "这张参考照片修好的图还没传上来。"
+    },
+    "这张参考照片在松鸦上没有可借用的编辑参数。": {
+      "formats": [],
+      "source": "这张参考照片在松鸦上没有可借用的编辑参数。"
+    },
+    "这张照片不在任何旅行里。": {
+      "formats": [],
+      "source": "这张照片不在任何旅行里。"
+    },
+    "这张照片修好的图还没传到松鸦，暂时无法作为参考。": {
+      "formats": [],
+      "source": "这张照片修好的图还没传到松鸦，暂时无法作为参考。"
+    },
     "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。": {
       "formats": [],
       "source": "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。"
@@ -7042,6 +7199,10 @@
     "这张照片没有可供下载的原文件。": {
       "formats": [],
       "source": "这张照片没有可供下载的原文件。"
+    },
+    "这张照片里没有识别到人物。": {
+      "formats": [],
+      "source": "这张照片里没有识别到人物。"
     },
     "这次的边缘没有修细，可以用画笔修整。": {
       "formats": [],
@@ -8273,6 +8434,14 @@
       "ja": "このフォルダ内の写真のみが対象です。サブフォルダは含みません。",
       "zh-Hans": "仅包含此目录中的照片，不包含子目录。"
     },
+    "仅对从松鸦打开的照片可用。": {
+      "de": "Nur für aus Pinejay geöffnete Fotos verfügbar.",
+      "en": "Only available for photos opened from Pinejay.",
+      "es": "Disponible solo para fotos abiertas desde Pinejay.",
+      "fr": "Disponible uniquement pour les photos ouvertes depuis Pinejay.",
+      "ja": "Pinejay から開いた写真でのみ利用できます。",
+      "zh-Hans": "仅对从松鸦打开的照片可用。"
+    },
     "仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。": {
       "de": "Gilt nur für neue, unbearbeitete Fotos; gespeicherte Bearbeitungen und Presets bleiben unverändert.",
       "en": "Only affects new unedited photos; saved edits and presets are unchanged.",
@@ -8312,6 +8481,22 @@
       "fr": "Repartir de l'original",
       "ja": "原本から始める",
       "zh-Hans": "从原图开始"
+    },
+    "从松鸦找修过的参考": {
+      "de": "Bearbeitete Referenzen in Pinejay suchen",
+      "en": "Find Edited References in Pinejay",
+      "es": "Buscar referencias editadas en Pinejay",
+      "fr": "Chercher des références retouchées dans Pinejay",
+      "ja": "Pinejay から編集済みの参照を探す",
+      "zh-Hans": "从松鸦找修过的参考"
+    },
+    "从松鸦找修过的参考…": {
+      "de": "Bearbeitete Referenzen in Pinejay suchen…",
+      "en": "Find Edited References in Pinejay…",
+      "es": "Buscar referencias editadas en Pinejay…",
+      "fr": "Chercher des références retouchées dans Pinejay…",
+      "ja": "Pinejay から編集済みの参照を探す…",
+      "zh-Hans": "从松鸦找修过的参考…"
     },
     "从松鸦选的 {0} 张": {
       "de": "In Pinejay ausgewählt ({0})",
@@ -8440,6 +8625,22 @@
       "fr": "Redresser les lignes courbes",
       "ja": "直線の歪みを補正",
       "zh-Hans": "修正直线弯曲"
+    },
+    "借用调整": {
+      "de": "Anpassungen übernehmen",
+      "en": "Borrow Adjustments",
+      "es": "Tomar ajustes",
+      "fr": "Reprendre les réglages",
+      "ja": "調整を借りる",
+      "zh-Hans": "借用调整"
+    },
+    "借用调整…": {
+      "de": "Anpassungen übernehmen…",
+      "en": "Borrow Adjustments…",
+      "es": "Tomar ajustes…",
+      "fr": "Reprendre les réglages…",
+      "ja": "調整を借りる…",
+      "zh-Hans": "借用调整…"
     },
     "像素": {
       "de": "Pixel",
@@ -8625,6 +8826,46 @@
       "ja": "デモザイク後の線形デコンボリューションでレンズと回折のぼけを補正",
       "zh-Hans": "去马赛克后线性反卷积，补偿镜头与衍射模糊"
     },
+    "参考 · {0} · {1}": {
+      "de": "Referenz · {0} · {1}",
+      "en": "Reference · {0} · {1}",
+      "es": "Referencia · {0} · {1}",
+      "fr": "Référence · {0} · {1}",
+      "ja": "参照 · {0} · {1}",
+      "zh-Hans": "参考 · {0} · {1}"
+    },
+    "参考来源：{0}": {
+      "de": "Referenz: {0}",
+      "en": "Reference: {0}",
+      "es": "Referencia: {0}",
+      "fr": "Référence : {0}",
+      "ja": "参照元：{0}",
+      "zh-Hans": "参考来源：{0}"
+    },
+    "参考照片使用了本机没有的外观文件（{0}），外观项无法勾选，其他调整仍可借用。": {
+      "de": "Das Referenzfoto verwendet eine Look-Datei, die auf diesem Mac fehlt ({0}). Der Look kann nicht ausgewählt werden, andere Anpassungen lassen sich weiterhin übernehmen.",
+      "en": "The reference photo uses a look file not installed on this Mac ({0}). Look cannot be selected, but other adjustments can still be borrowed.",
+      "es": "La foto de referencia usa un archivo de estilo ausente en este Mac ({0}). El estilo no se puede marcar, pero los demás ajustes siguen disponibles.",
+      "fr": "La photo de référence utilise un fichier de rendu absent sur ce Mac ({0}). Le rendu ne peut pas être coché, mais les autres réglages restent disponibles.",
+      "ja": "参照写真はこの Mac にないルックファイル（{0}）を使用しています。ルックは選択できませんが、他の調整は借りられます。",
+      "zh-Hans": "参考照片使用了本机没有的外观文件（{0}），外观项无法勾选，其他调整仍可借用。"
+    },
+    "参考照片包含当前版本不认识的参数（{0}），这些项无法勾选，其他调整仍可借用。": {
+      "de": "Das Referenzfoto enthält Parameter, die diese Version nicht kennt ({0}). Diese Einträge können nicht ausgewählt werden, andere Anpassungen bleiben verfügbar.",
+      "en": "The reference photo includes parameters unrecognized by this version ({0}). Those items cannot be selected, but other adjustments can still be borrowed.",
+      "es": "La foto de referencia contiene parámetros desconocidos para esta versión ({0}). No se pueden marcar, pero los demás ajustes siguen disponibles.",
+      "fr": "La photo de référence contient des paramètres inconnus de cette version ({0}). Ils ne peuvent pas être cochés, mais les autres réglages restent disponibles.",
+      "ja": "参照写真にはこのバージョンで認識できないパラメータ（{0}）が含まれています。これらは選択できませんが、他の調整は借りられます。",
+      "zh-Hans": "参考照片包含当前版本不认识的参数（{0}），这些项无法勾选，其他调整仍可借用。"
+    },
+    "参考照片里没有本机可借用的调整项。": {
+      "de": "Dieses Referenzfoto enthält keine von dieser Version unterstützten Anpassungen.",
+      "en": "This reference photo has no adjustments supported by this version.",
+      "es": "Esta foto de referencia no tiene ajustes compatibles con esta versión.",
+      "fr": "Cette photo de référence ne contient aucun réglage pris en charge par cette version.",
+      "ja": "この参照写真にはこのバージョンで借りられる調整がありません。",
+      "zh-Hans": "参考照片里没有本机可借用的调整项。"
+    },
     "反转组件": {
       "de": "Komponente invertieren",
       "en": "Invert Component",
@@ -8664,6 +8905,22 @@
       "fr": "Prêtes à importer : {0}",
       "ja": "読み込み可能：{0} 枚",
       "zh-Hans": "可以导入 {0} 张"
+    },
+    "同一个人": {
+      "de": "Gleiche Person",
+      "en": "Same Person",
+      "es": "Misma persona",
+      "fr": "Même personne",
+      "ja": "同じ人物",
+      "zh-Hans": "同一个人"
+    },
+    "同一次旅行": {
+      "de": "Gleiche Reise",
+      "en": "Same Trip",
+      "es": "Mismo viaje",
+      "fr": "Même voyage",
+      "ja": "同じ旅行",
+      "zh-Hans": "同一次旅行"
     },
     "同步历史…": {
       "de": "Synchronisierungsverlauf…",
@@ -8993,6 +9250,14 @@
       "ja": "プロファイル一致 · 補正はオフ",
       "zh-Hans": "已匹配配置 · 校正尚未开启"
     },
+    "已合并照片中 {0} 位人物的修图，按拍摄时间从近到远排列": {
+      "de": "Bearbeitete Fotos von {0} Personen zusammengeführt, neueste zuerst",
+      "en": "Combined edited photos for {0} people, newest first",
+      "es": "Fotos editadas combinadas de {0} personas, de más reciente a más antigua",
+      "fr": "Photos retouchées de {0} personnes réunies, plus récentes d’abord",
+      "ja": "写真内の {0} 人の編集済み写真を統合し、新しい順に表示",
+      "zh-Hans": "已合并照片中 {0} 位人物的修图，按拍摄时间从近到远排列"
+    },
     "已同步": {
       "de": "Synchronisiert",
       "en": "Synced",
@@ -9113,6 +9378,14 @@
       "ja": "ジオメトリとレンズの変更を適用",
       "zh-Hans": "应用几何和镜头编辑"
     },
+    "应用到当前照片：{0}": {
+      "de": "Auf aktuelles Foto anwenden: {0}",
+      "en": "Apply to current photo: {0}",
+      "es": "Aplicar a la foto actual: {0}",
+      "fr": "Appliquer à la photo actuelle : {0}",
+      "ja": "現在の写真に適用：{0}",
+      "zh-Hans": "应用到当前照片：{0}"
+    },
     "应用建议": {
       "de": "Anwenden",
       "en": "Apply",
@@ -9177,6 +9450,14 @@
       "ja": "接続先の Pinejay のバージョンが古すぎます。Pinejay をアップデートしてから再試行してください。",
       "zh-Hans": "当前松鸦版本过旧，请先更新松鸦后再试。"
     },
+    "当前照片暂时没有可用的参考来源": {
+      "de": "Für dieses Foto sind derzeit keine Referenzquellen verfügbar",
+      "en": "No reference sources are available for this photo",
+      "es": "No hay fuentes de referencia disponibles para esta foto",
+      "fr": "Aucune source de référence n’est disponible pour cette photo",
+      "ja": "この写真で利用できる参照元はありません",
+      "zh-Hans": "当前照片暂时没有可用的参考来源"
+    },
     "当前连接的松鸦图库已切换，已停止发送旧图库的请求。": {
       "de": "Die verbundene Pinejay-Mediathek wurde gewechselt. Anfragen für die vorherige Mediathek wurden gestoppt.",
       "en": "The connected Pinejay library changed; stopped sending requests for the previous library.",
@@ -9216,6 +9497,14 @@
       "fr": "Restaurer",
       "ja": "復元",
       "zh-Hans": "恢复"
+    },
+    "恢复默认选择": {
+      "de": "Standardauswahl",
+      "en": "Restore Defaults",
+      "es": "Selección predeterminada",
+      "fr": "Sélection par défaut",
+      "ja": "初期選択に戻す",
+      "zh-Hans": "恢复默认选择"
     },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
@@ -9416,6 +9705,14 @@
       "fr": "Voyages",
       "ja": "旅行",
       "zh-Hans": "旅行"
+    },
+    "旅行：{0}": {
+      "de": "Reise: {0}",
+      "en": "Trip: {0}",
+      "es": "Viaje: {0}",
+      "fr": "Voyage : {0}",
+      "ja": "旅行：{0}",
+      "zh-Hans": "旅行：{0}"
     },
     "无 RAW 照片": {
       "de": "Keine RAW-Fotos",
@@ -9729,6 +10026,30 @@
       "ja": "ローカルファイルが見つからないか変更されています：{0} 枚。後でもう一度お試しください。",
       "zh-Hans": "本机文件找不到或已变更 {0} 张，可稍后再试"
     },
+    "本机没有外观文件“{0}”，无法借用此项": {
+      "de": "Look-Datei „{0}“ ist auf diesem Mac nicht installiert und kann nicht übernommen werden",
+      "en": "Look file “{0}” is not installed on this Mac and cannot be borrowed",
+      "es": "El archivo de estilo «{0}» no está en este Mac y no se puede aplicar",
+      "fr": "Le fichier de rendu « {0} » est absent sur ce Mac et ne peut pas être repris",
+      "ja": "ルックファイル「{0}」はこの Mac にないため借りられません",
+      "zh-Hans": "本机没有外观文件“{0}”，无法借用此项"
+    },
+    "本机版本不认识此参数，无法借用": {
+      "de": "Von dieser Version nicht erkannt; nicht übernehmbar",
+      "en": "Unrecognized by this version; cannot be borrowed",
+      "es": "No reconocido por esta versión; no se puede aplicar",
+      "fr": "Non reconnu par cette version ; impossible à reprendre",
+      "ja": "このバージョンでは認識できないため借りられません",
+      "zh-Hans": "本机版本不认识此参数，无法借用"
+    },
+    "本机版本不认识的参数": {
+      "de": "Von dieser Version nicht erkannte Parameter",
+      "en": "Parameters Unrecognized by This Version",
+      "es": "Parámetros no reconocidos por esta versión",
+      "fr": "Paramètres inconnus de cette version",
+      "ja": "このバージョンで認識できないパラメータ",
+      "zh-Hans": "本机版本不认识的参数"
+    },
     "本机磁盘空间不足，无法下载原图，请先清理空间。": {
       "de": "Nicht genügend Speicherplatz auf diesem Mac, um das Original zu laden. Bitte Speicher freigeben.",
       "en": "Not enough disk space on this Mac to download the original photo. Free up some space and try again.",
@@ -9833,6 +10154,14 @@
       "ja": "この写真は Pinejay が自動補正済みです。続きから編集しますか？",
       "zh-Hans": "松鸦已经自动修过这张，要接着往下修吗？"
     },
+    "松鸦正在准备“用一句话找图”，请稍后再试。": {
+      "de": "Pinejay bereitet die Bildsuche per Beschreibung noch vor. Bitte kurz warten.",
+      "en": "Pinejay is still preparing Search by Description. Please try again shortly.",
+      "es": "Pinejay está preparando la búsqueda por descripción. Inténtalo de nuevo en unos momentos.",
+      "fr": "Pinejay prépare encore la recherche par description. Réessayez bientôt.",
+      "ja": "Pinejay が説明で探す機能を準備中です。しばらくしてから再試行してください。",
+      "zh-Hans": "松鸦正在准备“用一句话找图”，请稍后再试。"
+    },
     "松鸦登录已失效": {
       "de": "Pinejay-Anmeldung abgelaufen",
       "en": "Pinejay Session Expired",
@@ -9880,6 +10209,14 @@
       "fr": "Redirection inter-origines ou rétrogradation HTTP bloquée pour protéger votre jeton d'accès.",
       "ja": "アクセストークン保護のため、別オリジンまたは HTTP へのダウングレードリダイレクトをブロックしました。",
       "zh-Hans": "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。"
+    },
+    "松鸦还没有分析完这张照片，请稍后再试。": {
+      "de": "Pinejay hat dieses Foto noch nicht analysiert. Bitte kurz warten.",
+      "en": "Pinejay hasn’t finished analyzing this photo yet. Please try again shortly.",
+      "es": "Pinejay aún no ha terminado de analizar esta foto. Inténtalo de nuevo más tarde.",
+      "fr": "Pinejay n’a pas encore terminé l’analyse de cette photo. Réessayez bientôt.",
+      "ja": "Pinejay がこの写真をまだ解析中です。しばらくしてから再試行してください。",
+      "zh-Hans": "松鸦还没有分析完这张照片，请稍后再试。"
     },
     "松鸦里没找到 {0} 张": {
       "de": "Nicht in Pinejay gefunden: {0}",
@@ -10025,6 +10362,14 @@
       "ja": "編集を読み込み中…",
       "zh-Hans": "正在导入编辑…"
     },
+    "正在查找修过的参考照片…": {
+      "de": "Bearbeitete Referenzfotos werden gesucht…",
+      "en": "Finding edited reference photos…",
+      "es": "Buscando fotos editadas de referencia…",
+      "fr": "Recherche de photos retouchées de référence…",
+      "ja": "編集済みの参照写真を検索中…",
+      "zh-Hans": "正在查找修过的参考照片…"
+    },
     "正在查找本机编辑…": {
       "de": "Bearbeitungen werden gesucht …",
       "en": "Finding edits on this Mac…",
@@ -10056,6 +10401,14 @@
       "fr": "Détection de l’objet…",
       "ja": "物体を検出中…",
       "zh-Hans": "正在识别物体…"
+    },
+    "正在读取参考照片的调整…": {
+      "de": "Anpassungen des Referenzfotos werden geladen…",
+      "en": "Loading reference photo adjustments…",
+      "es": "Cargando los ajustes de la foto de referencia…",
+      "fr": "Chargement des réglages de la photo de référence…",
+      "ja": "参照写真の調整を読み込み中…",
+      "zh-Hans": "正在读取参考照片的调整…"
     },
     "正在连接…": {
       "de": "Verbinde…",
@@ -10401,6 +10754,14 @@
       "ja": "調整を提案",
       "zh-Hans": "生成建议"
     },
+    "画面相似": {
+      "de": "Ähnlich",
+      "en": "Similar",
+      "es": "Similares",
+      "fr": "Similaires",
+      "ja": "似た写真",
+      "zh-Hans": "画面相似"
+    },
     "画面锐度估算": {
       "de": "Bildschärfe-Schätzung",
       "en": "Image sharpness estimate",
@@ -10601,6 +10962,14 @@
       "ja": "マスクコンポーネント",
       "zh-Hans": "蒙版组件"
     },
+    "裁切、旋转、局部调整和修补默认不勾选。": {
+      "de": "Zuschnitt, Drehung, lokale Anpassungen und Bereichsreparatur sind standardmäßig deaktiviert.",
+      "en": "Crop, rotation, local adjustments, and spot heal are unchecked by default.",
+      "es": "El recorte, la rotación, los ajustes locales y la corrección están desmarcados por defecto.",
+      "fr": "Le recadrage, la rotation, les réglages locaux et la retouche sont décochés par défaut.",
+      "ja": "切り抜き、回転、部分調整、スポット修復は初期状態では選択されません。",
+      "zh-Hans": "裁切、旋转、局部调整和修补默认不勾选。"
+    },
     "裁切下边": {
       "de": "Zuschnitt unten",
       "en": "Crop Bottom",
@@ -10641,6 +11010,14 @@
       "ja": "先に現在の一括処理を完了するか閉じてください。",
       "zh-Hans": "请先完成或关闭现有批量任务。"
     },
+    "请先应用或放弃几何草稿。": {
+      "de": "Wende den Geometrie-Entwurf zuerst an oder verwirf ihn.",
+      "en": "Apply or discard the geometry draft first.",
+      "es": "Aplica o descarta primero el borrador de geometría.",
+      "fr": "Appliquez ou abandonnez d’abord le brouillon de géométrie.",
+      "ja": "先にジオメトリの下書きを適用するか破棄してください。",
+      "zh-Hans": "请先应用或放弃几何草稿。"
+    },
     "请先纠正无效数值": {
       "de": "Ungültige Werte zuerst korrigieren",
       "en": "Correct Invalid Values First",
@@ -10649,6 +11026,14 @@
       "ja": "先に無効な数値を修正してください",
       "zh-Hans": "请先纠正无效数值"
     },
+    "请先连接松鸦图库。": {
+      "de": "Bitte zuerst mit der Pinejay-Mediathek verbinden.",
+      "en": "Connect to Pinejay Library first.",
+      "es": "Conéctate primero a la biblioteca de Pinejay.",
+      "fr": "Connectez-vous d’abord à la photothèque Pinejay.",
+      "ja": "先に Pinejay ライブラリに接続してください。",
+      "zh-Hans": "请先连接松鸦图库。"
+    },
     "请在左侧连接松鸦图库后浏览照片": {
       "de": "Verbinde dich links mit deiner Pinejay-Mediathek, um Fotos zu durchsuchen",
       "en": "Connect to your Pinejay library on the left to browse photos",
@@ -10656,6 +11041,14 @@
       "fr": "Connectez votre photothèque Pinejay à gauche pour parcourir les photos",
       "ja": "左側で Pinejay ライブラリに接続すると写真を閲覧できます",
       "zh-Hans": "请在左侧连接松鸦图库后浏览照片"
+    },
+    "请在松鸦设置里开启“用一句话找图”。": {
+      "de": "Aktiviere die Bildsuche per Beschreibung in den Pinejay-Einstellungen.",
+      "en": "Enable Search by Description in Pinejay Settings.",
+      "es": "Activa la búsqueda por descripción en los ajustes de Pinejay.",
+      "fr": "Activez la recherche par description dans les réglages de Pinejay.",
+      "ja": "Pinejay の設定で「一言で写真を探す」を有効にしてください。",
+      "zh-Hans": "请在松鸦设置里开启“用一句话找图”。"
     },
     "请在照片区域内点击取样。": {
       "de": "Bitte innerhalb des Fotobereichs klicken, um eine Probe aufzunehmen.",
@@ -10913,6 +11306,22 @@
       "ja": "未同期の編集があります",
       "zh-Hans": "还有修改未同步"
     },
+    "还没传上来": {
+      "de": "Nicht hochgeladen",
+      "en": "Not uploaded",
+      "es": "Sin subir",
+      "fr": "Non envoyé",
+      "ja": "未アップロード",
+      "zh-Hans": "还没传上来"
+    },
+    "还没有修过的类似照片": {
+      "de": "Noch keine bearbeiteten ähnlichen Fotos",
+      "en": "No edited similar photos yet",
+      "es": "Todavía no hay fotos similares editadas",
+      "fr": "Aucune photo similaire retouchée pour l’instant",
+      "ja": "編集済みの似た写真はまだありません",
+      "zh-Hans": "还没有修过的类似照片"
+    },
     "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。": {
       "de": "Dieser Ordner ist derzeit offline. Vorschaubilder sind sichtbar, aber Originaldateien können nicht zum Bearbeiten geladen werden.",
       "en": "This folder is currently offline. Thumbnails remain visible, but original files cannot be downloaded for editing.",
@@ -10961,6 +11370,38 @@
       "ja": "このMacでは被写体の選択を利用できません。",
       "zh-Hans": "这台 Mac 不支持选择主体。"
     },
+    "这张参考照片修好的图还没传上来。": {
+      "de": "Das bearbeitete Bild für dieses Referenzfoto wurde noch nicht hochgeladen.",
+      "en": "The edited image for this reference photo hasn’t been uploaded yet.",
+      "es": "La imagen editada de esta foto de referencia aún no se ha subido.",
+      "fr": "L’image retouchée de cette photo de référence n’a pas encore été envoyée.",
+      "ja": "この参照写真の編集済み画像はまだアップロードされていません。",
+      "zh-Hans": "这张参考照片修好的图还没传上来。"
+    },
+    "这张参考照片在松鸦上没有可借用的编辑参数。": {
+      "de": "Dieses Referenzfoto hat keine übernehmbaren Bearbeitungen in Pinejay.",
+      "en": "This reference photo has no borrowable edits in Pinejay.",
+      "es": "Esta foto de referencia no tiene ajustes disponibles en Pinejay.",
+      "fr": "Cette photo de référence n’a aucun réglage empruntable dans Pinejay.",
+      "ja": "この参照写真には Pinejay 上に借りられる編集パラメータがありません。",
+      "zh-Hans": "这张参考照片在松鸦上没有可借用的编辑参数。"
+    },
+    "这张照片不在任何旅行里。": {
+      "de": "Dieses Foto gehört zu keiner Reise.",
+      "en": "This photo is not part of any trip.",
+      "es": "Esta foto no forma parte de ningún viaje.",
+      "fr": "Cette photo ne fait partie d’aucun voyage.",
+      "ja": "この写真はどの旅行にも属していません。",
+      "zh-Hans": "这张照片不在任何旅行里。"
+    },
+    "这张照片修好的图还没传到松鸦，暂时无法作为参考。": {
+      "de": "Das bearbeitete Bild wurde noch nicht an Pinejay hochgeladen und kann noch nicht als Referenz dienen.",
+      "en": "The edited image hasn’t been uploaded to Pinejay yet, so it can’t be used as a reference.",
+      "es": "La imagen editada aún no se ha subido a Pinejay y no puede usarse como referencia.",
+      "fr": "L’image retouchée n’a pas encore été envoyée vers Pinejay et ne peut pas servir de référence.",
+      "ja": "編集済み画像がまだ Pinejay にアップロードされていないため参照に使えません。",
+      "zh-Hans": "这张照片修好的图还没传到松鸦，暂时无法作为参考。"
+    },
     "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。": {
       "de": "Dieses Foto wurde auf dem Datenträger geändert und von Pinejay noch nicht neu indiziert. Bitte kurz warten.",
       "en": "This photo changed on disk and Pinejay has not re-indexed it yet. Please try again shortly.",
@@ -10976,6 +11417,14 @@
       "fr": "Aucun fichier original téléchargeable n'est disponible pour cette photo.",
       "ja": "この写真にはダウンロード可能な原本ファイルがありません。",
       "zh-Hans": "这张照片没有可供下载的原文件。"
+    },
+    "这张照片里没有识别到人物。": {
+      "de": "Auf diesem Foto wurden keine Personen erkannt.",
+      "en": "No people were recognized in this photo.",
+      "es": "No se reconocieron personas en esta foto.",
+      "fr": "Aucune personne n’a été reconnue sur cette photo.",
+      "ja": "この写真では人物が認識されていません。",
+      "zh-Hans": "这张照片里没有识别到人物。"
     },
     "这次的边缘没有修细，可以用画笔修整。": {
       "de": "Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern.",
