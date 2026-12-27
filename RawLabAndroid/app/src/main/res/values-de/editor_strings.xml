@@ -617,6 +617,8 @@
     <string name="object_notice_nothing_found">"Hier ist kein klares Objekt zu erkennen. Tippen Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum."</string>
     <string name="object_notice_photo_changed">"Die Fotoeinstellungen haben sich geändert. Wählen Sie das Objekt erneut aus."</string>
     <string name="object_notice_too_many_points">"Mehr Punkte sind nicht möglich. Wählen Sie „Fertig“ und bessern Sie den Rest mit dem Pinsel nach."</string>
+    <string name="object_pan_tip">"Vergrößertes Foto verschieben: Ziehen Sie mit zwei Fingern."</string>
+    <string name="object_pan_tip_never">"Nicht mehr anzeigen"</string>
     <string name="object_select">"Objekt auswählen"</string>
     <string name="object_step_back">"Schritt zurück"</string>
     <string name="object_too_complex">"Der Umriss des Objekts ist zu komplex, die Maske überschreitet die maximale Größe."</string>

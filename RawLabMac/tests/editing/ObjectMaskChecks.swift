@@ -71,6 +71,8 @@ extension SubjectMaskChecks {
         model.selectLocalEditMode(.localMasks)
         try objectFlowChecks(model)
         try objectGestureChecks(model)
+        try middleButtonChecks(model)
+        try panTipChecks(model)
         try objectUndoChecks(model)
         try objectGeometryChecks(model)
         try objectLeavingChecks(model, photo: photo, other: other)
@@ -192,6 +194,95 @@ extension SubjectMaskChecks {
         canvas.click(CGPoint(x: 0.9, y: 0.9))
         try wait("after low memory") { !model.objectSelect.state.isFinding && core.prompts.last?.points.count == 3 }
         try check(model.objectSelect.state.selection != nil, "the tool goes on after low memory")
+        model.cancelObjectSelect()
+    }
+
+    /// 按住鼠标中键拖只移动照片，哪个工具开着都一样。
+    private static func middleButtonChecks(_ model: EditorModel) throws {
+        func middleDrag(_ canvas: Canvas, release: Bool = true) {
+            canvas.mouse(.otherMouseDown, at: brightCenter)
+            canvas.mouse(.otherMouseDragged, at: CGPoint(x: brightCenter.x + 0.1, y: brightCenter.y + 0.05))
+            if release { canvas.mouse(.otherMouseUp, at: brightCenter) }
+        }
+        func isMoved(_ canvas: Canvas) -> Bool {
+            canvas.pans.count == 1 && abs(canvas.pans[0].width - 0.1 * canvas.imageRect.width) < 1 && abs(canvas.pans[0].height - 0.05 * canvas.imageRect.height) < 1
+        }
+
+        _ = try openTool(model)
+        var canvas = Canvas(model, zoom: 3)
+        middleDrag(canvas)
+        try check(isMoved(canvas) && !model.objectSelect.state.canStepBack && model.objectSelect.drag == nil, "the middle button moves the photo and draws no box")
+        canvas = Canvas(model, zoom: 3)
+        canvas.mouse(.otherMouseDown, at: brightCenter); canvas.mouse(.otherMouseUp, at: brightCenter)
+        try check(canvas.pans.isEmpty && !model.objectSelect.state.canStepBack, "a middle click does nothing")
+        middleDrag(canvas, release: false)
+        canvas.drag(brightBox); canvas.click(brightCenter); canvas.wheel()
+        try check(isMoved(canvas) && canvas.magnified == 0 && !model.objectSelect.state.canStepBack, "the left button and the wheel do nothing while the middle button moves the photo")
+        canvas.mouse(.otherMouseUp, at: brightCenter)
+        canvas = Canvas(model, zoom: 3)
+        canvas.drag(brightBox, release: false)
+        middleDrag(canvas)
+        try check(canvas.pans.isEmpty && model.objectSelect.drag?.moved == true, "the middle button does nothing while a box is drawn")
+        canvas.mouse(.leftMouseUp, at: CGPoint(x: brightBox.maxX, y: brightBox.maxY))
+        try check(model.objectSelect.state.prompt.box.map { abs($0.maxX - brightBox.maxX) < 0.005 } == true, "and the box is finished")
+        model.cancelObjectSelect()
+
+        // 画笔一按就画，渐变的把手一按就拖，污点一按就修。
+        for (label, prepare) in [
+            ("the brush", { _ = model.createMaskLayer(kind: .brush) }),
+            ("a gradient", { _ = model.createMaskLayer(kind: .radialGradient) }),
+            ("spot healing", { model.selectLocalEditMode(.spotHeal) }),
+        ] {
+            prepare(); try saved(model)
+            let before = model.settings, canvas = Canvas(model, zoom: 3)
+            middleDrag(canvas, release: false)
+            try check(isMoved(canvas) && !model.isMaskBrushStrokeActive && !model.scheduler.interacting, "the middle button moves the photo with \(label)")
+            canvas.mouse(.otherMouseUp, at: brightCenter)
+            try saved(model)
+            try check(model.settings == before, "and changes nothing with \(label)")
+        }
+        model.selectLocalEditMode(.localMasks)
+        model.resetAllLocalMasks(); try saved(model)
+    }
+
+    private static func panTipChecks(_ model: EditorModel) throws {
+        let suite = "dev.rawlab.object-pan-tip.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func newTool(_ core: BrightObjectCore = BrightObjectCore()) {
+            model.objectSelect = ObjectSelectTool(package: { nil }, core: { _ in core }, defaults: UserDefaults(suiteName: suite)!)
+        }
+        try rendered(model)
+        let missing = BrightObjectCore()
+        missing.failure = .modelMissing
+        newTool(missing)
+        try check(!model.objectSelect.showsPanTip, "no tip before the tool opens")
+        model.selectObject()
+        try wait("missing model") { model.objectSelect.hint == .modelMissing }
+        try check(!model.objectSelect.showsPanTip, "no tip while the model is missing")
+        missing.failure = nil
+        model.changeObjectSelect { $0.modelInstalled() }
+        try check(model.objectSelect.showsPanTip, "the tip comes when the tool can be used")
+        try wait("model installed") { model.objectSelect.hint == .draw }
+        let canvas = Canvas(model)
+        canvas.click(brightCenter)
+        try wait("selection") { model.objectSelect.state.selection != nil }
+        try check(model.objectSelect.showsPanTip, "the tip stays until it is closed")
+        model.objectSelect.closePanTip()
+        canvas.click(dark)
+        try check(!model.objectSelect.showsPanTip, "Close hides it while the tool stays open")
+        model.cancelObjectSelect()
+        model.selectObject()
+        try check(model.objectSelect.showsPanTip, "it is there again the next time")
+        model.cancelObjectSelect()
+        try check(!model.objectSelect.showsPanTip, "it goes with the tool")
+        model.selectObject()
+        let before = model.settings
+        model.objectSelect.closePanTip(forever: true)
+        try check(!model.objectSelect.showsPanTip && model.settings == before && !model.dirty, "Don't Show Again leaves the photo's edits alone")
+        model.cancelObjectSelect()
+        newTool()
+        model.selectObject()
+        try check(model.objectSelect.state.isOpen && !model.objectSelect.showsPanTip, "and still holds after a restart")
         model.cancelObjectSelect()
     }
 
@@ -628,7 +719,9 @@ extension SubjectMaskChecks {
         let window: NSWindow
         let imageRect: CGRect
         var spacePan = false { didSet { show() } }
-        private(set) var panned = false
+        private(set) var pans: [CGSize] = []
+        private(set) var magnified = 0
+        var panned: Bool { !pans.isEmpty }
         private let model: EditorModel
         private let host = NSHostingView(rootView: AnyView(EmptyView()))
 
@@ -646,7 +739,8 @@ extension SubjectMaskChecks {
         private func show() {
             host.rootView = AnyView(MaskCanvasOverlay(
                 model: model, imageRect: imageRect, sourceSize: CGSize(width: 240, height: 160), geometry: model.settings.geometrySettings,
-                spacePanActive: spacePan, onPan: { [weak self] _ in self?.panned = true }, onPanEnd: {}, onMagnify: { _, _ in }, onScrollPan: { _ in }, onHover: { _ in }))
+                spacePanActive: spacePan, onPan: { [weak self] in self?.pans.append($0) }, onPanEnd: {},
+                onMagnify: { [weak self] _, _ in self?.magnified += 1 }, onScrollPan: { _ in }, onHover: { _ in }))
             host.layoutSubtreeIfNeeded()
         }
 
@@ -656,14 +750,26 @@ extension SubjectMaskChecks {
 
         func mouse(_ type: NSEvent.EventType, at point: CGPoint) { mouse(type, view: view(point)) }
 
-        private func mouse(_ type: NSEvent.EventType, view point: CGPoint) {
+        private var target: NSView {
             func find(_ view: NSView) -> NSView? { view is MacPhotoCanvasResponder ? view : view.subviews.lazy.compactMap(find).first }
-            let target = find(host)!
+            return find(host)!
+        }
+
+        func wheel() {
+            let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0)!
+            target.scrollWheel(with: NSEvent(cgEvent: event)!)
+        }
+
+        private func mouse(_ type: NSEvent.EventType, view point: CGPoint) {
+            let target = target
             let event = NSEvent.mouseEvent(with: type, location: target.convert(point, to: nil), modifierFlags: [], timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
             switch type {
             case .leftMouseDown: target.mouseDown(with: event)
             case .leftMouseDragged: target.mouseDragged(with: event)
+            case .otherMouseDown: target.otherMouseDown(with: event.withMiddleButton())
+            case .otherMouseDragged: target.otherMouseDragged(with: event.withMiddleButton())
+            case .otherMouseUp: target.otherMouseUp(with: event.withMiddleButton())
             default: target.mouseUp(with: event)
             }
         }

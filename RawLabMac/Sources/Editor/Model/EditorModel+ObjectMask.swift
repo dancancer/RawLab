@@ -23,11 +23,13 @@ final class ObjectSelectTool {
     fileprivate(set) var overlay: CGImage?
     fileprivate(set) var modelState = AIModelPackageState.unavailable
     var drag: Drag?
+    private var panTipOpen = false
 
     @ObservationIgnored fileprivate let findPackage: () -> ObjectMaskModelPackage?
     @ObservationIgnored fileprivate lazy var package = findPackage()
     @ObservationIgnored fileprivate lazy var core: ObjectMaskCore? = makeCore(package)
     @ObservationIgnored private let makeCore: (ObjectMaskModelPackage?) -> ObjectMaskCore?
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored fileprivate var runner: ObjectMaskRunner?
     @ObservationIgnored fileprivate var slowTimer: DispatchWorkItem?
     @ObservationIgnored fileprivate var overlayRequest = 0
@@ -38,7 +40,8 @@ final class ObjectSelectTool {
     init(package: @escaping () -> ObjectMaskModelPackage? = { ObjectMaskModelPackage.shared },
          core: @escaping (ObjectMaskModelPackage?) -> ObjectMaskCore? = { package in
              package.map { package in ObjectMaskSession { try package.directory() } }
-         }) {
+         }, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         findPackage = package
         makeCore = core
     }
@@ -48,6 +51,19 @@ final class ObjectSelectTool {
     var hint: ObjectSelectState.Hint? { state.hint(slow: slow) }
 
     func download() { package?.manager.startDownload() }
+
+    // MARK: 怎样移动照片的提示
+
+    static let panTipHiddenKey = "masks.selectObject.panTip.hidden"
+    /// 每次打开工具都有，关掉后这一次不再出现。模型还没装好时工具用不了，先不显示。
+    var showsPanTip: Bool { panTipOpen && state.isOpen && state.hint(slow: false) != .modelMissing }
+
+    fileprivate func resetPanTip() { panTipOpen = !defaults.bool(forKey: Self.panTipHiddenKey) }
+
+    func closePanTip(forever: Bool = false) {
+        if forever { defaults.set(true, forKey: Self.panTipHiddenKey) }
+        panTipOpen = false
+    }
 }
 
 extension ObjectMaskModelPackage {
@@ -73,6 +89,7 @@ extension EditorModel {
         endMaskBrushStroke()
         deactivateOtherCanvasProbes(keeping: .object)
         followObjectMaskModel()
+        objectSelect.resetPanTip()
         let photo = objectMaskPhoto, hasRoom = settings.localMaskSettings.hasRoomForObjectMask
         changeObjectSelect { $0.open(photo, hasRoom: hasRoom) }
     }

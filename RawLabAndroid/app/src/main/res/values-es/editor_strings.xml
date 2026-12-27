@@ -617,6 +617,8 @@
     <string name="object_notice_nothing_found">"Aquí no se distingue ningún objeto. Prueba en otro punto o arrastra un recuadro a su alrededor."</string>
     <string name="object_notice_photo_changed">"Los ajustes de la foto han cambiado. Vuelve a seleccionar el objeto."</string>
     <string name="object_notice_too_many_points">"Has llegado al máximo de puntos. Pulsa Listo y corrige el resto con el pincel."</string>
+    <string name="object_pan_tip">"Para mover la foto ampliada, arrastra con dos dedos."</string>
+    <string name="object_pan_tip_never">"No volver a mostrar"</string>
     <string name="object_select">"Seleccionar objeto"</string>
     <string name="object_step_back">"Paso atrás"</string>
     <string name="object_too_complex">"El contorno del objeto es demasiado complejo y la máscara supera el tamaño máximo."</string>
