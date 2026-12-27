@@ -97,6 +97,7 @@ actor PinejayOriginalCache {
     private var limitBytes: Int64
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
+    private var exportProtectedKeys: Set<String> = []
     private var activeReferenceKey: String?
     private var fallbackProtectedKeys: Set<String> = []
     private var inFlight: [String: InFlightDownload] = [:]
@@ -170,6 +171,20 @@ actor PinejayOriginalCache {
         if let libraryID, let fingerprint, !libraryID.isEmpty, !fingerprint.isEmpty {
             activeKeys.insert(Self.entryKey(libraryID: libraryID, fingerprint: fingerprint))
         }
+    }
+
+    func addExportProtection(libraryID: String, fingerprint: String) {
+        guard !libraryID.isEmpty, !fingerprint.isEmpty else { return }
+        exportProtectedKeys.insert(Self.entryKey(libraryID: libraryID, fingerprint: fingerprint))
+    }
+
+    func removeExportProtection(libraryID: String, fingerprint: String) {
+        guard !libraryID.isEmpty, !fingerprint.isEmpty else { return }
+        exportProtectedKeys.remove(Self.entryKey(libraryID: libraryID, fingerprint: fingerprint))
+    }
+
+    func clearExportProtection() {
+        exportProtectedKeys.removeAll()
     }
 
     func setActiveReference(libraryID: String?, cacheKey: String?) {
@@ -525,6 +540,7 @@ actor PinejayOriginalCache {
             return activeReferenceKey == key
         }
         if activeKeys.contains(key) { return true }
+        if exportProtectedKeys.contains(key) { return true }
         if fallbackProtectedKeys.contains(key) { return true }
         if inFlight[key] != nil { return true }
         return syncStore.hasPendingUpload(libraryID: entry.libraryID, fingerprint: entry.fingerprint)

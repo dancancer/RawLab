@@ -24,6 +24,7 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
     case crossOriginRejected
     case diskFull
     case unauthorized
+    case forbidden
     case libraryChanged
     case wrongPassword
     case tooManyAttempts(retryAfter: Int?)
@@ -54,6 +55,8 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
             return L10n.text("本机磁盘空间不足，无法下载原图，请先清理空间。")
         case .unauthorized:
             return L10n.text("松鸦登录已失效，请在设置或侧栏重新连接。")
+        case .forbidden:
+            return L10n.text("没有权限访问这张照片。")
         case .libraryChanged:
             return L10n.text("当前连接的松鸦图库已切换，已停止发送旧图库的请求。")
         case .wrongPassword:
@@ -229,11 +232,38 @@ struct PinejayAlbum: Decodable, Identifiable, Hashable, Sendable {
     var photos: Int
     let notFound: Int?
     let coverPhotoID: Int?
+    var isAuto: Bool = false
 
     enum CodingKeys: String, CodingKey {
-        case id, title, photos
+        case id, title, photos, filters
         case notFound = "not_found"
         case coverPhotoID = "cover_photo_id"
+    }
+
+    init(
+        id: Int,
+        title: String,
+        photos: Int,
+        notFound: Int? = nil,
+        coverPhotoID: Int? = nil,
+        isAuto: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.photos = photos
+        self.notFound = notFound
+        self.coverPhotoID = coverPhotoID
+        self.isAuto = isAuto
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        photos = try c.decode(Int.self, forKey: .photos)
+        notFound = try c.decodeIfPresent(Int.self, forKey: .notFound)
+        coverPhotoID = try c.decodeIfPresent(Int.self, forKey: .coverPhotoID)
+        isAuto = c.contains(.filters) && ((try? c.decodeNil(forKey: .filters)) == false)
     }
 }
 
@@ -282,6 +312,7 @@ struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
     let thumbURL: String?
     let previewURL: String?
     let placeName: String?
+    var isVideo: Bool = false
 
     var gridThumbURL: String? { smallURL ?? thumbURL }
 
@@ -296,7 +327,7 @@ struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, taken, width, height, adjusted, edited, starred, available, burst, description
+        case id, taken, width, height, adjusted, edited, starred, available, burst, description, video
         case hasRaw = "has_raw"
         case smallURL = "small_url"
         case thumbURL = "thumb_url"
@@ -319,7 +350,8 @@ struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
         smallURL: String? = nil,
         thumbURL: String? = nil,
         previewURL: String? = nil,
-        placeName: String? = nil
+        placeName: String? = nil,
+        isVideo: Bool = false
     ) {
         self.id = id
         self.taken = taken
@@ -336,6 +368,7 @@ struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
         self.thumbURL = thumbURL
         self.previewURL = previewURL
         self.placeName = placeName
+        self.isVideo = isVideo
     }
 
     init(from decoder: Decoder) throws {
@@ -355,6 +388,7 @@ struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
         thumbURL = try c.decodeIfPresent(String.self, forKey: .thumbURL)
         previewURL = try c.decodeIfPresent(String.self, forKey: .previewURL)
         placeName = try c.decodeIfPresent(String.self, forKey: .placeName)
+        isVideo = c.contains(.video) && ((try? c.decodeNil(forKey: .video)) == false)
     }
 }
 

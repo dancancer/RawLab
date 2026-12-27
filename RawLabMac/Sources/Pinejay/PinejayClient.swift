@@ -471,6 +471,9 @@ final class PinejayClient: @unchecked Sendable {
             if notifyUnauthorized { onUnauthorized() }
             throw PinejayAPIError.unauthorized
         }
+        if http.statusCode == 403 || code == "forbidden" {
+            throw PinejayAPIError.forbidden
+        }
         if http.statusCode == 429 || code == "too_many_attempts" {
             let headerRetry = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
             throw PinejayAPIError.tooManyAttempts(retryAfter: envelope?.error.details?.retryAfter ?? headerRetry)
