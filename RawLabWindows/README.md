@@ -38,6 +38,8 @@ Windows 使用 **float16** `rawlab-ai-denoise-v2`（`Fast` Ansel 480px + `Qualit
 
 - 缓存目录：`%LOCALAPPDATA%/RawLab/Cache/DualDn`；显卡偏好：`%LOCALAPPDATA%/RawLab/ai-gpu.json`（默认“自动（优先独显）”）；失败诊断（最近 20 份，过滤个人路径与照片内容）：`%LOCALAPPDATA%/RawLab/Diagnostics/AI`。
 
+- 选择主体和选择物体用同一个 DirectML 运行时；构建时没有带上它，这两项会显示为不支持。模型在应用里下载，不随包提供，存放在 `%LOCALAPPDATA%/RawLab/AI/SubjectMask` 与 `ObjectMask`。
+
 ### 从 Mac 远程编译
 
 通过 SSH 向配置好的 Windows x64 编译机同步当前未提交改动与共享 LUT，使用私有档案 `~/.config/rawlab/windows-verify-hosts.json`（或 `RAWLAB_WINDOWS_VERIFY_HOSTS`）：
