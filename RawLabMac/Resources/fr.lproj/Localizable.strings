@@ -1681,6 +1681,7 @@
 "这次的边缘没有修细，可以用画笔修整。" = "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.";
+"连拍 %@ / %@" = "Rafale %@ / %@";
 "连接" = "Connecter";
 "连接局域网或本机松鸦服务（支持 http:// 与 https://）。桌面版松鸦暂不支持。" = "Connectez-vous à un serveur Pinejay local ou LAN (http:// et https:// pris en charge). Pinejay Desktop n'est pas encore pris en charge.";
 "连接松鸦图库" = "Connecter à Pinejay";

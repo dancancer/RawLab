@@ -1681,6 +1681,7 @@
 "这次的边缘没有修细，可以用画笔修整。" = "The edges weren’t refined this time. You can touch them up with the brush.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "No clear object here. Try another spot, or drag a box around it.";
+"连拍 %@ / %@" = "Burst %@ / %@";
 "连接" = "Connect";
 "连接局域网或本机松鸦服务（支持 http:// 与 https://）。桌面版松鸦暂不支持。" = "Connect to a local or LAN Pinejay server (http:// and https:// supported). Pinejay Desktop is not supported yet.";
 "连接松鸦图库" = "Connect to Pinejay";

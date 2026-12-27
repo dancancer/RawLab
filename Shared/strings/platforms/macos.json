@@ -7055,6 +7055,13 @@
       "formats": [],
       "source": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
     },
+    "连拍 %@ / %@": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "连拍 {0} / {1}"
+    },
     "连接": {
       "formats": [],
       "source": "连接"
@@ -10985,6 +10992,14 @@
       "fr": "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.",
       "ja": "ここにははっきりした物体が見つかりません。別の場所をクリックするか、枠で囲んでください。",
       "zh-Hans": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
+    },
+    "连拍 {0} / {1}": {
+      "de": "Serienbild {0} / {1}",
+      "en": "Burst {0} / {1}",
+      "es": "Ráfaga {0} / {1}",
+      "fr": "Rafale {0} / {1}",
+      "ja": "連写 {0} / {1}",
+      "zh-Hans": "连拍 {0} / {1}"
     },
     "连接": {
       "de": "Verbinden",
