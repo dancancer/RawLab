@@ -3,6 +3,9 @@ import RawLabKit
 import RawLabNative
 import UIKit
 
+@_silgen_name("rawlab_test_set_free_memory")
+private func setFreeMemory(_ bytes: Int)
+
 /// 蒙版区域的显示，以及交给主体识别的那张图。识别器由测试给出。
 @MainActor
 enum ImageMaskRenderChecks {
@@ -140,6 +143,87 @@ enum ImageMaskRenderChecks {
         ViewingRenderTests.check(simulator.failure as? SubjectMaskFailure == .unsupportedDevice,
                                  "the simulator reports that subject selection is not supported: \(simulator)")
         print("PASS: iOS mask area display and subject detection input")
+    }
+
+    /// 刚释放的内存过几秒才算回来：这段时间里核心不肯解码，要等，不能报失败。
+    static func runShortOfMemory(out: URL, raw: URL) throws {
+        let plenty = 4 << 30
+        defer { setFreeMemory(0) }
+        func model(_ name: String) throws -> RawEditorViewModel {
+            let model = RawEditorViewModel(editPersistence: try EditPersistence(directory: out.appendingPathComponent("short-of-memory-\(name)")))
+            model.hasImage = true
+            model.sourceKind = .raw
+            model.sourceFile = .externallyManaged(raw)
+            model.detectSubjectOperation = { image, _ in
+                LocalMaskRaster(width: 1, height: 1, data: "eA==", source: "test/\(image.width)")!
+            }
+            return model
+        }
+        struct Answer { var error: Error?; var seconds: TimeInterval }
+        /// 两个工具各用一个模型同时要图；`back` 秒以后内存回来。
+        func ask(_ models: [RawEditorViewModel], _ settings: RawSettings, free: Int, back: TimeInterval?,
+                 request: SubjectMaskRequest = SubjectMaskRequest()) -> (object: Answer, subject: Answer) {
+            setFreeMemory(free)
+            let start = Date()
+            var object: Answer?, subject: Answer?
+            models[0].loadObjectMaskPicture(settings: settings, request: request) { result in
+                DispatchQueue.main.async { object = Answer(error: result.failure, seconds: -start.timeIntervalSinceNow) }
+            }
+            Task { @MainActor in
+                var failure: Error?
+                do { _ = try await models[1].detectSubject(settings: settings, request: request) } catch { failure = error }
+                subject = Answer(error: failure, seconds: -start.timeIntervalSinceNow)
+            }
+            if let back { DispatchQueue.main.asyncAfter(deadline: .now() + back) { setFreeMemory(plenty) } }
+            wait("both tools answer when memory is short") { object != nil && subject != nil }
+            return (object!, subject!)
+        }
+
+        func opened(_ name: String) throws -> [RawEditorViewModel] {
+            let models = [try model("object-\(name)"), try model("subject-\(name)")]
+            setFreeMemory(plenty)
+            for model in models { model.updatePreview(settings: .default) }
+            wait("the RAW photo is developed") { models.allSatisfy { !$0.previewRendering && $0.previewImage != nil } }
+            return models
+        }
+        let shown = try opened("waits")
+        let previews = shown.map(\.previewImage)
+        // 核心每像素至少要 12 字节才肯换一套设置重新解码，用解码好的 RAW 出图只要 7。
+        let picture = previews[0]!.cgImage!
+        let tooLittle = picture.width * picture.height * 10
+
+        var other = RawSettings.default
+        other.exposureMode = .sensor
+        let waited = ask(shown, other, free: tooLittle, back: 1)
+        // 紧接着上一张大照片打开时，屏幕上那一次渲染也会被拒绝。
+        let failed = [try model("object-failed"), try model("subject-failed")]
+        setFreeMemory(tooLittle)
+        for model in failed { model.updatePreview(settings: .default) }
+        wait("the core refuses to develop the photo") { failed.allSatisfy(\.previewFailed) }
+        let waitedAgain = ask(failed, .default, free: tooLittle, back: 1)
+        for answer in [waited.object, waited.subject, waitedAgain.object, waitedAgain.subject] {
+            ViewingRenderTests.check(answer.error == nil && answer.seconds >= 1 && answer.seconds < 5,
+                                     "decoding waits for the memory and starts as soon as it is back: \(waited) \(waitedAgain)")
+        }
+        ViewingRenderTests.check(zip(shown, previews).allSatisfy { $0.previewImage === $1 }, "the photo on screen stays")
+
+        let developed = ask(try opened("developed"), .default, free: tooLittle, back: 1)
+        ViewingRenderTests.check(developed.subject.error == nil && developed.subject.seconds < 0.9, "a developed RAW photo needs no waiting: \(developed)")
+        ViewingRenderTests.check(developed.object.error == nil && developed.object.seconds >= 1, "the object model gets its memory before it starts: \(developed)")
+
+        let cancelled = SubjectMaskRequest()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { cancelled.cancel() }
+        let stopped = ask(shown, other, free: tooLittle, back: nil, request: cancelled)
+        ViewingRenderTests.check(stopped.object.error is CancellationError && stopped.object.seconds < 2
+                                 && stopped.subject.error is CancellationError && stopped.subject.seconds < 2, "closing the tool ends the waiting: \(stopped)")
+
+        // 会话里没有想象中的 RAW：核心拒绝以后等满时间，再试最后一次。
+        let refused = ask([try model("object-refused"), try model("subject-refused")], .default, free: tooLittle, back: nil)
+        ViewingRenderTests.check(refused.object.error as? ObjectMaskFailure == .outOfMemory && refused.subject.error as? SubjectMaskFailure == .outOfMemory,
+                                 "the user reads that memory is short, not that it failed: \(refused)")
+        let retried = ask([try model("object-retried"), try model("subject-retried")], .default, free: tooLittle, back: 1)
+        ViewingRenderTests.check(retried.object.error == nil && retried.subject.error == nil, "a refused picture is made once memory is back: \(retried)")
+        print("PASS: Select Object and Select Subject wait for memory instead of failing")
     }
 
     private static func masked(at position: Double) -> RawSettings {

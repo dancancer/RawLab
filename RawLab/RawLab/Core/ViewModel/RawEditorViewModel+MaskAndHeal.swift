@@ -212,23 +212,37 @@ extension RawEditorViewModel {
         releaseReferenceProcessorForMemory()
 
         let isRaw = sourceKind == .raw
+        let developed = isDeveloped(for: settings)
         let processor = self.processor
         let lease = AIModelAccessTracker.shared.beginReader()
         renderQueue.async {
             defer { lease.end() }
             deliver(Result {
                 try request.checkCancellation()
-                return try sourceFile.withReadAccess { url in
-                    try processor.maskSpaceImage(
-                        url: url,
-                        isRaw: isRaw,
-                        settings: settings,
-                        longEdge: ObjectMaskSession.imageLongEdge,
-                        cancelled: { request.isCancelled }
-                    )
+                do {
+                    let picture = try sourceFile.withReadAccess { url in
+                        try processor.maskSpaceImage(
+                            url: url,
+                            isRaw: isRaw,
+                            settings: settings,
+                            longEdge: ObjectMaskSession.imageLongEdge,
+                            developed: developed,
+                            cancelled: { request.isCancelled }
+                        )
+                    }
+                    // 解码用过的内存也要过几秒才收回，模型在剩余不到这么多时不肯读照片。
+                    processor.makeRoom(for: 700 << 20, cancelled: { request.isCancelled })
+                    return picture
+                } catch SubjectMaskFailure.outOfMemory {
+                    throw ObjectMaskFailure.outOfMemory
                 }
             })
         }
+    }
+
+    /// 屏幕上的画面和识别用的图从同一份解码好的 RAW 出来。渲染失败时会话已经销毁，没有这一份。
+    private func isDeveloped(for settings: RawSettings) -> Bool {
+        !previewFailed && settings.subjectMaskInputSettings() == currentPreviewSettings.subjectMaskInputSettings()
     }
 
     func restoreObjectMaskDetailIfNeeded() {
@@ -254,6 +268,7 @@ extension RawEditorViewModel {
     func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster {
         guard hasImage, let sourceFile else { throw SubjectMaskFailure.failed }
         let isRaw = sourceKind == .raw
+        let developed = isDeveloped(for: settings)
         let processor = self.processor
         let detect = detectSubjectOperation
         return try await withCheckedThrowingContinuation { continuation in
@@ -262,7 +277,7 @@ extension RawEditorViewModel {
                     try request.checkCancellation()
                     return try sourceFile.withReadAccess {
                         try processor.maskSpaceImage(url: $0, isRaw: isRaw, settings: settings,
-                                                     longEdge: SubjectMaskDetector.imageLongEdge,
+                                                     longEdge: SubjectMaskDetector.imageLongEdge, developed: developed,
                                                      cancelled: { request.isCancelled })
                     }
                 }
