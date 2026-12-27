@@ -107,11 +107,11 @@ class RasterMaskTest {
     @Test fun usesSchema28OnlyWhenARasterComponentIsPresent() {
         fun schema(settings: EditSettings, isRaster: Boolean = false) =
             JSONObject(settings.toCanonicalRecipeJson(isRaster = isRaster)).getInt("schema_version")
-        val masked = EditSettings(localMasks = stack(component("c1", raster())))
+        val masked = EditSettings(exposureMode = 1, localMasks = stack(component("c1", raster())))
         assertEquals(28, schema(masked))
         assertEquals(28, schema(masked, isRaster = true))
         assertEquals(28, JSONObject(masked.toSdrSessionStateJson(isRaster = false)).getInt("schema_version"))
-        val hidden = EditSettings(localMasks = stack(component("c1", raster()).copy(enabled = false)))
+        val hidden = EditSettings(exposureMode = 1, localMasks = stack(component("c1", raster()).copy(enabled = false)))
         assertEquals(28, schema(hidden))
         val sharpened = masked.copy(
             processing = masked.processing.copy(version = 4),
@@ -120,7 +120,7 @@ class RasterMaskTest {
         assertEquals(28, schema(sharpened))
         assertEquals(27, schema(sharpened.copy(localMasks = LocalMaskStackSettings())))
 
-        val vector = EditSettings(localMasks = stack(LocalMaskComponent(id = "c1", kind = MaskComponentKind.BRUSH)))
+        val vector = EditSettings(exposureMode = 1, localMasks = stack(LocalMaskComponent(id = "c1", kind = MaskComponentKind.BRUSH)))
         assertEquals(22, schema(vector))
         assertFalse(StructuredSettingsCodec.encode(vector, "photo_edit").contains("raster"))
     }

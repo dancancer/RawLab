@@ -99,6 +99,12 @@ class AdjustmentSummaryTest {
                 ),
             ),
             AdjustmentPayload(
+                AdjustmentSource("raw", true, 4),
+                mapOf(
+                    AdjustmentField.EXPOSURE_MODE to AdjustmentValue.Text("preview_display"),
+                ),
+            ),
+            AdjustmentPayload(
                 AdjustmentSource("raster", false, 2),
                 mapOf(
                     AdjustmentField.LOOK to look("managed", "m1"),
