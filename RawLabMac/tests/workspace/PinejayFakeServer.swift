@@ -43,6 +43,8 @@ final class FakePinejay: @unchecked Sendable {
         var lastRenderBody = Data()
         var requests: [String] = []
         var offline = false
+        /// 读这些文件的编辑时直接回错。
+        var failingEditReads: Set<Int> = []
         var supportsRender = true
         /// 下几次上传成品图直接回这些状态码。
         var renderStatuses: [Int] = []
@@ -203,6 +205,7 @@ extension FakePinejay.Storage {
             guard let photo = Int(parts[1]).flatMap({ photos[$0] }) else { break }
             return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(photo.bytes.count)"])!, photo.bytes)
         case ("GET", "files", 3) where parts[2] == "edit":
+            if let id = Int(parts[1]), failingEditReads.contains(id) { return try fail(500, "internal", "松鸦出错了") }
             guard let photo = Int(parts[1]).flatMap({ photos[$0] }) else { break }
             var result = record(photo.fingerprint)
             result.merge(["file_id": photo.id, "photo_id": photo.id, "file_name": photo.name, "previous": NSNull(),

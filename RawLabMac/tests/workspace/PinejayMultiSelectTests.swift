@@ -298,6 +298,19 @@ enum PinejayMultiSelectTests {
                   "pRemote 必须保留松鸦上已有的 contrast=0.45 并叠加新 exposure=0.85")
         try check(abs(outboxSaved.exposure - 0.85) < 0.001 && abs(outboxSaved.saturation - 0.35) < 0.001,
                   "pOutbox 必须保留本机未上传的 saturation=0.35 并叠加新 exposure=0.85")
+
+        // 松鸦上修过、但这次读不到最新编辑的照片必须跳过，不能当成没修过继续改；其余照做，恢复后可以重试
+        let pLost = try server.addPhoto(205, name: "EditUnreadable.jpg", bytes: makeSyntheticJPEG(width: 80, height: 60, r: 150, g: 70, b: 60))
+        try server.editElsewhere(pLost, exposure: -0.6)
+        server.write { $0.failingEditReads = [pLost.id] }
+        let partial = await controller.prepareBatchPhotos([server.item(pLost), server.item(pRemote)], action: .paste, in: model)
+        try check(partial.prepared.map(\.item.id) == [pRemote.id] && partial.skipped.map(\.photoID) == [pLost.id],
+                  "读不到松鸦上最新编辑的那张应跳过，其余照做")
+        server.write { $0.failingEditReads = [] }
+        let retried = await controller.prepareBatchPhotos([server.item(pLost)], action: .paste, in: model)
+        let lostURL = try checkUnwrap(retried.prepared.first?.activePhoto.cacheURL, "恢复后重试应能备好")
+        let lostSaved = try checkUnwrap(model.editStore?.readState(for: lostURL).state?.settings, "重试后应带上松鸦已有编辑")
+        try check(abs(lostSaved.exposure - (-0.6)) < 0.001, "重试后应保留松鸦上的 exposure=-0.6")
     }
 
     // MARK: - 4. 只读/离线/视频跳过、全失败不弹面板、磁盘不足不下载、集合内只读拦写

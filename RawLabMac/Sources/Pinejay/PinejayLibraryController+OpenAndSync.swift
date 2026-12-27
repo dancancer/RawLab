@@ -204,8 +204,13 @@ extension PinejayLibraryController {
         // 原则三：先等所有在途异步落盘完成并投递通知进入 outbox，再取松鸦版本，取回后再复核队列
         _ = model.editStore?.flushPendingCommits()
         var remoteResp: PinejayFileEditResponse?
+        var fetchError: Error = PinejayAPIError.unauthorized
         if connection.isConnected && connection.libraryID == libraryID {
-            remoteResp = try? await client.fetchFileEdit(fileID: file.id, expectedLibraryID: libraryID)
+            do { remoteResp = try await client.fetchFileEdit(fileID: file.id, expectedLibraryID: libraryID) } catch { fetchError = error }
+        }
+        // 批量改时用户看不到每张的样子；读不到松鸦上最新的编辑就改，会把别处修好的盖掉，这张先跳过
+        if remoteResp == nil, !offerInteractivePrompts {
+            return (fetchError.localizedDescription, nil, false)
         }
         _ = model.editStore?.flushPendingCommits()
         let hasOutbox = syncStore.outboxEntry(libraryID: libraryID, fingerprint: fp) != nil
