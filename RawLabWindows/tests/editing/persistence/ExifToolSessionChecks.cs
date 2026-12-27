@@ -60,16 +60,53 @@ internal static class ExifToolSessionChecks
         var marker = Path.Combine(directory, "calls.log");
         try
         {
+            var probeRoot = Path.Combine(directory, "probe-base");
+            var probeFilesDir = Path.Combine(probeRoot, "ExifTool", "exiftool_files");
+            Directory.CreateDirectory(probeFilesDir);
+            ExifToolSession.RetireForTests();
+            ExifToolSession.LauncherForTests = null;
+            ExifToolSession.BaseDirectoryForTests = probeRoot;
+            try
+            {
+                var missingBoth = false;
+                try { ExifToolSession.ExecutablePath(); } catch (OutputWriteException) { missingBoth = true; }
+                Check(missingBoth, "ExecutablePath rejects missing perl.exe and exiftool.pl");
+
+                File.WriteAllText(Path.Combine(probeFilesDir, "perl.exe"), string.Empty);
+                var missingScript = false;
+                try { ExifToolSession.ExecutablePath(); } catch (OutputWriteException) { missingScript = true; }
+                Check(missingScript, "ExecutablePath rejects missing exiftool.pl");
+
+                File.Delete(Path.Combine(probeFilesDir, "perl.exe"));
+                File.WriteAllText(Path.Combine(probeFilesDir, "exiftool.pl"), string.Empty);
+                var missingPerl = false;
+                try { ExifToolSession.ExecutablePath(); } catch (OutputWriteException) { missingPerl = true; }
+                Check(missingPerl, "ExecutablePath rejects missing perl.exe");
+
+                File.WriteAllText(Path.Combine(probeFilesDir, "perl.exe"), string.Empty);
+                Check(string.Equals(ExifToolSession.ExecutablePath(), Path.Combine(probeFilesDir, "perl.exe"), StringComparison.OrdinalIgnoreCase),
+                    "ExecutablePath returns ExifTool\\exiftool_files\\perl.exe when both files exist");
+            }
+            finally
+            {
+                ExifToolSession.BaseDirectoryForTests = null;
+            }
+
             List<string>? captured = null;
+            string? capturedFileName = null;
+            string? capturedWorkingDirectory = null;
             var failNextStartup = false;
             Process Launch(ProcessStartInfo start)
             {
                 captured = start.ArgumentList.ToList();
+                capturedFileName = start.FileName;
+                capturedWorkingDirectory = start.WorkingDirectory;
                 var sessionMode = start.ArgumentList.Contains("-stay_open");
                 if (sessionMode && failNextStartup) throw new IOException("stub refuses session start");
                 var stubStart = RawLab.Windows.Tests.IsolatedChildRunner.CreateStartInfo(
                     sessionMode ? ["--exif-stub", marker, "-stay_open"] : ["--exif-stub", marker]);
                 start.FileName = stubStart.FileName;
+                start.WorkingDirectory = stubStart.WorkingDirectory;
                 start.ArgumentList.Clear();
                 foreach (var arg in stubStart.ArgumentList) start.ArgumentList.Add(arg);
                 var spawned = new Process { StartInfo = start };
@@ -80,15 +117,26 @@ internal static class ExifToolSessionChecks
             ExifToolSession.LauncherForTests = Launch;
             try
             {
+                var expectedFilesDir = Path.Combine(AppContext.BaseDirectory, "ExifTool", "exiftool_files");
+                var expectedPerl = Path.Combine(expectedFilesDir, "perl.exe");
+
                 failNextStartup = true;
                 Check(ExifToolSession.Run(["-fake-out"]).Trim() == "OUTLINE",
                     "Session startup failure falls back to a single ExifTool call");
+                Check(string.Equals(capturedFileName, expectedPerl, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(capturedWorkingDirectory, expectedFilesDir, StringComparison.OrdinalIgnoreCase) &&
+                    captured != null && captured.Count > 0 && captured[0] == "exiftool.pl",
+                    "Single-shot fallback launches perl.exe with relative exiftool.pl in exiftool_files");
                 Check(File.ReadAllText(marker).Contains("ONESHOT"),
                     "Fallback actually executed one ExifTool process");
                 failNextStartup = false;
 
                 Check(ExifToolSession.Run(["-fake-out"]) == "OUTLINE", "Session command returns its stdout before the ready marker");
                 var startArgs = captured;
+                Check(string.Equals(capturedFileName, expectedPerl, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(capturedWorkingDirectory, expectedFilesDir, StringComparison.OrdinalIgnoreCase) &&
+                    startArgs != null && startArgs.Count > 0 && startArgs[0] == "exiftool.pl",
+                    "stay_open session launches perl.exe with relative exiftool.pl in exiftool_files");
                 Check(ExifToolSession.Run(["-plain"]) == string.Empty, "Silent command returns empty result");
                 Check(startArgs != null && startArgs.Contains("-config") && startArgs.Contains("") &&
                     startArgs.Contains("-stay_open") && startArgs.Contains("True") &&

@@ -50,22 +50,49 @@ struct IpcCallResult {
     Json errorData = nullptr;
 };
 
+#if defined(_WIN32)
+inline std::string readEnvUtf8(const wchar_t* name) {
+    const wchar_t* wide = _wgetenv(name);
+    if (!wide || !*wide) return {};
+    const int size = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (size <= 1) return {};
+    std::string out(static_cast<size_t>(size - 1), '\0');
+    if (::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, out.data(), size, nullptr, nullptr) <= 1) {
+        return {};
+    }
+    return out;
+}
+#endif
+
 inline std::string expandUserHome(const std::string& raw) {
     if (raw.empty() || raw[0] != '~') return raw;
     if (raw.size() > 1 && raw[1] != '/' && raw[1] != '\\') return raw;
 #if defined(_WIN32)
-    const char* home = std::getenv("USERPROFILE");
+    const std::string home = readEnvUtf8(L"USERPROFILE");
+    if (home.empty()) return raw;
+    return home + raw.substr(1);
 #else
     const char* home = std::getenv("HOME");
-#endif
     if (!home || !*home) return raw;
     return std::string(home) + raw.substr(1);
+#endif
 }
 
 inline std::filesystem::path defaultIpcDir(const std::string& overrideDir = "") {
     if (!overrideDir.empty()) {
         return std::filesystem::u8path(expandUserHome(overrideDir));
     }
+#if defined(_WIN32)
+    if (const std::string envDir = readEnvUtf8(L"RAWLAB_AGENT_IPC_DIR"); !envDir.empty()) {
+        return std::filesystem::u8path(expandUserHome(envDir));
+    }
+    if (const std::string localApp = readEnvUtf8(L"LOCALAPPDATA"); !localApp.empty()) {
+        return std::filesystem::u8path(localApp) / "RawLab" / "Agent";
+    }
+    const std::string profile = readEnvUtf8(L"USERPROFILE");
+    const std::filesystem::path base = !profile.empty() ? std::filesystem::u8path(profile) : std::filesystem::path();
+    return base / "AppData" / "Local" / "RawLab" / "Agent";
+#else
     if (const char* envDir = std::getenv("RAWLAB_AGENT_IPC_DIR"); envDir && *envDir) {
         return std::filesystem::u8path(expandUserHome(envDir));
     }
@@ -73,14 +100,6 @@ inline std::filesystem::path defaultIpcDir(const std::string& overrideDir = "") 
     const char* home = std::getenv("HOME");
     const std::filesystem::path base = home && *home ? std::filesystem::u8path(home) : std::filesystem::path();
     return base / "Library" / "Application Support" / "RawLab" / "Agent";
-#elif defined(_WIN32)
-    const char* localApp = std::getenv("LOCALAPPDATA");
-    if (localApp && *localApp) {
-        return std::filesystem::u8path(localApp) / "RawLab" / "Agent";
-    }
-    const char* profile = std::getenv("USERPROFILE");
-    const std::filesystem::path base = profile && *profile ? std::filesystem::u8path(profile) : std::filesystem::path();
-    return base / "AppData" / "Local" / "RawLab" / "Agent";
 #else
     if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
         return std::filesystem::u8path(xdg) / "RawLab" / "Agent";
@@ -88,6 +107,7 @@ inline std::filesystem::path defaultIpcDir(const std::string& overrideDir = "") 
     const char* home = std::getenv("HOME");
     const std::filesystem::path base = home && *home ? std::filesystem::u8path(home) : std::filesystem::path();
     return base / ".local" / "share" / "RawLab" / "Agent";
+#endif
 #endif
 }
 
