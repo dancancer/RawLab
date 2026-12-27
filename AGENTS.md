@@ -17,6 +17,7 @@ Cross-platform RAW/photo editor (`lutools` C++17, `Shared/RawLabKit`, `RawLab`, 
 ## Invariants
 
 - Minimal sufficient change; reuse `lutools` / `Shared/` first; anchor fixes with revert-to-red tests (no private-literal assertions or silent skips).
+- **No heavy patches for rare cases**: a rare edge case gets one overall fallback at a single place (undo, automatic snapshot, CPU fallback, clear message with Retry), never a patch per case and per platform. Before repairing, name how often users meet it and what already catches it. Reviews list such findings as follow-ups; they do not hold a branch back unless ordinary use loses edits, crashes, or cannot open or export.
 - **Single source of math**: geometry transforms, color/WB/curve math, region sampling, image analysis, and per-pixel overlays live in `lutools` only.
 - **Persistence**: cross-process `edits.json` / `presets.json` updates use read-modify-merge preserving unknown/orthogonal fields via native locks (`lutools/src/domain/store/edit_store_sqlite.cpp` / shared client locks).
 - **Rendering**: GPU `Auto` keeps CPU fallback; `Force` fails cleanly; AI denoise runs on hardware GPU only (Core ML / DirectML, no CPU fallback). See [color-contract.md](lutools/docs/color-contract.md).
