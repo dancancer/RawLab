@@ -30,6 +30,7 @@ struct IOSLocalMasksWorkspaceView: View {
     @Binding var rangeEyedropperActive: Bool
     var rangeSampleNotice: String?
     let subjectMask: IOSSubjectMaskInput
+    var objectSelect = IOSObjectSelectInput(supported: false, available: false, notice: nil, select: {})
     let onEditingChanged: (Bool) -> Void
     let onAddLayer: (LocalMaskComponentKind) -> Void
     let onAddComponent: (LocalMaskComponentKind, LocalMaskBooleanOp) -> Void
@@ -65,6 +66,7 @@ struct IOSLocalMasksWorkspaceView: View {
         VStack(alignment: .leading, spacing: 8) {
             layerStripSection
             IOSSubjectMaskStatus(input: subjectMask)
+            IOSObjectSelectStatus(input: objectSelect)
 
             if let layer = activeLayer {
                 layerHeaderControls(layer)
@@ -117,6 +119,7 @@ struct IOSLocalMasksWorkspaceView: View {
                 .accessibilityIdentifier("localMask.addLayer")
 
                 IOSSubjectMaskButton(input: subjectMask)
+                IOSObjectSelectButton(input: objectSelect)
 
                 ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
                     let isSelected = layer.id == activeLayer?.id

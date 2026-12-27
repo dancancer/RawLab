@@ -143,6 +143,7 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "The downloaded model file size did not match. Temporary files were removed; please retry.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "The downloaded model file failed verification. Temporary files were removed; please retry.";
 "下载超时，请检查网络后重试。" = "The download timed out. Check your connection and try again.";
+"不再提醒" = "Don’t Show Again";
 "不可读外观" = "Unreadable looks";
 "不支持此 HDR 格式或颜色描述。" = "This HDR format or color description is not supported.";
 "不支持此处理版本，原有记录未被覆盖。" = "This processing version is not supported. Saved edits have not been overwritten.";
@@ -278,6 +279,7 @@
 "关于 RawLab" = "About RawLab";
 "关闭" = "Close";
 "关闭对比" = "Turn off comparison";
+"关闭提示" = "Dismiss";
 "关闭观察层" = "Overlay Off";
 "其他" = "Other";
 "兼容导入" = "Compatibility import";
@@ -732,6 +734,7 @@
 "改用中性外观" = "Switch to Neutral Look";
 "改用内嵌矩阵" = "Use Embedded Matrix";
 "放大 · 点按还原" = "Zoomed · Tap to fit";
+"放大后想移动照片：用两根手指拖动。" = "To move the photo while zoomed in, drag with two fingers.";
 "放大预览" = "Zoom preview";
 "放弃任务" = "Discard Task";
 "放弃修改" = "Discard Changes";

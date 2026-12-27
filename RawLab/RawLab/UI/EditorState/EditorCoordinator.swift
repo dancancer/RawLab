@@ -293,6 +293,7 @@ final class EditorCoordinator {
         var maskRangeEyedropperActive = false
         var maskRangeSampleNotice: String? = nil
         var subjectMaskState = SubjectMaskState.idle
+        var objectSelect = ObjectSelectTool()
         var selectedSpotHealID: String? = nil
         var spotHealMode: SpotHealMode = .heal
         var spotHealSourceMode: SpotHealSourceMode = .auto
@@ -474,7 +475,7 @@ final class EditorCoordinator {
 
     var settings: RawSettings {
         get { settingsState.settings }
-        set { settingsState.settings = newValue }
+        set { settingsState.settings = newValue; updateObjectSelectPhoto() }
     }
     var settingsRevision: UUID {
         get { settingsState.settingsRevision }
@@ -490,10 +491,7 @@ final class EditorCoordinator {
     }
     var workspaceDraftID: UUID {
         get { toolState.workspaceDraftID }
-        set {
-            toolState.workspaceDraftID = newValue
-            cancelSubjectMask()
-        }
+        set { toolState.workspaceDraftID = newValue; cancelSubjectMask(); closeObjectSelect() }
     }
     var lookSearchExpanded: Bool {
         get { settingsState.lookSearchExpanded }
@@ -1056,8 +1054,7 @@ final class EditorCoordinator {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.clearFocusPointCache()
-                self?.clearExportSizeEstimate()
+                self?.clearFocusPointCache(); self?.clearExportSizeEstimate(); self?.handleObjectSelectMemoryWarning()
             }
         }
 #endif

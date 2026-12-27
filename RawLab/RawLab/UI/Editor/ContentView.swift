@@ -170,7 +170,7 @@ struct ContentView: View {
                     }
             }
             .background(EditorToolBackGesture(
-                enabled: toolWorkspaceOpen && !editorBusy && !draftExitPresented && adjustmentSheet == nil && !photoViewing.previewOnly,
+                enabled: toolWorkspaceOpen && !coordinator.objectSelect.state.isOpen && !editorBusy && !draftExitPresented && adjustmentSheet == nil && !photoViewing.previewOnly,
                 onBack: requestToolWorkspaceExit))
             .safeAreaInset(edge: .top) {
                 if let batchModel, !showingBatchExport {
@@ -822,7 +822,7 @@ struct IOSSettingsView: View {
                 }
 
                 IOSCaptureSharpeningSettingsSection()
-
+                IOSObjectMaskSettingsSection()
                 Section(L10n.text("隐私与诊断")) {
                     Toggle(
                         L10n.text("允许使用统计"),

@@ -97,6 +97,11 @@
       "kind": "local_targeted",
       "note": "Local targeted Apple test harness."
     },
+    "RawLab/tests/ui/object-select-controls.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted iOS Select Object panel harness (creates its own simulator)."
+    },
     "RawLab/tests/workspace/photo-entry.sh": {
       "platform": "ios",
       "kind": "local_targeted",

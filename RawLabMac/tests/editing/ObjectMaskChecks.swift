@@ -67,6 +67,12 @@ extension SubjectMaskChecks {
     private static let dark = CGPoint(x: 180.0 / 240, y: 120.0 / 160)
 
     static func objectChecks(_ model: EditorModel, photo: URL, other: URL, raw: URL) throws {
+        if let sharedPkg = ObjectMaskModelPackage.shared {
+            try assert(sharedPkg.manager.store.excludeFromBackup, "ObjectMaskModelPackage.shared must exclude storage from backup")
+            try assert(sharedPkg.manager.store.resumePartialDownloads, "ObjectMaskModelPackage.shared must enable partial download resume")
+            try assert(sharedPkg.manager.hasPostInstallWarmup, "ObjectMaskModelPackage.shared must wire post-install warmup")
+            try assert(sharedPkg.manager.store.storageRoot.path.hasSuffix("RawLab/AI/ObjectMask"), "ObjectMaskModelPackage.shared must store under RawLab/AI/ObjectMask")
+        }
         model.open(photo); try rendered(model)
         model.selectLocalEditMode(.localMasks)
         try objectFlowChecks(model)

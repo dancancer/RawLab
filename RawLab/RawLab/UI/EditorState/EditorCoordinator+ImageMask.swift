@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import RawLabKit
 
@@ -5,7 +6,30 @@ import RawLabKit
 @MainActor
 protocol EditorImageMaskSource: AnyObject {
     var sourceIsHDR: Bool { get }
+    var objectMaskPackage: ObjectMaskModelPackage? { get }
     func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster
+    func makeObjectMaskCore(package: ObjectMaskModelPackage?) -> ObjectMaskCore?
+    func loadObjectMaskPicture(
+        settings: RawSettings,
+        request: SubjectMaskRequest,
+        deliver: @escaping (Result<CGImage, Error>) -> Void
+    )
+    func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool)
+    func restoreObjectMaskDetailIfNeeded()
+}
+
+extension EditorImageMaskSource {
+    var objectMaskPackage: ObjectMaskModelPackage? { nil }
+    func makeObjectMaskCore(package: ObjectMaskModelPackage?) -> ObjectMaskCore? { nil }
+    func loadObjectMaskPicture(
+        settings: RawSettings,
+        request: SubjectMaskRequest,
+        deliver: @escaping (Result<CGImage, Error>) -> Void
+    ) {
+        deliver(.failure(ObjectMaskFailure.unsupported))
+    }
+    func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {}
+    func restoreObjectMaskDetailIfNeeded() {}
 }
 
 extension EditorCoordinator {
@@ -25,8 +49,38 @@ extension EditorCoordinator {
     }
 
     var canSelectSubject: Bool {
-        localMaskToolActive && !isSelectingSubject && backend?.hasImage == true
+        localMaskToolActive && !isSelectingSubject && !objectSelect.state.isOpen && backend?.hasImage == true
             && workingSettings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers
+    }
+
+    var canWriteDetectedMask: Bool {
+        localMaskToolActive && !isAdjustingSlider && toolState.maskCanvasSession == nil
+            && !objectSelect.fingerDown && objectSelect.drag == nil
+    }
+
+    /// 写入识别出的图像蒙版（C7：先清理临时工具态并选中新图层，最后更新 `workingSettings`，避免闪现旧图层区域）。
+    func writeDetectedMask(
+        _ raster: LocalMaskRaster,
+        mark: SubjectMaskLensMark,
+        name: String,
+        beforeWrite: () -> Void = {}
+    ) -> Bool {
+        var next = workingSettings
+        let marked = raster.marked(mark)
+        guard next.localMaskSettings.layers.count < LocalMaskLimits.maxLayers,
+              next.localMaskSettings.hasRasterBudget(for: marked) else {
+            return false
+        }
+        let component = LocalMaskComponent(id: "comp-\(UUID().uuidString.prefix(12))", payload: .raster(marked))
+        let layer = LocalMaskLayer(id: "mask-\(UUID().uuidString.prefix(12))", name: name, components: [component])
+        next.localMaskSettings.layers.append(layer)
+        beforeWrite()
+        selectedMaskLayerID = layer.id
+        selectedMaskComponentID = component.id
+        maskRangeEyedropperActive = false
+        maskRangeSampleNotice = nil
+        workingSettings = next
+        return true
     }
 
     func selectSubject() {
@@ -62,7 +116,7 @@ extension EditorCoordinator {
             guard case .running(let current) = toolState.subjectMaskState, current === request else { return false }
             return backend?.sourceRevision == source && !settings.isHDREditing
         }
-        while isCurrent(), case .success = result, !localMaskToolActive || isAdjustingSlider {
+        while isCurrent(), case .success = result, !canWriteDetectedMask {
             // 正在涂抹、拖动滑块或弹着对话框时先不写入，否则会和那次调整合成一步撤销。
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -70,7 +124,7 @@ extension EditorCoordinator {
             if case .running(let current) = toolState.subjectMaskState, current === request { toolState.subjectMaskState = .idle }
             return
         }
-        var next = workingSettings
+        let next = workingSettings
         let mark = subjectMaskLensMark(of: snapshot)
         guard subjectMaskLensMark(of: next) == mark, next.x3fMode == snapshot.x3fMode else {
             toolState.subjectMaskState = .failed(.outdated)
@@ -78,28 +132,20 @@ extension EditorCoordinator {
         }
         let raster: LocalMaskRaster
         switch result {
-        case .success(let value): raster = value.marked(mark)
+        case .success(let value): raster = value
         case .failure(let error):
             toolState.subjectMaskState = .failed(error as? SubjectMaskFailure ?? .failed)
             return
         }
-        guard next.localMaskSettings.layers.count < LocalMaskLimits.maxLayers,
-              next.localMaskSettings.hasRasterBudget(for: raster) else {
-            toolState.subjectMaskState = .failed(.stackFull)
-            return
+        let written = writeDetectedMask(raster, mark: mark, name: L10n.text("主体")) {
+            toolState.subjectMaskState = .idle
         }
-        let component = LocalMaskComponent(id: "comp-\(UUID().uuidString.prefix(12))", payload: .raster(raster))
-        let layer = LocalMaskLayer(id: "mask-\(UUID().uuidString.prefix(12))", name: L10n.text("主体"), components: [component])
-        next.localMaskSettings.layers.append(layer)
-        toolState.subjectMaskState = .idle
-        workingSettings = next
-        selectedMaskLayerID = layer.id
-        selectedMaskComponentID = component.id
-        maskRangeEyedropperActive = false
-        maskRangeSampleNotice = nil
+        if !written {
+            toolState.subjectMaskState = .failed(.stackFull)
+        }
     }
 
-    private func subjectMaskLensMark(of settings: RawSettings) -> SubjectMaskLensMark {
+    func subjectMaskLensMark(of settings: RawSettings) -> SubjectMaskLensMark {
         let normalX3f = backend?.isX3fSource == true && settings.x3fMode == .normal
         // HDR 图片按 SDR 编辑时没有带上镜头信息，畸变校正不起作用。
         let hdrPicture = backend?.isRasterSource == true && backend?.sourceIsHDR == true

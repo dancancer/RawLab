@@ -31,6 +31,7 @@ extension EditorCoordinator {
             } else {
                 settings = newValue
             }
+            updateObjectSelectPhoto()
         }
     }
 
@@ -168,6 +169,7 @@ extension EditorCoordinator {
 
     func normalizeHDRNavigation(isHDREditing: Bool) {
         if isHDREditing {
+            leaveObjectSelect()
             if localGroupSelected {
                 localGroupSelected = false
                 selectedGroup = .light

@@ -66,18 +66,6 @@ final class ObjectSelectTool {
     }
 }
 
-extension ObjectMaskModelPackage {
-    static let shared: ObjectMaskModelPackage? = ObjectMaskSession.catalogKey.map { key in
-        let root = AIModelPackageStore.defaultStorageRoot.deletingLastPathComponent().appendingPathComponent("ObjectMask", isDirectory: true)
-        let store = AIModelPackageStore(
-            storageRoot: root,
-            descriptor: AIModelCatalog.bundledDescriptor(platform: key),
-            resumePartialDownloads: true
-        )
-        return ObjectMaskModelPackage(manager: AIModelPackageManager(store: store, isRuntimeSupported: { true }))
-    }
-}
-
 extension EditorModel {
     var canSelectObject: Bool {
         canAddDetectedMask && !isSelectingSubject && !objectSelect.state.isOpen && objectSelect.isSupported

@@ -172,8 +172,12 @@ extension PhotoCanvasView {
               divider.isHidden || !divider.frame.contains(point) else { return false }
         let imageRect = result.imageView.convert(result.imageView.bounds, to: self)
         guard imageRect.width > 0, imageRect.height > 0 else { return false }
-        let hitZone = result.visiblePhotoRect(in: self).insetBy(dx: -28, dy: -28)
-        guard hitZone.contains(point) else { return false }
+        if maskToolInput.coversCanvas {
+            if state.enabled, state.preferredMode == .wipe || !result.frame.contains(point) { return false }
+        } else {
+            let hitZone = result.visiblePhotoRect(in: self).insetBy(dx: -28, dy: -28)
+            guard hitZone.contains(point) else { return false }
+        }
         return maskToolInput.canAcceptPoint(point, imageRect)
     }
     func cancelMaskToolInput() {
@@ -185,7 +189,7 @@ extension PhotoCanvasView {
         }
     }
     @objc func maskToolGestured(_ recognizer: PhotoMaskToolRecognizer) {
-        handleMaskToolState(recognizer.state)
+        handleMaskToolState(recognizer.state == .possible ? recognizer.lastAppliedState : recognizer.state)
     }
 
     func handleMaskToolState(_ resolvedState: UIGestureRecognizer.State) {
@@ -212,7 +216,11 @@ extension PhotoCanvasView {
                 let beginNorm = MaskCanvasGeometry.viewPointToOutputNorm(beginPoint, imageRect: imageRect) ?? outNorm
                 maskToolInput.begin(beginPoint, beginNorm, imageRect)
             }
-            maskToolInput.end(maskToolRecognizer.point, outNorm, imageRect)
+            if let endWithMovement = maskToolInput.endWithMovement {
+                endWithMovement(maskToolRecognizer.point, outNorm, imageRect, maskToolRecognizer.didMovePastSlop)
+            } else {
+                maskToolInput.end(maskToolRecognizer.point, outNorm, imageRect)
+            }
         case .cancelled, .failed:
             _ = maskToolRecognizer.consumePendingBeginPoint()
             maskToolInput.cancel()
