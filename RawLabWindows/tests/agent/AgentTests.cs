@@ -1142,6 +1142,84 @@ public sealed class AgentTests
         }
     }
 
+    private sealed class FilmCatalogReplayEnvironment : IDarkroomEnvironmentAdapter
+    {
+        private readonly IReadOnlyList<FilmEntry> films;
+        private readonly AgentScopesMetrics scopes = new(
+            100, 100, 0.45, 0.1, 0.45, 0.9, 0.8, 0, 0, 0, 0, 20, 40, 1, 1, "balanced",
+            [10, 20, 40, 20, 10], new AgentSkinAnchorMetrics(false, 0, 0, true), [], 5, 20, 50, 20, 5);
+        public List<string?> RenderedFilmIds { get; } = [];
+        public List<string?> RenderedRecipes { get; } = [];
+
+        public FilmCatalogReplayEnvironment(IReadOnlyList<FilmEntry> films) => this.films = films;
+        public Adjustments CaptureCurrentSettings() => new();
+        public string? CaptureCurrentFilmId() => null;
+        IReadOnlyList<FilmEntry>? IDarkroomEnvironmentAdapter.CaptureAvailableFilms() => films;
+
+        public Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
+            Adjustments candidateSettings,
+            string? candidateFilmId,
+            IReadOnlyList<AgentRegionAnchor> anchors,
+            CancellationToken cancellationToken)
+        {
+            RenderedFilmIds.Add(candidateFilmId);
+            RenderedRecipes.Add(candidateSettings.MasterRecipeID);
+            return Task.FromResult((new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, scopes));
+        }
+
+        public Task<bool> CommitSettingsAsync(
+            Adjustments targetSettings,
+            string? targetFilmId,
+            IReadOnlyDictionary<string, object?> netDiffChanges,
+            string summaryLabel,
+            CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public async Task DarkroomAgentOrchestrator_ResolvesCatalogFilmPathsAndMasterRecipesAndIgnoresUnknownLooksDuringLoop()
+    {
+        var dir = CreateTempDir("rawlab-agent-film-catalog");
+        try
+        {
+            var cubePath = Path.Combine(dir, "classic-film.cube");
+            File.WriteAllText(cubePath, "TITLE \"Classic\"\n");
+            var env = new FilmCatalogReplayEnvironment([new FilmEntry("Classic Film", cubePath, null)]);
+            var vlm = new MockScriptedVlmClient([
+                new AgentVlmPlannerResponse(
+                    "Apply catalog film by name",
+                    new Dictionary<string, object?> { ["looks.reference"] = "Classic Film" },
+                    Mode: "diff",
+                    Done: false),
+                new AgentVlmPlannerResponse(
+                    "Attempt unknown look name",
+                    new Dictionary<string, object?> { ["looks.reference"] = "nonexistent_hallucinated_look" },
+                    Mode: "diff",
+                    Done: true)
+            ]);
+            var orchestrator = new DarkroomAgentOrchestrator(vlm, env);
+            var cfg = new AgentVlmProviderConfig
+            {
+                ProviderKind = AgentVlmProviderKind.OfflineLocal,
+                EndpointUrl = "http://127.0.0.1:11434/v1/chat/completions",
+                ModelName = "catalog-mock",
+                OfflineOnly = true
+            };
+
+            var result = await orchestrator.RunAsync("Film look", cfg, apiKey: null, zeroWritePreview: true);
+            Assert.True(result.Succeeded);
+            Assert.Equal(3, env.RenderedFilmIds.Count);
+            Assert.Null(env.RenderedFilmIds[0]);
+            Assert.Equal(cubePath, env.RenderedFilmIds[1]);
+            Assert.Equal(cubePath, env.RenderedFilmIds[2]);
+            Assert.Equal(cubePath, result.FinalFilmId);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     private sealed class FakeRpcHandler : IAgentWindowRpcHandler
     {
         private readonly AgentSessionController controller;

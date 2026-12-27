@@ -95,7 +95,8 @@ public sealed class BatchSelectionSession
     public IReadOnlyList<CollectionPhoto> SynchronizationTargets(string sourceID)=>SelectedPhotos.Where(photo=>photo.ID!=sourceID).ToArray();
     public string CanonicalPath(string path)
     {
-        var key=CollectionPhoto.Key(OriginalIdentity.Read(path));return photos.FirstOrDefault(photo=>photo.ID==key)?.Path ?? path;
+        var key = CollectionPhoto.Key(OriginalIdentity.Read(path));
+        return photos.FirstOrDefault(photo => photo.ID == key && File.Exists(photo.Path))?.Path ?? path;
     }
     public void RefreshFailures()
     {

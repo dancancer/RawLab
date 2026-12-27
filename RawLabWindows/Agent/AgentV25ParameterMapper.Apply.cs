@@ -316,14 +316,17 @@ public static partial class AgentV25ParameterMapper
             }
         }
 
-        if (string.IsNullOrWhiteSpace(id))
+        if (string.IsNullOrWhiteSpace(id) ||
+            string.Equals(kind, "neutral", StringComparison.OrdinalIgnoreCase))
         {
             filmId = null;
             settings.ClearMasterRecipeReferenceOnly();
             return;
         }
 
-        if (string.Equals(kind, "master_recipe", StringComparison.OrdinalIgnoreCase) &&
+        if ((string.Equals(kind, "master_recipe", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(kind, "recipe", StringComparison.OrdinalIgnoreCase) ||
+             kind == null) &&
             MasterRecipe.Find(id) is { } recipe)
         {
             settings.ApplyMasterRecipe(recipe);
@@ -331,18 +334,29 @@ public static partial class AgentV25ParameterMapper
             return;
         }
 
-        settings.ClearMasterRecipeReferenceOnly();
         if (films != null)
         {
             var matched = films.FirstOrDefault(f =>
                 string.Equals(f.Name, id, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(f.Path, id, StringComparison.OrdinalIgnoreCase));
-            filmId = matched?.Path ?? id;
+                string.Equals(f.Path, id, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(f.Path) && string.Equals(Path.GetFileNameWithoutExtension(f.Path), id, StringComparison.OrdinalIgnoreCase)));
+            if (matched != null)
+            {
+                settings.ClearMasterRecipeReferenceOnly();
+                filmId = matched.Path;
+                return;
+            }
+            if (File.Exists(id))
+            {
+                settings.ClearMasterRecipeReferenceOnly();
+                filmId = Path.GetFullPath(id);
+                return;
+            }
+            return;
         }
-        else
-        {
-            filmId = id;
-        }
+
+        settings.ClearMasterRecipeReferenceOnly();
+        filmId = id;
     }
 
     private static void CopyCoreState(Adjustments source, Adjustments target)
