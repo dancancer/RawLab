@@ -440,7 +440,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 sourceKind: AgentSessionSourceKind.Assistant,
                 sourceNote: "Darkroom Assistant Proposal",
                 disambiguateDiffTargets: false,
-                knownMasks: proposal.BaseMasks ?? new());
+                knownMasks: proposal.BaseMasks ?? new(),
+                isNetDiff: true);
         }
         catch (AgentRpcException)
         {
@@ -589,7 +590,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
         long? sourceTimestampMs = null,
         string? undoGroupLabel = null,
         bool disambiguateDiffTargets = true,
-        LocalMaskStackSettings? knownMasks = null)
+        LocalMaskStackSettings? knownMasks = null,
+        bool isNetDiff = false)
     {
         if (documentController.File is not { } file)
             throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
@@ -649,7 +651,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
             units,
             disambiguateDiffTargets: disambiguateDiffTargets,
             preResolvedMasks: !maskRes.IsRefused && maskRes.HasChanges ? maskRes.Stack : null,
-            leftOut: leftOut);
+            leftOut: leftOut,
+            isNetDiff: isNetDiff);
 
         var beforeLookKey = documentController.Settings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(documentController.Lut) ?? documentController.Lut;
         var beforeEdit = new SavedEdit(identity, documentController.Settings.Capture(), beforeLookKey);

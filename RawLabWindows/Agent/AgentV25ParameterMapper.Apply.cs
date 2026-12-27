@@ -295,7 +295,8 @@ public static partial class AgentV25ParameterMapper
         Adjustments settings,
         ref string? filmId,
         IReadOnlyList<FilmEntry>? films,
-        string? heldFilmId)
+        string? heldFilmId,
+        bool recipeReferenceOnly)
     {
         if (rawRef == null || rawRef is JsonElement { ValueKind: JsonValueKind.Null })
         {
@@ -331,7 +332,8 @@ public static partial class AgentV25ParameterMapper
              kind == null) &&
             MasterRecipe.Find(id) is { } recipe)
         {
-            settings.ApplyMasterRecipe(recipe);
+            if (recipeReferenceOnly) settings.SetMasterRecipeReferenceOnly(recipe);
+            else if (settings.MasterRecipeID != recipe.Id) settings.ApplyMasterRecipe(recipe); // 同一配方上用户调过的数值保留
             filmId = null;
             return true;
         }

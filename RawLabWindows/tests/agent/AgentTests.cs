@@ -1238,6 +1238,40 @@ public sealed class AgentTests
         Assert.Equal(@"C:\x\LUTs\Teal_Test.cube", film);
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public async Task RecipeProposalShowsWhatTheAssistantChecked()
+    {
+        foreach (var recipe in MasterRecipe.All)
+        {
+            var env = new FilmCatalogReplayEnvironment([]);
+            var vlm = new MockScriptedVlmClient([
+                new AgentVlmPlannerResponse("Recipe", new Dictionary<string, object?> { ["looks.reference"] = recipe.Id }, Mode: "diff", Done: false),
+                new AgentVlmPlannerResponse("Brighter", new Dictionary<string, object?> { ["light.exposure"] = 0.3 }, Mode: "diff", Done: true)
+            ]);
+            var cfg = new AgentVlmProviderConfig { ProviderKind = AgentVlmProviderKind.OfflineLocal, EndpointUrl = "http://127.0.0.1:11434/v1/chat/completions", ModelName = "m", OfflineOnly = true };
+            var result = await new DarkroomAgentOrchestrator(vlm, env).RunAsync("Recipe", cfg, apiKey: null, zeroWritePreview: true);
+            var shown = DarkroomAgentOrchestrator.ResolveProposal(result, new Adjustments(), null, []);
+            var (want, got) = (AgentV25ParameterMapper.SnapshotUIState(result.FinalSettings, null), AgentV25ParameterMapper.SnapshotUIState(shown.PreviewSettings, shown.PreviewFilmId));
+            string Text(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
+            Assert.Empty(want.Where(kv => Text(kv.Value) != Text(got[kv.Key])).Select(kv => $"{recipe.Id} {kv.Key}: {Text(kv.Value)} -> {Text(got[kv.Key])}"));
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void RecipeSentBackKeepsTheUsersExposure()
+    {
+        var settings = new Adjustments();
+        settings.ApplyMasterRecipe(MasterRecipe.All[0]);
+        settings.Set(Parameter.Exposure, 1.1);
+        string? film = null;
+        var state = AgentV25ParameterMapper.SnapshotUIState(settings, film).Where(kv => kv.Key is "light.exposure" or "looks.reference").ToDictionary(kv => kv.Key, kv => kv.Value);
+        AgentV25ParameterMapper.ApplyChanges(state, settings, ref film, films: [], mode: "absolute");
+        Assert.Equal(1.1, settings[Parameter.Exposure], 6);
+        Assert.Equal(MasterRecipe.All[0].Id, settings.MasterRecipeID);
+    }
+
     [Theory]
     [Trait("Category", "Model")]
     [InlineData("diff")]

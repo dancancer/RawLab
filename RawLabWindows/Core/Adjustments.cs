@@ -322,6 +322,8 @@ public sealed partial class Adjustments
             };
         }
     }
+    internal void SetMasterRecipeReferenceOnly(MasterRecipe recipe) =>
+        (MasterRecipeID, MasterRecipeSettingsVersion) = (recipe.Id, recipe.SettingsVersion);
     internal void ClearMasterRecipeReferenceOnly()
     {
         MasterRecipeID = null;

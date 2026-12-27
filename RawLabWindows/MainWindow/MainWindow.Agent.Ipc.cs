@@ -633,7 +633,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     sourceKind: AgentSessionSourceKind.Assistant,
                     sourceNote: summaryLabel,
                     disambiguateDiffTargets: false,
-                    knownMasks: planMasks);
+                    knownMasks: planMasks,
+                    isNetDiff: true);
                 return true;
             }, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task.ConfigureAwait(false);
         }

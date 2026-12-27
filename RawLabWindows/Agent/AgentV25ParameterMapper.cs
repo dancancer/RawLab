@@ -422,7 +422,8 @@ public static partial class AgentV25ParameterMapper
         string units = "ui",
         bool disambiguateDiffTargets = true,
         LocalMaskStackSettings? preResolvedMasks = null,
-        ICollection<string>? leftOut = null)
+        ICollection<string>? leftOut = null,
+        bool isNetDiff = false)
     {
         LocalMaskStackSettings? resolvedMasks = preResolvedMasks;
         IReadOnlyDictionary<string, object?> nonMaskChanges = rawChanges;
@@ -472,14 +473,16 @@ public static partial class AgentV25ParameterMapper
             applied.Add("local.masks");
         }
 
-        foreach (var (key, value) in report.SanitizedChanges)
+        // 助手方案的差异里已经列出配方带来的每一项改动：先只换配方，再加差异，否则会加两遍。
+        var changes = isNetDiff ? report.SanitizedChanges.OrderBy(kv => kv.Key != "looks.reference") : report.SanitizedChanges.AsEnumerable();
+        foreach (var (key, value) in changes)
         {
             if (IsGeometryField(key))
                 continue;
 
             if (key == "looks.reference")
             {
-                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId)) applied.Add(key);
+                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId, recipeReferenceOnly: isNetDiff)) applied.Add(key);
                 else leftOut?.Add(key);
                 continue;
             }

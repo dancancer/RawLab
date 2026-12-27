@@ -411,7 +411,7 @@ internal sealed class DarkroomProposalResolutionCache
         {
             AgentV25ParameterMapper.ApplyChanges(
                 masks.Changes, preview, ref previewFilmId, films: films,
-                mode: "diff", units: "ui", disambiguateDiffTargets: false);
+                mode: "diff", units: "ui", disambiguateDiffTargets: false, isNetDiff: true);
         }
         if (!masks.IsRefused && masks.HasChanges && masks.Stack != null)
             preview.LocalMasks = masks.Stack.Copy();
