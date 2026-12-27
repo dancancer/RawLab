@@ -6,7 +6,17 @@ extension PinejayLibraryController {
     // MARK: - 点开照片、拉取最新编辑、previous 与松鸦冲突快照
 
     func openPhoto(_ item: PinejayPhotoItem, in model: EditorModel) {
-        guard !model.exporting, !model.isAgentTakeoverLocked else { return }
+        openPhoto(
+            item,
+            in: model,
+            preserveViewport: nil,
+            preserveFullResolution: false,
+            previousOrientation: nil,
+            burstTargetPosition: nil
+        )
+    }
+
+    func prepareForegroundOpen(in model: EditorModel, photoID: Int?) {
         attach(to: model)
         // 原则三：先落盘输入框与未保存修改、等异步提交进队列，再冲刷防抖，确保本机新改不会丢失
         if let prev = model.activeRemotePhoto {
@@ -15,9 +25,21 @@ extension PinejayLibraryController {
             syncCoordinator.flushDebounce(for: prev.libraryID, fingerprint: prev.fingerprint)
         }
         cancelActiveDownload()
-        cancelPrefetch(exceptPhotoID: item.id)
+        cancelPrefetch(exceptPhotoID: photoID)
         renderUploader.yieldToForeground()
         openError = nil
+    }
+
+    func openPhoto(
+        _ item: PinejayPhotoItem,
+        in model: EditorModel,
+        preserveViewport: PhotoViewport?,
+        preserveFullResolution: Bool,
+        previousOrientation: PinejayPhotoOrientation?,
+        burstTargetPosition: Int?
+    ) {
+        guard !model.exporting, !model.isAgentTakeoverLocked else { return }
+        prepareForegroundOpen(in: model, photoID: item.id)
         if category == .todo { todo.opened.insert(item.id) } else { todo.opened.remove(item.id) }
 
         if !item.available {
@@ -31,6 +53,18 @@ extension PinejayLibraryController {
         }
         let token = UUID()
         activeOpenToken = token
+        if let preserveViewport {
+            burstZoom.steppingAnchorPosition = burstTargetPosition
+            burstZoom.pendingPreservation = PinejayBurstViewportPreservation(
+                openToken: token,
+                libraryID: libraryID,
+                photoID: item.id,
+                cacheURL: nil,
+                viewport: preserveViewport,
+                fullResolution: preserveFullResolution,
+                previousOrientation: previousOrientation
+            )
+        }
         activeOpenTask = Task { @MainActor [weak self, weak model] in
             guard let self, let model else { return }
             await self.performOpenPhoto(item, token: token, libraryID: libraryID, in: model)
@@ -101,7 +135,22 @@ extension PinejayLibraryController {
             pathRegistry.register(url: cached.url, libraryID: libraryID, fingerprint: cached.fingerprint, photoID: item.id)
             pathRegistry.setActive(libraryID: libraryID, fingerprint: cached.fingerprint, photoID: item.id)
             await originalCache.setActive(libraryID: libraryID, fingerprint: cached.fingerprint)
+            let nextGeometry = (try? model.editStore?.readState(for: cached.url).state)?.settings.geometrySettings
+            recordOpenedDetailForBurst(detail, libraryID: libraryID)
+            armBurstViewportPreservationIfMatching(
+                token: token,
+                libraryID: libraryID,
+                item: item,
+                cachedURL: cached.url,
+                geometry: nextGeometry,
+                model: model
+            )
+            let revisionBefore = model.sourceRevision
             model.openPinejayPhoto(activePhoto)
+            if model.sourceRevision == revisionBefore && !model.importing {
+                burstZoom.armedPreservation = nil
+                burstZoom.transitionSnapshot = nil
+            }
             await refreshCacheStats()
             if shouldFlushOutbox {
                 Task { await self.syncCoordinator.uploadOutboxEntry(libraryID: libraryID, fingerprint: cached.fingerprint) }
@@ -110,11 +159,15 @@ extension PinejayLibraryController {
             refreshSyncFooter()
             scheduleAdjacentPrefetch(aroundPhotoID: item.id)
         } catch is CancellationError {
-            if activeOpenToken == token { downloading = nil }
+            if activeOpenToken == token {
+                downloading = nil
+                burstZoom.clearPreservation()
+            }
         } catch {
             detailCache.removeValue(forKey: item.id)
             if activeOpenToken == token {
                 downloading = nil
+                burstZoom.clearPreservation()
                 openError = error.localizedDescription
             }
         }
@@ -458,6 +511,7 @@ extension PinejayLibraryController {
         activeOpenTask?.cancel()
         activeOpenTask = nil
         downloading = nil
+        burstZoom.clearPreservation()
     }
 
     func cancelPrefetch(exceptPhotoID keepPhotoID: Int? = nil) {
@@ -468,9 +522,22 @@ extension PinejayLibraryController {
     }
 
     @discardableResult
-    func stepPhoto(delta: Int, in model: EditorModel) -> Bool {
-        guard let currentID = model.activeRemotePhoto?.photoID else { return false }
-        guard let idx = photos.firstIndex(where: { $0.id == currentID }) else { return false }
+    func stepPhoto(
+        delta: Int,
+        in model: EditorModel,
+        viewport: PhotoViewport? = nil,
+        actualToFitRatio: CGFloat = 1
+    ) -> Bool {
+        guard delta != 0,
+              !model.exporting,
+              !model.importing,
+              !model.isAgentTakeoverLocked,
+              model.geometryDraft == nil,
+              let currentID = model.activeRemotePhoto?.photoID else { return false }
+        if let viewport, isBurstZoomLocked(for: model, viewport: viewport, actualToFitRatio: actualToFitRatio) {
+            return stepBurstPhoto(delta: delta, in: model, viewport: viewport, actualToFitRatio: actualToFitRatio)
+        }
+        guard let idx = listAnchorIndex(for: currentID) else { return false }
         let targetIdx = idx + delta
         guard photos.indices.contains(targetIdx) else { return false }
         loadMorePhotosIfNeeded(currentIndex: targetIdx)
@@ -481,10 +548,8 @@ extension PinejayLibraryController {
     func scheduleAdjacentPrefetch(aroundPhotoID photoID: Int) {
         cancelPrefetch()
         let libraryID = connection.libraryID
-        guard !libraryID.isEmpty, let idx = photos.firstIndex(where: { $0.id == photoID }) else { return }
-        var neighbors: [PinejayPhotoItem] = []
-        if idx + 1 < photos.count, photos[idx + 1].available { neighbors.append(photos[idx + 1]) }
-        if idx - 1 >= 0, photos[idx - 1].available { neighbors.append(photos[idx - 1]) }
+        guard !libraryID.isEmpty else { return }
+        let neighbors = preferredPrefetchNeighbors(aroundPhotoID: photoID, libraryID: libraryID)
         guard !neighbors.isEmpty else { return }
 
         prefetchTask = Task(priority: .background) { [weak self] in

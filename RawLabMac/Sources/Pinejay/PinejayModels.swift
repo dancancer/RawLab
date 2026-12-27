@@ -372,6 +372,41 @@ struct PinejayPhotoRender: Decodable, Equatable, Sendable {
     let full: Bool
 }
 
+/// `GET /photos/{id}` 返回的连拍叠信息（按时间排序，含当前照片前后各 100 张）。
+struct PinejayPhotoSimilar: Decodable, Equatable, Sendable {
+    let burst: [PinejayPhotoItem]
+    let burstStart: Int
+    let burstTotal: Int
+    let burstCover: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case burst
+        case burstStart = "burst_start"
+        case burstTotal = "burst_total"
+        case burstCover = "burst_cover"
+    }
+
+    init(
+        burst: [PinejayPhotoItem] = [],
+        burstStart: Int = 0,
+        burstTotal: Int = 0,
+        burstCover: Int? = nil
+    ) {
+        self.burst = burst
+        self.burstStart = burstStart
+        self.burstTotal = burstTotal
+        self.burstCover = burstCover
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        burst = try c.decodeIfPresent([PinejayPhotoItem].self, forKey: .burst) ?? []
+        burstStart = try c.decodeIfPresent(Int.self, forKey: .burstStart) ?? 0
+        burstTotal = try c.decodeIfPresent(Int.self, forKey: .burstTotal) ?? 0
+        burstCover = try c.decodeIfPresent(Int.self, forKey: .burstCover)
+    }
+}
+
 struct PinejayPhotoDetail: Equatable, Sendable {
     let id: Int
     let available: Bool
@@ -382,6 +417,7 @@ struct PinejayPhotoDetail: Equatable, Sendable {
     var supportsRender = false
     var thumbnail: String?
     var isVideo = false
+    var similar: PinejayPhotoSimilar? = nil
 
     /// 按既定优先级挑选编辑文件：已有编辑记录的文件优先，其次 RAW，再次 JPEG，最后回落 primary/首项。
     func preferredFile() -> PinejayPhotoFile? {
@@ -413,7 +449,7 @@ struct PinejayPhotoDetail: Equatable, Sendable {
 
 extension PinejayPhotoDetail: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case id, available, files, edits, render, video
+        case id, available, files, edits, render, video, similar
         case smallURL = "small_url"
         case thumbURL = "thumb_url"
     }
@@ -428,6 +464,7 @@ extension PinejayPhotoDetail: Decodable {
         supportsRender = c.contains(.render)
         thumbnail = try c.decodeIfPresent(String.self, forKey: .smallURL) ?? c.decodeIfPresent(String.self, forKey: .thumbURL)
         isVideo = c.contains(.video) && (try? c.decodeNil(forKey: .video)) == false
+        similar = try c.decodeIfPresent(PinejayPhotoSimilar.self, forKey: .similar)
     }
 }
 

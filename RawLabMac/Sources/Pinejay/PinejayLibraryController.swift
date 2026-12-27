@@ -73,6 +73,7 @@ final class PinejayLibraryController {
     let localImport = PinejayImportState()
     var linkedPhotos: [PinejayPhotoItem] = []
     var todo = PinejayTodoState()
+    let burstZoom = PinejayBurstZoomState()
     var autoRecipePrompt: PinejayAutoRecipePrompt?
     @ObservationIgnored var declinedAutoRecipes: Set<String> = []
 
@@ -312,6 +313,7 @@ final class PinejayLibraryController {
             self.autoRecipePrompt = nil
             self.noticeBanner = nil
             self.remoteSnapshots = []
+            self.burstZoom.resetAll()
             Task { await self.originalCache.setActive(libraryID: nil, fingerprint: nil) }
         }
         triggerStartupSyncIfConnected()
@@ -784,6 +786,7 @@ final class PinejayLibraryController {
         loadingNav = false; navError = nil; openError = nil
         pendingPreviousPrompt = nil; autoRecipePrompt = nil; noticeBanner = nil; remoteSnapshots = []
         todo = PinejayTodoState()
+        burstZoom.resetAll()
         localImport.cancel()
         linkedPhotos = []
         if category == .todo || category == .linked { category = .folders }
