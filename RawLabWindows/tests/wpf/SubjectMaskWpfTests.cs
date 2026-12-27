@@ -559,4 +559,27 @@ public sealed class SubjectMaskWpfTests
         Assert.Equal(LocalMaskLimits.MaxLayers, editor.Layers.Count);
         Assert.Equal(fullText, window.SubjectMaskForTests.NoticeText());
     });
+
+    [StaTheory]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASubjectThatStillFitsANearlyFullStackIsAdded(bool pixels) => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        static LocalMaskLayer Image(int i, int side, int characters) => new(id: $"r{i}",
+            components: [new(LocalMaskComponentKind.Raster, id: $"c{i}", raster: new(side, side, new string('A', characters)))]);
+        window.Settings.LocalMasks = pixels
+            ? new([Image(0, 2048, 12), Image(1, 1600, 12), Image(2, 1200, 12)])
+            : new([Image(0, 512, 260_000), Image(1, 512, 260_000), Image(2, 512, 120_000)]);
+        window.RefreshControlsForTests();
+        Assert.False(window.Settings.LocalMasks.HasRoomForObjectMask()); // 连最小的物体蒙版都不留余量了
+
+        editor.Select();
+        editor.Find();
+        WpfTestHost.PumpUntil(() => window.SubjectMaskForTests.Phase == SubjectMaskPhase.Idle);
+        Assert.Equal((4, ""), (editor.Layers.Count, window.SubjectMaskForTests.NoticeText()));
+    });
 }
