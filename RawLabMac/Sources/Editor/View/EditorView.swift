@@ -42,6 +42,7 @@ struct EditorView: View {
     @State var showsSnapshots = false
     @State var viewport = PhotoViewport()
     @State var actualToFitRatio: CGFloat = 1
+    @State var preservedViewportSourceRevision: UUID?
     @State var spacePanHeld = false
     @State var spaceDidDrag = false
     @State var dropTarget = false
@@ -179,10 +180,11 @@ struct EditorView: View {
         }
         .modifier(AgentModalsViewModifier(controller: model.agentController))
         .modifier(CompletedEditPreviewObserver(model: model, previews: photoPreviews))
+        .modifier(BurstZoomEditorObserver(pinejay: pinejay, model: model, isZoomed: isCanvasZoomed, onOrientationMismatch: { fit() }))
         .onChange(of: model.sourceRevision) { _, _ in
             queuedQuickPreset = nil
             viewing.sourceChanged()
-            fit()
+            applyViewportForSourceChange()
             workspaceLayout.photoOpened()
         }
         .onChange(of: model.referenceSource) { _, next in
@@ -221,7 +223,7 @@ struct EditorView: View {
         }
         .onChange(of: model.busy) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.pendingGeometryPresentation) { _, _ in model.resumeResetToolIfReady() }
-        .onChange(of: model.committedGeometry) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
+        .onChange(of: model.committedGeometry) { _, _ in handleCommittedGeometryChange() }
         .task(id: model.sourceRevision) {
             await loadPhotoInformation()
         }

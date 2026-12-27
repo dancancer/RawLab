@@ -111,6 +111,16 @@ extension EditorView {
                     .padding(.bottom, compareLabelAtBottomLeft ? 44 : 10)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if model.geometryDraft == nil,
+                   (model.result != nil || pinejay.activeBurstTransitionSnapshot(for: model) != nil),
+                   let badge = pinejay.burstLockBadge(for: model) {
+                    let compareLabelAtBottomRight = viewing.enabled && model.canComparePreview && viewing.preferredMode == .wipe
+                    PinejayBurstLockBadgeView(badge: badge)
+                        .padding(.trailing, 10)
+                        .padding(.bottom, compareLabelAtBottomRight ? 44 : 10)
+                }
+            }
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     if !showInspector && model.hslTargetActive {
@@ -237,6 +247,11 @@ extension EditorView {
                 }.onChange(of: demand, initial: true) { _, value in model.updatePreviewLongEdge(value) }
                 .onChange(of: displayedEdge, initial: true) { _, value in model.wbProbeDisplayLongEdge = value }
             }
+        } else if let transition = pinejay.activeBurstTransitionSnapshot(for: model),
+                  model.error == nil,
+                  !aiNeedsRetry,
+                  !model.aiState.isRunning {
+            burstTransitionCanvas(transition)
         } else if let preview = model.openingPreview,
                   model.error == nil,
                   !aiNeedsRetry,

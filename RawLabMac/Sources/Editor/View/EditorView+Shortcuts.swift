@@ -177,7 +177,12 @@ extension EditorView {
 
     private func stepAdjacentPhoto(delta: Int) -> Bool {
         if model.activeRemotePhoto != nil {
-            return pinejay.stepPhoto(delta: delta, in: model)
+            return pinejay.stepPhoto(
+                delta: delta,
+                in: model,
+                viewport: viewport,
+                actualToFitRatio: actualToFitRatio
+            )
         }
         guard let current = model.file else { return false }
         let currentStd = current.standardizedFileURL
