@@ -179,11 +179,11 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool halationModified READ halationModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool bloomModified READ bloomModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(double actualZoomRatio READ actualZoomRatio NOTIFY viewChanged)
-
     Q_PROPERTY(bool histogramCollapsed READ histogramCollapsed WRITE setHistogramCollapsed NOTIFY histogramUiChanged)
     Q_PROPERTY(bool shadowClipped READ shadowClipped NOTIFY frameInfoChanged)
     Q_PROPERTY(bool highlightClipped READ highlightClipped NOTIFY frameInfoChanged)
     Q_PROPERTY(QString saveStatusText READ saveStatusText NOTIFY persistenceChanged)
+    Q_PROPERTY(bool saveError READ saveError NOTIFY persistenceChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(QString undoActionText READ undoActionText NOTIFY historyChanged)
@@ -376,7 +376,7 @@ public:
     bool histogramCollapsed() const noexcept { return histogramCollapsed_; }
     bool shadowClipped() const noexcept { return shadowClipped_; }
     bool highlightClipped() const noexcept { return highlightClipped_; }
-    QString saveStatusText() const { return saveStatusText_; }
+    QString saveStatusText() const { return saveStatusText_; } bool saveError() const noexcept { return saveError_; }
     bool canUndo() const noexcept { return hasPhoto_ && history_.canUndo(); }
     bool canRedo() const noexcept { return hasPhoto_ && history_.canRedo(); }
     QString undoActionText() const;
@@ -664,7 +664,7 @@ private:
     void applyDetailEffectsMutation(bool interactive, bool refreshCaptureMask, bool refreshSharpenMask);
     void scheduleSave(bool interactive);
     void enqueueAsyncSaveCurrent();
-    bool flushPendingSaveInternal(bool emitSignals);
+    bool flushPendingSaveInternal(bool emitSignals); bool refuseUnreadEditsSave(bool emitSignals);
     void initWorkspaceAndWatcher();
     void syncFolderViewFieldsFromWorkspace();
     void handleExternalEditsSignal();
@@ -758,7 +758,7 @@ private:
     DarkroomState lastCommittedState_{};
     DarkroomState pendingExternalState_{};
     bool hasPendingExternalState_ = false; bool editsRead_ = true;  // 打开时文件在，保存过的调整已读入
-    QString saveStatusText_;
+    QString saveStatusText_; bool saveError_ = false;
     bool exporting_ = false;
     uint32_t pendingExports_ = 0u;
     QString exportStatusMessage_;

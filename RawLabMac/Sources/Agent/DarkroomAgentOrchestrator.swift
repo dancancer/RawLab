@@ -110,6 +110,7 @@ public struct DarkroomEnvironmentAdapter: Sendable {
     public let renderZeroWritePreview: @Sendable (_ changes: [String: JSONValue]) async throws -> (scopes: AgentScopesMetrics, jpegBase64: String?)
     public let onStepProgress: @Sendable (_ step: AgentStepRecord) -> Void
     public let isCancelled: @Sendable () -> Bool
+    public let isKnownLook: (@Sendable (_ look: JSONValue) -> Bool)?
 
     public init(
         isHDREditing: @escaping @Sendable () async -> Bool,
@@ -118,7 +119,8 @@ public struct DarkroomEnvironmentAdapter: Sendable {
         currentScopes: @escaping @Sendable () async throws -> AgentScopesMetrics,
         renderZeroWritePreview: @escaping @Sendable (_ changes: [String: JSONValue]) async throws -> (scopes: AgentScopesMetrics, jpegBase64: String?),
         onStepProgress: @escaping @Sendable (_ step: AgentStepRecord) -> Void = { _ in },
-        isCancelled: @escaping @Sendable () -> Bool = { false }
+        isCancelled: @escaping @Sendable () -> Bool = { false },
+        isKnownLook: (@Sendable (_ look: JSONValue) -> Bool)? = nil
     ) {
         self.isHDREditing = isHDREditing
         self.currentSettings = currentSettings
@@ -127,6 +129,7 @@ public struct DarkroomEnvironmentAdapter: Sendable {
         self.renderZeroWritePreview = renderZeroWritePreview
         self.onStepProgress = onStepProgress
         self.isCancelled = isCancelled
+        self.isKnownLook = isKnownLook
     }
 }
 
@@ -279,7 +282,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             )
             try checkCancellation(adapter)
             if response.confirmLargeJump { effectiveConfirmJump = true }
-            let (report, nextMasks, refusal) = Self.sanitize(response, currentParams: currentParams, stored: workingMasks, isHDR: isHDR)
+            let (report, nextMasks, refusal) = Self.sanitize(response, currentParams: currentParams, stored: workingMasks, isHDR: isHDR, isKnownLook: adapter.isKnownLook)
             workingMasks = nextMasks
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
             if refusal != nil { allClampedFields.insert("local.masks") }
@@ -333,7 +336,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let response = try await vlmClient.planNextStep(input: AgentVlmTurnInput(systemPrompt: convPrompt, telemetryJSON: telemetry, previewJPEGBase64: previewB64))
             try checkCancellation(adapter)
             if response.confirmLargeJump { effectiveConfirmJump = true }
-            let (report, nextMasks, refusal) = Self.sanitize(response, currentParams: currentParams, stored: workingMasks, isHDR: isHDR)
+            let (report, nextMasks, refusal) = Self.sanitize(response, currentParams: currentParams, stored: workingMasks, isHDR: isHDR, isKnownLook: adapter.isKnownLook)
             workingMasks = nextMasks
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
             if refusal != nil { allClampedFields.insert("local.masks") }
@@ -389,7 +392,11 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
 
     /// 蒙版修改没被接受时只去掉蒙版这一项，refusal 是本地化原因；接受时返回新蒙版供下一步继续叠加（规则 8）。
     private static func sanitize(
-        _ response: AgentVlmPlannerResponse, currentParams: [String: JSONValue], stored: LocalMaskStackSettings, isHDR: Bool
+        _ response: AgentVlmPlannerResponse,
+        currentParams: [String: JSONValue],
+        stored: LocalMaskStackSettings,
+        isHDR: Bool,
+        isKnownLook: ((JSONValue) -> Bool)? = nil
     ) -> (report: AgentV25ParameterMapper.ClampReport, nextMasks: LocalMaskStackSettings, refusal: String?) {
         let rawChanges = response.changes.mapValues(\.foundationObject)
         let resolved = AgentV25AdvancedMapper.resolveMaskEdit(in: rawChanges, stored: stored, isHDREditing: isHDR)
@@ -400,6 +407,11 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         var sanitized = baseReport.sanitizedChanges
         var nextState = baseReport.nextUIState
         var clamped = baseReport.clampedOrScrubbedFields
+        if let isKnownLook, let lookVal = sanitized["looks.reference"], !isKnownLook(lookVal) {
+            sanitized.removeValue(forKey: "looks.reference")
+            nextState["looks.reference"] = currentParams["looks.reference"]
+            clamped.append("looks.reference")
+        }
         if resolved.isRefused {
             clamped.append("local.masks")
         } else if resolved.hasChanges, let diff = AgentV25AdvancedMapper.diffMaskEditList(from: stored, to: nextMasks) {

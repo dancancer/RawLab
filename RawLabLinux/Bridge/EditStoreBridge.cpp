@@ -1,4 +1,5 @@
 #include "EditStoreBridge.h"
+#include "LocalizedText.h"
 #include "../Workspace/PhotoFileIdentity.h"
 #include "sony2fuji_c.h"
 
@@ -651,6 +652,7 @@ bool EditStoreBridge::savePhotoEdit(
     std::lock_guard<std::mutex> ioLock(ioMutex_);
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
+        if (errorOut) *errorOut = localizedText(QStringLiteral("无法识别原始照片，调整尚未保存。"));
         return false;
     }
     if (!ensureNativeMigrated(errorOut)) {
