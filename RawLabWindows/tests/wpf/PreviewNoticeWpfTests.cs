@@ -108,13 +108,80 @@ public sealed class PreviewNoticeWpfTests
             if (!pictureShown) Assert.Equal(Loc.Text("正在显影…"), window.CanvasStatusTitle.Text);
             Assert.Empty(notices);
 
-            // 重新准备也失败了才是真的失败
+            // 重新准备也失败了才是真的失败；原本没画面的照片也会先不含 AI 降噪打开，并给出与稍后失败一致的横幅提示
             Volatile.Write(ref failPreparation, true);
             release.Set();
-            WpfTestHost.PumpUntil(() => window.RetryButton.Visibility == Visibility.Visible);
+            WpfTestHost.PumpUntil(() => window.RetryButton.Visibility == Visibility.Visible && !window.SchedulerBusy);
             Assert.Equal(AIDenoiseStatus.Failed, job.State.Status);
-            var canvasNotice = pictureShown ? (UIElement)window.CanvasErrorBanner : window.CanvasStatusRetry;
-            Assert.Equal(Visibility.Visible, canvasNotice.Visibility);
+            Assert.NotNull(window.CurrentResult);
+            Assert.Equal(Visibility.Collapsed, window.CanvasEmptyStatus.Visibility);
+            Assert.Equal(Visibility.Visible, window.CanvasErrorBanner.Visibility);
+        });
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void FailedAIPreparationOnOpenWithoutCameraPreviewOpensPhotoWithoutAIAndMatchesLaterFailure()
+    {
+        var failPreparation = false;
+        var job = new AIDenoiseJob((_, _, progress) =>
+        {
+            progress.Token.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref failPreparation)) throw new InvalidOperationException("Fixture: model failed");
+        });
+        RunWindow(job, (window, root, _) =>
+        {
+            var failRender = false;
+            bool? lastRenderedAI = null;
+            window.RenderPreviewHook = (_, settings, _, _, _, _, _) =>
+            {
+                if (Volatile.Read(ref failRender)) throw new AIDenoiseException("Fixture: model failed");
+                lastRenderedAI = settings.ActiveAIDenoise;
+                return Frame();
+            };
+            string SaveAiPhoto(string name)
+            {
+                var path = Photo(root, name);
+                var id = OriginalIdentity.Read(path);
+                new EditStore(window.Paths.EditsDirectory).SaveState(
+                    id, new SavedEdit(id, new Adjustments { AIDenoiseEnabled = true }.Capture(), null));
+                return path;
+            }
+
+            // 对照组：照片已打开后 AI 稍后失败
+            var laterPhoto = SaveAiPhoto("later.png");
+            window.OpenFile(laterPhoto);
+            WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+            Assert.Equal(true, lastRenderedAI);
+            Volatile.Write(ref failRender, true);
+            window.ScheduleForTests();
+            WpfTestHost.PumpUntil(() => window.RenderFailed && !window.SchedulerBusy);
+            var laterBannerVisible = window.CanvasErrorBanner.Visibility;
+            var laterRetryVisible = window.RetryButton.Visibility;
+            var laterItemStatus = AutomationProperties.GetItemStatus(window.BusyIndicator);
+            var laterStatus = window.Status.Text;
+
+            // 打开无相机预览的照片时 AI 准备直接失败：不能一直停在“正在显影…”，必须不含 AI 降噪打开并显示同一提示
+            Volatile.Write(ref failRender, false);
+            Volatile.Write(ref failPreparation, true);
+            lastRenderedAI = null;
+            var openPhoto = SaveAiPhoto("open.png");
+            window.OpenFile(openPhoto);
+            WpfTestHost.PumpUntil(() => job.State.Status == AIDenoiseStatus.Failed);
+            var waitOpen = System.Diagnostics.Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => (window.CurrentResult != null && !window.SchedulerBusy) || waitOpen.ElapsedMilliseconds > 1500);
+
+            Assert.NotNull(window.CurrentResult);
+            Assert.Equal(false, lastRenderedAI);
+            Assert.True(window.Settings.AIDenoiseEnabled);
+            Assert.False(window.ExactReady);
+            Assert.False(window.ExportPng.IsEnabled);
+            Assert.Equal(Visibility.Collapsed, window.CanvasEmptyStatus.Visibility);
+            Assert.Equal(laterBannerVisible, window.CanvasErrorBanner.Visibility);
+            Assert.Equal(laterRetryVisible, window.RetryButton.Visibility);
+            Assert.Equal(laterItemStatus, AutomationProperties.GetItemStatus(window.BusyIndicator));
+            Assert.Equal(laterStatus, window.Status.Text);
         });
     }
 

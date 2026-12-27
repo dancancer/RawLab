@@ -280,7 +280,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
             {
                 host.ClearPendingAllReset();
                 aiManuallyRequested = false;
-                if (!host.GetSettings().ActiveAIDenoise) host.Schedule();
+                host.Schedule();
                 return;
             }
             var latestSource = host.GetCurrentViewSource();
@@ -324,6 +324,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
             aiManuallyRequested = false;
             host.ClearPendingAllReset();
             host.RefreshControls();
+            if (host.GetSettings().ActiveAIDenoise) host.Schedule();
             return;
         }
         aiJob.Reset();
