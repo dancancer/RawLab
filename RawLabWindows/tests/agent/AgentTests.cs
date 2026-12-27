@@ -1151,8 +1151,10 @@ public sealed class AgentTests
         public List<string?> RenderedFilmIds { get; } = [];
         public List<string?> RenderedRecipes { get; } = [];
 
-        public FilmCatalogReplayEnvironment(IReadOnlyList<FilmEntry> films) => this.films = films;
-        public Adjustments CaptureCurrentSettings() => new();
+        private readonly Adjustments start;
+
+        public FilmCatalogReplayEnvironment(IReadOnlyList<FilmEntry> films, Adjustments? start = null) => (this.films, this.start) = (films, start ?? new());
+        public Adjustments CaptureCurrentSettings() => start.Capture().Restore();
         public string? CaptureCurrentFilmId() => null;
         IReadOnlyList<FilmEntry>? IDarkroomEnvironmentAdapter.CaptureAvailableFilms() => films;
 
@@ -1243,18 +1245,21 @@ public sealed class AgentTests
     public async Task RecipeProposalShowsWhatTheAssistantChecked()
     {
         foreach (var recipe in MasterRecipe.All)
+        foreach (var before in MasterRecipe.All.Except([recipe]).Prepend<MasterRecipe?>(null))
         {
-            var env = new FilmCatalogReplayEnvironment([]);
+            var start = new Adjustments();
+            if (before != null) start.ApplyMasterRecipe(before); // 照片上已有别的配方
+            var env = new FilmCatalogReplayEnvironment([], start);
             var vlm = new MockScriptedVlmClient([
                 new AgentVlmPlannerResponse("Recipe", new Dictionary<string, object?> { ["looks.reference"] = recipe.Id }, Mode: "diff", Done: false),
                 new AgentVlmPlannerResponse("Brighter", new Dictionary<string, object?> { ["light.exposure"] = 0.3 }, Mode: "diff", Done: true)
             ]);
             var cfg = new AgentVlmProviderConfig { ProviderKind = AgentVlmProviderKind.OfflineLocal, EndpointUrl = "http://127.0.0.1:11434/v1/chat/completions", ModelName = "m", OfflineOnly = true };
             var result = await new DarkroomAgentOrchestrator(vlm, env).RunAsync("Recipe", cfg, apiKey: null, zeroWritePreview: true);
-            var shown = DarkroomAgentOrchestrator.ResolveProposal(result, new Adjustments(), null, []);
+            var shown = DarkroomAgentOrchestrator.ResolveProposal(result, start, null, []);
             var (want, got) = (AgentV25ParameterMapper.SnapshotUIState(result.FinalSettings, null), AgentV25ParameterMapper.SnapshotUIState(shown.PreviewSettings, shown.PreviewFilmId));
             string Text(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
-            Assert.Empty(want.Where(kv => Text(kv.Value) != Text(got[kv.Key])).Select(kv => $"{recipe.Id} {kv.Key}: {Text(kv.Value)} -> {Text(got[kv.Key])}"));
+            Assert.Empty(want.Where(kv => Text(kv.Value) != Text(got[kv.Key])).Select(kv => $"{before?.Id} -> {recipe.Id} {kv.Key}: {Text(kv.Value)} -> {Text(got[kv.Key])}"));
         }
     }
 

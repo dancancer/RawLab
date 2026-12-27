@@ -300,7 +300,9 @@ public sealed partial class DarkroomAgentOrchestrator
                 if (currVal != null) diff[key] = currVal;
                 continue;
             }
-            if (AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
+            // 颗粒画幅 "135"、"120" 是名称不是数量，不能相减。
+            if (currVal is not string &&
+                AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
                 AgentV25ParameterMapper.TryGetFiniteDouble(currVal, out var cNum))
             {
                 var delta = Math.Round(cNum - iNum, 4);
