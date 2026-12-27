@@ -316,6 +316,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
     state_.params.x3fInput = isX3fPhoto_;
     lastCommittedState_ = state_;
     hasPendingExternalState_ = false;
+    if (QFileInfo(currentPath_).isFile()) editsRead_ = true;
     if (externalReloadBannerVisible_) {
         externalReloadBannerVisible_ = false;
         externalReloadMessage_.clear();

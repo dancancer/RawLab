@@ -57,9 +57,7 @@ void DevelopController::scheduleSave(bool interactive) {
 
 void DevelopController::enqueueAsyncSaveCurrent() {
     saveTimer_.stop();
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_) {
-        return;
-    }
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_ || refuseUnreadEditsSave(true)) return;
     const QString pathSnapshot = currentPath_;
     const DarkroomState stateSnapshot = state_;
     const bool rasterSnapshot = isRasterPhoto_;
@@ -151,9 +149,8 @@ bool DevelopController::flushPendingSave() {
 bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
     (void)editStore_.drainPendingSaves(5000);
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
-        return true;
-    }
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) return true;
+    if (refuseUnreadEditsSave(emitSignals)) return false;
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     const DarkroomState stateSnapshot = state_;
     QString err;

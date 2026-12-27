@@ -400,6 +400,7 @@ void DevelopController::clearPhoto() {
     }
     lastCommittedState_ = DarkroomState{};
     hasPendingExternalState_ = false;
+    editsRead_ = true;
     if (externalReloadBannerVisible_) {
         externalReloadBannerVisible_ = false;
         externalReloadMessage_.clear();
@@ -445,6 +446,20 @@ void DevelopController::clearPhoto() {
     emit geometryUiChanged();
     emit persistenceChanged();
     emit frameInfoChanged();
+}
+
+bool DevelopController::refuseUnreadEditsSave(bool emitSignals) {
+    if (editsRead_) return false;
+    saveStatusText_ = trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。"));
+    if (emitSignals) {
+        if (agent_) agent_->clearStatusNotice();
+        if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+            exportStatusMessage_.clear();
+            emit exportStateChanged();
+        }
+        emit persistenceChanged();
+    }
+    return true;
 }
 
 double DevelopController::exposureMinEv() const noexcept {

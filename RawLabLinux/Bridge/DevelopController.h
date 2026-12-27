@@ -664,7 +664,7 @@ private:
     void applyDetailEffectsMutation(bool interactive, bool refreshCaptureMask, bool refreshSharpenMask);
     void scheduleSave(bool interactive);
     void enqueueAsyncSaveCurrent();
-    bool flushPendingSaveInternal(bool emitSignals);
+    bool flushPendingSaveInternal(bool emitSignals); bool refuseUnreadEditsSave(bool emitSignals);
     void initWorkspaceAndWatcher();
     void syncFolderViewFieldsFromWorkspace();
     void handleExternalEditsSignal();

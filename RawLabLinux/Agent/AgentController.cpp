@@ -204,7 +204,7 @@ void AgentController::setConfirmTimeoutMsForTest(int timeoutMs) {
 }
 
 bool AgentController::restoreBeforeAgentEdit() {
-    if (!owner_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty()) return false;
+    if (!owner_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty() || !owner_->editsRead_) return false;
     if (session_.takeoverLocked()) return false;
     const QString snapId = session_.recentBaselineSnapshotId();
     if (snapId.isEmpty()) return false;
@@ -409,6 +409,16 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
         showOutcome(localizedText(QStringLiteral("AI 助手的修改没有应用。")));
         throw AgentRpcException(AgentRpcErrorCode::Busy, QStringLiteral("Editor is currently busy exporting or in crop mode"));
     }
+    if (!owner_->editsRead_) {
+        const QString uiMsg = localizedText(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。"));
+        showOutcome(uiMsg);
+        throw AgentRpcException(
+            AgentRpcErrorCode::Busy,
+            QStringLiteral("Saved edits for the open photo were not read because the file was missing on open; retry loading the photo first"),
+            {},
+            uiMsg
+        );
+    }
 
     if (request.sessionId.isEmpty()) {
         request.sessionId = session_.takeoverActive() && !session_.activeSessionId().isEmpty()
@@ -489,6 +499,15 @@ void AgentController::requireStillApplicable(const ApplyEditsRequest& request) {
             throw AgentRpcException(
                 AgentRpcErrorCode::Busy,
                 QStringLiteral("Editor became busy exporting or in crop mode before apply executed")
+            );
+        }
+        if (!owner_->editsRead_) {
+            const QString uiMsg = localizedText(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。"));
+            throw AgentRpcException(
+                AgentRpcErrorCode::Busy,
+                QStringLiteral("Saved edits for the open photo were not read because the file was missing on open; retry loading the photo first"),
+                {},
+                uiMsg
             );
         }
         takeInExternalSave();
