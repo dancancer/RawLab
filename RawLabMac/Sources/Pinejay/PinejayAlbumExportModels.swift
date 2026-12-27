@@ -150,10 +150,28 @@ struct PinejayAlbumExportItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 相册导出任务的总体阶段（复用共用批量任务阶段）。
-typealias PinejayAlbumExportPhase = PinejayBatchJobPhase
+/// 相册导出任务的总体阶段。
+enum PinejayAlbumExportPhase: Equatable, Sendable {
+    case configuring
+    case running
+    case stopping
+    case pausedAuthRequired(reason: String, canResume: Bool)
+    case stoppedDiskFull(reason: String)
+    case stopped
+    case completed
 
-/// 相册批量导出的领域错误与人话映射（委托共用批量任务错误映射）。
+    var isActiveWork: Bool {
+        self == .running || self == .stopping
+    }
+
+    var isPausedOrActive: Bool {
+        if isActiveWork { return true }
+        if case .pausedAuthRequired = self { return true }
+        return false
+    }
+}
+
+/// 相册批量导出的领域错误与人话映射。
 enum PinejayAlbumExportError: Error, LocalizedError, Equatable, Sendable {
     case unsupportedNewerEdit
     case destinationNotWritable
@@ -170,31 +188,86 @@ enum PinejayAlbumExportError: Error, LocalizedError, Equatable, Sendable {
         }
     }
 
+    /// 把底层 API / 渲染 / I/O 错误翻译成用户看得懂的原因。
     static func humanReadableReason(for error: Error) -> String {
         if let exportErr = error as? PinejayAlbumExportError {
             return exportErr.localizedDescription
         }
-        if case PinejayBatchJobError.unsupportedNewerEdit = error {
-            return PinejayAlbumExportError.unsupportedNewerEdit.localizedDescription
+        if let renderErr = error as? PinejayRenderJobError {
+            return renderErr.localizedDescription
         }
-        if case PinejayAPIError.noSupportedFile = error {
-            return L10n.text("这张照片没有可导出的原图。")
+        if let transferErr = error as? AdjustmentTransferError, case .missingLook(let name) = transferErr {
+            return L10n.format("本机没有外观文件“%@”。", name)
         }
-        if PinejayBatchJobError.isDiskFull(error) {
+        if let apiErr = error as? PinejayAPIError {
+            switch apiErr {
+            case .folderOffline:
+                return L10n.text("原图所在的硬盘没有接上。")
+            case .fileMissing:
+                return L10n.text("松鸦里找不到这张照片的原图。")
+            case .noSupportedFile:
+                return L10n.text("这张照片没有可导出的原图。")
+            case .fileChanged:
+                return L10n.text("原图刚被改动，松鸦还没重新索引，稍后再试。")
+            case .forbidden:
+                return L10n.text("没有权限访问这张照片。")
+            case .diskFull:
+                return PinejayAlbumExportError.diskFull.localizedDescription
+            case .unauthorized:
+                return L10n.text("松鸦登录已过期，请重新登录后继续。")
+            case .libraryChanged:
+                return L10n.text("松鸦图库已切换，请重新登录原来的图库后继续。")
+            case .network:
+                return L10n.text("网络断开了，没能连上松鸦。")
+            case .serverError(let status, let code, let message):
+                if status == 403 || code == "forbidden" {
+                    return L10n.text("没有权限访问这张照片。")
+                }
+                return message
+            default:
+                return apiErr.localizedDescription
+            }
+        }
+        if let urlErr = error as? URLError, urlErr.code != .cancelled {
+            return L10n.text("网络断开了，没能连上松鸦。")
+        }
+        if PinejayClient.isDiskFullError(error) {
             return PinejayAlbumExportError.diskFull.localizedDescription
         }
-        return PinejayBatchJobError.humanReadableReason(for: error)
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain && (ns.code == NSFileWriteNoPermissionError || ns.code == NSFileNoSuchFileError) {
+            return PinejayAlbumExportError.destinationNotWritable.localizedDescription
+        }
+        if ns.domain == NSPOSIXErrorDomain && (ns.code == Int(EACCES) || ns.code == Int(EPERM) || ns.code == Int(EROFS)) {
+            return PinejayAlbumExportError.destinationNotWritable.localizedDescription
+        }
+        return error.localizedDescription
     }
 
     static func isTransientNetworkError(_ error: Error) -> Bool {
-        PinejayBatchJobError.isTransientNetworkError(error)
+        if case PinejayAPIError.network = error { return true }
+        if let urlErr = error as? URLError {
+            switch urlErr.code {
+            case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+                 .dnsLookupFailed, .notConnectedToInternet, .internationalRoamingOff,
+                 .callIsActive, .dataNotAllowed, .secureConnectionFailed:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 
     static func isAuthOrLibraryError(_ error: Error) -> Bool {
-        PinejayBatchJobError.isAuthOrLibraryError(error)
+        if case PinejayAPIError.unauthorized = error { return true }
+        if case PinejayAPIError.libraryChanged = error { return true }
+        return false
     }
 
     static func isDiskFull(_ error: Error) -> Bool {
-        PinejayBatchJobError.isDiskFull(error)
+        if case PinejayAlbumExportError.diskFull = error { return true }
+        if case PinejayAPIError.diskFull = error { return true }
+        return PinejayClient.isDiskFullError(error)
     }
 }

@@ -40,15 +40,9 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayRenderJob.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayRenderUploader.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayExifTimeWriter.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayBatchJobRunner.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAlbumExportModels.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAlbumExportController.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAlbumExportController+Execution.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldModels.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldController.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldController+Trial.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldController+BatchAndUndo.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldController+Undo.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayReferenceBorrow.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayReferenceController.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController.swift" \
@@ -60,7 +54,6 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+AutoRecipe.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Reference.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+AlbumExport.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+RedoOld.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayBurstZoom.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAutoRecipe.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySidebarView.swift" \
@@ -71,10 +64,6 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayReferencePopover.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayBorrowAdjustmentsView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAlbumExportView.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldTrialView.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayRedoOldView.swift" \
-    "$ROOT/RawLabMac/Sources/Editor/View/AdjustmentRow.swift" \
-    "$ROOT/RawLabMac/Sources/Controls/DenoiseControls.swift" \
     "$ROOT/RawLabMac/Sources/Editor/View/AdjustmentTransferPresentation.swift" \
     "$ROOT/RawLabMac/Sources/Presentation/MacPhotoViewport.swift" \
     "$ROOT/RawLabMac/Sources/Editor/View/WorkspacePillLabel.swift" \
@@ -93,7 +82,6 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/tests/workspace/PinejayBurstZoomTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayReferenceTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayAlbumExportTests.swift" \
-    "$ROOT/RawLabMac/tests/workspace/PinejayRedoOldTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 # 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对
