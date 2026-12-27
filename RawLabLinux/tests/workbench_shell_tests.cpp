@@ -291,6 +291,85 @@ private slots:
         QCOMPARE(controller.backendName(), QStringLiteral("CPU"));
     }
 
+    void canvasFailureBannerUsesLocalizedCopyAndRetryButton() {
+        const QLocale savedLocale;
+        const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(savedLocale); });
+        QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+
+        const QString fixture = QDir(QStringLiteral(RAWLAB_SOURCE_ROOT))
+                                    .filePath(QStringLiteral("lutools/tests/fixtures/bayer-demosaic.dng"));
+        QVERIFY2(QFileInfo::exists(fixture), qPrintable(fixture));
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString photoPath = tempDir.filePath(QStringLiteral("banner.dng"));
+        const QString movedPath = tempDir.filePath(QStringLiteral("moved.dng"));
+        QVERIFY(QFile::copy(fixture, photoPath));
+
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        QVERIFY(controller != nullptr);
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        controller->setPreviewLongEdge(256);
+        controller->openFile(photoPath);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+
+        const auto findVisibleTextItem = [&](auto&& self, QQuickItem* root, const QString& expected) -> QQuickItem* {
+            if (root == nullptr || !root->isVisible()) return nullptr;
+            const QVariant prop = root->property("text");
+            if (prop.isValid() && prop.toString() == expected) return root;
+            for (QQuickItem* child : root->childItems()) {
+                if (QQuickItem* found = self(self, child, expected)) return found;
+            }
+            return nullptr;
+        };
+        const auto findVisibleByName = [&](auto&& self, QQuickItem* root, const QString& name) -> QQuickItem* {
+            if (root == nullptr || !root->isVisible()) return nullptr;
+            if (root->objectName() == name) return root;
+            for (QQuickItem* child : root->childItems()) {
+                if (QQuickItem* found = self(self, child, name)) return found;
+            }
+            return nullptr;
+        };
+
+        QVERIFY(QFile::rename(photoPath, movedPath));
+        controller->setExposureEv(0.4, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->busy() && !controller->errorMessage().isEmpty(), 15000);
+
+        const QString expectedNotice = controller->trKey(QStringLiteral("预览未更新"));
+        const QString expectedRetry = controller->trKey(QStringLiteral("重试"));
+        QVERIFY(expectedNotice != QStringLiteral("预览未更新"));
+        QVERIFY(expectedRetry != QStringLiteral("重试"));
+
+        // 横幅只显示本地化的“预览未更新”与“重试”按钮，不把英文底层错误直接展示给用户。
+        QVERIFY2(findVisibleTextItem(findVisibleTextItem, window->contentItem(), controller->errorMessage()) == nullptr,
+                 qPrintable(QStringLiteral("Raw error was shown on canvas: ") + controller->errorMessage()));
+        QVERIFY2(findVisibleTextItem(findVisibleTextItem, window->contentItem(), expectedNotice) != nullptr,
+                 qPrintable(QStringLiteral("Missing localized notice: ") + expectedNotice));
+
+        auto* retryButton = findVisibleByName(findVisibleByName, window->contentItem(), QStringLiteral("canvasErrorRetryButton"));
+        QVERIFY2(retryButton != nullptr, "Missing visible canvasErrorRetryButton");
+        QCOMPARE(retryButton->property("text").toString(), expectedRetry);
+
+        QVERIFY(QFile::rename(movedPath, photoPath));
+        const uint64_t settledBefore = controller->settledEpoch();
+        QVERIFY(QMetaObject::invokeMethod(retryButton, "click"));
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > settledBefore && !controller->busy(), 15000);
+        QVERIFY(controller->errorMessage().isEmpty());
+        QVERIFY(!retryButton->isVisible());
+
+        // 没有失败提示时点到重试，不能额外重启一次显影。
+        const uint64_t epochBeforeNoop = controller->currentParamEpoch();
+        controller->retryPreview();
+        QCOMPARE(controller->currentParamEpoch(), epochBeforeNoop);
+    }
+
     void qmlWorkbenchTopologyPhotoOpenAndResponsiveCollapse() {
         QQmlApplicationEngine engine;
         QList<QQmlError> qmlWarnings;

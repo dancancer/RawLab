@@ -625,25 +625,77 @@ Window {
                         // CanvasErrorBanner
                         Rectangle {
                             id: errorBanner
-                            visible: developController.errorMessage.length > 0
+                            objectName: "canvasErrorBanner"
+                            visible: root.workspaceMode !== "selection" &&
+                                     developController.errorMessage.length > 0 &&
+                                     !developController.busy &&
+                                     !(developController.ai && developController.ai.requested && developController.ai.working)
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 16
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: Math.min(parent.width - 32, errorText.implicitWidth + 28)
-                            height: errorText.implicitHeight + 16
+                            width: Math.min(parent.width - 32, errorRow.implicitWidth + 24)
+                            height: Math.max(38, errorRow.implicitHeight + 16)
                             radius: 8
                             color: "#d923252a"
                             border.width: 1
                             border.color: "#ffb09b"
 
-                            Text {
-                                id: errorText
-                                anchors.centerIn: parent
-                                width: Math.min(implicitWidth, canvasArea.width - 60)
-                                text: developController.errorMessage
-                                color: "#ffb09b"
-                                font.pixelSize: 12
-                                wrapMode: Text.WordWrap
+                            MouseArea {
+                                anchors.fill: parent
+                                z: -1
+                                acceptedButtons: Qt.AllButtons
+                            }
+
+                            RowLayout {
+                                id: errorRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 10
+                                spacing: 8
+
+                                EditorIcon {
+                                    Layout.preferredWidth: 15
+                                    Layout.preferredHeight: 15
+                                    kind: "Clipping"
+                                    color: "#ffb09b"
+                                }
+
+                                Text {
+                                    id: errorText
+                                    objectName: "canvasErrorText"
+                                    Layout.fillWidth: true
+                                    text: developController.trKey("预览未更新")
+                                    color: "#eeeef2"
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                Button {
+                                    id: errorRetryButton
+                                    objectName: "canvasErrorRetryButton"
+                                    visible: developController.hasPhoto
+                                    implicitHeight: 24
+                                    leftPadding: 10
+                                    rightPadding: 10
+                                    focusPolicy: Qt.NoFocus
+                                    text: developController.trKey("重试")
+                                    onClicked: developController.retryPreview()
+
+                                    contentItem: Text {
+                                        text: parent.text
+                                        color: "#252110"
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    background: Rectangle {
+                                        radius: 4
+                                        color: parent.hovered ? "#f7da6b" : "#f2ce48"
+                                    }
+                                }
                             }
                         }
 

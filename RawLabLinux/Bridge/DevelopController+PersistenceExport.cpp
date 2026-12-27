@@ -766,6 +766,15 @@ void DevelopController::setErrorMessage(const QString& message) {
     emit errorMessageChanged();
 }
 
+void DevelopController::retryPreview() {
+    if (!hasPhoto_ || busy_ || (ai_ && ai_->requested() && ai_->working()) || errorMessage_.isEmpty()) return;
+    if (ai_ && ai_->active() && ai_->previewBlocked()) {
+        if (ai_->canRetry()) ai_->retry();
+        return;
+    }
+    scheduleRender(false);
+}
+
 void DevelopController::syncViewportTransform() {
     if (!viewport_) return;
     viewport_->setFitMode(fitMode_);

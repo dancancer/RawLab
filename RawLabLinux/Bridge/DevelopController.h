@@ -604,7 +604,7 @@ public:
     Q_INVOKABLE void setCanvasMargin(double margin);
     Q_INVOKABLE void setPreviewLongEdge(int edge);
     Q_INVOKABLE void attachViewport(rawlab::RawViewportItem* viewport);
-    Q_INVOKABLE QString trKey(const QString& key) const;
+    Q_INVOKABLE QString trKey(const QString& key) const; Q_INVOKABLE void retryPreview();
 
     uint64_t currentPhotoEpoch() const noexcept { return photoEpoch_; }
     uint64_t currentParamEpoch() const noexcept { return paramEpoch_; }
