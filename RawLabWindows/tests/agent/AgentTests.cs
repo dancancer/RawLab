@@ -1226,6 +1226,20 @@ public sealed class AgentTests
 
     [Theory]
     [Trait("Category", "Model")]
+    [InlineData("""{"kind":"builtin","id":"Teal_Test.cube"}""")]
+    [InlineData("""{"id":"Teal"}""")]
+    [InlineData("\"Teal\"")]
+    public void LooksNamedLikeTheCatalogAreFoundInARealReply(string look)
+    {
+        var reply = HttpAgentVlmClient.ParsePlannerJson("{\"reasoning\":\"r\",\"mode\":\"diff\",\"done\":true,\"changes\":{\"looks.reference\":" + look + "}}");
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(reply.Changes, new Adjustments(), ref film,
+            films: [new FilmEntry("None", null, null), new FilmEntry("Teal", @"C:\x\LUTs\Teal_Test.cube", null)]);
+        Assert.Equal(@"C:\x\LUTs\Teal_Test.cube", film);
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
     [InlineData("diff")]
     [InlineData("absolute")]
     [InlineData("replace")]

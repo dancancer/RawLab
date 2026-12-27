@@ -341,6 +341,7 @@ public static partial class AgentV25ParameterMapper
             var matched = films.FirstOrDefault(f =>
                 string.Equals(f.Name, id, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(f.Path, id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Path.GetFileName(f.Path), id, StringComparison.OrdinalIgnoreCase) || // list_catalog_looks 给的是文件名
                 (!string.IsNullOrEmpty(f.Path) && string.Equals(Path.GetFileNameWithoutExtension(f.Path), id, StringComparison.OrdinalIgnoreCase)));
             if (matched != null)
             {

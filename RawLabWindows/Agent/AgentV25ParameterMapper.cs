@@ -323,6 +323,12 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
+            if (key == "looks.reference" && rawVal is JsonElement { ValueKind: JsonValueKind.String } lookText)
+            {
+                sanitized[key] = lookText.GetString();
+                continue;
+            }
+
             if (key == "looks.reference" && (rawVal == null || rawVal is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Object } || rawVal is IDictionary<string, object?>))
             {
                 sanitized[key] = rawVal;
