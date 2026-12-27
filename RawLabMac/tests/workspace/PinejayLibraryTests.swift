@@ -260,6 +260,10 @@ struct PinejayLibraryTests {
             try await PinejayRedoOldTests.runAll(root: root)
             return
         }
+        if ProcessInfo.processInfo.environment["PINEJAY_ONLY_TESTS"] == "folder-tree" {
+            try await PinejayFolderTreeTests.runAll(root: root)
+            return
+        }
         try testFingerprintVectors(root: root)
         print("PASS: 1. BLAKE2b-128 三段指纹与 Python hashlib 逐字节一致")
 
@@ -301,6 +305,7 @@ struct PinejayLibraryTests {
         try await PinejayReferenceTests.runAll(root: root)
         try await PinejayAlbumExportTests.runAll(root: root)
         try await PinejayRedoOldTests.runAll(root: root)
+        try await PinejayFolderTreeTests.runAll(root: root)
     }
 
     // 1. BLAKE2b-128 三段指纹测试

@@ -34,8 +34,7 @@ final class PinejayLibraryController {
     var folders: [PinejayFolder] = []
     var activeFolder: PinejayFolder?
     var activeDir: String = ""
-    var folderChildren: [PinejayFolderChild] = []
-    var folderStatusOffline = false
+    var folderTree = PinejayFolderTree()
 
     var albums: [PinejayAlbum] = []
     var activeAlbum: PinejayAlbum?
@@ -163,7 +162,7 @@ final class PinejayLibraryController {
     weak var attachedModel: EditorModel?
     private var currentFeedQuery: [URLQueryItem] = []
     private var feedGeneration = UUID()
-    private var navGeneration = UUID()
+    var navGeneration = UUID()
     var activeOpenToken = UUID()
     var activeOpenTask: Task<Void, Never>?
     var prefetchTask: Task<Void, Never>?
@@ -549,8 +548,7 @@ final class PinejayLibraryController {
             await syncCoordinator.syncNow()
             switch category {
             case .folders:
-                if let folder = activeFolder { await openFolder(folder, dir: activeDir) }
-                else { await loadCategory(.folders) }
+                await loadCategory(.folders)
             case .albums:
                 if let album = activeAlbum { await openAlbum(album) }
                 else { await loadCategory(.albums) }
@@ -569,7 +567,7 @@ final class PinejayLibraryController {
         category = cat
         let gen = UUID()
         navGeneration = gen
-        loadingNav = true
+        loadingNav = cat != .folders || folders.isEmpty
         navError = nil
         openError = nil
 
@@ -583,10 +581,11 @@ final class PinejayLibraryController {
                 if let active = activeFolder, let updated = list.first(where: { $0.id == active.id }) {
                     await openFolder(updated, dir: activeDir)
                 } else if let first = list.first {
-                    await openFolder(first, dir: "")
+                    await browseFolder(first, dir: "")
                 } else {
-                    activeFolder = nil; activeDir = ""; folderChildren = []; clearPhotosFeed()
+                    activeFolder = nil; activeDir = ""; clearPhotosFeed()
                 }
+                await reloadExpandedFolders()
             case .albums:
                 let list = try await client.fetchAlbums()
                 guard navGeneration == gen else { return }
@@ -629,56 +628,6 @@ final class PinejayLibraryController {
         }
     }
 
-    func openFolder(_ folder: PinejayFolder, dir: String) async {
-        activeFolder = folder
-        activeDir = dir
-        folderStatusOffline = folder.isOffline
-        openError = nil
-        let gen = UUID()
-        navGeneration = gen
-        loadingNav = true
-        navError = nil
-
-        do {
-            let childrenResp = try await client.fetchFolderChildren(folderID: folder.id, dir: dir)
-            guard navGeneration == gen else { return }
-            folderChildren = childrenResp.children
-            folderStatusOffline = folder.isOffline || childrenResp.isOffline
-            loadingNav = false
-
-            var query: [URLQueryItem] = [
-                URLQueryItem(name: "folder_id", value: String(folder.id)),
-                URLQueryItem(name: "include_subfolders", value: "false"),
-                URLQueryItem(name: "sort", value: "name")
-            ]
-            if !dir.isEmpty { query.append(URLQueryItem(name: "dir", value: dir)) }
-            if childrenResp.directPhotos > 0 {
-                await loadPhotosFeed(query: query)
-            } else {
-                clearPhotosFeed()
-                totalPhotos = 0
-            }
-        } catch is CancellationError {
-            loadingNav = false
-        } catch {
-            guard navGeneration == gen else { return }
-            loadingNav = false
-            navError = error.localizedDescription
-        }
-    }
-
-    var canGoUpFolder: Bool { activeFolder != nil }
-
-    func goUpFolder() async {
-        guard let folder = activeFolder else { return }
-        if activeDir.isEmpty {
-            activeFolder = nil; folderChildren = []; folderStatusOffline = false; clearPhotosFeed()
-            return
-        }
-        let parent = activeDir.split(separator: "/").dropLast().joined(separator: "/")
-        await openFolder(folder, dir: parent)
-    }
-
     func openAlbum(_ album: PinejayAlbum) async {
         activeAlbum = album; openError = nil
         await loadPhotosFeed(query: Self.albumQuery(album))
@@ -696,7 +645,7 @@ final class PinejayLibraryController {
         ])
     }
 
-    private func loadPhotosFeed(query: [URLQueryItem]) async {
+    func loadPhotosFeed(query: [URLQueryItem]) async {
         let gen = UUID()
         feedGeneration = gen
         currentFeedQuery = query
@@ -777,7 +726,7 @@ final class PinejayLibraryController {
         totalPhotos = photos.count
     }
 
-    private func clearPhotosFeed() {
+    func clearPhotosFeed() {
         feedGeneration = UUID(); currentFeedQuery = []
         photos = []; totalPhotos = nil; nextCursor = nil
         photosError = nil; loadingPhotos = false; loadingMorePhotos = false
@@ -785,7 +734,7 @@ final class PinejayLibraryController {
 
     private func resetBrowseState() {
         navGeneration = UUID()
-        folders = []; activeFolder = nil; activeDir = ""; folderChildren = []; folderStatusOffline = false
+        folders = []; activeFolder = nil; activeDir = ""; folderTree = PinejayFolderTree()
         albums = []; activeAlbum = nil; trips = []; activeTrip = nil
         loadingNav = false; navError = nil; openError = nil
         pendingPreviousPrompt = nil; autoRecipePrompt = nil; noticeBanner = nil; remoteSnapshots = []

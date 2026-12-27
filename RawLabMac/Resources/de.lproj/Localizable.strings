@@ -973,7 +973,6 @@
 "旋转角度" = "Drehung";
 "无" = "Keine";
 "无 RAW 照片" = "Keine RAW-Fotos";
-"无子文件夹" = "Keine Unterordner";
 "无效或不可用的相机显影设置（白平衡或镜头校正）。" = "Die Kameraentwicklungseinstellungen (Weißabgleich oder Objektivkorrektur) sind ungültig oder nicht verfügbar.";
 "无效或不可用的色度降噪模式" = "Ungültiger oder nicht verfügbarer Modus zur Reduzierung des Chroma-Rauschens";
 "无效或不可用的镜头校正设置" = "Ungültige oder nicht verfügbare Objektivkorrektureinstellungen";
@@ -1376,7 +1375,6 @@
 "没有批量任务" = "Kein Stapel-Export";
 "没有找到明显的主体。" = "Es wurde kein eindeutiges Motiv gefunden.";
 "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。" = "Keine passenden RAW-Fotos gefunden. Versuche Jahr oder ISO-Grenze zu erweitern.";
-"没有更深层子文件夹" = "Keine weiteren Unterordner";
 "没有权限访问这张照片。" = "Keine Berechtigung für den Zugriff auf dieses Foto.";
 "没有被忽略或不支持的项。" = "Keine übersprungenen oder nicht unterstützten Elemente.";
 "没能撤回：%@" = "Zurücklegen fehlgeschlagen: %@";

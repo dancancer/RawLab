@@ -53,6 +53,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayReferenceController.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+DownloadReveal.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Folders.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+OpenAndSync.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Renders.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+Todo.swift" \
@@ -63,6 +64,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayBurstZoom.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAutoRecipe.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySidebarView.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayFolderTreeView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayPhotoGridView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayTodoViews.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayDownloadIndicators.swift" \
@@ -87,6 +89,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/tests/workspace/PinejayImportTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayAutoRecipeTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejaySidebarLayoutTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejayFolderTreeTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayBurstZoomTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayReferenceTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayAlbumExportTests.swift" \

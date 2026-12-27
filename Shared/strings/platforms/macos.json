@@ -4183,10 +4183,6 @@
       "formats": [],
       "source": "无 RAW 照片"
     },
-    "无子文件夹": {
-      "formats": [],
-      "source": "无子文件夹"
-    },
     "无效或不可用的相机显影设置（白平衡或镜头校正）。": {
       "formats": [],
       "source": "无效或不可用的相机显影设置（白平衡或镜头校正）。"
@@ -5872,10 +5868,6 @@
     "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。": {
       "formats": [],
       "source": "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。"
-    },
-    "没有更深层子文件夹": {
-      "formats": [],
-      "source": "没有更深层子文件夹"
     },
     "没有权限访问这张照片。": {
       "formats": [],
@@ -10944,14 +10936,6 @@
       "ja": "RAW写真はありません",
       "zh-Hans": "无 RAW 照片"
     },
-    "无子文件夹": {
-      "de": "Keine Unterordner",
-      "en": "No subfolders",
-      "es": "Sin subcarpetas",
-      "fr": "Aucun sous-dossier",
-      "ja": "サブフォルダなし",
-      "zh-Hans": "无子文件夹"
-    },
     "无效或不可用的色度降噪模式": {
       "de": "Ungültiger oder nicht verfügbarer Modus zur Reduzierung des Chroma-Rauschens",
       "en": "Invalid or unavailable chroma noise reduction mode",
@@ -12071,14 +12055,6 @@
       "fr": "Aucune photo RAW trouvée. Essayez d’élargir l’année ou le seuil ISO.",
       "ja": "条件に合う RAW 写真が見つかりません。年や ISO 感度の条件を緩めてみてください。",
       "zh-Hans": "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。"
-    },
-    "没有更深层子文件夹": {
-      "de": "Keine weiteren Unterordner",
-      "en": "No deeper subfolders",
-      "es": "No hay más subcarpetas",
-      "fr": "Aucun sous-dossier supplémentaire",
-      "ja": "これ以上深いサブフォルダはありません",
-      "zh-Hans": "没有更深层子文件夹"
     },
     "没有权限访问这张照片。": {
       "zh-Hans": "没有权限访问这张照片。",
