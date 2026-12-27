@@ -292,7 +292,7 @@ void DevelopController::openFile(const QString& path) {
     nativeHeight_ = 0u;
     frameEpoch_ = 0u;
     settledEpoch_ = 0u;
-    saveStatusText_.clear();
+    saveStatusText_.clear(); saveError_ = false;
     if (!exporting_ && !exportStatusMessage_.isEmpty()) {
         exportStatusMessage_.clear();
         emit exportStateChanged();
@@ -425,7 +425,7 @@ void DevelopController::clearPhoto() {
     nativeHeight_ = 0u;
     frameEpoch_ = 0u;
     settledEpoch_ = 0u;
-    saveStatusText_.clear();
+    saveStatusText_.clear(); saveError_ = false;
     if (!exporting_ && !exportStatusMessage_.isEmpty()) {
         exportStatusMessage_.clear();
         emit exportStateChanged();
@@ -451,6 +451,7 @@ void DevelopController::clearPhoto() {
 bool DevelopController::refuseUnreadEditsSave(bool emitSignals) {
     if (editsRead_) return false;
     saveStatusText_ = trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。"));
+    saveError_ = true;
     if (emitSignals) {
         if (agent_) agent_->clearStatusNotice();
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {

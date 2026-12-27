@@ -330,6 +330,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
 
     if (notifySynced) {
         saveStatusText_ = trKey(QStringLiteral("已同步外部编辑"));
+        saveError_ = false;
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();
             emit exportStateChanged();

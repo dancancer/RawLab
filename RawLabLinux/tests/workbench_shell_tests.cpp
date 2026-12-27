@@ -33,6 +33,7 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <sys/stat.h>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
@@ -602,6 +603,93 @@ private slots:
         }
         QCOMPARE(stored().exposureEv, 1.5f);
         QCOMPARE(stored().contrast, 0.0f);
+    }
+
+    // 导出进行中和导出完成后：普通“已保存”不能盖住导出状态，但保存失败必须优先显示。
+    void failedSaveWinsOverExportingAndExportCompleteWhileOrdinarySaveDoesNot() {
+        const QLocale savedLocale;
+        const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(savedLocale); });
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
+        const QString data = isolatedDataDir_->path();
+        const QString photo = QDir(data).filePath(QStringLiteral("export-save.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        QVERIFY(controller != nullptr);
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        controller->setPreviewLongEdge(256);
+        controller->setAutoSaveTimerEnabled(false);
+
+        const auto shownStatus = [&] {
+            const QQuickItem* item = findVisibleItem(window->contentItem(), QStringLiteral("persistenceStatusLabel"));
+            return item == nullptr ? QString() : item->property("text").toString();
+        };
+        const QString expectedSaved = controller->trKey(QStringLiteral("已保存"));
+        const QString expectedExporting = controller->trKey(QStringLiteral("正在导出…"));
+        const QString expectedExportDone = controller->trKey(QStringLiteral("导出完成"));
+
+        controller->openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        controller->setExposureEv(0.3, false);
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+        QCOMPARE(shownStatus(), expectedSaved);
+
+        for (int i = 0; i < 3; ++i) {
+            controller->startExport(QDir(data).filePath(QStringLiteral("exp-%1.tif").arg(i)),
+                                    1, 0, 92, 0, 0, 0, false, false);
+        }
+        QVERIFY(controller->exporting());
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+        QTRY_COMPARE(shownStatus(), expectedExporting);
+
+        const QString editsDir = QDir(data).filePath(QStringLiteral("Edits"));
+        const auto restorePerms = qScopeGuard([&] {
+            ::chmod(editsDir.toUtf8().constData(), 0700);
+            for (const QString& entry : QDir(editsDir).entryList(QDir::Files | QDir::Hidden)) {
+                ::chmod(QDir(editsDir).filePath(entry).toUtf8().constData(), 0600);
+            }
+        });
+        for (const QString& entry : QDir(editsDir).entryList(QDir::Files | QDir::Hidden)) {
+            ::chmod(QDir(editsDir).filePath(entry).toUtf8().constData(), 0400);
+        }
+        QCOMPARE(::chmod(editsDir.toUtf8().constData(), 0500), 0);
+
+        controller->setContrast(0.25, false);
+        QVERIFY(!controller->flushPendingSave());
+        const QString failedSaveText = controller->saveStatusText();
+        QVERIFY(!failedSaveText.isEmpty());
+        QVERIFY(failedSaveText != expectedSaved);
+
+        // 保存失败必须压过“正在导出…”与“导出完成”。
+        QVERIFY(controller->exporting());
+        QCOMPARE(shownStatus(), failedSaveText);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->exporting(), 20000);
+        QVERIFY(controller->exportStatusMessage().startsWith(expectedExportDone));
+        QCOMPARE(shownStatus(), failedSaveText);
+
+        // 恢复可写并保存成功后，再进行导出时，普通“已保存”不能压过“正在导出…”或“导出完成”。
+        QCOMPARE(::chmod(editsDir.toUtf8().constData(), 0700), 0);
+        for (const QString& entry : QDir(editsDir).entryList(QDir::Files | QDir::Hidden)) {
+            ::chmod(QDir(editsDir).filePath(entry).toUtf8().constData(), 0600);
+        }
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+
+        controller->startExport(QDir(data).filePath(QStringLiteral("exp-ok.jpg")),
+                                0, 0, 90, 0, 256, 0, false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->exporting(), 15000);
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+        QVERIFY(shownStatus().startsWith(expectedExportDone));
     }
 
     void qmlWorkbenchTopologyPhotoOpenAndResponsiveCollapse() {

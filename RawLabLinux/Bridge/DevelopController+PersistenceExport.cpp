@@ -118,7 +118,7 @@ void DevelopController::handleAsyncSaveCompleted(
             lastCommittedGeneration_ = savedGeneration;
             if (savedGeneration == editGeneration_) {
                 dirtySave_ = false;
-                saveStatusText_ = trKey(QStringLiteral("已保存"));
+                saveStatusText_ = trKey(QStringLiteral("已保存")); saveError_ = false;
                 if (agent_) agent_->clearStatusNotice();
             }
             if (!exporting_ && !exportStatusMessage_.isEmpty()) {
@@ -132,7 +132,7 @@ void DevelopController::handleAsyncSaveCompleted(
                 emit folderChanged();
             }
         } else if (!error.isEmpty()) {
-            saveStatusText_ = error;
+            saveStatusText_ = error; saveError_ = true;
             if (agent_) agent_->clearStatusNotice();
         }
         emit persistenceChanged();
@@ -165,7 +165,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     if (ok) {
         lastCommittedState_ = stateSnapshot;
         lastCommittedGeneration_ = editGeneration_;
-        saveStatusText_ = trKey(QStringLiteral("已保存"));
+        saveStatusText_ = trKey(QStringLiteral("已保存")); saveError_ = false;
         if (agent_) {
             if (emitSignals) agent_->clearStatusNotice();
         }
@@ -182,7 +182,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
             }
         }
     } else if (!err.isEmpty()) {
-        saveStatusText_ = err;
+        saveStatusText_ = err; saveError_ = true;
         if (emitSignals && agent_) agent_->clearStatusNotice();
     }
     if (emitSignals) {

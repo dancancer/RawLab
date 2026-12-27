@@ -538,6 +538,7 @@ void AgentController::takeInExternalSave() {
 void AgentController::showOutcome(const QString& text) {
     if (owner_->saveTimer_.isActive()) (void)owner_->flushPendingSave();
     owner_->saveStatusText_ = text;
+    owner_->saveError_ = false;
     if (owner_->exporting_) {
         if (statusNotice_ != text) {
             statusNotice_ = text;
