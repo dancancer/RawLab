@@ -763,6 +763,31 @@ void testPhotoIsNotCounted(const Jobs& jobs) {
     CHECK(Jobs::tile(*denoise) && good(jobs.realSubject()), "The memory of a photo that is gone was still taken off");
 }
 
+// 照片在工具开着时才打开：全卸了以后要按新的大小记，不然下一个选择会把照片算进去。
+void testPhotoIsNotedAgainAfterUnloading(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(8000);
+    const ObjectNetworks networks = objectNetworks({});
+    ObjectFeatures features;
+    REQUIRE(jobs.encode(networks, features).status == SubjectRunStatus::Ok && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "The object tool failed alone");
+    card().memory(1000, 300);  // 给网络的只有 700：线性 DNG 单独要 692，在工具的上下文里要 1181
+    const auto denoise = jobs.realLinear();
+    REQUIRE(Jobs::tile(*denoise) && card().count("Decoder", "destroy") == 1, "The denoise did not take the place of the tool");
+    CHECK(jobs.realSubject().status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "The photo that came later was counted");
+    CHECK(Jobs::tile(*denoise) && card().count("RealLinear", "create") == 1, "A selection without room unloaded the running denoise");
+}
+
+// 差 100 MB：卸了也不够。
+void testSelectionThatMissesByMoreThanTheContext(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(8000);
+    const auto denoise = jobs.realLinear();
+    REQUIRE(Jobs::tile(*denoise), "The denoise failed alone");
+    card().leave(260);
+    CHECK(jobs.realSubject().status == SubjectRunStatus::OutOfMemory && Jobs::tile(*denoise), "A selection was let in without room");
+    CHECK(card().count("RealLinear", "create") == 1, "A selection that misses by 100 MB unloaded the running denoise");
+}
+
 // 全让出来也不够：不去装，说显存不够，由调用方降档或者换省显存的跑法；别的任务不受影响。
 void testTooLittleMemoryIsRefused(const Jobs& jobs) {
     card().reset("WebGPU");
@@ -860,6 +885,8 @@ int main() {
         testDenoiseComesBackAfterASelection(jobs);
         testWhatFitsAloneIsNotRefused(jobs);
         testPhotoIsNotCounted(jobs);
+        testPhotoIsNotedAgainAfterUnloading(jobs);
+        testSelectionThatMissesByMoreThanTheContext(jobs);
         testTooLittleMemoryIsRefused(jobs);
         testFailedAllocationIsNotLeftToOthers(jobs);
         testOtherProvidersRunTogether(jobs);
