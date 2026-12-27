@@ -196,6 +196,8 @@ internal static class ExifToolSessionChecks
 
             var savedPerl5Opt = Environment.GetEnvironmentVariable("PERL5OPT");
             var savedPerl5Lib = Environment.GetEnvironmentVariable("PERL5LIB");
+            var savedPerlLib = Environment.GetEnvironmentVariable("PERLLIB");
+            var savedPerlUnicode = Environment.GetEnvironmentVariable("PERL_UNICODE");
             var brokenLib = Path.Combine(directory, "broken-perl-lib");
             Directory.CreateDirectory(brokenLib);
             File.WriteAllText(Path.Combine(brokenLib, "strict.pm"), "die 'poisoned PERL5LIB'; 1;\n");
@@ -213,12 +215,23 @@ internal static class ExifToolSessionChecks
                 Check(Environment.GetEnvironmentVariable("PERL5OPT") == "-MNonExistentRawLabPerlModule" &&
                       Environment.GetEnvironmentVariable("PERL5LIB") == brokenLib,
                     "Parent process PERL5OPT and PERL5LIB remain untouched");
+
+                foreach (var (name, value) in new[] { ("PERLLIB", brokenLib), ("PERL_UNICODE", "SDA") })
+                {
+                    ExifToolSession.RetireForTests();
+                    Environment.SetEnvironmentVariable(name, value);
+                    Check(PhotoInfoReader.Read(samplePng) is { DisplayWidth: 1, DisplayHeight: 1 },
+                        $"Metadata is still read when {name} in the parent environment is broken");
+                    Environment.SetEnvironmentVariable(name, null);
+                }
             }
             finally
             {
                 ExifToolSession.RetireForTests();
                 Environment.SetEnvironmentVariable("PERL5OPT", savedPerl5Opt);
                 Environment.SetEnvironmentVariable("PERL5LIB", savedPerl5Lib);
+                Environment.SetEnvironmentVariable("PERLLIB", savedPerlLib);
+                Environment.SetEnvironmentVariable("PERL_UNICODE", savedPerlUnicode);
             }
         }
         finally

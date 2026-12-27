@@ -67,6 +67,8 @@ internal static class ExifToolSession
         start.Environment["LC_ALL"] = "C";
         start.Environment.Remove("PERL5OPT");
         start.Environment.Remove("PERL5LIB");
+        start.Environment.Remove("PERLLIB"); // 没有 PERL5LIB 时 Perl 改读它
+        start.Environment.Remove("PERL_UNICODE");
         return start;
     }
 

@@ -1094,6 +1094,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                         rendered = NormalizePublishedFrame(
                             rendered, previousResult, previousAcceptedAfter, frameSource, work.Settings, wasProgressiveStage1);
                         result = rendered;
+                        resultWithoutAI = work.AiDegraded;
                         var workReferenceEdge = work.ReferenceEdge ?? work.Edge;
                         var workReferenceKey = CreateNeutralReferenceKey(frameSource, work.File, work.Settings, workReferenceEdge, work.BaselineCaptureSharpening);
                         acceptedAfter = workReferenceKey;
@@ -1209,6 +1210,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
 
     internal void ApplyMainPreviewFailure(Exception? failure, Host host)
     {
+        FailedWithoutAI = failure is not (AINotReadyException or AIDenoiseException);
         if (failure != null) host.RecordPreviewError(failure);
         Trace.WriteLine($"Main preview fallback for {host.GetFile()}: {failure?.Message ?? "Source unavailable"}");
         var outcome = failure != null
@@ -1230,7 +1232,10 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         if (!host.HandleAIFailure(failure))
             host.SetStatus(() => Loc.Text("预览未更新") + " · " + outcome.StatusError, true);
         else if (!host.GetAiJob().State.IsRunning)
+        {
             host.SetStatus(() => FormatAiFailureStatus(host.GetAiJob().State), true);
+            if (result == null && failure is AIDenoiseException) Schedule(host); // 还没有画面：先不含 AI 降噪打开
+        }
     }
 
     internal async Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load, Host host, Func<Adjustments> stored)

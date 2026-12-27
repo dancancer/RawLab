@@ -251,7 +251,7 @@ public partial class MainWindow
     private bool AIAwaitsRetry => documentController.Settings.ActiveAIDenoise &&
         workspaceController.AiJob.State.Status is AIDenoiseStatus.Failed or AIDenoiseStatus.Cancelled;
     /// <summary>已有画面、只差 AI 降噪，而它现在又启动不了时，“重试”什么也做不了。</summary>
-    private bool CanRetryPreview => !AIAwaitsRetry || CanStartAI || previewController.Result == null;
+    private bool CanRetryPreview => !AIAwaitsRetry || CanStartAI || previewController.Result == null || previewController.FailedWithoutAI;
     private void RetryAI()
     {
         developingStatusPending = true; // 重试期间状态栏不能还写着上一次的失败

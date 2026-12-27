@@ -3,6 +3,10 @@ namespace RawLab.Windows;
 internal sealed partial class PreviewRenderCoordinator
 {
     private RenderWork? latestPreview;
+    private bool resultWithoutAI;
+
+    /// <summary>最近一次失败与 AI 降噪无关（例如文件读不出来），重新渲染就可能好。</summary>
+    internal bool FailedWithoutAI { get; private set; }
 
     /// <summary>外观、几何、镜头等输入仍是当前的。渲染完成时不满足就会丢弃那一帧。</summary>
     private bool HasCurrentInputs(RenderWork work, Host host)
@@ -53,7 +57,7 @@ internal sealed partial class PreviewRenderCoordinator
             host.UpdateBusy();
             return true;
         }
-        if (result != null)
+        if (result != null && !resultWithoutAI)
         {
             ApplyAiAwaitingRetryFailure(host);
             host.UpdateBusy();
@@ -68,8 +72,9 @@ internal sealed partial class PreviewRenderCoordinator
             ? Loc.Text("AI 降噪已取消。")
             : string.IsNullOrWhiteSpace(state.Error) ? Loc.Text("AI 降噪失败") : state.Error);
 
-    private static void ApplyAiAwaitingRetryFailure(Host host)
+    private void ApplyAiAwaitingRetryFailure(Host host)
     {
+        FailedWithoutAI = false;
         host.SetExactReady(false);
         host.SetRenderFailed(true);
         host.RefreshRenderLabels();

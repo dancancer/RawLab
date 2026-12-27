@@ -303,6 +303,105 @@ public sealed class PreviewNoticeWpfTests
         });
     }
 
+    [StaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void PhotoOpensWithoutAIWhenItsFirstRenderCannotUseTheResult(bool neverReady)
+    {
+        RunWindow(new AIDenoiseJob((_, _, _) => { }), (window, root, _) =>
+        {
+            window.RenderPreviewHook = (_, settings, _, _, _, _, _) =>
+                !settings.ActiveAIDenoise ? Frame()
+                : neverReady ? throw new AINotReadyException("Fixture: AI result was dropped")
+                : throw new AIDenoiseException("Fixture: GPU lost");
+            window.OpenFile(SaveAIPhoto(window, root, "first-render.png", null));
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => (window.CurrentResult != null && !window.SchedulerBusy) || wait.ElapsedMilliseconds > 4000);
+            Assert.NotNull(window.CurrentResult);
+            Assert.False(window.ExactReady);
+            Assert.False(window.ExportPng.IsEnabled);
+            Assert.True(window.SaveEditsForTests());
+            var cache = window.PhotoPreviewCacheDirectory;
+            Assert.True(cache == null || !Directory.Exists(cache) || Directory.GetFiles(cache, "*", SearchOption.AllDirectories).Length == 0);
+        });
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void PhotoOpenedWithoutAIStillFollowsEditsAndARestoredLook()
+    {
+        RunWindow(new AIDenoiseJob((_, _, _) => throw new InvalidOperationException("Fixture: model failed")), (window, root, _) =>
+        {
+            var rendered = 0;
+            var exposure = -1.0;
+            var failRender = false;
+            window.RenderPreviewHook = (_, settings, _, _, _, _, _) =>
+            {
+                Interlocked.Increment(ref rendered);
+                if (Volatile.Read(ref failRender)) throw new IOException("Fixture: file is locked");
+                exposure = settings[Parameter.Exposure];
+                return Frame();
+            };
+            void Settle(Func<bool> done)
+            {
+                var wait = System.Diagnostics.Stopwatch.StartNew();
+                WpfTestHost.PumpUntil(() => (done() && !window.SchedulerBusy) || wait.ElapsedMilliseconds > 3000);
+            }
+            void Expose(double value)
+            {
+                window.SelectToolForTests(EditorAdjustmentTool.Exposure);
+                var row = window.GetParameterRowForTests(EditorAdjustmentTool.Exposure);
+                row.Number.Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                row.Commit();
+            }
+            var look = Path.Combine(root, "looks", "x.cube");
+            Directory.CreateDirectory(Path.GetDirectoryName(look)!);
+            window.OpenFile(SaveAIPhoto(window, root, "live.png", look));
+            Settle(() => window.CurrentResult != null);
+            Assert.Equal(Visibility.Visible, window.LookDegradedBanner.Visibility);
+
+            File.WriteAllText(look, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+            Settle(() => window.LookDegradedBanner.Visibility == Visibility.Collapsed);
+            window.ScheduleForTests();
+            Settle(() => window.LookDegradedBanner.Visibility == Visibility.Collapsed);
+            Assert.Equal(Visibility.Collapsed, window.LookDegradedBanner.Visibility);
+
+            Expose(0.5);
+            Settle(() => exposure == 0.5);
+            Assert.Equal(0.5, exposure);
+            Assert.False(window.ExportPng.IsEnabled);
+            Assert.False(window.CanvasErrorRetry.IsEnabled);
+
+            // 不含 AI 的渲染自己失败了：重试又有用了
+            Volatile.Write(ref failRender, true);
+            Expose(0.7);
+            Settle(() => window.Status.Text.Contains("file is locked"));
+            Assert.True(window.CanvasErrorRetry.IsEnabled);
+            Volatile.Write(ref failRender, false);
+            WpfTestHost.Click(window.CanvasErrorRetry);
+            Settle(() => exposure == 0.7);
+            Assert.Equal(0.7, exposure);
+            Assert.False(window.CanvasErrorRetry.IsEnabled);
+
+            var settled = rendered;
+            var idle = System.Diagnostics.Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => idle.ElapsedMilliseconds > 800);
+            Assert.Equal(settled, rendered);
+        });
+    }
+
+    private static string SaveAIPhoto(MainWindow window, string root, string name, string? look)
+    {
+        var path = Photo(root, name);
+        var identity = OriginalIdentity.Read(path);
+        new EditStore(window.Paths.EditsDirectory).SaveState(
+            identity, new SavedEdit(identity, new Adjustments { AIDenoiseEnabled = true }.Capture(), look));
+        return path;
+    }
+
     private static void InstallSyntheticAIModel(MainWindow window)
     {
         var manifestBytes = Encoding.UTF8.GetBytes("{\"version\":1}");
