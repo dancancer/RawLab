@@ -1480,6 +1480,7 @@ public partial class MainWindow
         // AI 降噪还在准备（包括结果没就绪时的自动重做）就仍在显影，不能提示失败。
         var showFailure = renderFailed && !schedulerBusy && !RenderBusy;
         RetryButton.Visibility = showFailure && !exporting ? Visibility.Visible : Visibility.Collapsed;
+        RetryButton.IsEnabled = CanvasErrorRetry.IsEnabled = CanvasStatusRetry.IsEnabled = !showFailure || CanRetryPreview;
         var showStaleBanner = file != null && showFailure && result != null && !exporting && ShowsPhotoWorkspace;
         CanvasErrorBanner.Visibility = showStaleBanner ? Visibility.Visible : Visibility.Collapsed;
         var isLookDegraded = file != null && !documentController.Settings.IsHDREditing && (!LookAvailable || previewController.LookDegraded);

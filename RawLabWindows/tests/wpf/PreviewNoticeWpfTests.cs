@@ -242,6 +242,18 @@ public sealed class PreviewNoticeWpfTests
                 Assert.Equal(2, started);
                 Assert.True(job.State.IsRunning);
                 Assert.Equal(Visibility.Collapsed, window.CanvasErrorBanner.Visibility);
+                Assert.Equal(Loc.Text("正在显影…"), window.Status.Text);
+
+                // 重试又失败，再从面板重试：状态栏同样不能停在上一次的失败上
+                Volatile.Write(ref failPreparation, true);
+                release.Set();
+                WpfTestHost.PumpUntil(() => window.CanvasErrorBanner.Visibility == Visibility.Visible && !window.SchedulerBusy);
+                Assert.Contains("Fixture: model failed", window.Status.Text);
+                Volatile.Write(ref failPreparation, false);
+                release.Reset();
+                WpfTestHost.Click((Button)window.DenoiseEditor.FindName("AIRetry"));
+                WpfTestHost.PumpUntil(() => started == 3 && job.State.IsRunning);
+                Assert.Equal(Loc.Text("正在显影…"), window.Status.Text);
 
                 release.Set();
                 WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
@@ -253,6 +265,41 @@ public sealed class PreviewNoticeWpfTests
                 RenderEngine.AIAvailableProvider = savedAiAvail;
                 RenderEngine.AIDeviceAvailableProvider = savedAiDev;
             }
+        });
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void RetryIsOfferedOnlyWhenItCanDoSomething()
+    {
+        var job = new AIDenoiseJob((_, _, _) => throw new InvalidOperationException("Fixture: model failed"));
+        RunWindow(job, (window, root, _) =>
+        {
+            var failRender = true;
+            window.RenderPreviewHook = (_, _, _, _, _, _, _) =>
+                Volatile.Read(ref failRender) ? throw new IOException("Fixture: file is locked") : Frame();
+            var photo = Photo(root, "no-model.png");
+            var identity = OriginalIdentity.Read(photo);
+            new EditStore(window.Paths.EditsDirectory).SaveState(
+                identity, new SavedEdit(identity, new Adjustments { AIDenoiseEnabled = true }.Capture(), null));
+
+            // AI 启动不了，连不含 AI 的画面也没读出来：重试要能把照片打开
+            window.OpenFile(photo);
+            WpfTestHost.PumpUntil(() => window.CanvasStatusRetry.Visibility == Visibility.Visible && !window.SchedulerBusy);
+            Assert.Null(window.CurrentResult);
+            Assert.True(window.CanvasStatusRetry.IsEnabled);
+            Volatile.Write(ref failRender, false);
+            WpfTestHost.Click(window.CanvasStatusRetry);
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => (window.CurrentResult != null && !window.SchedulerBusy) || wait.ElapsedMilliseconds > 3000);
+            Assert.NotNull(window.CurrentResult);
+
+            // 画面已在，只差启动不了的 AI：和面板里的重试一样不可点
+            window.RefreshControlsForTests();
+            Assert.Equal(Visibility.Visible, window.CanvasErrorBanner.Visibility);
+            Assert.False(WpfTestHost.Descendants<Button>(window.CanvasErrorBanner).Single().IsEnabled);
+            Assert.False(window.RetryButton.IsEnabled);
         });
     }
 

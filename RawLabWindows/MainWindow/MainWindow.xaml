@@ -319,7 +319,7 @@
             <Border x:Name="CanvasErrorBanner" Visibility="Collapsed" MaxWidth="560" Margin="0,8,0,0" Padding="10,8" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" AutomationProperties.AutomationId="canvas.previewOutdated">
               <WrapPanel VerticalAlignment="Center">
                 <TextBlock Text="{DynamicResource '预览未更新'}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                <Button Content="{DynamicResource '重试'}" Click="RetryClicked" Style="{StaticResource AccentButton}" Padding="10,4" MinHeight="26" AutomationProperties.AutomationId="canvas.previewOutdated.retry"/>
+                <Button x:Name="CanvasErrorRetry" Content="{DynamicResource '重试'}" Click="RetryClicked" Style="{StaticResource AccentButton}" Padding="10,4" MinHeight="26" AutomationProperties.AutomationId="canvas.previewOutdated.retry"/>
               </WrapPanel>
             </Border>
           </StackPanel>

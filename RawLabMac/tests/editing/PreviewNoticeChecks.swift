@@ -153,10 +153,12 @@ enum PreviewNoticeChecks {
             RenderEngine.aiHardwareAvailableProvider = { false }
             model.prepareAIOperation = { _, _, _ in DispatchQueue.main.async { retried = true } }
             model.retryPreview()
+            try check(!model.canRetryPreview, "a retry that cannot start AI denoise is not offered")
             try check(!model.canStartAI && !retried && !model.aiState.isRunning && model.showsPreviewNotUpdated,
                       "notice retry respects canStartAI just like the AI panel button")
 
             RenderEngine.aiHardwareAvailableProvider = { true }
+            try check(model.canRetryPreview, "retry is offered again once AI denoise can start")
             let retryGate = Gate()
             retryGate.set(closed: true)
             defer { retryGate.set(closed: false) }

@@ -138,6 +138,7 @@ extension EditorView {
                         HStack(spacing: 8) {
                             Label(L10n.text("预览未更新"), systemImage: "exclamationmark.triangle")
                             Button(L10n.text("重试"), action: model.retryPreview)
+                                .disabled(!model.canRetryPreview)
                         }.font(.callout).padding(8).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 8)).padding(8)
                     }
                 }
