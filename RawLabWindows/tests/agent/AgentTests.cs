@@ -1312,6 +1312,29 @@ public sealed class AgentTests
         Assert.Empty(leftOut);
     }
 
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("""{"kind":"builtin","name":"Velvia"}""", false)]
+    [InlineData("""{"kind":"builtin","id":5}""", false)]
+    [InlineData("5", false)]
+    [InlineData("null", true)]
+    [InlineData("\"\"", true)]
+    [InlineData("""{"kind":"neutral"}""", true)]
+    [InlineData("""{"kind":"neutral","id":null}""", true)]
+    [InlineData("""{"id":null}""", true)]
+    public void OnlyAClearRequestRemovesTheLook(string look, bool cleared)
+    {
+        const string held = @"C:\x\LUTs\Teal_Test.cube";
+        string[] looks = ["looks.reference"];
+        string? film = held;
+        var leftOut = new List<string>();
+        var changes = new Dictionary<string, object?> { ["looks.reference"] = System.Text.Json.JsonDocument.Parse(look).RootElement };
+        var applied = AgentV25ParameterMapper.ApplyChanges(changes, new Adjustments(), ref film, films: [], leftOut: leftOut);
+        Assert.Equal(cleared ? null : held, film);
+        Assert.Equal(cleared ? looks : [], applied);
+        Assert.Equal(cleared ? [] : looks, leftOut);
+    }
+
     private sealed class FakeRpcHandler : IAgentWindowRpcHandler
     {
         private readonly AgentSessionController controller;

@@ -312,15 +312,16 @@ public static partial class AgentV25ParameterMapper
             var el = rawRef is JsonElement je ? je : JsonSerializer.SerializeToElement(rawRef);
             if (el.ValueKind == JsonValueKind.Object)
             {
-                if (el.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
-                    id = idEl.GetString();
+                if (el.TryGetProperty("id", out var idEl))
+                    id = idEl.ValueKind switch { JsonValueKind.String => idEl.GetString(), JsonValueKind.Null => "", _ => null };
                 if (el.TryGetProperty("kind", out var kindEl) && kindEl.ValueKind == JsonValueKind.String)
                     kind = kindEl.GetString();
             }
         }
 
-        if (string.IsNullOrWhiteSpace(id) ||
-            string.Equals(kind, "neutral", StringComparison.OrdinalIgnoreCase))
+        var isNeutral = string.Equals(kind, "neutral", StringComparison.OrdinalIgnoreCase);
+        if (id == null && !isNeutral) return false; // 没有能用的 id（例如只写了 name）：看不出要哪个外观，不能当成清除
+        if (isNeutral || string.IsNullOrWhiteSpace(id))
         {
             filmId = null;
             settings.ClearMasterRecipeReferenceOnly();
