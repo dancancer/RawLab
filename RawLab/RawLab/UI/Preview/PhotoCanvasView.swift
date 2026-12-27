@@ -317,7 +317,8 @@ final class PhotoCanvasView: UIView {
         }
         if self.maskToolInput?.scope != maskToolInput?.scope || !interactionEnabled || isDraft || externalViewportChange {
             cancelMaskToolInput()
-            if self.maskToolInput?.scope != maskToolInput?.scope {
+            // 要在 maskToolInput 换掉之前关：reset() 靠旧的那份通知手指已离开，否则「完成」一直等。
+            if self.maskToolInput?.scope != maskToolInput?.scope || !interactionEnabled || isDraft {
                 maskToolRecognizer.isEnabled = false
             }
         }
@@ -585,6 +586,9 @@ final class PhotoCanvasView: UIView {
         lastLayoutSide = side
         if boundsChanged || sideChanged, maskToolInput?.coversCanvas == true {
             cancelMaskToolInput()
+            // 还没移动的手指也作废：它的起点是旧画布上的位置。
+            maskToolRecognizer.isEnabled = false
+            maskToolRecognizer.isEnabled = true
         }
         let layout = PhotoComparisonLayout(size: bounds.size, enabled: side)
         syncingViewport = true

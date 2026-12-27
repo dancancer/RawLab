@@ -188,6 +188,13 @@ extension EditorCoordinator {
         )
     }
 
+    /// 网络不按流量计费时收回计费提问；否则在 Wi-Fi 上点「下载模型」会被记成同意以后用移动数据。
+    func objectSelectNetworkIsNotExpensive() {
+        guard objectSelect.meteredNetworkPromptPending, !objectSelect.modelState.isBusy else { return }
+        objectSelect.meteredNetworkPromptPending = false
+        resolveObjectSelectPackage()?.manager.refresh()
+    }
+
     /// 每次照片设置变化后同步检查镜头标记、X3F 模式、HDR 与几何变化（C3）。
     func updateObjectSelectPhoto() {
         guard objectSelect.state.isOpen else { return }

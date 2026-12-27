@@ -123,12 +123,14 @@ private final class ControlsMockBackend: EditorCoordinatorBackend {
 
 private final class ControlsFakeCore: ObjectMaskCore, @unchecked Sendable {
     var missing = false
+    var nothing = false
     func modelDirectory() throws -> URL {
         if missing { throw ObjectMaskFailure.modelMissing }
         return URL(fileURLWithPath: "/fake")
     }
     func open(_ image: CGImage, modelDirectory: URL, request: SubjectMaskRequest) throws {}
     func select(_ prompt: ObjectPrompt, request: SubjectMaskRequest) throws -> ObjectSelection? {
+        if nothing { return nil }
         let r = LocalMaskRaster(width: 2, height: 2, data: "eNpj+N/gAAAEQQHA", source: "ui")!
         return ObjectSelection(raster: r, coverage: Data(repeating: 255, count: 4), hasFineEdge: true)
     }
@@ -146,12 +148,33 @@ private func check(_ condition: Bool, _ message: String, line: Int = #line) {
     }
 }
 
+/// SwiftUI builds its accessibility tree only for a client such as VoiceOver or a UI test; this switch is what XCUITest sets.
+private func enableAccessibilityTree() {
+    typealias Setter = @convention(c) (Int32) -> Void
+    let lib = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+    guard let symbol = dlsym(lib, "_AXSSetAutomationEnabled") else { check(false, "accessibility switch is missing"); return }
+    unsafeBitCast(symbol, to: Setter.self)(1)
+}
+
+/// The real button on the screen, not the model function behind it.
+@MainActor
+private func button(_ id: String, in root: NSObject) -> NSObject? {
+    if root.responds(to: Selector(("accessibilityIdentifier"))), root.value(forKey: "accessibilityIdentifier") as? String == id { return root }
+    var children = (root.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    if children.isEmpty, root.accessibilityElementCount() != NSNotFound {
+        children = (0..<root.accessibilityElementCount()).compactMap { root.accessibilityElement(at: $0) as? NSObject }
+    }
+    children += (root as? UIView)?.subviews ?? []
+    return children.lazy.compactMap { button(id, in: $0) }.first
+}
+
 @main
 struct IOSObjectSelectControlsTests {
     @MainActor
     static func main() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         window.isHidden = false
+        enableAccessibilityTree()
 
         // 1. Simulator / unsupported state: button disabled and >= 44x44pt, notice shows C10 unsupported text.
         let simBackend = ControlsMockBackend()
@@ -220,12 +243,20 @@ struct IOSObjectSelectControlsTests {
                   "drawing button '\(key)' meets >=44x44pt (\(rect.size))")
         }
 
+        let doneID = "localMask.selectObject.done"
+        guard let earlyDone = button(doneID, in: panelHost.view) else { check(false, "Done is on the screen"); return }
+        check(earlyDone.accessibilityTraits.contains(.notEnabled), "the Done button itself is off before any selection exists")
+
         // Force selection -> Done becomes enabled; toggle slow hint and verify panel height does not jump!
         coord.changeObjectSelect { $0.click(x: 0.3, y: 0.3) }
         while coord.objectSelect.state.selection == nil, Date() < Date().addingTimeInterval(2) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         check(!drawWorkspaceView.isDoneDisabled, "Done button enables once selection exists")
+        panelHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        guard let readyDone = button(doneID, in: panelHost.view) else { check(false, "Done is still on the screen"); return }
+        check(!readyDone.accessibilityTraits.contains(.notEnabled), "the Done button itself is on with a selection")
         coord.objectSelect.slow = true
         panelHost.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -233,25 +264,57 @@ struct IOSObjectSelectControlsTests {
         check(abs(twoLineHeight - oneLineHeight) < 1.0 && twoLineHeight >= 90,
               "fixed drawing-hint height prevents panel height jump (\(twoLineHeight) vs \(oneLineHeight))")
 
-        // B9: German at narrow width + XXXL Dynamic Type must wrap without clipping to 2 lines, stay equal across drawing hints,
-        // and allow side panel (.lineLimit(2...)) and modelMissing to expand freely without inflating drawing steps.
-        let deDrawHost = UIHostingController(
-            rootView: IOSObjectSelectWorkspaceView(coordinator: coord, expensiveNetworkOverride: false, isSidePanel: false)
-                .environment(\.locale, Locale(identifier: "de"))
+        // B9: every hint that can come while drawing keeps the panel at one height, and long German text is not cut after two lines.
+        UserDefaults.standard.set("de", forKey: L10n.preferenceKey)
+        defer { UserDefaults.standard.removeObject(forKey: L10n.preferenceKey) }
+        check(L10n.text("退一步") != "退一步", "German texts are in the test app")
+        func panelHeight(_ hint: ObjectSelectState.Hint) -> CGFloat {
+            check(coord.objectSelect.hint == hint, "B9 setup reaches \(hint), got \(String(describing: coord.objectSelect.hint))")
+            let host = UIHostingController(
+                rootView: IOSObjectSelectWorkspaceView(coordinator: coord, expensiveNetworkOverride: false, isSidePanel: false)
+                    .environment(\.dynamicTypeSize, .xxxLarge)
+                    .frame(width: 280)
+                    .fixedSize(horizontal: false, vertical: true)
+            )
+            return host.sizeThatFits(in: CGSize(width: 280, height: 4000)).height
+        }
+        func textHeight(_ text: String, lines: Int?) -> CGFloat {
+            UIHostingController(rootView: Text(text).font(.caption).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+                .environment(\.dynamicTypeSize, .xxxLarge).frame(width: 256))
+                .sizeThatFits(in: CGSize(width: 256, height: 4000)).height
+        }
+        coord.objectSelect.slow = false
+        let deCorrect = panelHeight(.correct)
+        coord.changeObjectSelect { $0.stepBack() }
+        let deDraw = panelHeight(.draw)
+        core.nothing = true
+        coord.changeObjectSelect { $0.click(x: 0.4, y: 0.4) }
+        let nothingDeadline = Date().addingTimeInterval(3)
+        while coord.objectSelect.hint != .notice(.nothingFound), Date() < nothingDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let deNothing = panelHeight(.notice(.nothingFound))
+        core.nothing = false
+        check(abs(deCorrect - deDraw) < 1 && abs(deDraw - deNothing) < 1,
+              "B9: panel keeps its height while drawing (\(deCorrect), \(deDraw), \(deNothing))")
+        let drawText = ObjectSelectState.Hint.draw.text(modelState: .unavailable)
+        let whole = textHeight(drawText, lines: nil), cut = textHeight(drawText, lines: 2)
+        check(whole > cut + 1, "B9 setup: the German text needs more than two lines")
+        var deFrames: [String: CGRect] = [:]
+        let deHost = UIHostingController(
+            rootView: IOSObjectSelectWorkspaceView(coordinator: coord, expensiveNetworkOverride: false, isSidePanel: false,
+                                                   onButtonLayout: { deFrames = $0 })
                 .environment(\.dynamicTypeSize, .xxxLarge)
                 .frame(width: 280)
+                .fixedSize(horizontal: false, vertical: true)
         )
-        window.rootViewController = deDrawHost
-        deDrawHost.view.frame = CGRect(x: 0, y: 0, width: 280, height: 400)
-        deDrawHost.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        let deFindingH = deDrawHost.sizeThatFits(in: CGSize(width: 280, height: 600)).height
-        coord.objectSelect.slow = false
-        deDrawHost.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        let deCorrectH = deDrawHost.sizeThatFits(in: CGSize(width: 280, height: 600)).height
-        check(abs(deFindingH - deCorrectH) < 1.0 && deFindingH > 120,
-              "B9: upright German XXXL keeps constant height across drawing hints without 2-line truncation (\(deFindingH) vs \(deCorrectH))")
+        window.rootViewController = deHost
+        deHost.view.frame = CGRect(x: 0, y: 0, width: 280, height: deDraw)
+        deHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        let room = (deFrames["stepBack"]?.minY ?? 0) - 16
+        check(room >= whole - 1, "B9: the whole German hint fits above the buttons (room \(room), text \(whole), two lines \(cut))")
+        UserDefaults.standard.removeObject(forKey: L10n.preferenceKey)
 
         let deSideHost = UIHostingController(
             rootView: IOSObjectSelectWorkspaceView(coordinator: coord, expensiveNetworkOverride: false, isSidePanel: true)
@@ -265,6 +328,16 @@ struct IOSObjectSelectControlsTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         let deSideH = deSideHost.sizeThatFits(in: CGSize(width: 240, height: 600)).height
         check(deSideH > 100, "B9: side panel wraps German XXXL with .lineLimit(2...) (\(deSideH))")
+
+        coord.changeObjectSelect { $0.click(x: 0.3, y: 0.3) }
+        while coord.objectSelect.state.selection == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        window.rootViewController = panelHost
+        panelHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        check(button(doneID, in: panelHost.view)?.accessibilityActivate() == true, "Done button answers a tap")
+        let closeDeadline = Date().addingTimeInterval(3)
+        while coord.objectSelect.state.isOpen, Date() < closeDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        check(!coord.objectSelect.state.isOpen && coord.workingSettings.localMaskSettings.layers.count == 1, "Done button writes one layer")
 
         // 3. Metered network prompt in workspace view + Settings model card layout.
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ui-model-\(UUID().uuidString)", isDirectory: true)
@@ -312,12 +385,12 @@ struct IOSObjectSelectControlsTests {
         // 1st tap shows metered prompt without downloading; 2nd tap starts download!
         check(!dlCoord.objectSelect.meteredNetworkPromptPending && !dlCoord.objectSelect.modelState.isBusy,
               "metered prompt starts clear before first tap")
-        dlWorkspaceView.performDownloadAction()
+        check(button("localMask.selectObject.download", in: dlHost.view)?.accessibilityActivate() == true, "Download button answers a tap")
         check(dlCoord.objectSelect.meteredNetworkPromptPending
               && dlWorkspaceView.hintText == L10n.text("当前网络可能按流量计费。")
               && !dlCoord.objectSelect.modelState.isBusy,
               "1st tap on Download over metered network displays metered warning without starting download")
-        dlWorkspaceView.performDownloadAction()
+        check(button("localMask.selectObject.download", in: dlHost.view)?.accessibilityActivate() == true, "Download button answers a tap")
         check(!dlCoord.objectSelect.meteredNetworkPromptPending && dlCoord.objectSelect.downloadRequestedByUser,
               "2nd tap on Download over metered network confirms and starts download")
         dlCoord.cancelObjectSelect()

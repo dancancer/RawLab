@@ -53,6 +53,7 @@ plistlib.dump({
     "MinimumOSVersion": "18.0",
 }, (app / "Info.plist").open("wb"))
 PY
+cp -R "$ROOT/RawLab/RawLab/Resources/de.lproj" "$OUT/ObjectControlsTest.app/"
 cat > "$OUT/probe-stub.c" <<'C'
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "RawLab/RawLab/Support/RawMetadataBridge.h"

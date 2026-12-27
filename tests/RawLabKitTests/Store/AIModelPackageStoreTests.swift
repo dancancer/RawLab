@@ -609,6 +609,30 @@ final class AIModelPackageStoreTests: XCTestCase {
         try assertNoStrayTempFiles(in: storage)
     }
 
+    /// The Mac and its hotspot users rely on this default: only iOS asks before mobile data.
+    func testManagerDownloadsOverExpensiveNetworksUnlessToldOtherwise() throws {
+        let fixture = try makeSyntheticArchive(label: "expensive-default")
+        let server = try LoopbackHTTPServer(mode: .file(fixture.archiveURL))
+        defer { server.stop() }
+        let store = AIModelPackageStore(
+            storageRoot: tempRoot.appendingPathComponent("store-expensive-default", isDirectory: true),
+            descriptor: fixture.descriptor(url: server.url(path: "/m.tar.gz")),
+            allowLoopbackHTTP: true,
+            diskSpaceMarginBytes: 1024
+        )
+        let started = expectation(description: "session configured")
+        store.configureDownloadSession = { config in
+            XCTAssertTrue(config.allowsExpensiveNetworkAccess)
+            started.fulfill()
+        }
+        let manager = AIModelPackageManager(store: store, isRuntimeSupported: { true })
+        let installed = expectation(description: "installed")
+        let cancellable = manager.$state.dropFirst().sink { if $0.isDownloadedInstalled { installed.fulfill() } }
+        defer { cancellable.cancel() }
+        manager.startDownload()
+        wait(for: [started, installed], timeout: 5)
+    }
+
     func testManagerStateMachineDoesNotAutoDownloadAndSupportsRetryAndRemove() throws {
         let fixture = try makeSyntheticArchive(label: "manager")
         let server = try LoopbackHTTPServer(mode: .status(503))

@@ -185,6 +185,7 @@ struct ViewingRenderTests {
         let reqsBeforeOpen = fixedDetailRequests
         cacheModel.referenceSource = .externalImage(viewportURL)
         cacheModel.referencePreviewImage = fitImage
+        cacheModel.referenceQueue.sync { cacheModel.referenceProcessor = Sony2FujiProcessor() }
         var objPicDone = false
         cacheModel.loadObjectMaskPicture(settings: .default, request: SubjectMaskRequest()) { _ in
             DispatchQueue.main.async { objPicDone = true }
@@ -197,6 +198,8 @@ struct ViewingRenderTests {
               "loadObjectMaskPicture reclaims detail tiles to free memory for Core ML")
         check(cacheModel.referenceSource == .externalImage(viewportURL) && cacheModel.referencePreviewImage === fitImage,
               "B10: loadObjectMaskPicture preserves referenceSource and reference preview picture while freeing processor")
+        check(cacheModel.referenceQueue.sync { cacheModel.referenceProcessor == nil },
+              "B10: loadObjectMaskPicture frees the reference processor before the model loads")
         cacheModel.clearReferenceView(evictCache: true)
         syncFixedCanvas()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))

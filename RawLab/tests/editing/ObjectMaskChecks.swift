@@ -726,6 +726,13 @@ enum ObjectMaskChecks {
         }
     }
 
+    private final class OfflineURLProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+        override func stopLoading() {}
+    }
+
     private final class ExpensiveRejectURLProtocol: URLProtocol {
         static let lock = NSLock()
         static var rejectWhenExpensiveDisallowed = false
@@ -840,6 +847,9 @@ enum ObjectMaskChecks {
                 }
             }
             func setBlock(_ value: Bool) { lock.withLock { blockWhenDisallowed = value } }
+            private var offline = false
+            func setOffline(_ value: Bool) { lock.withLock { offline = value } }
+            var isOffline: Bool { lock.withLock { offline } }
             var snapshot: [Bool] { lock.withLock { flags } }
         }
 
@@ -967,6 +977,98 @@ enum ObjectMaskChecks {
         settle(0.15)
         check(!mgr3.state.isBusy && server.requests == reqsAfterCancel,
               "explicit user Cancel stops download and never auto-resumes on background->active")
+        coord3.selectObject()
+        wait("cancel test opened again") { coord3.objectSelect.hint == .modelMissing }
+        coord3.downloadObjectSelectModel(isExpensiveNetwork: true)
+        check(coord3.objectSelect.meteredNetworkPromptPending && !mgr3.state.isBusy,
+              "Cancel forgets the yes for mobile data: the next tap asks again")
+        coord3.cancelObjectSelect()
+
+        func meteredRig(_ name: String) -> (EditorCoordinator, MockCoordinatorBackend, FakeIOSObjectCore, AIModelPackageManager, SessionFlagRecorder) {
+            let store = AIModelPackageStore(storageRoot: tempDir.appendingPathComponent(name, isDirectory: true), descriptor: desc, allowLoopbackHTTP: true, resumePartialDownloads: true, diskSpaceMarginBytes: 1024)
+            let rec = SessionFlagRecorder()
+            store.configureDownloadSession = { cfg in
+                if rec.record(cfg.allowsExpensiveNetworkAccess) {
+                    ExpensiveRejectURLProtocol.lock.withLock { ExpensiveRejectURLProtocol.rejectWhenExpensiveDisallowed = true }
+                    cfg.protocolClasses = [ExpensiveRejectURLProtocol.self]
+                }
+                if rec.isOffline { cfg.protocolClasses = [OfflineURLProtocol.self] }
+            }
+            let manager = AIModelPackageManager(store: store, isRuntimeSupported: { true })
+            let package = ObjectMaskModelPackage(manager: manager)
+            let (coord, backend, core) = session()
+            core.failure = .modelMissing
+            coord.configureObjectSelectForTesting(package: { package }, core: { _ in core })
+            coord.selectObject()
+            wait("\(name) modelMissing") { coord.objectSelect.hint == .modelMissing }
+            return (coord, backend, core, manager, rec)
+        }
+        func stopped(_ manager: AIModelPackageManager) -> Bool {
+            if case .failed(.expensiveNetworkUnavailable, _, _) = manager.state { return true }
+            return false
+        }
+
+        // 4. Very quick return onto a network that refuses: one start without the yes, then the question.
+        let (coord4, backend4, core4, mgr4, rec4) = meteredRig("s4")
+        defer { _ = (backend4, core4) }
+        server.holdAfterFirstBytes(max(1024, built.archive.count / 3))
+        coord4.downloadObjectSelectModel(isExpensiveNetwork: false)
+        wait("s4 downloading") {
+            if case .downloading(let done, _) = mgr4.state { return server.sentFirstChunk && done > 0 }
+            return false
+        }
+        rec4.setBlock(true)
+        coord4.handleScenePhaseChange(.background)
+        coord4.handleScenePhaseChange(.active)
+        server.releaseHold()
+        wait("s4 stops for the metered network") { stopped(mgr4) && coord4.objectSelect.meteredNetworkPromptPending }
+        settle(0.2)
+        check(rec4.snapshot == [false, false], "quick return never sets the yes and starts once (\(rec4.snapshot))")
+        // The question is still there after closing and opening the tool.
+        coord4.closeObjectSelect()
+        coord4.selectObject()
+        check(coord4.objectSelect.meteredNetworkPromptPending, "question is shown again when the tool is opened after the stop")
+        // Back on Wi-Fi: no question, and the tap is no yes for mobile data later.
+        coord4.objectSelectNetworkIsNotExpensive()
+        check(!coord4.objectSelect.meteredNetworkPromptPending && !stopped(mgr4), "question goes away on a network that is not metered")
+        coord4.downloadObjectSelectModel(isExpensiveNetwork: false)
+        wait("s4 third start stops") { stopped(mgr4) && !mgr4.state.isBusy && rec4.snapshot.count == 3 }
+        check(rec4.snapshot == [false, false, false], "a tap on Wi-Fi is no yes for mobile data (\(rec4.snapshot))")
+
+        // A quick return without any network starts once and then waits for the user, it does not start again and again.
+        let (coord6, backend6, core6, mgr6, rec6) = meteredRig("s6")
+        defer { _ = (backend6, core6) }
+        server.holdAfterFirstBytes(max(1024, built.archive.count / 3))
+        coord6.downloadObjectSelectModel(isExpensiveNetwork: false)
+        wait("s6 downloading") {
+            if case .downloading(let done, _) = mgr6.state { return server.sentFirstChunk && done > 0 }
+            return false
+        }
+        rec6.setOffline(true)
+        coord6.handleScenePhaseChange(.background)
+        coord6.handleScenePhaseChange(.active)
+        server.releaseHold()
+        wait("s6 second start") { rec6.snapshot.count >= 2 }
+        settle(0.5)
+        check(rec6.snapshot.count == 2 && !mgr6.state.isBusy, "a failed quick return does not start again by itself (\(rec6.snapshot.count) starts)")
+
+        // 5. The yes for mobile data stays valid after background and return.
+        let (coord5, backend5, core5, mgr5, rec5) = meteredRig("s5")
+        defer { _ = (backend5, core5) }
+        rec5.setBlock(true)
+        coord5.downloadObjectSelectModel(isExpensiveNetwork: true)
+        server.holdAfterFirstBytes(max(1024, built.archive.count / 3))
+        coord5.downloadObjectSelectModel(isExpensiveNetwork: true)
+        wait("s5 downloading") {
+            if case .downloading(let done, _) = mgr5.state { return server.sentFirstChunk && done > 0 }
+            return false
+        }
+        coord5.handleScenePhaseChange(.background)
+        server.releaseHold()
+        wait("s5 stopped in background") { !mgr5.state.isBusy }
+        coord5.handleScenePhaseChange(.active)
+        wait("s5 installs", timeout: 8) { mgr5.state.isInstalled }
+        check(rec5.snapshot == [true, true], "the yes stays valid after background and return (\(rec5.snapshot))")
     }
 
     // MARK: - 7. Memory warning re-requests 2048/1024 area; no room at Done keeps tool and selection
@@ -1101,6 +1203,20 @@ enum ObjectMaskChecks {
         wait("detail restore test model missing") { missCoord.objectSelect.hint == .modelMissing }
         check(missBackend.restoreObjectMaskDetailCount == 1,
               "zoomed detail request is also re-issued when model is missing")
+
+        // 4. Background while opening: no detail render there, exactly one after coming back.
+        let (bgCoord, bgBackend, bgCore) = session()
+        defer { _ = (bgBackend, bgCore) }
+        let bgGate = bgCore.hold("open")
+        bgCoord.selectObject()
+        wait("detail restore test enters open before background") { bgGate.isEntered }
+        bgCoord.handleScenePhaseChange(.background)
+        bgGate.release()
+        settle()
+        check(bgBackend.restoreObjectMaskDetailCount == 0, "no detail render starts in the background")
+        bgCoord.handleScenePhaseChange(.active)
+        wait("detail restore test ready after background") { bgCoord.objectSelect.hint == .draw }
+        check(bgBackend.restoreObjectMaskDetailCount == 1, "detail is restored once after coming back")
     }
 
     // MARK: - 8. Two-finger pan tip lifecycle, unsupported/modelMissing suppression, and UserDefaults persistence outside edits

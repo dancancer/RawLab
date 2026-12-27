@@ -56,6 +56,7 @@ struct IOSObjectSelectStatus: View {
 @Observable
 final class IOSExpensiveNetworkMonitor {
     var isExpensive = false
+    @ObservationIgnored var onNotExpensive: (() -> Void)?
     @ObservationIgnored private var monitor: NWPathMonitor?
     @ObservationIgnored private let queue = DispatchQueue(label: "rawlab.object-mask.netpath", qos: .utility)
 
@@ -66,6 +67,7 @@ final class IOSExpensiveNetworkMonitor {
             let expensive = path.isExpensive
             DispatchQueue.main.async {
                 self?.isExpensive = expensive
+                if !expensive { self?.onNotExpensive?() }
             }
         }
         monitor = next
@@ -92,7 +94,10 @@ extension EnvironmentValues {
 /// 「选择物体」打开时替换整个局部蒙版面板与底部 X/✓ 栏：绘制步骤等高防抖提示 + 一排 >=44pt 操作按钮。
 struct IOSObjectSelectWorkspaceView: View {
     private static let drawingHints: [ObjectSelectState.Hint] = [
-        .preparing, .draw, .finding, .correct, .stillWrong, .refining
+        .preparing, .draw, .finding, .correct, .stillWrong, .refining,
+        // 画框时也可能出现的提示，同样不能让照片移动。
+        .notice(.nothingFound), .notice(.edgesNotRefined), .notice(.tooManyPoints), .notice(.failed),
+        .notice(.maskTooLarge), .notice(.outOfMemory), .notice(.stackFull)
     ]
 
     @Environment(\.locale) private var localizationLocale
@@ -128,6 +133,7 @@ struct IOSObjectSelectWorkspaceView: View {
         .padding(.vertical, 8)
         .onAppear {
             if expensiveNetworkOverride == nil {
+                networkMonitor.onNotExpensive = { [weak coordinator] in coordinator?.objectSelectNetworkIsNotExpensive() }
                 networkMonitor.start()
             }
         }
@@ -217,6 +223,8 @@ struct IOSObjectSelectWorkspaceView: View {
                         .accessibilityIdentifier("localMask.selectObject.hint")
                 }
             }
+            // 最大的几档字号会把照片和按钮挤出小屏幕。
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
         }
     }
@@ -334,6 +342,7 @@ struct IOSObjectSelectPanTip: View {
                 }
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))

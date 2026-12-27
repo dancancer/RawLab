@@ -453,6 +453,34 @@ enum ObjectSelectTouchChecks {
         canvas.maskToolRecognizer.reset()
         check(harness.brushStrokesStarted == 1, "A3: next brush touch after scope change paints normally")
 
+        // 7b. A dialog switches the canvas off under a resting finger: the flag must not stay, or Done waits for ever.
+        let dialogHarness = Harness()
+        let dialogCanvas = PhotoCanvasView(frame: CGRect(x: 0, y: 0, width: 360, height: 640))
+        func syncDialog(enabled: Bool) {
+            dialogCanvas.configure(image: viewportImage, reference: nil, label: "dialog", state: PhotoViewingState(),
+                                   viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: enabled,
+                                   nativePixelSize: dialogHarness.sourceSize, maskToolInput: dialogHarness.makeToolInput(),
+                                   maskRenderState: dialogHarness.renderState())
+            dialogCanvas.layoutIfNeeded()
+        }
+        syncDialog(enabled: true)
+        let dialogTouch = Touch(location: CGPoint(x: 180, y: 320), phase: .began)
+        let dialogEvent = Event(touches: [dialogTouch])
+        dialogCanvas.maskToolRecognizer.touchesBegan([dialogTouch], with: dialogEvent)
+        check(dialogHarness.fingerDown, "resting finger is seen before the dialog")
+        syncDialog(enabled: false)
+        check(!dialogHarness.fingerDown, "a dialog under a resting finger clears fingerDown")
+        syncDialog(enabled: true)
+        // 7c. The canvas changes size under a resting finger: its start is from the old layout and must not count.
+        let movedTouch = Touch(location: CGPoint(x: 180, y: 320), phase: .began)
+        let movedEvent = Event(touches: [movedTouch])
+        dialogCanvas.maskToolRecognizer.touchesBegan([movedTouch], with: movedEvent)
+        check(dialogHarness.fingerDown, "resting finger is seen before the resize")
+        dialogCanvas.frame = CGRect(x: 0, y: 0, width: 360, height: 560)
+        dialogCanvas.layoutIfNeeded()
+        check(!dialogHarness.fingerDown && dialogCanvas.maskToolRecognizer.isEnabled,
+              "a canvas resize drops a resting finger and leaves the tool usable")
+
         // 8. A4: box starting > 28pt outside photo works for Select Object (not brush); tap outside adds nothing;
         // compare views ignore wipe completely and ignore reference pane in side-by-side.
         let tallWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 640))
