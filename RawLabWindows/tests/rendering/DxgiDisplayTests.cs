@@ -203,6 +203,31 @@ public sealed class DxgiDisplayTests
     }
 
     [Fact]
+    public void DxgiDisplayResource_OnAnotherStaThread_UsesTheBitmap()
+    {
+        WpfTestHost.Run(() =>
+        {
+            Assert.NotNull(Application.Current);
+            var opened = 0;
+            using var resource = new DxgiDisplayResource(
+                new DisposableProbe(),
+                pixelWidth: 12,
+                pixelHeight: 9,
+                openD3D9Surface: () => { Interlocked.Increment(ref opened); return IntPtr.Zero; },
+                canUseD3DImage: () => true,
+                fallbackFactory: () => CreateSolidBitmap(12, 9));
+            object? shown = null;
+            var other = new Thread(() => shown = resource.GetDisplayImage()) { IsBackground = true };
+            other.SetApartmentState(ApartmentState.STA);
+            other.Start();
+            Assert.True(other.Join(TimeSpan.FromSeconds(5)));
+            Assert.Equal(0, opened);
+            Assert.NotNull(shown);
+            Assert.Same(resource.FallbackImage, shown);
+        });
+    }
+
+    [Fact]
     public void DxgiDisplayResource_RefCountedDisplayLease_DelaysReleaseUntilDisplayUnbinds()
     {
         var probe = new DisposableProbe();
