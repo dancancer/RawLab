@@ -53,12 +53,6 @@
       ],
       "source": "{0} · 独立外观"
     },
-    "%@ 年及以前": {
-      "formats": [
-        "%@"
-      ],
-      "source": "{0} 年及以前"
-    },
     "%@ 张": {
       "formats": [
         "%@"
@@ -222,10 +216,6 @@
     "AI 降噪模式": {
       "formats": [],
       "source": "AI 降噪模式"
-    },
-    "AI 降噪渲染中": {
-      "formats": [],
-      "source": "AI 降噪渲染中"
     },
     "AI 降噪结果连续未就绪，请重试。": {
       "formats": [],
@@ -696,10 +686,6 @@
       "formats": [],
       "source": "三线性"
     },
-    "上一步": {
-      "formats": [],
-      "source": "上一步"
-    },
     "上一级": {
       "formats": [],
       "source": "上一级"
@@ -724,12 +710,6 @@
       "formats": [],
       "source": "上次批量任务尚未完成"
     },
-    "上次重修了一批共 %@ 张老照片，如需恢复可以整批撤销。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "上次重修了一批共 {0} 张老照片，如需恢复可以整批撤销。"
-    },
     "上移图层": {
       "formats": [],
       "source": "上移图层"
@@ -737,12 +717,6 @@
     "上移示波器卡片": {
       "formats": [],
       "source": "上移示波器卡片"
-    },
-    "下一步：试一张（共 %@ 张）": {
-      "formats": [
-        "%@"
-      ],
-      "source": "下一步：试一张（共 {0} 张）"
     },
     "下次退出时安装": {
       "formats": [],
@@ -896,10 +870,6 @@
       "formats": [],
       "source": "主体轮廓太复杂，蒙版超出大小上限。"
     },
-    "之后又被改过，已保留最新编辑。": {
-      "formats": [],
-      "source": "之后又被改过，已保留最新编辑。"
-    },
     "乡村秋日 · 古典油画": {
       "formats": [],
       "source": "乡村秋日 · 古典油画"
@@ -1052,10 +1022,6 @@
       "formats": [],
       "source": "从原图开始"
     },
-    "从本次名单去掉": {
-      "formats": [],
-      "source": "从本次名单去掉"
-    },
     "从松鸦找修过的参考": {
       "formats": [],
       "source": "从松鸦找修过的参考"
@@ -1085,18 +1051,6 @@
     "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。": {
       "formats": [],
       "source": "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。"
-    },
-    "以下 %@ 张在这批之后又被改过，未改动：": {
-      "formats": [
-        "%@"
-      ],
-      "source": "以下 {0} 张在这批之后又被改过，未改动："
-    },
-    "以下 %@ 张未能撤销：": {
-      "formats": [
-        "%@"
-      ],
-      "source": "以下 {0} 张未能撤销："
     },
     "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。": {
       "formats": [
@@ -1534,10 +1488,6 @@
       "formats": [],
       "source": "关闭此面板后会在后台继续导出，点侧栏进度可随时回来查看。"
     },
-    "关闭此面板后会在后台继续重修，点侧栏进度可随时回来查看。": {
-      "formats": [],
-      "source": "关闭此面板后会在后台继续重修，点侧栏进度可随时回来查看。"
-    },
     "关闭观察层": {
       "formats": [],
       "source": "关闭观察层"
@@ -1607,10 +1557,6 @@
       "formats": [],
       "source": "冷暖反差黑白"
     },
-    "准备试用照片…": {
-      "formats": [],
-      "source": "准备试用照片…"
-    },
     "减去": {
       "formats": [],
       "source": "减去"
@@ -1675,10 +1621,6 @@
       "formats": [],
       "source": "切换至处理 v4"
     },
-    "列表里的照片都已去掉，点上方按钮可以恢复。": {
-      "formats": [],
-      "source": "列表里的照片都已去掉，点上方按钮可以恢复。"
-    },
     "初始半径": {
       "formats": [],
       "source": "初始半径"
@@ -1708,10 +1650,6 @@
     "删除预设？": {
       "formats": [],
       "source": "删除预设？"
-    },
-    "到哪一年为止": {
-      "formats": [],
-      "source": "到哪一年为止"
     },
     "刷新松鸦上的旧版本": {
       "formats": [],
@@ -1844,10 +1782,6 @@
     "去噪优先": {
       "formats": [],
       "source": "去噪优先"
-    },
-    "去掉这张": {
-      "formats": [],
-      "source": "去掉这张"
     },
     "去朦胧": {
       "formats": [],
@@ -2032,21 +1966,9 @@
       "formats": [],
       "source": "另存"
     },
-    "只列出包含 RAW 的照片；点小图右上角可单独去掉不需要重修的照片。": {
-      "formats": [],
-      "source": "只列出包含 RAW 的照片；点小图右上角可单独去掉不需要重修的照片。"
-    },
     "只导修过的": {
       "formats": [],
       "source": "只导修过的"
-    },
-    "只看星标": {
-      "formats": [],
-      "source": "只看星标"
-    },
-    "只要还没修过的": {
-      "formats": [],
-      "source": "只要还没修过的"
     },
     "只重试失败的 %@ 张": {
       "formats": [
@@ -2207,10 +2129,6 @@
     "在参考视图中对比": {
       "formats": [],
       "source": "在参考视图中对比"
-    },
-    "在小图上点击或拖动，把 100% 局部移到想看的地方。": {
-      "formats": [],
-      "source": "在小图上点击或拖动，把 100% 局部移到想看的地方。"
     },
     "在照片上取色并上下拖动": {
       "formats": [],
@@ -2756,12 +2674,6 @@
       "formats": [],
       "source": "将在下次正常退出时重新检查并安装"
     },
-    "将在现有编辑上只打开 AI 降噪（强度 %@%%）并把成片传回松鸦。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "将在现有编辑上只打开 AI 降噪（强度 {0}%）并把成片传回松鸦。"
-    },
     "将当前调整保存为快照，随时切换或对比。": {
       "formats": [],
       "source": "将当前调整保存为快照，随时切换或对比。"
@@ -2949,10 +2861,6 @@
       ],
       "source": "已停止“{0}”"
     },
-    "已停止老照片重修": {
-      "formats": [],
-      "source": "已停止老照片重修"
-    },
     "已停用": {
       "formats": [],
       "source": "已停用"
@@ -2988,10 +2896,6 @@
     "已取消下载 AI 降噪模型。": {
       "formats": [],
       "source": "已取消下载 AI 降噪模型。"
-    },
-    "已取消试用。": {
-      "formats": [],
-      "source": "已取消试用。"
     },
     "已合并照片中 %@ 位人物的修图，按拍摄时间从近到远排列": {
       "formats": [
@@ -3124,12 +3028,6 @@
       ],
       "source": "已撤销 {0} 张 · 未完成 {1} 张"
     },
-    "已撤销 %@ 张照片的重修。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "已撤销 {0} 张照片的重修。"
-    },
     "已收敛校色": {
       "formats": [],
       "source": "已收敛校色"
@@ -3148,17 +3046,9 @@
       ],
       "source": "已暂停“{0}”"
     },
-    "已暂停老照片重修": {
-      "formats": [],
-      "source": "已暂停老照片重修"
-    },
     "已有可导出的本地诊断记录；详细日志录制当前处于关闭状态。": {
       "formats": [],
       "source": "已有可导出的本地诊断记录；详细日志录制当前处于关闭状态。"
-    },
-    "已有批量任务正在运行": {
-      "formats": [],
-      "source": "已有批量任务正在运行"
     },
     "已有批量任务，请先完成或结束该任务。": {
       "formats": [],
@@ -3244,14 +3134,6 @@
       ],
       "source": "已选 {0} 张"
     },
-    "已选 %@ 张 RAW（已去掉 %@ 张）· 降噪强度 %@%%": {
-      "formats": [
-        "%@",
-        "%@",
-        "%@"
-      ],
-      "source": "已选 {0} 张 RAW（已去掉 {1} 张）· 降噪强度 {2}%"
-    },
     "已选 %@ 项": {
       "formats": [
         "%@"
@@ -3272,10 +3154,6 @@
     "已重新连接松鸦，点“继续导出”接着完成剩下的照片。": {
       "formats": [],
       "source": "已重新连接松鸦，点“继续导出”接着完成剩下的照片。"
-    },
-    "已重新连接松鸦，点“继续重修”接着完成剩下的照片。": {
-      "formats": [],
-      "source": "已重新连接松鸦，点“继续重修”接着完成剩下的照片。"
     },
     "常用导出尺寸": {
       "formats": [],
@@ -3486,10 +3364,6 @@
       "formats": [],
       "source": "当前照片的设置尚不可用。"
     },
-    "当前版本未启用 AI 降噪。": {
-      "formats": [],
-      "source": "当前版本未启用 AI 降噪。"
-    },
     "当前编辑": {
       "formats": [],
       "source": "当前编辑"
@@ -3515,12 +3389,6 @@
     "当前配方暂时无法导出。": {
       "formats": [],
       "source": "当前配方暂时无法导出。"
-    },
-    "当前降噪强度 %@%%；试修不会写入任何编辑。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "当前降噪强度 {0}%；试修不会写入任何编辑。"
     },
     "径向渐变": {
       "formats": [],
@@ -3582,12 +3450,6 @@
       "formats": [],
       "source": "恢复到接管前"
     },
-    "恢复去掉的 %@ 张": {
-      "formats": [
-        "%@"
-      ],
-      "source": "恢复去掉的 {0} 张"
-    },
     "恢复当前照片的全部调整，不改写原始照片。": {
       "formats": [],
       "source": "恢复当前照片的全部调整，不改写原始照片。"
@@ -3619,10 +3481,6 @@
     "恢复默认选择": {
       "formats": [],
       "source": "恢复默认选择"
-    },
-    "感光度": {
-      "formats": [],
-      "source": "感光度"
     },
     "成功 %@ 张 · 失败 %@ 张 · 未处理 %@ 张": {
       "formats": [
@@ -3799,10 +3657,6 @@
       "formats": [],
       "source": "拒绝"
     },
-    "拖动中间分割线对比降噪前后，在小图上点选或拖动可查看其他区域。": {
-      "formats": [],
-      "source": "拖动中间分割线对比降噪前后，在小图上点选或拖动可查看其他区域。"
-    },
     "拖动照片调整曲线；退出目标模式后可平移。": {
       "formats": [],
       "source": "拖动照片调整曲线；退出目标模式后可平移。"
@@ -3842,14 +3696,6 @@
     "按每张照片": {
       "formats": [],
       "source": "按每张照片"
-    },
-    "挑出高感光度老 RAW 照片，用 AI 降噪重新处理并回传松鸦。": {
-      "formats": [],
-      "source": "挑出高感光度老 RAW 照片，用 AI 降噪重新处理并回传松鸦。"
-    },
-    "挑照片": {
-      "formats": [],
-      "source": "挑照片"
     },
     "捕获锐化": {
       "formats": [],
@@ -3941,23 +3787,9 @@
       ],
       "source": "撤销 {0} 张"
     },
-    "撤销上一批": {
-      "formats": [],
-      "source": "撤销上一批"
-    },
     "撤销上传授权": {
       "formats": [],
       "source": "撤销上传授权"
-    },
-    "撤销已中断（%@），恢复后可再次点撤销继续退回剩余照片。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "撤销已中断（{0}），恢复后可再次点撤销继续退回剩余照片。"
-    },
-    "撤销这一批": {
-      "formats": [],
-      "source": "撤销这一批"
     },
     "操作失败": {
       "formats": [],
@@ -4084,20 +3916,6 @@
     "数量": {
       "formats": [],
       "source": "数量"
-    },
-    "整张小图": {
-      "formats": [],
-      "source": "整张小图"
-    },
-    "整批重修": {
-      "formats": [],
-      "source": "整批重修"
-    },
-    "整批重修 %@ 张": {
-      "formats": [
-        "%@"
-      ],
-      "source": "整批重修 {0} 张"
     },
     "文件信息": {
       "formats": [],
@@ -4895,17 +4713,9 @@
       "formats": [],
       "source": "未连接"
     },
-    "未连接松鸦，请先连接后再使用老照片重修。": {
-      "formats": [],
-      "source": "未连接松鸦，请先连接后再使用老照片重修。"
-    },
     "未连接松鸦，请先连接后再导出。": {
       "formats": [],
       "source": "未连接松鸦，请先连接后再导出。"
-    },
-    "未连接松鸦，连接后可用。": {
-      "formats": [],
-      "source": "未连接松鸦，连接后可用。"
     },
     "未选中": {
       "formats": [],
@@ -5138,10 +4948,6 @@
       "formats": [],
       "source": "查看应用后的效果"
     },
-    "查看当前任务": {
-      "formats": [],
-      "source": "查看当前任务"
-    },
     "查看当前导出": {
       "formats": [],
       "source": "查看当前导出"
@@ -5173,10 +4979,6 @@
     "查看相册导出进度": {
       "formats": [],
       "source": "查看相册导出进度"
-    },
-    "查看老照片重修进度": {
-      "formats": [],
-      "source": "查看老照片重修进度"
     },
     "查看许可": {
       "formats": [],
@@ -5337,16 +5139,6 @@
       ],
       "source": "正在下载 AI 降噪模型… {0} / {1} MB"
     },
-    "正在下载原图 %@%%…": {
-      "formats": [
-        "%@"
-      ],
-      "source": "正在下载原图 {0}%…"
-    },
-    "正在下载原图…": {
-      "formats": [],
-      "source": "正在下载原图…"
-    },
     "正在下载更新…": {
       "formats": [],
       "source": "正在下载更新…"
@@ -5381,14 +5173,6 @@
     "正在停止…": {
       "formats": [],
       "source": "正在停止…"
-    },
-    "正在停止老照片重修…": {
-      "formats": [],
-      "source": "正在停止老照片重修…"
-    },
-    "正在写回松鸦": {
-      "formats": [],
-      "source": "正在写回松鸦"
     },
     "正在准备 AI 降噪": {
       "formats": [],
@@ -5452,12 +5236,6 @@
       ],
       "source": "正在导出“{0}”"
     },
-    "正在导出“%@”，请等它完成或停止后再使用老照片重修。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "正在导出“{0}”，请等它完成或停止后再使用老照片重修。"
-    },
     "正在导出“%@”，请等它完成或停止后再导出其他相册。": {
       "formats": [
         "%@"
@@ -5476,26 +5254,6 @@
       "formats": [],
       "source": "正在恢复更新前的数据…"
     },
-    "正在把这批修改和成片退回写之前的样子，请稍候。": {
-      "formats": [],
-      "source": "正在把这批修改和成片退回写之前的样子，请稍候。"
-    },
-    "正在按条件查找有 RAW 的照片…": {
-      "formats": [],
-      "source": "正在按条件查找有 RAW 的照片…"
-    },
-    "正在挑选感光度最高的照片…": {
-      "formats": [],
-      "source": "正在挑选感光度最高的照片…"
-    },
-    "正在撤销…": {
-      "formats": [],
-      "source": "正在撤销…"
-    },
-    "正在撤销这一批老照片重修…": {
-      "formats": [],
-      "source": "正在撤销这一批老照片重修…"
-    },
     "正在显影": {
       "formats": [],
       "source": "正在显影"
@@ -5511,10 +5269,6 @@
     "正在查找本机编辑…": {
       "formats": [],
       "source": "正在查找本机编辑…"
-    },
-    "正在查找符合条件的 RAW 照片…": {
-      "formats": [],
-      "source": "正在查找符合条件的 RAW 照片…"
     },
     "正在校验 AI 降噪模型…": {
       "formats": [],
@@ -5551,10 +5305,6 @@
     "正在检查预设…": {
       "formats": [],
       "source": "正在检查预设…"
-    },
-    "正在生成 100% 局部对比…": {
-      "formats": [],
-      "source": "正在生成 100% 局部对比…"
     },
     "正在生成预览…": {
       "formats": [],
@@ -5606,26 +5356,9 @@
       "formats": [],
       "source": "正在读取镜头信息…"
     },
-    "正在进行“%@”，请等它完成或停止后再导出相册。": {
-      "formats": [
-        "%@"
-      ],
-      "source": "正在进行“{0}”，请等它完成或停止后再导出相册。"
-    },
     "正在连接…": {
       "formats": [],
       "source": "正在连接…"
-    },
-    "正在退回 %@ / %@ 张…": {
-      "formats": [
-        "%@",
-        "%@"
-      ],
-      "source": "正在退回 {0} / {1} 张…"
-    },
-    "正在重修老照片": {
-      "formats": [],
-      "source": "正在重修老照片"
     },
     "正在预览镜头校正…": {
       "formats": [],
@@ -5753,10 +5486,6 @@
       "formats": [],
       "source": "此目录没有照片。"
     },
-    "此相机格式不支持 AI 降噪。": {
-      "formats": [],
-      "source": "此相机格式不支持 AI 降噪。"
-    },
     "此设备不支持选择物体。": {
       "formats": [],
       "source": "此设备不支持选择物体。"
@@ -5853,10 +5582,6 @@
       "formats": [],
       "source": "没有可映射的调整参数。"
     },
-    "没有待重修的照片。": {
-      "formats": [],
-      "source": "没有待重修的照片。"
-    },
     "没有批量任务": {
       "formats": [],
       "source": "没有批量任务"
@@ -5864,10 +5589,6 @@
     "没有找到明显的主体。": {
       "formats": [],
       "source": "没有找到明显的主体。"
-    },
-    "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。": {
-      "formats": [],
-      "source": "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。"
     },
     "没有权限访问这张照片。": {
       "formats": [],
@@ -6336,10 +6057,6 @@
       "formats": [],
       "source": "相册"
     },
-    "相册导出": {
-      "formats": [],
-      "source": "相册导出"
-    },
     "相对": {
       "formats": [],
       "source": "相对"
@@ -6466,14 +6183,6 @@
       ],
       "source": "磁盘空间不够 · “{0}”"
     },
-    "磁盘空间不够 · 已停止重修": {
-      "formats": [],
-      "source": "磁盘空间不够 · 已停止重修"
-    },
-    "磁盘空间不够，已停止任务。请清理空间后再试。": {
-      "formats": [],
-      "source": "磁盘空间不够，已停止任务。请清理空间后再试。"
-    },
     "磁盘空间不够，已停止导出。请清理空间后再试。": {
       "formats": [],
       "source": "磁盘空间不够，已停止导出。请清理空间后再试。"
@@ -6542,13 +6251,6 @@
         "%d"
       ],
       "source": "笔画：{0} / {1}"
-    },
-    "符合条件 %@ 张 RAW · 降噪强度 %@%%": {
-      "formats": [
-        "%@",
-        "%@"
-      ],
-      "source": "符合条件 {0} 张 RAW · 降噪强度 {1}%"
     },
     "第三方开源声明": {
       "formats": [],
@@ -6762,10 +6464,6 @@
       "formats": [],
       "source": "继续编辑"
     },
-    "继续重修": {
-      "formats": [],
-      "source": "继续重修"
-    },
     "绿": {
       "formats": [],
       "source": "绿"
@@ -6806,18 +6504,6 @@
       "formats": [],
       "source": "编辑"
     },
-    "编辑已写入，传成片时别处已改动。": {
-      "formats": [],
-      "source": "编辑已写入，传成片时别处已改动。"
-    },
-    "编辑已写入，成片将在网络恢复后自动补传。": {
-      "formats": [],
-      "source": "编辑已写入，成片将在网络恢复后自动补传。"
-    },
-    "编辑已写入，成片超过 80 MB 未传回松鸦。": {
-      "formats": [],
-      "source": "编辑已写入，成片超过 80 MB 未传回松鸦。"
-    },
     "编辑环境尚未就绪。": {
       "formats": [],
       "source": "编辑环境尚未就绪。"
@@ -6853,18 +6539,6 @@
     "羽化": {
       "formats": [],
       "source": "羽化"
-    },
-    "老照片重修": {
-      "formats": [],
-      "source": "老照片重修"
-    },
-    "老照片重修…": {
-      "formats": [],
-      "source": "老照片重修…"
-    },
-    "老照片重修完成": {
-      "formats": [],
-      "source": "老照片重修完成"
     },
     "肤色色相放大": {
       "formats": [],
@@ -7278,14 +6952,6 @@
       ],
       "source": "诊断码：{0}"
     },
-    "试一张": {
-      "formats": [],
-      "source": "试一张"
-    },
-    "试修这张不会写入任何编辑，确认满意后再整批重修。": {
-      "formats": [],
-      "source": "试修这张不会写入任何编辑，确认满意后再整批重修。"
-    },
     "试用方案 · 无颜色依据": {
       "formats": [],
       "source": "试用方案 · 无颜色依据"
@@ -7501,10 +7167,6 @@
     "调整已保存": {
       "formats": [],
       "source": "调整已保存"
-    },
-    "调整强度直接复用已算好的 AI 结果，无需重新计算。": {
-      "formats": [],
-      "source": "调整强度直接复用已算好的 AI 结果，无需重新计算。"
     },
     "调整未保存 · 重试": {
       "formats": [],
@@ -7730,10 +7392,6 @@
       "formats": [],
       "source": "近似基础 · 未验证"
     },
-    "返回试一张": {
-      "formats": [],
-      "source": "返回试一张"
-    },
     "返回调整后": {
       "formats": [],
       "source": "返回调整后"
@@ -7784,10 +7442,6 @@
       "formats": [],
       "source": "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。"
     },
-    "这份编辑来自更新版本的 RawLab，当前版本无法处理。": {
-      "formats": [],
-      "source": "这份编辑来自更新版本的 RawLab，当前版本无法处理。"
-    },
     "这份编辑来自更新版本的 RawLab，当前版本无法导出。": {
       "formats": [],
       "source": "这份编辑来自更新版本的 RawLab，当前版本无法导出。"
@@ -7799,10 +7453,6 @@
     "这台 Mac 不支持选择主体。": {
       "formats": [],
       "source": "这台 Mac 不支持选择主体。"
-    },
-    "这张刚在别处改过": {
-      "formats": [],
-      "source": "这张刚在别处改过"
     },
     "这张参考照片修好的图还没传上来。": {
       "formats": [],
@@ -7816,10 +7466,6 @@
       "formats": [],
       "source": "这张照片不在任何旅行里。"
     },
-    "这张照片不是 RAW 格式，不支持 AI 降噪。": {
-      "formats": [],
-      "source": "这张照片不是 RAW 格式，不支持 AI 降噪。"
-    },
     "这张照片修好的图还没传到松鸦，暂时无法作为参考。": {
       "formats": [],
       "source": "这张照片修好的图还没传到松鸦，暂时无法作为参考。"
@@ -7831,10 +7477,6 @@
     "这张照片没有可供下载的原文件。": {
       "formats": [],
       "source": "这张照片没有可供下载的原文件。"
-    },
-    "这张照片没有可处理的原图。": {
-      "formats": [],
-      "source": "这张照片没有可处理的原图。"
     },
     "这张照片没有可导出的原图。": {
       "formats": [],
@@ -7916,10 +7558,6 @@
     "选择一张照片即可比较方案；也可以展开高级设置手动配置。": {
       "formats": [],
       "source": "选择一张照片即可比较方案；也可以展开高级设置手动配置。"
-    },
-    "选择一张照片试用 AI 降噪并对比局部效果。": {
-      "formats": [],
-      "source": "选择一张照片试用 AI 降噪并对比局部效果。"
     },
     "选择一组照片，再同步调整或逐张微调。": {
       "formats": [],
@@ -8117,10 +7755,6 @@
     "重新登录": {
       "formats": [],
       "source": "重新登录"
-    },
-    "重新试用": {
-      "formats": [],
-      "source": "重新试用"
     },
     "重新读取目录": {
       "formats": [],
@@ -8392,19 +8026,9 @@
       "formats": [],
       "source": "降噪亮度"
     },
-    "降噪前": {
-      "formats": [],
-      "source": "降噪前"
-    },
     "降噪参数": {
       "formats": [],
       "source": "降噪参数"
-    },
-    "降噪后 · %@%%": {
-      "formats": [
-        "%@"
-      ],
-      "source": "降噪后 · {0}%"
     },
     "降噪已停用，参数会保留。": {
       "formats": [],
@@ -8808,14 +8432,6 @@
       "ja": "AI ノイズ除去はまだコピーできません。カスタム範囲で他の調整を選択してください。",
       "zh-Hans": "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。"
     },
-    "AI 降噪渲染中": {
-      "de": "KI-Entrauschen & Rendern",
-      "en": "Rendering with AI Denoise",
-      "es": "Renderizando con reducción de ruido IA",
-      "fr": "Rendu avec débruitage IA",
-      "ja": "AI ノイズ除去で現像中",
-      "zh-Hans": "AI 降噪渲染中"
-    },
     "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。": {
       "de": "KI-Entrauschen erfordert eine Apple-Silicon-GPU und macOS 14.4 oder neuer.",
       "en": "AI denoising requires an Apple Silicon GPU and macOS 14.4 or newer.",
@@ -9000,14 +8616,6 @@
       "ja": "{0} · 独立した外観",
       "zh-Hans": "{0} · 独立外观"
     },
-    "{0} 年及以前": {
-      "de": "{0} und älter",
-      "en": "{0} and earlier",
-      "es": "{0} y anteriores",
-      "fr": "{0} et avant",
-      "ja": "{0} 年以前",
-      "zh-Hans": "{0} 年及以前"
-    },
     "{0} 张": {
       "de": "{0} Fotos",
       "en": "{0} photos",
@@ -9064,30 +8672,6 @@
       "ja": "“{0}”を未編集リストから外せませんでした。リストに残っています：{1}",
       "zh-Hans": "“{0}”没能移出待修，还留在清单里：{1}"
     },
-    "上一步": {
-      "de": "Zurück",
-      "en": "Back",
-      "es": "Atrás",
-      "fr": "Précédent",
-      "ja": "戻る",
-      "zh-Hans": "上一步"
-    },
-    "上次重修了一批共 {0} 张老照片，如需恢复可以整批撤销。": {
-      "de": "Der letzte Stapel hat {0} Fotos neu bearbeitet und kann komplett rückgängig gemacht werden.",
-      "en": "Your last batch re-edited {0} photos. You can undo the entire batch if needed.",
-      "es": "El último lote reeditó {0} fotos. Puedes deshacer todo el lote si lo necesitas.",
-      "fr": "Le dernier lot a retouché {0} photos. Vous pouvez tout annuler si nécessaire.",
-      "ja": "前回のバッチで {0} 枚の古い写真を再現像しました。必要なら一括で取り消せます。",
-      "zh-Hans": "上次重修了一批共 {0} 张老照片，如需恢复可以整批撤销。"
-    },
-    "下一步：试一张（共 {0} 张）": {
-      "de": "Weiter: Eines testen ({0} Fotos)",
-      "en": "Next: Try One ({0} Photos)",
-      "es": "Siguiente: Probar una ({0} fotos)",
-      "fr": "Suivant : En essayer une ({0})",
-      "ja": "次へ：1 枚試す（計 {0} 枚）",
-      "zh-Hans": "下一步：试一张（共 {0} 张）"
-    },
     "下载中": {
       "zh-Hans": "下载中",
       "en": "Downloading",
@@ -9127,14 +8711,6 @@
       "fr": "Il ne s'agit pas d'un fichier RAW pris en charge",
       "ja": "サポートされている RAW ファイルではありません",
       "zh-Hans": "不是支持的 RAW 文件"
-    },
-    "之后又被改过，已保留最新编辑。": {
-      "de": "Nach diesem Stapel erneut geändert; neueste Bearbeitung behalten.",
-      "en": "Modified after this batch; kept the latest edit.",
-      "es": "Modificada después de este lote; se conserva la última edición.",
-      "fr": "Modifiée après ce lot ; dernière retouche conservée.",
-      "ja": "このバッチの後に変更されたため、最新の編集を保持しました。",
-      "zh-Hans": "之后又被改过，已保留最新编辑。"
     },
     "交互预览… {0} × {1} · HDR": {
       "de": "Interaktive Vorschau… {0} × {1} · HDR",
@@ -9216,14 +8792,6 @@
       "ja": "原本から始める",
       "zh-Hans": "从原图开始"
     },
-    "从本次名单去掉": {
-      "de": "Aus dieser Liste entfernen",
-      "en": "Remove from this batch",
-      "es": "Quitar de este lote",
-      "fr": "Retirer de ce lot",
-      "ja": "このリストから除外",
-      "zh-Hans": "从本次名单去掉"
-    },
     "从松鸦找修过的参考": {
       "de": "Bearbeitete Referenzen in Pinejay suchen",
       "en": "Find Edited References in Pinejay",
@@ -9271,22 +8839,6 @@
       "fr": "Votre jeton a expiré ou été révoqué. Saisissez à nouveau le mot de passe pour vous reconnecter ; les modifications locales sur ce Mac sont conservées.",
       "ja": "トークンが期限切れまたは取り消されました。パスワードを再入力して接続してください。この Mac にキャッシュされた編集は失われません。",
       "zh-Hans": "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。"
-    },
-    "以下 {0} 张在这批之后又被改过，未改动：": {
-      "de": "{0} Fotos wurden danach erneut bearbeitet und blieben unverändert:",
-      "en": "{0} photos were edited again after this batch and were left untouched:",
-      "es": "{0} fotos se modificaron después de este lote y no se cambiaron:",
-      "fr": "{0} photos ont été modifiées après ce lot et n’ont pas été touchées :",
-      "ja": "以下の {0} 枚はこのバッチの後に再編集されたため変更しませんでした：",
-      "zh-Hans": "以下 {0} 张在这批之后又被改过，未改动："
-    },
-    "以下 {0} 张未能撤销：": {
-      "de": "{0} Fotos konnten nicht rückgängig gemacht werden:",
-      "en": "Could not undo {0} photos:",
-      "es": "No se pudieron deshacer {0} fotos:",
-      "fr": "Impossible d’annuler {0} photos :",
-      "ja": "以下の {0} 枚を取り消せませんでした：",
-      "zh-Hans": "以下 {0} 张未能撤销："
     },
     "任务已冻结。之后的照片编辑不会改变本次导出。": {
       "de": "Die Aufgabe ist festgeschrieben. Spätere Bearbeitungen ändern diesen Export nicht.",
@@ -9480,14 +9032,6 @@
       "ja": "このパネルを閉じてもバックグラウンドで書き出しを続けます。サイドバーの進捗からいつでも戻れます。",
       "es": "La exportación continúa en segundo plano al cerrar este panel. Haz clic en el progreso de la barra lateral para volver."
     },
-    "关闭此面板后会在后台继续重修，点侧栏进度可随时回来查看。": {
-      "de": "Beim Schließen läuft die Neubearbeitung im Hintergrund weiter. Klicke auf den Fortschritt in der Seitenleiste.",
-      "en": "Closing this sheet keeps re-editing in the background. Click the sidebar progress to return anytime.",
-      "es": "Al cerrar este panel la reedición continúa en segundo plano. Pulsa el progreso en la barra lateral para volver.",
-      "fr": "La retouche continue en arrière-plan si vous fermez ce panneau. Cliquez sur la progression dans la barre latérale pour y revenir.",
-      "ja": "このパネルを閉じてもバックグラウンドで再現像を続けます。サイドバーの進捗からいつでも戻れます。",
-      "zh-Hans": "关闭此面板后会在后台继续重修，点侧栏进度可随时回来查看。"
-    },
     "关闭镜头选择": {
       "de": "Objektivauswahl schließen",
       "en": "Close Lens Selection",
@@ -9511,14 +9055,6 @@
       "fr": "Impossible d'écrire dans le dossier de destination. Vérifiez les autorisations ou choisissez un autre dossier.",
       "ja": "出力先フォルダに書き込めません。権限を確認するか別のフォルダを選んでください。",
       "es": "No se puede escribir en la carpeta de destino. Comprueba los permisos o elige otra carpeta."
-    },
-    "准备试用照片…": {
-      "de": "Testfoto wird vorbereitet…",
-      "en": "Preparing preview photo…",
-      "es": "Preparando foto de prueba…",
-      "fr": "Préparation de la photo d’essai…",
-      "ja": "試用写真を準備中…",
-      "zh-Hans": "准备试用照片…"
     },
     "减少边缘彩色条纹": {
       "de": "Farbsäume verringern",
@@ -9552,14 +9088,6 @@
       "ja": "処理 v4 に切り替え",
       "zh-Hans": "切换至处理 v4"
     },
-    "列表里的照片都已去掉，点上方按钮可以恢复。": {
-      "de": "Alle Fotos wurden ausgeschlossen. Oben klicken, um sie wiederherzustellen.",
-      "en": "All photos were excluded. Click the button above to restore them.",
-      "es": "Todas las fotos fueron excluidas. Pulsa el botón superior para restaurarlas.",
-      "fr": "Toutes les photos ont été exclues. Cliquez ci-dessus pour les rétablir.",
-      "ja": "リストの写真がすべて除外されました。上のボタンから元に戻せます。",
-      "zh-Hans": "列表里的照片都已去掉，点上方按钮可以恢复。"
-    },
     "删除图层": {
       "de": "Ebene löschen",
       "en": "Delete Layer",
@@ -9567,14 +9095,6 @@
       "fr": "Supprimer le calque",
       "ja": "レイヤーを削除",
       "zh-Hans": "删除图层"
-    },
-    "到哪一年为止": {
-      "de": "Bis Jahr",
-      "en": "Up to year",
-      "es": "Hasta el año",
-      "fr": "Jusqu’à l’année",
-      "ja": "対象年（まで）",
-      "zh-Hans": "到哪一年为止"
     },
     "刷新松鸦上的旧版本": {
       "de": "Ältere Versionen auf Pinejay aktualisieren",
@@ -9647,14 +9167,6 @@
       "fr": "Le fichier original a été modifié par une autre application. Réutiliser les réglages précédents ?",
       "ja": "原本ファイルが別のアプリで変更されました。以前の編集を引き継ぎますか？",
       "zh-Hans": "原文件被别的软件改过，要不要沿用之前的修图？"
-    },
-    "去掉这张": {
-      "de": "Foto ausschließen",
-      "en": "Exclude photo",
-      "es": "Excluir esta foto",
-      "fr": "Exclure cette photo",
-      "ja": "この写真を除外",
-      "zh-Hans": "去掉这张"
     },
     "去灰提升局部反差，保持高光与阴影细节平衡": {
       "de": "Dunst mindern und Mikrokontrast anheben bei ausgewogenen Lichtern und Tiefen",
@@ -9744,14 +9256,6 @@
       "ja": "ジオメトリとレンズの編集をキャンセル",
       "zh-Hans": "取消几何和镜头编辑"
     },
-    "只列出包含 RAW 的照片；点小图右上角可单独去掉不需要重修的照片。": {
-      "de": "Es werden nur Fotos mit RAW angezeigt. Klicke oben rechts auf ein Bild, um es auszuschließen.",
-      "en": "Only photos with RAW files are listed. Click the corner button on any tile to exclude it.",
-      "es": "Solo se muestran fotos con RAW. Pulsa la esquina de una miniatura para excluirla.",
-      "fr": "Seules les photos contenant un RAW sont affichées. Cliquez en haut à droite d’une vignette pour l’exclure.",
-      "ja": "RAW を含む写真のみ表示されます。サムネイル右上のボタンで個別に除外できます。",
-      "zh-Hans": "只列出包含 RAW 的照片；点小图右上角可单独去掉不需要重修的照片。"
-    },
     "只导修过的": {
       "zh-Hans": "只导修过的",
       "en": "Edited photos only",
@@ -9759,22 +9263,6 @@
       "fr": "Photos modifiées uniquement",
       "ja": "編集済みのみ",
       "es": "Solo fotos editadas"
-    },
-    "只看星标": {
-      "de": "Nur markierte",
-      "en": "Starred only",
-      "es": "Solo con estrella",
-      "fr": "Favoris uniquement",
-      "ja": "星付きのみ",
-      "zh-Hans": "只看星标"
-    },
-    "只要还没修过的": {
-      "de": "Nur unbearbeitete",
-      "en": "Unedited only",
-      "es": "Solo sin editar",
-      "fr": "Non retouchées uniquement",
-      "ja": "未編集のみ",
-      "zh-Hans": "只要还没修过的"
     },
     "只重试失败的 {0} 张": {
       "zh-Hans": "只重试失败的 {0} 张",
@@ -9895,14 +9383,6 @@
       "fr": "Ouvrir dans le Finder",
       "ja": "ファインダーで開く",
       "zh-Hans": "在 Finder 中打开"
-    },
-    "在小图上点击或拖动，把 100% 局部移到想看的地方。": {
-      "de": "Klicke oder ziehe in der Übersicht, um den 100-%-Ausschnitt zu verschieben.",
-      "en": "Click or drag on the overview to move the 100% crop anywhere.",
-      "es": "Pulsa o arrastra en la vista general para mover el recorte al 100 %.",
-      "fr": "Cliquez ou faites glisser sur l’aperçu pour déplacer le recadrage 100 %.",
-      "ja": "全体図をクリックまたはドラッグして、100% 表示位置を移動できます。",
-      "zh-Hans": "在小图上点击或拖动，把 100% 局部移到想看的地方。"
     },
     "在照片上拖动起点、终点或中点调整渐变。": {
       "de": "Ziehe Start-, End- oder Mittelpunkt auf dem Foto, um den Verlauf anzupassen.",
@@ -10160,14 +9640,6 @@
       "ja": "書き出し進捗 {0}",
       "es": "Progreso de exportación {0}"
     },
-    "将在现有编辑上只打开 AI 降噪（强度 {0}%）并把成片传回松鸦。": {
-      "de": "Aktiviert nur KI-Entrauschen ({0}%) auf bestehenden Bearbeitungen und lädt Ergebnisse zu Pinejay hoch.",
-      "en": "Enables AI Denoise ({0}%) on existing edits without changing other settings, then uploads renders to Pinejay.",
-      "es": "Activa solo la reducción de ruido IA ({0}%) sobre las ediciones existentes y sube el resultado a Pinejay.",
-      "fr": "Active uniquement le débruitage IA ({0} %) sur les retouches existantes et envoie les rendus à Pinejay.",
-      "ja": "既存の編集の他パラメータは変えずに AI ノイズ除去（強度 {0}%）のみ有効化し、仕上がりを Pinejay に送信します。",
-      "zh-Hans": "将在现有编辑上只打开 AI 降噪（强度 {0}%）并把成片传回松鸦。"
-    },
     "将替换目标照片的本机调整记录，不改写原始 RAW。": {
       "de": "Ersetzt die lokalen Anpassungen der Zielfotos, ohne die ursprüngliche RAW-Datei zu ändern.",
       "en": "This replaces the target photos’ local adjustments without modifying the original RAW.",
@@ -10256,14 +9728,6 @@
       "ja": "「{0}」を停止しました",
       "es": "Se detuvo «{0}»"
     },
-    "已停止老照片重修": {
-      "de": "Neubearbeitung gestoppt",
-      "en": "Re-edit Stopped",
-      "es": "Reedición detenida",
-      "fr": "Retouche arrêtée",
-      "ja": "再現像を停止しました",
-      "zh-Hans": "已停止老照片重修"
-    },
     "已匹配配置": {
       "de": "Profil zugeordnet",
       "en": "Matched Profile",
@@ -10279,14 +9743,6 @@
       "fr": "Profil identifié · Correction désactivée",
       "ja": "プロファイル一致 · 補正はオフ",
       "zh-Hans": "已匹配配置 · 校正尚未开启"
-    },
-    "已取消试用。": {
-      "de": "Test abgebrochen.",
-      "en": "Preview cancelled.",
-      "es": "Prueba cancelada.",
-      "fr": "Essai annulé.",
-      "ja": "テストをキャンセルしました。",
-      "zh-Hans": "已取消试用。"
     },
     "已合并照片中 {0} 位人物的修图，按拍摄时间从近到远排列": {
       "de": "Bearbeitete Fotos von {0} Personen zusammengeführt, neueste zuerst",
@@ -10352,14 +9808,6 @@
       "ja": "有効中は従来のルック色処理を引き継ぎます。オフにすると元のルックへ自動復帰します。",
       "zh-Hans": "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。"
     },
-    "已撤销 {0} 张照片的重修。": {
-      "de": "Neubearbeitung für {0} Fotos rückgängig gemacht.",
-      "en": "Undid re-edits for {0} photos.",
-      "es": "Se deshicieron las reediciones de {0} fotos.",
-      "fr": "Retouches annulées pour {0} photos.",
-      "ja": "{0} 枚の写真の再現像を取り消しました。",
-      "zh-Hans": "已撤销 {0} 张照片的重修。"
-    },
     "已收敛校色": {
       "de": "Konvergiert",
       "en": "Converged",
@@ -10375,22 +9823,6 @@
       "fr": "« {0} » en pause",
       "ja": "「{0}」を一時停止中",
       "es": "«{0}» en pausa"
-    },
-    "已暂停老照片重修": {
-      "de": "Neubearbeitung pausiert",
-      "en": "Re-edit Paused",
-      "es": "Reedición en pausa",
-      "fr": "Retouche en pause",
-      "ja": "再現像を一時停止中",
-      "zh-Hans": "已暂停老照片重修"
-    },
-    "已有批量任务正在运行": {
-      "de": "Andere Stapelaufgabe läuft",
-      "en": "Another Batch Task Is Running",
-      "es": "Ya hay otra tarea por lotes en curso",
-      "fr": "Une autre tâche par lot est en cours",
-      "ja": "別のバッチ処理が実行中です",
-      "zh-Hans": "已有批量任务正在运行"
     },
     "已有批量任务，请先完成或结束该任务。": {
       "de": "Schließen Sie zuerst die vorhandene Stapelaufgabe ab oder beenden Sie sie.",
@@ -10408,14 +9840,6 @@
       "ja": "保護対象外の原本キャッシュを {0} 件削除しました。",
       "zh-Hans": "已清理 {0} 项未受保护的原图缓存。"
     },
-    "已选 {0} 张 RAW（已去掉 {1} 张）· 降噪强度 {2}%": {
-      "de": "{0} RAWs gewählt ({1} ausgeschlossen) · Stärke {2}%",
-      "en": "{0} RAWs selected ({1} excluded) · Strength {2}%",
-      "es": "{0} RAW seleccionados ({1} excluidos) · Intensidad {2}%",
-      "fr": "{0} RAW sélectionnés ({1} exclus) · Intensité {2} %",
-      "ja": "{0} 枚の RAW を選択（{1} 枚除外）· 強度 {2}%",
-      "zh-Hans": "已选 {0} 张 RAW（已去掉 {1} 张）· 降噪强度 {2}%"
-    },
     "已选中": {
       "de": "Ausgewählt",
       "en": "Selected",
@@ -10431,14 +9855,6 @@
       "fr": "Reconnecté à Pinejay. Cliquez sur Reprendre l'export pour terminer les photos restantes.",
       "ja": "Pinejay に再接続しました。「書き出しを再開」を押して残りの写真を続けてください。",
       "es": "Reconectado a Pinejay. Haz clic en Continuar exportación para terminar las fotos restantes."
-    },
-    "已重新连接松鸦，点“继续重修”接着完成剩下的照片。": {
-      "de": "Wieder mit Pinejay verbunden. Klicke auf „Weiter bearbeiten“ für die übrigen Fotos.",
-      "en": "Reconnected to Pinejay. Click “Resume Re-edit” to finish the remaining photos.",
-      "es": "Reconectado a Pinejay. Pulsa «Continuar reedición» para terminar las fotos restantes.",
-      "fr": "Reconnecté à Pinejay. Cliquez sur « Reprendre » pour terminer les photos restantes.",
-      "ja": "Pinejay に再接続しました。「再現像を続ける」をクリックして残りの写真を処理できます。",
-      "zh-Hans": "已重新连接松鸦，点“继续重修”接着完成剩下的照片。"
     },
     "常用导出尺寸": {
       "de": "Häufig verwendete Exportgrößen",
@@ -10552,14 +9968,6 @@
       "ja": "この写真で利用できる参照元はありません",
       "zh-Hans": "当前照片暂时没有可用的参考来源"
     },
-    "当前版本未启用 AI 降噪。": {
-      "de": "KI-Rauschreduzierung ist in diesem Build nicht aktiviert.",
-      "en": "AI Denoise is not enabled in this build.",
-      "es": "La reducción de ruido IA no está habilitada en esta compilación.",
-      "fr": "La réduction du bruit IA n’est pas activée dans cette version.",
-      "ja": "このビルドでは AI ノイズ除去が有効になっていません。",
-      "zh-Hans": "当前版本未启用 AI 降噪。"
-    },
     "当前连接的是另一个松鸦图库，请重新连接原来的图库后再继续。": {
       "zh-Hans": "当前连接的是另一个松鸦图库，请重新连接原来的图库后再继续。",
       "en": "Connected to a different Pinejay library. Reconnect to the original library to continue.",
@@ -10575,14 +9983,6 @@
       "fr": "La bibliothèque Pinejay connectée a changé ; les requêtes de l’ancienne bibliothèque ont été arrêtées.",
       "ja": "接続中の Pinejay ライブラリが切り替わったため、旧ライブラリへの送信を停止しました。",
       "zh-Hans": "当前连接的松鸦图库已切换，已停止发送旧图库的请求。"
-    },
-    "当前降噪强度 {0}%；试修不会写入任何编辑。": {
-      "de": "Entrauschstärke {0}%; Test schreibt keine Bearbeitungen.",
-      "en": "Denoise strength {0}%; previewing writes no edits.",
-      "es": "Intensidad {0}%; la prueba no guarda ninguna edición.",
-      "fr": "Intensité {0} % ; l’essai n’enregistre aucune retouche.",
-      "ja": "現在のノイズ除去強度 {0}%（試用では編集を書き込みません）。",
-      "zh-Hans": "当前降噪强度 {0}%；试修不会写入任何编辑。"
     },
     "待修": {
       "de": "Zu bearbeiten",
@@ -10616,14 +10016,6 @@
       "ja": "復元",
       "zh-Hans": "恢复"
     },
-    "恢复去掉的 {0} 张": {
-      "de": "{0} Ausgeschlossene wiederherstellen",
-      "en": "Restore {0} Excluded",
-      "es": "Restaurar {0} excluidas",
-      "fr": "Rétablir les {0} exclues",
-      "ja": "除外した {0} 枚を戻す",
-      "zh-Hans": "恢复去掉的 {0} 张"
-    },
     "恢复默认选择": {
       "de": "Standardauswahl",
       "en": "Restore Defaults",
@@ -10631,14 +10023,6 @@
       "fr": "Sélection par défaut",
       "ja": "初期選択に戻す",
       "zh-Hans": "恢复默认选择"
-    },
-    "感光度": {
-      "de": "ISO",
-      "en": "ISO",
-      "es": "ISO",
-      "fr": "ISO",
-      "ja": "ISO 感度",
-      "zh-Hans": "感光度"
     },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
@@ -10712,14 +10096,6 @@
       "ja": "撮影日時は補正されていません",
       "es": "Hora de captura no corregida"
     },
-    "拖动中间分割线对比降噪前后，在小图上点选或拖动可查看其他区域。": {
-      "de": "Ziehe die Trennlinie für Vorher/Nachher oder klicke in die Übersicht für einen anderen Bereich.",
-      "en": "Drag the divider to compare before and after, or click/drag the overview to inspect another area.",
-      "es": "Arrastra la línea divisoria para comparar antes y después, o pulsa en la vista general para mover el recorte.",
-      "fr": "Glissez le séparateur pour comparer avant/après ou déplacez le cadre dans l’aperçu.",
-      "ja": "中央の境界線をドラッグして前後を比較し、全体図をクリック・ドラッグして別領域を確認できます。",
-      "zh-Hans": "拖动中间分割线对比降噪前后，在小图上点选或拖动可查看其他区域。"
-    },
     "按各自调整导出": {
       "de": "Mit individuellen Anpassungen exportieren",
       "en": "Export with individual adjustments",
@@ -10743,22 +10119,6 @@
       "fr": "Application des valeurs effectives, intensité de la recette comprise.",
       "ja": "レシピの強度を含む実効値で適用します。",
       "zh-Hans": "按实际生效值应用，已包含配方强度。"
-    },
-    "挑出高感光度老 RAW 照片，用 AI 降噪重新处理并回传松鸦。": {
-      "de": "Ältere High-ISO-RAWs finden, mit KI entrauschen und zurück an Pinejay senden.",
-      "en": "Find older high-ISO RAW photos, apply AI Denoise, and send results back to Pinejay.",
-      "es": "Encuentra fotos RAW antiguas con ISO alto, aplica reducción de ruido IA y envíalas a Pinejay.",
-      "fr": "Trouvez vos anciens RAW haut ISO, appliquez le débruitage IA et renvoyez-les dans Pinejay.",
-      "ja": "昔の高 ISO RAW 写真を選び出し、AI ノイズ除去を適用して Pinejay に書き戻します。",
-      "zh-Hans": "挑出高感光度老 RAW 照片，用 AI 降噪重新处理并回传松鸦。"
-    },
-    "挑照片": {
-      "de": "Fotos wählen",
-      "en": "Pick Photos",
-      "es": "Elegir fotos",
-      "fr": "Choisir des photos",
-      "ja": "写真を選ぶ",
-      "zh-Hans": "挑照片"
     },
     "捕获锐化需使用处理 v4": {
       "de": "Aufnahmeschärfung erfordert Verarbeitung v4",
@@ -10799,30 +10159,6 @@
       "fr": "Remettre",
       "ja": "元に戻す",
       "zh-Hans": "撤回"
-    },
-    "撤销上一批": {
-      "de": "Letzten Stapel rückgängig",
-      "en": "Undo Last Batch",
-      "es": "Deshacer último lote",
-      "fr": "Annuler le dernier lot",
-      "ja": "前回のバッチを取り消す",
-      "zh-Hans": "撤销上一批"
-    },
-    "撤销已中断（{0}），恢复后可再次点撤销继续退回剩余照片。": {
-      "de": "Rückgängig unterbrochen ({0}). Nach Wiederherstellung erneut klicken für die übrigen Fotos.",
-      "en": "Undo interrupted ({0}). Once reconnected, click Undo again to revert the remaining photos.",
-      "es": "Deshacer interrumpido ({0}). Al reconectar, pulsa de nuevo para revertir las fotos restantes.",
-      "fr": "Annulation interrompue ({0}). Une fois reconnecté, cliquez à nouveau pour restaurer le reste.",
-      "ja": "取り消しが中断されました（{0}）。回復後にもう一度押すと残りの写真を元に戻せます。",
-      "zh-Hans": "撤销已中断（{0}），恢复后可再次点撤销继续退回剩余照片。"
-    },
-    "撤销这一批": {
-      "de": "Diesen Stapel rückgängig",
-      "en": "Undo This Batch",
-      "es": "Deshacer este lote",
-      "fr": "Annuler ce lot",
-      "ja": "このバッチを取り消す",
-      "zh-Hans": "撤销这一批"
     },
     "收起分支": {
       "de": "Zweig einklappen",
@@ -10871,30 +10207,6 @@
       "fr": "Valeur non validée",
       "ja": "数値入力が未確定です",
       "zh-Hans": "数值输入尚未提交"
-    },
-    "整张小图": {
-      "de": "Übersicht",
-      "en": "Overview",
-      "es": "Vista general",
-      "fr": "Vue d’ensemble",
-      "ja": "全体図",
-      "zh-Hans": "整张小图"
-    },
-    "整批重修": {
-      "de": "Stapel-Neubearbeitung",
-      "en": "Batch Re-edit",
-      "es": "Reeditar lote",
-      "fr": "Retouche par lot",
-      "ja": "一括再現像",
-      "zh-Hans": "整批重修"
-    },
-    "整批重修 {0} 张": {
-      "de": "{0} Fotos neu bearbeiten",
-      "en": "Re-edit {0} Photos",
-      "es": "Reeditar {0} fotos",
-      "fr": "Retoucher {0} photos",
-      "ja": "{0} 枚を一括再現像",
-      "zh-Hans": "整批重修 {0} 张"
     },
     "断开此连接": {
       "de": "Verbindung trennen",
@@ -11224,14 +10536,6 @@
       "ja": "未接続",
       "zh-Hans": "未连接"
     },
-    "未连接松鸦，请先连接后再使用老照片重修。": {
-      "de": "Bitte zuerst mit Pinejay verbinden, um alte Fotos neu zu bearbeiten.",
-      "en": "Connect to Pinejay first to use Re-edit Old Photos.",
-      "es": "Conéctate primero a Pinejay para reeditar fotos antiguas.",
-      "fr": "Connectez-vous d’abord à Pinejay pour retoucher d’anciennes photos.",
-      "ja": "古い写真の再現像を使うには、先に Pinejay に接続してください。",
-      "zh-Hans": "未连接松鸦，请先连接后再使用老照片重修。"
-    },
     "未连接松鸦，请先连接后再导出。": {
       "zh-Hans": "未连接松鸦，请先连接后再导出。",
       "en": "Not connected to Pinejay. Connect first to export.",
@@ -11239,14 +10543,6 @@
       "fr": "Non connecté à Pinejay. Connectez-vous d'abord pour exporter.",
       "ja": "Pinejay に未接続です。書き出す前に接続してください。",
       "es": "No conectado a Pinejay. Conéctate primero para exportar."
-    },
-    "未连接松鸦，连接后可用。": {
-      "de": "Nach Verbindung mit Pinejay verfügbar.",
-      "en": "Available after connecting to Pinejay.",
-      "es": "Disponible tras conectar con Pinejay.",
-      "fr": "Disponible après connexion à Pinejay.",
-      "ja": "Pinejay 接続後に利用できます。",
-      "zh-Hans": "未连接松鸦，连接后可用。"
     },
     "未选中": {
       "de": "Nicht ausgewählt",
@@ -11520,14 +10816,6 @@
       "ja": "この Mac の編集を検索",
       "zh-Hans": "查找本机编辑"
     },
-    "查看当前任务": {
-      "de": "Aktuelle Aufgabe anzeigen",
-      "en": "Show Current Task",
-      "es": "Ver tarea actual",
-      "fr": "Voir la tâche en cours",
-      "ja": "現在のタスクを表示",
-      "zh-Hans": "查看当前任务"
-    },
     "查看当前导出": {
       "zh-Hans": "查看当前导出",
       "en": "View Active Export",
@@ -11543,14 +10831,6 @@
       "fr": "Afficher la progression de l'export",
       "ja": "アルバム書き出しの進捗を表示",
       "es": "Ver progreso de exportación"
-    },
-    "查看老照片重修进度": {
-      "de": "Fortschritt der Neubearbeitung anzeigen",
-      "en": "View Re-edit Old Photos progress",
-      "es": "Ver progreso de reedición de fotos antiguas",
-      "fr": "Voir la progression de la retouche par lot",
-      "ja": "古い写真の再現像の進捗を表示",
-      "zh-Hans": "查看老照片重修进度"
     },
     "校正后裁去空白边缘": {
       "de": "Leere Ränder nach der Korrektur beschneiden",
@@ -11632,22 +10912,6 @@
       "ja": "{0} をダウンロード中",
       "zh-Hans": "正在下载 {0}"
     },
-    "正在下载原图 {0}%…": {
-      "de": "Original wird geladen {0}%…",
-      "en": "Downloading original {0}%…",
-      "es": "Descargando original {0}%…",
-      "fr": "Téléchargement de l’original {0} %…",
-      "ja": "原本をダウンロード中 {0}%…",
-      "zh-Hans": "正在下载原图 {0}%…"
-    },
-    "正在下载原图…": {
-      "de": "Original wird geladen…",
-      "en": "Downloading original…",
-      "es": "Descargando original…",
-      "fr": "Téléchargement de l’original…",
-      "ja": "原本をダウンロード中…",
-      "zh-Hans": "正在下载原图…"
-    },
     "正在传修好的图，还剩 {0} 张": {
       "de": "Bearbeitete Fotos werden gesendet, noch {0}",
       "en": "Sending edited photos, {0} left",
@@ -11663,22 +10927,6 @@
       "fr": "Arrêt de « {0} »…",
       "ja": "「{0}」を停止中…",
       "es": "Deteniendo «{0}»…"
-    },
-    "正在停止老照片重修…": {
-      "de": "Neubearbeitung wird gestoppt…",
-      "en": "Stopping Re-edit…",
-      "es": "Deteniendo reedición…",
-      "fr": "Arrêt de la retouche en cours…",
-      "ja": "再現像を停止中…",
-      "zh-Hans": "正在停止老照片重修…"
-    },
-    "正在写回松鸦": {
-      "de": "Wird an Pinejay gesendet",
-      "en": "Saving to Pinejay",
-      "es": "Guardando en Pinejay",
-      "fr": "Envoi vers Pinejay",
-      "ja": "Pinejay に保存中",
-      "zh-Hans": "正在写回松鸦"
     },
     "正在准备照片…可以先画框。": {
       "de": "Foto wird vorbereitet … Sie können schon einen Rahmen ziehen.",
@@ -11720,14 +10968,6 @@
       "ja": "「{0}」を書き出し中",
       "es": "Exportando «{0}»"
     },
-    "正在导出“{0}”，请等它完成或停止后再使用老照片重修。": {
-      "de": "„{0}“ wird gerade exportiert. Warte bis zum Abschluss oder stoppe den Export.",
-      "en": "“{0}” is currently exporting. Wait for it to finish or stop it before re-editing old photos.",
-      "es": "Se está exportando “{0}”. Espera a que termine o detenlo antes de reeditar fotos antiguas.",
-      "fr": "L’export de « {0} » est en cours. Attendez la fin ou arrêtez-le avant de retoucher d’anciennes photos.",
-      "ja": "「{0}」を書き出し中です。完了または停止してから古い写真の再現像を使ってください。",
-      "zh-Hans": "正在导出“{0}”，请等它完成或停止后再使用老照片重修。"
-    },
     "正在导出“{0}”，请等它完成或停止后再导出其他相册。": {
       "zh-Hans": "正在导出“{0}”，请等它完成或停止后再导出其他相册。",
       "en": "“{0}” is currently exporting. Wait for it to finish or stop it before exporting another album.",
@@ -11743,46 +10983,6 @@
       "fr": "Un autre export est en cours",
       "ja": "別のアルバムを書き出し中",
       "es": "Hay otra exportación en curso"
-    },
-    "正在把这批修改和成片退回写之前的样子，请稍候。": {
-      "de": "Bearbeitungen und fertige Bilder dieses Stapels werden zurückgesetzt…",
-      "en": "Reverting this batch’s edits and renders to their previous state…",
-      "es": "Revirtiendo las ediciones y resultados de este lote a su estado anterior…",
-      "fr": "Restauration des retouches et rendus de ce lot à leur état précédent…",
-      "ja": "このバッチの編集と仕上がり画像を元の状態に戻しています…",
-      "zh-Hans": "正在把这批修改和成片退回写之前的样子，请稍候。"
-    },
-    "正在按条件查找有 RAW 的照片…": {
-      "de": "Passende RAW-Fotos werden gesucht…",
-      "en": "Searching for matching RAW photos…",
-      "es": "Buscando fotos RAW coincidentes…",
-      "fr": "Recherche des photos RAW correspondantes…",
-      "ja": "条件に合う RAW 写真を検索中…",
-      "zh-Hans": "正在按条件查找有 RAW 的照片…"
-    },
-    "正在挑选感光度最高的照片…": {
-      "de": "Foto mit höchster ISO wird gesucht…",
-      "en": "Finding the highest-ISO photo…",
-      "es": "Buscando la foto con el ISO más alto…",
-      "fr": "Recherche de la photo à ISO le plus élevé…",
-      "ja": "最も高 ISO の写真を探しています…",
-      "zh-Hans": "正在挑选感光度最高的照片…"
-    },
-    "正在撤销…": {
-      "de": "Wird rückgängig gemacht…",
-      "en": "Undoing…",
-      "es": "Deshaciendo…",
-      "fr": "Annulation…",
-      "ja": "取り消し中…",
-      "zh-Hans": "正在撤销…"
-    },
-    "正在撤销这一批老照片重修…": {
-      "de": "Stapel wird rückgängig gemacht…",
-      "en": "Undoing This Batch…",
-      "es": "Deshaciendo este lote…",
-      "fr": "Annulation du lot en cours…",
-      "ja": "このバッチを取り消し中…",
-      "zh-Hans": "正在撤销这一批老照片重修…"
     },
     "正在查找修过的参考照片…": {
       "de": "Bearbeitete Referenzfotos werden gesucht…",
@@ -11800,14 +11000,6 @@
       "ja": "この Mac の編集を検索中…",
       "zh-Hans": "正在查找本机编辑…"
     },
-    "正在查找符合条件的 RAW 照片…": {
-      "de": "Passende RAW-Fotos werden geladen…",
-      "en": "Loading matching RAW photos…",
-      "es": "Cargando fotos RAW coincidentes…",
-      "fr": "Chargement des photos RAW correspondantes…",
-      "ja": "条件に一致する RAW 写真を読み込み中…",
-      "zh-Hans": "正在查找符合条件的 RAW 照片…"
-    },
     "正在检查 RAW 照片…": {
       "de": "RAW-Fotos prüfen…",
       "en": "Checking RAW photos…",
@@ -11815,14 +11007,6 @@
       "fr": "Vérification des photos RAW…",
       "ja": "RAW写真をチェック中…",
       "zh-Hans": "正在检查 RAW 照片…"
-    },
-    "正在生成 100% 局部对比…": {
-      "de": "100-%-Ausschnitt wird erstellt…",
-      "en": "Rendering 100% crop comparison…",
-      "es": "Generando comparación al 100 %…",
-      "fr": "Génération de l’aperçu 100 %…",
-      "ja": "100% 部分比較を生成中…",
-      "zh-Hans": "正在生成 100% 局部对比…"
     },
     "正在编辑另一目录的照片": {
       "de": "Ein Foto aus einem anderen Ordner wird bearbeitet",
@@ -11864,14 +11048,6 @@
       "ja": "アルバムの写真を読み込み中…",
       "es": "Cargando fotos del álbum…"
     },
-    "正在进行“{0}”，请等它完成或停止后再导出相册。": {
-      "de": "„{0}“ läuft gerade. Warte bis zum Abschluss oder stoppe es vor dem Albumexport.",
-      "en": "“{0}” is currently running. Wait for it to finish or stop it before exporting an album.",
-      "es": "“{0}” está en curso. Espera a que termine o detenlo antes de exportar un álbum.",
-      "fr": "« {0} » est en cours. Attendez la fin ou arrêtez-le avant d’exporter un album.",
-      "ja": "「{0}」が実行中です。完了または停止してからアルバムを書き出してください。",
-      "zh-Hans": "正在进行“{0}”，请等它完成或停止后再导出相册。"
-    },
     "正在连接…": {
       "de": "Verbinde…",
       "en": "Connecting…",
@@ -11879,22 +11055,6 @@
       "fr": "Connexion…",
       "ja": "接続中…",
       "zh-Hans": "正在连接…"
-    },
-    "正在退回 {0} / {1} 张…": {
-      "de": "Zurücksetzen {0} / {1}…",
-      "en": "Reverting {0} / {1}…",
-      "es": "Revirtiendo {0} / {1}…",
-      "fr": "Restauration {0} / {1}…",
-      "ja": "{0} / {1} 枚を元に戻しています…",
-      "zh-Hans": "正在退回 {0} / {1} 张…"
-    },
-    "正在重修老照片": {
-      "de": "Alte Fotos werden neu bearbeitet",
-      "en": "Re-editing Old Photos",
-      "es": "Reeditando fotos antiguas",
-      "fr": "Retouche d’anciennes photos en cours",
-      "ja": "古い写真を再現像中",
-      "zh-Hans": "正在重修老照片"
     },
     "正在预览镜头校正…": {
       "de": "Vorschau der Objektivkorrektur…",
@@ -11960,14 +11120,6 @@
       "ja": "このフォルダには RAW 写真がありません。",
       "zh-Hans": "此目录没有 RAW 照片。"
     },
-    "此相机格式不支持 AI 降噪。": {
-      "de": "Dieses Kameraformat unterstützt keine KI-Rauschreduzierung.",
-      "en": "This camera format does not support AI Denoise.",
-      "es": "Este formato de cámara no admite la reducción de ruido con IA.",
-      "fr": "Ce format d’appareil photo ne prend pas en charge la réduction du bruit IA.",
-      "ja": "このカメラ形式は AI ノイズ除去に対応していません。",
-      "zh-Hans": "此相机格式不支持 AI 降噪。"
-    },
     "此设备不支持选择物体。": {
       "de": "„Objekt auswählen“ wird auf diesem Gerät nicht unterstützt.",
       "en": "Select Object is not supported on this device.",
@@ -12032,14 +11184,6 @@
       "ja": "書き出す写真がありません。一部のスキップを解除するか、一覧で選び直してください。",
       "zh-Hans": "没有可导出的照片。请取消部分跳过，或返回集合重新选择。"
     },
-    "没有待重修的照片。": {
-      "de": "Keine Fotos zum Neubearbeiten.",
-      "en": "No photos to re-edit.",
-      "es": "No hay fotos para reeditar.",
-      "fr": "Aucune photo à retoucher.",
-      "ja": "再現像する写真がありません。",
-      "zh-Hans": "没有待重修的照片。"
-    },
     "没有批量任务": {
       "de": "Kein Stapel-Export",
       "en": "No Batch Task",
@@ -12047,14 +11191,6 @@
       "fr": "Aucune exportation par lots",
       "ja": "一括書き出しはありません",
       "zh-Hans": "没有批量任务"
-    },
-    "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。": {
-      "de": "Keine passenden RAW-Fotos gefunden. Versuche Jahr oder ISO-Grenze zu erweitern.",
-      "en": "No matching RAW photos found. Try widening the year or ISO filter.",
-      "es": "No se encontraron fotos RAW. Prueba a ampliar el año o el filtro de ISO.",
-      "fr": "Aucune photo RAW trouvée. Essayez d’élargir l’année ou le seuil ISO.",
-      "ja": "条件に合う RAW 写真が見つかりません。年や ISO 感度の条件を緩めてみてください。",
-      "zh-Hans": "没有找到符合条件的 RAW 照片，可以放宽年份或感光度条件试试。"
     },
     "没有权限访问这张照片。": {
       "zh-Hans": "没有权限访问这张照片。",
@@ -12336,14 +11472,6 @@
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
     },
-    "相册导出": {
-      "de": "Albumexport",
-      "en": "Album Export",
-      "es": "Exportación de álbum",
-      "fr": "Export d’album",
-      "ja": "アルバム書き出し",
-      "zh-Hans": "相册导出"
-    },
     "确认大幅度调整": {
       "de": "Große Änderung bestätigen",
       "en": "Confirm Large Jump",
@@ -12368,22 +11496,6 @@
       "ja": "ディスク容量不足 · 「{0}」",
       "es": "Sin espacio en disco · «{0}»"
     },
-    "磁盘空间不够 · 已停止重修": {
-      "de": "Wenig Speicherplatz · Gestoppt",
-      "en": "Low Disk Space · Re-edit Stopped",
-      "es": "Poco espacio en disco · Detenido",
-      "fr": "Espace disque faible · Arrêté",
-      "ja": "ディスク容量不足 · 停止しました",
-      "zh-Hans": "磁盘空间不够 · 已停止重修"
-    },
-    "磁盘空间不够，已停止任务。请清理空间后再试。": {
-      "de": "Nicht genügend Speicherplatz. Aufgabe gestoppt. Bitte Platz freigeben und erneut versuchen.",
-      "en": "Not enough disk space. The task has stopped. Free up space and try again.",
-      "es": "No hay suficiente espacio en disco. La tarea se detuvo. Libera espacio e inténtalo de nuevo.",
-      "fr": "Espace disque insuffisant. La tâche a été arrêtée. Libérez de l’espace et réessayez.",
-      "ja": "ディスク容量が不足しているため処理を停止しました。空き容量を確保してから再試行してください。",
-      "zh-Hans": "磁盘空间不够，已停止任务。请清理空间后再试。"
-    },
     "磁盘空间不够，已停止导出。请清理空间后再试。": {
       "zh-Hans": "磁盘空间不够，已停止导出。请清理空间后再试。",
       "en": "Not enough disk space. Export stopped. Free up space and try again.",
@@ -12399,14 +11511,6 @@
       "fr": "Traits : {0} / {1}",
       "ja": "ストローク：{0} / {1}",
       "zh-Hans": "笔画：{0} / {1}"
-    },
-    "符合条件 {0} 张 RAW · 降噪强度 {1}%": {
-      "de": "{0} passende RAWs · Stärke {1}%",
-      "en": "{0} matching RAWs · Strength {1}%",
-      "es": "{0} RAW coincidentes · Intensidad {1}%",
-      "fr": "{0} RAW correspondants · Intensité {1} %",
-      "ja": "条件に一致 {0} 枚の RAW · 強度 {1}%",
-      "zh-Hans": "符合条件 {0} 张 RAW · 降噪强度 {1}%"
     },
     "等待": {
       "zh-Hans": "等待",
@@ -12472,14 +11576,6 @@
       "ja": "未処理の {0} 枚を続行",
       "es": "Continuar {0} pendientes"
     },
-    "继续重修": {
-      "de": "Weiter bearbeiten",
-      "en": "Resume Re-edit",
-      "es": "Continuar reedición",
-      "fr": "Reprendre",
-      "ja": "再現像を続ける",
-      "zh-Hans": "继续重修"
-    },
     "缓存容量上限": {
       "de": "Cache-Größenlimit",
       "en": "Cache Size Limit",
@@ -12487,30 +11583,6 @@
       "fr": "Limite de taille du cache",
       "ja": "キャッシュ容量上限",
       "zh-Hans": "缓存容量上限"
-    },
-    "编辑已写入，传成片时别处已改动。": {
-      "de": "Bearbeitung gespeichert, aber das Foto wurde beim Hochladen anderswo geändert.",
-      "en": "Edit saved, but the photo changed elsewhere while uploading the render.",
-      "es": "Edición guardada, pero la foto se modificó en otro lugar al subir el resultado.",
-      "fr": "Retouche enregistrée, mais la photo a été modifiée ailleurs pendant l’envoi du rendu.",
-      "ja": "編集は保存されましたが、仕上がり画像の送信中に別の場所で変更されました。",
-      "zh-Hans": "编辑已写入，传成片时别处已改动。"
-    },
-    "编辑已写入，成片将在网络恢复后自动补传。": {
-      "de": "Bearbeitung gespeichert; das fertige Bild wird nach Netzwerkwiederherstellung automatisch hochgeladen.",
-      "en": "Edit saved; the rendered image will upload automatically once the network recovers.",
-      "es": "Edición guardada; el resultado se subirá automáticamente cuando vuelva la conexión.",
-      "fr": "Retouche enregistrée ; le rendu sera envoyé automatiquement dès le retour du réseau.",
-      "ja": "編集は保存されました。ネットワーク回復後に仕上がり画像が自動送信されます。",
-      "zh-Hans": "编辑已写入，成片将在网络恢复后自动补传。"
-    },
-    "编辑已写入，成片超过 80 MB 未传回松鸦。": {
-      "de": "Bearbeitung gespeichert, aber das fertige Bild überschreitet 80 MB und wurde nicht hochgeladen.",
-      "en": "Edit saved, but the rendered JPEG exceeds 80 MB and was not uploaded to Pinejay.",
-      "es": "Edición guardada, pero el resultado supera los 80 MB y no se subió a Pinejay.",
-      "fr": "Retouche enregistrée, mais le rendu dépasse 80 Mo et n’a pas été envoyé à Pinejay.",
-      "ja": "編集は保存されましたが、書き出し画像が 80 MB を超えるため Pinejay に送信できませんでした。",
-      "zh-Hans": "编辑已写入，成片超过 80 MB 未传回松鸦。"
     },
     "编辑环境尚未就绪。": {
       "zh-Hans": "编辑环境尚未就绪。",
@@ -12527,30 +11599,6 @@
       "fr": "Réseau déconnecté. Impossible de joindre Pinejay.",
       "ja": "ネットワークが切断され、Pinejay に接続できませんでした。",
       "es": "Red desconectada. No se pudo conectar con Pinejay."
-    },
-    "老照片重修": {
-      "de": "Alte Fotos neu bearbeiten",
-      "en": "Re-edit Old Photos",
-      "es": "Reeditar fotos antiguas",
-      "fr": "Retoucher d’anciennes photos",
-      "ja": "古い写真の再現像",
-      "zh-Hans": "老照片重修"
-    },
-    "老照片重修…": {
-      "de": "Alte Fotos neu bearbeiten…",
-      "en": "Re-edit Old Photos…",
-      "es": "Reeditar fotos antiguas…",
-      "fr": "Retoucher d’anciennes photos…",
-      "ja": "古い写真の再現像…",
-      "zh-Hans": "老照片重修…"
-    },
-    "老照片重修完成": {
-      "de": "Neubearbeitung abgeschlossen",
-      "en": "Re-edit Completed",
-      "es": "Reedición completada",
-      "fr": "Retouche terminée",
-      "ja": "再現像が完了しました",
-      "zh-Hans": "老照片重修完成"
     },
     "胶片、导入外观和大师配方共用": {
       "de": "Für Filmsimulationen, importierte Looks und Meisterrezepte",
@@ -12679,22 +11727,6 @@
       "fr": "Le jeton d'accès est enregistré dans le trousseau macOS ; le mot de passe n'est pas conservé.",
       "ja": "アクセストークンはこの Mac のキーチェーンに保存されています（パスワードは保存されません）。",
       "zh-Hans": "访问令牌已保存在本机钥匙串中，不保存密码。"
-    },
-    "试一张": {
-      "de": "Eines testen",
-      "en": "Try One",
-      "es": "Probar una",
-      "fr": "En essayer une",
-      "ja": "1 枚試す",
-      "zh-Hans": "试一张"
-    },
-    "试修这张不会写入任何编辑，确认满意后再整批重修。": {
-      "de": "Der Test speichert keine Bearbeitungen. Starte den Stapel erst, wenn alles passt.",
-      "en": "Previewing does not write any edits. Start batch re-edit once satisfied.",
-      "es": "Esta prueba no guarda ninguna edición. Inicia el lote cuando estés conforme.",
-      "fr": "Cet essai n’enregistre aucune retouche. Lancez le lot lorsque vous êtes satisfait.",
-      "ja": "この試用では編集を一切書き込みません。結果に満足したら一括再現像を開始してください。",
-      "zh-Hans": "试修这张不会写入任何编辑，确认满意后再整批重修。"
     },
     "请先完成或关闭现有批量任务。": {
       "de": "Schließen Sie zuerst die aktuelle Stapelaufgabe ab oder schließen Sie sie.",
@@ -12880,14 +11912,6 @@
       "ja": "調整ツール",
       "zh-Hans": "调整工具"
     },
-    "调整强度直接复用已算好的 AI 结果，无需重新计算。": {
-      "de": "Stärkeänderungen nutzen das berechnete KI-Ergebnis ohne Neuberechnung.",
-      "en": "Adjusting strength reuses the computed AI result without recalculating.",
-      "es": "Ajustar la intensidad reutiliza el resultado IA sin volver a calcular.",
-      "fr": "Modifier l’intensité réutilise le résultat IA sans recalculer.",
-      "ja": "強度を変更しても計算済みの AI 結果を再利用するため再計算は不要です。",
-      "zh-Hans": "调整强度直接复用已算好的 AI 结果，无需重新计算。"
-    },
     "调整栏宽度": {
       "de": "Breite der Anpassungsleiste",
       "en": "Adjustments Width",
@@ -12992,14 +12016,6 @@
       "ja": "過飽和",
       "zh-Hans": "过饱和"
     },
-    "返回试一张": {
-      "de": "Zurück zum Test",
-      "en": "Back to Try One",
-      "es": "Volver a probar una",
-      "fr": "Retour à l’essai",
-      "ja": "1 枚試すに戻る",
-      "zh-Hans": "返回试一张"
-    },
     "返回选片集合": {
       "de": "Zur Fotosammlung zurück",
       "en": "Return to photo collection",
@@ -13080,14 +12096,6 @@
       "ja": "この編集は新しいバージョンの RawLab で作成され、現在のバージョンで未対応の必須効果を含むため読み取り専用で開きました。",
       "zh-Hans": "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。"
     },
-    "这份编辑来自更新版本的 RawLab，当前版本无法处理。": {
-      "de": "Diese Bearbeitung stammt aus einer neueren RawLab-Version und kann hier nicht verarbeitet werden.",
-      "en": "This edit was created by a newer version of RawLab and cannot be processed in this version.",
-      "es": "Esta edición proviene de una versión más reciente de RawLab y no se puede procesar en esta versión.",
-      "fr": "Cette retouche provient d’une version plus récente de RawLab et ne peut pas être traitée ici.",
-      "ja": "この編集は新しいバージョンの RawLab で作成されたため、現在のバージョンでは処理できません。",
-      "zh-Hans": "这份编辑来自更新版本的 RawLab，当前版本无法处理。"
-    },
     "这份编辑来自更新版本的 RawLab，当前版本无法导出。": {
       "zh-Hans": "这份编辑来自更新版本的 RawLab，当前版本无法导出。",
       "en": "This edit was created by a newer version of RawLab and cannot be exported here.",
@@ -13111,14 +12119,6 @@
       "fr": "La sélection du sujet n’est pas prise en charge sur ce Mac.",
       "ja": "このMacでは被写体の選択を利用できません。",
       "zh-Hans": "这台 Mac 不支持选择主体。"
-    },
-    "这张刚在别处改过": {
-      "de": "Dieses Foto wurde gerade anderswo bearbeitet",
-      "en": "This photo was just edited elsewhere",
-      "es": "Esta foto acaba de editarse en otro lugar",
-      "fr": "Cette photo vient d’être modifiée ailleurs",
-      "ja": "この写真は先ほど別の場所で編集されました",
-      "zh-Hans": "这张刚在别处改过"
     },
     "这张参考照片修好的图还没传上来。": {
       "de": "Das bearbeitete Bild für dieses Referenzfoto wurde noch nicht hochgeladen.",
@@ -13144,14 +12144,6 @@
       "ja": "この写真はどの旅行にも属していません。",
       "zh-Hans": "这张照片不在任何旅行里。"
     },
-    "这张照片不是 RAW 格式，不支持 AI 降噪。": {
-      "de": "Dieses Foto ist keine RAW-Datei und unterstützt keine KI-Rauschreduzierung.",
-      "en": "This photo is not a RAW file and does not support AI Denoise.",
-      "es": "Esta foto no es un archivo RAW y no admite la reducción de ruido con IA.",
-      "fr": "Cette photo n’est pas un fichier RAW et ne prend pas en charge la réduction du bruit IA.",
-      "ja": "この写真は RAW 形式ではないため、AI ノイズ除去には対応していません。",
-      "zh-Hans": "这张照片不是 RAW 格式，不支持 AI 降噪。"
-    },
     "这张照片修好的图还没传到松鸦，暂时无法作为参考。": {
       "de": "Das bearbeitete Bild wurde noch nicht an Pinejay hochgeladen und kann noch nicht als Referenz dienen.",
       "en": "The edited image hasn’t been uploaded to Pinejay yet, so it can’t be used as a reference.",
@@ -13175,14 +12167,6 @@
       "fr": "Aucun fichier original téléchargeable n'est disponible pour cette photo.",
       "ja": "この写真にはダウンロード可能な原本ファイルがありません。",
       "zh-Hans": "这张照片没有可供下载的原文件。"
-    },
-    "这张照片没有可处理的原图。": {
-      "de": "Für dieses Foto gibt es keine verarbeitbare Originaldatei.",
-      "en": "This photo has no original file that can be processed.",
-      "es": "Esta foto no tiene un archivo original que se pueda procesar.",
-      "fr": "Cette photo ne dispose d’aucun original pouvant être traité.",
-      "ja": "この写真には処理できる原本ファイルがありません。",
-      "zh-Hans": "这张照片没有可处理的原图。"
     },
     "这张照片没有可导出的原图。": {
       "zh-Hans": "这张照片没有可导出的原图。",
@@ -13288,14 +12272,6 @@
       "ja": "{0}を選択",
       "zh-Hans": "选择 {0}"
     },
-    "选择一张照片试用 AI 降噪并对比局部效果。": {
-      "de": "Wähle ein Foto, um die KI-Rauschreduzierung im 100-%-Ausschnitt zu testen.",
-      "en": "Select a photo to preview AI Denoise with a 100% crop comparison.",
-      "es": "Selecciona una foto para probar la reducción de ruido IA con comparación al 100 %.",
-      "fr": "Sélectionnez une photo pour tester la réduction du bruit IA à 100 %.",
-      "ja": "写真を 1 枚選んで AI ノイズ除去の 100% 部分比較を試します。",
-      "zh-Hans": "选择一张照片试用 AI 降噪并对比局部效果。"
-    },
     "选择一组照片，再同步调整或逐张微调。": {
       "de": "Wählen Sie Fotos aus, um Anpassungen zu synchronisieren oder jedes Foto einzeln zu verfeinern.",
       "en": "Choose photos, then sync adjustments or fine-tune each photo.",
@@ -13384,14 +12360,6 @@
       "ja": "再ログイン",
       "es": "Volver a iniciar sesión"
     },
-    "重新试用": {
-      "de": "Erneut testen",
-      "en": "Try Again",
-      "es": "Probar de nuevo",
-      "fr": "Réessayer",
-      "ja": "もう一度試す",
-      "zh-Hans": "重新试用"
-    },
     "重置全部污点": {
       "de": "Alle Stellen zurücksetzen",
       "en": "Reset All Spots",
@@ -13431,22 +12399,6 @@
       "fr": "Limitation anti-artefacts",
       "ja": "アンチリンギング制限",
       "zh-Hans": "防振铃限制"
-    },
-    "降噪前": {
-      "de": "Vorher",
-      "en": "Before",
-      "es": "Antes",
-      "fr": "Avant",
-      "ja": "適用前",
-      "zh-Hans": "降噪前"
-    },
-    "降噪后 · {0}%": {
-      "de": "Nachher · {0}%",
-      "en": "After · {0}%",
-      "es": "Después · {0}%",
-      "fr": "Après · {0} %",
-      "ja": "適用後 · {0}%",
-      "zh-Hans": "降噪后 · {0}%"
     },
     "降噪已停用，参数会保留。": {
       "de": "Rauschreduzierung ist deaktiviert. Die Einstellungen bleiben erhalten.",

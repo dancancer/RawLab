@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// 松鸦文件夹树：点名字打开并展开、点箭头只展开收起、返回上一级整行可点（Group 92）。
+/// 松鸦文件夹树：点名字打开并展开、点箭头只展开收起、返回上一级整行可点（Group 82）。
 @MainActor
 enum PinejayFolderTreeTests {
     static let width: CGFloat = 232, height: CGFloat = 720
@@ -140,13 +140,13 @@ enum PinejayFolderTreeTests {
             }
         }
         try await settle("deep")
-        click(x: 215, y: 318)
+        click(x: 215, y: 286)
         try await PinejayRenderTests.eventually("点返回那一行的空白处回到 2016") { controller.activeFolderLocation == at("2016") }
         try await settle("up")
         try check(names().contains("··2016-01-30") && controller.parentFolderName == "老照片", "回到上一级后子文件夹还展开着")
-        click(x: 170, y: 228)
+        click(x: 170, y: 196)
         try await PinejayRenderTests.eventually("点名字换到 2017") { controller.activeFolderLocation == at("2017") && controller.photos.count == 8 }
-        click(x: 26, y: 148)
+        click(x: 26, y: 116)
         try await PinejayRenderTests.eventually("点箭头收起 2016") { !names().contains("··2016-01-30") }
         try check(controller.activeFolderLocation == at("2017"), "收起别的文件夹不影响正在看的")
 
@@ -165,6 +165,6 @@ enum PinejayFolderTreeTests {
         controller.folderTree = PinejayFolderTree()
         await late.value
         try check(controller.folderTree.children.isEmpty && controller.folderTree.loading.isEmpty, "旧请求的结果写进了新的树")
-        print("PASS: 92. 松鸦文件夹树：点名字打开并展开、点箭头只展开收起、返回整行可点、刷新和出错时树不变")
+        print("PASS: 82. 松鸦文件夹树：点名字打开并展开、点箭头只展开收起、返回整行可点、刷新和出错时树不变")
     }
 }

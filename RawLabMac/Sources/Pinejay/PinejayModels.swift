@@ -442,15 +442,6 @@ struct PinejayPhotoPerson: Decodable, Identifiable, Equatable, Hashable, Sendabl
     let name: String?
 }
 
-/// 照片详情里的相机拍摄参数（用于老照片重修挑最高 ISO 及展示相机信息）。
-struct PinejayPhotoCamera: Decodable, Equatable, Sendable {
-    let name: String?
-    let lens: String?
-    let iso: Int?
-    let width: Int?
-    let height: Int?
-}
-
 /// 松鸦已经收到的成品图。
 struct PinejayPhotoRender: Decodable, Equatable, Sendable {
     let version: Int
@@ -514,20 +505,8 @@ struct PinejayPhotoDetail: Equatable, Sendable {
     var previewURL: String? = nil
     var taken: PinejayPhotoTaken? = nil
     var people: [PinejayPhotoPerson] = []
-    var camera: PinejayPhotoCamera? = nil
     var isVideo = false
     var similar: PinejayPhotoSimilar? = nil
-
-    /// 只选 RAW 原图文件（用于老照片 AI 降噪重修）：已有编辑记录的 RAW 优先，其次首个 RAW。
-    func preferredRawFile() -> PinejayPhotoFile? {
-        let raws = files.filter { $0.kind.lowercased() == "raw" }
-        guard !raws.isEmpty else { return nil }
-        for edit in edits {
-            if let matched = raws.first(where: { $0.id == edit.fileID }) { return matched }
-            if let matched = raws.first(where: { $0.fingerprint == edit.fingerprint }) { return matched }
-        }
-        return raws.first
-    }
 
     /// 按既定优先级挑选编辑文件：已有编辑记录的文件优先，其次 RAW，再次 JPEG，最后回落 primary/首项。
     func preferredFile() -> PinejayPhotoFile? {
@@ -559,7 +538,7 @@ struct PinejayPhotoDetail: Equatable, Sendable {
 
 extension PinejayPhotoDetail: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case id, available, files, edits, render, video, similar, taken, people, camera
+        case id, available, files, edits, render, video, similar, taken, people
         case smallURL = "small_url"
         case thumbURL = "thumb_url"
         case previewURL = "preview_url"
@@ -577,7 +556,6 @@ extension PinejayPhotoDetail: Decodable {
         previewURL = try c.decodeIfPresent(String.self, forKey: .previewURL)
         taken = try c.decodeIfPresent(PinejayPhotoTaken.self, forKey: .taken)
         people = try c.decodeIfPresent([PinejayPhotoPerson].self, forKey: .people) ?? []
-        camera = try c.decodeIfPresent(PinejayPhotoCamera.self, forKey: .camera)
         isVideo = c.contains(.video) && (try? c.decodeNil(forKey: .video)) == false
         similar = try c.decodeIfPresent(PinejayPhotoSimilar.self, forKey: .similar)
     }

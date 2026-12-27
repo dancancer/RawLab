@@ -20,7 +20,6 @@ final class PinejayLibraryController {
     let syncCoordinator: PinejaySyncCoordinator
     let renderUploader: PinejayRenderUploader
     let albumExport: PinejayAlbumExportController
-    let redoOld: PinejayRedoOldController
 
     /// 侧栏顶部切换：本地文件 | 松鸦图库（默认本地文件，不改变既有体验）。
     var source: WorkspaceSource = .local
@@ -235,26 +234,21 @@ final class PinejayLibraryController {
                 .appendingPathComponent("PinejayRenders", isDirectory: true)
         )
         self.albumExport = PinejayAlbumExportController(
-            client: resolvedClient, connection: resolvedConnection, syncStore: resolvedSyncStore,
-            originalCache: resolvedOriginalCache, defaults: resolvedConnection.defaults
-        )
-        self.redoOld = PinejayRedoOldController(
-            client: resolvedClient, connection: resolvedConnection, syncStore: resolvedSyncStore,
-            syncCoordinator: syncCoordinator, originalCache: resolvedOriginalCache,
-            batchStore: PinejayRedoOldBatchStore(directory: syncStoreDirectory),
-            temporaryDirectory: originalCacheDirectory.deletingLastPathComponent().appendingPathComponent("PinejayRedoOld", isDirectory: true),
+            client: resolvedClient,
+            connection: resolvedConnection,
+            syncStore: resolvedSyncStore,
+            originalCache: resolvedOriginalCache,
             defaults: resolvedConnection.defaults
         )
         self.syncFooterState = syncCoordinator.footerState()
         resolvedConnection.onSessionExpired = { [weak self] in
-            self?.handleBatchJobsSessionLost()
+            self?.albumExport.handleSessionLost()
             self?.refreshSyncFooter()
         }
         wireCoordinatorCallbacks()
         wireRenderUploader()
         wireReferenceFinder()
         wireAlbumExport()
-        wireRedoOld()
     }
 
     private func wireCoordinatorCallbacks() {
@@ -286,8 +280,7 @@ final class PinejayLibraryController {
         attachedModel = model
         renderUploader.model = model
         albumExport.model = model
-        redoOld.model = model
-        model.isAlbumExportActive = { [weak self] in (self?.albumExport.isRunning ?? false) || (self?.redoOld.isRunning ?? false) }
+        model.isAlbumExportActive = { [weak self] in self?.albumExport.isRunning ?? false }
         model.onForegroundWork = { [weak self] in self?.yieldRenderToForeground() }
         let canonicalDir = model.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         if observedEditDirectoryPath != canonicalDir || editPersistenceSubscription == nil {
@@ -440,7 +433,7 @@ final class PinejayLibraryController {
             syncCoordinator.cancelDebounceTimers()
             renderUploader.stop()
             try connection.saveConnectedSession(baseURL: baseURL, library: library, token: token)
-            handleBatchJobsReconnected(libraryID: library.libraryID)
+            albumExport.handleReconnected(libraryID: library.libraryID)
             if let model = attachedModel,
                let activeRemote = model.activeRemotePhoto,
                activeRemote.libraryID != library.libraryID {
@@ -478,7 +471,7 @@ final class PinejayLibraryController {
         cancelPrefetch()
         syncCoordinator.cancelDebounceTimers()
         renderUploader.stop()
-        handleBatchJobsSessionLost()
+        albumExport.handleSessionLost()
         connection.disconnect()
         connectionError = nil
         detailCache.removeAll()
