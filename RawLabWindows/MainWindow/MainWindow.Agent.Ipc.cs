@@ -449,6 +449,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
     private void ForgetAssistantProposal()
     {
         proposalResolutionCache.Clear();
+        assistantPreviewStopped = false;
+        lastAssistantGoal = null;
         lastAssistantResult = null;
         lastAssistantTransactionId = null;
         lastAssistantError = null;
@@ -483,7 +485,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         }
         else
         {
-            if (agentController.IsAssistantPreviewActive || ActiveProposal is not { } proposal || !IsForOpenPhoto(proposal)) return;
+            if (assistantPreviewStopped || agentController.IsAssistantPreviewActive || ActiveProposal is not { } proposal || !IsForOpenPhoto(proposal)) return;
             var resolved = ResolveProposalOnCurrentPhoto(proposal);
             agentController.SetAssistantZeroWritePreview(resolved.PreviewSettings, resolved.PreviewFilmId);
         }
@@ -632,6 +634,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     confirmLargeJump: true,
                     sourceKind: AgentSessionSourceKind.Assistant,
                     sourceNote: summaryLabel,
+                    undoGroupLabel: Loc.Text("暗房助手"),
                     disambiguateDiffTargets: false,
                     knownMasks: planMasks,
                     isNetDiff: true);

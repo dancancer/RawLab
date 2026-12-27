@@ -148,7 +148,7 @@ public sealed class AgentSessionController
             }
             IsNativeAssistantRunning = true;
             ActiveSourceKind = AgentSessionSourceKind.Assistant;
-            ActiveSourceLabel = string.IsNullOrWhiteSpace(sourceLabel) ? "Darkroom Assistant" : sourceLabel;
+            ActiveSourceLabel = string.IsNullOrWhiteSpace(sourceLabel) ? Loc.Text("暗房助手") : sourceLabel;
             revokedSessionIds.Remove(sessionId);
             activeOperationCts?.Dispose();
             activeOperationCts = new CancellationTokenSource();

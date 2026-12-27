@@ -1029,4 +1029,96 @@ public sealed class AgentRightPhotoWpfTests
         }
         Assert.Equal([3, 0, 1], new double[] { -1, 1, 5 }.Select(Turn));
     });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void DarkroomAssistantRestoreConflictStopCardAndUndoNameFollowAppLanguage() => Run(editor =>
+    {
+        var window = editor.Window;
+        Loc.Initialize("zh-Hans");
+        try
+        {
+            // 1. 恢复冲突（裁剪草稿未完成或原文件在磁盘上被替换）：不能谎报“已恢复到接管前基线。”，横幅继续保留。
+            editor.Edit(exposure: 0.4);
+            editor.Release();
+            Assert.Equal(Visibility.Visible, window.RecentAgentEditBanner.Visibility);
+
+            window.BeginTransformForTests(TransformTool.Geometry);
+            window.RestoreBeforeAgentEdit();
+            Assert.NotEqual(Loc.Text("已恢复到接管前基线。"), editor.Status);
+            Assert.Equal(Visibility.Visible, window.RecentAgentEditBanner.Visibility);
+            Assert.Equal(0.4, editor.Exposure);
+            window.CancelTransformDraftForTests();
+
+            // 别的进程刚改过 edits.db（存档冲突）：不能谎报“已恢复到接管前基线。”，也不能丢掉外部写入或关掉横幅。
+            window.StopExternalStoreWatcherForTests();
+            editor.SaveInOtherProcess(Stack(Layer("foreign", 70)));
+            window.RestoreBeforeAgentEdit();
+            Assert.NotEqual(Loc.Text("已恢复到接管前基线。"), editor.Status);
+            Assert.Equal(Loc.Text("此操作已过期，请重新操作。"), editor.Status);
+            Assert.Equal(Visibility.Visible, window.RecentAgentEditBanner.Visibility);
+            Assert.Equal("foreign", editor.Stored(editor.A)!.Settings.LocalMasks!.Layers.Single().Id);
+
+            var originalWriteTime = File.GetLastWriteTimeUtc(editor.A);
+            File.SetLastWriteTimeUtc(editor.A, originalWriteTime.AddMinutes(2));
+            try
+            {
+                window.RestoreBeforeAgentEdit();
+                Assert.NotEqual(Loc.Text("已恢复到接管前基线。"), editor.Status);
+                Assert.Equal(Loc.Text("原始文件已被替换，请重新选择照片。"), editor.Status);
+                Assert.Equal(Visibility.Visible, window.RecentAgentEditBanner.Visibility);
+                Assert.Equal(0.4, editor.Exposure);
+            }
+            finally
+            {
+                File.SetLastWriteTimeUtc(editor.A, originalWriteTime);
+            }
+
+            // 重新读取外部存档后，恢复基线才能真正写入并撤下横幅。
+            window.HandleExternalEditsFileChangeForTests();
+            editor.Settle();
+            Assert.Equal("foreign", editor.Masks.Layers.Single().Id);
+            window.RestoreBeforeAgentEdit();
+            Assert.Equal(0, editor.Exposure);
+            Assert.Empty(editor.Masks.Layers);
+            Assert.NotEqual(Visibility.Visible, window.RecentAgentEditBanner.Visibility);
+            Assert.Equal(Loc.Text("已恢复到接管前基线。"), editor.Status);
+
+            // 2. 停止接管后试看结束，方案卡片不再自称“零写入实时预览方案（尚未写入数据库）”，重开侧栏也不偷开已停止的试看。
+            window.SetAssistantSidebarVisible(true);
+            Assert.True(editor.Plan(true, new() { ["light.exposure"] = 0.35 })!.Succeeded);
+            Assert.True(editor.Controller.IsAssistantPreviewActive);
+            Assert.Contains(Loc.Text("零写入实时预览方案（尚未写入数据库）"), editor.Card);
+            Assert.Equal(0.35, editor.ShownExposure());
+
+            editor.Call("stop");
+            Assert.False(editor.Controller.IsAssistantPreviewActive);
+            Assert.Equal(0, editor.ShownExposure());
+            Assert.Contains("light.exposure: 0.35", editor.Card);
+            Assert.DoesNotContain(Loc.Text("零写入实时预览方案（尚未写入数据库）"), editor.Card);
+            window.SetAssistantSidebarVisible(false);
+            window.SetAssistantSidebarVisible(true);
+            Assert.False(editor.Controller.IsAssistantPreviewActive);
+            Assert.Equal(0, editor.ShownExposure());
+
+            // 3. 应用方案后的撤销步使用当前应用语言，不再写英文“Darkroom Assistant Proposal”。
+            window.ApplyZeroWriteProposal();
+            Assert.Equal(0.35, editor.Exposure);
+            var zhStepName = window.TransferSessionForTests.Transactions[^1].Parts.Single().DisplayName;
+            Assert.NotEqual("Darkroom Assistant Proposal", zhStepName);
+            Assert.Equal(Loc.Text("暗房助手"), zhStepName);
+
+            Loc.Initialize("de");
+            Assert.True(editor.Plan(true, new() { ["light.exposure"] = 0.15 })!.Succeeded);
+            window.ApplyZeroWriteProposal();
+            var deStepName = window.TransferSessionForTests.Transactions[^1].Parts.Single().DisplayName;
+            Assert.NotEqual("Darkroom Assistant Proposal", deStepName);
+            Assert.Equal(Loc.Text("暗房助手"), deStepName);
+        }
+        finally
+        {
+            Loc.Initialize("zh-Hans");
+        }
+    });
 }
