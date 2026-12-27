@@ -1282,6 +1282,24 @@ public sealed class AgentTests
     [InlineData("diff")]
     [InlineData("absolute")]
     [InlineData("replace")]
+    public void SliderSentWithARecipeCountsInAnyOrder(string mode)
+    {
+        var recipe = MasterRecipe.All[0];
+        foreach (var keys in new string[][] { ["light.exposure", "looks.reference"], ["looks.reference", "light.exposure"] })
+        {
+            var settings = new Adjustments();
+            string? film = null;
+            AgentV25ParameterMapper.ApplyChanges(keys.ToDictionary(k => k, k => k == "light.exposure" ? (object?)0.5 : recipe.Id), settings, ref film, films: [], mode: mode);
+            Assert.Equal(mode == "diff" ? recipe.ExposureDelta + 0.5 : 0.5, settings[Parameter.Exposure], 6);
+            Assert.Equal(recipe.Id, settings.MasterRecipeID);
+        }
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("diff")]
+    [InlineData("absolute")]
+    [InlineData("replace")]
     public void LookWhoseFileIsMissingIsKeptWhenSentBack(string mode)
     {
         const string look = @"Z:\gone\my look.cube";

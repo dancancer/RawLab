@@ -473,9 +473,9 @@ public static partial class AgentV25ParameterMapper
             applied.Add("local.masks");
         }
 
-        // 助手方案的差异里已经列出配方带来的每一项改动：先只换配方，再加差异，否则会加两遍。
-        var changes = isNetDiff ? report.SanitizedChanges.OrderBy(kv => kv.Key != "looks.reference") : report.SanitizedChanges.AsEnumerable();
-        foreach (var (key, value) in changes)
+        // 配方会换掉一整套数值，所以先换：排在后面会盖掉同一次修改里单独给的滑块。
+        // 助手方案的差异里已经列出配方带来的每一项改动，那时只换配方本身，否则会加两遍。
+        foreach (var (key, value) in report.SanitizedChanges.OrderBy(kv => kv.Key != "looks.reference"))
         {
             if (IsGeometryField(key))
                 continue;
