@@ -20,31 +20,46 @@ final class PinejayAlbumExportController {
     let syncStore: PinejaySyncStore
     let originalCache: PinejayOriginalCache
     let defaults: UserDefaults
-    let renderQueue = DispatchQueue(label: "rawlab.pinejay.albumExport", qos: .utility)
+    let runner: PinejayBatchJobRunner
+    var renderQueue: DispatchQueue { runner.renderQueue }
 
-    weak var model: EditorModel?
-    @ObservationIgnored var onExportActivityChanged: (Bool) -> Void = { _ in }
+    weak var model: EditorModel? {
+        didSet { runner.model = model }
+    }
+    @ObservationIgnored var onExportActivityChanged: (Bool) -> Void = { _ in } {
+        didSet { runner.onActivityChanged = onExportActivityChanged }
+    }
     @ObservationIgnored var onRequestLogin: () -> Void = {}
+    @ObservationIgnored var conflictingTaskTitleProvider: () -> String? = { nil }
+    @ObservationIgnored var onOpenConflictingTask: () -> Void = {}
     @ObservationIgnored var renderOperation: RenderOperation = { try PinejayRenderJob.renderDetailed($0, cancellation: $1) }
     @ObservationIgnored var timeWriteOperation: TimeWriteOperation = { PinejayExifTimeWriter.applyCorrectedTakenTime($0, to: $1) }
-    @ObservationIgnored var diskSpaceProvider: DiskSpaceProvider = { url in
-        let vals = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        if let important = vals?.volumeAvailableCapacityForImportantUsage { return important }
-        if let avail = vals?.volumeAvailableCapacity { return Int64(avail) }
-        return nil
+    var diskSpaceProvider: DiskSpaceProvider {
+        get { runner.diskSpaceProvider }
+        set { runner.diskSpaceProvider = newValue }
     }
     /// 磁盘空间不足判断阈值（默认 32 MB；测试中可按需调小/调大）。
-    @ObservationIgnored var minimumFreeDiskBytes: Int64 = 32 * 1024 * 1024
+    var minimumFreeDiskBytes: Int64 {
+        get { runner.minimumFreeDiskBytes }
+        set { runner.minimumFreeDiskBytes = newValue }
+    }
     /// 断网后自动重试一次的等待时长（默认 1.5 秒；测试中可缩短）。
-    @ObservationIgnored var networkRetryDelayNanoseconds: UInt64 = 1_500_000_000
+    var networkRetryDelayNanoseconds: UInt64 {
+        get { runner.networkRetryDelayNanoseconds }
+        set { runner.networkRetryDelayNanoseconds = newValue }
+    }
     /// 用户拖滑块或前台操作后，等待静下来的时长（默认 0.8 秒）。
-    @ObservationIgnored var foregroundQuietDelay: TimeInterval = 0.8
+    var foregroundQuietDelay: TimeInterval {
+        get { runner.foregroundQuietDelay }
+        set { runner.foregroundQuietDelay = newValue }
+    }
     @ObservationIgnored var pageSize: Int = 100
 
     // MARK: - 界面绑定状态
 
     var isSheetPresented: Bool = false
     var busyAlertMessage: String?
+    var busyAlertIsExternalTask: Bool = false
 
     var target: PinejayAlbumExportTarget?
     var jobLibraryID: String = ""
@@ -64,19 +79,9 @@ final class PinejayAlbumExportController {
     // MARK: - 内部运行控制
 
     @ObservationIgnored var catalogTask: Task<Void, Never>?
-    @ObservationIgnored var workerTask: Task<Void, Never>?
-    @ObservationIgnored var prefetchTask: Task<Void, Never>?
     @ObservationIgnored var currentJobID = UUID()
-    @ObservationIgnored var stopRequested = false
-    @ObservationIgnored var authLostRequested = false
-    @ObservationIgnored var yieldRequested = false
-    /// 这一张已经让过几次路。一直拖滑块时不能让它没完没了地重来。
-    @ObservationIgnored var yieldCount = 0
-    static let maxYieldsPerPhoto = 3
-    @ObservationIgnored var currentRenderToken: AIPreparation?
-    @ObservationIgnored var lastForegroundActivity = Date.distantPast
+    static let maxYieldsPerPhoto = PinejayBatchJobRunner.maxYieldsPerPhoto
     @ObservationIgnored var reservedOutputs: Set<URL> = []
-    @ObservationIgnored var detailCache: [Int: PinejayPhotoDetail] = [:]
 
     init(
         client: PinejayClient,
@@ -90,7 +95,17 @@ final class PinejayAlbumExportController {
         self.syncStore = syncStore
         self.originalCache = originalCache
         self.defaults = defaults
+        self.runner = PinejayBatchJobRunner(
+            client: client,
+            connection: connection,
+            syncStore: syncStore,
+            originalCache: originalCache,
+            queueLabel: "rawlab.pinejay.albumExport"
+        )
         self.options = PinejayAlbumExportOptions.load(from: defaults)
+        self.runner.onPhaseChanged = { [weak self] next in
+            self?.phase = next
+        }
     }
 
     // MARK: - 统计属性
@@ -169,13 +184,19 @@ final class PinejayAlbumExportController {
 
     // MARK: - 入口与面板控制
 
-    /// 打开导出面板；若已有其他相册正在导出中，不覆盖而是弹出提示。
+    /// 打开导出面板；若已有其他相册或老照片重修正在运行中，不覆盖而是弹出提示。
     func open(for newTarget: PinejayAlbumExportTarget) {
+        if let conflictTitle = conflictingTaskTitleProvider() {
+            busyAlertIsExternalTask = true
+            busyAlertMessage = L10n.format("正在进行“%@”，请等它完成或停止后再导出相册。", conflictTitle)
+            return
+        }
         if let current = target, phase.isPausedOrActive {
             if current.id == newTarget.id {
                 isSheetPresented = true
                 return
             }
+            busyAlertIsExternalTask = false
             busyAlertMessage = L10n.format("正在导出“%@”，请等它完成或停止后再导出其他相册。", current.title)
             return
         }
@@ -233,11 +254,12 @@ final class PinejayAlbumExportController {
         catalogTask?.cancel()
         target = newTarget
         jobLibraryID = connection.libraryID
+        runner.setPhase(.configuring)
         phase = .configuring
         catalogItems = []
         items = []
         catalogError = nil
-        detailCache.removeAll()
+        runner.detailCache.removeAll()
         reservedOutputs.removeAll()
         loadingCatalog = true
 
@@ -310,40 +332,30 @@ final class PinejayAlbumExportController {
 
     /// 用户拖滑块或前台执行操作时调用：让正在渲染的这一张让路，等停手后自动重做。
     func yieldToForeground() {
-        lastForegroundActivity = Date()
-        guard phase == .running, let token = currentRenderToken, !yieldRequested,
-              yieldCount < Self.maxYieldsPerPhoto else { return }
-        yieldCount += 1
-        yieldRequested = true
-        token.cancel()
+        runner.yieldToForeground()
     }
 
     /// 重新连接松鸦后通知：若之前因过期或换库暂停，回到原图库后允许继续做剩下的。
     func handleReconnected(libraryID: String) {
-        guard case .pausedAuthRequired(_, _) = phase else { return }
-        if libraryID == jobLibraryID {
-            phase = .pausedAuthRequired(
-                reason: L10n.text("已重新连接松鸦，点“继续导出”接着完成剩下的照片。"),
-                canResume: true
-            )
-        } else {
-            phase = .pausedAuthRequired(
-                reason: L10n.text("当前连接的是另一个松鸦图库，请重新连接原来的图库后再继续。"),
-                canResume: false
-            )
-        }
+        runner.handleReconnected(
+            libraryID: libraryID,
+            expectedLibraryID: jobLibraryID,
+            resumeMessage: L10n.text("已重新连接松鸦，点“继续导出”接着完成剩下的照片。")
+        )
     }
 
     /// 断开连接或令牌失效时通知：停止预取并标记待暂停，不打断已完成下载正在本地落盘的那一张。
     func handleSessionLost() {
-        guard phase.isActiveWork else { return }
-        authLostRequested = true
-        prefetchTask?.cancel()
-        prefetchTask = nil
+        runner.handleSessionLost()
     }
 
     @discardableResult
     func startExport() -> Bool {
+        if let conflictTitle = conflictingTaskTitleProvider() {
+            busyAlertIsExternalTask = true
+            busyAlertMessage = L10n.format("正在进行“%@”，请等它完成或停止后再导出相册。", conflictTitle)
+            return false
+        }
         guard canStart, let outputDir = options.outputDirectory else { return false }
         refreshCatalogEditedFlags()
         let selected = previewItemsForCurrentOptions().map { item -> PinejayAlbumExportItem in
@@ -369,6 +381,11 @@ final class PinejayAlbumExportController {
 
     @discardableResult
     func retryFailed() -> Bool {
+        if let conflictTitle = conflictingTaskTitleProvider() {
+            busyAlertIsExternalTask = true
+            busyAlertMessage = L10n.format("正在进行“%@”，请等它完成或停止后再导出相册。", conflictTitle)
+            return false
+        }
         guard !isRunning, let outputDir = options.outputDirectory else { return false }
         let failedIndices = items.indices.filter {
             if case .failed = items[$0].status { return true }
@@ -383,12 +400,17 @@ final class PinejayAlbumExportController {
 
     @discardableResult
     func resumeRemaining() -> Bool {
+        if let conflictTitle = conflictingTaskTitleProvider() {
+            busyAlertIsExternalTask = true
+            busyAlertMessage = L10n.format("正在进行“%@”，请等它完成或停止后再导出相册。", conflictTitle)
+            return false
+        }
         guard !isRunning, let outputDir = options.outputDirectory else { return false }
         guard connection.isConnected, connection.libraryID == jobLibraryID else {
-            phase = .pausedAuthRequired(
+            runner.setPhase(.pausedAuthRequired(
                 reason: L10n.text("请先重新登录原来的松鸦图库后再继续。"),
                 canResume: false
-            )
+            ))
             return false
         }
         let remaining = items.indices.filter { idx in
@@ -398,7 +420,7 @@ final class PinejayAlbumExportController {
             }
         }
         guard !remaining.isEmpty else {
-            phase = .completed
+            runner.setPhase(.completed)
             return false
         }
         for idx in remaining {
@@ -408,19 +430,12 @@ final class PinejayAlbumExportController {
     }
 
     func stopExport() {
-        guard phase == .running else { return }
-        stopRequested = true
-        phase = .stopping
-        currentRenderToken?.cancel()
-        // 正在下载大原图时也马上停；已下的半截留在缓存里，下次续传
-        workerTask?.cancel()
-        prefetchTask?.cancel()
-        prefetchTask = nil
+        runner.stop()
     }
 
     /// 供测试等待导出结束。
     func waitForCompletion() async {
-        await workerTask?.value
+        await runner.waitForCompletion()
     }
 
     /// 供测试等待分页清点结束。
@@ -437,9 +452,9 @@ final class PinejayAlbumExportController {
         options: PinejayAlbumExportOptions? = nil
     ) {
         catalogTask?.cancel()
-        workerTask?.cancel()
-        prefetchTask?.cancel()
+        runner.cancelAllTasksForReset()
         self.target = target
+        runner.setPhase(phase)
         self.phase = phase
         self.loadingCatalog = false
         self.catalogError = nil

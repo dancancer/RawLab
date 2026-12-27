@@ -271,6 +271,9 @@ struct PinejaySidebarView: View {
                     .buttonStyle(.borderless)
                     .font(.caption)
                 }
+
+                Divider()
+                PinejayRedoOldSidebarRow(pinejay: pinejay)
             }
             .padding(12)
         }
@@ -304,6 +307,8 @@ struct PinejaySidebarView: View {
                     PinejayTodoRow(pinejay: pinejay, album: album)
                     Divider()
                 }
+                PinejayRedoOldSidebarRow(pinejay: pinejay)
+                Divider()
                 PinejayCategoryBar(pinejay: pinejay)
                 Divider()
                 if pinejay.category.hasNavigation {

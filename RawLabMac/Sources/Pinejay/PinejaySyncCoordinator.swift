@@ -615,6 +615,10 @@ final class PinejaySyncCoordinator {
         try await client.fetchEditSnapshot(fingerprint: fingerprint, snapshotID: snapshotID, expectedLibraryID: libraryID)
     }
 
+    func recordExternalSelfWrite(libraryID: String, record: PinejayRemoteEditRecord) {
+        recordSelfWrite(libraryID: libraryID, record: record)
+    }
+
     private func recordSelfWrite(libraryID: String, record: PinejayRemoteEditRecord) {
         let key = "\(libraryID)|\(record.fingerprint.lowercased())|\(record.version)|\(record.seq)"
         recentSelfWrites.insert(key)

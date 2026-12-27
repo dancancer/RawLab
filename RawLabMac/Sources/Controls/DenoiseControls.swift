@@ -128,7 +128,7 @@ struct MacAIDenoiseControls: View {
                 VStack(alignment: .leading, spacing: 4) { toggle; action }
             }.font(.system(size: 12))
             if model.aiModelDownloadVisible {
-                modelPackageSection
+                MacAIModelPackageSection(model: model, showingLicenses: $showingLicenses)
             }
             switch model.aiState {
             case .running(_, let done, let total):
@@ -197,7 +197,36 @@ struct MacAIDenoiseControls: View {
             }
     }
 
-    @ViewBuilder private var modelPackageSection: some View {
+    private var toggle: some View {
+        Toggle(L10n.text("AI 降噪（实验）"), isOn: Binding(
+            get: { model.settings.activeAIDenoise || model.aiManuallyRequested },
+            set: { model.setAIEnabled($0) }
+        )).toggleStyle(.switch).controlSize(.mini)
+            .disabled(!model.canStartAI && !model.settings.activeAIDenoise)
+            .accessibilityIdentifier("denoise.ai.enabled")
+    }
+
+    @ViewBuilder private var action: some View {
+        switch model.aiState {
+        case .running:
+            Button(L10n.text("取消")) { model.cancelAIDenoise() }
+                .accessibilityIdentifier("denoise.ai.cancel")
+        case .failed, .cancelled:
+            Button(L10n.text("重试")) { model.requestAIDenoise() }.disabled(!model.canStartAI)
+                .accessibilityIdentifier("denoise.ai.retry")
+        default:
+            EmptyView()
+        }
+    }
+}
+
+struct MacAIModelPackageSection: View {
+    @Environment(\.locale) private var localizationLocale
+    @Bindable var model: EditorModel
+    @Binding var showingLicenses: Bool
+
+    var body: some View {
+        let _ = localizationLocale
         switch model.aiModelPackageState {
         case .notInstalled(let downloadBytes, _):
             VStack(alignment: .leading, spacing: 4) {
@@ -369,28 +398,6 @@ struct MacAIDenoiseControls: View {
                     .accessibilityIdentifier("denoise.ai.model.license")
             }
         case .installed(.bundled, _, _), .installed(.override, _, _), .unavailable:
-            EmptyView()
-        }
-    }
-
-    private var toggle: some View {
-        Toggle(L10n.text("AI 降噪（实验）"), isOn: Binding(
-            get: { model.settings.activeAIDenoise || model.aiManuallyRequested },
-            set: { model.setAIEnabled($0) }
-        )).toggleStyle(.switch).controlSize(.mini)
-            .disabled(!model.canStartAI && !model.settings.activeAIDenoise)
-            .accessibilityIdentifier("denoise.ai.enabled")
-    }
-
-    @ViewBuilder private var action: some View {
-        switch model.aiState {
-        case .running:
-            Button(L10n.text("取消")) { model.cancelAIDenoise() }
-                .accessibilityIdentifier("denoise.ai.cancel")
-        case .failed, .cancelled:
-            Button(L10n.text("重试")) { model.requestAIDenoise() }.disabled(!model.canStartAI)
-                .accessibilityIdentifier("denoise.ai.retry")
-        default:
             EmptyView()
         }
     }

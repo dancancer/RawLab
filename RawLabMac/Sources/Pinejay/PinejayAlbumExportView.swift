@@ -14,12 +14,20 @@ struct PinejayAlbumExportHostModifier: ViewModifier {
             )) {
                 PinejayAlbumExportView(pinejay: pinejay)
             }
-            .alert(L10n.text("正在导出其他相册"), isPresented: Binding(
-                get: { pinejay.albumExport.busyAlertMessage != nil },
-                set: { if !$0 { pinejay.albumExport.busyAlertMessage = nil } }
-            )) {
-                Button(L10n.text("查看当前导出")) {
-                    pinejay.albumExport.reopenSheet()
+            .alert(
+                L10n.text(pinejay.albumExport.busyAlertIsExternalTask ? "已有批量任务正在运行" : "正在导出其他相册"),
+                isPresented: Binding(
+                    get: { pinejay.albumExport.busyAlertMessage != nil },
+                    set: { if !$0 { pinejay.albumExport.busyAlertMessage = nil } }
+                )
+            ) {
+                Button(L10n.text(pinejay.albumExport.busyAlertIsExternalTask ? "查看当前任务" : "查看当前导出")) {
+                    if pinejay.albumExport.busyAlertIsExternalTask {
+                        pinejay.albumExport.busyAlertMessage = nil
+                        pinejay.albumExport.onOpenConflictingTask()
+                    } else {
+                        pinejay.albumExport.reopenSheet()
+                    }
                 }
                 Button(L10n.text("好"), role: .cancel) {
                     pinejay.albumExport.busyAlertMessage = nil
@@ -36,6 +44,8 @@ struct PinejayAlbumExportSidebarBadge: View {
     let progressText: String
     let fraction: Double
     let isPaused: Bool
+    var helpText: String? = nil
+    var accessibilityID: String = "pinejay.albumExport.sidebarProgress"
     let onTap: () -> Void
 
     var body: some View {
@@ -68,9 +78,9 @@ struct PinejayAlbumExportSidebarBadge: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(L10n.text("查看相册导出进度"))
+        .help(helpText ?? L10n.text("查看相册导出进度"))
         .accessibilityLabel(L10n.format("导出进度 %@", progressText))
-        .accessibilityIdentifier("pinejay.albumExport.sidebarProgress")
+        .accessibilityIdentifier(accessibilityID)
     }
 }
 
