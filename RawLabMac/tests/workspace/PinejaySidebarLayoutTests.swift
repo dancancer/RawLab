@@ -210,15 +210,16 @@ enum PinejaySidebarLayoutTests {
 
         // 6. 状态行任何状态都一行、同一高度。
         let long = String(repeating: "成品图太大，松鸦拒收了，请在设置里关掉全尺寸成品图。", count: 3)
-        let footers: [PinejaySyncFooterState] = [.synced, .pending(3), .sendingRenders(12), .renderRefused(long), .failed(500, long)]
+        let footers: [PinejaySyncFooterState] = [.empty, .synced, .pending(3), .sendingRenders(12), .renderRefused(long), .failed(500, long)]
         for state in footers {
             controller.syncFooterState = state
             let value = try await probe("footer")
             try check(value == before, "状态行 \(state) 时高度或列表变了：\(value)，原来 \(before)")
         }
-        print("PASS: 56. 状态行同步、等待、传图、拒收长文、失败都是一行同一高度")
+        print("PASS: 56. 状态行空、同步、等待、传图、拒收长文、失败都是一行同一高度")
 
         try testCategoryBarAcrossLocales(controller: controller)
+        try await testDisconnectedFooterState(root: root)
     }
 
     // MARK: - 分类栏六语 × 三宽度 × 首尾选中
@@ -279,6 +280,107 @@ enum PinejaySidebarLayoutTests {
         host.appearance = NSAppearance(named: .darkAqua)
         host.layoutSubtreeIfNeeded()
         return host.fittingSize
+    }
+
+    // MARK: - 未连接时的底部状态行（Group 58）
+
+    static func testDisconnectedFooterState(root: URL) async throws {
+        let suite = "pinejay-disconn-footer-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let connection = PinejayConnectionStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        let controller = PinejayLibraryController(
+            connection: connection,
+            originalCacheDirectory: root.appendingPathComponent("disconn-orig"),
+            thumbnailCacheDirectory: root.appendingPathComponent("disconn-thumb"),
+            syncStoreDirectory: root.appendingPathComponent("disconn-sync"),
+            legacyMirrorDirectory: nil,
+            urlSessionConfiguration: makeIsolatedConfig(),
+            enableNetworkMonitor: false
+        )
+        let model = PinejayLibraryTests.makeIsolatedEditorModel(root: root.appendingPathComponent("disconn-model"))
+        controller.source = .pinejay
+
+        // 1. 从未连接、也没有待同步编辑：状态行应空着但保持原高度
+        try check(controller.syncFooterState == .empty, "未连接无待同步时不应显示已同步，实际 \(controller.syncFooterState)")
+
+        let sidebar = PinejayWorkspaceSidebar(pinejay: controller, model: model, foldersOnly: false) { EmptyView() }
+            .frame(width: width, height: height)
+            .preferredColorScheme(.dark)
+        let hosting = NSHostingView(rootView: sidebar)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = nil; window.close() }
+
+        func renderFooter() async throws -> NSBitmapImageRep {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+            guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                throw RenderError.failed("未连接侧栏截图失败")
+            }
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            return bitmap
+        }
+
+        func footerInkPixelCount(in bitmap: NSBitmapImageRep) -> Int {
+            let scale = CGFloat(bitmap.pixelsWide) / width
+            let footerPixels = Int((PinejaySidebarView.footerHeight * scale).rounded())
+            let yStart = max(0, bitmap.pixelsHigh - footerPixels + 2)
+            let (br, bg, bb) = rgb(bitmap, bitmap.pixelsWide - 2, bitmap.pixelsHigh - 2)
+            var count = 0
+            for y in yStart..<(bitmap.pixelsHigh - 1) {
+                for x in 2..<(bitmap.pixelsWide - 2) {
+                    let (r, g, b) = rgb(bitmap, x, y)
+                    if abs(r - br) + abs(g - bg) + abs(b - bb) > 0.08 { count += 1 }
+                }
+            }
+            return count
+        }
+
+        let emptyBitmap = try await renderFooter()
+        let emptyHeight = footerHeight(in: emptyBitmap)
+        try check(abs(emptyHeight - PinejaySidebarView.footerHeight) <= 1.5, "未连接空状态行高度变化：\(emptyHeight)")
+        try check(footerInkPixelCount(in: emptyBitmap) == 0, "未连接无待同步时状态行里不应画出文字或图标")
+
+        // 2. 连上后变成 .synced；令牌失效且无待同步 -> 变回 .empty
+        try connection.saveConnectedSession(
+            baseURL: URL(string: "http://127.0.0.1:18080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-disconn", photos: 2, starred: 0, albums: 0),
+            token: "tok_disconn"
+        )
+        controller.refreshSyncFooter()
+        try check(controller.syncFooterState == .synced, "已连接无待同步应为 .synced，实际 \(controller.syncFooterState)")
+
+        connection.markSessionExpired()
+        try check(controller.syncFooterState == .empty, "令牌失效且无待同步应为 .empty，实际 \(controller.syncFooterState)")
+
+        // 3. 写入 2 条待同步编辑后，令牌失效或彻底断开连接都应照旧写出张数（.pending(2)）且高度不变
+        var adj = Adjustments(); adj.exposure = 0.4
+        let stateJSON = try PinejayEditCodec.encodeStateJSON(PhotoEditState(settings: adj, filmID: ""))
+        _ = controller.syncStore.enqueueOutbox(libraryID: "lib-disconn", fingerprint: String(repeating: "a", count: 32), op: .put, stateJSON: stateJSON, unknownSlicesJSON: nil, summary: nil, photoID: 1)
+        _ = controller.syncStore.enqueueOutbox(libraryID: "lib-disconn", fingerprint: String(repeating: "b", count: 32), op: .put, stateJSON: stateJSON, unknownSlicesJSON: nil, summary: nil, photoID: 2)
+        controller.refreshSyncFooter()
+        try check(controller.syncFooterState == .pending(2), "令牌失效有 2 条待同步应为 .pending(2)，实际 \(controller.syncFooterState)")
+
+        controller.disconnect(clearingRemoteSelectionIn: model)
+        try check(!connection.isConnected && connection.libraryID.isEmpty, "断开后应为未连接")
+        try check(controller.syncFooterState == .pending(2), "断开后仍有 2 条待同步应继续显示张数，实际 \(controller.syncFooterState)")
+        let pendingBitmap = try await renderFooter()
+        let pendingHeight = footerHeight(in: pendingBitmap)
+        try check(abs(pendingHeight - emptyHeight) <= 1.0, "待同步状态行高度变化：\(pendingHeight) vs \(emptyHeight)")
+        try check(footerInkPixelCount(in: pendingBitmap) > 20, "待同步状态行应显示张数文字与图标")
+
+        // 4. 清空待同步后，未连接状态重新回到 .empty
+        controller.syncStore.removeOutboxIfUnchanged(libraryID: "lib-disconn", fingerprint: String(repeating: "a", count: 32), expectedGeneration: 1)
+        controller.syncStore.removeOutboxIfUnchanged(libraryID: "lib-disconn", fingerprint: String(repeating: "b", count: 32), expectedGeneration: 1)
+        controller.refreshSyncFooter()
+        try check(controller.syncFooterState == .empty, "清完待同步后未连接应回到 .empty，实际 \(controller.syncFooterState)")
+        print("PASS: 58. 未连接且无待同步时状态行空着且高度不变；有待同步时照旧写出张数")
     }
 
     // MARK: - 像素

@@ -61,6 +61,7 @@ final class PinejayConnectionStore {
     }
     private(set) var hasToken: Bool = false
     var sessionExpired: Bool = false
+    @ObservationIgnored var onSessionExpired: (() -> Void)?
 
     var isConnected: Bool {
         !libraryID.isEmpty && baseURL != nil && hasToken && !sessionExpired
@@ -179,6 +180,7 @@ final class PinejayConnectionStore {
     func markSessionExpired() {
         sessionExpired = true
         updateCachedCredentials(libraryID: "", baseURL: nil, token: nil)
+        onSessionExpired?()
     }
 
     func disconnect() {

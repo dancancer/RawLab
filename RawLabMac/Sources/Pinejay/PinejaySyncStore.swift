@@ -175,6 +175,8 @@ final class PinejaySyncStore: @unchecked Sendable {
         return lock.withLock { states[lib]?.outbox.count ?? 0 }
     }
 
+    func totalPendingCount() -> Int { lock.withLock { states.values.reduce(0) { $0 + $1.outbox.count } } }
+
     func lastErrorMessage(for libraryID: String) -> String? {
         let lib = Self.sanitize(libraryID)
         return lock.withLock {

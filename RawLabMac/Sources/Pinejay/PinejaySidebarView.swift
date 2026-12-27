@@ -165,6 +165,8 @@ struct PinejaySidebarView: View {
     @ViewBuilder
     private var syncFooterContent: some View {
         switch pinejay.syncFooterState {
+        case .empty:
+            EmptyView()
         case .synced:
             Image(systemName: "checkmark.circle")
                 .foregroundStyle(.secondary)

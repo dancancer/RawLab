@@ -61,7 +61,7 @@ final class PinejayLibraryController {
     var openError: String?
 
     // 同步状态、画布横幅与冲突快照 UI 状态
-    var syncFooterState: PinejaySyncFooterState = .synced
+    var syncFooterState: PinejaySyncFooterState = .empty
     var syncRevision: Int = 0
     var pendingPreviousPrompt: PinejayPendingPreviousPrompt?
     var noticeBanner: PinejaySyncNoticeBanner?
@@ -232,6 +232,9 @@ final class PinejayLibraryController {
                 .appendingPathComponent("PinejayRenders", isDirectory: true)
         )
         self.syncFooterState = syncCoordinator.footerState()
+        resolvedConnection.onSessionExpired = { [weak self] in
+            self?.refreshSyncFooter()
+        }
         wireCoordinatorCallbacks()
         wireRenderUploader()
     }

@@ -249,6 +249,7 @@ struct PinejayPulledPageActions: Sendable {
 // MARK: - 同步状态与画布横幅状态
 
 enum PinejaySyncFooterState: Equatable, Sendable {
+    case empty
     case synced
     case pending(Int)
     case failed(Int, String)

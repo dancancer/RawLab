@@ -78,7 +78,10 @@ final class PinejaySyncCoordinator {
 
     func footerState() -> PinejaySyncFooterState {
         let lib = connection.libraryID
-        guard !lib.isEmpty else { return .synced }
+        guard connection.isConnected, !lib.isEmpty else {
+            let count = lib.isEmpty ? syncStore.totalPendingCount() : syncStore.pendingCount(for: lib)
+            return count > 0 ? .pending(count) : .empty
+        }
         let count = syncStore.pendingCount(for: lib)
         if let persistErr = syncStore.persistenceErrorMessage(for: lib) {
             return .failed(max(1, count), persistErr)

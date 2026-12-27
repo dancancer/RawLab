@@ -30,7 +30,7 @@ extension PinejayLibraryController {
     /// 编辑的状态优先；编辑都同步了，才轮到说成品图。
     func refreshSyncFooter() {
         var state = syncCoordinator.footerState()
-        if state == .synced, !connection.libraryID.isEmpty {
+        if state == .synced, connection.isConnected, !connection.libraryID.isEmpty {
             let remaining = renderUploader.remainingCount
             if let failure = renderUploader.failure {
                 state = .failed(max(1, remaining), failure)
