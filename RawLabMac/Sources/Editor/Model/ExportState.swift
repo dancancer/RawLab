@@ -69,7 +69,10 @@ extension EditorModel {
 extension EditorModel {
     var exporting: Bool {
         get { exportState.exporting }
-        set { exportState.exporting = newValue }
+        set {
+            exportState.exporting = newValue
+            if newValue { onForegroundWork?() }
+        }
     }
     var batch: BatchExportModel? {
         get { exportState.batch }

@@ -8,14 +8,16 @@ struct EditorView: View {
     @Bindable var model: EditorModel
     private let viewCommands: MacViewCommandState?
     let seededAssistantProposal: DarkroomAssistantProposal?
+    @Bindable var pinejay: PinejayLibraryController
     @Environment(\.openWindow) var openWindow
     @StateObject var library = PhotoLibrary()
     @StateObject private var photoPreviews: MacEditedPhotoPreviews
 
-    init(model: EditorModel, viewCommands: MacViewCommandState? = nil, seededAssistantProposal: DarkroomAssistantProposal? = nil) {
+    init(model: EditorModel, viewCommands: MacViewCommandState? = nil, seededAssistantProposal: DarkroomAssistantProposal? = nil, pinejay: PinejayLibraryController? = nil) {
         self.model = model
         self.viewCommands = viewCommands
         self.seededAssistantProposal = seededAssistantProposal
+        self.pinejay = pinejay ?? PinejayLibraryController()
         _photoPreviews = StateObject(wrappedValue: MacEditedPhotoPreviews(
             editDirectory: model.editDirectory,
             cacheDirectory: model.editedThumbnailCacheDirectory,
@@ -40,6 +42,7 @@ struct EditorView: View {
     @State var showsSnapshots = false
     @State var viewport = PhotoViewport()
     @State var actualToFitRatio: CGFloat = 1
+    @State var preservedViewportSourceRevision: UUID?
     @State var spacePanHeld = false
     @State var spaceDidDrag = false
     @State var dropTarget = false
@@ -128,21 +131,26 @@ struct EditorView: View {
     private var fileBrowser: some View {
         let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
         let canPaste = model.adjustmentClipboard != nil && !model.exporting
-        let canAdd = !model.exporting && !model.importing
-        return MacWorkspaceLibrary(library: library, navigation: browser, selected: model.file,
-            foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
-            canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
-            canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
-            canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
-            canAddToCollection: canAdd, addToCollection: addToCollection)
-            .disabled(model.exporting || model.isAgentTakeoverLocked)
+        let localSelected = model.activeRemotePhoto == nil ? model.file : nil
+        return PinejayWorkspaceSidebar(pinejay: pinejay, model: model, foldersOnly: workspaceLayout.mode == .selection,
+                                       onPhotoOpened: { workspaceLayout.photoOpened() }) {
+            MacWorkspaceLibrary(library: library, navigation: browser, selected: localSelected,
+                foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
+                canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
+                canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+                canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
+                canAddToCollection: !model.exporting && !model.importing, addToCollection: addToCollection)
+        }.disabled(model.exporting || model.isAgentTakeoverLocked)
     }
 
     @ViewBuilder private var centerPane: some View {
-        if workspaceLayout.mode == .selection {
+        if workspaceLayout.mode == .selection, pinejay.source == .pinejay {
+            PinejaySelectionView(pinejay: pinejay, model: model, onPhotoOpened: { workspaceLayout.photoOpened() })
+                .disabled(model.exporting || model.isAgentTakeoverLocked)
+        } else if workspaceLayout.mode == .selection {
             let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
             let canPaste = model.adjustmentClipboard != nil && !model.exporting
-            MacWorkspaceSelection(library: library, navigation: browser, selected: model.file,
+            MacWorkspaceSelection(library: library, navigation: browser, selected: model.activeRemotePhoto == nil ? model.file : nil,
                 open: openWorkspacePhoto, canAdd: !model.exporting && !model.importing, onAdd: addToCollection,
                 showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } },
                 canApplySettings: model.canApplySettings,
@@ -165,16 +173,20 @@ struct EditorView: View {
         }
         .onChange(of: model.busy || model.importing || model.exporting || model.aiState.isRunning, initial: true) { _, busy in photoPreviews.isEditorBusy = busy }
         .onChange(of: photoPreviews.isRunningAIThumbnail || photoPreviews.aiPreparationProgress != nil, initial: true) { _, active in model.previewThumbnailAIRunning = active }
+        .onAppear { pinejay.attach(to: model) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             photoPreviews.refresh()
-            model.markAgentWindowActive()
+            model.markAgentWindowActive(); pinejay.handleAppDidBecomeActive()
         }
         .modifier(AgentModalsViewModifier(controller: model.agentController))
+        .modifier(PinejayAlbumExportHostModifier(pinejay: pinejay))
         .modifier(CompletedEditPreviewObserver(model: model, previews: photoPreviews))
+        .modifier(BurstZoomEditorObserver(pinejay: pinejay, model: model, isZoomed: isCanvasZoomed, onOrientationMismatch: { fit() }))
         .onChange(of: model.sourceRevision) { _, _ in
             queuedQuickPreset = nil
+            pinejay.referenceFinder.handleSourcePhotoChanged()
             viewing.sourceChanged()
-            fit()
+            applyViewportForSourceChange()
             workspaceLayout.photoOpened()
         }
         .onChange(of: model.referenceSource) { _, next in
@@ -213,7 +225,7 @@ struct EditorView: View {
         }
         .onChange(of: model.busy) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.pendingGeometryPresentation) { _, _ in model.resumeResetToolIfReady() }
-        .onChange(of: model.committedGeometry) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
+        .onChange(of: model.committedGeometry) { _, _ in handleCommittedGeometryChange() }
         .task(id: model.sourceRevision) {
             await loadPhotoInformation()
         }
@@ -250,10 +262,13 @@ struct EditorView: View {
     private var presentedEditor: some View {
         observedEditor
         .sheet(item: adjustmentSheetBinding, onDismiss: applyQueuedQuickPreset) { kind in
-            if kind == .presets { AdjustmentPresetView(model: model, startSaving: model.adjustmentSheetStartsPresetSave) { preset in
-                queuedQuickPreset = (preset, model.sourceRevision); model.adjustmentSheet = nil
-            } }
-            else { AdjustmentTransferView(model: model, kind: kind, preset: model.adjustmentSheetPreset) }
+            if kind == .presets {
+                AdjustmentPresetView(model: model, startSaving: model.adjustmentSheetStartsPresetSave) { preset in
+                    queuedQuickPreset = (preset, model.sourceRevision); model.adjustmentSheet = nil
+                }
+            } else if kind == .borrowReference, let ref = model.adjustmentSheetBorrowReference {
+                PinejayBorrowAdjustmentsView(model: model, pinejay: pinejay, reference: ref)
+            } else { AdjustmentTransferView(model: model, kind: kind, preset: model.adjustmentSheetPreset) }
         }
         .onExitCommand {
             exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
@@ -308,35 +323,22 @@ struct EditorView: View {
             },
             onCommandKeyDown: handleCommandShortcut,
             onEscape: {
+                if pinejay.referenceFinder.isOpen { pinejay.referenceFinder.close(); return true }
                 if showsSnapshots { showsSnapshots = false; return true }
                 if showsPhotoWorkspace, model.objectSelect.state.isOpen { model.cancelObjectSelect(); return true }
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
-                if model.isMaskBrushStrokeActive {
-                    model.cancelMaskBrushStroke()
-                    return true
-                }
+                if model.isMaskBrushStrokeActive { model.cancelMaskBrushStroke(); return true }
                 if model.cancelLocalEditDrag() { return true }
-                if model.maskRangeEyedropperActive {
-                    model.cancelMaskRangeEyedropper()
-                    return true
-                }
+                if model.maskRangeEyedropperActive { model.cancelMaskRangeEyedropper(); return true }
                 if model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive {
                     exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
-                    model.cancelAdjustmentInteraction()
-                    return true
+                    model.cancelAdjustmentInteraction(); return true
                 }
-                if model.geometryDraft != nil {
-                    model.requestLeavingGeometryDraft { model.cancelGeometryDraft() }
-                    return true
-                }
+                if model.geometryDraft != nil { model.requestLeavingGeometryDraft { model.cancelGeometryDraft() }; return true }
                 if model.inspection.handleEscape() { return true }
                 if workspaceLayout.dismissTransient() { return true }
-                if viewing.enabled {
-                    viewing.close()
-                    model.clearReferenceView(evictCache: true)
-                    return true
-                }
+                if viewing.enabled { viewing.close(); model.clearReferenceView(evictCache: true); return true }
                 return false
             },
             onKeyDown: handleEditorShortcut).frame(width: 0, height: 0))
@@ -419,7 +421,7 @@ struct EditorView: View {
                 .accessibilityIdentifier("snapshots.open")
                 .disabled(model.file == nil || model.exporting || model.importing || model.isAgentTakeoverLocked)
                 .popover(isPresented: $showsSnapshots) {
-                    SnapshotLibraryPopover(model: model) { snapshot in
+                    SnapshotLibraryPopover(model: model, pinejay: pinejay) { snapshot in
                         compareSnapshotInReferenceView(snapshot)
                     }
                 }
@@ -433,9 +435,9 @@ struct EditorView: View {
                 .help(L10n.text("暗房助手"))
                 .accessibilityLabel(L10n.text("暗房助手"))
                 .accessibilityIdentifier("agent.assistant.toggle")
-                .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive)
+                .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive || model.remoteReadOnlyReason != nil)
                 ObservationBoundary { resetMenu }
-                    .disabled(model.isAgentTakeoverLocked)
+                    .disabled(model.isEditingLocked)
                 Button(action: toggleInspector) { Image(systemName: "sidebar.right") }
                     .buttonStyle(.borderless).help(L10n.text("收起调整栏"))
                     .accessibilityLabel(L10n.text("收起调整栏"))
@@ -469,7 +471,7 @@ struct EditorView: View {
                         Divider()
                         AdjustmentDock(model: model, resetVersion: resetVersion)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .disabled(model.exporting || model.importing || model.isEditingLocked)
                     }
                 }
             } else {
@@ -483,7 +485,7 @@ struct EditorView: View {
                 Divider()
                 AdjustmentDock(model: model, resetVersion: resetVersion)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                    .disabled(model.exporting || model.importing || model.isEditingLocked)
             }
             if model.geometryDraft == nil {
                 Divider()
@@ -496,7 +498,7 @@ struct EditorView: View {
                             }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .disabled(model.exporting || model.importing || model.isEditingLocked)
                             .help(activeLookName)
                             .accessibilityIdentifier("inspector.activeLook")
                         Button { showsProcessingSettings.toggle() } label: {
@@ -504,7 +506,7 @@ struct EditorView: View {
                                 .labelStyle(.iconOnly)
                         }.help(L10n.text("照片处理设置")).accessibilityLabel(L10n.text("照片处理设置"))
                             .accessibilityIdentifier("processing.settings")
-                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .disabled(model.exporting || model.importing || model.isEditingLocked)
                             .popover(isPresented: $showsProcessingSettings) { processingSettings }
                     }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 7)
                 }
@@ -711,8 +713,8 @@ struct EditorView: View {
 
     private var statusBar: some View {
         HStack(spacing: 8) {
-            Text(model.file?.lastPathComponent ?? L10n.text("未打开照片")).lineLimit(1).truncationMode(.middle)
-                .help(model.file?.path ?? L10n.text("未打开照片"))
+            Text(model.displayFileName ?? L10n.text("未打开照片")).lineLimit(1).truncationMode(.middle)
+                .help(model.displayFileTooltip ?? L10n.text("未打开照片"))
             Spacer(minLength: 8)
             if let failure = model.saveError {
                 Button {

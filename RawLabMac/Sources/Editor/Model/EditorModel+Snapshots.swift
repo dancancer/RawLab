@@ -28,12 +28,12 @@ extension EditorModel {
     }
 
     var canCreateEditSnapshot: Bool {
-        file != nil && !exporting && !importing && !aiState.isRunning &&
+        file != nil && !exporting && !importing && !aiState.isRunning && !isEditingLocked &&
             geometryDraft == nil && !missingFilm && !missingMasterRecipe
     }
 
     var canApplyEditSnapshot: Bool {
-        file != nil && !exporting && !importing && !aiState.isRunning &&
+        file != nil && !exporting && !importing && !aiState.isRunning && !isEditingLocked &&
             !lookLibraryBusy && !geometryDraftDeparturePending
     }
 

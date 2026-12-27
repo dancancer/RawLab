@@ -4,6 +4,7 @@ import SwiftUI
 
 enum MacSettingsTab: String, CaseIterable, Identifiable {
     case general
+    case pinejay
     case performanceAndAI
     case storageAndCache
     case privacyAndUpdates
@@ -48,6 +49,12 @@ struct MacSettingsView: View {
                     Label(L10n.text("通用"), systemImage: "gearshape")
                 }
                 .tag(MacSettingsTab.general)
+
+            MacPinejaySettingsTab(pinejay: runtime.pinejay, model: runtime.model)
+                .tabItem {
+                    Label(L10n.text("松鸦图库"), systemImage: "photo.on.rectangle.angled")
+                }
+                .tag(MacSettingsTab.pinejay)
 
             performanceAndAITab
                 .tabItem {
@@ -497,6 +504,8 @@ struct MacSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+
+                MacPinejayCacheSettingsCard(pinejay: runtime.pinejay)
             }
             .padding(20)
         }

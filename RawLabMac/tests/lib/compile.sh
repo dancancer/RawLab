@@ -251,6 +251,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Agent/EditorModel+Agent.swift"
         "$ROOT/RawLabMac/Sources/Agent/EditorModel+AgentEdits.swift"
         "$ROOT/RawLabMac/Sources/Agent/EditorModel+DarkroomProposal.swift"
+        "$ROOT/RawLabMac/Sources/Pinejay/PinejayModels.swift"
         "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift"
         "$ROOT/RawLabMac/Sources/Library/FileBrowser.swift"
         "$ROOT/RawLabMac/Sources/Looks/LUTCompatibilityDialog.swift"

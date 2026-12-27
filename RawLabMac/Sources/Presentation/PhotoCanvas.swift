@@ -12,6 +12,10 @@ struct PhotoCanvas: View {
     var split: Binding<Double>? = nil
     var comparisonLabel: String? = nil
     var activeComparisonLabel: String? = nil
+    var comparisonActionTitle: String? = nil
+    var comparisonAction: (() -> Void)? = nil
+    var comparisonActionDisabled = false
+    var comparisonActionIdentifier: String? = nil
     var hslTarget: HSLTargetCanvasInput? = nil
     var hslTargetPoint: CGPoint? = nil
     var canHold = false
@@ -301,16 +305,7 @@ struct PhotoCanvas: View {
                             .accessibilityIdentifier("compare.split")
                     }
                 }
-                .overlay {
-                    if !visibleImage.isNull {
-                        HStack {
-                            if let comparisonLabel { photoLabel(comparisonLabel) }
-                            Spacer(minLength: 8)
-                            if beforeFrame != nil { photoLabel(activeComparisonLabel ?? L10n.text("调整后")) }
-                        }.padding(8).frame(width: visibleImage.width, height: visibleImage.height, alignment: .bottom)
-                            .position(x: visibleImage.midX, y: visibleImage.midY).allowsHitTesting(false)
-                    }
-                }
+                .overlay { comparisonOverlay(visibleImage: visibleImage) }
                 .overlay {
                     if hslTarget != nil, let point = hslTargetPoint {
                         Circle().stroke(.black, lineWidth: 4).overlay { Circle().stroke(.white, lineWidth: 2) }
@@ -445,6 +440,44 @@ struct PhotoCanvas: View {
             Image(decorative: frame.image, scale: 1).resizable().interpolation(.high)
         }
     }
+    @ViewBuilder
+    private func comparisonOverlay(visibleImage: CGRect) -> some View {
+        if !visibleImage.isNull {
+            HStack(spacing: 6) {
+                if let comparisonLabel {
+                    photoLabel(comparisonLabel).allowsHitTesting(false)
+                }
+                if let comparisonActionTitle, let comparisonAction {
+                    Button(action: comparisonAction) {
+                        Text(comparisonActionTitle)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(comparisonActionDisabled ? Color.secondary : Color.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .strokeBorder(
+                                        Color.white.opacity(comparisonActionDisabled ? 0.14 : 0.35),
+                                        lineWidth: 1
+                                    )
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(comparisonActionDisabled)
+                    .accessibilityIdentifier(comparisonActionIdentifier ?? "compare.reference.action")
+                }
+                Spacer(minLength: 8)
+                if beforeFrame != nil {
+                    photoLabel(activeComparisonLabel ?? L10n.text("调整后")).allowsHitTesting(false)
+                }
+            }
+            .padding(8)
+            .frame(width: visibleImage.width, height: visibleImage.height, alignment: .bottom)
+            .position(x: visibleImage.midX, y: visibleImage.midY)
+        }
+    }
+
     private func photoLabel(_ text: String) -> some View {
         Text(text).font(.system(size: 11, weight: .medium)).padding(.horizontal, 7).padding(.vertical, 4)
             .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))

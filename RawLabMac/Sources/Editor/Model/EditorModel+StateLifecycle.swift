@@ -305,6 +305,48 @@ extension EditorModel {
             agentController.resetForPhotoSwitch()
         }
     }
+    var activeRemotePhoto: ActivePinejayPhoto? {
+        get { documentState.activeRemotePhoto }
+        set { documentState.activeRemotePhoto = newValue }
+    }
+    var remoteReadOnlyReason: String? {
+        get { documentState.remoteReadOnlyReason }
+        set { documentState.remoteReadOnlyReason = newValue }
+    }
+    var displayFileName: String? {
+        activeRemotePhoto?.fileName ?? file?.lastPathComponent
+    }
+    var displayFileStem: String? {
+        activeRemotePhoto?.displayStem ?? file?.deletingPathExtension().lastPathComponent
+    }
+    var displayFileTooltip: String? {
+        if let remote = activeRemotePhoto {
+            return L10n.format("%@ · 松鸦图库", remote.fileName)
+        }
+        return file?.path
+    }
+    func remotePhoto(for url: URL) -> ActivePinejayPhoto? {
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let standardized = url.standardizedFileURL.path
+        if let remote = activeRemotePhoto {
+            let activeCanon = remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path
+            let activeStd = remote.cacheURL.standardizedFileURL.path
+            if activeCanon == canonical || activeStd == standardized {
+                return remote
+            }
+        }
+        return remotePhotosByPath[canonical] ?? remotePhotosByPath[standardized]
+    }
+    func displayFileName(for url: URL) -> String {
+        remotePhoto(for: url)?.fileName ?? url.lastPathComponent
+    }
+    func displayFileName(forPath path: String) -> String {
+        guard path.hasPrefix("/") else { return path }
+        return displayFileName(for: URL(fileURLWithPath: path))
+    }
+    func isRemoteCachedURL(_ url: URL) -> Bool {
+        remotePhoto(for: url) != nil
+    }
     var file: URL? {
         get { documentState.file }
         set {
@@ -608,9 +650,13 @@ extension EditorModel {
         default: return false
         }
     }
+    var isEditingLocked: Bool {
+        isAgentTakeoverLocked || remoteReadOnlyReason != nil
+    }
+
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
-            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
+            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isEditingLocked
     }
     var canApplySettings: Bool { canChangePhotoSettings && hasResult && !previewOutdated }
     var canApplyHDRCameraDevelopment: Bool {

@@ -76,8 +76,10 @@ struct RawLabMacApp: App {
                     ZStack {
                         VStack(spacing: 0) {
                             UpdateAvailabilityBanner(updates: updates) { showUpdateWindow("update-prompt") }
-                            EditorView(model: model, viewCommands: viewCommands)
+                            EditorView(model: model, viewCommands: viewCommands, pinejay: runtime.pinejay)
                                 .disabled(updates.blocksEditing)
+                                .onChange(of: runtime.pinejay.connecting) { _, busy in if !busy { retrySystemOpen() } }
+                                .onChange(of: model.isAgentTakeoverLocked) { _, busy in if !busy { retrySystemOpen() } }
                                 .onChange(of: model.exporting, initial: true) { _, exporting in if !exporting { retrySystemOpen() } }
                                 .onChange(of: model.importing, initial: true) { _, importing in if !importing { retrySystemOpen() } }
                                 .onChange(of: model.geometryDraftDeparturePending, initial: true) { _, pending in if !pending { retrySystemOpen() } }
@@ -203,6 +205,11 @@ struct RawLabMacApp: App {
     private func handleSystemOpen(_ urls: [URL], finished: @escaping (Bool) -> Void) {
         guard let model = runtime.model, !installationActive, !model.exporting, !model.importing,
               !model.geometryDraftDeparturePending else { finished(false); return }
+        if urls.count == 1, let url = urls.first, url.scheme?.lowercased() == "rawlab" {
+            openWindow(id: "editor")
+            runtime.pinejay.handleLink(url, in: model, finished: finished)
+            return
+        }
         let photos = DirectoryContents.photoURLs(from: urls)
         guard let first = photos.first else { model.error = L10n.text("不是支持的图像文件"); finished(true); return }
         openWindow(id: "editor")

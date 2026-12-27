@@ -59,6 +59,9 @@ extension EditorModel {
 
     @MainActor
     func ensureAgentCanEdit(sourceNote: String) throws {
+        if let readOnly = remoteReadOnlyReason {
+            throw AgentRpcError(code: .invalidParams, message: readOnly, uiMessage: readOnly)
+        }
         guard !exporting, !importing, !aiState.isRunning, geometryDraft == nil else {
             throw Self.agentBusy("Editor is currently busy or in geometry draft")
         }

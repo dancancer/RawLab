@@ -25,6 +25,7 @@ final class MacUpdateRunLease {
     @Published private(set) var model: EditorModel?
     @Published private(set) var controller: DesktopUpdateController?
     @Published private(set) var startupError: String?
+    let pinejay = PinejayLibraryController()
     private var lease: MacUpdateRunLease?
     private var started = false
     private var controllerChanges: AnyCancellable?
@@ -63,6 +64,8 @@ final class MacUpdateRunLease {
             startupError = "recovery"; return
         }
         startupError = nil; updates.retryStartup = nil
+        pinejay.attach(to: candidate)
+        pinejay.triggerStartupSyncIfConnected()
         model = candidate
         delegate.model = candidate
         candidate.startAgentIpcServerIfNeeded()

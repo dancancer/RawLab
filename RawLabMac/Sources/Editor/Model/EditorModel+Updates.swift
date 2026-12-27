@@ -18,7 +18,7 @@ extension EditorModel {
             let batch = model.batch
             return UpdateSessionStatus(draft: model.geometryDraft != nil || ParameterValueField.hasPendingInputs || model.scheduler.interacting,
                 unsaved: model.dirty || model.hasPendingEditCommits, saveFailed: model.saveError != nil || model.editStore == nil,
-                tasksRunning: model.workerActive || model.busy || model.exporting || model.aiState.isRunning || model.lookLibraryBusy ||
+                tasksRunning: model.workerActive || model.busy || model.exporting || model.isAlbumExportActive() || model.aiState.isRunning || model.lookLibraryBusy ||
                     batch?.running == true || batch?.stopping == true || batch?.validating == true || batch?.previewing == true,
                 journalFailed: model.updateJournalLoadFailed || batch?.updateJournalFailed == true,
                 presetsFailed: !model.presetStore.isReadable,

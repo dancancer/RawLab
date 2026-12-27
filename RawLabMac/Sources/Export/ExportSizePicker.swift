@@ -251,3 +251,115 @@ struct ExportSizePicker: View {
         }
     }
 }
+
+/// 本地批量导出与松鸦相册批量导出共用的输出选项区块（格式、尺寸、质量、锐化、TIFF 压缩、色彩空间、位置/隐私、文件夹、重名说明）。
+struct BatchOutputOptionsSection: View {
+    @Environment(\.locale) private var localizationLocale
+    @Binding var format: ExportFormat
+    var adaptiveJPEG: Binding<Bool>? = nil
+    let availableFormats: [ExportFormat]
+    let isHDRSource: Bool
+    @Binding var longEdge: Int?
+    @Binding var jpegQuality: Int
+    var jpegEstimateState: JpegSizeEstimateState? = nil
+    @Binding var outputSharpening: OutputSharpening
+    @Binding var tiffCompression: TiffCompression
+    @Binding var exportColorSpace: ExportColorSpace
+    @Binding var includeLocation: Bool
+    @Binding var includeSerialNumbers: Bool
+    let outputDirectory: URL?
+    let chooseDirectory: () -> Void
+    let optionsDisabled: Bool
+    let directoryDisabled: Bool
+    var formatAccessibilityID: String = "batch.format"
+
+    private var isAdaptiveJPEG: Bool { adaptiveJPEG?.wrappedValue ?? false }
+    private var supportsQuality: Bool { isAdaptiveJPEG || format.supportsJpegQuality }
+    private var supportsSharpening: Bool { isAdaptiveJPEG || format != .renderedDNG }
+    private var supportsColorSpace: Bool { !isAdaptiveJPEG && !isHDRSource && format.supportsExportColorSpace }
+    private var supportsPrivacy: Bool { isAdaptiveJPEG || format != .renderedDNG }
+
+    var body: some View {
+        let _ = localizationLocale
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.text("输出")).font(.headline)
+            HStack {
+                Text(L10n.text("格式")).font(.subheadline)
+                Spacer(minLength: 10)
+                if let adaptiveBinding = adaptiveJPEG {
+                    Picker(L10n.text("格式"), selection: Binding<ExportFormat?>(
+                        get: { adaptiveBinding.wrappedValue ? nil : format },
+                        set: { value in
+                            if let value {
+                                adaptiveBinding.wrappedValue = false
+                                format = value
+                            } else {
+                                adaptiveBinding.wrappedValue = true
+                                format = .jpeg
+                            }
+                        }
+                    )) {
+                        Text(L10n.text("HDR 照片用 HDR JPEG，其余用 JPEG")).tag(nil as ExportFormat?)
+                        ForEach(availableFormats) { item in Text(item.title).tag(item as ExportFormat?) }
+                    }
+                    .labelsHidden().id(localizationLocale.identifier)
+                    .disabled(optionsDisabled).accessibilityIdentifier(formatAccessibilityID)
+                } else {
+                    Picker(L10n.text("格式"), selection: $format) {
+                        ForEach(availableFormats) { item in Text(item.title).tag(item) }
+                    }
+                    .labelsHidden().id(localizationLocale.identifier)
+                    .disabled(optionsDisabled).accessibilityIdentifier(formatAccessibilityID)
+                }
+            }
+            ExportSizePicker(longEdge: $longEdge)
+                .disabled(optionsDisabled)
+            if supportsQuality {
+                JpegQualityPicker(
+                    quality: $jpegQuality,
+                    estimateState: format.supportsJpegSizeEstimation ? jpegEstimateState : nil,
+                    isBatch: true
+                )
+                .disabled(optionsDisabled)
+            }
+            OutputSharpeningPicker(outputSharpening: Binding(
+                get: { supportsSharpening ? outputSharpening : .off },
+                set: { outputSharpening = $0 }
+            ))
+            .disabled(optionsDisabled || !supportsSharpening)
+            if !isAdaptiveJPEG && format == .tiff {
+                TiffCompressionPicker(compression: $tiffCompression)
+                    .disabled(optionsDisabled)
+            }
+            if supportsColorSpace {
+                ExportColorSpacePicker(
+                    colorSpace: $exportColorSpace,
+                    availableColorSpaces: ExportColorSpace.available(isHDR: isHDRSource, format: format)
+                )
+                .disabled(optionsDisabled)
+            }
+            if supportsPrivacy {
+                MetadataPrivacyPicker(
+                    includeLocation: $includeLocation,
+                    includeSerialNumbers: $includeSerialNumbers
+                )
+                .disabled(optionsDisabled)
+            }
+            HStack {
+                Text(L10n.text("保存到"))
+                Spacer(minLength: 10)
+                Text(outputDirectory?.lastPathComponent ?? L10n.text("未选择"))
+                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .help(outputDirectory?.path ?? L10n.text("选择输出文件夹"))
+                Button(action: chooseDirectory) { Image(systemName: "folder") }
+                    .help(L10n.text("选择输出文件夹")).accessibilityLabel(L10n.text("选择输出文件夹"))
+                    .disabled(directoryDisabled)
+            }
+            HStack(alignment: .top) {
+                Text(L10n.text("重名文件"))
+                Spacer(minLength: 12)
+                Text(L10n.text("自动添加序号")).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+            }
+        }
+    }
+}

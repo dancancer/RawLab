@@ -219,6 +219,7 @@ extension EditorModel {
     }
 
     func cancelAdjacentPrefetch(unlessMatching openingSource: MacReferenceSource? = nil) {
+        onForegroundWork?()
         prefetchDebounceWork?.cancel()
         prefetchDebounceWork = nil
         prefetchControlLock.withLock {
@@ -461,6 +462,7 @@ extension EditorModel {
         prefetchDebounceWork?.cancel()
         prefetchDebounceWork = nil
         guard prefetchEnabled,
+              activeRemotePhoto == nil,
               !workerActive,
               !scheduler.isBusy,
               !scheduler.interacting,

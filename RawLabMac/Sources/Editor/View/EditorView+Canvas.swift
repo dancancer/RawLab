@@ -4,6 +4,11 @@ import SwiftUI
 import AppKit
 
 extension EditorView {
+    /// 侧栏正显示松鸦图库时，打开出错的提示浮在侧栏照片列表底部；否则放到画布顶部提示条，两处不同时出现。
+    var sidebarShowsPinejay: Bool {
+        showFiles && workspaceLayout.mode != .preview && pinejay.source == .pinejay && pinejay.connection.isConnected
+    }
+
     var photoPane: some View {
         workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -22,14 +27,10 @@ extension EditorView {
             .background(Color(nsColor: NSColor(white: 0.12, alpha: 1)))
             .overlay(alignment: .topLeading) { photoInformationCard }
             .overlay(alignment: .top) {
+                // 细进度线单独一层，提示条的位置不再跟着它出现、消失而上下跳。
                 VStack(spacing: 8) {
-                    if model.showsRenderProgress || model.importing {
-                        if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
-                        else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
-                    } else if showsPanTip {
-                        Color.clear.frame(height: 2).allowsHitTesting(false)  // 进度条来去时提示不跟着跳
-                    }
                     agentCanvasOverlayBanners
+                    PinejayCanvasBanners(pinejay: pinejay, model: model, showsOpenError: !sidebarShowsPinejay)
                     if let notice = model.lookDegradationNotice {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -79,6 +80,15 @@ extension EditorView {
                     }
                 }
             }
+            .overlay(alignment: .top) {
+                if model.showsRenderProgress || model.importing || pinejay.visibleDownload != nil {
+                    Group {
+                        if reduceMotion { Rectangle().fill(.yellow) }
+                        else { ProgressView().progressViewStyle(.linear).clipped() }
+                    }
+                    .frame(height: 2).allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topTrailing) { inspectionChip }
             .overlay(alignment: .bottomLeading) {
                 if model.result != nil && model.geometryDraft == nil {
@@ -93,6 +103,7 @@ extension EditorView {
                     .padding(.bottom, compareLabelAtBottomLeft ? 44 : 10)
                 }
             }
+            .overlay(alignment: .bottomTrailing) { burstLockBadgeOverlay }
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     if !showInspector && model.hslTargetActive {
@@ -171,7 +182,8 @@ extension EditorView {
         if infoMode != .hidden, let photoInformation {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(photoInformation.lines(for: infoMode).enumerated()), id: \.offset) { index, line in
-                    Text(line).font(.system(size: index == 0 ? 14 : 12, weight: index == 0 ? .semibold : .regular))
+                    Text(index == 0 ? (model.activeRemotePhoto?.fileName ?? line) : line)
+                        .font(.system(size: index == 0 ? 14 : 12, weight: index == 0 ? .semibold : .regular))
                         .lineLimit(2).truncationMode(.middle)
                 }
             }.foregroundStyle(.white).shadow(color: .black, radius: 2, y: 1)
@@ -223,7 +235,8 @@ extension EditorView {
                     } else if comparingReference, viewing.preferredMode == .wipe {
                         if let refFrame = model.referenceFrame {
                             imagePane(result, title: model.referenceDisplayTitle, showMask: false,
-                                      wipe: true, wipeFrame: refFrame, activeTitle: L10n.text("当前编辑"))
+                                      wipe: true, wipeFrame: refFrame, activeTitle: L10n.text("当前编辑"),
+                                      referenceBorrowAction: activeReferenceBorrowAction)
                         } else {
                             referencePane(title: model.referenceDisplayTitle)
                         }
@@ -243,6 +256,11 @@ extension EditorView {
                 }.onChange(of: demand, initial: true) { _, value in model.updatePreviewLongEdge(value) }
                 .onChange(of: displayedEdge, initial: true) { _, value in model.wbProbeDisplayLongEdge = value }
             }
+        } else if let transition = pinejay.activeBurstTransitionSnapshot(for: model),
+                  model.error == nil,
+                  !aiNeedsRetry,
+                  !model.aiState.isRunning {
+            burstTransitionCanvas(transition)
         } else if let preview = model.openingPreview,
                   model.error == nil,
                   !aiNeedsRetry,
@@ -256,7 +274,7 @@ extension EditorView {
             VStack(spacing: 16) {
                 if model.busy {
                     ProgressView().controlSize(.regular)
-                    Text(model.file?.lastPathComponent ?? L10n.text("照片")).font(.headline).lineLimit(1)
+                    Text(model.displayFileName ?? L10n.text("照片")).font(.headline).lineLimit(1)
                 } else if model.aiState.isRunning {
                     ProgressView().controlSize(.regular)
                     Text(model.aiState.progressTitle).font(.headline)
@@ -416,14 +434,28 @@ extension EditorView {
         viewing.selectReference(.snapshot(id: snapshot.snapshotID, name: snapshot.name))
     }
 
+    private var activeReferenceBorrowAction: (() -> Void)? {
+        guard model.isPinejayReferenceActive, let ref = model.pinejayReference else { return nil }
+        return { model.requestBorrowPinejayReference(ref) }
+    }
+
+    private var isReferenceBorrowDisabled: Bool {
+        model.isEditingLocked || model.exporting || model.geometryDraft != nil || model.aiState.isRunning
+    }
+
     private func referenceImagePane(_ refFrame: RenderedImage, title: String) -> some View {
-        PhotoCanvas(
+        let borrowAction = activeReferenceBorrowAction
+        return PhotoCanvas(
             frame: refFrame,
             viewport: $viewport,
             sourceWidth: refFrame.nativeWidth ?? refFrame.pixelWidth,
             clipping: false,
             margins: viewing.margins,
             comparisonLabel: title,
+            comparisonActionTitle: borrowAction != nil ? L10n.text("借用调整…") : nil,
+            comparisonAction: borrowAction,
+            comparisonActionDisabled: isReferenceBorrowDisabled,
+            comparisonActionIdentifier: "pinejay.reference.borrow",
             canHold: false,
             spacePanActive: spacePanHeld,
             onSingleClickPoint: { point in
@@ -450,7 +482,7 @@ extension EditorView {
         .accessibilityIdentifier("reference.pane")
     }
 
-    private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false, wipeFrame: RenderedImage? = nil, activeTitle: String? = nil) -> some View {
+    private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false, wipeFrame: RenderedImage? = nil, activeTitle: String? = nil, referenceBorrowAction: (() -> Void)? = nil) -> some View {
         let activeTargetInput: HSLTargetCanvasInput? = {
             guard model.result?.storageIdentity === frame.storageIdentity else { return nil }
             if model.pointColorEyedropperActive { return pointColorEyedropperInput }
@@ -485,6 +517,10 @@ extension EditorView {
                     split: wipe ? $viewing.split : nil,
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
                     activeComparisonLabel: activeTitle,
+                    comparisonActionTitle: referenceBorrowAction != nil ? L10n.text("借用调整…") : nil,
+                    comparisonAction: referenceBorrowAction,
+                    comparisonActionDisabled: isReferenceBorrowDisabled,
+                    comparisonActionIdentifier: "pinejay.reference.borrow",
                     hslTarget: activeTargetInput,
                     hslTargetPoint: activeTargetPoint,
                     canHold: canHoldBefore, spacePanActive: spacePanHeld,
@@ -697,14 +733,16 @@ extension EditorView {
         ) {
             if model.prepareBatch() { openWindow(id: "batch-export") }
         })
-        menu.addItem(MacContextMenuActionItem(
-            title: L10n.text("在 Finder 中打开"),
-            enabled: model.file != nil
-        ) {
-            if let file = model.file {
-                NSWorkspace.shared.activateFileViewerSelecting([file])
-            }
-        })
+        if model.activeRemotePhoto == nil {
+            menu.addItem(MacContextMenuActionItem(
+                title: L10n.text("在 Finder 中打开"),
+                enabled: model.file != nil
+            ) {
+                if let file = model.file {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                }
+            })
+        }
         return menu
     }
 }

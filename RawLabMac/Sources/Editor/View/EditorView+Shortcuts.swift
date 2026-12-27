@@ -113,7 +113,7 @@ extension EditorView {
                   !model.exporting, !model.importing, !model.isAgentTakeoverLocked else { return false }
             return stepAdjacentPhoto(delta: event.keyCode == 123 ? -1 : 1)
         }
-        if showsPhotoWorkspace && !model.isAgentTakeoverLocked && model.handleLocalEditKeyDown(
+        if showsPhotoWorkspace && !model.isEditingLocked && model.handleLocalEditKeyDown(
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
             modifiers: event.modifierFlags
         ) {
@@ -156,19 +156,19 @@ extension EditorView {
             }
             return true
         case "r" where !shift:
-            guard !model.isAgentTakeoverLocked else { return false }
+            guard !model.isEditingLocked else { return false }
             return toggleCropShortcut()
         case "w" where !shift:
-            guard !model.isAgentTakeoverLocked else { return false }
+            guard !model.isEditingLocked else { return false }
             return toggleWBProbeShortcut()
         case "q" where !shift:
-            guard !model.isAgentTakeoverLocked else { return false }
+            guard !model.isEditingLocked else { return false }
             return toggleSpotHealShortcut()
         case "k" where !shift:
-            guard !model.isAgentTakeoverLocked else { return false }
+            guard !model.isEditingLocked else { return false }
             return activateLocalMaskShortcut(kind: .brush)
         case "m":
-            guard !model.isAgentTakeoverLocked else { return false }
+            guard !model.isEditingLocked else { return false }
             return activateLocalMaskShortcut(kind: shift ? .radialGradient : .linearGradient)
         default:
             return false
@@ -176,6 +176,14 @@ extension EditorView {
     }
 
     private func stepAdjacentPhoto(delta: Int) -> Bool {
+        if model.activeRemotePhoto != nil {
+            return pinejay.stepPhoto(
+                delta: delta,
+                in: model,
+                viewport: viewport,
+                actualToFitRatio: actualToFitRatio
+            )
+        }
         guard let current = model.file else { return false }
         let currentStd = current.standardizedFileURL
         let folderPhotos: [URL]

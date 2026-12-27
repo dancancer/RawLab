@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum AdjustmentSheetKind: String, Identifiable {
-    case copy, paste, history, presets, synchronize
+    case copy, paste, history, presets, synchronize, borrowReference
     var id: String { rawValue }
 }
 
@@ -15,7 +15,7 @@ extension EditorModel {
 
     func requestAdjustmentSheet(_ kind: AdjustmentSheetKind, preset: AdjustmentPreset? = nil, savingPreset: Bool = false) {
         if kind == .presets {
-            guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending,
+            guard !exporting, !lookLibraryBusy, !isEditingLocked, adjustmentSheet == nil, !geometryDraftDeparturePending,
                   !savingPreset || (!missingFilm && !missingMasterRecipe) else { return }
             if quickPresetState.isPreparing { cancelQuickPreset() }
             adjustmentSheetPayload = nil; adjustmentSheetTargets = nil; adjustmentSheetPreset = nil
@@ -25,6 +25,7 @@ extension EditorModel {
             return
         }
         guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending,
+              kind == .copy || kind == .history || !isEditingLocked,
               kind == .history || !aiState.isRunning,
               kind == .history || file != nil,
               kind != .copy || (!missingFilm && !missingMasterRecipe) else { return }
@@ -50,12 +51,33 @@ extension EditorModel {
         adjustmentSheetPayload = nil
         adjustmentSheetTargets = targets
         adjustmentSheetPreset = nil
+        adjustmentSheetBorrowReference = nil
         adjustmentSheetStartsPresetSave = false
         adjustmentSheetExcludedSource = nil
         adjustmentSheetExcludedIdentity = nil
         pendingAdjustmentHistory = nil
         adjustmentSheetInCollection = false
         adjustmentSheet = .paste
+    }
+
+    func requestBorrowPinejayReference(_ reference: PinejayReferenceContext) {
+        guard !exporting, !lookLibraryBusy, !isEditingLocked, !aiState.isRunning,
+              adjustmentSheet == nil, !geometryDraftDeparturePending,
+              file != nil, geometryDraft == nil else { return }
+        if quickPresetState.isPreparing { cancelQuickPreset() }
+        guard ParameterValueField.resolvePendingInputs() else { return }
+        if scheduler.interacting { setInteracting(false) }
+        guard saveEdits() else { return }
+        adjustmentSheetPayload = nil
+        adjustmentSheetTargets = nil
+        adjustmentSheetPreset = nil
+        adjustmentSheetBorrowReference = reference
+        adjustmentSheetStartsPresetSave = false
+        adjustmentSheetExcludedSource = nil
+        adjustmentSheetExcludedIdentity = nil
+        pendingAdjustmentHistory = nil
+        adjustmentSheetInCollection = false
+        adjustmentSheet = .borrowReference
     }
     var availableAdjustmentLooks: Set<String> {
         var ids = Set(films.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }
@@ -85,7 +107,7 @@ extension EditorModel {
     }
 
     var canImportAdjustmentTransfer: Bool {
-        file != nil && !exporting && !aiState.isRunning && geometryDraft == nil
+        file != nil && !exporting && !aiState.isRunning && !isEditingLocked && geometryDraft == nil
     }
 
     func exportAdjustmentTransferData(scope: AdjustmentTransferScope? = nil) throws -> Data {
@@ -109,6 +131,7 @@ extension EditorModel {
     }
 
     func importAdjustmentTransfer(data: Data) throws {
+        guard !isEditingLocked else { throw RenderError.failed(remoteReadOnlyReason ?? L10n.text("当前照片的设置尚不可用。")) }
         guard !aiState.isRunning else { throw RenderError.failed(L10n.text("当前照片的设置尚不可用。")) }
         guard let file, geometryDraft == nil else { throw AdjustmentTransferError.draftRequiresPreflight }
         guard ParameterValueField.resolvePendingInputs() else { throw AdjustmentTransferError.draftRequiresPreflight }
@@ -130,7 +153,7 @@ extension EditorModel {
         let panel = NSSavePanel()
         panel.title = L10n.text("导出调整参数 JSON…")
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-transfer.json"
+        panel.nameFieldStringValue = (displayFileStem ?? file.deletingPathExtension().lastPathComponent) + "-transfer.json"
         guard panel.runModal() == .OK, let output = panel.url else { return }
         do {
             let data = try exportAdjustmentTransferData()

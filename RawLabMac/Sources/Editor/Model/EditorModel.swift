@@ -31,6 +31,7 @@ final class EditorModel {
         var previewOutdated = false
         var referenceFrame: RenderedImage?
         var referenceSource: ReferenceSourceKind?
+        var pinejayReference: PinejayReferenceContext?
         var referenceLoading = false
         var referenceError: String?
         var referenceGeometrySettings: GeometrySettings?
@@ -133,6 +134,8 @@ final class EditorModel {
     final class DocumentState {
         var sourceRevision = UUID()
         var file: URL?
+        var activeRemotePhoto: ActivePinejayPhoto?
+        var remoteReadOnlyReason: String?
         var sourceIsHDR = false
         var rawHDRSource: HDRSourceInfo?
         var importing = false
@@ -518,6 +521,7 @@ final class EditorModel {
     @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
     @ObservationIgnored var adjustmentSheetPayload: AdjustmentTransferPayload?
     @ObservationIgnored var adjustmentSheetPreset: AdjustmentPreset?
+    @ObservationIgnored var adjustmentSheetBorrowReference: PinejayReferenceContext?
     @ObservationIgnored var adjustmentSheetStartsPresetSave = false
     @ObservationIgnored var adjustmentSheetTargets: [URL]?
     @ObservationIgnored var adjustmentSheetExcludedSource: String?
@@ -548,6 +552,13 @@ final class EditorModel {
     let batchJournal: MacBatchJournal
     @ObservationIgnored var updateJournalLoadFailed = false
     @ObservationIgnored var saveWork: DispatchWorkItem?
+    @ObservationIgnored var pendingRemotePhoto: ActivePinejayPhoto?
+    @ObservationIgnored var remotePhotosByPath: [String: ActivePinejayPhoto] = [:]
+    @ObservationIgnored var onRemotePhotoCleared: (() -> Void)?
+    @ObservationIgnored var onPinejayReferenceCleared: (() -> Void)?
+    @ObservationIgnored var isAlbumExportActive: () -> Bool = { false }
+    /// 用户正在拖滑块、打开照片或导出，后台的渲染该让路了。
+    @ObservationIgnored var onForegroundWork: (() -> Void)?
     @ObservationIgnored var dirty = false
     var dismissedExternalReloadFingerprints: Set<FileStatFingerprint> = []
     var deferredExternalEditsCheck = false

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SnapshotLibraryPopover: View {
     @Bindable var model: EditorModel
+    var pinejay: PinejayLibraryController? = nil
     let onCompareSnapshot: (EditSnapshotEntry) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var localizationLocale
@@ -110,6 +111,13 @@ struct SnapshotLibraryPopover: View {
                     }
                 }
                 .frame(maxHeight: 280)
+            }
+
+            if let pinejay, model.activeRemotePhoto != nil {
+                Divider()
+                PinejayRemoteSnapshotsSection(pinejay: pinejay, model: model) {
+                    dismiss()
+                }
             }
         }
         .padding(14)

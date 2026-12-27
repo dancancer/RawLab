@@ -47,10 +47,10 @@ extension EditorView {
             Menu {
                 Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
                     .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe || model.isAgentTakeoverLocked)
-                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil || model.isAgentTakeoverLocked)
+                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil || model.isEditingLocked)
                 Divider()
                 Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
-                    .disabled(!model.canImportAdjustmentTransfer || model.isAgentTakeoverLocked)
+                    .disabled(!model.canImportAdjustmentTransfer || model.isEditingLocked)
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
                     .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()
@@ -201,6 +201,12 @@ extension EditorView {
                         viewing.selectReference(kind)
                     }
                 }
+                Button(L10n.text("从松鸦找修过的参考…")) {
+                    openPinejayReferencePopover()
+                }
+                .disabled(!canOpenPinejayReference)
+                .help(pinejayReferenceUnavailableReason ?? L10n.text("从松鸦找修过的参考"))
+                .accessibilityIdentifier("compare.pinejayReference")
                 Menu(L10n.text("对比已保存快照")) {
                     if model.editSnapshots.isEmpty {
                         Text(L10n.text("暂无快照"))
@@ -230,6 +236,18 @@ extension EditorView {
                 .help(L10n.text("对比与参考视图")).accessibilityLabel(L10n.text("对比"))
                 .accessibilityValue(viewing.enabled ? L10n.text("已开启") : L10n.text("已关闭"))
                 .accessibilityIdentifier("compare.toggle").disabled(!model.hasResult || !model.canComparePreview || !showsPhotoWorkspace)
+                .popover(isPresented: pinejayReferencePopoverBinding, arrowEdge: .bottom) {
+                    PinejayReferencePopover(
+                        pinejay: pinejay,
+                        model: model,
+                        onSelectReference: { kind in
+                            viewing.selectReference(kind)
+                        },
+                        onClose: {
+                            pinejay.referenceFinder.close()
+                        }
+                    )
+                }
             Button { infoMode = infoMode.next } label: { Image(systemName: "info.circle").activeTint(infoMode != .hidden) }
                 .help(L10n.text("照片信息")).accessibilityLabel(L10n.text("照片信息")).accessibilityValue(infoMode.title)
                 .accessibilityIdentifier("photo.information")
@@ -284,11 +302,7 @@ extension EditorView {
         }
         let active = workspaceLayout.mode == mode
         return Button { switchWorkspace(to: mode) } label: {
-            HStack(spacing: 4) { Image(systemName: symbol); Text(title) }
-                .font(.system(size: 12, weight: active ? .semibold : .regular)).fixedSize()
-                .padding(.horizontal, 8).frame(minHeight: 25)
-                .background(active ? Color.primary.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                .contentShape(Rectangle())
+            WorkspacePillLabel(title: title, symbol: symbol, active: active)
         }.buttonStyle(.plain).help(title)
             .accessibilityLabel(title).accessibilityIdentifier("workspace.mode.\(mode.rawValue)")
             .accessibilityAddTraits(active ? .isSelected : [])
@@ -415,6 +429,39 @@ extension EditorView {
             if !conversions.isEmpty { message += "\n" + L10n.format("将以下项目转为独立调整，以保留其他分组的当前效果：%@", conversions.joined(separator: "、")) }
         }
         return message
+    }
+
+    var pinejayReferenceUnavailableReason: String? {
+        if model.activeRemotePhoto == nil {
+            return L10n.text("仅对从松鸦打开的照片可用。")
+        }
+        if !pinejay.connection.isConnected || pinejay.connection.sessionExpired {
+            return L10n.text("请先连接松鸦图库。")
+        }
+        if model.geometryDraft != nil {
+            return L10n.text("请先应用或放弃几何草稿。")
+        }
+        return nil
+    }
+
+    var canOpenPinejayReference: Bool {
+        pinejayReferenceUnavailableReason == nil
+    }
+
+    var pinejayReferencePopoverBinding: Binding<Bool> {
+        Binding(
+            get: { pinejay.referenceFinder.isOpen },
+            set: { open in
+                if !open {
+                    pinejay.referenceFinder.close()
+                }
+            }
+        )
+    }
+
+    func openPinejayReferencePopover() {
+        guard canOpenPinejayReference, let activeRemote = model.activeRemotePhoto else { return }
+        pinejay.referenceFinder.open(for: activeRemote)
     }
 
     func openHistogram() {

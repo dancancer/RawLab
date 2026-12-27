@@ -91,6 +91,7 @@ enum ParameterValueField { static var hasPendingInputs = false }
     var hasPendingEditCommits = false
     var saveError: String?
     var workerActive = false, busy = false, exporting = false, lookLibraryBusy = false
+    var isAlbumExportActive: () -> Bool = { false }
     var aiState = AIState()
     init(presetDirectory: URL, lookDirectory: URL) {
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
@@ -589,6 +590,13 @@ enum ParameterValueField { static var hasPendingInputs = false }
             "60s update gate poll performs <= 1 presets.json disk read when unchanged (reads=\(pollModel.presetStore.diskReadCount))")
         check((pollModel.lookLibrary?.diskReadCount ?? 0) <= 1,
             "60s update gate poll performs <= 1 Looks/registry.json disk read when unchanged (reads=\(pollModel.lookLibrary?.diskReadCount ?? -1))")
+
+        pollModel.busy = false
+        pollModel.isAlbumExportActive = { true }
+        let exportBlockers = pollGate.blockers()
+        pollModel.isAlbumExportActive = { false }
+        check(!exportBlockers.isEmpty && exportBlockers != pollGate.blockers(), "A running Pinejay album export blocks installing an update")
+        pollModel.busy = true
 
         let presetReadsStable = pollModel.presetStore.diskReadCount
         let lookReadsStable = pollModel.lookLibrary?.diskReadCount ?? 0

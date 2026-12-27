@@ -5,7 +5,9 @@ import AppKit
 struct BatchExportWindow: View {
     @Bindable var model: EditorModel
     var body: some View {
-        if let batch=model.batch { BatchExportView(model:batch) }
+        if let batch=model.batch {
+            BatchExportView(model: batch, sourceDisplayName: model.displayFileName(for: batch.job.source))
+        }
         else { BatchExportEmptyView() }
     }
 }
@@ -13,6 +15,7 @@ struct BatchExportWindow: View {
 struct BatchExportView: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: BatchExportModel
+    var sourceDisplayName: String? = nil
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var showPreview = false
     @State private var confirmDiscard = false
@@ -149,7 +152,7 @@ struct BatchExportView: View {
             HStack(spacing: 12) {
                 BatchThumbnail(url: model.job.source).frame(width: 96, height: 76)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(model.job.source.lastPathComponent).lineLimit(2).truncationMode(.middle)
+                    Text(sourceDisplayName ?? model.job.source.lastPathComponent).lineLimit(2).truncationMode(.middle)
                     Text(L10n.format("%@ · %@%%", L10n.text(model.job.lookName), String(describing: Int(model.job.settings.strength * 100))))
                         .foregroundStyle(.secondary)
                 }
@@ -167,73 +170,23 @@ struct BatchExportView: View {
             }
             }
             Divider().padding(.vertical, 4)
-            Text(L10n.text("输出")).font(.headline)
-            HStack {
-                Text(L10n.text("格式")).font(.subheadline)
-                Spacer(minLength: 10)
-                Picker(L10n.text("格式"), selection: Binding(get: { model.job.format }, set: model.setFormat)) {
-                    ForEach(ExportFormat.available(isHDR:model.job.settings.isHDREditing)) { format in Text(format.title).tag(format) }
-                }.labelsHidden().id(localizationLocale.identifier)
-                    .disabled(model.job.started || model.job.mode == .perTargetFrozen).accessibilityIdentifier("batch.format")
-            }
-            ExportSizePicker(longEdge: Binding(get: { model.job.longEdge }, set: model.setLongEdge))
-                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
-            if model.job.format.supportsJpegQuality {
-                JpegQualityPicker(
-                    quality: Binding(
-                        get: { model.job.effectiveJpegQuality },
-                        set: model.setJpegQuality
-                    ),
-                    estimateState: model.job.format.supportsJpegSizeEstimation ? model.batchSizeEstimateState : nil,
-                    isBatch: true
-                )
-                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
-            }
-            OutputSharpeningPicker(outputSharpening: Binding(
-                get: { model.job.format == .renderedDNG ? .off : model.job.effectiveOutputSharpening },
-                set: model.setOutputSharpening
-            ))
-            .disabled(model.job.started || model.job.mode == .perTargetFrozen || model.job.format == .renderedDNG)
-            if model.job.format == .tiff {
-                TiffCompressionPicker(compression: Binding(
-                    get: { model.job.effectiveTiffCompression },
-                    set: model.setTiffCompression
-                ))
-                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
-            }
-            if !model.job.settings.isHDREditing && model.job.format.supportsExportColorSpace {
-                ExportColorSpacePicker(
-                    colorSpace: Binding(
-                        get: { model.job.effectiveExportColorSpace },
-                        set: model.setExportColorSpace
-                    ),
-                    availableColorSpaces: ExportColorSpace.available(isHDR: model.job.settings.isHDREditing, format: model.job.format)
-                )
-                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
-            }
-            if model.job.format != .renderedDNG {
-                MetadataPrivacyPicker(
-                    includeLocation: Binding(
-                        get: { model.job.effectiveIncludeLocation },
-                        set: model.setIncludeLocation
-                    ),
-                    includeSerialNumbers: Binding(
-                        get: { model.job.effectiveIncludeSerialNumbers },
-                        set: model.setIncludeSerialNumbers
-                    )
-                )
-                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
-            }
-            HStack {
-                Text(L10n.text("保存到"))
-                Spacer(minLength: 10)
-                Text(model.job.outputDirectory?.lastPathComponent ?? L10n.text("未选择"))
-                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    .help(model.job.outputDirectory?.path ?? L10n.text("选择输出文件夹"))
-                Button(action: model.chooseDirectory) { Image(systemName: "folder") }
-                    .help(L10n.text("选择输出文件夹")).accessibilityLabel(L10n.text("选择输出文件夹")).disabled(model.running || model.job.mode == .perTargetFrozen)
-            }
-            valueRow(L10n.text("重名文件"), L10n.text("自动添加序号"))
+            BatchOutputOptionsSection(
+                format: Binding(get: { model.job.format }, set: model.setFormat),
+                availableFormats: ExportFormat.available(isHDR: model.job.settings.isHDREditing),
+                isHDRSource: model.job.settings.isHDREditing,
+                longEdge: Binding(get: { model.job.longEdge }, set: model.setLongEdge),
+                jpegQuality: Binding(get: { model.job.effectiveJpegQuality }, set: model.setJpegQuality),
+                jpegEstimateState: model.batchSizeEstimateState,
+                outputSharpening: Binding(get: { model.job.format == .renderedDNG ? .off : model.job.effectiveOutputSharpening }, set: model.setOutputSharpening),
+                tiffCompression: Binding(get: { model.job.effectiveTiffCompression }, set: model.setTiffCompression),
+                exportColorSpace: Binding(get: { model.job.effectiveExportColorSpace }, set: model.setExportColorSpace),
+                includeLocation: Binding(get: { model.job.effectiveIncludeLocation }, set: model.setIncludeLocation),
+                includeSerialNumbers: Binding(get: { model.job.effectiveIncludeSerialNumbers }, set: model.setIncludeSerialNumbers),
+                outputDirectory: model.job.outputDirectory,
+                chooseDirectory: model.chooseDirectory,
+                optionsDisabled: model.job.started || model.job.mode == .perTargetFrozen,
+                directoryDisabled: model.running || model.job.mode == .perTargetFrozen
+            )
         }
     }
 
