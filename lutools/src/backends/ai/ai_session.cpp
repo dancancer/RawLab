@@ -3,6 +3,7 @@
 #include "backends/ai/dualdn_bridge.h"
 #include "backends/ai/linux/linux_ai_device.h"
 #include "domain/color/photo_rendering.h"
+#include "base/gpu_memory_budget.h"
 #include "base/processing_cancellation.h"
 #include <algorithm>
 #include <atomic>
@@ -407,6 +408,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             if (decodeStatus != ErrorCode::Success) throw DecodeError(decodeStatus,"Cannot decode scene RGB for AI denoising");
             const float metadataExposureEV = processor->getMetadataExposureEV();
             processor.reset();
+            (void)requestGpuMemoryYield();
             auto correction = denoiseSceneRGB(scene,std::exp2(sceneExposureEV(metadataExposureEV)),
                 *package_,backend_,report.rgb,[&](size_t done,size_t total) { return !progress || progress(Phase::RGB,done,total); },execution);
             scene = {};
@@ -435,6 +437,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             validateSource();
             notify(progress, Phase::Saving, 1, 1);
         } else {
+            (void)requestGpuMemoryYield();
             RAWBayerOverride denoised;
             if (engine.dualDn) {
 #ifdef __APPLE__
@@ -494,6 +497,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             }
         }
         if (!rawVerified) {
+            (void)requestGpuMemoryYield();
 #ifdef __APPLE__
             if (backend_ == Backend::Auto || backend_ == Backend::CoreML) {
                 CoreMLGraph::verifyGPUPlacement(package_->coreMLPaths[1], GraphKind::RGB);
@@ -512,6 +516,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             notify(progress, Phase::RGB, 1, 1);
             validateSource(); notify(progress, Phase::Saving, 1, 1);
         } else {
+            (void)requestGpuMemoryYield();
             auto correction = denoiseRgb(source, denoised, *package_, noise, backend_, RGBOutput::CameraCorrection, report.rgb,
                 [&](size_t done, size_t total) { return !progress || progress(Phase::RGB, done, total); },execution);
             denoised = {}; source = {};
@@ -580,6 +585,7 @@ void AISession::prepareHDRBayer(const std::string& path, const std::string& iden
         notify(progress, Phase::Saving, 1, 1);
         lastBackend = producer;
     } else {
+        (void)requestGpuMemoryYield();
         const auto noise = selectNoiseProfile(source);
         const bool useAnsel = package_->isV2() && !selectV2Engine(mode_, false, noise).dualDn;
 #ifdef __APPLE__

@@ -198,6 +198,51 @@ ObjectNetworks objectNetworks(const std::string& device) {
     };
     networks.release = [decoder] { decoder->reset(); };
     networks.releaseBeforeLargeModels = kBackend == Backend::WebGpu;
+    // 桌面端（Windows / Linux）由 objectNetworks 持有常驻 BiRefNet；安卓保持今日行为（每次单次加载即放）。
+    if (kBackend != Backend::WebGpu) {
+        auto fine = FineNetworkCache<OnnxGraph>::create();
+        networks.runFineModel = [device, fine](const std::string& path, int inputSize,
+                                               const std::function<void(float*)>& fillInput,
+                                               const std::function<bool()>& shouldStop) {
+            const FineNetworkKey key{path, inputSize, device};
+            return fine->run(
+                key, fillInput, shouldStop,
+                [&shouldStop](const FineNetworkKey& wanted) {
+                    std::optional<DirectMLAdapter> chosen;
+                    if (!wanted.device.empty()) {
+                        chosen = kBackend == Backend::DirectML ? findDirectMLAdapter(wanted.device) : findLinuxAiAdapter(wanted.device);
+                    }
+                    // 网络比这一次调用活得久，别把这次的 shouldStop 交给它留着：只在装载前排队时借用，装好就收回。
+                    const auto asked = std::make_shared<const std::function<bool()>*>(&shouldStop);
+                    auto graph = std::make_unique<OnnxGraph>(
+                        wanted.path, GraphKind::SubjectMask, wanted.inputSize, kBackend,
+                        AIExecution{chosen ? &*chosen : nullptr, nullptr, false, [asked] { return *asked && (**asked)(); }});
+                    *asked = nullptr;
+                    return graph;
+                },
+                [](OnnxGraph& graph, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
+                    fill(graph.inputSlotData(0, 0));
+                    if (stop && stop()) return SubjectRun{SubjectRunStatus::Stopped, {}, "Stopped before running the fine edge model"};
+                    graph.resume();  // 上一次可能是被叫停的
+                    StopWatch watch([&graph] { graph.terminate(); }, stop);
+                    const float* output = nullptr;
+                    try {
+                        output = graph.runSlot(0);
+                    } catch (...) {
+                        if (!watch.finish()) throw;
+                    }
+                    if (watch.finish()) return SubjectRun{SubjectRunStatus::Stopped, {}, "Stopped during fine edge model run"};
+                    return SubjectRun{SubjectRunStatus::Ok, {output, output + graph.outputElementCount()}, {}};
+                },
+                classifySubjectError);
+        };
+        networks.releaseFineModel = [fine] { (void)fine->release(); };
+        networks.fineModelLoaded = [device, fine](const std::string& path, int inputSize) { return fine->holds({path, inputSize, device}); };
+        networks.release = [decoder, fine] {
+            (void)fine->release();
+            decoder->reset();
+        };
+    }
     return networks;
 }
 }

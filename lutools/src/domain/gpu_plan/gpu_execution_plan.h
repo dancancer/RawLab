@@ -78,7 +78,8 @@ GpuExecutionTier nextGpuTierAfterDeviceOom(GpuExecutionTier failed) noexcept;
 enum class GpuTierAttempt : uint8_t {
     Done = 0,
     DeviceOutOfMemory = 1,
-    NoTier = 2
+    NoTier = 2,
+    DoesNotFit = 3  // 一档都没降过，计划就放不下：没有别处让出显存时到此为止，原因照计划给的报。
 };
 
 struct GpuTierRetryResult {
@@ -88,16 +89,22 @@ struct GpuTierRetryResult {
     bool exhausted = false;
 };
 
-template <class Attempt>
-GpuTierRetryResult runWithGpuTierStepDown(Attempt&& attempt) {
+// freeMemory 向别处（常驻的 AI 模型）要显存，返回有没有真的放掉。放掉了就先按原档再试，一帧至多一次。
+template <class Attempt, class FreeMemory = bool (*)()>
+GpuTierRetryResult runWithGpuTierStepDown(Attempt&& attempt, FreeMemory freeMemory = [] { return false; }) {
     GpuTierRetryResult result;
     GpuExecutionTier minTier = GpuExecutionTier::Resident;
+    bool repeated = false;
     for (;;) {
         GpuExecutionPlan plan;
         const GpuTierAttempt outcome = attempt(minTier, plan);
+        if (outcome != GpuTierAttempt::Done && freeMemory() && !repeated) {
+            repeated = true;
+            continue;
+        }
         if (result.retries == 0) result.plannedTier = plan.tier;
         result.plan = plan;
-        if (outcome == GpuTierAttempt::Done) return result;
+        if (outcome == GpuTierAttempt::Done || outcome == GpuTierAttempt::DoesNotFit) return result;
         const GpuExecutionTier next = nextGpuTierAfterDeviceOom(plan.tier);
         if (outcome == GpuTierAttempt::NoTier || next == GpuExecutionTier::Unsupported ||
             result.retries >= kMaxGpuTierRetries) {

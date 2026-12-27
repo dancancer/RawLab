@@ -69,6 +69,8 @@ public:
     void runInto(const std::vector<const float*>& externalInputs, float* output, int slot = 0);
     // 可在其他线程调用：正在跑的和之后的 run 都会尽快以异常结束。
     void terminate() noexcept;
+    // 叫停过的网络还要接着用时调用。这时不能有线程在跑它，也不能还有线程会叫停它。
+    void resume();
     size_t outputElementCount() const noexcept;
     std::string backend() const;
     static std::string runtimeVersion();

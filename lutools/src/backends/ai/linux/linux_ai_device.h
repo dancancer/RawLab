@@ -69,6 +69,7 @@ struct LinuxVulkanDeviceInfo {
     bool hardware = false;
     bool discrete = false;
     bool shaderFloat16 = false;  // 16-bit float arithmetic and storage, as Dawn requires for shader-f16.
+    uint64_t localMemoryBytes = 0;  // Largest device-local heap. System memory on integrated GPUs.
 };
 
 // Asks the system Vulkan loader (Linux and Android). Empty without a loader, and on other platforms.
@@ -99,6 +100,10 @@ std::string linuxAiBindingError(
     const std::vector<LinuxVulkanDeviceInfo>& vulkanDevices,
     uint32_t vendorId,
     uint32_t deviceId);
+
+// Completes what the plugin does not report from the Vulkan device of the same model. NVIDIA's driver offers its
+// memory size only here; AMD's is also in sysfs.
+void addVulkanDetails(LinuxEpDeviceInfo& ep, const std::vector<LinuxVulkanDeviceInfo>& vulkanDevices);
 
 // Identifies the exact provider binary, so a session binds the one that passed the probe and results of an
 // older plugin are not reused.
