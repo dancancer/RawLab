@@ -591,6 +591,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 ? owner.documentController.Lut
                 : owner.Dispatcher.Invoke(() => owner.documentController.Lut);
 
+        IReadOnlyList<FilmEntry>? IDarkroomEnvironmentAdapter.CaptureAvailableFilms() =>
+            owner.Dispatcher.CheckAccess()
+                ? owner.inspectorController.Films.ToArray()
+                : owner.Dispatcher.Invoke(() => owner.inspectorController.Films.ToArray());
+
         public async Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
             Adjustments candidateSettings,
             string? candidateFilmId,

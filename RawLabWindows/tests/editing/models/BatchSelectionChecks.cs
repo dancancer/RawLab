@@ -33,6 +33,13 @@ static class BatchSelectionChecks
             Check(selection.Photos.Count==2 && selection.Photos[0].Path==source,"Stable identity deduplicates aliases and retains current record path");
             var sourceKey=selection.Photos[0].ID;var targetKey=selection.Photos[1].ID;
             Check(selection.SynchronizationTargets(sourceKey).Single().Path==target,"Source is excluded even when selected with alias and same basename");
+            Check(selection.CanonicalPath(alias)==source,"Live alias canonicalizes to existing collection path");
+            var renameBefore=Path.Combine(root,"trip\u2014");Directory.CreateDirectory(renameBefore);
+            var renameFileBefore=Path.Combine(renameBefore,"photo.raw");File.WriteAllText(renameFileBefore,"raw");
+            var renameSelection=new BatchSelectionSession();renameSelection.Add([renameFileBefore]);
+            var renameAfter=Path.Combine(root,"trip");Directory.Move(renameBefore,renameAfter);
+            var renameFileAfter=Path.Combine(renameAfter,"photo.raw");
+            Check(renameSelection.CanonicalPath(renameFileAfter)==renameFileAfter,"CanonicalPath does not return stale path after parent directory rename");
             selection.BeginEditing(targetKey);selection.ReturnToCollection();
             Check(selection.CurrentID==null && selection.ReturnPosition==1 && selection.Selected.Count==2,"Micro-edit return retains selection and position");
             var sync=Guid.NewGuid();selection.RecordSynchronization(sync,true);selection.RecordSynchronization(Guid.NewGuid(),false);

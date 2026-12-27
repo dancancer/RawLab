@@ -38,6 +38,7 @@ public interface IDarkroomEnvironmentAdapter
 {
     Adjustments CaptureCurrentSettings();
     string? CaptureCurrentFilmId();
+    internal IReadOnlyList<FilmEntry>? CaptureAvailableFilms() => null;
     Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
         Adjustments candidateSettings,
         string? candidateFilmId,
@@ -97,6 +98,7 @@ public sealed partial class DarkroomAgentOrchestrator
 
         var workingSettings = environment.CaptureCurrentSettings().Capture().Restore();
         var workingFilmId = environment.CaptureCurrentFilmId();
+        var availableFilms = environment.CaptureAvailableFilms();
         var photoMasks = workingSettings.LocalMasks.Copy();
         var initialUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
         var steps = new List<DarkroomStepTrace>();
@@ -170,7 +172,7 @@ public sealed partial class DarkroomAgentOrchestrator
                         report.SanitizedChanges,
                         workingSettings,
                         ref workingFilmId,
-                        films: null,
+                        films: availableFilms,
                         mode: plan.Mode,
                         units: "ui",
                         disambiguateDiffTargets: false,

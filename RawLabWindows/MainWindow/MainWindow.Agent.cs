@@ -721,20 +721,14 @@ public partial class MainWindow : IAgentWindowRpcHandler
         string format,
         IReadOnlyList<AgentRegionAnchor> anchors)
     {
-        var (file, gpuMode, aiBackend) = Dispatcher.CheckAccess()
-            ? (documentController.File, RequestedGpuMode, RequestedAIBackend)
-            : Dispatcher.Invoke(() => (documentController.File, RequestedGpuMode, RequestedAIBackend));
-        if (file is null)
+        (string? File, int GpuMode, int AiBackend, AppPaths Paths, string? ModelDir, AIDiagnosticStore AiDiag, string AiDevice) ReadUiState() =>
+            (documentController.File, RequestedGpuMode, RequestedAIBackend, documentController.Paths, ResolveAIModelDirectory(), workspaceController.AiDiagnostics, workspaceController.AiPreference.DeviceID);
+        var ui = Dispatcher.CheckAccess() ? ReadUiState() : Dispatcher.Invoke(ReadUiState);
+        if (ui.File is not { } file)
             throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
 
         var clampedEdge = Math.Clamp(maxEdgePx, 128, 2048);
-        using var engine = previewController.CreateRenderEngine(
-            documentController.Paths,
-            ResolveAIModelDirectory(),
-            workspaceController.AiDiagnostics,
-            gpuMode,
-            aiBackend,
-            workspaceController.AiPreference.DeviceID);
+        using var engine = previewController.CreateRenderEngine(ui.Paths, ui.ModelDir, ui.AiDiag, ui.GpuMode, ui.AiBackend, ui.AiDevice);
         var rendered = engine.Render(
             file,
             candidateSettings,
@@ -743,7 +737,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
             interactive: false,
             output: null,
             statistics: true,
-            clipping: false);
+            clipping: false,
+            allowSurface: false);
 
         if (rendered?.Image is not { } bitmap)
             throw new AgentRpcException(AgentIpcErrorCode.InternalError, "Offscreen preview render failed.");
