@@ -76,6 +76,9 @@ AgentRpcException photoMismatchError() {
 AgentController::AgentController(DevelopController* owner, QObject* parent)
     : QObject(parent), owner_(owner), session_(this), server_(this), lifetime_(std::make_shared<AsyncLifetime>()) {
     lifetime_->ptr = this;
+    noticeTimer_.setSingleShot(true);
+    noticeTimer_.setInterval(8000);
+    connect(&noticeTimer_, &QTimer::timeout, this, &AgentController::clearStatusNotice);
     session_.setWindowId(AgentIpcServer::generateWindowId());
     connect(&session_, &AgentSessionController::stateChanged, this, &AgentController::stateChanged);
     connect(&session_, &AgentSessionController::stepsChanged, this, &AgentController::stepsChanged);
@@ -128,6 +131,7 @@ void AgentController::stopIpcServer() {
 }
 
 void AgentController::clearStatusNotice() {
+    noticeTimer_.stop();
     if (statusNotice_.isEmpty()) return;
     statusNotice_.clear();
     emit stateChanged();
@@ -520,6 +524,7 @@ void AgentController::showOutcome(const QString& text) {
             statusNotice_ = text;
             emit stateChanged();
         }
+        noticeTimer_.start();
     } else {
         clearStatusNotice();
         if (!owner_->exportStatusMessage_.isEmpty()) {

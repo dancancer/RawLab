@@ -757,7 +757,7 @@ private:
     QString externalReloadMessage_;
     DarkroomState lastCommittedState_{};
     DarkroomState pendingExternalState_{};
-    bool hasPendingExternalState_ = false;
+    bool hasPendingExternalState_ = false; bool editsRead_ = true;  // 打开时文件在，保存过的调整已读入
     QString saveStatusText_;
     bool exporting_ = false;
     uint32_t pendingExports_ = 0u;

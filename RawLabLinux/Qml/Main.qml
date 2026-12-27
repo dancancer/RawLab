@@ -720,6 +720,14 @@ Window {
                                 acceptedButtons: Qt.AllButtons
                             }
 
+                            HoverHandler { id: errorHover }
+                            ToolTip.visible: errorHover.hovered
+                            ToolTip.delay: 300
+                            ToolTip.text: developController.errorMessage
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: errorText.text
+                            Accessible.description: developController.errorMessage
+
                             RowLayout {
                                 id: errorRow
                                 anchors.fill: parent
@@ -738,7 +746,7 @@ Window {
                                     id: errorText
                                     objectName: "canvasErrorText"
                                     Layout.fillWidth: true
-                                    text: developController.trKey("预览未更新")
+                                    text: developController.frameEpoch > 0 ? developController.trKey("预览未更新") : developController.trKey("操作失败")
                                     color: "#eeeef2"
                                     font.pixelSize: 12
                                     font.weight: Font.Medium

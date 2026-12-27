@@ -1,4 +1,5 @@
 #include "../Bridge/DevelopController.h"
+#include "../Bridge/EditStoreBridge.h"
 #include "../Bridge/LocalTools/LocalToolsController.h"
 #include "../Bridge/Loupe/LoupeController.h"
 #include "../Bridge/Workflow/WorkflowController.h"
@@ -17,6 +18,7 @@
 #include <QQmlComponent>
 #include <QQmlError>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -368,6 +370,67 @@ private slots:
         const uint64_t epochBeforeNoop = controller->currentParamEpoch();
         controller->retryPreview();
         QCOMPARE(controller->currentParamEpoch(), epochBeforeNoop);
+    }
+
+    // 打开时文件不在（网络盘断开、卡被拔出），回来后点“重试”：保存过的调整要读回来，不能被盖掉。
+    void retryAfterTheMissingPhotoIsBackKeepsItsSavedEdits() {
+        const QString data = isolatedDataDir_->path();
+        const QString photo = QDir(data).filePath(QStringLiteral("gone.dng"));
+        const QString away = QDir(data).filePath(QStringLiteral("away.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+        const auto stored = [&] {
+            rawlab::EditStoreBridge store;
+            store.setDataDir(data);
+            rawlab::DarkroomState state;
+            (void)store.loadPhotoEdit(photo, rawlab::CatalogRepository{}, state);
+            return state.params;
+        };
+        {
+            rawlab::EditStoreBridge store;
+            store.setDataDir(data);
+            rawlab::DarkroomState state;
+            state.params.exposureEv = 1.5f;
+            QVERIFY(store.savePhotoEdit(photo, state, false));
+        }
+        QVERIFY(QFile::rename(photo, away));
+
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        controller->setPreviewLongEdge(256);
+        controller->openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->busy() && !controller->errorMessage().isEmpty(), 15000);
+
+        // 从没有过画面，不能说成“预览未更新”；原因停在横幅上就能看到。
+        auto* banner = window->findChild<QQuickItem*>(QStringLiteral("canvasErrorBanner"));
+        auto* text = window->findChild<QQuickItem*>(QStringLiteral("canvasErrorText"));
+        QVERIFY(banner != nullptr && text != nullptr && banner->isVisible());
+        QCOMPARE(text->property("text").toString(), controller->trKey(QStringLiteral("操作失败")));
+        QTest::mouseMove(window, banner->mapToScene(QPointF(20, banner->height() / 2)).toPoint());
+        const auto tip = [&](const char* name) { return QQmlProperty::read(banner, QString::fromLatin1(name), qmlContext(banner)); };
+        QTRY_VERIFY(tip("ToolTip.visible").toBool());
+        QCOMPARE(tip("ToolTip.text").toString(), controller->errorMessage());
+
+        // 没有画面时拖过滑块，也不能在重试时盖掉保存过的内容。
+        controller->setContrast(0.3, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->busy() && !controller->errorMessage().isEmpty(), 15000);
+        QVERIFY(QFile::rename(away, photo));
+        controller->retryPreview();
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        QVERIFY(controller->errorMessage().isEmpty());
+        QCOMPARE(controller->exposureEv(), 1.5);
+        QCOMPARE(stored().exposureEv, 1.5f);
+
+        controller->setContrast(0.2, false);
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().contrast, 0.2f);
     }
 
     void qmlWorkbenchTopologyPhotoOpenAndResponsiveCollapse() {

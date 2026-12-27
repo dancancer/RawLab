@@ -781,6 +781,10 @@ void DevelopController::retryPreview() {
         if (ai_->canRetry()) ai_->retry();
         return;
     }
+    if (settledEpoch_ == 0u) {
+        if (!editsRead_) dirtySave_ = false;  // 打开时文件不在：盲目改的不能盖掉还没读到的保存内容
+        return openFile(currentPath_);
+    }
     scheduleRender(false);
 }
 

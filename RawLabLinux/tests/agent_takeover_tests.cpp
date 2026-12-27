@@ -1259,8 +1259,9 @@ void AgentTakeoverTests::testExportBusyRefusalShowsNoticeInStatusBar() {
     QVERIFY(ctrl->exporting());
     QCOMPARE(shownIn("persistenceStatusLabel"), expectedRefused);
 
+    // 提示 8 秒后让位，导出结果不能一直被它盖住。
     QTRY_VERIFY_WITH_TIMEOUT(!ctrl->exporting(), 20000);
-    QCOMPARE(shownIn("persistenceStatusLabel"), expectedRefused);
+    QTRY_VERIFY_WITH_TIMEOUT(shownIn("persistenceStatusLabel").startsWith(ctrl->trKey(QStringLiteral("导出完成"))), 12000);
 
     ctrl->setExposureEv(0.2, false);
     QVERIFY(ctrl->flushPendingSave());

@@ -7,6 +7,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 
 #include <memory>
@@ -143,6 +144,7 @@ private:
     QString ipcDirOverride_;
     QString errorMessage_;
     QString statusNotice_;
+    QTimer noticeTimer_;  // 与 Mac 一样 8 秒后收起，让出位置给导出结果
     std::shared_ptr<AsyncLifetime> lifetime_;
 };
 
