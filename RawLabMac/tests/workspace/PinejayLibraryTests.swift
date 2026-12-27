@@ -248,6 +248,10 @@ struct PinejayLibraryTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        if ProcessInfo.processInfo.environment["PINEJAY_ONLY_TESTS"] == "reference" {
+            try await PinejayReferenceTests.runAll(root: root)
+            return
+        }
         try testFingerprintVectors(root: root)
         print("PASS: 1. BLAKE2b-128 三段指纹与 Python hashlib 逐字节一致")
 
@@ -286,6 +290,7 @@ struct PinejayLibraryTests {
         try await PinejayImportTests.runAll(root: root)
         try await PinejaySidebarLayoutTests.runAll(root: root)
         try await PinejayBurstZoomTests.runAll(root: root)
+        try await PinejayReferenceTests.runAll(root: root)
     }
 
     // 1. BLAKE2b-128 三段指纹测试
