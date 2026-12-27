@@ -51,6 +51,7 @@ RenderStatus Pipeline::setWaveletDenoise(bool enabled, float luma, float chroma,
 
 RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request, RecipeWbResult& result) {
     result = {};
+    fieldCaches_->processingErrorDetail.clear();
     if (request.inputPath.empty() ||
         !validProcessingVersion(request.processingVersion) ||
         (request.x3fMode != X3fMode::Legacy && request.x3fMode != X3fMode::Normal) ||
