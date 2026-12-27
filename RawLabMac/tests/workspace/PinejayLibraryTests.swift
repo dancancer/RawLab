@@ -285,6 +285,7 @@ struct PinejayLibraryTests {
         try await PinejayOpenTests.runAll(root: root)
         try await PinejayImportTests.runAll(root: root)
         try await PinejaySidebarLayoutTests.runAll(root: root)
+        try await PinejayBurstZoomTests.runAll(root: root)
     }
 
     // 1. BLAKE2b-128 三段指纹测试
