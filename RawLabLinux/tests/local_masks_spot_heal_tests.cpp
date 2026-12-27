@@ -2462,7 +2462,8 @@ void LocalMasksSpotHealTests::testIdleMaskEditsRetryAPhotoThatFailedToRender() {
 
     edit(ctrl);
     QVERIFY(waitForSettledPhoto(ctrl));
-    QVERIFY(ctrl.errorMessage().isEmpty());
+    // 画面回来了，但打开时文件不在，保存过的调整还没读到：原因和“重试”要留着。
+    QCOMPARE(ctrl.errorMessage(), ctrl.trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。")));
     QVERIFY(ctrl.latestFrame() != nullptr);
     QVERIFY(!ctrl.latestFrame()->interactive);
 }
