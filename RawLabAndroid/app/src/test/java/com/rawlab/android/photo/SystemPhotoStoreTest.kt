@@ -229,26 +229,51 @@ class SystemPhotoStoreTest {
             val storeDir = File(files, "system-photos").apply { mkdirs() }
             val tempDir = File(cache, "system-photo-imports").apply { mkdirs() }
             val jpeg128KiB = byteArrayOf(-1, -40, -1, -32) + ByteArray(128 * 1024 - 4) { (it % 251).toByte() }
-            val slowStream = object : ByteArrayInputStream(jpeg128KiB) {
-                override fun read(b: ByteArray, off: Int, len: Int): Int {
-                    Thread.sleep(1)
-                    return super.read(b, off, minOf(len, 8192))
-                }
-            }
+            val retainWriting = java.util.concurrent.CountDownLatch(1)
+            val cleanupEntered = java.util.concurrent.CountDownLatch(1)
             val cleanupErrors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
             val stopCleanup = java.util.concurrent.atomic.AtomicBoolean(false)
+            val cleanupRuns = java.util.concurrent.atomic.AtomicInteger(0)
             val cleanupThread = Thread({
-                while (!stopCleanup.get()) {
-                    try { com.rawlab.android.runStartupCleanup(files, cache) }
-                    catch (t: Throwable) { cleanupErrors += t }
+                if (!retainWriting.await(10, java.util.concurrent.TimeUnit.SECONDS)) return@Thread
+                cleanupEntered.countDown()
+                while (!stopCleanup.get() || cleanupRuns.get() == 0) {
+                    try {
+                        com.rawlab.android.runStartupCleanup(files, cache)
+                        cleanupRuns.incrementAndGet()
+                    } catch (t: Throwable) {
+                        cleanupErrors += t
+                        break
+                    }
                 }
             }, "test-a1-cleanup").apply { start() }
+            val reads = java.util.concurrent.atomic.AtomicInteger(0)
+            val slowStream = object : ByteArrayInputStream(jpeg128KiB) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val read = super.read(b, off, minOf(len, 8192))
+                    // 第 2 次读取时 WorkingCopy.import 已在 tempDir 建好临时文件；放行清理线程并等到它跑过未加锁的清理阶段。
+                    if (read > 0 && reads.incrementAndGet() == 2) {
+                        retainWriting.countDown()
+                        assertTrue("cleanup thread did not start during retain",
+                            cleanupEntered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                        while (cleanupThread.state != Thread.State.BLOCKED && cleanupRuns.get() == 0 &&
+                            cleanupErrors.isEmpty() && System.nanoTime() < deadline) {
+                            Thread.yield()
+                        }
+                    }
+                    return read
+                }
+            }
             val retained = try {
                 SystemPhotoStore.retain(storeDir, slowStream, "coldstart.jpg", "image/jpeg", temporaryDirectory = tempDir)
             } finally {
                 stopCleanup.set(true)
-                cleanupThread.join(5_000)
+                retainWriting.countDown()
+                cleanupThread.join(10_000)
             }
+            assertFalse("cleanup thread did not exit", cleanupThread.isAlive)
+            assertTrue("cleanup thread must run during retain, ran ${cleanupRuns.get()}", cleanupRuns.get() > 0)
             assertTrue("Unexpected cleanup error: $cleanupErrors", cleanupErrors.isEmpty())
             assertTrue(retained.isFile)
             assertEquals(jpeg128KiB.size.toLong(), retained.length())

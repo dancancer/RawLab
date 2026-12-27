@@ -53,7 +53,7 @@ class BatchPipelineTest {
                     try {
                         if (target.id in setOf("row-0", "row-1")) {
                             s1TwoInside.countDown()
-                            s1TwoInside.await(2, TimeUnit.SECONDS)
+                            assertTrue("Stage 1 workers did not meet", s1TwoInside.await(30, TimeUnit.SECONDS))
                         }
                         "prepared-${target.id}"
                     } finally {
@@ -80,7 +80,7 @@ class BatchPipelineTest {
                         checkpoint("content://out/${target.id}")
                         if (target.id in setOf("row-0", "row-1")) {
                             s3TwoInside.countDown()
-                            s3TwoInside.await(2, TimeUnit.SECONDS)
+                            assertTrue("Stage 3 workers did not meet", s3TwoInside.await(30, TimeUnit.SECONDS))
                         }
                     } finally {
                         activeS3.decrementAndGet()

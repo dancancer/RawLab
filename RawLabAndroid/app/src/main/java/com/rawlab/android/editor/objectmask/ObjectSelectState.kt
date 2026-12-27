@@ -208,6 +208,13 @@ class ObjectSelectState {
         return listOf(Effect.Cancel, Effect.Close)
     }
 
+    /** 工具关着时系统回收内存：放掉留下的照片特征，但保留刚结束时的提示供用户回来查看。 */
+    internal fun releaseClosedSession(): List<Effect> {
+        if (tool != null || session == Session.CLOSED) return emptyList()
+        session = Session.CLOSED
+        return listOf(Effect.Cancel, Effect.Close)
+    }
+
     internal fun photoChanged(photo: ObjectMaskPhoto): List<Effect> {
         val current = tool ?: return emptyList()
         if (current.photo == photo) return emptyList()

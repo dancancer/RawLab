@@ -13,9 +13,11 @@ import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.looks.DcpFailureReason
 import com.rawlab.android.settings.HslTargetAvailability
+import com.rawlab.android.settings.StoreNative
 import com.rawlab.android.settings.ToneCurveMode
 import com.rawlab.android.settings.X3fMode
 import org.json.JSONObject
+import java.lang.reflect.Modifier
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,6 +93,9 @@ class AbiEnumMirrorTest {
         ConstantMirror("SONY2FUJI_STATUS_PROCESSING_ERROR", DomainNative.STATUS_PROCESSING_ERROR, "DomainNative.STATUS_PROCESSING_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", DomainNative.STATUS_OUT_OF_MEMORY, "DomainNative.STATUS_OUT_OF_MEMORY"),
         ConstantMirror("SONY2FUJI_STATUS_OUTPUT_IO_ERROR", DomainNative.STATUS_OUTPUT_IO_ERROR, "DomainNative.STATUS_OUTPUT_IO_ERROR"),
+        ConstantMirror("SONY2FUJI_STATUS_INVALID_ARGUMENT", StoreNative.ABI_STATUS_INVALID_ARGUMENT, "StoreNative.ABI_STATUS_INVALID_ARGUMENT"),
+        ConstantMirror("SONY2FUJI_STATUS_UNSUPPORTED", StoreNative.ABI_STATUS_UNSUPPORTED, "StoreNative.ABI_STATUS_UNSUPPORTED"),
+        ConstantMirror("SONY2FUJI_STATUS_IO_ERROR", StoreNative.ABI_STATUS_IO_ERROR, "StoreNative.ABI_STATUS_IO_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_UNSUPPORTED", NativeProcessingException.UNSUPPORTED, "NativeProcessingException.UNSUPPORTED"),
         ConstantMirror("SONY2FUJI_STATUS_IO_ERROR", NativeProcessingException.IO_ERROR, "NativeProcessingException.IO_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", HDRProcessingException.STATUS_OUT_OF_MEMORY, "HDRProcessingException.STATUS_OUT_OF_MEMORY"),
@@ -178,7 +183,19 @@ class AbiEnumMirrorTest {
             }
         }
 
-        for (mirror in constantMirrors) {
+        val storeMirrors = StoreNative::class.java.declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }
+            .mapNotNull { field ->
+                val suffix = when {
+                    field.name.startsWith("STATUS_") -> field.name.removePrefix("STATUS_")
+                    field.name.startsWith("ABI_STATUS_") -> field.name.removePrefix("ABI_STATUS_")
+                    else -> return@mapNotNull null
+                }
+                field.isAccessible = true
+                ConstantMirror("SONY2FUJI_STATUS_$suffix", field.getInt(null), "StoreNative.${field.name}")
+            }
+
+        for (mirror in constantMirrors + storeMirrors) {
             val cValue = valueByName[mirror.cName]
             if (cValue == null) {
                 errors += "${mirror.source}: mirrors ${mirror.cName}, which is absent from abi-layout-v1.json enums"

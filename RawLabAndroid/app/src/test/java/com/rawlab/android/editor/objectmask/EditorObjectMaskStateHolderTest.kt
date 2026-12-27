@@ -656,6 +656,95 @@ class EditorObjectMaskStateHolderTest {
         assertTrue("shown once the tool can be used", s.ui.showsPanTip)
     }
 
+    @Test
+    fun edgesNotRefinedNoticeStaysAcrossLeavingWithHomeAndComingBack() = Scene(settleDelayMs = 20L).use { s ->
+        s.calls.refineHandler = { _, _, _, _, _, _, _ -> coarseResult("CCCC", "sam2.1-small/object/1") }
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.2, 0.6, 0.8)) })
+        s.await("refine fell back to coarse edge") { s.calls.refineCount.get() >= 1 && s.ui.canFinish }
+        s.ui({ s.holder.finish() })
+        s.await("layer written with edgesNotRefined notice") {
+            !s.ui.isOpen && s.layers.size == 1 && s.ui.closedNotice == ObjectSelectState.Notice.EDGES_NOT_REFINED
+        }
+        val closesBefore = s.calls.closeCount.get()
+
+        // 按 Home 离开应用（ON_PAUSE -> ON_STOP -> TRIM_MEMORY_UI_HIDDEN）再回来：释放照片特征会话，提示继续留给用户阅读。
+        s.ui(
+            { s.model.setEditorActive(false) },
+            { s.model.onBackground() },
+            { s.harness.app.dispatchTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) },
+            { s.model.setEditorActive(true) },
+        )
+        s.await("closed tool released native session") { s.calls.closeCount.get() == closesBefore + 1 }
+        assertEquals("edgesNotRefined notice survives Home and return", ObjectSelectState.Notice.EDGES_NOT_REFINED, s.ui.closedNotice)
+    }
+
+    @Test
+    fun temporaryObjectOverlayRefreshesWhenVisibleGeometryChanges() = Scene(settleDelayMs = 20L).use { s ->
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.2, 0.6, 0.8)) })
+        s.await("refined object overlay rendered") {
+            s.calls.refineCount.get() >= 1 &&
+                s.overlayKeys.lastOrNull() == ("__object_select_preview__" to listOf("BBBB"))
+        }
+        assertEquals(0, s.overlayEdits.last().geometry.quarterTurns)
+        val countBefore = s.overlayEdits.size
+
+        s.ui({
+            val cur = s.model.state.value
+            val rotated = cur.edits.copy(geometry = cur.edits.geometry.copy(quarterTurns = 1))
+            s.model.session.mutable.value = cur.copy(edits = rotated)
+        })
+        s.await("object overlay re-rendered for updated geometry") {
+            s.overlayEdits.size > countBefore && s.overlayEdits.last().geometry.quarterTurns == 1
+        }
+        assertTrue("tool stays open with its box", s.ui.isOpen && s.ui.prompt.box != null)
+    }
+
+    @Test
+    fun doneWritesDetectedLayerAfterGradientHandleDrag() = Scene(settleDelayMs = 20L).use { s ->
+        s.ui({
+            val d = s.model.state.value.draft!!
+            s.model.updateWorkspaceDraft(
+                d.update(
+                    d.value.copy(
+                        localMasks = LocalMaskStackSettings(
+                            listOf(
+                                LocalMaskLayer(
+                                    id = "g",
+                                    components = listOf(LocalMaskComponent(id = "gc", kind = MaskComponentKind.LINEAR_GRADIENT)),
+                                ),
+                            ),
+                        ),
+                    ),
+                ).withMaskSelection("g", "gc"),
+            )
+        })
+        s.ui({
+            val state = com.rawlab.android.editor.canvas.MaskCanvasState(
+                s.model.state.value.draft!!,
+                onUpdateDraft = s.model::updateWorkspaceDraft,
+            )
+            com.rawlab.android.editor.canvas.MaskCanvasGestureSession(
+                state,
+                com.rawlab.android.editor.canvas.PhotoImageRect(0f, 0f, 800f, 600f),
+                com.rawlab.android.editor.TestBitmaps.pair(),
+                24f,
+            ).run {
+                assertTrue(tryBegin(androidx.compose.ui.geometry.Offset(200f, 150f)))
+                onMove(androidx.compose.ui.geometry.Offset(280f, 190f), true)
+                onUp(androidx.compose.ui.geometry.Offset(280f, 190f), true)
+            }
+        })
+        assertFalse("gradient handle drag ends interacting state", s.draft.interacting)
+
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.2, 0.6, 0.8)) }, { s.holder.finish() })
+        s.await("Done wrote detected layer and closed object tool") {
+            !s.ui.isOpen && s.draft.value.localMasks.layers.size == 2
+        }
+    }
+
     companion object {
         private fun coarseResult(data: String, source: String) = ObjectMaskNativeResult(
             0L, 0, 0, 2, 1, floatArrayOf(0f, 0f, 1f, 1f), data, source, byteArrayOf(255.toByte(), 0), null,

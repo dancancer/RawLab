@@ -152,7 +152,9 @@ internal class EditorDraftStateHolder(
     fun updateDraftDirect(draft: AdjustmentDraft, interactive: Boolean = false) {
         val current = mutable.value
         val previous = current.draft ?: return
-        if (!current.controlsEnabled) {
+        val endsGesture = !interactive && !draft.interacting && previous.interacting &&
+            draft.group == previous.group && current.photo != null && current.operation == Operation.NONE
+        if (!current.controlsEnabled && !endsGesture) {
             Log.w(DRAFT_TAG, "edit-dropped method=updateDraftDirect reason=controlsDisabled op=${current.operation}")
             return
         }
@@ -163,6 +165,7 @@ internal class EditorDraftStateHolder(
             draftRevision += 1
             mutable.value = current.copy(draft = draft)
         }
+        if (endsGesture && !session.editorActive) preserveEditorDraft()
     }
 
     fun updateDraft(current: EditorState, draft: AdjustmentDraft, interactive: Boolean = false) {

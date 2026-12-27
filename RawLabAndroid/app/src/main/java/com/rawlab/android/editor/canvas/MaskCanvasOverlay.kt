@@ -335,7 +335,7 @@ internal class MaskCanvasGestureSession(
         ) ?: return
 
         if (activeHandle != null) {
-            val updated = applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt)
+            val updated = applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt, inProgress = true)
             if (updated != null) {
                 mutatedDraft = true
                 state.onUpdateDraft(updated, true)
@@ -366,7 +366,7 @@ internal class MaskCanvasGestureSession(
                 lastCanvasPoint = canvasPoint
             }
             if (pendingSpotPoints.size >= 2) {
-                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints)
+                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints, inProgress = true)
                 if (updated != null) {
                     mutatedDraft = true
                     state.onUpdateDraft(updated, true)
@@ -417,7 +417,7 @@ internal class MaskCanvasGestureSession(
             val srcPt = MaskProjection.canvasToSource(
                 canvasPoint, image, srcSize.first, srcSize.second, pair.renderedGeometry, clampToUnit = clamp
             )
-            val finalDraft = if (srcPt != null) applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt) else null
+            val finalDraft = if (srcPt != null) applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt, inProgress = false) else null
             if (finalDraft != null) {
                 state.onUpdateDraft(finalDraft, false)
             } else if (mutatedDraft) {
@@ -448,7 +448,7 @@ internal class MaskCanvasGestureSession(
                 pendingSpotPoints.add(srcPt)
             }
             if (pendingSpotPoints.size >= 2) {
-                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints)
+                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints, inProgress = false)
                 if (updated != null) state.onUpdateDraft(updated, false)
             } else if (mutatedDraft) {
                 state.onUpdateDraft(beforeDraft, false)
@@ -484,7 +484,7 @@ internal class MaskCanvasGestureSession(
         base: AdjustmentDraft,
         handle: MaskHandleTarget,
         spotId: String?,
-        srcPt: MaskPoint,
+        srcPt: MaskPoint, inProgress: Boolean,
     ): AdjustmentDraft? {
         if (handle == MaskHandleTarget.SPOT_TARGET || handle == MaskHandleTarget.SPOT_SOURCE) {
             val id = spotId ?: return null
@@ -501,7 +501,7 @@ internal class MaskCanvasGestureSession(
                 }
             }
             val nextEdits = base.value.copy(spotHeal = base.value.spotHeal.copy(items = items))
-            return base.update(nextEdits, interactive = true).withSpotHealWorkspace(activeId = id)
+            return base.update(nextEdits, interactive = inProgress).withSpotHealWorkspace(activeId = id)
         }
 
         val layer = base.value.localMasks.layers.firstOrNull { it.id == base.activeMaskLayerId }
@@ -539,7 +539,7 @@ internal class MaskCanvasGestureSession(
             if (l.id != layer.id) l else l.copy(components = l.components.map { if (it.id == comp.id) nextComp else it })
         }
         val nextEdits = base.value.copy(localMasks = base.value.localMasks.copy(layers = nextLayers))
-        return base.update(nextEdits, interactive = true)
+        return base.update(nextEdits, interactive = inProgress)
     }
 
     private fun commitBrushStroke(
@@ -608,7 +608,7 @@ internal class MaskCanvasGestureSession(
         return base.update(nextEdits, interactive = false).withSpotHealWorkspace(activeId = item.id)
     }
 
-    private fun commitSpotStroke(base: AdjustmentDraft, rawPoints: List<MaskPoint>): AdjustmentDraft? {
+    private fun commitSpotStroke(base: AdjustmentDraft, rawPoints: List<MaskPoint>, inProgress: Boolean): AdjustmentDraft? {
         if (rawPoints.size < 2) return null
         val decimated = decimateMaskPoints(rawPoints, LocalMaskConstants.MAX_SPOT_STROKE_POINTS)
         val currentItems = base.value.spotHeal.items
@@ -638,7 +638,7 @@ internal class MaskCanvasGestureSession(
             points = decimated,
         )
         val nextEdits = base.value.copy(spotHeal = base.value.spotHeal.copy(items = currentItems + item))
-        return base.update(nextEdits, interactive = true).withSpotHealWorkspace(activeId = item.id)
+        return base.update(nextEdits, interactive = inProgress).withSpotHealWorkspace(activeId = item.id)
     }
 }
 

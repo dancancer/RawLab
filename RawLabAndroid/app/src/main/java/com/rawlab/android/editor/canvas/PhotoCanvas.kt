@@ -75,7 +75,6 @@ import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.inspection.InspectionSessionState
-import com.rawlab.android.editor.objectmask.ObjectSelectGestureSession
 import com.rawlab.android.editor.render.PreviewDetailOverlay
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.HDRBitmapAdapter
@@ -1157,8 +1156,8 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 }
                 if (fingers == 0 && maskSession != null && !transformed) {
                     val releasePos = event.changes.firstOrNull { it.id == down.id }?.position ?: down.position
-                    // 系统收回的触摸（手掌、系统手势、界面重建）补发的抬起已标成用过，不能当成一个点或一个框。
-                    if (maskSession is ObjectSelectGestureSession && event.changes.any { it.isConsumed }) maskSession.cancelOnMultiTouchOrAbort()
+                    // 系统收回的触摸（来电、切换应用、手掌、系统手势、界面重建）补发的抬起已标成用过，必须取消而不是落笔。
+                    if (event.changes.any { it.isConsumed }) maskSession.cancelOnMultiTouchOrAbort()
                     else maskSession.onUp(releasePos - maskResultOrigin, dragging)
                     maskSession = null
                 }
