@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,6 +75,25 @@ struct LinuxVulkanDeviceInfo {
 
 // Asks the system Vulkan loader (Linux and Android). Empty without a loader, and on other platforms.
 std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices();
+
+// Graphics memory at this moment. free is what the driver still gives to this process, with what other programs hold
+// already taken off; own is what this process holds: the WebGPU networks, and with the NVIDIA driver also what the photo
+// renderer takes through OpenGL.
+struct LinuxGpuMemory {
+    uint64_t free = 0, own = 0;
+};
+// Empty when the driver does not tell (no VK_EXT_memory_budget), on integrated GPUs, which use system memory, and on
+// other platforms.
+std::optional<LinuxGpuMemory> readVulkanMemory();
+
+// The same run differs by up to 25 MiB, and the driver keeps some memory for itself.
+constexpr uint64_t kLinuxAiReserveBytes = uint64_t(64) << 20;
+
+// What a network needs on WebGPU from loading it to the end of a run, with the reserve. 0 when it was never measured.
+// network is the name in diagnostics, size its tile or picture edge. savingContext: the network that started the shared
+// context asked for saveMemory, which then holds for all networks in it. ranBefore: it has shown that this card can run
+// it, so it comes back without the reserve.
+uint64_t linuxAiNeededBytes(std::string_view network, int size, bool savingContext, bool ranBefore = false);
 
 // Pure cross-platform policy APIs (compiled into rawlab_dualdn_core and tested on macOS/Windows/Linux).
 bool isHardwareLinuxGpu(
@@ -156,6 +176,7 @@ DirectMLAdapter findLinuxAiAdapter(const std::string& requestedID = {}, bool for
 bool linuxAiHardwareAvailable(bool forceRefresh = false);
 std::string linuxAiDevicesJSON(bool forceRefresh = false);
 std::string linuxAiRuntimeVersion(const DirectMLAdapter* adapter = nullptr);
+std::optional<LinuxGpuMemory> linuxAiGpuMemory();
 
 void appendLinuxAiExecutionProvider(
     Ort::Env& env,

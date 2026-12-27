@@ -56,7 +56,7 @@ const std::vector<Tensor>& answerTensors() {
 
 class Network {
 public:
-    Network(const std::string& path, const std::string& device, bool saveMemory, const std::vector<Tensor>& inputs,
+    Network(const char* name, const std::string& path, const std::string& device, bool saveMemory, const std::vector<Tensor>& inputs,
             const std::vector<Tensor>& outputs, const std::function<bool()>& shouldStop)
         : inputs_(inputs), outputs_(outputs) {
         std::optional<DirectMLAdapter> chosen;
@@ -68,19 +68,17 @@ public:
         AIExecution execution;
         execution.device = chosen ? &*chosen : nullptr;
         execution.saveMemory = saveMemory;
-        appendHardwareProvider(options, kBackend, execution, provider_);
+        HardwareProvider provider;
+        appendHardwareProvider(options, kBackend, execution, provider);
         // 与 BiRefNet 一致：不把整张图融合成一个节点。
         if (kBackend == Backend::DirectML) options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
-        const WebGpuTurn turn(provider_.name, shouldStop);
-        try {
-            session_ = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
-            checkContract();
-        } catch (...) {
-            session_ = Ort::Session{nullptr};  // 趁还轮到自己
-            throw;
-        }
+        network_ = std::make_shared<GpuNetwork>(path, std::move(options), std::move(provider), GpuNetworkKind{name, static_cast<int>(kSide), saveMemory},
+                                                shouldStop, [this](Ort::Session& session) { checkContract(session); });
     }
-    ~Network() { WebGpuTurn::destroy(provider_.name, std::make_shared<Ort::Session>(std::move(session_))); }
+    ~Network() {
+        const std::string provider = network_->provider().name;
+        WebGpuTurn::destroy(provider, std::move(network_));
+    }
 
     // in 和 out 按张量表的顺序；结果直接写进 out。返回是不是在运行库报错时叫过停。
     void run(const std::vector<const float*>& in, const std::vector<float*>& out, const std::function<bool()>& shouldStop, bool& stopped) {
@@ -98,19 +96,20 @@ public:
         std::vector<Ort::Value> inputValues, outputValues;
         bind(inputs_, in, inputNames, inputValues);
         bind(outputs_, out, outputNames, outputValues);
-        const WebGpuTurn turn(provider_.name, shouldStop);
-        Ort::RunOptions options;  // 每次新建：叫停过的不能再用
-        StopWatch watch([&options] { options.SetTerminate(); }, shouldStop);
-        try {
-            session_.Run(options, inputNames.data(), inputValues.data(), inputValues.size(), outputNames.data(), outputValues.data(), outputValues.size());
-        } catch (...) {
-            stopped = watch.finish();
-            throw;
-        }
+        network_->run(shouldStop, [&](Ort::Session& session) {
+            Ort::RunOptions options;  // 每次新建：叫停过的不能再用
+            StopWatch watch([&options] { options.SetTerminate(); }, shouldStop);
+            try {
+                session.Run(options, inputNames.data(), inputValues.data(), inputValues.size(), outputNames.data(), outputValues.data(), outputValues.size());
+            } catch (...) {
+                stopped = watch.finish();
+                throw;
+            }
+        });
     }
 
 private:
-    void checkContract() const {
+    void checkContract(Ort::Session& session) const {
         Ort::AllocatorWithDefaultOptions allocator;
         const auto check = [&allocator](const std::vector<Tensor>& expected, size_t count, const auto& nameAt, const auto& typeAt) {
             for (const Tensor& tensor : expected) {
@@ -124,17 +123,16 @@ private:
                 if (!found) throw ModelContractError(std::string("The object model has no matching tensor ") + tensor.name);
             }
         };
-        if (session_.GetInputCount() != inputs_.size()) throw ModelContractError("The object model has unexpected inputs");
-        check(inputs_, inputs_.size(), [&](size_t i) { return session_.GetInputNameAllocated(i, allocator); },
-              [&](size_t i) { return session_.GetInputTypeInfo(i); });
-        check(outputs_, session_.GetOutputCount(), [&](size_t i) { return session_.GetOutputNameAllocated(i, allocator); },
-              [&](size_t i) { return session_.GetOutputTypeInfo(i); });
+        if (session.GetInputCount() != inputs_.size()) throw ModelContractError("The object model has unexpected inputs");
+        check(inputs_, inputs_.size(), [&](size_t i) { return session.GetInputNameAllocated(i, allocator); },
+              [&](size_t i) { return session.GetInputTypeInfo(i); });
+        check(outputs_, session.GetOutputCount(), [&](size_t i) { return session.GetOutputNameAllocated(i, allocator); },
+              [&](size_t i) { return session.GetOutputTypeInfo(i); });
     }
 
     const std::vector<Tensor>& inputs_;
     const std::vector<Tensor>& outputs_;
-    HardwareProvider provider_;  // 先于会话声明：会话要先析构
-    Ort::Session session_{nullptr};
+    std::shared_ptr<GpuNetwork> network_;
 };
 
 // 把一次装载加运行的异常变成状态。body 的参数在被叫停时设为真。
@@ -169,7 +167,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
     networks.encode = [device](const std::string& path, bool saveMemory, const std::function<void(float*)>& fillInput,
                                const std::function<bool()>& shouldStop, ObjectFeatures& features) {
         return guarded([&](bool& stopped) {
-            Network encoder(path, device, saveMemory, imageTensors(), featureTensors(), shouldStop);
+            Network encoder("object_encoder", path, device, saveMemory, imageTensors(), featureTensors(), shouldStop);
             stopped = shouldStop();
             if (stopped) throw std::runtime_error("Stopped before the picture was read");
             std::vector<float> input(3u * kSide * kSide);
@@ -185,7 +183,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
     networks.decode = [device, decoder](const std::string& path, const ObjectFeatures& features, const object::Question& question,
                                         const std::function<bool()>& shouldStop, ObjectAnswer& answer) {
         return guarded([&](bool& stopped) {
-            if (!*decoder) *decoder = std::make_unique<Network>(path, device, kDecoderSavesMemory, questionTensors(), answerTensors(), shouldStop);
+            if (!*decoder) *decoder = std::make_unique<Network>("object_decoder", path, device, kDecoderSavesMemory, questionTensors(), answerTensors(), shouldStop);
             std::vector<float> none;
             if (question.mask.empty()) none.resize(static_cast<size_t>(kLogitSide * kLogitSide));
             const float hasMask = question.mask.empty() ? 0.0f : 1.0f;
