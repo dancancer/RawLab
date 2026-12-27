@@ -10,6 +10,15 @@ internal static class ExifToolSessionChecks
         if (!condition) throw new Exception(message);
     }
 
+    private static readonly string[] PerlVariables = ["PERL5OPT", "PERL5LIB", "PERLLIB", "PERL_UNICODE"];
+
+    private static void Answer(List<string> command)
+    {
+        if (command.Contains("-fake-out")) Console.Out.WriteLine("OUTLINE");
+        if (command.Contains("-fake-env"))
+            Console.Out.WriteLine("PERL:" + string.Join(",", PerlVariables.Where(name => Environment.GetEnvironmentVariable(name) != null)));
+    }
+
     internal static void StubMain(string[] args)
     {
         var marker = args.Length > 1 ? args[1] : "exif-stub-calls.log";
@@ -25,7 +34,7 @@ internal static class ExifToolSessionChecks
                 ? int.Parse(delay["-fake-sleep=".Length..], System.Globalization.CultureInfo.InvariantCulture) : 0;
             var die = pending.Contains("-fake-die");
             File.AppendAllText(marker, $"CMD {pid}{Environment.NewLine}");
-            if (pending.Contains("-fake-out")) Console.Out.WriteLine("OUTLINE");
+            Answer(pending);
             if (sleep > 0) Thread.Sleep(sleep);
             if (code != 0) Console.Error.WriteLine("stub warning");
             var echoIndex = pending.IndexOf("-echo3");
@@ -41,7 +50,7 @@ internal static class ExifToolSessionChecks
         {
             var code = pending.Contains("-fake-fail") ? 3 : 0;
             File.AppendAllText(marker, $"ONESHOT {pid}{Environment.NewLine}");
-            if (pending.Contains("-fake-out")) Console.Out.WriteLine("OUTLINE");
+            Answer(pending);
             if (code != 0) Console.Error.WriteLine("stub warning");
             Console.Out.Flush();
             Environment.Exit(code);
@@ -180,6 +189,25 @@ internal static class ExifToolSessionChecks
                 Check(afterDie.Count == 8 && afterDie[^1] != afterDie[^2],
                     "Mid-life exit is healed by a fresh ExifTool process, not a stuck pipe");
 
+                var saved = PerlVariables.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+                try
+                {
+                    foreach (var name in PerlVariables) Environment.SetEnvironmentVariable(name, "broken");
+                    ExifToolSession.RetireForTests();
+                    Check(ExifToolSession.Run(["-fake-env"]) == "PERL:", "A Perl setup of the user does not reach the session");
+                    ExifToolSession.RetireForTests();
+                    failNextStartup = true;
+                    Check(ExifToolSession.Run(["-fake-env"]).Trim() == "PERL:", "A Perl setup of the user does not reach the single call");
+                    failNextStartup = false;
+                    Check(PerlVariables.All(name => Environment.GetEnvironmentVariable(name) == "broken"),
+                        "The environment of the app itself stays as it was");
+                }
+                finally
+                {
+                    foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+                    ExifToolSession.RetireForTests();
+                }
+
                 try
                 {
                     ExifToolSession.Run(["-execute"]);
@@ -192,46 +220,6 @@ internal static class ExifToolSessionChecks
                 ExifToolSession.LauncherForTests = null;
                 ExifToolSession.CommandTimeoutMilliseconds = 60_000;
                 ExifToolSession.RetireForTests();
-            }
-
-            var savedPerl5Opt = Environment.GetEnvironmentVariable("PERL5OPT");
-            var savedPerl5Lib = Environment.GetEnvironmentVariable("PERL5LIB");
-            var savedPerlLib = Environment.GetEnvironmentVariable("PERLLIB");
-            var savedPerlUnicode = Environment.GetEnvironmentVariable("PERL_UNICODE");
-            var brokenLib = Path.Combine(directory, "broken-perl-lib");
-            Directory.CreateDirectory(brokenLib);
-            File.WriteAllText(Path.Combine(brokenLib, "strict.pm"), "die 'poisoned PERL5LIB'; 1;\n");
-            try
-            {
-                ExifToolSession.RetireForTests();
-                Environment.SetEnvironmentVariable("PERL5OPT", "-MNonExistentRawLabPerlModule");
-                Environment.SetEnvironmentVariable("PERL5LIB", brokenLib);
-                var samplePng = Path.Combine(directory, "perl-env-probe.png");
-                File.WriteAllBytes(samplePng, Convert.FromBase64String(
-                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"));
-                var info = PhotoInfoReader.Read(samplePng);
-                Check(info is { DisplayWidth: 1, DisplayHeight: 1 },
-                    "Metadata is still read when PERL5OPT and PERL5LIB in the parent environment are broken");
-                Check(Environment.GetEnvironmentVariable("PERL5OPT") == "-MNonExistentRawLabPerlModule" &&
-                      Environment.GetEnvironmentVariable("PERL5LIB") == brokenLib,
-                    "Parent process PERL5OPT and PERL5LIB remain untouched");
-
-                foreach (var (name, value) in new[] { ("PERLLIB", brokenLib), ("PERL_UNICODE", "SDA") })
-                {
-                    ExifToolSession.RetireForTests();
-                    Environment.SetEnvironmentVariable(name, value);
-                    Check(PhotoInfoReader.Read(samplePng) is { DisplayWidth: 1, DisplayHeight: 1 },
-                        $"Metadata is still read when {name} in the parent environment is broken");
-                    Environment.SetEnvironmentVariable(name, null);
-                }
-            }
-            finally
-            {
-                ExifToolSession.RetireForTests();
-                Environment.SetEnvironmentVariable("PERL5OPT", savedPerl5Opt);
-                Environment.SetEnvironmentVariable("PERL5LIB", savedPerl5Lib);
-                Environment.SetEnvironmentVariable("PERLLIB", savedPerlLib);
-                Environment.SetEnvironmentVariable("PERL_UNICODE", savedPerlUnicode);
             }
         }
         finally
