@@ -6,6 +6,7 @@ struct IOSSubjectMaskInput {
     let selecting: Bool
     let available: Bool
     let failure: SubjectMaskFailure?
+    var selectsOnlyObjects = false
     let select: () -> Void
     let cancel: () -> Void
 }
@@ -18,10 +19,12 @@ struct IOSSubjectMaskButton: View {
             Label(L10n.text("选择主体"), systemImage: "person.and.background.dotted")
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
-                .frame(minHeight: 36)
+                .frame(minWidth: 44, minHeight: 36)
         }
         .buttonStyle(.bordered)
         .tint(.yellow)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
         .disabled(!input.available)
         .accessibilityIdentifier("localMask.selectSubject")
     }
@@ -30,6 +33,13 @@ struct IOSSubjectMaskButton: View {
 /// 识别中显示进度和取消，失败时说明原因；其余时候不占位置。
 struct IOSSubjectMaskStatus: View {
     let input: IOSSubjectMaskInput
+
+    private func message(for failure: SubjectMaskFailure) -> String {
+        if failure == .outdated, input.selectsOnlyObjects {
+            return ObjectSelectState.Notice.photoChanged.text
+        }
+        return failure.message(unsupportedDevice: L10n.text("此设备不支持选择主体。"))
+    }
 
     var body: some View {
         if input.selecting {
@@ -45,7 +55,7 @@ struct IOSSubjectMaskStatus: View {
             }
             .padding(.horizontal, 12)
         } else if let failure = input.failure {
-            Text(failure.message(unsupportedDevice: L10n.text("此设备不支持选择主体。")))
+            Text(message(for: failure))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

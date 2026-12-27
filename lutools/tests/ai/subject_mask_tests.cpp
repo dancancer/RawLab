@@ -1,6 +1,7 @@
 #include "tests/test_harness.h"
 
 #include "backends/ai/linux/linux_ai_device.h"
+#include "base/gpu_memory_budget.h"
 #include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/subject_mask_detector.h"
 #include "sony2fuji/ffi/sony2fuji_subject_mask.h"
@@ -264,6 +265,18 @@ void testStepsDownWhenMemoryRunsOut() {
     };
     const auto drained = detect(requestFor(picture, Level::Balanced), draining.runtime());
     CHECK(drained.outcome == Outcome::Ok && drained.level == Level::Fast, "stops early and uses the next level");
+
+    // “选择物体”的常驻模型占着显存：先请它让出来，再决定降不降档。
+    FakeHardware crowded;
+    crowded.available = 3000 * kMiB;
+    const uint64_t token = registerGpuMemoryYieldCallback([&crowded] {
+        crowded.available = 16000 * kMiB;
+        return true;
+    });
+    const auto freed = detect(requestFor(picture, Level::Fine), crowded.runtime());
+    unregisterGpuMemoryYieldCallback(token);
+    CHECK(freed.outcome == Outcome::Ok && freed.level == Level::Fine && crowded.sizes == std::vector<int>{1024},
+          "asks for the memory of an idle model before it steps down");
 
     FakeHardware hopeless;
     hopeless.run = [](int, const auto&, const auto&) {

@@ -5,6 +5,7 @@
 #include "backends/ai/object/object_networks.h"
 #include "backends/ai/onnx_graph.h"
 #include "backends/ai/subject/subject_mask_network.h"
+#include "base/gpu_memory_budget.h"
 
 #include <onnxruntime_cxx_api.h>
 
@@ -169,6 +170,7 @@ const std::vector<std::unique_ptr<NodeType>>& nodeTypes() {
         const Shape packed{1, 4, kTile, kTile};
         all->push_back(std::make_unique<NodeType>("Denoise", std::vector<Port>{{"packed_raw", packed}, {"k", {1}}, {"b", {1}}}, std::vector<Port>{{"denoised_packed", packed}}));
         all->push_back(std::make_unique<NodeType>("Subject", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"mask", {1, 1, kSubject, kSubject}}}));
+        all->push_back(std::make_unique<NodeType>("Edge", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"mask", {1, 1, kSubject, kSubject}}}));
         all->push_back(std::make_unique<NodeType>("Wrong", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"other", {1, 1, kSubject, kSubject}}}));
         all->push_back(std::make_unique<NodeType>("Encoder", std::vector<Port>{{"image", {1, 3, object::kNetworkSize, object::kNetworkSize}}}, features));
         all->push_back(std::make_unique<NodeType>("Decoder", question, std::vector<Port>{
@@ -250,6 +252,10 @@ struct Jobs {
         ObjectAnswer answer;
         return networks.decode(models.path("Decoder"), features, object::Question{}, stop, answer);
     }
+    // “选择物体”修边缘的网络，用完留着。
+    SubjectRun edge(const ObjectNetworks& networks, const std::function<bool()>& stop = kNever) const {
+        return networks.runFineModel(models.path("Edge"), kSubject, [](float* input) { std::fill_n(input, 3 * kSubject * kSubject, 0.5f); }, stop);
+    }
     OnnxGraph graph() const { return OnnxGraph(models.path("Subject"), GraphKind::SubjectMask, kSubject, Backend::LinuxGpu); }
 };
 
@@ -293,6 +299,77 @@ void testNothingOverlaps(const Jobs& jobs) {
     CHECK(failures == 0, "A job failed or gave a wrong result beside the others");
     CHECK(card().count("Denoise", "run") == 48 && card().count("Subject", "run") > 0 && card().count("Decoder", "run") > 1, "A job never ran");
     CHECK(balanced("Denoise") && balanced("Subject") && balanced("Encoder") && balanced("Decoder"), "A network was never destroyed");
+}
+
+// 留着的网络：用的时候排队，被要显存、空闲、关掉工具、叫停的时候也一次都不能撞上。
+void testKeptNetworkTakesTurns(const Jobs& jobs) {
+    card().reset("WebGPU");
+    std::atomic<bool> done{false};
+    std::atomic<int> failures{0}, freed{0}, stopped{0};
+    std::thread tool([&] {
+        for (int round = 0; !done; ++round) {
+            const ObjectNetworks networks = objectNetworks({});
+            for (int i = 0; i < 6; ++i) {
+                const auto end = Clock::now() + milliseconds((round * 7 + i * 5) % 40);
+                const bool stops = i % 3 == 1;
+                const SubjectRun run = jobs.edge(networks, [&] { return stops && Clock::now() >= end; });
+                if (run.status == SubjectRunStatus::Stopped && stops) ++stopped;
+                else if (run.status != SubjectRunStatus::Ok || run.mask[0] != 0.25f) ++failures;
+                if (i == 3) networks.releaseFineModel();
+                if (i == 5 || i == 2) freed += std::async(std::launch::async, [] { return requestGpuMemoryYield(); }).get();
+            }
+        }
+    });
+    std::thread asking([&] {  // 多半赶上它正在装或者正在跑
+        while (!done) {
+            freed += requestGpuMemoryYield();
+            std::this_thread::sleep_for(milliseconds(90));
+        }
+    });
+    std::thread subject([&] { while (!done) if (jobs.subject().status != SubjectRunStatus::Ok) ++failures; });
+    for (int i = 0; i < 3; ++i) (void)jobs.denoise([](size_t, size_t) { return true; });
+    done = true;
+    for (std::thread* thread : {&tool, &asking, &subject}) thread->join();
+    CHECK(card().overlaps() == 0, "The kept network used the shared WebGPU context beside another one");
+    CHECK(failures == 0, "A job failed or gave a wrong result beside the kept network");
+    CHECK(card().count("Edge", "run") > 0 && freed > 0 && stopped > 0, "The kept network was never used, given back or stopped");
+    std::cout << "The edge network ran " << card().count("Edge", "run") << " times, was given back " << freed << " and stopped " << stopped << " times\n";
+    CHECK(balanced("Edge"), "A kept network was never destroyed");
+}
+
+// 来要显存的不等显卡，网络在别人用完之后才销毁。叫停过的网络接着用，不再装；也不再问以前那一次要不要停。
+void testKeptNetworkIsStoppedAndGivenBack(const Jobs& jobs) {
+    card().reset("WebGPU");
+    const ObjectNetworks networks = objectNetworks({});
+    std::atomic<int> askedFirst{0};
+    CHECK(jobs.edge(networks, [&] { ++askedFirst; return false; }).status == SubjectRunStatus::Ok, "The edge network failed");
+    const int askedBefore = askedFirst;
+
+    card().hold("Edge", "run");
+    std::atomic<bool> stop{false};
+    auto running = std::async(std::launch::async, [&] { return jobs.edge(networks, [&] { return stop.load(); }); });
+    REQUIRE(card().waitFor("Edge", "run", 2), "The edge network did not run again");
+    stop = true;
+    std::this_thread::sleep_for(milliseconds(150));  // 这时已经叫停了
+    card().release();
+    CHECK(running.get().status == SubjectRunStatus::Stopped, "A stopped run gave a result");
+    CHECK(jobs.edge(networks).status == SubjectRunStatus::Ok && card().count("Edge", "create") == 1, "A stopped network was not used again");
+
+    card().hold("Subject", "run");
+    auto holder = std::async(std::launch::async, [&] { return jobs.subject(); });
+    REQUIRE(card().waitFor("Subject", "run"), "The selection did not start");
+    const auto waiting = Clock::now();
+    CHECK(jobs.edge(networks, [&] { return since(waiting) > 100; }).status == SubjectRunStatus::Stopped, "A waiting run did not stop");
+    CHECK(askedFirst == askedBefore, "The kept network still asks the call that loaded it");
+    auto asking = std::async(std::launch::async, [] { return requestGpuMemoryYield(); });
+    const bool atOnce = asking.wait_for(milliseconds(500)) == std::future_status::ready;
+    CHECK(atOnce, "Asking for memory waited for the running network");
+    CHECK(card().count("Edge", "destroy") == 0, "The kept network was destroyed while another one was running");
+    card().release();
+    CHECK(asking.get() && holder.get().status == SubjectRunStatus::Ok, "The kept network was not given back");
+    CHECK(jobs.edge(networks).status == SubjectRunStatus::Ok && card().count("Edge", "create") == 2 && card().count("Edge", "destroy") == 1,
+          "The network was not gone before it was loaded again");
+    CHECK(card().overlaps() == 0, "Giving the network back let two networks use the context at the same time");
 }
 
 // 每一步最多让前面的一块先走，不用等整张降完。
@@ -361,6 +438,7 @@ void testCancelWhileWaiting(const Jobs& jobs) {
         ObjectFeatures features;
         return jobs.encode(objectNetworks({}), features, stop).status == SubjectRunStatus::Stopped;
     });
+    returnsQuickly("An edge network that is not loaded", [&](const std::function<bool()>& stop) { return jobs.edge(objectNetworks({}), stop).status == SubjectRunStatus::Stopped; });
     returnsQuickly("A denoise that has not begun", cancelledDenoise);
     card().release();
     CHECK(holder.get().status == SubjectRunStatus::Ok, "The job that had the card was disturbed");
@@ -505,6 +583,8 @@ int main() {
     try {
         const Jobs jobs;
         testNothingOverlaps(jobs);
+        testKeptNetworkTakesTurns(jobs);
+        testKeptNetworkIsStoppedAndGivenBack(jobs);
         testSelectionGoesBetweenTiles(jobs);
         testCancelWhileWaiting(jobs);
         testDestroyDoesNotWait(jobs);

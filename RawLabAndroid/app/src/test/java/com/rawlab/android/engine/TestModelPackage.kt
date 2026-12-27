@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 internal class TestModelReply(
     val sent: ByteArray, val status: Int = 200, val length: Int? = sent.size, val range: String? = null,
     val stall: Boolean = false, val rest: ByteArray = ByteArray(0), val everyMs: Long = 0, val keepOpen: Boolean = false,
+    val chunks: Int = 10,
 )
 
 /** 只认一个地址的本机服务器。[reply] 收到的是请求从第几个字节开始，没有要求时为 null；它返回 null 时不回答就断开。 */
@@ -29,6 +30,8 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
     })
 
     private val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+    private val idleLock = Object()
+    private var inFlight = 0
     val started = CountDownLatch(1)
     private val resumed = CountDownLatch(1)
     /** [TestModelReply.keepOpen] 的连接被客户端断开了。 */
@@ -42,15 +45,32 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
             runCatching {
                 while (true) {
                     val client = socket.accept()
+                    synchronized(idleLock) { inFlight++ }
                     // 停住的那一次还占着连接时，也要能回答下一次。
-                    thread(isDaemon = true) { runCatching { client.use(::answer) } }  // 客户端可能中途断开
+                    thread(isDaemon = true) {
+                        var handled = false
+                        fun markHandled() {
+                            if (handled) return
+                            handled = true
+                            synchronized(idleLock) {
+                                inFlight--
+                                if (inFlight == 0) idleLock.notifyAll()
+                            }
+                        }
+                        try {
+                            runCatching { client.use { answer(it, ::markHandled) } }  // 客户端可能中途断开
+                        } finally {
+                            markHandled()
+                        }
+                    }
                 }
             }
         }
     }
 
-    private fun answer(client: Socket) {
-        val request = client.getInputStream().bufferedReader().let { input -> generateSequence { input.readLine().ifEmpty { null } }.toList() }
+    private fun answer(client: Socket, onHandled: () -> Unit) {
+        val request = client.getInputStream().bufferedReader().let { input -> generateSequence { input.readLine()?.ifEmpty { null } }.toList() }
+        if (request.isEmpty() || request.first() == IDLE_PROBE) return
         val from = request.firstOrNull { it.startsWith("Range: bytes=") }?.substringAfter('=')?.removeSuffix("-")?.toInt()
         requests += from
         val reply = reply(from) ?: return
@@ -60,10 +80,22 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
         reply.length?.let { output.write("Content-Length: $it\r\n".toByteArray()) }
         reply.range?.let { output.write("Content-Range: $it\r\n".toByteArray()) }
         output.write("\r\n".toByteArray())
-        if (reply.everyMs == 0L) output.write(reply.sent)
-        else reply.sent.asList().chunked(reply.sent.size / 10 + 1).forEach { output.write(it.toByteArray()); Thread.sleep(reply.everyMs) }
+        if (reply.everyMs == 0L) {
+            output.write(reply.sent)
+        } else {
+            val step = (reply.sent.size / reply.chunks.coerceAtLeast(1) + 1).coerceAtLeast(1)
+            var offset = 0
+            while (offset < reply.sent.size) {
+                val count = minOf(step, reply.sent.size - offset)
+                output.write(reply.sent, offset, count)
+                output.flush()
+                offset += count
+                if (offset < reply.sent.size) Thread.sleep(reply.everyMs)
+            }
+        }
         output.flush()
         started.countDown()
+        onHandled()
         if (reply.stall) {
             resumed.await()
             output.write(reply.rest)
@@ -71,8 +103,34 @@ internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply
         if (reply.keepOpen && client.getInputStream().read() < 0) hungUp.countDown()
     }
 
+    /** 等到之前发出、包括已经取消的请求都走完 [reply] 并写完首段内容。 */
+    fun awaitIdle(timeoutMs: Long = 10_000): Boolean {
+        // 先送一个探针连接穿过 accept 队列：探针被接受时，前面所有客户端连接都已经记入 inFlight。
+        Socket(InetAddress.getByName("127.0.0.1"), socket.localPort).use { probe ->
+            probe.soTimeout = timeoutMs.toInt()
+            probe.getOutputStream().apply {
+                write("$IDLE_PROBE\r\n\r\n".toByteArray())
+                flush()
+            }
+            probe.getInputStream().read()
+        }
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        synchronized(idleLock) {
+            while (inFlight > 0) {
+                val remainingMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                if (remainingMs <= 0) return false
+                idleLock.wait(remainingMs)
+            }
+            return true
+        }
+    }
+
     fun resume() = resumed.countDown()
     override fun close() { resume(); socket.close() }
+
+    private companion object {
+        const val IDLE_PROBE = "IDLE-PROBE"
+    }
 }
 
 internal class TestModelArchive(val files: Map<String, ByteArray>, extra: Map<String, ByteArray> = emptyMap()) {

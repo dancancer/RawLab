@@ -228,6 +228,7 @@ extension ContentView {
     var previewSection: some View {
         let loading = editorLoadingPresentation
         let activityBannerKey = (loading.showsTopBannerImmediately || delayedActivityBannerVisible) ? loading.topBannerMessageKey : nil
+        let showsObjectPanTip = viewModel.hasImage && !photoViewing.previewOnly && localMasksSelected && !workingSettings.isHDREditing && coordinator.objectSelect.showsPanTip
         return GeometryReader { geometry in
             ZStack {
                 Color(white: 0.12)
@@ -297,106 +298,114 @@ extension ContentView {
                     }
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                if viewModel.hasImage && !photoViewing.previewOnly && coordinator.histogramExpanded {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        FloatingHistogram(histogram: currentHistogram,
-                                          showingBefore: isReferenceComparisonActive ? false : showingBefore,
-                                          availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
-                                          hdr: ((isReferenceComparisonActive ? false : showingBefore) ? viewModel.hdrReference : viewModel.hdrPresentation)?.statistics,
-                                          headroom: hdrDisplay.headroom,
-                                          luminanceCursor: inspectionLuminanceCursor,
-                                          sourceLabelOverride: isReferenceComparisonActive ? L10n.text("当前编辑") : nil,
-                                          identifierPrefix: "editor.histogram")
-                        if isReferenceComparisonActive {
-                            FloatingHistogram(histogram: viewModel.referenceHistogram,
-                                              showingBefore: true,
-                                              availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
-                                              hdr: viewModel.referenceHDRPresentation?.statistics,
-                                              headroom: hdrDisplay.headroom,
-                                              luminanceCursor: inspectionReferenceLuminanceCursor,
-                                              sourceLabelOverride: viewModel.referenceDisplayTitle,
-                                              identifierPrefix: "editor.histogram.reference")
+            .modifier(IOSTopCanvasOverlayLayout(
+                topCenter: {
+                    VStack(spacing: 8) {
+                        if loading.showsTopProgressLine && (!loading.delaysTopProgressLine || delayedActivityBannerVisible) {
+                            previewProgressLine
+                        } else if showsObjectPanTip {
+                            Color.clear.frame(height: 2).allowsHitTesting(false)
                         }
-                    }
-                    .frame(maxWidth: min(180, geometry.size.width * 0.48), alignment: .trailing)
-                    .padding(12)
-                    .padding(.top, 44)
-                    .opacity(rulerFocusOpacity)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                photoInfoOverlay(maxWidth: min(
-                    360,
-                    min(
-                        geometry.size.width * 0.38,
-                        max(80, geometry.size.width - min(180, geometry.size.width * 0.48) - 56)
-                    )
-                ), showsButton: false)
-                .padding(.top, 44)
-                .opacity(photoViewing.previewOnly ? 0 : rulerFocusOpacity)
-                .allowsHitTesting(!photoViewing.previewOnly)
-                .accessibilityHidden(photoViewing.previewOnly)
-            }
-            .overlay(alignment: .top) {
-                VStack(spacing: 8) {
-                    if loading.showsTopProgressLine && (!loading.delaysTopProgressLine || delayedActivityBannerVisible) {
-                        previewProgressLine
-                    }
-                    if viewModel.hasImage && !photoViewing.previewOnly && !workingSettings.isHDREditing && !viewModel.isLookAvailable(for: workingSettings) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.yellow)
-                                .font(.caption)
-                            Text(L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"))
-                                .font(.caption)
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                            Button(action: switchToNeutralLook) {
-                                Text(L10n.text("改用中性外观"))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.yellow, in: Capsule())
+                        if viewModel.hasImage && !photoViewing.previewOnly && !workingSettings.isHDREditing && !viewModel.isLookAvailable(for: workingSettings) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.yellow)
+                                    .font(.caption)
+                                Text(L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"))
+                                    .font(.caption)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                Button(action: switchToNeutralLook) {
+                                    Text(L10n.text("改用中性外观"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.yellow, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .frame(minHeight: 44)
+                                .disabled(editorBusy || isEditorDraftActive)
+                                .accessibilityIdentifier("editor.lookDegradation.switchNeutral")
                             }
-                            .buttonStyle(.plain)
-                            .frame(minHeight: 44)
-                            .disabled(editorBusy || isEditorDraftActive)
-                            .accessibilityIdentifier("editor.lookDegradation.switchNeutral")
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(Color.yellow.opacity(0.45), lineWidth: 1)
+                            }
+                            .padding(.horizontal, 12)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("editor.lookDegradation.banner")
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14)
-                                .strokeBorder(Color.yellow.opacity(0.45), lineWidth: 1)
+                        if viewModel.isExportingHDR && !photoViewing.previewOnly {
+                            hdrExportProgressBanner
+                        } else if isSaving && !photoViewing.previewOnly {
+                            exportSavingBanner
+                        } else if let bannerKey = activityBannerKey, !photoViewing.previewOnly {
+                            editorActivityBanner(titleKey: bannerKey)
                         }
-                        .padding(.horizontal, 12)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("editor.lookDegradation.banner")
-                    }
-                    if viewModel.isExportingHDR && !photoViewing.previewOnly {
-                        hdrExportProgressBanner
-                    } else if isSaving && !photoViewing.previewOnly {
-                        exportSavingBanner
-                    } else if let bannerKey = activityBannerKey, !photoViewing.previewOnly {
-                        editorActivityBanner(titleKey: bannerKey)
-                    }
-                    if viewModel.previewFailed && !photoViewing.previewOnly {
-                        Button { viewModel.retryPreview(settings: draftPreviewSettings) } label: {
-                            Label(L10n.text("预览未更新") + " · " + L10n.text("重试"), systemImage: "arrow.clockwise")
-                                .font(.caption).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
-                        }
-                        .background(.regularMaterial, in: Capsule())
-                        .accessibilityIdentifier("editor.preview.retry")
-                    } else if case .failed = viewModel.editSaveState, !photoViewing.previewOnly {
-                        editSaveStatus
-                            .padding(.horizontal, 12).padding(.vertical, 4)
+                        if viewModel.previewFailed && !photoViewing.previewOnly {
+                            Button { viewModel.retryPreview(settings: draftPreviewSettings) } label: {
+                                Label(L10n.text("预览未更新") + " · " + L10n.text("重试"), systemImage: "arrow.clockwise")
+                                    .font(.caption).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
+                            }
                             .background(.regularMaterial, in: Capsule())
+                            .accessibilityIdentifier("editor.preview.retry")
+                        } else if case .failed = viewModel.editSaveState, !photoViewing.previewOnly {
+                            editSaveStatus
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                        if showsObjectPanTip {
+                            IOSObjectSelectPanTip(tool: coordinator.objectSelect)
+                                .padding(.horizontal, 12)
+                        }
+                    }
+                },
+                topLeading: { topInset in
+                    photoInfoOverlay(maxWidth: min(
+                        360,
+                        min(
+                            geometry.size.width * 0.38,
+                            max(80, geometry.size.width - min(180, geometry.size.width * 0.48) - 56)
+                        )
+                    ), showsButton: false)
+                    .padding(.top, topInset)
+                    .opacity(photoViewing.previewOnly ? 0 : rulerFocusOpacity)
+                    .allowsHitTesting(!photoViewing.previewOnly)
+                    .accessibilityHidden(photoViewing.previewOnly)
+                },
+                topTrailing: { topInset in
+                    if viewModel.hasImage && !photoViewing.previewOnly && coordinator.histogramExpanded {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            FloatingHistogram(histogram: currentHistogram,
+                                              showingBefore: isReferenceComparisonActive ? false : showingBefore,
+                                              availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
+                                              hdr: ((isReferenceComparisonActive ? false : showingBefore) ? viewModel.hdrReference : viewModel.hdrPresentation)?.statistics,
+                                              headroom: hdrDisplay.headroom,
+                                              luminanceCursor: inspectionLuminanceCursor,
+                                              sourceLabelOverride: isReferenceComparisonActive ? L10n.text("当前编辑") : nil,
+                                              identifierPrefix: "editor.histogram")
+                            if isReferenceComparisonActive {
+                                FloatingHistogram(histogram: viewModel.referenceHistogram,
+                                                  showingBefore: true,
+                                                  availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
+                                                  hdr: viewModel.referenceHDRPresentation?.statistics,
+                                                  headroom: hdrDisplay.headroom,
+                                                  luminanceCursor: inspectionReferenceLuminanceCursor,
+                                                  sourceLabelOverride: viewModel.referenceDisplayTitle,
+                                                  identifierPrefix: "editor.histogram.reference")
+                            }
+                        }
+                        .frame(maxWidth: min(180, geometry.size.width * 0.48), alignment: .trailing)
+                        .padding(12)
+                        .padding(.top, topInset)
+                        .opacity(rulerFocusOpacity)
                     }
                 }
-            }
+            ))
             .overlay(alignment: .bottomLeading) {
                 iosInspectionHUD
                     .padding(12)
@@ -491,7 +500,7 @@ extension ContentView {
                                   coordinator.inspection.liveOutputPoint = pt
                               }
                           },
-                          localMaskOverlayImage: (localMasksSelected && coordinator.maskOverlayVisible && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
+                          localMaskOverlayImage: (localMasksSelected && (coordinator.maskOverlayVisible || coordinator.objectSelect.state.isOpen) && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
                           maskToolInput: maskToolInput,
                           maskRenderState: maskRenderState,
                           referenceLabel: refComparing ? viewModel.referenceDisplayTitle : nil,
@@ -1009,24 +1018,6 @@ extension ContentView {
         case .captureSharpening: return settings.captureSharpening.enabled ? (settings.captureSharpening.radiusMode == .auto ? L10n.text("自动") : String(format: "%.2f px", locale: L10n.locale, settings.captureSharpening.radius)) : L10n.text("停用")
         default: return resetModified(.tool(tool)) ? L10n.text("已调整") : ""
         }
-    }
-}
-
-struct EditorCompactActionStyle: ButtonStyle {
-    var selected = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .frame(minWidth: 44, minHeight: 32)
-            .foregroundStyle(selected ? Color.yellow : Color.secondary)
-            .background(selected ? Color.yellow.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.yellow.opacity(0.5) : Color.secondary.opacity(0.35)) }
-            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
     }
 }
 

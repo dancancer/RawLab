@@ -230,6 +230,7 @@ struct D3D11PhotoRenderer::Impl {
     GpuMemoryBudget budget = defaultD3D11MemoryBudget(kPhotoTileBytes);
     GpuExecutionPlan lastPlan{};
     bool lastPlanValid = false;
+    bool fitsWithoutOthers = false;  // 计划放不下，但本进程别的部分让出显存就放得下
     uint32_t deviceOomTierMask = 0;
     GpuMemoryLedger* ledger = nullptr;
     ComPtr<IDXGIAdapter1> budgetAdapter;

@@ -6958,6 +6958,18 @@
       "source": "点已经够多了。先按「完成」，再用画笔修改。",
       "types": []
     },
+    "object_pan_tip": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "放大后想移动照片：用两根手指拖动。",
+      "types": []
+    },
+    "object_pan_tip_never": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "不再提醒",
+      "types": []
+    },
     "object_select": {
       "file": "editor_strings.xml",
       "formats": [],

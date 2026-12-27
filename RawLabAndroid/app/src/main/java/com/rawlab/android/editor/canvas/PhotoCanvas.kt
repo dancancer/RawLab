@@ -75,7 +75,6 @@ import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.inspection.InspectionSessionState
-import com.rawlab.android.editor.objectmask.ObjectSelectGestureSession
 import com.rawlab.android.editor.render.PreviewDetailOverlay
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.HDRBitmapAdapter
@@ -886,7 +885,7 @@ internal fun PhotoCanvas(
 }
 
 @Composable
-private fun PhotoInfoOverlay(info: PhotoInfo?, mode: Int, onInfoClick: () -> Unit, availableHeight: Dp, endInset: Dp, showsButton: Boolean = true) {
+internal fun PhotoInfoOverlay(info: PhotoInfo?, mode: Int, onInfoClick: () -> Unit, availableHeight: Dp, endInset: Dp, showsButton: Boolean = true, tagged: Boolean = true) {
     val modeDescription = when (mode) {
         1 -> stringResource(R.string.info_file)
         2 -> stringResource(R.string.info_capture)
@@ -906,7 +905,7 @@ private fun PhotoInfoOverlay(info: PhotoInfo?, mode: Int, onInfoClick: () -> Uni
             Modifier.heightIn(max = availableHeight).padding(start = if (showsButton) 60.dp else 8.dp, top = 12.dp, end = endInset).widthIn(max = 360.dp)
                 .background(Color.Black.copy(alpha = .72f))
                 .padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag("photo-info-panel"),
+                .then(if (tagged) Modifier.testTag("photo-info-panel") else Modifier),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (mode == 1) {
@@ -1157,8 +1156,8 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 }
                 if (fingers == 0 && maskSession != null && !transformed) {
                     val releasePos = event.changes.firstOrNull { it.id == down.id }?.position ?: down.position
-                    // 系统收回的触摸（手掌、系统手势、界面重建）补发的抬起已标成用过，不能当成一个点或一个框。
-                    if (maskSession is ObjectSelectGestureSession && event.changes.any { it.isConsumed }) maskSession.cancelOnMultiTouchOrAbort()
+                    // 系统收回的触摸（来电、切换应用、手掌、系统手势、界面重建）补发的抬起已标成用过，必须取消而不是落笔。
+                    if (event.changes.any { it.isConsumed }) maskSession.cancelOnMultiTouchOrAbort()
                     else maskSession.onUp(releasePos - maskResultOrigin, dragging)
                     maskSession = null
                 }

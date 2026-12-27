@@ -128,9 +128,16 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         editor.openTool("localMasks", in: "local")
 
         let subject = app.buttons["localMask.selectSubject"]
+        let object = app.buttons["localMask.selectObject"]
         XCTAssertTrue(subject.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(object.exists, app.debugDescription)
         XCTAssertEqual(subject.label, "选择主体")
+        XCTAssertEqual(object.label, "选择物体")
         #if targetEnvironment(simulator)
+        XCTAssertFalse(object.isEnabled, app.debugDescription)
+        let objectNotice = app.staticTexts["localMask.selectObject.notice"]
+        XCTAssertTrue(objectNotice.exists, app.debugDescription)
+        XCTAssertEqual(objectNotice.label, "此设备不支持选择物体。")
         subject.tap()
         let notice = app.staticTexts["localMask.selectSubject.notice"]
         XCTAssertTrue(notice.waitForExistence(timeout: 30), app.debugDescription)
@@ -142,7 +149,7 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         app.buttons["线性渐变"].firstMatch.tap()
         let layerSwitch = app.buttons["localMask.layer.enabled.0"], eye = app.buttons["mask.overlay.toggle"]
         XCTAssertTrue(layerSwitch.waitForExistence(timeout: 10), app.debugDescription)
-        for control in [subject, layerSwitch, eye, app.buttons["localMask.layer.0"], app.buttons["localMask.component.0"],
+        for control in [subject, object, layerSwitch, eye, app.buttons["localMask.layer.0"], app.buttons["localMask.component.0"],
                         app.buttons["localMask.component.enabled"], app.buttons["localMask.layer.delete"]] {
             XCTAssertGreaterThanOrEqual(control.frame.height.rounded(), 44, control.identifier)
             XCTAssertGreaterThanOrEqual(control.frame.width.rounded(), 44, control.identifier)

@@ -15,13 +15,30 @@ extension EditorCoordinator {
     }
 
     func undoEditorDraft() {
+        if objectSelect.state.canStepBack {
+            stepBackObjectSelect()
+            return
+        }
+        let previousLayerIDs = Set(workingSettings.localMaskSettings.layers.map(\.id))
         workspaceDraft?.undo()
+        selectRestoredMaskLayerIfNeeded(previousLayerIDs: previousLayerIDs)
         restoreDraftControls()
     }
 
     func redoEditorDraft() {
+        let previousLayerIDs = Set(workingSettings.localMaskSettings.layers.map(\.id))
         workspaceDraft?.redo()
+        selectRestoredMaskLayerIfNeeded(previousLayerIDs: previousLayerIDs)
         restoreDraftControls()
+    }
+
+    /// C13：仅在撤销或重做带回某个蒙版图层时主动选中该图层，外部/代理编辑不改当前选中图层。
+    func selectRestoredMaskLayerIfNeeded(previousLayerIDs: Set<String>, in candidate: RawSettings? = nil) {
+        let layers = (candidate ?? workingSettings).localMaskSettings.layers
+        if let restored = layers.last(where: { !previousLayerIDs.contains($0.id) }) {
+            selectedMaskLayerID = restored.id
+            selectedMaskComponentID = restored.components.first?.id
+        }
     }
 
     /// 放弃一次没做完的画布操作。双指缩放常先落下一指画出半笔，撤掉后撤销和重做记录要和落指前完全一样。
@@ -423,6 +440,7 @@ extension EditorCoordinator {
 
     func resetForNewSource() {
         clearExportSizeEstimate()
+        leaveObjectSelect()
         workspaceDraft = nil
         toolWorkspaceOpen = false
         workspaceDraftID = UUID()
@@ -615,8 +633,11 @@ extension EditorCoordinator {
         }
         if phase == .background {
             cancelSubjectMask()
+            suspendObjectSelectForBackground()
             batchExportHandle?.cancel(forBackground: true)
             backend?.cancelHDRExport()
+        } else if phase == .active {
+            resumeObjectSelectFromBackground()
         }
         if phase != .active {
             collectionBatchHandoff.cancelAutomaticStart()

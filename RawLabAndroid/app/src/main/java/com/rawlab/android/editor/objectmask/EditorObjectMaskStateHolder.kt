@@ -1,5 +1,6 @@
 package com.rawlab.android.editor.objectmask
 
+import android.content.Context
 import android.util.Log
 import com.rawlab.android.R
 import com.rawlab.android.editor.AdjustmentGroup
@@ -33,6 +34,7 @@ import kotlinx.coroutines.withContext
 
 private const val OBJECT_HOLDER_TAG = "RawLabObjectMask"
 private const val SLOW_HINT_DELAY_MS = 200L
+private const val PAN_TIP_HIDDEN_KEY = "rawlab.objectPanTipHidden"
 
 private val EditorState.maskToolOpen: Boolean
     get() = draft?.group == AdjustmentGroup.LOCAL_MASKS && !edits.isHDREditing
@@ -55,6 +57,7 @@ internal class EditorObjectMaskStateHolder(
 ) {
     private val scope get() = session.scope
     private val dependencies get() = session.dependencies
+    private val preferences get() = session.storage.appContext.getSharedPreferences("editor", Context.MODE_PRIVATE)
 
     private val ruleState = ObjectSelectState()
     private val mutableState = MutableStateFlow(ObjectSelectUiState())
@@ -145,7 +148,14 @@ internal class EditorObjectMaskStateHolder(
         colorEyedropper.value = false
         closeSubjectBoxMode()
         val hasRoom = draft.value.localMasks.hasRoomForObjectMask
+        mutableState.update { it.copy(panTipOpen = !preferences.getBoolean(PAN_TIP_HIDDEN_KEY, false)) }
         changeState { it.open(photo, hasRoom = hasRoom) }
+    }
+
+    /** 关掉「怎样移动照片」的提示，下次打开工具时再出现；[forever] 时记在这台设备上，以后都不出现。 */
+    fun closePanTip(forever: Boolean) {
+        if (forever) preferences.edit().putBoolean(PAN_TIP_HIDDEN_KEY, true).apply()
+        mutableState.update { it.copy(panTipOpen = false) }
     }
 
     fun draw(box: ObjectBox) {
@@ -214,7 +224,10 @@ internal class EditorObjectMaskStateHolder(
     }
 
     fun onMemoryPressure(inForeground: Boolean) {
-        if (!ruleState.isOpen) return leave()
+        if (!ruleState.isOpen) {
+            changeState { it.releaseClosedSession() }
+            return
+        }
         // 每次退到后台都会收到这个信号。[onBackground] 已经停下并放掉模型，关掉工具只会丢掉步骤和按下的「完成」（C12）。
         if (!inForeground) return
         writeJob?.cancel()
@@ -318,10 +331,12 @@ internal class EditorObjectMaskStateHolder(
         activeSelectionRaster = nextSelection
         val ownedOverlay = ownsOverlay
         ownsOverlay = ruleState.isOpen
-        lastOverlayGeometry = session.state.value.visibleEdits.geometry
         updateSlowTimer()
         syncUiState()
-        if (prevSelection != nextSelection || ownedOverlay != ownsOverlay) onOverlayChanged()
+        if (prevSelection != nextSelection || ownedOverlay != ownsOverlay) {
+            lastOverlayGeometry = if (nextSelection != null) session.state.value.visibleEdits.geometry else null
+            onOverlayChanged()
+        }
         for (effect in effects) perform(effect)
     }
 

@@ -92,6 +92,7 @@ public struct ObjectSelectState: Equatable, Sendable {
     // MARK: 给界面看
 
     public var isOpen: Bool { tool != nil }
+    public var isOpening: Bool { session == .opening }
     public var prompt: ObjectPrompt { tool?.steps.last ?? ObjectPrompt() }
     public var selection: ObjectSelection? { tool?.shown?.selection }
     public var canStepBack: Bool { tool?.steps.isEmpty == false }

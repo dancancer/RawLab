@@ -1,5 +1,6 @@
 #include "tests/test_harness.h"
 
+#include "base/gpu_memory_budget.h"
 #include "domain/effects/raster_mask_codec.h"
 #include "ffi/object_mask_handle.h"
 #include "pipeline/sdr/masks/mask_gpu_queue.h"
@@ -883,6 +884,391 @@ void testCSession() {
     sony2fuji_object_session_close(session);
 }
 
+// 计数替身：核查常驻精细网络的装载次数、全部释放点、显存余量门槛、安卓行为与显存礼让。
+void testResidentFineModel() {
+    struct FakeFineGraph {
+        ai::FineNetworkKey key;
+        int* liveCount = nullptr;
+        FakeFineGraph(ai::FineNetworkKey k, int* live) : key(std::move(k)), liveCount(live) { ++(*liveCount); }
+        ~FakeFineGraph() { --(*liveCount); }
+    };
+
+    const auto defaultClassify = [](const std::string&) { return SubjectRunStatus::Failed; };
+
+    // 1. 直接验证 FineNetworkCache：以 (path, inputSize, device) 为唯一键；切换任一字段先释放旧实例再装载；
+    //    失败/礼让均立刻丢弃，被叫停的留着；运行中收到礼让则在跑完后立刻释放。
+    {
+        int loads = 0, runs = 0, live = 0, maxLive = 0;
+        auto cache = ai::FineNetworkCache<FakeFineGraph>::create();
+        const auto load = [&](const ai::FineNetworkKey& key) {
+            ++loads;
+            auto g = std::make_unique<FakeFineGraph>(key, &live);
+            maxLive = std::max(maxLive, live);
+            return g;
+        };
+        const auto okExec = [&](FakeFineGraph& g, const std::function<void(float*)>& fill, const std::function<bool()>&) {
+            ++runs;
+            const size_t pixels = size_t(g.key.inputSize) * g.key.inputSize;
+            std::vector<float> input(3u * pixels, 0.0f);
+            fill(input.data());
+            return ai::SubjectRun{SubjectRunStatus::Ok, std::vector<float>(pixels, 1.0f), {}};
+        };
+        const auto noopFill = [](float*) {};
+
+        const ai::FineNetworkKey k1{"/m/1024.onnx", 1024, "gpu-a"};
+        CHECK(cache->run(k1, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "first run loads");
+        CHECK(loads == 1 && runs == 1 && live == 1 && cache->loaded(), "fine network stays loaded after first run");
+        CHECK(cache->run(k1, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "second run reuses");
+        CHECK(loads == 1 && runs == 2 && live == 1, "same (path, size, device) key does not reload");
+
+        // 切换 path / inputSize / device 均先销毁旧实例再装新实例，绝不同时占两份显存。
+        const ai::FineNetworkKey kPath{"/m/1024-b.onnx", 1024, "gpu-a"};
+        CHECK(cache->run(kPath, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "path change reloads");
+        CHECK(loads == 2 && live == 1 && maxLive == 1, "path change replaces without holding two graphs");
+
+        const ai::FineNetworkKey kSize{"/m/1024-b.onnx", 768, "gpu-a"};
+        CHECK(cache->run(kSize, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "size change reloads");
+        CHECK(loads == 3 && live == 1 && maxLive == 1, "input size change replaces without holding two graphs");
+
+        const ai::FineNetworkKey kDev{"/m/1024-b.onnx", 768, "gpu-b"};
+        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "device change reloads");
+        CHECK(loads == 4 && live == 1 && maxLive == 1, "device change replaces without holding two graphs");
+
+        // 运行失败（如设备丢失/驱动重置）立刻丢弃，下次重新装载并恢复正常。
+        const auto failExec = [&](FakeFineGraph&, const std::function<void(float*)>&, const std::function<bool()>&) {
+            return ai::SubjectRun{SubjectRunStatus::Failed, {}, "device lost"};
+        };
+        CHECK(cache->run(kDev, noopFill, kNever, load, failExec, defaultClassify).status == SubjectRunStatus::Failed, "failure reported");
+        CHECK(live == 0 && !cache->loaded(), "failed run drops the cached network");
+        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 5 && live == 1,
+              "next run reloads cleanly after device loss");
+
+        // 中途取消（即使底层推理返回 Ok，只要 shouldStop 为真也必须报 Stopped）：结果不要，网络留着。
+        std::atomic<bool> cancel{false};
+        const auto cancelDuringExec = [&](FakeFineGraph& g, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
+            cancel = true;
+            CHECK(stop(), "cancel flag observed during execution");
+            return okExec(g, fill, stop);
+        };
+        CHECK(cache->run(kDev, noopFill, [&] { return cancel.load(); }, load, cancelDuringExec, defaultClassify).status == SubjectRunStatus::Stopped,
+              "cancelled run reports Stopped");
+        const auto stoppedExec = [](FakeFineGraph&, const std::function<void(float*)>&, const std::function<bool()>&) {
+            return ai::SubjectRun{SubjectRunStatus::Stopped, {}, "terminated"};
+        };
+        CHECK(cache->run(kDev, noopFill, kNever, load, stoppedExec, defaultClassify).status == SubjectRunStatus::Stopped, "stopped run reports Stopped");
+        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 5 && live == 1,
+              "a stopped run does not cost a reload");
+
+        // 空闲时收到外部显存礼让请求：立刻释放；运行中收到礼让：绝不中途销毁，跑完立刻释放。
+        CHECK(requestGpuMemoryYield() && live == 0 && !cache->loaded(), "idle yield releases the resident network");
+        CHECK(!requestGpuMemoryYield(), "second yield is a no-op when already empty");
+        CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok && loads == 6 && live == 1,
+              "reloads after yield");
+
+        const auto yieldWhileBusy = [&](FakeFineGraph& g, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
+            CHECK(!requestGpuMemoryYield(), "yield during active run does not destroy in-flight graph");
+            CHECK(live == 1, "graph stays alive while running");
+            return okExec(g, fill, stop);
+        };
+        CHECK(cache->run(kDev, noopFill, kNever, load, yieldWhileBusy, defaultClassify).status == SubjectRunStatus::Ok, "in-flight run finishes");
+        CHECK(live == 0 && !cache->loaded(), "graph is dropped as soon as in-flight run finishes after yield");
+
+        const int loadsBefore = loads;
+        for (int i = 0; i < 2; ++i) CHECK(cache->run(kDev, noopFill, kNever, load, okExec, defaultClassify).status == SubjectRunStatus::Ok, "runs after the yield");
+        CHECK(loads == loadsBefore + 1 && live == 1, "a yield during a run counts for that run only");
+
+        // ONNX Runtime 的失败以异常出来，同样不能再用。
+        const auto throwExec = [](FakeFineGraph&, const std::function<void(float*)>&, const std::function<bool()>&) -> ai::SubjectRun {
+            throw std::runtime_error("device removed");
+        };
+        CHECK(cache->run(kDev, noopFill, kNever, load, throwExec, defaultClassify).status == SubjectRunStatus::Failed && live == 0 && !cache->loaded(),
+              "a run that throws drops the cached network");
+    }
+
+    // 2. 通过 Session 端到端验证：装入次数、全部释放点、显存门槛（峰值 + 编码器 + 1 GiB）、Linux 核显（无数值）与安卓。
+    const TestPicture picture = scene();
+    const Prompt click{std::nullopt, {red(picture)}};
+    const Prompt clickHair{std::nullopt, {red(picture), hair(picture)}};
+
+    struct CountingSessionHarness {
+        FakeApp app;
+        std::shared_ptr<ai::FineNetworkCache<FakeFineGraph>> cache = ai::FineNetworkCache<FakeFineGraph>::create();
+        int loads = 0, runs = 0, live = 0, maxLive = 0;
+        std::string device = "gpu-0";
+        std::function<ai::SubjectRun(int, std::vector<float>&, const std::function<bool()>&)> execOverride;
+        std::function<void()> whileLoading;
+
+        Runtime runtime() {
+            Runtime out = app.runtime();
+            auto sharedCache = cache;
+            out.networks.runFineModel = [this, sharedCache](const std::string& path, int size,
+                                                            const std::function<void(float*)>& fillInput,
+                                                            const std::function<bool()>& stop) {
+                const ai::FineNetworkKey key{path, size, device};
+                return sharedCache->run(
+                    key, fillInput, stop,
+                    [this](const ai::FineNetworkKey& wanted) {
+                        ++loads;
+                        if (whileLoading) whileLoading();
+                        auto g = std::make_unique<FakeFineGraph>(wanted, &live);
+                        maxLive = std::max(maxLive, live);
+                        return g;
+                    },
+                    [this](FakeFineGraph& g, const std::function<void(float*)>& fill, const std::function<bool()>& stopCheck) {
+                        ++runs;
+                        app.levels.push_back(g.key.inputSize);
+                        std::vector<float> input(size_t(g.key.inputSize) * g.key.inputSize * 3);
+                        fill(input.data());
+                        return execOverride ? execOverride(g.key.inputSize, input, stopCheck)
+                                            : app.fine(g.key.inputSize, input, stopCheck);
+                    },
+                    [](const std::string&) { return SubjectRunStatus::Failed; });
+            };
+            out.networks.releaseFineModel = [sharedCache] { (void)sharedCache->release(); };
+            out.networks.fineModelLoaded = [this, sharedCache](const std::string& path, int size) { return sharedCache->holds({path, size, device}); };
+            auto baseRelease = out.networks.release;
+            out.networks.release = [baseRelease, sharedCache] {
+                (void)sharedCache->release();
+                baseRelease();
+            };
+            out.hardware.run = [runFine = out.networks.runFineModel](
+                                   const std::string& path, int size, const std::string&,
+                                   const std::function<void(float*)>& fillInput,
+                                   const std::function<bool()>& stop) {
+                return runFine(path, size, fillInput, stop);
+            };
+            return out;
+        }
+
+        std::unique_ptr<Session> open(const TestPicture& pic) {
+            OpenRequest req;
+            req.picture = pic.view();
+            req.modelDirectory = "model";
+            req.device = device;
+            Result opened;
+            auto s = Session::open(req, runtime(), opened);
+            REQUIRE(s && opened.outcome == Outcome::Ok, "counting session opens");
+            return s;
+        }
+    };
+
+    // 2a. 显存充裕（16 GB）：连续三次精修只装 1 次，输出逐字节一致；切档位先放旧再装新；idle / close 释放。
+    {
+        CountingSessionHarness h;
+        h.app.available = 16000 * kMiB;
+        auto session = h.open(picture);
+        const Result r1 = session->refine(click, kGenerous, kNever);
+        CHECK(r1.outcome == Outcome::Ok && r1.edge == Edge::Fine && h.loads == 1 && h.runs == 1 && h.live == 1,
+              "first refine loads fine model once and keeps it");
+        const Result r2 = session->refine(click, kGenerous, kNever);
+        CHECK(sameMask(r1, r2) && h.loads == 1 && h.runs == 2 && h.live == 1,
+              "second refine reuses resident fine model with byte-identical output");
+        const Result r3 = session->refine(clickHair, kGenerous, kNever);
+        CHECK(r3.outcome == Outcome::Ok && h.loads == 1 && h.runs == 3 && h.live == 1,
+              "third refine with updated prompt still reuses resident fine model");
+
+        // 切换档位（1024 -> 768）：键变化释放旧模型并重新装载。
+        RefineOptions opt768 = kGenerous;
+        opt768.fineLevel = Level::Balanced;
+        CHECK(session->refine(click, opt768, kNever).source == "sam2.1-small/object/1;edge=birefnet-768", "switches to 768");
+        CHECK(h.loads == 2 && h.live == 1 && h.maxLive == 1, "level switch replaces fine model cleanly");
+
+        // idle() 释放；再次 refine 重新装载。
+        session->idle();
+        CHECK(h.live == 0 && !h.cache->loaded(), "idle releases the resident fine model");
+        CHECK(session->refine(click, kGenerous, kNever).outcome == Outcome::Ok && h.loads == 3 && h.live == 1,
+              "refine after idle reloads fine model");
+
+        // 失败（设备丢失）释放，下次 refine 重新装载恢复。
+        RefineOptions only1024 = kGenerous;
+        only1024.fineModelDirectories = {"", "", "1024"};
+        h.execOverride = [](int, std::vector<float>&, const auto&) {
+            return ai::SubjectRun{SubjectRunStatus::Failed, {}, "device lost"};
+        };
+        (void)session->refine(click, only1024, kNever);
+        CHECK(h.live == 0 && !h.cache->loaded(), "failed refine releases resident fine model");
+        h.execOverride = nullptr;
+        CHECK(sameMask(session->refine(click, kGenerous, kNever), r1) && h.loads == 4 && h.live == 1,
+              "recovers and reloads after device loss");
+
+        // 中途取消不释放，下次 refine 接着用。
+        std::atomic<bool> cancel{false};
+        h.execOverride = [&](int size, std::vector<float>& input, const std::function<bool()>& stop) {
+            cancel = true;
+            return h.app.fine(size, input, stop);
+        };
+        CHECK(session->refine(click, kGenerous, [&] { return cancel.load(); }).outcome == Outcome::Cancelled, "cancelled refine");
+        h.execOverride = nullptr;
+        CHECK(sameMask(session->refine(click, kGenerous, kNever), r1) && h.loads == 4 && h.live == 1,
+              "a cancelled refine does not cost a reload");
+
+        // 下一步显存吃紧（不足 1024 档峰值）：释放旧常驻模型并降档，降档后因仍不满足常驻门槛不保留。
+        h.app.available = 3000 * kMiB;
+        const Result stepped = session->refine(click, kGenerous, kNever);
+        CHECK(stepped.source == "sam2.1-small/object/1;edge=birefnet-768" && h.live == 0,
+              "low VRAM releases old model, steps down, and does not keep");
+
+        // 恢复 16 GB 重新驻留，然后清空精细模型目录：releaseFineModel 生效。
+        h.app.available = 16000 * kMiB;
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.live == 1, "reloaded with room");
+        RefineOptions noFine = kGenerous;
+        noFine.fineModelDirectories = {};
+        CHECK(session->refine(click, noFine, kNever).edge == Edge::Sam && h.live == 0,
+              "clearing fine model directories releases resident fine model");
+
+        // 重新驻留后，外部显存礼让（模拟 AI 降噪/导出）释放空闲精细模型。
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.live == 1, "resident before yield");
+        CHECK(requestGpuMemoryYield() && h.live == 0, "external GPU memory yield releases resident fine model");
+
+        // 重新驻留后关闭会话：和产品里一样，模型只归会话所有，会话没了它就没了。
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.live == 1, "resident before close");
+        h.cache.reset();
+        session.reset();
+        CHECK(h.live == 0, "closing session releases resident fine model");
+    }
+
+    // 2b. 显存余量精确门槛（走桌面端 availableBytes，liveAvailableBytes 为空）：
+    //     peakBytes(3700 MiB) + encodeBytes(2000 MiB) + 1024 MiB = 6724 MiB。
+    {
+        constexpr uint64_t kKeep1024 = 3700 * kMiB + 2000 * kMiB + 1024 * kMiB;
+        CountingSessionHarness h;
+        std::optional<uint64_t> desktopVram = kKeep1024 - 1;
+        h.app.available = std::nullopt;
+        Runtime rt = h.runtime();
+        rt.hardware.availableBytes = [&](const std::string&) { return desktopVram; };
+        OpenRequest req;
+        req.picture = picture.view();
+        req.modelDirectory = "model";
+        req.device = h.device;
+        Result opened;
+        auto session = Session::open(req, std::move(rt), opened);
+        REQUIRE(session && opened.outcome == Outcome::Ok, "desktop VRAM session opens");
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 1 && h.live == 0,
+              "1 byte below threshold does not keep fine model");
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 2 && h.live == 0,
+              "reloads on every refine when below threshold");
+
+        desktopVram = kKeep1024;
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 3 && h.live == 1,
+              "at exact threshold keeps fine model");
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 3 && h.live == 1,
+              "reuses resident fine model at exact threshold");
+
+        // 查不到显存数值（如 Linux 集成显卡 availableBytes = nullopt）：绝不保留。
+        desktopVram = std::nullopt;
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 4 && h.live == 0,
+              "unknown VRAM (integrated GPU) does not keep the fine model");
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 5 && h.live == 0,
+              "unknown VRAM reloads on every refine");
+    }
+
+    // Windows 的余量是实时的，装好以后就少掉模型占的那份（4090 D 实测约等于峰值）。预算 7100 MiB（8 GB 卡）装载前够 6724，
+    //      所以要留住；只看装好以后的 3400 MiB 就会每次都放掉。
+    {
+        CountingSessionHarness h;
+        int64_t budget = 7100;
+        Runtime rt = h.runtime();
+        rt.hardware.liveAvailableBytes = [] { return std::optional<uint64_t>(); };
+        rt.hardware.availableBytes = [&](const std::string&) {
+            int64_t held = 0;
+            for (const Level level : {Level::Fast, Level::Balanced, Level::Fine}) {
+                const auto& spec = subject::spec(level);
+                if (h.cache->holds({std::to_string(spec.inputSize), spec.inputSize, h.device})) held = int64_t(spec.peakBytes / kMiB);
+            }
+            return std::optional<uint64_t>(uint64_t(std::max<int64_t>(0, budget - held)) * kMiB);
+        };
+        OpenRequest req;
+        req.picture = picture.view();
+        req.modelDirectory = "model";
+        req.device = h.device;
+        Result opened;
+        auto session = Session::open(req, std::move(rt), opened);
+        REQUIRE(session && opened.outcome == Outcome::Ok, "live budget session opens");
+        for (int i = 0; i < 3; ++i) CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine, "refines on a live budget");
+        CHECK(h.loads == 1 && h.live == 1, "the loaded model is not counted twice against a live budget");
+        RefineOptions opt768 = kGenerous;
+        opt768.fineLevel = Level::Balanced;
+        (void)session->refine(click, opt768, kNever);
+        CHECK(h.loads == 2 && h.live == 1, "the model of another level is given back before the room is measured");
+        (void)session->refine(click, kGenerous, kNever);
+        CHECK(h.loads == 3 && h.live == 1, "and the other way round");
+        budget = 6723;  // 别的程序拿走了显存
+        CHECK(session->refine(click, kGenerous, kNever).source == "sam2.1-small/object/1;edge=birefnet-1024" && h.live == 0,
+              "the kept model gives way when the live budget shrinks, without a lower level");
+    }
+
+    // 装载停不下来（Windows 约 2.4 秒），期间又点了一下：装好的模型留给下一次，没有余量的卡照样放掉。
+    for (const bool room : {true, false}) {
+        CountingSessionHarness h;
+        h.app.available = (room ? 16000 : 6000) * kMiB;
+        auto session = h.open(picture);
+        std::atomic<bool> cancel{false};
+        h.whileLoading = [&] { cancel = true; };
+        CHECK(session->refine(click, kGenerous, [&] { return cancel.load(); }).outcome == Outcome::Cancelled && h.runs == 0, "cancelled while loading");
+        CHECK(h.live == (room ? 1 : 0), room ? "a model that was loaded but never ran is kept" : "but not without room");
+        h.whileLoading = nullptr;
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == (room ? 1 : 2), "the next refine uses it");
+    }
+
+    // 显存不够看照片或修边时，先请别处（如另一个窗口的常驻模型）让出来；让出来了就不必省着跑，也不降档。
+    {
+        FakeApp app;
+        app.savingBytes = 1600 * kMiB;
+        app.available = 1700 * kMiB;
+        const uint64_t token = registerGpuMemoryYieldCallback([&app] {
+            app.available = 16000 * kMiB;
+            return true;
+        });
+        auto session = app.open(picture);
+        CHECK(app.model->encodes == std::vector<bool>{false}, "reading the picture asks for memory before it saves memory");
+        app.available = 3000 * kMiB;
+        CHECK(session->refine(click, kGenerous, kNever).source == "sam2.1-small/object/1;edge=birefnet-1024", "refining asks for memory before it steps down");
+        unregisterGpuMemoryYieldCallback(token);
+    }
+
+    // 别的线程在装载期间来要显存：马上返回，不等装载；跑完再放。
+    {
+        CountingSessionHarness h;
+        auto session = h.open(picture);
+        std::future<bool> asked;
+        h.whileLoading = [&] {
+            asked = std::async(std::launch::async, [] { return requestGpuMemoryYield(); });
+            CHECK(asked.wait_for(std::chrono::seconds(5)) == std::future_status::ready, "asking for memory does not wait for the load");
+        };
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && !asked.get(), "the refine finishes, nothing was freed under it");
+        CHECK(h.live == 0, "and the model is given back after the run");
+    }
+
+    // 要显存的时候连抄名单的内存都没有：回答“没放掉”，不能让程序退出。
+    {
+        struct ThrowsWhenCopied {
+            std::shared_ptr<bool> armed = std::make_shared<bool>(false);
+            ThrowsWhenCopied() = default;
+            ThrowsWhenCopied(const ThrowsWhenCopied& other) : armed(other.armed) { if (*armed) throw std::bad_alloc(); }
+            bool operator()() const { return true; }
+        };
+        ThrowsWhenCopied callback;
+        const uint64_t token = registerGpuMemoryYieldCallback(callback);
+        *callback.armed = true;
+        CHECK(!requestGpuMemoryYield(), "asking for memory survives a failed allocation");
+        *callback.armed = false;
+        CHECK(requestGpuMemoryYield(), "and works again afterwards");
+        unregisterGpuMemoryYieldCallback(token);
+    }
+
+    // 2c. 安卓（releaseBeforeLargeModels == true）：即使显存余量充足也绝不保留。
+    {
+        CountingSessionHarness h;
+        h.app.available = 16000 * kMiB;
+        h.app.releaseFirst = true;
+        auto session = h.open(picture);
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 1 && h.live == 0,
+              "Android never keeps fine model even with abundant memory");
+        CHECK(session->refine(click, kGenerous, kNever).edge == Edge::Fine && h.loads == 2 && h.live == 0,
+              "Android reloads fine model on every refine as today");
+    }
+}
+
 }
 
 TEST_MAIN(
@@ -900,4 +1286,5 @@ TEST_MAIN(
     testModelFiles();
     testCOpen();
     testCSession();
+    testResidentFineModel();
 )

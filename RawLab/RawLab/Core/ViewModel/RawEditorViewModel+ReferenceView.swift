@@ -547,6 +547,15 @@ extension RawEditorViewModel {
         }
     }
 
+    /// 仅释放参考图渲染器占用的原生内存，保留当前参考图来源与预览画面；下次需要时由 `ensureReferenceProcessor` 重建。
+    func releaseReferenceProcessorForMemory() {
+        referenceQueue.async { [weak self] in
+            self?.referenceProcessor?.clearHDRSessionCache()
+            self?.referenceProcessor?.clearSurfaceCaches()
+            self?.referenceProcessor = nil
+        }
+    }
+
     func clearReferenceView(evictCache: Bool = true) {
         referenceRenderGeneration = UUID()
         evictCurrentReferenceSamplerCache()
