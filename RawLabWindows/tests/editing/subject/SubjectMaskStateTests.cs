@@ -13,7 +13,7 @@ public sealed class SubjectMaskStateTests
     private sealed class Editor
     {
         internal SubjectMaskPhoto? Photo = new("a.dng", 1, new LensSettings(), X3fMode.Normal);
-        internal bool CanSelect = true, CanWrite = true, Fits = true;
+        internal bool CanSelect = true, CanWrite = true, Fits = true, HasRoom = true;
         internal readonly List<LocalMaskRasterParams> Added = [];
         internal sealed record Detection(SubjectMaskLevel Limit, CancellationToken Token, TaskCompletionSource<SubjectMaskDetection> Result);
         internal sealed record Download(SubjectMaskLevel Level, CancellationToken Token, Action<AIModelInstallPhase> Report, TaskCompletionSource Done);
@@ -40,7 +40,8 @@ public sealed class SubjectMaskStateTests
             },
             () => (Pause = new()).Task,
             Logs.Add,
-            () => Changes++));
+            () => Changes++,
+            () => HasRoom));
 
         private static T Add<T>(List<T> list, T item) { list.Add(item); return item; }
         internal void Finish(SubjectMaskOutcome outcome, SubjectMaskLevel level = SubjectMaskLevel.Fine, string? message = null) =>
@@ -212,10 +213,36 @@ public sealed class SubjectMaskStateTests
     [Fact]
     public void AFullStackSaysSo()
     {
+        var fullText = Loc.Text("蒙版数据已达上限，请先删除不用的蒙版。");
         var editor = new Editor { Fits = false };
         editor.State.Select();
         editor.Finish(SubjectMaskOutcome.Ok);
-        Assert.Equal((SubjectMaskPhase.Idle, Loc.Text("蒙版数据已达上限，请先删除不用的蒙版。")), (editor.State.Phase, editor.State.NoticeText()));
+        Assert.Equal((SubjectMaskPhase.Idle, fullText), (editor.State.Phase, editor.State.NoticeText()));
+
+        // 额度已满时点“选择主体”，与“选择物体”一样立即提示，不启动识别。
+        var noRoom = new Editor { HasRoom = false };
+        noRoom.State.Select();
+        Assert.Empty(noRoom.Detections);
+        Assert.Equal((SubjectMaskPhase.Idle, fullText), (noRoom.State.Phase, noRoom.State.NoticeText()));
+
+        // 识别期间栈满且窗口处于不可写入状态，不无限等待。
+        var filledWhileDetecting = new Editor { CanWrite = false };
+        filledWhileDetecting.State.Select();
+        filledWhileDetecting.HasRoom = false;
+        filledWhileDetecting.Finish(SubjectMaskOutcome.Ok);
+        Assert.Null(filledWhileDetecting.Pause);
+        Assert.Equal((SubjectMaskPhase.Idle, fullText), (filledWhileDetecting.State.Phase, filledWhileDetecting.State.NoticeText()));
+
+        // 下载模型期间栈满（例如涨到 16 层），下载结束后同样提示已满。
+        var filledWhileDownloading = new Editor();
+        filledWhileDownloading.State.Select();
+        filledWhileDownloading.Finish(SubjectMaskOutcome.ModelMissing);
+        filledWhileDownloading.State.Download();
+        filledWhileDownloading.CanSelect = false;
+        filledWhileDownloading.HasRoom = false;
+        filledWhileDownloading.Downloads[0].Done.SetResult();
+        Assert.Single(filledWhileDownloading.Detections);
+        Assert.Equal((SubjectMaskPhase.Idle, fullText), (filledWhileDownloading.State.Phase, filledWhileDownloading.State.NoticeText()));
     }
 
     [Fact]

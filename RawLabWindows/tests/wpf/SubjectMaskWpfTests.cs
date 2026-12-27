@@ -517,4 +517,46 @@ public sealed class SubjectMaskWpfTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void FullStackOrSixteenLayersStopsWithoutWaitingAndSaysSo() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        var fullText = Loc.Text("蒙版数据已达上限，请先删除不用的蒙版。");
+
+        // 1. 蒙版像素额度已满（与“选择物体”相同）：点击“选择主体”立即提示已达上限，不启动识别。
+        var bigRaster = new LocalMaskRasterParams(2048, 2048, new string('A', 12));
+        window.Settings.LocalMasks = new([
+            new LocalMaskLayer(id: "r0", components: [new(LocalMaskComponentKind.Raster, id: "c0", raster: bigRaster)]),
+            new LocalMaskLayer(id: "r1", components: [new(LocalMaskComponentKind.Raster, id: "c1", raster: bigRaster)])
+        ]);
+        window.RefreshControlsForTests();
+        editor.Select();
+        Assert.Empty(editor.Detections);
+        Assert.Equal(SubjectMaskPhase.Idle, window.SubjectMaskForTests.Phase);
+        Assert.Equal(fullText, window.SubjectMaskForTests.NoticeText());
+
+        // 2. 识别进行中图层涨到 16 层且窗口正处于交互/对比状态（CanWrite == false）：结果到达后不再无限等待，立即结束并提示已满。
+        window.Settings.LocalMasks = new(Enumerable.Range(0, LocalMaskLimits.MaxLayers - 1)
+            .Select(i => new LocalMaskLayer(id: $"m{i}")));
+        window.RefreshControlsForTests();
+        editor.Select();
+        Assert.Single(editor.Detections);
+        Assert.Equal(SubjectMaskPhase.Detecting, window.SubjectMaskForTests.Phase);
+
+        window.Settings.LocalMasks = new(Enumerable.Range(0, LocalMaskLimits.MaxLayers)
+            .Select(i => new LocalMaskLayer(id: $"m{i}")));
+        window.Interacting = true;
+        window.RefreshControlsForTests();
+        editor.Find();
+        var clock = Stopwatch.StartNew();
+        WpfTestHost.PumpUntil(() => window.SubjectMaskForTests.Phase == SubjectMaskPhase.Idle || clock.ElapsedMilliseconds > 1500);
+        window.Interacting = false;
+        Assert.Equal(SubjectMaskPhase.Idle, window.SubjectMaskForTests.Phase);
+        Assert.Equal(LocalMaskLimits.MaxLayers, editor.Layers.Count);
+        Assert.Equal(fullText, window.SubjectMaskForTests.NoticeText());
+    });
 }

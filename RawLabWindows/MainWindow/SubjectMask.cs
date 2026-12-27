@@ -26,7 +26,8 @@ public partial class MainWindow
         Log: message => workspaceController.AiDiagnostics.Capture(new InvalidOperationException(message),
             new("subject_mask", workspaceController.AiPreference.DeviceID, RequestedAIBackend, documentController.File,
                 Devices: RenderEngine.GetAIDevices().JSON, ModelDirectory: documentController.Paths.SubjectMaskModelDirectory)),
-        Changed: SubjectMaskChanged));
+        Changed: SubjectMaskChanged,
+        HasRoom: () => documentController.Settings.LocalMasks.HasRoomForObjectMask()));
 
     /// <summary>目录里要有档位名，得先能调用原生库，所以用到时才建。</summary>
     private SubjectMaskModels SubjectModels => subjectModels ??= SubjectMaskModels.Create(documentController.Paths.SubjectMaskModelDirectory);

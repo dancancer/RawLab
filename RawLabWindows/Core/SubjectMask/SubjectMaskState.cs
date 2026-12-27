@@ -33,7 +33,8 @@ internal sealed record SubjectMaskHost(
     Func<LocalMaskRasterParams, bool> AddLayer,
     Func<Task> Pause,
     Action<string> Log,
-    Action Changed);
+    Action Changed,
+    Func<bool>? HasRoom = null);
 
 /// <summary>「选择主体」按钮背后的状态：识别、按需下载模型、等空闲再写入。只在界面线程上读写。</summary>
 internal sealed class SubjectMaskState(SubjectMaskHost host)
@@ -64,7 +65,9 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
 
     internal void Select()
     {
-        if (CanSelect && host.Photo() is { } photo) Detect(photo, SubjectMaskLevel.Fine);
+        if (!CanSelect || host.Photo() is not { } photo) return;
+        if (host.HasRoom?.Invoke() == false) { End(SubjectMaskPhase.Idle, SubjectMaskNotice.StackFull); return; }
+        Detect(photo, SubjectMaskLevel.Fine);
     }
 
     internal void Download()
@@ -180,6 +183,11 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
         // 正在拖动或对话框开着时先不写入，否则会和那次调整合成一步撤销，或者被它盖掉。
         while (!host.CanWrite())
         {
+            if (host.HasRoom?.Invoke() == false)
+            {
+                End(SubjectMaskPhase.Idle, SubjectMaskNotice.StackFull);
+                return;
+            }
             await host.Pause();
             if (request != current || !StillShows(photo)) return;
         }
@@ -217,7 +225,9 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
         }
         if (request != current) return;
         // 只用刚下载的这一档：下载期间内存可能又够用更细的一档，那样会马上要求再下载一次。
-        if (host.Photo() is { } now && now.SamePhoto(photo) && host.CanSelect()) Detect(now, level);
+        if (host.Photo() is not { } now || !now.SamePhoto(photo)) End(SubjectMaskPhase.Idle, SubjectMaskNotice.None);
+        else if (host.HasRoom?.Invoke() == false) End(SubjectMaskPhase.Idle, SubjectMaskNotice.StackFull);
+        else if (host.CanSelect()) Detect(now, level);
         else End(SubjectMaskPhase.Idle, SubjectMaskNotice.None);
     }
 
