@@ -92,11 +92,16 @@ Rectangle {
 
         Text {
             objectName: "persistenceStatusLabel"
+            readonly property string agentNotice: (root.controller.agent && root.controller.agent.statusNotice.length > 0)
+                                                  ? root.controller.agent.statusNotice
+                                                  : ""
             visible: text.length > 0
-            text: root.controller.exportStatusMessage.length > 0
-                  ? root.controller.exportStatusMessage
-                  : root.controller.saveStatusText
-            color: root.controller.exporting ? "#f2ce48" : "#b1b1bc"
+            text: agentNotice.length > 0
+                  ? agentNotice
+                  : (root.controller.exportStatusMessage.length > 0
+                     ? root.controller.exportStatusMessage
+                     : root.controller.saveStatusText)
+            color: (root.controller.exporting && agentNotice.length === 0) ? "#f2ce48" : "#b1b1bc"
             font.pixelSize: 11
             elide: Text.ElideRight
             // 窗口够宽就把整句话放下；其余各项合起来不到 760

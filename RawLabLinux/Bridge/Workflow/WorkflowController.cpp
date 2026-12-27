@@ -672,6 +672,7 @@ void WorkflowController::reportMarkError(const QString& error) {
     if (error.isEmpty() && (markError_.isEmpty() || owner_->saveStatusText_ != markError_)) return;
     markError_ = error;
     owner_->saveStatusText_ = error;
+    if (!error.isEmpty() && owner_->agent_) owner_->agent_->clearStatusNotice();
     if (!error.isEmpty() && !owner_->exporting_ && !owner_->exportStatusMessage_.isEmpty()) {
         owner_->exportStatusMessage_.clear();
         emit owner_->exportStateChanged();

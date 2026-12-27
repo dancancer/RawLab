@@ -127,7 +127,14 @@ void AgentController::stopIpcServer() {
     emit stateChanged();
 }
 
+void AgentController::clearStatusNotice() {
+    if (statusNotice_.isEmpty()) return;
+    statusNotice_.clear();
+    emit stateChanged();
+}
+
 void AgentController::onActivePhotoChanged(const QString& photoPath) {
+    clearStatusNotice();
     server_.updateActivePhotoPath(photoPath, false);
     if (session_.confirmationPending()) {
         session_.cancelPendingTakeover(
@@ -508,9 +515,17 @@ void AgentController::takeInExternalSave() {
 void AgentController::showOutcome(const QString& text) {
     if (owner_->saveTimer_.isActive()) (void)owner_->flushPendingSave();
     owner_->saveStatusText_ = text;
-    if (!owner_->exporting_ && !owner_->exportStatusMessage_.isEmpty()) {
-        owner_->exportStatusMessage_.clear();
-        emit owner_->exportStateChanged();
+    if (owner_->exporting_) {
+        if (statusNotice_ != text) {
+            statusNotice_ = text;
+            emit stateChanged();
+        }
+    } else {
+        clearStatusNotice();
+        if (!owner_->exportStatusMessage_.isEmpty()) {
+            owner_->exportStatusMessage_.clear();
+            emit owner_->exportStateChanged();
+        }
     }
     emit owner_->persistenceChanged();
 }

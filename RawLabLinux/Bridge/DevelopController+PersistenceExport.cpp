@@ -121,6 +121,7 @@ void DevelopController::handleAsyncSaveCompleted(
             if (savedGeneration == editGeneration_) {
                 dirtySave_ = false;
                 saveStatusText_ = trKey(QStringLiteral("已保存"));
+                if (agent_) agent_->clearStatusNotice();
             }
             if (!exporting_ && !exportStatusMessage_.isEmpty()) {
                 exportStatusMessage_.clear();
@@ -134,6 +135,7 @@ void DevelopController::handleAsyncSaveCompleted(
             }
         } else if (!error.isEmpty()) {
             saveStatusText_ = error;
+            if (agent_) agent_->clearStatusNotice();
         }
         emit persistenceChanged();
     }
@@ -167,6 +169,9 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
         lastCommittedState_ = stateSnapshot;
         lastCommittedGeneration_ = editGeneration_;
         saveStatusText_ = trKey(QStringLiteral("已保存"));
+        if (agent_) {
+            if (emitSignals) agent_->clearStatusNotice();
+        }
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();
             if (emitSignals) emit exportStateChanged();
@@ -181,6 +186,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
         }
     } else if (!err.isEmpty()) {
         saveStatusText_ = err;
+        if (emitSignals && agent_) agent_->clearStatusNotice();
     }
     if (emitSignals) {
         emit persistenceChanged();
@@ -292,6 +298,7 @@ void DevelopController::startExport(
     }
     const QString aiPendingText = trKey(QStringLiteral("请先完成此照片的 AI 降噪，再预览或导出。"));
     if (ai_->blocksOutput()) {
+        if (agent_) agent_->clearStatusNotice();
         exportStatusMessage_ = aiPendingText;
         emit exportStateChanged();
         emit exportFinished(false, cleanOut, aiPendingText);
@@ -334,6 +341,7 @@ void DevelopController::startExport(
 
     ++pendingExports_;
     exporting_ = true;
+    if (agent_) agent_->clearStatusNotice();
     exportStatusMessage_ = trKey(QStringLiteral("正在导出…"));
     emit exportStateChanged();
     worker_->enqueueExport(std::move(job));
@@ -356,6 +364,7 @@ void DevelopController::handleExportFinished(
             .arg(trKey(QStringLiteral("导出完成")), QFileInfo(outputPath).fileName())
             .arg(mb, 0, 'f', 2);
     } else {
+        if (agent_) agent_->clearStatusNotice();
         exportStatusMessage_ = message;
     }
     emit exportStateChanged();
