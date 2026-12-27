@@ -253,6 +253,59 @@ class ImageMaskStrokeTest {
         }
     }
 
+    @Test fun twoFinishedDragsKeepTwoUndoStepsForGradientHandlesHealSpotsAndHealStrokes() {
+        fun drag(start: AdjustmentDraft, points: List<Offset>): AdjustmentDraft {
+            var current = start
+            val gesture = MaskCanvasGestureSession(
+                MaskCanvasState(start, onUpdateDraft = { next, _ -> current = next }),
+                canvas, TestBitmaps.pair(), hitRadiusPx = 24f,
+            )
+            assertTrue(gesture.tryBegin(points.first()))
+            points.drop(1).forEach { gesture.onMove(it, pastSlop = true) }
+            gesture.onUp(points.last(), dragged = true)
+            assertFalse("finished drag leaves draft at rest", current.interacting)
+            return current
+        }
+
+        // 线性渐变控制点拖动两次应产生两步撤销。
+        val gradientStart = AdjustmentDraft.begin(
+            AdjustmentGroup.LOCAL_MASKS,
+            EditSettings(localMasks = LocalMaskStackSettings(listOf(
+                LocalMaskLayer(id = "g", components = listOf(LocalMaskComponent(id = "gc", kind = MaskComponentKind.LINEAR_GRADIENT))),
+            ))),
+        ).withMaskSelection("g", "gc")
+        val gradientAfterOne = drag(gradientStart, listOf(Offset(200f, 150f), Offset(280f, 190f)))
+        assertEquals(gradientStart.undoSteps.size + 1, gradientAfterOne.undoSteps.size)
+        val gradientAfterTwo = drag(gradientAfterOne, listOf(Offset(280f, 190f), Offset(360f, 230f)))
+        assertEquals(gradientStart.undoSteps.size + 2, gradientAfterTwo.undoSteps.size)
+        assertEquals(gradientAfterOne.value, gradientAfterTwo.undo().value)
+        assertEquals(gradientStart.value, gradientAfterTwo.undo().undo().value)
+
+        // 修复点拖动两次应产生两步撤销。
+        val spotStart = AdjustmentDraft.begin(
+            AdjustmentGroup.SPOT_HEAL,
+            EditSettings(spotHeal = SpotHealSettings(listOf(
+                SpotHealItem(id = "s", sourceMode = SpotHealSourceMode.MANUAL, target = MaskPoint(0.5f, 0.5f), source = MaskPoint(0.75f, 0.25f)),
+            ))),
+        )
+        val spotAfterOne = drag(spotStart, listOf(Offset(400f, 300f), Offset(440f, 320f)))
+        assertEquals(spotStart.undoSteps.size + 1, spotAfterOne.undoSteps.size)
+        val spotAfterTwo = drag(spotAfterOne, listOf(Offset(440f, 320f), Offset(480f, 340f)))
+        assertEquals(spotStart.undoSteps.size + 2, spotAfterTwo.undoSteps.size)
+        assertEquals(spotAfterOne.value, spotAfterTwo.undo().value)
+        assertEquals(spotStart.value, spotAfterTwo.undo().undo().value)
+
+        // 修复画笔涂抹两次应产生两步撤销。
+        val strokeStart = AdjustmentDraft.begin(AdjustmentGroup.SPOT_HEAL, EditSettings())
+            .withSpotHealWorkspace(shape = SpotHealShape.STROKE.wireValue)
+        val strokeAfterOne = drag(strokeStart, listOf(Offset(160f, 160f), Offset(240f, 180f), Offset(300f, 200f)))
+        assertEquals(strokeStart.undoSteps.size + 1, strokeAfterOne.undoSteps.size)
+        val strokeAfterTwo = drag(strokeAfterOne, listOf(Offset(400f, 260f), Offset(480f, 280f), Offset(540f, 300f)))
+        assertEquals(strokeStart.undoSteps.size + 2, strokeAfterTwo.undoSteps.size)
+        assertEquals(strokeAfterOne.value, strokeAfterTwo.undo().value)
+        assertEquals(strokeStart.value, strokeAfterTwo.undo().undo().value)
+    }
+
     private fun newStrokes(before: AdjustmentDraft, after: AdjustmentDraft): List<BrushStroke> = after.components().flatMap { component ->
         component.brush.strokes.drop(before.components().firstOrNull { it.id == component.id }?.brush?.strokes?.size ?: 0)
     }

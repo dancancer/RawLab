@@ -701,6 +701,50 @@ class EditorObjectMaskStateHolderTest {
         assertTrue("tool stays open with its box", s.ui.isOpen && s.ui.prompt.box != null)
     }
 
+    @Test
+    fun doneWritesDetectedLayerAfterGradientHandleDrag() = Scene(settleDelayMs = 20L).use { s ->
+        s.ui({
+            val d = s.model.state.value.draft!!
+            s.model.updateWorkspaceDraft(
+                d.update(
+                    d.value.copy(
+                        localMasks = LocalMaskStackSettings(
+                            listOf(
+                                LocalMaskLayer(
+                                    id = "g",
+                                    components = listOf(LocalMaskComponent(id = "gc", kind = MaskComponentKind.LINEAR_GRADIENT)),
+                                ),
+                            ),
+                        ),
+                    ),
+                ).withMaskSelection("g", "gc"),
+            )
+        })
+        s.ui({
+            val state = com.rawlab.android.editor.canvas.MaskCanvasState(
+                s.model.state.value.draft!!,
+                onUpdateDraft = s.model::updateWorkspaceDraft,
+            )
+            com.rawlab.android.editor.canvas.MaskCanvasGestureSession(
+                state,
+                com.rawlab.android.editor.canvas.PhotoImageRect(0f, 0f, 800f, 600f),
+                com.rawlab.android.editor.TestBitmaps.pair(),
+                24f,
+            ).run {
+                assertTrue(tryBegin(androidx.compose.ui.geometry.Offset(200f, 150f)))
+                onMove(androidx.compose.ui.geometry.Offset(280f, 190f), true)
+                onUp(androidx.compose.ui.geometry.Offset(280f, 190f), true)
+            }
+        })
+        assertFalse("gradient handle drag ends interacting state", s.draft.interacting)
+
+        s.openObjectReady()
+        s.ui({ s.holder.draw(ObjectBox(0.1, 0.2, 0.6, 0.8)) }, { s.holder.finish() })
+        s.await("Done wrote detected layer and closed object tool") {
+            !s.ui.isOpen && s.draft.value.localMasks.layers.size == 2
+        }
+    }
+
     companion object {
         private fun coarseResult(data: String, source: String) = ObjectMaskNativeResult(
             0L, 0, 0, 2, 1, floatArrayOf(0f, 0f, 1f, 1f), data, source, byteArrayOf(255.toByte(), 0), null,
