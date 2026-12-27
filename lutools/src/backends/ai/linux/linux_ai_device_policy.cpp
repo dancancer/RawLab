@@ -49,8 +49,6 @@ constexpr NetworkPeak kNetworkPeaks[] = {
     {"ansel_coarse_xtrans", 80, 24, 24},
     {"ansel_fine", 480, 354, 359},
 };
-// The same run differs by up to 25 MiB, and the driver keeps some memory for itself.
-constexpr uint32_t kReserveMebibytes = 64;
 
 std::string hexLower(uint64_t value) {
     std::ostringstream out;
@@ -205,10 +203,10 @@ const LinuxAiProvider* findLinuxAiProvider(std::string_view epName) {
     return nullptr;
 }
 
-uint64_t linuxAiNeededBytes(std::string_view network, int size, bool savingContext) {
+uint64_t linuxAiNeededBytes(std::string_view network, int size, bool savingContext, bool ranBefore) {
     for (const NetworkPeak& peak : kNetworkPeaks) {
         if (peak.network == network && peak.size == size)
-            return uint64_t((savingContext ? peak.saving : peak.normal) + kReserveMebibytes) << 20;
+            return (uint64_t(savingContext ? peak.saving : peak.normal) << 20) + (ranBefore ? 0 : kLinuxAiReserveBytes);
     }
     return 0;
 }

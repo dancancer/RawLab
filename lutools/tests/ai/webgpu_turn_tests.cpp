@@ -60,11 +60,17 @@ public:
         capacity_ = photo_ = spike_ = 0;
     }
     // 这块卡一共有多少显存（MB），0 是驱动不说，也不会不够。和真的插件一样：跑过的显存留在所有网络共用的缓存里，最后一个网络
-    // 销毁才还；分配失败时照样往下走，坏掉的缓冲区也留在缓存里，之后谁跑都失败。photo 是本进程画照片占着的，也算在 own 里。
+    // 销毁才还；分配失败时照样往下走，坏掉的缓冲区也留在缓存里，之后谁跑都失败。photo 是本进程画照片占着的，也算在 own 里；
+    // 上下文自己占的不算在里面，网络全走了才还。
     void memory(int capacity, int photo = 0) {
         std::lock_guard<std::mutex> lock(mutex_);
         capacity_ = capacity;
         photo_ = photo;
+    }
+    // 别的程序把显存占得只剩这么多。
+    void leave(int megabytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        capacity_ = takenLocked() + cached_ + megabytes;
     }
     // 下一次跑 network 的时候，别的程序正好占走这么多，跑完就还。
     void spike(const std::string& network, int megabytes) {
@@ -76,13 +82,13 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (capacity_ == 0) return std::nullopt;
         const auto bytes = [](int megabytes) { return uint64_t(std::max(megabytes, 0)) << 20; };
-        return LinuxGpuMemory{bytes(capacity_ - photo_ - loaded_ - cached_), bytes(photo_ + loaded_ + cached_)};
+        return LinuxGpuMemory{bytes(capacity_ - takenLocked() - cached_), bytes(photo_ + loaded_ + cached_)};
     }
     void load(int megabytes) {
         std::lock_guard<std::mutex> lock(mutex_);
         loaded_ += megabytes;
         ++networks_;
-        broken_ = broken_ || (capacity_ != 0 && photo_ + loaded_ + cached_ > capacity_);
+        broken_ = broken_ || (capacity_ != 0 && takenLocked() + cached_ > capacity_);
     }
     void unload(int megabytes) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -94,7 +100,7 @@ public:
     bool allocate(const std::string& network, int megabytes) {
         std::lock_guard<std::mutex> lock(mutex_);
         const int taken = network == spikeAt_ ? std::exchange(spike_, 0) : 0;
-        broken_ = broken_ || (capacity_ != 0 && photo_ + loaded_ + std::max(cached_, megabytes) + taken > capacity_);
+        broken_ = broken_ || (capacity_ != 0 && takenLocked() + std::max(cached_, megabytes) + taken > capacity_);
         if (!broken_) cached_ = std::max(cached_, megabytes);
         return !broken_;
     }
@@ -144,6 +150,7 @@ public:
     }
 
 private:
+    int takenLocked() const { return photo_ + loaded_ + (networks_ > 0 ? 10 : 0); }
     int countLocked(const std::string& network, const std::string& what) const {
         return static_cast<int>(std::count_if(events_.begin(), events_.end(), [&](const Event& event) { return event.network == network && event.what == what; }));
     }
@@ -217,7 +224,7 @@ struct NodeType : Ort::CustomOpBase<NodeType, Node, true> {
 
 constexpr const char* kDomain = "rawlab.test";
 constexpr int kTile = 32, kHalo = 8, kSubject = 64;
-constexpr int kRealTile = 320, kRealSubject = 512;  // 产品里的大小，量过要多少显存
+constexpr int kRealTile = 320, kRealLinearTile = 512, kRealSubject = 512;  // 产品里的大小，量过要多少显存
 
 const std::vector<std::unique_ptr<NodeType>>& nodeTypes() {
     static const auto& types = *[] {
@@ -233,6 +240,8 @@ const std::vector<std::unique_ptr<NodeType>>& nodeTypes() {
         all->push_back(std::make_unique<NodeType>("Wrong", std::vector<Port>{{"image", {1, 3, kSubject, kSubject}}}, std::vector<Port>{{"other", {1, 1, kSubject, kSubject}}}));
         const Shape tile{1, 4, kRealTile, kRealTile};
         all->push_back(std::make_unique<NodeType>("RealDenoise", std::vector<Port>{{"packed_raw", tile}, {"k", {1}}, {"b", {1}}}, std::vector<Port>{{"denoised_packed", tile}}, Memory{150, 2850}));
+        const Shape linear{1, 3, kRealLinearTile, kRealLinearTile};
+        all->push_back(std::make_unique<NodeType>("RealLinear", std::vector<Port>{{"encoded_rgb", linear}}, std::vector<Port>{{"denoised_rgb", linear}}, Memory{30, 590}));
         all->push_back(std::make_unique<NodeType>("RealSubject", std::vector<Port>{{"image", {1, 3, kRealSubject, kRealSubject}}}, std::vector<Port>{{"mask", {1, 1, kRealSubject, kRealSubject}}}, Memory{240, 670}));
         all->push_back(std::make_unique<NodeType>("Encoder", std::vector<Port>{{"image", {1, 3, object::kNetworkSize, object::kNetworkSize}}}, features, Memory{210, 1050}));
         all->push_back(std::make_unique<NodeType>("Decoder", question, std::vector<Port>{
@@ -326,6 +335,8 @@ struct Jobs {
         return networks.runFineModel(models.path("RealSubject"), kRealSubject, [](float* input) { std::fill_n(input, 3 * kRealSubject * kRealSubject, 0.5f); }, kNever);
     }
     std::unique_ptr<OnnxGraph> realDenoise() const { return std::make_unique<OnnxGraph>(models.path("RealDenoise"), GraphKind::Raw, kRealTile, Backend::LinuxGpu); }
+    // 线性 DNG 的降噪，占得比“选择主体”最低的一档还少。
+    std::unique_ptr<OnnxGraph> realLinear() const { return std::make_unique<OnnxGraph>(models.path("RealLinear"), GraphKind::BlindRGB, kRealLinearTile, Backend::LinuxGpu); }
     static bool tile(OnnxGraph& denoise) {
         try {
             return denoise.runSlot(0)[0] == 0.25f;
@@ -677,9 +688,79 @@ void testLoadedNetworkGoesOn(const Jobs& jobs) {
     const auto denoise = jobs.realDenoise();
     REQUIRE(Jobs::tile(*denoise), "The denoise failed alone");
     for (const int left : {60, 10}) {
-        card().memory(static_cast<int>(card().memoryNow()->own >> 20) + left);
+        card().leave(left);
         CHECK(Jobs::tile(*denoise) && card().count("RealDenoise", "create") == 1, "A denoise that has its memory was disturbed by another program");
     }
+}
+
+// 降噪做到一半，别的程序占满了显存，这时点“选择主体”。全让出来也不够它用，就回绝它，降噪不停，也不重装。
+void testRefusedSelectionLeavesTheDenoiseAlone(const Jobs& jobs) {
+    for (const int left : {24, 60}) {
+        card().reset("WebGPU");
+        card().memory(8000);
+        const auto denoise = jobs.realLinear();
+        REQUIRE(Jobs::tile(*denoise), "The denoise failed alone");
+        card().leave(left);
+        CHECK(jobs.realSubject().status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "A selection was loaded without room for it");
+        CHECK(Jobs::tile(*denoise) && card().count("RealLinear", "create") == 1, "A selection without room unloaded the running denoise");
+    }
+}
+
+// 让出来就够：选择跑得成，降噪随后回来，不用再空出它第一次装时要的余量。
+void testDenoiseComesBackAfterASelection(const Jobs& jobs) {
+    for (const int left : {24, 38}) {
+        card().reset("WebGPU");
+        card().memory(8000);
+        const auto denoise = jobs.realDenoise();
+        REQUIRE(Jobs::tile(*denoise), "The denoise failed alone");
+        card().leave(left);
+        CHECK(good(jobs.realSubject()), "A selection got no memory from the running denoise");
+        CHECK(Jobs::tile(*denoise), "A denoise that made room for a selection did not come back");
+    }
+    card().reset("WebGPU");
+    card().memory(3050);
+    bool refused = false;
+    try {
+        (void)jobs.realDenoise();
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    CHECK(refused && card().count("RealDenoise", "create") == 0, "A denoise that never ran was loaded without the reserve");
+}
+
+// 一起放不下，单独放得下，就要让它来。
+void testWhatFitsAloneIsNotRefused(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(985);  // 选择要 980，差的只是上下文自己占的那一点
+    auto denoise = jobs.realLinear();
+    CHECK(Jobs::tile(*denoise) && good(jobs.realSubject()) && Jobs::tile(*denoise), "A selection that fits alone was refused beside a denoise");
+    denoise.reset();
+
+    // 工具开着，上下文是省显存的跑法，线性 DNG 的降噪在里面要 1181，单独只要 692。
+    card().reset("WebGPU");
+    card().memory(8000);
+    const ObjectNetworks networks = objectNetworks({});
+    ObjectFeatures features;
+    REQUIRE(jobs.encode(networks, features).status == SubjectRunStatus::Ok && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "The object tool failed alone");
+    card().memory(750);
+    CHECK(Jobs::tile(*jobs.realLinear()) && jobs.decode(networks, features).status == SubjectRunStatus::Ok, "A denoise that fits alone was refused beside the open tool");
+}
+
+// 有网络装着的时候，画照片占着的也不能当成能用的。
+void testPhotoIsNotCounted(const Jobs& jobs) {
+    card().reset("WebGPU");
+    card().memory(9500, 1500);
+    auto denoise = jobs.realLinear();
+    REQUIRE(Jobs::tile(*denoise), "The denoise failed alone");
+    card().leave(60);
+    CHECK(jobs.realSubject().status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "The memory of the photo was counted beside a denoise");
+    card().memory(690);  // 照片关了，空出来的又被别的程序拿走
+    CHECK(jobs.realSubject().status == SubjectRunStatus::OutOfMemory && card().count("RealSubject", "create") == 0, "The memory of a photo that is gone was counted");
+    CHECK(Jobs::tile(*denoise) && card().count("RealLinear", "create") == 1, "A selection without room unloaded the running denoise");
+    denoise.reset();
+    card().memory(985);
+    denoise = jobs.realLinear();
+    CHECK(Jobs::tile(*denoise) && good(jobs.realSubject()), "The memory of a photo that is gone was still taken off");
 }
 
 // 全让出来也不够：不去装，说显存不够，由调用方降档或者换省显存的跑法；别的任务不受影响。
@@ -775,6 +856,10 @@ int main() {
         testNeedsFollowTheSharedContext(jobs);
         testNobodyIsUnloadedWithoutNeed(jobs);
         testLoadedNetworkGoesOn(jobs);
+        testRefusedSelectionLeavesTheDenoiseAlone(jobs);
+        testDenoiseComesBackAfterASelection(jobs);
+        testWhatFitsAloneIsNotRefused(jobs);
+        testPhotoIsNotCounted(jobs);
         testTooLittleMemoryIsRefused(jobs);
         testFailedAllocationIsNotLeftToOthers(jobs);
         testOtherProvidersRunTogether(jobs);

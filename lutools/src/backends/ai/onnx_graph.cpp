@@ -56,9 +56,10 @@ struct WebGpuQueue {
     std::condition_variable moved;
     std::list<char> waiting;                       // 先来的在前
     std::vector<std::shared_ptr<void>> leftovers;  // 轮到的人走之前要销毁的网络
-    // 下面两个只有轮到的人才能碰。
+    // 下面三个只有轮到的人才能碰。
     std::vector<GpuNetwork*> sharing;              // 互相让显存的网络
     bool savesMemory = false;                      // 共用的上下文是不是省显存的跑法，由最先装进去的网络定，后来的跟着它
+    uint64_t photoBytes = 0;                       // 一个网络都没装时 own 里已经有的：画照片占着的，不归网络
     bool busy = false;
 
     void pass() {
@@ -146,6 +147,7 @@ GpuNetwork::~GpuNetwork() {
 void GpuNetwork::run(const std::function<bool()>& stopWaiting, const Use& use) {
     const WebGpuTurn turn(provider_.name, stopWaiting);
     runInTurn(use);
+    ran_ = true;
 }
 void GpuNetwork::unloadAll() {
     for (GpuNetwork* network : webGpuQueue().sharing) network->session_.reset();
@@ -153,19 +155,27 @@ void GpuNetwork::unloadAll() {
 }
 void GpuNetwork::makeRoom() {
     auto& queue = webGpuQueue();
+    const auto need = [&](bool savingContext) { return linuxAiNeededBytes(kind_.name, kind_.size, savingContext, ran_); };
     std::optional<LinuxGpuMemory> memory;
-    uint64_t needed = 0;
+    uint64_t needed = 0, usable = 0;
     const auto fits = [&] {
         const bool others = std::any_of(queue.sharing.begin(), queue.sharing.end(), [](const GpuNetwork* other) { return other->session_ != nullptr; });
         if (!others) queue.savesMemory = kind_.saveMemory;
-        needed = linuxAiNeededBytes(kind_.name, kind_.size, queue.savesMemory);
+        needed = need(queue.savesMemory);
         memory = linuxAiGpuMemory();
+        if (!memory) return true;
+        if (!others) queue.photoBytes = memory->own;
         // 别的网络占着的先当成能接着用：缓存是共用的，一起放得下的就不必卸。猜错了，跑的时候会报错，再全卸。
-        return !memory || memory->free + (others ? memory->own : 0) >= needed;
+        // 画照片的不能算：算进去，驱动会把照片挤出显卡，重画就慢了。
+        usable = memory->free + memory->own - std::min(memory->own, queue.photoBytes);
+        return usable >= needed;
     };
     if (fits()) return;
-    unloadAll();
-    if (fits()) return;
+    // 卸了也不够就谁也不卸。上下文自己占的一点不在 own 里，卸了才还，所以放宽一个余量。
+    if (usable + kLinuxAiReserveBytes >= need(kind_.saveMemory)) {
+        unloadAll();
+        if (fits()) return;
+    }
     throw Ort::Exception("Not enough memory on the GPU: " + std::to_string(needed >> 20) + " MB needed, " +
                              std::to_string(memory->free >> 20) + " MB free", ORT_EP_FAIL);
 }

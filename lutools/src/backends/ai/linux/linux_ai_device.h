@@ -86,10 +86,14 @@ struct LinuxGpuMemory {
 // other platforms.
 std::optional<LinuxGpuMemory> readVulkanMemory();
 
+// The same run differs by up to 25 MiB, and the driver keeps some memory for itself.
+constexpr uint64_t kLinuxAiReserveBytes = uint64_t(64) << 20;
+
 // What a network needs on WebGPU from loading it to the end of a run, with the reserve. 0 when it was never measured.
 // network is the name in diagnostics, size its tile or picture edge. savingContext: the network that started the shared
-// context asked for saveMemory, which then holds for all networks in it.
-uint64_t linuxAiNeededBytes(std::string_view network, int size, bool savingContext);
+// context asked for saveMemory, which then holds for all networks in it. ranBefore: it has shown that this card can run
+// it, so it comes back without the reserve.
+uint64_t linuxAiNeededBytes(std::string_view network, int size, bool savingContext, bool ranBefore = false);
 
 // Pure cross-platform policy APIs (compiled into rawlab_dualdn_core and tested on macOS/Windows/Linux).
 bool isHardwareLinuxGpu(

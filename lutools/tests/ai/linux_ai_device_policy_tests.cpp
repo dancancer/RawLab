@@ -368,7 +368,9 @@ void testNeededMemoryMatchesTheMeasuredLimits() {
     require(fits("raw", 320, false, 3100) && !fits("raw", 320, false, 3000), "A Quality tile fills 3.0 GB");
     require(fits("blind_rgb", 512, false, 1000) && fits("ansel_fine", 480, false, 500) && fits("ansel_coarse_bayer", 120, false, 500) &&
                 fits("ansel_coarse_xtrans", 80, false, 500), "The other denoise networks run with 1.0 GB");
-    require(linuxAiNeededBytes("subject_mask", 640, false) == 0, "A network that was never measured must not be refused");
+    require(linuxAiNeededBytes("raw", 320, false, true) <= uint64_t(3039) << 20, "A Quality denoise that ran comes back with the 3039 MB it had");
+    require(linuxAiNeededBytes("subject_mask", 640, false) == 0 && linuxAiNeededBytes("subject_mask", 640, false, true) == 0,
+            "A network that was never measured must not be refused");
 }
 
 void testProviderBuildIdentity() {
