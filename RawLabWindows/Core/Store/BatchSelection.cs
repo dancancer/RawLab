@@ -60,6 +60,7 @@ public sealed class BatchSelectionSession
                     failures.Remove(existing.ID);
                 }
                 else if(existing.Identity.SameContent(photo.Identity)) {
+                    if(!File.Exists(existing.Path))photos[indexById]=photo; // 文件夹改名后，记住的路径已经打不开
                     failures.Remove(existing.ID);
                 }
                 else {
@@ -95,7 +96,8 @@ public sealed class BatchSelectionSession
     public IReadOnlyList<CollectionPhoto> SynchronizationTargets(string sourceID)=>SelectedPhotos.Where(photo=>photo.ID!=sourceID).ToArray();
     public string CanonicalPath(string path)
     {
-        var key=CollectionPhoto.Key(OriginalIdentity.Read(path));return photos.FirstOrDefault(photo=>photo.ID==key)?.Path ?? path;
+        var key = CollectionPhoto.Key(OriginalIdentity.Read(path));
+        return photos.FirstOrDefault(photo => photo.ID == key && File.Exists(photo.Path))?.Path ?? path;
     }
     public void RefreshFailures()
     {

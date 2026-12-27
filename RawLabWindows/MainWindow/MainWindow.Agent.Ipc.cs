@@ -255,9 +255,13 @@ public partial class MainWindow : IAgentWindowRpcHandler
                         $"Mask edit refused ({Native.WireReason(maskRes.Reason)}){detailSuffix}",
                         localizedUiMessage: maskRes.UiRefusal);
                 }
+                var leftOut = new List<string>();
                 AgentV25ParameterMapper.ApplyChanges(
                     maskRes.Changes, cloned, ref lut, inspectorController.Films, mode: "diff", units: effectiveUnits,
-                    preResolvedMasks: maskRes.HasChanges ? maskRes.Stack : null);
+                    preResolvedMasks: maskRes.HasChanges ? maskRes.Stack : null, leftOut: leftOut);
+                // 找不到或现在不能用的外观同样只能报错：回复里没有地方说明画面少了这一项。
+                if (leftOut.Count > 0)
+                    throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, $"Unknown or unsupported value for {string.Join(", ", leftOut)}");
             }
             return (cloned, lut, BuildAgentAnchorsFromInspection(), cloned.IsHDREditing ? "hdr" : "sdr");
         }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
@@ -594,6 +598,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 ? owner.documentController.Lut
                 : owner.Dispatcher.Invoke(() => owner.documentController.Lut);
 
+        IReadOnlyList<FilmEntry>? IDarkroomEnvironmentAdapter.CaptureAvailableFilms() =>
+            owner.Dispatcher.CheckAccess()
+                ? owner.inspectorController.Films.ToArray()
+                : owner.Dispatcher.Invoke(() => owner.inspectorController.Films.ToArray());
+
         public async Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
             Adjustments candidateSettings,
             string? candidateFilmId,
@@ -624,7 +633,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     sourceKind: AgentSessionSourceKind.Assistant,
                     sourceNote: summaryLabel,
                     disambiguateDiffTargets: false,
-                    knownMasks: planMasks);
+                    knownMasks: planMasks,
+                    isNetDiff: true);
                 return true;
             }, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task.ConfigureAwait(false);
         }

@@ -323,6 +323,12 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
+            if (key == "looks.reference" && rawVal is JsonElement { ValueKind: JsonValueKind.String } lookText)
+            {
+                sanitized[key] = lookText.GetString();
+                continue;
+            }
+
             if (key == "looks.reference" && (rawVal == null || rawVal is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Object } || rawVal is IDictionary<string, object?>))
             {
                 sanitized[key] = rawVal;
@@ -415,7 +421,9 @@ public static partial class AgentV25ParameterMapper
         string mode = "diff",
         string units = "ui",
         bool disambiguateDiffTargets = true,
-        LocalMaskStackSettings? preResolvedMasks = null)
+        LocalMaskStackSettings? preResolvedMasks = null,
+        ICollection<string>? leftOut = null,
+        bool isNetDiff = false)
     {
         LocalMaskStackSettings? resolvedMasks = preResolvedMasks;
         IReadOnlyDictionary<string, object?> nonMaskChanges = rawChanges;
@@ -434,7 +442,12 @@ public static partial class AgentV25ParameterMapper
             currentUi,
             settings.IsHDREditing,
             disambiguateDiffTargets);
+        // HDR 里不能换外观，类型不对的值也认不出来，上面已经拿掉：同样要告诉代理。原样传回照片现在的外观不算。
+        if (leftOut != null && report.ScrubbedFields.Contains("looks.reference") &&
+            JsonSerializer.Serialize(nonMaskChanges["looks.reference"]) != JsonSerializer.Serialize(currentUi["looks.reference"]))
+            leftOut.Add("looks.reference");
 
+        var heldFilmId = filmId;
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
             // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
@@ -464,15 +477,17 @@ public static partial class AgentV25ParameterMapper
             applied.Add("local.masks");
         }
 
-        foreach (var (key, value) in report.SanitizedChanges)
+        // 配方会换掉一整套数值，所以先换：排在后面会盖掉同一次修改里单独给的滑块。
+        // 助手方案的差异里已经列出配方带来的每一项改动，那时只换配方本身，否则会加两遍。
+        foreach (var (key, value) in report.SanitizedChanges.OrderBy(kv => kv.Key != "looks.reference"))
         {
             if (IsGeometryField(key))
                 continue;
 
             if (key == "looks.reference")
             {
-                ApplyLookReference(value, settings, ref filmId, films);
-                applied.Add(key);
+                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId, recipeReferenceOnly: isNetDiff)) applied.Add(key);
+                else leftOut?.Add(key);
                 continue;
             }
 

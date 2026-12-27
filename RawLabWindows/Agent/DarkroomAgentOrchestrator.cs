@@ -38,6 +38,7 @@ public interface IDarkroomEnvironmentAdapter
 {
     Adjustments CaptureCurrentSettings();
     string? CaptureCurrentFilmId();
+    internal IReadOnlyList<FilmEntry>? CaptureAvailableFilms() => null;
     Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
         Adjustments candidateSettings,
         string? candidateFilmId,
@@ -97,6 +98,7 @@ public sealed partial class DarkroomAgentOrchestrator
 
         var workingSettings = environment.CaptureCurrentSettings().Capture().Restore();
         var workingFilmId = environment.CaptureCurrentFilmId();
+        var availableFilms = environment.CaptureAvailableFilms();
         var photoMasks = workingSettings.LocalMasks.Copy();
         var initialUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
         var steps = new List<DarkroomStepTrace>();
@@ -163,6 +165,7 @@ public sealed partial class DarkroomAgentOrchestrator
                                              hadMasksBefore && !hasMaskChanges;
                 if (preserveMasksOnReplace) preservedAnyMasks = true;
                 var masksBeforeStep = workingSettings.LocalMasks;
+                var leftOut = new List<string>();
 
                 if (report.SanitizedChanges.Count > 0 || hasMaskChanges)
                 {
@@ -170,11 +173,14 @@ public sealed partial class DarkroomAgentOrchestrator
                         report.SanitizedChanges,
                         workingSettings,
                         ref workingFilmId,
-                        films: null,
+                        films: availableFilms,
                         mode: plan.Mode,
                         units: "ui",
                         disambiguateDiffTargets: false,
-                        preResolvedMasks: hasMaskChanges ? maskRes.Stack : null);
+                        preResolvedMasks: hasMaskChanges ? maskRes.Stack : null,
+                        leftOut: leftOut);
+                    clampedThisStep.AddRange(leftOut);
+                    allClampedOrScrubbed.AddRange(leftOut);
                 }
 
                 if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !hasMaskChanges)
@@ -186,6 +192,7 @@ public sealed partial class DarkroomAgentOrchestrator
                     workingSettings, workingFilmId, activeAnchors, cancellationToken).ConfigureAwait(false);
 
                 var stepApplied = new Dictionary<string, object?>(report.SanitizedChanges, StringComparer.Ordinal);
+                foreach (var field in leftOut) stepApplied.Remove(field);
                 if (hasMaskChanges)
                     stepApplied["local.masks"] = AgentV25ParameterMapper.SummarizeMaskChanges(masksBeforeStep, workingSettings.LocalMasks);
                 var trace = new DarkroomStepTrace(
@@ -293,7 +300,9 @@ public sealed partial class DarkroomAgentOrchestrator
                 if (currVal != null) diff[key] = currVal;
                 continue;
             }
-            if (AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
+            // 颗粒画幅 "135"、"120" 是名称不是数量，不能相减。
+            if (currVal is not string &&
+                AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
                 AgentV25ParameterMapper.TryGetFiniteDouble(currVal, out var cNum))
             {
                 var delta = Math.Round(cNum - iNum, 4);
@@ -404,7 +413,7 @@ internal sealed class DarkroomProposalResolutionCache
         {
             AgentV25ParameterMapper.ApplyChanges(
                 masks.Changes, preview, ref previewFilmId, films: films,
-                mode: "diff", units: "ui", disambiguateDiffTargets: false);
+                mode: "diff", units: "ui", disambiguateDiffTargets: false, isNetDiff: true);
         }
         if (!masks.IsRefused && masks.HasChanges && masks.Stack != null)
             preview.LocalMasks = masks.Stack.Copy();
