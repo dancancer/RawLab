@@ -1,5 +1,8 @@
 #include "AgentSessionController.h"
 
+#include "AgentMaskMapper.h"
+#include "Bridge/LocalizedText.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -8,6 +11,8 @@
 #include <QSaveFile>
 
 #include <algorithm>
+#include <set>
+#include <string>
 
 namespace rawlab {
 
@@ -128,19 +133,19 @@ void AgentSessionController::requestTakeoverApproval(
     ApprovalCallback callback
 ) {
     if (!externalTakeoverEnabled_) {
-        callback(false, AgentRpcErrorCode::PermissionDenied, QStringLiteral("External agent takeover is disabled"));
+        callback(false, AgentRpcErrorCode::PermissionDenied, QStringLiteral("External agent takeover is disabled"), {});
         return;
     }
     if (revokedSessions_.contains(sessionId)) {
-        callback(false, AgentRpcErrorCode::UserRevoked, QStringLiteral("Agent takeover session was revoked by user"));
+        callback(false, AgentRpcErrorCode::UserRevoked, QStringLiteral("Agent takeover session was revoked by user"), {});
         return;
     }
     if (takeoverActive_ && !activeSessionId_.isEmpty() && activeSessionId_ != sessionId) {
-        callback(false, AgentRpcErrorCode::Busy, QStringLiteral("Another agent takeover session currently holds the window lock"));
+        callback(false, AgentRpcErrorCode::Busy, QStringLiteral("Another agent takeover session currently holds the window lock"), {});
         return;
     }
     if (confirmationPending_) {
-        callback(false, AgentRpcErrorCode::Busy, QStringLiteral("A takeover confirmation modal is already pending"));
+        callback(false, AgentRpcErrorCode::Busy, QStringLiteral("A takeover confirmation modal is already pending"), {});
         return;
     }
     if (approvedSessions_.contains(sessionId)) {
@@ -153,7 +158,7 @@ void AgentSessionController::requestTakeoverApproval(
             lastStepSummary_ = sourceNote;
         }
         emit stateChanged();
-        callback(true, AgentRpcErrorCode::InternalError, {});
+        callback(true, AgentRpcErrorCode::InternalError, {}, {});
         return;
     }
 
@@ -196,7 +201,7 @@ void AgentSessionController::denyPendingTakeover() {
 
 void AgentSessionController::cancelPendingTakeover(AgentRpcErrorCode errCode, const QString& reasonMsg) {
     if (!confirmationPending_) return;
-    finishPendingApproval(false, errCode, reasonMsg);
+    finishPendingApproval(false, errCode, reasonMsg, localizedText(QStringLiteral("AI 助手的修改没有应用。")));
 }
 
 void AgentSessionController::shutdownSilently() {
@@ -228,11 +233,12 @@ void AgentSessionController::onConfirmTimeout() {
     finishPendingApproval(
         false,
         AgentRpcErrorCode::UserRevoked,
-        QStringLiteral("Agent takeover authorization timed out and was declined")
+        QStringLiteral("Agent takeover authorization timed out and was declined"),
+        localizedText(QStringLiteral("AI 助手的修改没有应用。"))  // 没人回答时，用户可能不知道有过这次请求
     );
 }
 
-void AgentSessionController::finishPendingApproval(bool approved, AgentRpcErrorCode errCode, const QString& errMsg) {
+void AgentSessionController::finishPendingApproval(bool approved, AgentRpcErrorCode errCode, const QString& errMsg, const QString& uiMessage) {
     confirmDeadlineTimer_.stop();
     confirmTickTimer_.stop();
     ApprovalCallback cb = std::move(pendingCallback_);
@@ -245,7 +251,7 @@ void AgentSessionController::finishPendingApproval(bool approved, AgentRpcErrorC
     pendingRemainingSeconds_ = kDefaultConfirmTimeoutSeconds;
     emit stateChanged();
     if (cb) {
-        cb(approved, errCode, errMsg);
+        cb(approved, errCode, errMsg, uiMessage);
     }
 }
 
@@ -259,11 +265,19 @@ void AgentSessionController::stopActiveTakeover() {
         revokedSessions_.insert(activeSessionId_);
         approvedSessions_.remove(activeSessionId_);
     }
+    endActiveTakeover();
+}
+
+// 接管结束就忘掉这次的基准和 Agent 看过的蒙版：同一个会话编号再来时，基准从那时的照片重新开始，已有的蒙版要先读再改。
+// 照片还记着，迟到的修改才不会落到另一张照片上。
+void AgentSessionController::endActiveTakeover() {
     takeoverActive_ = false;
     takeoverLocked_ = false;
     activeSessionId_.clear();
     activeSourceKind_.clear();
     activeSourceLabel_.clear();
+    baselineBySessionPhoto_.clear();
+    readMasks_.reset();
     emit stateChanged();
 }
 
@@ -280,14 +294,7 @@ void AgentSessionController::releaseTakeover(const QString& sessionId, bool revo
         }
         finishPendingApproval(false, AgentRpcErrorCode::UserRevoked, QStringLiteral("Agent takeover stopped"));
     }
-    if (sessionId.isEmpty() || activeSessionId_ == sessionId) {
-        takeoverActive_ = false;
-        takeoverLocked_ = false;
-        activeSessionId_.clear();
-        activeSourceKind_.clear();
-        activeSourceLabel_.clear();
-        emit stateChanged();
-    }
+    if (takeoverActive_ && (sessionId.isEmpty() || activeSessionId_ == sessionId)) endActiveTakeover();
 }
 
 bool AgentSessionController::hasBaselineSnapshot(const QString& sessionId, const QString& photoKey) const {
@@ -305,6 +312,40 @@ void AgentSessionController::recordBaselineSnapshot(
     const EditSnapshotSummary& snap
 ) {
     baselineBySessionPhoto_[baselineMapKey(sessionId, photoKey)] = snap;
+}
+
+void AgentSessionController::rememberRead(const QString& photo, const LocalMaskStackState& masks) {
+    readPhoto_ = photo;
+    readMasks_ = masks;
+}
+
+// 修改前就和 Agent 认得的不同的图层是用户后来改的，它还没读到，留着旧的去比较；其余的它都认得。
+void AgentSessionController::rememberEdit(
+    const QString& photo, const LocalMaskStackState& before, const LocalMaskStackState& after) {
+    const LocalMaskStackState* read = readMasks(photo);
+    const std::vector<LocalMaskLayerState> known = read ? withMaskIds(*read).layers : std::vector<LocalMaskLayerState>{};
+    const std::vector<LocalMaskLayerState> held = withMaskIds(before).layers;
+    std::set<std::string> unread;
+    const auto collectMissing = [&unread](const auto& layers, const auto& others) {
+        for (const auto& layer : layers) {
+            if (std::find(others.begin(), others.end(), layer) == others.end()) unread.insert(layer.id);
+        }
+    };
+    collectMissing(known, held);
+    collectMissing(held, known);
+
+    LocalMaskStackState next = withMaskIds(after);
+    next.layers.erase(std::remove_if(next.layers.begin(), next.layers.end(),
+                                     [&](const auto& layer) { return unread.count(layer.id) != 0u; }),
+                      next.layers.end());
+    for (const auto& layer : known) {
+        if (unread.count(layer.id) != 0u) next.layers.push_back(layer);
+    }
+    rememberRead(photo, next);
+}
+
+const LocalMaskStackState* AgentSessionController::readMasks(const QString& photo) const {
+    return readMasks_ && readPhoto_ == photo ? &*readMasks_ : nullptr;
 }
 
 void AgentSessionController::showRecentEditBanner(
@@ -325,11 +366,12 @@ void AgentSessionController::dismissRecentBanner() {
     emit stateChanged();
 }
 
-int AgentSessionController::appendStep(
+void AgentSessionController::appendStep(
     const QString& title,
     const QString& detail,
     const QString& status,
-    const QString& sourceKind
+    const QString& sourceKind,
+    const QString& summary
 ) {
     AgentStepEntry entry;
     entry.stepIndex = static_cast<int>(steps_.size()) + 1;
@@ -339,31 +381,9 @@ int AgentSessionController::appendStep(
     entry.sourceKind = sourceKind;
     entry.timestampText = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
     steps_.push_back(entry);
-    if (!title.isEmpty()) {
-        lastStepSummary_ = title;
-    }
+    lastStepSummary_ = summary.isEmpty() ? title : summary;
     emit stepsChanged();
     emit stateChanged();
-    return entry.stepIndex;
-}
-
-void AgentSessionController::updateStep(
-    int stepIndex,
-    const QString& title,
-    const QString& detail,
-    const QString& status
-) {
-    for (auto& s : steps_) {
-        if (s.stepIndex == stepIndex) {
-            if (!title.isEmpty()) s.title = title;
-            s.detail = detail;
-            s.status = status;
-            if (!s.title.isEmpty()) lastStepSummary_ = s.title;
-            emit stepsChanged();
-            emit stateChanged();
-            return;
-        }
-    }
 }
 
 void AgentSessionController::clearSteps() {

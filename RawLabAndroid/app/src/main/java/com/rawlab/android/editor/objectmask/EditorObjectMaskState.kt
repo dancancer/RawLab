@@ -35,7 +35,12 @@ data class ObjectSelectUiState(
     val meteredPrompt: Boolean = false,
     val damagedModel: Boolean = false,
     val downloadFailure: SubjectMaskNotice.DownloadFailed? = null,
+    /** 这次打开后「怎样移动照片」的提示还没关。 */
+    val panTipOpen: Boolean = false,
 ) {
+    /** 模型还没装好时工具用不了，先不显示。 */
+    val showsPanTip: Boolean get() = isOpen && panTipOpen && hint != ObjectSelectState.Hint.ModelMissing
+
     /** 工具打开或正在下载时不允许在设置页删除模型。 */
     val busy: Boolean get() = isOpen || download != null
 
@@ -61,4 +66,6 @@ data class ObjectSelectActions(
     val back: () -> Unit = {},
     val download: () -> Unit = {},
     val cancelDownload: () -> Unit = {},
+    /** 参数为 true 时以后都不再提醒。 */
+    val closePanTip: (Boolean) -> Unit = {},
 )

@@ -269,6 +269,7 @@ struct EditorView: View {
         .background(MacViewingKeyboard(
             canHold: canHoldBefore,
             canSpacePan: showsPhotoWorkspace && model.hasResult && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram && !showsSnapshots,
+            takesSpaceFromControls: { model.objectSelect.state.isOpen && viewport.isZoomed(fitRatio: actualToFitRatio) },
             onHold: { viewing.hold($0, allowed: canHoldBefore) },
             onSpaceHoldChanged: { held, cancelled in
                 if held {
@@ -720,7 +721,7 @@ struct EditorView: View {
                 } label: { Label(L10n.text("调整未保存 · 重试"), systemImage: "exclamationmark.triangle") }
                     .buttonStyle(.plain).foregroundStyle(.yellow).help(failure)
             } else if !model.saveStatus.isEmpty {
-                Label(model.saveStatus, systemImage: "checkmark").foregroundStyle(.secondary)
+                Label(model.saveStatus, systemImage: model.saveStatusIsNotice ? "info.circle" : "checkmark").foregroundStyle(.secondary)
             }
             if model.batch?.job.interrupted == true {
                 Button(L10n.text("继续上次批量任务")) { openWindow(id: "batch-export") }

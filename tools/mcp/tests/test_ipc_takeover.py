@@ -130,6 +130,12 @@ class _MockUdsWindowServer:
                         "id": req["id"],
                         "error": {"code": -32012, "message": "HDR takeover unsupported", "data": {"reason": "unsupported"}},
                     }
+                elif self.behavior in ("photo_mismatch", "photo_changed"):
+                    resp = {
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "error": {"code": -32602, "message": "Another photo is open; call get_state", "data": {"reason": self.behavior}},
+                    }
                 elif self.behavior == "jump_confirm" and not params.get("confirm_large_jump", False):
                     resp = {
                         "jsonrpc": "2.0",
@@ -369,6 +375,15 @@ class V25AndTakeoverTests(unittest.IsolatedAsyncioTestCase):
             unsupp = await client.call_tool("takeover_get_state", {})
             self.assertTrue(unsupp.is_error)
             self.assertEqual(unsupp.structured_content["error"]["code"], "unsupported")
+
+            for reason in ("photo_mismatch", "photo_changed"):
+                win.behavior = reason
+                refused = await client.call_tool("takeover_apply_edits", {
+                    "session_id": "mcp-takeover-1", "target_photo_path": str(f.input_path), "changes": {"light.exposure": 0.75},
+                })
+                self.assertTrue(refused.is_error)
+                self.assertEqual(refused.structured_content["error"]["code"], reason)
+                self.assertIn("call get_state", refused.structured_content["error"]["message"])
 
 
 if __name__ == "__main__":

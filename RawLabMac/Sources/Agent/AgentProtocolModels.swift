@@ -233,6 +233,8 @@ public struct AgentStepRecord: Identifiable, Equatable, Codable, Sendable {
     public var detail: String
     public var status: Status
     public var timestampMs: Int64
+    /// 有东西没应用时的原因；接管条用它代替标题。
+    public var notice: String?
 
     public init(
         id: UUID = UUID(),
@@ -240,7 +242,8 @@ public struct AgentStepRecord: Identifiable, Equatable, Codable, Sendable {
         title: String,
         detail: String = "",
         status: Status = .running,
-        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        notice: String? = nil
     ) {
         self.id = id
         self.stepIndex = stepIndex
@@ -248,6 +251,7 @@ public struct AgentStepRecord: Identifiable, Equatable, Codable, Sendable {
         self.detail = detail
         self.status = status
         self.timestampMs = timestampMs
+        self.notice = notice
     }
 }
 
@@ -379,7 +383,9 @@ public enum AgentV25ParameterMapper {
                 let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
                 let rawTarget = (mode == "diff") ? (cur + num) : num
                 guard rawTarget.isFinite else { clampedFields.append(fieldID); continue }
-                let roundedTarget = rawTarget.rounded()
+                var roundedTarget = rawTarget.rounded()
+                // 转过一整圈就是没转，所以绕回 0…3，不当作超出范围。
+                if fieldID == "geometry.quarter_turns" { roundedTarget -= 4 * (roundedTarget / 4).rounded(.down) }
                 let range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
                 let lo = range?.lowerBound ?? Double(Int.min), hi = range?.upperBound ?? Double(Int.max).nextDown
                 let clamped = min(max(roundedTarget, lo), hi)

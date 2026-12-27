@@ -525,10 +525,53 @@ bool precheckLayerEdits(const Json& editList, MergeError& err) {
     return true;
 }
 
+bool parseMaskStack(const char* text, const char* label, Json& stack, MergeError& err) {
+    stack = Json{{"layers", Json::array()}};
+    if (text && text[0] != '\0') {
+        stack = Json::parse(text, nullptr, false);
+        if (stack.is_discarded() || !stack.is_object() || !stack.contains("layers") || !stack.at("layers").is_array()) {
+            err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, std::string(label) + " must be an object with a layers array"};
+            return false;
+        }
+    }
+    // 旧版本存下的图层和组件可能没有编号。先按固定规则补齐，列给代理看和合并用的就是同一批编号，原样发回不会变成新增。
+    fillMissingIds(stack["layers"], "mask", "-");
+    for (Json& layer : stack["layers"]) {
+        if (!layer.is_object() || !layer.contains("components") || !layer.at("id").is_string()) continue;
+        fillMissingIds(layer["components"], layer.at("id").get<std::string>(), "-c");
+    }
+    return true;
+}
+
+const Json* findLayer(const Json& layers, const std::string& id) {
+    for (const Json& layer : layers) {
+        if (layer.is_object() && layer.contains("id") && layer.at("id") == id) return &layer;
+    }
+    return nullptr;
+}
+
+// 代理按旧样子写的改动会盖掉用户后来的修改，所以点名的图层必须还是它最后看到的样子。
+bool checkNamedLayersAsLastRead(const Json& stored, const Json& known, const Json& editList, MergeError& err) {
+    std::string names;
+    for (const Json& entry : editList) {
+        const auto id = entry.find("id");
+        if (id == entry.end() || !id->is_string() || id->get_ref<const std::string&>().empty()) continue;
+        const Json* now = findLayer(stored.at("layers"), id->get_ref<const std::string&>());
+        const Json* before = findLayer(known.at("layers"), id->get_ref<const std::string&>());
+        if (now == before || (now && before && jsonSemanticallyEqual(*now, *before))) continue;
+        names += (names.empty() ? "\"" : ", \"") + id->get<std::string>() + "\"";
+    }
+    if (names.empty()) return true;
+    err = {SONY2FUJI_AGENT_MASK_EDIT_CHANGED_SINCE_READ,
+           "Not as you last read them (changed, deleted or never read): " + names +
+           ". No mask change was applied; call get_state and base the mask edit on the masks it returns"};
+    return false;
+}
+
 }  // namespace
 }  // namespace agent_mask_detail
 
-AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char* editJson) {
+AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char* knownMasksJson, const char* editJson) {
     using namespace agent_mask_detail;
     auto fail = [](const MergeError& e) -> AgentMaskEditOutcome {
         AgentMaskEditOutcome out;
@@ -537,24 +580,14 @@ AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char*
         return out;
     };
 
-    if (!checkJsonDepth(storedMasksJson, kMaxJsonNestingDepth) || !checkJsonDepth(editJson, kMaxJsonNestingDepth)) {
+    if (!checkJsonDepth(storedMasksJson, kMaxJsonNestingDepth) || !checkJsonDepth(knownMasksJson, kMaxJsonNestingDepth) ||
+        !checkJsonDepth(editJson, kMaxJsonNestingDepth)) {
         return fail({SONY2FUJI_AGENT_MASK_EDIT_LIMIT_EXCEEDED, "JSON nesting depth exceeds limit"});
     }
 
-    Json stored = Json{{"layers", Json::array()}};
-    if (storedMasksJson && storedMasksJson[0] != '\0') {
-        stored = Json::parse(storedMasksJson, nullptr, false);
-        if (stored.is_discarded() || !stored.is_object() || !stored.contains("layers") || !stored.at("layers").is_array()) {
-            return fail({SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "stored_masks_json must be an object with a layers array"});
-        }
-    }
-
-    // 旧版本存下的图层和组件可能没有编号。先按固定规则补齐，列给代理看和合并用的就是同一批编号，原样发回不会变成新增。
-    fillMissingIds(stored["layers"], "mask", "-");
-    for (Json& layer : stored["layers"]) {
-        if (!layer.is_object() || !layer.contains("components") || !layer.at("id").is_string()) continue;
-        fillMissingIds(layer["components"], layer.at("id").get<std::string>(), "-c");
-    }
+    MergeError err;
+    Json stored;
+    if (!parseMaskStack(storedMasksJson, "stored_masks_json", stored, err)) return fail(err);
 
     if (!editJson) return fail({SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "edit_json must not be null"});
     const Json edit = Json::parse(editJson, nullptr, false);
@@ -583,8 +616,16 @@ AgentMaskEditOutcome applyAgentMaskEdit(const char* storedMasksJson, const char*
         return ok;
     }
 
-    MergeError err;
     if (!precheckLayerEdits(*editList, err)) return fail(err);
+
+    // 通常什么都没变，两份文本一样，不必把带图像数据的蒙版再解析一遍。
+    if (!knownMasksJson || !storedMasksJson || std::strcmp(knownMasksJson, storedMasksJson) != 0) {
+        Json known;
+        if (!parseMaskStack(knownMasksJson, "known_masks_json", known, err) ||
+            !checkNamedLayersAsLastRead(stored, known, *editList, err)) {
+            return fail(err);
+        }
+    }
 
     Json resultLayers = stored.at("layers");
     std::vector<int> origIndexForSlot(resultLayers.size());

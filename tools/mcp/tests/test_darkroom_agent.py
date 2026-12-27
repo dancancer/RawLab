@@ -387,6 +387,49 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(res["final_mask_stack"])
         self.assertEqual(res["turns"][-1]["mask_edit"], mask_edit_reply)
 
+    def test_masks_the_user_changed_meanwhile_are_read_again(self) -> None:
+        case = {
+            "session_id": "read-again",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"local.masks": {"layers": [{"id": "face", "amount": 100.0}]}}, "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 9.0}}] * 2,
+        }
+        held = {"local.masks": {"layers": [{"id": "face", "amount": 60.0}]}}
+        refusal = {"status": "refused", "reason": "changed_since_read", "detail": "call get_state", "added": 0, "changed": 0, "removed": 0}
+        applied = {"status": "applied", "reason": "ok", "detail": "", "added": 0, "changed": 1, "removed": 0}
+
+        class Window(_ReplayMockBackend):
+            """The user moves the face mask between the read and the first edit."""
+
+            reads = 0
+
+            def get_state(self) -> dict:
+                self.reads += 1
+                state = super().get_state()
+                return state if self.reads == 1 else {**state, "state_ui": held}
+
+            def apply_edits(self, **arguments) -> dict:
+                accepted = self.reads > 1
+                return {**super().apply_edits(**arguments), "clamped_fields": [] if accepted else ["local.masks"],
+                        "mask_edit": applied if accepted else refusal, "state_ui": held}
+
+        turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {}, "mask_stack": [{"id": "face", "amount": 40}]}
+        window = Window(case)
+        result = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn, turn]), backend=window).run(intent="Face", session_id="read-again").as_dict()
+        self.assertTrue(result["ok"], result["error_message"])
+        self.assertEqual([step["mask_edit"]["reason"] for step in result["turns"]], ["changed_since_read", "ok"])
+        self.assertEqual(window.reads, 2)
+        self.assertIn("local.masks", result["clamped_or_scrubbed_fields"])
+        self.assertEqual(result["final_ui_state"], held)
+
+    def test_quarter_turns_go_round(self) -> None:
+        for mode, current, value, sent, after in (
+            ("diff", 3, 1, -3, 0), ("diff", 0, -1, 3, 3), ("diff", 1, 2, 2, 3), ("diff", 2, 4, 0, 2), ("absolute", 1, 4, 0, 0), ("absolute", 1, -1, 3, 3),
+        ):
+            with self.subTest(mode=mode, current=current, value=value):
+                sanitized, next_ui, clamped = sanitize_and_clamp_changes(
+                    changes={"geometry.quarter_turns": value}, mode=mode, current_ui_state={"geometry.quarter_turns": current})
+                self.assertEqual((sanitized["geometry.quarter_turns"], next_ui["geometry.quarter_turns"], clamped), (sent, after, []))
+
     def test_a_model_that_follows_the_prompt_is_not_refused(self) -> None:
         prompt = build_darkroom_system_prompt(requested_profile="landscape_depth")
 

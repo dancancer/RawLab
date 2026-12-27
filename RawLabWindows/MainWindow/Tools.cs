@@ -907,7 +907,7 @@ public partial class MainWindow
         RefreshHDRControls();
         if (!documentController.Ready) return;
         // 拖动中的快速刷新不会告诉画布换了工具，所以先结束拖动。
-        if (ResultCanvas.LocalEditMode != LocalCanvasMode) ResultCanvas.CancelLocalDrag();
+        if (ResultCanvas.LocalEditMode != EditableLocalCanvasMode) ResultCanvas.CancelLocalDrag();
         documentController.Syncing = true;
         try
         {

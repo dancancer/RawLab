@@ -70,7 +70,11 @@ public final class AgentSessionController {
     public let settingsStore: DarkroomAgentSettingsStore
     public private(set) var windowID: String
 
-    public var assistantSidebarOpen: Bool = false
+    public var assistantSidebarOpen: Bool = false {
+        didSet { if !assistantSidebarOpen { clearPreviewOverride() } }
+    }
+    /// 侧栏关掉再打开，建议还在；换照片时清掉。
+    public var assistantProposal: DarkroomAssistantProposal? = nil
     public var isTakeoverActive: Bool = false
     public var isTakeoverLocked: Bool = false
     public var activeSessionID: String? = nil
@@ -104,9 +108,12 @@ public final class AgentSessionController {
 
     private var approvedSessionIDs: Set<String> = []
     private var revokedSessionIDs: Set<String> = []
-    private var sessionBaselineSnapshots: [String: EditSnapshotEntry] = [:]
-    private var takeoverConfirmationContinuation: CheckedContinuation<Bool, Never>?
+    private var sessionBaselineSnapshots: [String: [EditSnapshotEntry]] = [:]
+    /// 外部 agent 最近读到或改过的照片，和它认得的蒙版；`masks` 为 nil 表示要重新读。
+    @ObservationIgnored private(set) var agentRead: (photo: String, masks: LocalMaskStackSettings?)?
+    private var takeoverConfirmationContinuation: CheckedContinuation<Bool?, Never>?
     private var takeoverTimeoutTask: Task<Void, Never>?
+    private var takeoverTimedOut = false
     private var cloudConsentContinuation: CheckedContinuation<Bool, Never>?
     private var activeTasks: [String: Task<Void, Never>] = [:]
     private var activeCancellationFlags: [String: LockedCancellationFlag] = [:]
@@ -159,6 +166,16 @@ public final class AgentSessionController {
         }
     }
 
+    func ensureSessionNotRevoked(_ sessionID: String) throws {
+        if revokedSessionIDs.contains(sessionID) {
+            throw AgentRpcError(
+                code: .userRevoked,
+                message: "Agent takeover was denied or stopped by the user",
+                data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
+            )
+        }
+    }
+
     public func ensureSessionNotBusyForExternal(_ sessionID: String) throws {
         if let active = activeSessionID, isTakeoverActive, active != sessionID {
             throw AgentRpcError(
@@ -169,30 +186,26 @@ public final class AgentSessionController {
         }
     }
 
+    /// 返回 false：等待确认时照片换了，既没有接管，也不算用户拒绝。
+    @MainActor
     public func requestTakeoverApprovalIfNeeded(
         sessionID: String,
         sourceKind: AgentSessionSourceKind,
         sourceNote: String
-    ) async throws {
+    ) async throws -> Bool {
         try ensureExternalTakeoverEnabled()
-        if revokedSessionIDs.contains(sessionID) {
-            throw AgentRpcError(
-                code: .userRevoked,
-                message: "Agent takeover was denied or stopped by the user",
-                data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
-            )
-        }
+        try ensureSessionNotRevoked(sessionID)
         try ensureSessionNotBusyForExternal(sessionID)
         if approvedSessionIDs.contains(sessionID) {
             beginOrContinueTakeover(sessionID: sessionID, sourceKind: sourceKind, label: sourceNote)
-            return
+            return true
         }
 
         if let testDecision = autoTakeoverDecisionForTesting {
             if testDecision {
                 approvedSessionIDs.insert(sessionID)
                 beginOrContinueTakeover(sessionID: sessionID, sourceKind: sourceKind, label: sourceNote)
-                return
+                return true
             } else {
                 revokedSessionIDs.insert(sessionID)
                 throw AgentRpcError(
@@ -218,8 +231,9 @@ public final class AgentSessionController {
             windowID: windowID
         )
         pendingTakeoverConfirmation = prompt
+        takeoverTimedOut = false
 
-        let allowed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        let decision = await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
             self.takeoverConfirmationContinuation = continuation
             let timeoutNs = UInt64(max(0.2, self.confirmationTimeoutSeconds) * 1_000_000_000)
             self.takeoverTimeoutTask?.cancel()
@@ -227,25 +241,31 @@ public final class AgentSessionController {
                 try? await Task.sleep(nanoseconds: timeoutNs)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
+                    self?.takeoverTimedOut = true
                     self?.resolveTakeoverConfirmation(allowed: false)
                 }
             }
         }
 
+        guard let allowed = decision else { return false }
         if allowed && !revokedSessionIDs.contains(sessionID) {
             approvedSessionIDs.insert(sessionID)
             beginOrContinueTakeover(sessionID: sessionID, sourceKind: sourceKind, label: sourceNote)
+            return true
         } else {
             revokedSessionIDs.insert(sessionID)
+            // 用户自己拒绝的不用再说；没人回答时他可能不知道有过这次请求。
             throw AgentRpcError(
                 code: .userRevoked,
                 message: "Agent takeover was denied or stopped by the user",
-                data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
+                data: ["window_id": .string(windowID), "session_id": .string(sessionID)],
+                uiMessage: takeoverTimedOut ? L10n.text("AI 助手的修改没有应用。") : nil
             )
         }
     }
 
-    public func resolveTakeoverConfirmation(allowed: Bool) {
+    /// `nil`：照片换了，这次询问作废。
+    public func resolveTakeoverConfirmation(allowed: Bool?) {
         takeoverTimeoutTask?.cancel()
         takeoverTimeoutTask = nil
         pendingTakeoverConfirmation = nil
@@ -255,6 +275,7 @@ public final class AgentSessionController {
         }
     }
 
+    @MainActor
     public func requestCloudUploadConsentIfNeeded() async -> Bool {
         let config = settingsStore.vlmConfig
         guard config.providerKind.isCloud, !config.cloudUploadConsentGranted else {
@@ -314,13 +335,34 @@ public final class AgentSessionController {
     }
 
     public func recordBaselineSnapshot(_ snapshot: EditSnapshotEntry, forSession sessionID: String) {
-        if sessionBaselineSnapshots[sessionID] == nil {
-            sessionBaselineSnapshots[sessionID] = snapshot
-        }
+        guard baselineSnapshot(forSession: sessionID, photo: snapshot.photoKey) == nil else { return }
+        sessionBaselineSnapshots[sessionID, default: []].append(snapshot)
     }
 
-    public func baselineSnapshot(forSession sessionID: String) -> EditSnapshotEntry? {
-        sessionBaselineSnapshots[sessionID]
+    public func baselineSnapshot(forSession sessionID: String, photo: String) -> EditSnapshotEntry? {
+        sessionBaselineSnapshots[sessionID]?.first { $0.photoKey == photo }
+    }
+
+    /// 一次修改结束：横幅拿走快照后就忘掉它，同一会话下次修改要从那时的照片重新存基准。
+    func finishBaselines(forSession sessionID: String, sourceKind: AgentSessionSourceKind, summary: String) {
+        guard let snapshot = sessionBaselineSnapshots.removeValue(forKey: sessionID)?.last else { return }
+        showRecentEditBanner(
+            baselineSnapshot: snapshot, photoPath: snapshot.photoKey, sourceKind: sourceKind, summary: summary
+        )
+    }
+
+    func recordAgentRead(photo: String?, masks: LocalMaskStackSettings?) {
+        agentRead = photo.map { ($0, masks) }
+    }
+
+    /// 一次修改处理完，没点名照片的下一次修改就算给这张。`before` 和 `after` 是这次修改前后的蒙版：
+    /// 修改前就和 agent 认得的不同的图层是用户后来改的，它还没读到，留着旧的去比较；其余的它都认得。
+    func recordAgentEdit(photo: String, before: LocalMaskStackSettings, after: LocalMaskStackSettings) {
+        let read = agentRead.flatMap { $0.photo == photo ? $0.masks : nil } ?? .init()
+        let known = AgentV25AdvancedMapper.withMaskIDs(read).layers
+        let unread = Set(Set(known).symmetricDifference(AgentV25AdvancedMapper.withMaskIDs(before).layers).map(\.id))
+        let now = AgentV25AdvancedMapper.withMaskIDs(after).layers
+        agentRead = (photo, .init(layers: now.filter { !unread.contains($0.id) } + known.filter { unread.contains($0.id) }))
     }
 
     public func stopActiveTakeover() {
@@ -350,18 +392,14 @@ public final class AgentSessionController {
         let endedLabel = activeSessionLabel
         clearPreviewOverride()
 
+        if isTakeoverActive { agentRead?.masks = nil }
         isTakeoverActive = false
         isTakeoverLocked = false
         activeSessionID = nil
         activeSourceKind = nil
 
-        if let endedSessionID, let snapshot = sessionBaselineSnapshots[endedSessionID] {
-            recentAgentEditBanner = RecentAgentEditBannerState(
-                baselineSnapshot: snapshot,
-                photoPath: snapshot.photoKey,
-                sourceKind: endedSource,
-                summary: endedLabel
-            )
+        if let endedSessionID {
+            finishBaselines(forSession: endedSessionID, sourceKind: endedSource, summary: endedLabel)
         }
     }
 
@@ -380,19 +418,12 @@ public final class AgentSessionController {
 
         let endedSource = activeSourceKind ?? .agentAssistant
         let endedLabel = activeSessionLabel
+        if isTakeoverActive { agentRead?.masks = nil }
         isTakeoverActive = false
         isTakeoverLocked = false
         activeSessionID = nil
         activeSourceKind = nil
-
-        if let snapshot = sessionBaselineSnapshots[sessionID] {
-            recentAgentEditBanner = RecentAgentEditBannerState(
-                baselineSnapshot: snapshot,
-                photoPath: snapshot.photoKey,
-                sourceKind: endedSource,
-                summary: endedLabel
-            )
-        }
+        finishBaselines(forSession: sessionID, sourceKind: endedSource, summary: endedLabel)
     }
 
     public func showRecentEditBanner(
@@ -449,6 +480,10 @@ public final class AgentSessionController {
 
     public func resetForPhotoSwitch() {
         clearPreviewOverride(forPhotoSwitch: true)
+        assistantProposal = nil
+        resolveTakeoverConfirmation(allowed: nil)
+        if pendingCloudUploadConsent != nil { resolveCloudUploadConsent(allowed: false) }
+        if activeSourceKind == .agentAssistant { stopActiveTakeover() }
         appliedProposalID = nil
         appliedProposalEdit = nil
         if !isTakeoverActive {

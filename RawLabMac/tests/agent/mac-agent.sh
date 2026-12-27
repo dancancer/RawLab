@@ -8,8 +8,10 @@ rawlab_mac_make_temp_dir OUT rawlab-mac-agent
 rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
     -parse-as-library \
     "$ROOT/RawLabMac/tests/agent/MacAgentTests.swift" \
+    "$ROOT/RawLabMac/tests/agent/AgentRightPhotoTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
+cp -R "$ROOT"/RawLabMac/Resources/*.lproj "$OUT/"
 (cd "$ROOT" && "$OUT/test")
 
 IPC_DIR="/tmp/rl-e2e-$$"

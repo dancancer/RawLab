@@ -166,6 +166,13 @@ Window {
         developController.setZoomScale(base * multiplier)
     }
 
+    // 照片跟着 area 里按下后的鼠标走。
+    function dragPhoto(area, mouse) {
+        developController.panBy(mouse.x - area.lastX, mouse.y - area.lastY)
+        area.lastX = mouse.x
+        area.lastY = mouse.y
+    }
+
     DevelopController {
         id: developController
     }
@@ -230,6 +237,8 @@ Window {
     Shortcut { sequence: "S"; enabled: root.viewKeysEnabled; onActivated: developController.loupe.toggleSoftProof() }
     Shortcut { sequences: ["?", "Ctrl+/"]; enabled: !root.textInputFocused && (!root.modalOpen || shortcutsDialog.opened); onActivated: shortcutsDialog.opened ? shortcutsDialog.close() : shortcutsDialog.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
+    // 焦点停在按钮上时空格会按下它；「选择物体」开着、指针在放大的照片上时改为移动照片。
+    Shortcut { sequence: "Space"; autoRepeat: false; enabled: root.keysEnabled && !keyScope.activeFocus && canvasArea.pointerOnZoomedPhoto && objectSelectOverlay.visible; onActivated: keyScope.holdSpaceFrom(root.activeFocusItem) }
 
     Item {
         id: keyScope
@@ -237,6 +246,7 @@ Window {
         focus: true
         property bool backslashHeld: false
         property bool spaceHeld: false
+        property Item focusBeforeSpace: null
 
         onActiveFocusChanged: if (!activeFocus) releaseHeldKeys()
 
@@ -246,11 +256,19 @@ Window {
                 developController.setComparingBefore(false)
             }
             spaceHeld = false
+            focusBeforeSpace = null
+        }
+
+        // 松开空格的按键事件要由这里收，先把焦点借过来，松开后还回去。
+        function holdSpaceFrom(item) {
+            forceActiveFocus()
+            focusBeforeSpace = item
+            spaceHeld = true
         }
 
         Keys.onPressed: function(event) {
             if (root.modalOpen) return
-            if (event.key === Qt.Key_Space && !event.isAutoRepeat && developController.localTools.activeTool !== 0) {
+            if (event.key === Qt.Key_Space && !event.isAutoRepeat && (developController.localTools.activeTool !== 0 || objectSelectOverlay.visible)) {
                 spaceHeld = true
                 event.accepted = true
             } else if (event.key === Qt.Key_Backslash && !event.isAutoRepeat) {
@@ -302,7 +320,10 @@ Window {
         }
         Keys.onReleased: function(event) {
             if (event.key === Qt.Key_Space && !event.isAutoRepeat && spaceHeld) {
+                const item = focusBeforeSpace
                 spaceHeld = false
+                focusBeforeSpace = null
+                if (item) item.forceActiveFocus()
                 event.accepted = true
             } else if (event.key === Qt.Key_Backslash && !event.isAutoRepeat && backslashHeld) {
                 backslashHeld = false
@@ -418,6 +439,11 @@ Window {
                         color: "#1c1c1e"
                         clip: true
 
+                        readonly property bool pointerOnZoomedPhoto: !developController.fitMode && canvasHover.hovered &&
+                            rawViewport.targetImageRect.x <= canvasHover.point.position.x && canvasHover.point.position.x < rawViewport.targetImageRect.right &&
+                            rawViewport.targetImageRect.y <= canvasHover.point.position.y && canvasHover.point.position.y < rawViewport.targetImageRect.bottom
+                        HoverHandler { id: canvasHover }
+
                         RawViewportItem {
                             id: rawViewport
                             anchors.fill: parent
@@ -439,11 +465,7 @@ Window {
                                 lastY = mouse.y
                             }
                             onPositionChanged: function(mouse) {
-                                if (pressed && !developController.fitMode) {
-                                    developController.panBy(mouse.x - lastX, mouse.y - lastY)
-                                    lastX = mouse.x
-                                    lastY = mouse.y
-                                }
+                                if (pressed) root.dragPhoto(panArea, mouse)
                             }
                             onDoubleClicked: {
                                 if (developController.hasPhoto) {
@@ -522,6 +544,8 @@ Window {
                             imageBounds: rawViewport.targetImageRect
                             spacePanActive: keyScope.spaceHeld
                             onInteractionStarted: keyScope.forceActiveFocus()
+                            // 打开工具前可能正在输入框里打字，不收回焦点的话空格会打进去。
+                            onVisibleChanged: if (visible) keyScope.forceActiveFocus()
                         }
 
                         // Interactive Geometry Crop & Straighten Overlay
@@ -547,6 +571,54 @@ Window {
                             imageBounds: rawViewport.targetImageRect
                         }
 
+                        // 按住鼠标中键拖动照片，压在各种画布工具上面；平时只收中键，别的键和悬停照旧交给下面。
+                        MouseArea {
+                            id: middlePanArea
+                            anchors.fill: rawViewport
+                            z: 6
+                            visible: panArea.visible
+                            acceptedButtons: panning ? Qt.AllButtons : Qt.MiddleButton
+                            cursorShape: panning ? Qt.ClosedHandCursor : undefined
+                            property bool panning: false
+                            property real lastX: 0
+                            property real lastY: 0
+
+                            onPressed: function(mouse) {
+                                if (panning) return
+                                if (mouse.buttons !== Qt.MiddleButton) { mouse.accepted = false; return }
+                                lastX = mouse.x
+                                lastY = mouse.y
+                                panning = true
+                            }
+                            onPositionChanged: function(mouse) { if (panning) root.dragPhoto(middlePanArea, mouse) }
+                            onReleased: function(mouse) { if (mouse.button === Qt.MiddleButton) panning = false }
+                            onCanceled: panning = false
+                            onVisibleChanged: if (!visible) panning = false
+                            // 按着滚轮拖动时难免带动它，这时不缩放。
+                            onWheel: function(wheel) { wheel.accepted = panning }
+                            Connections {
+                                target: root
+                                function onActiveChanged() { if (!root.active) middlePanArea.panning = false }
+                            }
+                        }
+
+                        ObjectSelectPanTip {
+                            z: 7
+                            width: Math.min(implicitWidth, canvasArea.width - 24)
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            // 顶上可能还有别的提示，排在它们下面。
+                            y: {
+                                let top = 12
+                                for (const notice of [softProofBanner, agentTakeoverBanner, aiCanvasStatus, photoInfoCard]) {
+                                    if (notice.visible && notice.x < x + width && notice.x + notice.width > x && notice.y < top + height + 8)
+                                        top = Math.max(top, notice.y + notice.height + 8)
+                                }
+                                return top
+                            }
+                            visible: objectSelectOverlay.visible && developController.localTools.object.panTipVisible
+                            controller: developController
+                        }
+
                         // Soft-Proofing Top-Center Canvas Banner (S)
                         SoftProofBanner {
                             id: softProofBanner
@@ -570,6 +642,7 @@ Window {
                         }
 
                         AiCanvasStatus {
+                            id: aiCanvasStatus
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: developController.frameEpoch > 0 ? 56 : (parent.height - height) / 2
                             z: 7
@@ -603,6 +676,7 @@ Window {
 
                         // Floating EXIF Photo Info HUD Card (I)
                         ExifInfoCard {
+                            id: photoInfoCard
                             visible: root.infoVisible && developController.hasPhoto && root.workspaceMode !== "selection"
                             anchors.top: parent.top
                             anchors.left: parent.left
