@@ -9,6 +9,7 @@ struct PinejayWorkspaceSidebar<LocalContent: View>: View {
     @Bindable var model: EditorModel
     let foldersOnly: Bool
     var onPhotoOpened: () -> Void = {}
+    var onAddToCollection: ([URL]) -> Void = { _ in }
     @ViewBuilder let localContent: () -> LocalContent
 
     var body: some View {
@@ -33,7 +34,8 @@ struct PinejayWorkspaceSidebar<LocalContent: View>: View {
                     pinejay: pinejay,
                     model: model,
                     foldersOnly: foldersOnly,
-                    onPhotoOpened: onPhotoOpened
+                    onPhotoOpened: onPhotoOpened,
+                    onAddToCollection: onAddToCollection
                 )
             }
         }
@@ -63,6 +65,7 @@ struct PinejaySidebarView: View {
     @Bindable var model: EditorModel
     let foldersOnly: Bool
     var onPhotoOpened: () -> Void = {}
+    var onAddToCollection: ([URL]) -> Void = { _ in }
 
     @State private var urlInput = ""
     @State private var passwordInput = ""
@@ -118,7 +121,9 @@ struct PinejaySidebarView: View {
     @ViewBuilder
     private var syncFooterBar: some View {
         HStack(spacing: 5) {
-            if let download = pinejay.visibleDownload {
+            if let batchPrep = pinejay.batchPreparation, !foldersOnly {
+                batchPrepFooter(batchPrep)
+            } else if let download = pinejay.visibleDownload {
                 downloadFooter(download)
             } else {
                 syncFooterContent
@@ -131,6 +136,33 @@ struct PinejaySidebarView: View {
         .padding(.horizontal, 10)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pinejay.syncFooter")
+    }
+
+    private func batchPrepFooter(_ progress: PinejayBatchPreparationProgress) -> some View {
+        HStack(spacing: 5) {
+            Text(L10n.format("正在准备原图 %@ / %@", String(max(1, progress.currentIndex)), String(max(1, progress.total))))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            if let fileName = progress.fileName, !fileName.isEmpty {
+                Text(fileName)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
+            Button { pinejay.cancelBatchPreparation() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(L10n.text("取消"))
+            .accessibilityLabel(L10n.text("取消"))
+            .accessibilityIdentifier("pinejay.batchPrep.sidebarCancel")
+        }
     }
 
     private func downloadFooter(_ download: PinejayDownloadProgress) -> some View {
@@ -320,13 +352,14 @@ struct PinejaySidebarView: View {
                         onOpen: { item in
                             pinejay.openPhoto(item, in: model)
                             onPhotoOpened()
-                        }
+                        },
+                        onAddToCollection: onAddToCollection
                     )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .overlay(alignment: .bottom) {
-                if let message = pinejay.openError {
+                if !foldersOnly, let message = pinejay.openError {
                     PinejayOpenErrorToast(message: message) { pinejay.openError = nil }
                 }
             }

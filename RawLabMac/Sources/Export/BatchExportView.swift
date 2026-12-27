@@ -6,7 +6,12 @@ struct BatchExportWindow: View {
     @Bindable var model: EditorModel
     var body: some View {
         if let batch=model.batch {
-            BatchExportView(model: batch, sourceDisplayName: model.displayFileName(for: batch.job.source))
+            BatchExportView(
+                model: batch,
+                sourceDisplayName: model.displayFileName(for: batch.job.source),
+                displayFileName: { model.displayFileName(for: $0) },
+                isRemoteURL: { model.isRemoteCachedURL($0) }
+            )
         }
         else { BatchExportEmptyView() }
     }
@@ -16,6 +21,8 @@ struct BatchExportView: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: BatchExportModel
     var sourceDisplayName: String? = nil
+    var displayFileName: (URL) -> String = { $0.lastPathComponent }
+    var isRemoteURL: (URL) -> Bool = { _ in false }
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var showPreview = false
     @State private var confirmDiscard = false
@@ -94,8 +101,9 @@ struct BatchExportView: View {
             } else {
                 List(model.job.items) { item in
                     HStack(spacing: 12) {
+                        let itemName = displayFileName(item.input)
                         if !model.job.started && model.job.mode == .uniformFrozen {
-                            Toggle(L10n.format("选择 %@", String(describing: item.input.lastPathComponent)), isOn: Binding(
+                            Toggle(L10n.format("选择 %@", itemName), isOn: Binding(
                                 get: { item.selected }, set: { model.select(item.id, $0) }))
                                 .labelsHidden().toggleStyle(.checkbox)
                                 .disabled(model.validating || item.validationError != nil)
@@ -103,9 +111,9 @@ struct BatchExportView: View {
                         Button { model.inspect(item); showPreview = true } label: {
                             BatchThumbnail(url: item.input).frame(width: 76, height: 64)
                         }.buttonStyle(.plain).disabled(model.running)
-                            .help(L10n.text("查看应用后的效果")).accessibilityLabel(L10n.format("检查 %@ 的效果", String(describing: item.input.lastPathComponent)))
+                            .help(L10n.text("查看应用后的效果")).accessibilityLabel(L10n.format("检查 %@ 的效果", itemName))
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(item.input.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Text(itemName).lineLimit(1).truncationMode(.middle)
                             if model.job.started {
                                 Label(item.status.title, systemImage: statusSymbol(item.status))
                                     .foregroundStyle(item.status == .failed ? Color.red : Color.secondary)
@@ -113,7 +121,7 @@ struct BatchExportView: View {
                             } else if let failure = item.validationError {
                                 Text(failure).font(.caption).foregroundStyle(.red).lineLimit(3)
                             } else {
-                                Text(item.input.deletingLastPathComponent().path).font(.caption)
+                                Text(isRemoteURL(item.input) ? L10n.text("松鸦图库") : item.input.deletingLastPathComponent().path).font(.caption)
                                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             }
                             if let notice = model.notice(for: item) {
@@ -121,10 +129,10 @@ struct BatchExportView: View {
                                     .foregroundStyle(model.hasX3fProbeFailure(for: item) ? Color.orange : Color.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                        }.frame(maxWidth: .infinity, alignment: .leading).help(item.input.path)
+                        }.frame(maxWidth: .infinity, alignment: .leading).help(isRemoteURL(item.input) ? itemName : item.input.path)
                         if !model.job.started && model.job.mode == .uniformFrozen {
                             Button { model.remove(item.id) } label: { Image(systemName: "xmark.circle") }
-                                .buttonStyle(.plain).help(L10n.text("从列表移除")).accessibilityLabel(L10n.format("移除 %@", String(describing: item.input.lastPathComponent)))
+                                .buttonStyle(.plain).help(L10n.text("从列表移除")).accessibilityLabel(L10n.format("移除 %@", itemName))
                         } else if item.status == .succeeded, let output = item.output {
                             Button { model.reveal(output) } label: { Image(systemName: "folder") }
                                 .buttonStyle(.plain).help(L10n.text("显示成片")).accessibilityLabel(L10n.format("显示 %@", String(describing: output.lastPathComponent)))
@@ -142,7 +150,7 @@ struct BatchExportView: View {
                 Text(L10n.text("任务已冻结。之后的照片编辑不会改变本次导出。")).foregroundStyle(.secondary)
                 ForEach(model.job.items) { item in
                     if let frozen = item.frozen {
-                        DisclosureGroup(item.input.lastPathComponent + " · " + L10n.text(frozen.lookName ?? "中性")) {
+                        DisclosureGroup(displayFileName(item.input) + " · " + L10n.text(frozen.lookName ?? "中性")) {
                             MacBatchSettingsSummaryView(settings: frozen.settings)
                         }
                     }
@@ -226,7 +234,7 @@ struct BatchExportView: View {
     private var previewSheet: some View {
         VStack(spacing: 14) {
             HStack {
-                Text(model.previewFile?.lastPathComponent ?? L10n.text("效果预览")).lineLimit(1).truncationMode(.middle)
+                Text(model.previewFile.map(displayFileName) ?? L10n.text("效果预览")).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button(L10n.text("关闭")) { showPreview = false }
             }

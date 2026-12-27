@@ -248,6 +248,7 @@
 "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。" = "Votre jeton a expiré ou été révoqué. Saisissez à nouveau le mot de passe pour vous reconnecter ; les modifications locales sur ce Mac sont conservées.";
 "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。" = "Voici les valeurs logiques de la recette ; l’intensité est de %@. Certains champs sont mis à l’échelle selon cette intensité.";
 "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。" = "Chaque modèle conserve la licence de ses auteurs d’origine ; DualDn est réservé à un usage non commercial et n’est pas soumis à la licence GPL de RawLab.";
+"以下照片无法准备：%@" = "Impossible de préparer ces photos : %@";
 "以下目标尚未完成本次历史操作，请检查原因后重试。" = "L’opération d’historique est incomplète pour ces photos. Vérifiez la cause et réessayez.";
 "以文件保存的显影为基准，白平衡作相对调整。" = "Utilise le développement enregistré comme référence, avec des ajustements relatifs de la balance des blancs.";
 "任务使用的外观文件不可用，请重新创建任务。" = "Le fichier de look utilisé par la tâche n’est pas disponible. Recréez la tâche.";
@@ -733,6 +734,7 @@
 "已自动升级，原设置已保留。" = "Mise à jour automatique. Les réglages d’origine sont conservés.";
 "已调整" = "Ajusté";
 "已跳过" = "Ignorée";
+"已跳过 %@ 张：%@" = "%@ ignorées : %@";
 "已近似映射项（%@ 项）" = "Éléments mappés approximativement (%@)";
 "已连接" = "Connecté";
 "已选" = "Sélectionnée";
@@ -1229,6 +1231,7 @@
 "正在停止“%@”…" = "Arrêt de « %@ »…";
 "正在停止…" = "Arrêt…";
 "正在准备 AI 降噪" = "Préparation du débruitage IA";
+"正在准备原图 %@ / %@" = "Préparation des originaux %@ / %@";
 "正在准备导出…" = "Préparation de l’exportation…";
 "正在准备照片…可以先画框。" = "Préparation de la photo… Vous pouvez déjà tracer un cadre.";
 "正在准备编辑画布…" = "Préparation du canevas de retouche…";
@@ -1474,6 +1477,7 @@
 "磁盘可用空间不足，请清理空间后重试。" = "Espace disque insuffisant. Libérez de l’espace et réessayez.";
 "磁盘空间不够 · “%@”" = "Espace disque insuffisant · « %@ »";
 "磁盘空间不够，已停止导出。请清理空间后再试。" = "Espace disque insuffisant. L'export a été arrêté. Libérez de l'espace et réessayez.";
+"磁盘空间不足，需要约 %@，当前可用 %@，请先清理空间。" = "Espace disque insuffisant (environ %@ requis, %@ disponible). Libérez de l'espace et réessayez.";
 "离线" = "Hors ligne";
 "移除" = "Supprimer";
 "移除 %@" = "Supprimer %@";
@@ -1650,6 +1654,7 @@
 "覆盖" = "Remplacer";
 "覆盖预设？" = "Remplacer le préréglage ?";
 "观察层" = "Calque d’inspection";
+"视频不支持编辑" = "Les vidéos ne peuvent pas être modifiées";
 "视频范围（10 位 64–940）" = "Plage vidéo (10 bits 64–940)";
 "视频，已跳过" = "Vidéo ignorée";
 "计算与参考的差异" = "Calculer l’écart avec la référence";

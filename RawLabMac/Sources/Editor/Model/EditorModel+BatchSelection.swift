@@ -17,10 +17,17 @@ extension EditorModel {
                 batchSelection.append([photo.id])
                 if selectExisting { batchSelection.select(photo.id, true) }
                 accepted.append(url)
-            } catch { errors.append("\(url.lastPathComponent)：\(error.localizedDescription)") }
+            } catch { errors.append("\(displayFileName(for: url))：\(error.localizedDescription)") }
         }
         collectionError = errors.isEmpty ? nil : errors.joined(separator: "\n")
+        if !accepted.isEmpty { onBatchProtectionSourcesChanged?() }
         return accepted
+    }
+
+    func removeCollectionPhoto(_ id: String) {
+        batchSelection.remove(id)
+        batchSelectionPhotos.removeValue(forKey: id)
+        onBatchProtectionSourcesChanged?()
     }
 
     func chooseCollectionPhotos() {
@@ -51,8 +58,17 @@ extension EditorModel {
             guard let self else { return }
             if self.scheduler.interacting { self.setInteracting(false) }
             guard self.saveEdits(), self.collectionFailure(id) == nil else { return }
-            self.open(photo.url)
-            guard self.file == photo.url else { return }
+            if let remote = self.remotePhoto(for: photo.url) {
+                if let openRemote = self.onOpenCollectionRemotePhoto {
+                    openRemote(remote)
+                } else {
+                    self.remoteReadOnlyReason = self.remoteReadOnlyReasonForPath(photo.url.resolvingSymlinksInPath().standardizedFileURL.path)
+                    self.openPinejayPhoto(remote)
+                }
+            } else {
+                self.open(photo.url)
+            }
+            guard self.file?.resolvingSymlinksInPath().standardizedFileURL == photo.url.resolvingSymlinksInPath().standardizedFileURL else { return }
             self.batchSelection.beginEditing(id); self.collectionError = nil
             completion()
         }

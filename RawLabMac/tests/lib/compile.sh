@@ -202,6 +202,7 @@ rawlab_mac_editor_model_sources() {
         "${HDR_SWIFT_SOURCES[@]}"
         "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift"
         "$ROOT/RawLabMac/Sources/Export/BatchExportModel.swift"
+        "$ROOT/RawLabMac/Sources/Export/BatchExportModel+DisplayNames.swift"
         "$ROOT/RawLabMac/Sources/Export/BatchSelection.swift"
         "$ROOT/RawLabMac/Sources/Export/ExportSizePicker.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel.swift"

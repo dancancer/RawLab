@@ -133,7 +133,8 @@ struct EditorView: View {
         let canPaste = model.adjustmentClipboard != nil && !model.exporting
         let localSelected = model.activeRemotePhoto == nil ? model.file : nil
         return PinejayWorkspaceSidebar(pinejay: pinejay, model: model, foldersOnly: workspaceLayout.mode == .selection,
-                                       onPhotoOpened: { workspaceLayout.photoOpened() }) {
+                                       onPhotoOpened: { workspaceLayout.photoOpened() },
+                                       onAddToCollection: addToCollection) {
             MacWorkspaceLibrary(library: library, navigation: browser, selected: localSelected,
                 foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
                 canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
@@ -145,7 +146,8 @@ struct EditorView: View {
 
     @ViewBuilder private var centerPane: some View {
         if workspaceLayout.mode == .selection, pinejay.source == .pinejay {
-            PinejaySelectionView(pinejay: pinejay, model: model, onPhotoOpened: { workspaceLayout.photoOpened() })
+            PinejaySelectionView(pinejay: pinejay, model: model, onPhotoOpened: { workspaceLayout.photoOpened() },
+                                 onAddToCollection: addToCollection)
                 .disabled(model.exporting || model.isAgentTakeoverLocked)
         } else if workspaceLayout.mode == .selection {
             let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe

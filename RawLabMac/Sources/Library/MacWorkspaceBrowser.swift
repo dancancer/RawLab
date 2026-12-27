@@ -191,16 +191,12 @@ struct MacWorkspaceSelection: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if !navigation.selection.isEmpty {
-                Divider()
-                HStack(spacing: 8) {
-                    Text(L10n.format("已选 %@ 张", navigation.selection.count.formatted())).monospacedDigit()
-                        .accessibilityIdentifier("workspace.selection.count")
-                    Spacer()
-                    Button(L10n.text("清空选择"), action: navigation.clearSelection)
-                    Button(L10n.text("加入选片集合")) { onAdd(navigation.selection) }
-                        .buttonStyle(.borderedProminent).tint(.yellow).disabled(!canAdd)
-                        .accessibilityIdentifier("workspace.selection.add")
-                }.padding(10).background(Color(nsColor: .windowBackgroundColor))
+                WorkspaceSelectionBar(
+                    count: navigation.selection.count,
+                    canAdd: canAdd,
+                    onClear: navigation.clearSelection,
+                    onAdd: { onAdd(navigation.selection) }
+                )
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: NSColor(white: 0.12, alpha: 1)))

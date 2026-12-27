@@ -78,6 +78,18 @@ final class PinejayLibraryController {
     var autoRecipePrompt: PinejayAutoRecipePrompt?
     @ObservationIgnored var declinedAutoRecipes: Set<String> = []
 
+    // 选片模式多选与批量原图准备状态
+    var photoSelection = MacPhotoSelectionState<Int>()
+    var selectedPhotoItemsByID: [Int: PinejayPhotoItem] = [:]
+    var batchPreparation: PinejayBatchPreparationProgress?
+    @ObservationIgnored var batchPreparationToken = UUID()
+    @ObservationIgnored var batchPreparationTask: Task<Void, Never>?
+    @ObservationIgnored var batchPreparationCancelHandler: (() -> Void)?
+    @ObservationIgnored var batchDiskSpaceProvider: (URL) -> Int64? = { PinejayLibraryController.defaultAvailableDiskSpace(at: $0) }
+    @ObservationIgnored var batchMinimumFreeDiskBytes: Int64 = 256 * 1024 * 1024
+    @ObservationIgnored var pendingBatchTransferProtectedItems: [(libraryID: String, fingerprint: String)] = []
+    @ObservationIgnored var cachedFileNamesByPath: [String: String] = [:]
+
     // 缓存统计（供设置页显示）
     var cacheStats = PinejayCacheStats(totalBytes: 0, fileCount: 0, protectedBytes: 0, protectedCount: 0)
     private(set) var unrecognizedEditNotificationCount = 0
@@ -282,6 +294,14 @@ final class PinejayLibraryController {
         albumExport.model = model
         model.isAlbumExportActive = { [weak self] in self?.albumExport.isRunning ?? false }
         model.onForegroundWork = { [weak self] in self?.yieldRenderToForeground() }
+        model.onBatchProtectionSourcesChanged = { [weak self] in self?.syncBatchCacheProtection() }
+        model.onOpenCollectionRemotePhoto = { [weak self, weak model] remote in
+            guard let self, let model else { return }
+            self.openCollectionRemotePhoto(remote, in: model)
+        }
+        model.remoteReadOnlyReasonForPath = { [weak self] path in self?.readOnlyReason(forPath: path) }
+        model.displayFileNameResolver = { [weak self] url in self?.displayFileNameForCachedURL(url) }
+        syncBatchCacheProtection()
         let canonicalDir = model.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         if observedEditDirectoryPath != canonicalDir || editPersistenceSubscription == nil {
             observedEditDirectoryPath = canonicalDir
@@ -366,9 +386,7 @@ final class PinejayLibraryController {
                self.attachedModel?.remoteReadOnlyReason != nil {
                 return
             }
-            let lookName: String? = (self.attachedModel?.activeRemotePhoto?.fingerprint == entry.fingerprint)
-                ? self.resolveLookDisplayName(for: state)
-                : nil
+            let lookName = self.resolveLookDisplayName(for: state)
             self.syncCoordinator.enqueueLocalChange(
                 libraryID: entry.libraryID,
                 fingerprint: entry.fingerprint,
@@ -395,6 +413,9 @@ final class PinejayLibraryController {
         guard let state else { return nil }
         if let recipeID = state.settings.masterRecipeID, !recipeID.isEmpty {
             return MasterRecipe.recipe(for: recipeID)?.title
+        }
+        if state.settings.isHDREditing, let hdrName = state.settings.hdr?.lookSettings.name, !hdrName.isEmpty {
+            return hdrName
         }
         if let filmID = state.filmID, !filmID.isEmpty, let model = attachedModel {
             return model.films.first(where: { $0.id == filmID || "builtin:\($0.url.lastPathComponent)" == filmID })?.name
@@ -530,6 +551,7 @@ final class PinejayLibraryController {
     }
 
     func selectCategory(_ next: PinejayBrowseCategory) {
+        if category != next { resetPhotoSelectionAnchors() }
         category = next
         Task { await loadCategory(next) }
     }
@@ -622,6 +644,7 @@ final class PinejayLibraryController {
     }
 
     func openAlbum(_ album: PinejayAlbum) async {
+        if activeAlbum?.id != album.id { resetPhotoSelectionAnchors() }
         activeAlbum = album; openError = nil
         await loadPhotosFeed(query: Self.albumQuery(album))
     }
@@ -631,6 +654,7 @@ final class PinejayLibraryController {
     }
 
     func openTrip(_ trip: PinejayTrip) async {
+        if activeTrip?.id != trip.id { resetPhotoSelectionAnchors() }
         activeTrip = trip; openError = nil
         await loadPhotosFeed(query: [
             URLQueryItem(name: "date_from", value: trip.from),
@@ -710,6 +734,7 @@ final class PinejayLibraryController {
     }
 
     func showLinkedPhotos() {
+        resetPhotoSelectionAnchors()
         navGeneration = UUID()
         loadingNav = false
         navError = nil
@@ -726,6 +751,8 @@ final class PinejayLibraryController {
     }
 
     private func resetBrowseState() {
+        cancelBatchPreparation()
+        clearPhotoSelection()
         navGeneration = UUID()
         folders = []; activeFolder = nil; activeDir = ""; folderTree = PinejayFolderTree()
         albums = []; activeAlbum = nil; trips = []; activeTrip = nil

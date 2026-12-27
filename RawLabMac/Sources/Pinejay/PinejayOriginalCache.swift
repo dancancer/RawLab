@@ -98,6 +98,9 @@ actor PinejayOriginalCache {
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
     private var exportProtectedKeys: Set<String> = []
+    private var collectionProtectedKeys: Set<String> = []
+    private var batchJobProtectedKeys: Set<String> = []
+    private var batchTransferProtectedKeys: Set<String> = []
     private var activeReferenceKey: String?
     private var fallbackProtectedKeys: Set<String> = []
     private var inFlight: [String: InFlightDownload] = [:]
@@ -185,6 +188,39 @@ actor PinejayOriginalCache {
 
     func clearExportProtection() {
         exportProtectedKeys.removeAll()
+    }
+
+    /// 选片集合里的松鸦照片缓存保护（独立于相册导出保护，移出集合即放开）。
+    func setCollectionProtection(_ items: [(libraryID: String, fingerprint: String)]) {
+        collectionProtectedKeys = Set(items.compactMap { item in
+            guard !item.libraryID.isEmpty, !item.fingerprint.isEmpty else { return nil }
+            return Self.entryKey(libraryID: item.libraryID, fingerprint: item.fingerprint)
+        })
+    }
+
+    /// 未完成批量导出任务里的松鸦照片缓存保护（独立于相册导出保护，任务完成或结束即放开）。
+    func setBatchJobProtection(_ items: [(libraryID: String, fingerprint: String)]) {
+        batchJobProtectedKeys = Set(items.compactMap { item in
+            guard !item.libraryID.isEmpty, !item.fingerprint.isEmpty else { return nil }
+            return Self.entryKey(libraryID: item.libraryID, fingerprint: item.fingerprint)
+        })
+    }
+
+    /// 批量准备原图与粘贴/应用面板期间的松鸦照片缓存保护（面板关闭或取消即放开）。
+    func addBatchTransferProtection(libraryID: String, fingerprint: String) {
+        guard !libraryID.isEmpty, !fingerprint.isEmpty else { return }
+        batchTransferProtectedKeys.insert(Self.entryKey(libraryID: libraryID, fingerprint: fingerprint))
+    }
+
+    func setBatchTransferProtection(_ items: [(libraryID: String, fingerprint: String)]) {
+        batchTransferProtectedKeys = Set(items.compactMap { item in
+            guard !item.libraryID.isEmpty, !item.fingerprint.isEmpty else { return nil }
+            return Self.entryKey(libraryID: item.libraryID, fingerprint: item.fingerprint)
+        })
+    }
+
+    func clearBatchTransferProtection() {
+        batchTransferProtectedKeys.removeAll()
     }
 
     func setActiveReference(libraryID: String?, cacheKey: String?) {
@@ -541,6 +577,9 @@ actor PinejayOriginalCache {
         }
         if activeKeys.contains(key) { return true }
         if exportProtectedKeys.contains(key) { return true }
+        if collectionProtectedKeys.contains(key) { return true }
+        if batchJobProtectedKeys.contains(key) { return true }
+        if batchTransferProtectedKeys.contains(key) { return true }
         if fallbackProtectedKeys.contains(key) { return true }
         if inFlight[key] != nil { return true }
         return syncStore.hasPendingUpload(libraryID: entry.libraryID, fingerprint: entry.fingerprint)

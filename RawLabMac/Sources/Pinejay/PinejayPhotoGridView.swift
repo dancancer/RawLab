@@ -8,6 +8,11 @@ struct PinejaySelectionView: View {
     @Bindable var pinejay: PinejayLibraryController
     @Bindable var model: EditorModel
     var onPhotoOpened: () -> Void = {}
+    var onAddToCollection: ([URL]) -> Void = { _ in }
+
+    private var canAddToCollection: Bool {
+        !model.exporting && !model.importing && pinejay.connection.isConnected
+    }
 
     var body: some View {
         let _ = localizationLocale
@@ -60,6 +65,27 @@ struct PinejaySelectionView: View {
                     onOpen: { item in
                         pinejay.openPhoto(item, in: model)
                         onPhotoOpened()
+                    },
+                    onAddToCollection: onAddToCollection
+                )
+                .overlay(alignment: .bottom) {
+                    if let message = pinejay.openError {
+                        PinejayOpenErrorToast(message: message) { pinejay.openError = nil }
+                    }
+                }
+            }
+            if let progress = pinejay.batchPreparation {
+                PinejayBatchPreparationBar(progress: progress, onCancel: pinejay.cancelBatchPreparation)
+            }
+            if pinejay.selectedPhotoCount > 0 {
+                WorkspaceSelectionBar(
+                    count: pinejay.selectedPhotoCount,
+                    canAdd: canAddToCollection,
+                    onClear: pinejay.clearPhotoSelection,
+                    onAdd: {
+                        pinejay.runBatchAction(.addToCollection, on: pinejay.selectedPhotoItems, in: model) { urls, _ in
+                            onAddToCollection(urls)
+                        }
                     }
                 )
             }
@@ -78,6 +104,19 @@ struct PinejayPhotoGridView: View {
     @Bindable var model: EditorModel
     let adaptive: Bool
     let onOpen: (PinejayPhotoItem) -> Void
+    var onAddToCollection: ([URL]) -> Void = { _ in }
+
+    private var canCopySettings: Bool {
+        model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+    }
+
+    private var canPasteSettings: Bool {
+        model.adjustmentClipboard != nil && !model.exporting
+    }
+
+    private var canAddToCollection: Bool {
+        !model.exporting && !model.importing
+    }
 
     var body: some View {
         let _ = localizationLocale
@@ -107,13 +146,32 @@ struct PinejayPhotoGridView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: adaptive ? 9 : 6) {
                         ForEach(Array(pinejay.photos.enumerated()), id: \.element.id) { index, item in
+                            let activePhotoID = model.activeRemotePhoto?.photoID
                             PinejayPhotoTile(
                                 pinejay: pinejay,
                                 item: item,
-                                active: model.activeRemotePhoto?.photoID == item.id,
+                                active: activePhotoID == item.id,
+                                activePhotoID: activePhotoID,
+                                checked: adaptive && pinejay.isPhotoSelected(item.id),
                                 download: pinejay.visibleDownload.flatMap { $0.photoID == item.id ? $0 : nil },
                                 grid: adaptive,
-                                onOpen: { onOpen(item) }
+                                canCopySettings: canCopySettings,
+                                canPasteSettings: canPasteSettings,
+                                canApplySettings: model.canApplySettings,
+                                canAddToCollection: canAddToCollection,
+                                onOpen: { onOpen(item) },
+                                onCopySettings: { model.requestAdjustmentSheet(.copy) },
+                                onPasteSettings: { targets in
+                                    pinejay.runBatchAction(.paste, on: targets, in: model)
+                                },
+                                onApplySettings: { targets in
+                                    pinejay.runBatchAction(.applyCurrentSettings, on: targets, in: model)
+                                },
+                                onAddToCollection: { targets in
+                                    pinejay.runBatchAction(.addToCollection, on: targets, in: model) { urls, _ in
+                                        onAddToCollection(urls)
+                                    }
+                                }
                             )
                             .onAppear {
                                 pinejay.loadMorePhotosIfNeeded(currentIndex: index)
@@ -150,14 +208,36 @@ private struct PinejayPhotoTile: View {
     let pinejay: PinejayLibraryController
     let item: PinejayPhotoItem
     let active: Bool
+    let activePhotoID: Int?
+    let checked: Bool
     /// 等过 0.4 秒仍在下载的这一张；只盖一层，不改变缩略图尺寸。
     let download: PinejayDownloadProgress?
     let grid: Bool
+    let canCopySettings: Bool
+    let canPasteSettings: Bool
+    let canApplySettings: Bool
+    let canAddToCollection: Bool
     let onOpen: () -> Void
+    let onCopySettings: () -> Void
+    let onPasteSettings: ([PinejayPhotoItem]) -> Void
+    let onApplySettings: ([PinejayPhotoItem]) -> Void
+    let onAddToCollection: ([PinejayPhotoItem]) -> Void
     @State private var image: NSImage?
 
+    private var mouseClick: NSEvent? {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else { return nil }
+        return event
+    }
+
     var body: some View {
-        Button(action: onOpen) {
+        Button {
+            if grid {
+                let event = mouseClick
+                let extending = (event?.modifierFlags ?? NSEvent.modifierFlags).contains(.shift)
+                guard pinejay.activatePhotoSelection(item, extending: extending, mouseClickCount: event?.clickCount) else { return }
+            }
+            onOpen()
+        } label: {
             VStack(spacing: 4) {
                 Color.black.opacity(0.35)
                     .aspectRatio(1.55, contentMode: .fit)
@@ -178,6 +258,12 @@ private struct PinejayPhotoTile: View {
                         RoundedRectangle(cornerRadius: 3)
                             .strokeBorder(active ? Color.yellow : .clear, lineWidth: 2)
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if checked {
+                            Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.black)
+                                .padding(4).background(.yellow, in: RoundedRectangle(cornerRadius: 3)).padding(4)
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if !item.available {
                             Text(L10n.text("未连接"))
@@ -195,6 +281,12 @@ private struct PinejayPhotoTile: View {
                                 .padding(.vertical, 1.5)
                                 .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 3))
                                 .padding(4)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if grid && active {
+                            Text(L10n.text("当前照片")).font(.caption2)
+                                .padding(4).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 3)).padding(4)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -224,13 +316,31 @@ private struct PinejayPhotoTile: View {
             }
             .padding(2)
             .frame(maxWidth: .infinity)
+            .background(checked ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(checked || active ? .isSelected : [])
         .accessibilityIdentifier("pinejay.photo.\(item.id)")
         .contextMenu {
-            Button(L10n.text("打开照片"), action: onOpen)
-                .disabled(active)
+            let batchTargets = pinejay.batchTargets(for: item, inGrid: grid)
+            if grid {
+                Button(L10n.text("单张微调"), action: onOpen)
+            } else {
+                Button(L10n.text("打开照片"), action: onOpen)
+                    .disabled(active)
+            }
+            Divider()
+            Button(L10n.text("复制调整…"), action: onCopySettings)
+                .disabled(!active || !canCopySettings)
+            Button(L10n.text("粘贴调整…")) { onPasteSettings(batchTargets) }
+                .disabled(!canPasteSettings)
+            let hasOtherTargets = batchTargets.contains { $0.id != activePhotoID }
+            Button(L10n.text("应用当前设置")) { onApplySettings(batchTargets) }
+                .disabled(!canApplySettings || !hasOtherTargets)
+            Divider()
+            Button(L10n.text("加入选片集合")) { onAddToCollection(batchTargets) }
+                .disabled(!canAddToCollection)
         }
         .task(id: item.gridThumbURL ?? "") {
             guard let url = item.gridThumbURL, !url.isEmpty else {
