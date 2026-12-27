@@ -8,6 +8,7 @@ import SwiftUI
 /// + 现有 `ParameterRow` AI 降噪强度控件（改强度不重算 AI）+ 底部入选照片切换条。
 struct PinejayRedoOldTrialView: View {
     @Environment(\.locale) private var localizationLocale
+    @Environment(\.displayScale) private var displayScale
     @Bindable var pinejay: PinejayLibraryController
     @Bindable var model: EditorModel
 
@@ -128,6 +129,7 @@ struct PinejayRedoOldTrialView: View {
             }
             .onAppear { updateCropPixelSize(for: stageSize) }
             .onChange(of: stageSize) { _, next in updateCropPixelSize(for: next) }
+            .onChange(of: displayScale) { _, _ in updateCropPixelSize(for: stageSize) }
         }
         .clipped()
         .accessibilityElement(children: .contain)
@@ -136,24 +138,21 @@ struct PinejayRedoOldTrialView: View {
 
     private func updateCropPixelSize(for size: CGSize) {
         guard size.width >= 120, size.height >= 120 else { return }
-        redo.updateTrialCropPixelSize(size)
+        // 和编辑器一样，100% 指一个原图像素对一个屏幕像素；视网膜屏一个点是两个像素
+        redo.updateTrialCropPixelSize(CGSize(width: size.width * displayScale, height: size.height * displayScale))
     }
 
     private func wipeCompareCanvas(before: CGImage, after: CGImage, size: CGSize) -> some View {
         let splitX = max(24, min(size.width - 24, size.width * redo.trialWipeSplit))
         return ZStack {
             // 右侧（底层）：AI 降噪后
-            Image(decorative: after, scale: 1.0)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size.width, height: size.height)
+            Image(decorative: after, scale: displayScale)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .clipped()
 
             // 左侧（裁切覆盖）：降噪前
-            Image(decorative: before, scale: 1.0)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size.width, height: size.height)
+            Image(decorative: before, scale: displayScale)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .clipped()
                 .mask(alignment: .leading) {
                     Rectangle().frame(width: splitX)
@@ -166,8 +165,8 @@ struct PinejayRedoOldTrialView: View {
                     DragGesture(minimumDistance: 4)
                         .onEnded { value in
                             guard redo.trialNativeSize.width > 0, redo.trialNativeSize.height > 0 else { return }
-                            let dx = -value.translation.width / max(1, redo.trialNativeSize.width)
-                            let dy = -value.translation.height / max(1, redo.trialNativeSize.height)
+                            let dx = -value.translation.width * displayScale / max(1, redo.trialNativeSize.width)
+                            let dy = -value.translation.height * displayScale / max(1, redo.trialNativeSize.height)
                             redo.updateTrialCropCenter(CGPoint(
                                 x: redo.trialCropCenter.x + dx,
                                 y: redo.trialCropCenter.y + dy

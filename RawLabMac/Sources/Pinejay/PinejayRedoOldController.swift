@@ -155,6 +155,14 @@ final class PinejayRedoOldController {
         let aiPrepared: Bool
         var nativeSize: CGSize
         var lastNormalizedRect: CGRect
+        /// 眼前这张对比图是按什么强度、位置和取景大小算的。
+        var rendered: TrialViewRequest
+    }
+
+    struct TrialViewRequest: Equatable {
+        let strength: Double
+        let cropCenter: CGPoint
+        let cropPixels: CGSize
     }
 
     init(
@@ -473,7 +481,8 @@ final class PinejayRedoOldController {
     }
 
     func handleReconnected(libraryID: String) {
-        reloadLastBatchRecord()
+        // 做到一半暂停的，内存里就是这一批的记录；这时重读会把上一批捡回来
+        if phase == .configuring { reloadLastBatchRecord() }
         runner.handleReconnected(
             libraryID: libraryID,
             expectedLibraryID: jobLibraryID,
@@ -650,7 +659,7 @@ final class TrialEngineHolder: @unchecked Sendable {
                 input.originalURL,
                 settings: beforeSettings,
                 lut: beforeLook,
-                normalizedRect: normRect,
+                normalizedRect: Self.insideWholePixels(normRect, nativeSize: nativeSize),
                 maxOutputLongEdge: maxEdge
             )
             beforeCrop = beforeTile.image
@@ -663,7 +672,7 @@ final class TrialEngineHolder: @unchecked Sendable {
             input.originalURL,
             settings: afterSettings,
             lut: afterLook,
-            normalizedRect: actualRect,
+            normalizedRect: Self.insideWholePixels(actualRect, nativeSize: fullNative),
             maxOutputLongEdge: maxEdge
         )
         actualRect = afterTile.normalizedRect
@@ -706,18 +715,26 @@ final class TrialEngineHolder: @unchecked Sendable {
     }
 
     static func normalizedCropRect(center: CGPoint, cropPixels: CGSize, nativeSize: CGSize) -> CGRect {
-        let wFraction: CGFloat
-        let hFraction: CGFloat
-        if nativeSize.width > 0 && nativeSize.height > 0 {
-            wFraction = min(1.0, max(0.05, cropPixels.width / nativeSize.width))
-            hFraction = min(1.0, max(0.05, cropPixels.height / nativeSize.height))
-        } else {
-            wFraction = 0.28
-            hFraction = 0.28
+        guard nativeSize.width > 0, nativeSize.height > 0 else {
+            let side: CGFloat = 0.28
+            let cx = min(1.0 - side / 2, max(side / 2, center.x))
+            let cy = min(1.0 - side / 2, max(side / 2, center.y))
+            return CGRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side)
         }
-        let cx = min(1.0 - wFraction / 2, max(wFraction / 2, center.x))
-        let cy = min(1.0 - hFraction / 2, max(hFraction / 2, center.y))
-        return CGRect(x: cx - wFraction / 2, y: cy - hFraction / 2, width: wFraction, height: hFraction)
+        // 边界落在整像素上：差半个像素，引擎就会多取一列再缩回来，噪点会被抹平一层
+        let w = min(nativeSize.width, max(1, cropPixels.width.rounded()))
+        let h = min(nativeSize.height, max(1, cropPixels.height.rounded()))
+        let x = min(nativeSize.width - w, max(0, (center.x * nativeSize.width - w / 2).rounded()))
+        let y = min(nativeSize.height - h, max(0, (center.y * nativeSize.height - h / 2).rounded()))
+        return CGRect(x: x / nativeSize.width, y: y / nativeSize.height,
+                      width: w / nativeSize.width, height: h / nativeSize.height)
+    }
+
+    /// 引擎对左上取下整、右下取上整。往里收四分之一像素，浮点误差就不会让它多取一列。
+    static func insideWholePixels(_ rect: CGRect, nativeSize: CGSize) -> CGRect {
+        guard nativeSize.width > 0, nativeSize.height > 0,
+              rect.width * nativeSize.width >= 1, rect.height * nativeSize.height >= 1 else { return rect }
+        return rect.insetBy(dx: 0.25 / nativeSize.width, dy: 0.25 / nativeSize.height)
     }
 
     private func resolveSnapshot(

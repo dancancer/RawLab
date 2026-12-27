@@ -177,8 +177,7 @@ extension PinejayRedoOldController {
         let clamped = PinejayRedoOldEditBuilder.clampedStrength(next)
         guard abs(clamped - strength) > 0.0001 else { return }
         strength = clamped
-        guard step == .trial, let ctx = trialPreparedContext, ctx.aiPrepared, ctx.photoID == trialPhotoID else { return }
-        rerenderTrialCropOnly(context: ctx, kind: .strengthOnly)
+        refreshTrialIfStale()
     }
 
     /// 拖动 100% 局部取景位置：只重渲 Before/After 100% 局部，**绝不重算 AI**。
@@ -188,18 +187,26 @@ extension PinejayRedoOldController {
             y: min(1.0, max(0.0, normalizedPoint.y))
         )
         trialCropCenter = clamped
-        guard step == .trial, let ctx = trialPreparedContext, ctx.aiPrepared, ctx.photoID == trialPhotoID else { return }
-        rerenderTrialCropOnly(context: ctx, kind: .cropMoveOnly)
+        refreshTrialIfStale()
     }
 
     /// 舞台尺寸变化时同步更新 100% 局部取景像素尺寸（不重算 AI）。
     func updateTrialCropPixelSize(_ size: CGSize) {
         let target = CGSize(width: max(120, round(size.width)), height: max(120, round(size.height)))
-        guard abs(target.width - trialCropPixelSize.width) >= 16 || abs(target.height - trialCropPixelSize.height) >= 16 else { return }
+        guard target != trialCropPixelSize else { return }
         trialCropPixelSize = target
-        guard step == .trial, let ctx = trialPreparedContext, ctx.aiPrepared, ctx.photoID == trialPhotoID,
-              !trialState.isBusy else { return }
-        rerenderTrialCropOnly(context: ctx, kind: .cropMoveOnly)
+        refreshTrialIfStale()
+    }
+
+    /// 对比图和当前的强度、位置、取景大小对不上时补渲一次。
+    /// 头一次计算要十来秒，途中改的也要算数，所以每次算完都会再来核对一遍。
+    private func refreshTrialIfStale() {
+        guard step == .trial, let ctx = trialPreparedContext, ctx.aiPrepared, ctx.photoID == trialPhotoID else { return }
+        if ctx.rendered.cropCenter != trialCropCenter || ctx.rendered.cropPixels != trialCropPixelSize {
+            rerenderTrialCropOnly(context: ctx, kind: .cropMoveOnly)
+        } else if ctx.rendered.strength != strength {
+            rerenderTrialCropOnly(context: ctx, kind: .strengthOnly)
+        }
     }
 
     func releaseTrialProtection() {
@@ -339,7 +346,8 @@ extension PinejayRedoOldController {
                 usesDefaultBefore: resolved.wasUnedited,
                 aiPrepared: true,
                 nativeSize: output.nativeSize,
-                lastNormalizedRect: output.actualNormalizedRect
+                lastNormalizedRect: output.actualNormalizedRect,
+                rendered: TrialViewRequest(strength: strength, cropCenter: cropCenter, cropPixels: cropPixels)
             )
             if let overview = output.overviewImage { trialOverviewImage = overview }
             if let before = output.beforeCrop { trialBeforeCrop = before }
@@ -347,6 +355,7 @@ extension PinejayRedoOldController {
             trialNativeSize = output.nativeSize
             trialActualNormalizedRect = output.actualNormalizedRect
             trialState = .ready
+            refreshTrialIfStale()
         } catch is CancellationError {
             if trialGeneration == generation { trialState = .cancelled }
         } catch RenderError.aiCancelled, RenderError.cancelled {
@@ -402,7 +411,11 @@ extension PinejayRedoOldController {
                 }
                 self.trialActualNormalizedRect = output.actualNormalizedRect
                 self.trialPreparedContext?.lastNormalizedRect = output.actualNormalizedRect
+                self.trialPreparedContext?.rendered = TrialViewRequest(
+                    strength: currentStrength, cropCenter: cropCenter, cropPixels: cropPixels
+                )
                 self.trialState = .ready
+                self.refreshTrialIfStale()
             } catch is CancellationError {
                 if self.trialGeneration == gen { self.trialState = .cancelled }
             } catch RenderError.cancelled, RenderError.aiCancelled {

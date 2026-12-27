@@ -7,7 +7,7 @@ import RawLabNative
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 老照片 AI 降噪批量重修全覆盖自动化测试（Groups 82–88）与中/德文离屏截图生成。
+/// 老照片 AI 降噪批量重修全覆盖自动化测试（Groups 82–91）与中/德文离屏截图生成。
 @MainActor
 enum PinejayRedoOldTests {
 
@@ -38,6 +38,9 @@ enum PinejayRedoOldTests {
 
         try await testGroup90ReviewFixesUndoAndTrialCropMath(root: root)
         print("PASS: 90. 停止后撤销开着的照片、解不开不清空、清缓存撤销重开、断网续撤、100%局部算法与关面板释放")
+
+        try await testGroup91BatchesStaySeparateAndTrialKeepsUp(root: root)
+        print("PASS: 91. 两批撤销记录不混、取编辑途中的修改不丢、试一张算完跟上新的强度和取景、整像素取景")
     }
 
     // MARK: - Group 82: 筛选条件参数、分页去重、只列 RAW、去掉的不做
@@ -880,6 +883,148 @@ enum PinejayRedoOldTests {
 
     // MARK: - 离屏截图（中文 & 德语）
 
+    // MARK: - Group 91: 两批撤销记录分开、取编辑途中的修改、试一张跟上新设置、整像素取景
+
+    private static func testGroup91BatchesStaySeparateAndTrialKeepsUp(root: URL) async throws {
+        let dir = root.appendingPathComponent("g91", isDirectory: true)
+        let harness = try makeHarness(host: "redo-g91.local", libraryID: "lib-ro91", root: dir)
+        defer { harness.cleanup() }
+        let server = RedoOldFakeServer(host: "redo-g91.local", libraryID: "lib-ro91", root: dir)
+        defer { server.close() }
+
+        let pFirst = try server.addRawPhoto(91, name: "FIRST.DNG", bytes: try makeTaggedJPEG(width: 96, height: 64, shade: 50), year: 2019, iso: 6400, starred: false, edited: false)
+        let pSecond = try server.addRawPhoto(92, name: "SECOND.DNG", bytes: try makeTaggedJPEG(width: 96, height: 64, shade: 110), year: 2019, iso: 3200, starred: false, edited: false)
+        let pFetch = try server.addRawPhoto(93, name: "DURING_FETCH.DNG", bytes: try makeTaggedJPEG(width: 96, height: 64, shade: 170), year: 2019, iso: 3200, starred: false, edited: false)
+
+        let redo = harness.controller.redoOld
+        redo.customAIReadinessBlocker = { nil }
+        redo.customAISupportValidator = { _, _ in }
+        redo.strength = 80
+        redo.foregroundQuietDelay = 0.01
+
+        try checkWholePixelCrops()
+        try await checkTrialKeepsUp(redo)
+        try await checkBatchesStaySeparate(redo, server: server, first: pFirst, second: pSecond)
+        try await checkEditDuringFetchSurvives(redo, harness: harness, server: server, photo: pFetch)
+    }
+
+    /// 按引擎自己的取整办法算：任何位置都正好取到舞台那么多像素，不会多一列再缩回来。
+    private static func checkWholePixelCrops() throws {
+        for native in [CGSize(width: 6016, height: 4016), CGSize(width: 5568, height: 3712), CGSize(width: 9520, height: 6328)] {
+            for center in [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.3137, y: 0.7291), CGPoint(x: 0, y: 1), CGPoint(x: 0.99, y: 0.013)] {
+                for crop in [CGSize(width: 1383, height: 875), CGSize(width: 560, height: 380)] {
+                    let rect = TrialEngineHolder.normalizedCropRect(center: center, cropPixels: crop, nativeSize: native)
+                    let sent = TrialEngineHolder.insideWholePixels(rect, nativeSize: native)
+                    let w = ceil(sent.maxX * native.width) - floor(sent.minX * native.width)
+                    let h = ceil(sent.maxY * native.height) - floor(sent.minY * native.height)
+                    try check(w == crop.width && h == crop.height, "取景应正好 \(crop)，实际 \(w)×\(h)（\(native)，\(center)）")
+                }
+            }
+        }
+    }
+
+    private static func checkTrialKeepsUp(_ redo: PinejayRedoOldController) async throws {
+        let seen = TestSyncBox<[(PinejayRedoOldController.TrialRenderKind, Double, CGSize)]>([])
+        let gate = DispatchSemaphore(value: 0)
+        let sample = makeSolidCGImage(width: 120, height: 80, r: 90, g: 120, b: 140)
+        redo.trialOperation = { input, _ in
+            seen.update { $0.append((input.kind, input.afterState.settings.aiDenoiseStrength, input.cropPixelSize)) }
+            if case .fullPrepare = input.kind { _ = gate.wait(timeout: .now() + 5) }
+            return PinejayRedoOldController.TrialRenderOutput(
+                overviewImage: sample, beforeCrop: sample, afterCrop: sample,
+                nativeSize: CGSize(width: 6000, height: 4000),
+                actualNormalizedRect: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+            )
+        }
+        redo.reloadCatalog()
+        await redo.waitForCatalogLoad()
+        redo.goToStep(.trial)
+        for _ in 0..<300 where seen.get().isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        try check(seen.get().count == 1, "应已开始头一次计算")
+        // 头一次还没算完，用户就改了强度，窗口也排好了
+        redo.updateTrialStrength(40)
+        redo.updateTrialCropPixelSize(CGSize(width: 1384, height: 876))
+        gate.signal()
+        for _ in 0..<300 where !(redo.trialState == .ready && seen.get().count >= 2) { try await Task.sleep(nanoseconds: 10_000_000) }
+        let last = try unwrap(seen.get().last, "应有补渲")
+        try check(last.1 == 40 && last.2 == CGSize(width: 1384, height: 876), "算完后必须按新的强度和取景补渲，实际 \(last)")
+        try check(seen.get().count == 2, "只该补渲一次，且不重算 AI，实际 \(seen.get().count) 次")
+        try check(redo.trialState == .ready, "补渲后应停在 ready")
+        redo.strength = 80
+        redo.trialOperation = nil
+        redo.goToStep(.pick)
+    }
+
+    private static func checkBatchesStaySeparate(
+        _ redo: PinejayRedoOldController, server: RedoOldFakeServer, first: RedoOldFakeServer.Photo, second: RedoOldFakeServer.Photo
+    ) async throws {
+        redo.batchRenderOperation = makeFastFakeBatchRender()
+        for id in redo.catalogItems.map(\.id) where id != first.id { redo.excludePhoto(id) }
+        try check(redo.startBatch(), "第一批应启动")
+        await redo.waitForBatchCompletion()
+        try check(redo.succeededCount == 1 && redo.canUndoLastBatch, "第一批应成功且能撤销")
+
+        // 第二批全失败：不能把上一批当成“这一批”
+        redo.resetForNewSession()
+        redo.reloadCatalog()
+        await redo.waitForCatalogLoad()
+        for id in redo.catalogItems.map(\.id) where id != second.id { redo.excludePhoto(id) }
+        redo.batchRenderOperation = { _, _ in throw RenderError.failed("模拟渲染失败") }
+        try check(redo.startBatch(), "第二批应启动")
+        await redo.waitForBatchCompletion()
+        try check(redo.failedCount == 1, "第二批应失败 1 张")
+        try check(!redo.canUndoLastBatch, "第二批什么都没写，不能给出会撤掉上一批的“撤销这一批”")
+        try check(redo.batchStore.load(libraryID: "lib-ro91")?.entries.map(\.photoID) == [first.id], "上一批的记录应还在盘上")
+
+        redo.batchRenderOperation = makeFastFakeBatchRender()
+        try check(redo.retryFailed(), "应能重试")
+        await redo.waitForBatchCompletion()
+        try check(redo.lastBatchRecord?.entries.map(\.photoID) == [second.id], "重试写进去的只属于第二批")
+        try check(redo.undoLastBatch(), "应能撤销第二批")
+        await redo.waitForUndoCompletion()
+        try check(server.isEditCleared(for: second) && !server.isEditCleared(for: first), "只撤第二批，第一批不动")
+    }
+
+    /// 松鸦已读出旧编辑、回包还在路上时，用户打开这张改了曝光：必须在新的那版上降噪。
+    private static func checkEditDuringFetchSurvives(
+        _ redo: PinejayRedoOldController, harness: Harness, server: RedoOldFakeServer, photo: RedoOldFakeServer.Photo
+    ) async throws {
+        redo.resetForNewSession()
+        redo.reloadCatalog()
+        await redo.waitForCatalogLoad()
+        for id in redo.catalogItems.map(\.id) where id != photo.id { redo.excludePhoto(id) }
+        let edited = TestSyncBox<Bool>(false)
+        server.onBeforeFileEditReply = { fp in
+            guard fp == photo.fingerprint, !edited.get() else { return }
+            edited.set(true)
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async {
+                let url = harness.controller.originalCache.cacheURL(libraryID: "lib-ro91", fingerprint: fp, fileName: photo.name)
+                harness.controller.pathRegistry.register(url: url, libraryID: "lib-ro91", fingerprint: fp, photoID: photo.id)
+                harness.controller.pathRegistry.setActive(libraryID: "lib-ro91", fingerprint: fp, photoID: photo.id)
+                harness.model.openPinejayPhoto(ActivePinejayPhoto(
+                    libraryID: "lib-ro91", photoID: photo.id, fileID: photo.id, fileName: photo.name,
+                    fileKind: "raw", fileSize: Int64(photo.bytes.count), fingerprint: fp,
+                    downloadURL: "/api/v1/files/\(photo.id)/original", cacheURL: url
+                ))
+                harness.model.settings.exposure = 1.2
+                _ = harness.model.saveEdits()
+                _ = harness.model.editStore?.flushPendingCommits()
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 2)
+        }
+        try check(redo.startBatch(), "应启动")
+        await redo.waitForBatchCompletion()
+        server.onBeforeFileEditReply = nil
+        try check(edited.get() && redo.succeededCount == 1, "应成功 1 张，实际失败 \(redo.failedCount)")
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: try unwrap(server.editStateDict(for: photo), "应已写入")), as: UTF8.self)
+        guard case .decoded(let saved) = PinejayEditCodec.decodeStateJSON(json) else { throw TestFailure("解码失败") }
+        try check(abs(saved.settings.exposure - 1.2) < 0.001 && saved.settings.aiDenoiseEnabled,
+                  "取编辑途中改的曝光必须保留并带上降噪，实际 \(saved.settings.exposure)")
+        try check(abs(harness.model.settings.exposure - 1.2) < 0.001, "编辑器里的曝光不能被盖回去")
+    }
+
     private static func renderAllRedoOldScreenshots(harness: Harness, shotsDir: URL?) throws {
         let controller = harness.controller
         let redo = controller.redoOld
@@ -892,8 +1037,8 @@ enum PinejayRedoOldTests {
             .init(id: 204, photo: PinejayPhotoItem(id: 204, taken: PinejayPhotoTaken(at: "2020-08-22T22:41:00", source: "camera", inferred: false), width: 320, height: 213, starred: false, available: true, hasRaw: true), fileName: "DSCF3104.RAF", iso: 1600, cameraName: "FUJIFILM X-T2", status: .waiting)
         ]
 
-        let noisyCrop = makeNoisyPatternCGImage(width: 460, height: 320, noiseAmp: 46)
-        let cleanCrop = makeNoisyPatternCGImage(width: 460, height: 320, noiseAmp: 4)
+        let noisyCrop = makeNoisyPatternCGImage(width: 1400, height: 900, noiseAmp: 46)
+        let cleanCrop = makeNoisyPatternCGImage(width: 1400, height: 900, noiseAmp: 4)
         let overview = makeNoisyPatternCGImage(width: 360, height: 240, noiseAmp: 12)
 
         let savedLang = UserDefaults.standard.string(forKey: L10n.preferenceKey)
@@ -1141,6 +1286,8 @@ private final class RedoOldFakeServer: @unchecked Sendable {
     private(set) var totalPutRenders = 0
     var onBeforePutEditReply: (@Sendable (String) -> Void)?
     var onBeforePutRender: (@Sendable (String) -> Void)?
+    /// 松鸦已经读出编辑、还没把回包送到时调用。
+    var onBeforeFileEditReply: (@Sendable (String) -> Void)?
     var dropReplyOnceForPutEdit: Set<String> = []
     var dropReplyOnceForDeleteEdit: Set<String> = []
     var offlineForDeleteFingerprints: Set<String> = []
@@ -1331,6 +1478,7 @@ private final class RedoOldFakeServer: @unchecked Sendable {
                 d["file_name"] = p.name
                 d["previous"] = NSNull()
                 d["auto_recipe"] = NSNull()
+                onBeforeFileEditReply?(p.fingerprint)
                 return try reply(d)
 
             case ("PUT", "edits", 2):

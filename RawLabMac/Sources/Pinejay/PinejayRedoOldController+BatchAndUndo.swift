@@ -39,6 +39,9 @@ extension PinejayRedoOldController {
             strength: strength,
             entries: []
         )
+        // 上一批的记录还在盘上，等这一批写进第一张才替换；内存里先放下，
+        // 否则这一批全失败时，“撤销这一批”和重试都会动到上一批
+        lastBatchRecord = nil
         return launchBatchWorker(indicesToRun: Array(items.indices), batchRecord: newBatch)
     }
 
@@ -281,6 +284,8 @@ extension PinejayRedoOldController {
 
             // 拍下解析编辑这一刻的本机状态（无论此刻是否开着）
             let snapshotBeforeRender = captureMutationSnapshot(libraryID: libraryID, fingerprint: cached.fingerprint)
+            // 向松鸦取编辑的途中用户又改了：手上这份已经旧了，重新取
+            guard snapshotBeforeRender.outboxGeneration == resolved.outboxGeneration else { continue }
 
             let updatedState = try buildDenoiseState(
                 existing: resolved.state,
