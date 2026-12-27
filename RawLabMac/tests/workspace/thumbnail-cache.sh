@@ -10,8 +10,10 @@ rawlab_mac_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -whole-module-optimization \
     -import-objc-header "$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_c.h" \
     "$ROOT/RawLabMac/Sources/Looks/MacFilm.swift" \
     "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift" \
+    "$ROOT/RawLabMac/Sources/Library/MacPhotoSelectionState.swift" \
     "$ROOT/RawLabMac/Sources/Library/MacWorkspaceBrowserState.swift" \
     "$ROOT/RawLabMac/Sources/Library/MacEditedPhotoPreviews.swift" \
+    "$ROOT/RawLabMac/Sources/Library/WorkspaceSelectionBar.swift" \
     "$ROOT/RawLabMac/Sources/Library/MacWorkspaceBrowser.swift" \
     "$ROOT/RawLabMac/tests/workspace/ThumbnailCacheTests.swift" \
     -framework SwiftUI -framework AppKit -framework ImageIO -o "$OUT/thumbnail-cache"
