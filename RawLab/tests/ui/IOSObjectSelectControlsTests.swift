@@ -113,6 +113,7 @@ private final class ControlsMockBackend: EditorCoordinatorBackend {
     func cancelCollectionExportPreparation() {}
     func cancelQuickPreset() {}
     func cancelHDRExport() {}
+    func pauseMemoryWait(_ paused: Bool) {}
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool { false }
     func consumePersistedEditorSettings(_ settings: RawSettings) -> Bool { false }
     func returnBatchSelectionToCollection() {}

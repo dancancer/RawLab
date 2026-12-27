@@ -673,6 +673,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     }
     var latestRenderID = UUID()
     @ObservationIgnored var latestRenderQuality: PreviewQuality = .final
+    @ObservationIgnored var memoryWait = MemoryWait()
     @ObservationIgnored var latestRenderSourceRevision: UUID?
     var activeImportRevision: UUID?
     let resultDelivery: (@escaping () -> Void) -> Void
