@@ -365,9 +365,12 @@ public partial class MainWindow : IAgentWindowRpcHandler
             // 这个请求不询问用户，所以只能撤掉它自己在这次接管里写入的，用户的改动不归它撤。
             if (TransferSession.PhotoHistoryID(file, undo: true) is not { } id || !agentController.IsEditOfTakeover(sessionId, id))
                 return false;
+            var before = documentController.Settings.LocalMasks;
             var outcomes = TransferSession.UndoPhoto(file, id, HistoryTargetIsCurrent);
             AdoptAdjustmentOutcomes(outcomes, new Dictionary<string, Exception?>(StringComparer.OrdinalIgnoreCase));
-            return outcomes.Any(o => o.Status == AdjustmentStatus.Applied);
+            var applied = outcomes.Any(o => o.Status == AdjustmentStatus.Applied);
+            if (applied) agentController.RecordUndo(file, before, documentController.Settings.LocalMasks, id);
+            return applied;
         }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
 
         return new Dictionary<string, object?> { ["ok"] = true, ["undone"] = undone };

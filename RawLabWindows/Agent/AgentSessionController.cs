@@ -382,6 +382,12 @@ public sealed class AgentSessionController
         if (transaction is { } id) lock (gate) editsOfTakeover.Add(id);
     }
 
+    internal void RecordUndo(string photo, LocalMaskStackSettings before, LocalMaskStackSettings after, Guid transaction)
+    {
+        RecordEdit(photo, before, after, null);
+        lock (gate) editsOfTakeover.Remove(transaction);
+    }
+
     internal bool IsEditOfTakeover(string? sessionId, Guid transaction)
     {
         lock (gate) return (sessionId == null || sessionId == ActiveExternalSessionId) && editsOfTakeover.Contains(transaction);

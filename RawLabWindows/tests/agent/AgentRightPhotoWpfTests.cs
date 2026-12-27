@@ -758,6 +758,19 @@ public sealed class AgentRightPhotoWpfTests
         editor.UserSets(Stack(Layer("b")));
         Assert.False(Undone(own));
         Assert.Equal(["b"], editor.Masks.Layers.Select(l => l.Id));
+
+        // 撤掉自己改过的蒙版后，不用重读也能接着改这一层；用户在中间改过的另一层仍要拒绝。
+        editor.Open(editor.A);
+        editor.UserSets(Stack(Layer("a"), Layer("b")));
+        editor.Read();
+        editor.UserSets("b", 70);
+        Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"a","amount":40},{"id":"glow","kind":"radial"}]""")));
+        Assert.True(Undone(own));
+        Assert.Equal([100, 70], editor.Masks.Layers.Select(l => l.Amount));
+        Assert.Equal("changed_since_read", MaskReason(editor.Edit("""[{"id":"b","amount":50}]""")));
+        Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"a","amount":25}]""")));
+        Assert.Equal("ok", MaskReason(editor.Edit("""[{"id":"glow","kind":"radial"}]""")));
+        Assert.Equal([25, 70, 100], editor.Masks.Layers.Select(l => l.Amount));
     });
 
     [StaFact]
