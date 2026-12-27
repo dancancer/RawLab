@@ -124,7 +124,7 @@ struct PinejayAlbumExportView: View {
                 }
                 Spacer(minLength: 12)
                 if exporter.isRunning {
-                    Text(L10n.format("%@ / %@", String(exporter.finishedCount), String(exporter.totalWorkCount)))
+                    Text("\(exporter.finishedCount) / \(exporter.totalWorkCount)")
                         .font(.headline.monospacedDigit())
                         .foregroundStyle(.primary)
                 }

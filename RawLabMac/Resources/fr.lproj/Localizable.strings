@@ -163,6 +163,8 @@
 "下次退出时安装" = "Installer à la prochaine fermeture";
 "下移图层" = "Descendre le calque";
 "下移示波器卡片" = "Descendre le scope";
+"下载中" = "Téléchargement";
+"下载中 %@%%" = "Téléchargement %@ %%";
 "下载失败（HTTP %@），请稍后重试。" = "Échec du téléchargement (HTTP %@). Veuillez réessayer plus tard.";
 "下载或安装模型失败，请重试。" = "Échec du téléchargement ou de l’installation des modèles. Veuillez réessayer.";
 "下载模型" = "Télécharger les modèles";
@@ -331,6 +333,8 @@
 "全部外观" = "Tous les rendus";
 "全部调整" = "Tous les réglages";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "La teinte, la saturation et la luminosité des huit couleurs reviendront à 0. Les autres réglages resteront inchangés.";
+"共 %@ 张照片 · 已修 %@ 张 · 未修 %@ 张" = "%@ photos · %@ modifiées · %@ non modifiées";
+"共 %@ 项 · 照片 %@ 张（已修 %@ 张）· 视频 %@ 段" = "%@ éléments · %@ photos (%@ modifiées) · %@ vidéos";
 "关" = "Désactivé";
 "关于 RawLab" = "À propos de RawLab";
 "关于 RawLab…" = "À propos de RawLab…";
@@ -340,6 +344,7 @@
 "关闭对比" = "Désactiver la comparaison";
 "关闭提示" = "Fermer l’alerte";
 "关闭暗房助手" = "Fermer l'assistant de chambre noire";
+"关闭此面板后会在后台继续导出，点侧栏进度可随时回来查看。" = "L'export continue en arrière-plan après la fermeture. Cliquez sur la progression dans la barre latérale pour revenir.";
 "关闭观察层" = "Sans calque";
 "关闭镜头选择" = "Fermer la sélection d’objectif";
 "其他" = "Autres";
@@ -353,6 +358,7 @@
 "内嵌矩阵" = "Matrice intégrée";
 "内置" = "Intégré";
 "内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。" = "Base intégrée de tonalité et couleur B→S→H. Changez de profil de scène ou joignez un fichier Markdown local pour guider l'étalonnage.";
+"写不进目标文件夹，请检查文件夹权限或重新选择。" = "Impossible d'écrire dans le dossier de destination. Vérifiez les autorisations ou choisissez un autre dossier.";
 "冲印暗房调色 (Lab)" = "Étalonnage labo (Lab)";
 "冷暖反差黑白" = "N&B chaud/froid";
 "减去" = "Soustraire";
@@ -383,6 +389,7 @@
 "前往下载 %@" = "Télécharger %@";
 "加入选片集合" = "Ajouter à la sélection";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Soleil californien mêlé à un film japonais, or urbain diffus et lueur chaude transparente";
+"包含 %@ 段视频，导出时会自动跳过。" = "Inclut %@ vidéos qui seront ignorées.";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contient une balance des blancs réservée aux fichiers RAW (Température/Teinte), inapplicable aux images matricielles telles que JPEG, PNG ou TIFF.";
 "包含位置信息 (GPS)" = "Inclure la localisation (GPS)";
 "包含几何或镜头调整。" = "Les réglages de géométrie ou d’objectif sont inclus.";
@@ -399,6 +406,8 @@
 "压回高光并确保肤色处于正常亮度与色相区间" = "Récupérer les hautes lumières et garder les tons chair dans la plage naturelle";
 "原图" = "Photo originale";
 "原图与调整后对比" = "Comparaison entre l'image originale et l'image ajustée";
+"原图刚被改动，松鸦还没重新索引，稍后再试。" = "Le fichier original a été modifié et Pinejay ne l'a pas encore réindexé. Réessayez plus tard.";
+"原图所在的硬盘没有接上。" = "Le disque contenant le fichier original n'est pas connecté.";
 "原始尺寸" = "Taille d’origine";
 "原始文件已被替换，请重新选择照片。" = "Le fichier original a été remplacé. Sélectionnez à nouveau la photo.";
 "原始比例" = "Format d’origine";
@@ -448,6 +457,8 @@
 "取色失败，请重试。" = "Impossible de prélever la couleur. Réessayez.";
 "受影响色域：%@" = "Plages affectées : %@";
 "另存" = "Enregistrer sous";
+"只导修过的" = "Photos modifiées uniquement";
+"只重试失败的 %@ 张" = "Réessayer les %@ échecs";
 "可以在设置的松鸦图库里导入这台 Mac 上以前修过的照片。" = "Dans les réglages de la photothèque Pinejay, importez les retouches précédentes de ce Mac.";
 "可以导入 %@ 张" = "Prêtes à importer : %@";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vous pouvez d’abord comparer visuellement. Vérifiez les conditions ci-dessous avant de calculer les écarts ; le résultat décrit seulement la proximité de cet aperçu avec la référence et ne certifie pas le rendu de l’auteur.";
@@ -462,6 +473,7 @@
 "同步失败，点这里重试" = "Échec de la synchronisation, cliquer pour réessayer";
 "同步所选照片" = "Synchroniser les photos sélectionnées";
 "同步调整范围" = "Réglages à synchroniser";
+"后台继续" = "En arrière-plan";
 "后段" = "Post-rendu";
 "向右旋转 90°" = "Pivoter de 90° à droite";
 "向右滚动%@" = "Faire défiler %@ vers la droite";
@@ -491,6 +503,7 @@
 "在目录树中定位" = "Afficher dans l’arborescence des dossiers";
 "在细节中调整" = "Régler dans Détail";
 "在编辑器中打开照片，然后选择“%@”。" = "Ouvrir une photo dans l’éditeur, puis choisir « %@ ».";
+"在访达中显示" = "Afficher dans le Finder";
 "地址" = "Adresse";
 "场景" = "Scène";
 "场景线性" = "Linéaire de scène";
@@ -536,12 +549,16 @@
 "大小" = "Taille";
 "大师配方" = "Recette maître";
 "大师配方外观文件不可用。" = "Le fichier de look de la recette maître est indisponible.";
+"失败" = "Échec";
+"失败 %@ 张" = "%@ échouées";
+"好" = "OK";
 "存为预设" = "Enregistrer le préréglage";
 "存储与缓存" = "Stockage et cache";
 "存入钥匙串" = "Enregistrer au Trousseau";
 "安装支持与恢复说明" = "Assistance à l’installation et instructions de récupération";
 "安装更新" = "Installer la mise à jour";
 "完成" = "Terminé";
+"完成 %@ 张" = "%@ terminées";
 "完成并下一张" = "Terminé, suivante";
 "完整范围" = "Plage complète";
 "官方手动下载" = "Télécharger manuellement depuis le site officiel";
@@ -588,17 +605,23 @@
 "导出 HDR HEIF…" = "Exporter en HDR HEIF…";
 "导出 HDR JPEG…" = "Exporter en HDR JPEG…";
 "导出 JPEG…" = "Exporter JPEG…";
+"导出“%@”" = "Exporter « %@ »";
 "导出不能覆盖原始照片。请选择其他文件。" = "L’export ne peut pas écraser la photo d’origine. Choisissez un autre fichier.";
+"导出中" = "Exportation";
 "导出到文件…" = "Exporter vers Fichiers…";
 "导出失败" = "Échec de l’exportation";
 "导出完成" = "Exportation terminée";
+"导出完成 · “%@”" = "Export terminé · « %@ »";
 "导出尺寸" = "Taille d’exportation";
 "导出已中断" = "Exportation interrompue";
 "导出已取消" = "Exportation annulée";
 "导出已完成的 DNG 到文件…" = "Exporter les DNG terminés vers Fichiers…";
+"导出成片…" = "Exporter les photos…";
 "导出渲染型 DNG" = "Exporter un DNG développé";
 "导出渲染型 DNG…" = "Exporter un DNG développé…";
+"导出范围" = "Portée";
 "导出调整参数 JSON…" = "Exporter les réglages JSON…";
+"导出进度 %@" = "Progression de l'export %@";
 "导出长边像素" = "Bord long à l’export (pixels)";
 "导出长边必须为 1-65535 像素。" = "Le bord long doit être compris entre 1 et 65535 pixels.";
 "将以下项目转为独立调整，以保留其他分组的当前效果：%@" = "Les éléments suivants seront convertis en réglages indépendants pour préserver le rendu actuel des autres groupes : %@";
@@ -642,6 +665,8 @@
 "已保存至钥匙串" = "Enregistré dans le Trousseau";
 "已保存调色快照" = "Instantané enregistré";
 "已保存预设：%@" = "Préréglage enregistré : %@";
+"已修 %@ 张 · 全部照片 %@ 张" = "%@ modifiées · %@ photos au total";
+"已停止“%@”" = "« %@ » arrêté";
 "已停用" = "Désactivé";
 "已允许使用统计；可随时关闭。" = "L’analyse d’utilisation est autorisée. Vous pouvez la désactiver à tout moment.";
 "已关闭" = "Désactivé";
@@ -682,6 +707,7 @@
 "已收敛校色" = "Convergé";
 "已收起" = "Réduit";
 "已显影的照片（JPEG 等）" = "Photo développée (JPEG, etc.)";
+"已暂停“%@”" = "« %@ » en pause";
 "已有可导出的本地诊断记录；详细日志录制当前处于关闭状态。" = "Des entrées de diagnostic locales sont disponibles ; l’enregistrement détaillé est actuellement désactivé.";
 "已有批量任务，请先完成或结束该任务。" = "Terminez d’abord la tâche par lot existante.";
 "已校正%@" = "Correction appliquée : %@";
@@ -704,6 +730,7 @@
 "已选 %@ 项" = "%@ sélectionnés";
 "已选中" = "Sélectionné";
 "已重做 %@ 张 · 未完成 %@ 张" = "Rétablies %@ · Inachevées %@";
+"已重新连接松鸦，点“继续导出”接着完成剩下的照片。" = "Reconnecté à Pinejay. Cliquez sur Reprendre l'export pour terminer les photos restantes.";
 "常用导出尺寸" = "Tailles d'exportation couramment utilisées";
 "常用尺寸" = "Tailles courantes";
 "常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。" = "Les panneaux de réglage standard peuvent rester ouverts ensemble. Géométrie et objectif, Masques locaux, Correction des taches et Mes préréglages restent exclusifs, et une seule pipette peut être active à la fois.";
@@ -755,6 +782,7 @@
 "当前照片暂时没有可用的参考来源" = "Aucune source de référence n’est disponible pour cette photo";
 "当前照片的设置尚不可用。" = "Les paramètres de la photo actuelle ne sont pas encore disponibles.";
 "当前编辑" = "Édition actuelle";
+"当前连接的是另一个松鸦图库，请重新连接原来的图库后再继续。" = "Connecté à une autre bibliothèque Pinejay. Reconnectez la bibliothèque d'origine pour continuer.";
 "当前连接的松鸦图库已切换，已停止发送旧图库的请求。" = "La bibliothèque Pinejay connectée a changé ; les requêtes de l’ancienne bibliothèque ont été arrêtées.";
 "当前通道 %@，修改仅作用于该颜色。" = "Canal actuel : %@. Les modifications s’appliquent uniquement à cette couleur.";
 "当前配方不可用，无法安全重置外观。" = "La recette actuelle est indisponible ; son rendu ne peut donc pas être réinitialisé en toute sécurité.";
@@ -820,6 +848,7 @@
 "拉直" = "Redresser";
 "拍摄参数" = "Paramètres de prise de vue";
 "拍摄时设置" = "Réglage selon la prise";
+"拍摄时间没有校正" = "Date de prise de vue non corrigée";
 "拍摄时：%.0f K · 色调 %+.0f" = "Selon la prise : %.0f K · Teinte %+.0f";
 "拒绝" = "Refuser";
 "拖动照片调整曲线；退出目标模式后可平移。" = "Faites glisser la photo pour régler la courbe. Quittez le mode ciblé pour la déplacer.";
@@ -1058,6 +1087,7 @@
 "有多个匹配镜头，请手动选择" = "Plusieurs objectifs correspondent ; choisissez manuellement";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "Le fichier du modèle est introuvable sur le serveur (HTTP 404). Réessayez plus tard ou mettez à jour l’app.";
 "服务地址" = "Adresse du serveur";
+"未做 %@ 张" = "%@ non traitées";
 "未包含几何与镜头。" = "La géométrie et l’objectif ne sont pas inclus.";
 "未匹配镜头" = "Aucun objectif correspondant";
 "未匹配镜头，请手动选择" = "Aucun objectif correspondant ; choisissez manuellement";
@@ -1071,9 +1101,11 @@
 "未找到此快照，可能已被删除。" = "Instantané introuvable. Il a peut-être été supprimé.";
 "未找到镜头" = "Aucun objectif trouvé";
 "未挂载自定义技能（使用内置暗房知识库）" = "Aucun skill personnalisé (base intégrée de chambre noire active)";
+"未知外观" = "Apparence inconnue";
 "未读取到拍摄参数" = "Paramètres de prise de vue indisponibles";
 "未调整" = "Non ajusté";
 "未连接" = "Hors ligne";
+"未连接松鸦，请先连接后再导出。" = "Non connecté à Pinejay. Connectez-vous d'abord pour exporter.";
 "未选中" = "Non sélectionné";
 "未选择" = "Non sélectionné";
 "未选择任何调整。" = "Aucun réglage sélectionné.";
@@ -1081,6 +1113,7 @@
 "本地文件" = "Fichiers locaux";
 "本地离线 VLM（Ollama / LM Studio）" = "VLM local hors ligne (Ollama / LM Studio)";
 "本机文件找不到或已变更 %@ 张，可稍后再试" = "Fichiers locaux introuvables ou modifiés : %@. Réessayez plus tard.";
+"本机没有外观文件“%@”。" = "Le fichier d'apparence « %@ » est introuvable sur ce Mac.";
 "本机没有外观文件“%@”，无法借用此项" = "Le fichier de rendu « %@ » est absent sur ce Mac et ne peut pas être repris";
 "本机版本不认识此参数，无法借用" = "Non reconnu par cette version ; impossible à reprendre";
 "本机版本不认识的参数" = "Paramètres inconnus de cette version";
@@ -1099,16 +1132,19 @@
 "松鸦中暂无照片文件夹" = "Aucun dossier de photos dans Pinejay";
 "松鸦原图缓存" = "Cache d'originaux Pinejay";
 "松鸦图库" = "Photothèque Pinejay";
+"松鸦图库已切换，请重新登录原来的图库后继续。" = "La bibliothèque Pinejay a changé. Reconnectez-vous à la bibliothèque d'origine pour continuer.";
 "松鸦已有记录（含清除过的），跳过 %@ 张" = "Déjà enregistrées dans Pinejay, retouches effacées comprises : %@ ignorées";
 "松鸦已经自动修过这张，要接着往下修吗？" = "Pinejay a déjà retouché cette photo automatiquement. Continuer à partir de là ?";
 "松鸦正在准备“用一句话找图”，请稍后再试。" = "Pinejay prépare encore la recherche par description. Réessayez bientôt.";
 "松鸦登录已失效" = "Session Pinejay expirée";
 "松鸦登录已失效，请在设置或侧栏重新连接。" = "Votre session Pinejay a expiré. Reconnectez-vous dans Réglages ou la barre latérale.";
+"松鸦登录已过期，请重新登录后继续。" = "La session Pinejay a expiré. Reconnectez-vous pour continuer.";
 "松鸦磁盘上找不到这张照片的原文件。" = "Le fichier original de cette photo est introuvable sur le serveur Pinejay.";
 "松鸦访问密码" = "Mot de passe Pinejay";
 "松鸦返回了无法识别的数据。" = "Pinejay a renvoyé des données non reconnues.";
 "松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。" = "Redirection inter-origines ou rétrogradation HTTP bloquée pour protéger votre jeton d'accès.";
 "松鸦还没有分析完这张照片，请稍后再试。" = "Pinejay n’a pas encore terminé l’analyse de cette photo. Réessayez bientôt.";
+"松鸦里找不到这张照片的原图。" = "Le fichier original est introuvable dans Pinejay.";
 "松鸦里没找到 %@ 张" = "Introuvables dans Pinejay : %@";
 "松鸦链接无效，请重新选择照片。" = "Lien Pinejay non valide. Sélectionnez à nouveau les photos.";
 "极简禅意 · 日系街拍" = "Zen minimaliste · photo de rue japonaise";
@@ -1124,12 +1160,14 @@
 "查看保留的更新状态文件" = "Afficher le fichier d’état conservé";
 "查看其他方案（包括 Log 输入）" = "Afficher les autres options (y compris l’entrée Log)";
 "查看应用后的效果" = "Voir le résultat avec les réglages appliqués";
+"查看当前导出" = "Voir l'export en cours";
 "查看恢复时保留的数据" = "Afficher les données conservées lors de la récupération";
 "查看批量任务…" = "Afficher la tâche par lots…";
 "查看更新" = "Afficher les mises à jour";
 "查看更新前的数据备份" = "Afficher la sauvegarde des données avant la mise à jour";
 "查看此说明不会启用自动安装。失败后请保留现有应用和数据，使用官方可信安装包恢复；不要用旧版覆盖新版编辑记录。" = "La consultation de ces instructions n’active pas l’installation automatique. Après un échec, conservez l’application et les données existantes, utilisez un programme d’installation officiel de confiance pour récupérer l’installation et n’écrasez pas les réglages d’une version plus récente avec une ancienne.";
 "查看目标" = "Examiner les destinations";
+"查看相册导出进度" = "Afficher la progression de l'export";
 "查看许可" = "Voir les licences";
 "查看调整前" = "Afficher avant";
 "查看调整范围" = "Voir les réglages sélectionnés";
@@ -1173,6 +1211,7 @@
 "正在传修好的图，还剩 %@ 张" = "Envoi des photos retouchées, %@ restantes";
 "正在保存" = "Enregistrement";
 "正在保存 AI 结果" = "Enregistrement du résultat IA";
+"正在停止“%@”…" = "Arrêt de « %@ »…";
 "正在停止…" = "Arrêt…";
 "正在准备 AI 降噪" = "Préparation du débruitage IA";
 "正在准备导出…" = "Préparation de l’exportation…";
@@ -1188,7 +1227,10 @@
 "正在安装更新…" = "Installation de la mise à jour…";
 "正在导入编辑…" = "Importation des retouches…";
 "正在导出" = "Exportation";
+"正在导出“%@”" = "Exportation de « %@ »";
+"正在导出“%@”，请等它完成或停止后再导出其他相册。" = "« %@ » est en cours d'exportation. Attendez la fin ou arrêtez-le avant d'en exporter un autre.";
 "正在导出…" = "Exportation…";
+"正在导出其他相册" = "Un autre export est en cours";
 "正在恢复更新前的数据…" = "Restauration des données d’avant la mise à jour…";
 "正在显影" = "Développement";
 "正在显影…" = "Développement…";
@@ -1210,8 +1252,10 @@
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Enregistrement détaillé actif (désactivation automatique après 30 minutes ou après le prochain redémarrage). Reproduisez le problème puis enregistrez ou envoyez les journaux.";
 "正在识别主体…" = "Détection du sujet…";
 "正在识别物体…" = "Détection de l’objet…";
+"正在读取全部照片（约 %@ 张）…" = "Chargement des photos (environ %@)…";
 "正在读取参考照片的调整…" = "Chargement des réglages de la photo de référence…";
 "正在读取目录…" = "Chargement du dossier…";
+"正在读取相册照片…" = "Chargement des photos de l'album…";
 "正在读取镜头信息…" = "Lecture des informations de l’objectif…";
 "正在连接…" = "Connexion…";
 "正在预览镜头校正…" = "Aperçu de la correction optique…";
@@ -1260,6 +1304,8 @@
 "水平透视" = "Perspective horizontale";
 "污点修复" = "Correcteur localisé";
 "污点列表" = "Liste des zones";
+"没修过的照片将按 RawLab 默认效果导出。" = "Les photos non modifiées seront exportées avec les réglages par défaut de RawLab.";
+"没做" = "Non traité";
 "没有与此照片类型匹配的候选，请更换照片或检查高级设置。" = "Aucun candidat ne correspond à ce type de photo. Choisissez une autre photo ou vérifiez les réglages avancés.";
 "没有匹配的外观" = "Aucun rendu correspondant";
 "没有可同步的目标。请返回集合，选择来源以外的照片。" = "Aucune photo à synchroniser. Revenez à la collection et sélectionnez d’autres photos que la source.";
@@ -1270,6 +1316,7 @@
 "没有批量任务" = "Aucune exportation par lots";
 "没有找到明显的主体。" = "Aucun sujet net n’a été trouvé.";
 "没有更深层子文件夹" = "Aucun sous-dossier supplémentaire";
+"没有权限访问这张照片。" = "Vous n'avez pas l'autorisation d'accéder à cette photo.";
 "没有被忽略或不支持的项。" = "Aucun élément ignoré ou non pris en charge.";
 "没能撤回：%@" = "Impossible de la remettre : %@";
 "油润复古 · 城市胶片" = "Vintage riche · film urbain";
@@ -1410,6 +1457,8 @@
 "确认并冻结任务" = "Confirmer et figer la tâche";
 "磁盘可用空间不足，至少需要约 %@ MB。" = "Espace disque insuffisant. Environ %@ Mo minimum sont nécessaires.";
 "磁盘可用空间不足，请清理空间后重试。" = "Espace disque insuffisant. Libérez de l’espace et réessayez.";
+"磁盘空间不够 · “%@”" = "Espace disque insuffisant · « %@ »";
+"磁盘空间不够，已停止导出。请清理空间后再试。" = "Espace disque insuffisant. L'export a été arrêté. Libérez de l'espace et réessayez.";
 "离线" = "Hors ligne";
 "移除" = "Supprimer";
 "移除 %@" = "Supprimer %@";
@@ -1425,6 +1474,7 @@
 "端点固定" = "Les extrémités sont fixes";
 "笔画：%d / %d" = "Traits : %d / %d";
 "第三方开源声明" = "Mentions de tiers";
+"等待" = "En attente";
 "等待导出" = "En attente d’exportation";
 "等待重新启动" = "En attente du redémarrage";
 "等效焦距：%.0fmm（手动覆盖）" = "Focale éq. 35 mm : %.0fmm (Manuel)";
@@ -1468,6 +1518,8 @@
 "统计服务未能启动，照片编辑不受影响。" = "Le service d’analyse n’a pas pu démarrer. La retouche photo n’est pas affectée.";
 "统计设置未能保存，当前进程已停止统计；重启前请检查存储权限。" = "Le réglage d’analyse n’a pas pu être enregistré. La collecte est arrêtée pour ce processus. Vérifiez l’autorisation de stockage avant de redémarrer.";
 "继续上次批量任务" = "Reprendre la dernière exportation par lots";
+"继续导出" = "Reprendre l'export";
+"继续未做的 %@ 张" = "Continuer les %@ restantes";
 "继续未完成的 %@ 张" = "Reprendre les photos restantes (%@)";
 "继续查看上次任务，或保留已导出文件并新建任务。" = "Continuez à afficher la dernière tâche ou conservez le fichier exporté et créez une nouvelle tâche.";
 "继续编辑" = "Continuer à modifier";
@@ -1481,12 +1533,14 @@
 "绿边色相" = "Teinte franges vertes";
 "缓存容量上限" = "Limite de taille du cache";
 "编辑" = "Modifier";
+"编辑环境尚未就绪。" = "L'environnement d'édition n'est pas encore prêt.";
 "缩小" = "Zoom arrière";
 "缩放" = "Zoomer";
 "缩放与显示" = "Zoom et affichage";
 "缩放至 1:1" = "Zoomer à 1:1";
 "缺少完整色温信息，无法建立自定义白平衡。" = "Métadonnées de balance des blancs incomplètes ; impossible d'établir une balance en Kelvin.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "Les données de balance des blancs à la prise de vue sont manquantes ; le rendu de la recette ne peut donc pas être préservé.";
+"网络断开了，没能连上松鸦。" = "Réseau déconnecté. Impossible de joindre Pinejay.";
 "羽化" = "Contour progressif";
 "肤色色相放大" = "Amplification teinte peau";
 "胶卷" = "Pellicule";
@@ -1517,6 +1571,7 @@
 "自定义" = "Personnalisé";
 "自定义技能文件" = "Fichier skill personnalisé";
 "自由" = "Libre";
+"自适应 JPEG / HDR" = "JPEG / HDR auto";
 "自适应或专有 Adobe 参数无法映射，已忽略。" = "Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés.";
 "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Texture urbaine dense, courbe en S marquée, affrontement orange-cyan et violet-or saturés";
 "色度降噪" = "Réduction du bruit chroma";
@@ -1579,6 +1634,7 @@
 "覆盖预设？" = "Remplacer le préréglage ?";
 "观察层" = "Calque d’inspection";
 "视频范围（10 位 64–940）" = "Plage vidéo (10 bits 64–940)";
+"视频，已跳过" = "Vidéo ignorée";
 "计算与参考的差异" = "Calculer l’écart avec la référence";
 "记录详细诊断日志" = "Enregistrer des journaux de diagnostic détaillés";
 "设置" = "Réglages";
@@ -1603,6 +1659,7 @@
 "请先连接松鸦图库。" = "Connectez-vous d’abord à la photothèque Pinejay.";
 "请先退出其他 RawLab 实例" = "Quittez d’abord l’autre instance de RawLab";
 "请先选择外观或配方。" = "Sélectionnez d’abord un look ou une recette.";
+"请先重新登录原来的松鸦图库后再继续。" = "Reconnectez-vous d'abord à la bibliothèque Pinejay d'origine.";
 "请在左侧连接松鸦图库后浏览照片" = "Connectez votre photothèque Pinejay à gauche pour parcourir les photos";
 "请在松鸦设置里开启“用一句话找图”。" = "Activez la recherche par description dans les réglages de Pinejay.";
 "请在照片区域内点击取样。" = "Veuillez cliquer dans la zone de la photo pour échantillonner.";
@@ -1662,6 +1719,7 @@
 "跳过以上目标后重试" = "Ignorer les photos ci-dessus et réessayer";
 "跳过本次导出" = "Ignorer pour cet export";
 "跳过此版本" = "Ignorer cette version";
+"跳过视频 %@ 段" = "%@ vidéos ignorées";
 "转换 XMP 文件时发生错误。" = "Une erreur est survenue lors de la conversion du fichier XMP.";
 "软件更新" = "Mise à jour logicielle";
 "软件更新…" = "Mise à jour logicielle…";
@@ -1705,6 +1763,7 @@
 "这些照片来自另一个松鸦，请先到设置里连接。" = "Ces photos viennent d’une autre photothèque Pinejay. Connectez-la d’abord dans les réglages.";
 "这份编辑包含当前版本无法识别的内容，已按只读方式打开，原记录不会被覆盖。" = "Cette modification contient des données non reconnues par cette version et a été ouverte en lecture seule afin de ne pas écraser l'enregistrement d'origine.";
 "这份编辑来自更新版本的 RawLab，包含当前版本不支持的必需效果，已按只读方式打开。" = "Cette modification provient d'une version plus récente de RawLab utilisant des fonctions requises non prises en charge ici et a été ouverte en lecture seule.";
+"这份编辑来自更新版本的 RawLab，当前版本无法导出。" = "Cette modification provient d'une version plus récente de RawLab et ne peut pas être exportée.";
 "这份自动修图里有这个版本的 RawLab 不支持的内容，没法接着修，照片保持原样。" = "Cette retouche automatique contient un élément que cette version de RawLab ne prend pas en charge. Impossible de la continuer, la photo reste inchangée.";
 "这台 Mac 不支持选择主体。" = "La sélection du sujet n’est pas prise en charge sur ce Mac.";
 "这张参考照片修好的图还没传上来。" = "L’image retouchée de cette photo de référence n’a pas encore été envoyée.";
@@ -1713,7 +1772,10 @@
 "这张照片修好的图还没传到松鸦，暂时无法作为参考。" = "L’image retouchée n’a pas encore été envoyée vers Pinejay et ne peut pas servir de référence.";
 "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。" = "Cette photo a été modifiée sur disque et Pinejay ne l'a pas encore réindexée. Veuillez réessayer bientôt.";
 "这张照片没有可供下载的原文件。" = "Aucun fichier original téléchargeable n'est disponible pour cette photo.";
+"这张照片没有可导出的原图。" = "Cette photo ne possède aucun fichier original exportable.";
 "这张照片里没有识别到人物。" = "Aucune personne n’a été reconnue sur cette photo.";
+"这本相册里没有照片。" = "Cet album ne contient aucune photo.";
+"这本相册里还没有修过的照片。关掉右侧“只导修过的”可以按 RawLab 默认效果导出全部照片。" = "Aucune photo modifiée dans cet album. Désactivez « Photos modifiées uniquement » à droite pour tout exporter avec les réglages par défaut.";
 "这次的边缘没有修细，可以用画笔修整。" = "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.";
@@ -1776,6 +1838,7 @@
 "重建更新设置" = "Reconstruire les réglages de mise à jour";
 "重新导入 DCP…" = "Réimporter le DCP…";
 "重新检查" = "Vérifier à nouveau";
+"重新登录" = "Se reconnecter";
 "重新读取目录" = "Recharger le dossier";
 "重新载入" = "Recharger";
 "重置" = "Réinitialiser";
