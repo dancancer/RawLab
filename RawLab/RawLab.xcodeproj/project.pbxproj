@@ -251,6 +251,7 @@
 		D71200000000000000000003 /* EditorToolDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = D71200000000000000000013 /* EditorToolDraft.swift */; };
 		F40000010000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift */; };
 		F40000010000000000000002 /* RawEditorViewModel+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000002 /* RawEditorViewModel+MaskAndHeal.swift */; };
+		F4000001000000000000000E /* RawEditorViewModel+MemoryWait.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000E /* RawEditorViewModel+MemoryWait.swift */; };
 		F40000010000000000000003 /* MaskAndSpotCanvasSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000003 /* MaskAndSpotCanvasSupport.swift */; };
 		F40000010000000000000004 /* MaskCanvasOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000004 /* MaskCanvasOverlayView.swift */; };
 		F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000005 /* ContentView+MaskAndHeal.swift */; };
@@ -628,6 +629,7 @@
 		AA1200000000000000000001 /* CameraAccessAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraAccessAuth.swift"; sourceTree = "<group>"; };
 		F40000020000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Sony2FujiProcessor+MaskAndHeal.swift"; path = "RawLab/Core/RawProcessing/Sony2FujiProcessor+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
 		F40000020000000000000002 /* RawEditorViewModel+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+MaskAndHeal.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
+		F4000002000000000000000E /* RawEditorViewModel+MemoryWait.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+MemoryWait.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+MemoryWait.swift"; sourceTree = SOURCE_ROOT; };
 		F40000020000000000000003 /* MaskAndSpotCanvasSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MaskAndSpotCanvasSupport.swift"; path = "RawLab/UI/Preview/MaskAndSpotCanvasSupport.swift"; sourceTree = SOURCE_ROOT; };
 		F40000020000000000000004 /* MaskCanvasOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MaskCanvasOverlayView.swift"; path = "RawLab/UI/Preview/MaskCanvasOverlayView.swift"; sourceTree = SOURCE_ROOT; };
 		F40000020000000000000005 /* ContentView+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContentView+MaskAndHeal.swift"; path = "RawLab/UI/Editor/ContentView+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
@@ -925,6 +927,7 @@
 			children = (
 				F40000020000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift */,
 				F40000020000000000000002 /* RawEditorViewModel+MaskAndHeal.swift */,
+				F4000002000000000000000E /* RawEditorViewModel+MemoryWait.swift */,
 				F40000020000000000000003 /* MaskAndSpotCanvasSupport.swift */,
 				F40000020000000000000004 /* MaskCanvasOverlayView.swift */,
 				F40000020000000000000005 /* ContentView+MaskAndHeal.swift */,
@@ -1539,6 +1542,7 @@
 				D71200000000000000000003 /* EditorToolDraft.swift in Sources */,
 				F40000010000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift in Sources */,
 				F40000010000000000000002 /* RawEditorViewModel+MaskAndHeal.swift in Sources */,
+				F4000001000000000000000E /* RawEditorViewModel+MemoryWait.swift in Sources */,
 				F40000010000000000000003 /* MaskAndSpotCanvasSupport.swift in Sources */,
 				F40000010000000000000004 /* MaskCanvasOverlayView.swift in Sources */,
 				F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */,
