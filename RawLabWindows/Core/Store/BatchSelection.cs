@@ -60,6 +60,7 @@ public sealed class BatchSelectionSession
                     failures.Remove(existing.ID);
                 }
                 else if(existing.Identity.SameContent(photo.Identity)) {
+                    if(!File.Exists(existing.Path))photos[indexById]=photo; // 文件夹改名后，记住的路径已经打不开
                     failures.Remove(existing.ID);
                 }
                 else {

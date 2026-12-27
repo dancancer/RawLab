@@ -40,6 +40,8 @@ static class BatchSelectionChecks
             var renameAfter=Path.Combine(root,"trip");Directory.Move(renameBefore,renameAfter);
             var renameFileAfter=Path.Combine(renameAfter,"photo.raw");
             Check(renameSelection.CanonicalPath(renameFileAfter)==renameFileAfter,"CanonicalPath does not return stale path after parent directory rename");
+            renameSelection.Add([renameFileAfter]);renameSelection.RefreshFailures();
+            Check(renameSelection.Photos.Single().Path==renameFileAfter && renameSelection.Failures.Count==0,"Adding a photo of a renamed folder again updates its path");
             selection.BeginEditing(targetKey);selection.ReturnToCollection();
             Check(selection.CurrentID==null && selection.ReturnPosition==1 && selection.Selected.Count==2,"Micro-edit return retains selection and position");
             var sync=Guid.NewGuid();selection.RecordSynchronization(sync,true);selection.RecordSynchronization(Guid.NewGuid(),false);
