@@ -162,7 +162,7 @@ public enum AdjustmentTransfer {
         }
         try applyWhiteBalance(payload, target: target.settings, to: &resultSettings, context: context, fullRecipe: fullRecipe, contextChanged: contextChanged)
         if let mode = payload[.exposureMode]?.string, payload.source.isRaw || !context.isRaw {
-            resultSettings.exposureMode = !context.isRaw || mode == "sensor" ? .sensor : mode == "scene" ? .scene : .preview
+            resultSettings.exposureMode = !context.isRaw ? .sensor : (ExposureMode(rawValue: mode) ?? .sensor)
         }
         for (field, key) in effectKeys where field != .grainAmount && payload[field]?.number != nil && resultSettings.effectSettings[keyPath: key] != payload[field]!.number! {
             var effects = resultSettings.effectSettings; effects[keyPath: key] = payload[field]!.number!; resultSettings.photoEffects = effects.isDefault ? nil : effects
@@ -437,7 +437,7 @@ public enum AdjustmentTransfer {
         result[Field.look.rawValue] = .object(look)
         result[Field.opticalDiffusion.rawValue] = s.opticalDiffusion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
         result[Field.filmEmulsion.rawValue] = s.filmEmulsion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
-        result[Field.exposureMode.rawValue] = .string(!isRaw ? "sensor" : s.exposureMode == .scene ? "scene" : s.exposureMode == .preview ? "preview" : "sensor")
+        result[Field.exposureMode.rawValue] = .string(!isRaw ? "sensor" : s.exposureMode.rawValue)
         let camera = !isRaw || (context.usesAsShotWhiteBalanceFromSettings ? s.usesAsShotWhiteBalance : s.whiteBalanceMode == .camera), hasRecipe = s.masterRecipeID != nil
         let rasterRelative = !isRaw && !hasRecipe && (s.temperature != 6500 || s.tint != 0)
         result[Field.whiteBalanceMode.rawValue] = .string(!isRaw ? (rasterRelative ? "relative" : "none") : camera ? "camera" : "temperature")

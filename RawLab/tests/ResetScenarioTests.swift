@@ -98,7 +98,7 @@ struct IOSResetScenarioTests {
             sourceIsHDR: kind == "hdr", availableLookIDs: availableLooks, builtinLookIDs: builtins,
             cameraTemperature: kind == "sdr_raw" ? asShot?[0] : nil,
             cameraTint: kind == "sdr_raw" ? asShot?[1] : nil,
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+            defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
             validateLensRequest: lensValid ? { _ in } : nil)
         var seeded = state(initialSettings)
         if let seedObj = targetSpec["seed_payload"], !(seedObj is NSNull) {
@@ -110,7 +110,7 @@ struct IOSResetScenarioTests {
 
         let scope = resetScope(scenario["scope"] as! [String: Any])
         let resetContext = EditorAdjustmentContext(isRaw: kind == "sdr_raw",
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+            defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
             cameraTemperature: asShot?[0], cameraTint: asShot?[1], analogAvailable: true)
         let expect = scenario["expect"] as! [String: Any]
         let expectValuesRaw = expect["values"] as! [String: Any]

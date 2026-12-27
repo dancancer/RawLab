@@ -76,7 +76,7 @@ final class CameraInputProfileTests: XCTestCase {
         macEdited.exposure = 1.25
         let macCtx = EditorAdjustmentContext(
             isRaw: true,
-            defaultExposureMode: .preview,
+            defaultExposureMode: .previewDisplay,
             cameraTemperature: 5500,
             cameraTint: 0,
             neutralFilmID: nil,
@@ -112,6 +112,7 @@ final class CameraInputProfileTests: XCTestCase {
     func testCanonicalEditRecipeV25AndX3fNormalization() throws {
         var adj = Adjustments()
         adj.processing = .v4
+        adj.exposureMode = .preview
         adj.x3fMode = .normal
         adj.inputProfile = CameraInputProfileSettings(
             source: .dcpFile,

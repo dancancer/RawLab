@@ -8,6 +8,7 @@ final class AnalogSettingsTests: XCTestCase {
         XCTAssertTrue(settings.isDefault)
         XCTAssertTrue(settings.isAnalogDefault)
         XCTAssertFalse(settings.isAnalogActive)
+        settings.exposureMode = .preview
 
         let defaultJSON = try settings.sdrSessionStateJSON(isRaster: false)
         let defaultObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(defaultJSON.utf8)) as? [String: Any])

@@ -24,6 +24,7 @@ public extension ExposureMode {
         case .scene: return SONY2FUJI_EXPOSURE_SCENE
         case .preview: return SONY2FUJI_EXPOSURE_PREVIEW
         case .sensor: return SONY2FUJI_EXPOSURE_SENSOR
+        case .previewDisplay: return SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY
         }
     }
 }

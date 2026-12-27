@@ -274,6 +274,28 @@ struct MacAgentTests {
               "diff mode preserves signed negative threshold delta (75 - 8 = 67)")
         check(deltaClampReport.clampedOrScrubbedFields.contains("effects.bloom.threshold"),
               "diff mode still clamps genuine out-of-range threshold values (>98)")
+
+        let expSanitized = AgentV25ParameterMapper.sanitizeAndClampChanges(
+            ["light.exposure_mode": "preview_display"],
+            isHDREditing: false
+        )
+        check(expSanitized["light.exposure_mode"]?.stringValue == "preview_display",
+              "accepts preview_display exposure mode without scrubbing")
+        var agentExpSettings = Adjustments()
+        var agentExpFilm = ""
+        let initialSnap = AgentV25ParameterMapper.snapshotUIState(
+            from: agentExpSettings, filmID: agentExpFilm, activePhotoPath: nil, windowID: "w", isRaw: true
+        )
+        check((initialSnap["state_ui"]?.objectValue?["light.exposure_mode"]?.stringValue) == "preview_display",
+              "default Agent snapshot emits preview_display")
+        _ = try? AgentV25ParameterMapper.applyChanges(
+            ["light.exposure_mode": "preview"], to: &agentExpSettings, filmID: &agentExpFilm, films: []
+        )
+        check(agentExpSettings.exposureMode == .preview, "Agent applyChanges switches to legacy preview")
+        _ = try? AgentV25ParameterMapper.applyChanges(
+            ["light.exposure_mode": "preview_display"], to: &agentExpSettings, filmID: &agentExpFilm, films: []
+        )
+        check(agentExpSettings.exposureMode == .previewDisplay, "Agent applyChanges preserves preview_display")
     }
 
     static func testDarkroomSkillAndV25AdvancedMapper() throws {

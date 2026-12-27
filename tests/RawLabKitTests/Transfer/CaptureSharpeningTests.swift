@@ -233,7 +233,8 @@ final class CaptureSharpeningTests: XCTestCase {
 
     func testCanonicalEditRecipeMinimalCompatibleEmissionSDRAndHDR() throws {
         // Default v4 emits neither raw_detail nor edits.capture_sharpening and stays at minimal schema.
-        let defaultV4 = Adjustments()
+        var defaultV4 = Adjustments()
+        defaultV4.exposureMode = .preview
         let defaultRecipe = try jsonObject(try defaultV4.canonicalParamsJSON())
         XCTAssertEqual(defaultRecipe["schema_version"] as? Int, 7)
         XCTAssertNil(defaultRecipe["raw_detail"])
@@ -241,6 +242,7 @@ final class CaptureSharpeningTests: XCTestCase {
 
         // Legacy simple off stays at schema 23 with raw_detail: "off".
         var simpleOff = Adjustments()
+        simpleOff.exposureMode = .preview
         simpleOff.captureSharpening = .v4LegacyOff
         let offRecipe = try jsonObject(try simpleOff.canonicalParamsJSON())
         XCTAssertEqual(offRecipe["schema_version"] as? Int, 23)
@@ -249,6 +251,7 @@ final class CaptureSharpeningTests: XCTestCase {
 
         // v2 settings bump to schema 27 and emit edits.capture_sharpening with snake_case keys.
         var custom = Adjustments()
+        custom.exposureMode = .preview
         custom.captureSharpening = CaptureSharpeningSettings(
             enabled: true,
             radiusMode: .auto,

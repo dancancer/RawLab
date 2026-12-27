@@ -397,9 +397,9 @@ extension EditMemoryTests {
         check(EditorAdjustmentRules.groupFor(.adjustment(.tint)) == .color &&
               !visibleTools.contains(.adjustment(.tint)),
               "legacy tint maps to color without becoming a second visible WB tool")
-        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview,
+        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay,
                                               cameraTemperature: 5200, cameraTint: 8, analogAvailable: true)
-        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
+        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, analogAvailable: true)
         let raster = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         let rasterDefault = PhotoEditState(settings: .default)
         for scope in [EditorAdjustmentScope.all, .group(.light), .group(.color)] {
@@ -496,7 +496,7 @@ extension EditMemoryTests {
         check(!EditorAdjustmentRules.isModified(.group(.hdrRendition), snapshot: original, context: context),
               "SDR snapshot does not mark hidden hdrRendition group")
         let toolExpectations: [(EditorToolSelection, (inout RawSettings) -> Void)] = [
-            (.adjustment(.exposure), { $0.exposure = 0; $0.exposureMode = .preview }),
+            (.adjustment(.exposure), { $0.exposure = 0; $0.exposureMode = .previewDisplay }),
             (.adjustment(.highlights), { $0.highlights = 0 }),
             (.adjustment(.shadows), { $0.shadows = 0 }),
             (.adjustment(.contrast), { $0.contrast = 1 }),
@@ -554,10 +554,10 @@ extension EditMemoryTests {
             check(true, "unselected recipe reset is NoChange even when other appearance fields differ")
         } else { fatalError("recipe reset without recipe changed unrelated identity") }
         let light = candidate(.group(.light), original)
-        check(light.settings.exposure == 0 && light.settings.exposureMode == .preview && light.settings.contrast == 1 && light.settings.toneCurve == 0 && light.settings.highlights == 0 && light.settings.shadows == 0,
+        check(light.settings.exposure == 0 && light.settings.exposureMode == .previewDisplay && light.settings.contrast == 1 && light.settings.toneCurve == 0 && light.settings.highlights == 0 && light.settings.shadows == 0,
               "light reset restores every owned value and effective exposure default")
         var expected = settings
-        expected.exposure = 0; expected.exposureMode = .preview; expected.highlights = 0
+        expected.exposure = 0; expected.exposureMode = .previewDisplay; expected.highlights = 0
         expected.shadows = 0; expected.contrast = 1; expected.toneCurve = 0
         check(light.settings == expected && light.filmID == "external", "light reset preserves all unselected values and identity")
         let color = candidate(.group(.color), original)
@@ -645,8 +645,8 @@ extension EditMemoryTests {
         check(EditorAdjustmentRules.isModified(.group(.light), snapshot: state(legacy, film: nil), context: context),
               "legacy scene differs from the caller's explicit preview default")
         let legacyExposureReset = candidate(.all, state(legacy, film: nil))
-        check(legacyExposureReset.settings.exposureMode == .preview && legacyExposureReset.settings.processing == .legacy,
-              "all restores explicit preview default while preserving legacy processing")
+        check(legacyExposureReset.settings.exposureMode == .previewDisplay && legacyExposureReset.settings.processing == .legacy,
+              "all restores explicit preview_display default while preserving legacy processing")
         var legacyChanged = legacy; legacyChanged.hslSettings.set(.hue, channel: 1, value: 5)
         check(candidate(.allHSL, state(legacyChanged), noCamera).settings.exposureMode == .scene,
               "legacy missing exposure mode stays scene for unrelated reset")
