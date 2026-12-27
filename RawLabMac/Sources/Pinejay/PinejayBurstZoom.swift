@@ -245,7 +245,7 @@ struct PinejayBurstLockBadgeView: View {
         HStack(spacing: 6) {
             Image(systemName: "square.stack.3d.down.right.fill")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.yellow)
+                .foregroundStyle(.white)
                 .accessibilityHidden(true)
             Text(badge.text)
                 .font(.caption.weight(.medium).monospacedDigit())
