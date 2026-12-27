@@ -245,6 +245,30 @@ public sealed class AgentRightPhotoWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editor-shell")]
+    public void UnknownLookIsNamedAsLeftOut() => Run(editor =>
+    {
+        editor.Read();
+        var look = new { kind = "builtin", id = "nope.cube" };
+        JsonElement Send(Dictionary<string, object?> changes) => editor.Call("apply_edits", new Dictionary<string, object?> { ["session_id"] = "s", ["changes"] = changes });
+
+        var both = Send(new() { ["looks.reference"] = look, ["light.exposure"] = 0.5 });
+        Assert.Equal(["light.exposure"], Fields(both, "applied_fields"));
+        Assert.Equal(["looks.reference"], Fields(both, "clamped_fields"));
+        Assert.Equal(0.5, editor.Exposure);
+        Assert.Null(editor.Window.CurrentLut);
+
+        var only = Send(new() { ["looks.reference"] = look });
+        Assert.Empty(Fields(only, "applied_fields"));
+        Assert.Equal(["looks.reference"], Fields(only, "clamped_fields"));
+
+        var preview = editor.Call("render_preview", new { adjustments_override = new { changes = new Dictionary<string, object?> { ["looks.reference"] = look } } });
+        Assert.Contains("looks.reference", preview.GetProperty("error").GetProperty("message").GetString());
+        editor.Release();
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
     public void EditMadeForAnotherPhotoIsRefusedBeforeAsking() => Run(editor =>
     {
         void AssertRefused(JsonElement reply)

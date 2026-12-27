@@ -165,6 +165,7 @@ public sealed partial class DarkroomAgentOrchestrator
                                              hadMasksBefore && !hasMaskChanges;
                 if (preserveMasksOnReplace) preservedAnyMasks = true;
                 var masksBeforeStep = workingSettings.LocalMasks;
+                var leftOut = new List<string>();
 
                 if (report.SanitizedChanges.Count > 0 || hasMaskChanges)
                 {
@@ -176,7 +177,10 @@ public sealed partial class DarkroomAgentOrchestrator
                         mode: plan.Mode,
                         units: "ui",
                         disambiguateDiffTargets: false,
-                        preResolvedMasks: hasMaskChanges ? maskRes.Stack : null);
+                        preResolvedMasks: hasMaskChanges ? maskRes.Stack : null,
+                        leftOut: leftOut);
+                    clampedThisStep.AddRange(leftOut);
+                    allClampedOrScrubbed.AddRange(leftOut);
                 }
 
                 if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !hasMaskChanges)
@@ -188,6 +192,7 @@ public sealed partial class DarkroomAgentOrchestrator
                     workingSettings, workingFilmId, activeAnchors, cancellationToken).ConfigureAwait(false);
 
                 var stepApplied = new Dictionary<string, object?>(report.SanitizedChanges, StringComparer.Ordinal);
+                foreach (var field in leftOut) stepApplied.Remove(field);
                 if (hasMaskChanges)
                     stepApplied["local.masks"] = AgentV25ParameterMapper.SummarizeMaskChanges(masksBeforeStep, workingSettings.LocalMasks);
                 var trace = new DarkroomStepTrace(

@@ -1213,11 +1213,32 @@ public sealed class AgentTests
             Assert.Equal(cubePath, env.RenderedFilmIds[1]);
             Assert.Equal(cubePath, env.RenderedFilmIds[2]);
             Assert.Equal(cubePath, result.FinalFilmId);
+            Assert.Contains("looks.reference", result.Steps[0].AppliedChanges.Keys);
+            Assert.DoesNotContain("looks.reference", result.Steps[1].AppliedChanges.Keys);
+            Assert.Contains("looks.reference", result.Steps[1].ClampedOrScrubbedFields);
+            Assert.Equal(["looks.reference"], result.AllClampedOrScrubbedFields);
         }
         finally
         {
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("diff")]
+    [InlineData("absolute")]
+    [InlineData("replace")]
+    public void LookWhoseFileIsMissingIsKeptWhenSentBack(string mode)
+    {
+        const string look = @"Z:\gone\my look.cube";
+        var settings = new Adjustments();
+        string? film = look;
+        var leftOut = new List<string>();
+        var sentBack = System.Text.Json.JsonSerializer.SerializeToElement(AgentV25ParameterMapper.SnapshotUIState(settings, film)["looks.reference"]);
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["looks.reference"] = sentBack }, settings, ref film, films: [], mode: mode, leftOut: leftOut);
+        Assert.Equal(look, film);
+        Assert.Empty(leftOut);
     }
 
     private sealed class FakeRpcHandler : IAgentWindowRpcHandler

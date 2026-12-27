@@ -415,7 +415,8 @@ public static partial class AgentV25ParameterMapper
         string mode = "diff",
         string units = "ui",
         bool disambiguateDiffTargets = true,
-        LocalMaskStackSettings? preResolvedMasks = null)
+        LocalMaskStackSettings? preResolvedMasks = null,
+        ICollection<string>? leftOut = null)
     {
         LocalMaskStackSettings? resolvedMasks = preResolvedMasks;
         IReadOnlyDictionary<string, object?> nonMaskChanges = rawChanges;
@@ -435,6 +436,7 @@ public static partial class AgentV25ParameterMapper
             settings.IsHDREditing,
             disambiguateDiffTargets);
 
+        var heldFilmId = filmId;
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
             // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
@@ -471,8 +473,8 @@ public static partial class AgentV25ParameterMapper
 
             if (key == "looks.reference")
             {
-                ApplyLookReference(value, settings, ref filmId, films);
-                applied.Add(key);
+                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId)) applied.Add(key);
+                else leftOut?.Add(key);
                 continue;
             }
 

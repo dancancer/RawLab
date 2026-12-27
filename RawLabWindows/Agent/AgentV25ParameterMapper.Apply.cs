@@ -289,17 +289,19 @@ public static partial class AgentV25ParameterMapper
         settings.SetEffect(id, Math.Clamp(cur + value, spec.Min, spec.Max));
     }
 
-    private static void ApplyLookReference(
+    /// <returns>找不到这个外观时为 false：照片保持原样，由调用方告诉代理这一项没有应用。</returns>
+    private static bool ApplyLookReference(
         object? rawRef,
         Adjustments settings,
         ref string? filmId,
-        IReadOnlyList<FilmEntry>? films)
+        IReadOnlyList<FilmEntry>? films,
+        string? heldFilmId)
     {
         if (rawRef == null || rawRef is JsonElement { ValueKind: JsonValueKind.Null })
         {
             filmId = null;
             settings.ClearMasterRecipeReferenceOnly();
-            return;
+            return true;
         }
 
         string? id = rawRef as string;
@@ -321,7 +323,7 @@ public static partial class AgentV25ParameterMapper
         {
             filmId = null;
             settings.ClearMasterRecipeReferenceOnly();
-            return;
+            return true;
         }
 
         if ((string.Equals(kind, "master_recipe", StringComparison.OrdinalIgnoreCase) ||
@@ -331,7 +333,7 @@ public static partial class AgentV25ParameterMapper
         {
             settings.ApplyMasterRecipe(recipe);
             filmId = null;
-            return;
+            return true;
         }
 
         if (films != null)
@@ -344,19 +346,21 @@ public static partial class AgentV25ParameterMapper
             {
                 settings.ClearMasterRecipeReferenceOnly();
                 filmId = matched.Path;
-                return;
+                return true;
             }
             if (File.Exists(id))
             {
                 settings.ClearMasterRecipeReferenceOnly();
                 filmId = Path.GetFullPath(id);
-                return;
+                return true;
             }
-            return;
+            // 照片已经在用、只是文件暂时不在的外观照旧保留。
+            if (!string.Equals(id, heldFilmId, StringComparison.OrdinalIgnoreCase)) return false;
         }
 
         settings.ClearMasterRecipeReferenceOnly();
         filmId = id;
+        return true;
     }
 
     private static void CopyCoreState(Adjustments source, Adjustments target)
