@@ -281,7 +281,7 @@ struct BatchOutputOptionsSection: View {
 
     var body: some View {
         let _ = localizationLocale
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(L10n.text("输出")).font(.headline)
             HStack {
                 Text(L10n.text("格式")).font(.subheadline)

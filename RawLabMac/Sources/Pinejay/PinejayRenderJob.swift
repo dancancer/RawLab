@@ -6,13 +6,14 @@ import RawLabNativeTypes
 /// 渲染一张松鸦照片成片所需的输入（回传成品图与按相册批量导出共用）。
 struct PinejayRenderRequest {
     let original: URL
-    /// `nil` 表示未修过，按 RawLab 默认效果渲染。
-    let state: PhotoEditState?
+    let state: PhotoEditState
     let store: MacEditPersistence
     let films: [Film]
     let gpuMode: sony2fuji_gpu_mode
     let longEdge: Int?
     let output: URL
+    /// `true` 表示未修过，忽略 `state` 按 RawLab 默认效果渲染。
+    var usesDefaultSettings: Bool = false
     var exportFormat: ExportFormat = .jpeg
     var jpegQuality: Int = PinejayRenderJob.jpegQuality
     var exportColorSpace: ExportColorSpace = .sRGB
@@ -57,11 +58,12 @@ enum PinejayRenderJob {
     static func renderDetailed(_ request: PinejayRenderRequest, cancellation: AIPreparation) throws -> PinejayRenderOutcome {
         let photo = try MacCollectionPhoto(request.original)
         let snapshot: MacCollectionExportReview.Snapshot
+        let effectiveState: PhotoEditState? = request.usesDefaultSettings ? nil : request.state
         do {
             // 要渲染的是指定那一版编辑（或 nil 默认效果），不是本机编辑库里此刻的内容，所以把它当作“当前照片”的记录交进去
             snapshot = try MacCollectionExportPreparation(
                 selection: [photo.id], photos: [photo.id: photo], drafts: [],
-                activeFile: photo.url, activeRecord: MacPhotoEditRecord(identity: photo.original, state: request.state),
+                activeFile: photo.url, activeRecord: MacPhotoEditRecord(identity: photo.original, state: effectiveState),
                 activeRevision: UUID(), activeAIBusy: false, store: request.store, films: request.films,
                 skipped: [], format: request.exportFormat, longEdge: request.longEdge,
                 outputSharpening: request.outputSharpening,
@@ -74,7 +76,7 @@ enum PinejayRenderJob {
                 adaptiveJPEG: request.adaptiveJPEG
             ).snapshot(photo)
         } catch BatchExportFailure.missingLook {
-            throw PinejayRenderJobError.missingLook(name: missingLookDisplayName(from: request.state))
+            throw PinejayRenderJobError.missingLook(name: missingLookDisplayName(from: effectiveState))
         } catch AdjustmentTransferError.missingLook(let name) {
             throw PinejayRenderJobError.missingLook(name: name)
         }
@@ -125,7 +127,10 @@ enum PinejayRenderJob {
             return MasterRecipe.recipe(for: recipeID)?.title ?? recipeID
         }
         if let filmID = state.filmID, !filmID.isEmpty {
-            let stripped = filmID.hasPrefix("builtin:") ? String(filmID.dropFirst("builtin:".count)) : filmID
+            var stripped = filmID
+            for prefix in ["builtin:", "custom:"] where stripped.hasPrefix(prefix) {
+                stripped = String(stripped.dropFirst(prefix.count))
+            }
             let name = URL(fileURLWithPath: stripped).lastPathComponent
             return name.isEmpty ? stripped : name
         }

@@ -307,12 +307,13 @@ extension PinejayAlbumExportController {
 
             let request = PinejayRenderRequest(
                 original: originalURL,
-                state: state,
+                state: state ?? PhotoEditState(settings: Adjustments(), filmID: ""),
                 store: store,
                 films: model.films,
                 gpuMode: model.desiredEngineGPUMode,
                 longEdge: options.longEdge,
                 output: tempURL,
+                usesDefaultSettings: state == nil,
                 exportFormat: options.format,
                 jpegQuality: options.jpegQuality,
                 exportColorSpace: options.exportColorSpace,
@@ -348,7 +349,7 @@ extension PinejayAlbumExportController {
                 throw error
 
             case .success(let renderOutcome):
-                if stopRequested || authLostRequested {
+                if stopRequested {
                     try? FileManager.default.removeItem(at: tempURL)
                     throw CancellationError()
                 }

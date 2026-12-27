@@ -93,14 +93,14 @@ struct PinejayAlbumExportView: View {
                 Divider()
                 ScrollView {
                     optionsSection
-                        .padding(18)
+                        .padding(14)
                 }
                 .frame(width: 344)
             }
             Divider()
             footerSection
         }
-        .frame(minWidth: 880, idealWidth: 940, minHeight: 580, idealHeight: 640)
+        .frame(minWidth: 880, idealWidth: 940, minHeight: 620, idealHeight: 680)
         .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .contain)
@@ -262,15 +262,22 @@ struct PinejayAlbumExportView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(24)
             } else {
-                List(exporter.activeItemsForDisplay) { item in
-                    PinejayAlbumExportRow(
-                        pinejay: pinejay,
-                        item: item,
-                        onReveal: { url in exporter.revealOutputFile(url) }
-                    )
-                    .padding(.vertical, 4)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(exporter.activeItemsForDisplay) { item in
+                            PinejayAlbumExportRow(
+                                pinejay: pinejay,
+                                item: item,
+                                onReveal: { url in exporter.revealOutputFile(url) }
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            Divider()
+                                .padding(.leading, 86)
+                        }
+                    }
                 }
-                .listStyle(.plain)
+                .background(Color(nsColor: NSColor(white: 0.13, alpha: 1)))
             }
         }
     }
@@ -286,8 +293,8 @@ struct PinejayAlbumExportView: View {
 
     private var optionsSection: some View {
         let locked = exporter.phase != .configuring
-        return VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(L10n.text("导出范围")).font(.headline)
                 Toggle(isOn: Binding(
                     get: { exporter.options.editedOnly },

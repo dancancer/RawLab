@@ -328,11 +328,10 @@ final class PinejayAlbumExportController {
         }
     }
 
-    /// 断开连接或令牌失效时通知。
+    /// 断开连接或令牌失效时通知：停止预取并标记待暂停，不打断已完成下载正在本地落盘的那一张。
     func handleSessionLost() {
         guard phase.isActiveWork else { return }
         authLostRequested = true
-        currentRenderToken?.cancel()
         prefetchTask?.cancel()
         prefetchTask = nil
     }
