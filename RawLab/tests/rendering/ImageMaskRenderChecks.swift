@@ -195,7 +195,7 @@ enum ImageMaskRenderChecks {
         var other = RawSettings.default
         other.exposureMode = .sensor
         let waited = ask(shown, other, free: tooLittle, back: 1)
-        // 紧接着上一张大照片打开时，屏幕上那一次渲染也会被拒绝。
+        // 紧接着上一张大照片打开时，屏幕上那一次渲染也会被拒绝，不过它自己先等满 15 秒。
         let failed = [try model("object-failed"), try model("subject-failed")]
         setFreeMemory(tooLittle)
         for model in failed { model.updatePreview(settings: .default) }
@@ -238,7 +238,7 @@ enum ImageMaskRenderChecks {
     }
 
     private static func wait(_ message: String, _ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(25)
         while !condition(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         ViewingRenderTests.check(condition(), message)
     }
