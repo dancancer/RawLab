@@ -12,6 +12,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 从手指按下到抬起，检查一笔在图像蒙版上写成什么。 */
 class ImageMaskStrokeTest {
@@ -133,6 +137,119 @@ class ImageMaskStrokeTest {
             val restored = open().state.value.draft!!
             assertEquals(painted.value.localMasks, restored.value.localMasks)
             assertTrue(restored.maskOverlayVisible)
+        }
+    }
+
+    @Test fun cancellingAStrokeAfterBackgroundSaveStartsDropsItInMemoryAndOnDisk() {
+        EditorViewModelTestHarness().use { harness ->
+            val (file, uri) = harness.createTempPhoto("screen-off-cancel.raw")
+            val holdSave = AtomicBoolean(false)
+            val saveEntered = CountDownLatch(1)
+            val releaseSave = CountDownLatch(1)
+            val photo = ImportedPhoto(uri, file.name, file, sourceFingerprint = "bytes", validateOriginal = {})
+            fun open(blockSaves: Boolean) = harness.createViewModel(
+                sourceValidator = {
+                    {
+                        if (blockSaves && holdSave.get()) {
+                            saveEntered.countDown()
+                            check(releaseSave.await(5, TimeUnit.SECONDS))
+                        }
+                    }
+                },
+                renderHandler = { work, _ ->
+                    harness.defaultRender(if (work is Work.Import) work.copy(retained = photo) else work)
+                },
+            ).also { model ->
+                harness.onMain { model.importPhoto(uri) }
+                harness.awaitState(model) { it.canBeginDraft || it.draft != null }
+            }
+
+            val model = open(blockSaves = true)
+            try {
+                val baseMasks = draft().value.localMasks
+                harness.onMain {
+                    model.beginDraft(AdjustmentGroup.LOCAL_MASKS)
+                    val initial = model.state.value.draft!!
+                    model.updateWorkspaceDraft(initial.update(initial.value.copy(localMasks = baseMasks)).withMaskBrushWorkspace(radius = 0.01f))
+                }
+                harness.awaitState(model) { it.draftReady }
+                val before = model.state.value.draft!!
+                val painted = paint(before, listOf(Offset(100f, 100f), Offset(220f, 120f)))
+
+                lateinit var activeSession: MaskCanvasGestureSession
+                harness.onMain {
+                    val state = MaskCanvasState(model.state.value.draft!!, onUpdateDraft = model::updateWorkspaceDraft)
+                    activeSession = MaskCanvasGestureSession(state, canvas, TestBitmaps.pair(), hitRadiusPx = 24f)
+                    assertTrue(activeSession.tryBegin(Offset(100f, 100f)))
+                    activeSession.onMove(Offset(220f, 120f), pastSlop = true)
+                }
+                val midStroke = model.state.value.draft!!
+                assertTrue(midStroke.interacting)
+                assertEquals(before.undoSteps.size + 1, midStroke.undoSteps.size)
+
+                // 模拟锁屏：ON_STOP 先保存草稿再启动后台编辑落盘，系统的 ACTION_CANCEL 随后才到。
+                holdSave.set(true)
+                harness.onMain { model.onBackground() }
+                assertTrue("background save entered", saveEntered.await(5, TimeUnit.SECONDS))
+                assertTrue(model.state.value.committingAdjustments)
+
+                // 保存进行中时，仍在交互或未结束手势的修改仍必须被拦截。
+                harness.onMain {
+                    model.updateWorkspaceDraft(painted.copy(interacting = true), interactive = true)
+                    model.updateWorkspaceDraft(painted.copy(interacting = true), interactive = false)
+                }
+                assertEquals(midStroke, model.state.value.draft)
+
+                // 迟到的系统取消结束手势：应放行恢复，并覆写磁盘上的半笔草稿。
+                harness.onMain { activeSession.cancelOnMultiTouchOrAbort() }
+                assertEquals(before, model.state.value.draft)
+                assertFalse(model.state.value.draft!!.interacting)
+                val diskDraft = requireNotNull(
+                    EditorDraftStore(File(harness.app.filesDirectory, "editor-draft"))
+                        .load(photo.identity, "bytes", model.state.value.edits),
+                )
+                assertEquals(before.value.localMasks, diskDraft.value.localMasks)
+                assertEquals(before.undoSteps.size, diskDraft.undoSteps.size)
+                assertFalse(diskDraft.interacting)
+
+                // 手势一旦结束，保存完成前后续修改必须继续被拦截。
+                harness.onMain {
+                    model.updateWorkspaceDraft(painted, interactive = false)
+                    model.updateWorkspaceDraft(painted.copy(interacting = true), interactive = true)
+                }
+                assertEquals(before, model.state.value.draft)
+
+                releaseSave.countDown()
+                harness.awaitState(model) { !it.committingAdjustments }
+
+                // 后台保存已经先结束时，迟到的系统取消同样要覆写磁盘草稿。
+                holdSave.set(false)
+                lateinit var secondSession: MaskCanvasGestureSession
+                harness.onMain {
+                    model.setEditorActive(true)
+                    val state = MaskCanvasState(model.state.value.draft!!, onUpdateDraft = model::updateWorkspaceDraft)
+                    secondSession = MaskCanvasGestureSession(state, canvas, TestBitmaps.pair(), hitRadiusPx = 24f)
+                    assertTrue(secondSession.tryBegin(Offset(120f, 120f)))
+                    secondSession.onMove(Offset(260f, 140f), pastSlop = true)
+                    model.onBackground()
+                }
+                harness.awaitState(model) { !it.committingAdjustments }
+                harness.onMain { secondSession.cancelOnMultiTouchOrAbort() }
+                assertEquals(before, model.state.value.draft)
+
+                val reopened = open(blockSaves = false)
+                try {
+                    val restored = requireNotNull(reopened.state.value.draft)
+                    assertEquals(before.value.localMasks, restored.value.localMasks)
+                    assertEquals(before.undoSteps.size, restored.undoSteps.size)
+                    assertFalse(restored.interacting)
+                } finally {
+                    harness.onMain { reopened.clearForTest() }
+                }
+            } finally {
+                releaseSave.countDown()
+                harness.onMain { model.clearForTest() }
+            }
         }
     }
 
