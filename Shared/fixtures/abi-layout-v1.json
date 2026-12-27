@@ -4079,7 +4079,8 @@
       "values": [
         {"name": "SONY2FUJI_EXPOSURE_SCENE", "value": 0},
         {"name": "SONY2FUJI_EXPOSURE_PREVIEW", "value": 1},
-        {"name": "SONY2FUJI_EXPOSURE_SENSOR", "value": 2}
+        {"name": "SONY2FUJI_EXPOSURE_SENSOR", "value": 2},
+        {"name": "SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY", "value": 3}
       ]
     },
     {

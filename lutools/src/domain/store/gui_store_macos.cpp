@@ -54,6 +54,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     const ParsedAdjustments& adj,
     bool isRaster) {
     const std::string expModeCn =
+        (adj.expModeCanonical == "preview_display") ? "preview_display" :
         (adj.expModeCanonical == "preview") ? "匹配内嵌预览" :
         (adj.expModeCanonical == "scene") ? "标准显影" : "传感器基准";
     const std::string wbModeCn = isRaster

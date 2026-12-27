@@ -1308,7 +1308,7 @@ bool decodeEditStateBinaryFrame(
         }
         case Tag::ExposureMode: {
             uint32_t v = 0;
-            if (!readU32Val(v) || v > 2u) return fail("Invalid TAG_EXPOSURE_MODE");
+            if (!readU32Val(v) || v > 3u) return fail("Invalid TAG_EXPOSURE_MODE");
             candidate.exposureMode = static_cast<RawExposureMode>(v);
             sawExposureMode = true;
             break;

@@ -526,7 +526,7 @@ class AutoAdjust(unittest.TestCase):
         if not RAW:
             self.skipTest("RAW fixture is not installed")
         result = self.result(RAW)
-        self.assertEqual(result["edits"]["exposure"]["mode"], "preview")
+        self.assertEqual(result["edits"]["exposure"]["mode"], "preview_display")
         self.assertEqual(result["recipe"]["input"]["type"], "raw")
         self.assertLessEqual(abs(result["edits"]["exposure"].get("ev", 0)), 2)
         self.render(result["recipe"], "raw")

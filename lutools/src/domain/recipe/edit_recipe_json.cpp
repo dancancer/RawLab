@@ -539,6 +539,16 @@ std::string readOptionalLabel(const Json& obj, const char* key, size_t maxBytes,
     return value;
 }
 
+RawExposureMode parseRawExposureMode(const std::string& mode, bool allowPreviewDisplay) {
+    if (mode == "scene") return RawExposureMode::Scene;
+    if (mode == "preview") return RawExposureMode::Preview;
+    if (mode == "sensor") return RawExposureMode::Sensor;
+    if (mode != "preview_display")
+        throw std::invalid_argument("edits.exposure.mode must be scene, preview, sensor or preview_display");
+    if (!allowPreviewDisplay) throw std::invalid_argument("edits.exposure.mode preview_display requires schema_version 29");
+    return RawExposureMode::PreviewDisplay;
+}
+
 void readLocalMasks(const Json& root, bool allowRaster, LocalMaskStackOptions& out) {
     fields(root, "edits.local_masks", {"layers"});
     const auto& layers = required(root, "layers", "edits.local_masks");
@@ -1337,10 +1347,7 @@ CanonicalEditState parseSdrState(
             fields(exposure, "edits.exposure", {"mode", "ev", "brightness"});
             if (!sessionMode || exposure.contains("mode")) {
                 const auto mode = text(required(exposure, "mode", "edits.exposure"), "edits.exposure.mode");
-                if (mode == "scene") parsed.exposureMode = RawExposureMode::Scene;
-                else if (mode == "preview") parsed.exposureMode = RawExposureMode::Preview;
-                else if (mode == "sensor") parsed.exposureMode = RawExposureMode::Sensor;
-                else throw std::invalid_argument("edits.exposure.mode must be scene, preview or sensor");
+                parsed.exposureMode = parseRawExposureMode(mode, version >= kPreviewDisplaySchemaVersion || !root.contains("schema_version"));
             }
             parsed.exposureEv = number(exposure, "ev", 0, -20, 20, "edits.exposure");
             parsed.brightness = number(exposure, "brightness", 1, std::numeric_limits<float>::min(),
@@ -1790,7 +1797,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 && version != 28 &&
+                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 && version != 28 && version != 29 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

@@ -1,4 +1,5 @@
 #include "codecs/raw/preview_exposure.h"
+#include "base/scene_exposure.h"
 #include "codecs/raw/file_path.h"
 #include <libraw/libraw.h>
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <type_traits>
+#include <utility>
 #include <jpeglib.h>
 #include <jerror.h>
 #ifdef _WIN32
@@ -350,21 +352,58 @@ bool buildFileIdentityKey(const char* inputPathStr, std::string& outKey) {
     return true;
 }
 
+namespace {
+
+bool sortUsableLuminance(std::vector<float>& values) {
+    values.erase(std::remove_if(values.begin(),values.end(),[](float v) {
+        return !std::isfinite(v) || v<0;
+    }),values.end());
+    std::sort(values.begin(),values.end());
+    return values.size()>=64;
+}
+
+}
+
 float estimatePreviewExposureEV(std::vector<float> raw, std::vector<float> preview, bool* matched) {
     if (matched) *matched=false;
-    auto prepare=[](std::vector<float>& values) {
-        values.erase(std::remove_if(values.begin(),values.end(),[](float v) {
-            return !std::isfinite(v) || v<0;
-        }),values.end());
-        std::sort(values.begin(),values.end());
-    };
-    prepare(raw);
-    prepare(preview);
-    if (raw.size()<64 || preview.size()<64) return 0;
+    if (!sortUsableLuminance(raw) || !sortUsableLuminance(preview)) return 0;
     const float source=raw[raw.size()/2], reference=preview[preview.size()/2];
     if (source<=1e-7f || reference<=.0003f || reference>=.95f) return 0;
     if (matched) *matched=true;
     return std::clamp(std::log2(reference/source),-8.0f,8.0f);
+}
+
+float estimatePreviewDisplayExposureEV(std::vector<float> raw, std::vector<float> preview, bool* matched) {
+    if (matched) *matched=false;
+    if (!sortUsableLuminance(raw) || !sortUsableLuminance(preview)) return 0;
+    // 比整条明暗分布而不是中位数：夜景的中位数接近全黑，只对齐它会把灯光冲白。
+    // 分布不要求两边逐点对应，预览裁切或比例不同也能用。
+    constexpr size_t kLevels = 256;
+    constexpr float kWhite = .95f;  // 到这个显示亮度就算白，相机已经过曝的部分不再继续推亮
+    std::array<float, kLevels> source{}, target{};
+    for (size_t i=0;i<kLevels;++i) {
+        source[i]=raw[(2*i+1)*raw.size()/(2*kLevels)];
+        target[i]=std::min(kWhite,GammaConverter::applySRGBGamma(std::min(1.0f,preview[(2*i+1)*preview.size()/(2*kLevels)])));
+    }
+    if (source.back()<=1e-7f || preview.back()<=.0003f || target.front()>=kWhite) return 0;
+    const auto difference=[&](float ev) {
+        const float gain=std::exp2(ev);
+        float sum=0;
+        for (size_t i=0;i<kLevels;++i) sum+=std::abs(std::min(kWhite,neutralDisplay(source[i]*gain))-target[i]);
+        return sum;
+    };
+    float best=0;
+    for (const auto& [range,step] : {std::pair{8.0f,.5f},std::pair{.5f,.1f},std::pair{.1f,.01f}}) {
+        const float center=best;
+        float lowest=std::numeric_limits<float>::max();
+        const int count=static_cast<int>(std::lround(range/step));
+        for (int i=-count;i<=count;++i) {
+            const float ev=std::clamp(center+i*step,-8.0f,8.0f), value=difference(ev);
+            if (value<lowest) { lowest=value; best=ev; }
+        }
+    }
+    if (matched) *matched=true;
+    return best;
 }
 
 std::vector<float> loadPreviewLuminance(const std::string& path) {

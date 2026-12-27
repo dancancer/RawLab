@@ -22,11 +22,13 @@ std::string canonicalExposureMode(const Json& val, const std::string& fallback =
         if (s == "匹配内嵌预览" || s == "preview") return "preview";
         if (s == "标准显影" || s == "scene") return "scene";
         if (s == "传感器基准" || s == "sensor") return "sensor";
+        if (s == "preview_display") return s;
     } else if (val.is_number_integer()) {
         const int64_t iv = val.get<int64_t>();
         if (iv == 0) return "scene";
         if (iv == 1) return "preview";
         if (iv == 2) return "sensor";
+        if (iv == 3) return "preview_display";
     }
     return fallback;
 }
@@ -925,7 +927,7 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         int expModeInt = 0;
         if (inSettings.contains("exposureMode")) {
             const std::string em = canonicalExposureMode(inSettings.at("exposureMode"));
-            expModeInt = (em == "preview") ? 1 : (em == "sensor" ? 2 : 0);
+            expModeInt = (em == "preview") ? 1 : (em == "sensor" ? 2 : em == "preview_display" ? 3 : 0);
         }
         bool camWb = true;
         if (inSettings.contains("whiteBalanceMode")) {
@@ -1250,8 +1252,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
         const Json& winSettings = rawPayload.at("Settings");
         if (winSettings.contains("SchemaVersion") && !winSettings.at("SchemaVersion").is_null()) {
             int64_t sv = 0;
-            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 28) {
-                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..28");
+            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 29) {
+                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..29");
             }
         }
         if (rawPayload.contains("Look") && !rawPayload.at("Look").is_null() && !rawPayload.at("Look").is_string()) {
@@ -1281,8 +1283,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
         }
         if (inSettings.contains("schemaVersion") && !inSettings.at("schemaVersion").is_null()) {
             int64_t sv = 0;
-            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 28) {
-                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..28");
+            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 29) {
+                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..29");
             }
         }
         canonical = canonicalizeAppleState(*statePtr, isIos).first;
@@ -1297,8 +1299,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
     }
     if (settings.contains("schemaVersion")) {
         int64_t sv = 0;
-        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 28) {
-            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..28");
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 29) {
+            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..29");
         }
     }
 
@@ -1411,7 +1413,7 @@ bool validateSnapshotRow(
     }
     if (settings.contains("schemaVersion")) {
         int64_t sv = 0;
-        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 28) {
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 29) {
             outReason = "invalid_schema_version";
             return false;
         }

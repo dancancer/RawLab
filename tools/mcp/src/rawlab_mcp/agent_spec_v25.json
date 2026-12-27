@@ -797,7 +797,8 @@
         "allowed_values": [
           "scene",
           "preview",
-          "sensor"
+          "sensor",
+          "preview_display"
         ],
         "object_keys": null,
         "optional_keys": null,
@@ -813,7 +814,7 @@
           "nullable": false,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         },
@@ -825,8 +826,8 @@
           "storage_type": "int",
           "nullable": false,
           "min": 0,
-          "max": 2,
-          "default": "preview",
+          "max": 3,
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         }
@@ -840,7 +841,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         },
         "windows": {
@@ -851,7 +852,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         }
       }

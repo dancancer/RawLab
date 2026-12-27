@@ -288,14 +288,14 @@ ParsedAdjustments parseAndValidateAdjustments(
     }
     parseAdjustmentsCaptureSharpening(adjustments, isRaster, out);
 
-    out.expModeCanonical = isRaster ? "sensor" : "preview";
+    out.expModeCanonical = isRaster ? "sensor" : "preview_display";
     if (adjustments.contains("exposure_mode")) {
         if (!adjustments.at("exposure_mode").is_string()) {
-            throw StoreError(2, "invalid_argument", "exposure_mode must be preview, scene, or sensor");
+            throw StoreError(2, "invalid_argument", "exposure_mode must be preview_display, preview, scene, or sensor");
         }
         out.expModeCanonical = adjustments.at("exposure_mode").get<std::string>();
-        if (out.expModeCanonical != "preview" && out.expModeCanonical != "scene" && out.expModeCanonical != "sensor") {
-            throw StoreError(2, "invalid_argument", "exposure_mode must be preview, scene, or sensor");
+        if (out.expModeCanonical != "preview_display" && out.expModeCanonical != "preview" && out.expModeCanonical != "scene" && out.expModeCanonical != "sensor") {
+            throw StoreError(2, "invalid_argument", "exposure_mode must be preview_display, preview, scene, or sensor");
         }
     }
 
