@@ -94,15 +94,16 @@ struct BatchSelectionView: View {
     }
 
     private func photoRow(_ photo: MacCollectionPhoto) -> some View {
-        HStack(spacing: 14) {
-            Toggle(L10n.format("选择 %@", photo.url.lastPathComponent), isOn: Binding(
+        let name = model.displayFileName(for: photo.url)
+        return HStack(spacing: 14) {
+            Toggle(L10n.format("选择 %@", name), isOn: Binding(
                 get: { model.batchSelection.selected.contains(photo.id) }, set: { model.batchSelection.select(photo.id, $0) }))
                 .labelsHidden().toggleStyle(.checkbox)
             BatchThumbnail(url: photo.url).frame(width: 82, height: 68)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(photo.url.lastPathComponent).fontWeight(.medium)
-                    PhotoLocationButton(url: photo.url)
+                    Text(name).fontWeight(.medium)
+                    if !model.isRemoteCachedURL(photo.url) { PhotoLocationButton(url: photo.url) }
                 }
                 if model.file == photo.url { Text(L10n.text("当前照片")).font(.caption).foregroundStyle(.secondary) }
                 if let error = model.collectionFailure(photo.id) {
@@ -115,9 +116,9 @@ struct BatchSelectionView: View {
             Button(L10n.text("单张微调")) { model.editCollectionPhoto(photo.id) { openWindow(id: "editor") } }
                 .disabled(model.exporting || model.collectionFailure(photo.id) != nil)
                 .accessibilityIdentifier("collection.edit.\(photo.id)")
-            Button { model.batchSelection.remove(photo.id); model.batchSelectionPhotos.removeValue(forKey: photo.id) } label: {
+            Button { model.removeCollectionPhoto(photo.id) } label: {
                 Image(systemName: "minus.circle")
-            }.buttonStyle(.plain).accessibilityLabel(L10n.format("移除 %@", photo.url.lastPathComponent))
+            }.buttonStyle(.plain).accessibilityLabel(L10n.format("移除 %@", name))
         }.padding(.vertical, 8)
     }
 
@@ -316,10 +317,11 @@ struct BatchCollectionExportView: View {
 
     private func exportRow(_ photo: MacCollectionPhoto) -> some View {
         let row = review?.rows.first { $0.id == photo.id }
+        let name = model.displayFileName(for: photo.url)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(photo.url.lastPathComponent).fontWeight(.medium)
-                PhotoLocationButton(url: photo.url)
+                Text(name).fontWeight(.medium)
+                if !model.isRemoteCachedURL(photo.url) { PhotoLocationButton(url: photo.url) }
                 Spacer()
                 Toggle(L10n.text("跳过本次导出"), isOn: Binding(get: { skipped.contains(photo.id) }, set: {
                     if $0 { skipped.insert(photo.id) } else { skipped.remove(photo.id) }; invalidate(); scheduleEstimate()

@@ -230,6 +230,7 @@ extension EditorModel {
         let defaultCaptureSharpening = configuredCaptureSharpeningDefault
         let activeBaselineCaptureSharpening = openBaselineCaptureSharpening
         let defaultsStore = captureSharpeningDefaultsStore
+        let readOnlyCheck = remoteReadOnlyReasonForPath
         return { [weak self] shouldCancel in
             var targets = [AdjustmentTransferTarget]()
             for url in urls {
@@ -271,7 +272,7 @@ extension EditorModel {
                           !lens.distortion || info.appliedDistortion,
                           !lens.tca || info.appliedTCA, !lens.vignetting || info.appliedVignetting else { throw AdjustmentTransferError.incompatible("lens calibration") }
                 }
-                targets.append(AdjustmentTransferTarget(url: url, defaultState: MacPhotoEditState(settings: Adjustments(), filmID: ""), context: context, expectedIdentity: collectionPhoto?.original ?? (path == activePath ? activeIdentity : nil),
+                var target = AdjustmentTransferTarget(url: url, defaultState: MacPhotoEditState(settings: Adjustments(), filmID: ""), context: context, expectedIdentity: collectionPhoto?.original ?? (path == activePath ? activeIdentity : nil),
                     isCurrent: { [weak self] in
                         let check = {
                             guard let self, self.sourceRevision == source else { return false }
@@ -306,7 +307,13 @@ extension EditorModel {
                             defaultSettings.captureSharpening = activeBaselineCaptureSharpening
                         }
                         return MacPhotoEditState(settings: defaultSettings, filmID: "")
-                    }))
+                    })
+                target.validateSource = { [weak self] in
+                    if let reason = (self?.remoteReadOnlyReasonForPath ?? readOnlyCheck)(path) {
+                        throw RenderError.failed(reason)
+                    }
+                }
+                targets.append(target)
             }
             return targets
         }

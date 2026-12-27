@@ -167,7 +167,10 @@ final class BatchExportModel {
     @ObservationIgnored var onActivity: (Bool) -> Void = { _ in }
     @ObservationIgnored var onDiscard: () -> Void = { }
     @ObservationIgnored var onQuarantineOnDiscard: (String) -> Void = { _ in }
-    @ObservationIgnored private let journal: MacBatchJournal
+    @ObservationIgnored var displayFileName: (URL) -> String = { $0.lastPathComponent }
+    @ObservationIgnored let renameLock = NSLock()
+    @ObservationIgnored var renamedOutputs: [UUID: URL] = [:]
+    @ObservationIgnored let journal: MacBatchJournal
     @ObservationIgnored private let queue = DispatchQueue(label: "rawlab.batch", qos: .userInitiated)
     @ObservationIgnored private let validationQueue = DispatchQueue(label: "rawlab.batch-validation", qos: .userInitiated)
     @ObservationIgnored private let engineLock = NSLock()
@@ -378,7 +381,7 @@ final class BatchExportModel {
                     x3fProbeStates.removeValue(forKey: job.items[index].id)
                 } else { job.items.append(item) }
                 added.append(item)
-            } catch { failures.append(L10n.format("%@：%@", url.lastPathComponent, error.localizedDescription)) }
+            } catch { failures.append(L10n.format("%@：%@", displayFileName(url), error.localizedDescription)) }
         }
         saveDraft()
         if !failures.isEmpty { error = failures.joined(separator: "\n") }
@@ -700,7 +703,8 @@ final class BatchExportModel {
                 },
                                                    shouldCancel: { cancellation.cancelled }, didUpdate: { updated in
                     attempted.formUnion(updated.items.filter { $0.status == .running }.map(\.id))
-                    DispatchQueue.main.async { self.job = updated }
+                    let displayed = self.applyRemoteOutputNames(to: updated)
+                    DispatchQueue.main.async { self.job = displayed }
                 }, onQuarantine: recordQuarantine) { input, frozen, output in
                     let settings = frozen.settings
                     let look = frozen.look
@@ -731,7 +735,7 @@ final class BatchExportModel {
                     failure = L10n.format("任务未保存：%@", error.localizedDescription) + "\n" + (work.failure ?? "")
                 }
             }
-            let final = work
+            self.finalizeRemoteOutputNames(&work, onQuarantine: recordQuarantine); let final = work
             let message: String?
             if let quarantineNotice, let failure { message = quarantineNotice + "\n" + failure }
             else { message = failure ?? quarantineNotice }

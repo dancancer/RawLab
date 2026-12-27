@@ -64,11 +64,19 @@ extension EditorModel {
             MacBatchExportJob.x3fModeResolver(store: $0, defaultMode: RenderEngine.x3fDefaultMode(for:))
         } ?? MacBatchExportJob.x3fModeResolver(directory: editDirectory, defaultMode: RenderEngine.x3fDefaultMode(for:))
         let model = BatchExportModel(job: job, journal: batchJournal, hdrPreparation: preparer, gpuMode: desiredEngineGPUMode, probeHDRSource: probeHDRSource, resolveX3fMode: x3fResolver, aiModelAccessTracker: aiModelAccessTracker, onUsage: onUsage)
+        model.displayFileName = { [weak self] url in self?.displayFileName(for: url) ?? url.lastPathComponent }
         model.sourceEditingGeometry = geometryDraft != nil
-        model.onActivity = { [weak self] active in self?.exporting = active }
-        model.onDiscard = { [weak self] in self?.batch = nil }
+        model.onActivity = { [weak self] active in
+            self?.exporting = active
+            self?.onBatchProtectionSourcesChanged?()
+        }
+        model.onDiscard = { [weak self] in
+            self?.batch = nil
+            self?.onBatchProtectionSourcesChanged?()
+        }
         model.onQuarantineOnDiscard = { [weak self] message in self?.error = message }
         batch = model
+        onBatchProtectionSourcesChanged?()
     }
 
     func openPanel() {
@@ -81,10 +89,7 @@ extension EditorModel {
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
     func openPinejayPhoto(_ photo: ActivePinejayPhoto) {
-        let canonical = photo.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path
-        let standardized = photo.cacheURL.standardizedFileURL.path
-        remotePhotosByPath[canonical] = photo
-        remotePhotosByPath[standardized] = photo
+        registerRemotePhoto(photo)
         pendingRemotePhoto = photo
         open(photo.cacheURL)
     }

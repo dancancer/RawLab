@@ -549,6 +549,10 @@ final class EditorModel {
     @ObservationIgnored var remotePhotosByPath: [String: ActivePinejayPhoto] = [:]
     @ObservationIgnored var onRemotePhotoCleared: (() -> Void)?
     @ObservationIgnored var onPinejayReferenceCleared: (() -> Void)?
+    @ObservationIgnored var onBatchProtectionSourcesChanged: (() -> Void)?
+    @ObservationIgnored var onOpenCollectionRemotePhoto: ((ActivePinejayPhoto) -> Void)?
+    @ObservationIgnored var remoteReadOnlyReasonForPath: (String) -> String? = { _ in nil }
+    @ObservationIgnored var displayFileNameResolver: ((URL) -> String?)?
     @ObservationIgnored var isAlbumExportActive: () -> Bool = { false }
     /// 用户正在拖滑块、打开照片或导出，后台的渲染该让路了。
     @ObservationIgnored var onForegroundWork: (() -> Void)?

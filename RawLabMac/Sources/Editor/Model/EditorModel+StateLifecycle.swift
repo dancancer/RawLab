@@ -325,6 +325,12 @@ extension EditorModel {
         }
         return file?.path
     }
+    func registerRemotePhoto(_ photo: ActivePinejayPhoto) {
+        let canonical = photo.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let standardized = photo.cacheURL.standardizedFileURL.path
+        remotePhotosByPath[canonical] = photo
+        remotePhotosByPath[standardized] = photo
+    }
     func remotePhoto(for url: URL) -> ActivePinejayPhoto? {
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
         let standardized = url.standardizedFileURL.path
@@ -338,14 +344,14 @@ extension EditorModel {
         return remotePhotosByPath[canonical] ?? remotePhotosByPath[standardized]
     }
     func displayFileName(for url: URL) -> String {
-        remotePhoto(for: url)?.fileName ?? url.lastPathComponent
+        remotePhoto(for: url)?.fileName ?? displayFileNameResolver?(url) ?? url.lastPathComponent
     }
     func displayFileName(forPath path: String) -> String {
         guard path.hasPrefix("/") else { return path }
         return displayFileName(for: URL(fileURLWithPath: path))
     }
     func isRemoteCachedURL(_ url: URL) -> Bool {
-        remotePhoto(for: url) != nil
+        remotePhoto(for: url) != nil || displayFileNameResolver?(url) != nil
     }
     var file: URL? {
         get { documentState.file }
@@ -543,7 +549,13 @@ extension EditorModel {
     }
     var adjustmentSheet: AdjustmentSheetKind? {
         get { documentState.adjustmentSheet }
-        set { documentState.adjustmentSheet = newValue }
+        set {
+            let previous = documentState.adjustmentSheet
+            documentState.adjustmentSheet = newValue
+            if previous != nil && newValue == nil {
+                onBatchProtectionSourcesChanged?()
+            }
+        }
     }
     var pendingXmpPresetImport: XmpPresetImportDraft? {
         get { documentState.pendingXmpPresetImport }
