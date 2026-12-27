@@ -12,9 +12,6 @@ import kotlinx.coroutines.withContext
 /** 选择主体的精细程度，顺序与 sony2fuji_subject_level 一致。 */
 enum class SubjectLevel { FAST, BALANCED, FINE }
 
-/** 归一化的框，左上原点，`x0 < x1`、`y0 < y1`。 */
-data class SubjectBox(val x0: Float, val y0: Float, val x1: Float, val y1: Float)
-
 sealed interface SubjectMaskResult {
     /** [data]、[width]、[height]、[source] 原样写进 Edit JSON v28 的 `raster` 组件；[level] 是实际用到的档位。 */
     data class Found(
@@ -68,12 +65,11 @@ class SubjectMaskEngine internal constructor(
      * [picture] 是蒙版坐标系里的 sRGB 图（镜头校正之后，裁剪旋转透视之前），`ARGB_8888`，长边不超过 [MAX_LONG_EDGE]。
      * [level] 是最多用到的档位，内存不够时自动降档。取消协程会中断识别，返回前不要回收 [picture]。
      */
-    suspend fun detect(picture: Bitmap, level: SubjectLevel, box: SubjectBox? = null): SubjectMaskResult {
+    suspend fun detect(picture: Bitmap, level: SubjectLevel): SubjectMaskResult {
         val cancelled = ByteBuffer.allocateDirect(1)
         val result = blockingWithCancel({ cancelled.put(0, 1) }) {
             native.detect(
                 picture, picture.width, picture.height, level.ordinal,
-                box?.run { floatArrayOf(x0, y0, x1, y1) },
                 Array(stores.size) { stores[it].installedDirectory()?.path }, cancelled,
             )
         }
@@ -115,7 +111,7 @@ internal class SubjectMaskNativeResult(
 internal interface SubjectMaskCalls {
     fun available(): Boolean
     fun detect(
-        bitmap: Bitmap, width: Int, height: Int, level: Int, box: FloatArray?,
+        bitmap: Bitmap, width: Int, height: Int, level: Int,
         modelDirectories: Array<String?>, cancelled: ByteBuffer,
     ): SubjectMaskNativeResult
 }
@@ -127,14 +123,14 @@ internal object SubjectMaskNative : SubjectMaskCalls {
 
     override fun available() = nativeAvailable()
     override fun detect(
-        bitmap: Bitmap, width: Int, height: Int, level: Int, box: FloatArray?,
+        bitmap: Bitmap, width: Int, height: Int, level: Int,
         modelDirectories: Array<String?>, cancelled: ByteBuffer,
-    ) = nativeDetect(bitmap, width, height, level, box, modelDirectories, cancelled)
+    ) = nativeDetect(bitmap, width, height, level, modelDirectories, cancelled)
 
     @JvmStatic private external fun nativeAvailable(): Boolean
     @JvmStatic external fun nativeCatalogKey(level: Int): String
     @JvmStatic private external fun nativeDetect(
-        bitmap: Bitmap, width: Int, height: Int, level: Int, box: FloatArray?,
+        bitmap: Bitmap, width: Int, height: Int, level: Int,
         modelDirectories: Array<String?>, cancelled: ByteBuffer,
     ): SubjectMaskNativeResult
 }

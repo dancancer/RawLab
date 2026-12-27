@@ -5,11 +5,10 @@ import androidx.compose.ui.geometry.Offset
 import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoImageRect
-import com.rawlab.android.editor.canvas.gesture
 import com.rawlab.android.editor.controls.SubjectMaskActions
+import com.rawlab.android.editor.objectmask.gesture
 import com.rawlab.android.engine.AiModelFailure
 import com.rawlab.android.engine.AiModelStore
-import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.engine.SubjectLevel
 import com.rawlab.android.engine.SubjectLevel.BALANCED
 import com.rawlab.android.engine.SubjectLevel.FAST
@@ -41,7 +40,7 @@ import kotlin.random.Random
 /** 用真实的编辑会话、草稿和模型仓库，只替换本机识别和出图。 */
 class EditorSubjectMaskStateHolderTest {
     /** 一次本机识别。[finish] 之前不返回；[level] 是要求的档位，[used] 是内存够用的档位，[stopped] 是收到了取消。 */
-    private class Detection(val level: SubjectLevel, val used: SubjectLevel, val box: SubjectBox?, private val cancelled: ByteBuffer) {
+    private class Detection(val level: SubjectLevel, val used: SubjectLevel, private val cancelled: ByteBuffer) {
         private val finished = CountDownLatch(1)
         @Volatile private var result: SubjectMaskNativeResult? = null
         val stopped get() = cancelled.get(0) == 1.toByte()
@@ -79,12 +78,12 @@ class EditorSubjectMaskStateHolderTest {
         private val calls = object : SubjectMaskCalls {
             override fun available() = supported
             override fun detect(
-                bitmap: Bitmap, width: Int, height: Int, level: Int, box: FloatArray?,
+                bitmap: Bitmap, width: Int, height: Int, level: Int,
                 modelDirectories: Array<String?>, cancelled: ByteBuffer,
             ): SubjectMaskNativeResult {
                 // 和核心一样：先看内存够用哪一档，再看那一档有没有模型。
                 val used = SubjectLevel.entries[minOf(level, fits.ordinal)]
-                val detection = Detection(SubjectLevel.entries[level], used, box?.let { SubjectBox(it[0], it[1], it[2], it[3]) }, cancelled)
+                val detection = Detection(SubjectLevel.entries[level], used, cancelled)
                 detections += detection
                 return if (modelDirectories[used.ordinal] == null) outcome(3, used) else answer?.invoke(detection) ?: detection.await()
             }
@@ -193,7 +192,6 @@ class EditorSubjectMaskStateHolderTest {
     }
 
     private fun brushLayer(id: String) = LocalMaskLayer(id = id, components = listOf(LocalMaskComponent(id = "$id-brush", kind = MaskComponentKind.BRUSH)))
-    private val box = SubjectBox(0.2f, 0.3f, 0.6f, 0.7f)
 
     // 新建图层
 
@@ -237,11 +235,7 @@ class EditorSubjectMaskStateHolderTest {
     @Test fun onlyTheSelectButtonStartsADetection() = scene {
         openTool()
         awaitReady()
-        ui({ holder.setLevel(FINE) }, { holder.setBoxMode(true) })
-        ui({ holder.select() })
-        settle()
-        assertEquals("a box was asked for but not drawn", 0, detections.size)
-        ui({ holder.setBox(box) }, { holder.setBoxMode(false) }, { holder.setBoxMode(true) }, { holder.setBox(box) })
+        ui({ holder.setLevel(FINE) })
         settle()
         assertEquals(0, detections.size + pictures.size)
         ui({ model.session.mutable.value = model.state.value.copy(committingAdjustments = true) }, { holder.select() },
@@ -249,7 +243,7 @@ class EditorSubjectMaskStateHolderTest {
         settle()
         assertEquals("the edits are being saved", 0, detections.size)
         val detection = select()
-        assertEquals(FINE to box, detection.level to detection.box)
+        assertEquals(FINE, detection.level)
     }
 
     @Test fun theLevelIsRemembered() = scene {
@@ -383,11 +377,10 @@ class EditorSubjectMaskStateHolderTest {
     @Test fun rotatingTheScreenChangesNothing() = scene {
         openTool()
         awaitReady()
-        ui({ holder.setBoxMode(true) }, { holder.setBox(box) })
         val detection = select()
         // 界面重建：窗口消失又出现，按着的手指也不会再有抬起的通知。
         ui({ holder.setTouching(true) }, { holder.setWindowReady(false) }, { holder.setTouching(false) }, { holder.setWindowReady(true) })
-        assertEquals(SubjectMaskPhase.Detecting to box, subject.phase to subject.box)
+        assertEquals(SubjectMaskPhase.Detecting, subject.phase)
         assertFalse(detection.stopped)
         detection.finish()
         await("the layer is missing") { layers.size == 1 }
@@ -446,40 +439,6 @@ class EditorSubjectMaskStateHolderTest {
         }
     }
 
-    // 框选
-
-    @Test fun successClearsTheBoxAndFailureKeepsIt() = scene {
-        openTool()
-        awaitReady()
-        ui({ holder.setBoxMode(true) }, { holder.setBox(box) }, { holder.setBox(null) })
-        assertEquals("a first box can be taken back while drawing it", true to null, subject.boxMode to subject.box)
-        ui({ holder.setBox(box) })
-        val failed = select()
-        assertTrue("the outline stays", subject.boxMode && subject.box == box)
-        ui({ holder.setBox(SubjectBox(0f, 0f, 1f, 1f)) })
-        assertEquals("the gesture belongs to the brush now", box, subject.box)
-        failed.finish(outcome(1))
-        await("no result") { subject.phase == SubjectMaskPhase.Idle }
-        assertEquals(true to box, subject.boxMode to subject.box)
-        assertEquals(SubjectMaskNotice.NoSubject(inBox = true, finest = false), subject.notice)
-        ui({ holder.setBox(box.copy(x1 = 0.9f)) })
-        assertNull("the next action replaces the message", subject.notice)
-        select().finish()
-        await("the layer is missing") { layers.size == 1 }
-        assertEquals(false to null, subject.boxMode to subject.box)
-    }
-
-    @Test fun theBoxAndTheColorPickerExcludeEachOther() = scene {
-        openTool()
-        awaitReady()
-        ui({ model.setMaskColorEyedropperEnabled(true) }, { holder.setBoxMode(true) })
-        assertTrue(subject.boxMode)
-        assertFalse(harness.onMain { model.maskColorEyedropperEnabled.value })
-        ui({ holder.setBox(box) }, { model.setMaskColorEyedropperEnabled(true) })
-        assertTrue(harness.onMain { model.maskColorEyedropperEnabled.value })
-        assertEquals(false to null, subject.boxMode to subject.box)
-    }
-
     // 中断
 
     @Test fun leavingTheToolStopsAndClearsEverything() {
@@ -497,12 +456,11 @@ class EditorSubjectMaskStateHolderTest {
                 openTool()
                 awaitReady()
                 edit { listOf(brushLayer("mine")) }
-                ui({ holder.setBoxMode(true) }, { holder.setBox(box) })
                 val detection = select()
                 leave()
                 await("$name: still detecting") { detection.stopped }
                 fun assertClean(moment: String) = subject.run {
-                    assertEquals("$name, $moment", listOf(SubjectMaskPhase.Idle, false, null, null), listOf(phase, boxMode, box, notice))
+                    assertEquals("$name, $moment", SubjectMaskPhase.Idle to null, phase to notice)
                 }
                 assertClean("left")
                 detection.finish()
@@ -529,12 +487,11 @@ class EditorSubjectMaskStateHolderTest {
         awaitReady()
         select()
         await("no question") { subject.phase is SubjectMaskPhase.NeedsModel }
-        ui({ holder.download() }, { holder.setLevel(FAST) }, { holder.setBoxMode(true) }, { holder.setBox(box) })
+        ui({ holder.download() }, { holder.setLevel(FAST) })
         val detection = select()
         ui({ model.onBackground() })
         await("still detecting") { detection.stopped }
         assertEquals(SubjectMaskPhase.Idle to null, subject.phase to subject.notice)
-        assertEquals("the box is still there when the user comes back", box, subject.box)
         assertEquals("the download goes on", BALANCED, subject.download?.level)
         detection.finish()
         settle()
@@ -559,26 +516,17 @@ class EditorSubjectMaskStateHolderTest {
         assertEquals(2, detections.size)
     }
 
-    @Test fun backStopsADetectionThenLeavesTheBox() = scene {
+    @Test fun backStopsADetectionThenLeavesAsUsual() = scene {
         openTool()
         awaitReady()
         assertFalse(subject.handlesBack)
-        fun detectAndGoBack() {
-            val detection = select()
-            assertTrue(subject.handlesBack)
-            ui({ holder.back() })
-            await("still detecting") { detection.stopped }
-            detection.finish()
-            assertEquals(SubjectMaskPhase.Idle, subject.phase)
-        }
-        detectAndGoBack()
-        assertFalse("nothing is left to stop", subject.handlesBack)
-        ui({ holder.setBoxMode(true) }, { holder.setBox(box) })
-        detectAndGoBack()
-        assertEquals("the box stays for another try", box, subject.box)
+        val detection = select()
         assertTrue(subject.handlesBack)
-        ui({ holder.back() })
-        assertFalse(subject.boxMode || subject.handlesBack)
+        ui({ SubjectMaskActions(holder.state.value, cancel = holder::cancel).handleBack() })
+        await("still detecting") { detection.stopped }
+        detection.finish()
+        assertEquals(SubjectMaskPhase.Idle, subject.phase)
+        assertFalse("nothing is left to stop", subject.handlesBack)
     }
 
     // 结果
@@ -587,7 +535,7 @@ class EditorSubjectMaskStateHolderTest {
         openTool()
         awaitReady()
         val expected = mapOf(
-            1 to SubjectMaskNotice.NoSubject(inBox = false, finest = false), 4 to SubjectMaskNotice.OutOfMemory,
+            1 to SubjectMaskNotice.NoSubject, 4 to SubjectMaskNotice.OutOfMemory,
             6 to SubjectMaskNotice.TooComplex, 7 to SubjectMaskNotice.Failed,
         )
         for ((code, notice) in expected) {
@@ -597,9 +545,6 @@ class EditorSubjectMaskStateHolderTest {
         }
         ui({ holder.setLevel(FINE) })
         assertNull(subject.notice)
-        select().finish(outcome(1, FINE))
-        await("no result") { subject.phase == SubjectMaskPhase.Idle }
-        assertEquals("there is no finer level to suggest", SubjectMaskNotice.NoSubject(inBox = false, finest = true), subject.notice)
         select().finish(found(BALANCED))
         await("the layer is missing") { layers.size == 1 }
         assertEquals(SubjectMaskNotice.Added(selected = true, overlayHidden = false, chosen = FINE, used = BALANCED), subject.notice)
@@ -741,7 +686,6 @@ class EditorSubjectMaskStateHolderTest {
             awaitReady()
             metered = true
             fits = FAST
-            ui({ holder.setBoxMode(true) }, { holder.setBox(box) })
             assertEquals(SubjectMaskPhase.NeedsModel(FAST, insteadOf = BALANCED, megabytes = 2, metered = true), selectWithoutModel())
             settle()
             assertEquals("nothing is downloaded without asking", 1L, server.started.count)
@@ -753,7 +697,7 @@ class EditorSubjectMaskStateHolderTest {
             fits = FINE
             server.resume()
             await("the selection did not go on") { detections.size == 2 }
-            assertEquals("memory is back, but only the downloaded level is used", FAST to box, detections.last().run { level to this.box })
+            assertEquals("memory is back, but only the downloaded level is used", FAST, detections.last().level)
             assertNull(subject.download)
             detections.last().finish()
             await("the layer is missing") { layers.size == 1 }
@@ -793,22 +737,6 @@ class EditorSubjectMaskStateHolderTest {
                 assertEquals("opened again: $opensAgain", 1, detections.size)
                 assertEquals(SubjectMaskPhase.Idle to null, subject.phase to subject.notice)
             }
-        }
-    }
-
-    @Test fun theSelectionGoesOnOnlyWithTheBoxOfThatMoment() {
-        val server = server(BALANCED, limit = 1000, stall = true)
-        scene(emptySet(), mapOf(BALANCED to server)) {
-            openTool()
-            awaitReady()
-            ui({ holder.setBoxMode(true) }, { holder.setBox(box) })
-            selectWithoutModel()
-            ui({ holder.download() }, { holder.setBox(box.copy(x0 = 0f)) })
-            server.resume()
-            await("not installed") { subject.download == null }
-            settle()
-            assertEquals(1, detections.size)
-            assertEquals("the new box is kept for the next time", box.copy(x0 = 0f), subject.box)
         }
     }
 

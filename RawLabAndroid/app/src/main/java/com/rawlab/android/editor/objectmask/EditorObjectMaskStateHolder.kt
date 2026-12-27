@@ -50,7 +50,7 @@ internal class EditorObjectMaskStateHolder(
     private val maskWriter: DetectedMaskWriter,
     private val colorEyedropper: MutableStateFlow<Boolean>,
     private val onOverlayChanged: () -> Unit,
-    private val closeSubjectBoxMode: () -> Unit,
+    private val dismissSubjectNotice: () -> Unit,
     private val isSubjectDetecting: () -> Boolean,
     private val subjectEngineProvider: suspend () -> SubjectMaskEngine? = { null },
     private val subjectLevelProvider: () -> SubjectLevel = { SubjectLevel.BALANCED },
@@ -146,7 +146,7 @@ internal class EditorObjectMaskStateHolder(
         if (!mutableState.value.available || ruleState.isOpen) return
         val photo = currentPhoto(current) ?: return
         colorEyedropper.value = false
-        closeSubjectBoxMode()
+        dismissSubjectNotice()
         val hasRoom = draft.value.localMasks.hasRoomForObjectMask
         mutableState.update { it.copy(panTipOpen = !preferences.getBoolean(PAN_TIP_HIDDEN_KEY, false)) }
         changeState { it.open(photo, hasRoom = hasRoom) }

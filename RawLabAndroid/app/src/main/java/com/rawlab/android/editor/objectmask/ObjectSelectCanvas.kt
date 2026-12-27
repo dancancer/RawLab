@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -21,13 +22,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.editor.canvas.MaskCanvasGesture
+import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.MaskProjection
 import com.rawlab.android.editor.canvas.MaskSpotCanvasOverlay
 import com.rawlab.android.editor.canvas.PhotoImageRect
 import com.rawlab.android.editor.canvas.PhotoViewport
-import com.rawlab.android.editor.canvas.SubjectBoxOverlay
-import com.rawlab.android.editor.canvas.edgesKeptFromBack
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.settings.MaskPoint
@@ -137,6 +137,32 @@ internal fun clippedScreenCorners(start: Offset, end: Offset, image: PhotoImageR
     return listOf(Offset(left, top), Offset(right, top), Offset(right, bottom), Offset(left, bottom))
 }
 
+/**
+ * 画布 [area] 左右两边不要当成返回手势的地方，否则从那里往里拖会退出「选择物体」，框也就没了。
+ * 系统每一边最多让出 200dp 高：先给手指能抓到 [corners] 的地方，剩下的从照片看得见的上沿往下给，因为框多半从上面的角画起。
+ * [image] 是整张照片，放大后上沿在画布外。
+ */
+internal fun edgesKeptFromBack(area: PhotoViewport, image: PhotoImageRect, corners: List<Offset>, hitRadiusPx: Float, dp: Float): List<Rect> {
+    val width = 40 * dp  // 返回手势的灵敏度调到最高时有这么宽
+    return listOf(0f, area.width - width).flatMap { left ->
+        val grips = corners.filter { it.x + hitRadiusPx > left && it.x - hitRadiusPx < left + width }
+            .map { Rect(left, maxOf(it.y - hitRadiusPx, 0f), left + width, minOf(it.y + hitRadiusPx, area.height)) }
+            .filter { it.height > 0f }
+        val rest = 200 * dp - grips.map { it.height }.sum()
+        val top = maxOf(image.top, 0f)
+        val photo = Rect(left, top, left + width, minOf(top + rest, image.bottom, area.height))
+        if (image.left < photo.right && image.right > left) grips + photo else grips
+    }
+}
+
+/**
+ * 单指在照片上按下时开始的操作：「选择物体」打开时画框和点选，其他时候给画笔和手柄。
+ * 「主体」图层不是用户动手加的，屏幕晚一两帧才跟上。这时按下的一笔要从最新的草稿画起，否则写回时会盖掉它。
+ */
+internal fun MaskCanvasState.gesture(image: PhotoImageRect, pair: PreviewPair, hitRadiusPx: Float): MaskCanvasGesture =
+    if (subject.objectSelect.state.isOpen) ObjectSelectGestureSession(subject.objectSelect, image, pair, hitRadiusPx)
+    else MaskCanvasGestureSession(copy(draft = subject.latestDraft() ?: draft), image, pair, hitRadiusPx)
+
 /** 根据当前是否打开「选择物体」，在照片上切换渲染物体选区或常规蒙版手柄，避免给 PhotoCanvas 增加行数。 */
 @Composable
 internal fun ActiveMaskCanvasOverlay(
@@ -150,7 +176,6 @@ internal fun ActiveMaskCanvasOverlay(
         ObjectSelectOverlay(maskCanvas, area, image, pair, hitRadiusPx)
     } else {
         MaskSpotCanvasOverlay(maskCanvas, image, pair)
-        SubjectBoxOverlay(maskCanvas.subject.state, area, image, pair, hitRadiusPx)
     }
 }
 

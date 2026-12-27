@@ -5,8 +5,12 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -89,7 +93,7 @@ class ObjectSelectEditorTest {
                 SubjectMaskEngine(
                     object : SubjectMaskCalls {
                         override fun available() = true
-                        override fun detect(b: Bitmap, w: Int, h: Int, l: Int, box: FloatArray?, d: Array<String?>, c: ByteBuffer) =
+                        override fun detect(b: Bitmap, w: Int, h: Int, l: Int, d: Array<String?>, c: ByteBuffer) =
                             SubjectMaskNativeResult(1, l, 0, 0, null, null, null)
                     },
                     SubjectLevel.entries.map { AiModelStore(File(app.cacheDir, "obj-sub-$it"), catalog, "android-birefnet-512") },
@@ -213,6 +217,36 @@ class ObjectSelectEditorTest {
         canvas.performTouchInput { down(center); up() }
         compose.waitForIdle()
         assertEquals("a real tap still counts", 1, model.objectMask.state.value.prompt.points.size)
+    }
+
+    @Test
+    fun aBoxCanStartAtTheScreenEdgeInsteadOfGoingBack() {
+        compose.onNodeWithTag("object.select").performScrollTo().performClick()
+        compose.waitUntil(5_000) { model.objectMask.state.value.hint == ObjectSelectState.Hint.Draw }
+        val shown = compose.onNodeWithTag("photo-canvas").fetchSemanticsNode()
+        val photo = Size(shown.size.width.toFloat(), shown.size.height.toFloat()).let { minOf(it.width, it.height * 1.5f) }.let { Size(it, it / 1.5f) }
+        fun at(x: Float, y: Float) = shown.positionOnScreen +
+            Offset((shown.size.width - photo.width) / 2 + x * photo.width, (shown.size.height - photo.height) / 2 + y * photo.height)
+        swipe(at(.003f, .25f), at(.5f, .8f))
+        compose.waitForIdle()
+        assertTrue("the tool is still open", model.objectMask.state.value.isOpen)
+        assertEquals(0.0, model.objectMask.state.value.prompt.box!!.x0, .01)
+    }
+
+    /** 从系统那一层送进来的触摸，和真的手指一样先经过返回手势；[performTouchInput] 不会。 */
+    private fun swipe(from: Offset, to: Offset) {
+        compose.waitForIdle()
+        SystemClock.sleep(500)  // 等系统知道哪些地方不要当成返回手势
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int, point: Offset) = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, point.x, point.y, 0).run {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+            automation.injectInputEvent(this, true)
+            recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, from)
+        for (step in 1..20) { SystemClock.sleep(16); send(MotionEvent.ACTION_MOVE, from + (to - from) * (step / 20f)) }
+        send(MotionEvent.ACTION_UP, to)
     }
 
     companion object {

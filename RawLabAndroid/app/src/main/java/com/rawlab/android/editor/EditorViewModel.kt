@@ -195,7 +195,7 @@ class EditorViewModel internal constructor(
         maskWriter = detectedMaskWriter,
         colorEyedropper = maskColorEyedropperState,
         onOverlayChanged = maskOverlayHolder::refresh,
-        closeSubjectBoxMode = { subjectMask.setBoxMode(false) },
+        dismissSubjectNotice = { subjectMask.dismissNotice() },
         isSubjectDetecting = { subjectMask.state.value.phase == SubjectMaskPhase.Detecting },
         subjectEngineProvider = subjectMask::engineOrNull,
         subjectLevelProvider = { subjectMask.state.value.level },
