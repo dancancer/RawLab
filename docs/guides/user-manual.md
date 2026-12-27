@@ -385,10 +385,10 @@ Both buttons are at the top of the **Local Masks** panel (**Masks** on Android).
 3. Strokes are kept in separate brush components, so the detected selection itself stays unchanged. With a brush component selected, erasing only affects what that brush painted.
 
 > **Note**:
-> - Detection uses hardware acceleration only and never falls back to the processor. Select Object needs an Apple Silicon Mac with macOS 14.4 or newer; Windows needs a hardware graphics card with Direct3D 12; Linux needs a Vulkan driver; Android needs an ARM64 device with a supported graphics chip. On unsupported devices Android hides the buttons, and the other platforms say why.
+> - Detection uses hardware acceleration only and never falls back to the processor. Select Object needs an Apple Silicon Mac with macOS 14.4 or newer; Windows needs a hardware graphics card with Direct3D 12; Linux needs a Vulkan driver; Android needs an ARM64 device with a supported graphics chip. On unsupported devices Android hides the buttons, and the other platforms say that the feature is not supported.
 > - If you change lens correction after making a mask, the mask may no longer fit. When you see “The photo settings changed”, select again.
 > - Version 0.18.5 and earlier cannot read edits that contain an image mask.
-> - For the size, location, and removal of the models, see [section 6 of the AI Model Installation Guide](ai-model-installation.md#6-models-for-select-subject--select-object).
+> - For the size and removal of the models, see [section 6 of the AI Model Installation Guide](ai-model-installation.md#6-models-for-select-subject--select-object).
 
 ### 8.3 Spot Heal & Clone (`Spot Heal / Clone v1`)
 
@@ -668,7 +668,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | macOS blocks first launch ("unidentified developer") | Self-signed release build without Apple notarization | **System Settings → Privacy & Security → Open Anyway** |
 | Windows SmartScreen warning | Release installer lacks commercial Authenticode | **More info → Run anyway** (auto-updates verify P-256 signatures) |
 | AI Denoise missing or disabled | Intel Mac, mobile, missing model download, or non-DirectML GPU | Requires Apple Silicon Mac or Windows x64 DirectML GPU; download weights in **Settings → Performance & AI** or follow the [AI Model Installation Guide](ai-model-installation.md). On Linux, see [its section 5](ai-model-installation.md#5-linux-beta) |
-| "Select Subject is not supported on this device" or "Select Object is not supported on this device", or the buttons are missing on Android | No usable hardware graphics, or the system is too old; Intel Macs do not include Select Object | Check the requirements in [8.2](#82-select-subject--select-object-automatic-masks) and update the graphics driver, or use the brush, gradients, or range masks. On a Linux computer with two graphics cards, choose one as described in [section 5 of the AI Model Installation Guide](ai-model-installation.md#5-linux-beta) |
+| "Select Subject is not supported on this device" (on a Mac "… on this Mac") or "Select Object is not supported on this device", or the buttons are missing on Android | No usable hardware graphics, or the system is too old; Intel Macs do not include Select Object | Check the requirements in [8.2](#82-select-subject--select-object-automatic-masks) and update the graphics driver, or use the brush, gradients, or range masks. On a Linux computer with two graphics cards, choose one as described in [section 5 of the AI Model Installation Guide](ai-model-installation.md#5-linux-beta) |
 | The model download for Select Subject or Select Object does not finish | Connection lost, GitHub not reachable, or not enough storage | Check the connection and free space, then click download again; it continues where it stopped. If the model isn’t available right now, try later or update RawLab |
 | "There isn’t enough free memory" in Select Subject or Select Object | Other apps use the memory or graphics memory | Close some apps and try again; on Android, set Select Subject to **Balanced** or **Fast** |
 | "The photo settings changed. Select the subject again." or "… Select the object again." | Lens correction was changed after the mask was made | Select again, or set lens correction back |

@@ -80,7 +80,7 @@ flowchart LR
   - **交互式分割、OS 原生快路径与 `Oklab` 三通道内联上采样**：
     - macOS 14+ / iOS 18+ 已合入 **`0 MB` 原生 Apple `Vision`（`VNGenerateForegroundInstanceMaskRequest` / `VNGeneratePersonSegmentationRequest`）** 一键选主体快路径（`#1083`/`#1094`，受 GPLv3 System Libraries 例外保护）；
     - 非 Apple 端一键选主体已在 Android、Linux 与 Windows 合入 **`BiRefNet_lite`（`MIT`）** 引擎与 UI（`#1097`/`#1106`/`#1114`/`#1122`，由 [export.py](../../lutools/tools/subject_mask/export.py) 将 `DeformableConv2d` 重写为按行分批采样的纯标准 GPU 算子，上游 `DIS5K` 数据集条款事实记录于 [licensing.md](../reference/licensing.md)），后续按需评估训练集条款零歧义的前景/发丝替代方案 **`MODNet`（`Apache-2.0`）** 与 **`BEN2`（`MIT`）**（继续排除非商用 `RMBG-1.4/2.0`）；
-    - 交互式点/框分割已在五个平台合入 **`SAM 2.1 small`（`Apache-2.0`）**（`#1119`，导出见 [export.py](../../lutools/tools/object_mask/export.py)，规避受限协议 `SAM 3`），每张照片只跑一次 Image Encoder，每次点击只跑 Mask Decoder；
+    - 交互式点/框分割已在五个平台合入 **`SAM 2.1 small`（`Apache-2.0`）**（`#1119`，导出见 [export.py](../../lutools/tools/object_mask/export.py)，规避受限协议 `SAM 3`），每张照片只运行一次图像编码器，之后每次点击只运行蒙版解码器；
     - **零 `200 MP` 显存膨胀边缘精修**：摒弃在等亮度色差边界（如金发配绿叶、暗发配蓝影）失效的单通道亮度导向滤波；改为在 `1536–2048 px` 正向源图上用 **`Oklab` 三通道 $3\times 3$ 协方差彩色快速导向滤波** 求解紧凑线性系数场 `(a_L, a_a, a_b, b)`（`RGBA16F` 约 `16–24 MB`），在 `T0/T1/T2` 分条 `lmEvalComponentWeight` 中逐像素内联点乘全分辨率 `200 MP` `Oklab` 像素求值（零全尺寸掩码缓冲分配）。
   - **开源人脸感知底座（`478` 点）与双层检视观察模式**：
     - 集成轻量人脸检测 **`YuNet`（`MIT`）** 与 **`MediaPipe Face Landmarker` 完整 `478` 点拓扑（`Apache-2.0`，含 `468..477` 共 `10` 点虹膜/角膜缘关键点**，以静态 `NCHW` 纯卷积图导出至 `.mlmodelc` / `.onnx` 避免引入 TFLite 运行时，严禁非商用 `InsightFace` 与 `WFLW` 权重），精确切分面部皮肤凸包（扣除眼/眉/鼻孔/唇）、巩膜与虹膜分离区、嘴唇内外缘、牙齿开口区、双颊与下颌线；
