@@ -21,11 +21,11 @@ double rounded(double value, int decimals) {
 // 新照片在编辑器里的起点：预览曝光基准、相机白平衡，X3F 用普通模式。
 Json startingRecipe(const EditRecipe& neutral) {
     const bool normalX3f = neutral.x3fMode == SONY2FUJI_X3F_NORMAL && neutral.schemaVersion == 7;
-    Json recipe = {{"schema_version", 24},
+    Json recipe = {{"schema_version", neutral.rasterInput ? 24 : 29},
         {"processing", {{"family", "rawlab"},
             {"version", neutral.rasterInput || normalX3f ? 3 : 4}, {"quality", "standard"}}},
         {"input", {{"path", neutral.inputPath}, {"type", neutral.rasterInput ? "raster" : "raw"}}},
-        {"edits", {{"exposure", {{"mode", neutral.rasterInput ? "sensor" : "preview"}}}}}};
+        {"edits", {{"exposure", {{"mode", neutral.rasterInput ? "sensor" : "preview_display"}}}}}};
     if (normalX3f) recipe["x3f_mode"] = "normal-v1";
     return recipe;
 }
