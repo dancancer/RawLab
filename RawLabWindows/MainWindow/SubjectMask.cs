@@ -26,7 +26,10 @@ public partial class MainWindow
         Log: message => workspaceController.AiDiagnostics.Capture(new InvalidOperationException(message),
             new("subject_mask", workspaceController.AiPreference.DeviceID, RequestedAIBackend, documentController.File,
                 Devices: RenderEngine.GetAIDevices().JSON, ModelDirectory: documentController.Paths.SubjectMaskModelDirectory)),
-        Changed: SubjectMaskChanged));
+        Changed: SubjectMaskChanged,
+        // 主体蒙版有多大要识别完才知道，还有余量就先识别；真放不下时 AddLayer 会说明。
+        HasRoom: () => documentController.Settings.LocalMasks.Layers.Count < LocalMaskLimits.MaxLayers &&
+            documentController.Settings.LocalMasks.FreeRasterBudget() is { Pixels: > 0, Characters: > 0 }));
 
     /// <summary>目录里要有档位名，得先能调用原生库，所以用到时才建。</summary>
     private SubjectMaskModels SubjectModels => subjectModels ??= SubjectMaskModels.Create(documentController.Paths.SubjectMaskModelDirectory);

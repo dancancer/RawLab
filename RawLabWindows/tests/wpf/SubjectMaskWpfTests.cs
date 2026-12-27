@@ -517,4 +517,69 @@ public sealed class SubjectMaskWpfTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void FullStackOrSixteenLayersStopsWithoutWaitingAndSaysSo() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        var fullText = Loc.Text("蒙版数据已达上限，请先删除不用的蒙版。");
+
+        // 1. 蒙版像素额度已满（与“选择物体”相同）：点击“选择主体”立即提示已达上限，不启动识别。
+        var bigRaster = new LocalMaskRasterParams(2048, 2048, new string('A', 12));
+        window.Settings.LocalMasks = new([
+            new LocalMaskLayer(id: "r0", components: [new(LocalMaskComponentKind.Raster, id: "c0", raster: bigRaster)]),
+            new LocalMaskLayer(id: "r1", components: [new(LocalMaskComponentKind.Raster, id: "c1", raster: bigRaster)])
+        ]);
+        window.RefreshControlsForTests();
+        editor.Select();
+        Assert.Empty(editor.Detections);
+        Assert.Equal(SubjectMaskPhase.Idle, window.SubjectMaskForTests.Phase);
+        Assert.Equal(fullText, window.SubjectMaskForTests.NoticeText());
+
+        // 2. 识别进行中图层涨到 16 层且窗口正处于交互/对比状态（CanWrite == false）：结果到达后不再无限等待，立即结束并提示已满。
+        window.Settings.LocalMasks = new(Enumerable.Range(0, LocalMaskLimits.MaxLayers - 1)
+            .Select(i => new LocalMaskLayer(id: $"m{i}")));
+        window.RefreshControlsForTests();
+        editor.Select();
+        Assert.Single(editor.Detections);
+        Assert.Equal(SubjectMaskPhase.Detecting, window.SubjectMaskForTests.Phase);
+
+        window.Settings.LocalMasks = new(Enumerable.Range(0, LocalMaskLimits.MaxLayers)
+            .Select(i => new LocalMaskLayer(id: $"m{i}")));
+        window.Interacting = true;
+        window.RefreshControlsForTests();
+        editor.Find();
+        var clock = Stopwatch.StartNew();
+        WpfTestHost.PumpUntil(() => window.SubjectMaskForTests.Phase == SubjectMaskPhase.Idle || clock.ElapsedMilliseconds > 1500);
+        window.Interacting = false;
+        Assert.Equal(SubjectMaskPhase.Idle, window.SubjectMaskForTests.Phase);
+        Assert.Equal(LocalMaskLimits.MaxLayers, editor.Layers.Count);
+        Assert.Equal(fullText, window.SubjectMaskForTests.NoticeText());
+    });
+
+    [StaTheory]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASubjectThatStillFitsANearlyFullStackIsAdded(bool pixels) => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        static LocalMaskLayer Image(int i, int side, int characters) => new(id: $"r{i}",
+            components: [new(LocalMaskComponentKind.Raster, id: $"c{i}", raster: new(side, side, new string('A', characters)))]);
+        window.Settings.LocalMasks = pixels
+            ? new([Image(0, 2048, 12), Image(1, 1600, 12), Image(2, 1200, 12)])
+            : new([Image(0, 512, 260_000), Image(1, 512, 260_000), Image(2, 512, 120_000)]);
+        window.RefreshControlsForTests();
+        Assert.False(window.Settings.LocalMasks.HasRoomForObjectMask()); // 连最小的物体蒙版都不留余量了
+
+        editor.Select();
+        editor.Find();
+        WpfTestHost.PumpUntil(() => window.SubjectMaskForTests.Phase == SubjectMaskPhase.Idle);
+        Assert.Equal((4, ""), (editor.Layers.Count, window.SubjectMaskForTests.NoticeText()));
+    });
 }
