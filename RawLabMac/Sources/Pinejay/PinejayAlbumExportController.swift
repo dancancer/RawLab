@@ -70,6 +70,9 @@ final class PinejayAlbumExportController {
     @ObservationIgnored var stopRequested = false
     @ObservationIgnored var authLostRequested = false
     @ObservationIgnored var yieldRequested = false
+    /// 这一张已经让过几次路。一直拖滑块时不能让它没完没了地重来。
+    @ObservationIgnored var yieldCount = 0
+    static let maxYieldsPerPhoto = 3
     @ObservationIgnored var currentRenderToken: AIPreparation?
     @ObservationIgnored var lastForegroundActivity = Date.distantPast
     @ObservationIgnored var reservedOutputs: Set<URL> = []
@@ -110,10 +113,11 @@ final class PinejayAlbumExportController {
         phase == .configuring ? previewItemsForCurrentOptions() : items
     }
 
-    var totalWorkCount: Int { items.count }
+    /// 总数和进度只数照片，跳过的视频另外写明。
+    var totalWorkCount: Int { items.count - skippedVideoCount }
 
     var finishedCount: Int {
-        items.filter { $0.status.isFinished }.count
+        items.filter { $0.status.isFinished && $0.status != .skippedVideo }.count
     }
 
     var succeededCount: Int {
@@ -138,8 +142,8 @@ final class PinejayAlbumExportController {
     }
 
     var progressFraction: Double {
-        guard !items.isEmpty else { return 0 }
-        return Double(finishedCount) / Double(items.count)
+        guard totalWorkCount > 0 else { return 0 }
+        return Double(finishedCount) / Double(totalWorkCount)
     }
 
     var canStart: Bool {
@@ -148,7 +152,7 @@ final class PinejayAlbumExportController {
             && catalogError == nil
             && connection.isConnected
             && options.outputDirectory != nil
-            && (plannedExportPhotoCount > 0 || catalogVideoCount > 0)
+            && plannedExportPhotoCount > 0
     }
 
     var hasSucceededOutputs: Bool { succeededCount > 0 }
@@ -160,7 +164,7 @@ final class PinejayAlbumExportController {
 
     func sidebarProgressText(for targetID: String) -> String? {
         guard isTrackingTarget(targetID), !items.isEmpty else { return nil }
-        return "\(finishedCount)/\(items.count)"
+        return "\(finishedCount)/\(totalWorkCount)"
     }
 
     // MARK: - 入口与面板控制
@@ -307,9 +311,11 @@ final class PinejayAlbumExportController {
     /// 用户拖滑块或前台执行操作时调用：让正在渲染的这一张让路，等停手后自动重做。
     func yieldToForeground() {
         lastForegroundActivity = Date()
-        guard phase == .running else { return }
+        guard phase == .running, let token = currentRenderToken, !yieldRequested,
+              yieldCount < Self.maxYieldsPerPhoto else { return }
+        yieldCount += 1
         yieldRequested = true
-        currentRenderToken?.cancel()
+        token.cancel()
     }
 
     /// 重新连接松鸦后通知：若之前因过期或换库暂停，回到原图库后允许继续做剩下的。
@@ -406,6 +412,8 @@ final class PinejayAlbumExportController {
         stopRequested = true
         phase = .stopping
         currentRenderToken?.cancel()
+        // 正在下载大原图时也马上停；已下的半截留在缓存里，下次续传
+        workerTask?.cancel()
         prefetchTask?.cancel()
         prefetchTask = nil
     }

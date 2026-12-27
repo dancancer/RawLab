@@ -260,10 +260,12 @@ enum PinejayAlbumExportTests {
         defer { server.close() }
 
         var ids: [Int] = []
+        var photos: [AlbumExportFakeServer.Photo] = []
         for i in 1...4 {
             let p = try server.addPhoto(i, name: "STOP_\(i).JPG", bytes: try makeTaggedJPEG(width: 96, height: 64, shade: UInt8(60 + i * 30)), edited: true)
             try server.setEdit(p, exposure: 0.1)
             ids.append(p.id)
+            photos.append(p)
         }
         server.setAlbum(40, title: "测试停止", photoIDs: ids)
         server.setAlbum(41, title: "另一本相册", photoIDs: [ids[0]])
@@ -309,6 +311,26 @@ enum PinejayAlbumExportTests {
         let files = try FileManager.default.contentsOfDirectory(atPath: outDir.path)
         try check(!files.contains(where: { $0.hasPrefix(".rawlab-album-") }), "停止后绝不能留下半截临时文件：\(files)")
         try check(files.count == 1, "目录里应只有已完成的那 1 张成片，实际：\(files)")
+
+        // 接着做剩下的 3 张：渲染第一张时下一张原图应已提前下好；上次退出留下的旧临时文件顺手清掉，刚写的不动
+        let stale = outDir.appendingPathComponent(".rawlab-album-old.jpg"), fresh = outDir.appendingPathComponent(".rawlab-album-new.jpg")
+        for file in [stale, fresh] { try Data([1]).write(to: file) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: stale.path)
+        _ = await harness.controller.originalCache.clearEvictable()
+        let nextOriginal = harness.controller.originalCache.cacheURL(libraryID: "lib-ae77", fingerprint: photos[2].fingerprint, fileName: photos[2].name)
+        let prefetchedBox = TestSyncBox<[Bool]>([])
+        exporter.renderOperation = { req, token in
+            if prefetchedBox.get().isEmpty {
+                for _ in 0..<200 where !FileManager.default.fileExists(atPath: nextOriginal.path) { Thread.sleep(forTimeInterval: 0.01) }
+            }
+            prefetchedBox.update { $0.append(FileManager.default.fileExists(atPath: nextOriginal.path)) }
+            return try defaultRender(req, token)
+        }
+        try check(exporter.resumeRemaining(), "停止后应能接着做剩下的")
+        await exporter.waitForCompletion()
+        try check(exporter.phase == .completed && exporter.succeededCount == 4, "接着做应把剩下的都导完，实际 \(exporter.succeededCount)")
+        try check(prefetchedBox.get().first == true, "渲染当前这张时应已提前下好下一张")
+        try check(!FileManager.default.fileExists(atPath: stale.path) && FileManager.default.fileExists(atPath: fresh.path), "只清掉一小时以前的临时文件")
 
         // 磁盘空间不够：整批立即停下来，不是一张张都报失败
         let outDirDisk = root.appendingPathComponent("g77-disk", isDirectory: true)
@@ -662,6 +684,22 @@ enum PinejayAlbumExportTests {
         try check(exporter.phase == .completed && exporter.succeededCount == 1, "让路后应顺利完成，不记失败")
         try check(uploaderBlockedDuringExport, "导出期间回传成品图必须感知并排在导出后面")
         try check(!harness.controller.renderUploader.isAlbumExportActive(), "导出结束后应解除回传成品图阻塞")
+
+        // 一直拖滑块：同一张最多让 3 次，第 4 次做到底
+        attemptsBox.set(0)
+        exporter.renderOperation = { req, token in
+            attemptsBox.update { $0 += 1 }
+            Task { @MainActor in harness.controller.yieldRenderToForeground() }
+            for _ in 0..<30 where !token.isCancelled { Thread.sleep(forTimeInterval: 0.01) }
+            if token.isCancelled { throw RenderError.cancelled }
+            return try defaultRender(req, token)
+        }
+        exporter.open(for: .album(id: 80, title: "让路测试", totalHint: 1, isTodo: false, isAuto: false))
+        await exporter.waitForCatalogLoad()
+        try check(exporter.startExport(), "应开始第二次让路测试")
+        await exporter.waitForCompletion()
+        try check(attemptsBox.get() == 4 && exporter.succeededCount == 1, "一直拖滑块也应在第 4 次做完，实际渲染 \(attemptsBox.get()) 次")
+        exporter.renderOperation = defaultRender
 
         // 生成离屏截图（中文与德语）：选项、进行中、有失败、全部完成、侧栏进度
         let shotsDir = ProcessInfo.processInfo.environment["PINEJAY_ALBUM_EXPORT_SHOTS_DIR"]

@@ -26,6 +26,7 @@ extension PinejayAlbumExportController {
             return false
         }
 
+        removeLeftoverTemporaryFiles(in: outputDirectory)
         stopRequested = false
         authLostRequested = false
         yieldRequested = false
@@ -83,12 +84,9 @@ extension PinejayAlbumExportController {
                 return
             }
 
-            // 最多提前 1 张预下载下一张原图
-            let nextPhotoID = (pos + 1 < indices.count) ? items[indices[pos + 1]].id : nil
-            scheduleNextPrefetch(nextPhotoID: nextPhotoID, libraryID: libraryID)
-
             let outcome = await processOneItem(
                 at: idx,
+                nextPhotoID: pos + 1 < indices.count ? items[indices[pos + 1]].id : nil,
                 outputDirectory: outputDirectory,
                 options: options,
                 libraryID: libraryID,
@@ -133,6 +131,7 @@ extension PinejayAlbumExportController {
 
     private func processOneItem(
         at idx: Int,
+        nextPhotoID: Int?,
         outputDirectory: URL,
         options: PinejayAlbumExportOptions,
         libraryID: String,
@@ -145,6 +144,7 @@ extension PinejayAlbumExportController {
         }
 
         items[idx].status = .downloading(received: 0, total: 0)
+        yieldCount = 0
         var protectedFingerprint: String?
         defer {
             if let fp = protectedFingerprint {
@@ -194,6 +194,8 @@ extension PinejayAlbumExportController {
             protectedFingerprint = cached.fingerprint
             await originalCache.addExportProtection(libraryID: libraryID, fingerprint: cached.fingerprint)
             if stopRequested { return .stoppedByUser }
+            // 这张下完、开始渲染时才提前下载下一张：缓存在前台下载期间不接受预下载
+            scheduleNextPrefetch(nextPhotoID: nextPhotoID, libraryID: libraryID)
 
             // 3. 取最新编辑：本机未传上去的编辑优先
             let resolvedState = try await resolveEditState(
@@ -221,7 +223,9 @@ extension PinejayAlbumExportController {
             if authLostRequested || !connection.isConnected || connection.libraryID != libraryID {
                 return .pausedAuth(L10n.text("松鸦登录已过期，请重新登录后继续。"))
             }
-            return stopRequested ? .stoppedByUser : .continued
+            if stopRequested { return .stoppedByUser }
+            items[idx].status = .notDone
+            return .continued
         } catch {
             if PinejayAlbumExportError.isAuthOrLibraryError(error) || !connection.isConnected || connection.libraryID != libraryID {
                 return .pausedAuth(PinejayAlbumExportError.humanReadableReason(for: error))
@@ -353,11 +357,7 @@ extension PinejayAlbumExportController {
                     try? FileManager.default.removeItem(at: tempURL)
                     throw CancellationError()
                 }
-                if yieldRequested {
-                    try? FileManager.default.removeItem(at: tempURL)
-                    yieldRequested = false
-                    continue
-                }
+                yieldRequested = false
 
                 // 无损写入校正后的拍摄时间（仅在临时文件上操作，失败不硬写）
                 var notice: String? = nil
@@ -483,6 +483,16 @@ extension PinejayAlbumExportController {
                 return PinejayAlbumExportError.diskFull
             }
             return PinejayAlbumExportError.destinationNotWritable
+        }
+    }
+
+    /// 上次导出到一半就退出软件时，会在目标文件夹留下隐藏的临时文件。只清一小时以前的，别碰另一个正在导出的 RawLab。
+    private func removeLeftoverTemporaryFiles(in directory: URL) {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.lastPathComponent.hasPrefix(".rawlab-album-") {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            if Date().timeIntervalSince(modified) > 3600 { try? fm.removeItem(at: file) }
         }
     }
 

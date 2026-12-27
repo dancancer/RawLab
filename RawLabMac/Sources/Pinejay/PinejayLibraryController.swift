@@ -281,6 +281,7 @@ final class PinejayLibraryController {
         attachedModel = model
         renderUploader.model = model
         albumExport.model = model
+        model.isAlbumExportActive = { [weak self] in self?.albumExport.isRunning ?? false }
         model.onForegroundWork = { [weak self] in self?.yieldRenderToForeground() }
         let canonicalDir = model.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         if observedEditDirectoryPath != canonicalDir || editPersistenceSubscription == nil {

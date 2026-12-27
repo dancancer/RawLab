@@ -445,7 +445,7 @@ struct PinejayAlbumExportView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.yellow)
                 .accessibilityIdentifier("pinejay.albumExport.retryFailed")
-            } else if exporter.notDoneCount > 0 && exporter.phase == .stopped {
+            } else if exporter.notDoneCount > 0 {
                 Button(L10n.format("继续未做的 %@ 张", String(exporter.notDoneCount))) {
                     _ = exporter.resumeRemaining()
                 }
