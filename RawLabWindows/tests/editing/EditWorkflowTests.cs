@@ -325,7 +325,7 @@ public sealed class EditWorkflowTests
                     default:
                         var parameter = EditorAdjustmentRules.ParameterFor(tool);
                         expected.Values[(int)parameter] = parameter is Parameter.Strength or Parameter.Contrast or Parameter.Saturation ? 1 : 0;
-                        if (tool == EditorAdjustmentTool.Exposure) expected = expected with { ExposureMode = 1 }; break;
+                        if (tool == EditorAdjustmentTool.Exposure) expected = expected with { ExposureMode = 3 }; break;
                 }
                 var prepared = EditorAdjustmentRules.PrepareReset(Tool(tool), edit);
                 Check(prepared.Status == EditorResetStatus.Ready && prepared.Candidate!.Look == ownedLook && prepared.Candidate.Settings.SameAs(expected),
@@ -431,7 +431,7 @@ public sealed class EditWorkflowTests
                 if (group == EditorAdjustmentGroup.Light)
                 {
                     expected.Values[1] = 0; expected.Values[4] = 1; expected.Values[5] = 0; expected.Values[6] = 0; expected.Values[7] = 0;
-                    expected = expected with { ExposureMode = 1 };
+                    expected = expected with { ExposureMode = 3 };
                 }
                 if (group == EditorAdjustmentGroup.Color)
                 {
@@ -775,7 +775,7 @@ public sealed class EditWorkflowTests
             var b = Path.Combine(root, "b", "same.ARW");
             foreach (var path in new[] { a, b }) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, path); }
             var state = new Adjustments(); state.ResolveWhiteBalance((5200, 8)); state.Set(Parameter.Temperature, 6000); state.Set(Parameter.Exposure, .75);
-            Check(state.ExposureMode == 1 && state.Hsl.IsIdentity, "new photos use preview exposure and identity HSL");
+            Check(state.ExposureMode == 3 && state.Hsl.IsIdentity, "new photos use preview_display exposure and identity HSL");
             state.Hsl = state.Hsl.WithValue(1, 0, -60);
             var frozenHsl = state.Capture();
             state.Hsl = state.Hsl.WithValue(1, 0, 20);
@@ -799,6 +799,22 @@ public sealed class EditWorkflowTests
             var reopened = new EditStore(storePath);
             var restored = reopened.Find(a)!;
             Check(restored.Settings.SameAs(saved), "settings survive store restart");
+            Check(restored.Settings.ExposureMode == 3, "preview_display exposure mode survives store round-trip");
+            var previewDisplayTlv = ParamsBinaryTlv.SdrSnapshot.FromSdr(restored.Settings.Restore(), isRaster: false);
+            Check(previewDisplayTlv.ExposureMode == 3u, "preview_display encodes as 3 in RFB1 TLV");
+            var previewDisplayRecipe = JsonNode.Parse(CanonicalEditRecipe.Encode(restored.Settings.Restore(), isRaster: false))!.AsObject();
+            Check(previewDisplayRecipe["edits"]!["exposure"]!["mode"]!.GetValue<string>() == "preview_display" &&
+                  previewDisplayRecipe["schema_version"]!.GetValue<int>() == 29,
+                "preview_display encodes as schema_version 29 canonical recipe");
+            var legacyPreviewPath = Path.Combine(root, "legacy-preview.ARW");
+            File.WriteAllText(legacyPreviewPath, "legacy-preview");
+            var legacyPreviewState = new Adjustments { ExposureMode = 1 };
+            store.Save(legacyPreviewPath, legacyPreviewState.Capture(), null);
+            var legacyReloaded = new EditStore(storePath).Find(legacyPreviewPath)!;
+            Check(legacyReloaded.Settings.ExposureMode == 1, "legacy preview exposure record reads back as preview");
+            new EditStore(storePath).Save(legacyPreviewPath, legacyReloaded.Settings, null);
+            var legacyResaved = new EditStore(storePath).Find(legacyPreviewPath)!;
+            Check(legacyResaved.Settings.ExposureMode == 1, "legacy preview exposure record stays preview after re-save");
             Check(restored.Settings.Restore().Lens == saved.Lens, "lens survives store restart");
             Check(restored.Settings.Restore().Geometry == saved.Geometry, "geometry survives store restart");
             Check(!saved.SameAs(saved with { Geometry = new() }), "geometry changes mark snapshot dirty");
@@ -849,7 +865,7 @@ public sealed class EditWorkflowTests
             BatchRunner.Run(mixed, journal, false, CancellationToken.None, (_, _) => { }, (_, settings, _, destination) =>
             {
                 mixedCalls++;
-                Check(settings.ExposureMode == 1 && settings[Parameter.Temperature] == 6500 && settings[Parameter.Tint] == 0 &&
+                Check(settings.ExposureMode == 3 && settings[Parameter.Temperature] == 6500 && settings[Parameter.Tint] == 0 &&
                       settings.Lens == new LensSettings(false, false, false), "raster source does not leak camera-only settings into RAW targets");
                 Check(settings[Parameter.Exposure] == .75 && settings.Geometry == saved.Geometry && settings.Denoise == saved.Denoise,
                       "mixed targets retain common frozen editing parameters");

@@ -156,7 +156,7 @@ public sealed class LocalMaskAndSpotHealTests
     [Trait("Category", "Model")]
     public void CanonicalEditRecipeEmitsSchemaVersion22IffLocalMasksOrSpotHealNonEmpty()
     {
-        var baseSettings = new Adjustments { Calibration = new CameraCalibrationSettings(ShadowTint: 12) };
+        var baseSettings = new Adjustments { ExposureMode = 1, Calibration = new CameraCalibrationSettings(ShadowTint: 12) };
         var v20Root = JsonNode.Parse(CanonicalEditRecipe.Encode(baseSettings, isRaster: false))!.AsObject();
         Assert.Equal(20, v20Root["schema_version"]!.GetValue<int>());
         Assert.Null(v20Root["edits"]!["local_masks"]);

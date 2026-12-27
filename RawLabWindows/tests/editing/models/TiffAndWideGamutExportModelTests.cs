@@ -110,7 +110,7 @@ public sealed class TiffAndWideGamutExportModelTests
     [Fact]
     public void CanonicalEditRecipeEncodesV24TiffAndColorSpaceOptions()
     {
-        var settings = new Adjustments();
+        var settings = new Adjustments { ExposureMode = 1 };
         var defaultRecipe = JsonNode.Parse(CanonicalEditRecipe.Encode(settings, isRaster: false))!.AsObject();
         Assert.Equal(7, defaultRecipe["schema_version"]!.GetValue<int>());
         Assert.False(defaultRecipe.ContainsKey("output"));

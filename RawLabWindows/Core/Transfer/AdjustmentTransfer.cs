@@ -172,7 +172,7 @@ public readonly record struct AdjustmentTransferNoticeBannerState(
 }
 
 public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
-    IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=1,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
+    IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=3,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
     string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null)
@@ -465,7 +465,7 @@ public static class AdjustmentTransfer
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) s=AssignEffective(s,field,Expected(field));
         s=AdjustmentTransferWB.Apply(p,target.Settings,s,context,fullRecipe,changed);
         if(Text(p[F.ExposureMode]) is {} mode && (p.Source.IsRaw || !context.IsRaw)) {
-            s=s with {ExposureMode=!context.IsRaw ? 2 : Array.IndexOf(new[]{"scene","preview","sensor"},mode)};
+            s=s with {ExposureMode=!context.IsRaw ? 2 : Array.IndexOf(new[]{"scene","preview","sensor","preview_display"},mode)};
         }
         s=AdjustmentTransferValues.ApplyObjects(p,s,context);
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);
