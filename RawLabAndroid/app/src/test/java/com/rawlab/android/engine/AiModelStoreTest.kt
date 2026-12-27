@@ -477,6 +477,7 @@ class AiModelStoreTest {
             batch.map { seed ->
                 async(Dispatchers.IO) {
                     val random = Random(seed)
+                    val cancelRandom = Random(seed * 1_000_003)
                     val archive = large(seed)
                     val body = archive.bytes
                     val root = File(folder.root, "unlucky-$seed")
@@ -503,7 +504,7 @@ class AiModelStoreTest {
                             Luck.DAMAGED -> rest(body, from, bytes).also { it.sent[0]++ }
                         }
                     }.use { server ->
-                        val store = store(archive, server, root, stallMs = 1_500)
+                        val store = store(archive, server, root, stallMs = 1_500, pauses = listOf(1, 1))
                         var tries = 0
                         while (store.installedDirectory() == null) {
                             assertTrue("seed $seed never ends", tries++ < 100)
@@ -511,8 +512,8 @@ class AiModelStoreTest {
                             // 直接看文件：服务器发出过坏的内容，客户端不一定收到，取消可能更早。
                             val spoiled = parts().any { part -> part.readBytes().let { !it.contentEquals(body.copyOf(it.size)) } }
                             val download = async(Dispatchers.IO) { runCatching { store.download() } }
-                            if (random.nextInt(5) == 0) {
-                                delay(random.nextLong(30))
+                            if (cancelRandom.nextInt(5) == 0) {
+                                delay(cancelRandom.nextLong(30))
                                 download.cancel()
                             }
                             val error = try { download.await().exceptionOrNull() } catch (cancelled: CancellationException) { cancelled }
