@@ -446,6 +446,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
         });
     }
 
+    // 来源说明最多能存 512 个字符，再长就整次都写不进去；和 Mac 一样只记要求的前 240 个。
+    private static string AssistantSourceNote(string goal) => string.Concat(goal.EnumerateRunes().Take(240));
+
     private void ForgetAssistantProposal()
     {
         proposalResolutionCache.Clear();
@@ -465,6 +468,13 @@ public partial class MainWindow : IAgentWindowRpcHandler
     {
         SetStatus(text, error);
         agentNotice = documentController.ExactReady ? null : text;
+    }
+
+    // 用户自己删掉了接管前的快照：再点也恢复不了，横幅一起收起。
+    private void SayAgentBaselineIsGone()
+    {
+        agentController!.SetRecentAgentEditBanner(null);
+        SayAgentNotice(() => Loc.Text("未找到此快照，可能已被删除。"), true);
     }
 
     private Func<string> StatusAfterRender(long openRevision, long editRevision, bool settled, Func<string> previewStatus)
@@ -633,7 +643,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     units: "ui",
                     confirmLargeJump: true,
                     sourceKind: AgentSessionSourceKind.Assistant,
-                    sourceNote: summaryLabel,
+                    sourceNote: AssistantSourceNote(summaryLabel),
                     undoGroupLabel: Loc.Text("暗房助手"),
                     disambiguateDiffTargets: false,
                     knownMasks: planMasks,

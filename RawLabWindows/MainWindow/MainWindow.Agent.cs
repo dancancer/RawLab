@@ -297,7 +297,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         // 上一个方案的卡片没了，画面也不再停在它的试看上。
         var wasPreviewing = agentController.IsAssistantPreviewActive;
         ForgetAssistantProposal();
-        lastAssistantGoal = userGoal;
+        lastAssistantGoal = AssistantSourceNote(userGoal);
         if (wasPreviewing) Schedule();
 
         var ct = CancellationToken.None;
@@ -562,7 +562,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         try
         {
             var store = documentController.Persistence.EnsureStore();
-            if (store.GetSnapshot(banner.SnapshotId) is not { } entry) return;
+            if (store.GetSnapshot(banner.SnapshotId) is not { } entry) { SayAgentBaselineIsGone(); return; }
             if (agentController.IsAssistantPreviewActive)
             {
                 assistantPreviewStopped = true;
@@ -698,7 +698,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         {
             var baseName = Loc.Text("接管前基准");
             baselineSnapshot = newBaseline
-                ? store.EnsurePreAgentBaselineSnapshot(identity, new(sessionId, baseName, CurrentSnapshotRendition), expected.Edit)
+                ? store.EnsurePreAgentBaselineSnapshot(identity, new(sessionId, baseName, CurrentSnapshotRendition), expected.Edit ?? beforeEdit)
                 : new EditSnapshotEntry("memory-baseline", file, CurrentSnapshotRendition, baseName, 23, "{}", 0, 0);
         }
 

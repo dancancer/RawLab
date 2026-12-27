@@ -187,9 +187,9 @@ public sealed class AgentRightPhotoWpfTests
         internal static void Allow(AgentTakeoverConfirmationWindow prompt) =>
             WpfTestHost.Click(WpfTestHost.Descendants<Button>(prompt).Single(b => AutomationProperties.GetAutomationId(b) == "agent.confirm.allow"));
 
-        internal DarkroomAgentRunResult? Plan(bool preview, Dictionary<string, object?> changes, Action? whilePlanning = null)
+        internal DarkroomAgentRunResult? Plan(bool preview, Dictionary<string, object?> changes, Action? whilePlanning = null, string goal = "edit")
         {
-            var run = Window.RunDarkroomAssistantAsync("edit", preview, new MockScriptedVlmClient(request =>
+            var run = Window.RunDarkroomAssistantAsync(goal, preview, new MockScriptedVlmClient(request =>
             {
                 if (request.StepIndex > 1) return new AgentVlmPlannerResponse("Done", new Dictionary<string, object?>(), "diff", Done: true);
                 if (whilePlanning != null) Window.Dispatcher.Invoke(whilePlanning);
@@ -1120,5 +1120,61 @@ public sealed class AgentRightPhotoWpfTests
         {
             Loc.Initialize("zh-Hans");
         }
+    });
+
+    [StaTheory]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARequestTooLongForTheSourceNoteIsStillApplied(bool preview) => Run(editor =>
+    {
+        var window = editor.Window;
+        var goal = string.Concat(Enumerable.Repeat("亮一点🙂", 200)); // 800 个字符
+        window.SetAssistantSidebarVisible(true);
+        Assert.True(editor.Plan(preview, new() { ["light.exposure"] = 0.3 }, goal: goal)?.Succeeded, window.LastAssistantErrorForTests);
+        if (preview) window.ApplyZeroWriteProposal();
+        Assert.Equal(0.3, editor.Exposure);
+        Assert.Contains(Loc.Text("暗房助手方案已应用"), editor.Card);
+        var note = window.EditStoreInstance!.ReadProvenance(editor.A).SourceNote;
+        Assert.NotEmpty(note);
+        Assert.StartsWith(note, goal, StringComparison.Ordinal);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void RestoringAnUneditedRawBringsBackTheSettingsItOpenedWith() => Run(editor =>
+    {
+        var window = editor.Window;
+        Assert.Null(editor.Stored(editor.A));
+        var opened = window.Settings.Capture();
+        Assert.False(window.Settings.CaptureSharpening.IsLegacyV4Default); // 新打开的 RAW 用设置里的默认锐化
+
+        editor.Edit(exposure: 0.4);
+        editor.Release();
+        window.RestoreBeforeAgentEdit();
+        editor.Settle();
+        Assert.Equal(Loc.Text("已恢复到接管前基线。"), editor.Status);
+        Assert.Equal(opened.Restore().CaptureSharpening, window.Settings.CaptureSharpening);
+        Assert.True(opened.SameAs(window.Settings.Capture()));
+        Assert.True(opened.SameAs(editor.Stored(editor.A)!.Settings));
+    }, raw: true);
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void RestoringAfterTheBaselineWasDeletedSaysSo() => Run(editor =>
+    {
+        var window = editor.Window;
+        editor.Edit(exposure: 0.4);
+        editor.Release();
+        var baseline = window.AgentController.RecentAgentEditBanner!.SnapshotId;
+        Assert.True(window.DeleteEditSnapshot(window.EditStoreInstance!.GetSnapshot(baseline)!));
+
+        window.RestoreBeforeAgentEdit();
+        Assert.Equal(Loc.Text("未找到此快照，可能已被删除。"), editor.Status);
+        Assert.NotEqual(Visibility.Visible, window.RecentAgentEditBanner.Visibility);
+        Assert.Equal(0.4, editor.Exposure);
     });
 }
