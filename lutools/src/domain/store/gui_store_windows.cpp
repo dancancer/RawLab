@@ -195,7 +195,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             vals[5], vals[6], vals[7], vals[8], vals[9],
         });
 
-        if (adj.explicitInputs.count("exposure_mode") || !mergedSettings.contains("ExposureMode")) {
+        if (adj.explicitInputs.count("exposure_mode") || (isRaster && !mergedSettings.contains("ExposureMode"))) {
             mergedSettings["ExposureMode"] = expModeInt;
         }
         if (adj.hasWhiteBalanceMode || !mergedSettings.contains("CameraWhiteBalance")) {

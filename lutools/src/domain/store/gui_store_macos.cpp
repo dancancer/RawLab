@@ -357,6 +357,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                     k == "rawDetail" || k == "captureSharpening") {
                     continue;
                 }
+                // 旧记录没写曝光基准时各端按标准显影读，不能顺手补成新照片的默认值。
+                if (k == "exposureMode" && !isRaster && !explicitKeys.count(k)) continue;
                 if (explicitKeys.count(k) || !mergedSettings.contains(k)) {
                     mergedSettings[k] = v;
                 }

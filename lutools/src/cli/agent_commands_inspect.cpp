@@ -552,11 +552,11 @@ int buildNeutralAnalyzeRecipe(const AgentCommandOptions& opts, EditRecipe& recip
     } else {
         const bool x3f = sony2fuji_is_normal_x3f(absolute.c_str(), SONY2FUJI_X3F_NORMAL) != 0 &&
             sony2fuji_x3f_available() != 0;
-        recipe.schemaVersion = x3f ? 7 : 5;
+        recipe.schemaVersion = 29;
         recipe.x3fMode = x3f ? SONY2FUJI_X3F_NORMAL : SONY2FUJI_X3F_LEGACY;
         recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
         recipe.rasterInput = false;
-        recipe.exposureMode = SONY2FUJI_EXPOSURE_PREVIEW;
+        recipe.exposureMode = SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY;
         recipe.whiteBalanceMode = SONY2FUJI_WB_CAMERA;
     }
     return 0;
