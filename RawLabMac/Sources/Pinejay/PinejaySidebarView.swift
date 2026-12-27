@@ -313,7 +313,7 @@ struct PinejaySidebarView: View {
                 Divider()
                 if pinejay.category.hasNavigation {
                     navigationSection
-                        .frame(height: foldersOnly ? nil : min(area.size.height * 0.34, 220))
+                        .frame(height: foldersOnly ? nil : navigationHeight(in: area.size.height))
                 }
                 if !foldersOnly {
                     if pinejay.category.hasNavigation { Divider() }
@@ -407,6 +407,14 @@ struct PinejayCategoryBar: View {
 
 extension PinejaySidebarView {
 
+    /// 文件夹少的时候树只占它需要的高度，剩下的留给照片。
+    private func navigationHeight(in available: CGFloat) -> CGFloat {
+        let limit = min(available * 0.34, 220)
+        guard pinejay.category == .folders, !pinejay.loadingNav, pinejay.navError == nil else { return limit }
+        let rows = max(1, pinejay.folderTree.rows(in: pinejay.folders).count)
+        return min(limit, CGFloat(rows) * PinejayFolderTreeView.rowHeight + 8)
+    }
+
     @ViewBuilder
     private var navigationSection: some View {
         if pinejay.loadingNav {
@@ -424,113 +432,10 @@ extension PinejaySidebarView {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             switch pinejay.category {
-            case .folders: foldersList
+            case .folders: PinejayFolderTreeView(pinejay: pinejay)
             case .albums: albumsList
             case .trips: tripsList
             case .starred, .todo, .linked: EmptyView()
-            }
-        }
-    }
-
-    private var foldersList: some View {
-        VStack(spacing: 0) {
-            if let folder = pinejay.activeFolder {
-                HStack(spacing: 6) {
-                    if pinejay.canGoUpFolder {
-                        Button {
-                            Task { await pinejay.goUpFolder() }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .buttonStyle(.borderless)
-                        .help(L10n.text("上一级"))
-                        .accessibilityIdentifier("pinejay.folder.up")
-                    }
-                    Text(pinejay.activeDir.isEmpty ? folder.name : "\(folder.name) / \(pinejay.activeDir)")
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if pinejay.folderStatusOffline {
-                        Text(L10n.text("未连接"))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.yellow)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 3))
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                Divider()
-            }
-
-            ScrollView {
-                LazyVStack(spacing: 1) {
-                    if let folder = pinejay.activeFolder {
-                        if pinejay.folderChildren.isEmpty {
-                            Text(L10n.text(pinejay.photos.isEmpty ? "无子文件夹" : "没有更深层子文件夹"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                        } else {
-                            ForEach(pinejay.folderChildren) { child in
-                                Button {
-                                    Task { await pinejay.openFolder(folder, dir: child.dir) }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "folder").foregroundStyle(.secondary)
-                                        Text(child.name).lineLimit(1).truncationMode(.middle)
-                                        Spacer(minLength: 0)
-                                        Text("\(child.photos)")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .font(.system(size: 12))
-                                    .padding(.horizontal, 8)
-                                    .frame(height: 26)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } else if pinejay.folders.isEmpty {
-                        Text(L10n.text("松鸦中暂无照片文件夹"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(10)
-                    } else {
-                        ForEach(pinejay.folders) { folder in
-                            Button {
-                                Task { await pinejay.openFolder(folder, dir: "") }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: folder.isOffline ? "externaldrive.badge.xmark" : "folder")
-                                        .foregroundStyle(folder.isOffline ? Color.yellow : Color.secondary)
-                                    Text(folder.name).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 0)
-                                    if folder.isOffline {
-                                        Text(L10n.text("未连接"))
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.yellow)
-                                    }
-                                    Text("\(folder.photos)")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                .font(.system(size: 12))
-                                .padding(.horizontal, 8)
-                                .frame(height: 27)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
             }
         }
     }
@@ -661,6 +566,17 @@ extension PinejaySidebarView {
     }
 
     private var photosHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if pinejay.category == .folders, let parent = pinejay.parentFolderName {
+                PinejayFolderUpButton(pinejay: pinejay, parentName: parent)
+            }
+            photosTitleRow
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    private var photosTitleRow: some View {
         HStack(spacing: 6) {
             Text(currentPhotosHeading)
                 .font(.system(size: 12, weight: .semibold))
@@ -693,8 +609,6 @@ extension PinejaySidebarView {
                 .accessibilityIdentifier("pinejay.grid.exportAlbum")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
     }
 
     private var currentPhotosHeading: String {
