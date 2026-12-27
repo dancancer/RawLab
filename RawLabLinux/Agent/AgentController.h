@@ -7,6 +7,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 
 #include <memory>
@@ -26,6 +27,7 @@ class AgentController : public QObject {
     Q_PROPERTY(QString endpointPath READ endpointPath NOTIFY stateChanged)
     Q_PROPERTY(QString ipcDirectory READ ipcDirectory NOTIFY stateChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString statusNotice READ statusNotice NOTIFY stateChanged)
 
     Q_PROPERTY(bool confirmationPending READ confirmationPending NOTIFY stateChanged)
     Q_PROPERTY(QString pendingSessionId READ pendingSessionId NOTIFY stateChanged)
@@ -64,6 +66,8 @@ public:
     QString ipcDirectory() const { return server_.directoryPath(); }
     QString bearerToken() const { return server_.bearerToken(); }
     QString errorMessage() const { return errorMessage_; }
+    QString statusNotice() const { return statusNotice_; }
+    void clearStatusNotice();
 
     bool confirmationPending() const noexcept { return session_.confirmationPending(); }
     QString pendingSessionId() const { return session_.pendingSessionId(); }
@@ -139,6 +143,8 @@ private:
     AgentIpcServer server_;
     QString ipcDirOverride_;
     QString errorMessage_;
+    QString statusNotice_;
+    QTimer noticeTimer_;  // 与 Mac 一样 8 秒后收起，让出位置给导出结果
     std::shared_ptr<AsyncLifetime> lifetime_;
 };
 

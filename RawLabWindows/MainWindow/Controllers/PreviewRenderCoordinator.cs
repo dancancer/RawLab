@@ -29,7 +29,8 @@ internal sealed record RenderWork(
     WbProbeWork? WbProbe = null,
     bool LookDegraded = false,
     int? ReferenceEdge = null,
-    CaptureSharpeningSettings? BaselineCaptureSharpening = null);
+    CaptureSharpeningSettings? BaselineCaptureSharpening = null,
+    bool AiDegraded = false);
 
 internal sealed record EmbeddedWork(string Path, long Revision);
 
@@ -850,14 +851,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         if (host.IsExporting()) { CancelAdjacentPrefetch(); previewDeferred = true; return; }
         host.ReconcileAI();
         var settings = host.GetSettings();
-        if (settings.ActiveAIDenoise && !host.IsAIResultReady())
-        {
-            if (CurrentViewSource(file, host.GetOpenRevision()) == null && !host.GetAiJob().State.IsRunning)
-                host.RefreshOpenViewSourceAsync(file, host.GetOpenRevision(), true);
-            host.SetExactReady(false);
-            host.UpdateBusy();
+        if (TryHandlePendingAI(file, settings, host, out var degradeFailedAI))
             return;
-        }
         previewDeferred = false;
         if (host.IsTransformActive()) { host.SetTransformPreviewReady(false); host.RefreshCropDraft(); }
         if (!settings.Denoise.Enabled && host.IsPreviewResizeEnabled())
@@ -872,8 +867,9 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         lookDegraded = degradeMissingSdrLook;
         var lookGeneration = lookAvailability.Generation;
         host.SetRenderFailed(false);
-        var proxy = host.IsInteracting() || initialPreview;
+        var proxy = !degradeFailedAI && (host.IsInteracting() || initialPreview);
         var previewSettings = settings.Clone();
+        if (degradeFailedAI) previewSettings.ActiveAIDenoise = false;
         previewSettings.Geometry = host.GetPreviewGeometry();
         previewSettings.Lens = host.GetPreviewLens();
         var openRevision = host.GetOpenRevision();
@@ -897,16 +893,17 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             proxy,
             host.GetRequestedGpuMode(),
             view.NeedsReference || host.IsInspectionNeedsReference(),
-            initialPreview,
+            !degradeFailedAI && initialPreview,
             host.GetTransformGeneration(),
             openRevision,
             source,
-            settings.ActiveAIDenoise ? host.GetAiJob().Identity : null,
+            previewSettings.ActiveAIDenoise ? host.GetAiJob().Identity : null,
             SourceGeneration: sourceGeneration,
             LookGeneration: lookGeneration,
             LookDegraded: degradeMissingSdrLook,
             ReferenceEdge: previewLongEdge,
-            BaselineCaptureSharpening: baselineCs));
+            BaselineCaptureSharpening: baselineCs,
+            AiDegraded: degradeFailedAI));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
         if (!quiet) host.RenderScheduled();
@@ -977,7 +974,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                 var effectiveLut = effectiveDegraded ? null : w.Lut;
                 try
                 {
-                    if (!effectiveDegraded)
+                    if (!effectiveDegraded && !w.AiDegraded)
                     {
                         try
                         {
@@ -1097,6 +1094,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                         rendered = NormalizePublishedFrame(
                             rendered, previousResult, previousAcceptedAfter, frameSource, work.Settings, wasProgressiveStage1);
                         result = rendered;
+                        resultWithoutAI = work.AiDegraded;
                         var workReferenceEdge = work.ReferenceEdge ?? work.Edge;
                         var workReferenceKey = CreateNeutralReferenceKey(frameSource, work.File, work.Settings, workReferenceEdge, work.BaselineCaptureSharpening);
                         acceptedAfter = workReferenceKey;
@@ -1146,9 +1144,9 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                     var frameDegraded = !work.Settings.IsHDREditing &&
                         (work.LookDegraded || !workerLookAvailable || (host.GetSettings().RequiresLutFile && currentLut == null) || !lookAvailability.IsAvailable(false, currentLut));
                     lookDegraded = frameDegraded;
-                    var exact = current && !effectiveWork.Interactive && !host.IsTransformActive();
+                    var exact = current && !effectiveWork.Interactive && !host.IsTransformActive() && !work.AiDegraded;
                     host.SetExactReady(exact);
-                    if (frameDegraded)
+                    if (frameDegraded || work.AiDegraded)
                     {
                         host.SetAcceptedPhotoPreviewResources(null);
                     }
@@ -1170,7 +1168,12 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                         host.IsExporting(), host.GetCanvasPreviewLongEdge());
                     if (frameDegraded)
                     {
+                        if (work.AiDegraded) host.SetRenderFailed(true);
                         host.SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+                    }
+                    else if (work.AiDegraded)
+                    {
+                        ApplyAiAwaitingRetryFailure(host);
                     }
                     else
                     {
@@ -1207,6 +1210,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
 
     internal void ApplyMainPreviewFailure(Exception? failure, Host host)
     {
+        FailedWithoutAI = failure is not (AINotReadyException or AIDenoiseException);
         if (failure != null) host.RecordPreviewError(failure);
         Trace.WriteLine($"Main preview fallback for {host.GetFile()}: {failure?.Message ?? "Source unavailable"}");
         var outcome = failure != null
@@ -1227,6 +1231,11 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         }
         if (!host.HandleAIFailure(failure))
             host.SetStatus(() => Loc.Text("预览未更新") + " · " + outcome.StatusError, true);
+        else if (!host.GetAiJob().State.IsRunning)
+        {
+            host.SetStatus(() => FormatAiFailureStatus(host.GetAiJob().State), true);
+            if (result == null && failure is AIDenoiseException) Schedule(host); // 还没有画面：先不含 AI 降噪打开
+        }
     }
 
     internal async Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load, Host host, Func<Adjustments> stored)

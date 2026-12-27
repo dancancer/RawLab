@@ -66,6 +66,7 @@ private slots:
     void testTakeoverApprovalUsesLiveMasksForMaskStack();
     void testStepListShowsTheWholeOutcomeInEveryLanguage();
     void testMouseStrokeIsKeptWhenThePromptOpens();
+    void testExportBusyRefusalShowsNoticeInStatusBar();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -1194,6 +1195,77 @@ void AgentTakeoverTests::testMouseStrokeIsKeptWhenThePromptOpens() {
     QCOMPARE(strokes().size(), size_t{1});
     ctrl->undo();
     QVERIFY(strokes().empty());
+}
+
+// 正在导出时拒绝 AI 助手的修改：Agent 仍收到 busy，但状态栏要让用户看到“AI 助手的修改没有应用。”。
+void AgentTakeoverTests::testExportBusyRefusalShowsNoticeInStatusBar() {
+    const QLocale savedLocale;
+    const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(savedLocale); });
+    QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-expbusy-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    const QString bigPng = QDir(tmp.path()).filePath(QStringLiteral("big.png"));
+    {
+        QImage img(2400, 1800, QImage::Format_RGBA8888);
+        img.fill(QColor(80, 120, 160));
+        QVERIFY(img.save(bigPng));
+    }
+
+    QQmlApplicationEngine engine;
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* ctrl = win == nullptr ? nullptr : win->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    win->show();
+    QVERIFY(QTest::qWaitForWindowExposed(win));
+
+    ctrl->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl->setPreviewLongEdge(256);
+    ctrl->setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    ctrl->openFile(bigPng);
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() > 0u && !ctrl->busy(), 10000);
+
+    auto* agent = ctrl->agent();
+    QVERIFY(agent->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-expbusy")));
+
+    const auto shownIn = [&](const char* name) {
+        const QQuickItem* item = findVisibleItem(win->contentItem(), QString::fromLatin1(name));
+        return item == nullptr ? QString() : item->property("text").toString();
+    };
+    const QString expectedExporting = ctrl->trKey(QStringLiteral("正在导出…"));
+    const QString expectedRefused = ctrl->trKey(QStringLiteral("AI 助手的修改没有应用。"));
+    QVERIFY(expectedRefused != QStringLiteral("AI 助手的修改没有应用。"));
+
+    for (int i = 0; i < 3; ++i) {
+        ctrl->startExport(QDir(tmp.path()).filePath(QStringLiteral("out-%1.tif").arg(i)),
+                          1, 0, 92, 0, 0, 0, false, false);
+    }
+    QVERIFY(ctrl->exporting());
+    QTRY_COMPARE(shownIn("persistenceStatusLabel"), expectedExporting);
+
+    const QJsonObject params{
+        {QStringLiteral("session_id"), QStringLiteral("exp-busy")},
+        {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.exposure"), 0.5}}},
+        {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")},
+                                                   {QStringLiteral("source_note"), QStringLiteral("Export busy")}}},
+    };
+    const QJsonObject reply = callRpcPumpingEvents(
+        agent->endpointPath(), agent->bearerToken(), QStringLiteral("apply_edits"), params, 1);
+    QCOMPARE(reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt(), -32015);
+    QCOMPARE(reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("data")).toObject().value(QStringLiteral("reason")).toString(),
+             QStringLiteral("busy"));
+    QVERIFY(ctrl->exporting());
+    QCOMPARE(shownIn("persistenceStatusLabel"), expectedRefused);
+
+    // 提示 8 秒后让位，导出结果不能一直被它盖住。
+    QTRY_VERIFY_WITH_TIMEOUT(!ctrl->exporting(), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(shownIn("persistenceStatusLabel").startsWith(ctrl->trKey(QStringLiteral("导出完成"))), 12000);
+
+    ctrl->setExposureEv(0.2, false);
+    QVERIFY(ctrl->flushPendingSave());
+    QTRY_COMPARE(shownIn("persistenceStatusLabel"), ctrl->trKey(QStringLiteral("已保存")));
 }
 
 QTEST_MAIN(AgentTakeoverTests)

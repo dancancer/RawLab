@@ -76,6 +76,9 @@ AgentRpcException photoMismatchError() {
 AgentController::AgentController(DevelopController* owner, QObject* parent)
     : QObject(parent), owner_(owner), session_(this), server_(this), lifetime_(std::make_shared<AsyncLifetime>()) {
     lifetime_->ptr = this;
+    noticeTimer_.setSingleShot(true);
+    noticeTimer_.setInterval(8000);
+    connect(&noticeTimer_, &QTimer::timeout, this, &AgentController::clearStatusNotice);
     session_.setWindowId(AgentIpcServer::generateWindowId());
     connect(&session_, &AgentSessionController::stateChanged, this, &AgentController::stateChanged);
     connect(&session_, &AgentSessionController::stepsChanged, this, &AgentController::stepsChanged);
@@ -127,7 +130,15 @@ void AgentController::stopIpcServer() {
     emit stateChanged();
 }
 
+void AgentController::clearStatusNotice() {
+    noticeTimer_.stop();
+    if (statusNotice_.isEmpty()) return;
+    statusNotice_.clear();
+    emit stateChanged();
+}
+
 void AgentController::onActivePhotoChanged(const QString& photoPath) {
+    clearStatusNotice();
     server_.updateActivePhotoPath(photoPath, false);
     if (session_.confirmationPending()) {
         session_.cancelPendingTakeover(
@@ -508,9 +519,18 @@ void AgentController::takeInExternalSave() {
 void AgentController::showOutcome(const QString& text) {
     if (owner_->saveTimer_.isActive()) (void)owner_->flushPendingSave();
     owner_->saveStatusText_ = text;
-    if (!owner_->exporting_ && !owner_->exportStatusMessage_.isEmpty()) {
-        owner_->exportStatusMessage_.clear();
-        emit owner_->exportStateChanged();
+    if (owner_->exporting_) {
+        if (statusNotice_ != text) {
+            statusNotice_ = text;
+            emit stateChanged();
+        }
+        noticeTimer_.start();
+    } else {
+        clearStatusNotice();
+        if (!owner_->exportStatusMessage_.isEmpty()) {
+            owner_->exportStatusMessage_.clear();
+            emit owner_->exportStateChanged();
+        }
     }
     emit owner_->persistenceChanged();
 }

@@ -156,7 +156,7 @@ public partial class MainWindow
             RefreshControls();
             Schedule();
         };
-        DenoiseEditor.AIRetryRequested += () => RequestAI(true);
+        DenoiseEditor.AIRetryRequested += RetryAI;
         DenoiseEditor.AIDiagnosticsRequested += async () => await ExportAIDiagnostics(this, workspaceController.AiJob.State.DiagnosticPath);
         DenoiseEditor.AIModelDownloadRequested += () => workspaceController.AiModelManager.StartDownload();
         DenoiseEditor.AIModelCancelRequested += () => workspaceController.AiModelManager.CancelDownload();
@@ -242,6 +242,21 @@ public partial class MainWindow
 
     private void ReconcileAI() => workspaceController.ReconcileAI(AiExecutionHost);
     private void RequestAI(bool explicitRequest) => workspaceController.RequestAI(explicitRequest, AiExecutionHost);
+    private void RetryPreview()
+    {
+        previewController.LookAvailability.Invalidate();
+        if (AIAwaitsRetry && CanStartAI) RetryAI();
+        else Schedule();
+    }
+    private bool AIAwaitsRetry => documentController.Settings.ActiveAIDenoise &&
+        workspaceController.AiJob.State.Status is AIDenoiseStatus.Failed or AIDenoiseStatus.Cancelled;
+    /// <summary>已有画面、只差 AI 降噪，而它现在又启动不了时，“重试”什么也做不了。</summary>
+    private bool CanRetryPreview => !AIAwaitsRetry || CanStartAI || previewController.Result == null || previewController.FailedWithoutAI;
+    private void RetryAI()
+    {
+        developingStatusPending = true; // 重试期间状态栏不能还写着上一次的失败
+        RequestAI(true);
+    }
     private void AIResultUnavailable() => workspaceController.AIResultUnavailable(AiExecutionHost);
     private bool HandleAIFailure(Exception error) => workspaceController.HandleAIFailure(error, AiExecutionHost);
 

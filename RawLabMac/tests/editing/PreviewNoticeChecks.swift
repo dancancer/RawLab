@@ -118,7 +118,21 @@ enum PreviewNoticeChecks {
         try check(model.busy && !model.showsPreviewNotUpdated, "retry starts developing and hides the notice")
         try settle("retry")
 
-        // AI 降噪：运行时不算失败；失败、模型没就绪、取消后要等用户，提示保留。
+        // AI 降噪：运行时不算失败；失败、模型没就绪、取消后要等用户，提示保留；画布上的“重试”和面板走同一条路。
+        let savedAvailableProvider = RenderEngine.aiAvailableProvider
+        let savedHardwareProvider = RenderEngine.aiHardwareAvailableProvider
+        let savedModelOverride = RenderEngine.aiModelOverrideDirectory
+        let syntheticModel = folder.appendingPathComponent("synthetic-ai-model", isDirectory: true)
+        try FileManager.default.createDirectory(at: syntheticModel, withIntermediateDirectories: true)
+        RenderEngine.aiAvailableProvider = { true }
+        RenderEngine.aiHardwareAvailableProvider = { true }
+        RenderEngine.aiModelOverrideDirectory = syntheticModel
+        defer {
+            RenderEngine.aiAvailableProvider = savedAvailableProvider
+            RenderEngine.aiHardwareAvailableProvider = savedHardwareProvider
+            RenderEngine.aiModelOverrideDirectory = savedModelOverride
+        }
+        try check(model.canStartAI, "synthetic AI setup enables manual AI retry")
         for failure in [RenderError.aiFailed("broken"), .aiNotReady("missing"), .aiCancelled] {
             let aiGate = Gate()
             aiGate.set(closed: true)
@@ -134,6 +148,34 @@ enum PreviewNoticeChecks {
             aiGate.set(closed: false)
             try wait(model, "AI denoise") { !model.previewUpdating }
             try check(model.showsPreviewNotUpdated, "AI denoise that waits for the user keeps the notice")
+
+            var retried = false
+            RenderEngine.aiHardwareAvailableProvider = { false }
+            model.prepareAIOperation = { _, _, _ in DispatchQueue.main.async { retried = true } }
+            model.retryPreview()
+            try check(!model.canRetryPreview, "a retry that cannot start AI denoise is not offered")
+            try check(!model.canStartAI && !retried && !model.aiState.isRunning && model.showsPreviewNotUpdated,
+                      "notice retry respects canStartAI just like the AI panel button")
+
+            RenderEngine.aiHardwareAvailableProvider = { true }
+            try check(model.canRetryPreview, "retry is offered again once AI denoise can start")
+            let retryGate = Gate()
+            retryGate.set(closed: true)
+            defer { retryGate.set(closed: false) }
+            model.prepareAIOperation = { _, _, _ in
+                DispatchQueue.main.async { retried = true }
+                retryGate.pass()
+                throw RenderError.aiCancelled
+            }
+            model.retryPreview()
+            try check(model.aiState.isRunning && !model.showsPreviewNotUpdated,
+                      "notice retry restarts AI denoise through requestAIDenoise")
+            try wait(model, "AI retry started") { retried }
+            model.cancelAIDenoise()
+            retryGate.set(closed: false)
+            try wait(model, "AI retry cancelled") { !model.previewUpdating }
+            try check(model.showsPreviewNotUpdated, "cancelled manual retry returns to waiting notice")
+
             model.setAIEnabled(false)
             try settle("AI denoise off")
         }

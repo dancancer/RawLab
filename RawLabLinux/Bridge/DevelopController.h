@@ -604,7 +604,7 @@ public:
     Q_INVOKABLE void setCanvasMargin(double margin);
     Q_INVOKABLE void setPreviewLongEdge(int edge);
     Q_INVOKABLE void attachViewport(rawlab::RawViewportItem* viewport);
-    Q_INVOKABLE QString trKey(const QString& key) const;
+    Q_INVOKABLE QString trKey(const QString& key) const; Q_INVOKABLE void retryPreview();
 
     uint64_t currentPhotoEpoch() const noexcept { return photoEpoch_; }
     uint64_t currentParamEpoch() const noexcept { return paramEpoch_; }
@@ -757,7 +757,7 @@ private:
     QString externalReloadMessage_;
     DarkroomState lastCommittedState_{};
     DarkroomState pendingExternalState_{};
-    bool hasPendingExternalState_ = false;
+    bool hasPendingExternalState_ = false; bool editsRead_ = true;  // 打开时文件在，保存过的调整已读入
     QString saveStatusText_;
     bool exporting_ = false;
     uint32_t pendingExports_ = 0u;

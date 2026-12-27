@@ -18,8 +18,10 @@ internal sealed partial class RenderEngine
     private readonly AIDiagnosticStore aiDiagnosticStore;
     private static readonly object aiDevicesGate=new();
     private static AIDeviceInventory? aiDevices;
-    internal static bool AIAvailable=>Native.sony2fuji_ai_available()!=0;
-    internal static bool AIHardwareAvailable=>GetAIDevices().IsAvailable("");
+    internal static Func<bool> AIAvailableProvider { get; set; } = () => Native.sony2fuji_ai_available()!=0;
+    internal static Func<string, bool> AIDeviceAvailableProvider { get; set; } = id => GetAIDevices().IsAvailable(id);
+    internal static bool AIAvailable=>AIAvailableProvider();
+    internal static bool AIHardwareAvailable=>AIDeviceAvailableProvider("");
     internal static AIDeviceInventory GetAIDevices(bool refresh=false)
     {
         lock(aiDevicesGate) {

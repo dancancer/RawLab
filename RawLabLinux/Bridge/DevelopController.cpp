@@ -232,7 +232,7 @@ void DevelopController::openFile(const QString& path) {
     }
 
     DarkroomState loadedState{};
-    const bool loadedFromDisk = openInfo.exists() && openInfo.isFile() &&
+    const bool loadedFromDisk = (editsRead_ = openInfo.exists() && openInfo.isFile()) &&
                                 editStore_.loadPhotoEdit(normalizedPath, catalog_, loadedState);
     const bool isV4RawForCs = !isRasterPhoto_ && !isX3fPhoto_;
     if (loadedFromDisk) {

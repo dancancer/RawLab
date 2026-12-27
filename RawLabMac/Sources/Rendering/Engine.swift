@@ -20,7 +20,8 @@ final class RenderEngine {
     let aiCacheDirectory: URL
     let aiBackend: sony2fuji_ai_backend
     var currentAIModelDirectory: URL? { aiModelDirectory }
-    static var aiAvailable: Bool { sony2fuji_ai_available() != 0 }
+    static var aiAvailableProvider: () -> Bool = { sony2fuji_ai_available() != 0 }
+    static var aiAvailable: Bool { aiAvailableProvider() }
     static var aiHardwareAvailableProvider: () -> Bool = { sony2fuji_ai_hardware_available() != 0 }
     static var aiHardwareAvailable: Bool { aiHardwareAvailableProvider() }
     static var hdrCameraAIAvailable: Bool { sony2fuji_hdr_camera_ai_available() != 0 }

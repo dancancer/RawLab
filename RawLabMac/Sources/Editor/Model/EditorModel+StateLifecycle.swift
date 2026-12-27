@@ -596,8 +596,17 @@ extension EditorModel {
     }
     /// 界面收起提示前仍可能点到按钮，不能让它顶掉正在进行的显影。
     func retryPreview() {
-        guard showsPreviewNotUpdated else { return }
-        schedule()
+        guard showsPreviewNotUpdated, canRetryPreview else { return }
+        if aiAwaitsRetry { requestAIDenoise() } else { schedule() }
+    }
+    /// 只差 AI 降噪、而它现在又启动不了时，“重试”什么也做不了，和 AI 面板里的按钮一样不可点。
+    var canRetryPreview: Bool { !aiAwaitsRetry || canStartAI }
+    private var aiAwaitsRetry: Bool {
+        guard settings.activeAIDenoise else { return false }
+        switch aiState {
+        case .failed, .cancelled: return true
+        default: return false
+        }
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&

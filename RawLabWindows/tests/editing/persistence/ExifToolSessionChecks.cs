@@ -10,6 +10,15 @@ internal static class ExifToolSessionChecks
         if (!condition) throw new Exception(message);
     }
 
+    private static readonly string[] PerlVariables = ["PERL5OPT", "PERL5LIB", "PERLLIB", "PERL_UNICODE"];
+
+    private static void Answer(List<string> command)
+    {
+        if (command.Contains("-fake-out")) Console.Out.WriteLine("OUTLINE");
+        if (command.Contains("-fake-env"))
+            Console.Out.WriteLine("PERL:" + string.Join(",", PerlVariables.Where(name => Environment.GetEnvironmentVariable(name) != null)));
+    }
+
     internal static void StubMain(string[] args)
     {
         var marker = args.Length > 1 ? args[1] : "exif-stub-calls.log";
@@ -25,7 +34,7 @@ internal static class ExifToolSessionChecks
                 ? int.Parse(delay["-fake-sleep=".Length..], System.Globalization.CultureInfo.InvariantCulture) : 0;
             var die = pending.Contains("-fake-die");
             File.AppendAllText(marker, $"CMD {pid}{Environment.NewLine}");
-            if (pending.Contains("-fake-out")) Console.Out.WriteLine("OUTLINE");
+            Answer(pending);
             if (sleep > 0) Thread.Sleep(sleep);
             if (code != 0) Console.Error.WriteLine("stub warning");
             var echoIndex = pending.IndexOf("-echo3");
@@ -41,7 +50,7 @@ internal static class ExifToolSessionChecks
         {
             var code = pending.Contains("-fake-fail") ? 3 : 0;
             File.AppendAllText(marker, $"ONESHOT {pid}{Environment.NewLine}");
-            if (pending.Contains("-fake-out")) Console.Out.WriteLine("OUTLINE");
+            Answer(pending);
             if (code != 0) Console.Error.WriteLine("stub warning");
             Console.Out.Flush();
             Environment.Exit(code);
@@ -179,6 +188,25 @@ internal static class ExifToolSessionChecks
                 var afterDie = SessionPids(marker);
                 Check(afterDie.Count == 8 && afterDie[^1] != afterDie[^2],
                     "Mid-life exit is healed by a fresh ExifTool process, not a stuck pipe");
+
+                var saved = PerlVariables.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+                try
+                {
+                    foreach (var name in PerlVariables) Environment.SetEnvironmentVariable(name, "broken");
+                    ExifToolSession.RetireForTests();
+                    Check(ExifToolSession.Run(["-fake-env"]) == "PERL:", "A Perl setup of the user does not reach the session");
+                    ExifToolSession.RetireForTests();
+                    failNextStartup = true;
+                    Check(ExifToolSession.Run(["-fake-env"]).Trim() == "PERL:", "A Perl setup of the user does not reach the single call");
+                    failNextStartup = false;
+                    Check(PerlVariables.All(name => Environment.GetEnvironmentVariable(name) == "broken"),
+                        "The environment of the app itself stays as it was");
+                }
+                finally
+                {
+                    foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+                    ExifToolSession.RetireForTests();
+                }
 
                 try
                 {
