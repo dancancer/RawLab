@@ -1932,6 +1932,7 @@ jobs:
             swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"
             [[ "$swiftpm_cache" == /* ]] || swiftpm_cache="$PWD/$swiftpm_cache"
             env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/editing/look-import.sh
+            env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/ui/object-select-controls.sh
           fi
           python scripts/ci/native_cache.py inventory --platform ios --arch arm64-x86_64
       - name: Save successful native dependencies
