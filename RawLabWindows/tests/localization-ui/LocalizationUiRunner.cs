@@ -128,8 +128,12 @@ internal static class LocalizationUiRunner
                 Check(Application.Current.Resources["暗角"]?.ToString() == Loc.Text("暗角"), $"Dynamic catalog resource {language}");
 
                 var groups = (Panel)window.FindName("Groups");
+                var expectedGroups = EditorAdjustmentRules.VisibleGroups(false)
+                    .SelectMany(group => group == EditorAdjustmentGroup.Geometry
+                        ? new[] { Loc.Text("局部"), Loc.Text(EditorAdjustmentRules.Title(group)) }
+                        : [Loc.Text(EditorAdjustmentRules.Title(group))]);
                 Check(groups.Children.OfType<Button>().Where(button => button.Visibility == Visibility.Visible).Select(AutomationProperties.GetName).SequenceEqual(
-                    EditorAdjustmentRules.VisibleGroups(false).Select(group => Loc.Text(EditorAdjustmentRules.Title(group)))), $"Six group captions and accessibility names {language}");
+                    expectedGroups), $"Seven group captions and accessibility names {language}");
                 var tools = (Panel?)window.FindName("Tools");
                 var vignette = tools?.Children.OfType<Button>()
                     .FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == "Vignette");
