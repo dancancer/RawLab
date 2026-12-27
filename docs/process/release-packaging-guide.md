@@ -201,8 +201,8 @@
      RAWLAB_RELEASE_PASSWORD_FILE="$RAWLAB_RELEASE_PASSWORD_FILE" \
      bash RawLabAndroid/scripts/build-release.sh
    ```
-   脚本会先核对“选择主体”和“选择物体”用的 ONNX Runtime（默认在主工作区 `.cache/shared/onnxruntime-android/`，可用 `RAWLAB_ANDROID_ONNXRUNTIME_ROOT` 指定），没有时从官方源码编译，约 15 分钟。
-   **门禁判断**：`build-release.sh` 硬性验证包内有 `lib/arm64-v8a/libonnxruntime.so`、`assets/AnalogAssets/` 仅含校验通过的 `film_pack_v4.rfilm` 与 `diffusion_catalog.roptics`、无 `librawlab_analog.so`、DEX 含全部 RawLab/RUM JNI 类、`apksigner` 指纹匹配 `$RAWLAB_ANDROID_CERT_SHA256`、全部 `.so` 通过 16 KiB 对齐。
+   脚本会先核对“选择主体”和“选择物体”用的 ONNX Runtime（默认在主工作区 `.cache/shared/onnxruntime-android/`，可用 `RAWLAB_ANDROID_ONNXRUNTIME_ROOT` 指定，须写绝对路径），没有时从官方源码编译，约 15 分钟，需要 cmake 3.28+、ninja、Python 3.10+ 并能访问 GitHub。
+   **门禁判断**：`build-release.sh` 硬性验证包内有 `lib/arm64-v8a/libonnxruntime.so`、`assets/AnalogAssets/` 仅含校验通过的 `film_pack_v4.rfilm` 与 `diffusion_catalog.roptics`、无 `librawlab_analog.so`、DEX 含全部 RawLab/RUM JNI 类、全部 `.so` 通过 16 KiB 对齐。脚本只打印签名证书，不做比对：须人工核对指纹与 `$RAWLAB_ANDROID_CERT_SHA256` 一致。
 2. **模拟器冷启动冒烟**（**严禁对真机运行以免卸载用户数据**）：
    ```bash
    ANDROID_HOME="$HOME/Library/Android/sdk" \

@@ -24,7 +24,9 @@ release notes include assets, installation requirements and validation limits.
 
 - **Sony HEIF Photos on Android (`#1121`)**: 10-bit, 4:2:2 and other SDR HEIF photos that Android cannot decode now open.
 - **Windows File and Folder Names (`#1133`, `#1139`)**: Photos whose path held characters outside the system code page failed to develop. Opening, photo information, JPEG and PNG export and `--takeover` now work with such names.
-- **Darkroom Assistant on Windows (`#1144`, `#1150`)**: Fixed a cross-thread error when the assistant opens or closes, looks that were not found by their catalogue name, recipes that were applied twice, and unknown looks that were reported as applied.
+- **Darkroom Assistant and Agents (`#1144`, `#1150`, `#1151`, `#1152`)**: On Windows, fixed a cross-thread error when the assistant opens or closes, recipes that were applied twice, and wrong messages after a restore, a stop or a long request. On Windows and Mac, looks are found by their catalogue name and unknown looks are no longer reported as applied.
+- **Saved Edits on Linux (`#1152`)**: When a photo is missing while it is opened and comes back later, its saved edits are no longer replaced. A failed save is also shown during an export.
+- **Private Paths in Error Reports (`#1152`)**: Folder names with spaces and network shares are removed from error reports as a whole.
 - **Preview Messages and Retry (`#1135`, `#1146`)**: "Preview not updated" appears only when the picture failed, and its retry button also restarts a failed AI denoise on Mac and Windows. A Windows photo no longer stays at "Developing…" when AI preparation fails.
 - **Touches and Drags (`#1123`, `#1143`)**: On Android, a stroke cancelled by the system leaves nothing behind and two drags are two undo steps. On Mac, `Esc` cancels a gradient or spot heal drag.
 - **Large Mask Paintings (`#1094`, `#1100`, `#1130`)**: Photos with all `32,768` brush points can be saved, exported and opened again (settings limit `8 MiB` instead of `1 MiB`), and long strokes no longer crash the graphics driver of an Android tablet.
