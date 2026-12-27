@@ -165,6 +165,7 @@ extension EditorModel: AgentWindowRpcHandler {
             let msg = masks.detail.isEmpty ? "Mask edit refused: \(masks.reason.rawValue)" : "\(masks.reason.rawValue): \(masks.detail)"
             throw AgentRpcError(code: .invalidParams, message: msg, uiMessage: masks.uiRefusal)
         }
+        var leftOut: [String] = []
         try AgentV25ParameterMapper.applyChanges(
             masks.changes,
             to: &candidateSettings,
@@ -172,8 +173,11 @@ extension EditorModel: AgentWindowRpcHandler {
             films: currentFilms,
             mode: mode,
             units: units,
-            asShotWB: asShot, disambiguateDiffTargets: disambiguateDiffTargets
+            asShotWB: asShot, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut
         )
+        if !leftOut.isEmpty {
+            throw AgentRpcError(code: .invalidParams, message: "Unknown or unsupported value for \(leftOut.joined(separator: ", "))")
+        }
         if masks.hasChanges, let nextMasks = masks.stack {
             candidateSettings.localMaskSettings = nextMasks
         }
@@ -329,6 +333,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         var nextSettings = settings
         var nextFilmID = selectedFilmID
+        var leftOut: [String] = []
         let appliedClamped = try AgentV25ParameterMapper.applyChanges(
             maskResolution.changes,
             to: &nextSettings,
@@ -336,16 +341,16 @@ extension EditorModel: AgentWindowRpcHandler {
             films: films,
             mode: mode,
             units: units,
-            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: disambiguateDiffTargets
+            asShotWB: settings.asShotWhiteBalance,
+            disambiguateDiffTargets: disambiguateDiffTargets,
+            leftOut: &leftOut
         )
         if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
             nextSettings.localMaskSettings = nextMasks
         }
-        let finalClamped = Array(Set(appliedClamped + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
-        var appliedFieldList = Array(clampReport.sanitizedChanges.keys)
-        if !maskResolution.isRefused && maskResolution.hasChanges {
-            appliedFieldList.append("local.masks")
-        }
+        let finalClamped = Array(Set(appliedClamped + leftOut + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
+        var appliedFieldList = clampReport.sanitizedChanges.keys.filter { !leftOut.contains($0) }
+        if !maskResolution.isRefused && maskResolution.hasChanges { appliedFieldList.append("local.masks") }
         appliedFieldList.sort()
 
         // 零实际改动时不产生撤销步，也不创建接管前基线快照。
@@ -522,6 +527,8 @@ extension EditorModel: AgentWindowRpcHandler {
 
         let controller = agentController
         let modelRef = self
+        let knownFilms = films
+        let heldFilmID = selectedFilmID
         let adapter = DarkroomEnvironmentAdapter(
             isHDREditing: {
                 await MainActor.run { modelRef.settings.isHDREditing }
@@ -560,6 +567,9 @@ extension EditorModel: AgentWindowRpcHandler {
             },
             isCancelled: {
                 flag.isCancelled
+            },
+            isKnownLook: { lookVal in
+                AgentV25ParameterMapper.isLookReferenceKnown(lookVal.foundationObject, films: knownFilms, heldFilmID: heldFilmID)
             }
         )
 

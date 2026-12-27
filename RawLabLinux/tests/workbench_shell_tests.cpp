@@ -1,3 +1,4 @@
+#include "../Agent/AgentController.h"
 #include "../Bridge/DevelopController.h"
 #include "../Bridge/EditStoreBridge.h"
 #include "../Bridge/LocalTools/LocalToolsController.h"
@@ -5,6 +6,7 @@
 #include "../Bridge/Workflow/WorkflowController.h"
 #include "../Generated/Strings.g.h"
 #include "../Viewport/RawViewportItem.h"
+#include "agent/agent_rpc_client.h"
 #include "sony2fuji_c.h"
 
 #include <QDir>
@@ -31,6 +33,7 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <sys/stat.h>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
@@ -431,6 +434,283 @@ private slots:
         QVERIFY(controller->flushPendingSave());
         QCOMPARE(stored().exposureEv, 1.5f);
         QCOMPARE(stored().contrast, 0.2f);
+    }
+
+    // 打开时文件不在，后来文件回来了但用户没按“重试”：任何保存入口都不能把没读到的已保存调整盖掉，且状态栏要说明原因。
+    void missingPhotoComingBackNeverOverwritesUnreadEditsWithoutRetry() {
+        const QLocale savedLocale;
+        const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(savedLocale); });
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
+        const QString data = isolatedDataDir_->path();
+        const QString photo = QDir(data).filePath(QStringLiteral("gone-save.dng"));
+        const QString away = QDir(data).filePath(QStringLiteral("away-save.dng"));
+        const QString other = QDir(data).filePath(QStringLiteral("other-save.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), other));
+
+        const auto seedSavedEdits = [&] {
+            rawlab::EditStoreBridge store;
+            store.setDataDir(data);
+            rawlab::DarkroomState state;
+            state.params.exposureEv = 1.5f;
+            QVERIFY(store.savePhotoEdit(photo, state, false));
+        };
+        const auto stored = [&] {
+            rawlab::EditStoreBridge store;
+            store.setDataDir(data);
+            rawlab::DarkroomState state;
+            (void)store.loadPhotoEdit(photo, rawlab::CatalogRepository{}, state);
+            return state.params;
+        };
+        seedSavedEdits();
+
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        QVERIFY(controller != nullptr);
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        controller->setPreviewLongEdge(256);
+
+        const QString expectedReason = controller->trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。"));
+        QVERIFY(expectedReason != QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。"));
+        const auto shownStatus = [&] {
+            const QQuickItem* item = findVisibleItem(window->contentItem(), QStringLiteral("persistenceStatusLabel"));
+            return item == nullptr ? QString() : item->property("text").toString();
+        };
+
+        // 先在真实存在的另一张照片上准备好剪贴板和用户预设，供粘贴和预设路径使用。
+        controller->openFile(other);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        controller->setHighlights(-0.4, false);
+        QVERIFY(controller->workflow()->copyCurrentAdjustments({}));
+        QVERIFY(controller->workflow()->saveCurrentAsPreset(QStringLiteral("UnreadGuardPreset"), {}, true));
+        QCOMPARE(controller->workflow()->presetCount(), 1);
+        const QString presetId = controller->workflow()->userPresets().constFirst().toMap().value(QStringLiteral("id")).toString();
+        QVERIFY(!presetId.isEmpty());
+        QVERIFY(controller->flushPendingSave());
+
+        const auto openWhileMissingThenRestoreFile = [&] {
+            if (QFileInfo::exists(photo)) {
+                QVERIFY(QFile::rename(photo, away));
+            }
+            controller->setAutoSaveTimerEnabled(true);
+            controller->openFile(photo);
+            QTRY_VERIFY_WITH_TIMEOUT(!controller->busy() && !controller->errorMessage().isEmpty(), 15000);
+            QCOMPARE(controller->saveStatusText(), QString());
+            QVERIFY(QFile::rename(away, photo));
+        };
+
+        // 1. 滑块（自动保存计时器 + flushPendingSave）
+        openWhileMissingThenRestoreFile();
+        controller->setContrast(0.3, false);
+        QTRY_COMPARE_WITH_TIMEOUT(shownStatus(), expectedReason, 3000);
+        QVERIFY(!controller->flushPendingSave());
+        QCOMPARE(shownStatus(), expectedReason);
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().contrast, 0.0f);
+
+        // 2. 预设
+        openWhileMissingThenRestoreFile();
+        QVERIFY(controller->workflow()->applyPresetToCurrent(presetId));
+        QTRY_COMPARE_WITH_TIMEOUT(shownStatus(), expectedReason, 3000);
+        QVERIFY(!controller->flushPendingSave());
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().highlights, 0.0f);
+
+        // 3. 粘贴
+        openWhileMissingThenRestoreFile();
+        QVERIFY(controller->workflow()->pasteToCurrentPhoto());
+        QTRY_COMPARE_WITH_TIMEOUT(shownStatus(), expectedReason, 3000);
+        QVERIFY(!controller->flushPendingSave());
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().highlights, 0.0f);
+
+        // 4. 撤销（文件回来前先走两步，回来后点撤销）
+        QVERIFY(QFile::rename(photo, away));
+        controller->setAutoSaveTimerEnabled(false);
+        controller->openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->busy() && !controller->errorMessage().isEmpty(), 15000);
+        controller->setContrast(0.25, false);
+        controller->setContrast(0.5, false);
+        QVERIFY(QFile::rename(away, photo));
+        controller->setAutoSaveTimerEnabled(true);
+        controller->undo();
+        QTRY_COMPARE_WITH_TIMEOUT(shownStatus(), expectedReason, 3000);
+        QVERIFY(!controller->flushPendingSave());
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().contrast, 0.0f);
+
+        // 5. 重置全部调整（绝对不能把磁盘上未读入的记录删掉）
+        openWhileMissingThenRestoreFile();
+        controller->setAutoSaveTimerEnabled(false);
+        controller->setContrast(0.4, false);
+        controller->resetAdjustments();
+        QCOMPARE(shownStatus(), expectedReason);
+        QCOMPARE(stored().exposureEv, 1.5f);
+
+        // 6. Agent IPC apply_edits
+        QTemporaryDir ipcDir(QStringLiteral("/tmp/rl-p1-XXXXXX"));
+        QVERIFY(ipcDir.isValid());
+        openWhileMissingThenRestoreFile();
+        auto* agent = controller->agent();
+        QVERIFY(agent->startIpcServer(ipcDir.path(), QStringLiteral("win-unread")));
+        const QJsonObject rpcReply = callRpcPumpingEvents(
+            agent->endpointPath(),
+            agent->bearerToken(),
+            QStringLiteral("apply_edits"),
+            QJsonObject{
+                {QStringLiteral("session_id"), QStringLiteral("s-unread")},
+                {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.exposure"), -0.8}}},
+                {QStringLiteral("provenance"), QJsonObject{
+                    {QStringLiteral("source_kind"), QStringLiteral("agent_mcp")},
+                    {QStringLiteral("source_note"), QStringLiteral("Unread guard test")},
+                }},
+            },
+            1
+        );
+        QVERIFY(rpcReply.contains(QStringLiteral("error")));
+        QCOMPARE(shownStatus(), expectedReason);
+        QCOMPARE(stored().exposureEv, 1.5f);
+        agent->stopIpcServer();
+
+        // 7. 切换照片
+        openWhileMissingThenRestoreFile();
+        controller->setAutoSaveTimerEnabled(false);
+        controller->setContrast(0.35, false);
+        controller->openFile(other);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().contrast, 0.0f);
+
+        // 画面恢复后提示和“重试”仍在；重试读回原来的调整，之后的修改正常保存。
+        openWhileMissingThenRestoreFile();
+        controller->setContrast(0.3, false);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(shownStatus(), expectedReason, 3000);
+        QQuickItem* retry = nullptr;
+        QTRY_VERIFY((retry = findVisibleItem(window->contentItem(), QStringLiteral("canvasErrorRetryButton"))) != nullptr);
+        const QQuickItem* reason = findVisibleItem(window->contentItem(), QStringLiteral("canvasErrorText"));
+        QVERIFY(reason != nullptr);
+        QCOMPARE(reason->property("text").toString(), expectedReason);
+        QVERIFY(QMetaObject::invokeMethod(retry, "click"));
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        QVERIFY(controller->errorMessage().isEmpty());
+        QCOMPARE(controller->exposureEv(), 1.5);
+        QCOMPARE(controller->contrast(), 0.0);
+        controller->setHighlights(-0.2, false);
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().highlights, -0.2f);
+        seedSavedEdits();
+
+        // 8. 关闭窗口（控制器析构时冲刷未保存修改）
+        QVERIFY(QFile::rename(photo, away));
+        {
+            rawlab::DevelopController closingCtrl;
+            closingCtrl.setDataDir(data);
+            closingCtrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+            closingCtrl.setPreviewLongEdge(256);
+            closingCtrl.setAutoSaveTimerEnabled(false);
+            closingCtrl.openFile(photo);
+            QTRY_VERIFY_WITH_TIMEOUT(!closingCtrl.busy() && !closingCtrl.errorMessage().isEmpty(), 15000);
+            QVERIFY(QFile::rename(away, photo));
+            closingCtrl.setContrast(0.45, false);
+        }
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().contrast, 0.0f);
+    }
+
+    // 导出进行中和导出完成后：普通“已保存”不能盖住导出状态，但保存失败必须优先显示。
+    void failedSaveWinsOverExportingAndExportCompleteWhileOrdinarySaveDoesNot() {
+        const QLocale savedLocale;
+        const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(savedLocale); });
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
+        const QString data = isolatedDataDir_->path();
+        const QString photo = QDir(data).filePath(QStringLiteral("export-save.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        QVERIFY(controller != nullptr);
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        controller->setPreviewLongEdge(256);
+        controller->setAutoSaveTimerEnabled(false);
+
+        const auto shownStatus = [&] {
+            const QQuickItem* item = findVisibleItem(window->contentItem(), QStringLiteral("persistenceStatusLabel"));
+            return item == nullptr ? QString() : item->property("text").toString();
+        };
+        const QString expectedSaved = controller->trKey(QStringLiteral("已保存"));
+        const QString expectedExporting = controller->trKey(QStringLiteral("正在导出…"));
+        const QString expectedExportDone = controller->trKey(QStringLiteral("导出完成"));
+
+        controller->openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        controller->setExposureEv(0.3, false);
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+        QCOMPARE(shownStatus(), expectedSaved);
+
+        for (int i = 0; i < 3; ++i) {
+            controller->startExport(QDir(data).filePath(QStringLiteral("exp-%1.tif").arg(i)),
+                                    1, 0, 92, 0, 0, 0, false, false);
+        }
+        QVERIFY(controller->exporting());
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+        QTRY_COMPARE(shownStatus(), expectedExporting);
+
+        const QString editsDir = QDir(data).filePath(QStringLiteral("Edits"));
+        const auto restorePerms = qScopeGuard([&] {
+            ::chmod(editsDir.toUtf8().constData(), 0700);
+            for (const QString& entry : QDir(editsDir).entryList(QDir::Files | QDir::Hidden)) {
+                ::chmod(QDir(editsDir).filePath(entry).toUtf8().constData(), 0600);
+            }
+        });
+        for (const QString& entry : QDir(editsDir).entryList(QDir::Files | QDir::Hidden)) {
+            ::chmod(QDir(editsDir).filePath(entry).toUtf8().constData(), 0400);
+        }
+        QCOMPARE(::chmod(editsDir.toUtf8().constData(), 0500), 0);
+
+        controller->setContrast(0.25, false);
+        QVERIFY(!controller->flushPendingSave());
+        const QString failedSaveText = controller->saveStatusText();
+        QVERIFY(!failedSaveText.isEmpty());
+        QVERIFY(failedSaveText != expectedSaved);
+
+        // 保存失败必须压过“正在导出…”与“导出完成”。
+        QVERIFY(controller->exporting());
+        QCOMPARE(shownStatus(), failedSaveText);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->exporting(), 20000);
+        QVERIFY(controller->exportStatusMessage().startsWith(expectedExportDone));
+        QCOMPARE(shownStatus(), failedSaveText);
+
+        // 恢复可写并保存成功后，再进行导出时，普通“已保存”不能压过“正在导出…”或“导出完成”。
+        QCOMPARE(::chmod(editsDir.toUtf8().constData(), 0700), 0);
+        for (const QString& entry : QDir(editsDir).entryList(QDir::Files | QDir::Hidden)) {
+            ::chmod(QDir(editsDir).filePath(entry).toUtf8().constData(), 0600);
+        }
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+
+        controller->startExport(QDir(data).filePath(QStringLiteral("exp-ok.jpg")),
+                                0, 0, 90, 0, 256, 0, false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->exporting(), 15000);
+        QCOMPARE(controller->saveStatusText(), expectedSaved);
+        QVERIFY(shownStatus().startsWith(expectedExportDone));
     }
 
     void qmlWorkbenchTopologyPhotoOpenAndResponsiveCollapse() {

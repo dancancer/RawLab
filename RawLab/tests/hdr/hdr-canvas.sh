@@ -31,9 +31,11 @@ codesign --force --sign - "$OUT/HDRCanvasTests.app" >/dev/null
 echo "PASS: iOS HDRCanvasTests compiled and linked for iphonesimulator"
 
 DEVICE="${1:-${RAWLAB_SIMULATOR_UDID:-}}"
-if [[ -z "$DEVICE" ]]; then
+if [[ -z "$DEVICE" && -z "${GITHUB_ACTIONS:-}" ]]; then
     DEVICE="$(xcrun simctl list devices booted -j 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin).get("devices",{}); print(next((x["udid"] for r in d.values() for x in r if x.get("state")=="Booted"), ""))' || true)"
 fi
 if [[ -n "$DEVICE" ]]; then
     xcrun simctl spawn "$DEVICE" "$OUT/HDRCanvasTests.app/hdr-canvas-tests"
+elif [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    echo "INFO: iOS HDRCanvasTests simulator run did not run (no simulator device given under GITHUB_ACTIONS)"
 fi

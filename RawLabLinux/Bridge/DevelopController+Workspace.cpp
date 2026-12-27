@@ -316,6 +316,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
     state_.params.x3fInput = isX3fPhoto_;
     lastCommittedState_ = state_;
     hasPendingExternalState_ = false;
+    if (QFileInfo(currentPath_).isFile()) editsRead_ = true;
     if (externalReloadBannerVisible_) {
         externalReloadBannerVisible_ = false;
         externalReloadMessage_.clear();
@@ -329,6 +330,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
 
     if (notifySynced) {
         saveStatusText_ = trKey(QStringLiteral("已同步外部编辑"));
+        saveError_ = false;
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();
             emit exportStateChanged();
