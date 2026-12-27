@@ -258,6 +258,7 @@ public partial class MainWindow
     internal void KeepManualDraftOnExternalUpdateForTests() => KeepManualDraftOnExternalUpdate();
     internal void HandleExternalPresetsFileChangeForTests() => HandleExternalPresetsFileChange();
     internal void HandleExternalEditsFileChangeForTests() => HandleExternalEditsFileChange();
+    internal void StopExternalStoreWatcherForTests() => documentController.StopExternalStoreWatcher();
     internal EditedPhotoPreviews? PhotoPreviewsForTests() => PhotoPreviews();
     internal bool CanRemoveDownloadedAIModelForTests => CanRemoveDownloadedAIModel;
     internal ScopesPreferenceStore ScopesPreferenceStoreInstance { get => workspaceController.ScopesPreferenceStore; set => workspaceController.ScopesPreferenceStore = value; }

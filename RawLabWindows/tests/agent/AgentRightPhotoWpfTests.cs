@@ -539,32 +539,28 @@ public sealed class AgentRightPhotoWpfTests
     [Trait("Suite", "editor-shell")]
     public void WhatAnotherProcessSavedBeforeTheEditIsNotLost() => Run(editor =>
     {
+        editor.Window.StopExternalStoreWatcherForTests();
         editor.UserSets(Stack(Layer("a"), Layer("b")));
         editor.Read();
         editor.Controller.AutoTakeoverDecisionForTesting = null;
         editor.WhenAsked(prompt =>
         {
             editor.SaveInOtherProcess(Stack(Layer("a", 65), Layer("b")));
+            var waited = Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => waited.ElapsedMilliseconds >= 100);
             Editor.Allow(prompt);
         });
         const string fadeB = """[{"id":"b","amount":40}]""";
         const string fadeA = """[{"id":"a","amount":5}]""";
         var reply = editor.Edit(fadeB, exposure: 0.1);
-        if (reply.TryGetProperty("error", out _)) // 文件监视先一步接过来时会直接成功
-        {
-            Assert.Equal("busy", Reason(reply));
-            Assert.Equal(Loc.Text(NotApplied), editor.Status);
-            Assert.Equal(65, editor.Amount("a"));
-            // 什么都没写成，刚开始的接管也放开；同意过的会话再来时不用再问，但要重新读。
-            Assert.False(editor.Window.IsAgentTakeoverLocked);
-            Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA)));
-            editor.Read();
-            Assert.Equal("ok", MaskReason(editor.Edit(fadeB, exposure: 0.1)));
-        }
-        else
-        {
-            Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA)));
-        }
+        Assert.Equal("busy", Reason(reply));
+        Assert.Equal(Loc.Text(NotApplied), editor.Status);
+        Assert.Equal(65, editor.Amount("a"));
+        // 什么都没写成，刚开始的接管也放开；同意过的会话再来时不用再问，但要重新读。
+        Assert.False(editor.Window.IsAgentTakeoverLocked);
+        Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA)));
+        editor.Read();
+        Assert.Equal("ok", MaskReason(editor.Edit(fadeB, exposure: 0.1)));
         Assert.Equal([65, 40], editor.Stored(editor.A)!.Settings.LocalMasks!.Layers.Select(l => l.Amount));
         Assert.Equal([65, 40], editor.Masks.Layers.Select(l => l.Amount));
 
@@ -573,6 +569,22 @@ public sealed class AgentRightPhotoWpfTests
         editor.Release();
         editor.Window.RestoreBeforeAgentEdit();
         Assert.Equal([65, 100], editor.Masks.Layers.Select(l => l.Amount));
+
+        // 文件监视先一步接过来时，不经 busy 直接合并到外部保存的版本上，外部改过的图层仍受保护。
+        editor.Read();
+        editor.WhenAsked(prompt =>
+        {
+            editor.SaveInOtherProcess(Stack(Layer("a", 55), Layer("b")));
+            editor.Window.HandleExternalEditsFileChangeForTests();
+            Editor.Allow(prompt);
+        });
+        Assert.Equal("ok", MaskReason(editor.Edit(fadeB, exposure: 0.1, session: "reloaded")));
+        Assert.Equal("changed_since_read", MaskReason(editor.Edit(fadeA, session: "reloaded")));
+        Assert.Equal([55, 40], editor.Stored(editor.A)!.Settings.LocalMasks!.Layers.Select(l => l.Amount));
+        Assert.Equal([55, 40], editor.Masks.Layers.Select(l => l.Amount));
+        editor.Release("reloaded");
+        editor.Window.RestoreBeforeAgentEdit();
+        Assert.Equal([55, 100], editor.Masks.Layers.Select(l => l.Amount));
     });
 
     [StaFact]
