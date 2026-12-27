@@ -155,7 +155,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
             : !PhotoInput.IsNormalX3f(file, settings) && PhotoInput.IsRaw(file)) &&
         RenderEngine.AIAvailable && RenderEngine.AIHardwareAvailable &&
         HasAIModel(appPaths) && !aiModelManager.State.IsBusy &&
-        RenderEngine.GetAIDevices().IsAvailable(aiPreference.DeviceID) &&
+        RenderEngine.AIDeviceAvailableProvider(aiPreference.DeviceID) &&
         !exporting && !transformActive && !closing;
 
     internal bool IsAIResultReady(

@@ -242,6 +242,17 @@ public partial class MainWindow
 
     private void ReconcileAI() => workspaceController.ReconcileAI(AiExecutionHost);
     private void RequestAI(bool explicitRequest) => workspaceController.RequestAI(explicitRequest, AiExecutionHost);
+    private void RetryPreview()
+    {
+        previewController.LookAvailability.Invalidate();
+        if (documentController.Settings.ActiveAIDenoise &&
+            workspaceController.AiJob.State.Status is AIDenoiseStatus.Failed or AIDenoiseStatus.Cancelled)
+        {
+            RequestAI(true);
+            return;
+        }
+        Schedule();
+    }
     private void AIResultUnavailable() => workspaceController.AIResultUnavailable(AiExecutionHost);
     private bool HandleAIFailure(Exception error) => workspaceController.HandleAIFailure(error, AiExecutionHost);
 

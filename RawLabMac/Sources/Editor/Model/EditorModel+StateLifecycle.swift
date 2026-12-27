@@ -597,6 +597,15 @@ extension EditorModel {
     /// 界面收起提示前仍可能点到按钮，不能让它顶掉正在进行的显影。
     func retryPreview() {
         guard showsPreviewNotUpdated else { return }
+        if settings.activeAIDenoise {
+            switch aiState {
+            case .failed, .cancelled:
+                if canStartAI { requestAIDenoise() }
+                return
+            default:
+                break
+            }
+        }
         schedule()
     }
     private var canChangePhotoSettings: Bool {

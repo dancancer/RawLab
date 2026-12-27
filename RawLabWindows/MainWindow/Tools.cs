@@ -1565,11 +1565,7 @@ public partial class MainWindow
         RefreshCaptureSharpeningReportDisplay();
     }
 
-    private void RetryClicked(object sender, RoutedEventArgs e)
-    {
-        previewController.LookAvailability.Invalidate();
-        Schedule();
-    }
+    private void RetryClicked(object sender, RoutedEventArgs e) => RetryPreview();
 
     private void Report(Exception error)
     {

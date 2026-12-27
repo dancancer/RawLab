@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using RawLab.Windows;
@@ -113,6 +116,109 @@ public sealed class PreviewNoticeWpfTests
             var canvasNotice = pictureShown ? (UIElement)window.CanvasErrorBanner : window.CanvasStatusRetry;
             Assert.Equal(Visibility.Visible, canvasNotice.Visibility);
         });
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void CanvasNoticeRetryUsesTheSamePathAsTheAIPanelRetry()
+    {
+        using var release = new ManualResetEventSlim(true);
+        var started = 0;
+        var failPreparation = false;
+        var job = new AIDenoiseJob((_, _, progress) =>
+        {
+            Interlocked.Increment(ref started);
+            release.Wait(TimeSpan.FromSeconds(30));
+            progress.Token.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref failPreparation)) throw new InvalidOperationException("Fixture: model failed");
+        });
+        RunWindow(job, (window, root, _) =>
+        {
+            var savedAiAvail = RenderEngine.AIAvailableProvider;
+            var savedAiDev = RenderEngine.AIDeviceAvailableProvider;
+            RenderEngine.AIAvailableProvider = () => true;
+            RenderEngine.AIDeviceAvailableProvider = _ => true;
+            try
+            {
+                InstallSyntheticAIModel(window);
+                var failRender = false;
+                window.RenderPreviewHook = (_, _, _, _, _, _, _) =>
+                {
+                    if (Volatile.Read(ref failRender)) throw new AIDenoiseException("Fixture: GPU lost");
+                    return Frame();
+                };
+                var photo = Path.Combine(root, "ai-retry.dng");
+                File.Copy(TestInputs.AiWindowRaw(), photo);
+                var identity = OriginalIdentity.Read(photo);
+                new EditStore(window.Paths.EditsDirectory).SaveState(
+                    identity, new SavedEdit(identity, new Adjustments { AIDenoiseEnabled = true }.Capture(), null));
+
+                window.OpenFile(photo);
+                WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+                Assert.Equal(1, started);
+
+                Volatile.Write(ref failRender, true);
+                window.ScheduleForTests();
+                WpfTestHost.PumpUntil(() => window.CanvasErrorBanner.Visibility == Visibility.Visible && !window.SchedulerBusy);
+                Assert.Equal(AIDenoiseStatus.Failed, job.State.Status);
+                window.SelectToolForTests(EditorAdjustmentTool.Denoise);
+                window.RefreshControlsForTests();
+                Assert.True(((Button)window.DenoiseEditor.FindName("AIRetry")).IsEnabled);
+
+                Volatile.Write(ref failRender, false);
+                release.Reset();
+                var bannerRetry = WpfTestHost.Descendants<Button>(window.CanvasErrorBanner).Single();
+                WpfTestHost.Click(bannerRetry);
+                var waitStart = System.Diagnostics.Stopwatch.StartNew();
+                WpfTestHost.PumpUntil(() => (started == 2 && job.State.IsRunning) || waitStart.ElapsedMilliseconds > 1500);
+                Assert.Equal(2, started);
+                Assert.True(job.State.IsRunning);
+                Assert.Equal(Visibility.Collapsed, window.CanvasErrorBanner.Visibility);
+
+                release.Set();
+                WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+                Assert.Equal(AIDenoiseStatus.Ready, job.State.Status);
+                Assert.Equal(Visibility.Collapsed, window.CanvasErrorBanner.Visibility);
+            }
+            finally
+            {
+                RenderEngine.AIAvailableProvider = savedAiAvail;
+                RenderEngine.AIDeviceAvailableProvider = savedAiDev;
+            }
+        });
+    }
+
+    private static void InstallSyntheticAIModel(MainWindow window)
+    {
+        var manifestBytes = Encoding.UTF8.GetBytes("{\"version\":1}");
+        var manifestSha = Convert.ToHexString(SHA256.HashData(manifestBytes)).ToLowerInvariant();
+        var descriptor = new AIModelPackageDescriptor(
+            SchemaVersion: 1,
+            Platform: "windows-x64",
+            Url: "https://example.invalid/test.tar.gz",
+            ArchiveName: "test.tar.gz",
+            ArchiveSha256: new string('a', 64),
+            ArchiveBytes: 64,
+            ManifestSha256: manifestSha,
+            UnpackedBytes: (ulong)manifestBytes.Length,
+            Entries: [new AIModelArchiveEntry("manifest.json", AIModelArchiveEntryKind.File, (ulong)manifestBytes.Length, manifestSha)]);
+        var installedDir = Path.Combine(window.Paths.DualDnModelDirectory, manifestSha);
+        Directory.CreateDirectory(installedDir);
+        File.WriteAllBytes(Path.Combine(installedDir, "manifest.json"), manifestBytes);
+        var store = new AIModelPackageStore(window.Paths.DualDnModelDirectory, descriptor, allowLoopbackHttp: false);
+        var manager = new AIModelPackageManager(
+            store,
+            isRuntimeSupported: () => true,
+            isHardwareAvailable: () => true,
+            overrideProvider: () => installedDir,
+            dispatch: action =>
+            {
+                if (window.Dispatcher.HasShutdownStarted) return;
+                if (window.Dispatcher.CheckAccess()) action();
+                else window.Dispatcher.BeginInvoke(action);
+            });
+        window.SetAIModelManagerForTests(manager);
     }
 
     [StaFact]
