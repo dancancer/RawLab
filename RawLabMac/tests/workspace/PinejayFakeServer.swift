@@ -17,6 +17,7 @@ final class FakePinejay: @unchecked Sendable {
         var seq: Int
         var state: Any
         var unknown: Any
+        var summary: Any = NSNull()
         var cleared: Bool
     }
     struct Render: Equatable {
@@ -113,9 +114,9 @@ final class FakePinejay: @unchecked Sendable {
 }
 
 extension FakePinejay.Storage {
-    mutating func saveEdit(_ fp: String, state: Any, unknown: Any, cleared: Bool) {
+    mutating func saveEdit(_ fp: String, state: Any, unknown: Any, cleared: Bool, summary: Any = NSNull()) {
         seq += 1
-        edits[fp] = .init(version: (edits[fp]?.version ?? 0) + 1, seq: seq, state: state, unknown: unknown, cleared: cleared)
+        edits[fp] = .init(version: (edits[fp]?.version ?? 0) + 1, seq: seq, state: state, unknown: unknown, summary: summary, cleared: cleared)
     }
 
     private func record(_ fp: String) -> [String: Any] {
@@ -124,7 +125,8 @@ extension FakePinejay.Storage {
         return [
             "epoch": "ep-fake", "fingerprint": fp, "files": files, "version": edit?.version ?? 0, "seq": edit?.seq ?? 0,
             "cleared": edit?.cleared ?? false, "state": edit.map { $0.cleared ? NSNull() : $0.state } ?? NSNull(),
-            "unknown_slices": edit.map { $0.cleared ? NSNull() : $0.unknown } ?? NSNull(), "summary": NSNull(),
+            "unknown_slices": edit.map { $0.cleared ? NSNull() : $0.unknown } ?? NSNull(),
+            "summary": edit.map { $0.cleared ? NSNull() : $0.summary } ?? NSNull(),
             "updated_at": ISO8601DateFormatter().string(from: Date()), "snapshots": 0
         ]
     }
@@ -232,7 +234,7 @@ extension FakePinejay.Storage {
             guard expected == edits[parts[1]]?.version ?? 0 else {
                 return try fail(409, "conflict", "版本不对", ["reason": "version_mismatch", "epoch": "ep-fake", "current": record(parts[1])])
             }
-            saveEdit(parts[1], state: object["state"] ?? NSNull(), unknown: object["unknown_slices"] ?? NSNull(), cleared: method == "DELETE")
+            saveEdit(parts[1], state: object["state"] ?? NSNull(), unknown: object["unknown_slices"] ?? NSNull(), cleared: method == "DELETE", summary: object["summary"] ?? NSNull())
             return try reply(record(parts[1]))
         case ("PUT", "edits", 3) where parts[2] == "render":
             let render = FakePinejay.Render(fingerprint: parts[1], version: Int(query["version"] ?? "") ?? -1, full: query["full"] == "true")

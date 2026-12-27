@@ -56,6 +56,10 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+AlbumExport.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayBurstZoom.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayAutoRecipe.swift" \
+    "$ROOT/RawLabMac/Sources/Library/MacPhotoSelectionState.swift" \
+    "$ROOT/RawLabMac/Sources/Library/WorkspaceSelectionBar.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayMultiSelect.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+MultiSelect.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySidebarView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayFolderTreeView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayPhotoGridView.swift" \
@@ -82,6 +86,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/tests/workspace/PinejayBurstZoomTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayReferenceTests.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayAlbumExportTests.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PinejayMultiSelectTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 # 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对
