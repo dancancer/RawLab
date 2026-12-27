@@ -12,6 +12,37 @@ struct PinejaySelectionView: View {
     var body: some View {
         let _ = localizationLocale
         VStack(spacing: 0) {
+            if let exportTarget = pinejay.currentExportableTarget {
+                HStack(spacing: 10) {
+                    Text(exportTarget.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let total = pinejay.totalPhotos, !pinejay.loadingPhotos {
+                        Text(L10n.format("%@ 张", String(total)))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        pinejay.openCurrentTargetExport()
+                    } label: {
+                        Label(L10n.text("导出成片…"), systemImage: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!pinejay.connection.isConnected)
+                    .help(pinejay.connection.isConnected
+                          ? L10n.text("导出成片…")
+                          : L10n.text("未连接松鸦，请先连接后再导出。"))
+                    .accessibilityIdentifier("pinejay.selection.exportAlbum")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(nsColor: .windowBackgroundColor))
+                Divider()
+            }
             if !pinejay.connection.isConnected {
                 VStack(spacing: 10) {
                     Image(systemName: "photo.on.rectangle.angled")

@@ -179,6 +179,7 @@ struct EditorView: View {
             model.markAgentWindowActive(); pinejay.handleAppDidBecomeActive()
         }
         .modifier(AgentModalsViewModifier(controller: model.agentController))
+        .modifier(PinejayAlbumExportHostModifier(pinejay: pinejay))
         .modifier(CompletedEditPreviewObserver(model: model, previews: photoPreviews))
         .modifier(BurstZoomEditorObserver(pinejay: pinejay, model: model, isZoomed: isCanvasZoomed, onOrientationMismatch: { fit() }))
         .onChange(of: model.sourceRevision) { _, _ in

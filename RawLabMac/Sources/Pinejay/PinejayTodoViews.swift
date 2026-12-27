@@ -8,27 +8,50 @@ struct PinejayTodoRow: View {
 
     var body: some View {
         let active = pinejay.category == .todo
-        Button {
-            pinejay.selectCategory(.todo)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "checklist")
-                    .foregroundStyle(active ? Color.yellow : Color.secondary)
-                Text(PinejayBrowseCategory.todo.title)
-                Spacer(minLength: 0)
-                Text("\(album.photos)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        let targetID = "album:\(album.id)"
+        HStack(spacing: 4) {
+            Button {
+                pinejay.selectCategory(.todo)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checklist")
+                        .foregroundStyle(active ? Color.yellow : Color.secondary)
+                    Text(PinejayBrowseCategory.todo.title)
+                    Spacer(minLength: 0)
+                    if pinejay.albumExport.sidebarProgressText(for: targetID) == nil {
+                        Text("\(album.photos)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                .contentShape(Rectangle())
             }
-            .font(.system(size: 12, weight: active ? .semibold : .regular))
-            .padding(.horizontal, 8)
-            .frame(height: 27)
-            .background(active ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            if let progressText = pinejay.albumExport.sidebarProgressText(for: targetID) {
+                let isPaused: Bool = {
+                    if case .pausedAuthRequired = pinejay.albumExport.phase { return true }
+                    return false
+                }()
+                PinejayAlbumExportSidebarBadge(
+                    progressText: progressText,
+                    fraction: pinejay.albumExport.progressFraction,
+                    isPaused: isPaused,
+                    onTap: { pinejay.albumExport.reopenSheet() }
+                )
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .frame(height: 27)
+        .background(active ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
+        .contextMenu {
+            Button(L10n.text("导出成片…")) {
+                pinejay.openAlbumExport(for: album, isTodo: true)
+            }
+            .disabled(!pinejay.connection.isConnected)
+        }
         .accessibilityIdentifier("pinejay.todo")
     }
 }

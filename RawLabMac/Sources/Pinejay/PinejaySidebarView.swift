@@ -539,25 +539,49 @@ extension PinejaySidebarView {
                 } else {
                     ForEach(pinejay.albums) { album in
                         let active = pinejay.activeAlbum?.id == album.id
-                        Button {
-                            Task { await pinejay.openAlbum(album) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "rectangle.stack")
-                                    .foregroundStyle(active ? Color.yellow : Color.secondary)
-                                Text(album.title).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 0)
-                                Text("\(album.photos)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                        let targetID = "album:\(album.id)"
+                        HStack(spacing: 4) {
+                            Button {
+                                Task { await pinejay.openAlbum(album) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: album.isAuto ? "sparkles.rectangle.stack" : "rectangle.stack")
+                                        .foregroundStyle(active ? Color.yellow : Color.secondary)
+                                    Text(album.title).lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 0)
+                                    if pinejay.albumExport.sidebarProgressText(for: targetID) == nil {
+                                        Text("\(album.photos)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                .contentShape(Rectangle())
                             }
-                            .font(.system(size: 12, weight: active ? .semibold : .regular))
-                            .padding(.horizontal, 8)
-                            .frame(height: 27)
-                            .background(active ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            if let progressText = pinejay.albumExport.sidebarProgressText(for: targetID) {
+                                let isPaused: Bool = {
+                                    if case .pausedAuthRequired = pinejay.albumExport.phase { return true }
+                                    return false
+                                }()
+                                PinejayAlbumExportSidebarBadge(
+                                    progressText: progressText,
+                                    fraction: pinejay.albumExport.progressFraction,
+                                    isPaused: isPaused,
+                                    onTap: { pinejay.albumExport.reopenSheet() }
+                                )
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .frame(height: 27)
+                        .background(active ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                        .contextMenu {
+                            Button(L10n.text("导出成片…")) {
+                                pinejay.openAlbumExport(for: album)
+                            }
+                            .disabled(!pinejay.connection.isConnected)
+                        }
+                        .accessibilityIdentifier("pinejay.album.\(album.id)")
                     }
                 }
             }
@@ -575,30 +599,54 @@ extension PinejaySidebarView {
                 } else {
                     ForEach(pinejay.trips) { trip in
                         let active = pinejay.activeTrip?.id == trip.id
-                        Button {
-                            Task { await pinejay.openTrip(trip) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "airplane")
-                                    .foregroundStyle(active ? Color.yellow : Color.secondary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(trip.title).lineLimit(1).truncationMode(.middle)
-                                    Text("\(trip.from) – \(trip.to)")
-                                        .font(.system(size: 10).monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                        let targetID = "trip:\(trip.from)..\(trip.to)"
+                        HStack(spacing: 4) {
+                            Button {
+                                Task { await pinejay.openTrip(trip) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "airplane")
+                                        .foregroundStyle(active ? Color.yellow : Color.secondary)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(trip.title).lineLimit(1).truncationMode(.middle)
+                                        Text("\(trip.from) – \(trip.to)")
+                                            .font(.system(size: 10).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if pinejay.albumExport.sidebarProgressText(for: targetID) == nil {
+                                        Text("\(trip.photos)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
-                                Spacer(minLength: 0)
-                                Text("\(trip.photos)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                .contentShape(Rectangle())
                             }
-                            .font(.system(size: 12, weight: active ? .semibold : .regular))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(active ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            if let progressText = pinejay.albumExport.sidebarProgressText(for: targetID) {
+                                let isPaused: Bool = {
+                                    if case .pausedAuthRequired = pinejay.albumExport.phase { return true }
+                                    return false
+                                }()
+                                PinejayAlbumExportSidebarBadge(
+                                    progressText: progressText,
+                                    fraction: pinejay.albumExport.progressFraction,
+                                    isPaused: isPaused,
+                                    onTap: { pinejay.albumExport.reopenSheet() }
+                                )
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(active ? Color.yellow.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                        .contextMenu {
+                            Button(L10n.text("导出成片…")) {
+                                pinejay.openAlbumExport(for: trip)
+                            }
+                            .disabled(!pinejay.connection.isConnected)
+                        }
+                        .accessibilityIdentifier("pinejay.trip.\(trip.id)")
                     }
                 }
             }
@@ -618,6 +666,26 @@ extension PinejaySidebarView {
                 Text(L10n.format("%@ 张", String(total)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+            if pinejay.currentExportableTarget != nil {
+                Button {
+                    pinejay.openCurrentTargetExport()
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label(L10n.text("导出成片…"), systemImage: "square.and.arrow.up")
+                            .font(.system(size: 11))
+                            .fixedSize()
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 11))
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(!pinejay.connection.isConnected)
+                .help(pinejay.connection.isConnected
+                      ? L10n.text("导出成片…")
+                      : L10n.text("未连接松鸦，请先连接后再导出。"))
+                .accessibilityLabel(L10n.text("导出成片…"))
+                .accessibilityIdentifier("pinejay.grid.exportAlbum")
             }
         }
         .padding(.horizontal, 10)
