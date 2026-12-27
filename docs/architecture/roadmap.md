@@ -14,11 +14,11 @@
 flowchart LR
     V172["v0.15.0 – v0.17.2 已发布\nGPU全驻留 · Mask Stack v1 · FrontEndV4\nDCP输入 · 广色域/16-bit TIFF · 快照 · 对焦点/XMP · AI降噪v2"]
     V184["v0.18.0 – v0.18.4 已发布\nAnalog O1+A0–A6 & 负片扫描 · 暗房助手/IPC\nCapture Sharpening v2 · 200MP/显存规划 · 10-bit HIF"]
-    V190["v0.19.0 进行中 · AI 蒙版与深度感知\n光栅蒙版/选主体(Vision+BiRefNet)已合入底座\nSAM 2.1 + Oklab内联上采样 + 478点五官 + DA2/DA3深度"]
+    V190["v0.19.0 功能已并仓，待发布 · AI 蒙版\n选择主体(Vision+BiRefNet) · 选择物体(SAM 2.1)\n图像蒙版绘制/羽化 · Linux 测试版首发"]
     V200["v0.20.0 人像暗房与光学救片\n三频段 OkLab 磨皮 + 白盒 OkLCh 肤色流形\n末尾融合液化 + 2.5 层散景 + NAFNet-TLC 去抖"]
     V100["v1.0.0 旗舰收官\n导出流式 PLKSR 2x 超分 + HDR 齐平\nv5 算子择优 + 多相机定量校准"]
     V172 --> V184 --> V190 --> V200 --> V100
-    LNX["并行轨道 · Linux 桌面端\nPhases 0–3 已并仓（未公开发布）\nQt 6.11 + EGL/Vulkan AI + AppImage"]
+    LNX["并行轨道 · Linux 桌面端\n测试版随 v0.19.0 首次公开发布\nQt 6.11 + EGL/Vulkan AI + AppImage"]
     ANA["并行轨道 · Analog\nO1/A0–A6 已并仓\n深度联动物理散景与扫描仪模拟评估"]
     V184 -.-> LNX
     V184 -.-> ANA
@@ -29,10 +29,10 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **`v0.15.0`–`v0.17.2`** | **已发布** | [#776](https://github.com/dancancer/RawLab/issues/776)–[#783](https://github.com/dancancer/RawLab/issues/783) | 全驻留 GPU + SQLite WAL + `RFB1` TLV；`Mask Stack v1` + `Spot Heal v1`；`FrontEndV4`（AAHD+VNG、捕获锐化、场景端 `OkLCh_LMSReg` 色域压缩）、DCP 输入配置、广色域 & `16-bit` TIFF、命名快照与样片对照、RAW 对焦点 Phase 1、XMP 只读导入 Phase 1、`rawlab-ai-denoise-v2` |
 | **`v0.18.0`–`v0.18.4`** | **已发布** | [#784](https://github.com/dancancer/RawLab/issues/784) | RawLab Analog（`O1` + `A0`–`A6`、`20` 胶片全量程高光单调性守卫 `#1029` / `10` 相纸 / `22` 柔光 / 物理负片扫描 `edit-json-v26` 与 `8` 快捷模式）；Sigma 全系 X3F 扩展线性高光余量（`#1030`）；原生智能暗房助手 v1（BYOK + 本地 VLM、`B→S→H` 技能配置 `#1031`）与 `agent-ipc-v1` 窗口接管；专业示波器与 4 锚点曲线联动；导出隐私开关与 JPEG 质量/体积估算；`200 MP` 上限与分层 GPU 显存预算规划；8 层 DAG 与 `R-GOV-1` / `R-ROT` / `R-PERF` 门禁；`v0.18.1`–`v0.18.4` 交付 **Capture Sharpening v2**（`#1056`、`edit-json-v27`、常量显存 GPU 分条流式 `#1063`）、10-bit SDR HIF/HEIF 与渐进式 RAW 打开/相邻暖预取（`#1057`）及 AI 降噪/解码取消稳定性修复（`#1077`/`#1082`/`#1085`） |
-| **`v0.19.0`** | **进行中** | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 **`Mask Stack v2` 与 2D 深度感知底座**：**已并仓**光栅/图像蒙版底座（`edit-json-v28`、压缩存储、羽化与画笔涂抹/擦除 `#1083`/`#1088`/`#1100`/`#1104`–`#1107`）、macOS/iOS `0 MB` Apple `Vision` 一键选主体（`#1083`/`#1094`）及 Android `ONNX Runtime 1.31.1 + Dawn WebGPU` `BiRefNet_lite` 一键选主体（`#1097`/`#1106`）；**后续规划**：Windows/Linux 选主体前端接入、`catalog.json` v2 按许可分包与多输出图/`GPU + ANE` 泛化、`SAM 2.1 Tiny/Small`（`Apache-2.0`）交互分割及按需评估训练集条款零歧义的 `MODNet`/`BEN2` 替代项、**`Oklab` 三通道 $3\times 3$ 协方差导向滤波系数场**内联上采样至 `200 MP`、`YuNet`（`MIT`）+ **`478` 点**人脸关键点（含 `10` 点虹膜/角膜缘，静态 `NCHW`）、第 6 种点算子等高线曝光观察层 + `f32` 浮点微纹理观察模式、`Depth Anything V2 Small` + **`Depth Anything 3`**（`Apache-2.0`）全格式 `16-bit` `Depth Range` 蒙版，以及全量 AI 产物未裁切正向源图 `[0, 1]²` 空间锚定与派生缓存 |
+| **`v0.19.0`** | **功能已并仓，待发布** | [#785](https://github.com/dancancer/RawLab/issues/785) | **已并仓**：五个平台的「选择主体」（苹果用系统 `Vision`，其余用 `BiRefNet_lite`；`#1083`/`#1094`/`#1106`/`#1114`/`#1122`）与「选择物体」（`SAM 2.1 small`；`#1119`/`#1123`/`#1127`–`#1129`/`#1142`）、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`）、只传改动的 Agent 蒙版编辑（`#1131`/`#1136`）、多笔画快速涂抹（`#1130`），以及 Linux 测试版首次公开发布。**移到后续版本**（版本号待定）：天空、背景、植物、建筑、人脸五官和深度蒙版 |
 | **`v0.20.0`** | 规划中 | 待建 Issue | **人像暗房精修、末尾融合液化、语义暗房助手与场景线性光学救片**：`Mask Stack` `Intersect` 紧致包围盒裁剪 + **三频段 `OkLab` 解耦保边磨皮算子**（降采样快速导向中频瑕疵场 + 全尺寸 `r <= 5 px` 毛孔微纹理保留 + 亮度引导 `(a, b)` 色斑匀肤）；**`< 48 B/layer` 白盒 `OkLCh` 局部点色彩与人脸中位数自适应通透肤色算子**（替代局部 3D LUT）及人像智能蒙版配方生成器；**融合进末尾 `photo_geometry` 的单次重采样人脸 2D UV 液化**（MediaPipe 3D 标准人脸 PnP 姿态合成 + 紧支撑 Wendland $\phi_{3,2}$ RBF + 每脸 `64×64` `FP32` SSBO + $\det(J) \ge 0.25$ 雅可比防折叠 + $2\times 2$ 极值钳位 Catmull-Rom）；语义分区 `B→S→H` 遥测与 VLM 暗房助手联动 + CLI/MCP 批处理；桌面硬件 GPU **双射 HDR 有理压缩 `NAFNet-TLC`（`MIT` / `RealBlur-R`）快门微抖动修复**（含散景保护与 Capture Sharpening 互斥联锁）；**Stage 5.5 无界场景线性 2.5 层抗溢色物理散景**（4 级焦平面锚定回退链 + 视差地平线阻尼去雾联动） |
 | **`v1.0.0`** | 规划中 | [#786](https://github.com/dancancer/RawLab/issues/786) | **旗舰收官**：**Stage 9 导出流式分块（+ 1:1 放大镜试看）** 硬件 GPU 专用判别式 AI `2×` 超分（FP16 安全纯卷积 `PLKSR` `MIT` / `SPAN` `Apache-2.0`，基于 `Lanczos3 2×` 仅预测高频残差保证 `ΔE = 0.00`，严禁 GAN 感知损失与扩散重绘）；HDR 管线齐平（目标色域映射 `#821` + `Mask Stack` + `v0.14` 色彩/光学算子 + 统一 HDR Clarity/Dehaze）；择优落地经 200% 对比胜出的 `ProcessingVersion v5` 白盒算子（`2048 px` 代理流式 Fast LLF / 3D 双边网格、Haze-Lines 场景线性解耦去雾等）；多品牌相机同场景定量 `ΔE` 校准门禁 |
-| **并行轨道 · Linux 桌面端** | 开发中（未公开发布） | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：Phases 0–3 核心与桌面功能（无头 EGL GLES 3.1、工作区/预设/局部蒙版/几何/色彩管理/DMA-BUF/Agent IPC/USB 联机/Vulkan 硬件 GPU AI 降噪/HDR 转 SDR 解码/AppImage 打包与合规声明）均已合入 `development`；尚无公开下载包，后续推进选主体与公开发布门禁 |
+| **并行轨道 · Linux 桌面端** | 测试版随 `v0.19.0` 首发 | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：核心与桌面功能、「选择主体」「选择物体」、AppImage 打包、第三方源码包与发布手册均已合入 `development`；实体显卡上的窗口、AMD/Intel 显卡、双显卡电脑与真实相机尚未实测，与其他桌面端的功能差距见 [用户手册](../guides/user-manual.zh-CN.md) |
 | **并行轨道 · Analog** | O1/A0–A6 已并仓 | — | `lutools/src/analog/`（`GPL-3.0-only`）、[tools/film-data/](../../tools/film-data/README.md) 自行数字化、`Shared/AnalogAssets/` 洁净资产、A2 逐层空间光扩散、A3 负片扫描（`v26`）与 A4 颗粒物理锚点均已合入；后续与 `v0.20.0` 协同评估 Stage 5.5 深度联动场景线性 2.5 层弥散圆（CoC）物理散景，并按需评估扫描仪/扫描软件风格模拟 |
 
 ---
@@ -55,10 +55,10 @@ flowchart LR
   - `lutools/src/analog/` 静态并入核心并清除历史授权校验（[test_analog_open_source.py](../../scripts/ci/test_analog_open_source.py)）；`tools/film-data/` 完成 23 份厂商手册数字化、`Shared/AnalogAssets/`（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`）通过 [test_a6_license_audit.py](../../scripts/ci/test_a6_license_audit.py) 全量溯源与零商标审计；`A2` 逐层空间 GPU/CPU 光扩散、`A3` 物理负片扫描（`edit-json-v26` 与 `8` 快捷模式）、`A4` 颗粒锚点、20 款胶片全量程高光单调性守卫（`#1029`）、Sigma 全系 X3F 扩展线性高光余量（`#1030`）；
   - `#784` 原生智能暗房助手 v1 与 `B→S→H` 技能配置（`#1031`）、`agent-ipc-v1` 窗口接管、专业示波器、导出隐私开关、`200 MP` 分层显存预算规划与 8 层 DAG 治理门禁；
   - `v0.18.1`–`v0.18.4` 交付 **Capture Sharpening v2**（`#1056`、`edit-json-v27`、EXIF 光圈/像元间距 PSF 与径向角部增强、Highway SIMD + Metal/D3D11/GLES 3.1 常量显存分条流式 `#1063`）、10-bit SDR HIF/HEIF 解码、渐进式冷打开与相邻样片暖缓存 LRU 预取（`#1057`），以及 AI 降噪与 RAW 切图取消稳定性修复（`#1077`/`#1082`/`#1085`）。
-- **已合入 `development` 的 `v0.19.0` 早期底座与 Linux 桌面端**：
-  - 光栅/图像蒙版底座（`edit-json-v28`、羽化与画笔涂抹/擦除 `#1083`/`#1088`/`#1100`/`#1104`–`#1107`）、macOS/iOS Apple `Vision` 一键选主体（`#1083`/`#1094`）、Android `ONNX Runtime 1.31.1 + Dawn WebGPU` `BiRefNet_lite` 选主体引擎与 UI（`#1097`/`#1106`）；
+- **已合入 `development`、待随 `v0.19.0` 发布**：
+  - 五个平台的「选择主体」与「选择物体」、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`），详见 [v0.19.0.md](../releases/v0.19/v0.19.0.md)；
   - `lutools` / CLI / MCP 自动曝光与白平衡（`auto_adjust`）与无头暗房后端；
-  - `RawLabLinux/` Phases 0–3 全量功能与 AppImage 打包管线（开发中，尚未公开发布）。
+  - `RawLabLinux/` 桌面端与 AppImage 打包（以测试版首次公开发布）。
 
 ---
 
@@ -75,12 +75,12 @@ flowchart LR
   - **RAW 对焦点 Phase 2**：扩展多点合焦框、追焦框与人脸/眼控识别框解码，并为 `v0.19`/`v0.20` 人像对焦与物理散景 4 级焦平面锚定链提供增强元数据输入。
   - **Adobe XMP Phase 2**：交付导出非调色标准元数据透传（`dc:*` / `xmpRights:*` / `photoshop:*`）与只读选片星级/色标（`xmp:Rating` / `xmp:Label`）读取；坚持不回写 `.xmp` sidecar。
   - **HDR 局部编辑与 HDR 目标色域映射（`#821`）**：在独立 HDR 契约版本中对齐目标色域映射与 `Mask Stack`。
-- **`v0.19.0` AI 语义、五官与三维景深蒙版底座（`Mask Stack v2`，进行中，[#785](https://github.com/dancancer/RawLab/issues/785)）**：
-  - **AI 运行时泛化、`catalog.json` v2 拆包与移动端/Linux 引导**：Android 选主体已落地 `GPL-3.0-only` 洁净的 **ONNX Runtime 1.31.1（`MIT`）+ Dawn WebGPU（`BSD-3-Clause`）** 硬件后端（`#1097`），Linux 桌面端已落地 Vulkan 硬件 GPU 专用后端（`#1074`/`#1095`），继续**明确禁用已废弃的 Android 15 `NNAPI` 与破坏 `GPL-3.0-only` 的闭源 `Google ML Kit`**；后续将 [catalog.json](../../Shared/ai-models/catalog.json) 升级为按能力与许可解耦的模块化分包（将 `Ansel` `GPL-3.0` + `NAFNet` `MIT` 与非商用 `DualDn` `CC BY-NC 4.0` 分离，解放开源合规分发），泛化 `CoreMLGraph` / `OnnxGraph` 支持多输入/多输出与非正方形张量，并在 Apple 端对掩码/深度/关键点先验放开 `MLComputeUnitsAll`（`GPU + ANE`），同步补齐 iOS `CoreMLGraph` 复用。
+- **AI 语义、五官与三维景深蒙版底座（`Mask Stack v2`，[#785](https://github.com/dancancer/RawLab/issues/785)）**：`v0.19.0` 只交付图像蒙版、「选择主体」和「选择物体」；下列分包、`Oklab` 上采样、五官与深度内容移到后续版本，尚未实现。
+  - **AI 运行时泛化、`catalog.json` v2 拆包与移动端/Linux 引导**：Android 选主体与选物体已落地 `GPL-3.0-only` 洁净的 **ONNX Runtime 1.31.1（`MIT`）+ Dawn WebGPU（`BSD-3-Clause`）** 硬件后端（`#1097`/`#1129`），Linux 桌面端已落地 Vulkan 硬件 GPU 专用后端（`#1074`/`#1095`），继续**明确禁用已废弃的 Android 15 `NNAPI` 与破坏 `GPL-3.0-only` 的闭源 `Google ML Kit`**；后续将 [catalog.json](../../Shared/ai-models/catalog.json) 升级为按能力与许可解耦的模块化分包（将 `Ansel` `GPL-3.0` + `NAFNet` `MIT` 与非商用 `DualDn` `CC BY-NC 4.0` 分离，解放开源合规分发），泛化 `CoreMLGraph` / `OnnxGraph` 支持多输入/多输出与非正方形张量，并在 Apple 端对掩码/深度/关键点先验放开 `MLComputeUnitsAll`（`GPU + ANE`），同步补齐 iOS `CoreMLGraph` 复用。
   - **交互式分割、OS 原生快路径与 `Oklab` 三通道内联上采样**：
     - macOS 14+ / iOS 18+ 已合入 **`0 MB` 原生 Apple `Vision`（`VNGenerateForegroundInstanceMaskRequest` / `VNGeneratePersonSegmentationRequest`）** 一键选主体快路径（`#1083`/`#1094`，受 GPLv3 System Libraries 例外保护）；
-    - 非 Apple 端一键选主体已在 Android 合入 **`BiRefNet_lite`（`MIT`）** 引擎与 UI（`#1097`/`#1106`，由 [export.py](../../lutools/tools/subject_mask/export.py) 将 `DeformableConv2d` 重写为按行分批采样的纯标准 GPU 算子，上游 `DIS5K` 数据集条款事实记录于 [licensing.md](../reference/licensing.md)），后续推进 Windows / Linux 客户端接入，并按需评估训练集条款零歧义的前景/发丝替代方案 **`MODNet`（`Apache-2.0`）** 与 **`BEN2`（`MIT`）**（继续排除非商用 `RMBG-1.4/2.0`）；
-    - 交互式点/框分割规划采用 **`SAM 2.1 Tiny / Small`（`Apache-2.0`）**（导出时将复数 2D RoPE 改写为实数 `sin/cos`、插值改写为 `bilinear` 并剥离视频 `MemoryAttention`，规避受限协议 `SAM 3`），拆分单图缓存 Image Encoder 与 `< 15 ms` Mask Decoder；
+    - 非 Apple 端一键选主体已在 Android、Linux 与 Windows 合入 **`BiRefNet_lite`（`MIT`）** 引擎与 UI（`#1097`/`#1106`/`#1114`/`#1122`，由 [export.py](../../lutools/tools/subject_mask/export.py) 将 `DeformableConv2d` 重写为按行分批采样的纯标准 GPU 算子，上游 `DIS5K` 数据集条款事实记录于 [licensing.md](../reference/licensing.md)），后续按需评估训练集条款零歧义的前景/发丝替代方案 **`MODNet`（`Apache-2.0`）** 与 **`BEN2`（`MIT`）**（继续排除非商用 `RMBG-1.4/2.0`）；
+    - 交互式点/框分割已在五个平台合入 **`SAM 2.1 small`（`Apache-2.0`）**（`#1119`，导出见 [export.py](../../lutools/tools/object_mask/export.py)，规避受限协议 `SAM 3`），每张照片只运行一次图像编码器，之后每次点击只运行蒙版解码器；
     - **零 `200 MP` 显存膨胀边缘精修**：摒弃在等亮度色差边界（如金发配绿叶、暗发配蓝影）失效的单通道亮度导向滤波；改为在 `1536–2048 px` 正向源图上用 **`Oklab` 三通道 $3\times 3$ 协方差彩色快速导向滤波** 求解紧凑线性系数场 `(a_L, a_a, a_b, b)`（`RGBA16F` 约 `16–24 MB`），在 `T0/T1/T2` 分条 `lmEvalComponentWeight` 中逐像素内联点乘全分辨率 `200 MP` `Oklab` 像素求值（零全尺寸掩码缓冲分配）。
   - **开源人脸感知底座（`478` 点）与双层检视观察模式**：
     - 集成轻量人脸检测 **`YuNet`（`MIT`）** 与 **`MediaPipe Face Landmarker` 完整 `478` 点拓扑（`Apache-2.0`，含 `468..477` 共 `10` 点虹膜/角膜缘关键点**，以静态 `NCHW` 纯卷积图导出至 `.mlmodelc` / `.onnx` 避免引入 TFLite 运行时，严禁非商用 `InsightFace` 与 `WFLW` 权重），精确切分面部皮肤凸包（扣除眼/眉/鼻孔/唇）、巩膜与虹膜分离区、嘴唇内外缘、牙齿开口区、双颊与下颌线；
@@ -99,11 +99,11 @@ flowchart LR
     - 采用 MediaPipe `Apache-2.0` 3D 标准人脸 PnP 刚体姿态拟合 + 表面法线可见度衰减在 **3D 标准空间合成侧脸与歪头安全的目标位移**，在每张脸独立包围盒内求解 **紧支撑 Wendland $\phi_{3,2}$ ($C^2$) RBF**（带 $C^2$ 零边界窗与多人合照 Partition-of-Unity 融合，脸外严格 `0` 位移、绝不掰弯背景直线）；
     - 摒弃会造成 `8 px` 量化阶梯与合照眼部欠采样的全图 `128×128` `RG16F` 硬件纹理，改为上传 **每脸独立 `64 × 64` `FP32` SSBO 位移块（最多 16 脸 `<= 512 KB`）**，经缩放平方微步烘焙强制满足**雅可比防折叠守卫 $\det(J) \ge 0.25$**，多端以显式 `fp32` 软件插值 + **$2\times 2$ 极值钳位防振铃 Catmull-Rom** 达成 `<= 2 DN` 一致性，并以 4 步阻尼牛顿法为 `SessionReadSnapshot`（探针、蒙版画笔、污点修复、对焦点）提供 `< 0.002 px` 双向精确逆映射。
   - **语义感知暗房助手协同与 CLI / MCP 人像批处理**：
-    - 将 `v0.19.0` 人脸/天空蒙版接入 [agent_scopes.cpp](../../lutools/src/domain/recipe/agent_scopes.cpp)，在 `lutools` 内自动生成分区 `B→S→H` 遥测（消除未钉选探针时依赖全局 `orange_hsl >= 2%` 误判落日/木纹为肤色的缺陷），并在 [agent-policy-v1.json](../../Shared/specs/agent-policy-v1.json) 统一单源 `B→S→H` 技能配置；
+    - 将后续版本的人脸/天空蒙版接入 [agent_scopes.cpp](../../lutools/src/domain/recipe/agent_scopes.cpp)，在 `lutools` 内自动生成分区 `B→S→H` 遥测（消除未钉选探针时依赖全局 `orange_hsl >= 2%` 误判落日/木纹为肤色的缺陷），并在 [agent-policy-v1.json](../../Shared/specs/agent-policy-v1.json) 统一单源 `B→S→H` 技能配置；
     - 扩展 `v0.18.0` 桌面 VLM 暗房助手与 `agent-ipc-v1`，允许 VLM 直接调用确定性白盒人像配方宏与语义局部意图并按分区示波器零落盘校验；在 `sony2fuji` CLI 与 `rawlab_mcp` 暴露整夹动态人脸推理 → 生成 Edit JSON → 冻结批处理导出入口。
   - **桌面端双射 HDR 有理压缩快门微抖动修复（`NAFNet-TLC`）**：
     - **移除 `FFTformer`**（复数 `rfft2`/`DFT` 无法通过 Core ML `MLComputePlan` 与 DirectML 零 CPU 回退门禁）；标准化采用纯空间卷积 **`NAFNet-TLC`（`MIT`，以 Megvii ECCV 2022 局部池化 `TLC` 替换全局 `SCA` 消除分块棋盘缝，配 `64 px` 余弦羽化重叠）**；
-    - **规避现有 `scene_rgb_adapter` 在 `L >= 1.0` 将权重归零的鬼影陷阱**，采用可逆有理色调映射 $T(L') = (L'/(L'+\tau))^\gamma$ 双向包裹在 **`RealBlur-R`（`CC BY 4.0` 真实线性抖动）** 与散景负样本上微调的权重，使 `+4~+5 EV` 点光源拖影在不溢出 FP16 的前提下真正收敛；叠加基于 `v0.19.0` 深度图与合焦平面的**合焦置信掩码** 100% 保护浅景深焦外散景光斑，并与 Capture Sharpening v2（`capture_sharpening` / 旧版 `raw_detail`）互斥联锁。
+    - **规避现有 `scene_rgb_adapter` 在 `L >= 1.0` 将权重归零的鬼影陷阱**，采用可逆有理色调映射 $T(L') = (L'/(L'+\tau))^\gamma$ 双向包裹在 **`RealBlur-R`（`CC BY 4.0` 真实线性抖动）** 与散景负样本上微调的权重，使 `+4~+5 EV` 点光源拖影在不溢出 FP16 的前提下真正收敛；叠加基于后续版本深度图与合焦平面的**合焦置信掩码** 100% 保护浅景深焦外散景光斑，并与 Capture Sharpening v2（`capture_sharpening` / 旧版 `raw_detail`）互斥联锁。
   - **Stage 5.5 无界场景线性 2.5 层抗溢色物理散景（Physical Lens Bokeh）**：
     - 严格置于 **Stage 5 降噪之后、Stage 6 `BasicToneV3` 高光压缩之前**的无界场景线性正向源图空间，保留 `> 1.0` 原始点光源动态范围以形成真实物理光斑；
     - 利用 `Depth Anything` 仿射视差差值 $|\tilde{d} - \tilde{d}_f|$ 代数消去未知偏移 $b$ 计算有符号 CoC，在复用 `RawLab Analog` 架构的 `<= 2048 px`（导出 `<= 3072 px`）金字塔上实现 **2.5 层抗遮挡 Scatter-as-Gather 合成（`Dr.Bokeh` / Jimenez 配方：`Far` 远景层 + 原生 `200 MP` 全分辨率合焦层 + 预乘 `Near` 半透明近景遮挡层）**，彻底消除单层 Gather 前景溢色与硬边剪纸感；

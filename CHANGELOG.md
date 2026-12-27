@@ -3,6 +3,32 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.19.0]
+
+### Added
+
+- **Select Subject (`#1083`, `#1094`, `#1097`, `#1106`, `#1114`, `#1122`, `#1148`)**: One click in the **Local Masks** panel puts a mask on the main subject, on Mac, iPhone, iPad, Windows, Android and the Linux beta. Apple devices use Apple Vision without a download. The other platforms download a model of about `82 MB` on first use. It runs on hardware only, never on the CPU.
+- **Select Object (`#1110`, `#1119`, `#1123`, `#1125`, `#1127`–`#1129`, `#1138`, `#1141`, `#1142`, `#1149`)**: Draw a box around any object or click it, correct the selection with more clicks, and get a mask layer in one undo step. It is on the same platforms, downloads a model of `73`–`85 MB` on first use, and needs Apple Silicon and macOS 14.4 or newer on a Mac.
+- **Image Masks With Painting and Feather (`#1083`, `#1088`, `#1094`, `#1100`, `#1110`, `#1114`, `#1122`)**: Selections are stored in the edit as compressed 8-bit masks (`edit-json-v28`), can be painted, erased and feathered, and look the same on devices without AI. RawLab `0.18.5` and older refuse edits that contain one.
+- **Linux Beta (`#1037`, `#1050`, `#1051`, `#1053`–`#1055`, `#1059`, `#1060`, `#1064`, `#1065`, `#1067`–`#1070`, `#1073`–`#1076`, `#1079`, `#1091`–`#1093`, `#1095`, `#1096`, `#1098`, `#1099`, `#1101`–`#1103`, `#1111`, `#1112`, `#1114`, `#1128`, `#1132`, `#1145`)**: First public Linux build, an AppImage for x86_64 with glibc `2.39` or newer, with local masks, film simulation, batch export, AI denoise and camera import. Some functions of the other desktop apps are missing.
+- **Automatic Starting Point on the Command Line (`#1080`)**: `sony2fuji --auto-adjust` suggests exposure, white balance and tone for a photo with a reason for each value, without changing the photo or its edits. Python scripts can call `run_headless_darkroom` in `rawlab_mcp` to run the Darkroom Assistant on one photo without a window; masks, curves, color grading, geometry and HDR are left out.
+
+### Changed
+
+- **Painting Masks With Many Strokes (`#1130`)**: Finished strokes are kept on the CPU, Metal, D3D11 and GLES instead of being calculated again. With `480` strokes on a `33 MP` RAW, the next picture takes `4.4 ms` instead of `23 ms` on a Mac and `45 ms` instead of `230 ms` on an Android tablet.
+- **Mask Controls and Canvas (`#1088`, `#1094`, `#1100`, `#1104`, `#1138`)**: On Mac, iPhone, iPad and Android, the eye only shows or hides the mask area and layers have a check mark. Mask edits that cannot change the photo no longer develop it again. On Mac, Windows and Linux, the middle mouse button moves a zoomed photo.
+- **Agent and Assistant Edits (`#1126`, `#1131`, `#1136`)**: A mask edit is a list of changes, so what it does not name stays, and deleting must be said. `replace` keeps masks, spot healing, geometry, lens correction, AI denoise and output settings. Edits go only to the photo they were made for and never overwrite masks that the user changed in the meantime.
+- **Licence Texts and Sources (`#1096`, `#1111`, `#1116`, `#1117`)**: The source archive again contains the pinned dependency sources, except the Adobe DNG SDK, for which it gives the address. The Windows and iOS packages contain licence texts that were missing.
+
+### Fixed
+
+- **Sony HEIF Photos on Android (`#1121`)**: 10-bit, 4:2:2 and other SDR HEIF photos that Android cannot decode now open.
+- **Windows File and Folder Names (`#1133`, `#1139`)**: Photos whose path held characters outside the system code page failed to develop. Opening, photo information, JPEG and PNG export and `--takeover` now work with such names.
+- **Darkroom Assistant on Windows (`#1144`, `#1150`)**: Fixed a cross-thread error when the assistant opens or closes, looks that were not found by their catalogue name, recipes that were applied twice, and unknown looks that were reported as applied.
+- **Preview Messages and Retry (`#1135`, `#1146`)**: "Preview not updated" appears only when the picture failed, and its retry button also restarts a failed AI denoise on Mac and Windows. A Windows photo no longer stays at "Developing…" when AI preparation fails.
+- **Touches and Drags (`#1123`, `#1143`)**: On Android, a stroke cancelled by the system leaves nothing behind and two drags are two undo steps. On Mac, `Esc` cancels a gradient or spot heal drag.
+- **Large Mask Paintings (`#1094`, `#1100`, `#1130`)**: Photos with all `32,768` brush points can be saved, exported and opened again (settings limit `8 MiB` instead of `1 MiB`), and long strokes no longer crash the graphics driver of an Android tablet.
+
 ## [0.18.5]
 
 ### Fixed

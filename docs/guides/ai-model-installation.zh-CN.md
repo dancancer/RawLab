@@ -9,6 +9,7 @@ RawLab 桌面正式发布包（Apple Silicon macOS 与 Windows x64）仅内置�
 > **支持范围与许可提醒**：
 > - 仅支持 **Apple Silicon (arm64) Mac（macOS 14.4+，Core ML GPU）** 与 **Windows x64（支持 DirectML 的 D3D12 硬件显卡）**；无 CPU 神经网络回退。Intel Mac、iOS 与 Android 不含 AI 降噪功能。
 > - **Linux 测试版**（从 0.19.0 开始发布）需要装有 Vulkan 驱动的硬件显卡。模型在应用里安装，不用下面的脚本，见[第五部分](#五linux-测试版)。
+> - **选择主体** 和 **选择物体** 用的是另外的模型，在应用里下载，不用下面的脚本，见[第六部分](#六选择主体与选择物体的模型)。
 > - RawLab 会对模型包和所有文件执行严格的 **SHA-256 校验**，仅接受与当前版本 `ai-model-catalog.json` 匹配的官方模型包，不支持自行替换第三方权重。
 > - 模型沿用各自上游许可：**Ansel（GPL-3.0）**、**NAFNet（MIT）**、**DualDn（CC BY-NC 4.0，仅限非商业用途）**，详见 [许可与归属](../reference/licensing.md)。
 
@@ -271,3 +272,23 @@ Linux 测试版从 0.19.0 开始发布。下载的文件可以运行 AI 降噪�
 ```bash
 VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
 ```
+
+---
+
+## 六、选择主体与选择物体的模型
+
+这两项功能从 0.19.0 开始提供，用法见 [用户操作手册 8.2](user-manual.zh-CN.md#82-选择主体与选择物体自动生成蒙版)。模型不在安装包里，第一次使用时在蒙版面板里下载，每个只需下载一次。
+
+| 功能 | 平台 | 模型 | 下载大小 | 安装后占用 |
+| --- | --- | --- | --- | --- |
+| **选择主体** | Mac、iPhone、iPad | 系统自带的 Vision，不用下载 | — | — |
+| **选择主体** | Windows、Linux 测试版、Android（仅 ARM64） | BiRefNet lite，分三档，每档单独下载 | 每档约 82 MB | 每档约 93–103 MB |
+| **选择物体** | Apple 芯片 Mac（macOS 14.4+）、iPhone、iPad | SAM 2.1 small（Core ML） | 约 85 MB | 约 92 MB |
+| **选择物体** | Windows、Linux 测试版、Android（仅 ARM64） | SAM 2.1 small（ONNX） | 约 73 MB | 约 80 MB |
+
+- **边缘**：选择物体在 Apple 平台上用 Vision 细化边缘。在 Windows、Linux 和 Android 上，如果已经下载过选择主体的模型，就用它来细化边缘；没有时由选择物体的模型自己细化，不会另外要求下载。
+- **下载中断**：再点一次下载，会从中断的地方继续。文件校验不通过时会自动删除，需要重新下载。iPhone、iPad 和 Android 在可能按流量计费的网络上会先提示。
+- **不能离线安装**：第二部分的脚本、网盘里的压缩包和 Linux 的 **导入模型包…** 只用于 AI 降噪。这些模型只能在应用里从 GitHub 下载。
+- **显卡**：只用硬件加速运行，不会改用处理器。Windows 和 Linux 使用你为 AI 降噪选的那块显卡；Linux 电脑有两块显卡时，要按[第五部分](#五linux-测试版)指定一块。
+- **删除**：Mac 和 Windows 在 **设置 → 性能与 AI**，iPhone 和 iPad 在 **设置**，Android 在 **设置 → 存储与缓存**，Linux 在 **查看 → AI 降噪模型管理…**。删除后，已经做好的蒙版仍然有效。
+- **许可**：BiRefNet lite 使用 MIT 许可，SAM 2.1 使用 Apache 2.0 许可，详见 [许可与归属](../reference/licensing.md#subject-selection-model-and-runtime)。
