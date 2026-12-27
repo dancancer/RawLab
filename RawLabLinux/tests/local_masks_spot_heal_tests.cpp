@@ -2488,6 +2488,10 @@ void LocalMasksSpotHealTests::testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerD
     QVERIFY(!ctrl.renderIndicatorVisible());
 
     ctrl.setComparingBefore(false);
+    // 打开时文件不在，保存过的调整还没读到：先重试，之后的修改才会保存。
+    QVERIFY(drainWorker(ctrl));
+    ctrl.retryPreview();
+    QVERIFY(waitForSettledPhoto(ctrl));
     ctrl.setExposureEv(0.4, false);
     // 带着已保存的编辑重新打开，原图就需要单独渲染。
     ctrl.openFile(photo);

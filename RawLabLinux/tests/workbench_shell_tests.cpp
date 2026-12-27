@@ -588,6 +588,27 @@ private slots:
         QCOMPARE(stored().exposureEv, 1.5f);
         QCOMPARE(stored().contrast, 0.0f);
 
+        // 画面恢复后提示和“重试”仍在；重试读回原来的调整，之后的修改正常保存。
+        openWhileMissingThenRestoreFile();
+        controller->setContrast(0.3, false);
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(shownStatus(), expectedReason, 3000);
+        QQuickItem* retry = nullptr;
+        QTRY_VERIFY((retry = findVisibleItem(window->contentItem(), QStringLiteral("canvasErrorRetryButton"))) != nullptr);
+        const QQuickItem* reason = findVisibleItem(window->contentItem(), QStringLiteral("canvasErrorText"));
+        QVERIFY(reason != nullptr);
+        QCOMPARE(reason->property("text").toString(), expectedReason);
+        QVERIFY(QMetaObject::invokeMethod(retry, "click"));
+        QTRY_VERIFY_WITH_TIMEOUT(controller->settledEpoch() > 0u && !controller->busy(), 15000);
+        QVERIFY(controller->errorMessage().isEmpty());
+        QCOMPARE(controller->exposureEv(), 1.5);
+        QCOMPARE(controller->contrast(), 0.0);
+        controller->setHighlights(-0.2, false);
+        QVERIFY(controller->flushPendingSave());
+        QCOMPARE(stored().exposureEv, 1.5f);
+        QCOMPARE(stored().highlights, -0.2f);
+        seedSavedEdits();
+
         // 8. 关闭窗口（控制器析构时冲刷未保存修改）
         QVERIFY(QFile::rename(photo, away));
         {

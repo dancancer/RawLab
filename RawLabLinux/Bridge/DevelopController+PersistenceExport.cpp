@@ -766,7 +766,10 @@ void DevelopController::updateRenderIndicator(bool atOnce) {
     emit renderIndicatorChanged();
 }
 
-void DevelopController::setErrorMessage(const QString& message) {
+void DevelopController::setErrorMessage(const QString& text) {
+    // 画面恢复了，但保存过的调整还没读到：提示和“重试”要留着，否则之后的修改一直存不上。
+    const QString message = text.isEmpty() && !editsRead_
+        ? trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。")) : text;
     if (message == errorMessage_) return;
     errorMessage_ = message;
     emit errorMessageChanged();
@@ -778,7 +781,7 @@ void DevelopController::retryPreview() {
         if (ai_->canRetry()) ai_->retry();
         return;
     }
-    if (settledEpoch_ == 0u) {
+    if (settledEpoch_ == 0u || !editsRead_) {
         if (!editsRead_) dirtySave_ = false;  // 打开时文件不在：盲目改的不能盖掉还没读到的保存内容
         return openFile(currentPath_);
     }

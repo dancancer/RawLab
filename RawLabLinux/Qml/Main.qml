@@ -746,7 +746,9 @@ Window {
                                     id: errorText
                                     objectName: "canvasErrorText"
                                     Layout.fillWidth: true
-                                    text: developController.frameEpoch > 0 ? developController.trKey("预览未更新") : developController.trKey("操作失败")
+                                    readonly property string unreadEdits: developController.trKey("无法读取已保存的调整，原有记录未被覆盖。")
+                                    text: developController.errorMessage === unreadEdits ? unreadEdits
+                                        : developController.frameEpoch > 0 ? developController.trKey("预览未更新") : developController.trKey("操作失败")
                                     color: "#eeeef2"
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
