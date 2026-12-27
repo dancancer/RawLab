@@ -65,6 +65,8 @@ internal static class ExifToolSession
         start.ArgumentList.Add(ScriptName);
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
         start.Environment["LC_ALL"] = "C";
+        start.Environment.Remove("PERL5OPT");
+        start.Environment.Remove("PERL5LIB");
         return start;
     }
 
