@@ -57,7 +57,7 @@ public sealed partial class EditStore
         {
             using var storeHandle = OpenNativeHandle();
             var current = ReadNativeState(storeHandle, identity);
-            return EnsurePreAgentBaselineSnapshotLocked(storeHandle, identity, current.Edit, fallbackEdit, options);
+            return EnsurePreAgentBaselineSnapshotLocked(storeHandle, identity, current.Edit ?? fallbackEdit, fallbackEdit, options);
         }
     }
 

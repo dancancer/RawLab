@@ -225,7 +225,7 @@ public sealed partial class DarkroomAgentOrchestrator
                     workingSettings,
                     workingFilmId,
                     finalNetDiff,
-                    string.IsNullOrWhiteSpace(userGoal) ? "Darkroom Assistant" : userGoal,
+                    string.IsNullOrWhiteSpace(userGoal) ? Loc.Text("暗房助手") : userGoal,
                     cancellationToken).ConfigureAwait(false);
             }
 

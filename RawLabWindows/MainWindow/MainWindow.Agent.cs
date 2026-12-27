@@ -13,6 +13,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
     private AgentSessionController? agentController;
     private AgentIpcServer? agentIpcServer;
     private bool assistantSidebarVisible;
+    private bool assistantPreviewStopped;
+    private string? lastAssistantGoal;
     private DarkroomAgentRunResult? lastAssistantResult;
     private Guid? lastAssistantTransactionId;
     private string? lastAssistantError;
@@ -198,7 +200,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
             lastAssistantTransactionId != null,
             lastAssistantError,
             lastAssistantNotice,
-            ProposalMaskNotice());
+            ProposalMaskNotice(),
+            agentController.IsAssistantPreviewActive);
     }
 
     private IReadOnlyList<ScopeAnchorDisplayInfo> BuildCurrentScopeAnchorDisplay()
@@ -261,12 +264,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
     private void StopAgentTakeoverRequested()
     {
+        var hadPreview = agentController?.IsAssistantPreviewActive == true;
+        if (hadPreview || ActiveProposal != null) assistantPreviewStopped = true;
         agentController?.StopActiveTakeover();
-        if (agentController?.IsAssistantPreviewActive == true)
-        {
-            agentController.ClearAssistantZeroWritePreview();
-            Schedule();
-        }
+        if (hadPreview) { agentController!.ClearAssistantZeroWritePreview(); Schedule(); }
+        RefreshAgentUiState();
         SetStatus(() => Loc.Text("已停止外部/助手接管。"));
     }
 
@@ -295,6 +297,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         // 上一个方案的卡片没了，画面也不再停在它的试看上。
         var wasPreviewing = agentController.IsAssistantPreviewActive;
         ForgetAssistantProposal();
+        lastAssistantGoal = AssistantSourceNote(userGoal);
         if (wasPreviewing) Schedule();
 
         var ct = CancellationToken.None;
@@ -304,7 +307,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         try
         {
             KeepUnfinishedEdits();
-            agentController.BeginNativeAssistantSession(sessionId, "Darkroom Assistant");
+            agentController.BeginNativeAssistantSession(sessionId, Loc.Text("暗房助手"));
             ct = agentController.BeginOrGetOperationToken();
             var vlm = vlmOverride ?? new HttpAgentVlmClient();
             var adapter = new MainWindowDarkroomEnvironmentAdapter(this, sessionId);
@@ -341,6 +344,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             }
             if (result.Succeeded && result.ZeroWritePreview)
             {
+                assistantPreviewStopped = false;
                 proposalResolutionCache.Clear();
                 SyncAssistantPreviewWithSidebar();
             }
@@ -431,6 +435,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         AgentMutationOutcome res;
         try
         {
+            var assistantLabel = Loc.Text("暗房助手");
             res = ApplyAgentMutation(
                 sessionId,
                 resolved.DiffChanges,
@@ -438,7 +443,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 units: "ui",
                 confirmLargeJump: true,
                 sourceKind: AgentSessionSourceKind.Assistant,
-                sourceNote: "Darkroom Assistant Proposal",
+                sourceNote: string.IsNullOrWhiteSpace(lastAssistantGoal) ? assistantLabel : lastAssistantGoal!,
+                undoGroupLabel: assistantLabel,
                 disambiguateDiffTargets: false,
                 knownMasks: proposal.BaseMasks ?? new(),
                 isNetDiff: true);
@@ -556,13 +562,24 @@ public partial class MainWindow : IAgentWindowRpcHandler
         try
         {
             var store = documentController.Persistence.EnsureStore();
-            if (store.GetSnapshot(banner.SnapshotId) is not { } entry) return;
-            var targetEdit = entry.DecodeSavedEdit(CurrentOrReadViewSource());
-            var before = documentController.CurrentEditRecord ?? new PhotoEditState(targetEdit.Identity, null);
-            var outcome = TransferSession.ApplySnapshotOperation(before, targetEdit, entry.Name);
-            if (outcome.Saved != null) AdoptSavedEdit(outcome.Saved);
+            if (store.GetSnapshot(banner.SnapshotId) is not { } entry) { SayAgentBaselineIsGone(); return; }
+            if (agentController.IsAssistantPreviewActive)
+            {
+                assistantPreviewStopped = true;
+                agentController.ClearAssistantZeroWritePreview();
+                Schedule();
+            }
+            snapshotActionError = null;
+            if (!ApplyEditSnapshot(entry))
+            {
+                var err = snapshotActionError ?? (canvasController.Transform.Active
+                    ? AdjustmentTransferPresentation.Error(new AdjustmentTransferException(AdjustmentFailure.Draft))
+                    : Loc.Text("调整未应用"));
+                SayAgentNotice(() => err, true);
+                return;
+            }
             agentController.SetRecentAgentEditBanner(null);
-            SetStatus(() => Loc.Text("已恢复到接管前基线。"));
+            SayAgentNotice(() => Loc.Text("已恢复到接管前基线。"));
         }
         catch (Exception err)
         {
@@ -681,7 +698,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         {
             var baseName = Loc.Text("接管前基准");
             baselineSnapshot = newBaseline
-                ? store.EnsurePreAgentBaselineSnapshot(identity, new(sessionId, baseName, CurrentSnapshotRendition), expected.Edit)
+                ? store.EnsurePreAgentBaselineSnapshot(identity, new(sessionId, baseName, CurrentSnapshotRendition), expected.Edit ?? beforeEdit)
                 : new EditSnapshotEntry("memory-baseline", file, CurrentSnapshotRendition, baseName, 23, "{}", 0, 0);
         }
 

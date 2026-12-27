@@ -466,7 +466,8 @@ public sealed class DarkroomAssistantPanel : Border
         bool hasAssistantUndo,
         string? errorMessage,
         string? noticeMessage = null,
-        string? proposalMaskNotice = null)
+        string? proposalMaskNotice = null,
+        bool isPreviewActive = false)
     {
         var cfg = settingsStore.VlmConfig;
         providerBadgeText.Text = cfg.OfflineOnly || !cfg.ProviderKind.IsCloud()
@@ -528,7 +529,7 @@ public sealed class DarkroomAssistantPanel : Border
         if (showProposal && lastResult != null)
         {
             proposalTitleText.Text = lastResult.ZeroWritePreview
-                ? Loc.Text("零写入实时预览方案（尚未写入数据库）")
+                ? Loc.Text(isPreviewActive ? "零写入实时预览方案（尚未写入数据库）" : "暗房助手")
                 : Loc.Text("暗房助手方案已应用");
             proposalDiffText.Text = lastResult.NetDiff.Count == 0
                 ? Loc.Text("未产生参数变化")
@@ -549,6 +550,7 @@ public sealed class DarkroomAssistantPanel : Border
             proposalNoticeText.Visibility = proposalMaskNotice != null ? Visibility.Visible : Visibility.Collapsed;
 
             applyProposalButton.Visibility = lastResult.ZeroWritePreview ? Visibility.Visible : Visibility.Collapsed;
+            discardPreviewButton.Content = Loc.Text(isPreviewActive ? "退出试看" : "关闭");
             discardPreviewButton.Visibility = lastResult.ZeroWritePreview ? Visibility.Visible : Visibility.Collapsed;
             savePresetButton.Visibility = Visibility.Visible;
             undoButton.Visibility = !lastResult.ZeroWritePreview && hasAssistantUndo ? Visibility.Visible : Visibility.Collapsed;
