@@ -4,11 +4,45 @@ import RawLabKit
 import RawLabNative
 import RawLabNativeTypes
 import UIKit
+import os
 
 extension Sony2FujiProcessor {
-    /// 识别主体用的图，停在局部蒙版所用的坐标上。
-    func maskSpaceImage(url: URL, isRaw: Bool, settings: RawSettings, longEdge: Int,
+    /// 识别主体和物体用的图，停在局部蒙版所用的坐标上。`developed`：会话里的 RAW 就是按这套设置解码的，不用再解一次。
+    /// 内存不够时先等，等过还是不够才抛 `SubjectMaskFailure.outOfMemory`。
+    func maskSpaceImage(url: URL, isRaw: Bool, settings: RawSettings, longEdge: Int, developed: Bool,
                         cancelled: @escaping () -> Bool) throws -> CGImage {
+        // 核心按剩余内存决定解不解码。每像素 42 字节：解码到最后一步时已经用掉约 23，那一步要求剩下的 65% 还放得下 12。
+        if isRaw, !developed, let size = try? loadMetadata(from: url) {
+            makeRoom(for: Int(size.width) * Int(size.height) * 42, cancelled: cancelled)
+        }
+        do {
+            return try renderMaskSpaceImage(url: url, isRaw: isRaw, settings: settings, longEdge: longEdge, cancelled: cancelled)
+        } catch let error as ProcessorError where error.diagnosticStatus == SONY2FUJI_STATUS_OUT_OF_MEMORY {
+            // 估得不准，或以为不用解码：放掉会话，等满时间，再试最后一次。
+            makeRoom(for: .max, cancelled: cancelled)
+        }
+        do {
+            return try renderMaskSpaceImage(url: url, isRaw: isRaw, settings: settings, longEdge: longEdge, cancelled: cancelled)
+        } catch let error as ProcessorError where error.diagnosticStatus == SONY2FUJI_STATUS_OUT_OF_MEMORY {
+            throw SubjectMaskFailure.outOfMemory
+        }
+    }
+
+    /// 剩余内存不到 `bytes` 时，放掉会话里的 RAW 并等内存回来。刚释放的大块内存仍算在应用的占用里，系统过 2 到 6 秒才收回，
+    /// 所以照片刚打开时看起来少了 1 GB 多；`malloc_zone_pressure_relief` 催不动它，只能等。
+    func makeRoom(for bytes: Int, cancelled: () -> Bool) {
+        func isShort() -> Bool {
+            let free = os_proc_available_memory()
+            return free > 0 && free < bytes  // 模拟器查不到，是 0
+        }
+        guard isShort() else { return }
+        previewSession.release()
+        let deadline = DispatchTime.now() + 6
+        while isShort(), !cancelled(), DispatchTime.now() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    }
+
+    private func renderMaskSpaceImage(url: URL, isRaw: Bool, settings: RawSettings, longEdge: Int,
+                                      cancelled: @escaping () -> Bool) throws -> CGImage {
         var neutral = settings.subjectMaskInputSettings()
         // 手机端没有 AI 降噪，从别的设备带来的开关在这里关掉。
         neutral.aiDenoiseEnabled = false

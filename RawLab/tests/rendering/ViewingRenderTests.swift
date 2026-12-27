@@ -734,6 +734,7 @@ struct ViewingRenderTests {
         let rawFixture = (CommandLine.arguments.count > 2 && !CommandLine.arguments[2].isEmpty)
             ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
         try ImageMaskRenderChecks.run(out: out, raw: rawFixture)
+        try ImageMaskRenderChecks.runShortOfMemory(out: out, raw: URL(fileURLWithPath: CommandLine.arguments[4]))
         try runProgressiveRawOpenTests(raw: rawFixture, out: out)
     }
 

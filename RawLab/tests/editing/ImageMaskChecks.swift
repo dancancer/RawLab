@@ -207,7 +207,7 @@ enum ImageMaskChecks {
         struct Unknown: Error {}
         let failures: [(Error, SubjectMaskFailure)] = [
             (SubjectMaskFailure.noSubject, .noSubject), (SubjectMaskFailure.unsupportedDevice, .unsupportedDevice),
-            (SubjectMaskFailure.maskTooLarge, .maskTooLarge), (Unknown(), .failed),
+            (SubjectMaskFailure.maskTooLarge, .maskTooLarge), (SubjectMaskFailure.outOfMemory, .outOfMemory), (Unknown(), .failed),
         ]
         for (error, expected) in failures {
             start(coordinator, backend)

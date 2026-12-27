@@ -6,6 +6,7 @@ public enum SubjectMaskFailure: Error, Equatable, Sendable {
     case maskTooLarge
     case stackFull
     case outdated
+    case outOfMemory
     case failed
 
     /// 各端只有“本机不支持”的说法不同，由调用方给出。
@@ -16,6 +17,7 @@ public enum SubjectMaskFailure: Error, Equatable, Sendable {
         case .maskTooLarge: return L10n.text("主体轮廓太复杂，蒙版超出大小上限。")
         case .stackFull: return L10n.text("蒙版数据已达上限，请先删除不用的蒙版。")
         case .outdated: return L10n.text("照片设置已变化，请重新选择主体。")
+        case .outOfMemory: return L10n.text("可用内存不够。请关掉一些应用后再试。")
         case .failed: return L10n.text("选择主体失败，请重试。")
         }
     }

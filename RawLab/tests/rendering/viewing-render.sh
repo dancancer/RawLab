@@ -21,12 +21,14 @@ for p in files:
 (out/'source-receipt.json').write_text(json.dumps({'head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'sourceSHA256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},'scope':'preview view, view model and native processor; no touch input'},indent=2)+'\n')
 PY_SOURCES
 rawlab_ios_compile_metadata_bridge "$OUT/bridge.o" "$OUT/source/RawLab/RawLab/Support/RawMetadataBridge.mm"
+xcrun --sdk iphonesimulator clang -dynamiclib -target "$TARGET" -isysroot "$SDK" -install_name @rpath/libfreememory.dylib \
+  "$ROOT/RawLab/tests/rendering/free-memory.c" -o "$APP/Frameworks/libfreememory.dylib"
 rawlab_ios_core_shared_sources SOURCES "$OUT/source/RawLab/RawLab/Core" "$OUT/source/RawLab/RawLab/UI/Preview" "$OUT/source/Shared"
 rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all
-rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -module-cache-path "$OUT/module-cache" -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" -Xcc -I"$ROOT/lutools/include" "${SOURCES[@]}" "$OUT/source/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" "$OUT/source/RawLab/tests/rendering/ViewingRenderTests.swift" "$OUT/source/RawLab/tests/rendering/ImageMaskRenderChecks.swift" "$OUT/source/RawLab/tests/rendering/ObjectSelectTouchChecks.swift" "$OUT/bridge.o" -F "$APP/Frameworks" -framework sony2fuji -lc++ -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$APP/viewing-render"
+rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -module-cache-path "$OUT/module-cache" -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" -Xcc -I"$ROOT/lutools/include" "${SOURCES[@]}" "$OUT/source/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" "$OUT/source/RawLab/tests/rendering/ViewingRenderTests.swift" "$OUT/source/RawLab/tests/rendering/ImageMaskRenderChecks.swift" "$OUT/source/RawLab/tests/rendering/ObjectSelectTouchChecks.swift" "$OUT/bridge.o" -F "$APP/Frameworks" -framework sony2fuji -L "$APP/Frameworks" -lfreememory -lc++ -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$APP/viewing-render"
 codesign --force --deep --sign - "$APP" >/dev/null
 STATUS=0
-xcrun simctl spawn "$DEVICE" "$APP/viewing-render" "$OUT" "${RAWLAB_TEST_RAW:-}" "${RAWLAB_TEST_HDR:-}" || STATUS=$?
+xcrun simctl spawn "$DEVICE" "$APP/viewing-render" "$OUT" "${RAWLAB_TEST_RAW:-}" "${RAWLAB_TEST_HDR:-}" "$ROOT/lutools/tests/fixtures/bayer-demosaic.dng" || STATUS=$?
 python3 - "$OUT" "$DEVICE" "$STATUS" <<'PY_RECEIPT'
 import pathlib,json,hashlib,sys
 out=pathlib.Path(sys.argv[1]);app=out/'ViewingRenderTests.app'
