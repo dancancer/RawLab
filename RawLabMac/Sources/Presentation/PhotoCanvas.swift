@@ -451,14 +451,14 @@ struct PhotoCanvas: View {
                     Button(action: comparisonAction) {
                         Text(comparisonActionTitle)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(comparisonActionDisabled ? Color.secondary : Color.yellow)
+                            .foregroundStyle(comparisonActionDisabled ? Color.secondary : Color.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 4)
                                     .strokeBorder(
-                                        comparisonActionDisabled ? Color.white.opacity(0.14) : Color.yellow.opacity(0.45),
+                                        Color.white.opacity(comparisonActionDisabled ? 0.14 : 0.35),
                                         lineWidth: 1
                                     )
                             }

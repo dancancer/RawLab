@@ -268,7 +268,7 @@ private struct PinejayReferenceTile: View {
                         if !selectable {
                             Text(L10n.text("还没传上来"))
                                 .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.yellow)
+                                .foregroundStyle(.white.opacity(0.8))
                                 .lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)

@@ -309,7 +309,7 @@ struct PinejayBorrowAdjustmentsView: View {
                 if let disabledReason {
                     Text(disabledReason)
                         .font(.caption)
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let fullPayload = plan.fullPreviewPayload, fullPayload.fields.contains(field) {
                     Text(AdjustmentTransferSummary(payload: fullPayload, analogAvailable: model.adjustmentAnalogAvailable)
@@ -338,7 +338,7 @@ struct PinejayBorrowAdjustmentsView: View {
                             .foregroundStyle(.secondary)
                         Text(L10n.text("本机版本不认识此参数，无法借用"))
                             .font(.caption)
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .disabled(true)
