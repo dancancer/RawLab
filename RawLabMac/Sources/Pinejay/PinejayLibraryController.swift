@@ -74,6 +74,7 @@ final class PinejayLibraryController {
     var linkedPhotos: [PinejayPhotoItem] = []
     var todo = PinejayTodoState()
     let burstZoom = PinejayBurstZoomState()
+    let referenceFinder = PinejayReferenceController()
     var autoRecipePrompt: PinejayAutoRecipePrompt?
     @ObservationIgnored var declinedAutoRecipes: Set<String> = []
 
@@ -238,6 +239,7 @@ final class PinejayLibraryController {
         }
         wireCoordinatorCallbacks()
         wireRenderUploader()
+        wireReferenceFinder()
     }
 
     private func wireCoordinatorCallbacks() {
@@ -314,7 +316,14 @@ final class PinejayLibraryController {
             self.noticeBanner = nil
             self.remoteSnapshots = []
             self.burstZoom.resetAll()
-            Task { await self.originalCache.setActive(libraryID: nil, fingerprint: nil) }
+            self.referenceFinder.handleSourcePhotoChanged()
+            Task {
+                await self.originalCache.setActive(libraryID: nil, fingerprint: nil)
+                await self.originalCache.setActiveReference(libraryID: nil, cacheKey: nil)
+            }
+        }
+        model.onPinejayReferenceCleared = { [weak self] in
+            self?.clearActiveReferenceProtection()
         }
         triggerStartupSyncIfConnected()
     }
@@ -367,34 +376,8 @@ final class PinejayLibraryController {
         }
     }
 
-    private func handleUnrecognizedCacheEdit(
-        active: RemotePathRegistry.Entry?,
-        cache: PinejayOriginalCache
-    ) {
-        if let active {
-            Task {
-                await cache.markFallbackProtected(libraryID: active.libraryID, fingerprint: active.fingerprint)
-            }
-        }
-        let diagErr = NSError(
-            domain: "com.rawlab.mac.pinejay",
-            code: 1001,
-            userInfo: [NSLocalizedDescriptionKey: "Unrecognized edit notification path inside Pinejay cache directory"]
-        )
-        DiagnosticCenter.appErrorDiagnostics.record(
-            diagErr,
-            operation: .editPersistence,
-            stage: "pinejay.unrecognizedEditPath"
-        )
-        DiagnosticCenter.recordBreadcrumb(
-            level: .error,
-            category: "pinejay",
-            stage: "unrecognizedEditNotification",
-            message: "Detected unregistered edit path inside Pinejay cache directory (not written back)"
-        )
-        Task { @MainActor [weak self] in
-            self?.unrecognizedEditNotificationCount += 1
-        }
+    func recordUnrecognizedEditNotification() {
+        unrecognizedEditNotificationCount += 1
     }
 
     func resolveLookDisplayName(for state: PhotoEditState?) -> String? {
@@ -787,6 +770,7 @@ final class PinejayLibraryController {
         pendingPreviousPrompt = nil; autoRecipePrompt = nil; noticeBanner = nil; remoteSnapshots = []
         todo = PinejayTodoState()
         burstZoom.resetAll()
+        referenceFinder.handleSourcePhotoChanged()
         localImport.cancel()
         linkedPhotos = []
         if category == .todo || category == .linked { category = .folders }

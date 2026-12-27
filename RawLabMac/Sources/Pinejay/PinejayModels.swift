@@ -30,6 +30,8 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
     case folderOffline
     case fileMissing
     case fileChanged
+    case semanticUnavailable(reason: String?)
+    case photoNotReady
     case fingerprintMismatch(expected: String, actual: String)
     case noSupportedFile
     case serverError(status: Int, code: String?, message: String)
@@ -67,6 +69,13 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
             return L10n.text("松鸦磁盘上找不到这张照片的原文件。")
         case .fileChanged:
             return L10n.text("这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。")
+        case .semanticUnavailable(let reason):
+            if reason == "preparing" {
+                return L10n.text("松鸦正在准备“用一句话找图”，请稍后再试。")
+            }
+            return L10n.text("请在松鸦设置里开启“用一句话找图”。")
+        case .photoNotReady:
+            return L10n.text("松鸦还没有分析完这张照片，请稍后再试。")
         case .fingerprintMismatch:
             return L10n.text("下载的原图指纹核对不通过，文件可能已变动或下载不完整，请重试。")
         case .noSupportedFile:
@@ -90,9 +99,11 @@ struct PinejayErrorEnvelope: Decodable, Sendable {
     struct Details: Decodable, Sendable {
         let retryAfter: Int?
         let parameter: String?
+        let reason: String?
         enum CodingKeys: String, CodingKey {
             case retryAfter = "retry_after"
             case parameter
+            case reason
         }
     }
     let error: Body
@@ -113,6 +124,21 @@ struct PinejayLoginResponse: Decodable, Equatable, Sendable {
     let token: String?
 }
 
+struct PinejayLibraryFeatures: Decodable, Equatable, Sendable {
+    let semanticSearch: String?
+    let people: String?
+
+    enum CodingKeys: String, CodingKey {
+        case semanticSearch = "semantic_search"
+        case people
+    }
+
+    init(semanticSearch: String? = nil, people: String? = nil) {
+        self.semanticSearch = semanticSearch
+        self.people = people
+    }
+}
+
 struct PinejayLibraryInfo: Decodable, Equatable, Sendable {
     let version: String
     let platform: String
@@ -121,9 +147,10 @@ struct PinejayLibraryInfo: Decodable, Equatable, Sendable {
     let starred: Int
     let albums: Int
     var todoAlbumID: Int?
+    var features: PinejayLibraryFeatures? = nil
 
     enum CodingKeys: String, CodingKey {
-        case version, platform, photos, starred, albums
+        case version, platform, photos, starred, albums, features
         case libraryID = "library_id"
         case todoAlbumID = "todo_album_id"
     }
@@ -258,6 +285,16 @@ struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
 
     var gridThumbURL: String? { smallURL ?? thumbURL }
 
+    /// 列表项的缩略图或预览地址带 `view=edited` 说明松鸦已收到修好的成片。
+    var hasUploadedEditedRender: Bool {
+        [smallURL, thumbURL, previewURL].compactMap { $0 }.contains { $0.contains("view=edited") }
+    }
+
+    var takenDateString: String? {
+        guard let at = taken?.at, at.count >= 10 else { return nil }
+        return String(at.prefix(10))
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, taken, width, height, adjusted, edited, starred, available, burst, description
         case hasRaw = "has_raw"
@@ -365,11 +402,26 @@ struct PinejayPhotoEditSummary: Decodable, Equatable, Sendable {
     }
 }
 
+/// 照片详情里认出的人物。
+struct PinejayPhotoPerson: Decodable, Identifiable, Equatable, Hashable, Sendable {
+    let id: Int
+    let name: String?
+}
+
 /// 松鸦已经收到的成品图。
 struct PinejayPhotoRender: Decodable, Equatable, Sendable {
     let version: Int
     let current: Bool
     let full: Bool
+    var width: Int? = nil
+    var height: Int? = nil
+    var size: Int64? = nil
+    var downloadURL: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case version, current, full, width, height, size
+        case downloadURL = "download_url"
+    }
 }
 
 /// `GET /photos/{id}` 返回的连拍叠信息（按时间排序，含当前照片前后各 100 张）。
@@ -416,6 +468,9 @@ struct PinejayPhotoDetail: Equatable, Sendable {
     /// 旧版松鸦的详情里没有 `render` 这一项，也收不了成品图。
     var supportsRender = false
     var thumbnail: String?
+    var previewURL: String? = nil
+    var taken: PinejayPhotoTaken? = nil
+    var people: [PinejayPhotoPerson] = []
     var isVideo = false
     var similar: PinejayPhotoSimilar? = nil
 
@@ -449,9 +504,10 @@ struct PinejayPhotoDetail: Equatable, Sendable {
 
 extension PinejayPhotoDetail: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case id, available, files, edits, render, video, similar
+        case id, available, files, edits, render, video, similar, taken, people
         case smallURL = "small_url"
         case thumbURL = "thumb_url"
+        case previewURL = "preview_url"
     }
 
     init(from decoder: Decoder) throws {
@@ -463,8 +519,58 @@ extension PinejayPhotoDetail: Decodable {
         render = try c.decodeIfPresent(PinejayPhotoRender.self, forKey: .render)
         supportsRender = c.contains(.render)
         thumbnail = try c.decodeIfPresent(String.self, forKey: .smallURL) ?? c.decodeIfPresent(String.self, forKey: .thumbURL)
+        previewURL = try c.decodeIfPresent(String.self, forKey: .previewURL)
+        taken = try c.decodeIfPresent(PinejayPhotoTaken.self, forKey: .taken)
+        people = try c.decodeIfPresent([PinejayPhotoPerson].self, forKey: .people) ?? []
         isVideo = c.contains(.video) && (try? c.decodeNil(forKey: .video)) == false
         similar = try c.decodeIfPresent(PinejayPhotoSimilar.self, forKey: .similar)
+    }
+}
+
+/// “从松鸦找修过的参考”面板顶部的三个来源选项。
+enum PinejayReferenceTab: String, CaseIterable, Identifiable, Sendable {
+    case similar
+    case samePerson
+    case sameTrip
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .similar: return L10n.text("画面相似")
+        case .samePerson: return L10n.text("同一个人")
+        case .sameTrip: return L10n.text("同一次旅行")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .similar: return "square.on.square"
+        case .samePerson: return "person.2"
+        case .sameTrip: return "airplane"
+        }
+    }
+}
+
+/// 当前正在参考对照中的松鸦修过照片上下文（只读参考，不参与本机编辑与回写）。
+struct PinejayReferenceContext: Equatable, Sendable {
+    let libraryID: String
+    let photoID: Int
+    let fileID: Int
+    let fileName: String
+    let isRaw: Bool
+    let takenDate: String?
+    let cachedURL: URL
+    let cacheKey: String
+    let fingerprint: String?
+    let renderVersion: Int
+    let isFullRender: Bool
+
+    var displayLabel: String {
+        if let takenDate, !takenDate.isEmpty {
+            return L10n.format("参考 · %@ · %@", fileName, takenDate)
+        }
+        return L10n.format("参考 · %@", fileName)
     }
 }
 

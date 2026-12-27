@@ -16,7 +16,8 @@ final class PinejayClient: @unchecked Sendable {
     private let delegate: PinejaySessionDelegate
     private let sessionCredentials: SessionCredentialsProvider
     private let onUnauthorized: UnauthorizedHandler
-    private let acceptLanguage: String
+    let acceptLanguageHeader: String
+    private var acceptLanguage: String { acceptLanguageHeader }
     private let chunkWriter: ChunkWriter
 
     init(
@@ -26,7 +27,7 @@ final class PinejayClient: @unchecked Sendable {
         onUnauthorized: @escaping UnauthorizedHandler = {},
         chunkWriter: @escaping ChunkWriter = { handle, data in try handle.write(contentsOf: data) }
     ) {
-        self.acceptLanguage = acceptLanguage
+        self.acceptLanguageHeader = acceptLanguage
         self.sessionCredentials = sessionCredentials
         self.onUnauthorized = onUnauthorized
         self.chunkWriter = chunkWriter
@@ -344,9 +345,13 @@ final class PinejayClient: @unchecked Sendable {
         return (finalURL, actual)
     }
 
-    private func credentials() -> (baseURL: URL, token: String)? {
+    func currentCredentials() -> (baseURL: URL, token: String)? {
         guard let creds = sessionCredentials() else { return nil }
         return (creds.baseURL, creds.token)
+    }
+
+    private func credentials() -> (baseURL: URL, token: String)? {
+        currentCredentials()
     }
 
     func authenticatedRequest(
@@ -384,7 +389,7 @@ final class PinejayClient: @unchecked Sendable {
         return req
     }
 
-    private func resolveSameOriginURL(_ raw: String, relativeTo baseURL: URL) throws -> URL {
+    func resolveSameOriginURL(_ raw: String, relativeTo baseURL: URL) throws -> URL {
         let resolved: URL?
         if raw.hasPrefix("http://") || raw.hasPrefix("https://") {
             resolved = URL(string: raw)
@@ -482,6 +487,12 @@ final class PinejayClient: @unchecked Sendable {
         }
         if http.statusCode == 409 && code == "file_changed" {
             throw PinejayAPIError.fileChanged
+        }
+        if http.statusCode == 409 && code == "semantic_unavailable" {
+            throw PinejayAPIError.semanticUnavailable(reason: envelope?.error.details?.reason)
+        }
+        if http.statusCode == 409 && code == "photo_not_ready" {
+            throw PinejayAPIError.photoNotReady
         }
         throw PinejayAPIError.serverError(status: http.statusCode, code: code, message: message)
     }

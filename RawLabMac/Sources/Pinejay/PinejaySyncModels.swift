@@ -292,8 +292,8 @@ enum PinejayEditCodec {
         case unsupportedReadOnly(String)
     }
 
-    private static let knownStateKeys: Set<String> = ["settings", "filmID", "masterRecipeID", "updatedAt"]
-    private static let knownAdjustmentKeys: Set<String> = [
+    static let knownStateKeys: Set<String> = ["settings", "filmID", "masterRecipeID", "updatedAt"]
+    static let knownAdjustmentKeys: Set<String> = [
         "settingsVersion", "schemaVersion", "toneCurveConfig", "colorGrading", "atmosphere", "toneControls",
         "processing", "rawDetail", "captureSharpening", "inputProfile", "x3fMode", "hdr", "proRAWDecodeVersion",
         "exposureMode", "exposure", "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",

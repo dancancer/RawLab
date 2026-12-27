@@ -25,6 +25,11 @@ actor PinejayOriginalCache {
         let relativePath: String
         var bytes: Int64
         var lastAccessedAt: TimeInterval
+        var isReferenceRender: Bool?
+
+        var isReference: Bool {
+            isReferenceRender == true || relativePath.contains("/ref-") || relativePath.hasPrefix("ref-")
+        }
     }
 
     private struct IndexFile: Codable {
@@ -92,6 +97,7 @@ actor PinejayOriginalCache {
     private var limitBytes: Int64
     private var entries: [String: Entry] = [:]
     private var activeKeys: Set<String> = []
+    private var activeReferenceKey: String?
     private var fallbackProtectedKeys: Set<String> = []
     private var inFlight: [String: InFlightDownload] = [:]
     private var foregroundDownloads = 0
@@ -106,8 +112,8 @@ actor PinejayOriginalCache {
         self.limitBytes = max(1, limitBytes)
         let loaded = Self.loadAndReconcileIndex(root: directory)
         self.entries = loaded
-        self.cachedKeysMirror = Set(loaded.keys)
-        self.cachedMappingsMirror = loaded.values.map {
+        self.cachedKeysMirror = Set(loaded.filter { !$0.value.isReference }.keys)
+        self.cachedMappingsMirror = loaded.values.filter { !$0.isReference }.map {
             (directory.appendingPathComponent($0.relativePath), $0.libraryID, $0.fingerprint)
         }
     }
@@ -137,9 +143,10 @@ actor PinejayOriginalCache {
     }
 
     private func syncCachedKeysMirror() {
-        let keys = Set(entries.keys)
+        let originalEntries = entries.filter { !$0.value.isReference }
+        let keys = Set(originalEntries.keys)
         let root = rootDirectory
-        let mappings = entries.values.map {
+        let mappings = originalEntries.values.map {
             (root.appendingPathComponent($0.relativePath), $0.libraryID, $0.fingerprint)
         }
         cachedKeysLock.withLock {
@@ -163,6 +170,52 @@ actor PinejayOriginalCache {
         if let libraryID, let fingerprint, !libraryID.isEmpty, !fingerprint.isEmpty {
             activeKeys.insert(Self.entryKey(libraryID: libraryID, fingerprint: fingerprint))
         }
+    }
+
+    func setActiveReference(libraryID: String?, cacheKey: String?) {
+        if let libraryID, let cacheKey, !libraryID.isEmpty, !cacheKey.isEmpty {
+            activeReferenceKey = Self.referenceEntryKey(libraryID: libraryID, cacheKey: cacheKey)
+        } else {
+            activeReferenceKey = nil
+        }
+    }
+
+    nonisolated func referenceCacheURL(libraryID: String, cacheKey: String) -> URL {
+        let safeLib = PinejaySyncStore.sanitize(libraryID)
+        let safeKey = PinejaySyncStore.sanitize(cacheKey.lowercased())
+        return rootDirectory
+            .appendingPathComponent(safeLib, isDirectory: true)
+            .appendingPathComponent("ref-\(safeKey).jpg")
+    }
+
+    /// 将松鸦修好的参考成片下载并纳入与原图相同的缓存目录与容量上限（按 LRU 淘汰，不视为正在编辑的原图）。
+    func ensureReferenceRenderCached(
+        libraryID: String,
+        cacheKey: String,
+        downloadPath: String,
+        acceptHeader: String?,
+        expectedSize: Int64,
+        client: PinejayClient
+    ) async throws -> URL {
+        try Task.checkCancellation()
+        let entryKey = Self.referenceEntryKey(libraryID: libraryID, cacheKey: cacheKey)
+        let destination = referenceCacheURL(libraryID: libraryID, cacheKey: cacheKey)
+        if FileManager.default.fileExists(atPath: destination.path), Self.fileSize(at: destination) > 0 {
+            touchReference(libraryID: libraryID, cacheKey: cacheKey, url: destination)
+            return destination
+        }
+
+        evictIfNeeded(reserveBytes: max(0, expectedSize))
+        let partURL = destination.appendingPathExtension("part")
+        let savedURL = try await client.downloadReferenceRender(
+            downloadPath: downloadPath,
+            stagingPartURL: partURL,
+            destination: destination,
+            acceptHeader: acceptHeader
+        )
+        touchReference(libraryID: libraryID, cacheKey: cacheKey, url: savedURL)
+        evictIfNeeded(reserveBytes: 0, excludingKey: entryKey)
+        return savedURL
     }
 
     nonisolated func cacheURL(libraryID: String, fingerprint: String, fileName: String) -> URL {
@@ -468,10 +521,29 @@ actor PinejayOriginalCache {
     }
 
     private func isProtected(key: String, entry: Entry) -> Bool {
+        if entry.isReference {
+            return activeReferenceKey == key
+        }
         if activeKeys.contains(key) { return true }
         if fallbackProtectedKeys.contains(key) { return true }
         if inFlight[key] != nil { return true }
         return syncStore.hasPendingUpload(libraryID: entry.libraryID, fingerprint: entry.fingerprint)
+    }
+
+    private func touchReference(libraryID: String, cacheKey: String, url: URL) {
+        let key = Self.referenceEntryKey(libraryID: libraryID, cacheKey: cacheKey)
+        let bytes = Self.fileSize(at: url)
+        let rel = Self.relativePath(of: url, under: rootDirectory)
+        entries[key] = Entry(
+            libraryID: libraryID,
+            fingerprint: "ref-\(PinejaySyncStore.sanitize(cacheKey.lowercased()))",
+            relativePath: rel,
+            bytes: bytes,
+            lastAccessedAt: Date().timeIntervalSince1970,
+            isReferenceRender: true
+        )
+        syncCachedKeysMirror()
+        persistIndex()
     }
 
     private func touch(libraryID: String, fingerprint: String, url: URL) {
@@ -539,18 +611,20 @@ actor PinejayOriginalCache {
             for file in files {
                 let ext = file.pathExtension.lowercased()
                 if ext == "part" || ext == "etag" || ext == "json" { continue }
-                let fp = file.deletingPathExtension().lastPathComponent.lowercased()
-                let key = entryKey(libraryID: libID, fingerprint: fp)
+                let stem = file.deletingPathExtension().lastPathComponent.lowercased()
+                let isRef = stem.hasPrefix("ref-")
+                let key = entryKey(libraryID: libID, fingerprint: stem)
                 if map[key] == nil {
                     let vals = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
                     let size = Int64(vals?.fileSize ?? 0)
                     let mtime = vals?.contentModificationDate?.timeIntervalSince1970 ?? 0
                     map[key] = Entry(
                         libraryID: libID,
-                        fingerprint: fp,
+                        fingerprint: stem,
                         relativePath: relativePath(of: file, under: root),
                         bytes: size,
-                        lastAccessedAt: mtime
+                        lastAccessedAt: mtime,
+                        isReferenceRender: isRef ? true : nil
                     )
                 }
             }
@@ -564,6 +638,10 @@ actor PinejayOriginalCache {
 
     private static func entryKey(libraryID: String, fingerprint: String) -> String {
         "\(PinejaySyncStore.sanitize(libraryID))/\(PinejaySyncStore.sanitize(fingerprint.lowercased()))"
+    }
+
+    private static func referenceEntryKey(libraryID: String, cacheKey: String) -> String {
+        entryKey(libraryID: libraryID, fingerprint: "ref-\(cacheKey.lowercased())")
     }
 
     private static func relativePath(of url: URL, under root: URL) -> String {
