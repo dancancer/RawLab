@@ -207,9 +207,12 @@ enum ImageMaskRenderChecks {
         }
         ViewingRenderTests.check(zip(shown, previews).allSatisfy { $0.previewImage === $1 }, "the photo on screen stays")
 
-        let developed = ask(try opened("developed"), .default, free: tooLittle, back: 1)
+        let ready = try opened("developed")
+        let developed = ask(ready, .default, free: tooLittle, back: 1)
         ViewingRenderTests.check(developed.subject.error == nil && developed.subject.seconds < 0.9, "a developed RAW photo needs no waiting: \(developed)")
         ViewingRenderTests.check(developed.object.error == nil && developed.object.seconds >= 1, "the object model gets its memory before it starts: \(developed)")
+        let released = ask([ready[1], ready[0]], .default, free: tooLittle, back: 1)
+        ViewingRenderTests.check(released.subject.error == nil && released.subject.seconds >= 1, "waiting gives the developed RAW back: \(released)")
 
         let cancelled = SubjectMaskRequest()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { cancelled.cancel() }
