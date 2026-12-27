@@ -125,6 +125,13 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t ba
     return d3d11MemoryBudget(adapter, simulatedVramBytes(), bandBytes);
 }
 
+GpuMemoryBudget withoutOtherUsage(GpuMemoryBudget budget) noexcept {
+    if (budget.otherUsageBytes == 0u) return budget;
+    budget.otherUsageBytes = 0u;
+    budget.residentBudgetBytes = percentOf(budget.deviceBudgetBytes, kResidentBudgetPercent);
+    return budget;
+}
+
 GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept {
     GpuMemoryBudget budget;
     budget.residentBudgetBytes = 1024u * kMiB;

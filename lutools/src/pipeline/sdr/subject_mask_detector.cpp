@@ -1,6 +1,7 @@
 #include "pipeline/sdr/subject_mask_detector.h"
 
 #include "domain/effects/raster_mask_codec.h"
+#include "base/gpu_memory_budget.h"
 #include "pipeline/sdr/masks/mask_gpu_queue.h"
 
 #include <atomic>
@@ -80,8 +81,17 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
             installed[i] = !paths[i].empty();
         }
         // 手机上 availableBytes 是应用上次登记的系统提示，可能还停在早已过去的内存警告，或上一档占满内存的时候。
-        const auto live = runtime.liveAvailableBytes();
-        const LevelChoice choice = chooseLevel(highest, installed, live ? live : runtime.availableBytes(request.device));
+        const auto queryAvailable = [&] {
+            const auto live = runtime.liveAvailableBytes();
+            return live ? live : runtime.availableBytes(request.device);
+        };
+        LevelChoice choice = chooseLevel(highest, installed, queryAvailable());
+        const bool squeezed = choice.kind == LevelChoice::Kind::OutOfMemory ||
+                              (choice.kind == LevelChoice::Kind::Run && choice.level != highest &&
+                               installed[static_cast<size_t>(highest)]);
+        if (squeezed && requestGpuMemoryYield()) {
+            choice = chooseLevel(highest, installed, queryAvailable());
+        }
         if (choice.kind == LevelChoice::Kind::ModelMissing) return finish(Outcome::ModelMissing, choice.level, failures);
         if (choice.kind == LevelChoice::Kind::OutOfMemory)
             return finish(Outcome::OutOfMemory, highest, failures.empty() ? "Not enough memory for any level" : failures);

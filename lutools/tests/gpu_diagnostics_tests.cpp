@@ -1,3 +1,4 @@
+#include "sony2fuji/auto_adjust.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <cassert>
@@ -9,6 +10,13 @@
 #include <iostream>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -531,6 +539,40 @@ int main() {
         assert(procErr.find("raw_") != std::string::npos);
         assert(procErr.find("rawlab_trunc_diag_test") == std::string::npos);
 
+        const auto missingWbUtf8 = (std::filesystem::temp_directory_path() / "rawlab_missing_wb_diag_test.arw").u8string();
+        const std::string missingWbStr(reinterpret_cast<const char*>(missingWbUtf8.data()), missingWbUtf8.size());
+        sony2fuji_recipe_wb_request wbReq{};
+        wbReq.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
+        wbReq.struct_size = sizeof(wbReq);
+        wbReq.input_path = missingWbStr.c_str();
+        wbReq.processing_version = SONY2FUJI_PROCESSING_BASIC_V3;
+        wbReq.x3f_mode = SONY2FUJI_X3F_LEGACY;
+        wbReq.exposure_mode = SONY2FUJI_EXPOSURE_PREVIEW;
+        wbReq.recipe_active = 1;
+        wbReq.recipe_strength = 1.0f;
+        wbReq.custom_wb = 0;
+        wbReq.temperature = 6500.0f;
+        wbReq.tint = 10.0f;
+        sony2fuji_recipe_wb_result wbRes{};
+        wbRes.version = SONY2FUJI_RECIPE_WB_RESULT_VERSION;
+        wbRes.struct_size = sizeof(wbRes);
+        assert(sony2fuji_session_resolve_recipe_wb(session, &wbReq, &wbRes) == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+
+        // Re-populate photo A's failure and verify estimateAutoAdjust also clears stale error text.
+        sony2fuji_buffer rawOut2{};
+        const auto truncStatus2 = sony2fuji_process(session, &rawReq, &rawOut2);
+        sony2fuji_release_buffer(&rawOut2);
+        assert(truncStatus2 == SONY2FUJI_STATUS_PROCESSING_ERROR || truncStatus2 == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strlen(sony2fuji_session_get_processing_error(session)) > 0);
+        sony2fuji_request unsupportedAutoReq = rawReq;
+        unsupportedAutoReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+        sony2fuji::AutoAdjustReport autoReport{};
+        assert(sony2fuji::sessionEstimateAutoAdjust(
+                   session, &unsupportedAutoReq, sony2fuji::AutoAdjustScene::Auto, autoReport) ==
+               SONY2FUJI_STATUS_UNSUPPORTED);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+
         sony2fuji_buffer okOut{};
         assert(sony2fuji_process(session, &bufferReq, &okOut) == SONY2FUJI_STATUS_OK);
         sony2fuji_release_buffer(&okOut);
@@ -541,8 +583,34 @@ int main() {
         resetAllSessionControls(session);
         const auto fixturePath = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng";
         assert(std::filesystem::is_regular_file(fixturePath));
+        // UTF-8 byte sequences that fail MultiByteToWideChar(MB_ERR_INVALID_CHARS) under DBCS
+        // code pages CP936 (E5 B9 + B4 31) and CP932 (E5 90 + 8D 31), and cannot round-trip via
+        // WideCharToMultiByte under CP936, CP932, or CP1252 (non-BMP U+1F4F7 + Hangul).
+        const std::string unicodeDirName =
+            "rawlab_u8_2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xF0\x9F\x93\xB7_test";
+        const std::string unicodeFileName =
+            "2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xED\x95\x9C\xEA\xB8\x80_YVE0004.dng";
+#if defined(_WIN32)
+        for (const std::string& utf8Part : {unicodeDirName, unicodeFileName}) {
+            for (const UINT cp : {936u, 932u}) {
+                if (!::IsValidCodePage(cp)) continue;
+                const int converted = ::MultiByteToWideChar(
+                    cp, MB_ERR_INVALID_CHARS, utf8Part.data(), static_cast<int>(utf8Part.size()), nullptr, 0);
+                assert(converted == 0 && ::GetLastError() == ERROR_NO_UNICODE_TRANSLATION);
+            }
+            const std::wstring wide = std::filesystem::u8path(utf8Part).wstring();
+            for (const UINT cp : {936u, 932u, 1252u}) {
+                if (!::IsValidCodePage(cp)) continue;
+                BOOL usedDefault = FALSE;
+                const int mbLen = ::WideCharToMultiByte(
+                    cp, WC_NO_BEST_FIT_CHARS, wide.data(), static_cast<int>(wide.size()),
+                    nullptr, 0, nullptr, &usedDefault);
+                assert(mbLen > 0 && usedDefault == TRUE);
+            }
+        }
+#endif
         const auto unicodeDir = std::filesystem::temp_directory_path() /
-            std::filesystem::u8path("rawlab_u8_\xE6\x9C\xAA\xE5\x8E\x8B\xE7\xBC\xA9_\xF0\x9F\x93\xB7_test");
+            std::filesystem::u8path(unicodeDirName);
         struct TempDirGuard {
             std::filesystem::path dir;
             ~TempDirGuard() {
@@ -551,7 +619,7 @@ int main() {
             }
         } dirGuard{unicodeDir};
         std::filesystem::create_directories(unicodeDir);
-        const auto unicodeFile = unicodeDir / std::filesystem::u8path("\xE6\xA0\xB7\xE7\x89\x87_YVE0004.dng");
+        const auto unicodeFile = unicodeDir / std::filesystem::u8path(unicodeFileName);
         std::filesystem::copy_file(fixturePath, unicodeFile, std::filesystem::copy_options::overwrite_existing);
         const auto u8 = unicodeFile.u8string();
         const std::string u8Str(reinterpret_cast<const char*>(u8.data()), u8.size());

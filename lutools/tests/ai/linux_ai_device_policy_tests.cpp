@@ -325,6 +325,33 @@ void testSingleTargetBinding() {
     require(!accepts("MIGraphXExecutionProvider", {amd, amdTwin}, {}, amd), "Two AMD GPUs must be rejected for MIGraphX");
 }
 
+// NVIDIA offers no memory size in sysfs, and without a number the object tool never keeps its network loaded.
+void testMemoryFromVulkan() {
+    constexpr uint64_t kGiB = 1024ull * 1024 * 1024;
+    LinuxVulkanDeviceInfo discrete{0x10deu, 0x1eb8u, 7u, "Tesla T10", true, true};
+    discrete.localMemoryBytes = 16u * kGiB;
+    LinuxEpDeviceInfo ep{};
+    ep.epName = "WebGpuExecutionProvider";
+    ep.hardwareType = 1;
+    ep.vendorId = 0x10deu;
+    ep.deviceId = 0x1eb8u;
+    ep.sessionProbePassed = true;
+    addVulkanDetails(ep, {discrete});
+    const auto adapters = buildLinuxAiAdapters({pciGpu("0000:01:00.0", 0x10deu, 0x1eb8u)}, {ep});
+    require(adapters.size() == 1 && adapters[0].dedicatedMemory == 16u * kGiB && !adapters[0].integrated &&
+                adapters[0].driverVersion == "7" && adapters[0].name == "Tesla T10",
+            "A discrete GPU without a sysfs size must take it from Vulkan");
+
+    LinuxVulkanDeviceInfo integrated{0x8086u, 0x46a6u, 1u, "Intel Iris Xe", true, false};
+    integrated.localMemoryBytes = 24u * kGiB;
+    LinuxEpDeviceInfo iris = ep;
+    iris.vendorId = 0x8086u;
+    iris.deviceId = 0x46a6u;
+    iris.dedicatedMemoryBytes = 0u;
+    addVulkanDetails(iris, {discrete, integrated});
+    require(iris.dedicatedMemoryBytes == 0u, "System memory of an integrated GPU is not dedicated memory");
+}
+
 void testProviderBuildIdentity() {
     const auto amd = pciGpu("0000:01:00.0", 0x1002u, 0x744cu);
     LinuxEpDeviceInfo plugin{};
@@ -505,6 +532,7 @@ int main() {
 #endif
         testBindingRankingAndSelection();
         testSingleTargetBinding();
+        testMemoryFromVulkan();
         testProviderBuildIdentity();
         testUnavailableReasonsReachTheUser();
         testListStaysReadableDuringALook();

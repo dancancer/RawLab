@@ -1,13 +1,20 @@
 #pragma once
 
+#include "backends/ai/ai_errors.h"
 #include "backends/ai/subject/subject_mask_network.h"
+#include "base/gpu_memory_budget.h"
 #include "domain/effects/object/object_prompt.h"
 
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <new>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // “选择物体”的模型运行部分：SAM 2.1 small 分成看照片的编码器和回答提示的解码器，苹果另有系统的前景识别。
@@ -47,10 +54,126 @@ struct ObjectNetworks {
     // 是系统给的原样，四边会淡出，见 subject::restoreVisionBorder。
     std::function<ObjectRun(const subject::Picture& picture, const subject::Crop& crop, const std::function<bool()>& shouldStop,
                             const std::function<void(const float*)>& found)> fineMask;
+    // 在裁切上跑常驻精细边缘模型（如 BiRefNet），模型常驻到 release 或 releaseFineModel。
+    std::function<SubjectRun(const std::string& modelPath, int inputSize,
+                             const std::function<void(float*)>& fillInput,
+                             const std::function<bool()>& shouldStop)> runFineModel;
+    std::function<void()> releaseFineModel;
+    // 这个模型是不是已经装着。去留要看显存余量的平台才有（Windows、Linux）。
+    std::function<bool(const std::string& modelPath, int inputSize)> fineModelLoaded;
     std::function<void()> release;
     // 安卓：大模型用过的内存要等显卡上下文销毁才还给系统，而解码器留着，上下文就还在（实测占着 1.2–3.5 GB）。
     // 所以跑大模型之前要先 release。
     bool releaseBeforeLargeModels = false;
+};
+
+// 常驻精细边缘模型的唯一键：模型路径、输入边长、显卡标识。
+struct FineNetworkKey {
+    std::string path;
+    int inputSize = 0;
+    std::string device;
+
+    bool operator==(const FineNetworkKey& other) const noexcept {
+        return path == other.path && inputSize == other.inputSize && device == other.device;
+    }
+    bool operator!=(const FineNetworkKey& other) const noexcept { return !(*this == other); }
+};
+
+// 单一所有者，持有至多一个精细边缘网络实例：键变化先放旧再装新；失败或异常立即丢弃，被叫停的接着用；
+// release() / 析构 / requestGpuMemoryYield() 可安全释放空闲实例。
+template <typename Graph>
+class FineNetworkCache {
+public:
+    static std::shared_ptr<FineNetworkCache> create() {
+        auto cache = std::shared_ptr<FineNetworkCache>(new FineNetworkCache());
+        std::weak_ptr<FineNetworkCache> weak = cache;
+        cache->yieldToken_ = registerGpuMemoryYieldCallback([weak] {
+            if (auto locked = weak.lock()) return locked->release();
+            return false;
+        });
+        return cache;
+    }
+
+    ~FineNetworkCache() { unregisterGpuMemoryYieldCallback(yieldToken_); }
+
+    FineNetworkCache(const FineNetworkCache&) = delete;
+    FineNetworkCache& operator=(const FineNetworkCache&) = delete;
+
+    template <typename LoadFn, typename ExecuteFn, typename ClassifyFn>
+    SubjectRun run(const FineNetworkKey& wanted,
+                   const std::function<void(float*)>& fillInput,
+                   const std::function<bool()>& shouldStop,
+                   const LoadFn& load,
+                   const ExecuteFn& execute,
+                   const ClassifyFn& classifyError) {
+        const auto stoppedNow = [&shouldStop] { return shouldStop && shouldStop(); };
+        SubjectRun result{SubjectRunStatus::Stopped, {}, "Stopped before running the fine edge model"};
+        if (stoppedNow()) return result;
+        std::unique_ptr<Graph> graph;  // 装载和运行期间归这个线程，不占着锁：release() 只留话，不用等几秒
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            busy_ = true;
+            yieldRequested_ = false;
+            if (key_ != wanted) graph_.reset();
+            graph = std::move(graph_);
+        }
+        bool reusable = true;
+        try {
+            if (!graph) graph = load(wanted);
+            if (!graph) {
+                result = {SubjectRunStatus::Failed, {}, "Cannot create fine edge network"};
+            } else if (!stoppedNow()) {
+                reusable = false;
+                result = execute(*graph, fillInput, shouldStop);
+                reusable = result.status == SubjectRunStatus::Ok || result.status == SubjectRunStatus::Stopped;
+                if (result.status == SubjectRunStatus::Ok && stoppedNow()) result = {SubjectRunStatus::Stopped, {}, "Stopped during fine edge model run"};
+            }
+        } catch (const std::bad_alloc&) {
+            result = {SubjectRunStatus::OutOfMemory, {}, "Out of memory"};
+        } catch (const ModelContractError& error) {
+            result = {SubjectRunStatus::BadModel, {}, error.what()};
+        } catch (const std::exception& error) {
+            result = {stoppedNow() ? SubjectRunStatus::Stopped : classifyError(error.what()), {}, error.what()};
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        busy_ = false;
+        if (reusable && !yieldRequested_) {
+            graph_ = std::move(graph);
+            key_ = wanted;
+        }
+        return result;
+    }
+
+    // 返回有没有真的放掉。正在装载或运行时马上返回，跑完再放。
+    bool release() noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (busy_) {
+            yieldRequested_ = true;
+            return false;
+        }
+        const bool held = graph_ != nullptr;
+        graph_.reset();
+        return held;
+    }
+
+    bool loaded() const noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return graph_ != nullptr;
+    }
+    bool holds(const FineNetworkKey& key) const noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return graph_ && key_ == key;
+    }
+
+private:
+    FineNetworkCache() = default;
+
+    mutable std::mutex mutex_;
+    FineNetworkKey key_;
+    std::unique_ptr<Graph> graph_;
+    bool busy_ = false;
+    bool yieldRequested_ = false;
+    uint64_t yieldToken_ = 0;
 };
 
 // 下面两个只在编进了推理部分的平台有：苹果全部，其余平台要有 SONY2FUJI_ENABLE_SUBJECT_MASK。

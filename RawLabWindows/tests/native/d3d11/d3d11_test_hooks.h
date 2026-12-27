@@ -1,5 +1,7 @@
 #pragma once
 
+#include "base/gpu_memory_budget.h"
+
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <chrono>
@@ -15,6 +17,7 @@ inline HRESULT deviceStatus = S_OK;
 inline size_t largestPhotoBuffer = 0;
 inline size_t filterAllocations = 0;
 inline size_t idleFilterFloats = 0;
+inline const GpuMemoryBudget* photoBudget = nullptr;
 inline std::chrono::steady_clock::time_point now{};
 
 inline void createDevice(Microsoft::WRL::ComPtr<ID3D11Device>& device,

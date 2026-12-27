@@ -155,14 +155,7 @@ LinuxEpDeviceInfo describeEpDevice(const Ort::ConstEpDevice& epDev, const std::v
     info.driverVersion = firstMetaValue(hwMeta, {"driver_version"});
     info.isDiscrete = isDiscreteFromMeta(hwMeta);
     const auto* provider = findLinuxAiProvider(info.epName);
-    if (provider && provider->vendorId == 0u) {
-        // The Vulkan driver, not the kernel module, compiles the shaders, so its version belongs to the results.
-        for (const auto& device : vulkan) {
-            if (device.vendorId != info.vendorId || device.deviceId != info.deviceId) continue;
-            info.driverVersion = std::to_string(device.driverVersion);
-            if (info.deviceName.empty()) info.deviceName = device.deviceName;
-        }
-    }
+    if (provider && provider->vendorId == 0u) addVulkanDetails(info, vulkan);
     return info;
 }
 
