@@ -269,6 +269,26 @@ public sealed class AgentRightPhotoWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editor-shell")]
+    public void LookAskedForInHdrIsNamedAsLeftOut() => Run(editor =>
+    {
+        editor.Window.Settings.SetHDRMode(true, sourceIsHDR: true, cameraRaw: true);
+        editor.Window.MarkEditedForTests();
+        Assert.True(editor.Window.SaveEditsForTests());
+        editor.Read();
+        var changes = new Dictionary<string, object?> { ["looks.reference"] = new { kind = "recipe", id = MasterRecipe.All[0].Id }, ["light.exposure"] = 0.5 };
+
+        var reply = editor.Call("apply_edits", new { session_id = "s", changes });
+        Assert.Equal(["light.exposure"], Fields(reply, "applied_fields"));
+        Assert.Equal(["looks.reference"], Fields(reply, "clamped_fields"));
+
+        var preview = editor.Call("render_preview", new { adjustments_override = new { changes } });
+        Assert.Contains("looks.reference", preview.GetProperty("error").GetProperty("message").GetString());
+        editor.Release();
+    }, raw: true);
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
     public void EditMadeForAnotherPhotoIsRefusedBeforeAsking() => Run(editor =>
     {
         void AssertRefused(JsonElement reply)

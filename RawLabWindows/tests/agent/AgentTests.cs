@@ -1335,6 +1335,32 @@ public sealed class AgentTests
         Assert.Equal(cleared ? [] : looks, leftOut);
     }
 
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("true", false)]
+    [InlineData("""["Teal"]""", false)]
+    [InlineData("\"Teal\"", true)]
+    [InlineData("""{"kind":"recipe","id":"hamada_daylight_v2"}""", true)]
+    [InlineData("null", true)]
+    public void LookThatCannotBeUsedHereIsLeftOut(string look, bool hdr)
+    {
+        const string held = @"C:\x\LUTs\Other.cube";
+        var settings = new Adjustments();
+        if (hdr) settings.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+        string? film = held;
+        IReadOnlyList<string> Left(string value)
+        {
+            var leftOut = new List<string>();
+            var changes = new Dictionary<string, object?> { ["looks.reference"] = System.Text.Json.JsonDocument.Parse(value).RootElement };
+            Assert.Empty(AgentV25ParameterMapper.ApplyChanges(changes, settings, ref film, films: [new FilmEntry("Teal", @"C:\x\LUTs\Teal.cube", null)], leftOut: leftOut));
+            Assert.Equal(held, film);
+            return leftOut;
+        }
+        Assert.Equal(["looks.reference"], Left(look));
+        // 原样传回读到的外观，不算没应用。
+        if (hdr) Assert.Empty(Left(System.Text.Json.JsonSerializer.Serialize(AgentV25ParameterMapper.SnapshotUIState(settings, film)["looks.reference"])));
+    }
+
     private sealed class FakeRpcHandler : IAgentWindowRpcHandler
     {
         private readonly AgentSessionController controller;

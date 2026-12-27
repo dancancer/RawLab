@@ -442,6 +442,10 @@ public static partial class AgentV25ParameterMapper
             currentUi,
             settings.IsHDREditing,
             disambiguateDiffTargets);
+        // HDR 里不能换外观，类型不对的值也认不出来，上面已经拿掉：同样要告诉代理。原样传回照片现在的外观不算。
+        if (leftOut != null && report.ScrubbedFields.Contains("looks.reference") &&
+            JsonSerializer.Serialize(nonMaskChanges["looks.reference"]) != JsonSerializer.Serialize(currentUi["looks.reference"]))
+            leftOut.Add("looks.reference");
 
         var heldFilmId = filmId;
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
