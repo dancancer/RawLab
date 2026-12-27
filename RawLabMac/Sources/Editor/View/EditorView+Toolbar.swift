@@ -344,6 +344,7 @@ extension EditorView {
         model.prepareCollectionSource {
             let accepted = model.addCollectionPhotos(urls, selectExisting: true)
             browser.removeSelection(accepted)
+            pinejay.removePhotoSelection(accepted.compactMap { model.remotePhoto(for: $0)?.photoID })
             openWindow(id: "batch-selection")
         }
     }

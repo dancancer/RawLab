@@ -7,7 +7,7 @@ extension PinejayLibraryController {
 
     func wireRenderUploader() {
         renderUploader.activeFingerprint = { [weak self] in self?.pathRegistry.currentActive()?.fingerprint }
-        renderUploader.isDownloadingOriginal = { [weak self] in self?.downloading != nil }
+        renderUploader.isDownloadingOriginal = { [weak self] in self?.downloading != nil || self?.batchPreparation != nil }
         renderUploader.isAlbumExportActive = { [weak self] in self?.albumExport.isBlockingRenderUploader ?? false }
         renderUploader.onStateChanged = { [weak self] in self?.refreshSyncFooter() }
         renderUploader.onUploaded = { [weak self] photoID in

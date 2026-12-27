@@ -1062,6 +1062,12 @@
       "formats": [],
       "source": "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"
     },
+    "以下照片无法准备：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "以下照片无法准备：{0}"
+    },
     "以下目标尚未完成本次历史操作，请检查原因后重试。": {
       "formats": [],
       "source": "以下目标尚未完成本次历史操作，请检查原因后重试。"
@@ -3113,6 +3119,13 @@
     "已跳过": {
       "formats": [],
       "source": "已跳过"
+    },
+    "已跳过 %@ 张：%@": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "已跳过 {0} 张：{1}"
     },
     "已近似映射项（%@ 项）": {
       "formats": [
@@ -5178,6 +5191,13 @@
       "formats": [],
       "source": "正在准备 AI 降噪"
     },
+    "正在准备原图 %@ / %@": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "正在准备原图 {0} / {1}"
+    },
     "正在准备导出…": {
       "formats": [],
       "source": "正在准备导出…"
@@ -6187,6 +6207,13 @@
       "formats": [],
       "source": "磁盘空间不够，已停止导出。请清理空间后再试。"
     },
+    "磁盘空间不足，需要约 %@，当前可用 %@，请先清理空间。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "磁盘空间不足，需要约 {0}，当前可用 {1}，请先清理空间。"
+    },
     "离线": {
       "formats": [],
       "source": "离线"
@@ -6909,6 +6936,10 @@
     "观察层": {
       "formats": [],
       "source": "观察层"
+    },
+    "视频不支持编辑": {
+      "formats": [],
+      "source": "视频不支持编辑"
     },
     "视频范围（10 位 64–940）": {
       "formats": [],
@@ -8840,6 +8871,14 @@
       "ja": "トークンが期限切れまたは取り消されました。パスワードを再入力して接続してください。この Mac にキャッシュされた編集は失われません。",
       "zh-Hans": "令牌已过期或被撤销，请重新输入密码连接。本机已缓存的编辑不会丢失。"
     },
+    "以下照片无法准备：{0}": {
+      "zh-Hans": "以下照片无法准备：{0}",
+      "en": "Could not prepare these photos: {0}",
+      "de": "Diese Fotos konnten nicht vorbereitet werden: {0}",
+      "fr": "Impossible de préparer ces photos : {0}",
+      "ja": "次の写真を準備できませんでした：{0}",
+      "es": "No se pudieron preparar estas fotos: {0}"
+    },
     "任务已冻结。之后的照片编辑不会改变本次导出。": {
       "de": "Die Aufgabe ist festgeschrieben. Spätere Bearbeitungen ändern diesen Export nicht.",
       "en": "The task is frozen. Later edits will not change this export.",
@@ -9839,6 +9878,14 @@
       "fr": "{0} éléments originaux non protégés supprimés du cache.",
       "ja": "保護対象外の原本キャッシュを {0} 件削除しました。",
       "zh-Hans": "已清理 {0} 项未受保护的原图缓存。"
+    },
+    "已跳过 {0} 张：{1}": {
+      "zh-Hans": "已跳过 {0} 张：{1}",
+      "en": "Skipped {0}: {1}",
+      "de": "{0} übersprungen: {1}",
+      "fr": "{0} ignorées : {1}",
+      "ja": "{0} 枚をスキップしました：{1}",
+      "es": "Se omitieron {0}: {1}"
     },
     "已选中": {
       "de": "Ausgewählt",
@@ -10928,6 +10975,14 @@
       "ja": "「{0}」を停止中…",
       "es": "Deteniendo «{0}»…"
     },
+    "正在准备原图 {0} / {1}": {
+      "zh-Hans": "正在准备原图 {0} / {1}",
+      "en": "Preparing originals {0} / {1}",
+      "de": "Originale werden vorbereitet {0} / {1}",
+      "fr": "Préparation des originaux {0} / {1}",
+      "ja": "原本を準備中 {0} / {1}",
+      "es": "Preparando originales {0} / {1}"
+    },
     "正在准备照片…可以先画框。": {
       "de": "Foto wird vorbereitet … Sie können schon einen Rahmen ziehen.",
       "en": "Preparing the photo… You can draw a box now.",
@@ -11504,6 +11559,14 @@
       "ja": "ディスクの空き容量が不足しているため書き出しを停止しました。空き容量を増やしてから再試行してください。",
       "es": "No hay suficiente espacio en disco. Se detuvo la exportación. Libera espacio e inténtalo de nuevo."
     },
+    "磁盘空间不足，需要约 {0}，当前可用 {1}，请先清理空间。": {
+      "zh-Hans": "磁盘空间不足，需要约 {0}，当前可用 {1}，请先清理空间。",
+      "en": "Not enough disk space (needs about {0}, {1} available). Free up space and try again.",
+      "de": "Nicht genügend Speicherplatz (ca. {0} benötigt, {1} verfügbar). Bitte Speicher freigeben.",
+      "fr": "Espace disque insuffisant (environ {0} requis, {1} disponible). Libérez de l'espace et réessayez.",
+      "ja": "空き容量が不足しています（約 {0} 必要、空き {1}）。容量を確保してから再試行してください。",
+      "es": "No hay suficiente espacio en disco (se necesitan aprox. {0}, {1} disponibles). Libera espacio e inténtalo de nuevo."
+    },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
       "en": "Strokes: {0} / {1}",
@@ -11711,6 +11774,14 @@
       "fr": "Dimensions du recadrage",
       "ja": "切り抜きサイズ",
       "zh-Hans": "裁切尺寸"
+    },
+    "视频不支持编辑": {
+      "zh-Hans": "视频不支持编辑",
+      "en": "Videos cannot be edited",
+      "de": "Videos können nicht bearbeitet werden",
+      "fr": "Les vidéos ne peuvent pas être modifiées",
+      "ja": "動画は編集できません",
+      "es": "No se pueden editar vídeos"
     },
     "视频，已跳过": {
       "zh-Hans": "视频，已跳过",

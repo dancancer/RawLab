@@ -26,6 +26,7 @@ extension PinejayLibraryController {
         }
         cancelActiveDownload()
         cancelPrefetch(exceptPhotoID: photoID)
+        cancelBatchPreparation()
         renderUploader.yieldToForeground()
         openError = nil
     }
@@ -132,6 +133,7 @@ extension PinejayLibraryController {
                 fileKind: targetFile.kind, fileSize: targetFile.size, fingerprint: cached.fingerprint,
                 downloadURL: targetFile.downloadURL, cacheURL: cached.url
             )
+            recordCachedDisplayName(targetFile.name, for: cached.url)
             pathRegistry.register(url: cached.url, libraryID: libraryID, fingerprint: cached.fingerprint, photoID: item.id)
             pathRegistry.setActive(libraryID: libraryID, fingerprint: cached.fingerprint, photoID: item.id)
             await originalCache.setActive(libraryID: libraryID, fingerprint: cached.fingerprint)
@@ -179,6 +181,24 @@ extension PinejayLibraryController {
         file: PinejayPhotoFile,
         cached: PinejayCachedOriginal,
         in model: EditorModel
+    ) async -> (readOnlyReason: String?, previousPrompt: PinejayPendingPreviousPrompt?, shouldFlushOutbox: Bool) {
+        await syncLocalEditsWithRemote(
+            libraryID: libraryID,
+            item: item,
+            file: file,
+            cached: cached,
+            in: model,
+            offerInteractivePrompts: true
+        )
+    }
+
+    func syncLocalEditsWithRemote(
+        libraryID: String,
+        item: PinejayPhotoItem,
+        file: PinejayPhotoFile,
+        cached: PinejayCachedOriginal,
+        in model: EditorModel,
+        offerInteractivePrompts: Bool
     ) async -> (readOnlyReason: String?, previousPrompt: PinejayPendingPreviousPrompt?, shouldFlushOutbox: Bool) {
         let fp = cached.fingerprint
         // 原则三：先等所有在途异步落盘完成并投递通知进入 outbox，再取松鸦版本，取回后再复核队列
@@ -243,7 +263,7 @@ extension PinejayLibraryController {
                         return (reason, nil, false)
                     }
                 }
-            } else if !remoteResp.cleared, let prev = remoteResp.previous {
+            } else if offerInteractivePrompts, !remoteResp.cleared, let prev = remoteResp.previous {
                 syncStore.setReadOnly(libraryID: libraryID, fingerprint: fp, reason: nil)
                 syncStore.recordAppliedBase(
                     libraryID: libraryID,
@@ -268,7 +288,9 @@ extension PinejayLibraryController {
                 stateJSON: nil,
                 unknownSlicesJSON: remoteResp.cleared ? nil : remoteResp.unknownSlicesJSON
             )
-            offerAutoRecipe(remoteResp, libraryID: libraryID, fingerprint: fp, cacheURL: cached.url, in: model)
+            if offerInteractivePrompts {
+                offerAutoRecipe(remoteResp, libraryID: libraryID, fingerprint: fp, cacheURL: cached.url, in: model)
+            }
             return (nil, nil, false)
         }
 

@@ -93,6 +93,7 @@ extension PinejayLibraryController {
     }
 
     func openFolder(_ folder: PinejayFolder, dir: String) async {
+        if activeFolder?.id != folder.id || activeDir != dir { resetPhotoSelectionAnchors() }
         let location = PinejayFolderLocation(folderID: folder.id, dir: dir)
         let treeID = folderTree.id
         activeFolder = folder
