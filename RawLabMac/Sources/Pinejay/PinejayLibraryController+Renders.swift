@@ -8,6 +8,7 @@ extension PinejayLibraryController {
     func wireRenderUploader() {
         renderUploader.activeFingerprint = { [weak self] in self?.pathRegistry.currentActive()?.fingerprint }
         renderUploader.isDownloadingOriginal = { [weak self] in self?.downloading != nil }
+        renderUploader.isAlbumExportActive = { [weak self] in self?.albumExport.isBlockingRenderUploader ?? false }
         renderUploader.onStateChanged = { [weak self] in self?.refreshSyncFooter() }
         renderUploader.onUploaded = { [weak self] photoID in
             // 详情里记着旧的成品图状态，下次打开重新取
@@ -21,9 +22,15 @@ extension PinejayLibraryController {
 
     nonisolated func yieldRenderToForeground() {
         if Thread.isMainThread {
-            MainActor.assumeIsolated { renderUploader.yieldToForeground() }
+            MainActor.assumeIsolated {
+                renderUploader.yieldToForeground()
+                albumExport.yieldToForeground()
+            }
         } else {
-            Task { @MainActor in self.renderUploader.yieldToForeground() }
+            Task { @MainActor in
+                self.renderUploader.yieldToForeground()
+                self.albumExport.yieldToForeground()
+            }
         }
     }
 

@@ -19,6 +19,7 @@ final class PinejayLibraryController {
     let client: PinejayClient
     let syncCoordinator: PinejaySyncCoordinator
     let renderUploader: PinejayRenderUploader
+    let albumExport: PinejayAlbumExportController
 
     /// 侧栏顶部切换：本地文件 | 松鸦图库（默认本地文件，不改变既有体验）。
     var source: WorkspaceSource = .local
@@ -233,13 +234,22 @@ final class PinejayLibraryController {
             temporaryDirectory: originalCacheDirectory.deletingLastPathComponent()
                 .appendingPathComponent("PinejayRenders", isDirectory: true)
         )
+        self.albumExport = PinejayAlbumExportController(
+            client: resolvedClient,
+            connection: resolvedConnection,
+            syncStore: resolvedSyncStore,
+            originalCache: resolvedOriginalCache,
+            defaults: resolvedConnection.defaults
+        )
         self.syncFooterState = syncCoordinator.footerState()
         resolvedConnection.onSessionExpired = { [weak self] in
+            self?.albumExport.handleSessionLost()
             self?.refreshSyncFooter()
         }
         wireCoordinatorCallbacks()
         wireRenderUploader()
         wireReferenceFinder()
+        wireAlbumExport()
     }
 
     private func wireCoordinatorCallbacks() {
@@ -270,6 +280,7 @@ final class PinejayLibraryController {
     func attach(to model: EditorModel) {
         attachedModel = model
         renderUploader.model = model
+        albumExport.model = model
         model.onForegroundWork = { [weak self] in self?.yieldRenderToForeground() }
         let canonicalDir = model.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         if observedEditDirectoryPath != canonicalDir || editPersistenceSubscription == nil {
@@ -422,6 +433,7 @@ final class PinejayLibraryController {
             syncCoordinator.cancelDebounceTimers()
             renderUploader.stop()
             try connection.saveConnectedSession(baseURL: baseURL, library: library, token: token)
+            albumExport.handleReconnected(libraryID: library.libraryID)
             if let model = attachedModel,
                let activeRemote = model.activeRemotePhoto,
                activeRemote.libraryID != library.libraryID {
@@ -459,6 +471,7 @@ final class PinejayLibraryController {
         cancelPrefetch()
         syncCoordinator.cancelDebounceTimers()
         renderUploader.stop()
+        albumExport.handleSessionLost()
         connection.disconnect()
         connectionError = nil
         detailCache.removeAll()

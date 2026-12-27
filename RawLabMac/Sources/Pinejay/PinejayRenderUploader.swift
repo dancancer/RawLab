@@ -28,6 +28,7 @@ final class PinejayRenderUploader {
     weak var model: EditorModel? { didSet { kick() } }
     var activeFingerprint: () -> String? = { nil }
     var isDownloadingOriginal: () -> Bool = { false }
+    var isAlbumExportActive: () -> Bool = { false }
     var onStateChanged: () -> Void = {}
     var onUploaded: (_ photoID: Int) -> Void = { _ in }
 
@@ -182,7 +183,8 @@ final class PinejayRenderUploader {
 
     private func isQuiet(for fp: String) -> Bool {
         guard let model, !model.exporting, !model.importing, !model.busy, !model.autoExposing,
-              !model.scheduler.interacting, !model.aiState.isRunning, !isDownloadingOriginal() else { return false }
+              !model.scheduler.interacting, !model.aiState.isRunning, !isDownloadingOriginal(),
+              !isAlbumExportActive() else { return false }
         let still = Date().timeIntervalSince(lastActivity)
         guard still >= (fp == activeFingerprint() ? idleDelay : quietDelay) else { return false }
         return still >= lowMemoryDelay || MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true)

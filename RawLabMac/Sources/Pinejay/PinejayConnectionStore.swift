@@ -36,7 +36,7 @@ final class PinejayConnectionStore {
         }
     }
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let secretStore: AgentSecretStoring
     private nonisolated let credentialBox = CredentialBox()
 
