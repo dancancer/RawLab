@@ -82,8 +82,9 @@ _PROFILE_PLAYBOOKS: dict[str, str] = {
 _V25_OUTPUT_CONTRACT = (
     "RESPONSE CONTRACT:\n"
     "Respond strictly with ONE JSON object describing the next action:\n"
-    "{action: 'render_preview'|'apply_edits'|'done', mode: 'diff'|'absolute', units: 'ui', "
-    "changes: {<field_id>: <value>}, mask_stack?: [...], source_note?: string}.\n"
+    "- apply_edits: {action: 'apply_edits', mode: 'diff'|'absolute', units: 'ui', changes: {<field_id>: <value>}, mask_stack?: [...], source_note?: string}\n"
+    "- render_preview: {action: 'render_preview', adjustments_override: {units: 'ui', changes: {<field_id>: <value>}, mask_stack?: [...]}}, where the values are read as in mode='diff'\n"
+    "- done: {action: 'done'}\n"
     "Supported v25 field families in changes: looks.*, light.{exposure,contrast,highlights,shadows,s_curve,curve,curve.apply_to_luminosity,curve.parametric}, "
     "tone.{black_point,white_point}, color.{white_balance.*,vibrance,saturation,hsl.*,calibration.*,grading.{shadows,midtones,highlights,global,blending,balance},point_color,selective_color,bw.enabled,bw.mixer}, "
     "effects.{clarity,dehaze,texture,vignette.*,grain.*,halation.*,bloom.*}, "
