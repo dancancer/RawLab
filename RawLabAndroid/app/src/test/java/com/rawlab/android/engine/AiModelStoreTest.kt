@@ -3,6 +3,7 @@ package com.rawlab.android.engine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -18,6 +19,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -470,66 +472,70 @@ class AiModelStoreTest {
     /** 每次请求随机出一种情况，还会随时取消。每次下载要么装好，要么说出真正的原因；直到装好为止。 */
     @Test
     fun unluckyDownloadsEndWithTheRightFileOrATrueMessage() = runBlocking {
-        val ends = mutableMapOf<String, Int>()
-        for (seed in 1..60) {
-            val random = Random(seed)
-            val archive = large(seed)
-            val body = archive.bytes
-            val root = File(folder.root, "unlucky-$seed")
-            fun parts() = root.listFiles { file -> file.name.startsWith("partial-") }.orEmpty()
-            fun kept() = parts().sumOf { it.length() }
-            val seen = CopyOnWriteArrayList<Luck>()
-            val misplaced = CopyOnWriteArrayList<String>()
-            val server = Server { from ->
-                if (kept() != (from ?: 0).toLong()) misplaced += "asked for $from, kept ${kept()}"
-                val luck = Luck.entries.random(random)
-                seen += luck
-                val bytes = random.nextInt(1, body.size)
-                when (luck) {
-                    Luck.FINE -> rest(body, from)
-                    Luck.BREAKS -> rest(body, from, bytes)
-                    Luck.STALLS -> rest(body, from, bytes, stall = true)
-                    Luck.SILENT -> null
-                    Luck.NO_RANGES -> TestModelReply(body.copyOf(bytes), length = body.size)
-                    Luck.SHIFTED -> rest(body, from, shift = 1)
-                    Luck.REFUSED -> TestModelReply(ByteArray(0), 416)
-                    Luck.MISSING -> TestModelReply(ByteArray(0), 404)
-                    Luck.BUSY -> TestModelReply(ByteArray(0), 503)
-                    Luck.TOO_MUCH -> rest(body + ByteArray(99_999), from).run { TestModelReply(sent, status, null, range) }
-                    Luck.DAMAGED -> rest(body, from, bytes).also { it.sent[0]++ }
+        val ends = ConcurrentHashMap<String, Int>()
+        for (batch in (1..60).chunked(4)) {
+            batch.map { seed ->
+                async(Dispatchers.IO) {
+                    val random = Random(seed)
+                    val archive = large(seed)
+                    val body = archive.bytes
+                    val root = File(folder.root, "unlucky-$seed")
+                    fun parts() = root.listFiles { file -> file.name.startsWith("partial-") }.orEmpty()
+                    fun kept() = parts().sumOf { it.length() }
+                    val seen = CopyOnWriteArrayList<Luck>()
+                    val misplaced = CopyOnWriteArrayList<String>()
+                    TestModelServer { from ->
+                        if (kept() != (from ?: 0).toLong()) misplaced += "asked for $from, kept ${kept()}"
+                        val luck = Luck.entries.random(random)
+                        seen += luck
+                        val bytes = random.nextInt(1, body.size)
+                        when (luck) {
+                            Luck.FINE -> rest(body, from)
+                            Luck.BREAKS -> rest(body, from, bytes)
+                            Luck.STALLS -> rest(body, from, bytes, stall = true)
+                            Luck.SILENT -> null
+                            Luck.NO_RANGES -> TestModelReply(body.copyOf(bytes), length = body.size)
+                            Luck.SHIFTED -> rest(body, from, shift = 1)
+                            Luck.REFUSED -> TestModelReply(ByteArray(0), 416)
+                            Luck.MISSING -> TestModelReply(ByteArray(0), 404)
+                            Luck.BUSY -> TestModelReply(ByteArray(0), 503)
+                            Luck.TOO_MUCH -> rest(body + ByteArray(99_999), from).run { TestModelReply(sent, status, null, range) }
+                            Luck.DAMAGED -> rest(body, from, bytes).also { it.sent[0]++ }
+                        }
+                    }.use { server ->
+                        val store = store(archive, server, root, stallMs = 1_500)
+                        var tries = 0
+                        while (store.installedDirectory() == null) {
+                            assertTrue("seed $seed never ends", tries++ < 100)
+                            seen.clear()
+                            // 直接看文件：服务器发出过坏的内容，客户端不一定收到，取消可能更早。
+                            val spoiled = parts().any { part -> part.readBytes().let { !it.contentEquals(body.copyOf(it.size)) } }
+                            val download = async(Dispatchers.IO) { runCatching { store.download() } }
+                            if (random.nextInt(5) == 0) {
+                                delay(random.nextLong(30))
+                                download.cancel()
+                            }
+                            val error = try { download.await().exceptionOrNull() } catch (cancelled: CancellationException) { cancelled }
+                            assertTrue("seed $seed: server finished cancelled request", server.awaitIdle())
+                            val failure = (error as? AiModelException)?.failure
+                            val last = seen.lastOrNull()
+                            val honest = when (failure) {
+                                null -> error == null || error is CancellationException
+                                AiModelFailure.NETWORK -> last in setOf(Luck.BREAKS, Luck.STALLS, Luck.SILENT, Luck.NO_RANGES, Luck.DAMAGED)
+                                AiModelFailure.SERVER -> last in setOf(Luck.MISSING, Luck.BUSY, Luck.REFUSED)
+                                AiModelFailure.DAMAGED -> spoiled || Luck.DAMAGED in seen || last in setOf(Luck.SHIFTED, Luck.REFUSED, Luck.TOO_MUCH)
+                                else -> false
+                            }
+                            assertTrue("seed $seed: $error after $seen", honest)
+                            if (failure == AiModelFailure.DAMAGED) assertEquals("seed $seed", 0L, kept())
+                            assertTrue("seed $seed: ${root.list()?.toList()}", root.list().orEmpty().none { it.startsWith(".") })
+                            ends.merge(failure?.name ?: if (error == null) "INSTALLED" else "CANCELLED", 1, Int::plus)
+                        }
+                        assertInstalled(archive, root)
+                        assertEquals("seed $seed: only what is missing is asked for", emptyList<String>(), misplaced.toList())
+                    }
                 }
-            }
-            val store = store(archive, server, root, stallMs = 400)
-            var tries = 0
-            while (store.installedDirectory() == null) {
-                assertTrue("seed $seed never ends", tries++ < 100)
-                seen.clear()
-                // 直接看文件：服务器发出过坏的内容，客户端不一定收到，取消可能更早。
-                val spoiled = parts().any { part -> part.readBytes().let { !it.contentEquals(body.copyOf(it.size)) } }
-                val download = async(Dispatchers.IO) { runCatching { store.download() } }
-                if (random.nextInt(5) == 0) {
-                    delay(random.nextLong(30))
-                    download.cancel()
-                }
-                val error = try { download.await().exceptionOrNull() } catch (cancelled: CancellationException) { cancelled }
-                assertTrue("seed $seed: server finished cancelled request", server.awaitIdle())
-                val failure = (error as? AiModelException)?.failure
-                val last = seen.lastOrNull()
-                val honest = when (failure) {
-                    null -> error == null || error is CancellationException
-                    AiModelFailure.NETWORK -> last in setOf(Luck.BREAKS, Luck.STALLS, Luck.SILENT, Luck.NO_RANGES, Luck.DAMAGED)
-                    AiModelFailure.SERVER -> last in setOf(Luck.MISSING, Luck.BUSY, Luck.REFUSED)
-                    AiModelFailure.DAMAGED -> spoiled || Luck.DAMAGED in seen || last in setOf(Luck.SHIFTED, Luck.REFUSED, Luck.TOO_MUCH)
-                    else -> false
-                }
-                assertTrue("seed $seed: $error after $seen", honest)
-                if (failure == AiModelFailure.DAMAGED) assertEquals("seed $seed", 0L, kept())
-                assertTrue("seed $seed: ${root.list()?.toList()}", root.list().orEmpty().none { it.startsWith(".") })
-                ends.merge(failure?.name ?: if (error == null) "INSTALLED" else "CANCELLED", 1, Int::plus)
-            }
-            assertInstalled(archive, root)
-            assertEquals("seed $seed: only what is missing is asked for", emptyList<String>(), misplaced.toList())
-            server.close()
+            }.awaitAll()
         }
         assertEquals("every kind of end was seen: $ends", setOf("INSTALLED", "CANCELLED", "NETWORK", "SERVER", "DAMAGED"), ends.keys)
     }

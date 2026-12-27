@@ -238,7 +238,7 @@ class SonySshTunnelTest {
     @Test
     fun connectsWithPasswordAndForwardsTcpTraffic() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer(allowKeyboardInteractive = false)
-        val echoServer = ServerSocket(0, 2)
+        val echoServer = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val worker = Thread {
             echoServer.accept().use { client ->
                 val buf = ByteArray(11)
@@ -282,7 +282,7 @@ class SonySshTunnelTest {
             allowPassword = false,
             allowKeyboardInteractive = true,
         )
-        val target = ServerSocket(0, 2)
+        val target = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val worker = Thread {
             target.accept().use { client ->
                 client.getOutputStream().write(byteArrayOf(42))
@@ -322,7 +322,7 @@ class SonySshTunnelTest {
             authAttempts = authAttempts,
             forwardedHosts = forwardedHosts,
         )
-        val target = ServerSocket(0, 2)
+        val target = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val worker = Thread {
             target.accept().use { client ->
                 client.getOutputStream().write(byteArrayOf(77))
@@ -493,7 +493,7 @@ class SonySshTunnelTest {
         val (server, sshPort, expectedFingerprint) = startTestSshServer(configure = {
             CoreModuleProperties.IDLE_TIMEOUT.set(it, Duration.ofMillis(1_500))
         })
-        val backend = ServerSocket(0, 1)
+        val backend = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val worker = Thread {
             runCatching { backend.accept().use { client -> client.getOutputStream().apply { write(42); flush() } } }
         }.apply { start() }
@@ -550,7 +550,7 @@ class SonySshTunnelTest {
     @Test
     fun soTimeoutThrowsWithoutLosingBytesAndIdleChannelSurvivesConnectTimeout() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer()
-        val backend = ServerSocket(0, 2)
+        val backend = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val allowDelayedWrite = CountDownLatch(1)
         val delayedReady = CountDownLatch(1)
         val allowIdleWrite = CountDownLatch(1)
@@ -638,7 +638,7 @@ class SonySshTunnelTest {
     @Test
     fun openLiveViewStreamReadsPlainAndChunkedHttpFrames() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer()
-        val liveServer = ServerSocket(0, 2)
+        val liveServer = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
 
         fun buildSonyLiveFramePacket(jpegBytes: ByteArray): ByteArray {
             val out = ByteArrayOutputStream()
@@ -713,8 +713,8 @@ class SonySshTunnelTest {
     @Test
     fun openLiveViewStreamRejects3xx4xx5xxWithoutFollowingRedirects() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer()
-        val liveServer = ServerSocket(0, 4)
-        val redirectTrap = ServerSocket(0, 2)
+        val liveServer = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
+        val redirectTrap = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val redirectHits = AtomicInteger(0)
 
         val trapThread = Thread {
