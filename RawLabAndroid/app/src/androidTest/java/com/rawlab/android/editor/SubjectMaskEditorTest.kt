@@ -5,15 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
-import android.view.InputDevice
 import android.view.KeyEvent
-import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -64,7 +60,7 @@ class SubjectMaskEditorTest {
     private val calls = object : SubjectMaskCalls {
         override fun available() = true
         override fun detect(
-            bitmap: Bitmap, width: Int, height: Int, level: Int, box: FloatArray?, modelDirectories: Array<String?>, cancelled: ByteBuffer,
+            bitmap: Bitmap, width: Int, height: Int, level: Int, modelDirectories: Array<String?>, cancelled: ByteBuffer,
         ): SubjectMaskNativeResult {
             detections.incrementAndGet()
             while (cancelled.get(0) == 0.toByte()) answers.poll(20, TimeUnit.MILLISECONDS)?.let { return it }
@@ -222,37 +218,6 @@ class SubjectMaskEditorTest {
         assertLayersAndStrokes("and then the layer", 1, 0)
     }
 
-    @Test fun aHandleAtTheScreenEdgeResizesTheBoxInsteadOfGoingBack() {
-        compose.onNodeWithTag("subject.box").performScrollTo().performClick()
-        val shown = canvas.fetchSemanticsNode()
-        val photo = Size(shown.size.width.toFloat(), shown.size.height.toFloat()).let { minOf(it.width, it.height * 1.5f) }.let { Size(it, it / 1.5f) }
-        fun at(x: Float, y: Float) = shown.positionOnScreen +
-            Offset((shown.size.width - photo.width) / 2 + x * photo.width, (shown.size.height - photo.height) / 2 + y * photo.height)
-        swipe(at(.003f, .25f), at(.5f, .8f))
-        assertNotNull("a box can start at the edge, box mode ${subject.boxMode}", subject.box)
-        assertEquals(0f, subject.box!!.x0, .01f)
-        swipe(at(.003f, .8f), at(.25f, .8f))
-        assertTrue("the user is still drawing the box", subject.boxMode)
-        assertEquals("the corner followed the finger", .25f, subject.box!!.x0, .02f)
-    }
-
-    /** 从系统那一层送进来的触摸，和真的手指一样先经过返回手势；[performTouchInput] 不会。 */
-    private fun swipe(from: Offset, to: Offset) {
-        compose.waitForIdle()
-        SystemClock.sleep(500)  // 等系统知道哪些地方不要当成返回手势
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        val start = SystemClock.uptimeMillis()
-        fun send(action: Int, point: Offset) = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, point.x, point.y, 0).run {
-            source = InputDevice.SOURCE_TOUCHSCREEN
-            automation.injectInputEvent(this, true)
-            recycle()
-        }
-        send(MotionEvent.ACTION_DOWN, from)
-        for (step in 1..20) { SystemClock.sleep(16); send(MotionEvent.ACTION_MOVE, from + (to - from) * (step / 20f)) }
-        send(MotionEvent.ACTION_UP, to)
-        letPass()
-    }
-
     @Test fun aMenuThatIsOpenOrOpeningStillBelongsToTheUsersLayer() {
         addBrushLayer()
         select()
@@ -334,18 +299,9 @@ class SubjectMaskEditorTest {
         assertEquals("a question", before, size())
         compose.onNodeWithTag("subject.dismiss").performScrollTo().performClick()
 
-        compose.onNodeWithTag("subject.box").performScrollTo().performClick().assertIsSelected()
-        assertEquals("a hint", before, size())
-        canvas.performTouchInput { down(center - Offset(150f, 150f)); moveTo(center); moveTo(center + Offset(150f, 150f)); up() }
-        compose.onNodeWithTag("subject.boxOutline").assertExists()
-        val box = subject.box!!
-        assertEquals("the box has its middle where the photo has", .5f, (box.x0 + box.x1) / 2, .02f)
         select()
         back()
         compose.waitUntil(5_000) { subject.phase == SubjectMaskPhase.Idle }
-        compose.runOnIdle { assertEquals("only the selection stops", true to box, subject.boxMode to subject.box) }
-        back()
-        compose.waitUntil(5_000) { !subject.boxMode }
         assertNotNull("the tool is still open", model.state.value.draft)
         back()
         compose.waitUntil(5_000) { model.state.value.draft == null }

@@ -1,12 +1,15 @@
 package com.rawlab.android.editor.objectmask
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.editor.AdjustmentGroup
+import com.rawlab.android.editor.SubjectMaskPhase
+import com.rawlab.android.editor.SubjectMaskUiState
 import com.rawlab.android.editor.TestBitmaps
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoImageRect
-import com.rawlab.android.editor.canvas.gesture
+import com.rawlab.android.editor.canvas.PhotoViewport
 import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.*
@@ -26,6 +29,7 @@ class ObjectSelectGestureTest {
     ).withMaskSelection("brush-layer", "brush-comp", "brush")
 
     private var geometry = GeometrySettings()
+    private var subjectState = SubjectMaskUiState()
     private var uiState = ObjectSelectUiState(available = true, isOpen = true)
     private val drawnBoxes = mutableListOf<ObjectBox>()
     private val clicks = mutableListOf<Triple<Double, Double, Int?>>()
@@ -42,7 +46,7 @@ class ObjectSelectGestureTest {
     private fun gesture() = MaskCanvasState(
         draft = draft,
         onUpdateDraft = { _, _ -> brushUpdates++ },
-        subject = SubjectMaskActions(objectSelect = actions()),
+        subject = SubjectMaskActions(subjectState, objectSelect = actions()),
     ).gesture(image, TestBitmaps.pair(renderedGeometry = geometry), hitRadiusPx = 24f)
 
     @Test
@@ -167,5 +171,47 @@ class ObjectSelectGestureTest {
         val box = drawnBoxes.single()
         assertTrue(box.x0 in 0.0..1.0 && box.x1 in 0.0..1.0 && box.x1 > box.x0)
         assertTrue(box.y0 in 0.0..1.0 && box.y1 in 0.0..1.0 && box.y1 > box.y0)
+    }
+
+    /** 手机竖着拿：画布宽 400dp、高 500dp，照片横着占满宽度。单位都是 dp。 */
+    @Test fun theBackGestureLeavesTheHandlesAndTheEdgesOfThePhotoAlone() {
+        val wide = PhotoImageRect(0f, 110f, 400f, 390f)
+        fun kept(image: PhotoImageRect, corners: List<Offset> = emptyList()) =
+            edgesKeptFromBack(PhotoViewport(1500f, 1000f, 400f, 500f), image, corners, hitRadiusPx = 24f, dp = 1f).also { edges ->
+                for (side in listOf(0f, 360f)) assertTrue("the system ignores what is above 200 dp: $edges",
+                    edges.filter { it.left == side }.map { it.height }.sum() <= 200.01f)
+            }
+        fun List<Rect>.keeps(x: Float, y: Float) = any { it.contains(Offset(x, y)) }
+
+        val empty = kept(wide)
+        for (x in listOf(1f, 399f)) for (y in listOf(111f, 200f, 300f)) assertTrue("a new box from $x, $y", empty.keeps(x, y))
+
+        val drawn = kept(wide, listOf(Offset(0f, 330f), Offset(200f, 330f), Offset(200f, 385f), Offset(0f, 385f)))
+        for (y in listOf(310f, 330f, 350f, 365f, 385f, 405f)) assertTrue("the handles, at $y", drawn.keeps(5f, y))
+        assertTrue("there is room left for a new box", drawn.keeps(1f, 111f) && drawn.keeps(399f, 300f))
+        assertFalse("anywhere else is still the way back", drawn.keeps(1f, 450f) || drawn.keeps(200f, 200f))
+
+        // 放大、拉直以后，四个角可能都在同一边，有的还在屏幕外面。
+        val tilted = kept(PhotoImageRect(0f, 0f, 400f, 500f), listOf(Offset(-10f, -5f), Offset(30f, 100f), Offset(20f, 300f), Offset(-15f, 490f)))
+        for ((x, y) in listOf(1f to 1f, 30f to 100f, 20f to 300f, 1f to 499f)) assertTrue("$x, $y in $tilted", tilted.keeps(x, y))
+        assertEquals("a photo away from the edges needs nothing", emptyList<Rect>(), kept(PhotoImageRect(100f, 0f, 300f, 500f)))
+        // 照片放大后上下都伸到画布外，让出的地方要从看得见的地方算起。
+        val zoomed = kept(PhotoImageRect(-300f, -900f, 900f, 1300f))
+        for (x in listOf(1f, 399f)) for (y in listOf(1f, 100f, 199f)) assertTrue("a new box from $x, $y in $zoomed", zoomed.keeps(x, y))
+    }
+
+    @Test fun theBrushPaintsWheneverTheToolIsClosedAlsoWhileTheSubjectIsBeingFound() {
+        uiState = uiState.copy(isOpen = false)
+        for (phase in listOf(SubjectMaskPhase.Idle, SubjectMaskPhase.Detecting)) {
+            subjectState = SubjectMaskUiState(available = true, phase = phase)
+            brushUpdates = 0
+            gesture().run {
+                assertTrue(tryBegin(Offset(700f, 500f)))
+                onMove(Offset(800f, 600f), pastSlop = true)
+                onUp(Offset(800f, 600f), dragged = true)
+            }
+            assertTrue("$phase", brushUpdates > 0)
+        }
+        assertTrue(drawnBoxes.isEmpty() && clicks.isEmpty())
     }
 }

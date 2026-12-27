@@ -778,9 +778,6 @@
     <string name="storage_system_photo_copies_summary">"%1$d files · %2$s"</string>
     <string name="subject_added">"The mask “Subject” was added."</string>
     <string name="subject_added_hidden">"The mask “Subject” was added. Mask Overlay is off, so the photo looks unchanged."</string>
-    <string name="subject_box">"Limit to Box"</string>
-    <string name="subject_box_adjust">"Drag a corner to resize, inside to move, or outside to draw a new box."</string>
-    <string name="subject_box_draw">"Drag a box around the subject on the photo. Only the area inside is searched."</string>
     <string name="subject_damaged_error">"The downloaded file was incomplete and has been removed. Download it again."</string>
     <string name="subject_detecting">"Finding subject…"</string>
     <string name="subject_download">"Download and Select"</string>
@@ -805,9 +802,6 @@
     <string name="subject_model_needed">"“%1$s” needs a one-time model download of about %2$d MB."</string>
     <string name="subject_net_error">"The download didn’t finish. Check your connection and try again."</string>
     <string name="subject_none">"No clear subject was found."</string>
-    <string name="subject_none_hint">"Turn on Limit to Box, draw a box around the subject, and try again."</string>
-    <string name="subject_none_in_box">"No clear subject was found in the box. Draw a larger box or choose a more detailed level."</string>
-    <string name="subject_none_in_box_finest">"No clear subject was found in the box. Draw a larger box and try again."</string>
     <string name="subject_select">"Select Subject"</string>
     <string name="subject_server_error">"The model isn’t available right now. Try again later or update RawLab."</string>
     <string name="subject_space_error">"Not enough storage. About %1$d MB must be free."</string>

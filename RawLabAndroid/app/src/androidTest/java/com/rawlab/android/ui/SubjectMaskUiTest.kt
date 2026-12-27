@@ -1,25 +1,20 @@
 package com.rawlab.android.ui
 
-import android.graphics.Bitmap
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -32,7 +27,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
@@ -46,15 +40,10 @@ import com.rawlab.android.editor.SubjectMaskDownload
 import com.rawlab.android.editor.SubjectMaskNotice
 import com.rawlab.android.editor.SubjectMaskPhase
 import com.rawlab.android.editor.SubjectMaskUiState
-import com.rawlab.android.editor.canvas.MaskCanvasState
-import com.rawlab.android.editor.canvas.PhotoCanvas
-import com.rawlab.android.editor.canvas.PhotoCanvasState
 import com.rawlab.android.editor.controls.LocalMasksControls
 import com.rawlab.android.editor.controls.SubjectMaskActions
-import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.engine.AiModelException
 import com.rawlab.android.engine.AiModelFailure
-import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.engine.SubjectLevel
 import com.rawlab.android.engine.SubjectLevel.BALANCED
 import com.rawlab.android.engine.SubjectLevel.FAST
@@ -68,7 +57,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 
-/** 「选择主体」的面板、画框和设置里的删除，用德语检查。 */
+/** 「选择主体」的面板和设置里的删除，用德语检查。 */
 class SubjectMaskUiTest {
     private val compose = createComposeRule()
     @get:Rule val rule = RuleChain.outerRule(LanguageTestRule("de")).around(ForegroundTestRule()).around(compose)
@@ -78,7 +67,7 @@ class SubjectMaskUiTest {
     private var state by mutableStateOf(ready)
     private val calls = mutableListOf<Any>()
     private fun actions() = SubjectMaskActions(state, { calls += "select" }, { calls += "cancel" }, { calls += "download" },
-        { calls += "cancelDownload" }, { calls += it }, { state = state.copy(boxMode = it) }, { state = state.copy(box = it) })
+        { calls += "cancelDownload" }, { calls += it })
 
     /** 小屏手机、最大字号，加上较长的德语文案。 */
     private fun showPanel(fontScale: Float = 2f, comparing: Boolean = false) = compose.setChineseContent {
@@ -106,10 +95,10 @@ class SubjectMaskUiTest {
     @Test fun theRowFitsASmallScreenAndStaysInPlaceWhileSelecting() {
         show(SubjectMaskUiState())
         showPanel()
-        for (tag in listOf("subject.select", "subject.box", "subject.level", "subject.notice")) compose.onNodeWithTag(tag).assertDoesNotExist()
+        for (tag in listOf("subject.select", "subject.level", "subject.notice")) compose.onNodeWithTag(tag).assertDoesNotExist()
 
         show(ready)
-        assertTouchable("subject.select", "subject.box", "subject.level")
+        assertTouchable("subject.select", "subject.level")
         compose.onNodeWithContentDescription("Detailstufe: Ausgewogen").assertExists()
         fun below() = compose.onNodeWithText("Tippe auf +", substring = true).fetchSemanticsNode().positionInRoot
         compose.onNodeWithTag("subject.select").performScrollTo().performClick()
@@ -146,9 +135,7 @@ class SubjectMaskUiTest {
             SubjectMaskNotice.Added(true, false, chosen = FINE, used = FAST) to "„Detailliert“ konnte diesmal nicht abgeschlossen werden. Stattdessen wurde „Schnell“ verwendet.",
             SubjectMaskNotice.Added(false, false, BALANCED, BALANCED) to "Die Maske „Motiv“ wurde hinzugefügt.",
             SubjectMaskNotice.Added(false, true, BALANCED, BALANCED) to "Die Maske „Motiv“ wurde hinzugefügt. „Maskenüberlagerung“ ist aus, daher sieht das Foto unverändert aus.",
-            SubjectMaskNotice.NoSubject(inBox = false, finest = true) to "Es wurde kein eindeutiges Motiv gefunden.\nSchalten Sie „Auf Rahmen begrenzen“ ein, ziehen Sie einen Rahmen um das Motiv und versuchen Sie es erneut.",
-            SubjectMaskNotice.NoSubject(inBox = true, finest = false) to "Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen oder wählen Sie eine höhere Detailstufe.",
-            SubjectMaskNotice.NoSubject(inBox = true, finest = true) to "Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen und versuchen Sie es erneut.",
+            SubjectMaskNotice.NoSubject to "Es wurde kein eindeutiges Motiv gefunden.",
             failed(AiModelFailure.NETWORK) to "Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
             failed(AiModelFailure.SERVER) to "Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab.",
             failed(AiModelFailure.DISK_SPACE, 246) to "Nicht genügend Speicherplatz. Es müssen etwa 246 MB frei sein.",
@@ -187,71 +174,6 @@ class SubjectMaskUiTest {
         compose.onNodeWithTag("subject.level.FINE").performClick()
         compose.onNodeWithTag("subject.level.FINE").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf<Any>(FINE), calls) }
-    }
-
-    @Test fun theBoxSwitchAsksForABoxFirst() {
-        var comparing by mutableStateOf(false)
-        compose.setChineseContent {
-            RawLabTheme {
-                Column(Modifier.size(320.dp, 640.dp)) {
-                    LocalMasksControls(draft, true, false, {}, actions(), comparing) { next, _ -> draft = next }
-                }
-            }
-        }
-        compose.onNodeWithTag("subject.select").assertIsEnabled()
-        compose.onNodeWithTag("subject.box").performClick().assertIsSelected()
-        compose.onNodeWithTag("subject.select").assertIsNotEnabled()
-        val hint = compose.onNodeWithTag("subject.boxHint")
-        hint.assertTextEquals("Ziehen Sie auf dem Foto einen Rahmen um das Motiv. Gesucht wird nur darin.")
-        show(state.copy(box = SubjectBox(.2f, .2f, .6f, .6f)))
-        hint.assertTextEquals("Ecke ziehen: Größe ändern. Innen ziehen: verschieben. Außerhalb ziehen: neuen Rahmen zeichnen.")
-        compose.onNodeWithTag("subject.select").assertIsEnabled()
-        // 对比视图里画不了框：不能打开，已经打开的还能关掉。
-        compose.runOnIdle { comparing = true }
-        hint.assertDoesNotExist()
-        compose.onNodeWithTag("subject.box").assertIsEnabled().performClick()
-        compose.onNodeWithTag("subject.box").assertIsNotEnabled()
-    }
-
-    @Test fun aFingerDrawsTheBoxInsteadOfPaintingAndASecondFingerTakesItBack() {
-        val image = LocalMaskComponent(id = "image", kind = MaskComponentKind.RASTER, raster = RasterMask(4, 4, "AQ+/Zg=="))
-        draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS,
-            EditSettings(localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "layer", components = listOf(image))))))
-        val start = draft
-        state = ready.copy(boxMode = true)
-        val pair = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).let { PreviewPair(it, it, 5500f, 0f) }
-        compose.setChineseContent {
-            RawLabTheme {
-                Box(Modifier.size(with(LocalDensity.current) { 600.toDp() })) {
-                    PhotoCanvas(pair = pair, compare = false, filename = "test.jpg", state = remember { PhotoCanvasState() }, showOverlays = false,
-                        maskCanvas = MaskCanvasState(draft, onUpdateDraft = { next, _ -> draft = next }, subject = actions()))
-                }
-            }
-        }
-        val canvas = compose.onNodeWithTag("photo-canvas")
-        val outline = compose.onNodeWithTag("subject.boxOutline")
-        outline.assertDoesNotExist()
-        canvas.performTouchInput { down(Offset(150f, 150f)); moveTo(Offset(300f, 300f)); moveTo(Offset(450f, 450f)) }
-        outline.assertExists()
-        canvas.performTouchInput { up() }
-        val box = compose.runOnIdle { state.box!! }
-        assertArrayEquals(floatArrayOf(.25f, .25f, .75f, .75f), floatArrayOf(box.x0, box.y0, box.x1, box.y1), .01f)
-
-        canvas.performTouchInput { down(0, Offset(300f, 300f)); moveTo(0, Offset(360f, 360f)) }
-        compose.runOnIdle { assertNotEquals(box, state.box) }
-        canvas.performTouchInput { down(1, Offset(500f, 500f)); moveTo(1, Offset(550f, 550f)); up(1); up(0) }
-        compose.runOnIdle {
-            assertEquals(box, state.box)
-            assertSame("nothing was painted", start, draft)
-        }
-
-        show(state.copy(phase = SubjectMaskPhase.Detecting))
-        outline.assertExists()
-        canvas.performTouchInput { down(Offset(100f, 300f)); moveTo(Offset(300f, 300f)); up() }
-        compose.runOnIdle {
-            assertEquals(box, state.box)
-            assertEquals("the brush works while selecting", 2, draft.value.localMasks.layers.single().components.size)
-        }
     }
 
     @Test fun theModelsCanBeRemovedInTheSettings() {

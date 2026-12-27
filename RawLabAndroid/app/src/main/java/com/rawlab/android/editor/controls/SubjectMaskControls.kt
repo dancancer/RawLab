@@ -21,7 +21,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,7 +54,6 @@ import com.rawlab.android.editor.SubjectMaskUiState
 import com.rawlab.android.editor.objectmask.ObjectSelectActions
 import com.rawlab.android.editor.objectmask.objectNoticeText
 import com.rawlab.android.engine.AiModelFailure
-import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.engine.SubjectLevel
 import com.rawlab.android.settings.selectsOnlyObjects
 
@@ -66,15 +64,12 @@ data class SubjectMaskActions(
     val download: () -> Unit = {},
     val cancelDownload: () -> Unit = {},
     val setLevel: (SubjectLevel) -> Unit = {},
-    val setBoxMode: (Boolean) -> Unit = {},
-    val setBox: (SubjectBox?) -> Unit = {},
-    val back: () -> Unit = {},
     val setWindowReady: (Boolean) -> Unit = {},
     val latestDraft: () -> AdjustmentDraft? = { null },
     val objectSelect: ObjectSelectActions = ObjectSelectActions(),
 ) {
     val handlesBack: Boolean get() = objectSelect.state.handlesBack || state.handlesBack
-    fun handleBack() = if (objectSelect.state.handlesBack) objectSelect.back() else back()
+    fun handleBack() = if (objectSelect.state.handlesBack) objectSelect.back() else cancel()
 }
 
 private val SubjectLevel.label: Int
@@ -98,7 +93,7 @@ internal fun Modifier.reportTouching(onTouching: (Boolean) -> Unit): Modifier = 
     }
 }
 
-/** 「选择主体」那一行，和它下面的说明、下载进度。[comparing] 时照片上画不了框。 */
+/** 「选择主体」那一行，和它下面的说明、下载进度。[comparing] 时照片上画不了框，不能选择物体。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentDraft, enabled: Boolean, comparing: Boolean) {
@@ -132,26 +127,25 @@ internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentD
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.object_select))
                 }
-                FilterChip(
-                    selected = state.boxMode,
-                    onClick = { subject.setBoxMode(!state.boxMode) },
-                    enabled = enabled && !detecting && (!comparing || state.boxMode),
-                    label = { Text(stringResource(R.string.subject_box)) },
-                    modifier = Modifier.testTag("subject.box"),
-                )
                 SubjectLevelMenu(state, enabled && !detecting, subject.setLevel)
             }
-            if (detecting) Row(
+            // 字号很大时「取消」换到下一行，否则说明会挤成好几行，比藏起来的按钮还高。
+            if (detecting) FlowRow(
                 Modifier.testTag("subject.detecting"),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(Modifier.padding(start = 4.dp).size(18.dp), strokeWidth = 2.dp)
-                Text(
-                    stringResource(R.string.subject_detecting),
-                    Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.labelLarge,
-                )
+                Row(
+                    Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.padding(start = 4.dp).size(18.dp), strokeWidth = 2.dp)
+                    Text(
+                        stringResource(R.string.subject_detecting),
+                        Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
                 TextButton(onClick = subject.cancel, modifier = Modifier.testTag("subject.cancel")) {
                     Text(stringResource(R.string.cancel))
                 }
@@ -169,12 +163,6 @@ internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentD
             notice,
             Modifier.testTag("subject.notice").semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodySmall,
-        )
-        if (state.boxMode && !detecting && !comparing && state.notice == null) Text(
-            stringResource(if (state.box == null) R.string.subject_box_draw else R.string.subject_box_adjust),
-            Modifier.testTag("subject.boxHint"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         (state.phase as? SubjectMaskPhase.NeedsModel)?.let { prompt ->
             SubjectModelPrompt(prompt, enabled && state.download == null, subject)
@@ -281,11 +269,6 @@ private fun noticeText(notice: SubjectMaskNotice): String = when (notice) {
             else -> null
         },
     ).joinToString("\n")
-    is SubjectMaskNotice.NoSubject -> when {
-        !notice.inBox -> stringResource(R.string.subject_none) + "\n" + stringResource(R.string.subject_none_hint)
-        notice.finest -> stringResource(R.string.subject_none_in_box_finest)
-        else -> stringResource(R.string.subject_none_in_box)
-    }
     is SubjectMaskNotice.DownloadFailed -> when (notice.failure) {
         AiModelFailure.NETWORK -> stringResource(R.string.subject_net_error)
         AiModelFailure.SERVER, AiModelFailure.INVALID_CATALOG -> stringResource(R.string.subject_server_error)
@@ -293,6 +276,7 @@ private fun noticeText(notice: SubjectMaskNotice): String = when (notice) {
         AiModelFailure.FILE_SYSTEM -> stringResource(R.string.subject_write_error)
         AiModelFailure.DAMAGED -> stringResource(R.string.subject_damaged_error)
     }
+    SubjectMaskNotice.NoSubject -> stringResource(R.string.subject_none)
     SubjectMaskNotice.OutOfMemory -> stringResource(R.string.subject_memory)
     SubjectMaskNotice.TooComplex -> stringResource(R.string.subject_too_complex)
     SubjectMaskNotice.StackFull -> stringResource(R.string.subject_stack_full)

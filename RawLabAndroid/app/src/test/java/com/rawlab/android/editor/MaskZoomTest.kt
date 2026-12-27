@@ -9,11 +9,14 @@ import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoViewport
 import com.rawlab.android.editor.canvas.PhotoZoom
-import com.rawlab.android.editor.canvas.gesture
 import com.rawlab.android.editor.canvas.touchedPhotoRect
 import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
-import com.rawlab.android.engine.SubjectBox
+import com.rawlab.android.editor.objectmask.ObjectBox
+import com.rawlab.android.editor.objectmask.ObjectDrag
+import com.rawlab.android.editor.objectmask.ObjectSelectActions
+import com.rawlab.android.editor.objectmask.ObjectSelectUiState
+import com.rawlab.android.editor.objectmask.gesture
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.*
 import org.junit.Assert.*
@@ -124,17 +127,22 @@ class MaskZoomTest {
         touch(selected, listOf(b, c)).spot().let { assertPlaces("a moved source", listOf(it.target, it.source!!), listOf(a, c)) }
     }
 
-    @Test fun theBoxForTheSubjectLiesUnderTheFinger() = eachView {
-        var box: SubjectBox? = null
+    @Test fun theBoxForTheObjectLiesUnderTheFinger() = eachView {
+        var box: ObjectBox? = null
+        var drag: ObjectDrag? = null
         val state = MaskCanvasState(mask(LocalMaskComponent(kind = MaskComponentKind.BRUSH)),
-            subject = SubjectMaskActions(SubjectMaskUiState(available = true, boxMode = true), setBox = { box = it }))
+            subject = SubjectMaskActions(objectSelect = ObjectSelectActions(ObjectSelectUiState(available = true, isOpen = true),
+                draw = { box = it }, setDrag = { drag = it }, isDragging = { drag != null })))
         state.gesture(touchedPhotoRect(canvas, zoom, a.x, a.y)!!, TestBitmaps.pair(width, height, renderedGeometry = geometry), 63f).run {
             assertTrue(tryBegin(a))
             onMove(c, pastSlop = true)
             onUp(c, dragged = true)
         }
-        val corners = box!!.run { listOf(MaskPoint(x0, y0), MaskPoint(x1, y0), MaskPoint(x1, y1), MaskPoint(x0, y1)) }
-        for (finger in listOf(a, c)) assertEquals("$box, no corner at $finger, $this", 0f, corners.minOf { apart(it, place(finger)) }, 1f)
+        // 屏幕上的框在原图上可能是斜的，记下的是刚好包住它的那个框。
+        val drawn = listOf(a, Offset(c.x, a.y), c, Offset(a.x, c.y)).map(::place)
+        val saved = box!!.run { listOf(MaskPoint(x0.toFloat(), y0.toFloat()), MaskPoint(x1.toFloat(), y1.toFloat())) }
+        val expected = listOf(MaskPoint(drawn.minOf { it.x }, drawn.minOf { it.y }), MaskPoint(drawn.maxOf { it.x }, drawn.maxOf { it.y }))
+        for ((point, wanted) in saved.zip(expected)) assertEquals("$box, not $expected, $this", 0f, apart(point, wanted), 1f)
     }
 
     @Test fun theColourIsTakenUnderTheFinger() = eachView {

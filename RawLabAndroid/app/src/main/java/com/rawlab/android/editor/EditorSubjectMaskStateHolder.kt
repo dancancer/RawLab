@@ -6,7 +6,6 @@ import com.rawlab.android.R
 import com.rawlab.android.editor.objectmask.DetectedMaskWriter
 import com.rawlab.android.engine.AiModelException
 import com.rawlab.android.engine.AiModelFailure
-import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.engine.SubjectLevel
 import com.rawlab.android.engine.SubjectMaskResult
 import com.rawlab.android.settings.LocalMaskComponent
@@ -62,7 +61,7 @@ internal class EditorSubjectMaskStateHolder(
     val state: StateFlow<SubjectMaskUiState> = mutableState.asStateFlow()
 
     /** [before] 是点下按钮时的草稿，[limit] 是最多用到的档位，[tool] 是第几次打开蒙版工具。 */
-    private class Request(val tool: Int, val before: AdjustmentDraft, val limit: SubjectLevel, val box: SubjectBox?)
+    private class Request(val tool: Int, val before: AdjustmentDraft, val limit: SubjectLevel)
 
     private var tool = 0
     private var detection: Job? = null
@@ -106,7 +105,6 @@ internal class EditorSubjectMaskStateHolder(
                 mutableState.update { it.copy(lensChanged = changed) }
             }
         }
-        scope.launch { colorEyedropper.collect { if (it && mutableState.value.boxMode) setBoxMode(false) } }
     }
 
     fun select() {
@@ -114,7 +112,7 @@ internal class EditorSubjectMaskStateHolder(
         val current = session.state.value
         val draft = current.draft ?: return
         if (!current.maskToolOpen || !current.controlsEnabled || isObjectOpen() || !state.canSelect(draft)) return
-        detect(Request(tool, draft, state.level, state.box))
+        detect(Request(tool, draft, state.level))
     }
 
     /** 停下识别，或收起下载说明。 */
@@ -135,7 +133,7 @@ internal class EditorSubjectMaskStateHolder(
             return
         }
         // 只用刚下载的这一档：下载期间内存可能又够用原来那一档，那样会马上要求再下载一次。
-        afterDownload = Request(tool, draft, prompt.level, state.box)
+        afterDownload = Request(tool, draft, prompt.level)
         mutableState.update {
             it.copy(phase = SubjectMaskPhase.Idle, notice = null, download = SubjectMaskDownload(prompt.level, 0, prompt.megabytes))
         }
@@ -162,23 +160,8 @@ internal class EditorSubjectMaskStateHolder(
         }
     }
 
-    fun setBoxMode(enabled: Boolean) {
-        if (enabled) {
-            if (!session.state.value.maskToolOpen || mutableState.value.phase == SubjectMaskPhase.Detecting) return
-            colorEyedropper.value = false
-        }
-        mutableState.update { it.copy(boxMode = enabled, box = null, notice = null) }
-    }
-
-    /** 传 null 收回正在画、还没画成的第一个框。 */
-    fun setBox(box: SubjectBox?) {
-        mutableState.update {
-            if (it.boxMode && it.phase != SubjectMaskPhase.Detecting) it.copy(box = box, notice = null) else it
-        }
-    }
-
-    /** [SubjectMaskUiState.handlesBack] 时按下返回键。 */
-    fun back() = if (mutableState.value.phase == SubjectMaskPhase.Detecting) cancel() else setBoxMode(false)
+    /** 用户转去「选择物体」时收起上一次的说明，不然关掉它以后又会出现。 */
+    fun dismissNotice() = mutableState.update { it.copy(notice = null) }
 
     /** 屏幕上有没有按着的手指。画布在按下时就记住整份草稿，抬手前加上的图层会被这一笔盖掉。 */
     fun setTouching(touching: Boolean) = maskWriter.setTouching(touching)
@@ -201,7 +184,7 @@ internal class EditorSubjectMaskStateHolder(
     private fun leaveTool() {
         tool += 1
         stopDetecting()
-        mutableState.update { it.copy(phase = SubjectMaskPhase.Idle, boxMode = false, box = null, notice = null) }
+        mutableState.update { it.copy(phase = SubjectMaskPhase.Idle, notice = null) }
     }
 
     private fun stopDetecting() {
@@ -237,7 +220,7 @@ internal class EditorSubjectMaskStateHolder(
             val result = try {
                 detecting.withLock {
                     val engine = checkNotNull(engineTask.await())
-                    engine.detect(dependencies.subjectPictureRenderer(photo, edits), request.limit, request.box)
+                    engine.detect(dependencies.subjectPictureRenderer(photo, edits), request.limit)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -249,8 +232,7 @@ internal class EditorSubjectMaskStateHolder(
             when (result) {
                 is SubjectMaskResult.Found -> addLayer(request, result, SubjectMaskLensMark(edits, photo.isX3f), source)
                 is SubjectMaskResult.ModelMissing -> askForModel(request, result.level)
-                SubjectMaskResult.NoSubject ->
-                    finish(SubjectMaskNotice.NoSubject(inBox = request.box != null, finest = request.limit == SubjectLevel.FINE))
+                SubjectMaskResult.NoSubject -> finish(SubjectMaskNotice.NoSubject)
                 SubjectMaskResult.Unsupported -> {
                     mutableState.update { it.copy(unsupported = true) }
                     finish(null)
@@ -276,7 +258,7 @@ internal class EditorSubjectMaskStateHolder(
 
     private fun askForModel(request: Request, level: SubjectLevel) {
         if (mutableState.value.download?.level == level) {
-            afterDownload = Request(request.tool, request.before, level, request.box)
+            afterDownload = Request(request.tool, request.before, level)
             return finish(null)
         }
         val prompt = SubjectMaskPhase.NeedsModel(level, request.limit.takeIf { it != level },
@@ -304,7 +286,7 @@ internal class EditorSubjectMaskStateHolder(
                 dropOnceMasksChange(added)
                 mutableState.update {
                     it.copy(
-                        phase = SubjectMaskPhase.Idle, boxMode = false, box = null,
+                        phase = SubjectMaskPhase.Idle,
                         notice = added.takeUnless { result.selected && !result.overlayHidden && found.level == request.limit },
                     )
                 }
@@ -337,7 +319,7 @@ internal class EditorSubjectMaskStateHolder(
         SubjectMaskNotice.DownloadFailed(known?.failure ?: AiModelFailure.FILE_SYSTEM, megabytes(known?.requiredBytes ?: 0))
     }
 
-    /** 换过照片、离开过工具或改过框，都不再是用户当时要识别的内容；正在选择物体时也不识别，两者不能同时进行。 */
+    /** 换过照片或离开过工具，都不再是用户当时要识别的内容；正在选择物体时也不识别，两者不能同时进行。 */
     private suspend fun detectAfterDownload() {
         val request = afterDownload ?: return
         // 退到后台时不能识别，会占 1.3 到 3.7 GB 内存。
@@ -346,7 +328,7 @@ internal class EditorSubjectMaskStateHolder(
         val draft = session.state.value.draft
         if (afterDownload !== request) return
         afterDownload = null
-        if (request.tool == tool && request.box == state.box && draft != null && !isObjectOpen() && state.canSelect(draft)) detect(request)
+        if (request.tool == tool && draft != null && !isObjectOpen() && state.canSelect(draft)) detect(request)
     }
 
     /** 蒙版工具开着才说，并留在询问下载那一步。 */

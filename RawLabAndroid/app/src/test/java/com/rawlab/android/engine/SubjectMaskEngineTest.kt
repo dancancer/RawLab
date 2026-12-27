@@ -17,27 +17,27 @@ import java.util.concurrent.TimeUnit
 class SubjectMaskEngineTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private class Fake(val run: (Int, FloatArray?, ByteBuffer) -> SubjectMaskNativeResult) : SubjectMaskCalls {
+    private class Fake(val run: (Int, ByteBuffer) -> SubjectMaskNativeResult) : SubjectMaskCalls {
         override fun available() = true
         override fun detect(
-            bitmap: Bitmap, width: Int, height: Int, level: Int, box: FloatArray?,
+            bitmap: Bitmap, width: Int, height: Int, level: Int,
             modelDirectories: Array<String?>, cancelled: ByteBuffer,
         ): SubjectMaskNativeResult {
             assertEquals(3, modelDirectories.size)
-            return run(level, box, cancelled)
+            return run(level, cancelled)
         }
     }
 
     // 只传递引用，不访问像素。
     private val picture: Bitmap = Bitmap::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
 
-    private fun engine(run: (Int, FloatArray?, ByteBuffer) -> SubjectMaskNativeResult) =
+    private fun engine(run: (Int, ByteBuffer) -> SubjectMaskNativeResult) =
         SubjectMaskEngine(Fake(run), List(3) { AiModelStore(folder.root, "{}", "missing") })
 
     @Test
     fun reportsEveryOutcome() = runBlocking {
         fun detect(outcome: Int, level: Int = 1) = runBlocking {
-            engine { _, _, _ -> SubjectMaskNativeResult(outcome, level, 8, 4, "data", "source", "detail") }
+            engine { _, _ -> SubjectMaskNativeResult(outcome, level, 8, 4, "data", "source", "detail") }
                 .detect(picture, SubjectLevel.FINE)
         }
         assertEquals(SubjectMaskResult.Found(SubjectLevel.BALANCED, 8, 4, "data", "source"), detect(0))
@@ -50,19 +50,18 @@ class SubjectMaskEngineTest {
     }
 
     @Test
-    fun passesTheLevelAndTheBox() = runBlocking<Unit> {
-        engine { level, box, _ ->
+    fun passesTheLevel() = runBlocking<Unit> {
+        engine { level, _ ->
             assertEquals(2, level)
-            assertEquals(listOf(0.1f, 0.2f, 0.3f, 0.4f), box!!.toList())
             SubjectMaskNativeResult(1, 2, 0, 0, null, null, null)
-        }.detect(picture, SubjectLevel.FINE, SubjectBox(0.1f, 0.2f, 0.3f, 0.4f))
+        }.detect(picture, SubjectLevel.FINE)
     }
 
     @Test
     fun cancellingReachesTheNativeCallAndWaitsForIt() = runBlocking {
         val started = CountDownLatch(1)
         var finished = false
-        val engine = engine { _, _, cancelled ->
+        val engine = engine { _, cancelled ->
             started.countDown()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (cancelled.get(0) == 0.toByte() && System.nanoTime() < deadline) Thread.sleep(5)
@@ -81,7 +80,7 @@ class SubjectMaskEngineTest {
     @Test
     fun removesTheModelsOfEveryLevel() = runBlocking {
         val roots = SubjectLevel.entries.map { File(folder.root, it.name) }
-        val engine = SubjectMaskEngine(Fake { _, _, _ -> error("not used") }, roots.map { AiModelStore(it, "{}", "missing") })
+        val engine = SubjectMaskEngine(Fake { _, _ -> error("not used") }, roots.map { AiModelStore(it, "{}", "missing") })
         assertEquals("nothing was downloaded yet", 0L, engine.modelBytes())
         for ((index, root) in roots.withIndex().drop(1))
             File(root, "0".repeat(64)).apply { mkdirs() }.resolve("model.onnx").writeBytes(ByteArray(1000 * index))

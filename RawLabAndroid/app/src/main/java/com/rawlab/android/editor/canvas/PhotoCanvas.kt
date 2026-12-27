@@ -25,6 +25,7 @@ import com.rawlab.android.editor.inspection.ReferenceInspectionTarget
 import com.rawlab.android.editor.inspection.resolveActiveOutputFromReference
 import com.rawlab.android.editor.inspection.resolveReferenceAnchorOutput
 import com.rawlab.android.editor.inspection.resolveReferenceLiveOutput
+import com.rawlab.android.editor.objectmask.gesture
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture

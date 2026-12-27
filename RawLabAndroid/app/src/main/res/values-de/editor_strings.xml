@@ -778,9 +778,6 @@
     <string name="storage_system_photo_copies_summary">"%1$d Dateien · %2$s"</string>
     <string name="subject_added">"Die Maske „Motiv“ wurde hinzugefügt."</string>
     <string name="subject_added_hidden">"Die Maske „Motiv“ wurde hinzugefügt. „Maskenüberlagerung“ ist aus, daher sieht das Foto unverändert aus."</string>
-    <string name="subject_box">"Auf Rahmen begrenzen"</string>
-    <string name="subject_box_adjust">"Ecke ziehen: Größe ändern. Innen ziehen: verschieben. Außerhalb ziehen: neuen Rahmen zeichnen."</string>
-    <string name="subject_box_draw">"Ziehen Sie auf dem Foto einen Rahmen um das Motiv. Gesucht wird nur darin."</string>
     <string name="subject_damaged_error">"Die geladene Datei war unvollständig und wurde gelöscht. Laden Sie sie erneut."</string>
     <string name="subject_detecting">"Motiv wird erkannt …"</string>
     <string name="subject_download">"Laden und auswählen"</string>
@@ -805,9 +802,6 @@
     <string name="subject_model_needed">"Für „%1$s“ muss einmalig ein Modell geladen werden (ca. %2$d MB)."</string>
     <string name="subject_net_error">"Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut."</string>
     <string name="subject_none">"Es wurde kein eindeutiges Motiv gefunden."</string>
-    <string name="subject_none_hint">"Schalten Sie „Auf Rahmen begrenzen“ ein, ziehen Sie einen Rahmen um das Motiv und versuchen Sie es erneut."</string>
-    <string name="subject_none_in_box">"Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen oder wählen Sie eine höhere Detailstufe."</string>
-    <string name="subject_none_in_box_finest">"Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen und versuchen Sie es erneut."</string>
     <string name="subject_select">"Motiv auswählen"</string>
     <string name="subject_server_error">"Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab."</string>
     <string name="subject_space_error">"Nicht genügend Speicherplatz. Es müssen etwa %1$d MB frei sein."</string>

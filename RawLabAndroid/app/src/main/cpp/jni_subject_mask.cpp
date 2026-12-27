@@ -36,18 +36,13 @@ Java_com_rawlab_android_engine_SubjectMaskNative_nativeCatalogKey(JNIEnv* env, j
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_SubjectMaskNative_nativeDetect(
-    JNIEnv* env, jclass, jobject bitmap, jint width, jint height, jint level, jfloatArray box,
+    JNIEnv* env, jclass, jobject bitmap, jint width, jint height, jint level,
     jobjectArray modelDirectories, jobject cancelFlag) {
     try {
         sony2fuji_subject_mask_request_v1 request{};
         request.version = SONY2FUJI_SUBJECT_MASK_REQUEST_VERSION;
         request.struct_size = sizeof(request);
         request.level = static_cast<sony2fuji_subject_level>(level);
-        if (box) {
-            if (env->GetArrayLength(box) != 4) throw std::invalid_argument("The box needs four values");
-            request.has_box = 1;
-            env->GetFloatArrayRegion(box, 0, 4, request.box);
-        }
         std::array<std::string, SONY2FUJI_SUBJECT_LEVEL_COUNT> directories;
         if (env->GetArrayLength(modelDirectories) != SONY2FUJI_SUBJECT_LEVEL_COUNT)
             throw std::invalid_argument("One model directory per level is required");

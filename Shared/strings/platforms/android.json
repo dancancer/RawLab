@@ -8472,24 +8472,6 @@
       "source": "已新建蒙版「主体」。「蒙版叠加」关着，所以照片上看不到变化。",
       "types": []
     },
-    "subject_box": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "框选范围",
-      "types": []
-    },
-    "subject_box_adjust": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "拖四角改大小，拖中间移动，在框外拖动重新画。",
-      "types": []
-    },
-    "subject_box_draw": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "在照片上拖一个框，把主体圈进去。只在框里找。",
-      "types": []
-    },
     "subject_damaged_error": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -8660,24 +8642,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "没有找到明显的主体。",
-      "types": []
-    },
-    "subject_none_hint": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "可以打开「框选范围」，把主体圈起来再试。",
-      "types": []
-    },
-    "subject_none_in_box": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。",
-      "types": []
-    },
-    "subject_none_in_box_finest": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "框里没有找到明显的主体。把框画大一点再试。",
       "types": []
     },
     "subject_select": {
@@ -10824,14 +10788,6 @@
       "ja": "選択を解除",
       "zh-Hans": "取消选择"
     },
-    "可以打开「框选范围」，把主体圈起来再试。": {
-      "de": "Schalten Sie „Auf Rahmen begrenzen“ ein, ziehen Sie einen Rahmen um das Motiv und versuchen Sie es erneut.",
-      "en": "Turn on Limit to Box, draw a box around the subject, and try again.",
-      "es": "Activa «Limitar a un recuadro», dibuja un recuadro alrededor del sujeto e inténtalo de nuevo.",
-      "fr": "Activez « Limiter à un cadre », tracez un cadre autour du sujet et réessayez.",
-      "ja": "「枠内のみ検出」をオンにして、被写体を枠で囲んでからもう一度お試しください。",
-      "zh-Hans": "可以打开「框选范围」，把主体圈起来再试。"
-    },
     "可以拍摄": {
       "de": "Aufnahmebereit",
       "en": "Ready to shoot",
@@ -10895,14 +10851,6 @@
       "fr": "Cadrez et prenez des photos individuelles depuis votre téléphone ; les originaux RAW et JPEG de la carte de l’appareil sont automatiquement enregistrés.",
       "ja": "スマートフォンで構図を確認して1枚ずつ撮影し、カメラカード内のRAWとJPEGのオリジナルを自動保存します。",
       "zh-Hans": "在手机上取景、单拍，自动保存相机卡内的 RAW 和 JPEG 原件。"
-    },
-    "在照片上拖一个框，把主体圈进去。只在框里找。": {
-      "de": "Ziehen Sie auf dem Foto einen Rahmen um das Motiv. Gesucht wird nur darin.",
-      "en": "Drag a box around the subject on the photo. Only the area inside is searched.",
-      "es": "Dibuja un recuadro alrededor del sujeto en la foto. Solo se busca dentro.",
-      "fr": "Tracez un cadre autour du sujet sur la photo. La recherche se limite à ce cadre.",
-      "ja": "写真の上をドラッグして、被写体を枠で囲んでください。枠の中だけを検出します。",
-      "zh-Hans": "在照片上拖一个框，把主体圈进去。只在框里找。"
     },
     "在相册中查看": {
       "de": "In der Galerie ansehen",
@@ -11272,14 +11220,6 @@
       "ja": "撮影モード",
       "zh-Hans": "拍摄模式"
     },
-    "拖四角改大小，拖中间移动，在框外拖动重新画。": {
-      "de": "Ecke ziehen: Größe ändern. Innen ziehen: verschieben. Außerhalb ziehen: neuen Rahmen zeichnen.",
-      "en": "Drag a corner to resize, inside to move, or outside to draw a new box.",
-      "es": "Arrastra una esquina para cambiar el tamaño, el interior para mover o fuera para dibujar otro recuadro.",
-      "fr": "Faites glisser un coin pour redimensionner, l’intérieur pour déplacer ou l’extérieur pour tracer un nouveau cadre.",
-      "ja": "角をドラッグするとサイズ変更、内側で移動、枠の外で新しい枠を描けます。",
-      "zh-Hans": "拖四角改大小，拖中间移动，在框外拖动重新画。"
-    },
     "按拍摄日期": {
       "de": "Nach Aufnahmedatum",
       "en": "By capture date",
@@ -11615,30 +11555,6 @@
       "fr": "Voir les photos importées",
       "ja": "読み込み済みを表示",
       "zh-Hans": "查看已导入"
-    },
-    "框选范围": {
-      "de": "Auf Rahmen begrenzen",
-      "en": "Limit to Box",
-      "es": "Limitar a un recuadro",
-      "fr": "Limiter à un cadre",
-      "ja": "枠内のみ検出",
-      "zh-Hans": "框选范围"
-    },
-    "框里没有找到明显的主体。把框画大一点再试。": {
-      "de": "Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen und versuchen Sie es erneut.",
-      "en": "No clear subject was found in the box. Draw a larger box and try again.",
-      "es": "No se encontró un sujeto claro en el recuadro. Dibuja uno más grande e inténtalo de nuevo.",
-      "fr": "Aucun sujet net n’a été trouvé dans le cadre. Tracez un cadre plus grand et réessayez.",
-      "ja": "枠の中にはっきりした被写体が見つかりませんでした。枠を大きくして、もう一度お試しください。",
-      "zh-Hans": "框里没有找到明显的主体。把框画大一点再试。"
-    },
-    "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。": {
-      "de": "Im Rahmen wurde kein eindeutiges Motiv gefunden. Ziehen Sie einen größeren Rahmen oder wählen Sie eine höhere Detailstufe.",
-      "en": "No clear subject was found in the box. Draw a larger box or choose a more detailed level.",
-      "es": "No se encontró un sujeto claro en el recuadro. Dibuja uno más grande o elige un nivel más detallado.",
-      "fr": "Aucun sujet net n’a été trouvé dans le cadre. Tracez un cadre plus grand ou choisissez un niveau plus détaillé.",
-      "ja": "枠の中にはっきりした被写体が見つかりませんでした。枠を大きくするか、より細かい設定を選んでください。",
-      "zh-Hans": "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。"
     },
     "正在准备": {
       "de": "Wird vorbereitet",

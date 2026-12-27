@@ -6,6 +6,7 @@ import com.rawlab.android.R
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorViewModel
 import com.rawlab.android.editor.EditorViewModelTestHarness
+import com.rawlab.android.editor.SubjectMaskNotice
 import com.rawlab.android.editor.SubjectMaskPhase
 import com.rawlab.android.editor.TestBitmaps
 import com.rawlab.android.engine.AiModelStore
@@ -87,6 +88,8 @@ class EditorObjectMaskStateHolderTest {
         val harness = EditorViewModelTestHarness()
         val calls = ScriptedCalls()
         val subjectFound = AtomicInteger(0)
+        /** 没有主体模型时识别返回什么，默认是要先下载。 */
+        @Volatile var subjectOutcome = 3
         val overlayKeys = CopyOnWriteArrayList<Pair<String?, List<String?>>>()
         private val main = harness.onMain { Thread.currentThread() }
         val scope = CoroutineScope(SupervisorJob() + object : CoroutineDispatcher() {
@@ -121,8 +124,8 @@ class EditorObjectMaskStateHolderTest {
                         SubjectMaskEngine(
                             object : SubjectMaskCalls {
                                 override fun available() = true
-                                override fun detect(b: Bitmap, w: Int, h: Int, l: Int, box: FloatArray?, d: Array<String?>, c: ByteBuffer) =
-                                    if (d[l] == null) SubjectMaskNativeResult(3, l, 0, 0, null, null, null)
+                                override fun detect(b: Bitmap, w: Int, h: Int, l: Int, d: Array<String?>, c: ByteBuffer) =
+                                    if (d[l] == null) SubjectMaskNativeResult(subjectOutcome, l, 0, 0, null, null, null)
                                     else SubjectMaskNativeResult(0, l, 2, 1, "FFFF", "birefnet-768/subject/1", null).also { subjectFound.incrementAndGet() }
                             },
                             subjectStores,
@@ -403,6 +406,18 @@ class EditorObjectMaskStateHolderTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun openingTheToolPutsAwayWhatWasSaidAboutTheSubject() = Scene().use { s ->
+        fun subject() = s.harness.onMain { s.model.subjectMask.state.value }
+        s.subjectOutcome = 1
+        s.await("subject available") { subject().available }
+        s.ui({ s.model.subjectMask.select() })
+        s.await("no subject was found") { subject().notice == SubjectMaskNotice.NoSubject }
+        s.openObjectReady()
+        s.ui({ s.holder.cancel() })
+        assertNull("the old message does not come back", subject().notice)
     }
 
     @Test

@@ -1,7 +1,6 @@
 package com.rawlab.android.editor
 
 import com.rawlab.android.engine.AiModelFailure
-import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.engine.SubjectLevel
 import com.rawlab.android.settings.LocalMaskConstants
 
@@ -26,11 +25,9 @@ sealed interface SubjectMaskNotice {
         val selected: Boolean, val overlayHidden: Boolean, val chosen: SubjectLevel, val used: SubjectLevel,
     ) : SubjectMaskNotice
 
-    /** [finest] 时没有更细的档位可以换。 */
-    data class NoSubject(val inBox: Boolean, val finest: Boolean) : SubjectMaskNotice
-
     /** [requiredMb] 只在 [AiModelFailure.DISK_SPACE] 时有值。 */
     data class DownloadFailed(val failure: AiModelFailure, val requiredMb: Int) : SubjectMaskNotice
+    data object NoSubject : SubjectMaskNotice
     data object OutOfMemory : SubjectMaskNotice
     data object TooComplex : SubjectMaskNotice
     data object StackFull : SubjectMaskNotice
@@ -46,9 +43,6 @@ data class SubjectMaskUiState(
     val installed: Set<SubjectLevel> = emptySet(),
     /** 每一档要下载多少。 */
     val megabytes: Map<SubjectLevel, Int> = emptyMap(),
-    val boxMode: Boolean = false,
-    /** 只在 [boxMode] 时有值，蒙版坐标。 */
-    val box: SubjectBox? = null,
     val phase: SubjectMaskPhase = SubjectMaskPhase.Idle,
     val download: SubjectMaskDownload? = null,
     val notice: SubjectMaskNotice? = null,
@@ -58,10 +52,10 @@ data class SubjectMaskUiState(
     /** 识别或下载中不能删除模型。 */
     val busy: Boolean get() = phase == SubjectMaskPhase.Detecting || download != null
 
-    /** 返回键要停下识别或退出框选。下载中按返回键就是离开，下载继续。 */
-    val handlesBack: Boolean get() = phase == SubjectMaskPhase.Detecting || (boxMode && download == null)
+    /** 返回键要停下识别。下载中按返回键就是离开，下载继续。 */
+    val handlesBack: Boolean get() = phase == SubjectMaskPhase.Detecting
 
     fun canSelect(draft: AdjustmentDraft): Boolean = available && !unsupported &&
-        phase != SubjectMaskPhase.Detecting && (!boxMode || box != null) &&
+        phase != SubjectMaskPhase.Detecting &&
         draft.value.localMasks.layers.size < LocalMaskConstants.MAX_LAYERS
 }
