@@ -31,6 +31,8 @@ extension RawEditorViewModel {
             memoryWait.paused = paused
             return !paused && memoryWait.stoppedPreview
         }
-        if resumes { updatePreview(settings: currentPreviewSettings) }
+        guard resumes else { return }
+        lastPreviewRequest = nil  // 停下的那一帧不会再出来，不能算“正在算”
+        updatePreview(settings: currentPreviewSettings)
     }
 }

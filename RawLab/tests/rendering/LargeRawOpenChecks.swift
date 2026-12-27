@@ -60,6 +60,18 @@ enum LargeRawOpenChecks {
                   && seconds >= 0.4 && seconds < 5, "\(name) shows its full picture by itself: \(seconds) s, \(state(model))")
         }
 
+        // 裁剪过的照片在导入时就完整解码，同样要等。
+        var cropped = RawSettings.default
+        cropped.geometry = GeometrySettings(cropWidth: 0.5)
+        cropped.exposure = 0.3
+        setFreeMemory(tooLittle)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { setFreeMemory(plenty) }
+        let opening = Date()
+        try open(raw, edited: cropped, in: model)
+        check(-opening.timeIntervalSinceNow >= 1 && -opening.timeIntervalSinceNow < 6 && model.previewImage != nil
+              && model.restoredSettings == cropped, "a cropped photo opens once the memory is back: \(-opening.timeIntervalSinceNow) s, \(state(model))")
+        _ = finish(model)
+
         // 照片已经显示，换一套设置重新解码。
         setFreeMemory(tooLittle)
         edited.temperature = 6800
@@ -109,6 +121,21 @@ enum LargeRawOpenChecks {
         model.pauseMemoryWait(false)
         seconds = finish(model)
         check(!model.previewFailed && model.basePreviewImage != nil && seconds < 5, "coming back shows the full picture: \(seconds) s, \(state(model))")
+
+        // 等的时候加了一个还不起作用的蒙版：回来以后也要接着更新。
+        setFreeMemory(tooLittle)
+        edited.temperature = 5600
+        model.updatePreview(settings: edited)
+        checkWaiting(model, "new settings wait for memory")
+        edited.localMaskSettings = .init(layers: [LocalMaskLayer(id: "m", components: [.init(id: "c", payload: .linear(.init(
+            start: .init(x: 0.2, y: 0.5), end: .init(x: 0.6, y: 0.5))))])])
+        model.updatePreview(settings: edited)
+        model.pauseMemoryWait(true)
+        pause(0.5)
+        setFreeMemory(plenty)
+        model.pauseMemoryWait(false)
+        _ = finish(model)
+        check(!model.previewFailed && model.acceptedPreviewRequest?.settings == edited, "a mask added while waiting does not stop the preview: \(state(model))")
 
         // 真的放不下：等满时间，再试一次，照旧报失败，可以重试。
         setFreeMemory(tooLittle)
