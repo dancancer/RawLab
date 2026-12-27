@@ -66,10 +66,10 @@ inline uint32_t wireExposureMode(const SdrDevelopParams& p) noexcept {
     if (p.rasterInput) {
         return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
     }
-    if (p.exposureMode <= static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR)) {
+    if (p.exposureMode <= static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY)) {
         return p.exposureMode;
     }
-    return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
 }
 
 inline bool floatBitsEqual(float a, float b) noexcept {

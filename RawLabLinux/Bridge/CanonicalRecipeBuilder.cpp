@@ -498,8 +498,11 @@ std::string buildEditStateJson(
                         (recipe != nullptr && effectiveRecipeVer >= 4);
 
     const bool hasLocalTools = !p.localMasks.isDefault() || !p.spotHeal.isDefault();
+    const bool isPreviewDisplay = !isRaster &&
+        p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     int schemaVersion = isRaster ? 5 : 7;
-    if (p.localMasks.hasRaster()) schemaVersion = 28;
+    if (isPreviewDisplay) schemaVersion = 29;
+    else if (p.localMasks.hasRaster()) schemaVersion = 28;
     else if (hasCsV27) schemaVersion = 27;
     else if (hasNegativeScan) schemaVersion = 26;
     else if (hasV24Output) schemaVersion = 24;
@@ -537,7 +540,9 @@ std::string buildEditStateJson(
                ? QStringLiteral("scene")
                : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR)
                       ? QStringLiteral("sensor")
-                      : QStringLiteral("preview")));
+                      : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW)
+                             ? QStringLiteral("preview")
+                             : QStringLiteral("preview_display"))));
 
     QJsonObject exposure;
     exposure.insert(QStringLiteral("mode"), expModeStr);
