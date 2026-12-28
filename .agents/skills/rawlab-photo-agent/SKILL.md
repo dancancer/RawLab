@@ -132,7 +132,7 @@ Photos of one place at one time should look like it.
 
 ## What RawLab's sliders really do
 
-Measured on RawLab output, change in 0-255 brightness for pixels that started in each band; approximate, it varies with the picture. Advice written for Lightroom or Camera Raw usually points in the right direction, but its numbers do not carry over: try, look, adjust.
+Measured on RawLab output, change in 0-255 brightness for pixels that started in each band; approximate, it varies with the picture.
 
 | Slider (UI units) | 5-25 | 25-60 | 60-110 | 110-160 | 160-205 | 205-250 | Color | Use it for |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
@@ -146,6 +146,23 @@ Measured on RawLab output, change in 0-255 brightness for pixels that started in
 | `dehaze +50` | -1 | -2 | -5 | -7 | -11 | -7 | 1.16x | real haze: +30 light, +40 to +50 strong; +80 turns dirty |
 | `vibrance +30` | 0 | 0 | 0 | 0 | 0 | 0 | 1.3x | strong here; +5 to +15 is the useful range |
 | `saturation +20` | 0 | 0 | 0 | 0 | 0 | 0 | 1.2x | blunt; avoid in correction |
+
+**Using Lightroom or Camera Raw advice.** Their tutorials work here once the numbers are converted. Measured on RAW against Lightroom Classic 15.5.1 with the current processing version 4. These are starting points, not equivalents: Lightroom's highlights, shadows, whites and contrast also react to the whole picture, RawLab's do not. Convert, look, adjust.
+
+| Their slider | Start in RawLab with |
+| :--- | :--- |
+| Exposure within 1.5, Temp 4000 to 25000 K, Tint, Blacks, Saturation -100 to +50 | the same number |
+| Whites within 50 | the same or slightly less. Beyond that Lightroom does more, most of all in pictures without bright parts |
+| Contrast | 0.8 of it |
+| Highlights -20 to -50 | 0.8 of it. Stop at -45: Lightroom keeps pure white white, RawLab turns it gray |
+| Shadows | no factor. Lightroom also lifts the midtones, so take a moderate value and add a little `exposure` |
+| Vibrance, positive up to +50 | 0.4 of it, less with red lips or clothes |
+| Texture +5 to +38 / negative | 2.5 times / 1.3 times. Higher values cannot be reached |
+| Dehaze +10 to +35 | twice as much. Higher values cannot be reached |
+| Dehaze, negative | never: -25 already turns black into gray |
+| Clarity, positive | do not translate: RawLab sharpens fine grain where Lightroom adds volume. Use a little `texture` and `contrast` |
+
+On JPEG and TIFF only blacks, contrast (0.8), saturation and whites up to +50 carry over. `exposure` clips hard there, and `temp` and `tint` use another scale.
 
 Order: exposure, white balance, highlights and shadows, blacks and whites, contrast, then vibrance last. Tone before color, whole before local.
 

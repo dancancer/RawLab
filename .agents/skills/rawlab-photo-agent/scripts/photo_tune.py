@@ -41,10 +41,12 @@ LINEAR = [_linear(i / 255) for i in range(256)]
 
 
 class Session:
-    def __init__(self, work: str, cli: str | None = None):
+    def __init__(self, work: str, cli: str | None = None, new: bool = False):
         self.dir = Path(work)
         self.path = self.dir / "session.json"
         self.data = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
+        if not new and "edits" not in self.data:
+            raise AgentError("not_started", f"Nothing in {work} yet. Run start first.")
         self.cli = discover_cli(cli or self.data.get("cli"))
         if not self.cli:
             raise AgentError("missing_cli", "sony2fuji not found. Pass --cli or set RAWLAB_CLI.")
@@ -184,7 +186,7 @@ def taken_at(path: str) -> str | None:
 
 
 def cmd_start(a) -> dict:
-    s = Session(a.work, a.cli)
+    s = Session(a.work, a.cli, new=True)
     cap = probe_cli_capabilities(s.cli)
     caps = run_cli_json(s.cli, ["--capabilities", "--json"])["result"]
     modes = caps.get("exposure_modes") or []

@@ -26,7 +26,7 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
 
 ## Playbook 3: Landscape Golden Hour (风光透视 · 黄金时段)
 - **Base Look**: `WDR` / `CLASSIC-CHROME` / `Velvia` (subtle `35–55%`) or `wilson_lee_golden` / `withluke_epic`.
-- **Bone (Tone)**: `exposure_ev -0.15..+0.15`; `highlights -40..-70`; `shadows +20..+45`; 4-corner stretch (`black_point -6..-14`, `white_point +8..+18`); `dehaze +6..+16` (only if hazy).
+- **Bone (Tone)**: `exposure_ev -0.15..+0.15`; `highlights -25..-45`; `shadows +20..+45`; 4-corner stretch (`black_point -6..-14`, `white_point +8..+18`); `dehaze +6..+16` (only if hazy).
 - **Color (`v25`)**:
   - `calibration`: `red_hue +6..+14`, `blue_hue -10..-20`, `blue_saturation +8..+20` (cinematic gold-teal separation!).
   - `color_grading`: `shadows` (`hue:212..222, sat:5..10, lum:-4..0`), `midtones` (`hue:36..42, sat:2..5, lum:0`), `highlights` (`hue:40..48, sat:6..12, lum:2..4`), `blending: 55`, `balance: +10`.
@@ -44,7 +44,7 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
 
 ## Playbook 5: Night Cinema & Neon (夜景霓虹 · 电影感)
 - **Base Look**: `cinestill_800t`, `rkrkrk_cyberpunk`, `jungraphy_neon`, or `billy_dinh_cinema`.
-- **Bone (Tone)**: Protect neon cores (`highlights -50..-80`), keep dark ambiance rich (`black_point -4..0`, `shadows +10..+30`, `contrast +10..+22`).
+- **Bone (Tone)**: Protect neon cores (`highlights -30..-45`), keep dark ambiance rich (`black_point -4..0`, `shadows +10..+30`, `contrast +10..+22`).
 - **Color & Optics (`v25`)**:
   - `calibration`: `blue_hue -18..-32`, `blue_saturation +10..+24`, `green_hue +10..+25`.
   - `color_grading`: `shadows` (`hue:195..215, sat:10..18, lum:-4`), `highlights` (`hue:28..48` tungsten or `320..340` magenta neon, `sat:8..14`), `balance: -15`.
@@ -73,7 +73,7 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
 
 ## Playbook 8: Misty Forest · Spatial Depth 5-Stage Workflow (迷雾森林 · 空间透视五维 SOP 5)
 > KB Vol 05 & 08: Near warm/sharp/high-contrast, far cool/soft/low-contrast (近暖远冷、近实远虚、近深远浅、近锐远柔、视觉减法).
-1. **Stage 1 — Dehaze Restraint & Base Bone**: Recover canopy highlights (`highlights -35..-55`), lift dark trunks (`shadows +25..+45`), anchor deep foreground moss (`black_point -4..-10`). Keep global `dehaze <= +6` (preserve mist!).
+1. **Stage 1 — Dehaze Restraint & Base Bone**: Recover canopy highlights (`highlights -30..-45`), lift dark trunks (`shadows +25..+45`), anchor deep foreground moss (`black_point -4..-10`). Keep global `dehaze <= +6` (preserve mist!).
 2. **Stage 2 — Subdue Raw Digital Greens**: `hsl.green` (`h:-14..-28, s:-22..-40, l:-8..+2`), `hsl.yellow` (`h:-10..-18, s:-18..-30`), `calibration.green_hue +10..+20, green_saturation -12..-22`.
 3. **Stage 3 — Warm-to-Cool Aerial Separation (`color_grading` v2)**: `shadows` cool moss-cyan (`hue:192..210, sat:5..10`), `highlights` misty warm cream/gold (`hue:42..50, sat:6..12`), `blending: 65`, `balance: +20`.
 4. **Stage 4 — Luminance-Range Mist Layer (`local_masks`)**:
