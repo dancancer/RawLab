@@ -67,6 +67,7 @@ private slots:
     void testStepListShowsTheWholeOutcomeInEveryLanguage();
     void testMouseStrokeIsKeptWhenThePromptOpens();
     void testExportBusyRefusalShowsNoticeInStatusBar();
+    void testRasterWhiteBalanceModesAndMasterRecipeLock();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -1266,6 +1267,81 @@ void AgentTakeoverTests::testExportBusyRefusalShowsNoticeInStatusBar() {
     ctrl->setExposureEv(0.2, false);
     QVERIFY(ctrl->flushPendingSave());
     QTRY_COMPARE(shownIn("persistenceStatusLabel"), ctrl->trKey(QStringLiteral("已保存")));
+}
+
+void AgentTakeoverTests::testRasterWhiteBalanceModesAndMasterRecipeLock() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-rwb-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    const QString greyPng = QDir(tmp.path()).filePath(QStringLiteral("grey.png"));
+    {
+        QImage img(160, 120, QImage::Format_RGBA8888);
+        img.fill(QColor(128, 128, 128));
+        QVERIFY(img.save(greyPng));
+    }
+
+    rawlab::DevelopController ctrl;
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(160);
+    ctrl.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    ctrl.openFile(greyPng);
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u && !ctrl.busy(), 10000);
+    QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-rwb")));
+    QObject::connect(ctrl.agent(), &rawlab::AgentController::stateChanged, &ctrl, [&ctrl] {
+        if (ctrl.agent()->confirmationPending()) ctrl.agent()->allowPendingTakeover();
+    });
+
+    int id = 1;
+    auto apply = [&](const QJsonObject& changes, const QString& mode = QStringLiteral("diff")) {
+        return callRpcPumpingEvents(
+            ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"),
+            QJsonObject{
+                {QStringLiteral("session_id"), QStringLiteral("sess-rwb")},
+                {QStringLiteral("mode"), mode},
+                {QStringLiteral("units"), QStringLiteral("ui")},
+                {QStringLiteral("changes"), changes},
+                {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_cli")},
+                                                           {QStringLiteral("source_note"), QStringLiteral("Raster WB")}}},
+            }, id++).value(QStringLiteral("result")).toObject();
+    };
+
+    // 设为 4000/+18 后，mode=temperature/relative 保留数值，mode=camera/none 重置为 6500/0。
+    QVERIFY(apply(QJsonObject{{QStringLiteral("color.white_balance.temperature_kelvin"), -2500.0},
+                              {QStringLiteral("color.white_balance.tint"), 18.0}}).value(QStringLiteral("applied")).toBool());
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 4000.0) < 1.0 && std::abs(ctrl.wbTint() - 18.0) < 0.1);
+    for (const char* keep : {"temperature", "relative"}) {
+        QVERIFY(apply(QJsonObject{{QStringLiteral("color.white_balance.mode"), QString::fromLatin1(keep)}}).value(QStringLiteral("applied")).toBool());
+        QVERIFY(std::abs(ctrl.wbTempKelvin() - 4000.0) < 1.0 && std::abs(ctrl.wbTint() - 18.0) < 0.1);
+    }
+    for (const char* reset : {"camera", "none"}) {
+        QVERIFY(apply(QJsonObject{{QStringLiteral("color.white_balance.temperature_kelvin"), 4000.0},
+                                  {QStringLiteral("color.white_balance.tint"), 18.0}}, QStringLiteral("absolute")).value(QStringLiteral("applied")).toBool());
+        QVERIFY(apply(QJsonObject{{QStringLiteral("color.white_balance.mode"), QString::fromLatin1(reset)}}).value(QStringLiteral("applied")).toBool());
+        QVERIFY2(std::abs(ctrl.wbTempKelvin() - 6500.0) < 1.0 && std::abs(ctrl.wbTint()) < 0.1,
+                 qPrintable(QStringLiteral("mode=%1 got %2/%3").arg(QString::fromLatin1(reset)).arg(ctrl.wbTempKelvin()).arg(ctrl.wbTint())));
+    }
+
+    // 大师配方锁定普通照片白平衡：写进 clamped_fields，不写进 applied_fields。
+    ctrl.agent()->stopActiveTakeover();
+    ctrl.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
+    QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 8000);
+    const QJsonObject locked = callRpcPumpingEvents(
+        ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"),
+        QJsonObject{
+            {QStringLiteral("session_id"), QStringLiteral("sess-rwb-2")},
+            {QStringLiteral("mode"), QStringLiteral("diff")},
+            {QStringLiteral("units"), QStringLiteral("ui")},
+            {QStringLiteral("changes"), QJsonObject{{QStringLiteral("color.white_balance.temperature_kelvin"), -2500.0},
+                                                    {QStringLiteral("light.exposure"), 0.2}}},
+            {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_cli")},
+                                                       {QStringLiteral("source_note"), QStringLiteral("Recipe lock")}}},
+        }, id++).value(QStringLiteral("result")).toObject();
+    QVERIFY(locked.value(QStringLiteral("applied")).toBool());
+    const QJsonArray appliedFields = locked.value(QStringLiteral("applied_fields")).toArray();
+    const QJsonArray clampedFields = locked.value(QStringLiteral("clamped_fields")).toArray();
+    QVERIFY(appliedFields.contains(QStringLiteral("light.exposure")));
+    QVERIFY(!appliedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
+    QVERIFY(clampedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 6500.0) < 1.0);
 }
 
 QTEST_MAIN(AgentTakeoverTests)
