@@ -197,10 +197,14 @@ struct LocalMaskAdjustments {
 
     bool valid() const;
     bool active() const;
+    bool activeIgnoringDehaze() const;
     bool gpuSupported() const;
     bool hasSpatialOps() const noexcept {
         return dehaze != 0.0f || denoise > 0.0f || clarity != 0.0f ||
                texture != 0.0f || sharpening != 0.0f;
+    }
+    bool hasSpatialOpsIgnoringDehaze() const noexcept {
+        return denoise > 0.0f || clarity != 0.0f || texture != 0.0f || sharpening != 0.0f;
     }
     bool operator==(const LocalMaskAdjustments& other) const noexcept;
 };
@@ -304,7 +308,8 @@ struct LocalMaskPreparedCache {
 bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept;
 
 uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept;
-int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, int canvasH);
+uint64_t hashLocalMaskStackPreLook(const LocalMaskStackOptions& options, bool basicV5) noexcept;
+int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, int canvasH, bool basicV5 = false);
 void computeLocalMaskWbGains(float temperature, float tint, float& outR, float& outG, float& outB) noexcept;
 
 LocalMaskPreparedAnchors prepareLocalMaskAnchors(
@@ -330,6 +335,7 @@ bool projectMaskPointSourceToOutput(
 );
 
 struct BasicToneV3Field;
+struct DehazeAnalysis;
 
 inline bool localMasksNeedBasicV5Field(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
     if (!usesBasicV5Controls(version) || !options.active()) return false;
@@ -338,6 +344,31 @@ inline bool localMasksNeedBasicV5Field(ProcessingVersion version, const LocalMas
     }
     return false;
 }
+
+inline bool localMasksNeedBasicV5Dehaze(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!usesBasicV5Controls(version) || !options.valid()) return false;
+    for (const auto& layer : options.layers) {
+        if (layer.maskActive() && layer.adjustments.dehaze != 0.0f) return true;
+    }
+    return false;
+}
+
+inline bool localMasksHavePreLookWork(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!options.active()) return false;
+    if (!usesBasicV5Controls(version)) return true;
+    for (const auto& layer : options.layers) {
+        if (layer.maskActive() && layer.adjustments.activeIgnoringDehaze()) return true;
+    }
+    return false;
+}
+
+void applyLocalMasksPostLookDehazeV5(
+    ImageData& image,
+    const LocalMaskStackOptions& options,
+    const DehazeAnalysis& dehazeAnalysis,
+    const SubRectMap& roiMap = {},
+    const LocalMaskPreparedAnchors* precomputedAnchors = nullptr
+);
 
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false,
                      const BasicToneV3Field* basicField = nullptr, bool displayInput = false);

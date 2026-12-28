@@ -357,11 +357,13 @@ struct GlesPhotoContext {
                            GLuint basicFieldBuf = 0u);
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
                                uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u,
-                               GLuint basicFieldBuf = 0u);
+                               GLuint basicFieldBuf = 0u, bool postLookDehaze = false);
     void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
-                               const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u);
+                               const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
+                               const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr);
     void runLocalMasksBanded(ImageData& host, const RenderParams& params,
-                             const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u);
+                             const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
+                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr);
     void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,
                            bool unbounded = false);
     void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
@@ -399,7 +401,7 @@ struct GlesPhotoContext {
     void runSpatialResidentWithBuffer(int srcIdx, int dstIdx, uint32_t w, uint32_t h, SpatialGpuParams sp,
                                       GLuint fieldBuf);
     void runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
-                      ProcessingVersion version, uint64_t cacheKey,
+                      ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                       DehazeAnalysis* cachePtr, bool syncCache,
                       SpatialGpuParams& spDehaze, GLuint& outFieldBuf);
     void runClarityGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
@@ -480,6 +482,7 @@ struct PhotoRenderSetup {
     bool useLut;
     bool defringeActive;
     bool dehazeActive;
+    bool maskDehazeV5Active;
     bool clarityActive;
     bool textureActive;
     bool sharpenV2Active;

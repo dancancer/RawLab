@@ -250,7 +250,7 @@ void GlesPhotoContext::ensureAtmoProgram() {
 }
 
 void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
-                                           ProcessingVersion version, uint64_t cacheKey,
+                                           ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                                            DehazeAnalysis* cachePtr, bool syncCache,
                                            SpatialGpuParams& spDehaze, GLuint& outFieldBuf) {
     ensureAtmoProgram();
@@ -260,12 +260,15 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
     const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(sw * scale))));
     const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(sh * scale))));
     const size_t plane = static_cast<size_t>(aw) * ah;
-    const size_t outBytes = (plane * 3u + 4u) * sizeof(float);
-    const float minTrans = usesBasicV3Controls(version) ? 0.2f : 0.5f;
+    const size_t outBytes = (((plane * 3u + 4u) + 1u) & ~size_t(1u)) * sizeof(float);
+    const bool basicV3 = usesBasicV3Controls(version);
+    const bool basicV5 = usesBasicV5Controls(version);
+    const float minTrans = basicV5 ? 0.06f : (basicV3 ? 0.2f : 0.5f);
+    const uint32_t flags0 = (basicV3 ? 1u : 0u) | (basicV5 ? (2u | ((targetGamut & 3u) << 2u)) : 0u);
 
     if (cacheKey != 0u && dehazeCacheKey == cacheKey && dehazeCacheAw == aw && dehazeCacheAh == ah &&
         workCapacities[5] >= outBytes) {
-        spDehaze.flags[0] = usesBasicV3Controls(version) ? 1u : 0u;
+        spDehaze.flags[0] = flags0;
         spDehaze.flags[1] = aw;
         spDehaze.flags[2] = ah;
         spDehaze.flags[3] = 0u;
@@ -275,8 +278,10 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
     }
     if (cachePtr && cacheKey != 0u && cachePtr->fingerprint == cacheKey &&
         cachePtr->processingVersion == version &&
+        cachePtr->targetGamut == static_cast<TargetGamut>(targetGamut) &&
         cachePtr->width == static_cast<int>(aw) && cachePtr->height == static_cast<int>(ah) &&
-        cachePtr->slope.size() == plane && cachePtr->intercept.size() == plane && cachePtr->variance.size() == plane) {
+        cachePtr->slope.size() == plane && cachePtr->intercept.size() == plane &&
+        (basicV5 || cachePtr->variance.size() == plane)) {
         std::vector<float> dehazeData;
         packDehazeAnalysisBuffer(*cachePtr, dehazeData, spDehaze);
         allocateWork(5, dehazeData.size() * sizeof(float));
@@ -287,20 +292,25 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
         return;
     }
 
-    const uint32_t radius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.0075))));
-    const uint32_t topCount = static_cast<uint32_t>(std::max<size_t>(1u, plane / 500u));
+    const int longEdge = static_cast<int>(std::max(aw, ah));
+    const uint32_t radius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.0075))));
+    const uint32_t r2 = basicV5 ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.03)))) : radius;
+    const uint32_t gRadius = basicV5 ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.06)))) : (radius * 2u);
+    const uint32_t topCount = static_cast<uint32_t>(std::max<size_t>(1u, plane / (basicV5 ? 200u : 500u)));
     const uint32_t airOffset = static_cast<uint32_t>(std::max<size_t>(plane * 4u, 2048u));
     allocateWork(3, plane * 4u * sizeof(float));
     allocateWork(4, plane * 4u * sizeof(float));
     allocateWork(5, outBytes);
     allocateWork(7, (static_cast<size_t>(airOffset) + 4u) * sizeof(uint32_t));
 
+    const uint32_t baseCfg = (basicV3 ? 1u : 0u) | (basicV5 ? 2u : 0u);
     AtmoUbo ubo{};
     ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = aw; ubo.dims[3] = ah;
-    ubo.cfg[2] = usesBasicV3Controls(version) ? 1u : 0u;
+    ubo.cfg[2] = baseCfg;
     ubo.cfg[3] = topCount;
     ubo.extra[0] = airOffset;
     ubo.extra[1] = 2056u;
+    ubo.extra[2] = targetGamut & 3u;
     ubo.scalars[0] = 0.001f;
     ubo.scalars[1] = minTrans;
 
@@ -328,9 +338,14 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
     runStage(3u, radius, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
     runStage(4u, radius, 1u, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
     runStage(5u, radius, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
-    runStage(1u, radius, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
-    runStage(2u, radius, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
-    const uint32_t gRadius = radius * 2u;
+    runStage(1u, r2, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
+    runStage(2u, r2, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
+    if (basicV5) {
+        ubo.cfg[2] = baseCfg | 4u;
+        runStage(1u, r2, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
+        runStage(2u, r2, planeGroups, buffers[curIdx], workBuffers[3], workBuffers[5], workBuffers[7]);
+        ubo.cfg[2] = baseCfg;
+    }
     runStage(6u, gRadius, planeGroups, workBuffers[4], workBuffers[3], workBuffers[5], workBuffers[7]);
     runStage(7u, gRadius, planeGroups, workBuffers[4], workBuffers[3], workBuffers[5], workBuffers[7]);
     runStage(8u, gRadius, planeGroups, workBuffers[4], workBuffers[3], workBuffers[5], workBuffers[7]);
@@ -340,7 +355,7 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
     dehazeCacheAw = aw;
     dehazeCacheAh = ah;
     dehazeCacheMinTrans = minTrans;
-    spDehaze.flags[0] = usesBasicV3Controls(version) ? 1u : 0u;
+    spDehaze.flags[0] = flags0;
     spDehaze.flags[1] = aw;
     spDehaze.flags[2] = ah;
     spDehaze.flags[3] = 0u;
@@ -353,6 +368,7 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
             ScopedSsboReadMap map(workBuffers[5], (plane * 3u + 3u) * sizeof(float));
             const auto* ptr = static_cast<const float*>(map.ptr);
             cachePtr->processingVersion = version;
+            cachePtr->targetGamut = static_cast<TargetGamut>(targetGamut);
             cachePtr->fingerprint = cacheKey;
             cachePtr->sourceWidth = sw;
             cachePtr->sourceHeight = sh;
@@ -362,7 +378,8 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
             cachePtr->height = static_cast<int>(ah);
             cachePtr->slope.assign(ptr, ptr + plane);
             cachePtr->intercept.assign(ptr + plane, ptr + plane * 2u);
-            cachePtr->variance.assign(ptr + plane * 2u, ptr + plane * 3u);
+            if (basicV5) cachePtr->variance.clear();
+            else cachePtr->variance.assign(ptr + plane * 2u, ptr + plane * 3u);
             cachePtr->airlight = RGB(ptr[plane * 3u], ptr[plane * 3u + 1u], ptr[plane * 3u + 2u]);
             map.finish();
             ++readbacks;

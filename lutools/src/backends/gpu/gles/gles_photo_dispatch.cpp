@@ -13,21 +13,31 @@ void restoreBandedPhotoProgramState(GlesPhotoContext& context) {
 void applyDehazeBanded(GlesPhotoContext& context, const PhotoRenderSetup& setup,
                        ImageData& native, uint32_t curW, uint32_t curH) {
     const auto& params = setup.params;
+    const auto tgtGamut = static_cast<TargetGamut>(setup.targetGamut);
     const bool hasPre = params.precomputedDehaze && !params.precomputedDehaze->slope.empty();
     DehazeAnalysis localDehaze;
     const DehazeAnalysis& dehazeState = hasPre
         ? *params.precomputedDehaze
         : resolveDehazeAnalysis(native, params.dehazeCache, setup.diagSrcW, setup.diagSrcH,
-                                params.processingVersion, localDehaze);
+                                params.processingVersion, localDehaze, tgtGamut);
     std::vector<float> dehazeData;
     SpatialGpuParams spDehaze{};
     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
     spDehaze.strength = params.atmosphere.dehaze;
     packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
-    fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
-    ImageData dehazed(static_cast<int>(curW), static_cast<int>(curH));
-    context.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
-    native = std::move(dehazed);
+    if (params.atmosphere.dehaze != 0.0f) {
+        fillSpatialDehazeV5Params(params.atmosphere.dehaze, tgtGamut, spDehaze);
+        fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
+        ImageData dehazed(static_cast<int>(curW), static_cast<int>(curH));
+        context.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
+        native = std::move(dehazed);
+    }
+    if (setup.maskDehazeV5Active) {
+        context.uploadField(&dehazeData);
+        LocalMaskDehazeV5GpuContext dzCtx{static_cast<uint32_t>(dehazeState.width),
+            static_cast<uint32_t>(dehazeState.height), tgtGamut, dehazeState.airlight, false};
+        context.runLocalMasksBanded(native, params, nullptr, context.buffers[3], &dzCtx);
+    }
 }
 
 void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSetup& setup,
@@ -162,7 +172,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
         context.spatialBands(native, defringed, spDefringe, 3u, nullptr);
         native = std::move(defringed);
     }
-    if (params.localMasks.active()) {
+    if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
         LocalMaskBasicV5GpuContext lmBasicCtx{};
         const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
         GLuint lmFieldBuf = 0u;

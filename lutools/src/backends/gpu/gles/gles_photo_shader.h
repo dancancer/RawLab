@@ -715,7 +715,7 @@ void main() {
 }
 )glsl";
 
-inline const char* kPhotoAtmoShader = R"glsl(#version 310 es
+inline const std::string kPhotoAtmoShader = std::string(R"glsl(#version 310 es
 precision highp float;
 precision highp int;
 layout(local_size_x = 128) in;
@@ -727,8 +727,8 @@ layout(std430, binding = 3) buffer AtmoBuf3 { uint buf3[]; };
 
 layout(std140, binding = 0) uniform AtmoParams {
     uvec4 atDims;     // srcW, srcH, aw, ah
-    uvec4 atCfg;      // radius, stage, versionV3, topCount
-    uvec4 atExtra;    // airOffset, clearCount, pad0, pad1
+    uvec4 atCfg;      // radius, stage, versionFlags(bit0=v3, bit1=v5, bit2=max), topCount
+    uvec4 atExtra;    // airOffset, clearCount, targetGamut, pad1
     vec4 atScalars;   // eps, minTrans, pad0, pad1
 };
 
@@ -736,20 +736,10 @@ shared uint gsHist[2048];
 shared vec4 gsAirAbove[128];
 shared vec4 gsAirEq[128];
 
-float atSrgbDecode(float c) {
-    float x = clamp(c, 0.0, 1.0);
-    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
-}
-
-float atLuma(vec3 p) {
-    return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
-}
-
-float atSmooth(float x) {
-    float t = clamp(x, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
+float atSrgbDecode(float c) { float x = clamp(c, 0.0, 1.0); return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
+float atLuma(vec3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
+float atSmooth(float x) { float t = clamp(x, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+)glsl") + photoAtmoV5ProPhotoShader("", "vec3", "vec3") + R"glsl(
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
@@ -789,6 +779,12 @@ void main() {
         }
         vec3 lin = sum * invArea;
         uint outOff = gid * 4u;
+        if ((atCfg.z & 2u) != 0u) {
+            vec3 pp = atmoToEncodedProPhoto(lin, atExtra.z);
+            buf1[outOff] = pp.x; buf1[outOff + 1u] = pp.y; buf1[outOff + 2u] = pp.z;
+            buf1[outOff + 3u] = 0.288 * pp.x + 0.712 * pp.y;
+            buf2[gid] = min(pp.x, min(pp.y, pp.z)); return;
+        }
         buf1[outOff] = lin.x;
         buf1[outOff + 1u] = lin.y;
         buf1[outOff + 2u] = lin.z;
@@ -797,35 +793,27 @@ void main() {
         return;
     }
 
-    // Stage 1: minH (buf2 -> buf3 as floatBits)
+    // Stage 1: minH/maxH (buf2 -> buf3 as floatBits)
     if (stage == 1u) {
         if (gid >= plane) return;
-        uint x = gid % aw;
-        uint y = gid / aw;
-        int r = int(atCfg.x);
-        int startX = max(0, int(x) - r);
-        int endX = min(int(aw) - 1, int(x) + r);
+        uint x = gid % aw, y = gid / aw;
+        int r = int(atCfg.x), startX = max(0, int(x) - r), endX = min(int(aw) - 1, int(x) + r);
         uint rowBase = y * aw;
         float mv = buf2[rowBase + uint(startX)];
-        for (int ix = startX + 1; ix <= endX; ++ix) {
-            mv = min(mv, buf2[rowBase + uint(ix)]);
-        }
+        bool isMax = (atCfg.z & 4u) != 0u;
+        for (int ix = startX + 1; ix <= endX; ++ix) mv = isMax ? max(mv, buf2[rowBase + uint(ix)]) : min(mv, buf2[rowBase + uint(ix)]);
         buf3[gid] = floatBitsToUint(mv);
         return;
     }
 
-    // Stage 2: minV (buf3 as floatBits -> buf2)
+    // Stage 2: minV/maxV (buf3 as floatBits -> buf2)
     if (stage == 2u) {
         if (gid >= plane) return;
-        uint x = gid % aw;
-        uint y = gid / aw;
-        int r = int(atCfg.x);
-        int startY = max(0, int(y) - r);
-        int endY = min(int(ah) - 1, int(y) + r);
+        uint x = gid % aw, y = gid / aw;
+        int r = int(atCfg.x), startY = max(0, int(y) - r), endY = min(int(ah) - 1, int(y) + r);
         float mv = uintBitsToFloat(buf3[uint(startY) * aw + x]);
-        for (int iy = startY + 1; iy <= endY; ++iy) {
-            mv = min(mv, uintBitsToFloat(buf3[uint(iy) * aw + x]));
-        }
+        bool isMax = (atCfg.z & 4u) != 0u;
+        for (int iy = startY + 1; iy <= endY; ++iy) mv = isMax ? max(mv, uintBitsToFloat(buf3[uint(iy) * aw + x])) : min(mv, uintBitsToFloat(buf3[uint(iy) * aw + x]));
         buf2[gid] = mv;
         return;
     }
@@ -892,7 +880,7 @@ void main() {
                 uint idx = gsHist[0];
                 vec3 air = vec3(buf1[idx * 4u], buf1[idx * 4u + 1u], buf1[idx * 4u + 2u]);
                 float gray = atLuma(air);
-                vec3 airlight = clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
+                vec3 airlight = ((atCfg.z & 2u) != 0u) ? max(air, vec3(0.05)) : clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
                 uint ao = atExtra.x;
                 buf3[ao] = floatBitsToUint(airlight.x);
                 buf3[ao + 1u] = floatBitsToUint(airlight.y);
@@ -991,7 +979,7 @@ void main() {
             float eqScale = totEq.w > 0.0 ? min(1.0, needEq / totEq.w) : 0.0;
             vec3 air = (totAbove.xyz + totEq.xyz * eqScale) / float(topCount);
             float gray = atLuma(air);
-            vec3 airlight = clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
+            vec3 airlight = ((atCfg.z & 2u) != 0u) ? max(air, vec3(0.05)) : clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
             uint ao = atExtra.x;
             buf3[ao] = floatBitsToUint(airlight.x);
             buf3[ao + 1u] = floatBitsToUint(airlight.y);
@@ -1025,7 +1013,7 @@ void main() {
         for (int ix = startX; ix <= endX; ++ix) {
             uint idx = rowBase + uint(ix);
             float I = buf1[idx * 4u + 3u];
-            float P = clamp(1.0 - 0.85 * buf2[idx], minTrans, 1.0);
+            float P = ((atCfg.z & 2u) != 0u) ? buf2[idx] : clamp(1.0 - 0.85 * buf2[idx], minTrans, 1.0);
             sum += vec4(I, I * I, P, I * P);
         }
         vec4 m = sum / float(endX - startX + 1);

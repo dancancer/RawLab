@@ -485,6 +485,7 @@ struct PhotoRenderState {
     bool hasPreLookLinearStages = false;
     bool defringeActive = false;
     bool dehazeActive = false;
+    bool maskDehazeV5Active = false;
     bool clarityActive = false;
     bool textureActive = false;
     bool sharpenV2Active = false;
@@ -706,6 +707,11 @@ const char* encodeMetalLocalMaskLayers(
     id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux);
 bool encodeResidentSpotHeal(PhotoRenderState& state);
 bool encodeResidentLocalMasks(PhotoRenderState& state);
+bool encodeMetalPostLookDehazeMasks(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
+    uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
+    bool allowAnchorSample, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+);
 void runSpotHealBandedMetal(PhotoRenderState& state, ImageData& work,
                             const std::vector<ResolvedSpotHealItem>& resolved);
 void runLocalMasksBandedMetal(PhotoRenderState& state, ImageData& work);

@@ -238,16 +238,23 @@ bool encodeBandAtmosphereAndToneStages(
         sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
     };
     if ((cfg.stages & kStageDehaze) && state.dehazeActive) {
-        auto sp = state.dehazeParamsTemplate;
-        initBandSp(sp);
-        sp.strength = renderParams.atmosphere.dehaze;
-        fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
-        if (!dispatchSpatialKernel(encoder, context.dehazePipeline, sp,
-                current, next, current, state.dehazeFieldBuffer)) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError, "Failed to encode Metal dehaze pass");
+        if (renderParams.atmosphere.dehaze != 0.0f) {
+            auto sp = state.dehazeParamsTemplate;
+            initBandSp(sp);
+            fillSpatialDehazeV5Params(renderParams.atmosphere.dehaze,
+                static_cast<TargetGamut>(state.workParams.targetGamut), sp);
+            fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
+            if (!dispatchSpatialKernel(encoder, context.dehazePipeline, sp,
+                    current, next, current, state.dehazeFieldBuffer)) {
+                return state.failWith(GpuFailureKind::ProcessingError,
+                    GpuBackendFault::DeviceError, "Failed to encode Metal dehaze pass");
+            }
+            std::swap(current, next);
         }
-        std::swap(current, next);
+        if (state.maskDehazeV5Active) {
+            if (!encodeMetalPostLookDehazeMasks(state, encoder, cfg.workWidth, cfg.workHeight,
+                    workRowOffset, bandRows, false, current, next)) return false;
+        }
     }
     if (cfg.stages & kStageTone) {
         if (!dispatchPhotoKernel(encoder, context.tonePipeline, params, current, next, nil,
@@ -534,7 +541,8 @@ bool runBandedPostWorkStages(
         }
         DehazeAnalysis localDehaze;
         const auto& dehazeState = resolveDehazeAnalysis(
-            work, renderParams.dehazeCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, localDehaze);
+            work, renderParams.dehazeCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion,
+            localDehaze, static_cast<TargetGamut>(state.workParams.targetGamut));
         std::vector<float> dehazeData;
         packDehazeAnalysisBuffer(dehazeState, dehazeData, state.dehazeParamsTemplate);
         state.dehazeFieldBuffer = acquireFloatBuffer(

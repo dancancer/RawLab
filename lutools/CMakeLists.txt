@@ -142,6 +142,7 @@ set(CORE_SOURCES
     src/domain/tone/photo_auto_adjust.cpp
     src/domain/recipe/processing_migration.cpp
     src/domain/effects/photo_atmosphere.cpp
+    src/domain/effects/photo_dehaze_v5.cpp
     src/domain/color/photo_color_grading.cpp
     src/domain/color/photo_calibration.cpp
     src/domain/color/photo_point_color.cpp

@@ -115,11 +115,12 @@ const char* encodeMetalLocalMaskLayers(
     using Mode = LocalMaskGpuPassMode;
     using Blur = LocalMaskGpuBlurKind;
     constexpr uint32_t kFullChunk = std::numeric_limits<uint32_t>::max();
+    const bool postLookDehaze = !pack.words.empty() && ((pack.words[15] & 64u) != 0u);
     for (uint32_t li = layerBegin; li < layerEnd; ++li) {
         const auto& meta = pack.layers[li];
         const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
         if (!meta.hasSpatialOps) {
-            if (!dispatchLm(makeLm(li, Mode::NonSpatial), current, next, current, brushChunk)) {
+            if (!dispatchLm(makeLm(li, postLookDehaze ? Mode::PostLookDehaze : Mode::NonSpatial), current, next, current, brushChunk)) {
                 return "Failed to encode Metal local masks non-spatial pass";
             }
             std::swap(current, next);
@@ -352,9 +353,57 @@ bool prepareMetalBrushPrefixPool(
     return true;
 }
 
+bool encodeMetalPostLookDehazeMasks(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
+    uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
+    bool allowAnchorSample, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+) {
+    const RenderParams& renderParams = state.renderParams;
+    if (!state.maskDehazeV5Active) return true;
+    MetalContext& context = *state.context;
+    if (!context.localMasksExecutePipeline || (allowAnchorSample && !context.localMasksSampleAnchorsPipeline)) {
+        return state.failWith(GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            "Metal local masks pipeline unavailable for post-look dehaze");
+    }
+    float fullRoi[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    fillRoiNormalizedRect(renderParams.roiMap, fullRoi);
+    const float invH = 1.0f / static_cast<float>(std::max(1u, workHeight));
+    float bandRoi[4]{fullRoi[0], fullRoi[1] + static_cast<float>(workRowOffset) * invH * fullRoi[3],
+        fullRoi[2], fullRoi[3] * (static_cast<float>(bandRows) * invH)};
+    LocalMaskDehazeV5GpuContext dzCtx{state.dehazeParamsTemplate.flags[1], state.dehazeParamsTemplate.flags[2],
+        static_cast<TargetGamut>(state.workParams.targetGamut),
+        RGB(state.dehazeParamsTemplate.airlight[0], state.dehazeParamsTemplate.airlight[1], state.dehazeParamsTemplate.airlight[2]),
+        state.dehazeParamsTemplate.airlight[3] < 0.0f};
+    LocalMaskGpuPackResult lmPack;
+    if (!packLocalMasksGpuDescriptor(renderParams.localMasks, renderParams.precomputedLocalMaskAnchors,
+            static_cast<int>(workWidth), static_cast<int>(bandRows), bandRoi, lmPack,
+            usesSceneGamutCompression(renderParams.processingVersion), nullptr, true, nullptr, &dzCtx)) {
+        return true;
+    }
+    const size_t descBytes = lmPack.words.size() * sizeof(uint32_t);
+    id<MTLBuffer> descBuf = makeBuffer(context.device, descBytes);
+    if (!descBuf) {
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError,
+            "Failed to allocate Metal post-look dehaze mask descriptor");
+    }
+    std::memcpy(descBuf.contents, lmPack.words.data(), descBytes);
+    if (allowAnchorSample && lmPack.anyAutoMask && renderParams.precomputedLocalMaskAnchors == nullptr && lmPack.totalPoints > 0u) {
+        LocalMaskDispatchParams sp{}; sp.width = workWidth; sp.height = bandRows; sp.totalPoints = lmPack.totalPoints;
+        id<MTLComputePipelineState> pl = context.localMasksSampleAnchorsPipeline;
+        const NSUInteger tg = std::min<NSUInteger>(256u, pl.maxTotalThreadsPerThreadgroup);
+        [encoder setComputePipelineState:pl]; [encoder setBytes:&sp length:sizeof(sp) atIndex:0];
+        [encoder setBuffer:current offset:0 atIndex:1]; [encoder setBuffer:descBuf offset:0 atIndex:2];
+        [encoder dispatchThreads:MTLSizeMake(lmPack.totalPoints, 1, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+    }
+    const char* err = encodeMetalLocalMaskLayers(encoder, context, lmPack, 0u,
+        static_cast<uint32_t>(lmPack.layers.size()), workWidth, bandRows,
+        descBuf, state.dummyFieldBuffer, state.dehazeFieldBuffer, current, next, nil, nil, nil);
+    return err ? state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, err) : true;
+}
+
 bool encodeResidentLocalMasks(PhotoRenderState& state) {
     const RenderParams& renderParams = state.renderParams;
-    if (!renderParams.localMasks.active()) return true;
+    if (!localMasksHavePreLookWork(renderParams.processingVersion, renderParams.localMasks)) return true;
     MetalContext& context = *state.context;
     MetalPhotoSession* session = state.session;
     if (!context.localMasksExecutePipeline || !context.localMasksSampleAnchorsPipeline) {

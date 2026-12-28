@@ -441,8 +441,10 @@ void D3D11PhotoRenderer::Impl::dispatchAtmo(
 
 void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
     Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
-    bool basicV3Atmo, SpatialGpuParams& outTemplate) {
+    ProcessingVersion version, uint32_t targetGamut, SpatialGpuParams& outTemplate) {
     ensureAtmoShaders();
+    const bool basicV3Atmo = usesBasicV3Controls(version);
+    const bool basicV5Atmo = usesBasicV5Controls(version);
     const size_t atmoCount = static_cast<size_t>(aw) * ah;
     constexpr uint32_t kNumAirGroups = 64u;
     allocateTyped(atmoAnalysis, atmoCount, sizeof(RGB), true);
@@ -454,17 +456,20 @@ void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
     allocateTyped(atmoHist, 4096u, sizeof(uint32_t), true);
     allocateTyped(atmoState, 4u, sizeof(uint32_t), true);
     allocateTyped(atmoPartials, kNumAirGroups * 2u, sizeof(float) * 4u, true);
-    allocateTyped(dehazeField, atmoCount * 3u + 3u, sizeof(float), true);
+    allocateTyped(dehazeField, ((atmoCount * 3u + 3u) + 1u) & ~size_t(1u), sizeof(float), true);
     std::vector<uint32_t> zeroHist(4096u, 0u);
     writeBytes(atmoHist, zeroHist.data(), zeroHist.size() * sizeof(uint32_t));
 
-    const uint32_t dRadius = static_cast<uint32_t>(
-        std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.0075))));
+    const int longEdge = static_cast<int>(std::max(aw, ah));
+    const uint32_t dRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.0075))));
+    const uint32_t r2 = basicV5Atmo ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.03)))) : dRadius;
+    const uint32_t gRadius = basicV5Atmo ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.06)))) : (2u * dRadius);
+    const uint32_t v5Bits = basicV5Atmo ? (2u | ((targetGamut & 3u) << 3u)) : 0u;
     D3DAtmoFieldGpuParams ap{};
     ap.srcWidth = pw; ap.srcHeight = ph; ap.aw = aw; ap.ah = ah;
-    ap.radius = dRadius; ap.basicV3 = 0u; ap.epsilon = 0.001f;
-    ap.minTransmission = basicV3Atmo ? 0.2f : 0.5f;
-    ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / 500u));
+    ap.radius = dRadius; ap.basicV3 = v5Bits; ap.epsilon = 0.001f;
+    ap.minTransmission = basicV5Atmo ? 0.06f : (basicV3Atmo ? 0.2f : 0.5f);
+    ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / (basicV5Atmo ? 200u : 500u)));
     ap.totalPixels = static_cast<uint32_t>(atmoCount);
     ap.numGroups = kNumAirGroups;
     const uint32_t total = ap.totalPixels;
@@ -477,22 +482,34 @@ void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
       dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
     { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoHist};
       dispatchAtmo(atmoDarkHistShader.Get(), ap, s, u, total, 256u, false); }
-    { const Buffer* s[6]{nullptr, nullptr, nullptr, nullptr, &atmoHist}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoState};
-      dispatchAtmo(atmoFindThreshShader.Get(), ap, s, u, 1u, 1u, true); }
+    { const Buffer* s[6]{nullptr, &atmoDark, nullptr, nullptr, &atmoHist}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoState};
+      dispatchAtmo(atmoFindThreshShader.Get(), ap, s, u, 1u, 128u, true); }
     { const Buffer* s[6]{&atmoAnalysis, &atmoDark, nullptr, nullptr, &atmoState}; const Buffer* u[5]{nullptr, nullptr, &atmoPartials};
       dispatchAtmo(atmoSumPartialsShader.Get(), ap, s, u, kNumAirGroups, 256u, true); }
     { const Buffer* s[6]{nullptr, nullptr, &atmoPartials, nullptr, &atmoState}; const Buffer* u[5]{&dehazeField};
       dispatchAtmo(atmoFinalizeAirShader.Get(), ap, s, u, 1u, 1u, true); }
     { const Buffer* s[6]{&atmoAnalysis, nullptr, nullptr, &dehazeField}; const Buffer* u[5]{&atmoDark};
       dispatchAtmo(atmoNormDarkShader.Get(), ap, s, u, total, 128u, false); }
+    ap.radius = r2;
     { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
       dispatchAtmo(atmoMinHShader.Get(), ap, s, u, total, 128u, false); }
     { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
       dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
-    { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
-      dispatchAtmo(atmoTransShader.Get(), ap, s, u, total, 128u, false); }
-    ap.radius = 2u * dRadius;
-    { const Buffer* s[6]{nullptr, &atmoLuma, nullptr, &atmoTmp1}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
+    Buffer* guideInput = &atmoTmp1;
+    if (basicV5Atmo) {
+        ap.basicV3 = v5Bits | 4u;
+        { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+          dispatchAtmo(atmoMinHShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
+          dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
+        ap.basicV3 = v5Bits;
+        guideInput = &atmoDark;
+    } else {
+        const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+        dispatchAtmo(atmoTransShader.Get(), ap, s, u, total, 128u, false);
+    }
+    ap.radius = gRadius;
+    { const Buffer* s[6]{nullptr, &atmoLuma, nullptr, guideInput}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
       dispatchAtmo(atmoBox4HShader.Get(), ap, s, u, total, 128u, false); }
     { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4A}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4B};
       dispatchAtmo(atmoBox4VShader.Get(), ap, s, u, total, 128u, false); }
@@ -502,7 +519,7 @@ void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
       dispatchAtmo(atmoBox4VPackShader.Get(), ap, s, u, total, 128u, false); }
 
     outTemplate = {};
-    outTemplate.flags[0] = basicV3Atmo ? 1u : 0u;
+    outTemplate.flags[0] = (basicV3Atmo ? 1u : 0u) | (basicV5Atmo ? (2u | ((targetGamut & 3u) << 2u)) : 0u);
     outTemplate.flags[1] = aw;
     outTemplate.flags[2] = ah;
     outTemplate.flags[3] = 0u;

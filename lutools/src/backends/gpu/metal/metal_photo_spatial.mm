@@ -49,7 +49,7 @@ void computeDehazeCacheKey(PhotoRenderState& state) {
     h = fnvHashVal(h, renderParams.basicV3);
     h = fnvHashVal(h, renderParams.basicTone);
     h = fnvHashVal(h, renderParams.defringe);
-    h = fnvHashVal(h, hashLocalMaskStack(renderParams.localMasks));
+    h = fnvHashVal(h, hashLocalMaskStackPreLook(renderParams.localMasks, usesBasicV5Controls(renderParams.processingVersion)));
     h = fnvHashVal(h, fnvHashSpotHeal(renderParams.spotHeal));
     h = fnvHashVal(h, renderParams.roiMap);
     const void* lutPtr = renderParams.lut.get();
@@ -72,8 +72,9 @@ bool runResidentGpuDehazeAnalysis(PhotoRenderState& state, uint32_t aw, uint32_t
     MetalContext& context = *state.context;
     MetalPhotoSession* session = state.session;
     const bool basicV3Atmo = usesBasicV3Controls(state.renderParams.processingVersion);
-    const uint32_t dRadius = static_cast<uint32_t>(
-        std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.0075))));
+    const bool basicV5Atmo = usesBasicV5Controls(state.renderParams.processingVersion);
+    const uint32_t longEdge = std::max(aw, ah);
+    const uint32_t dRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.0075))));
     constexpr uint32_t kNumAirGroups = 64u;
     auto getBuf = [&](__strong id<MTLBuffer> MetalPhotoSession::* slot, size_t bytes) -> id<MTLBuffer> {
         return session ? acquireMetalBuffer(context.device, session->*slot, bytes, state.budget)
@@ -91,22 +92,19 @@ bool runResidentGpuDehazeAnalysis(PhotoRenderState& state, uint32_t aw, uint32_t
     state.dehazeFieldBuffer = getBuf(&MetalPhotoSession::dehazeFieldBuf, dehazeBytes);
     if (!analysisBuf || !darkBuf || !lumaBuf || !tmp1Buf || !tmp4ABuf || !tmp4BBuf ||
         !histBuf || !stateBuf || !partialsBuf || !state.dehazeFieldBuffer) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError,
             "Failed to allocate Metal GPU dehaze analysis buffers");
     }
     std::memset(histBuf.contents, 0, 4096u * sizeof(uint32_t));
 
     AtmoFieldGpuParams ap{};
-    ap.srcWidth = state.processingWidth;
-    ap.srcHeight = state.processingHeight;
-    ap.aw = aw;
-    ap.ah = ah;
-    ap.radius = dRadius;
-    ap.basicV3 = 0u;
+    ap.srcWidth = state.processingWidth; ap.srcHeight = state.processingHeight;
+    ap.aw = aw; ap.ah = ah; ap.radius = dRadius;
+    ap.basicV3 = basicV5Atmo ? 2u : 0u;
+    ap.pad0 = state.workParams.targetGamut;
     ap.epsilon = 0.001f;
     ap.minTransmission = basicV3Atmo ? 0.2f : 0.5f;
-    ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / 500u));
+    ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / (basicV5Atmo ? 200u : 500u)));
     ap.totalPixels = static_cast<uint32_t>(atmoCount);
     ap.numGroups = kNumAirGroups;
 
@@ -118,47 +116,56 @@ bool runResidentGpuDehazeAnalysis(PhotoRenderState& state, uint32_t aw, uint32_t
         !dispatch1D(state.activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
         !dispatch1D(state.activeEnc, context.atmoMinVPipeline, ap, {tmp1Buf, darkBuf}, atmoCount) ||
         !dispatchGroups(state.activeEnc, context.atmoDarkHistogramPipeline, ap, {darkBuf, histBuf}, histGroups, histTg) ||
-        !dispatchGroups(state.activeEnc, context.atmoFindAirlightThresholdPipeline, ap, {histBuf, stateBuf}, 1u, 1u) ||
+        !dispatchGroups(state.activeEnc, context.atmoFindAirlightThresholdPipeline, ap, {histBuf, stateBuf, darkBuf}, 1u, basicV5Atmo ? 128u : 1u) ||
         !dispatchGroups(state.activeEnc, context.atmoSumAirlightPartialsPipeline, ap,
             {analysisBuf, darkBuf, stateBuf, partialsBuf}, kNumAirGroups, airTg) ||
         !dispatchGroups(state.activeEnc, context.atmoFinalizeAirlightPipeline, ap,
             {stateBuf, partialsBuf, state.dehazeFieldBuffer}, 1u, 1u) ||
         !dispatch1D(state.activeEnc, context.atmoDehazeNormDarkPipeline, ap,
-            {analysisBuf, state.dehazeFieldBuffer, darkBuf}, atmoCount) ||
-        !dispatch1D(state.activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
-        !dispatch1D(state.activeEnc, context.atmoMinVPipeline, ap, {tmp1Buf, darkBuf}, atmoCount) ||
-        !dispatch1D(state.activeEnc, context.atmoDehazeTransmissionPipeline, ap, {darkBuf, tmp1Buf}, atmoCount)) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
-            "Failed to encode Metal GPU dehaze airlight/transmission passes");
+            {analysisBuf, state.dehazeFieldBuffer, darkBuf}, atmoCount)) {
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError,
+            "Failed to encode Metal GPU dehaze airlight passes");
     }
-    ap.radius = 2u * dRadius;
-    if (!dispatch1D(state.activeEnc, context.atmoBoxMean4HPipeline, ap, {lumaBuf, tmp1Buf, tmp4ABuf}, atmoCount) ||
+    id<MTLBuffer> guideInputBuf = tmp1Buf;
+    if (basicV5Atmo) {
+        const uint32_t r2 = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.03))));
+        const uint32_t r3 = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.06))));
+        ap.radius = r2;
+        if (!dispatch1D(state.activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
+            !dispatch1D(state.activeEnc, context.atmoMinVPipeline, ap, {tmp1Buf, darkBuf}, atmoCount))
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Metal dehaze v5 min pass failed");
+        ap.basicV3 = 2u | 4u;
+        if (!dispatch1D(state.activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
+            !dispatch1D(state.activeEnc, context.atmoMinVPipeline, ap, {tmp1Buf, darkBuf}, atmoCount))
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Metal dehaze v5 max pass failed");
+        ap.basicV3 = 2u; ap.radius = r3; guideInputBuf = darkBuf;
+    } else {
+        if (!dispatch1D(state.activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
+            !dispatch1D(state.activeEnc, context.atmoMinVPipeline, ap, {tmp1Buf, darkBuf}, atmoCount) ||
+            !dispatch1D(state.activeEnc, context.atmoDehazeTransmissionPipeline, ap, {darkBuf, tmp1Buf}, atmoCount))
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Metal dehaze transmission failed");
+        ap.radius = 2u * dRadius;
+    }
+    if (!dispatch1D(state.activeEnc, context.atmoBoxMean4HPipeline, ap, {lumaBuf, guideInputBuf, tmp4ABuf}, atmoCount) ||
         !dispatch1D(state.activeEnc, context.atmoBoxMean4VCoeffPipeline, ap, {tmp4ABuf, tmp4BBuf}, atmoCount) ||
         !dispatch1D(state.activeEnc, context.atmoBoxMean4HVecPipeline, ap, {tmp4BBuf, tmp4ABuf}, atmoCount) ||
         !dispatch1D(state.activeEnc, context.atmoBoxMean4VPackDehazePipeline, ap,
             {tmp4ABuf, tmp4BBuf, state.dehazeFieldBuffer}, atmoCount)) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError,
             "Failed to encode Metal GPU dehaze guided passes");
     }
 
     state.dehazeParamsTemplate = {};
-    state.dehazeParamsTemplate.flags[0] = basicV3Atmo ? 1u : 0u;
+    state.dehazeParamsTemplate.flags[0] = (basicV3Atmo ? 1u : 0u) |
+        (basicV5Atmo ? (2u | ((state.workParams.targetGamut & 3u) << 2u)) : 0u);
     state.dehazeParamsTemplate.flags[1] = aw;
     state.dehazeParamsTemplate.flags[2] = ah;
     state.dehazeParamsTemplate.flags[3] = 0u;
-    state.dehazeParamsTemplate.airlight[3] = -(ap.minTransmission);
-    if (session) {
-        session->dehazeGpuKey = state.dehazeKey;
-        session->dehazeParamsCache = state.dehazeParamsTemplate;
-    }
+    state.dehazeParamsTemplate.airlight[3] = basicV5Atmo ? -0.06f : -(ap.minTransmission);
+    if (session) { session->dehazeGpuKey = state.dehazeKey; session->dehazeParamsCache = state.dehazeParamsTemplate; }
     if (state.renderParams.dehazeCache) {
         ++state.renderParams.dehazeCache->builds;
-        state.builtGpuDehaze = true;
-        state.builtDehazeAw = aw;
-        state.builtDehazeAh = ah;
-        state.builtDehazeKey = state.dehazeKey;
+        state.builtGpuDehaze = true; state.builtDehazeAw = aw; state.builtDehazeAh = ah; state.builtDehazeKey = state.dehazeKey;
     }
     return true;
 }
@@ -169,6 +176,7 @@ void computeClarityCacheKey(PhotoRenderState& state) {
     if (!(state.session || renderParams.clarityCache) || state.dehazeKey == 0) return;
     uint64_t h = state.dehazeKey;
     h = fnvHashVal(h, renderParams.atmosphere.dehaze);
+    h = fnvHashVal(h, hashLocalMaskStack(renderParams.localMasks));
     h = fnvHashVal(h, renderParams.highlights);
     h = fnvHashVal(h, renderParams.shadows);
     h = fnvHashVal(h, renderParams.contrast);
@@ -410,17 +418,20 @@ bool encodeResidentDehaze(PhotoRenderState& state) {
         const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(state.diagSrcW * scale))));
         const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(state.diagSrcH * scale))));
         const size_t atmoCount = static_cast<size_t>(aw) * static_cast<size_t>(ah);
-        const size_t dehazeBytes = (atmoCount * 3u + 3u) * sizeof(float);
+        const size_t dehazeBytes = (((atmoCount * 3u + 4u) + 1u) & ~size_t(1u)) * sizeof(float);
         const bool dehazeHit = session && state.dehazeKey != 0 &&
             session->dehazeGpuKey == state.dehazeKey && session->dehazeFieldBuf != nil &&
             session->dehazeFieldBuf.length >= dehazeBytes;
+        const bool v5Atmo = usesBasicV5Controls(renderParams.processingVersion);
         const bool cpuDehazeCacheHit = !dehazeHit && renderParams.dehazeCache && state.dehazeKey != 0 &&
+            renderParams.dehazeCache->processingVersion == renderParams.processingVersion &&
+            renderParams.dehazeCache->targetGamut == static_cast<TargetGamut>(state.workParams.targetGamut) &&
             renderParams.dehazeCache->fingerprint == state.dehazeKey &&
             renderParams.dehazeCache->width == static_cast<int>(aw) &&
             renderParams.dehazeCache->height == static_cast<int>(ah) &&
             renderParams.dehazeCache->slope.size() == atmoCount &&
             renderParams.dehazeCache->intercept.size() == atmoCount &&
-            renderParams.dehazeCache->variance.size() == atmoCount;
+            (v5Atmo || renderParams.dehazeCache->variance.size() == atmoCount);
         if (dehazeHit) {
             state.dehazeFieldBuffer = session->dehazeFieldBuf;
             state.dehazeParamsTemplate = session->dehazeParamsCache;
@@ -442,24 +453,26 @@ bool encodeResidentDehaze(PhotoRenderState& state) {
             return false;
         }
     }
-    auto sp = state.dehazeParamsTemplate;
-    sp.width = state.processingWidth;
-    sp.height = state.processingHeight;
-    sp.rowOffset = 0;
-    sp.rows = state.processingHeight;
-    sp.srcRowOffset = 0;
-    sp.auxRowOffset = 0;
-    sp.bandDims[0] = state.processingHeight;
-    sp.bandDims[1] = state.processingHeight;
-    sp.strength = renderParams.atmosphere.dehaze;
-    fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
-    if (!dispatchSpatialKernel(state.activeEnc, context.dehazePipeline, sp,
-            state.current, state.next, state.current, state.dehazeFieldBuffer)) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
-            "Failed to encode Metal dehaze pass");
+    if (renderParams.atmosphere.dehaze != 0.0f) {
+        auto sp = state.dehazeParamsTemplate;
+        sp.width = state.processingWidth; sp.height = state.processingHeight;
+        sp.rowOffset = 0; sp.rows = state.processingHeight;
+        sp.srcRowOffset = 0; sp.auxRowOffset = 0;
+        sp.bandDims[0] = state.processingHeight; sp.bandDims[1] = state.processingHeight;
+        fillSpatialDehazeV5Params(renderParams.atmosphere.dehaze, static_cast<TargetGamut>(state.workParams.targetGamut), sp);
+        fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
+        if (!dispatchSpatialKernel(state.activeEnc, context.dehazePipeline, sp,
+                state.current, state.next, state.current, state.dehazeFieldBuffer)) {
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError,
+                "Failed to encode Metal dehaze pass");
+        }
+        std::swap(state.current, state.next);
     }
-    std::swap(state.current, state.next);
+    if (state.maskDehazeV5Active) {
+        return encodeMetalPostLookDehazeMasks(state, state.activeEnc,
+            state.processingWidth, state.processingHeight, 0u, state.processingHeight,
+            true, state.current, state.next);
+    }
     return true;
 }
 

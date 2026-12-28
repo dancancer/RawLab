@@ -133,7 +133,8 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
     const bool localMasksNeedGuide = state_->localMasks.needsGuide();
-    const bool needGuides = needBasicField || state_->atmosphere.dehaze != 0.0f ||
+    const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(state_->processingVersion, state_->localMasks);
+    const bool needGuides = needBasicField || state_->atmosphere.dehaze != 0.0f || maskDehazeV5 ||
         state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
         spotHealHasAuto || localMasksNeedGuide;
 
@@ -161,7 +162,8 @@ RenderStatus Pipeline::processPreviewRoi(
     if (spotHealActive) {
         nonWaveletHalo += computeSpotHealRoiHalo(state_->spotHeal, canvasW, canvasH);
     }
-    nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
+    nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH,
+        usesBasicV5Controls(state_->processingVersion));
     const AnalogOptions roiAnalog = analogOptionsForRender(
         (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
             ? state_->analog : local.analog);
@@ -327,7 +329,7 @@ RenderStatus Pipeline::processPreviewRoi(
             roiPass.basicField = cachedBasicField.get();
         }
         const bool otherGuidesNeeded = (needBasicField && !exactV5BasicField) ||
-            state_->atmosphere.dehaze != 0.0f || state_->atmosphere.clarity != 0.0f ||
+            state_->atmosphere.dehaze != 0.0f || maskDehazeV5 || state_->atmosphere.clarity != 0.0f ||
             state_->filmOptics.active() || spotHealHasAuto;
         bool localMaskGuideHit = false;
         if (localMasksNeedGuide && !otherGuidesNeeded) {
@@ -822,7 +824,7 @@ RenderStatus Pipeline::processPreviewRoi(
                 ? cachedBasicField
                 : std::static_pointer_cast<const BasicToneV3Field>(basicField);
         }
-        if (state_->atmosphere.dehaze != 0.0f) gpuLocal.precomputedDehaze = dehazeState;
+        if (state_->atmosphere.dehaze != 0.0f || maskDehazeV5) gpuLocal.precomputedDehaze = dehazeState;
         if (state_->atmosphere.clarity != 0.0f) gpuLocal.precomputedClarity = clarityField;
         if (state_->filmOptics.active()) gpuLocal.precomputedFilmOptics = opticsField;
         if (spotHealActive) {

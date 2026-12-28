@@ -418,7 +418,8 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const uint32_t upw = static_cast<uint32_t>(pw);
     const uint32_t uph = static_cast<uint32_t>(ph);
     const bool defringeActive = params.defringe.active();
-    const bool dehazeActive = params.atmosphere.dehaze != 0.0f;
+    const bool maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    const bool dehazeActive = (params.atmosphere.dehaze != 0.0f) || maskDehazeV5Active;
     const bool clarityActive = params.atmosphere.clarity != 0.0f;
     const bool textureActive = params.atmosphere.texture != 0.0f;
     const bool sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
@@ -426,22 +427,13 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const bool doOutSharpen = params.applyOutputSharpeningOnGpu && params.outputSharpening != OutputSharpening::Off;
     const bool doSurface = params.gpuSurface != nullptr;
     const bool doDirect = !doSurface && params.directOutBuffer != nullptr;
-    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || sharpenV2Active ||
+    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || maskDehazeV5Active || sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();
 
     return PhotoRenderSetup{
-        input,
-        inputSpace,
-        params,
-        width,
-        height,
-        revision,
-        upw,
-        uph,
-        pw,
-        ph,
+        input, inputSpace, params, width, height, revision, upw, uph, pw, ph,
         params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : pw,
         params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : ph,
         params.hasCustomToSrgb
@@ -450,37 +442,13 @@ PhotoRenderSetup buildPhotoRenderSetup(
                 ? ColorConverter::Matrix3x3{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}}
                 : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB)),
         std::exp2(params.exposureEV) * params.brightness,
-        analogActive,
-        suppressBaseLook,
-        useDcp,
-        useLut,
-        defringeActive,
-        dehazeActive,
-        clarityActive,
-        textureActive,
-        sharpenV2Active,
-        doGeom,
-        doOutSharpen,
-        doSurface,
-        doDirect,
+        analogActive, suppressBaseLook, useDcp, useLut, defringeActive, dehazeActive, maskDehazeV5Active,
+        clarityActive, textureActive, sharpenV2Active, doGeom, doOutSharpen, doSurface, doDirect,
         (doSurface || params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u,
-        otherNativeFilters || analogActive,
-        otherNativeFilters,
-        params.hasPreLookLinearStages(),
-        false,
-        true,
-        false,
-        0u, 0u, 0u, 0u, 0u,
-        0u, 0u,
+        otherNativeFilters || analogActive, otherNativeFilters, params.hasPreLookLinearStages(),
+        false, true, false, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         static_cast<uint32_t>(targetGamutFromExportColorSpace(params.exportColorSpace)),
-        false,
-        false,
-        1u, 1u,
-        false,
-        {0.0f, 0.0f, 1.0f, 1.0f},
-        {},
-        params,
-        nullptr,
+        false, false, 1u, 1u, false, {0.0f, 0.0f, 1.0f, 1.0f}, {}, params, nullptr,
     };
 }
 

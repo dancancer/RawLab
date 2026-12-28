@@ -1,4 +1,5 @@
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_dehaze_v5.h"
 #include "domain/geometry/photo_geometry.h"
 #include "base/parallel_pixels.h"
 #include "base/simd_float.h"
@@ -516,48 +517,49 @@ void applyClarity(ImageData& image, float amount, int sourceWidth, int sourceHei
 }
 
 const DehazeAnalysis& resolveDehazeAnalysis(const RGB* pixels, int imgWidth, int imgHeight, DehazeAnalysis* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch, TargetGamut targetGamut) {
+    if (usesBasicV5Controls(version))
+        return resolveDehazeV5Analysis(pixels, imgWidth, imgHeight, cache, sourceWidth, sourceHeight, targetGamut, scratch);
     auto& state = cache ? *cache : scratch;
-    if (!pixels || imgWidth <= 0 || imgHeight <= 0) {
-        scratch = {};
-        return scratch;
-    }
+    if (!pixels || imgWidth <= 0 || imgHeight <= 0) { scratch = {}; return scratch; }
     if (sourceWidth <= 0 || sourceHeight <= 0) { sourceWidth = imgWidth; sourceHeight = imgHeight; }
     const auto analysis = analysisImage(pixels, imgWidth, imgHeight, sourceWidth, sourceHeight);
     const auto key = fingerprint(analysis);
-    if (state.slope.empty() || state.processingVersion != version || state.fingerprint != key ||
-        state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
+    if (state.slope.empty() || state.processingVersion != version || state.targetGamut != targetGamut ||
+        state.fingerprint != key || state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
         state.workingWidth != imgWidth || state.workingHeight != imgHeight) {
         analyzeDehaze(analysis, state, version);
-        state.fingerprint = key;
-        state.processingVersion = version;
-        state.sourceWidth = sourceWidth;
-        state.sourceHeight = sourceHeight;
-        state.workingWidth = imgWidth;
-        state.workingHeight = imgHeight;
+        state.fingerprint = key; state.processingVersion = version; state.targetGamut = targetGamut;
+        state.sourceWidth = sourceWidth; state.sourceHeight = sourceHeight;
+        state.workingWidth = imgWidth; state.workingHeight = imgHeight;
     }
     return state;
 }
 
 const DehazeAnalysis& resolveDehazeAnalysis(const ImageData& image, DehazeAnalysis* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch, TargetGamut targetGamut) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
         scratch = {};
         return scratch;
     }
     return resolveDehazeAnalysis(image.pixels.data(), image.width, image.height, cache,
-        sourceWidth, sourceHeight, version, scratch);
+        sourceWidth, sourceHeight, version, scratch, targetGamut);
 }
 
-DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int sourceHeight,
+    ProcessingVersion version, TargetGamut targetGamut) {
     DehazeAnalysis state;
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) return state;
-    resolveDehazeAnalysis(image.pixels.data(), image.width, image.height, &state, sourceWidth, sourceHeight, version, state);
+    resolveDehazeAnalysis(image.pixels.data(), image.width, image.height, &state, sourceWidth, sourceHeight, version, state, targetGamut);
     return state;
 }
 
 void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imgWidth, int imgHeight,
     float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) noexcept {
+    if (usesBasicV5Controls(state.processingVersion)) {
+        applyDehazeV5RowWithAnalysis(row, count, xOffset, y, imgWidth, imgHeight, amount, state, roiMap);
+        return;
+    }
     if (amount == 0 || count <= 0 || imgWidth <= 0 || imgHeight <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
     const bool basicV3 = usesBasicV3Controls(state.processingVersion);
     const bool hasRoi = roiMap.active();
@@ -642,10 +644,11 @@ void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysi
     });
 }
 
-void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache, int sourceWidth, int sourceHeight,
+    ProcessingVersion version, TargetGamut targetGamut) {
     if (amount == 0 || image.width <= 0 || image.height <= 0) return;
     DehazeAnalysis local;
-    const auto& state = resolveDehazeAnalysis(image, cache, sourceWidth, sourceHeight, version, local);
+    const auto& state = resolveDehazeAnalysis(image, cache, sourceWidth, sourceHeight, version, local, targetGamut);
     applyDehazeWithAnalysis(image, amount, state, {});
 }
 

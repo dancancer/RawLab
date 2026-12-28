@@ -24,7 +24,8 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.spotHealActive = renderParams.spotHeal.active();
     state.hasPreLookLinearStages = renderParams.hasPreLookLinearStages();
     state.defringeActive = renderParams.defringe.active();
-    state.dehazeActive = renderParams.atmosphere.dehaze != 0.0f;
+    state.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(renderParams.processingVersion, renderParams.localMasks);
+    state.dehazeActive = (renderParams.atmosphere.dehaze != 0.0f) || state.maskDehazeV5Active;
     state.clarityActive = renderParams.atmosphere.clarity != 0.0f;
     state.textureActive = renderParams.atmosphere.texture != 0.0f;
     state.sharpenV2Active = renderParams.sharpening > 0.0f && renderParams.sharpenV2.luminanceV2;
@@ -35,7 +36,7 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.earlyResize = renderParams.intent == RenderIntent::Preview &&
         renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
         !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
-        !renderParams.atmosphere.active() && !state.defringeActive && !state.filmOpticsActive &&
+        !renderParams.atmosphere.active() && !state.maskDehazeV5Active && !state.defringeActive && !state.filmOpticsActive &&
         !renderParams.preserveSourceResolution && !renderParams.roiMap.active() &&
         !renderParams.applyGeometryOnGpu &&
         (state.targetWidth != state.inputWidth || state.targetHeight != state.inputHeight);

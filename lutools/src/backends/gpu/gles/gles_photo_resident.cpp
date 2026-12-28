@@ -23,7 +23,7 @@ uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
     key = fnvHashVal(key, params.basicV3);
     key = fnvHashVal(key, params.basicTone);
     key = fnvHashVal(key, params.defringe);
-    key = fnvHashVal(key, hashLocalMaskStack(params.localMasks));
+    key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
     key = fnvHashVal(key, params.roiMap);
     key = fnvHashVal(key, setup.csUbo);
@@ -51,23 +51,39 @@ void restorePhotoProgramState(GlesPhotoContext& context) {
 
 void applyDehazeResident(GlesPhotoContext& context, const PhotoRenderSetup& setup,
                          uint64_t dehazeKey, bool syncHostAtmo, int& cur, uint32_t curW, uint32_t curH) {
+    const auto& params = setup.params;
+    const auto tgtGamut = static_cast<TargetGamut>(setup.targetGamut);
     SpatialGpuParams spDehaze{};
     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
-    spDehaze.strength = setup.params.atmosphere.dehaze;
-    fillRoiNormalizedRect(setup.params.roiMap, spDehaze.roiRect);
-    if (setup.params.precomputedDehaze && !setup.params.precomputedDehaze->slope.empty()) {
+    spDehaze.strength = params.atmosphere.dehaze;
+    fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
+    GLuint dehazeFieldBuf = 0u;
+    if (params.precomputedDehaze && !params.precomputedDehaze->slope.empty()) {
         std::vector<float> dehazeData;
-        packDehazeAnalysisBuffer(*setup.params.precomputedDehaze, dehazeData, spDehaze);
-        const int dst = nextPingPongSlot(cur);
-        context.runSpatialResident(cur, dst, curW, curH, spDehaze, &dehazeData);
-        cur = dst;
+        packDehazeAnalysisBuffer(*params.precomputedDehaze, dehazeData, spDehaze);
+        if (params.atmosphere.dehaze != 0.0f) {
+            fillSpatialDehazeV5Params(params.atmosphere.dehaze, tgtGamut, spDehaze);
+            const int dst = nextPingPongSlot(cur);
+            context.runSpatialResident(cur, dst, curW, curH, spDehaze, &dehazeData);
+            cur = dst;
+        } else if (setup.maskDehazeV5Active) {
+            context.uploadField(&dehazeData);
+        }
+        dehazeFieldBuf = context.buffers[3];
     } else {
-        GLuint dehazeFieldBuf = 0u;
-        context.runDehazeGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, setup.params.processingVersion,
-                             dehazeKey, setup.params.dehazeCache, syncHostAtmo, spDehaze, dehazeFieldBuf);
-        const int dst = nextPingPongSlot(cur);
-        context.runSpatialResidentWithBuffer(cur, dst, curW, curH, spDehaze, dehazeFieldBuf);
-        cur = dst;
+        context.runDehazeGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params.processingVersion,
+                             setup.targetGamut, dehazeKey, params.dehazeCache, syncHostAtmo, spDehaze, dehazeFieldBuf);
+        if (params.atmosphere.dehaze != 0.0f) {
+            fillSpatialDehazeV5Params(params.atmosphere.dehaze, tgtGamut, spDehaze);
+            const int dst = nextPingPongSlot(cur);
+            context.runSpatialResidentWithBuffer(cur, dst, curW, curH, spDehaze, dehazeFieldBuf);
+            cur = dst;
+        }
+    }
+    if (setup.maskDehazeV5Active) {
+        LocalMaskDehazeV5GpuContext dzCtx{spDehaze.flags[1], spDehaze.flags[2], tgtGamut,
+            RGB(spDehaze.airlight[0], spDehaze.airlight[1], spDehaze.airlight[2]), spDehaze.airlight[3] < 0.0f};
+        context.runLocalMasksResident(cur, curW, curH, params, nullptr, dehazeFieldBuf, &dzCtx);
     }
 }
 
@@ -226,7 +242,7 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
         context.runSpatialResident(cur, dst, curW, curH, spDefringe, nullptr);
         cur = dst;
     }
-    if (params.localMasks.active()) {
+    if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
         LocalMaskBasicV5GpuContext lmBasicCtx{};
         const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
         GLuint lmFieldBuf = 0u;
@@ -329,7 +345,7 @@ bool runResidentPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& set
     runResidentSpotHeal(context, setup, cur, curW, curH);
     runResidentCalibrationAndBasicTone(context, setup, cur, curW, curH);
 
-    if (setup.analogActive || setup.defringeActive || params.localMasks.active()) {
+    if (setup.analogActive || setup.defringeActive || localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
         return runResidentPreLookPostStages(context, setup, dehazeKey, syncHostAtmo, analogPurpose,
                                             cur, curW, curH, outcome);
     }
@@ -540,6 +556,7 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
             uint64_t clarityKey = 0u;
             if (dehazeKey != 0u) {
                 clarityKey = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
+                clarityKey = fnvHashVal(clarityKey, hashLocalMaskStack(params.localMasks));
                 clarityKey = fnvHashVal(clarityKey, params.chromaDenoise);
                 clarityKey = fnvHashVal(clarityKey, params.noiseReduction);
                 clarityKey = fnvHashVal(clarityKey, params.contrast);

@@ -1,8 +1,10 @@
 #pragma once
 
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_dehaze_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_sharpen_v2.h"
+#include "backends/gpu/common/local_masks/photo_dehaze_v5_shader.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -95,21 +97,37 @@ inline void fillSpatialGaussianWeights(float sigma, int maxRadius, SpatialGpuPar
     }
 }
 
+inline void fillSpatialDehazeV5Params(float amount, TargetGamut gamut, SpatialGpuParams& out) noexcept {
+    out.strength = amount;
+    if ((out.flags[0] & 2u) != 0u) {
+        const DehazeV5Params dp = dehazeV5Params(amount);
+        out.sharpenCoring = dp.w;
+        out.sharpenMaskLow = dp.p;
+        out.flags[0] = (out.flags[0] & ~12u) | ((static_cast<uint32_t>(gamut) & 3u) << 2u);
+    }
+}
+
 inline void packDehazeAnalysisBuffer(
     const DehazeAnalysis& analysis,
     std::vector<float>& outData,
     SpatialGpuParams& outParams
 ) {
     const size_t n = static_cast<size_t>(analysis.width) * static_cast<size_t>(analysis.height);
-    outData.resize(n * 3u);
-    std::copy(analysis.slope.begin(), analysis.slope.end(), outData.begin());
-    std::copy(analysis.intercept.begin(), analysis.intercept.end(), outData.begin() + static_cast<ptrdiff_t>(n));
-    std::copy(analysis.variance.begin(), analysis.variance.end(), outData.begin() + static_cast<ptrdiff_t>(n * 2u));
+    const size_t totalFloats = ((n * 3u + 4u) + 1u) & ~size_t(1u);
+    outData.assign(totalFloats, 0.0f);
+    if (analysis.slope.size() == n) std::copy(analysis.slope.begin(), analysis.slope.end(), outData.begin());
+    if (analysis.intercept.size() == n) std::copy(analysis.intercept.begin(), analysis.intercept.end(), outData.begin() + static_cast<ptrdiff_t>(n));
+    if (analysis.variance.size() == n) std::copy(analysis.variance.begin(), analysis.variance.end(), outData.begin() + static_cast<ptrdiff_t>(n * 2u));
+    outData[n * 3u + 0u] = analysis.airlight.r;
+    outData[n * 3u + 1u] = analysis.airlight.g;
+    outData[n * 3u + 2u] = analysis.airlight.b;
     outParams.airlight[0] = analysis.airlight.r;
     outParams.airlight[1] = analysis.airlight.g;
     outParams.airlight[2] = analysis.airlight.b;
     outParams.airlight[3] = usesBasicV3Controls(analysis.processingVersion) ? 0.2f : 0.5f;
-    outParams.flags[0] = usesBasicV3Controls(analysis.processingVersion) ? 1u : 0u;
+    const bool v5 = usesBasicV5Controls(analysis.processingVersion);
+    outParams.flags[0] = (usesBasicV3Controls(analysis.processingVersion) ? 1u : 0u) |
+        (v5 ? (2u | ((static_cast<uint32_t>(analysis.targetGamut) & 3u) << 2u)) : 0u);
     outParams.flags[1] = static_cast<uint32_t>(analysis.width);
     outParams.flags[2] = static_cast<uint32_t>(analysis.height);
     outParams.flags[3] = 0u;
@@ -138,7 +156,7 @@ inline void packClarityFieldBuffer(
 //   SP_SHARPEN_MASK_SPAN, SP_PURPLE_NORM, SP_PURPLE_CENTER, SP_GREEN_NORM, SP_GREEN_CENTER,
 //   SP_AIRLIGHT, SP_FLAGS
 inline std::string photoSpatialShaderBody() {
-    return R"shader(
+    std::string body = R"shader(
 SP_FN float spSmooth(float val) {
     float t = clamp(val, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
@@ -251,30 +269,25 @@ SP_FN SP_V3 spDefringePixel(int x, int y SP_CTX_DECL) {
 SP_FN SP_V3 spDehazePixel(int x, int y SP_CTX_DECL) {
     SP_V3 enc = SP_SRC(x, y);
     if (!SP_FINITE(enc) || SP_STRENGTH == 0.0) return enc;
+    uint fw = SP_FLAGS.y, fh = SP_FLAGS.z, planeSize = fw * fh, baseOff = SP_FLAGS.w;
+    float u = SP_ROI_RECT.x + ((float(x) + 0.5) / float(SP_WIDTH)) * SP_ROI_RECT.z;
+    float v = SP_ROI_RECT.y + ((float(y) + 0.5) / float(SP_HEIGHT)) * SP_ROI_RECT.w;
+    float ax = u * float(fw) - 0.5, ay = v * float(fh) - 0.5;
+    float slopeVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG);
+    float interVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
+    SP_V3 air = SP_AIRLIGHT.w < 0.0
+        ? SP_V3C(SP_FIELD(baseOff + planeSize * 3u), SP_FIELD(baseOff + planeSize * 3u + 1u), SP_FIELD(baseOff + planeSize * 3u + 2u))
+        : SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
+    if ((SP_FLAGS.x & 2u) != 0u) return spDehazeV5Eval(enc, slopeVal, interVal, air, SP_SHARPEN_CORING, SP_SHARPEN_MASK_LOW, SP_STRENGTH < 0.0, (SP_FLAGS.x >> 2u) & 3u);
     bool bounded = spInGamut(enc);
     if (SP_STRENGTH > 0.0 && !bounded) return enc;
     SP_V3 linP = spDecodeV3(enc);
     float luma = spLuma(linP);
-    uint fw = SP_FLAGS.y;
-    uint fh = SP_FLAGS.z;
-    uint planeSize = fw * fh;
-    uint baseOff = SP_FLAGS.w;
-    float u = SP_ROI_RECT.x + ((float(x) + 0.5) / float(SP_WIDTH)) * SP_ROI_RECT.z;
-    float v = SP_ROI_RECT.y + ((float(y) + 0.5) / float(SP_HEIGHT)) * SP_ROI_RECT.w;
-    float ax = u * float(fw) - 0.5;
-    float ay = v * float(fh) - 0.5;
-    float slopeVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG);
-    float interVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
     float varVal = spSampleField(baseOff + planeSize * 2u, fw, fh, ax, ay SP_CTX_ARG);
     float minTrans = SP_AIRLIGHT.w < 0.0 ? -SP_AIRLIGHT.w : SP_AIRLIGHT.w;
     float tVal = clamp(slopeVal * luma + interVal, minTrans, 1.0);
-    SP_V3 air = SP_AIRLIGHT.w < 0.0
-        ? SP_V3C(SP_FIELD(baseOff + planeSize * 3u),
-                 SP_FIELD(baseOff + planeSize * 3u + 1u),
-                 SP_FIELD(baseOff + planeSize * 3u + 2u))
-        : SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
     SP_V3 delta = SP_V3C(0.0, 0.0, 0.0);
-    bool basicV3 = SP_FLAGS.x != 0u;
+    bool basicV3 = (SP_FLAGS.x & 1u) != 0u;
     if (SP_STRENGTH > 0.0) {
         float flatBright = spSmooth((luma - 0.08) / 0.22) * (1.0 - spSmooth(varVal / 0.001));
         float protect = basicV3
@@ -448,6 +461,7 @@ SP_FN SP_V3 spSharpenApplyPixel(int x, int y SP_CTX_DECL) {
     return clamp(resVal, SP_V3C(0.0, 0.0, 0.0), SP_V3C(1.0, 1.0, 1.0));
 }
 )shader";
+    return photoDehazeV5ShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") + body;
 }
 
 } // namespace sony2fuji

@@ -1166,10 +1166,18 @@ kernel void atmoAnalysisImage(
         }
     }
     float3 rgb = acc * invArea;
+    if ((p.basicV3 & 2u) != 0u) {
+        float3 ppLin = max(spDehazeV5ToPP(rgb, p.pad0), float3(0.0f));
+        rgb = float3(spDehazeV5Encode(ppLin.x), spDehazeV5Encode(ppLin.y), spDehazeV5Encode(ppLin.z));
+        analysisOut[gid] = packed_float3(rgb);
+        darkOut[gid] = min(rgb.x, min(rgb.y, rgb.z));
+        lumaOut[gid] = 0.288f * rgb.x + 0.712f * rgb.y;
+        return;
+    }
     analysisOut[gid] = packed_float3(rgb);
     darkOut[gid] = min(rgb.x, min(rgb.y, rgb.z));
     float lum = atmoLuma(rgb);
-    lumaOut[gid] = p.basicV3 != 0u ? sqrt(max(lum, 0.0f)) : lum;
+    lumaOut[gid] = (p.basicV3 & 1u) != 0u ? sqrt(max(lum, 0.0f)) : lum;
 }
 
 kernel void atmoMinH(
@@ -1184,9 +1192,8 @@ kernel void atmoMinH(
     int last = min(int(p.aw) - 1, x + int(p.radius));
     uint base = uint(y) * p.aw;
     float m = src[base + uint(first)];
-    for (int kx = first + 1; kx <= last; ++kx) {
-        m = min(m, src[base + uint(kx)]);
-    }
+    bool isMax = (p.basicV3 & 4u) != 0u;
+    for (int kx = first + 1; kx <= last; ++kx) m = isMax ? max(m, src[base + uint(kx)]) : min(m, src[base + uint(kx)]);
     dst[gid] = m;
 }
 
@@ -1201,9 +1208,8 @@ kernel void atmoMinV(
     int first = max(0, y - int(p.radius));
     int last = min(int(p.ah) - 1, y + int(p.radius));
     float m = src[uint(first) * p.aw + uint(x)];
-    for (int ky = first + 1; ky <= last; ++ky) {
-        m = min(m, src[uint(ky) * p.aw + uint(x)]);
-    }
+    bool isMax = (p.basicV3 & 4u) != 0u;
+    for (int ky = first + 1; ky <= last; ++ky) m = isMax ? max(m, src[uint(ky) * p.aw + uint(x)]) : min(m, src[uint(ky) * p.aw + uint(x)]);
     dst[gid] = m;
 }
 
@@ -1234,67 +1240,71 @@ kernel void atmoDarkHistogram(
 }
 
 kernel void atmoFindAirlightThreshold(
-    constant AtmoFieldParams& p [[buffer(0)]],
-    device const uint* hist [[buffer(1)]],
-    device uint* outState [[buffer(2)]],
-    uint tid [[thread_position_in_threadgroup]]) {
-    if (tid != 0u) return;
-    uint cum = 0u;
+    constant AtmoFieldParams& p [[buffer(0)]], device const uint* hist [[buffer(1)]],
+    device uint* outState [[buffer(2)]], device const float* darkMin [[buffer(3)]],
+    uint tid [[thread_position_in_threadgroup]], uint threads [[threads_per_threadgroup]]) {
+    threadgroup uint sG[128], sE[128], sBin;
     uint target = max(1u, p.topCount);
-    uint threshBin = 0u;
-    uint remaining = target;
-    for (int b = 4095; b >= 0; --b) {
-        uint c = hist[uint(b)];
-        if (cum + c >= target) {
-            threshBin = uint(b);
-            remaining = target - cum;
-            break;
+    if (tid == 0u) {
+        uint cum = 0u, threshBin = 0u, remaining = target;
+        for (int b = 4095; b >= 0; --b) {
+            uint c = hist[uint(b)];
+            if (cum + c >= target) { threshBin = uint(b); remaining = target - cum; break; }
+            cum += c;
         }
-        cum += c;
+        sBin = threshBin; outState[0] = threshBin; outState[1] = remaining;
     }
-    outState[0] = threshBin;
-    outState[1] = remaining;
+    if ((p.basicV3 & 2u) == 0u) return;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float lo = float(sBin) / 4095.0f, hi = min(1.0f, float(sBin + 1u) / 4095.0f), tv = lo;
+    uint needEq = target;
+    for (int it = 0; it < 20; ++it) {
+        float mid = (it == 19) ? lo : 0.5f * (lo + hi); uint cg = 0u, ce = 0u;
+        for (uint i = tid; i < p.totalPixels; i += threads) {
+            float v = clamp(darkMin[i], 0.0f, 1.0f);
+            if (v > mid) ++cg; else if (v == mid) ++ce;
+        }
+        sG[tid] = cg; sE[tid] = ce; threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint st = threads >> 1u; st > 0u; st >>= 1u) {
+            if (tid < st) { sG[tid] += sG[tid + st]; sE[tid] += sE[tid + st]; }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        uint totG = sG[0], totE = sE[0]; threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (totG >= target) { lo = mid; tv = mid; needEq = 0u; }
+        else if (totG + totE >= target) { tv = mid; needEq = target - totG; break; }
+        else { hi = mid; tv = mid; needEq = target - totG; }
+    }
+    if (tid == 0u) { outState[1] = needEq; outState[2] = as_type<uint>(tv); }
 }
 
 kernel void atmoSumAirlightPartials(
-    constant AtmoFieldParams& p [[buffer(0)]],
-    device const packed_float3* analysis [[buffer(1)]],
-    device const float* darkMin [[buffer(2)]],
-    device const uint* threshState [[buffer(3)]],
-    device float4* partials [[buffer(4)]],
-    uint gid [[thread_position_in_grid]],
-    uint tid [[thread_position_in_threadgroup]],
-    uint groupId [[threadgroup_position_in_grid]],
-    uint threads [[threads_per_threadgroup]],
-    uint gridThreads [[threads_per_grid]]) {
-    threadgroup float4 sStrict[256];
-    threadgroup float4 sBound[256];
-    uint threshBin = threshState[0];
-    float4 strictAcc = float4(0.0f);
-    float4 boundAcc = float4(0.0f);
+    constant AtmoFieldParams& p [[buffer(0)]], device const packed_float3* analysis [[buffer(1)]],
+    device const float* darkMin [[buffer(2)]], device const uint* threshState [[buffer(3)]],
+    device float4* partials [[buffer(4)]], uint gid [[thread_position_in_grid]],
+    uint tid [[thread_position_in_threadgroup]], uint groupId [[threadgroup_position_in_grid]],
+    uint threads [[threads_per_threadgroup]], uint gridThreads [[threads_per_grid]]) {
+    threadgroup float4 sStrict[256], sBound[256];
+    uint threshBin = threshState[0]; float threshVal = as_type<float>(threshState[2]);
+    bool isV5 = (p.basicV3 & 2u) != 0u;
+    float4 strictAcc = float4(0.0f), boundAcc = float4(0.0f);
     for (uint i = gid; i < p.totalPixels; i += gridThreads) {
         float v = clamp(darkMin[i], 0.0f, 1.0f);
-        uint bin = min(4095u, uint(v * 4095.0f));
-        if (bin > threshBin) {
-            strictAcc += float4(float3(analysis[i]), 1.0f);
-        } else if (bin == threshBin) {
-            boundAcc += float4(float3(analysis[i]), 1.0f);
+        if (isV5) {
+            if (v > threshVal) strictAcc += float4(float3(analysis[i]), 1.0f);
+            else if (v == threshVal) boundAcc += float4(float3(analysis[i]), 1.0f);
+        } else {
+            uint bin = min(4095u, uint(v * 4095.0f));
+            if (bin > threshBin) strictAcc += float4(float3(analysis[i]), 1.0f);
+            else if (bin == threshBin) boundAcc += float4(float3(analysis[i]), 1.0f);
         }
     }
-    sStrict[tid] = strictAcc;
-    sBound[tid] = boundAcc;
+    sStrict[tid] = strictAcc; sBound[tid] = boundAcc;
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint stride = threads >> 1u; stride > 0u; stride >>= 1u) {
-        if (tid < stride) {
-            sStrict[tid] += sStrict[tid + stride];
-            sBound[tid] += sBound[tid + stride];
-        }
+        if (tid < stride) { sStrict[tid] += sStrict[tid + stride]; sBound[tid] += sBound[tid + stride]; }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    if (tid == 0u) {
-        partials[groupId * 2u] = sStrict[0];
-        partials[groupId * 2u + 1u] = sBound[0];
-    }
+    if (tid == 0u) { partials[groupId * 2u] = sStrict[0]; partials[groupId * 2u + 1u] = sBound[0]; }
 }
 
 kernel void atmoFinalizeAirlight(
@@ -1304,23 +1314,15 @@ kernel void atmoFinalizeAirlight(
     device float* dehazeField [[buffer(3)]],
     uint tid [[thread_position_in_threadgroup]]) {
     if (tid != 0u) return;
-    float4 strictSum = float4(0.0f);
-    float4 boundSum = float4(0.0f);
-    for (uint g = 0u; g < p.numGroups; ++g) {
-        strictSum += partials[g * 2u];
-        boundSum += partials[g * 2u + 1u];
-    }
+    float4 strictSum = float4(0.0f), boundSum = float4(0.0f);
+    for (uint g = 0u; g < p.numGroups; ++g) { strictSum += partials[g * 2u]; boundSum += partials[g * 2u + 1u]; }
     float remaining = float(threshState[1]);
     float takeRatio = boundSum.w > 0.0f ? min(1.0f, remaining / boundSum.w) : 0.0f;
-    float3 totalRgb = strictSum.xyz + boundSum.xyz * takeRatio;
-    float totalCount = max(1.0f, strictSum.w + boundSum.w * takeRatio);
-    float3 air = totalRgb / totalCount;
+    float3 air = (strictSum.xyz + boundSum.xyz * takeRatio) / max(1.0f, strictSum.w + boundSum.w * takeRatio);
     float gray = atmoLuma(air);
-    float3 finalAir = clamp(float3(0.85f * gray) + 0.15f * air, 0.1f, 0.95f);
+    float3 finalAir = ((p.basicV3 & 2u) != 0u) ? max(air, float3(0.05f)) : clamp(float3(0.85f * gray) + 0.15f * air, 0.1f, 0.95f);
     uint airOffset = p.totalPixels * 3u;
-    dehazeField[airOffset] = finalAir.x;
-    dehazeField[airOffset + 1u] = finalAir.y;
-    dehazeField[airOffset + 2u] = finalAir.z;
+    dehazeField[airOffset] = finalAir.x; dehazeField[airOffset + 1u] = finalAir.y; dehazeField[airOffset + 2u] = finalAir.z;
 }
 
 kernel void atmoDehazeNormDark(

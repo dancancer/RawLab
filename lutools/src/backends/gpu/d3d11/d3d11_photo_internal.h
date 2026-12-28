@@ -161,6 +161,7 @@ struct PhotoPreparedSetup {
     bool useLut = false;
     bool defringeActive = false;
     bool dehazeActive = false;
+    bool maskDehazeV5Active = false;
     bool clarityActive = false;
     bool textureActive = false;
     bool sharpenV2Active = false;
@@ -359,7 +360,7 @@ struct D3D11PhotoRenderer::Impl {
         const Buffer* srvs[6], const Buffer* uavs[5],
         uint32_t dispatchCount, uint32_t groupSize, bool explicitGroups);
     void buildDehazeAnalysisGpu(Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
-        bool basicV3Atmo, SpatialGpuParams& outTemplate);
+        ProcessingVersion version, uint32_t targetGamut, SpatialGpuParams& outTemplate);
     void buildClarityFieldGpu(Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
         bool basicV3Atmo, SpatialGpuParams& outTemplate);
     void dispatchChroma(ID3D11ComputeShader* sh, D3DChromaGpuParams p,
@@ -382,21 +383,25 @@ struct D3D11PhotoRenderer::Impl {
         const FilmOpticsOptions& options, const FilmOpticsField* precomputedField = nullptr,
         const SubRectMap& roiMap = {}, bool unbounded = false);
     void dispatchLocalMask(ID3D11ComputeShader* sh, D3DLocalMaskGpuParams p,
-        const Buffer* srvs[5], const Buffer* uavs[3], uint32_t dispatchCount,
+        const Buffer* srvs[6], const Buffer* uavs[3], uint32_t dispatchCount,
         uint32_t maxChunkElems = 65535u * 128u);
     static uint32_t localMaskLayerBandHalo(const LocalMaskGpuLayerDispatchMeta& meta) noexcept;
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
         uint32_t w, uint32_t h, uint32_t totalPoints, Buffer*& curPtr,
-        const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf = nullptr);
+        const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf = nullptr,
+        const Buffer* dehazeFieldBuf = nullptr, bool postLookDehaze = false);
     void runLocalMasksResident(Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn,
         uint32_t w, uint32_t h, const RenderParams& params,
-        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr);
+        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
+        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr);
     void runLocalMasksBanded(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
-        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr);
+        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
+        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr);
     void runLocalMaskBandedGroup(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
         const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, bool basicV5, const LocalMaskGpuPackResult& fullPack,
         uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd,
-        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr);
+        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
+        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr);
     void runGeometryResident(Buffer& srcBuf, Buffer& dstBuf, D3DGeometryGpuParams gp);
 
     void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength,
@@ -439,8 +444,8 @@ struct D3D11PhotoRenderer::Impl {
         uint64_t revision, PhotoPreparedSetup& setup, ID3D11Texture2D* sharedTex,
         const D3D11_TEXTURE2D_DESC& sharedTexDesc, ImageData& output, GpuRenderOutcome& outcome);
 
-    void applyDehazeBanded(ImageData& img, const RenderParams& params, uint32_t bpw, uint32_t bph,
-        int diagSrcW, int diagSrcH);
+    void applyDehazeBanded(ImageData& img, const RenderParams& params, const PhotoPreparedSetup& setup,
+        uint32_t bpw, uint32_t bph, int diagSrcW, int diagSrcH);
     bool runBandedPostLookTail(ImageData& native, const RenderParams& params, const PhotoPreparedSetup& setup,
         uint32_t bpw, uint32_t bph, uint32_t bandOutW, uint32_t bandOutH,
         int diagSrcW, int diagSrcH, GpuRenderOutcome& outcome);

@@ -1012,35 +1012,18 @@ RWStructuredBuffer<float4> dstF4 : register(u2);
 RWStructuredBuffer<uint> dstU1 : register(u3);
 RWStructuredBuffer<float> dstF1B : register(u4);
 
-float atmoDecodeSrgb(float x) {
-    float c = clamp(x, 0.0, 1.0);
-    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-}
-float atmoLuma(float3 p) {
-    return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
-}
-float atmoSmooth(float x) {
-    float c = clamp(x, 0.0, 1.0);
-    return c * c * (3.0 - 2.0 * c);
-}
-
+float atmoDecodeSrgb(float x) { float c = clamp(x, 0.0, 1.0); return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float atmoLuma(float3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
+float atmoSmooth(float x) { float c = clamp(x, 0.0, 1.0); return c * c * (3.0 - 2.0 * c); }
+)hlsl") + photoAtmoV5ProPhotoShader("", "float3", "float3") + R"hlsl(
 [numthreads(128, 1, 1)]
 void atmoAnalysisImage(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
-    uint x = gid % atDims.z;
-    uint y = gid / atDims.z;
-    float sx = float(atDims.x) / float(atDims.z);
-    float sy = float(atDims.y) / float(atDims.w);
-    float invArea = 1.0 / (sx * sy);
-    float left = float(x) * sx;
-    float right = float(x + 1u) * sx;
-    float top = float(y) * sy;
-    float bottom = float(y + 1u) * sy;
-    int iy0 = int(top);
-    int iy1 = min(int(atDims.y), int(ceil(bottom)));
-    int ix0 = int(left);
-    int ix1 = min(int(atDims.x), int(ceil(right)));
+    uint x = gid % atDims.z, y = gid / atDims.z;
+    float sx = float(atDims.x) / float(atDims.z), sy = float(atDims.y) / float(atDims.w), invArea = 1.0 / (sx * sy);
+    float left = float(x) * sx, right = float(x + 1u) * sx, top = float(y) * sy, bottom = float(y + 1u) * sy;
+    int iy0 = int(top), iy1 = min(int(atDims.y), int(ceil(bottom))), ix0 = int(left), ix1 = min(int(atDims.x), int(ceil(right)));
     float3 acc = float3(0.0, 0.0, 0.0);
     for (int iy = iy0; iy < iy1; ++iy) {
         float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
@@ -1048,28 +1031,31 @@ void atmoAnalysisImage(uint3 id : SV_DispatchThreadID) {
         for (int ix = ix0; ix < ix1; ++ix) {
             float wx = min(right, float(ix + 1)) - max(left, float(ix));
             float3 px = srcRgb[rowBase + uint(ix)];
-            float3 lin = float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
-            acc += (wx * wy) * lin;
+            acc += (wx * wy) * float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
         }
     }
     float3 rgb = acc * invArea;
+    if ((atBasicV3 & 2u) != 0u) {
+        float3 pp = atmoToEncodedProPhoto(rgb, (atBasicV3 >> 3u) & 3u);
+        dstRgb[gid] = pp; dstF1[gid] = min(pp.x, min(pp.y, pp.z)); dstF1B[gid] = 0.288 * pp.x + 0.712 * pp.y;
+        return;
+    }
     dstRgb[gid] = rgb;
     dstF1[gid] = min(rgb.x, min(rgb.y, rgb.z));
     float lum = atmoLuma(rgb);
-    dstF1B[gid] = atBasicV3 != 0u ? sqrt(max(lum, 0.0)) : lum;
+    dstF1B[gid] = (atBasicV3 & 1u) != 0u ? sqrt(max(lum, 0.0)) : lum;
 }
 
 [numthreads(128, 1, 1)]
 void atmoMinH(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
-    int x = int(gid % atDims.z);
-    int y = int(gid / atDims.z);
-    int first = max(0, x - int(atRadius));
-    int last = min(int(atDims.z) - 1, x + int(atRadius));
+    int x = int(gid % atDims.z), y = int(gid / atDims.z);
+    int first = max(0, x - int(atRadius)), last = min(int(atDims.z) - 1, x + int(atRadius));
     uint base = uint(y) * atDims.z;
     float m = srcF1[base + uint(first)];
-    for (int kx = first + 1; kx <= last; ++kx) m = min(m, srcF1[base + uint(kx)]);
+    bool isMax = (atBasicV3 & 4u) != 0u;
+    for (int kx = first + 1; kx <= last; ++kx) m = isMax ? max(m, srcF1[base + uint(kx)]) : min(m, srcF1[base + uint(kx)]);
     dstF1[gid] = m;
 }
 
@@ -1077,12 +1063,11 @@ void atmoMinH(uint3 id : SV_DispatchThreadID) {
 void atmoMinV(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
-    int x = int(gid % atDims.z);
-    int y = int(gid / atDims.z);
-    int first = max(0, y - int(atRadius));
-    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    int x = int(gid % atDims.z), y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius)), last = min(int(atDims.w) - 1, y + int(atRadius));
     float m = srcF1[uint(first) * atDims.z + uint(x)];
-    for (int ky = first + 1; ky <= last; ++ky) m = min(m, srcF1[uint(ky) * atDims.z + uint(x)]);
+    bool isMax = (atBasicV3 & 4u) != 0u;
+    for (int ky = first + 1; ky <= last; ++ky) m = isMax ? max(m, srcF1[uint(ky) * atDims.z + uint(x)]) : min(m, srcF1[uint(ky) * atDims.z + uint(x)]);
     dstF1[gid] = m;
 }
 
@@ -1110,24 +1095,40 @@ void atmoDarkHistogram(uint3 gidVec : SV_DispatchThreadID, uint3 tidVec : SV_Gro
     }
 }
 
-[numthreads(1, 1, 1)]
+groupshared uint gsRefG[128]; groupshared uint gsRefE[128]; groupshared uint gsRefBin;
+[numthreads(128, 1, 1)]
 void atmoFindAirlightThreshold(uint3 tidVec : SV_GroupThreadID) {
-    if (tidVec.x != 0u) return;
-    uint cum = 0u;
-    uint target = max(1u, atTopCount);
-    uint threshBin = 0u;
-    uint remaining = target;
-    for (int b = 4095; b >= 0; --b) {
-        uint c = srcU1[uint(b)];
-        if (cum + c >= target) {
-            threshBin = uint(b);
-            remaining = target - cum;
-            break;
+    uint tid = tidVec.x, target = max(1u, atTopCount);
+    if (tid == 0u) {
+        uint cum = 0u, threshBin = 0u, remaining = target;
+        for (int b = 4095; b >= 0; --b) {
+            uint c = srcU1[uint(b)];
+            if (cum + c >= target) { threshBin = uint(b); remaining = target - cum; break; }
+            cum += c;
         }
-        cum += c;
+        gsRefBin = threshBin; dstU1[0] = threshBin; dstU1[1] = remaining;
     }
-    dstU1[0] = threshBin;
-    dstU1[1] = remaining;
+    if ((atBasicV3 & 2u) == 0u) return;
+    GroupMemoryBarrierWithGroupSync();
+    float lo = float(gsRefBin) / 4095.0, hi = min(1.0, float(gsRefBin + 1u) / 4095.0), tv = lo;
+    uint needEq = target;
+    for (int it = 0; it < 20; ++it) {
+        float mid = (it == 19) ? lo : 0.5 * (lo + hi); uint cg = 0u, ce = 0u;
+        for (uint i = tid; i < atTotalPixels; i += 128u) {
+            float v = clamp(srcF1[i], 0.0, 1.0);
+            if (v > mid) ++cg; else if (v == mid) ++ce;
+        }
+        gsRefG[tid] = cg; gsRefE[tid] = ce; GroupMemoryBarrierWithGroupSync();
+        for (uint st = 64u; st > 0u; st >>= 1u) {
+            if (tid < st) { gsRefG[tid] += gsRefG[tid + st]; gsRefE[tid] += gsRefE[tid + st]; }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        uint totG = gsRefG[0], totE = gsRefE[0]; GroupMemoryBarrierWithGroupSync();
+        if (totG >= target) { lo = mid; tv = mid; needEq = 0u; }
+        else if (totG + totE >= target) { tv = mid; needEq = target - totG; break; }
+        else { hi = mid; tv = mid; needEq = target - totG; }
+    }
+    if (tid == 0u) { dstU1[1] = needEq; dstU1[2] = asuint(tv); }
 }
 
 groupshared float4 gsStrict[256];
@@ -1135,33 +1136,28 @@ groupshared float4 gsBound[256];
 
 [numthreads(256, 1, 1)]
 void atmoSumAirlightPartials(uint3 gidVec : SV_DispatchThreadID, uint3 tidVec : SV_GroupThreadID, uint3 groupVec : SV_GroupID) {
-    uint gid = gidVec.x;
-    uint tid = tidVec.x;
-    uint groupId = groupVec.x;
-    uint gridThreads = atNumGroups * 256u;
-    uint threshBin = srcU1[0];
-    float4 strictAcc = float4(0.0, 0.0, 0.0, 0.0);
-    float4 boundAcc = float4(0.0, 0.0, 0.0, 0.0);
+    uint gid = gidVec.x, tid = tidVec.x, groupId = groupVec.x, gridThreads = atNumGroups * 256u;
+    uint threshBin = srcU1[0]; float threshVal = asfloat(srcU1[2]);
+    bool isV5 = (atBasicV3 & 2u) != 0u;
+    float4 strictAcc = float4(0.0, 0.0, 0.0, 0.0), boundAcc = float4(0.0, 0.0, 0.0, 0.0);
     for (uint i = gid; i < atTotalPixels; i += gridThreads) {
         float v = clamp(srcF1[i], 0.0, 1.0);
-        uint bin = min(4095u, uint(v * 4095.0));
-        if (bin > threshBin) strictAcc += float4(srcRgb[i], 1.0);
-        else if (bin == threshBin) boundAcc += float4(srcRgb[i], 1.0);
+        if (isV5) {
+            if (v > threshVal) strictAcc += float4(srcRgb[i], 1.0);
+            else if (v == threshVal) boundAcc += float4(srcRgb[i], 1.0);
+        } else {
+            uint bin = min(4095u, uint(v * 4095.0));
+            if (bin > threshBin) strictAcc += float4(srcRgb[i], 1.0);
+            else if (bin == threshBin) boundAcc += float4(srcRgb[i], 1.0);
+        }
     }
-    gsStrict[tid] = strictAcc;
-    gsBound[tid] = boundAcc;
+    gsStrict[tid] = strictAcc; gsBound[tid] = boundAcc;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
-        if (tid < stride) {
-            gsStrict[tid] += gsStrict[tid + stride];
-            gsBound[tid] += gsBound[tid + stride];
-        }
+        if (tid < stride) { gsStrict[tid] += gsStrict[tid + stride]; gsBound[tid] += gsBound[tid + stride]; }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (tid == 0u) {
-        dstF4[groupId * 2u] = gsStrict[0];
-        dstF4[groupId * 2u + 1u] = gsBound[0];
-    }
+    if (tid == 0u) { dstF4[groupId * 2u] = gsStrict[0]; dstF4[groupId * 2u + 1u] = gsBound[0]; }
 }
 
 [numthreads(1, 1, 1)]
@@ -1179,13 +1175,13 @@ void atmoFinalizeAirlight(uint3 tidVec : SV_GroupThreadID) {
     float totalCount = max(1.0, strictSum.w + boundSum.w * takeRatio);
     float3 air = totalRgb / totalCount;
     float gray = atmoLuma(air);
-    float3 finalAir = clamp(float3(gray, gray, gray) * 0.85 + 0.15 * air, 0.1, 0.95);
+    float3 finalAir = ((atBasicV3 & 2u) != 0u) ? max(air, float3(0.05, 0.05, 0.05)) : clamp(float3(gray, gray, gray) * 0.85 + 0.15 * air, 0.1, 0.95);
     uint airOffset = atTotalPixels * 3u;
     dstF1[airOffset] = finalAir.x;
     dstF1[airOffset + 1u] = finalAir.y;
     dstF1[airOffset + 2u] = finalAir.z;
 }
-)hlsl") + R"hlsl(
+)hlsl" + R"hlsl(
 [numthreads(128, 1, 1)]
 void atmoDehazeNormDark(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
@@ -2420,6 +2416,7 @@ StructuredBuffer<uint> lmDesc : register(t1);
 StructuredBuffer<float3> lmAux : register(t2);
 StructuredBuffer<float> lmPrefix : register(t3);
 StructuredBuffer<float2> lmBasicField : register(t4);
+StructuredBuffer<float> lmDehazeField : register(t5);
 RWStructuredBuffer<float3> lmDst : register(u0);
 RWStructuredBuffer<uint> lmDescRW : register(u1);
 RWStructuredBuffer<float> lmPrefixRW : register(u2);
@@ -2445,7 +2442,9 @@ float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uin
 #define LM_AUX_LOAD(ix, iy) lmLoadBufferPixel(lmAux, (ix), (iy), lmWidth, lmHeight)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) lmBasicField[(idx)]
+#define LM_DEHAZE_FIELD_F(idx) lmDehazeField[(idx)]
 )hlsl") + photoLocalMasksShaderBody(ShaderDialect::Hlsl) + R"hlsl(
+#undef LM_DEHAZE_FIELD_F
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2

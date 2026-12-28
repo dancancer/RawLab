@@ -194,7 +194,7 @@ void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLui
 
 void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
                                                     uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx,
-                                                    GLuint prefixBuf, GLuint basicFieldBuf) {
+                                                    GLuint prefixBuf, GLuint basicFieldBuf, bool postLookDehaze) {
     const size_t totalPixels = static_cast<size_t>(w) * h;
     const size_t workBytes = totalPixels * sizeof(RGB);
     const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
@@ -204,7 +204,7 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
     if (!meta.hasSpatialOps) {
         const int dstIdx = nextPingPongSlot(curIdx);
         allocate(dstIdx, workBytes);
-        ubo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::NonSpatial);
+        ubo.dims[3] = static_cast<uint32_t>(postLookDehaze ? LocalMaskGpuPassMode::PostLookDehaze : LocalMaskGpuPassMode::NonSpatial);
         dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx],
                           totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, basicFieldBuf);
         curIdx = dstIdx;
@@ -253,7 +253,8 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
 }
 
 void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
-                                             const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf) {
+                                             const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf,
+                                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx) {
     ensureLocalMaskPrograms();
     float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, lmRoiRect);
@@ -316,7 +317,7 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
             usesSceneGamutCompression(params.processingVersion), brushPlanPtr,
-            usesBasicV5Controls(params.processingVersion), basicV5Ctx)) {
+            usesBasicV5Controls(params.processingVersion), basicV5Ctx, dehazeV5Ctx)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -349,12 +350,13 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         allocateLmBuffer(3, workBytes);
     }
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf);
+        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, dehazeV5Ctx != nullptr);
     }
 }
 
 void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& params,
-                                          const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf) {
+                                          const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf,
+                                          const LocalMaskDehazeV5GpuContext* dehazeV5Ctx) {
     ensureLocalMaskPrograms();
     struct BandGuard {
         GlesPhotoContext& impl;
@@ -391,11 +393,11 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
         int curIdx = 0;
         for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
             executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows,
-                                  job.pack->totalPoints, curIdx, 0u, basicFieldBuf);
+                                  job.pack->totalPoints, curIdx, 0u, basicFieldBuf, dehazeV5Ctx != nullptr);
         }
         readBufferRange(curIdx, static_cast<size_t>(job.outRowOffset) * job.width,
                         job.out, static_cast<size_t>(job.outRows) * job.width);
-    }, basicV5Ctx);
+    }, basicV5Ctx, dehazeV5Ctx);
 }
 
 }

@@ -74,7 +74,7 @@ uint64_t computeDehazeFingerprint(
     key = fnvHashVal(key, params.basicV3);
     key = fnvHashVal(key, params.basicTone);
     key = fnvHashVal(key, params.defringe);
-    key = fnvHashVal(key, hashLocalMaskStack(params.localMasks));
+    key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
     key = fnvHashVal(key, params.roiMap);
     const void* lutPtr = params.lut.get();
@@ -97,6 +97,7 @@ uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& param
     if (!params.atmosphere.clarity || dehazeKey == 0) return 0;
     uint64_t key = dehazeKey;
     key = fnvHashVal(key, params.atmosphere.dehaze);
+    key = fnvHashVal(key, hashLocalMaskStack(params.localMasks));
     key = fnvHashVal(key, params.highlights);
     key = fnvHashVal(key, params.shadows);
     key = fnvHashVal(key, params.contrast);
@@ -223,6 +224,7 @@ void D3D11PhotoRenderer::Impl::applyDehazeResident(
     const RenderParams& params, const PhotoPreparedSetup& setup,
     uint64_t dehazeKey, int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
     bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey) {
+    const auto tgtGamut = static_cast<TargetGamut>(setup.targetGamut);
     SpatialGpuParams spDehaze{};
     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
     spDehaze.strength = params.atmosphere.dehaze;
@@ -230,21 +232,24 @@ void D3D11PhotoRenderer::Impl::applyDehazeResident(
     std::vector<float> dehazeData;
     if (params.precomputedDehaze && !params.precomputedDehaze->slope.empty()) {
         packDehazeAnalysisBuffer(*params.precomputedDehaze, dehazeData, spDehaze);
+        if (params.atmosphere.dehaze == 0.0f && setup.maskDehazeV5Active) uploadSpField(&dehazeData);
     } else {
         const double scale = std::min(1.0, 1024.0 / std::max(1, std::max(diagSrcW, diagSrcH)));
         const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcW * scale))));
         const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
         const size_t atmoCount = static_cast<size_t>(aw) * ah;
-        const size_t dehazeBytes = (atmoCount * 3u + 3u) * sizeof(float);
-        const bool basicV3Atmo = usesBasicV3Controls(params.processingVersion);
+        const size_t dehazeBytes = (((atmoCount * 3u + 3u) + 1u) & ~size_t(1u)) * sizeof(float);
+        const bool basicV5Atmo = usesBasicV5Controls(params.processingVersion);
         const bool gpuHit = dehazeKey != 0 && dehazeGpuKey == dehazeKey && dehazeField.bytes >= dehazeBytes;
         const bool cpuCacheHit = !gpuHit && params.dehazeCache && dehazeKey != 0 &&
             params.dehazeCache->fingerprint == dehazeKey &&
+            params.dehazeCache->processingVersion == params.processingVersion &&
+            params.dehazeCache->targetGamut == tgtGamut &&
             params.dehazeCache->width == static_cast<int>(aw) &&
             params.dehazeCache->height == static_cast<int>(ah) &&
             params.dehazeCache->slope.size() == atmoCount &&
             params.dehazeCache->intercept.size() == atmoCount &&
-            params.dehazeCache->variance.size() == atmoCount;
+            (basicV5Atmo || params.dehazeCache->variance.size() == atmoCount);
         if (gpuHit) {
             spDehaze = dehazeParamsCache;
             spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
@@ -258,7 +263,7 @@ void D3D11PhotoRenderer::Impl::applyDehazeResident(
             dehazeParamsCache = spDehaze;
             fieldOverride = &dehazeField;
         } else {
-            buildDehazeAnalysisGpu(*cur, setup.pw, setup.ph, aw, ah, basicV3Atmo, spDehaze);
+            buildDehazeAnalysisGpu(*cur, setup.pw, setup.ph, aw, ah, params.processingVersion, setup.targetGamut, spDehaze);
             spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
             spDehaze.strength = params.atmosphere.dehaze;
             dehazeGpuKey = dehazeKey;
@@ -273,10 +278,18 @@ void D3D11PhotoRenderer::Impl::applyDehazeResident(
             }
         }
     }
-    fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
-    Buffer& dst = nextSlot();
-    runSpatialResident(*cur, dst, setup.pw, setup.ph, spDehaze, fieldOverride ? nullptr : &dehazeData, fieldOverride);
-    cur = &dst;
+    if (params.atmosphere.dehaze != 0.0f) {
+        fillSpatialDehazeV5Params(params.atmosphere.dehaze, tgtGamut, spDehaze);
+        fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
+        Buffer& dst = nextSlot();
+        runSpatialResident(*cur, dst, setup.pw, setup.ph, spDehaze, fieldOverride ? nullptr : &dehazeData, fieldOverride);
+        cur = &dst;
+    }
+    if (setup.maskDehazeV5Active) {
+        LocalMaskDehazeV5GpuContext dzCtx{spDehaze.flags[1], spDehaze.flags[2], tgtGamut,
+            RGB(spDehaze.airlight[0], spDehaze.airlight[1], spDehaze.airlight[2]), spDehaze.airlight[3] < 0.0f};
+        runLocalMasksResident(cur, nextSlot, setup.pw, setup.ph, params, nullptr, &dzCtx, fieldOverride ? fieldOverride : &spField);
+    }
 }
 
 bool D3D11PhotoRenderer::Impl::runResidentDiffusionAndDefringe(
@@ -361,12 +374,12 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
         const bool fieldBuiltPreStage2 = setup.buildBasicFieldOnGpu &&
             !(params.spotHeal.active() || params.basicToneGpuAfterCalibration || setup.earlyResize);
         runSpotHealAndPrepareBasicTone(input, params, setup, cur, nextSlot, pId, fieldBuiltPreStage2);
-        if (setup.analogActive || setup.defringeActive || params.localMasks.active()) {
+        if (setup.analogActive || setup.defringeActive || localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
             Buffer& preDst = nextSlot();
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
             cur = &preDst;
             if (!runResidentDiffusionAndDefringe(params, setup, diagSrcW, diagSrcH, cur, nextSlot, outcome)) return false;
-            if (params.localMasks.active()) {
+            if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
                 LocalMaskBasicV5GpuContext lmBasicCtx{};
                 const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
                 if (localMasksNeedBasicV5Field(params.processingVersion, params.localMasks)) {
@@ -724,6 +737,7 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
                 const auto* f = static_cast<const float*>(ptr);
                 auto& dc = *params.dehazeCache;
                 dc.processingVersion = params.processingVersion;
+                dc.targetGamut = static_cast<TargetGamut>(setup.targetGamut);
                 dc.fingerprint = builtDehazeKey;
                 dc.sourceWidth = diagSrcW;
                 dc.sourceHeight = diagSrcH;
@@ -733,7 +747,8 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
                 dc.height = static_cast<int>(builtDehazeAh);
                 dc.slope.assign(f, f + atmoCount);
                 dc.intercept.assign(f + atmoCount, f + 2u * atmoCount);
-                dc.variance.assign(f + 2u * atmoCount, f + 3u * atmoCount);
+                if (usesBasicV5Controls(params.processingVersion)) dc.variance.clear();
+                else dc.variance.assign(f + 2u * atmoCount, f + 3u * atmoCount);
                 dc.airlight = RGB{f[3u * atmoCount], f[3u * atmoCount + 1u], f[3u * atmoCount + 2u]};
             });
         }
