@@ -406,6 +406,28 @@ class BatchExportTest {
             assertEquals(stored.recipeID, rasterTarget.recipeID)
             assertEquals(stored.hsl, rasterTarget.hsl)
             assertEquals(stored.denoise, rasterTarget.denoise)
+
+            // 拍摄时白平衡已填入相机色温/色调的 RAW 批量套用到普通照片时，必须回到 6500/0；普通照片之间保留相对白平衡。
+            val rawAsShotSettings = EditSettings(customWb = false, temperature = 5300f, tint = 8f, exposure = 0.4f)
+            val rawAsShotSource = BatchSourceSnapshot(PhotoIdentity("raw-as-shot"), File(root, "as-shot.arw"),
+                rawAsShotSettings, inputKind = PhotoInputKind.RAW)
+            val rasterFromAsShotRaw = rawAsShotSource.settingsFor(PhotoInputKind.RASTER)
+            val rasterFromAsShotEffective = rasterFromAsShotRaw.effectiveFor(PhotoInputKind.RASTER)
+            assertFalse(rasterFromAsShotRaw.customWb)
+            assertEquals(6500f, rasterFromAsShotRaw.temperature)
+            assertEquals(0f, rasterFromAsShotRaw.tint)
+            assertEquals(6500f, rasterFromAsShotEffective.temperature)
+            assertEquals(0f, rasterFromAsShotEffective.tint)
+            assertEquals(0.4f, rasterFromAsShotEffective.exposure)
+
+            val rasterRelative = EditSettings(customWb = false, temperature = 4000f, tint = 18f)
+            val rasterRelativeSource = BatchSourceSnapshot(PhotoIdentity("raster-rel"), File(root, "rel.jpg"),
+                rasterRelative, inputKind = PhotoInputKind.RASTER)
+            assertEquals(rasterRelative, rasterRelativeSource.settingsFor(PhotoInputKind.RASTER))
+            val rawFromRasterRelative = rasterRelativeSource.settingsFor(PhotoInputKind.RAW)
+            assertFalse(rawFromRasterRelative.customWb)
+            assertEquals(6500f, rawFromRasterRelative.temperature)
+            assertEquals(0f, rawFromRasterRelative.tint)
         } finally { root.deleteRecursively() }
     }
 

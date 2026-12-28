@@ -319,10 +319,21 @@ void applySingleAgentField(
     else if (key == QStringLiteral("color.vibrance")) applyPercent100Both(candidate.params.vibrance);
     else if (key == QStringLiteral("color.white_balance.mode")) {
         const QString m = val.toString().toLower();
-        candidate.params.wbMode = (m == QStringLiteral("temperature") || m == QStringLiteral("relative"))
-            ? static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE) : 0u;
+        if (isRaster) {
+            candidate.params.wbMode = 0u;
+            if (m == QStringLiteral("camera") || m == QStringLiteral("none")) {
+                candidate.params.wbTempKelvin = 6500.0f;
+                candidate.params.wbTint = 0.0f;
+            }
+        } else {
+            candidate.params.wbMode = (m == QStringLiteral("temperature") || m == QStringLiteral("relative"))
+                ? static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE) : 0u;
+        }
     } else if (key == QStringLiteral("color.white_balance.temperature_kelvin")) {
-        applyDirectRange(candidate.params.wbTempKelvin, 2000.0, 50000.0);
+        const double num = requireFiniteNumber(val, key, clamped);
+        const double cur = static_cast<double>(candidate.params.wbTempKelvin);
+        const double rawNext = (diff && !(cur >= 2000.0 && num >= 2000.0 && num <= 50000.0)) ? (cur + num) : num;
+        candidate.params.wbTempKelvin = static_cast<float>(clampTrack(rawNext, 2000.0, 50000.0, key, clamped));
         if (!isRaster) candidate.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE);
     } else if (key == QStringLiteral("color.white_balance.tint")) {
         applyDirectRange(candidate.params.wbTint, -150.0, 150.0);
@@ -584,10 +595,20 @@ AgentApplyResult AgentParameterMapper::applyChanges(
         applied.append(QStringLiteral("local.masks"));
     }
 
-    for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
-        const QString key = normalizeFieldAlias(it.key());
+    QStringList orderedKeys;
+    for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) orderedKeys.append(it.key());
+    std::stable_partition(orderedKeys.begin(), orderedKeys.end(), [](const QString& k) {
+        return normalizeFieldAlias(k) == QStringLiteral("looks.reference");
+    });
+    for (const QString& rawKey : orderedKeys) {
+        const QString key = normalizeFieldAlias(rawKey);
         if (key == QStringLiteral("local.masks")) continue;
-        applySingleAgentField(key, it.value(), candidate, catalog, diff, proto, isRaster, windowId, clamped);
+        if (isRaster && candidate.lookKind == QStringLiteral("recipe") &&
+            key.startsWith(QStringLiteral("color.white_balance."))) {
+            clamped.append(key);
+            continue;
+        }
+        applySingleAgentField(key, rawChanges.value(rawKey), candidate, catalog, diff, proto, isRaster, windowId, clamped);
         applied.append(key);
     }
 

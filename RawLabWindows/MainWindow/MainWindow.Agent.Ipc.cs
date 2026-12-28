@@ -258,10 +258,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 var leftOut = new List<string>();
                 AgentV25ParameterMapper.ApplyChanges(
                     maskRes.Changes, cloned, ref lut, inspectorController.Films, mode: "diff", units: effectiveUnits,
-                    preResolvedMasks: maskRes.HasChanges ? maskRes.Stack : null, leftOut: leftOut);
+                    preResolvedMasks: maskRes.HasChanges ? maskRes.Stack : null, leftOut: leftOut,
+                    isRaster: documentController.File is { } file && LibraryEntry.IsRaster(file));
                 // 找不到或现在不能用的外观同样只能报错：回复里没有地方说明画面少了这一项。
-                if (leftOut.Count > 0)
-                    throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, $"Unknown or unsupported value for {string.Join(", ", leftOut)}");
+                if (leftOut.Contains("looks.reference"))
+                    throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, "Unknown or unsupported value for looks.reference");
             }
             return (cloned, lut, BuildAgentAnchorsFromInspection(), cloned.IsHDREditing ? "hdr" : "sdr");
         }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
@@ -504,7 +505,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
     private ResolvedDarkroomProposal ResolveProposalOnCurrentPhoto(DarkroomAgentRunResult proposal) =>
         DarkroomAgentOrchestrator.ResolveProposal(
-            proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
+            proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache,
+            isRaster: documentController.File is { } f && LibraryEntry.IsRaster(f));
 
     private string? ProposalMaskNotice() =>
         ActiveProposal is not { } proposal || !IsForOpenPhoto(proposal) ? null : ResolveProposalOnCurrentPhoto(proposal).MaskRefusal switch
@@ -604,6 +606,11 @@ public partial class MainWindow : IAgentWindowRpcHandler
             }
             return owner.Dispatcher.CheckAccess() ? Capture() : owner.Dispatcher.Invoke(Capture);
         }
+
+        bool IDarkroomEnvironmentAdapter.IsRaster() =>
+            owner.Dispatcher.CheckAccess()
+                ? owner.documentController.File is { } f && LibraryEntry.IsRaster(f)
+                : owner.Dispatcher.Invoke(() => owner.documentController.File is { } f && LibraryEntry.IsRaster(f));
 
         public string? CaptureCurrentFilmId() =>
             owner.Dispatcher.CheckAccess()

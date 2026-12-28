@@ -27,7 +27,22 @@ Popup {
     readonly property bool hasAiFailure: root.wf ? root.wf.batchExportItems.some(item => item.aiFailed === true) : false
     signal manageAiModelRequested()
 
-    width: 540
+    FontMetrics {
+        id: labelMetrics
+        font.pixelSize: 11
+    }
+
+    // 与单张导出窗口一致：按当前语言最长左侧标签计算列宽，避免长译文压到右侧控件。
+    readonly property real labelWidth: {
+        const keys = ["输出目录", "文件前缀", "格式", "照片质量", "TIFF 压缩"]
+        let w = 86
+        for (let i = 0; i < keys.length; ++i) {
+            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(root.controller.trKey(keys[i]))) + 8)
+        }
+        return w
+    }
+
+    width: Math.max(580, Math.ceil(labelWidth) + 510)
     modal: true
     focus: true
     padding: 18
@@ -150,7 +165,7 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: 86; text: root.controller.trKey("输出目录"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("输出目录"); color: "#b1b1bc"; font.pixelSize: 11 }
             TextField {
                 objectName: "batchOutputDirField"
                 Layout.fillWidth: true
@@ -177,9 +192,9 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: 86; text: root.controller.trKey("文件前缀"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("文件前缀"); color: "#b1b1bc"; font.pixelSize: 11 }
             TextField {
-                Layout.preferredWidth: 130
+                Layout.preferredWidth: 110
                 Layout.preferredHeight: 26
                 enabled: !root.wf || !root.wf.batchExportRunning
                 text: root.filenamePrefix
@@ -211,7 +226,7 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: 86; text: root.controller.trKey("格式"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("格式"); color: "#b1b1bc"; font.pixelSize: 11 }
             Button {
                 Layout.preferredWidth: 88; implicitHeight: 26; focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
@@ -221,7 +236,7 @@ Popup {
                 background: Rectangle { radius: 4; color: parent.selected ? "#f2ce48" : "#212124"; border.width: 1; border.color: parent.selected ? "#f2ce48" : "#444449" }
             }
             Button {
-                Layout.preferredWidth: 100; implicitHeight: 26; focusPolicy: Qt.ClickFocus
+                Layout.preferredWidth: Math.max(100, implicitWidth); implicitHeight: 26; leftPadding: 10; rightPadding: 10; focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
                 readonly property bool selected: root.exportFormat === 1
                 onClicked: root.exportFormat = 1
@@ -243,11 +258,12 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: 86; text: root.exportFormat === 0 ? root.controller.trKey("照片质量") : root.controller.trKey("TIFF 压缩"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.exportFormat === 0 ? root.controller.trKey("照片质量") : root.controller.trKey("TIFF 压缩"); color: "#b1b1bc"; font.pixelSize: 11 }
             Slider {
                 id: batchQualitySlider
                 visible: root.exportFormat === 0
-                Layout.preferredWidth: 120
+                Layout.fillWidth: true
+                Layout.minimumWidth: 84
                 implicitHeight: 20
                 enabled: !root.wf || !root.wf.batchExportRunning
                 from: 1; to: 100; stepSize: 1; value: root.jpegQuality
@@ -320,7 +336,7 @@ Popup {
                 id: batchLongEdgeSpin
                 objectName: "batchLongEdgeSpin"
                 visible: root.limitLongEdge
-                Layout.preferredWidth: 126
+                Layout.preferredWidth: 114
                 Layout.preferredHeight: 26
                 enabled: !root.wf || !root.wf.batchExportRunning
                 from: 512; to: 65500; stepSize: 256; value: root.longEdgePx; editable: true

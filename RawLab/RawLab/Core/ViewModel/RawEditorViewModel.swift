@@ -90,7 +90,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
 
     @Observable
     final class ExportState {
-        var isExportingHDR = false
+        var isExportingHDR = false; var canCancelExport = false
         var hdrExportProgress: Double? = nil
         var isStoppingHDRExport = false
         var collectionExportPreparing = false
@@ -318,10 +318,9 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         func cancel() { lock.lock(); cancelled = true; lock.unlock() }
     }
     var hdrExportCancellation: ExportCancellation?
-    func cancelHDRExport() {
-        if isExportingHDR {
-            isStoppingHDRExport = true
-        }
+    func cancelHDRExport() { if isExportingHDR { cancelExport() } }
+    func cancelExport() {
+        if isExportingHDR || canCancelExport { isStoppingHDRExport = true }
         hdrExportCancellation?.cancel()
     }
     final class ImportCancellation {

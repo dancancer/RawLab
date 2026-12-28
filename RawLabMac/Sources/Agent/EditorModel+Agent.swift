@@ -173,10 +173,10 @@ extension EditorModel: AgentWindowRpcHandler {
             films: currentFilms,
             mode: mode,
             units: units,
-            asShotWB: asShot, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut
+            asShotWB: asShot, isRaster: RenderEngine.isRasterInput(file), disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut
         )
-        if !leftOut.isEmpty {
-            throw AgentRpcError(code: .invalidParams, message: "Unknown or unsupported value for \(leftOut.joined(separator: ", "))")
+        if leftOut.contains("looks.reference") {
+            throw AgentRpcError(code: .invalidParams, message: "Unknown or unsupported value for looks.reference")
         }
         if masks.hasChanges, let nextMasks = masks.stack {
             candidateSettings.localMaskSettings = nextMasks
@@ -342,6 +342,7 @@ extension EditorModel: AgentWindowRpcHandler {
             mode: mode,
             units: units,
             asShotWB: settings.asShotWhiteBalance,
+            isRaster: RenderEngine.isRasterInput(file),
             disambiguateDiffTargets: disambiguateDiffTargets,
             leftOut: &leftOut
         )

@@ -138,6 +138,36 @@ struct BatchExportTests {
               "mixed batch keeps raster style settings frozen while resolving target camera defaults")
         check(rasterSource.settings(for: .raster) == rasterSettings,
               "raster target keeps its frozen settings without mutating the batch source")
+        // 拍摄时白平衡已填入相机色温/色调（无论是否带 asShotWhiteBalance）的 RAW 批量套用到普通照片时，必须回到 6500/0 as-shot。
+        var rawAsShotSettings = Adjustments()
+        rawAsShotSettings.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8))
+        rawAsShotSettings.exposure = 0.4
+        let rawAsShotSource = BatchSourceSnapshot(identity: PhotoIdentity(resourceIdentifier: "raw-as-shot"),
+                                                  sourceFile: .externallyManaged(sourceURL), displayName: "as-shot.ARW",
+                                                  sourceKind: .raw, settings: rawAsShotSettings)
+        let rasterFromRaw = rawAsShotSource.settings(for: .raster)
+        check(rasterFromRaw.whiteBalanceMode == .camera && rasterFromRaw.asShotWhiteBalance == nil &&
+              rasterFromRaw.temperature == 6500 && rasterFromRaw.tint == 0 && rasterFromRaw.exposure == 0.4,
+              "RAW with filled-in camera WB resets to 6500/0 as-shot on raster targets (got mode=\(rasterFromRaw.whiteBalanceMode) T=\(rasterFromRaw.temperature) tint=\(rasterFromRaw.tint))")
+        var rawFilledNoCamera = Adjustments()
+        rawFilledNoCamera.whiteBalanceMode = .camera
+        rawFilledNoCamera.temperature = 5300
+        rawFilledNoCamera.tint = 8
+        let rawFilledSource = BatchSourceSnapshot(identity: PhotoIdentity(resourceIdentifier: "raw-filled"),
+                                                  sourceFile: .externallyManaged(sourceURL), displayName: "filled.ARW",
+                                                  sourceKind: .raw, settings: rawFilledNoCamera)
+        let rasterFromFilled = rawFilledSource.settings(for: .raster).resolvedForRaster
+        check(rasterFromFilled.whiteBalanceMode == .camera && rasterFromFilled.temperature == 6500 && rasterFromFilled.tint == 0,
+              "RAW with filled-in numbers and nil camera WB resets to 6500/0 on raster targets (got T=\(rasterFromFilled.temperature) tint=\(rasterFromFilled.tint))")
+        var rasterRelSettings = Adjustments()
+        rasterRelSettings.whiteBalanceMode = .camera
+        rasterRelSettings.temperature = 4000
+        rasterRelSettings.tint = 18
+        let rasterRelSource = BatchSourceSnapshot(identity: PhotoIdentity(resourceIdentifier: "raster-rel"),
+                                                  sourceFile: .externallyManaged(root.appendingPathComponent("rel.jpg")),
+                                                  displayName: "rel.jpg", sourceKind: .raster, settings: rasterRelSettings)
+        check(rasterRelSource.settings(for: .raster).temperature == 4000 && rasterRelSource.settings(for: .raster).tint == 18,
+              "ordinary photo to ordinary photo keeps relative WB values")
         let targets = (1...6).map { index in
             BatchTarget(identity: PhotoIdentity(resourceIdentifier: "target-\(index)"),
                         sourceURL: root.appendingPathComponent("target-\(index).ARW"),

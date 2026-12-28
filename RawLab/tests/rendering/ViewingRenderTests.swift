@@ -731,6 +731,7 @@ struct ViewingRenderTests {
         }
 
         try runIOSNativeFocusPointTests(out: out)
+        try runRasterWhiteBalanceBeforeAfterChecks(out: out)
         let rawFixture = (CommandLine.arguments.count > 2 && !CommandLine.arguments[2].isEmpty)
             ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
         try ImageMaskRenderChecks.run(out: out, raw: rawFixture)
@@ -1048,5 +1049,93 @@ struct ViewingRenderTests {
               defaultModel.baseHistogram != nil && defaultModel.lensInfo != nil,
               "unedited RAW progressive open reuses exact frame for neutral comparison without dropping histograms or lens info")
         print("PASS: iOS progressive two-stage RAW open (edited + unedited) verified on real RAW")
+    }
+
+    @MainActor
+    static func runRasterWhiteBalanceBeforeAfterChecks(out: URL) throws {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let rasterImg = UIGraphicsImageRenderer(size: CGSize(width: 1280, height: 960), format: format).image { ctx in
+            UIColor(red: 0.55, green: 0.52, blue: 0.48, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 1280, height: 960))
+        }
+        let rasterURL = out.appendingPathComponent("raster-wb-compare.png")
+        try rasterImg.pngData()!.write(to: rasterURL)
+
+        func meanRGB(_ cg: CGImage) -> (r: Double, g: Double, b: Double) {
+            let w = cg.width, h = cg.height
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            var r = 0.0, g = 0.0, b = 0.0
+            for i in stride(from: 0, to: buf.count, by: 4) {
+                r += Double(buf[i]); g += Double(buf[i + 1]); b += Double(buf[i + 2])
+            }
+            let n = Double(w * h)
+            return (r / n, g / n, b / n)
+        }
+
+        let store = try EditPersistence(directory: out.appendingPathComponent("raster-wb-compare-edits"))
+        let vm = RawEditorViewModel(editPersistence: store)
+        var imported = false
+        vm.importImage(from: .raster(rasterURL), identity: PhotoIdentity(resourceIdentifier: "raster-wb-compare"), onImported: { imported = true })
+        let importDeadline = Date().addingTimeInterval(15)
+        while (!imported || vm.previewRendering) && Date() < importDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(imported && !vm.previewFailed, "raster WB compare fixture imported")
+
+        var wbOnly = RawSettings.default
+        wbOnly.exposureMode = .sensor
+        wbOnly.whiteBalanceMode = .camera
+        wbOnly.temperature = 4000
+        wbOnly.tint = 18
+        vm.updatePreview(settings: wbOnly, includeHistogram: false)
+        wait(vm)
+        check(!vm.previewFailed && vm.previewImage != nil && vm.basePreviewImage != nil,
+              "raster WB-only edit rendered preview and neutral reference")
+
+        let req = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3),
+            overscanRect: CGRect(x: 0.05, y: 0.05, width: 0.4, height: 0.4),
+            zoomScale: 2.0,
+            baseScale: 0.5,
+            maxOutputLongEdge: 1024
+        )
+        vm.setDetailNeedsBefore(true)
+        vm.updateDetailRequest(req)
+        let detailDeadline = Date().addingTimeInterval(15)
+        while (vm.detailTiles.isEmpty || vm.detailTiles.contains(where: { $0.beforeCGImage == nil })) && Date() < detailDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        guard let tile = vm.detailTiles.first(where: { $0.cgImage != nil && $0.beforeCGImage != nil }),
+              let afterCG = tile.cgImage, let beforeCG = tile.beforeCGImage else {
+            check(false, "raster WB-only compare must produce detail tile with both before and after images")
+            return
+        }
+        check(beforeCG !== afterCG,
+              "raster photo with only white balance edit must NOT reuse After as Before")
+        let afterRGB = meanRGB(afterCG), beforeRGB = meanRGB(beforeCG)
+        check(afterRGB.b > beforeRGB.b + 8 && afterRGB.r < beforeRGB.r - 5,
+              "raster WB-only Before/After detail tile pixels must differ: before=\(beforeRGB) after=\(afterRGB)")
+
+        // Unedited raster photo still reuses After as Before.
+        var unedited = RawSettings.default
+        unedited.exposureMode = .sensor
+        vm.updatePreview(settings: unedited, includeHistogram: false)
+        wait(vm)
+        vm.updateDetailRequest(req)
+        let uneditedDeadline = Date().addingTimeInterval(15)
+        while (vm.detailTiles.isEmpty || vm.detailTiles.contains(where: { $0.beforeCGImage == nil })) && Date() < uneditedDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        guard let neutralTile = vm.detailTiles.first(where: { $0.cgImage != nil && $0.beforeCGImage != nil }) else {
+            check(false, "unedited raster compare must produce detail tile")
+            return
+        }
+        check(neutralTile.beforeCGImage === neutralTile.cgImage,
+              "truly unedited raster photo still reuses After as Before")
+        print("PASS: iOS raster WB-only Before/After detail tiles differ while unedited raster still reuses After as Before")
     }
 }

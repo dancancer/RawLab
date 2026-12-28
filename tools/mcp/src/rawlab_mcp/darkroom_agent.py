@@ -473,7 +473,8 @@ def sanitize_and_clamp_changes(
                 clamped_or_scrubbed.append(fid)
             next_state[fid] = int(target) if vtype == "integer" else target
             if mode == "diff":
-                sanitized[fid] = round(target - cur, 6)
+                delta = round(target - cur, 6)
+                sanitized[fid] = target if fid == "color.white_balance.temperature_kelvin" and delta >= 2000.0 else delta
             else:
                 sanitized[fid] = int(target) if vtype == "integer" else target
         elif vtype == "boolean":

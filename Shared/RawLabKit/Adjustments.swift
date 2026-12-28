@@ -597,7 +597,7 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public mutating func resolveWhiteBalance(_ camera: WhiteBalance?) {
-        asShotWhiteBalance = camera; if isHDREditing { return }
+        let changed = asShotWhiteBalance != camera; asShotWhiteBalance = camera; if isHDREditing || (camera == nil && !changed && masterRecipe == nil) { return }
         if whiteBalanceMode == .asShot { if masterRecipe != nil { temperature = camera?.temperature ?? 6500 } else { resetWhiteBalance() } }
     }
     public mutating func resetWhiteBalance() {

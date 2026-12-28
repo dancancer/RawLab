@@ -49,6 +49,8 @@ extension Sony2FujiProcessor {
         switch status {
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR: return .outputIO
         case SONY2FUJI_STATUS_LICENSE_REQUIRED: return .analogLicenseRequired
+        case SONY2FUJI_STATUS_OUT_OF_MEMORY:
+            return .nativeFailure(status, L10n.text("可用内存不够。请关掉一些应用后再试。"))
         case SONY2FUJI_STATUS_IO_ERROR:
             return .nativeFailure(status, L10n.text("无法读取或写入文件，请检查路径和访问权限。"))
         case SONY2FUJI_STATUS_UNSUPPORTED:
