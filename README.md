@@ -41,10 +41,11 @@
 - **Local retouching, scopes, Darkroom Assistant & AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators) with **Select Subject** and **Select Object**, **Spot Heal / Clone v1** (`128` items), Waveform/Parade/Vectorscope Pro Scopes (macOS/Windows), desktop VLM Darkroom Assistant & local IPC takeover, linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
 - **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v28`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
 
-## What's new in 0.18
+## What's new in 0.19 and 0.18
 
 | Area | Highlights |
 | --- | --- |
+| **Select Subject, Select Object & Linux beta** | On-device selection on macOS, Windows, iOS/iPadOS, Android, and Linux; image masks that can be painted, erased, and feathered (`edit-json-v28`); and the first public Linux AppImage (beta). |
 | **RawLab Analog & Negative Scan** | Static `GPL-3.0-only` spectral film & optical diffusion engine on Metal/D3D11/GLES 3.1/CPU (`<= 2048 px` spatial canvas, `20` datasheet-anchored stocks with full-range monotonic highlight roll-off, `10` print profiles, `22` diffusion presets across `5` families, `8` film format grain scales), physical **Negative Scan** (`edit-json-v26`), and `8` quick presets across all four clients. |
 | **Darkroom Assistant & IPC Takeover** | Built-in VLM Darkroom Assistant (local Ollama/LM Studio default + opt-in BYOK cloud), `agent-ipc-v1` JSON-RPC 2.0 desktop takeover (UDS / Named Pipe), consent modal, zero-write previews, and Stop/Undo (`user_revoked`). |
 | **Pro Scopes & Export Privacy** | Single-source `lutools` Waveform, RGB Parade & Vectorscope with 4-anchor Tone Curve sync (macOS/Windows); default-stripped GPS/serial export toggles (incl. Android `0xA435`), compact Android format picker, JPEG quality (`1–100`) & size estimation. |

@@ -41,10 +41,11 @@
 - **局部精修、示波器、暗房助手与 AI 降噪。** SDR **Mask Stack v1**（`16 × 16` 层/子组件、120fps 边缘感知画笔、16 项局部算子）、**选择主体** 与 **选择物体**、**Spot Heal / Clone v1**（`128` 处）、专业波形/分量/矢量示波器（macOS/Windows）、桌面 VLM 暗房助手与本地 IPC 接管、线性光域小波降噪，以及桌面端硬件 GPU **AI 降噪 v2**（`Fast` Ansel + `Quality` DualDn RAW + NAFNet）。
 - **离线隐私与自动化就绪。** `GPL-3.0-only` 开源无账号无云上传，原片只读，导出默认剥离 GPS 与序列号并支持隐私开关，SQLite 3.54.1 WAL 持久化（`edits.db` v2 / `presets.db`），提供 `sony2fuji` CLI、Schema `v28` Edit JSON 与 `rawlab_mcp`（`10` 个默认 + `8` 个 gui-sync + `8` 个接管工具）。
 
-## 0.18 新特性
+## 0.19 与 0.18 新特性
 
 | 模块 | 核心更新 |
 | --- | --- |
+| **选择主体、选择物体与 Linux 测试版** | macOS、Windows、iOS/iPadOS、Android 与 Linux 都能在本机识别选区；图像蒙版可绘制、擦除和羽化（`edit-json-v28`）；首次公开发布 Linux AppImage（测试版）。 |
 | **RawLab Analog 与负片扫描** | 静态并入 `GPL-3.0-only` 光谱胶片与光学柔光引擎（Metal/D3D11/GLES 3.1/CPU，`<= 2048 px` 统一空间画布，`20` 款基于厂商手册且全量程高光单调滚降的胶片乳剂、`10` 款相纸、`5` 族 `22` 档柔光与 `8` 种画幅颗粒）、物理 **负片扫描**（`edit-json-v26`）与四端 `8` 种快捷模式。 |
 | **暗房助手与桌面 IPC 接管** | 内置 VLM 暗房助手（默认本地 Ollama/LM Studio + 可选 BYOK 云端）、`agent-ipc-v1` JSON-RPC 2.0 本地接管（UDS / Named Pipe）、知情弹窗、零落盘试看与一键停止/撤销（`user_revoked`）。 |
 | **专业示波器与导出隐私** | `lutools` 单源波形图、RGB 分量图与矢量示波器（macOS/Windows 4 锚点曲线联动）；四端导出默认剥离 GPS/序列号并提供开关（含 Android `0xA435`）、紧凑 Android 格式选择、JPEG 质量（`1–100`）与异步体积估算。 |
