@@ -118,15 +118,20 @@ Raising exposure and lifting shadows flatten a picture. A corrected photo needs 
 
 **Capture sharpening** is on by default and restores what the optics softened. Leave it on; it is not a look. For a very grainy frame switch it off (`capture_sharpening.enabled=false`), because it sharpens grain as well.
 
-**Noise.** Colored specks carry no detail, brightness grain does. So remove color noise and leave the grain: `denoise.chroma_mode=1 denoise.wavelet.enabled=true denoise.wavelet.luma=0 denoise.wavelet.chroma=30` when specks show at full size. **Lifting is the same as shooting at a higher ISO:** multiply the ISO by two for every stop you add, so ISO 1600 with `exposure` +1 counts as 3200. From about 2500 on, or when deep shadows were opened a lot, switch it on; small and old sensors need it earlier. Brightness denoise costs texture quickly (`luma` 8 already softens roof tiles); leave it at 0 unless the user asks for a smoother picture. AI denoise is better than both but only exists inside the RawLab app; name the photos that would gain from it.
+**Noise.** Colored specks carry no detail, brightness grain does. So remove color noise and leave the grain: `denoise.chroma_mode=1 denoise.wavelet.enabled=true denoise.wavelet.luma=0 denoise.wavelet.chroma=30` when specks show at full size. **Lifting is the same as shooting at a higher ISO:** multiply the ISO by two for every stop you add, so ISO 1600 with `exposure` +1 counts as 3200. From about 2500 on, or when deep shadows were opened a lot, switch it on; small and old sensors need it earlier. Brightness denoise costs texture quickly (`luma` 8 already softens roof tiles); leave it at 0 unless the user asks for a smoother picture. **AI denoise is better than both**, because it removes the grain and keeps the texture. Use it for the final file of photos that needed color denoise, when the command line has it (`sony2fuji --help` lists `--ai-denoise`) and a model is on the machine:
+
+  `sony2fuji --recipe recipe.json --ai-denoise quality --ai-model-dir DIR --lens-database DIR --json`
+
+  Add an `output` block to `recipe.json` first; `finish` leaves it out. Keep the strength at 1.0: lower values let colored specks through again. It switches the other denoise and capture sharpening off by itself. It needs a hardware GPU and a RAW that is not X3F, and it fails with `ai_unavailable`, `ai_failed` or `invalid_argument` instead of writing a picture without it. Tune with the small previews first, since AI denoise changes neither brightness nor color. Without it, keep the color denoise and name the photos that would gain from the app.
 
 ## Level
 
 A slight unintended tilt disturbs more than it seems, most of all with sea, skylines and buildings. Do it last, because boxes and lines refer to the picture as taken.
 
 - Mark long, clean lines that are level or upright **in reality**, and end them where the edge ends: the sea horizon, the far shore, window frames, corners of buildings, masts. `$T level --work W --line x0,y0,x1,y1`, one flag per line. The program finds the exact slope near your line and tells you when it cannot.
-- Not level in reality: hills, roads, near shores, piers, pool edges, roofs and rows of windows seen at an angle.
+- Not level in the picture: hills, roads, bridge decks, near shores, piers, pool edges, roofs and rows of windows seen at an angle. They run away from the camera, so they slope even when the camera was held straight. When such a line disagrees with a tower, mast or sign post near the middle, the upright is right.
 - A camera pointed up or down makes uprights lean toward or away from the middle. That is perspective, not tilt. Mark uprights on both sides of the middle and the program separates the two; a single upright only counts near the middle.
+- An angle that rests only on posts, walls or windows changes with where the lines are placed. Measure it twice with newly placed lines, and turn only when both agree within half a degree.
 - Two lines that agree are proof; one short or faint line is not, and the program says so. A pier or shore running away from the camera looks like a horizon and is not: when level lines disagree, look for a second clean part of the true horizon. If you cannot find proof, leave the picture as it is and tell the photographer that it may lean.
 - Set it when B clearly looks calmer: `$T set --work W straighten=-1.2`. Positive turns clockwise. Leave tilts below 0.25 degrees, and strong ones that were meant. The picture is enlarged a little to fill the frame, so check that no foot, head or tower at the edge is cut off.
 
@@ -152,7 +157,14 @@ Photos of one place at one time should look like it.
 
 - **Group before you tune**: first by camera model, then by place and light. Every camera has its own error, so nothing measured on one is valid for another, not even on the same day.
 - **Does this camera have a constant cast?** Do not assume it, measure: run `neutral` on three or more frames with good neutrals in different light, then `$T bias W1 W2 W3 ...`. It groups by camera and tells you whether the needed `tint` shift is the same. If it is, apply it to that camera's frames without neutrals **from the same shoot and in similar light** (`as_shot` temperature near the measured range), half to two thirds of it at dawn, dusk or elsewhere, and check each by eye. The same camera can need another shift under lamps, at dusk or in another year, because its settings and the light differ. If the shifts disagree, solve each group on its own.
-- Tune one frame per group, reuse its white balance for the group, and set `exposure` per frame, because the camera metered each one differently.
+- **Same light means the same place, minutes apart.** Zooming, an upright frame or a few steps aside do not start a new group; another kind of light does.
+- **Tune one frame per group, then let the others follow.** Take one the photographer already approved, otherwise one whose exposure lies in the middle of the group. The others take over its `temp`, `tint` and tone settings unchanged. The camera's own white balance jumps between frames while the light does not.
+- **`exposure` is set per frame, from the difference in `scene_ev100`** (more precisely from aperture, shutter and ISO). A frame that is 1 EV higher got half the light, so the full match is the tuned frame's `exposure` plus 1.
+  - Dawn, dusk and night: use the full match. A sky that really grew brighter between two frames may look brighter.
+  - Daytime: go only half way, because half of the difference is the camera answering to what is in the frame. Then look. Lift further when the frame stays clearly darker than the tuned one, or has no bright part at all, as when the camera points down. Go back when it is clearly brighter: a cloud moved.
+  - Highlights still decide the upper limit. With the sun in the frame, a small white area around it is normal.
+  - Aperture and shutter do not know about a filter on the lens. When a frame is far darker than its numbers say, trust the picture.
+- Tilt belongs to the single frame. Measure it for each one, never copy it.
 - `$T series W1 W2 W3 --out group.jpg` puts results side by side. Fix the odd one out, not the whole group.
 
 ## What RawLab's sliders really do
