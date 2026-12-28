@@ -3418,6 +3418,54 @@ void testBasicV5ContrastGlesParity() {
             "GLES BasicV5 ordinary sky/+1EV highlights=-100 parity & cache rebuild cacheDiff=" +
             std::to_string(dCache) + " cpuDiff=" + std::to_string(dCpu));
     }
+
+    // GLES 02e highlight hue correction parity vs CPU across bright saturated colors (RAW + Ordinary).
+    {
+        static const sony2fuji::RGB kPatches[8] = {
+            {0.16f, 0.52f, 1.40f}, {2.80f, 0.90f, 0.12f}, {1.40f, 0.22f, 0.12f}, {0.25f, 2.40f, 0.40f},
+            {0.15f, 1.80f, 2.50f}, {5.50f, 1.80f, 0.35f}, {1.20f, 0.72f, 0.48f}, {1.50f, 1.50f, 1.50f},
+        };
+        sony2fuji::ImageData rawChart(32, 16), dispChart(32, 16);
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                const auto& c = kPatches[x / 4];
+                rawChart.at(x, y) = c;
+                dispChart.at(x, y) = {std::min(c.r * 0.35f, 0.96f), std::min(c.g * 0.35f, 0.96f), std::min(c.b * 0.35f, 0.96f)};
+            }
+        }
+        for (bool displayIn : {false, true}) {
+            const auto& src = displayIn ? dispChart : rawChart;
+            for (const auto hs : {std::pair<float, float>{-1.0f, 0.5f}, std::pair<float, float>{-0.5f, -0.5f}}) {
+                sony2fuji::RenderParams p{};
+                p.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                p.basicV3 = true;
+                p.basicTone = {hs.first, hs.second};
+                p.displayInput = displayIn;
+                p.computeBasicToneFieldOnGpu = true;
+                p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+                p.basicToneGpuScalarExposure = 1.0f;
+                p.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesOut;
+                const bool okG = renderer.render(src, sony2fuji::ColorSpace::sRGB, p, 32, 16, displayIn ? 401u : 402u, glesOut);
+                sony2fuji::ImageData cpuRef = src;
+                sony2fuji::applyBasicToneV3(cpuRef, {hs.first, hs.second}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, !displayIn);
+                for (auto& px : cpuRef.pixels) {
+                    if (displayIn) {
+                        px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                              sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                              sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                    } else {
+                        const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                        px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                    }
+                }
+                const double diff = maxPixelDiff(glesOut, cpuRef);
+                checkPass(okG && diff <= 1e-3,
+                    std::string("GLES BasicV5 02e highlight hue ") + (displayIn ? "Ordinary" : "RAW") +
+                    " h=" + std::to_string(hs.first) + " maxDiff=" + std::to_string(diff));
+            }
+        }
+    }
 }
 
 }

@@ -399,18 +399,19 @@ static void shadowsHighlightsV5ReferenceAndInvariants() {
         }
     }
     // Ordinary-image colored pixel reference table (sky blue (79,127,191), orange, green, near-white,
-    // pure white, and >1 values) with slope=1, intercept=0 (so base = log2(U(Y) / 0.1845)).
+    // pure white, and >1 values) with slope=1, intercept=0 (so base = log2(U(Y) / 0.1845)),
+    // including 02e displayMix luminance-preserving blend for highlights < 0.
     struct ColorRefRow { RGB in; float s; float h; RGB out; };
     static const ColorRefRow kDisplayColorRef[] = {
-        {RGB(0.0781874f, 0.2122308f, 0.5209956f), +0.0f, -1.0f, RGB(0.0506111f, 0.1668154f, 0.4432459f)}, // sky
-        {RGB(0.0781874f, 0.2122308f, 0.5209956f), +1.0f, +0.0f, RGB(0.1121202f, 0.2606569f, 0.5914358f)}, // sky
-        {RGB(0.0781874f, 0.2122308f, 0.5209956f), +0.5f, -0.5f, RGB(0.0766647f, 0.2098971f, 0.5172986f)}, // sky
-        {RGB(0.8307699f, 0.2422811f, 0.0168074f), +0.0f, -1.0f, RGB(0.6589894f, 0.1595699f, 0.0071143f)}, // orange
-        {RGB(0.8307699f, 0.2422811f, 0.0168074f), +0.0f, +1.0f, RGB(0.9824254f, 0.3510437f, 0.0368374f)}, // orange
-        {RGB(0.0382044f, 0.4019778f, 0.0528606f), +0.0f, -1.0f, RGB(0.0133996f, 0.3030941f, 0.0321575f)}, // green
-        {RGB(0.9130987f, 0.8713671f, 0.8307699f), +0.0f, -1.0f, RGB(0.7179839f, 0.6326406f, 0.5562322f)}, // nearWhite
-        {RGB(1.0000000f, 1.0000000f, 1.0000000f), +0.0f, -1.0f, RGB(0.9358506f, 0.9358500f, 0.9358503f)}, // pureWhite
-        {RGB(1.8000000f, 1.4000000f, 1.1000000f), +0.0f, -1.0f, RGB(0.9732278f, 0.9533773f, 0.9331373f)}, // over1
+        {RGB(0.0781874f, 0.2122308f, 0.5209956f), +0.0f, -1.0f, RGB(0.0533347f, 0.1668489f, 0.4348937f)}, // sky
+        {RGB(0.0781874f, 0.2122308f, 0.5209956f), +1.0f, +0.0f, RGB(0.1121202f, 0.2606569f, 0.5914359f)}, // sky
+        {RGB(0.0781874f, 0.2122308f, 0.5209956f), +0.5f, -0.5f, RGB(0.0768310f, 0.2098986f, 0.5167943f)}, // sky
+        {RGB(0.8307699f, 0.2422811f, 0.0168074f), +0.0f, -1.0f, RGB(0.6449262f, 0.1636221f, 0.0083843f)}, // orange
+        {RGB(0.8307699f, 0.2422811f, 0.0168074f), +0.0f, +1.0f, RGB(0.9824254f, 0.3510437f, 0.0368375f)}, // orange
+        {RGB(0.0382044f, 0.4019778f, 0.0528606f), +0.0f, -1.0f, RGB(0.0171291f, 0.3018083f, 0.0339133f)}, // green
+        {RGB(0.9130987f, 0.8713671f, 0.8307699f), +0.0f, -1.0f, RGB(0.7063860f, 0.6347050f, 0.5699338f)}, // nearWhite
+        {RGB(1.0000000f, 1.0000000f, 1.0000000f), +0.0f, -1.0f, RGB(0.9358505f, 0.9358501f, 0.9358502f)}, // pureWhite
+        {RGB(1.8000000f, 1.4000000f, 1.1000000f), +0.0f, -1.0f, RGB(1.0239397f, 0.9437143f, 0.8795311f)}, // over1
         {RGB(1.8000000f, 1.4000000f, 1.1000000f), +0.0f, +1.0f, RGB(1.8000005f, 1.3999998f, 1.1000002f)}, // over1
     };
     BasicToneV3Field idField;
@@ -582,17 +583,399 @@ static void shadowsHighlightsV5MonotonicityAndLargeImages() {
             "v5 basic field variance eps 1.0 must produce noticeably lower edge slope than v4 eps 0.25");
     }
 
-    // 7. D3D11 shader source checks (no taper params, ProPhoto display shoulder wired, unrollLuma via bfMatrix[0].w).
+    // 7. D3D11 shader source checks (no taper params, ProPhoto display shoulder wired, 02e hue fade & displayMix via basicToneV5B.z, unrollLuma via bfMatrix[0].w).
     require(kD3DPhotoShader.find("float4 basicToneV5A;") != std::string::npos &&
             kD3DPhotoShader.find("float4 basicToneV5B;") != std::string::npos &&
-            kD3DPhotoShader.find("tcApplyBasicToneV5(scene,si.x,si.y,") != std::string::npos &&
+            kD3DPhotoShader.find("tcApplyBasicToneV5(scene,si.x,si.y,basicToneV5A.x,basicToneV5A.y,basicToneV5A.z,basicToneV5A.w,basicToneV5B.x,basicToneV5B.y,basicToneV5B.z,curveFlags.z!=0u)") != std::string::npos &&
+            kD3DPhotoShader.find("0.350284795") != std::string::npos &&
+            kD3DPhotoShader.find("tcSmooth((log2(maxIn / 0.1845) - 3.0) / 1.5)") != std::string::npos &&
+            kD3DPhotoShader.find("displayMix") != std::string::npos &&
             kD3DPhotoShader.find("hTaper") == std::string::npos &&
             kD3DPhotoShader.find("basicToneV5HTaper") == std::string::npos,
-        "D3D11 photo shader must declare basicToneV5A/B, invoke tcApplyBasicToneV5, and remove taper params");
+        "D3D11 photo shader must pass basicToneV5B.z into tcApplyBasicToneV5 with 02e RAW fade/hue math and no taper params");
     require(kD3DBasicFieldShader.find("variance / (variance + bfWb.w)") != std::string::npos &&
             kD3DBasicFieldShader.find("bfMatrix[0].w != 0.0") != std::string::npos &&
             kD3DBasicFieldShader.find("variance + 0.25") == std::string::npos,
         "D3D11 basic field shader must parameterize variance eps via bfWb.w and unrollLuma via bfMatrix[0].w");
+}
+
+static void shadowsHighlightsV5HighlightHue02e() {
+    // Independent double-precision reference implementations of finalized 02e §1 (RAW) and §2 (Ordinary).
+    constexpr double kGray = 0.1845;
+    constexpr double kK = (1.0 - kGray) / kGray;
+    const double kC = (1.0 - kGray) * std::sqrt(kGray);
+    const double kT = 64.0 / (64.0 + kC); // N(16.0)
+    auto nd64 = [&](double x) -> double {
+        if (x <= 0.0) return 0.0;
+        const double u = x * std::sqrt(x);
+        return u / (u + kC);
+    };
+    auto srgb64 = [](double x) -> double {
+        x = std::clamp(x, 0.0, 1.0);
+        return x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055;
+    };
+    auto sm64 = [](double v) -> double {
+        v = std::clamp(v, 0.0, 1.0);
+        return v * v * (3.0 - 2.0 * v);
+    };
+    auto lum64 = [](const std::array<double, 3>& p) -> double {
+        return p[1] + 0.2126 * (p[0] - p[1]) + 0.0722 * (p[2] - p[1]);
+    };
+    auto refRawFixed = [&](const RGB& px, double k, double pull) -> std::array<double, 3> {
+        std::array<double, 3> x{double(px.r) * k, double(px.g) * k, double(px.b) * k};
+        if (pull <= 0.0) return x;
+        const double maxIn = std::max({double(px.r), double(px.g), double(px.b)});
+        if (maxIn <= 0.0) return x;
+        const double L = std::log2(maxIn / kGray);
+        const double fade = 1.0 - sm64((L - 3.0) / 1.5);
+        const double a = 0.5 * (1.0 - std::exp2(-2.5 * pull)) * fade;
+        if (a <= 0.0) return x;
+        int idx[3] = {0, 1, 2};
+        if (x[idx[0]] > x[idx[1]]) std::swap(idx[0], idx[1]);
+        if (x[idx[1]] > x[idx[2]]) std::swap(idx[1], idx[2]);
+        if (x[idx[0]] > x[idx[1]]) std::swap(idx[0], idx[1]);
+        const double hi = x[idx[2]];
+        const double md = std::max(x[idx[1]], 0.0);
+        const double lo = std::max(x[idx[0]], 0.0);
+        const double span = hi - lo;
+        if (md <= 0.0 || span <= 1e-12 * std::max(1.0, hi)) return x;
+        const double t = (md - lo) / span;
+        auto nq = [&](double v, double& nOut, double& qOut) {
+            if (v <= 0.0) { nOut = 0.0; qOut = 1.0; return; }
+            const double u = v * std::sqrt(v);
+            nOut = u / (u + kC);
+            qOut = kC / (u + kC);
+        };
+        double nLo, qLo, nMd, qMd, nHi, qHi;
+        nq(lo, nLo, qLo); nq(md, nMd, qMd); nq(hi, nHi, qHi);
+        const double p = (1.0 - t) * nLo + t * nHi;
+        const double qP = (1.0 - t) * qLo + t * qHi;
+        const double oma = 1.0 - a;
+        const double tgt = oma * nMd + a * p;
+        const double qTgt = oma * qMd + a * qP;
+        x[idx[1]] = std::clamp(std::pow(kC * (tgt / qTgt), 2.0 / 3.0), lo, hi);
+        return x;
+    };
+    auto refRawPixel = [&](const RGB& px, double hSl, double sSl) -> std::array<double, 3> {
+        std::array<double, 3> in{px.r, px.g, px.b};
+        const double y = lum64(in);
+        if (y <= 0.0) return in;
+        const double base = std::log2(std::max(y, 1e-7) / kGray);
+        const double wS = 1.0 - sm64((base - (-5.394)) / 7.078);
+        const double wH = sm64((base - (-2.215)) / 13.419);
+        const double sCoeff = sSl * (sSl > 0.0 ? 2.076 : 2.004);
+        const double hCoeff = hSl * (hSl > 0.0 ? 3.578 : 3.529);
+        const double k = std::exp2(sCoeff * wS + hCoeff * wH);
+        const double pull = std::max(0.0, -hCoeff * wH);
+        return refRawFixed(px, k, pull);
+    };
+    const auto& fwdMat = targetToProPhotoMatrix(TargetGamut::sRGB);
+    const auto& invMat = proPhotoToTargetMatrix(TargetGamut::sRGB);
+    auto matMul64 = [](const std::array<double, 3>& p, const GamutMat3& m) -> std::array<double, 3> {
+        return {
+            double(m[0][0]) * p[0] + double(m[0][1]) * p[1] + double(m[0][2]) * p[2],
+            double(m[1][0]) * p[0] + double(m[1][1]) * p[1] + double(m[1][2]) * p[2],
+            double(m[2][0]) * p[0] + double(m[2][1]) * p[1] + double(m[2][2]) * p[2],
+        };
+    };
+    auto refDisplayPixel = [&](const RGB& px, double hSl, double sSl) -> std::array<double, 3> {
+        std::array<double, 3> in{px.r, px.g, px.b};
+        const double y = lum64(in);
+        if (y <= 0.0) return in;
+        const double maxLog = std::log2(16.0 / kGray);
+        double base = 0.0;
+        if (y <= 1.0) {
+            const double t = y * kT;
+            base = std::clamp((2.0 / 3.0) * std::log2(std::max((kK * t) / (1.0 - t), 1e-20)),
+                              std::log2(1e-7 / kGray), maxLog);
+        } else {
+            base = std::log2(y) + maxLog;
+        }
+        const double wS = 1.0 - sm64((base - (-5.394)) / 7.078);
+        const double wH = sm64((base - (-2.215)) / 13.419);
+        const double sCoeff = sSl * (sSl > 0.0 ? 2.076 : 2.004);
+        const double hCoeff = hSl * (hSl > 0.0 ? 3.578 : 3.529);
+        const double k = std::exp2(sCoeff * wS + hCoeff * wH);
+        const double k15 = k * std::sqrt(k);
+        const auto pp = matMul64(in, fwdMat);
+        std::array<double, 3> ppOut{};
+        for (int i = 0; i < 3; ++i) {
+            const double a = std::abs(pp[i]);
+            double mag = 0.0;
+            if (a == 0.0) {
+                mag = 0.0;
+            } else if (a <= 1.0) {
+                const double t = a * kT;
+                mag = (a * k15) / (1.0 - t + t * k15);
+            } else {
+                const double u = a * k;
+                if (u <= 1.0) {
+                    const double u15 = u * std::sqrt(u);
+                    mag = u15 / (1.0 - kT + kT * u15);
+                } else if (k <= 1.0) {
+                    mag = u;
+                } else {
+                    const double u15 = u * std::sqrt(u);
+                    mag = std::max(a, u15 / (1.0 - kT + kT * u15));
+                }
+            }
+            ppOut[i] = pp[i] < 0.0 ? -mag : mag;
+        }
+        const auto o = matMul64(ppOut, invMat);
+        const double m = (hSl < 0.0) ? (0.25 * std::clamp(-4.0 * hSl, 0.0, 1.0)) : 0.0;
+        if (m == 0.0) return o;
+        const double ratio = lum64(o) / y;
+        return {
+            o[0] * (1.0 - m) + in[0] * ratio * m,
+            o[1] * (1.0 - m) + in[1] * ratio * m,
+            o[2] * (1.0 - m) + in[2] * ratio * m,
+        };
+    };
+
+    BasicToneV3Field idField;
+    idField.width = 1;
+    idField.height = 1;
+    idField.slope = {1.0f};
+    idField.intercept = {0.0f};
+    const BasicToneV5AdaptiveStats refStats{true, 0.1f, -3.39f};
+
+    static const RGB kRawColors[] = {
+        RGB(0.16f, 0.52f, 1.40f),  // bright sky (L=2.92 <= 3.0)
+        RGB(2.80f, 0.90f, 0.12f),  // bright orange (in fade zone L=3.92)
+        RGB(1.40f, 0.22f, 0.12f),  // bright red (L=2.92)
+        RGB(0.18f, 1.45f, 0.28f),  // bright green (L=2.97)
+        RGB(0.10f, 1.15f, 1.45f),  // bright cyan (L=2.97)
+        RGB(1.42f, 0.18f, 1.20f),  // bright magenta (L=2.94)
+        RGB(1.20f, 0.72f, 0.48f),  // skin (L=2.70)
+        RGB(2.00f, 1.92f, 1.84f),  // near white
+        RGB(1.50f, 1.50f, 1.50f),  // pure gray
+        RGB(1.35f, 0.55f, -0.15f), // negative channel
+        RGB(1.40f, 1.40f, 0.22f),  // hi == md
+        RGB(1.40f, 0.22f, 0.22f),  // md == lo
+    };
+    static const RGB kDispColors[] = {
+        RGB(0.0781874f, 0.2122308f, 0.5209956f), // sky
+        RGB(0.8307699f, 0.2422811f, 0.0168074f), // orange
+        RGB(0.0382044f, 0.4019778f, 0.0528606f), // green
+        RGB(0.9130987f, 0.8713671f, 0.8307699f), // nearWhite
+        RGB(1.0000000f, 1.0000000f, 1.0000000f), // pureWhite
+        RGB(1.8000000f, 1.4000000f, 1.1000000f), // over1
+    };
+    static constexpr float kHighlights[5] = {-1.0f, -0.5f, -0.25f, 0.0f, 0.5f};
+    static constexpr float kShadows[3] = {-1.0f, 0.0f, 1.0f};
+
+    // 1. Independent double-precision reference table check (error after display curve <= 1e-5)
+    //    + gray neutrality + highlights >= 0 bit-identity with 1cdcb0d87.
+    for (float h : kHighlights) {
+        for (float s : kShadows) {
+            if (h == 0.0f && s == 0.0f) continue;
+            const auto prepRaw = BasicToneV3Prepared::make(
+                1, 1, BasicToneV3{h, s}, &idField, {}, ProcessingVersion::BasicV5, true, &refStats);
+            const auto prepDisp = BasicToneV3Prepared::make(
+                1, 1, BasicToneV3{h, s}, &idField, {}, ProcessingVersion::BasicV5, false, &refStats);
+            const auto rowRaw = prepRaw.prepareRow(0);
+            const auto rowDisp = prepDisp.prepareRow(0);
+            const auto v5p = basicToneV5GainParams(ProcessingVersion::BasicV5, h, s, &refStats);
+
+            for (const RGB& px : kRawColors) {
+                const RGB out = prepRaw.applyPixel(px, 0, rowRaw);
+                const auto ref = refRawPixel(px, h, s);
+                const double errDisp = std::max({
+                    std::abs(srgb64(nd64(out.r)) - srgb64(nd64(ref[0]))),
+                    std::abs(srgb64(nd64(out.g)) - srgb64(nd64(ref[1]))),
+                    std::abs(srgb64(nd64(out.b)) - srgb64(nd64(ref[2])))
+                });
+                require(errDisp <= 1e-5,
+                    "02e RAW output after display curve must match double-precision reference within 1e-5");
+                if (px.r == px.g && px.g == px.b) {
+                    require(out.r == out.g && out.g == out.b,
+                        "02e RAW gray input must stay exactly neutral");
+                }
+                if (h >= 0.0f) {
+                    const float light = px.g + 0.2126f * (px.r - px.g) + 0.0722f * (px.b - px.g);
+                    const float gain = basicToneV5GainFromBase(basicToneV5LogLuma(light, false), v5p);
+                    const RGB prev(px.r * gain, px.g * gain, px.b * gain);
+                    require(std::memcmp(&out, &prev, sizeof(RGB)) == 0,
+                        "02e RAW highlights >= 0 must be bit-identical to 1cdcb0d87");
+                }
+            }
+            for (const RGB& px : kDispColors) {
+                const RGB out = prepDisp.applyPixel(px, 0, rowDisp);
+                const auto ref = refDisplayPixel(px, h, s);
+                const double errDisp = std::max({
+                    std::abs(srgb64(out.r) - srgb64(ref[0])),
+                    std::abs(srgb64(out.g) - srgb64(ref[1])),
+                    std::abs(srgb64(out.b) - srgb64(ref[2]))
+                });
+                require(errDisp <= 1e-5,
+                    "02e ordinary output after display curve must match double-precision reference within 1e-5");
+                if (px.r == px.g && px.g == px.b) {
+                    require(std::max(std::abs(out.r - out.g), std::abs(out.g - out.b)) <= 1e-6f,
+                        "02e ordinary gray input must stay neutral");
+                }
+                if (h >= 0.0f) {
+                    const float light = px.g + 0.2126f * (px.r - px.g) + 0.0722f * (px.b - px.g);
+                    const float gain = basicToneV5GainFromBase(basicToneV5LogLuma(light, true), v5p);
+                    const RGB prev = basicToneV5ApplyDisplayGain(px, gain, 0.0f);
+                    require(std::memcmp(&out, &prev, sizeof(RGB)) == 0,
+                        "02e ordinary highlights >= 0 must be bit-identical to 1cdcb0d87");
+                }
+            }
+        }
+    }
+
+    // 2. Fade zone check: same chromaticity at L <= 3.0 (full), L == 3.75 (half), L >= 4.5 (none, bit-identical).
+    {
+        const float kFix = 0.35f;
+        const float pullFix = 2.0f;
+        const double aFull = 0.5 * (1.0 - std::exp2(-2.5 * double(pullFix)));
+        auto evalFadeRatio = [&](float L) {
+            const float peak = 0.1845f * std::exp2(L);
+            const RGB px(peak * 0.15f, peak * 0.45f, peak);
+            const RGB out = basicToneV5ApplyRawGain(px, kFix, pullFix);
+            const RGB base(px.r * kFix, px.g * kFix, px.b * kFix);
+            const double t = (double(base.g) - double(base.r)) / (double(base.b) - double(base.r));
+            const double p = (1.0 - t) * nd64(base.r) + t * nd64(base.b);
+            const double nBase = nd64(base.g);
+            const double nOut = nd64(out.g);
+            const double realizedA = (nOut - nBase) / (p - nBase);
+            return std::pair<double, bool>{realizedA / aFull, std::memcmp(&out, &base, sizeof(RGB)) == 0};
+        };
+        const auto at28 = evalFadeRatio(2.8f);
+        const auto at30 = evalFadeRatio(3.0f);
+        const auto at375 = evalFadeRatio(3.75f);
+        const auto at45 = evalFadeRatio(4.5f);
+        const auto at55 = evalFadeRatio(5.5f);
+        require(std::abs(at28.first - 1.0) <= 1e-4 && std::abs(at30.first - 1.0) <= 1e-4,
+            "02e RAW L <= 3.0 must apply full blend factor");
+        require(std::abs(at375.first - 0.5) <= 1e-4,
+            "02e RAW L == 3.75 must apply exact half blend factor");
+        require(at45.second && at55.second,
+            "02e RAW L >= 4.5 must be bit-identical to proportional pixel * k");
+    }
+
+    // 3. RAW precision across 2^-10 .. 2^8 (<= 1e-5 after N) + channel-order crossing continuity.
+    for (const RGB& baseColor : kRawColors) {
+        for (int ei = 0; ei <= 36; ++ei) {
+            const float s = std::exp2(-10.0f + 18.0f * float(ei) / 36.0f);
+            const RGB px(baseColor.r * s, baseColor.g * s, baseColor.b * s);
+            for (float pull : {0.01f, 0.25f, 1.0f, 2.5f, 3.529f}) {
+                const float k = std::exp2(-pull);
+                const RGB out = basicToneV5ApplyRawGain(px, k, pull);
+                const auto ref = refRawFixed(px, double(k), double(pull));
+                const double errN = std::max({
+                    std::abs(nd64(out.r) - nd64(ref[0])),
+                    std::abs(nd64(out.g) - nd64(ref[1])),
+                    std::abs(nd64(out.b) - nd64(ref[2]))
+                });
+                require(errN <= 1e-5,
+                    "02e RAW single-precision vs double-precision after N must stay <= 1e-5 over 2^-10..2^8");
+            }
+        }
+    }
+    // Crossing continuity when middle channel crosses lo or hi (inside active L <= 3.0 region).
+    {
+        const RGB belowLo = basicToneV5ApplyRawGain(RGB(1.2f, 0.2500f - 1e-4f, 0.2500f), 0.5f, 2.0f);
+        const RGB aboveLo = basicToneV5ApplyRawGain(RGB(1.2f, 0.2500f + 1e-4f, 0.2500f), 0.5f, 2.0f);
+        require(std::max({std::abs(belowLo.r - aboveLo.r), std::abs(belowLo.g - aboveLo.g),
+                          std::abs(belowLo.b - aboveLo.b)}) < 5e-4f,
+            "02e RAW middle channel must be continuous across md == lo crossing");
+        const RGB belowHi = basicToneV5ApplyRawGain(RGB(1.2f, 1.2f - 1e-4f, 0.25f), 0.5f, 2.0f);
+        const RGB aboveHi = basicToneV5ApplyRawGain(RGB(1.2f, 1.2f + 1e-4f, 0.25f), 0.5f, 2.0f);
+        require(std::max({std::abs(belowHi.r - aboveHi.r), std::abs(belowHi.g - aboveHi.g),
+                          std::abs(belowHi.b - aboveHi.b)}) < 5e-4f,
+            "02e RAW middle channel must be continuous across md == hi crossing");
+    }
+
+    // 4. RAW dark-to-bright monotonicity across all color ratios: none of the 3 channels regress after N.
+    for (float pull : {0.5f, 1.5f, 3.529f}) {
+        const float k = std::exp2(-pull);
+        for (const RGB& ratio : kRawColors) {
+            double prev[3] = {-1.0, -1.0, -1.0};
+            for (int i = 0; i <= 360; ++i) {
+                const float s = std::exp2(-10.0f + 18.0f * float(i) / 360.0f);
+                const RGB out = basicToneV5ApplyRawGain(RGB(ratio.r * s, ratio.g * s, ratio.b * s), k, pull);
+                const double cur[3] = {nd64(out.r), nd64(out.g), nd64(out.b)};
+                require(cur[0] >= prev[0] - 1e-6 && cur[1] >= prev[1] - 1e-6 && cur[2] >= prev[2] - 1e-6,
+                    "02e RAW fixed-pull sweep must keep all 3 channels monotone after N");
+                prev[0] = cur[0]; prev[1] = cur[1]; prev[2] = cur[2];
+            }
+        }
+    }
+    for (float h : {-1.0f, -0.5f, -0.25f}) {
+        for (float sh : {-1.0f, 0.0f, 1.0f}) {
+            const auto prep = BasicToneV3Prepared::make(
+                1, 1, BasicToneV3{h, sh}, &idField, {}, ProcessingVersion::BasicV5, true, &refStats);
+            const auto rs = prep.prepareRow(0);
+            for (const RGB& ratio : kRawColors) {
+                double prev[3] = {-1.0, -1.0, -1.0};
+                for (int i = 0; i <= 360; ++i) {
+                    const float s = std::exp2(-10.0f + 18.0f * float(i) / 360.0f);
+                    const RGB out = prep.applyPixel(RGB(ratio.r * s, ratio.g * s, ratio.b * s), 0, rs);
+                    const double cur[3] = {nd64(out.r), nd64(out.g), nd64(out.b)};
+                    require(cur[0] >= prev[0] - 1e-6 && cur[1] >= prev[1] - 1e-6 && cur[2] >= prev[2] - 1e-6,
+                        "02e RAW full sweep must keep all 3 channels monotone after N");
+                    prev[0] = cur[0]; prev[1] = cur[1]; prev[2] = cur[2];
+                }
+            }
+        }
+    }
+
+    // 5. Slider continuity at highlights = -1% vs 0 with shadows = +/-100% (<= 1 DN).
+    for (float s : {-1.0f, 1.0f}) {
+        const auto raw0 = BasicToneV3Prepared::make(1, 1, BasicToneV3{0.0f, s}, &idField, {}, ProcessingVersion::BasicV5, true, &refStats);
+        const auto raw1 = BasicToneV3Prepared::make(1, 1, BasicToneV3{-0.01f, s}, &idField, {}, ProcessingVersion::BasicV5, true, &refStats);
+        const auto r0 = raw0.prepareRow(0), r1 = raw1.prepareRow(0);
+        for (const RGB& px : kRawColors) {
+            const RGB a = raw0.applyPixel(px, 0, r0);
+            const RGB b = raw1.applyPixel(px, 0, r1);
+            const double dn = std::max({
+                std::abs(srgb64(nd64(a.r)) - srgb64(nd64(b.r))),
+                std::abs(srgb64(nd64(a.g)) - srgb64(nd64(b.g))),
+                std::abs(srgb64(nd64(a.b)) - srgb64(nd64(b.b)))
+            }) * 255.0;
+            require(dn <= 1.0, "02e RAW slider continuity (h=-1% vs 0 at shadows=+/-100%) must stay <= 1 DN");
+        }
+        const auto disp0 = BasicToneV3Prepared::make(1, 1, BasicToneV3{0.0f, s}, &idField, {}, ProcessingVersion::BasicV5, false, &refStats);
+        const auto disp1 = BasicToneV3Prepared::make(1, 1, BasicToneV3{-0.01f, s}, &idField, {}, ProcessingVersion::BasicV5, false, &refStats);
+        const auto d0 = disp0.prepareRow(0), d1 = disp1.prepareRow(0);
+        for (const RGB& px : kDispColors) {
+            const RGB a = disp0.applyPixel(px, 0, d0);
+            const RGB b = disp1.applyPixel(px, 0, d1);
+            const double dn = std::max({
+                std::abs(srgb64(a.r) - srgb64(b.r)),
+                std::abs(srgb64(a.g) - srgb64(b.g)),
+                std::abs(srgb64(a.b) - srgb64(b.b))
+            }) * 255.0;
+            require(dn <= 1.0, "02e ordinary slider continuity (h=-1% vs 0 at shadows=+/-100%) must stay <= 1 DN");
+        }
+    }
+
+    // 6. Explicit revert-to-red assertions for §1 (RAW bright sky) and §2 (ordinary sky).
+    {
+        const RGB skyRaw(0.16f, 0.52f, 1.40f);
+        const auto prepRaw = BasicToneV3Prepared::make(
+            1, 1, BasicToneV3{-1.0f, 0.0f}, &idField, {}, ProcessingVersion::BasicV5, true, &refStats);
+        const RGB outRaw = prepRaw.applyPixel(skyRaw, 0, prepRaw.prepareRow(0));
+        const float ySky = skyRaw.g + 0.2126f * (skyRaw.r - skyRaw.g) + 0.0722f * (skyRaw.b - skyRaw.g);
+        const float gainSky = basicToneV5GainFromBase(
+            basicToneV5LogLuma(ySky, false),
+            basicToneV5GainParams(ProcessingVersion::BasicV5, -1.0f, 0.0f, &refStats));
+        require(nd64(outRaw.g) < nd64(skyRaw.g * gainSky) - 0.02,
+            "02e §1 RAW bright sky middle channel must be pulled down noticeably vs proportional gain");
+
+        const RGB skyDisp(0.0781874f, 0.2122308f, 0.5209956f);
+        const auto prepDisp = BasicToneV3Prepared::make(
+            1, 1, BasicToneV3{-1.0f, 0.0f}, &idField, {}, ProcessingVersion::BasicV5, false, &refStats);
+        const RGB outDisp = prepDisp.applyPixel(skyDisp, 0, prepDisp.prepareRow(0));
+        const float yDisp = skyDisp.g + 0.2126f * (skyDisp.r - skyDisp.g) + 0.0722f * (skyDisp.b - skyDisp.g);
+        const float gainDisp = basicToneV5GainFromBase(
+            basicToneV5LogLuma(yDisp, true),
+            basicToneV5GainParams(ProcessingVersion::BasicV5, -1.0f, 0.0f, &refStats));
+        const RGB pureProPhoto = basicToneV5ApplyDisplayGain(skyDisp, gainDisp, 0.0f);
+        require(std::abs(outDisp.b - pureProPhoto.b) > 0.005f && std::abs(outDisp.r - pureProPhoto.r) > 0.002f,
+            "02e §2 ordinary sky highlights=-100 must apply 25% luminance-preserving blend");
+    }
 }
 
 static void endpointsAndVibrance() {
@@ -830,6 +1213,7 @@ int main() {
         contrastV5ColorAndLightroomPatches();
         shadowsHighlightsV5ReferenceAndInvariants();
         shadowsHighlightsV5MonotonicityAndLargeImages();
+        shadowsHighlightsV5HighlightHue02e();
         legacyBasicFieldBitExactV3V4();
         endpointsAndVibrance();
         atmosphereSafety();

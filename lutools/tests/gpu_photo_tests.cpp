@@ -708,6 +708,55 @@ void testBasicV5ShadowsHighlightsParity() {
             std::to_string(dCache) + " cpuDiff=" + std::to_string(dCpu) +
             " lRec=" + std::to_string(lRec) + " rRec=" + std::to_string(rRec) + ")");
     }
+
+    // 02e highlight hue correction CPU vs Metal parity on saturated bright colors (RAW + Ordinary,
+    // full + banded + ROI, <= 1 DN).
+    {
+        static const sony2fuji::RGB kPatches[8] = {
+            {0.16f, 0.52f, 1.40f}, {2.80f, 0.90f, 0.12f}, {1.40f, 0.22f, 0.12f}, {0.25f, 2.40f, 0.40f},
+            {0.15f, 1.80f, 2.50f}, {5.50f, 1.80f, 0.35f}, {1.20f, 0.72f, 0.48f}, {1.50f, 1.50f, 1.50f},
+        };
+        constexpr int CW = 64, CH = 32;
+        sony2fuji::ImageData rawChart(CW, CH), dispChart(CW, CH);
+        for (int y = 0; y < CH; ++y) {
+            for (int x = 0; x < CW; ++x) {
+                const auto& c = kPatches[x / 8];
+                rawChart.at(x, y) = c;
+                dispChart.at(x, y) = {std::min(c.r * 0.35f, 0.96f), std::min(c.g * 0.35f, 0.96f), std::min(c.b * 0.35f, 0.96f)};
+            }
+        }
+        sony2fuji::MetalPhotoRenderer metalHue;
+        for (bool displayIn : {false, true}) {
+            const auto& src = displayIn ? dispChart : rawChart;
+            sony2fuji::RenderParams rp{};
+            rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+            rp.basicV3 = true;
+            rp.basicTone = {-1.0f, 0.5f};
+            rp.displayInput = displayIn;
+            rp.computeBasicToneFieldOnGpu = true;
+            rp.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+            rp.basicToneGpuScalarExposure = 1.0f;
+            rp.intent = sony2fuji::RenderIntent::Final;
+            sony2fuji::ImageData metalOut;
+            const bool okM = metalHue.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, CW, CH, displayIn ? 951u : 952u, metalOut).succeeded();
+            sony2fuji::ImageData cpuRef = src;
+            sony2fuji::applyBasicToneV3(cpuRef, {-1.0f, 0.5f}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, !displayIn);
+            for (auto& px : cpuRef.pixels) {
+                if (displayIn) {
+                    px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                } else {
+                    const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                }
+            }
+            const double diff = maxImgDiff(metalOut, cpuRef);
+            checkPass(okM && diff <= 2e-3,
+                std::string("BasicV5 02e highlight hue CPU vs Metal ") + (displayIn ? "Ordinary" : "RAW") +
+                " maxDiff=" + std::to_string(diff));
+        }
+    }
 }
 
 }
