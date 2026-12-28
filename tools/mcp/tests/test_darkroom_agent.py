@@ -897,6 +897,88 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(delta_next["effects.bloom.threshold"], 100.0, places=4)
         self.assertEqual(delta_clamped, ["effects.bloom.threshold"])
 
+    def test_large_warm_kelvin_shift_sends_target_for_window_backends_and_two_steps(self) -> None:
+        from rawlab_mcp.darkroom_skill import resolve_diff_numeric_target
+
+        # 5200 -> 9000、8800、恰好差 2000（7200）必须传目标值；+1800、+300、-300 保持差值；模拟桌面窗口用同一套规则解包后均落到正确色温。
+        cases = [
+            (5200.0, 9000.0, 9000.0, 9000.0),
+            (5200.0, 8800.0, 8800.0, 8800.0),
+            (5200.0, 7200.0, 7200.0, 7200.0),
+            (5200.0, 1800.0, 1800.0, 7000.0),
+            (5200.0, 300.0, 300.0, 5500.0),
+            (5200.0, -300.0, -300.0, 4900.0),
+            (7200.0, 5200.0, -2000.0, 5200.0),
+        ]
+        for cur, requested, expected_wire, expected_final in cases:
+            with self.subTest(cur=cur, requested=requested):
+                san, nxt, clamped = sanitize_and_clamp_changes(
+                    changes={"color.white_balance.temperature_kelvin": requested},
+                    mode="diff",
+                    current_ui_state={"color.white_balance.temperature_kelvin": cur},
+                )
+                self.assertEqual(clamped, [])
+                self.assertAlmostEqual(nxt["color.white_balance.temperature_kelvin"], expected_final, places=4)
+                self.assertAlmostEqual(san["color.white_balance.temperature_kelvin"], expected_wire, places=4)
+                window_final = resolve_diff_numeric_target(
+                    "color.white_balance.temperature_kelvin", cur, san["color.white_balance.temperature_kelvin"]
+                )
+                self.assertAlmostEqual(window_final, expected_final, places=4)
+
+        # 连续两步（先 5200 -> 9000 触发收敛，再 +300 -> 9300），含 render_preview，窗口与编排器状态完全一致。
+        class _WindowBackend:
+            def __init__(self) -> None:
+                self.ui: dict[str, Any] = {"color.white_balance.temperature_kelvin": 5200.0}
+                self.preview_temps: list[float] = []
+                self.scope_calls = 0
+
+            def capabilities(self) -> dict[str, Any]:
+                return {"recipe_schema_version": 25}
+
+            def get_state(self) -> dict[str, Any]:
+                return {"photo_path": "/p.png", "is_raw": False, "rendition": "sdr", "state_ui": dict(self.ui)}
+
+            def get_scopes(self, **_kw: Any) -> dict[str, Any]:
+                self.scope_calls += 1
+                # 第二次（第一步 apply 之后）触发 1 次收敛步，第三步收敛后结束。
+                return {"highlight_clip_pct": 5.0 if self.scope_calls == 2 else 0.0, "oversat_pct": 0.0}
+
+            def render_preview(self, *, adjustments_override: dict[str, Any] | None = None, **_kw: Any) -> dict[str, Any]:
+                ch = (adjustments_override or {}).get("changes") or {}
+                t = resolve_diff_numeric_target(
+                    "color.white_balance.temperature_kelvin",
+                    self.ui["color.white_balance.temperature_kelvin"],
+                    ch["color.white_balance.temperature_kelvin"],
+                )
+                self.preview_temps.append(t)
+                return {"image_base64": "e30=", "format": "jpeg", "zero_write": True}
+
+            def apply_edits(self, *, changes: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+                self.ui["color.white_balance.temperature_kelvin"] = resolve_diff_numeric_target(
+                    "color.white_balance.temperature_kelvin",
+                    self.ui["color.white_balance.temperature_kelvin"],
+                    changes["color.white_balance.temperature_kelvin"],
+                )
+                return {"applied": True, "baseline_snapshot_id": "snap-1"}
+
+        class _TwoStepVlm:
+            def __init__(self) -> None:
+                self.turns = [
+                    {"action": "render_preview", "adjustments_override": {"changes": {"color.white_balance.temperature_kelvin": 9000.0}}},
+                    {"action": "apply_edits", "mode": "diff", "changes": {"color.white_balance.temperature_kelvin": 9000.0}},
+                    {"action": "apply_edits", "mode": "diff", "changes": {"color.white_balance.temperature_kelvin": 300.0}},
+                ]
+
+            def next_turn(self, telemetry: dict[str, Any], step_index: int, *, convergence_requested: bool) -> dict[str, Any]:
+                return self.turns.pop(0)
+
+        backend = _WindowBackend()
+        res = DarkroomAgentOrchestrator(vlm_client=_TwoStepVlm(), backend=backend).run(intent="暖一点", session_id="s-warm")
+        self.assertTrue(res.ok, res.error_message)
+        self.assertEqual(backend.preview_temps, [9000.0])
+        self.assertAlmostEqual(backend.ui["color.white_balance.temperature_kelvin"], 9300.0, places=4)
+        self.assertAlmostEqual(res.final_ui_state["color.white_balance.temperature_kelvin"], 9300.0, places=4)
+
     def test_geometry_crop_diff_disambiguation_and_prompt_rules(self) -> None:
         from rawlab_mcp.darkroom_skill import build_darkroom_system_prompt
 

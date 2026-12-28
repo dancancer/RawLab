@@ -108,6 +108,11 @@ its locked Rust crates and the Rust standard library. Their notices are in
 X3F-Dependencies.txt (Apache-2.0 and upstream BSD notices) and x3f-rust/.
 Pins: lutools/x3f-bridge/Cargo.toml and Cargo.lock.
 
+The Select Object model is not part of the app. Users download it on request. It is a
+Core ML conversion of SAM 2.1 Hiera small by Meta (Apache-2.0,
+https://github.com/facebookresearch/sam2); the download contains the licence and
+`SAM2-NOTICE.txt`, which lists what was changed.
+
 ## Swift Packages in the App
 
 The RawLab app itself, not this framework, connects to cameras over SSH with these

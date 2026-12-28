@@ -331,7 +331,7 @@ public struct AdjustmentTransferContext {
     public var identifier: String, isRaw: Bool
     public var sourceIsHDR = false, sourceSupportsCameraHDR = false, sourceIsBayerHDR = false, sourceIsX3f = false
     public var availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:]
-    public var cameraTemperature: Double? = nil, cameraTint: Double? = nil, defaultExposureMode = ExposureMode.preview, hasUncommittedDraft = false
+    public var cameraTemperature: Double? = nil, cameraTint: Double? = nil, defaultExposureMode = ExposureMode.previewDisplay, hasUncommittedDraft = false
     public var validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil, validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil
     public var transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil
     public var storesLookOnSettings: Bool, supportsAIDenoise: Bool, supportsRawDenoise: Bool, rejectsNonNeutralLensOnRaster: Bool, usesAsShotWhiteBalanceFromSettings: Bool
@@ -343,7 +343,7 @@ public struct AdjustmentTransferContext {
     public init(identifier: String, isRaw: Bool, sourceIsHDR: Bool = false, sourceSupportsCameraHDR: Bool = false, sourceIsBayerHDR: Bool = false,
                 sourceIsX3f: Bool = false,
                 availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:], cameraTemperature: Double? = nil, cameraTint: Double? = nil,
-                defaultExposureMode: ExposureMode = .preview, hasUncommittedDraft: Bool = false, validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil,
+                defaultExposureMode: ExposureMode = .previewDisplay, hasUncommittedDraft: Bool = false, validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil,
                 validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil, transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil,
                 storesLookOnSettings: Bool = false, supportsAIDenoise: Bool = true, supportsRawDenoise: Bool = true, rejectsNonNeutralLensOnRaster: Bool = true,
                 usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true,

@@ -14,7 +14,7 @@
 #include <string>
 
 namespace rawlab {
-
+void adoptCarriedFields(DarkroomState& dst, const DarkroomState& src);
 QString DevelopController::trKey(const QString& key) const { return localizedText(key); }
 
 void DevelopController::setDataDir(const QString& dirPath) {
@@ -142,15 +142,13 @@ void DevelopController::handleAsyncSaveCompleted(
     }
 }
 
-bool DevelopController::flushPendingSave() {
-    return flushPendingSaveInternal(true);
-}
-
+bool DevelopController::flushPendingSave() { return flushPendingSaveInternal(true); }
 bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
     (void)editStore_.drainPendingSaves(5000);
     if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) return true;
     if (refuseUnreadEditsSave(emitSignals)) return false;
+    if (hasPendingExternalState_) adoptCarriedFields(state_, pendingExternalState_);
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     const DarkroomState stateSnapshot = state_;
     QString err;

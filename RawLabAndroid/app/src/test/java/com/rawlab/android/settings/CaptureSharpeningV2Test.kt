@@ -234,12 +234,12 @@ class CaptureSharpeningV2Test {
             return root
         }
 
-        val baseSdr = validateWithPaths(EditSettings().toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
+        val baseSdr = validateWithPaths(EditSettings(exposureMode = 1).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
         assertTrue(baseSdr.getInt("schema_version") <= 18)
         assertFalse(baseSdr.has("raw_detail"))
         assertFalse(baseSdr.getJSONObject("edits").has("capture_sharpening"))
 
-        val simpleOffSdr = validateWithPaths(EditSettings(rawDetail = false).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
+        val simpleOffSdr = validateWithPaths(EditSettings(exposureMode = 1, rawDetail = false).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
         assertEquals(23, simpleOffSdr.getInt("schema_version"))
         assertEquals("off", simpleOffSdr.getString("raw_detail"))
         assertFalse(simpleOffSdr.getJSONObject("edits").has("capture_sharpening"))
@@ -254,7 +254,7 @@ class CaptureSharpeningV2Test {
             antiRinging = false,
             cornerBoost = 0.20f,
         )
-        val v27Sdr = validateWithPaths(EditSettings().withCaptureSharpening(autoCs).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
+        val v27Sdr = validateWithPaths(EditSettings(exposureMode = 1).withCaptureSharpening(autoCs).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
         assertEquals(27, v27Sdr.getInt("schema_version"))
         val csObj = v27Sdr.getJSONObject("edits").getJSONObject("capture_sharpening")
         assertTrue(csObj.getBoolean("enabled"))

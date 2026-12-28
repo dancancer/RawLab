@@ -120,7 +120,7 @@ private slots:
         const CameraError opened = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY2(!opened, qPrintable(opened.detail));
         QCOMPARE(info.model, QStringLiteral("ILCE-7M4"));
-        QCOMPARE(info.serial, QStringLiteral("3282933"));
+        QCOMPARE(info.serial, QStringLiteral("1234567"));
         QVERIFY(!info.canPressShutter && !info.canPreview);
 
         std::vector<CardPhoto> photos;

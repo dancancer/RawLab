@@ -1026,7 +1026,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                 builtinLookIDs: builtins,
                 cameraTemperature: kind == "sdr_raw" ? asShot?[0] : nil,
                 cameraTint: kind == "sdr_raw" ? asShot?[1] : nil,
-                defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+                defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
                 validateLensRequest: lensValid ? { _ in } : nil
             )
             var targetState = state(initialSettings)
@@ -1035,6 +1035,9 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                 var seedContext = context
                 seedContext.validateLensRequest = { _ in }
                 targetState = try IOSAdjustmentTransfer.prepare(payload: seedPayload, target: targetState, context: seedContext)
+                if kind == "sdr_raw", let rawMode = seedPayload[.exposureMode]?.string, let seededMode = RawExposureMode(rawValue: rawMode) {
+                    targetState.settings.exposureMode = seededMode
+                }
             }
 
             let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONSerialization.data(withJSONObject: scenario["payload"]!))
@@ -1127,5 +1130,24 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             _ = try IOSAdjustmentTransfer.prepare(payload: enabled, target: state(), context: permissive)
         }
         XCTAssertFalse(validated, "Missing manual profile rejects before target validation")
+    }
+
+    func testPreviewDisplayRoundTripsThroughIOSTransfer() throws {
+        var source = RawSettings.default
+        source.exposureMode = .previewDisplay
+        let payload = try IOSAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(source), context: raw)
+        XCTAssertEqual(payload[.exposureMode], .string("preview_display"))
+        let restored = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONEncoder().encode(payload))
+        var target = RawSettings.default
+        target.exposureMode = .scene
+        let applied = try IOSAdjustmentTransfer.prepare(payload: restored, target: state(target), context: raw)
+        XCTAssertEqual(applied.settings.exposureMode, .previewDisplay)
+
+        var legacySource = RawSettings.default
+        legacySource.exposureMode = .preview
+        let legacyPayload = try IOSAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(legacySource), context: raw)
+        XCTAssertEqual(legacyPayload[.exposureMode], .string("preview"))
+        let appliedLegacy = try IOSAdjustmentTransfer.prepare(payload: legacyPayload, target: state(source), context: raw)
+        XCTAssertEqual(appliedLegacy.settings.exposureMode, .previewDisplay)
     }
 }

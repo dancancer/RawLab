@@ -21,7 +21,7 @@ struct ParsedAdjustments {
     std::string x3fMode = "normal-v1";
     std::optional<bool> rawDetail;
     std::optional<CaptureSharpeningConfig> captureSharpening;
-    std::string expModeCanonical = "preview";
+    std::string expModeCanonical = "preview_display";
     std::string wbModeInput = "camera";
     double effectiveTemp = 6500.0;
     double effectiveTint = 0.0;

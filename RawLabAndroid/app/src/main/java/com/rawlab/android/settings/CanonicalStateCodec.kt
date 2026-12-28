@@ -100,19 +100,21 @@ internal object CanonicalStateCodec {
         0 -> "scene"
         1 -> "preview"
         2 -> "sensor"
+        3 -> "preview_display"
         else -> throw IllegalArgumentException("Unsupported exposureMode: $mode")
     }
 
     private fun exposureModeFromAny(raw: Any?): Int = when (raw) {
         is Number -> {
             val v = raw.toDouble()
-            require(v == v.toInt().toDouble() && v.toInt() in 0..2) { "Unsupported exposureMode: $raw" }
+            require(v == v.toInt().toDouble() && v.toInt() in 0..3) { "Unsupported exposureMode: $raw" }
             v.toInt()
         }
         is String -> when (raw) {
             "scene", "标准显影" -> 0
             "preview", "匹配内嵌预览" -> 1
             "sensor", "传感器基准" -> 2
+            "preview_display" -> 3
             else -> throw IllegalArgumentException("Unsupported exposureMode: $raw")
         }
         else -> throw IllegalArgumentException("Missing exposureMode")

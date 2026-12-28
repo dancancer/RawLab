@@ -51,7 +51,7 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
             return false;
         }
     }
-    if (exposureMode < RawExposureMode::Scene || exposureMode > RawExposureMode::Sensor) {
+    if (exposureMode < RawExposureMode::Scene || exposureMode > RawExposureMode::PreviewDisplay) {
         return false;
     }
     if (!std::isfinite(exposureEv) || std::abs(exposureEv) > 20.0f ||

@@ -1116,6 +1116,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     const QJsonObject raster = rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfA="));
     const QJsonObject wire = rasterMasks(raster);
     rawlab::SdrDevelopParams p{};
+    p.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     p.localMasks = rawlab::LocalMaskStackState::fromJson(wire);
     QCOMPARE(p.localMasks.toJson(), wire);
     QJsonObject anonymous = raster;
@@ -1129,6 +1130,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     QCOMPARE(firstRaster(part.toJson()).value(QStringLiteral("rect")).toArray(), area);
 
     rawlab::SdrDevelopParams plain{};
+    plain.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     plain.localMasks = buildRichLocalMaskStack();
     rawlab::CatalogRepository catalog;
     for (bool isRaster : {false, true}) {

@@ -1,4 +1,4 @@
-# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..28`)
+# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..29`)
 
 Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/edit-json-v<N>.schema.json`), session state JSON (`CanonicalEditState`), binary TLV params (`RFB1`), and `sony2fuji` CLI agent interfaces.
 
@@ -23,7 +23,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 
 ---
 
-## 2. Schema Version Matrix (`1..28`)
+## 2. Schema Version Matrix (`1..29`)
 
 ### 2.1 SDR Schemas
 
@@ -46,6 +46,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `26` | `1..4` | + `film_emulsion.output_mode`, `negative_scan` | Film negative scan inversion controls (`output_mode: "print"\|"negative_scan"`) |
 | `27` | `1..4` | + `edits.capture_sharpening` | Capture Sharpening v2 controls (`enabled`, `radius_mode`, `radius`, `threshold_mode`, `threshold`, `iterations`, `anti_ringing`, `corner_boost`; `raw` v4 only) |
 | `28` | `1..4` | + `raster` component in `edits.local_masks` | Frozen 8-bit masks of the photo or of a part of it, stored with the edit ([Raster Masks](#raster-masks)); written only when a raster component is present |
+| `29` | `1..4` | Same root as `28` | + `edits.exposure.mode: "preview_display"`, see [Exposure Modes](#exposure-modes); written only when that mode is used |
 
 ### 2.2 HDR Schemas (`rawlab_hdr`)
 
@@ -63,7 +64,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `16` | `9` | `FreeY` | Adds `tone.curve.parametric`, `color_grading` v2 (`global`, `blending`, `balance`), `output.output_sharpening` |
 | `19` | `10` | `Free` | Relaxes HDR tone & channel curve endpoints (`x` and `y` free) |
 
-Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v28.schema.json`.
+Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v29.schema.json`.
 
 ---
 
@@ -90,11 +91,11 @@ For SDR `schema_version >= 5`:
 
 ---
 
-## 4. Field Group Summary (SDR `v17..v28`)
+## 4. Field Group Summary (SDR `v17..v29`)
 
 | Object Path | Key Fields & Domains |
 | :--- | :--- |
-| `edits.exposure` | `mode`: `"scene"\|"preview"\|"sensor"`; `ev`: `[-20, 20]` (HDR `[-4, 4]`); `brightness`: `(0, +inf)` |
+| `edits.exposure` | `mode`: `"scene"\|"preview"\|"sensor"`, (`v29+`) `"preview_display"`, see [Exposure Modes](#exposure-modes); `ev`: `[-20, 20]` (HDR `[-4, 4]`); `brightness`: `(0, +inf)` |
 | `edits.white_balance` | RAW: `mode: "camera"\|"auto"\|"temperature"`, `temperature_kelvin` `[2000, 50000]`, `tint` `[-150, 150]`. Raster: `"none"\|"relative"` (`relative_temperature`, `relative_tint`). |
 | `edits.look` | `path` (`string\|null`), `strength` (`[0, 2]`, v1–3 `[0, 1]`) |
 | `edits.tone` | `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `black_point`, `white_point`, `s_curve`, `curve` (`mode`, `points`, `parametric`), `channels` (`r`, `g`, `b`), `apply_to_luminosity` |
@@ -112,6 +113,17 @@ For SDR `schema_version >= 5`:
 | `edits.input_profile` | (`v25+`, v4 RAW only) `source` (`dcp_file\|dng_embedded`), `path`, `sha256`, `dng_profile_index`, toggles (`hue_sat_map`, `look_table`, `tone_curve`); see [`camera-input-profile.md`](camera-input-profile.md) |
 | `edits.capture_sharpening` | (`v27+`, v4 RAW only) `enabled`, `radius_mode` (`v4_legacy\|auto\|manual`), `radius` `[0.4, 1.5]`, `threshold_mode` (`auto\|manual`), `threshold` `[0, 100]`, `iterations` `1..10`, `anti_ringing`, `corner_boost` `[0.0, 0.5]` |
 | `output` | `path`, `format` (`jpeg\|png\|dng\|tiff\|tif`), `jpeg_quality` (`1..100`), `size` (`native`\|`limit_long_edge`+`long_edge`), `output_sharpening` (`off\|low\|standard\|high`), `tiff_compression` (`v24+`: `deflate\|zip\|lzw`), `color_space` (`v24+`: `srgb\|display_p3\|adobe_rgb\|prophoto_rgb`; DNG requires `srgb`) |
+
+### Exposure Modes
+
+| `mode` | C enum | RAW exposure baseline |
+| :--- | :--- | :--- |
+| `scene` | `SONY2FUJI_EXPOSURE_SCENE` (`0`) | `+0.7 EV` plus DNG `BaselineExposure` |
+| `preview` | `SONY2FUJI_EXPOSURE_PREVIEW` (`1`) | Median of the linear RAW equals the median of the embedded preview **before** the neutral display curve. Dark photos come out darker than the camera JPEG. Kept so that saved edits do not change |
+| `sensor` | `SONY2FUJI_EXPOSURE_SENSOR` (`2`) | No baseline. The only mode for raster input |
+| `preview_display` | `SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY` (`3`) | The tone distribution **after** the neutral display curve is as close as possible to the embedded preview. Default for photos without a saved edit |
+
+Both preview modes use the `scene` baseline when the file has no usable embedded preview. A record without a mode keeps the meaning it had before `v29`.
 
 ### Raster Masks
 
@@ -161,6 +173,7 @@ sony2fuji --recipe edit.json --print-recipe --json
 sony2fuji --recipe edit.json --json
 sony2fuji --recipe edit.json --preview out.png --long-edge 1600 --json
 sony2fuji --recipe edit.json --analyze --sample 0.5,0.5,center --json
+sony2fuji --recipe edit.json --ai-denoise quality --ai-strength 0.8 --ai-model-dir /path/to/models --lens-database /path/to/lensfun --json
 sony2fuji --recipe edit.json --print-transfer --json
 sony2fuji --capabilities --json
 sony2fuji --info photo.arw --json
@@ -168,3 +181,17 @@ sony2fuji --info photo.arw --json
 # Contract tests
 ctest --test-dir lutools/build-macos --output-on-failure -R "edit_recipe|binary_params_api|schema"
 ```
+
+### CLI AI Denoise Options (`--recipe` export / `--preview` / `--analyze` / `--worker`)
+
+| Flag | Default / Fallback | Notes |
+| :--- | :--- | :--- |
+| `--ai-denoise <quality\|fast>` | Off (omitted) | Enables hardware-GPU AI denoising for SDR RAW inputs. Omitting it leaves rendering unchanged. HDR recipes are rejected with `invalid_argument`. |
+| `--ai-strength <0..1>` | `1.0` | Blend strength (`[0, 1]`). Passing it without `--ai-denoise` returns `invalid_argument`. |
+| `--ai-model-dir <dir>` | `RAWLAB_AI_MODEL_DIR` env var | Model directory; if neither flag nor environment variable is set, returns `ai_unavailable`. |
+| `--ai-cache-dir <dir>` | `<system temp>/rawlab-cli-ai-cache` | Disk cache directory reused across re-renders of the same photo with different color/tone/export settings. |
+
+- **Pipeline interaction**: When AI denoise is enabled, traditional denoising (FBDD, wavelet, display chroma) and capture sharpening yield automatically (core disables capture sharpening when AI is active). Pair with `--lens-database <path>` whenever lens correction is needed.
+- **JSON output**: Successful AI renders add `"ai_denoise": {"mode", "strength", "backend"}` to `result`; v4 RAW (and AI RAW) renders also report `"capture_sharpening": {"active": true|false}`. Progress is emitted on `stderr` so `stdout` stays pure JSON.
+- **Errors (no silent fallback)**: Unsupported usage (HDR recipes, raster inputs, normal X3F, invalid values, or standalone auxiliary flags) returns `error.code = "invalid_argument"`; build/hardware/model-dir absence returns `error.code = "ai_unavailable"`; broken/empty models or inference failures return `error.code = "ai_failed"` with core's AI error detail.
+- **Capabilities**: `--capabilities --json` includes `"ai_denoise": {"available", "hardware_available", "modes": ["fast", "quality"], "strength_range": [0.0, 1.0]}`.

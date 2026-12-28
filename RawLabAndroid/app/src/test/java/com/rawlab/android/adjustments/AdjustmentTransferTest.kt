@@ -1102,6 +1102,23 @@ class AdjustmentTransferTest {
 
     @Test fun sharedScenarioFixtures() = runScenarioFixture("adjustment-transfer-scenarios-v1.json")
 
+    @Test fun modifiedCapturePreviewOmitsLegacyPreviewExposureMode() {
+        val legacyEdited = EditSettings(exposureMode = 1, exposure = 0.5f)
+        val preview = AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, legacyEdited, legacyEdited, context)
+        assertNull(preview[F.EXPOSURE_MODE])
+        assertEquals(0.5, preview[F.EXPOSURE]!!.number!!, 1e-6)
+
+        val legacyUntouched = EditSettings(exposureMode = 1)
+        val err = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, legacyUntouched, legacyUntouched, context)
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, err.reason)
+
+        val sceneOnly = EditSettings(exposureMode = 0)
+        val scenePreview = AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, sceneOnly, sceneOnly, context)
+        assertEquals("scene", scenePreview[F.EXPOSURE_MODE]?.text)
+    }
+
     @Test fun decimalVectorFixtures() {
         runScenarioFixture("adjustment-transfer-decimals-v1.json", checkKnownDivergences = false)
         val root = JSONObject(resolveSharedFixture("adjustment-transfer-decimals-v1.json").readText())
@@ -1201,7 +1218,7 @@ class AdjustmentTransferTest {
             builtinLookIDs = builtins,
             cameraTemperature = if (kind == "sdr_raw") asShot?.first else null,
             cameraTint = if (kind == "sdr_raw") asShot?.second else null,
-            defaultExposureMode = if (kind == "sdr_raw") 1 else 2,
+            defaultExposureMode = if (kind == "sdr_raw") 3 else 2,
             validateLens = if (lensValid) ({ }) else null,
             recipeTintDefaults = recipeTints,
             recipeLegacyTintDefaults = recipeLegacyTints,
@@ -1211,6 +1228,12 @@ class AdjustmentTransferTest {
             val seedPayload = AdjustmentPayload.decode(targetSpec.getJSONObject("seed_payload").toString())
             assertEquals("Scenario $id: seed payload round-trip", seedPayload, AdjustmentPayload.decode(seedPayload.encode()))
             targetState = AdjustmentTransfer.prepare(seedPayload, targetState, scenarioContext.copy(validateLens = {}))
+            if (kind == "sdr_raw") {
+                seedPayload[AdjustmentField.EXPOSURE_MODE]?.text?.let { mode ->
+                    val idx = listOf("scene", "preview", "sensor", "preview_display").indexOf(mode)
+                    if (idx >= 0) targetState = targetState.copy(exposureMode = idx)
+                }
+            }
         }
 
         val payload = AdjustmentPayload.decode(scenario.getJSONObject("payload").toString())

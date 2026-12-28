@@ -38,7 +38,7 @@ https://github.com/dancancer/RawLab
   come from Ubuntu 24.04 packages. `licenses/SOURCES.txt` lists every file with its package, version and
   source link. Packaging changes only their library search path (RUNPATH).
 - ONNX Runtime 1.28.3 (https://github.com/microsoft/onnxruntime) and its WebGPU plugin
-  0.2.1 (`onnxruntime-ep-webgpu`, which contains Dawn): run AI denoise and Select Subject on the GPU through
+  0.2.1 (`onnxruntime-ep-webgpu`, which contains Dawn): run AI denoise, Select Subject and Select Object on the GPU through
   Vulkan, used under the MIT License. An AppImage built with AI denoise carries the
   official Linux binaries, checked by SHA-256 in `Packaging/fetch-ai-runtime.sh`, and
   their license and third-party notice files in `usr/share/doc/rawlab`. Packaging only
@@ -49,6 +49,9 @@ https://github.com/dancancer/RawLab
   conversions of BiRefNet_lite by ZhengPeng (MIT, https://huggingface.co/ZhengPeng7/BiRefNet_lite). Each
   download contains the licence and `BiRefNet-NOTICE.txt`, which records that part of the training data
   (DIS5K, ImageNet) is limited to non-commercial use.
+- The Select Object model is not included either. It is downloaded on request and is an ONNX conversion of
+  SAM 2.1 Hiera small by Meta (Apache-2.0, https://github.com/facebookresearch/sam2). The download contains
+  the licence and `SAM2-NOTICE.txt`, which lists what was changed.
 - AppImage launcher (https://github.com/AppImage/type2-runtime/tree/20251108, MIT): an unmodified static
   binary that also contains libfuse 3.15.0 (`LGPL-2.1`), squashfuse, musl, zstd, zlib and mimalloc.
   The link holds its source, patches and build scripts.

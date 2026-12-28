@@ -7,7 +7,7 @@ Cross-platform C++17 RAW/raster processing core, C ABI libraries (`sony2fuji_cor
 - **核心文档 / Specifications**:
   - [`docs/color-contract.md`](docs/color-contract.md) — SDR 去马赛克、捕获锐化、OkLCh 色域映射、Rendered DNG、GPU 降噪契约
   - [`docs/hdr-color-contract.md`](docs/hdr-color-contract.md) — HDR 双平面与 `rawlab_hdr` (`1..10`) 契约
-  - [`docs/edit-json.md`](docs/edit-json.md) — 编辑配方 Schema (`1..26`)、`CanonicalEditState` 与 `RFB1` TLV 线协议
+  - [`docs/edit-json.md`](docs/edit-json.md) — 编辑配方 Schema (`1..29`)、`CanonicalEditState` 与 `RFB1` TLV 线协议
   - [`docs/processing-version.md`](docs/processing-version.md) — SDR 处理版本 (`1..4`) 兼容性参考
   - [`docs/camera-input-profile.md`](docs/camera-input-profile.md) — WP4 场景线性 `.dcp` 与内嵌 DNG 输入配置文件契约
   - [`docs/processing-concurrency.md`](docs/processing-concurrency.md) — 会话锁、CPU 线程池、协作式取消与缓存同步

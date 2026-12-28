@@ -101,7 +101,7 @@ public:
     bool legacy = false;
     bool photoOperations = true;
     bool accepting = true;
-    QByteArray serial = "3282933";
+    QByteArray serial = "1234567";
     std::vector<quint16> operations;
     int connections = 0;
 

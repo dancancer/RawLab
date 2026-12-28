@@ -131,7 +131,8 @@ public struct AdjustmentTransferSummary {
         case .exposureMode:
             switch value.string {
             case "scene": return text("场景")
-            case "preview": return text("预览")
+            case "preview": return text("匹配内嵌预览（旧版）")
+            case "preview_display": return text("匹配内嵌预览")
             case "sensor": return text("传感器基准")
             default: return value.string ?? ""
             }

@@ -363,6 +363,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/simulated_vram.h` | `lutools/src/base/simulated_vram.h` | Layer 1 (`base`) | Sink 1: SONY2FUJI_SIMULATED_VRAM_BYTES env/test override |
 | `lutools/src/cli/agent_commands.cpp` | `lutools/src/cli/agent_commands.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands.h` | `lutools/src/cli/agent_commands.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
+| `lutools/src/cli/agent_commands_ai.cpp` | `lutools/src/cli/agent_commands_ai.cpp` | Layer 8 (`cli`) | `--ai-denoise` preparation, progress, error mapping, and capture sharpening report helpers |
 | `lutools/src/cli/agent_commands_auto.cpp` | `lutools/src/cli/agent_commands_auto.cpp` | Layer 8 (`cli`) | `--auto-adjust` command: starting recipe, suggested edits, optional preview |
 | `lutools/src/cli/agent_commands_hdr.cpp` | `lutools/src/cli/agent_commands_hdr.cpp` | Layer 8 (`cli`) | M2e split: agent HDR command dispatch |
 | `lutools/src/cli/agent_commands_inspect.cpp` | `lutools/src/cli/agent_commands_inspect.cpp` | Layer 8 (`cli`) | M2e split: agent inspect/diagnose command dispatch |

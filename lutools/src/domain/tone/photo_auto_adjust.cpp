@@ -211,6 +211,7 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     float down = .6f * std::max(0.f, c.key - .6f) * ramp(c.top, whiteTop - .5f, whiteTop + .5f);
     down = std::min({down, std::max(0.f, c.top - whiteTop), 2.f});
     if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) down *= .4f;
+    if (input.cameraReferenced) down = 0;
 
     // 栅格图已经过相机或他人调色，动得更少。
     const float trust = (input.displayReferred ? .6f : 1.f) * std::min(1.f, c.certainty + .1f);

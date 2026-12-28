@@ -186,7 +186,7 @@ public sealed partial class Adjustments
     public HDRSettings? HDR { get; set; }
     public int? ProRAWDecodeVersion { get; set; }
     public bool IsHDREditing => HDR?.Mode == HDRMode.Hdr;
-    public int ExposureMode { get; set; } = 1;
+    public int ExposureMode { get; set; } = 3;
     public HslSettings Hsl { get; set; } = new();
     public DenoiseSettings Denoise { get; set; } = new();
     public bool AIDenoiseEnabled { get; set; }
@@ -437,7 +437,7 @@ public sealed partial class Adjustments
         if (snapshot.MasterRecipeSettingsVersion is not (2 or 3 or 4 or 5))
             throw new System.IO.InvalidDataException("Invalid master recipe version");
         if (snapshot.SettingsVersion is < 0 or > AdjustmentSnapshot.CurrentSettingsVersion ||
-            snapshot.Values.Length != ParameterSpec.All.Length || snapshot.ExposureMode is < 0 or > 2)
+            snapshot.Values.Length != ParameterSpec.All.Length || snapshot.ExposureMode is < 0 or > 3)
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
         double[] migrated;
         if (snapshot.SettingsVersion < AdjustmentSnapshot.CurrentSettingsVersion)
@@ -617,6 +617,7 @@ public sealed partial class Adjustments
         if (IsHDREditing) { HDR = HDR! with { Temperature = 6500, Tint = 0 }; return; }
         values[2] = Default(Parameter.Temperature); values[3] = Default(Parameter.Tint); CameraWhiteBalance = true;
     }
+    internal void SetCustomWhiteBalance() { if (IsHDREditing) return; if (CameraWhiteBalance) { values[2] = AsShot?.Temperature ?? values[2]; if (MasterRecipeID == null) values[3] = AsShot?.Tint ?? values[3]; } CameraWhiteBalance = false; }
     public void SetAtmosphere(AtmosphereParameter id, double value)
     {
         if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
@@ -717,7 +718,7 @@ public sealed partial class Adjustments
     public void ResetGroup(string group)
     {
         foreach (var spec in ParameterSpec.All.Where(p => p.Group == group)) Reset(spec.Id);
-        if (group == "输入") { ExposureMode = 1; ResetWhiteBalance(); }
+        if (group == "输入") { ExposureMode = 3; ResetWhiteBalance(); }
         if (group == "色彩") { ColorGrading = new(); Hsl = new(); ToneControls = ToneControls with { Vibrance = 0 }; Calibration = new(); PointColor = new(); SelectiveColor = new(); BwMixer = new(); }
         if (group == "明暗") { Curve = new(); ToneControls = ToneControls with { BlackPoint = 0, WhitePoint = 0 }; }
         if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; AIDenoiseMode = "fast"; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }

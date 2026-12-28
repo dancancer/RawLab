@@ -204,7 +204,9 @@ typedef enum sony2fuji_gpu_mode {
 typedef enum sony2fuji_raw_exposure_mode {
     SONY2FUJI_EXPOSURE_SCENE = 0,
     SONY2FUJI_EXPOSURE_PREVIEW = 1,
-    SONY2FUJI_EXPOSURE_SENSOR = 2
+    SONY2FUJI_EXPOSURE_SENSOR = 2,
+    // 按出图后的明暗对齐内嵌预览。PREVIEW 在影调曲线之前对齐，暗的画面会比相机直出更暗，只为旧编辑保留。
+    SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY = 3
 } sony2fuji_raw_exposure_mode;
 
 typedef enum sony2fuji_processing_version {

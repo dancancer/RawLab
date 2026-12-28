@@ -14,6 +14,9 @@ internal object RawOpenPolicy {
             !edits.isHDREditing &&
             edits.geometry.isIdentity
 
+    fun neutralExposureModeFor(inputKind: PhotoInputKind, edits: EditSettings): Int =
+        if (inputKind == PhotoInputKind.RAW && edits.exposureMode == 1) 1 else EditSettings().exposureMode
+
     fun neutralSettingsFor(
         edits: EditSettings,
         effectiveInputProfile: CameraInputProfileSettings? = edits.inputProfile,
@@ -27,6 +30,7 @@ internal object RawOpenPolicy {
             CaptureSharpeningSettings()
         }
         return EditSettings(
+            exposureMode = neutralExposureModeFor(inputKind, edits),
             geometry = edits.geometry,
             lens = edits.lens,
             processing = edits.processing,

@@ -827,7 +827,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         let rasterMode = try MacAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(), context: raster)
         XCTAssertEqual(
             try MacAdjustmentTransfer.prepare(payload: rasterMode, target: state(), context: raw).settings.exposureMode,
-            .preview,
+            .previewDisplay,
             "Raster sensor placeholder does not replace the RAW exposure baseline"
         )
         assertRejects("RAW white balance is explicitly incompatible with raster target") {
@@ -1134,7 +1134,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
                 isRaw: kind == "sdr_raw",
                 sourceIsHDR: kind == "hdr",
                 availableLookIDs: availableLooks,
-                defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+                defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
                 validateLensRequest: lensValid ? { _ in } : nil
             )
             var targetState = state(initialSettings)
@@ -1143,6 +1143,9 @@ final class MacAdjustmentTransferTests: XCTestCase {
                 var seedContext = context
                 seedContext.validateLensRequest = { _ in }
                 targetState = try MacAdjustmentTransfer.prepare(payload: seedPayload, target: targetState, context: seedContext)
+                if kind == "sdr_raw", let rawMode = seedPayload[.exposureMode]?.string, let seededMode = ExposureMode(rawValue: rawMode) {
+                    targetState.settings.exposureMode = seededMode
+                }
             }
 
             if targetSpec["ai_denoise_enabled"] as? Bool == true { targetState.settings.aiDenoiseEnabled = true }
@@ -1420,5 +1423,77 @@ final class MacAdjustmentTransferTests: XCTestCase {
                 "Returning to legacy X3F does not re-enable lens correction or AI denoise"
             )
         }
+    }
+
+    func testPreviewDisplayRoundTripsThroughMacTransferAndSummary() throws {
+        var source = Adjustments()
+        source.exposureMode = .previewDisplay
+        let payload = try MacAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(source), context: raw)
+        XCTAssertEqual(payload[.exposureMode], .string("preview_display"))
+        let restored = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONEncoder().encode(payload))
+        var target = Adjustments()
+        target.exposureMode = .scene
+        let applied = try MacAdjustmentTransfer.prepare(payload: restored, target: state(target), context: raw)
+        XCTAssertEqual(applied.settings.exposureMode, .previewDisplay)
+
+        let summary = AdjustmentTransferSummary(payload: payload, locale: Locale(identifier: "zh-Hans"), text: { $0 })
+        XCTAssertEqual(summary.valueText(for: .exposureMode, lookName: { _, _ in nil }), "匹配内嵌预览")
+
+        var legacy = Adjustments()
+        legacy.exposureMode = .preview
+        let legacyPayload = try MacAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(legacy), context: raw)
+        XCTAssertEqual(legacyPayload[.exposureMode], .string("preview"))
+        let legacySummary = AdjustmentTransferSummary(payload: legacyPayload, locale: Locale(identifier: "zh-Hans"), text: { $0 })
+        XCTAssertEqual(legacySummary.valueText(for: .exposureMode, lookName: { _, _ in nil }), "匹配内嵌预览（旧版）")
+        let appliedLegacy = try MacAdjustmentTransfer.prepare(payload: legacyPayload, target: state(source), context: raw)
+        XCTAssertEqual(appliedLegacy.settings.exposureMode, .previewDisplay)
+
+        // Modified-scope copy preview from an old preview edit omits light.exposure_mode so preview never claims it will change baseline.
+        var legacyEdited = Adjustments()
+        legacyEdited.exposureMode = .preview
+        legacyEdited.exposure = 0.5
+        let modifiedPreview = try MacAdjustmentTransfer.previewCapture(
+            scope: .modified, snapshot: state(legacyEdited), committed: state(legacyEdited), context: raw
+        )
+        XCTAssertNil(modifiedPreview[.exposureMode])
+        XCTAssertEqual(modifiedPreview[.exposure], .number(0.5))
+
+        var legacyUntouched = Adjustments()
+        legacyUntouched.exposureMode = .preview
+        XCTAssertThrowsError(
+            try MacAdjustmentTransfer.previewCapture(
+                scope: .modified, snapshot: state(legacyUntouched), committed: state(legacyUntouched), context: raw
+            )
+        ) { error in
+            XCTAssertEqual(error as? AdjustmentTransferError, .emptyScope)
+        }
+
+        // Undo, snapshot restore, and disk reload restore legacy preview verbatim without applying transfer normalization.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-preview-verbatim-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rawURL = dir.appendingPathComponent("photo.ARW")
+        try Data("RAW".utf8).write(to: rawURL)
+        let store = try MacEditPersistence(directory: dir.appendingPathComponent("Edits"))
+        let session = MacAdjustmentTransferSession(store: store)
+        let initialRecord = try store.readState(for: rawURL)
+        let savedLegacy = session.commitEdit(expected: initialRecord, state: state(legacyEdited))
+        XCTAssertEqual(savedLegacy.status, .applied)
+        XCTAssertEqual(savedLegacy.saved?.state?.settings.exposureMode, .preview)
+        let reloaded = try store.readState(for: rawURL)
+        XCTAssertEqual(reloaded.state?.settings.exposureMode, .preview)
+
+        var modernEdited = legacyEdited
+        modernEdited.exposureMode = .previewDisplay
+        modernEdited.exposure = 1.0
+        let savedModern = session.commitEdit(expected: reloaded, state: state(modernEdited))
+        XCTAssertEqual(savedModern.saved?.state?.settings.exposureMode, .previewDisplay)
+
+        let undone = session.undoPhoto(rawURL)
+        XCTAssertEqual(undone.first?.saved?.state?.settings.exposureMode, .preview)
+
+        let snapApplied = session.applySnapshotOperation(expected: undone.first!.saved!, state: state(legacyUntouched))
+        XCTAssertEqual(snapApplied.status, .applied)
+        XCTAssertEqual(snapApplied.saved?.state?.settings.exposureMode, .preview)
     }
 }

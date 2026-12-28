@@ -49,8 +49,9 @@ QString exposureModeToCn(uint32_t mode) {
     switch (static_cast<sony2fuji_raw_exposure_mode>(mode)) {
         case SONY2FUJI_EXPOSURE_SCENE: return QStringLiteral("标准显影");
         case SONY2FUJI_EXPOSURE_SENSOR: return QStringLiteral("传感器基准");
-        case SONY2FUJI_EXPOSURE_PREVIEW:
-        default: return QStringLiteral("匹配内嵌预览");
+        case SONY2FUJI_EXPOSURE_PREVIEW: return QStringLiteral("匹配内嵌预览");
+        case SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY:
+        default: return QStringLiteral("preview_display");
     }
 }
 
@@ -63,12 +64,16 @@ uint32_t exposureModeFromJson(const QJsonValue& v) {
         if (s == QStringLiteral("传感器基准") || s == QStringLiteral("sensor")) {
             return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
         }
+        if (s == QStringLiteral("preview_display")) {
+            return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
+        }
         return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     }
     if (v.isDouble()) {
         const int iv = v.toInt(1);
         if (iv == 0) return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE);
         if (iv == 2) return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
+        if (iv == 3) return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     }
     return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
 }
@@ -234,6 +239,8 @@ void parseRecordIntoDarkroomState(
     }
     if (settings.contains(QStringLiteral("exposureMode"))) {
         outState.params.exposureMode = exposureModeFromJson(settings.value(QStringLiteral("exposureMode")));
+    } else {
+        outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     }
 
     const bool isCanonicalV2 = (settings.value(QStringLiteral("settingsVersion")).toInt(0) == 2);
@@ -679,7 +686,7 @@ bool EditStoreBridge::savePhotoEdit(
         state.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
         (effCs != expectedBaseline) ||
         (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
-        (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+        (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY));
     const bool hasPreservedRasterLens = isRaster && [&]() {
         const QJsonObject origLens = state.preservedSettings.value(QStringLiteral("lensCorrection")).isObject()
             ? state.preservedSettings.value(QStringLiteral("lensCorrection")).toObject()

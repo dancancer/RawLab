@@ -84,7 +84,7 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
             }
             EXPOSURE, HDR_SDR_EXPOSURE -> number(number, minimum = 2, signed = true) + " EV"
             HDR_PEAK_LIMIT -> if (number == 0.0) text("不限") else number(number, signed = true) + " EV"
-            EXPOSURE_MODE -> text(when (value.text) { "scene" -> "场景"; "preview" -> "预览"; else -> "传感器基准" })
+            EXPOSURE_MODE -> text(when (value.text) { "scene" -> "场景"; "preview_display" -> "匹配内嵌预览"; "preview" -> "匹配内嵌预览（旧版）"; else -> "传感器基准" })
             CONTRAST, SATURATION -> percent(number - 1, true)
             HIGHLIGHTS -> percent(-number, true)
             SHADOWS, S_CURVE -> percent(number, true)

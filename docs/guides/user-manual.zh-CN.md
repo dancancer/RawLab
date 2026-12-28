@@ -1,8 +1,8 @@
-# RawLab 用户操作手册（v0.18.0）
+# RawLab 用户操作手册（v0.19.0）
 
 [简体中文](user-manual.zh-CN.md) | [English](user-manual.md) | [在线交互式手册（GitHub Pages）](https://dancancer.github.io/RawLab/zh/) | [官方网站](https://raw-lab.io/zh/)
 
-> 面向 **RawLab v0.18.0（Build 35）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
+> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端，以及 Linux 测试版：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
 
 ---
 
@@ -94,11 +94,11 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 
 <!-- manual-meta: id="installation" tag="入门指南" difficulty="beginner" -->
 
-从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.18.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
+从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.19.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
 
 ### macOS（macOS 14+，HDR 编辑需 macOS 15+）
 
-1. 下载 `RawLab-Mac-0.18.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.18.0-x86_64.zip`（Intel）。
+1. 下载 `RawLab-Mac-0.19.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.19.0-x86_64.zip`（Intel）。
 2. 解压后将 `RawLab Mac.app` 移至用户可写目录（如 `/Applications`）。
 3. 首次启动若被拦截，前往 **系统设置 → 隐私与安全性** 点击 **仍要打开**。
 
@@ -107,19 +107,19 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 ### Windows（Windows 10 / 11 x64）
 
 1. **推荐**：运行 `RawLab.Desktop-stable-Setup.exe`，支持 P-256 验签自动更新。
-2. **便携版**：解压 `RawLab-Windows-0.18.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
+2. **便携版**：解压 `RawLab-Windows-0.19.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
 3. 若弹出 SmartScreen 提示，点击 **更多信息 → 仍要运行**。
 
 ### Android（Android 8.0+，ARM64 / x86_64）
 
-1. 下载安装正式签名 `RawLab-Android-0.18.0.apk`。
+1. 下载安装正式签名 `RawLab-Android-0.19.0.apk`。
 2. 后续正式 APK 沿用同一签名，可直接覆盖升级。
 
 > **警告**：正式 APK 无法覆盖本地编译的 Debug 包；请先导出重要成片与配方，卸载 Debug 包后再安装正式版。
 
 ### iPhone / iPad（iOS 18+）
 
-官方发布未签名包 `RawLab-iOS-0.18.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
+官方发布未签名包 `RawLab-iOS-0.19.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
 
 ### Linux 测试版（x86_64）
 
@@ -239,7 +239,7 @@ rm -rf ~/.cache/RawLab ~/.cache/rawlab
 
 ### RawLab Analog 物理胶片暗房与窄带负片直扫
 
-RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片暗房直接静态编入四端原生应用、`sony2fuji` CLI 与 `rawlab_mcp`，全部离线光谱数据由 **23 份厂商技术手册**重新数字化构建：
+RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片暗房直接静态编入四端原生应用、`sony2fuji` CLI 与 `rawlab_mcp`，全部离线光谱数据由 **23 份厂商技术手册**重新数字化构建：
 
 1. **20 款光谱乳剂与 10 套相纸/观片特性**：
    - **8 款彩色负片**：`Portra 160`、`Portra 400`、`Portra 800`、`Gold 200`、`Ektar 100`、`ColorPlus 200`、`800T 无防光晕层`、`400D 无防光晕层`。
@@ -659,7 +659,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 - **Windows**：`%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**：应用私有沙盒目录
 
-> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`0.18.0` 最高至 `v26`，涵盖 `raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25 与 Analog 负片扫描 v26）。含有图像蒙版的编辑从 `0.19.0` 起使用 `v28`。
+> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25、Analog 负片扫描 v26、捕获锐化 v2 为 v27）。含有图像蒙版的编辑从 `0.19.0` 起使用 `v28`。
 
 ### 常见问题与故障排查
 
@@ -752,10 +752,10 @@ for raw in photos/*.ARW; do
 done
 ```
 
-### Edit JSON 配方校验（`v1`–`v28`）与量化诊断
+### Edit JSON 配方校验（`v1`–`v29`）与量化诊断
 
 ```bash
-# 校验 Edit JSON 配方（最高支持 v28）
+# 校验 Edit JSON 配方（最高支持 v29）
 sony2fuji --recipe recipe.json --print-recipe --json
 
 # 执行 B->S->H 直方图诊断并在指定归一化坐标采样 RGB/HSB
@@ -770,5 +770,5 @@ sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.
 - **8 个桌面接管工具（`--enable-takeover`）**：`takeover_*` IPC 会话控制与 `darkroom_assist`。
 
 - CLI 参数与构建：[共享核心与 CLI 文档](../../lutools/README.md)
-- Edit JSON 规范（`v1`–`v28`）：[Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md)
+- Edit JSON 规范（`v1`–`v29`）：[Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md)
 - MCP 安装与配置：[RawLab MCP 文档](../../tools/mcp/README.md)

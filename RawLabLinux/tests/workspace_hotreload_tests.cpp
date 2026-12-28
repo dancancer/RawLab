@@ -724,6 +724,212 @@ private slots:
         QCOMPARE(c.exposureEv(), 1.0);
     }
 
+    // 外部只改 Linux 不展示但需原样带走的字段（HDR、未知设置、wrapper/state/unknown_slices、胶片/柔焦未知项）时，
+    // Linux 下次保存不能把它们覆盖回旧值，重置也不能把外部记录删掉。
+    void externalCarriedOnlyChangesSurviveNextSave() {
+        QTemporaryDir photoDir;
+        QVERIFY(photoDir.isValid());
+        const QString photo = photoDir.filePath(QStringLiteral("carried.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+        const QString canon = rawlab::WorkspaceFolderModel::canonicalizePath(photo);
+
+        const auto readRawRecord = [&](const QString& target) -> QJsonObject {
+            sony2fuji_store* store = nullptr;
+            if (sony2fuji_store_open(testDataDir_->path().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK || !store) {
+                return {};
+            }
+            int32_t found = 0;
+            sony2fuji_blob blob{};
+            const QString key = rawlab::WorkspaceFolderModel::canonicalizePath(target);
+            (void)sony2fuji_edits_get(store, key.toUtf8().constData(), 0, &found, &blob);
+            QJsonObject obj;
+            if (found != 0 && blob.data != nullptr && blob.size_bytes > 0) {
+                obj = QJsonDocument::fromJson(QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))).object();
+            }
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(store);
+            return obj;
+        };
+
+        const auto writeCarried = [&](const QString& target, double ev, double hdrEv, const QString& tag, bool withAnalog) -> bool {
+            sony2fuji_store* store = nullptr;
+            if (sony2fuji_store_open(testDataDir_->path().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK || !store) {
+                return false;
+            }
+            const QString key = rawlab::WorkspaceFolderModel::canonicalizePath(target);
+            QJsonObject settings;
+            settings.insert(QStringLiteral("exposure"), ev);
+            settings.insert(QStringLiteral("hdr"), QJsonObject{
+                {QStringLiteral("mode"), QStringLiteral("sdr")},
+                {QStringLiteral("exposure"), hdrEv},
+                {QStringLiteral("contrast"), 0.42},
+            });
+            settings.insert(QStringLiteral("extFutureSetting"), tag);
+            if (withAnalog) {
+                settings.insert(QStringLiteral("opticalDiffusion"), QJsonObject{
+                    {QStringLiteral("enabled"), true},
+                    {QStringLiteral("family"), QStringLiteral("Shadow-Retaining Mist")},
+                    {QStringLiteral("preset"), QStringLiteral("Light 1/4")},
+                    {QStringLiteral("intensity"), 0.6},
+                    {QStringLiteral("extDiffField"), tag},
+                    {QStringLiteral("highlight_recovery"), QJsonObject{
+                        {QStringLiteral("enabled"), false},
+                        {QStringLiteral("extRecField"), tag},
+                    }},
+                });
+                settings.insert(QStringLiteral("filmEmulsion"), QJsonObject{
+                    {QStringLiteral("enabled"), true},
+                    {QStringLiteral("stock"), QStringLiteral("Portra 160")},
+                    {QStringLiteral("strength"), 0.7},
+                    {QStringLiteral("extFilmField"), tag},
+                    {QStringLiteral("halation"), QJsonObject{
+                        {QStringLiteral("enabled"), false},
+                        {QStringLiteral("extHalField"), tag},
+                    }},
+                });
+            }
+            QJsonObject state;
+            state.insert(QStringLiteral("settings"), settings);
+            state.insert(QStringLiteral("extStateCarry"), tag);
+            QJsonObject record;
+            record.insert(QStringLiteral("identity"), buildPosixIdentity(key));
+            record.insert(QStringLiteral("state"), state);
+            record.insert(QStringLiteral("extWrapperCarry"), tag);
+            record.insert(QStringLiteral("unknown_slices"), QJsonObject{{QStringLiteral("extSliceCarry"), tag}});
+            const QByteArray payload = QJsonDocument(record).toJson(QJsonDocument::Compact);
+            const sony2fuji_status st = sony2fuji_edits_upsert(store, key.toUtf8().constData(), payload.constData());
+            sony2fuji_store_close(store);
+            return st == SONY2FUJI_STATUS_OK;
+        };
+
+        const auto verifyCarried = [&](const QJsonObject& rec, double expectedEv, double expectedHdrEv, const QString& expectedTag, bool withAnalog, bool isNativeDb) {
+            const QJsonObject st = rec.value(QStringLiteral("state")).toObject();
+            const QJsonObject set = st.value(QStringLiteral("settings")).toObject();
+            QVERIFY(std::abs(set.value(QStringLiteral("exposure")).toDouble() - expectedEv) < 0.01);
+            QVERIFY2(std::abs(set.value(QStringLiteral("hdr")).toObject().value(QStringLiteral("exposure")).toDouble() - expectedHdrEv) < 0.01,
+                     qPrintable(QStringLiteral("hdr.exposure mismatch: %1").arg(QString::fromUtf8(QJsonDocument(rec).toJson(QJsonDocument::Compact)))));
+            QCOMPARE(set.value(QStringLiteral("extFutureSetting")).toString(), expectedTag);
+            if (isNativeDb) {
+                const QJsonObject unk = rec.value(QStringLiteral("unknown_slices")).toObject();
+                QCOMPARE(unk.value(QStringLiteral("extSliceCarry")).toString(), expectedTag);
+                QCOMPARE(unk.value(QStringLiteral("record")).toObject().value(QStringLiteral("extStateCarry")).toString(), expectedTag);
+                QCOMPARE(unk.value(QStringLiteral("record_extWrapperCarry")).toString(), expectedTag);
+            } else {
+                QCOMPARE(st.value(QStringLiteral("extStateCarry")).toString(), expectedTag);
+                QCOMPARE(rec.value(QStringLiteral("extWrapperCarry")).toString(), expectedTag);
+            }
+            if (withAnalog) {
+                const QJsonObject diff = set.value(QStringLiteral("opticalDiffusion")).toObject();
+                QCOMPARE(diff.value(QStringLiteral("extDiffField")).toString(), expectedTag);
+                QCOMPARE(diff.value(QStringLiteral("highlight_recovery")).toObject().value(QStringLiteral("extRecField")).toString(), expectedTag);
+                const QJsonObject film = set.value(QStringLiteral("filmEmulsion")).toObject();
+                QCOMPARE(film.value(QStringLiteral("extFilmField")).toString(), expectedTag);
+                QCOMPARE(film.value(QStringLiteral("halation")).toObject().value(QStringLiteral("extHalField")).toString(), expectedTag);
+            }
+        };
+
+        // 场景 A：编辑器干净无未保存改动，外部只改透传字段，Linux 随后做 SDR 调整并保存。
+        QVERIFY(writeCarried(photo, 0.25, 1.0, QStringLiteral("v1"), true));
+        rawlab::DevelopController controller;
+        controller.setGpuMode(SONY2FUJI_GPU_OFF);
+        controller.setPreviewLongEdge(256);
+        controller.setAutoSaveTimerEnabled(false);
+        controller.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        QVERIFY(std::abs(controller.exposureEv() - 0.25) < 0.01);
+
+        QVERIFY(writeCarried(photo, 0.25, 2.75, QStringLiteral("v2"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(!controller.externalReloadBannerVisible());
+
+        controller.setExposureEv(0.85, false);
+        QVERIFY(controller.flushPendingSave());
+        verifyCarried(readRawRecord(photo), 0.85, 2.75, QStringLiteral("v2"), true, true);
+        QFile mirrorFile(QDir(testDataDir_->path()).filePath(QStringLiteral("Edits/edits.json")));
+        QVERIFY(mirrorFile.open(QIODevice::ReadOnly));
+        const QJsonObject mirrorRec = QJsonDocument::fromJson(mirrorFile.readAll()).object()
+            .value(QStringLiteral("records")).toObject().value(canon).toObject();
+        verifyCarried(mirrorRec, 0.85, 2.75, QStringLiteral("v2"), true, false);
+
+        // 场景 B：有本地未保存草稿时，外部只改透传字段不弹冲突条，本地保存同样带走新透传字段。
+        controller.setExposureEv(1.35, false);
+        QVERIFY(writeCarried(photo, 0.85, 3.5, QStringLiteral("v3"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(!controller.externalReloadBannerVisible());
+        QVERIFY(std::abs(controller.exposureEv() - 1.35) < 0.01);
+        QVERIFY(controller.flushPendingSave());
+        verifyCarried(readRawRecord(photo), 1.35, 3.5, QStringLiteral("v3"), true, true);
+
+        // 场景 C：原本无记录的中性照片，外部新增仅含透传字段的记录后，本地编辑再重置不能把外部记录删掉。
+        const QString neutralPhoto = photoDir.filePath(QStringLiteral("carried_neutral.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), neutralPhoto));
+        controller.openFile(neutralPhoto);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        QVERIFY(writeCarried(neutralPhoto, 0.0, 1.5, QStringLiteral("keep"), false));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        controller.setExposureEv(0.5, false);
+        controller.resetAdjustments();
+        QVERIFY(controller.flushPendingSave());
+        verifyCarried(readRawRecord(neutralPhoto), 0.0, 1.5, QStringLiteral("keep"), false, true);
+
+        // 场景 D：有未保存草稿且外部同时改了曝光与 HDR 弹出冲突提示条：
+        // (1) 点“保留本地”，(2) 不作回答直接切到下一张照片；两次都必须保留本地曝光与外部 HDR 透传字段。
+        controller.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        controller.setExposureEv(1.4, false);
+        QVERIFY(writeCarried(photo, 0.1, 4.25, QStringLiteral("v4"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+        controller.keepLocalDraftOverExternal();
+        verifyCarried(readRawRecord(photo), 1.4, 4.25, QStringLiteral("v4"), true, true);
+
+        controller.setExposureEv(1.9, false);
+        QVERIFY(writeCarried(photo, 0.2, 5.0, QStringLiteral("v5"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+        controller.openFile(neutralPhoto);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        verifyCarried(readRawRecord(photo), 1.9, 5.0, QStringLiteral("v5"), true, true);
+
+        // 场景 E（第 11 项）：冲突条打开时先导出（不作答），再点“采用外部”：画面与磁盘都必须回到外部值 0.75，重开仍为 0.75；
+        // 若磁盘本来就已经是外部值（未导出/重置），点“采用外部”不应多余写盘。
+        controller.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        controller.setExposureEv(1.0, false);
+        QVERIFY(writeCarried(photo, 0.75, 5.25, QStringLiteral("v6"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+
+        const QString outJpg = photoDir.filePath(QStringLiteral("conflict-export.jpg"));
+        controller.startExport(outJpg, 0, 0, 90, 0, 0, 0, false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.exporting(), 15000);
+        QVERIFY(QFileInfo::exists(outJpg));
+        QVERIFY(std::abs(readRawRecord(photo).value(QStringLiteral("state")).toObject()
+                             .value(QStringLiteral("settings")).toObject()
+                             .value(QStringLiteral("exposure")).toDouble() - 1.0) < 0.01);
+
+        controller.acceptExternalReload();
+        QVERIFY(std::abs(controller.exposureEv() - 0.75) < 0.01);
+        verifyCarried(readRawRecord(photo), 0.75, 5.25, QStringLiteral("v6"), true, true);
+
+        // 正常场景（无中途导出）：磁盘已是外部值，点“采用外部”不触发多余写盘。
+        controller.setExposureEv(1.2, false);
+        QVERIFY(writeCarried(photo, 0.6, 5.5, QStringLiteral("v7"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+        const uint64_t seqBefore = readEditsNotifySeq(testDataDir_->path());
+        controller.acceptExternalReload();
+        QVERIFY(std::abs(controller.exposureEv() - 0.6) < 0.01);
+        QCOMPARE(readEditsNotifySeq(testDataDir_->path()), seqBefore);
+    }
+
 private:
     std::unique_ptr<QTemporaryDir> testDataDir_;
 };

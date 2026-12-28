@@ -340,7 +340,8 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
 
 Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
     const char* expMode = recipe.exposureMode == SONY2FUJI_EXPOSURE_SCENE ? "scene"
-        : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor" : "preview";
+        : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor"
+        : recipe.exposureMode == SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY ? "preview_display" : "preview";
     Json lookRef = {{"kind", "neutral"}, {"id", nullptr}};
     if (!recipe.lookPath.empty()) {
         const auto fname = std::filesystem::u8path(recipe.lookPath).filename().u8string();
@@ -689,7 +690,12 @@ Json captureTransferJson(const Json& requestDoc) {
             if (!isHdr && fieldGroup(fid) == "geometry") continue;
             if (isHdr && (detail::isHdrGeometryField(fid) || !neutral.contains(fid))) continue;
             const Json cur = values.contains(fid) ? values.at(fid) : neutral.at(fid);
-            if (!detail::jsonNumbersEqual(cur, neutral.at(fid))) {
+            const bool samePreviewBaseline =
+                !isHdr && isRaw && fid == "light.exposure_mode" &&
+                cur.is_string() && neutral.at(fid).is_string() &&
+                (cur.get<std::string>() == "preview" || cur.get<std::string>() == "preview_display") &&
+                (neutral.at(fid).get<std::string>() == "preview" || neutral.at(fid).get<std::string>() == "preview_display");
+            if (!samePreviewBaseline && !detail::jsonNumbersEqual(cur, neutral.at(fid))) {
                 selected[fid] = cur;
             }
         }

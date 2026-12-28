@@ -375,6 +375,7 @@
 "包含相机与镜头序列号" = "Incluir números de serie (cámara y objetivo)";
 "化学边缘锐度 (Acutance)" = "Acutancia química";
 "匹配内嵌预览" = "Coincidir con la vista previa incrustada";
+"匹配内嵌预览（旧版）" = "Coincidir con la vista previa incrustada (anterior)";
 "匹配照片" = "Coincide con la foto";
 "半径" = "Radio";
 "单张微调" = "Afinar foto";

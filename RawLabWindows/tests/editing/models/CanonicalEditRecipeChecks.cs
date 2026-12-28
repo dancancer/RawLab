@@ -113,12 +113,14 @@ internal static class CanonicalEditRecipeChecks
 
         var unpinnedMaster = new Adjustments
         {
+            ExposureMode = 1,
             Curve = new ToneCurveSettings(ToneCurveMode.Custom, [new(0, 0.2), new(1, 0.8)])
         };
         Check(JsonNode.Parse(CanonicalEditRecipe.Encode(unpinnedMaster, isRaster: false))!["schema_version"]!.GetValue<int>() == 17,
             "Unpinned curve endpoints promote canonical recipe to schema_version 17");
         var freeXMaster = new Adjustments
         {
+            ExposureMode = 1,
             Curve = new ToneCurveSettings(ToneCurveMode.Custom, [new(0.15, 0), new(0.85, 1)])
         };
         Check(JsonNode.Parse(CanonicalEditRecipe.Encode(freeXMaster, isRaster: false))!["schema_version"]!.GetValue<int>() == 18 &&
@@ -279,7 +281,7 @@ internal static class CanonicalEditRecipeChecks
               Math.Abs(parametricHdrV9["edits"]!["tone"]!["curve"]!["parametric"]!["split_midtone"]!.GetValue<double>() - 0.50) < 1e-6 &&
               Math.Abs(parametricHdrV9["edits"]!["tone"]!["curve"]!["parametric"]!["split_highlight"]!.GetValue<double>() - 0.75) < 1e-6,
             "HDR v9 canonical JSON omits default parametric object and populates parametric splits when active");
-        var neutralJson = JsonNode.Parse(CanonicalEditRecipe.Encode(new Adjustments(), isRaster: false))!.AsObject();
+        var neutralJson = JsonNode.Parse(CanonicalEditRecipe.Encode(new Adjustments { ExposureMode = 1 }, isRaster: false))!.AsObject();
         Check(neutralJson["schema_version"]!.GetValue<int>() == 7 &&
               !neutralJson["edits"]!["color"]!.AsObject().ContainsKey("calibration") &&
               !neutralJson["edits"]!["color"]!.AsObject().ContainsKey("point_color") &&
@@ -320,6 +322,7 @@ internal static class CanonicalEditRecipeChecks
 
         var analogSettings = new Adjustments
         {
+            ExposureMode = 1,
             OpticalDiffusionJson = """{"enabled":true,"family":"Shadow-Retaining Mist","preset":"Light 1/4","intensity":0.85}""",
             FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
         };
@@ -407,14 +410,14 @@ internal static class CanonicalEditRecipeChecks
               preservedFutureFilm.Value.GetProperty("grain").GetProperty("future_grain").GetInt32() == 42,
             "Disabled FilmEmulsion with unknown future keys is preserved instead of collapsed to null");
 
-        var csLegacy = new Adjustments { Processing = ProcessingIdentity.V4 };
+        var csLegacy = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 1 };
         var csLegacyJson = JsonNode.Parse(CanonicalEditRecipe.Encode(csLegacy, isRaster: false))!.AsObject();
         Check(csLegacyJson["schema_version"]!.GetValue<int>() <= 18 &&
               !csLegacyJson.ContainsKey("raw_detail") &&
               !csLegacyJson["edits"]!.AsObject().ContainsKey("capture_sharpening"),
             "v4 legacy Capture Sharpening default omits raw_detail and capture_sharpening with schema <= 18");
 
-        var csSimpleOff = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
+        var csSimpleOff = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 1, RawDetail = false };
         var csSimpleOffJson = JsonNode.Parse(CanonicalEditRecipe.Encode(csSimpleOff, isRaster: false))!.AsObject();
         Check(csSimpleOffJson["schema_version"]!.GetValue<int>() == 23 &&
               csSimpleOffJson["raw_detail"]!.GetValue<string>() == "off" &&
@@ -424,6 +427,7 @@ internal static class CanonicalEditRecipeChecks
         var csV2 = new Adjustments
         {
             Processing = ProcessingIdentity.V4,
+            ExposureMode = 1,
             CaptureSharpening = new CaptureSharpeningSettings(
                 Enabled: true,
                 RadiusMode: CaptureSharpeningRadiusMode.Manual,
@@ -471,5 +475,18 @@ internal static class CanonicalEditRecipeChecks
         Check(hdrCamV3CsJson["camera_development"]!["capture_sharpening"] == null &&
               hdrCamV3CsJson["camera_development"]!["raw_detail"] == null,
             "Camera RAW HDR v3 decode JSON omits capture_sharpening");
+
+        var previewDisplayDefault = new Adjustments();
+        var previewDisplayJson = JsonNode.Parse(CanonicalEditRecipe.Encode(previewDisplayDefault, isRaster: false))!.AsObject();
+        Check(previewDisplayJson["schema_version"]!.GetValue<int>() == 29 &&
+              previewDisplayJson["edits"]!["exposure"]!["mode"]!.GetValue<string>() == "preview_display",
+            "Default preview_display emits schema_version 29 and edits.exposure.mode=preview_display");
+        var previewDisplayRasterJson = JsonNode.Parse(CanonicalEditRecipe.Encode(previewDisplayDefault, isRaster: true))!.AsObject();
+        Check(previewDisplayRasterJson["schema_version"]!.GetValue<int>() == 5 &&
+              previewDisplayRasterJson["edits"]!["exposure"]!["mode"]!.GetValue<string>() == "sensor",
+            "Raster recipe overrides preview_display to sensor and keeps schema_version 5");
+        Check(ExposureModeOrder.DisplayToMode.SequenceEqual([0, 3, 2, 1]) &&
+              Enumerable.Range(0, 4).All(i => ExposureModeOrder.DisplayIndexForMode(ExposureModeOrder.ModeForDisplayIndex(i)) == i),
+            "ExposureModeOrder round-trips [0, 3, 2, 1] in both directions");
     }
 }

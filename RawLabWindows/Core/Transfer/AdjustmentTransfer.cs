@@ -172,7 +172,7 @@ public readonly record struct AdjustmentTransferNoticeBannerState(
 }
 
 public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
-    IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=1,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
+    IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=3,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
     string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null)
@@ -290,7 +290,9 @@ public static class AdjustmentTransfer
         var neutral=AdjustmentTransferValues.Values(new(edit.Identity,defaults.Capture(),null),context);
         var fields=scope.Kind switch {
             "all"=>AdjustmentFields.All.ToHashSet(),
-            "modified"=>AdjustmentFields.Common.Where(f=>!Same(values[f],neutral[f])).ToHashSet(),
+            "modified"=>AdjustmentFields.Common.Where(f=>!(context.IsRaw && f==F.ExposureMode &&
+                Text(values[f]) is "preview" or "preview_display" &&
+                Text(neutral[f]) is "preview" or "preview_display") && !Same(values[f],neutral[f])).ToHashSet(),
             "custom"=>scope.Fields ?? throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope),
             _=>throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload,"scope")
         };
@@ -465,7 +467,11 @@ public static class AdjustmentTransfer
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) s=AssignEffective(s,field,Expected(field));
         s=AdjustmentTransferWB.Apply(p,target.Settings,s,context,fullRecipe,changed);
         if(Text(p[F.ExposureMode]) is {} mode && (p.Source.IsRaw || !context.IsRaw)) {
-            s=s with {ExposureMode=!context.IsRaw ? 2 : Array.IndexOf(new[]{"scene","preview","sensor"},mode)};
+            var nextMode = !context.IsRaw ? 2
+                : mode is "preview" or "preview_display"
+                    ? (s.ExposureMode is 1 or 3 ? s.ExposureMode : 3)
+                    : Array.IndexOf(new[]{"scene","preview","sensor","preview_display"},mode);
+            s=s with {ExposureMode=nextMode};
         }
         s=AdjustmentTransferValues.ApplyObjects(p,s,context);
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);

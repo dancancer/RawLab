@@ -97,6 +97,8 @@ void overexposureComesDownUnlessItIsSnow() {
     assert(r.exposureEv < -.1f && r.exposureEv > -2.2f);
     const auto snow = run(bright, AutoAdjustScene::Snow).report;
     assert(snow.exposureEv > r.exposureEv);
+    bright.input.cameraReferenced = true;
+    assert(run(bright).report.exposureEv == 0);  // 起点就是相机的亮度，不再压得更暗
     auto blown = balanced(7);
     assert(run(blown).report.exposureEv >= -2);
     auto dim = balanced(-3);
