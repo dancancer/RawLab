@@ -46,6 +46,7 @@ enum LargeRawOpenChecks {
         let size = model.nativeImageSize!
         // 核心出第一张画面每像素要 6 字节，完整解码要 37。
         let tooLittle = Int(size.width * size.height) * 10
+        try runExportCancelAndBackgroundChecks(raw: raw, out: out, store: store, model: model, tooLittle: tooLittle)
 
         var edited = RawSettings.default
         edited.whiteBalanceMode = .custom
@@ -210,7 +211,7 @@ enum LargeRawOpenChecks {
             model.exportPhoto(settings: .default, longEdge: 512, format: .tiff) { result = $0 }
             pause(0.25)
             let cancelAt = Date()
-            model.cancelHDRExport()
+            model.cancelExport()
             wait("cancelled single TIFF export finishes") { result != nil && !model.isBusy }
             let cancelDelay = -cancelAt.timeIntervalSinceNow
             guard case .failure(let error) = result else {
@@ -229,7 +230,7 @@ enum LargeRawOpenChecks {
             model.exportDNG(settings: .default, longEdge: 512) { result = $0 }
             pause(0.25)
             let cancelAt = Date()
-            model.cancelHDRExport()
+            model.cancelExport()
             wait("cancelled single DNG export finishes") { result != nil && !model.isBusy }
             let cancelDelay = -cancelAt.timeIntervalSinceNow
             guard case .failure(let error) = result else {
@@ -373,6 +374,97 @@ enum LargeRawOpenChecks {
             check(leftover.isEmpty, "batch DNG OOM leaves no partial files: \(leftover)")
         }
         print("PASS: large RAW batch export waits per photo, cancels immediately, and cleans up partial files")
+    }
+
+    private static func runExportCancelAndBackgroundChecks(
+        raw: URL, out: URL, store: EditPersistence, model: RawEditorViewModel, tooLittle: Int
+    ) throws {
+        let tmp = FileManager.default.temporaryDirectory
+        func tmpEntries() -> Set<String> {
+            Set(((try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? [])
+                .filter { $0.hasPrefix("RawLab-") || $0.contains("-rendered-") })
+        }
+
+        // 7a. 切后台只取消 HDR 导出，不取消普通导出。
+        do {
+            setFreeMemory(tooLittle)
+            var result: Result<Data, Error>?
+            model.exportPhoto(settings: .default, longEdge: 512, format: .jpeg) { result = $0 }
+            pause(0.15)
+            model.cancelHDRExport()
+            check(!model.isStoppingHDRExport, "background cancelHDRExport does not mark ordinary export as stopping")
+            setFreeMemory(plenty)
+            wait("ordinary export survives background cancelHDRExport") { result != nil && !model.isBusy }
+            guard case .success(let data) = result, !data.isEmpty else {
+                check(false, "ordinary export must survive background cancelHDRExport, got: \(String(describing: result))")
+                return
+            }
+        }
+        do {
+            setFreeMemory(plenty)
+            var hdrSettings = RawSettings.default
+            hdrSettings.hdr = HDRSettings()
+            var result: Result<Data, Error>?
+            model.exportPhoto(settings: hdrSettings, longEdge: 512, format: .hdrJPEG) { result = $0 }
+            check(model.isExportingHDR, "HDR export sets isExportingHDR")
+            model.cancelHDRExport()
+            check(model.isStoppingHDRExport, "background cancelHDRExport marks HDR export as stopping")
+            wait("HDR export stops on background cancelHDRExport") { result != nil && !model.isBusy }
+            guard case .failure(let error) = result, error is CancellationError else {
+                check(false, "HDR export must stop with CancellationError on background cancelHDRExport, got: \(String(describing: result))")
+                return
+            }
+        }
+
+        // 7b. 大 RAW 渲染 TIFF 中途取消：核心立刻中断，不跑到渲染结束，不留半截文件。
+        do {
+            let beforeTmp = tmpEntries()
+            setFreeMemory(plenty)
+            var result: Result<Data, Error>?
+            model.exportPhoto(settings: .default, longEdge: nil, format: .tiff) { result = $0 }
+            pause(0.05)
+            let cancelAt = Date()
+            model.cancelExport()
+            wait("running RAW TIFF export stops after cancel") { result != nil && !model.isBusy }
+            let cancelDelay = -cancelAt.timeIntervalSinceNow
+            guard case .failure(let error) = result, error is CancellationError else {
+                check(false, "running RAW TIFF cancel should throw CancellationError, got: \(String(describing: result))")
+                return
+            }
+            check(cancelDelay < 1.2, "running RAW TIFF cancel stops promptly during render: delay=\(cancelDelay) s")
+            check(tmpEntries().subtracting(beforeTmp).isEmpty, "cancelled running RAW TIFF leaves no temp file")
+        }
+
+        // 7c. 普通照片导出 DNG 取消：不返回成功，且不留 DNG 临时文件。
+        do {
+            let png = out.appendingPathComponent("raster-cancel.png")
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256))
+            let pngData = renderer.pngData { ctx in
+                UIColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+            }
+            try pngData.write(to: png)
+            let rasterModel = RawEditorViewModel(editPersistence: store)
+            var imported = false
+            rasterModel.importImage(from: .raster(png), identity: PhotoIdentity(resourceIdentifier: UUID().uuidString),
+                                    onImported: { imported = true })
+            wait("raster opens for DNG cancel check") { imported || !rasterModel.isBusy }
+            check(imported, "raster opens for DNG cancel check")
+            wait("raster preview finishes") { !rasterModel.previewRendering }
+
+            let beforeTmp = tmpEntries()
+            var result: Result<URL, Error>?
+            rasterModel.exportDNG(settings: .default, longEdge: nil) { result = $0 }
+            rasterModel.cancelExport()
+            wait("cancelled raster DNG export finishes") { result != nil && !rasterModel.isBusy }
+            guard case .failure(let error) = result, error is CancellationError else {
+                check(false, "cancelled raster DNG export must fail with CancellationError, got: \(String(describing: result))")
+                return
+            }
+            check(tmpEntries().subtracting(beforeTmp).isEmpty,
+                  "cancelled raster DNG export leaves no file behind: \(tmpEntries().subtracting(beforeTmp))")
+        }
+        print("PASS: background cancels HDR only, running RAW TIFF stops promptly, raster DNG cancel leaves no file")
     }
 
     private static func check(_ condition: Bool, _ message: String, line: Int = #line) {
