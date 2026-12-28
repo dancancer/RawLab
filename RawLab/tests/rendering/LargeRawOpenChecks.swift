@@ -148,6 +148,231 @@ enum LargeRawOpenChecks {
         _ = finish(model)
         check(!model.previewFailed, "retry shows the full picture: \(state(model))")
         print("PASS: a large RAW opened right after another shows its full picture by itself")
+
+        try runSingleExportChecks(raw: raw, model: model, tooLittle: tooLittle)
+        try runBatchExportChecks(raw: raw, out: out, model: model, tooLittle: tooLittle)
+    }
+
+    private static func runSingleExportChecks(raw: URL, model: RawEditorViewModel, tooLittle: Int) throws {
+        let expectedOOM = L10n.text("可用内存不够。请关掉一些应用后再试。")
+        let tmp = FileManager.default.temporaryDirectory
+        func tmpEntries() -> Set<String> {
+            Set(((try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? [])
+                .filter { $0.hasPrefix("RawLab-") || $0.contains("-rendered-") })
+        }
+
+        // 单张导出 JPEG / TIFF / PNG：内存短缺时等待，回来后自动导出成功，不留临时文件。
+        for format in [BatchOutputFormat.jpeg, .tiff, .png] {
+            let beforeTmp = tmpEntries()
+            setFreeMemory(tooLittle)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { setFreeMemory(plenty) }
+            let start = Date()
+            var result: Result<Data, Error>?
+            model.exportPhoto(settings: .default, longEdge: 512, format: format) { result = $0 }
+            wait("single \(format.rawValue) export finishes") { result != nil && !model.isBusy }
+            let seconds = -start.timeIntervalSinceNow
+            guard case .success(let data) = result else {
+                check(false, "single \(format.rawValue) export should succeed after memory returns: \(String(describing: result))")
+                return
+            }
+            check(!data.isEmpty && seconds >= 0.4 && seconds < 10,
+                  "single \(format.rawValue) export waited and succeeded: \(seconds) s, bytes=\(data.count)")
+            check(tmpEntries().subtracting(beforeTmp).isEmpty,
+                  "single \(format.rawValue) export leaves no temp files")
+        }
+
+        // 单张导出 DNG：同样等内存回来再成功。
+        do {
+            let beforeTmp = tmpEntries()
+            setFreeMemory(tooLittle)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { setFreeMemory(plenty) }
+            let start = Date()
+            var result: Result<URL, Error>?
+            model.exportDNG(settings: .default, longEdge: 512) { result = $0 }
+            wait("single DNG export finishes") { result != nil && !model.isBusy }
+            let seconds = -start.timeIntervalSinceNow
+            guard case .success(let url) = result else {
+                check(false, "single DNG export should succeed after memory returns: \(String(describing: result))")
+                return
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            check(FileManager.default.fileExists(atPath: url.path) && seconds >= 0.4 && seconds < 10,
+                  "single DNG export waited and succeeded: \(seconds) s")
+            check(tmpEntries().subtracting(beforeTmp).subtracting([url.lastPathComponent]).isEmpty,
+                  "single DNG export leaves no extra temp files")
+        }
+
+        // 等待期间取消（TIFF 与 DNG）：立刻结束、抛 CancellationError、不留半截文件。
+        do {
+            let beforeTmp = tmpEntries()
+            setFreeMemory(tooLittle)
+            var result: Result<Data, Error>?
+            model.exportPhoto(settings: .default, longEdge: 512, format: .tiff) { result = $0 }
+            pause(0.25)
+            let cancelAt = Date()
+            model.cancelHDRExport()
+            wait("cancelled single TIFF export finishes") { result != nil && !model.isBusy }
+            let cancelDelay = -cancelAt.timeIntervalSinceNow
+            guard case .failure(let error) = result else {
+                check(false, "cancelled single TIFF export should fail with CancellationError")
+                return
+            }
+            check(error is CancellationError && cancelDelay < 1.0,
+                  "single TIFF cancel ends immediately: delay=\(cancelDelay) s, err=\(error)")
+            check(tmpEntries().subtracting(beforeTmp).isEmpty,
+                  "cancelled single TIFF export leaves no partial temp file")
+        }
+        do {
+            let beforeTmp = tmpEntries()
+            setFreeMemory(tooLittle)
+            var result: Result<URL, Error>?
+            model.exportDNG(settings: .default, longEdge: 512) { result = $0 }
+            pause(0.25)
+            let cancelAt = Date()
+            model.cancelHDRExport()
+            wait("cancelled single DNG export finishes") { result != nil && !model.isBusy }
+            let cancelDelay = -cancelAt.timeIntervalSinceNow
+            guard case .failure(let error) = result else {
+                check(false, "cancelled single DNG export should fail with CancellationError")
+                return
+            }
+            check(error is CancellationError && cancelDelay < 1.0,
+                  "single DNG cancel ends immediately: delay=\(cancelDelay) s, err=\(error)")
+            check(tmpEntries().subtracting(beforeTmp).isEmpty,
+                  "cancelled single DNG export leaves no partial DNG file")
+        }
+
+        // 内存始终不回来：等一次后失败，文案是完整本地化句子，不是 "处理失败：out of memory"。
+        do {
+            let beforeTmp = tmpEntries()
+            setFreeMemory(tooLittle)
+            let start = Date()
+            var result: Result<Data, Error>?
+            model.exportPhoto(settings: .default, longEdge: 512, format: .jpeg) { result = $0 }
+            wait("single JPEG OOM export finishes") { result != nil && !model.isBusy }
+            let seconds = -start.timeIntervalSinceNow
+            guard case .failure(let error) = result else {
+                check(false, "single JPEG OOM export should fail when memory never returns")
+                return
+            }
+            check(seconds > 14 && seconds < 20, "single JPEG OOM waits once: \(seconds) s")
+            check(error.localizedDescription == expectedOOM && !error.localizedDescription.contains("out of memory"),
+                  "single JPEG OOM uses localized sentence, got: \(error.localizedDescription)")
+            check(tmpEntries().subtracting(beforeTmp).isEmpty, "single JPEG OOM leaves no temp file")
+        }
+        print("PASS: large RAW single export waits for memory, cancels immediately, and formats OOM message")
+    }
+
+    private static func runBatchExportChecks(raw: URL, out: URL, model: RawEditorViewModel, tooLittle: Int) throws {
+        let expectedOOM = L10n.text("可用内存不够。请关掉一些应用后再试。")
+        let journal = try BatchJournalStore(directory: out.appendingPathComponent("large-raw-batch-journal"))
+        let source = BatchSourceSnapshot(
+            identity: PhotoIdentity(resourceIdentifier: "batch-src"),
+            sourceURL: raw, displayName: "large-raw.dng", sourceKind: .raw, settings: .default
+        )
+        func makeTargets(_ count: Int) -> [BatchTarget] {
+            (0..<count).map { idx in
+                BatchTarget(identity: PhotoIdentity(resourceIdentifier: "batch-t-\(UUID().uuidString)-\(idx)"),
+                            sourceURL: raw, displayName: "large-\(idx).dng", sourceKind: .raw)
+            }
+        }
+
+        // 批量导出 2 张 JPEG：每张遇到短缺都各自等待并导出成功。
+        do {
+            let job = BatchExportJob(source: source, targets: makeTargets(2), outputFormat: .jpeg, longEdge: 512)
+            let lock = NSLock()
+            var written = 0
+            let batch = BatchExportModel(job: job, journalStore: journal, jpegWriter: { data, name, _, checkpoint in
+                check(!data.isEmpty, "batch jpeg payload non-empty for \(name)")
+                lock.lock(); written += 1; let count = written; lock.unlock()
+                if count == 1 {
+                    setFreeMemory(tooLittle)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { setFreeMemory(plenty) }
+                }
+                try checkpoint("asset-\(name)")
+            }, editor: model)
+            setFreeMemory(tooLittle)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { setFreeMemory(plenty) }
+            let start = Date()
+            check(batch.start(), "2-photo JPEG batch starts")
+            wait("2-photo JPEG batch completes") { !batch.isRunning }
+            let seconds = -start.timeIntervalSinceNow
+            check(batch.job.status == .completed && batch.completedCount == 2 && written == 2 && seconds >= 0.8 && seconds < 12,
+                  "2-photo JPEG batch waited per photo and succeeded: status=\(batch.job.status), written=\(written), \(seconds) s")
+        }
+
+        // 批量导出 TIFF / PNG / DNG：短缺时等待并成功。
+        for format in [BatchOutputFormat.tiff, .png, .renderedDNG] {
+            let job = BatchExportJob(source: source, targets: makeTargets(1), outputFormat: format, longEdge: 512)
+            var written = 0
+            let batch = BatchExportModel(job: job, journalStore: journal, jpegWriter: format == .renderedDNG ? nil : { data, name, _, checkpoint in
+                check(!data.isEmpty, "batch \(format.rawValue) payload non-empty")
+                written += 1
+                try checkpoint("asset-\(name)")
+            }, editor: model)
+            defer {
+                if format == .renderedDNG, let dir = try? BatchFileOutputStore.directory(for: job.id) {
+                    try? FileManager.default.removeItem(at: dir)
+                }
+            }
+            setFreeMemory(tooLittle)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { setFreeMemory(plenty) }
+            let start = Date()
+            check(batch.start(), "batch \(format.rawValue) starts")
+            wait("batch \(format.rawValue) completes") { !batch.isRunning }
+            let seconds = -start.timeIntervalSinceNow
+            check(batch.job.status == .completed && batch.completedCount == 1 && seconds >= 0.3 && seconds < 10,
+                  "batch \(format.rawValue) waited and succeeded: status=\(batch.job.status), err=\(batch.job.targets[0].errorMessage ?? "none"), \(seconds) s")
+            if format != .renderedDNG { check(written == 1, "batch \(format.rawValue) wrote 1 photo") }
+        }
+
+        // 批量导出等待期间取消（DNG）：立刻停止，不留半截文件。
+        do {
+            let job = BatchExportJob(source: source, targets: makeTargets(2), outputFormat: .renderedDNG, longEdge: 512)
+            let batch = BatchExportModel(job: job, journalStore: journal, editor: model)
+            defer {
+                if let dir = try? BatchFileOutputStore.directory(for: job.id) {
+                    try? FileManager.default.removeItem(at: dir)
+                }
+            }
+            setFreeMemory(tooLittle)
+            check(batch.start(), "cancellable DNG batch starts")
+            pause(0.3)
+            let cancelAt = Date()
+            batch.cancel()
+            wait("cancelled DNG batch stops") { !batch.isRunning }
+            let cancelDelay = -cancelAt.timeIntervalSinceNow
+            let leftover = (try? FileManager.default.contentsOfDirectory(
+                atPath: BatchFileOutputStore.directory(for: job.id).path)) ?? []
+            check(cancelDelay < 1.0 && batch.job.status == .cancelled && batch.job.targets.allSatisfy { $0.status == .cancelled },
+                  "batch DNG cancel ends immediately: delay=\(cancelDelay) s, status=\(batch.job.status)")
+            check(leftover.isEmpty, "cancelled batch DNG leaves no partial files: \(leftover)")
+        }
+
+        // 批量导出内存始终不回来（DNG）：等一次后失败，用完整本地化文案，不留半截文件。
+        do {
+            let job = BatchExportJob(source: source, targets: makeTargets(1), outputFormat: .renderedDNG, longEdge: 512)
+            let batch = BatchExportModel(job: job, journalStore: journal, editor: model)
+            defer {
+                if let dir = try? BatchFileOutputStore.directory(for: job.id) {
+                    try? FileManager.default.removeItem(at: dir)
+                }
+            }
+            setFreeMemory(tooLittle)
+            let start = Date()
+            check(batch.start(), "OOM DNG batch starts")
+            wait("OOM DNG batch finishes") { !batch.isRunning }
+            let seconds = -start.timeIntervalSinceNow
+            let leftover = (try? FileManager.default.contentsOfDirectory(
+                atPath: BatchFileOutputStore.directory(for: job.id).path)) ?? []
+            check(seconds > 14 && seconds < 20, "batch DNG OOM waits once: \(seconds) s")
+            check(batch.job.status == .partialFailure && batch.job.targets[0].status == .failed
+                  && batch.job.targets[0].errorMessage == expectedOOM
+                  && !(batch.job.targets[0].errorMessage ?? "").contains("out of memory"),
+                  "batch DNG OOM uses localized sentence, got: \(batch.job.targets[0].errorMessage ?? "nil")")
+            check(leftover.isEmpty, "batch DNG OOM leaves no partial files: \(leftover)")
+        }
+        print("PASS: large RAW batch export waits per photo, cancels immediately, and cleans up partial files")
     }
 
     private static func check(_ condition: Bool, _ message: String, line: Int = #line) {

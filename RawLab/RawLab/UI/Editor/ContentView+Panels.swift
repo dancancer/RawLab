@@ -672,13 +672,19 @@ extension ContentView {
                     .progressViewStyle(.circular)
                     .controlSize(.small)
             }
-            Text(L10n.text("正在保存"))
+            Text(viewModel.isStoppingHDRExport ? L10n.text("正在停止…") : L10n.text("正在保存"))
                 .font(.caption.weight(.medium))
+            if viewModel.canCancelExport {
+                Button(L10n.text("取消导出"), action: viewModel.cancelHDRExport)
+                    .font(.caption.weight(.semibold))
+                    .disabled(viewModel.isStoppingHDRExport)
+                    .accessibilityIdentifier("editor.exportSaving.cancel")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.exportSaving")
     }
 

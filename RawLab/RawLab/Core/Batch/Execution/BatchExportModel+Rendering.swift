@@ -134,31 +134,43 @@ extension BatchExportModel {
                 if format == .tiff {
                     let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).tif")
                     defer { try? FileManager.default.removeItem(at: output) }
-                    try processor.exportTIFF(url: target.sourceURL, settings: settings, lutURL: look,
-                                             outputURL: output, exportLongEdge: longEdge,
-                                             outputSharpening: outputSharpening,
-                                             tiffCompression: effectiveCompression,
-                                             exportColorSpace: effectiveColorSpace,
-                                             includeLocation: includeLocation,
-                                             includeSerialNumbers: includeSerialNumbers)
+                    try processor.developOnceMemoryIsBack(target.sourceURL, cancelled: { self.isCancellationRequested }) {
+                        try? FileManager.default.removeItem(at: output)
+                        try processor.exportTIFF(url: target.sourceURL, settings: settings, lutURL: look,
+                                                 outputURL: output, exportLongEdge: longEdge,
+                                                 outputSharpening: outputSharpening,
+                                                 tiffCompression: effectiveCompression,
+                                                 exportColorSpace: effectiveColorSpace,
+                                                 includeLocation: includeLocation,
+                                                 includeSerialNumbers: includeSerialNumbers)
+                    }
+                    if self.isCancellationRequested { throw CancellationError() }
                     return .encodedData(try Data(contentsOf: output))
                 }
                 if format == .png {
                     let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).png")
                     defer { try? FileManager.default.removeItem(at: output) }
-                    try processor.exportPNG(url: target.sourceURL, settings: settings, lutURL: look,
-                                            outputURL: output, exportLongEdge: longEdge,
-                                            outputSharpening: outputSharpening,
-                                            exportColorSpace: effectiveColorSpace,
-                                            includeLocation: includeLocation,
-                                            includeSerialNumbers: includeSerialNumbers)
+                    try processor.developOnceMemoryIsBack(target.sourceURL, cancelled: { self.isCancellationRequested }) {
+                        try? FileManager.default.removeItem(at: output)
+                        try processor.exportPNG(url: target.sourceURL, settings: settings, lutURL: look,
+                                                outputURL: output, exportLongEdge: longEdge,
+                                                outputSharpening: outputSharpening,
+                                                exportColorSpace: effectiveColorSpace,
+                                                includeLocation: includeLocation,
+                                                includeSerialNumbers: includeSerialNumbers)
+                    }
+                    if self.isCancellationRequested { throw CancellationError() }
                     return .encodedData(try Data(contentsOf: output))
                 }
-                result = try processor.processRaw(url: target.sourceURL, settings: settings,
-                                                  previewLongEdge: nil, lutURL: look,
-                                                  exportLongEdge: longEdge,
-                                                  outputSharpening: outputSharpening,
-                                                  exportColorSpace: effectiveColorSpace)
+                result = try processor.developOnceMemoryIsBack(target.sourceURL, cancelled: { self.isCancellationRequested }) {
+                    try processor.processRaw(url: target.sourceURL, settings: settings,
+                                             previewLongEdge: nil, lutURL: look,
+                                             exportLongEdge: longEdge,
+                                             outputSharpening: outputSharpening,
+                                             exportColorSpace: effectiveColorSpace,
+                                             cancelled: { self.isCancellationRequested })
+                }
+                if self.isCancellationRequested { throw CancellationError() }
             } else {
                 let raster = try processor.loadRasterBuffer(url: target.sourceURL)
                 if format == .tiff {
@@ -258,8 +270,12 @@ extension BatchExportModel {
                         proRAWDecodeVersion: settings.proRAWDecodeVersion,
                         cancelled: { self.isCancellationRequested })
                 } else if target.sourceKind == .raw {
-                    try processor.exportDNG(url: target.sourceURL, settings: settings, lutURL: look,
-                                            outputURL: output, exportLongEdge: longEdge)
+                    try processor.developOnceMemoryIsBack(target.sourceURL, cancelled: { self.isCancellationRequested }) {
+                        try? FileManager.default.removeItem(at: output)
+                        try processor.exportDNG(url: target.sourceURL, settings: settings, lutURL: look,
+                                                outputURL: output, exportLongEdge: longEdge)
+                    }
+                    if self.isCancellationRequested { throw CancellationError() }
                 } else {
                     let raster = try processor.loadRasterBuffer(url: target.sourceURL)
                     try processor.exportDNG(buffer: raster.buffer, settings: settings, lutURL: look,
