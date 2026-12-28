@@ -145,7 +145,7 @@ inline std::string basicToneV5Shader(
        << "}\n"
        << q << "float " << p << "BasicToneV5LogLuma(float y, bool unrollLuma) {\n"
        << "    float safeY = (y > 0.0 && y <= 3.4e38) ? y : 0.0;\n"
-       << "    if (!unrollLuma) return log2(max(safeY, 1e-7) * 5.420054201);\n"
+       << "    if (!unrollLuma) return log2(max(safeY, 1e-7) / 0.1845);\n"
        << "    if (safeY <= 0.0) return -20.81518939;\n"
        << "    if (safeY <= 1.0) {\n"
        << "        float t = safeY * 0.994556582;\n"

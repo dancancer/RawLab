@@ -1172,6 +1172,13 @@ static void legacyBasicFieldBitExactV3V4() {
         }
         require(anyBitDiff, "fixed-seed random image must distinguish pre-folded vs de75e712b luminance rounding");
     }
+    // 02g regression guard: GPU basicFieldGuide calls tcBasicToneV5LogLuma(..., false) for v3/v4 too;
+    // it must keep exact division `/ 0.1845` (not `* 5.420054201`) so v3/v4 GPU output stays bit-identical.
+    for (ShaderDialect d : {ShaderDialect::Metal, ShaderDialect::Glsl, ShaderDialect::Hlsl}) {
+        const std::string sh = basicToneV5Shader(d == ShaderDialect::Glsl ? "vec3" : "float3", d);
+        require(sh.find("if (!unrollLuma) return log2(max(safeY, 1e-7) / 0.1845);") != std::string::npos,
+            "GPU basicToneV5LogLuma (!unrollLuma) must preserve exact `/ 0.1845` for v3/v4 basicFieldGuide");
+    }
 }
 
 static void atmosphereSafety() {
