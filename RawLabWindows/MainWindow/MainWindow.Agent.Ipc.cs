@@ -259,7 +259,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 AgentV25ParameterMapper.ApplyChanges(
                     maskRes.Changes, cloned, ref lut, inspectorController.Films, mode: "diff", units: effectiveUnits,
                     preResolvedMasks: maskRes.HasChanges ? maskRes.Stack : null, leftOut: leftOut,
-                    isRaster: LibraryEntry.IsRaster(file));
+                    isRaster: documentController.File is { } file && LibraryEntry.IsRaster(file));
                 // 找不到或现在不能用的外观同样只能报错：回复里没有地方说明画面少了这一项。
                 if (leftOut.Contains("looks.reference"))
                     throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, "Unknown or unsupported value for looks.reference");
