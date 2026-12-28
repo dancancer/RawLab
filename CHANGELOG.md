@@ -7,6 +7,10 @@ release notes include assets, installation requirements and validation limits.
 
 ### Fixed
 
+- **White Balance on Ordinary Photos**: On Mac, typing, dragging or picking white balance on JPEG, PNG and TIFF photos now stays after rendering instead of resetting to 6500 K; on iPhone, Before and After show the difference when only white balance changed; and on Android, thumbnails refresh with the new white balance.
+- **Exporting Large RAW Photos on iPhone**: Single and batch RAW exports (JPEG, TIFF, PNG and rendered DNG) now wait for freed memory to return and retry once instead of failing right away with "out of memory", stop at once when cancelled without leaving half-written files behind, and show a clear message in the user's language if memory stays too low (HDR export is unchanged).
+- **Carried Edit Fields on Linux**: External changes to fields that Linux does not display (such as HDR settings and preserved metadata) are now kept across the next save instead of being overwritten with older values.
+- **Export Windows on Linux**: Labels and controls in the single and batch export windows now size themselves to the active language so long English, German, French, Spanish and Japanese labels no longer overlap the fields beside them.
 - **Before Picture on Older RAW Edits**: Viewing the Before picture on a RAW edit saved with the legacy embedded-preview brightness baseline now uses the same baseline instead of showing a brightness jump or decoding the RAW a second time.
 - **Copy Adjustments and Presets Across Brightness Baselines**: Copying adjustments or applying a preset from an older RAW edit no longer pulls the legacy brightness baseline onto newer photos, keeping each preview-matched photo's own baseline while copying exposure, white balance, and other edits as usual.
 
