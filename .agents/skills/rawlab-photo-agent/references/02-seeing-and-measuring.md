@@ -8,7 +8,7 @@ A histogram describes pixels, not a place. These pairs measure almost the same a
 
 | Measured | Can be | Or can be | Tell them apart by |
 | :--- | :--- | :--- | :--- |
-| dark median, no bright tones | noon lake shot too dark | dusk | shadow edges, sun on surfaces, `scene_ev100` |
+| dark median, no bright tones | noon scene shot too dark | dusk | shadow edges, sun on surfaces, `scene_ev100` |
 | average is blue | blue sky and water, correct | cold cast | something white in the same light |
 | average is orange | sunset, wood, desert, correct | tungsten cast | white clothes, paper, road markings |
 | no true black | fog, haze, airy style | faded, flat file | nearest dark object: is it gray? |
@@ -41,7 +41,7 @@ Brightening makes color look paler, darkening makes it look richer. Add `vibranc
 ## 4. White balance details
 
 - `temp` moves blue to yellow, `tint` moves green to magenta (positive is magenta). Higher `temp` makes the picture warmer.
-- Common causes: a biased camera shows the same `tint` error in every frame; open shade is blue; forest light is green; LED lamps are green or magenta; window plus lamp is two colors at once.
+- Common causes: some cameras or profiles show the same `tint` error in every frame (measure it with `bias`, never assume it); open shade is blue; forest light is green; LED lamps are green or magenta; window plus lamp is two colors at once.
 - A cast in dark areas only is not a white balance problem. Fix the main light and leave the rest, or use a mild `color_grading.shadows` wheel (saturation 2 to 6).
 - Kelvin values describe the setting, not the result. Two cameras at 5300 K differ. Trust the white object.
 

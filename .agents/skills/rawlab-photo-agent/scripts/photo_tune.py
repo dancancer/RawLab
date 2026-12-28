@@ -97,7 +97,8 @@ def sheet(images: list[Image.Image], labels: list[str], path: Path, width: int =
         cols = 1
         width = 1100
     w = (width - 8 * (cols - 1)) // cols
-    h = round(h0 * w / w0)
+    shapes = {round(im.height / im.width, 1) for im in images}
+    h = round(h0 * w / w0) if len(shapes) == 1 else round(w * min(1.0, max(shapes)))
     rows = -(-len(images) // cols)
     out = Image.new("RGB", (width, rows * (h + 26)), (118, 118, 118))
     d = ImageDraw.Draw(out)
@@ -109,7 +110,9 @@ def sheet(images: list[Image.Image], labels: list[str], path: Path, width: int =
         while d.textlength(label, font_size=size) > w - 12:
             label = label[:-2]
         d.text((x + 6, y + 4), label, fill="white", font_size=size)
-        out.paste(im.resize((w, h), Image.LANCZOS), (x, y + 26))
+        k = min(w / im.width, h / im.height)
+        fit = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+        out.paste(fit, (x + (w - fit.width) // 2, y + 26 + (h - fit.height) // 2))
     out.save(path, quality=90)
 
 
@@ -192,25 +195,38 @@ def cmd_start(a) -> dict:
     auto = None
     if "auto_adjust" in cap["commands"]:
         auto = run_cli_json(s.cli, ["--auto-adjust", s.data["input"], "--json"])["result"]
-        wb = auto["as_shot_white_balance"]
+        wb = auto.get("as_shot_white_balance")
     else:
-        wb = info["as_shot_white_balance"]
+        wb = info.get("as_shot_white_balance")
+    wb = wb or {}
     s.data["as_shot"] = {"temp": wb.get("temperature_kelvin") or 5500, "tint": wb.get("tint") or 0}
+    s.data["as_shot_known"] = bool(wb.get("temperature_kelvin"))
     cap_i = info.get("capture") or {}
     ev100 = None
     if cap_i.get("aperture") and cap_i.get("shutter_seconds") and cap_i.get("iso"):
         ev100 = round(math.log2(cap_i["aperture"] ** 2 / cap_i["shutter_seconds"]) - math.log2(cap_i["iso"] / 100), 1)
     s.data["scene_ev100"] = ev100
+    s.data["camera"] = " ".join(v for v in ((info.get("camera") or {}).get(k) for k in ("make", "model")) if v) or None
     s.dir.mkdir(parents=True, exist_ok=True)
     im = s.render({})
     im.save(s.dir / "start.jpg", quality=92)
     s.save()
-    return {"look_at": str(s.dir / "start.jpg"), "as_shot": s.data["as_shot"], "scene_ev100": ev100,
-            "taken_at": taken_at(s.data["input"]), "capture": cap_i, "size": im.size, "stats": stats(im)}
+    return {"look_at": str(s.dir / "start.jpg"), "as_shot": s.data["as_shot"], "as_shot_known": s.data["as_shot_known"], "scene_ev100": ev100,
+            "camera": s.data["camera"], "taken_at": taken_at(s.data["input"]), "capture": cap_i, "size": im.size, "stats": stats(im)}
+
+
+def lightness(im: Image.Image, box: tuple[float, float, float, float]) -> int:
+    """Display value of the lit part of one surface (upper quartile, so gaps and small shadows inside the box do not count)."""
+    w, h = im.size
+    x0, y0 = int(box[0] * w), int(box[1] * h)
+    part = im.crop((x0, y0, max(x0 + 1, round(box[2] * w)), max(y0 + 1, round(box[3] * h)))).convert("L")
+    values = sorted(part.tobytes())
+    return values[len(values) * 3 // 4]
 
 
 def cmd_sheet(a) -> dict:
     s = Session(a.work, a.cli)
+    surfaces = [parse_box(b) for b in a.read or []]
     specs, labels = [], []
     for v in a.values:
         change = parse_edits(v.split(",")) if "=" in v else parse_edits([f"{a.name}={v}"])
@@ -219,7 +235,8 @@ def cmd_sheet(a) -> dict:
     ims = s.render_many(specs)
     out = s.dir / f"sheet-{a.name}.jpg"
     sheet(ims, labels, out)
-    return {"look_at": str(out), "cells": [{"label": l, **stats(i)} for l, i in zip(labels, ims)]}
+    return {"look_at": str(out), "cells": [{"label": l, **({"read": [lightness(i, b) for b in surfaces]} if surfaces else {}), **stats(i)}
+                                           for l, i in zip(labels, ims)]}
 
 
 def cmd_neutral(a) -> dict:
@@ -256,9 +273,12 @@ def cmd_neutral(a) -> dict:
         return {"temp": round(1e6 / (1e6 / t0 + k * (m - 1e6 / t0))), "tint": round(g0 + k * (g - g0), 1)}
 
     options = {"as_shot": {"temp": t0, "tint": g0}, "half": toward(0.5), "most": toward(0.75), "neutral": toward(1)}
-    ims = s.render_many([wb(1e6 / o["temp"], o["tint"], current) for o in options.values()])
+    ims = s.render_many([current if k == "as_shot" and not s.data.get("as_shot_known", True) else wb(1e6 / o["temp"], o["tint"], current)
+                         for k, o in options.items()])
     out = s.dir / "sheet-neutral.jpg"
     sheet(ims, [f"{chr(65 + i)}  {k.replace('_', ' ')} {o['temp']:.0f}K tint {o['tint']:g}" for i, (k, o) in enumerate(options.items())], out)
+    s.data["neutral"] = {"tint_shift": round(g - g0, 1), "boxes": len(boxes), "disagree": round(spread, 3)}
+    s.save()
     return {"look_at": str(out), **options, "residual_cast": [round(v, 3) for v in c],
             "patches_disagree": round(spread, 3) if len(boxes) > 1 else None}
 
@@ -276,6 +296,29 @@ def cmd_set(a) -> dict:
     return {"look_at": str(out), "edits": s.data["edits"], "stats_before": stats(old), "stats_now": stats(new)}
 
 
+def cmd_bias(a) -> dict:
+    """Is the tint error of a camera the same in every light? Groups by camera, so one body never corrects another."""
+    groups: dict[str, list] = {}
+    for w in a.works:
+        s = Session(w, a.cli)
+        n = s.data.get("neutral")
+        if not n:
+            raise AgentError("no_neutral", f"Run neutral on {w} first.")
+        groups.setdefault(s.data.get("camera") or "unknown camera", []).append((w, n["tint_shift"], n["disagree"], s.data["as_shot"]["temp"]))
+    report = {}
+    for camera, rows in groups.items():
+        used = [r for r in rows if r[2] <= 0.1]
+        good = sorted(r[1] for r in used)
+        temps = [r[3] for r in used]
+        spread = good[-1] - good[0] if good else None
+        constant = len(good) >= 3 and spread <= 6 and camera != "unknown camera"
+        report[camera] = {"frames": len(good), "ignored_because_boxes_disagree": len(rows) - len(good), "tint_shift": good[len(good) // 2] if good else None,
+                          "spread": round(spread, 1) if good else None, "as_shot_temps": [min(temps), max(temps)] if temps else None, "constant": constant,
+                          "next": "use this tint_shift for frames of this shoot from this camera whose as_shot temp is near this range" if constant
+                          else "solve each group on its own" if len(good) >= 3 else "measure at least three frames in different light"}
+    return report
+
+
 def cmd_series(a) -> dict:
     """Finished frames of one place side by side, to catch the one that does not match."""
     ims, labels = [], []
@@ -283,11 +326,7 @@ def cmd_series(a) -> dict:
         s = Session(w, a.cli)
         now = s.dir / "now.jpg"
         with Image.open(now if now.exists() else s.dir / "start.jpg") as im:
-            im = im.convert("RGB")
-        im.thumbnail((800, 534))
-        cell = Image.new("RGB", (800, 534), (118, 118, 118))
-        cell.paste(im, ((800 - im.width) // 2, (534 - im.height) // 2))
-        ims.append(cell)
+            ims.append(im.convert("RGB"))
         e = s.data["edits"]
         labels.append(f"{s.dir.name}  EV {e.get('exposure_ev', 0):g}  {e.get('temperature_kelvin', 'as shot')}K tint {e.get('tint', 'as shot')}")
     sheet(ims, labels, Path(a.out))
@@ -320,6 +359,7 @@ def build_parser() -> argparse.ArgumentParser:
     q = add("sheet", cmd_sheet, "render several values side by side")
     q.add_argument("name", help="exposure, temp, tint, highlights, shadows, blacks, whites, contrast, vibrance ...")
     q.add_argument("values", nargs="+", help="values, or name=v,name=v combinations")
+    q.add_argument("--read", action="append", help="box on a surface you know, same format as neutral; prints its display value in every cell")
     q = add("neutral", cmd_neutral, "solve white balance from things that are really white or gray")
     q.add_argument("--white", action="append", help="box around a white object: x0,y0,x1,y1 as fractions 0 to 1; repeat the flag for more boxes")
     q.add_argument("--gray", action="append", help="box inside an even gray surface, same format")
@@ -327,6 +367,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("edits", nargs="+", help="name=value in RawLab's own slider units")
     q.add_argument("--reset", action="store_true", help="drop earlier edits first")
     q.add_argument("--versus", choices=("start", "previous"), default="start")
+    q = sub.add_parser("bias", help="compare neutral results per camera: is the color error constant?")
+    q.add_argument("works", nargs="+", help="work directories on which neutral was run")
+    q.set_defaults(fn=cmd_bias)
     q = sub.add_parser("series", help="finished frames side by side")
     q.add_argument("works", nargs="+", help="work directories of one series, at most 12")
     q.add_argument("--out", required=True)
