@@ -1561,6 +1561,22 @@ struct EditorCoordinatorTests {
         let legacyFallback = RawEditorViewModel.neutralComparisonSettings(for: freshAuto)
         check(legacyFallback.captureSharpening == .v4LegacyDefault && legacyFallback != freshAuto,
               "iOS neutralComparisonSettings defaults baseline to v4LegacyDefault rather than copying Auto")
+
+        var legacyPreview = RawSettings.default
+        legacyPreview.exposureMode = .preview
+        let legacyPreviewNeutral = RawEditorViewModel.neutralComparisonSettings(for: legacyPreview)
+        check(legacyPreviewNeutral.exposureMode == .preview && legacyPreviewNeutral == legacyPreview,
+              "iOS neutralComparisonSettings follows legacy preview baseline so unmodified old edits deduplicate")
+
+        var sceneEdit = RawSettings.default
+        sceneEdit.exposureMode = .scene
+        check(RawEditorViewModel.neutralComparisonSettings(for: sceneEdit).exposureMode == .previewDisplay,
+              "iOS neutralComparisonSettings keeps preview_display baseline for scene edits")
+
+        var sensorEdit = RawSettings.default
+        sensorEdit.exposureMode = .sensor
+        check(RawEditorViewModel.neutralComparisonSettings(for: sensorEdit).exposureMode == .previewDisplay,
+              "iOS neutralComparisonSettings keeps preview_display baseline for sensor edits")
         print("PASS: iOS neutralComparisonSettings aligns with Auto Capture Sharpening baseline")
     }
 }

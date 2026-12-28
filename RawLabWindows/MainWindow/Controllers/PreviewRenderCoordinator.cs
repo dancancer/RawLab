@@ -264,7 +264,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                 settings.X3fMode,
                 NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
                 neutralCs.Enabled,
-                captureSharpening: neutralCs);
+                captureSharpening: neutralCs,
+                exposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings));
     }
 
     internal RenderEngine CreateRenderEngine(
