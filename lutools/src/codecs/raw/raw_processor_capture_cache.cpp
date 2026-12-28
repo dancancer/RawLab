@@ -325,8 +325,7 @@ ErrorCode RAWProcessor::Impl::processFromCaptureCache(
     const bool sharpen = sharpenSource && channels == 3 && !captureCache_.clipMask.bits.empty();
     lastCaptureSharpening_.eligible = sharpen;
     checkProcessingCancellation();
-    LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
-        options.lensCorrection, width, height, channels);
+    const auto correction = cameraCorrection(options, width, height, channels, lastDemosaicWbUsed_);
     lensReport_ = correction.report();
     previewExposureEV_ = 0;
     baselineExposureEV_ = measureBaselineEV(working.get(), width, height, channels, captureCache_.cameraMatrix,

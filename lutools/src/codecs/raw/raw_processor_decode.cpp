@@ -354,7 +354,7 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
     const float (*cameraMatrix)[4],
     float scale,
     float gain,
-    const LensCorrectionTransform& correction,
+    const CameraCorrection& correction,
     const RAWBayerOverride* replacement,
     const std::optional<ResolvedInputTransform>& resolvedInput,
     ImageData& output
@@ -521,7 +521,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
     const bool geometryMatchesSensor = channels == 3 &&
         width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight;
-    const bool canCache = options.processingVersion >= 4 && !actualHalfSize && !replacement &&
+    const bool canCache = options.processingVersion >= 4 && options.keepDemosaicCache && !actualHalfSize && !replacement &&
         supportsCaptureSharpeningSource_ && geometryMatchesSensor;
     CaptureClipMask clipMask;
     const bool clipReady = (sharpenSource || canCache) && geometryMatchesSensor &&
@@ -543,8 +543,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         tryPopulateCaptureCache(cacheKey, rawProcessor_->imgdata.image, width, height, channels, flip,
             green, cameraMatrix, resolvedInput, clipMask);
     }
-    LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
-        options.lensCorrection, width, height, channels);
+    const auto correction = cameraCorrection(options, width, height, channels, lastDemosaicWbUsed_);
     lensReport_ = correction.report();
     previewExposureEV_ = 0;
     baselineExposureEV_ = measureBaselineEV(rawProcessor_->imgdata.image, width, height, channels, cameraMatrix, scale,
@@ -580,26 +579,20 @@ RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
     int height,
     int channels,
     float scale,
-    const LensCorrectionTransform& correction,
+    const CameraCorrection& correction,
     const RAWBayerOverride* replacement,
     int row,
     int col,
     const float* coordinates
 ) {
     const auto& raw = image[static_cast<size_t>(row) * width + col];
-    float camera[3] = {};
-    float lensGains[3] = {1, 1, 1};
-    if (correction.report().appliedVignetting) {
-        lensGains[0] = correction.gainAt(coordinates ? coordinates[0] : float(col), coordinates ? coordinates[1] : float(row));
-        lensGains[1] = correction.report().appliedTCA ? correction.gainAt(coordinates[2], coordinates[3]) : lensGains[0];
-        lensGains[2] = correction.report().appliedTCA ? correction.gainAt(coordinates[4], coordinates[5]) : lensGains[0];
-    }
+    std::array<float, 3> camera{};
     const int count = std::min(channels, 3);
-    for (int c = 0; c < count; ++c) {
-        const float sample = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
+    for (int c = 0; c < count; ++c)
+        camera[c] = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
             coordinates[c * 2], coordinates[c * 2 + 1]) : static_cast<float>(raw[c]);
-        camera[c] = sample * lensGains[c] * scale;
-    }
+    const auto lensGains = correction.gains(col, row, coordinates, camera, scale);
+    for (int c = 0; c < count; ++c) camera[c] = camera[c] * lensGains[c] * scale;
     const float bayerBlend = replacement ? std::clamp(replacement->blend, 0.0f, 1.0f) : 0.0f;
     if (replacement && !replacement->cameraCorrection.empty() && bayerBlend > 0.0f) {
         const auto& value = replacement->cameraCorrection[size_t(row) * width + col];
@@ -620,7 +613,7 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
     int channels,
     const float (*cameraMatrix)[4],
     float scale,
-    const LensCorrectionTransform& correction,
+    const CameraCorrection& correction,
     const RAWBayerOverride* replacement,
     int row,
     int col,
@@ -628,26 +621,18 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
 ) {
     const auto& raw = image[static_cast<size_t>(row) * width + col];
     float rgb[3] = {};
-    float camera[4];
-    float lensGains[3] = {1, 1, 1};
-    if (correction.report().appliedVignetting) {
-        lensGains[0] = correction.gainAt(coordinates ? coordinates[0] : float(col), coordinates ? coordinates[1] : float(row));
-        lensGains[1] = correction.report().appliedTCA ? correction.gainAt(coordinates[2], coordinates[3]) : lensGains[0];
-        lensGains[2] = correction.report().appliedTCA ? correction.gainAt(coordinates[4], coordinates[5]) : lensGains[0];
+    float camera[4]{};
+    for (int c = 0; c < channels; ++c) {
+        const int mapped = channels == 1 ? 0 : c == 3 ? 1 : c;
+        camera[c] = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
+            coordinates[mapped * 2], coordinates[mapped * 2 + 1]) : static_cast<float>(raw[c]);
     }
+    const auto lensGains = correction.gains(col, row, coordinates, {camera[0], camera[1], camera[2]}, scale);
     if (channels == 1) {
-        const float sample = coordinates
-            ? sampleCameraChannel(&image[0][0], width, height, 0, coordinates[0], coordinates[1])
-            : static_cast<float>(raw[0]);
-        const float mono = sample * lensGains[0] * scale;
+        const float mono = camera[0] * lensGains[0] * scale;
         return RGB(mono, mono, mono);
     }
-    for (int c = 0; c < channels; ++c) {
-        const int mapped = c == 3 ? 1 : c;
-        camera[c] = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
-            coordinates[mapped * 2], coordinates[mapped * 2 + 1]) : raw[c];
-        camera[c] *= lensGains[mapped];
-    }
+    for (int c = 0; c < channels; ++c) camera[c] *= lensGains[c == 3 ? 1 : c];
     for (int dst = 0; dst < 3; ++dst)
         for (int c = 0; c < channels; ++c)
             rgb[dst] += cameraMatrix[dst][c] * camera[c] * scale;
