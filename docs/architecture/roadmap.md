@@ -1,6 +1,6 @@
-# RawLab 产品与技术演进路线图（`v0.19.0` → `v1.0.0`）
+# RawLab 产品与技术演进路线图（`v0.19.1` → `v1.0.0`）
 
-> **同步基线**：`origin/development`（**`v0.19.0`，build `41`**，见 [version.json](../../Shared/version.json)、[v0.19.0.md](../releases/v0.19/v0.19.0.md)、[baseline.md](baseline.md)）。
+> **同步基线**：`origin/development`（**`v0.19.1`，build `42`**，见 [version.json](../../Shared/version.json)、[v0.19.1.md](../releases/v0.19/v0.19.1.md)、[baseline.md](baseline.md)）。
 >
 > **动态追踪**：实时任务状态与逐 PR 验收证据统一维护在 GitHub Milestones / Issues（`#776`–`#786` 及后续新增里程碑 Issue）。
 >
@@ -14,8 +14,8 @@
 flowchart LR
     V172["v0.15.0 – v0.17.2 已发布\nGPU全驻留 · Mask Stack v1 · FrontEndV4\nDCP输入 · 广色域/16-bit TIFF · 快照 · 对焦点/XMP · AI降噪v2"]
     V184["v0.18.0 – v0.18.5 已发布\nAnalog O1+A0–A6 & 负片扫描 · 暗房助手/IPC\nCapture Sharpening v2 · 200MP/显存规划 · 10-bit HIF"]
-    V190["v0.19.0 已发布 · AI 蒙版\n选择主体(Vision+BiRefNet) · 选择物体(SAM 2.1)\n图像蒙版绘制/羽化 · Linux 测试版首发"]
-    V200["v0.20.0 基础滑杆贴近 Lightroom\n处理版本 5：对比度 · 阴影/高光 · 去雾 · 自然饱和度/纹理\n五端接通 · 旧照片不变"]
+    V190["v0.19.0 – v0.19.1 已发布 · AI 蒙版\n选择主体(Vision+BiRefNet) · 选择物体(SAM 2.1)\n图像蒙版绘制/羽化 · Linux 测试版首发"]
+    V200["v0.20.0 基础滑杆贴近 Lightroom\n处理版本 5：对比度 · 阴影/高光 · 去雾 · 自然饱和度/纹理\nDNG 自带亮度校正 · 五端接通 · 旧照片不变"]
     V2XX["后续版本（版本号待定）\n场景/人像/深度蒙版 · 光照蒙版\n磨皮与肤色 · 液化 · 散景 · 去抖"]
     V100["v1.0.0 旗舰收官\n导出流式 PLKSR 2x 超分 + HDR 齐平\n处理版本 6 候选算子 + 多相机定量校准"]
     V172 --> V184 --> V190 --> V200 --> V2XX --> V100
@@ -30,8 +30,8 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **`v0.15.0`–`v0.17.2`** | **已发布** | [#776](https://github.com/dancancer/RawLab/issues/776)–[#783](https://github.com/dancancer/RawLab/issues/783) | 全驻留 GPU + SQLite WAL + `RFB1` TLV；`Mask Stack v1` + `Spot Heal v1`；`FrontEndV4`（AAHD+VNG、捕获锐化、场景端 `OkLCh_LMSReg` 色域压缩）、DCP 输入配置、广色域 & `16-bit` TIFF、命名快照与样片对照、RAW 对焦点 Phase 1、XMP 只读导入 Phase 1、`rawlab-ai-denoise-v2` |
 | **`v0.18.0`–`v0.18.5`** | **已发布** | [#784](https://github.com/dancancer/RawLab/issues/784) | RawLab Analog（`O1` + `A0`–`A6`、`20` 胶片全量程高光单调性守卫 `#1029` / `10` 相纸 / `22` 柔光 / 物理负片扫描 `edit-json-v26` 与 `8` 快捷模式）；Sigma 全系 X3F 扩展线性高光余量（`#1030`）；原生智能暗房助手 v1（BYOK + 本地 VLM、`B→S→H` 技能配置 `#1031`）与 `agent-ipc-v1` 窗口接管；专业示波器与 4 锚点曲线联动；导出隐私开关与 JPEG 质量/体积估算；`200 MP` 上限与分层 GPU 显存预算规划；8 层 DAG 与 `R-GOV-1` / `R-ROT` / `R-PERF` 门禁；`v0.18.1`–`v0.18.4` 交付 **Capture Sharpening v2**（`#1056`、`edit-json-v27`、常量显存 GPU 分条流式 `#1063`）、10-bit SDR HIF/HEIF 与渐进式 RAW 打开/相邻暖预取（`#1057`）及 AI 降噪/解码取消稳定性修复（`#1077`/`#1082`/`#1085`）；`v0.18.5` 修复大图胶片预览、蒙版拖动与 X3F Merrill 打开（`#1104`/`#1105`/`#1107`/`#1108`） |
-| **`v0.19.0`** | **已发布** | [#785](https://github.com/dancancer/RawLab/issues/785) | 五个平台的「选择主体」（苹果用系统 `Vision`，其余用 `BiRefNet_lite`；`#1083`/`#1094`/`#1106`/`#1114`/`#1122`）与「选择物体」（`SAM 2.1 small`；`#1119`/`#1123`/`#1127`–`#1129`/`#1142`）、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`）、只传改动的 Agent 蒙版编辑（`#1131`/`#1136`）、多笔画快速涂抹（`#1130`），以及 Linux 测试版首次公开发布。**移到后续版本**（版本号待定，[#1159](https://github.com/dancancer/RawLab/issues/1159)）：天空、背景、植物、建筑、人脸五官和深度蒙版 |
-| **`v0.20.0`** | 规划中 | 待建 Issue | **基础滑杆贴近 Lightroom**：新开处理版本 5，让 Lightroom 教程里的数值在 RawLab 里得到接近的画面。按顺序做对比度、阴影与高光、去雾、自然饱和度与纹理，再在五个平台、CLI/MCP、预设、复制粘贴、自动调整与 Lightroom 预设导入中接通；处理版本 1–4 的照片逐像素不变。同时带少量小修复。约束见第 3 节 |
+| **`v0.19.0`–`v0.19.1`** | **已发布** | [#785](https://github.com/dancancer/RawLab/issues/785) | 五个平台的「选择主体」（苹果用系统 `Vision`，其余用 `BiRefNet_lite`；`#1083`/`#1094`/`#1106`/`#1114`/`#1122`）与「选择物体」（`SAM 2.1 small`；`#1119`/`#1123`/`#1127`–`#1129`/`#1142`）、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`）、只传改动的 Agent 蒙版编辑（`#1131`/`#1136`）、多笔画快速涂抹（`#1130`），以及 Linux 测试版首次公开发布；`v0.19.1` 修复普通照片的白平衡、iPhone 导出大尺寸 RAW 和 Linux 保存外部修改（`#1164`）。**移到后续版本**（版本号待定，[#1159](https://github.com/dancancer/RawLab/issues/1159)）：天空、背景、植物、建筑、人脸五官和深度蒙版 |
+| **`v0.20.0`** | 范围已定，开发中 | 待建 Issue | **基础滑杆贴近 Lightroom**：新开处理版本 5，让 Lightroom 教程里的数值在 RawLab 里得到接近的画面。按顺序做对比度、阴影与高光、去雾、自然饱和度与纹理，再在五个平台、CLI/MCP、预设、复制粘贴、自动调整与 Lightroom 预设导入中接通；处理版本 1–4 的照片逐像素不变。**DNG 自带的亮度校正**也进入处理版本 5：补回四角的亮度和偏色，不改变构图。已合入 `development`：新 RAW 照片默认与相机预览一样亮（`#1154`，`edit-json-v29`）、命令行 AI 降噪（`#1163`）。同时带少量小修复。人像功能不在本版。约束见第 3 节 |
 | **后续版本**（版本号待定，每版最多一个大项） | 规划中 | [#1159](https://github.com/dancancer/RawLab/issues/1159)，其余待建 | **场景、人像与深度蒙版**（`#1159`）；**光照蒙版**（预研完成，两道关通过后再排，见第 3 节）；**人像暗房精修、末尾融合液化、语义暗房助手与场景线性光学救片**（原 `v0.20.0` 规划）：`Mask Stack` `Intersect` 紧致包围盒裁剪 + **三频段 `OkLab` 解耦保边磨皮算子**（降采样快速导向中频瑕疵场 + 全尺寸 `r <= 5 px` 毛孔微纹理保留 + 亮度引导 `(a, b)` 色斑匀肤）；**`< 48 B/layer` 白盒 `OkLCh` 局部点色彩与人脸中位数自适应通透肤色算子**（替代局部 3D LUT）及人像智能蒙版配方生成器；**融合进末尾 `photo_geometry` 的单次重采样人脸 2D UV 液化**（MediaPipe 3D 标准人脸 PnP 姿态合成 + 紧支撑 Wendland $\phi_{3,2}$ RBF + 每脸 `64×64` `FP32` SSBO + $\det(J) \ge 0.25$ 雅可比防折叠 + $2\times 2$ 极值钳位 Catmull-Rom）；语义分区 `B→S→H` 遥测与 VLM 暗房助手联动 + CLI/MCP 批处理；桌面硬件 GPU **双射 HDR 有理压缩 `NAFNet-TLC`（`MIT` / `RealBlur-R`）快门微抖动修复**（含散景保护与 Capture Sharpening 互斥联锁）；**Stage 5.5 无界场景线性 2.5 层抗溢色物理散景**（4 级焦平面锚定回退链 + 视差地平线阻尼去雾联动） |
 | **`v1.0.0`** | 规划中 | [#786](https://github.com/dancancer/RawLab/issues/786) | **旗舰收官**：**Stage 9 导出流式分块（+ 1:1 放大镜试看）** 硬件 GPU 专用判别式 AI `2×` 超分（FP16 安全纯卷积 `PLKSR` `MIT` / `SPAN` `Apache-2.0`，基于 `Lanczos3 2×` 仅预测高频残差保证 `ΔE = 0.00`，严禁 GAN 感知损失与扩散重绘）；HDR 管线齐平（目标色域映射 `#821` + `Mask Stack` + `v0.14` 色彩/光学算子 + 统一 HDR Clarity/Dehaze）；择优落地经 200% 对比胜出的处理版本 6 候选白盒算子（`2048 px` 代理流式 Fast LLF / 3D 双边网格、Haze-Lines 场景线性解耦去雾等）；多品牌相机同场景定量 `ΔE` 校准门禁 |
 | **并行轨道 · Linux 桌面端** | 测试版已随 `v0.19.0` 首发 | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：核心与桌面功能、「选择主体」「选择物体」、AppImage 打包、第三方源码包与发布手册均已合入 `development`；实体显卡上的窗口、AMD/Intel 显卡、双显卡电脑与真实相机尚未实测，与其他桌面端的功能差距见 [用户手册](../guides/user-manual.zh-CN.md) |
@@ -39,7 +39,7 @@ flowchart LR
 
 ---
 
-## 2. 已交付基线回顾（`v0.11` – `v0.19.0`）
+## 2. 已交付基线回顾（`v0.11` – `v0.19.1`）
 
 以下早期路线图核心能力均已交付并合入 `development`（详见 [CHANGELOG.md](../../CHANGELOG.md) 与 `docs/releases/`）：
 
@@ -61,6 +61,7 @@ flowchart LR
   - 五个平台的「选择主体」与「选择物体」、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`），详见 [v0.19.0.md](../releases/v0.19/v0.19.0.md)；
   - `lutools` / CLI / MCP 自动曝光与白平衡（`auto_adjust`）与无头暗房后端；
   - `RawLabLinux/` 桌面端与 AppImage 打包（以测试版首次公开发布）。
+- **`v0.19.1` 已发布**：只含修复，画面效果与编辑格式和 `v0.19.0` 相同，详见 [v0.19.1.md](../releases/v0.19/v0.19.1.md)。
 
 ---
 
@@ -89,12 +90,14 @@ flowchart LR
     - 结合 [inspection_overlay.h](../../lutools/src/domain/geometry/inspection_overlay.h) 已有的 `SKETCH_LUMINANCE`（Mode 1）与 `SKIN_HUE_AMPLIFICATION`（Mode 4），保留 8-bit 点算子 C ABI 新增第 6 种**等高线曝光观察层（`SOLARIZE_TONE_CURVE` 点算子）**，并将**空间黑白高反差微纹理观察模式**实现在 **`f32` 浮点视口显示着色器（8-bit 量化之前）**，杜绝在量化后 `RGBA8` 缓冲上放大 `1/255` 步阶造成伪断层，导出自动忽略。
   - **单目 `16-bit` 深度感知（仿射视差“一图三用”底座）**：全平台基础包采用 **`Depth Anything V2 Small`（`Apache-2.0`，静态尺寸 `bilinear` 导出，严禁打包 `CC-BY-NC-4.0` 的 `Base / Large / Giant`）**；桌面高精度扩展包改用 **`Depth Anything 3`（`DA3MONO-LARGE` / `DA3METRIC-LARGE` / `DA3-BASE`，`Apache-2.0`）**（**明确排除权重受 *Apple ML Research Model License* 非商用限制的 `Apple Depth Pro`，以及 `CC-BY-NC` 的 `MoGe` / `UniDepthV2`**）。单次推理经 `Oklab` 三通道导向滤波边界对齐后缓存 `1536–2048 px` `R16_UNORM` 归一化仿射视差图 $\tilde{d} \in [0, 1]$，直接驱动全格式 `Mask Stack v2` **`Depth Range`** 蒙版，并为后续物理散景与地平线阻尼去雾复用。
   - **未裁切正向源图坐标锚定与无 AI 设备复现契约**：所有 AI 提示点/框、`478` 人脸关键点、压缩 `R8` 光栅掩码、`Oklab` 导向系数场与 `R16` 视差图统一锚定在**镜头校正后、裁切/旋转/透视前的未裁切正向源图 `[0, 1]²` 坐标系**（`edit-json.md#geometry-in-recipe-v2`），Edit JSON（`schema v28+`）与 `RFB1` TLV 直接保存成品光栅掩码（见 [edit-json.md](../../lutools/docs/edit-json.md) 的 `Raster Masks`），提示坐标、语义类别与模型版本只供再次编辑，人脸关键点、导向系数场与视差图落地本地缓存，渲染阶段通过逆几何矩阵 $\mathcal{G}_{\text{geo}}^{-1}$ 采样——事后扩裁切、旋转或改透视均可 `120 fps` 零重推理且无缺边黑洞，无 AI 运行环境的设备亦可一致出图。
-- **`v0.20.0` 基础滑杆贴近 Lightroom（处理版本 5）**：
+- **`v0.20.0` 基础滑杆贴近 Lightroom 与 DNG 亮度校正（处理版本 5，范围于 2026-12-29 确定）**：
   - **范围与顺序**：对比度 → 阴影与高光 → 去雾 → 自然饱和度与纹理，前四组进入 `v0.20.0`；JPG/TIFF 的曝光与白平衡、清晰度排在其后，不是本版承诺。默认 RAW 曲线、HDR 滑杆与局部蒙版滑杆不变。
-  - **旧照片不变**：处理版本 1–4 的公式与像素不动，已存编辑不自动升级。四组全部完成并经 200% 对比确认之前，新照片的默认版本仍是 4，最后用一次单独的改动切换。
+  - **DNG 自带的亮度校正**：很多无人机、手机和便携相机的 DNG 把镜头暗角与四角偏色的校正写在文件里（`OpcodeList2`/`OpcodeList3` 的 `GainMap`），版本 1–4 不读取它，四角因此偏暗、偏色。处理版本 5 在去马赛克之后、相机矩阵之前应用它，SDR、相机 HDR、预览与导出一致。文件里的校正损坏或不受支持时，整份不用。畸变校正会改变构图，另行立项。
+  - **旧照片不变**：处理版本 1–4 的公式与像素不动，已存编辑不自动升级。四组滑杆与 DNG 亮度校正全部完成并经 200% 对比确认之前，新照片的默认版本仍是 4，最后用一次单独的改动切换。
   - **接通范围**：五个平台与 CLI/MCP、处理版本 4 的前端能力判断、预设与复制粘贴、`auto_adjust`、`.xmp` 预设导入，以及 14 个大师配方在处理版本 5 下的对比检查。
   - **版本规则**：处理版本 5 随 `v0.20.0` 发布后冻结，此后改变 SDR 画面的算法一律进入处理版本 6；HDR 使用自己的版本号。去雾先以贴近 Lightroom 为准，第 4 节的物理去雾只有对比明显更好时才进入处理版本 6。
-  - **依据**：只用合成图的实测数据与公开资料，不反编译 Adobe 程序，Lightroom 的导出结果不入库。
+  - **依据**：只用自己测得的数据与公开资料，不反编译 Adobe 程序，Lightroom 的导出结果不入库。
+  - **收口**：四组滑杆与 DNG 亮度校正定稿后不再增加新内容，只修会丢失编辑、崩溃、打不开或导不出的问题。
 - **光照蒙版（预研完成，尚未立项）**：
   - **做法**：拖动一个虚拟光源，由单张照片估计的表面朝向、深度与人像蒙版算出受光权重，再用普通局部调整提亮或压暗。预研选定微软 `DAViD`（`MIT`），一个模型同时输出三者；M3 Max 上转为 Core ML 后每次识别约 `0.10 s`，权重约 `690 MB`。非人物主体没有许可合适的模型（`MoGe-2` 权重为非商用）。
   - **两道关，通过后才排期**：
