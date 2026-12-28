@@ -317,7 +317,7 @@ int main() {
     }
 
     std::cout << "PASS: " << shaders.size() << " D3D11 entry points compile cold within their DXBC size and "
-              << "compile-time ceilings; reflected constants match host layouts (4624B, "
+              << "compile-time ceilings; reflected constants match host layouts (4640B, "
               << sizeof(SpatialGpuParams) << "B, " << sizeof(FilterParams) << "B)\n";
     std::cout << "Shader compilation/reflection does not establish hardware GPU execution\n";
     return 0;

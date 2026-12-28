@@ -1829,7 +1829,7 @@
           }
         },
         "input_profile": {
-          "description": "WP4 scene-linear DCP camera input calibration (processing version 4 SDR RAW only). Absent or null uses embedded LibRaw matrix.",
+          "description": "WP4 scene-linear DCP camera input calibration (processing version >= 4 SDR RAW only). Absent or null uses embedded LibRaw matrix.",
           "oneOf": [
             {
               "type": "null"
@@ -2058,7 +2058,7 @@
       ]
     },
     "raw_detail": {
-      "description": "Processing version 4 RAW detail (capture sharpening). Absent means on; only processing version 4 RAW recipes may carry it.",
+      "description": "Processing version >= 4 RAW detail (capture sharpening). Absent means on; only processing version >= 4 RAW recipes may carry it.",
       "enum": [
         "on",
         "off"

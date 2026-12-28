@@ -33,13 +33,13 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `2` | Implicit `1` | + `edits.geometry` | Enables geometry ([Geometry in Recipe v2](#geometry-in-recipe-v2)) |
 | `3` | Implicit `1` | Same as `2` | Normalized upright-first geometry coordinates |
 | `4` | Implicit `1` | + `input.type` (`raw`\|`raster`), + `tone`, `detail`, `hsl`, `effects`, `denoise`, `lens_correction` | Adds full SDR toolset, `look.strength` `[0, 2]`, `output.size`, raster display-referred inputs |
-| `5` | `1..3` | + `processing` (`rawlab`/`1..3`/`standard`) | Multi-version processing selection ([v5 Processing Identity](#v5-processing-identity)) |
-| `7` | `1..3` | + `x3f_mode` | X3F RAW only (`input.type == "raw"` and X3F input); `"normal-v1"` \| `"legacy"` |
-| `17` | `1..3` | Same root as `7` + `edits.color`, `edits.color_grading` | Adds `color` (`vibrance`, `calibration`, `point_color`, `selective_color`, `bw`), `color_grading` v1, `tone` v2, `tone.curve` (`FreeY` endpoints), `detail.sharpen_v2`/`defringe`, `effects` (`clarity`, `dehaze`, `texture`, `grain_tone_curve`, `grain_format_preset`), `output.output_sharpening`, `raster` `relative` WB |
-| `18` | `1..3` | Same as `17` | Relaxes tone & channel curve endpoints to `Free` (both `x` and `y` free) |
-| `20` | `1..3` | Same as `18` | Adds `edits.effects.halation` and `edits.effects.bloom` |
-| `21` | `1..3` | + `edits.optical_diffusion`, `edits.film_emulsion` | Analog optical diffusion & film emulsion model (`output_mode == print`) |
-| `22` | `1..3` | + `edits.local_masks`, `edits.spot_heal` | Layered radial/linear/brush local masks and spot heal strokes |
+| `5` | `1..5` | + `processing` (`rawlab`/`1..5`/`standard`) | Multi-version processing selection ([v5 Processing Identity](#v5-processing-identity)) |
+| `7` | `1..5` | + `x3f_mode` | X3F RAW only (`input.type == "raw"` and X3F input); `"normal-v1"` \| `"legacy"` |
+| `17` | `1..5` | Same root as `7` + `edits.color`, `edits.color_grading` | Adds `color` (`vibrance`, `calibration`, `point_color`, `selective_color`, `bw`), `color_grading` v1, `tone` v2, `tone.curve` (`FreeY` endpoints), `detail.sharpen_v2`/`defringe`, `effects` (`clarity`, `dehaze`, `texture`, `grain_tone_curve`, `grain_format_preset`), `output.output_sharpening`, `raster` `relative` WB |
+| `18` | `1..5` | Same as `17` | Relaxes tone & channel curve endpoints to `Free` (both `x` and `y` free) |
+| `20` | `1..5` | Same as `18` | Adds `edits.effects.halation` and `edits.effects.bloom` |
+| `21` | `1..5` | + `edits.optical_diffusion`, `edits.film_emulsion` | Analog optical diffusion & film emulsion model (`output_mode == print`) |
+| `22` | `1..5` | + `edits.local_masks`, `edits.spot_heal` | Layered radial/linear/brush local masks and spot heal strokes |
 | `23` | `1..5` | + `raw_detail` (`"on"`\|`"off"`) | Enables `processing.version = 4` (`FrontEndV4`, dual demosaic, capture sharpening, OkLCh gamut compression); also accepts `5` (`BasicV5`) |
 | `24` | `1..5` | Same root as `23` | Adds `output.format: "tiff"\|"tif"`, `output.tiff_compression: "deflate"\|"zip"\|"lzw"`, `output.color_space: "srgb"\|"display_p3"\|"adobe_rgb"\|"prophoto_rgb"` |
 | `25` | `1..5` | + `edits.input_profile` | Scene-linear DCP / DNG embedded camera profile calibration (`raw` v4+, non-`normal-v1`) |

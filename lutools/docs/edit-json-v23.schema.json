@@ -1934,7 +1934,7 @@
       ]
     },
     "raw_detail": {
-      "description": "Processing version 4 RAW detail (capture sharpening). Absent means on; only processing version 4 RAW recipes may carry it.",
+      "description": "Processing version >= 4 RAW detail (capture sharpening). Absent means on; only processing version >= 4 RAW recipes may carry it.",
       "enum": [
         "on",
         "off"
