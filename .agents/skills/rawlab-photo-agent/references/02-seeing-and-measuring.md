@@ -21,7 +21,7 @@ Your own eyes adapt too. After looking at a strongly colored version, a neutral 
 ## 2. Reading a scene
 
 - **Direction and hardness of light.** Crisp shadow edges mean sun: contrast is allowed. Soft or no shadows mean overcast or shade: keep it soft; forcing contrast draws halos along hills and roofs.
-- **Air.** Distance is lighter, bluer, softer and less saturated than the foreground. Keep that order. `dehaze` and saturation that make far hills as dark and rich as near trees flatten the picture. Remove a gray veil from the near part with `blacks` and `contrast`, and leave some in the far part.
+- **Air.** Distance is lighter, bluer, softer and less saturated than the foreground. Keep that order. `dehaze` and saturation that make far hills as dark and rich as near trees flatten the picture. Clear a milky view with `dehaze` 30 to 50 plus `contrast`, and stop while the far part is still lighter than the near part.
 - **Warm near, cool far.** In sun, lit surfaces are slightly warm and shadows slightly blue. That is real. Do not neutralize shadows on snow to gray.
 - **Where the eye should land.** The subject needs the best separation, by brightness before color. If the correction made the background louder than the subject, step back.
 

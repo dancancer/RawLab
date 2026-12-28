@@ -11,8 +11,10 @@ import argparse
 import json
 import math
 import os
+import struct
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -101,7 +103,12 @@ def sheet(images: list[Image.Image], labels: list[str], path: Path, width: int =
     d = ImageDraw.Draw(out)
     for i, (im, label) in enumerate(zip(images, labels)):
         x, y = (i % cols) * (w + 8), (i // cols) * (h + 26)
-        d.text((x + 6, y + 4), label, fill="white", font_size=17)
+        size = 17
+        while size > 10 and d.textlength(label, font_size=size) > w - 12:
+            size -= 1
+        while d.textlength(label, font_size=size) > w - 12:
+            label = label[:-2]
+        d.text((x + 6, y + 4), label, fill="white", font_size=size)
         out.paste(im.resize((w, h), Image.LANCZOS), (x, y + 26))
     out.save(path, quality=90)
 
@@ -153,6 +160,26 @@ def parse_box(raw: str) -> tuple[float, float, float, float]:
     return x0, y0, x1, y1
 
 
+def taken_at(path: str) -> str | None:
+    """Camera clock time from TIFF-based RAW files (ARW, NEF, DNG, PEF, CR2 ...); None for other containers."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8)
+            order = {b"II": "<", b"MM": ">"}[head[:2]]
+
+            def entries(offset):
+                fh.seek(offset)
+                count = struct.unpack(order + "H", fh.read(2))[0]
+                raw = fh.read(12 * count)
+                return {struct.unpack_from(order + "H", raw, 12 * i)[0]: struct.unpack_from(order + "I", raw, 12 * i + 8)[0] for i in range(count)}
+
+            exif = entries(entries(struct.unpack(order + "I", head[4:])[0])[0x8769])
+            fh.seek(exif[0x9003])
+            return time.strftime("%Y-%m-%d %H:%M", time.strptime(fh.read(19).decode("ascii"), "%Y:%m:%d %H:%M:%S"))
+    except (OSError, KeyError, ValueError, struct.error):
+        return None
+
+
 def cmd_start(a) -> dict:
     s = Session(a.work, a.cli)
     cap = probe_cli_capabilities(s.cli)
@@ -179,7 +206,7 @@ def cmd_start(a) -> dict:
     im.save(s.dir / "start.jpg", quality=92)
     s.save()
     return {"look_at": str(s.dir / "start.jpg"), "as_shot": s.data["as_shot"], "scene_ev100": ev100,
-            "capture": cap_i, "size": im.size, "stats": stats(im)}
+            "taken_at": taken_at(s.data["input"]), "capture": cap_i, "size": im.size, "stats": stats(im)}
 
 
 def cmd_sheet(a) -> dict:
