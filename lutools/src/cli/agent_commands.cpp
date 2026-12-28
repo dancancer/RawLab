@@ -463,8 +463,7 @@ bool tryConsumeStringOption(int argc, char* argv[], int& i, const std::string& a
         takeStr("--request", opts.requestFile) || takeStr("--recipe", opts.recipeFile) ||
         takeStr("--input", opts.inputFile) || takeStr("--info", opts.infoFile) ||
         takeStr("--auto-adjust", opts.autoAdjustFile) || takeStr("--scene", opts.autoAdjustScene) ||
-        takeStr("--preview", opts.previewFile) || takeStr("--lens-database", opts.lensDatabase) ||
-        takeStr("--ai-model-dir", opts.aiModelDir) || takeStr("--ai-cache-dir", opts.aiCacheDir)) {
+        takeStr("--preview", opts.previewFile) || takeStr("--lens-database", opts.lensDatabase)) {
         return true;
     }
     if (arg == "--source-note" && !opts.seenSourceNote && i + 1 < argc && argv[i + 1][0] != '-') {
@@ -518,6 +517,16 @@ int parseAgentArgs(int argc, char* argv[], AgentCommandOptions& opts) {
             }
             opts.seenAiStrength = true;
             opts.aiStrength = parsed;
+        } else if ((arg == "--ai-model-dir" || arg == "--ai-cache-dir") && i + 1 < argc) {
+            std::string& dst = (arg == "--ai-model-dir") ? opts.aiModelDir : opts.aiCacheDir;
+            const std::string val = argv[++i];
+            if (!dst.empty()) {
+                return failCommand(opts, "invalid_argument", "Duplicate argument: " + arg, 2);
+            }
+            if (val.empty() || val[0] == '-') {
+                return failCommand(opts, "invalid_argument", arg + " value must not be empty", 2);
+            }
+            dst = val;
         } else if (arg == "--long-edge" && !opts.seenEdge && i + 1 < argc) {
             const std::string value = argv[++i];
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), opts.previewEdge);
