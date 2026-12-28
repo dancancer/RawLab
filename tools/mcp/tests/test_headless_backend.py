@@ -189,6 +189,52 @@ class HeadlessBackendTests(unittest.TestCase):
                     self.assertEqual(result.final_ui_state[WB + "temperature_kelvin"], target)
                     self.assertEqual(result.final_ui_state[WB + "mode"], "temperature" if raw else "relative")
 
+    def test_large_warm_shift_deltas_boundary_and_two_steps_headless(self):
+        # 5200 -> 9000、8800、恰好差 2000（7200）、+1800、+300、-300 在无窗口后端全部落到准确色温。
+        for raw, start, key in ((True, 5200.0, "temperature_kelvin"), (False, 6500.0, "relative_temperature")):
+            cases = [
+                (9000.0, 9000.0),
+                (8800.0, 8800.0),
+                (start + 2000.0, start + 2000.0),
+                (1800.0, start + 1800.0),
+                (300.0, start + 300.0),
+                (-300.0, start - 300.0),
+            ]
+            for requested, expected in cases:
+                with self.subTest(raw=raw, requested=requested):
+                    fake = FakeCli(raw=raw)
+                    _, result, recipe = self.session(
+                        fake,
+                        {"action": "render_preview", "adjustments_override": {"changes": {WB + "temperature_kelvin": requested}}},
+                        {"action": "apply_edits", "changes": {WB + "temperature_kelvin": requested}},
+                    )
+                    self.assertTrue(result.ok, result.error_message)
+                    previewed = next(r for c, r in fake.recipes if c == "preview")
+                    self.assertAlmostEqual(previewed["edits"]["white_balance"][key], expected, places=4)
+                    self.assertAlmostEqual(recipe["edits"]["white_balance"][key], expected, places=4)
+                    self.assertAlmostEqual(result.final_ui_state[WB + "temperature_kelvin"], expected, places=4)
+
+        # 连续两步（先 5200 -> 9000，触发收敛后再 +300 -> 9300），以及后端直接收目标值 9000（diff 模式）。
+        fake = FakeCli(raw=True, scopes=[
+            {"highlight_clip_pct": 0.0, "oversat_pct": 0.0},
+            {"highlight_clip_pct": 5.0, "oversat_pct": 0.0},
+            {"highlight_clip_pct": 0.0, "oversat_pct": 0.0},
+        ])
+        _, result, recipe = self.session(
+            fake,
+            {"action": "apply_edits", "changes": {WB + "temperature_kelvin": 9000.0}},
+            {"action": "apply_edits", "changes": {WB + "temperature_kelvin": 300.0}},
+        )
+        self.assertTrue(result.ok, result.error_message)
+        self.assertEqual(result.convergence_steps_executed, 1)
+        self.assertAlmostEqual(recipe["edits"]["white_balance"]["temperature_kelvin"], 9300.0, places=4)
+        self.assertAlmostEqual(result.final_ui_state[WB + "temperature_kelvin"], 9300.0, places=4)
+
+        with patch.object(HeadlessTakeoverBackend, "_run", lambda b, c, a: FakeCli(raw=True)(b, c, a)):
+            backend = HeadlessTakeoverBackend("/cli", "/photos/a.ARW")
+            backend.apply_edits(mode="diff", changes={WB + "temperature_kelvin": 9000.0})
+            self.assertAlmostEqual(backend.recipe()["edits"]["white_balance"]["temperature_kelvin"], 9000.0, places=4)
+
     def test_unsupported_suggestions_are_dropped_and_reported(self):
         model, result, recipe = self.session(
             FakeCli(), {"action": "render_preview", "adjustments_override": {"changes": {"light.shadows": 5}, "mask_stack": [{"id": "m"}]}},

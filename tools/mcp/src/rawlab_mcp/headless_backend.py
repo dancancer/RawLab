@@ -21,6 +21,7 @@ from .darkroom_agent import (
     DarkroomSessionResult,
     VlmClient,
     load_agent_spec_v25,
+    resolve_diff_numeric_target,
     sanitize_and_clamp_changes,
 )
 from .errors import AdapterError
@@ -226,9 +227,13 @@ class HeadlessTakeoverBackend:
         current = self._ui_state(self._recipe["edits"])
         targets = changes
         if mode == "diff":
-            # 编排器已把“目标色温”换成增量；这里再按 diff 解析会把 +3800K 又当成目标 3800K，所以直接相加。
-            targets = {field: current[field] + value if isinstance(value, (int, float)) and not isinstance(value, bool) else value
-                       for field, value in changes.items()}
+            # 与各桌面窗口共用同一套目标/增量判定：>=2000K 的正差值已按目标色温发来，其余按增量相加。
+            targets = {
+                field: resolve_diff_numeric_target(field, current[field], value)
+                if isinstance(value, (int, float)) and not isinstance(value, bool)
+                else value
+                for field, value in changes.items()
+            }
             mode = "absolute"
         _, state, clamped = sanitize_and_clamp_changes(changes=targets, mode=mode, current_ui_state=current)
         edits = copy.deepcopy(self._recipe["edits"])
