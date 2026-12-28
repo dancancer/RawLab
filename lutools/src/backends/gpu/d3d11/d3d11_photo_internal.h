@@ -97,8 +97,9 @@ struct alignas(16) Parameters {
     uint32_t band[4];
     uint32_t basicV3[4];
     float basicTone[4];
+    float contrastV5[4];
 };
-static_assert(sizeof(Parameters) == 4624);
+static_assert(sizeof(Parameters) == 4640);
 static_assert(offsetof(Parameters, hslHue) == 224);
 static_assert(offsetof(Parameters, colorGrading) == 336);
 static_assert(offsetof(Parameters, curveRanges) == 384);
@@ -383,7 +384,7 @@ struct D3D11PhotoRenderer::Impl {
         uint32_t w, uint32_t h, const RenderParams& params);
     void runLocalMasksBanded(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params);
     void runLocalMaskBandedGroup(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
-        const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, const LocalMaskGpuPackResult& fullPack,
+        const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, bool basicV5, const LocalMaskGpuPackResult& fullPack,
         uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd);
     void runGeometryResident(Buffer& srcBuf, Buffer& dstBuf, D3DGeometryGpuParams gp);
 

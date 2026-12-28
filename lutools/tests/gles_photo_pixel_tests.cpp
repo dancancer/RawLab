@@ -3123,6 +3123,86 @@ void testPreLookBandedT2GlesParity() {
     rawlabtest::glesVmConfig() = savedCfg;
 }
 
+void testBasicV5ContrastGlesParity() {
+    const auto input = makeColorfulTestImage(24, 16);
+    sony2fuji::GlesPhotoRenderer renderer;
+
+    auto makeParams = [](sony2fuji::ProcessingVersion pv, float contrast) {
+        sony2fuji::RenderParams rp;
+        rp.processingVersion = pv;
+        rp.basicV3 = sony2fuji::usesBasicV3Controls(pv);
+        rp.displayInput = true;
+        rp.contrast = contrast;
+        return rp;
+    };
+
+    sony2fuji::ImageData outV4Zero, outV5Zero;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                  makeParams(sony2fuji::ProcessingVersion::FrontEndV4, 1.0f), 24, 16, 1, outV4Zero) &&
+              renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                  makeParams(sony2fuji::ProcessingVersion::BasicV5, 1.0f), 24, 16, 1, outV5Zero) &&
+              maxPixelDiff(outV4Zero, outV5Zero) == 0.0,
+              "GLES v4 and v5 are identical when contrast == 0 (1.0)");
+
+    for (float contrast : {1.5f, 0.5f}) {
+        sony2fuji::ImageData outV4, outV5;
+        checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                      makeParams(sony2fuji::ProcessingVersion::FrontEndV4, contrast), 24, 16, 1, outV4) &&
+                  renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                      makeParams(sony2fuji::ProcessingVersion::BasicV5, contrast), 24, 16, 1, outV5),
+                  "GLES v4/v5 contrast render succeeds");
+        sony2fuji::ImageData cpuV5 = input;
+        for (auto& px : cpuV5.pixels) {
+            px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+            px.r = sony2fuji::basicContrastV5(px.r, contrast - 1.0f);
+            px.g = sony2fuji::basicContrastV5(px.g, contrast - 1.0f);
+            px.b = sony2fuji::basicContrastV5(px.b, contrast - 1.0f);
+        }
+        const double diffV5 = maxPixelDiff(outV5, cpuV5);
+        const double diffV4V5 = maxPixelDiff(outV4, outV5);
+        checkPass(diffV5 <= 1e-4, "GLES BasicV5 contrast matches CPU <= 1e-4 maxDiff=" + std::to_string(diffV5));
+        checkPass(diffV4V5 > 1e-3, "GLES BasicV5 contrast differs from FrontEndV4 diff=" + std::to_string(diffV4V5));
+    }
+
+    // Local masks v5 contrast parity on GLES vs CPU.
+    sony2fuji::LocalMaskStackOptions masks;
+    sony2fuji::LocalMaskLayer layer;
+    layer.id = "v5_contrast_mask";
+    layer.enabled = true;
+    layer.amount = 100.0f;
+    sony2fuji::MaskComponent comp;
+    comp.id = "g";
+    comp.kind = sony2fuji::MaskComponentKind::LinearGradient;
+    comp.linear = {{0.0f, 0.0f}, {1.0f, 1.0f}, 80.0f};
+    layer.components = {comp};
+    layer.adjustments.contrast = 0.6f;
+    masks.layers = {layer};
+
+    auto lmParamsV4 = makeParams(sony2fuji::ProcessingVersion::FrontEndV4, 1.0f);
+    lmParamsV4.displayInput = false;
+    lmParamsV4.localMasks = masks;
+    auto lmParamsV5 = makeParams(sony2fuji::ProcessingVersion::BasicV5, 1.0f);
+    lmParamsV5.displayInput = false;
+    lmParamsV5.localMasks = masks;
+
+    sony2fuji::ImageData lmGlesV4, lmGlesV5;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, lmParamsV4, 24, 16, 2, lmGlesV4) &&
+              renderer.render(input, sony2fuji::ColorSpace::sRGB, lmParamsV5, 24, 16, 2, lmGlesV5),
+              "GLES v4/v5 local masks contrast render succeeds");
+    sony2fuji::ImageData lmCpuV5 = input;
+    sony2fuji::applyLocalMasks(lmCpuV5, masks, true, true);
+    for (auto& px : lmCpuV5.pixels) {
+        const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+        px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+    }
+    const double lmDiff = maxPixelDiff(lmGlesV5, lmCpuV5);
+    const double lmV4V5Diff = maxPixelDiff(lmGlesV4, lmGlesV5);
+    checkPass(lmDiff <= 2e-4, "GLES BasicV5 local masks contrast matches CPU <= 2e-4 maxDiff=" + std::to_string(lmDiff));
+    checkPass(lmV4V5Diff > 1e-3, "GLES BasicV5 local masks contrast differs from FrontEndV4 diff=" + std::to_string(lmV4V5Diff));
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -3153,6 +3233,15 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (argc > 1 && std::string(argv[1]) == "--only-basic-v5") {
+        testBasicV5ContrastGlesParity();
+        if (rawlab::test::failureCount() != 0) {
+            std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
+            return 1;
+        }
+        return 0;
+    }
+
     testPixelAndTextureContract();
     testShaderBranchesPixelParity();
     testResizeStagesEffectsAndMultiBand();
@@ -3168,6 +3257,7 @@ int main(int argc, char** argv) {
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
     testFrontEndV4SceneGamutCompression();
+    testBasicV5ContrastGlesParity();
     testFrontEndV4AppendixUnboundedClamps();
     testWideGamutExportGlesParity();
     testConsolidatedEvaluateAndWideGamutLutResizeParity();

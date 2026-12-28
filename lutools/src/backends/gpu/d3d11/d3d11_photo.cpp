@@ -130,6 +130,17 @@ bool openSharedPhotoSurface(
     return true;
 }
 
+void fillD3D11ContrastV5(const RenderParams& params, float out[4]) noexcept {
+    const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
+    const auto cv5 = isBasicV5
+        ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
+        : BasicContrastV5Params{};
+    out[0] = isBasicV5 ? 1.0f : 0.0f;
+    out[1] = cv5.exponent;
+    out[2] = cv5.pivotScale;
+    out[3] = 0.0f;
+}
+
 }
 
 void D3D11PhotoRenderer::Impl::prepareShaderParams(
@@ -222,6 +233,7 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     p.basicTone[1] = btActive ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
     p.basicTone[2] = roiRect[0];
     p.basicTone[3] = roiRect[1];
+    fillD3D11ContrastV5(params, p.contrastV5);
 
     setup.csParams = colorScienceGpuParameters(params);
     context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);

@@ -143,6 +143,18 @@ struct BasicToneV3Prepared {
 };
 
 float basicContrastV3(float value, float amount);
+// v5 contrast parameters precomputed once on CPU and shared by CPU LUT and all GPU backends.
+// Slope 0.58 and fixed pivot p = 0.54 were fitted against Lightroom Classic across three
+// synthetic charts and six contrast levels on both TIFF and RAW so matching slider values
+// yield matching midtone pivot and contrast strength while keeping 0, p, and 1 invariant.
+struct BasicContrastV5Params {
+    bool active = false;
+    float exponent = 1.0f;
+    float pivotScale = 1.0f; // c = (p / (1 - p))^(e - 1), p = 0.54
+};
+BasicContrastV5Params basicContrastV5Params(float amount) noexcept;
+float basicContrastV5WithParams(float value, const BasicContrastV5Params& params) noexcept;
+float basicContrastV5(float value, float amount);
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options);
 RGB basicVibranceV3(const RGB& pixel, float amount);
 void applyBasicBlackWhiteV3(ImageData& image, const ToneControlsOptions& options);
@@ -183,6 +195,43 @@ struct BasicContrastV3Lut {
         const float low = std::pow(value, exponent);
         const float high = std::pow(1.0f - value, exponent);
         return low / (low + high);
+    }
+};
+
+struct BasicContrastV5Lut {
+    static constexpr int kTableSize = 4096;
+    static constexpr float kMin = 1.0f / 256.0f;
+    static constexpr float kMax = 255.0f / 256.0f;
+    static constexpr float kSpan = kMax - kMin;
+    static constexpr float kScale = static_cast<float>(kTableSize) / kSpan;
+
+    bool active = false;
+    BasicContrastV5Params params{};
+    std::array<float, kTableSize + 1> table{};
+
+    explicit BasicContrastV5Lut(float amount) {
+        params = basicContrastV5Params(amount);
+        if (!params.active) return;
+        active = true;
+        const double expD = static_cast<double>(params.exponent);
+        const double cD = static_cast<double>(params.pivotScale);
+        for (int i = 0; i <= kTableSize; ++i) {
+            const double v = static_cast<double>(kMin) + (static_cast<double>(i) / kTableSize) * kSpan;
+            const double low = std::pow(v, expD);
+            const double high = cD * std::pow(1.0 - v, expD);
+            table[i] = static_cast<float>(low / (low + high));
+        }
+    }
+
+    inline float apply(float value) const noexcept {
+        if (!active || value <= 0.0f || value >= 1.0f) return value;
+        if (value >= kMin && value <= kMax) {
+            const float scaled = (value - kMin) * kScale;
+            const int idx = std::min(kTableSize - 1, static_cast<int>(scaled));
+            const float frac = scaled - static_cast<float>(idx);
+            return table[idx] + (table[idx + 1] - table[idx]) * frac;
+        }
+        return basicContrastV5WithParams(value, params);
     }
 };
 

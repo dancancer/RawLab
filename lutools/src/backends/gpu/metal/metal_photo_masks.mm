@@ -371,7 +371,8 @@ bool encodeResidentLocalMasks(PhotoRenderState& state) {
     if (!packLocalMasksGpuDescriptor(
             renderParams.localMasks, renderParams.precomputedLocalMaskAnchors,
             static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight),
-            lmRoiRect, lmPack, usesSceneGamutCompression(renderParams.processingVersion), brushPlanPtr)) {
+            lmRoiRect, lmPack, usesSceneGamutCompression(renderParams.processingVersion), brushPlanPtr,
+            usesBasicV5Controls(renderParams.processingVersion))) {
         return state.failWith(GpuFailureKind::Unsupported,
             GpuBackendFault::UnsupportedCapability,
             "Local masks descriptor packing failed for Metal");

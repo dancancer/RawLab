@@ -309,7 +309,8 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
     if (!packLocalMasksGpuDescriptor(
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
-            usesSceneGamutCompression(params.processingVersion), brushPlanPtr)) {
+            usesSceneGamutCompression(params.processingVersion), brushPlanPtr,
+            usesBasicV5Controls(params.processingVersion))) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;

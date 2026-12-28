@@ -79,6 +79,106 @@ static void contrastResponse() {
         "extended working channels are not clipped by contrast");
 }
 
+static void contrastV5ResponseAndLightroomParity() {
+    // 1. Mathematical invariants: monotonicity, endpoints, fixed pivot p = 0.54, a = 0 identity, LUT parity.
+    for (float amount : {-1.f, -.5f, 0.f, .5f, 1.f}) {
+        const BasicContrastV5Lut lut(amount);
+        float previous = -1.f;
+        for (int i = 0; i <= 10000; ++i) {
+            const float x = i / 10000.f;
+            const float y = basicContrastV5(x, amount);
+            const float yLut = lut.apply(x);
+            require(std::isfinite(y) && y >= previous && y >= 0.f && y <= 1.f,
+                "v5 contrast is monotone and bounded");
+            require(std::abs(y - yLut) < 1e-5f, "v5 contrast LUT matches scalar formula");
+            if (amount == 0.f) {
+                require(y == x && yLut == x, "v5 contrast a = 0 is exact identity");
+            }
+            previous = y;
+        }
+        require(basicContrastV5(0.f, amount) == 0.f && basicContrastV5(1.f, amount) == 1.f,
+            "v5 contrast preserves endpoints 0 and 1");
+        require(std::abs(basicContrastV5(0.54f, amount) - 0.54f) < 1e-6f &&
+                std::abs(lut.apply(0.54f) - 0.54f) < 1e-5f,
+            "v5 contrast keeps pivot p = 0.54 fixed");
+    }
+    require(basicContrastV5(-.2f, 1.f) == -.2f && basicContrastV5(1.2f, -1.f) == 1.2f,
+        "v5 contrast preserves out-of-range extended channels");
+    const BasicContrastV5Lut lutPos(1.f), lutNeg(-1.f);
+    require(lutPos.apply(-.2f) == -.2f && lutNeg.apply(1.2f) == 1.2f,
+        "v5 contrast LUT preserves out-of-range extended channels");
+
+    // 2. Measured Lightroom Classic 15.5.1 TIFF reference values on synthetic test charts
+    // (02_stepped_blocks and 03_local_context; inputs in [1, 254] from zero-position outputs).
+    // Columns: {baseline_255, lr_minus100, lr_minus50, lr_plus50, lr_plus100}.
+    struct LrSample { float base; float lr[4]; };
+    static constexpr LrSample kChart02[] = {
+        {3.973f,   {13.428f,  7.463f,  1.665f,  0.342f}},
+        {10.105f,  {25.280f, 16.965f,  4.447f,  1.070f}},
+        {17.953f,  {36.428f, 26.467f,  9.187f,  2.556f}},
+        {28.000f,  {49.556f, 38.175f, 17.280f,  6.233f}},
+        {41.996f,  {65.973f, 53.696f, 29.350f, 15.864f}},
+        {57.992f,  {82.346f, 70.319f, 44.268f, 29.817f}},
+        {75.996f,  {98.203f, 87.670f, 62.539f, 48.559f}},
+        {96.001f,  {113.193f, 105.395f, 84.744f, 73.210f}},
+        {119.006f, {127.679f, 123.937f, 112.826f, 106.581f}},
+        {136.008f, {136.854f, 136.503f, 135.368f, 134.728f}},
+        {154.006f, {146.476f, 149.727f, 159.309f, 164.580f}},
+        {172.008f, {157.826f, 164.254f, 181.158f, 190.217f}},
+        {190.007f, {171.412f, 180.275f, 200.925f, 211.726f}},
+        {206.009f, {185.947f, 195.967f, 216.764f, 227.415f}},
+        {220.009f, {201.152f, 210.981f, 229.279f, 238.474f}},
+        {232.009f, {216.591f, 224.942f, 239.000f, 245.953f}},
+        {242.009f, {231.627f, 237.439f, 246.388f, 250.748f}},
+        {250.011f, {245.430f, 248.068f, 251.824f, 253.636f}},
+    };
+    static constexpr LrSample kChart03[] = {
+        {47.973f,  {71.899f,  59.949f,  34.911f,  21.447f}},
+        {128.004f, {129.018f, 128.596f, 127.235f, 126.468f}},
+        {208.009f, {186.741f, 197.519f, 219.104f, 230.139f}},
+    };
+    static constexpr float kLevels[4] = {-1.0f, -0.5f, 0.5f, 1.0f};
+    static constexpr double kMaxMae[4] = {3.5, 2.0, 2.0, 3.5};
+    static constexpr double kMaxErr[4] = {8.0, 5.0, 5.0, 8.0};
+
+    auto evalTable = [&](const LrSample* rows, size_t count, int levelIdx, bool useV5, bool useLut,
+                         double& outMae, double& outMax) {
+        const float a = kLevels[levelIdx];
+        const BasicContrastV5Lut lut(a);
+        double sum = 0.0;
+        double worst = 0.0;
+        for (size_t i = 0; i < count; ++i) {
+            const float x = rows[i].base / 255.0f;
+            const float y = useV5 ? (useLut ? lut.apply(x) : basicContrastV5(x, a)) : basicContrastV3(x, a);
+            const double err = std::abs(static_cast<double>(y) * 255.0 - static_cast<double>(rows[i].lr[levelIdx]));
+            sum += err;
+            worst = std::max(worst, err);
+        }
+        outMae = sum / static_cast<double>(count);
+        outMax = worst;
+    };
+
+    bool v3FailedAnyThreshold = false;
+    for (int li = 0; li < 4; ++li) {
+        for (const auto& chart : {std::pair{kChart02, sizeof(kChart02) / sizeof(kChart02[0])},
+                                  std::pair{kChart03, sizeof(kChart03) / sizeof(kChart03[0])}}) {
+            double maeV5 = 0.0, maxV5 = 0.0, maeLut = 0.0, maxLut = 0.0, maeV3 = 0.0, maxV3 = 0.0;
+            evalTable(chart.first, chart.second, li, true, false, maeV5, maxV5);
+            evalTable(chart.first, chart.second, li, true, true, maeLut, maxLut);
+            evalTable(chart.first, chart.second, li, false, false, maeV3, maxV3);
+            require(maeV5 <= kMaxMae[li] && maxV5 <= kMaxErr[li],
+                "v5 contrast scalar must meet Lightroom parity thresholds on synthetic charts");
+            require(maeLut <= kMaxMae[li] && maxLut <= kMaxErr[li],
+                "v5 contrast LUT must meet Lightroom parity thresholds on synthetic charts");
+            if (maeV3 > kMaxMae[li] || maxV3 > kMaxErr[li]) {
+                v3FailedAnyThreshold = true;
+            }
+        }
+    }
+    require(v3FailedAnyThreshold,
+        "legacy v3 contrast must fail Lightroom parity thresholds so regressions are caught");
+}
+
 static void endpointsAndVibrance() {
     const RGB extended(-.1f, .4f, 1.2f);
     const auto identity = basicBlackWhiteV3(extended, {});
@@ -150,6 +250,7 @@ int main() {
         identityAndHeadroom();
         tonalOrderAndDetail();
         contrastResponse();
+        contrastV5ResponseAndLightroomParity();
         endpointsAndVibrance();
         atmosphereSafety();
         std::cout << "Basic controls v3 identity, scene headroom, tonal order, detail and contrast passed\n";

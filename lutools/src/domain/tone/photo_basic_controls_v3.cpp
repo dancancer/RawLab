@@ -225,6 +225,35 @@ float basicContrastV3(float value, float amount) {
     return low / (low + high);
 }
 
+BasicContrastV5Params basicContrastV5Params(float amount) noexcept {
+    BasicContrastV5Params out{};
+    if (!std::isfinite(amount) || amount == 0.0f) return out;
+    // Fitted to Lightroom Classic across three synthetic charts (TIFF and RAW, 6 levels each):
+    // exponent slope 0.58 matches LR contrast strength (v3's 0.75 was ~25% steeper), and pivot
+    // p = 0.54 tracks LR's slightly above-midpoint inflection while keeping x = p fixed.
+    constexpr double kContrastV5Slope = 0.58;
+    constexpr double kContrastV5Pivot = 0.54;
+    const double a = static_cast<double>(std::clamp(amount, -1.0f, 1.0f));
+    const double e = std::exp2(kContrastV5Slope * a);
+    const double c = std::pow(kContrastV5Pivot / (1.0 - kContrastV5Pivot), e - 1.0);
+    out.active = true;
+    out.exponent = static_cast<float>(e);
+    out.pivotScale = static_cast<float>(c);
+    return out;
+}
+
+float basicContrastV5WithParams(float value, const BasicContrastV5Params& params) noexcept {
+    if (!params.active || value <= 0.0f || value >= 1.0f) return value;
+    const float low = std::pow(value, params.exponent);
+    const float high = params.pivotScale * std::pow(1.0f - value, params.exponent);
+    return low / (low + high);
+}
+
+float basicContrastV5(float value, float amount) {
+    if (amount == 0.0f || value <= 0.0f || value >= 1.0f) return value;
+    return basicContrastV5WithParams(value, basicContrastV5Params(amount));
+}
+
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options) {
     return BasicBlackWhiteV3Prepared(options).apply(pixel);
 }

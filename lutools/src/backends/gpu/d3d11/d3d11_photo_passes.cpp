@@ -460,7 +460,8 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
     if (!packLocalMasksGpuDescriptor(
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
-            usesSceneGamutCompression(params.processingVersion), brushPlanPtr)) {
+            usesSceneGamutCompression(params.processingVersion), brushPlanPtr,
+            usesBasicV5Controls(params.processingVersion))) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -495,7 +496,7 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
 
 void D3D11PhotoRenderer::Impl::runLocalMaskBandedGroup(
     ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
-    const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, const LocalMaskGpuPackResult& fullPack,
+    const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, bool basicV5, const LocalMaskGpuPackResult& fullPack,
     uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd) {
     const bool isSpatial = fullPack.layers[li].hasSpatialOps;
     const size_t rowBytes = static_cast<size_t>(pw) * sizeof(RGB);
@@ -539,7 +540,7 @@ void D3D11PhotoRenderer::Impl::runLocalMaskBandedGroup(
         fillRoiNormalizedRect(bandRoi, bandRoiRect);
         if (!packLocalMasksGpuDescriptor(
                 params.localMasks, anchorsPtr, static_cast<int>(pw), static_cast<int>(bandRows),
-                bandRoiRect, bandPack, unbounded)) {
+                bandRoiRect, bandPack, unbounded, nullptr, basicV5)) {
             throw GpuCapabilityLimitError("Local masks band descriptor packing failed for Direct3D 11");
         }
         localMaskDescHash = 0u;
@@ -573,12 +574,13 @@ void D3D11PhotoRenderer::Impl::runLocalMasksBanded(
     if (pw == 0u || ph == 0u) return;
     ensureLocalMaskShaders();
     const bool unbounded = usesSceneGamutCompression(params.processingVersion);
+    const bool basicV5 = usesBasicV5Controls(params.processingVersion);
     float outerRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, outerRoiRect);
     LocalMaskGpuPackResult fullPack;
     if (!packLocalMasksGpuDescriptor(
             params.localMasks, params.precomputedLocalMaskAnchors,
-            static_cast<int>(pw), static_cast<int>(ph), outerRoiRect, fullPack, unbounded)) {
+            static_cast<int>(pw), static_cast<int>(ph), outerRoiRect, fullPack, unbounded, nullptr, basicV5)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
     }
     LocalMaskPreparedAnchors localAnchors;
@@ -646,7 +648,7 @@ void D3D11PhotoRenderer::Impl::runLocalMasksBanded(
             }
         }
         if (yStart < yEnd) {
-            runLocalMaskBandedGroup(host, pw, ph, params, anchorsPtr, unbounded, fullPack, li, groupEnd, yStart, yEnd);
+            runLocalMaskBandedGroup(host, pw, ph, params, anchorsPtr, unbounded, basicV5, fullPack, li, groupEnd, yStart, yEnd);
         }
         li = groupEnd;
     }

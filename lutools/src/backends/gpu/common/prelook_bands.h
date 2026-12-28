@@ -111,11 +111,12 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
     const uint32_t ph = static_cast<uint32_t>(host.height);
     if (pw == 0u || ph == 0u) return;
     const bool unbounded = usesSceneGamutCompression(params.processingVersion);
+    const bool basicV5 = usesBasicV5Controls(params.processingVersion);
     float outerRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, outerRoiRect);
     LocalMaskGpuPackResult fullPack;
     if (!packLocalMasksGpuDescriptor(params.localMasks, params.precomputedLocalMaskAnchors,
-            static_cast<int>(pw), static_cast<int>(ph), outerRoiRect, fullPack, unbounded)) {
+            static_cast<int>(pw), static_cast<int>(ph), outerRoiRect, fullPack, unbounded, nullptr, basicV5)) {
         throw GpuCapabilityLimitError(std::string("Local masks descriptor packing failed for ") + limits.backendName);
     }
     LocalMaskPreparedAnchors localAnchors;
@@ -194,7 +195,7 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
             float bandRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
             fillRoiNormalizedRect(bandRoi, bandRoiRect);
             if (!packLocalMasksGpuDescriptor(params.localMasks, anchorsPtr, static_cast<int>(pw),
-                    static_cast<int>(bandRows), bandRoiRect, bandPack, unbounded)) {
+                    static_cast<int>(bandRows), bandRoiRect, bandPack, unbounded, nullptr, basicV5)) {
                 throw GpuCapabilityLimitError(
                     std::string("Local masks band descriptor packing failed for ") + limits.backendName);
             }

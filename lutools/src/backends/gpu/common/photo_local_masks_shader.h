@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/effects/photo_local_masks.h"
+#include "domain/tone/photo_basic_controls_v3.h"
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
 #include "backends/gpu/common/photo_tone_curve_shader.h"
 
@@ -52,7 +53,7 @@ struct alignas(16) LocalMaskGpuHeader {
     uint32_t pointsWordOffset = 0u;
     uint32_t totalWords = 0u;
     uint32_t totalPoints = 0u;
-    uint32_t flags = 0u; // bit 0 = anyAutoMask, bit 1 = anySpatialOps, bit 2 = unboundedIntermediates (v4)
+    uint32_t flags = 0u; // bit 0 = anyAutoMask, bit 1 = anySpatialOps, bit 2 = unboundedIntermediates (v4), bit 3 = basicV5
 };
 static_assert(sizeof(LocalMaskGpuHeader) == 64, "LocalMaskGpuHeader layout");
 static_assert(sizeof(LocalMaskGpuHeader) == kLocalMaskGpuHeaderWords * 4u, "LocalMaskGpuHeader words");
@@ -232,7 +233,8 @@ inline bool packLocalMasksGpuDescriptor(
     const float roiRect[4],
     LocalMaskGpuPackResult& out,
     bool unbounded = false,
-    const GpuBrushPrefixFramePlan* brushPlan = nullptr
+    const GpuBrushPrefixFramePlan* brushPlan = nullptr,
+    bool basicV5 = false
 ) {
     out = LocalMaskGpuPackResult{};
     if (workW <= 0 || workH <= 0 || !options.valid() || !options.active()) {
@@ -298,8 +300,14 @@ inline bool packLocalMasksGpuDescriptor(
         gl.adjustments[19] = sharpenSigma;
         const float denoiseSr = 0.04f + 0.14f * std::clamp(adj.denoise, 0.0f, 1.0f);
         gl.adjustments[20] = 0.5f / (denoiseSr * denoiseSr);
-        gl.adjustments[21] = adj.temperature;
-        gl.adjustments[22] = adj.tint;
+        if (basicV5) {
+            const auto cv5 = basicContrastV5Params(adj.contrast);
+            gl.adjustments[21] = cv5.exponent;
+            gl.adjustments[22] = cv5.pivotScale;
+        } else {
+            gl.adjustments[21] = adj.temperature;
+            gl.adjustments[22] = adj.tint;
+        }
         gl.adjustments[23] = static_cast<float>(dehazeRadius);
 
         if (adj.toneCurve.mode == ToneCurveMode::Custom) {
@@ -499,7 +507,8 @@ inline bool packLocalMasksGpuDescriptor(
         }
     }
     hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
-    hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) | (unbounded ? 4u : 0u);
+    hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) |
+        (unbounded ? 4u : 0u) | (basicV5 ? 8u : 0u);
 
     out.totalPoints = hdr.totalPoints;
     out.words.reserve(hdr.totalWords);
@@ -696,6 +705,11 @@ LM_FN float lmEvalLayerCurveScalar(uint layerBase, uint curveCount, float v LM_C
     }
     return outY;
 }
+LM_FN float lmContrastV5Scalar(float value, float exponent, float pivotScale) {
+    if (exponent == 1.0 || value <= 0.0 || value >= 1.0) return value;
+    float low = pow(value, exponent);
+    return low / (low + pivotScale * pow(1.0 - value, exponent));
+}
 LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     float highlights = LM_DESC_F(layerBase + 5u);
     float shadows = LM_DESC_F(layerBase + 6u);
@@ -710,11 +724,13 @@ LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     s = lmClamp01_v3(s);
     s = lmApplyBlackWhite(s, blackPoint, whitePoint);
     if (contrast != 0.0) {
-        float cf = 1.0 + contrast * 0.6;
-        s = lmClamp01_v3(LM_V3C(
-            (s.x - 0.5) * cf + 0.5,
-            (s.y - 0.5) * cf + 0.5,
-            (s.z - 0.5) * cf + 0.5));
+        if ((LM_DESC_U(15u) & 8u) != 0u) {
+            float e = LM_DESC_F(layerBase + 21u), c = LM_DESC_F(layerBase + 22u);
+            s = LM_V3C(lmContrastV5Scalar(s.x, e, c), lmContrastV5Scalar(s.y, e, c), lmContrastV5Scalar(s.z, e, c));
+        } else {
+            float cf = 1.0 + contrast * 0.6;
+            s = lmClamp01_v3(LM_V3C((s.x - 0.5) * cf + 0.5, (s.y - 0.5) * cf + 0.5, (s.z - 0.5) * cf + 0.5));
+        }
     }
     if (curveCount > 0u) {
         s = LM_V3C(

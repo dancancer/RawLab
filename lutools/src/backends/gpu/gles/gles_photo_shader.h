@@ -72,6 +72,7 @@ uniform vec4 hslHue[2];
 uniform vec4 hslSaturation[2];
 uniform vec4 hslLightness[2];
 uniform int basicV3;
+uniform vec3 contrastV5;
 uniform int basicToneActive;
 uniform uvec2 basicFieldSize;
 uniform vec4 basicTone;
@@ -361,7 +362,9 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     pixel.r = customToneCurve(pixel.r, int(curveCounts.y), 32);
     pixel.g = customToneCurve(pixel.g, int(curveCounts.z), 64);
     pixel.b = customToneCurve(pixel.b, int(curveCounts.w), 96);
-    if (basicV3 != 0 && tone.x != 1.0) {
+    if (contrastV5.x != 0.0 && tone.x != 1.0) {
+        pixel = vec3(tcBasicContrastV5(pixel.r, contrastV5.y, contrastV5.z), tcBasicContrastV5(pixel.g, contrastV5.y, contrastV5.z), tcBasicContrastV5(pixel.b, contrastV5.y, contrastV5.z));
+    } else if (basicV3 != 0 && tone.x != 1.0) {
         pixel = vec3(tcBasicContrastV3(pixel.r, tone.x - 1.0), tcBasicContrastV3(pixel.g, tone.x - 1.0), tcBasicContrastV3(pixel.b, tone.x - 1.0));
     }
     if ((basicV3 == 0 && tone.x != 1.0) || tone.y != 1.0) {

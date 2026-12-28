@@ -67,6 +67,12 @@ float tcBasicContrastV3(float value, float amount) {
     float high = pow(1.0 - value, exponent);
     return low / (low + high);
 }
+float tcBasicContrastV5(float value, float exponent, float pivotScale) {
+    if (exponent == 1.0 || value <= 0.0 || value >= 1.0) return value;
+    float low = pow(value, exponent);
+    float high = pivotScale * pow(1.0 - value, exponent);
+    return low / (low + high);
+}
 TC_RGB tcBasicBlackWhiteV3(TC_RGB pixel, float blackPoint, float whitePoint) {
     if (blackPoint == 0.0 && whitePoint == 0.0) return pixel;
     TC_RGB result = pixel;

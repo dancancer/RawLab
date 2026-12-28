@@ -192,6 +192,7 @@ PreparedPostLook::PreparedPostLook(
     bool isBasicV3,
     bool applyHslAndGrading
 ) : basicV3(isBasicV3),
+    basicV5(usesBasicV5Controls(params.processingVersion)),
     unbounded(usesSceneGamutCompression(params.processingVersion)),
     useCurve(params.toneCurve != 0.0f),
     curveApplyToLuminosity(params.curveApplyToLuminosity),
@@ -204,7 +205,11 @@ PreparedPostLook::PreparedPostLook(
     bw(params.bw),
     toneControls(toneCtrls),
     bwV3(isBasicV3 ? toneCtrls : ToneControlsOptions{}),
-    contrastLut((isBasicV3 && (params.needsToneAdjustments() || params.parametricCurve.active() ||
+    contrastLut((isBasicV3 && !usesBasicV5Controls(params.processingVersion) && (params.needsToneAdjustments() || params.parametricCurve.active() ||
+        params.customCurve.active() || params.toneCurve != 0.0f ||
+        std::any_of(channels.begin(), channels.end(), [](const auto& c) { return c.active(); })))
+        ? (contrast - 1.0f) : 0.0f),
+    contrastV5Lut((usesBasicV5Controls(params.processingVersion) && (params.needsToneAdjustments() || params.parametricCurve.active() ||
         params.customCurve.active() || params.toneCurve != 0.0f ||
         std::any_of(channels.begin(), channels.end(), [](const auto& c) { return c.active(); })))
         ? (contrast - 1.0f) : 0.0f),
@@ -261,9 +266,10 @@ void PreparedPostLook::applyChunk(RGB* block, size_t count) const noexcept {
         const bool doHs = highlights != 0.0f || shadows != 0.0f;
         const bool doLumCurve = masterActive && curveApplyToLuminosity;
         const bool doRgbCurve = masterActive && !curveApplyToLuminosity;
-        const bool doContrastV3 = basicV3 && contrastLut.active;
+        const bool doContrastV3 = basicV3 && !basicV5 && contrastLut.active;
+        const bool doContrastV5 = basicV5 && contrastV5Lut.active;
         const bool doCs = (!basicV3 && contrast != 1.0f) || saturation != 1.0f;
-        if (doHs || doLumCurve || doRgbCurve || channelsActive || doContrastV3) {
+        if (doHs || doLumCurve || doRgbCurve || channelsActive || doContrastV3 || doContrastV5) {
             for (size_t i = 0; i < count; ++i) {
                 RGB pixel = block[i];
                 if (doHs) {
@@ -285,7 +291,11 @@ void PreparedPostLook::applyChunk(RGB* block, size_t count) const noexcept {
                     if (channelLuts[1].active) pixel.g = channelLuts[1].apply(pixel.g);
                     if (channelLuts[2].active) pixel.b = channelLuts[2].apply(pixel.b);
                 }
-                if (doContrastV3) {
+                if (doContrastV5) {
+                    pixel.r = contrastV5Lut.apply(pixel.r);
+                    pixel.g = contrastV5Lut.apply(pixel.g);
+                    pixel.b = contrastV5Lut.apply(pixel.b);
+                } else if (doContrastV3) {
                     pixel.r = contrastLut.apply(pixel.r);
                     pixel.g = contrastLut.apply(pixel.g);
                     pixel.b = contrastLut.apply(pixel.b);

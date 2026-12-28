@@ -853,6 +853,69 @@ int main() {
             sony2fuji_session_set_tone_controls(target, &v3Tone);
             sony2fuji_session_set_processing_version(target, SONY2FUJI_PROCESSING_LEGACY);
         }
+        {
+            auto renderBytes = [](sony2fuji_session* s, sony2fuji_processing_version pv, const sony2fuji_request& req) {
+                checkPass(sony2fuji_session_set_processing_version(s, pv) == SONY2FUJI_STATUS_OK,
+                    "set processing version for v4/v5 contrast test");
+                sony2fuji_buffer buf{};
+                checkPass(sony2fuji_process(s, &req, &buf) == SONY2FUJI_STATUS_OK, "render succeeds");
+                std::vector<unsigned char> out(buf.size_bytes);
+                std::memcpy(out.data(), buf.data, buf.size_bytes);
+                sony2fuji_release_buffer(&buf);
+                return out;
+            };
+            auto cReq = baseRequest(ramp, 17, 13);
+            cReq.intent = SONY2FUJI_INTENT_FINAL;
+            cReq.target_width = 17;
+            cReq.target_height = 13;
+            cReq.contrast = 1.0f;
+            const auto v4Zero = renderBytes(session, SONY2FUJI_PROCESSING_FRONTEND_V4, cReq);
+            const auto v5Zero = renderBytes(session, SONY2FUJI_PROCESSING_BASIC_V5, cReq);
+            checkPass(v4Zero == v5Zero, "v4 and v5 are pixel-identical when contrast == 0 (1.0)");
+
+            for (float contrastVal : {1.5f, 0.5f}) {
+                cReq.contrast = contrastVal;
+                const auto v3Out = renderBytes(session, SONY2FUJI_PROCESSING_BASIC_V3, cReq);
+                const auto v4Out = renderBytes(session, SONY2FUJI_PROCESSING_FRONTEND_V4, cReq);
+                const auto v5Out = renderBytes(session, SONY2FUJI_PROCESSING_BASIC_V5, cReq);
+                checkPass(v4Out != v5Out, "v4 and v5 differ when contrast != 0");
+                // Display buffer input bypasses scene gamut compression, so v3 and v4 contrast must match bit-for-bit
+                // and agree with basicContrastV3, while v5 agrees with basicContrastV5.
+                auto dispReq = cReq;
+                dispReq.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+                dispReq.input_is_linear = 0;
+                const auto v3Disp = renderBytes(session, SONY2FUJI_PROCESSING_BASIC_V3, dispReq);
+                const auto v4Disp = renderBytes(session, SONY2FUJI_PROCESSING_FRONTEND_V4, dispReq);
+                const auto v5Disp = renderBytes(session, SONY2FUJI_PROCESSING_BASIC_V5, dispReq);
+                bool v3MatchesRef = v3Disp.size() == ramp.size();
+                bool v5MatchesRef = v5Disp.size() == ramp.size();
+                for (size_t i = 0; i < ramp.size() && v3MatchesRef && v5MatchesRef; ++i) {
+                    const float x = ramp[i] / 255.0f;
+                    const int expV3 = static_cast<int>(std::lround(sony2fuji::basicContrastV3(x, contrastVal - 1.0f) * 255.0f));
+                    const int expV5 = static_cast<int>(std::lround(sony2fuji::basicContrastV5(x, contrastVal - 1.0f) * 255.0f));
+                    v3MatchesRef &= std::abs(static_cast<int>(v3Disp[i]) - expV3) <= 1;
+                    v5MatchesRef &= std::abs(static_cast<int>(v5Disp[i]) - expV5) <= 1;
+                }
+                checkPass(v3Disp == v4Disp && v3MatchesRef && v5MatchesRef && v4Disp != v5Disp,
+                    "v3 and v4 keep legacy contrast while v5 uses the new contrast curve");
+                (void)v3Out;
+
+                for (auto* target : {session, forced}) {
+                    checkPass(sony2fuji_session_set_processing_version(target, SONY2FUJI_PROCESSING_BASIC_V5) == SONY2FUJI_STATUS_OK,
+                        "BasicV5 session version sets");
+                }
+                for (bool preview : {true, false}) {
+                    cReq.intent = preview ? SONY2FUJI_INTENT_PREVIEW : SONY2FUJI_INTENT_FINAL;
+                    cReq.target_width = preview ? 11 : 17;
+                    cReq.target_height = preview ? 9 : 13;
+                    compareForcedCase(session, forced, cReq,
+                        std::string("BasicV5 contrast GPU vs CPU ") + (preview ? "PREVIEW" : "FINAL"));
+                }
+            }
+            for (auto* target : {session, forced}) {
+                sony2fuji_session_set_processing_version(target, SONY2FUJI_PROCESSING_LEGACY);
+            }
+        }
         std::filesystem::remove(srgbLutPath);
     }
     std::filesystem::remove(hslLutPath);

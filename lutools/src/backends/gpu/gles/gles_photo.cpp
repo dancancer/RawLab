@@ -387,6 +387,11 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
         context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
     }
     glUniform1i(context.uniform("basicV3"), params.basicV3 ? 1 : 0);
+    const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
+    const auto cv5 = isBasicV5
+        ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
+        : BasicContrastV5Params{};
+    glUniform3f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale);
     glUniform1i(context.uniform("basicToneActive"), setup.bt ? 1 : 0);
     glUniform2ui(context.uniform("basicFieldSize"), setup.gpuFieldW, setup.gpuFieldH);
     glUniform4f(context.uniform("basicTone"),

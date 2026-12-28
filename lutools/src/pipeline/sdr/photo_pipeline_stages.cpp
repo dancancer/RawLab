@@ -452,7 +452,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                     params.localMasks,
                     guide ? SubRectMap{} : pass.roiMap,
                     anchors,
-                    usesSceneGamutCompression(params.processingVersion));
+                    usesSceneGamutCompression(params.processingVersion),
+                    usesBasicV5Controls(params.processingVersion));
             }
         }
         if (guide && !guideNeedsLook) return RenderStatus::Ok;

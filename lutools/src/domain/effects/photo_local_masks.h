@@ -328,13 +328,14 @@ bool projectMaskPointSourceToOutput(
     MaskPoint& outOutputNorm
 );
 
-void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false);
+void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false);
 void applyLocalMasks(
     ImageData& image,
     const LocalMaskStackOptions& options,
     const SubRectMap& roiMap,
     const LocalMaskPreparedAnchors* precomputedAnchors,
-    bool unbounded = false
+    bool unbounded = false,
+    bool basicV5 = false
 );
 
 bool evaluateLocalMaskOverlayWeights(

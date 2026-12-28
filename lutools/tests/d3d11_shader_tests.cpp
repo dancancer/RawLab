@@ -126,9 +126,9 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
     D3D11_SHADER_BUFFER_DESC description{};
     auto* buffer = reflectCbuffer(code, "RawLab photo shader:main", "Params", reflection, description);
     if (!buffer) return false;
-    if (description.Size != 4624) {
+    if (description.Size != 4640) {
         std::cerr << "FAIL: RawLab photo shader:main cbuffer Params is " << description.Size
-                  << " B, host struct is 4624 B\n";
+                  << " B, host struct is 4640 B\n";
         return false;
     }
     const char* hsl[] = {"hslHue", "hslSaturation", "hslLightness"};
@@ -141,7 +141,7 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
         variableAt(buffer, "parametricAmps", 4512, 16) && variableAt(buffer, "parametricSplits", 4528, 16) &&
         variableAt(buffer, "colorGradingGlobal", 4544, 16) && variableAt(buffer, "colorGradingMix", 4560, 16) &&
         variableAt(buffer, "band", 4576, 16) && variableAt(buffer, "basicV3", 4592, 16) &&
-        variableAt(buffer, "basicTone", 4608, 16);
+        variableAt(buffer, "basicTone", 4608, 16) && variableAt(buffer, "contrastV5", 4624, 16);
 }
 }
 

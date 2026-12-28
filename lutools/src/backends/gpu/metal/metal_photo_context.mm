@@ -674,6 +674,13 @@ PhotoParams makeParams(
     params.sceneGamutCompress = usesSceneGamutCompression(renderParams.processingVersion) ? 1u : 0u;
     params.targetGamut = static_cast<uint32_t>(targetGamutFromExportColorSpace(renderParams.exportColorSpace));
     params.convertSrgbDisplayToTarget = 0u;
+    const bool isBasicV5 = usesBasicV5Controls(renderParams.processingVersion);
+    const auto cv5 = isBasicV5
+        ? basicContrastV5Params(std::clamp(renderParams.contrast, 0.0f, 2.0f) - 1.0f)
+        : BasicContrastV5Params{};
+    params.basicV5 = isBasicV5 ? 1u : 0u;
+    params.contrastV5Exponent = cv5.exponent;
+    params.contrastV5PivotScale = cv5.pivotScale;
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(renderParams.roiMap, roiRect);
     params.roiOffsetX = roiRect[0];

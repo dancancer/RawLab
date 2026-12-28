@@ -48,6 +48,7 @@ struct PreparedPostLook {
     bool selectiveColorActive = false;
     bool gradingActive = false;
     bool basicV3 = false;
+    bool basicV5 = false;
     bool unbounded = false;
     bool useCurve = false;
     bool masterActive = false;
@@ -68,6 +69,7 @@ struct PreparedPostLook {
     ToneControlsOptions toneControls{};
     BasicBlackWhiteV3Prepared bwV3;
     BasicContrastV3Lut contrastLut;
+    BasicContrastV5Lut contrastV5Lut;
     ToneCurveParametricLut paramLut;
     ToneCurveLut customLut;
     std::array<ToneCurveLut, 3> channelLuts{};
