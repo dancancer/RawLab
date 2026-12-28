@@ -3,7 +3,9 @@
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/sony2fuji.h"
+#include "base/hdr_sdr_bridge.h"
 #include "codecs/raster/image_header_probe.h"
+#include "codecs/raw/white_balance.h"
 #include "domain/color/lut_compatibility.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/tone/photo_tone_curve.h"
@@ -23,6 +25,35 @@
 #include <new>
 
 namespace sony2fuji {
+
+void computeEffectiveWbAndExposure(
+    const RenderParams& local,
+    bool displayInput,
+    RGB& wb,
+    float& exposure
+) {
+    exposure = std::pow(2.0f, local.exposureEV) * local.brightness;
+    wb = RGB(1.0f, 1.0f, 1.0f);
+    if (local.wbMode == RenderWhiteBalanceMode::Relative) {
+        wb = hdrRelativeWhiteBalance(local.temperature, local.tint);
+    } else if (local.wbMode != RenderWhiteBalanceMode::Temperature || displayInput) {
+        const auto reference = whiteBalanceForTempTint(6500.0f, 0.0f);
+        const auto selected = whiteBalanceForTempTint(local.temperature, local.tint);
+        wb = RGB(
+            reference.r / std::max(selected.r, 1e-4f),
+            reference.g / std::max(selected.g, 1e-4f),
+            reference.b / std::max(selected.b, 1e-4f)
+        );
+        wb.r /= wb.g;
+        wb.b /= wb.g;
+        wb.g = 1.0f;
+    }
+    if ((local.inputType == RenderInputType::Buffer || displayInput) &&
+        local.wbMode == RenderWhiteBalanceMode::Custom) {
+        wb.r *= local.wbMul[0] / local.wbMul[1];
+        wb.b *= local.wbMul[2] / local.wbMul[1];
+    }
+}
 
 RenderStatus Pipeline::validateLook(const char* path, LookFormat* format, uint32_t* formatVersion) {
     if (format) *format = LookFormat::Unknown;
@@ -145,6 +176,7 @@ RenderStatus Pipeline::sampleToneCurveV2(
 
 void Pipeline::releaseWorkspaces() noexcept {
     if (fieldCaches_) {
+        fieldCaches_->basicToneFieldCache = {};
         fieldCaches_->localMaskCache.reset();
     }
     // 仅有当前单个会话时才顺带清空进程级缓存；照片仍由其他会话打开时，
@@ -379,6 +411,7 @@ uint64_t Pipeline::computeGuideAppearanceKey(
 
 void Pipeline::syncSourceIdentityKey(uint64_t key) {
     if (fieldCaches_ && fieldCaches_->lastSourceIdentityKey != key) {
+        fieldCaches_->basicToneFieldCache = {};
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         if (viewportCache_) {
@@ -393,6 +426,7 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
 
 void Pipeline::syncPhotoIdentityKey(uint64_t photoKey) {
     if (fieldCaches_ && fieldCaches_->lastPhotoIdentityKey != photoKey) {
+        fieldCaches_->basicToneFieldCache = {};
         // lastPhotoIdentityKey 不受 invalidateRawDerivedCaches() 归零影响，因此可可靠识别跨照片切换。
         if (fieldCaches_->lastPhotoIdentityKey != 0ULL) {
             clearLocalMaskBrushPrefixCache();

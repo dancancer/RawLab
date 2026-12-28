@@ -122,6 +122,42 @@ struct GuideXSpan {
 };
 
 template <typename LumFn>
+float sampleGuideCellLogLumaLegacy(
+    const RGB* pixels, int imgW, int imgH, LumFn&& pixelLuminance,
+    int gx, int gy, double sx, double sy, double invArea
+) noexcept {
+    const double left = gx * sx, right = (gx + 1) * sx, top = gy * sy, bottom = (gy + 1) * sy;
+    const int iy0 = int(top), iy1 = std::min(imgH, int(std::ceil(bottom)));
+    const int ix0 = int(left), ix1 = std::min(imgW, int(std::ceil(right)));
+    double sum = 0;
+    for (int iy = iy0; iy < iy1; ++iy) {
+        const double wy = std::min(bottom, double(iy + 1)) - std::max(top, double(iy));
+        const RGB* row = pixels + size_t(iy) * imgW;
+        if (ix1 - ix0 >= 3) {
+            const double wxLeft = std::min(right, double(ix0 + 1)) - std::max(left, double(ix0));
+            const float lLeft = pixelLuminance(row[ix0]);
+            sum += (wxLeft * wy) * std::log2(std::max(std::isfinite(lLeft) ? lLeft : 0.f, 1e-7f) / .1845f);
+            double mid = 0;
+            for (int ix = ix0 + 1; ix < ix1 - 1; ++ix) {
+                const float light = pixelLuminance(row[ix]);
+                mid += std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+            }
+            sum += wy * mid;
+            const double wxRight = std::min(right, double(ix1)) - std::max(left, double(ix1 - 1));
+            const float lRight = pixelLuminance(row[ix1 - 1]);
+            sum += (wxRight * wy) * std::log2(std::max(std::isfinite(lRight) ? lRight : 0.f, 1e-7f) / .1845f);
+        } else {
+            for (int ix = ix0; ix < ix1; ++ix) {
+                const double weight = (std::min(right, double(ix + 1)) - std::max(left, double(ix))) * wy;
+                const float light = pixelLuminance(row[ix]);
+                sum += weight * std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+            }
+        }
+    }
+    return static_cast<float>(sum * invArea);
+}
+
+template <typename LumFn>
 std::vector<float> buildBasicToneGuideGrid(
     const RGB* pixels, int imgW, int imgH, int width, int height,
     bool unrollLuma, LumFn&& pixelLuminance
@@ -202,8 +238,22 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH
     const double scale = std::min(1., 768. / std::max(sourceWidth, sourceHeight));
     const int width = std::max(1, std::min(imgW, int(std::lround(sourceWidth * scale))));
     const int height = std::max(1, std::min(imgH, int(std::lround(sourceHeight * scale))));
-    std::vector<float> guide = buildBasicToneGuideGrid(
-        pixels, imgW, imgH, width, height, unrollLuma, std::forward<LumFn>(pixelLuminance));
+    std::vector<float> guide;
+    if (varianceEps <= 0.5f && !unrollLuma) {
+        const double sx = double(imgW) / width, sy = double(imgH) / height;
+        const double invArea = 1.0 / (sx * sy);
+        guide.resize(size_t(width) * height);
+        parallelPixelRanges(guide.size(), [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                const int x = int(i % width), y = int(i / width);
+                guide[i] = sampleGuideCellLogLumaLegacy(
+                    pixels, imgW, imgH, pixelLuminance, x, y, sx, sy, invArea);
+            }
+        });
+    } else {
+        guide = buildBasicToneGuideGrid(
+            pixels, imgW, imgH, width, height, unrollLuma, std::forward<LumFn>(pixelLuminance));
+    }
 
     const int radius = std::max(1, int(std::lround(std::max(width, height) * .025)));
     const auto mean = boxMean(guide, width, height, radius);
@@ -381,6 +431,14 @@ BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgH
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
+    if (varianceEps <= 0.5f && !unrollLuma) {
+        return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [&](const RGB& raw) {
+            const float r = (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r;
+            const float g = (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g;
+            const float b = (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b;
+            return g + .2126f * (r - g) + .0722f * (b - g);
+        }, sourceWidth, sourceHeight, varianceEps, false);
+    }
     const float lr = static_cast<float>(
         0.2126 * double(toSrgb[0][0]) * double(exposureWB.r) +
         0.7152 * double(toSrgb[1][0]) * double(exposureWB.g) +

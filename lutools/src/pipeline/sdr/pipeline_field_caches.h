@@ -50,6 +50,7 @@ struct PipelineFieldCaches {
 
     BasicToneFieldCacheEntry basicToneFieldCache{};
     uint64_t basicToneFieldBuildCount = 0;
+    uint64_t basicToneFieldFullLoadCount = 0;
     LocalMaskPreparedCache localMaskCache{};
     uint64_t lastSourceIdentityKey = 0;
     uint64_t lastPhotoIdentityKey = 0;
@@ -101,6 +102,45 @@ struct PipelineFieldCaches {
 
 inline void setProcessingErrorIfEmpty(PipelineFieldCaches& caches, const std::string& detail) {
     if (caches.processingErrorDetail.empty() && !detail.empty()) caches.processingErrorDetail = detail;
+}
+
+void computeEffectiveWbAndExposure(
+    const RenderParams& local,
+    bool displayInput,
+    RGB& wb,
+    float& exposure
+);
+
+inline std::shared_ptr<const BasicToneV3Field> resolveBasicToneFieldDerivedExposure(
+    PipelineFieldCaches::BasicToneFieldCacheEntry& entry,
+    float scalarExposure
+) {
+    const auto& baseField = entry.baseField;
+    if (!baseField || std::abs(scalarExposure - 1.0f) <= 1e-7f) return baseField;
+    const float log2Exposure = std::log2(std::max(scalarExposure, 1e-7f));
+    if (std::abs(log2Exposure) <= 1e-7f) return baseField;
+    uint32_t exposureBits = 0;
+    std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
+    if (entry.hasDerivedExposure && entry.derivedField && entry.derivedExposureBits == exposureBits) {
+        return entry.derivedField;
+    }
+    auto derived = std::make_shared<BasicToneV3Field>();
+    derived->width = baseField->width;
+    derived->height = baseField->height;
+    derived->slope = baseField->slope;
+    derived->guideQuantiles = baseField->guideQuantiles.shifted(log2Exposure);
+    const size_t count = baseField->intercept.size();
+    derived->intercept.resize(count);
+    const float* baseIntercept = baseField->intercept.data();
+    const float* baseSlope = baseField->slope.data();
+    float* dstIntercept = derived->intercept.data();
+    for (size_t i = 0; i < count; ++i) {
+        dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
+    }
+    entry.hasDerivedExposure = true;
+    entry.derivedExposureBits = exposureBits;
+    entry.derivedField = derived;
+    return derived;
 }
 
 namespace detail_source_identity {

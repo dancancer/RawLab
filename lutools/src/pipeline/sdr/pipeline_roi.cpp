@@ -18,67 +18,44 @@
 #include <cstring>
 
 namespace sony2fuji {
+namespace {
 
-bool PipelineViewportCache::acquireViewportRawResize(
-    const PageAlignedRgbBuffer& rawCache,
-    int targetWidth,
-    int targetHeight,
-    PipelineRuntimeState* runtime
+LocalMaskPreparedCacheKey makeRoiLocalMaskCacheKey(
+    uint64_t sourceIdentityKey,
+    uint64_t guideAppearanceKey,
+    const RenderParams& local,
+    const BasicToneV3& basicTone,
+    int gW,
+    int gH
 ) {
-    const uint64_t curRawRev = runtime ? runtime->rawRevision : 0;
-    if (curRawRev == 0 || viewportRawSourceRev != curRawRev ||
-        viewportRawCache.width != targetWidth || viewportRawCache.height != targetHeight ||
-        viewportRawCache.empty()) {
-        const ImageData resized = resizeBilinear(
-            rawCache.data(),
-            rawCache.width,
-            rawCache.height,
-            static_cast<uint32_t>(targetWidth),
-            static_cast<uint32_t>(targetHeight));
-        if (!viewportRawCache.assignCopy(resized)) {
-            return false;
+    auto hashPod = [](uint64_t& h, const void* ptr, size_t bytes) {
+        const auto* p = static_cast<const uint8_t*>(ptr);
+        for (size_t i = 0; i < bytes; ++i) {
+            h ^= p[i];
+            h *= 1099511628211ULL;
         }
-        ++viewportResizeBuilds;
-        viewportRawSourceRev = curRawRev;
-        viewportRawRevision = runtime ? ++runtime->gpuRevision : 0;
-    }
-    return true;
+    };
+    LocalMaskPreparedCacheKey k{};
+    k.sourceIdentityKey = sourceIdentityKey;
+    k.targetKind = LocalMaskCacheTargetKind::RoiGuide;
+    k.workingWidth = gW;
+    k.workingHeight = gH;
+    k.appearanceKey = guideAppearanceKey;
+    k.spotHealHash = fnvHashSpotHeal(local.spotHeal);
+    k.localMasksHash = hashLocalMaskStack(local.localMasks);
+    uint64_t ch = 14695981039346656037ULL;
+    hashPod(ch, &local.calibration, sizeof(local.calibration));
+    k.calibHash = ch;
+    uint64_t bh = 14695981039346656037ULL;
+    hashPod(bh, &basicTone, sizeof(basicTone));
+    k.basicToneHash = bh;
+    uint64_t dh = 14695981039346656037ULL;
+    hashPod(dh, &local.defringe, sizeof(local.defringe));
+    k.defringeHash = dh;
+    k.analogDiffusionHash = computeAnalogDiffusionCacheKey(local.analog, local.exifFocal35mm);
+    return k;
 }
 
-void Pipeline::clearViewportRawCache() noexcept {
-    viewportCache_->clearViewportRawCache();
-}
-
-void Pipeline::setInteractivePreview(bool enabled) noexcept {
-    viewportCache_->interactivePreview = enabled;
-}
-
-void Pipeline::setViewportPreview(bool enabled) noexcept {
-    viewportCache_->viewportPreview = enabled;
-}
-
-RenderStatus Pipeline::setViewportRoi(const ViewportRoiConfig& roi) noexcept {
-    if (!roi.enabled) {
-        viewportCache_->viewportRoi = {};
-        return RenderStatus::Ok;
-    }
-    if (!std::isfinite(roi.normX0) || !std::isfinite(roi.normY0) ||
-        !std::isfinite(roi.normX1) || !std::isfinite(roi.normY1) ||
-        roi.normX0 < 0.0 || roi.normY0 < 0.0 ||
-        roi.normX1 > 1.0 || roi.normY1 > 1.0 ||
-        roi.normX0 >= roi.normX1 || roi.normY0 >= roi.normY1) {
-        return RenderStatus::InvalidArgument;
-    }
-    viewportCache_->viewportRoi = roi;
-    return RenderStatus::Ok;
-}
-
-Pipeline::ViewportRoiResult Pipeline::viewportRoiResult() const noexcept {
-    return viewportCache_->viewportRoiResult;
-}
-
-uint64_t Pipeline::viewportResizeBuilds() const noexcept {
-    return viewportCache_->viewportResizeBuilds;
 }
 
 RenderStatus Pipeline::processPreviewRoi(
@@ -262,6 +239,7 @@ RenderStatus Pipeline::processPreviewRoi(
     const bool rawIsLinear = isLinear;
 
     auto basicField = std::make_shared<BasicToneV3Field>();
+    std::shared_ptr<const BasicToneV3Field> cachedBasicField;
     auto localMaskAnchors = std::make_shared<LocalMaskPreparedAnchors>();
     auto dehazeState = std::make_shared<DehazeAnalysis>();
     auto clarityField = std::make_shared<ClarityField>();
@@ -332,43 +310,24 @@ RenderStatus Pipeline::processPreviewRoi(
         resolveSpotHealSources(ImageData{}, state_->spotHeal, SubRectMap{}, *resolvedSpotHeal);
     }
 
-    auto hashPod = [](uint64_t& h, const void* ptr, size_t bytes) {
-        const auto* p = static_cast<const uint8_t*>(ptr);
-        for (size_t i = 0; i < bytes; ++i) {
-            h ^= p[i];
-            h *= 1099511628211ULL;
-        }
-    };
     auto makeLocalMaskCacheKey = [&](int gW, int gH) -> LocalMaskPreparedCacheKey {
-        LocalMaskPreparedCacheKey k{};
-        k.sourceIdentityKey = sourceIdentityKey;
-        k.targetKind = LocalMaskCacheTargetKind::RoiGuide;
-        k.workingWidth = gW;
-        k.workingHeight = gH;
-        k.appearanceKey = guideAppearanceKey;
-        k.spotHealHash = fnvHashSpotHeal(local.spotHeal);
-        k.localMasksHash = hashLocalMaskStack(local.localMasks);
-        uint64_t ch = 14695981039346656037ULL;
-        hashPod(ch, &local.calibration, sizeof(local.calibration));
-        k.calibHash = ch;
-        uint64_t bh = 14695981039346656037ULL;
-        hashPod(bh, &basicTone, sizeof(basicTone));
-        k.basicToneHash = bh;
-        uint64_t dh = 14695981039346656037ULL;
-        hashPod(dh, &local.defringe, sizeof(local.defringe));
-        k.defringeHash = dh;
-        k.analogDiffusionHash = computeAnalogDiffusionCacheKey(local.analog, local.exifFocal35mm);
-        return k;
+        return makeRoiLocalMaskCacheKey(
+            sourceIdentityKey, guideAppearanceKey, local, basicTone, gW, gH);
     };
 
     if (needGuides) {
-        const bool exactV5BasicField = basicToneActive && usesBasicV5Controls(local.processingVersion) && !spotHealActive;
+        const bool exactV5BasicField = basicToneActive &&
+            usesBasicV5Controls(local.processingVersion) && !spotHealActive;
         if (exactV5BasicField) {
-            status = buildFullResBasicToneFieldForRoi(local, rawColorSpace, fullDisplayImage, wb, exposure, displayInput, canvasW, canvasH, *basicField);
+            status = buildFullResBasicToneFieldForRoi(
+                sourceIdentityKey, local, rawColorSpace, fullDisplayImage,
+                wb, exposure, displayInput, canvasW, canvasH, cachedBasicField);
             if (status != RenderStatus::Ok) return status;
+            roiPass.basicField = cachedBasicField.get();
         }
-        const bool otherGuidesNeeded = (basicToneActive && !exactV5BasicField) || state_->atmosphere.dehaze != 0.0f ||
-            state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() || spotHealHasAuto;
+        const bool otherGuidesNeeded = (basicToneActive && !exactV5BasicField) ||
+            state_->atmosphere.dehaze != 0.0f || state_->atmosphere.clarity != 0.0f ||
+            state_->filmOptics.active() || spotHealHasAuto;
         bool localMaskGuideHit = false;
         if (localMasksNeedGuide && !otherGuidesNeeded) {
             const int longest = std::max(canvasW, canvasH);
@@ -426,7 +385,7 @@ RenderStatus Pipeline::processPreviewRoi(
             RenderParams guideParams = local;
             CpuStagePass guidePass = roiPass;
             guidePass.kind = CpuStagePass::Kind::RoiGuide;
-            guidePass.basicField = exactV5BasicField ? basicField.get() : nullptr;
+            guidePass.basicField = exactV5BasicField ? cachedBasicField.get() : nullptr;
             guidePass.basicFieldOut = exactV5BasicField ? nullptr : basicField.get();
             guidePass.resolvedSpotHealOut = spotHealActive ? resolvedSpotHeal.get() : nullptr;
             guidePass.localMaskAnchorsOut = localMasksNeedGuide ? localMaskAnchors.get() : nullptr;
@@ -857,7 +816,11 @@ RenderStatus Pipeline::processPreviewRoi(
         RenderParams gpuLocal = local;
         gpuLocal.preserveSourceResolution = true;
         gpuLocal.roiMap = roiMap;
-        if (basicToneActive) gpuLocal.basicToneField = basicField;
+        if (basicToneActive) {
+            gpuLocal.basicToneField = cachedBasicField
+                ? cachedBasicField
+                : std::static_pointer_cast<const BasicToneV3Field>(basicField);
+        }
         if (state_->atmosphere.dehaze != 0.0f) gpuLocal.precomputedDehaze = dehazeState;
         if (state_->atmosphere.clarity != 0.0f) gpuLocal.precomputedClarity = clarityField;
         if (state_->filmOptics.active()) gpuLocal.precomputedFilmOptics = opticsField;

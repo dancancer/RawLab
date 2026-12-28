@@ -434,45 +434,153 @@ RenderStatus Pipeline::finishOutput(
     return written;
 }
 
+std::string Pipeline::buildFullResBasicToneFieldCacheKey(
+    uint64_t sourceIdentityKey, const RenderParams& local, const PipelineEditState& editState,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& wb, float exposure,
+    const CameraCalibrationOptions& cal, bool fieldAfterCal,
+    int canvasW, int canvasH, float varianceEps, bool unrollLuma,
+    bool& outScaleable, RGB& outBuildWb, float& outScalarExposure
+) const {
+    const float wbScale = (wb.g > 0.0f && std::isfinite(wb.g)) ? wb.g : 1.0f;
+    const RGB unitWB(wb.r / wbScale, wb.g / wbScale, wb.b / wbScale);
+    const float scalarExposure = exposure * wbScale;
+    const bool scaleable = !unrollLuma && !fieldAfterCal &&
+        std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+    outScaleable = scaleable;
+    outScalarExposure = scalarExposure;
+    outBuildWb = scaleable ? unitWB : RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    if (sourceIdentityKey == 0ULL) return {};
+
+    std::string key = "full:" + std::to_string(sourceIdentityKey) +
+        ":" + std::to_string(canvasW) + "x" + std::to_string(canvasH) +
+        ":u:" + (unrollLuma ? "1" : "0");
+    auto appendFloatBits = [&](float value) {
+        const float canonical = (value == 0.0f) ? 0.0f : value;
+        uint32_t bits = 0;
+        std::memcpy(&bits, &canonical, sizeof(bits));
+        key.push_back(':');
+        key += std::to_string(bits);
+    };
+    appendFloatBits(varianceEps);
+    for (const auto& row : toSrgb) {
+        for (float v : row) appendFloatBits(v);
+    }
+    appendFloatBits(outBuildWb.r);
+    appendFloatBits(outBuildWb.g);
+    appendFloatBits(outBuildWb.b);
+    if (fieldAfterCal && cal.active()) {
+        key += ":cal1";
+        appendFloatBits(cal.shadowTint);
+        appendFloatBits(cal.redHue);
+        appendFloatBits(cal.redSaturation);
+        appendFloatBits(cal.greenHue);
+        appendFloatBits(cal.greenSaturation);
+        appendFloatBits(cal.blueHue);
+        appendFloatBits(cal.blueSaturation);
+    } else {
+        key += ":cal0";
+    }
+    if (local.inputType == RenderInputType::DisplayBuffer && editState.hasDisplayLensMetadata) {
+        key += ":dlens:";
+        key += editState.lensCorrection.active() ? "1" : "0";
+        key += editState.lensCorrection.distortion ? "1" : "0";
+        key += editState.lensCorrection.vignetting ? "1" : "0";
+        key += editState.lensCorrection.tca ? "1" : "0";
+        key += editState.lensCorrection.autoCrop ? "1" : "0";
+        key.push_back(':');
+        key += editState.lensCorrection.profileID;
+        key.push_back(':');
+        key += editState.displayLensMetadata.cameraMake;
+        key.push_back(':');
+        key += editState.displayLensMetadata.cameraModel;
+        key.push_back(':');
+        key += editState.displayLensMetadata.lensMake;
+        key.push_back(':');
+        key += editState.displayLensMetadata.lensModel;
+        appendFloatBits(editState.displayLensMetadata.focalLength);
+        appendFloatBits(editState.displayLensMetadata.aperture);
+        appendFloatBits(editState.displayLensMetadata.cropFactor);
+        key += editState.displayLensMetadata.embeddedGeometry ? ":1:" : ":0:";
+        key += std::to_string(editState.displayLensOrientation);
+    } else {
+        key += ":dlens0";
+    }
+    return key;
+}
+
 RenderStatus Pipeline::buildFullResBasicToneFieldForRoi(
-    const RenderParams& local, ColorSpace rawColorSpace, const ImageData& fullDisplayImage,
-    const RGB& wb, float exposure, bool displayInput, int canvasW, int canvasH,
-    BasicToneV3Field& outField
+    uint64_t sourceIdentityKey, const RenderParams& local, ColorSpace rawColorSpace,
+    const ImageData& fullDisplayImage, const RGB& wb, float exposure, bool displayInput,
+    int canvasW, int canvasH, std::shared_ptr<const BasicToneV3Field>& outField
 ) const {
     const float varianceEps = basicToneFieldVarianceEps(local.processingVersion);
     const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
-    const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
     const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer && local.calibration.active();
-    const PreparedCameraCalibration prepCal = fieldAfterCal ? prepareCameraCalibration(local.calibration) : PreparedCameraCalibration{};
-    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
-    };
-    if (local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
-        const auto toSrgb = local.hasCustomToSrgb
-            ? local.customToSrgb
-            : ColorConverter::getConversionMatrix(rawColorSpace, ColorSpace::sRGB);
-        outField = buildBasicToneV3Field(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
-            toSrgb, expWB, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
-            canvasW, canvasH, varianceEps, unrollLuma);
-        return RenderStatus::Ok;
-    }
-    ImageData loaded;
-    const ImageData* src = &fullDisplayImage;
-    ColorSpace srcSpace = rawColorSpace;
-    if (fullDisplayImage.pixels.empty()) {
-        bool srcLinear = false;
-        RenderStatus st = loadBufferImage(local, loaded, &srcSpace, &srcLinear);
-        if (st != RenderStatus::Ok) return st;
-        st = ensureLinear(loaded, srcSpace, &srcLinear);
-        if (st != RenderStatus::Ok) return st;
-        src = &loaded;
-    }
+    const ColorSpace srcSpace = (local.inputType == RenderInputType::Raw || !fullDisplayImage.pixels.empty())
+        ? rawColorSpace
+        : local.inputColorSpace;
     const auto toSrgb = local.hasCustomToSrgb
         ? local.customToSrgb
         : ColorConverter::getConversionMatrix(srcSpace, ColorSpace::sRGB);
-    outField = buildBasicToneV3Field(src->pixels.data(), src->width, src->height,
-        toSrgb, expWB, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
-        canvasW, canvasH, varianceEps, unrollLuma);
+
+    bool scaleable = false;
+    RGB buildWb{1.0f, 1.0f, 1.0f};
+    float scalarExposure = 1.0f;
+    const std::string cacheKey = buildFullResBasicToneFieldCacheKey(
+        sourceIdentityKey, local, *state_, toSrgb, wb, exposure, local.calibration, fieldAfterCal,
+        canvasW, canvasH, varianceEps, unrollLuma, scaleable, buildWb, scalarExposure);
+
+    auto& cache = fieldCaches_->basicToneFieldCache;
+    if (!cacheKey.empty() && cache.baseKey == cacheKey && cache.baseField) {
+        outField = scaleable
+            ? resolveBasicToneFieldDerivedExposure(cache, scalarExposure)
+            : cache.baseField;
+        return RenderStatus::Ok;
+    }
+
+    const PreparedCameraCalibration prepCal = fieldAfterCal
+        ? prepareCameraCalibration(local.calibration) : PreparedCameraCalibration{};
+    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+    };
+
+    std::shared_ptr<BasicToneV3Field> computed;
+    if (local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
+        computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+            rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
+            toSrgb, buildWb, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            canvasW, canvasH, varianceEps, unrollLuma));
+    } else {
+        ImageData loaded;
+        const ImageData* src = &fullDisplayImage;
+        if (fullDisplayImage.pixels.empty()) {
+            ColorSpace loadedSpace = srcSpace;
+            bool srcLinear = false;
+            ++fieldCaches_->basicToneFieldFullLoadCount;
+            RenderStatus st = loadBufferImage(local, loaded, &loadedSpace, &srcLinear);
+            if (st != RenderStatus::Ok) return st;
+            st = ensureLinear(loaded, loadedSpace, &srcLinear);
+            if (st != RenderStatus::Ok) return st;
+            src = &loaded;
+        }
+        computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+            src->pixels.data(), src->width, src->height,
+            toSrgb, buildWb, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            canvasW, canvasH, varianceEps, unrollLuma));
+    }
+    ++fieldCaches_->basicToneFieldBuildCount;
+
+    if (!cacheKey.empty()) {
+        cache.baseKey = cacheKey;
+        cache.baseField = computed;
+        cache.baseQuantiles = computed->guideQuantiles;
+        cache.hasDerivedExposure = false;
+        cache.derivedExposureBits = 0;
+        cache.derivedField.reset();
+        outField = scaleable ? resolveBasicToneFieldDerivedExposure(cache, scalarExposure) : cache.baseField;
+    } else {
+        outField = std::move(computed);
+    }
     return RenderStatus::Ok;
 }
 

@@ -3,6 +3,7 @@
 #include "codecs/raster/image_header_probe.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
+#include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_runtime.h"
 #include "pipeline/sdr/pipeline_viewport_cache.h"
 #include "domain/gpu_plan/photo_gpu_stages.h"
@@ -124,6 +125,72 @@ uint64_t Pipeline::clarityFieldBuilds() const noexcept {
 
 uint64_t Pipeline::basicToneFieldBuildCount() const noexcept {
     return fieldCaches_->basicToneFieldBuildCount;
+}
+
+uint64_t Pipeline::basicToneFieldFullLoadCount() const noexcept {
+    return fieldCaches_->basicToneFieldFullLoadCount;
+}
+
+bool PipelineViewportCache::acquireViewportRawResize(
+    const PageAlignedRgbBuffer& rawCache,
+    int targetWidth,
+    int targetHeight,
+    PipelineRuntimeState* runtime
+) {
+    const uint64_t curRawRev = runtime ? runtime->rawRevision : 0;
+    if (curRawRev == 0 || viewportRawSourceRev != curRawRev ||
+        viewportRawCache.width != targetWidth || viewportRawCache.height != targetHeight ||
+        viewportRawCache.empty()) {
+        const ImageData resized = resizeBilinear(
+            rawCache.data(),
+            rawCache.width,
+            rawCache.height,
+            static_cast<uint32_t>(targetWidth),
+            static_cast<uint32_t>(targetHeight));
+        if (!viewportRawCache.assignCopy(resized)) {
+            return false;
+        }
+        ++viewportResizeBuilds;
+        viewportRawSourceRev = curRawRev;
+        viewportRawRevision = runtime ? ++runtime->gpuRevision : 0;
+    }
+    return true;
+}
+
+void Pipeline::clearViewportRawCache() noexcept {
+    viewportCache_->clearViewportRawCache();
+}
+
+void Pipeline::setInteractivePreview(bool enabled) noexcept {
+    viewportCache_->interactivePreview = enabled;
+}
+
+void Pipeline::setViewportPreview(bool enabled) noexcept {
+    viewportCache_->viewportPreview = enabled;
+}
+
+RenderStatus Pipeline::setViewportRoi(const ViewportRoiConfig& roi) noexcept {
+    if (!roi.enabled) {
+        viewportCache_->viewportRoi = {};
+        return RenderStatus::Ok;
+    }
+    if (!std::isfinite(roi.normX0) || !std::isfinite(roi.normY0) ||
+        !std::isfinite(roi.normX1) || !std::isfinite(roi.normY1) ||
+        roi.normX0 < 0.0 || roi.normY0 < 0.0 ||
+        roi.normX1 > 1.0 || roi.normY1 > 1.0 ||
+        roi.normX0 >= roi.normX1 || roi.normY0 >= roi.normY1) {
+        return RenderStatus::InvalidArgument;
+    }
+    viewportCache_->viewportRoi = roi;
+    return RenderStatus::Ok;
+}
+
+Pipeline::ViewportRoiResult Pipeline::viewportRoiResult() const noexcept {
+    return viewportCache_->viewportRoiResult;
+}
+
+uint64_t Pipeline::viewportResizeBuilds() const noexcept {
+    return viewportCache_->viewportResizeBuilds;
 }
 
 WaveletCacheDiagnostics Pipeline::waveletCacheDiagnostics() const {
