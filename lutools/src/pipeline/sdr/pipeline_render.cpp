@@ -840,6 +840,7 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
     const bool cacheScaleableBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
     const bool cacheWaveletBasicField = local_.inputType == RenderInputType::Raw && waveletActive && (!fastWavelet_ || viewportPreview_) && !geometryActive;
     const bool cacheBasicField = cacheScaleableBasicField || cacheWaveletBasicField;
+    const float basicFieldEps = basicToneFieldVarianceEps(local_.processingVersion);
     std::string fieldKey;
     if (cacheBasicField) {
         auto appendFloatBits = [&](float value) {
@@ -848,7 +849,8 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
         };
         fieldKey = rawCache.rawKey + ":dec:" + std::to_string(rawCache.rawDecodeCount) +
             ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
-            ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_);
+            ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_) +
+            ":btv5:" + (usesBasicV5Controls(local_.processingVersion) ? "1" : "0");
         for (const auto& row : fieldToSrgb) for (float v : row) appendFloatBits(v);
         if (cacheScaleableBasicField) {
             appendFloatBits(unitWB.r); appendFloatBits(unitWB.g); appendFloatBits(unitWB.b);
@@ -894,10 +896,10 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
             };
             computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
                 fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                prepCal.active ? +applyCal : nullptr, &prepCal, atmosphereSourceWidth_, atmosphereSourceHeight_));
+                prepCal.active ? +applyCal : nullptr, &prepCal, atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps));
         } else {
             computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, atmosphereSourceWidth_, atmosphereSourceHeight_));
+                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps));
         }
         ++caches.basicToneFieldBuildCount;
         if (cacheBasicField) {

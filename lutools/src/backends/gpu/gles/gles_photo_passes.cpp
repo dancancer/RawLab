@@ -277,6 +277,7 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
     allocateWork(0, fieldBytes);
     allocateWork(1, fieldBytes);
 
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
     uint64_t key = 0u;
     if (revision != 0u && hasMatrix && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
         key = 14695981039346656037ull;
@@ -287,6 +288,7 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
         key = fnvHashVal(key, outGh);
         key = fnvHashVal(key, toSrgb);
         key = fnvHashVal(key, params.basicToneGpuUnitWB);
+        key = fnvHashVal(key, varianceEps);
         key = fnvHashVal(key, sony2fuji::fnvHashSpotHeal(params.spotHeal));
     }
     const bool cacheHit = hasMatrix && key != 0u && basicFieldCacheKey == key &&
@@ -295,7 +297,7 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
     BasicFieldUbo ubo{};
     ubo.dims[0] = srcW; ubo.dims[1] = srcH; ubo.dims[2] = outGw; ubo.dims[3] = outGh;
     ubo.flags[0] = radius; ubo.flags[2] = hasMatrix ? 1u : 0u;
-    ubo.row0[0] = toSrgb[0][0]; ubo.row0[1] = toSrgb[0][1]; ubo.row0[2] = toSrgb[0][2];
+    ubo.row0[0] = toSrgb[0][0]; ubo.row0[1] = toSrgb[0][1]; ubo.row0[2] = toSrgb[0][2]; ubo.row0[3] = varianceEps;
     ubo.row1[0] = toSrgb[1][0]; ubo.row1[1] = toSrgb[1][1]; ubo.row1[2] = toSrgb[1][2];
     ubo.row2[0] = toSrgb[2][0]; ubo.row2[1] = toSrgb[2][1]; ubo.row2[2] = toSrgb[2][2];
     ubo.wb[0] = params.basicToneGpuUnitWB.r;

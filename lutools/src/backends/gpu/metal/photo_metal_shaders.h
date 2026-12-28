@@ -80,7 +80,7 @@ struct Params {
     float roiScaleY;
     uint sceneGamutCompress;
     uint targetGamut;
-    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale;
+    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[9];
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -377,7 +377,9 @@ kernel void matrixExposure(
                           mix(basicField[i01], basicField[i11], tx), ty);
         float intercept = mix(mix(basicField[i00 + 1u], basicField[i10 + 1u], tx),
                               mix(basicField[i01 + 1u], basicField[i11 + 1u], tx), ty);
-        float gain = tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows);
+        float gain = params.basicV5 != 0u
+            ? tcBasicToneV5Gain(tcLuminance(result), slope, intercept, params.basicToneV5[0], params.basicToneV5[1], params.basicToneV5[2], params.basicToneV5[3], params.basicToneV5[4], params.basicToneV5[5], params.basicToneV5[6], params.basicToneV5[7], params.basicToneV5[8])
+            : tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows);
         result *= gain;
     }
     destination[gid] = packed_float3(result);
@@ -637,7 +639,7 @@ struct BasicFieldGenParams {
     float matrix[9];
     float wbR;
     float wbG;
-    float wbB;
+    float wbB; float varianceEps;
 };
 
 kernel void basicFieldGuide(
@@ -716,7 +718,7 @@ kernel void boxMean2VToSlopeIntercept(
     }
     float2 mean2 = sum / float(last - first + 1);
     float variance = max(0.0f, mean2.y - mean2.x * mean2.x);
-    float slope = variance / (variance + 0.25f);
+    float slope = variance / (variance + p.varianceEps);
     float intercept = mean2.x * (1.0f - slope);
     dst[gid] = float2(slope, intercept);
 }

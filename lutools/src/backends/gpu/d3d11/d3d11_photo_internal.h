@@ -98,8 +98,10 @@ struct alignas(16) Parameters {
     uint32_t basicV3[4];
     float basicTone[4];
     float contrastV5[4];
+    float basicToneV5A[4];
+    float basicToneV5B[4];
 };
-static_assert(sizeof(Parameters) == 4640);
+static_assert(sizeof(Parameters) == 4672);
 static_assert(offsetof(Parameters, hslHue) == 224);
 static_assert(offsetof(Parameters, colorGrading) == 336);
 static_assert(offsetof(Parameters, curveRanges) == 384);
@@ -113,6 +115,9 @@ static_assert(offsetof(Parameters, colorGradingMix) == 4560);
 static_assert(offsetof(Parameters, band) == 4576);
 static_assert(offsetof(Parameters, basicV3) == 4592);
 static_assert(offsetof(Parameters, basicTone) == 4608);
+static_assert(offsetof(Parameters, contrastV5) == 4624);
+static_assert(offsetof(Parameters, basicToneV5A) == 4640);
+static_assert(offsetof(Parameters, basicToneV5B) == 4656);
 static_assert(sizeof(RGB) == 12);
 
 struct Buffer {

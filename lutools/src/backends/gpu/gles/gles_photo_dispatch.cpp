@@ -47,7 +47,8 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
         const int fieldDiagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(curH);
         setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
             buildBasicToneV3Field(native.pixels.data(), static_cast<int>(curW), static_cast<int>(curH),
-                idMat, RGB{1.0f, 1.0f, 1.0f}, fieldDiagW, fieldDiagH));
+                idMat, RGB{1.0f, 1.0f, 1.0f}, fieldDiagW, fieldDiagH,
+                basicToneFieldVarianceEps(params.processingVersion)));
         setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
         if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
         setup.bt = !setup.fallbackBasicFieldPtr->empty();

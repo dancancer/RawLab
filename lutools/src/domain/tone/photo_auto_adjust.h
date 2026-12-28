@@ -2,6 +2,7 @@
 
 #include "sony2fuji/auto_adjust.h"
 #include "sony2fuji/color_converter.h"
+#include "sony2fuji/processing_version.h"
 
 #include <optional>
 
@@ -17,6 +18,7 @@ struct AutoAdjustInput {
     // 起点已经是相机自己给出的亮度；为真时不再压暗曝光，结果不会比相机直出更暗。
     bool cameraReferenced = false;
     bool sceneGamutCompression = false;
+    ProcessingVersion processingVersion = ProcessingVersion::BasicV3;
     bool estimateWhiteBalance = true;
     // 采样值到场景绝对亮度的 log2 偏移；缺少光圈时由调用方按常见光圈估算并标记不精确。
     std::optional<float> sceneLuminanceOffsetEv;

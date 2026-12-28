@@ -106,6 +106,18 @@ void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_
     params.fullWorkHeight = srcHeight;
     params.basicHighlights = bt ? std::clamp(renderParams.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
     params.basicShadows = bt ? std::clamp(renderParams.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
+    const auto btV5 = basicToneV5GainParams(
+        renderParams.processingVersion, !renderParams.displayInput,
+        renderParams.basicTone.highlights, renderParams.basicTone.shadows);
+    params.basicToneV5[0] = btV5.sLo;
+    params.basicToneV5[1] = btV5.sSpan;
+    params.basicToneV5[2] = btV5.sCoeff;
+    params.basicToneV5[3] = btV5.hLo;
+    params.basicToneV5[4] = btV5.hSpan;
+    params.basicToneV5[5] = btV5.hCoeff;
+    params.basicToneV5[6] = btV5.hHi;
+    params.basicToneV5[7] = btV5.hTaperSpan;
+    params.basicToneV5[8] = btV5.hTaper;
 }
 
 }

@@ -278,14 +278,16 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
         const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : setup.pw;
         const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : setup.ph;
         const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
+        const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
         setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
             (params.basicToneGpuAfterCalibration && prepCal.active)
                 ? buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
                     +[](const RGB& linear, const void* ctx) -> RGB {
                         return applyCameraCalibrationPixel(
                             linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-                    }, &prepCal, diagW, diagH)
-                : buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB, diagW, diagH));
+                    }, &prepCal, diagW, diagH, varianceEps)
+                : buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
+                    diagW, diagH, varianceEps));
         setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
         if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
     }
@@ -391,7 +393,12 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     const auto cv5 = isBasicV5
         ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
         : BasicContrastV5Params{};
-    glUniform3f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale);
+    const auto btV5 = basicToneV5GainParams(
+        params.processingVersion, !params.displayInput,
+        params.basicTone.highlights, params.basicTone.shadows);
+    glUniform4f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale, btV5.hTaper);
+    glUniform4f(context.uniform("basicToneV5A"), btV5.sLo, btV5.sSpan, btV5.sCoeff, btV5.hLo);
+    glUniform4f(context.uniform("basicToneV5B"), btV5.hSpan, btV5.hCoeff, btV5.hHi, btV5.hTaperSpan);
     glUniform1i(context.uniform("basicToneActive"), setup.bt ? 1 : 0);
     glUniform2ui(context.uniform("basicFieldSize"), setup.gpuFieldW, setup.gpuFieldH);
     glUniform4f(context.uniform("basicTone"),

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sony2fuji/common.h"
+#include "sony2fuji/processing_version.h"
 #include "sony2fuji/color_converter.h"
 #include "base/simd_float.h"
 #include "domain/color/photo_gamut.h"
@@ -28,34 +29,76 @@ struct BasicToneV3Field {
     bool empty() const { return width <= 0 || height <= 0 || slope.empty() || intercept.empty(); }
 };
 
+inline float basicToneFieldVarianceEps(ProcessingVersion version) noexcept {
+    return usesBasicV5Controls(version) ? 1.0f : 0.25f;
+}
+
+// Provisional BasicV5 shadows/highlights gain parameters precomputed once on CPU and shared
+// across CPU and all GPU backends (Metal, GLES, D3D11). Two parameter sets exist in
+// photo_basic_controls_v3.cpp and are chosen by whether RAW neutralDisplay runs downstream.
+struct BasicToneV5GainParams {
+    bool active = false;
+    float sLo = 0.0f;
+    float sSpan = 1.0f;
+    float sCoeff = 0.0f;      // s * (s > 0 ? S.gainPos : S.gainNeg)
+    float hLo = 0.0f;
+    float hSpan = 1.0f;
+    float hCoeff = 0.0f;      // h * (h > 0 ? H.gainPos : H.gainNeg)
+    float hHi = 0.0f;
+    float hTaperSpan = 1.0f;
+    float hTaper = 0.0f;      // h > 0 ? H.taperPos : H.taperNeg
+};
+
+BasicToneV5GainParams basicToneV5GainParams(
+    ProcessingVersion version,
+    bool rawDisplay,
+    float highlights,
+    float shadows
+) noexcept;
+
+inline float basicToneV5GainFromBase(float base, const BasicToneV5GainParams& params) noexcept {
+    if (!params.active) return 1.0f;
+    auto sm = [](float v) noexcept {
+        v = std::clamp(v, 0.0f, 1.0f);
+        return v * v * (3.0f - 2.0f * v);
+    };
+    const float wS = 1.0f - sm((base - params.sLo) / params.sSpan);
+    const float wH = sm((base - params.hLo) / params.hSpan) *
+        (1.0f - params.hTaper * sm((base - params.hHi) / params.hTaperSpan));
+    return std::exp2(params.sCoeff * wS + params.hCoeff * wH);
+}
+
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
 using BasicTonePixelTransform = RGB (*)(const RGB& pixel, const void* ctx);
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
-    const BasicToneV3Field& field, const SubRectMap& roiMap = {});
+    const BasicToneV3Field& field, const SubRectMap& roiMap = {},
+    ProcessingVersion version = ProcessingVersion::BasicV3, bool rawDisplay = false);
 void applyBasicToneV3(ImageData& image, const BasicToneV3& options,
-    int sourceWidth = 0, int sourceHeight = 0);
+    int sourceWidth = 0, int sourceHeight = 0,
+    ProcessingVersion version = ProcessingVersion::BasicV3, bool rawDisplay = false);
 
 struct BasicToneV3Prepared {
     bool active = false;
     float shadows = 0.0f;
     float highlights = 0.0f;
+    BasicToneV5GainParams v5Params{};
     int fieldWidth = 0;
     int fieldHeight = 0;
     const float* slope = nullptr;
@@ -67,13 +110,16 @@ struct BasicToneV3Prepared {
 
     static BasicToneV3Prepared make(
         int width, int height, const BasicToneV3& options,
-        const BasicToneV3Field* field, const SubRectMap& roi = {}
+        const BasicToneV3Field* field, const SubRectMap& roi = {},
+        ProcessingVersion version = ProcessingVersion::BasicV3,
+        bool rawDisplay = false
     ) noexcept {
         BasicToneV3Prepared p;
         if (!options.active() || width <= 0 || height <= 0 || !field || field->empty()) return p;
         p.active = true;
         p.shadows = std::clamp(options.shadows, -1.0f, 1.0f);
         p.highlights = std::clamp(options.highlights, -1.0f, 1.0f);
+        p.v5Params = basicToneV5GainParams(version, rawDisplay, p.highlights, p.shadows);
         p.fieldWidth = field->width;
         p.fieldHeight = field->height;
         p.slope = field->slope.data();
@@ -130,13 +176,18 @@ struct BasicToneV3Prepared {
         const float b = (rs.intercept0[x0] * oneMinusTx + rs.intercept0[x1] * tx) * oneMinusTy +
                         (rs.intercept1[x0] * oneMinusTx + rs.intercept1[x1] * tx) * rs.ty;
         const float base = s * logLight + b;
-        auto sm = [](float v) noexcept {
-            v = std::clamp(v, 0.0f, 1.0f);
-            return v * v * (3.0f - 2.0f * v);
-        };
-        const float shadowWeight = 1.0f - sm((base + 6.0f) / 7.0f);
-        const float highlightWeight = sm((base + 1.0f) / 6.0f);
-        const float gain = std::exp2(3.5f * shadows * shadowWeight + 3.0f * highlights * highlightWeight);
+        float gain = 1.0f;
+        if (v5Params.active) {
+            gain = basicToneV5GainFromBase(base, v5Params);
+        } else {
+            auto sm = [](float v) noexcept {
+                v = std::clamp(v, 0.0f, 1.0f);
+                return v * v * (3.0f - 2.0f * v);
+            };
+            const float shadowWeight = 1.0f - sm((base + 6.0f) / 7.0f);
+            const float highlightWeight = sm((base + 1.0f) / 6.0f);
+            gain = std::exp2(3.5f * shadows * shadowWeight + 3.0f * highlights * highlightWeight);
+        }
         pixel.r *= gain;
         pixel.g *= gain;
         pixel.b *= gain;

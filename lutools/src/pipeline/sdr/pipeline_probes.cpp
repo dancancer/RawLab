@@ -704,7 +704,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer;
             const bool deferBasicForSpotHeal = spotHealActive;
             if (basicToneActive && !activeBasic && !fieldAfterCal && !deferBasicForSpotHeal) {
-                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, expWB, aW, aH);
+                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, expWB, aW, aH, basicToneFieldVarianceEps(local.processingVersion));
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
@@ -730,7 +730,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             if (basicToneActive && !activeBasic && deferBasicForSpotHeal && !fieldAfterCal) {
-                ownBasicField = buildBasicToneV3Field(work, aW, aH);
+                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion));
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
@@ -742,14 +742,14 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             if (basicToneActive && fieldAfterCal && !activeBasic) {
-                ownBasicField = buildBasicToneV3Field(work, aW, aH);
+                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion));
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
                 }
             }
             if (basicToneActive && activeBasic && !activeBasic->empty()) {
-                applyBasicToneV3WithField(work, basicTone, *activeBasic, roiMap);
+                applyBasicToneV3WithField(work, basicTone, *activeBasic, roiMap, local.processingVersion, !displayInput);
             }
             if (analog.diffusionEnabled) {
                 const RenderStatus diffStatus = runAnalogDiffusionCpu(

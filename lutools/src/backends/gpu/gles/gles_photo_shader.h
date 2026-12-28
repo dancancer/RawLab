@@ -72,7 +72,9 @@ uniform vec4 hslHue[2];
 uniform vec4 hslSaturation[2];
 uniform vec4 hslLightness[2];
 uniform int basicV3;
-uniform vec3 contrastV5;
+uniform vec4 contrastV5;
+uniform vec4 basicToneV5A;
+uniform vec4 basicToneV5B;
 uniform int basicToneActive;
 uniform uvec2 basicFieldSize;
 uniform vec4 basicTone;
@@ -262,7 +264,12 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         vec3 linear = csApplyCalibration((toSrgb * inputColor) * exposureWB);
         if (basicToneActive != 0) {
             vec2 si = sampleBasicToneField(coord, coordSize);
-            linear *= tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y);
+            linear *= contrastV5.x != 0.0
+                ? tcBasicToneV5Gain(tcLuminance(linear), si.x, si.y,
+                    basicToneV5A.x, basicToneV5A.y, basicToneV5A.z,
+                    basicToneV5A.w, basicToneV5B.x, basicToneV5B.y,
+                    basicToneV5B.z, basicToneV5B.w, contrastV5.w)
+                : tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y);
         }
         if (evalPhase == 1) return linear;
         inputColor = linear;
@@ -662,7 +669,7 @@ void main() {
         float meanI = sumI * inv;
         float meanII = sumII * inv;
         float variance = max(0.0, meanII - meanI * meanI);
-        float slope = variance / (variance + 0.25);
+        float slope = variance / (variance + bfRow0.w);
         float intercept = meanI * (1.0 - slope);
         fieldA[gid * 2u] = slope;
         fieldA[gid * 2u + 1u] = intercept;

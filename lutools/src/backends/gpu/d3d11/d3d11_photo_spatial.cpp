@@ -296,6 +296,7 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
     const size_t bfCount = static_cast<size_t>(fw) * fh;
     allocateTyped(basicBaseField, bfCount, sizeof(float) * 2, true);
     allocateTyped(basicField, bfCount, sizeof(float) * 2, true);
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
     uint64_t bfKey = 0;
     if (sourceRev != 0 && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
         bfKey = 14695981039346656037ull;
@@ -306,6 +307,7 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
         bfKey = fnvHashVal(bfKey, fh);
         bfKey = fnvHashVal(bfKey, toSrgb);
         bfKey = fnvHashVal(bfKey, unitWb);
+        bfKey = fnvHashVal(bfKey, varianceEps);
         bfKey = fnvHashVal(bfKey, sony2fuji::fnvHashSpotHeal(params.spotHeal));
     }
     const bool bfHit = bfKey != 0 && bfKey == basicFieldGpuKey &&
@@ -321,7 +323,7 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
     p.log2Exposure = std::log2(std::max(scalarExp, 1e-7f));
     for (int r = 0; r < 3; ++r)
         for (int col = 0; col < 3; ++col) p.matrixRows[r][col] = toSrgb[r][col];
-    p.wb[0] = unitWb.r; p.wb[1] = unitWb.g; p.wb[2] = unitWb.b;
+    p.wb[0] = unitWb.r; p.wb[1] = unitWb.g; p.wb[2] = unitWb.b; p.wb[3] = varianceEps;
     const uint32_t total = static_cast<uint32_t>(bfCount);
     if (!bfHit) {
         allocateTyped(basicTmpField, bfCount, sizeof(float) * 2, true);
@@ -348,13 +350,14 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : srcW;
     const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : srcH;
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
     const BasicToneV3Field field = (applyCalibBeforeField && prepCal.active)
         ? buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb,
             +[](const RGB& linear, const void* ctx) -> RGB {
                 return applyCameraCalibrationPixel(
                     linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-            }, &prepCal, diagW, diagH)
-        : buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb, diagW, diagH);
+            }, &prepCal, diagW, diagH, varianceEps)
+        : buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb, diagW, diagH, varianceEps);
     const size_t n = field.slope.size();
     std::vector<float> packed(n * 2u);
     for (size_t i = 0; i < n; ++i) {

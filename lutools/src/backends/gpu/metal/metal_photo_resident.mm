@@ -332,6 +332,7 @@ bool runGpuBuildBasicField(
             GpuBackendFault::DeviceError,
             "Failed to allocate Metal GPU BasicToneV3 buffers");
     }
+    const float varianceEps = basicToneFieldVarianceEps(state.renderParams.processingVersion);
     uint64_t bfKey = 0;
     if (allowCache && session && state.sourceFingerprint != 0 && !state.spotHealActive &&
         !state.renderParams.basicToneGpuAfterCalibration) {
@@ -343,6 +344,7 @@ bool runGpuBuildBasicField(
         bfKey = fnvHashVal(bfKey, fieldH);
         bfKey = fnvHashVal(bfKey, mat);
         bfKey = fnvHashVal(bfKey, unitWbArg);
+        bfKey = fnvHashVal(bfKey, varianceEps);
         bfKey = fnvHashVal(bfKey, fnvHashSpotHeal(state.renderParams.spotHeal));
     }
     const bool bfCacheHit = allowCache && session && bfKey != 0 &&
@@ -363,6 +365,7 @@ bool runGpuBuildBasicField(
     bfp.wbR = unitWbArg.r;
     bfp.wbG = unitWbArg.g;
     bfp.wbB = unitWbArg.b;
+    bfp.varianceEps = varianceEps;
     if (!bfCacheHit) {
         id<MTLBuffer> tmpBuf = session
             ? acquireMetalBuffer(context.device, session->basicTmpBuf, bfBytes, state.budget)

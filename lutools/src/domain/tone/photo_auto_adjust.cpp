@@ -392,10 +392,12 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
         recoverable[i] = !input.displayReferred || std::max({p.r, p.g, p.b}) < .98f;
         linear[i] = RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
     }
-    const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height);
+    const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height,
+        0, 0, basicToneFieldVarianceEps(input.processingVersion));
     std::vector<RGB> encoded(count);
     const auto render = [&](float highlights, float shadows) {
-        const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows}, &field);
+        const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows},
+            &field, {}, input.processingVersion, !input.displayReferred);
         for (int y = 0; y < grid.height; ++y) {
             const auto row = tone.active ? tone.prepareRow(y) : BasicToneV3Prepared::RowState{};
             for (int x = 0; x < grid.width; ++x) {

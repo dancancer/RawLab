@@ -210,6 +210,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool hasPreLook = params.hasPreLookLinearStages();
     const bool preLookDefersBasicTone = spotHealActive;
     const bool basicToneActive = pass.basicV3 && pass.basicTone.active();
+    const float basicFieldEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool rawDisplayTone = !pass.displayInput;
     const bool fieldAfterCalibration = params.inputType == RenderInputType::DisplayBuffer;
     BasicToneV3Field chainField;
     const BasicToneV3Field* basicField = pass.basicField;
@@ -218,7 +220,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         ownField = buildBasicToneV3Field(image, pass.applyMatrix ? pass.toSrgb : identity, pass.exposureWB,
-            pass.analysisWidth, pass.analysisHeight);
+            pass.analysisWidth, pass.analysisHeight, basicFieldEps);
         basicField = &ownField;
     }
 
@@ -227,7 +229,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool deferBasicTone = buildField && (fieldAfterCalibration || preLookDefersBasicTone);
     const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
         ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
-                                    guide ? SubRectMap{} : pass.roiMap)
+                                    guide ? SubRectMap{} : pass.roiMap, params.processingVersion, rawDisplayTone)
         : BasicToneV3Prepared{};
 
     const bool fullPixelGrid = image.width > 0 && image.height > 0 &&
@@ -400,7 +402,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 }
             }
             if (deferBasicTone && !fieldAfterCalibration) {
-                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
+                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight, basicFieldEps);
                 basicField = &ownField;
             }
             if (hasPreLook && prepCal.active) {
@@ -411,11 +413,12 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 });
             }
             if (deferBasicTone && fieldAfterCalibration) {
-                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
+                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight, basicFieldEps);
                 basicField = &ownField;
             }
             if (applyBasicToneInChain && basicField && !basicField->empty()) {
-                applyBasicToneV3WithField(image, pass.basicTone, *basicField, guide ? SubRectMap{} : pass.roiMap);
+                applyBasicToneV3WithField(image, pass.basicTone, *basicField, guide ? SubRectMap{} : pass.roiMap,
+                    params.processingVersion, rawDisplayTone);
             }
         }
         if (basicToneActive) {

@@ -233,6 +233,15 @@ float tcBasicToneV3Gain(float light, float slope, float intercept, float highlig
     float highlightWeight = tcSmooth((base + 1.0) / 6.0);
     return exp2(3.5 * sh * shadowWeight + 3.0 * hi * highlightWeight);
 }
+float tcBasicToneV5Gain(float light, float slope, float intercept,
+    float sLo, float sSpan, float sCoeff, float hLo, float hSpan, float hCoeff,
+    float hHi, float hTaperSpan, float hTaper) {
+    if (!(light > 0.0 && light <= 3.4e38)) return 1.0;
+    float base = slope * log2(max(light, 1e-7) / 0.1845) + intercept;
+    float wS = 1.0 - tcSmooth((base - sLo) / sSpan);
+    float wH = tcSmooth((base - hLo) / hSpan) * (1.0 - hTaper * tcSmooth((base - hHi) / hTaperSpan));
+    return exp2(sCoeff * wS + hCoeff * wH);
+}
 #define RAWLAB_HS_FN
 #define RAWLAB_HS_RGB TC_RGB
 #define RAWLAB_HS_RGB3(r, g, b) TC_RGB((r), (g), (b))

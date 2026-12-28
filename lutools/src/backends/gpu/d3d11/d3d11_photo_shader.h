@@ -37,7 +37,9 @@ cbuffer Params : register(b0) {
     uint4 band; // source row, destination row, output rows, evalPhase
     uint4 basicV3; // basicV3, basicToneActive, fieldWidth, fieldHeight
     float4 basicTone; // highlights, shadows, roiOffsetX, roiOffsetY
-    float4 contrastV5; // basicV5, exponent, pivotScale, unused
+    float4 contrastV5; // basicV5, exponent, pivotScale, basicToneV5HTaper
+    float4 basicToneV5A; // sLo, sSpan, sCoeff, hLo
+    float4 basicToneV5B; // hSpan, hCoeff, hHi, hTaperSpan
 };
 cbuffer DcpParamsBuffer : register(b1) {
     float4 dcpInput[3];
@@ -223,7 +225,12 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         float3 scene=csApplyCalibration(float3(dot(toSrgb[0].xyz,inputColor),dot(toSrgb[1].xyz,inputColor),dot(toSrgb[2].xyz,inputColor))*exposureStrength.xyz);
         if(basicV3.y!=0) {
             float2 si=sampleBasicToneField(coord,coordSize);
-            scene*=tcBasicToneV3Gain(tcLuminance(scene),si.x,si.y,basicTone.x,basicTone.y);
+            scene*=contrastV5.x!=0.0
+                ? tcBasicToneV5Gain(tcLuminance(scene),si.x,si.y,
+                    basicToneV5A.x,basicToneV5A.y,basicToneV5A.z,
+                    basicToneV5A.w,basicToneV5B.x,basicToneV5B.y,
+                    basicToneV5B.z,basicToneV5B.w,contrastV5.w)
+                : tcBasicToneV3Gain(tcLuminance(scene),si.x,si.y,basicTone.x,basicTone.y);
         }
         if (evalPhase == 1u) return scene;
         inputColor = scene;
@@ -701,7 +708,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         float2 mean2 = sum / float(last - first + 1);
         float variance = max(0.0, mean2.y - mean2.x * mean2.x);
-        float slope = variance / (variance + 0.25);
+        float slope = variance / (variance + bfWb.w);
         float intercept = mean2.x * (1.0 - slope);
         dstF2[gid] = float2(slope, intercept);
     } else if (bfStage == 3u) {
