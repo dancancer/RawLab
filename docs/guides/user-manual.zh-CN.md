@@ -752,10 +752,10 @@ for raw in photos/*.ARW; do
 done
 ```
 
-### Edit JSON 配方校验（`v1`–`v28`）与量化诊断
+### Edit JSON 配方校验（`v1`–`v29`）与量化诊断
 
 ```bash
-# 校验 Edit JSON 配方（最高支持 v28）
+# 校验 Edit JSON 配方（最高支持 v29）
 sony2fuji --recipe recipe.json --print-recipe --json
 
 # 执行 B->S->H 直方图诊断并在指定归一化坐标采样 RGB/HSB
@@ -770,5 +770,5 @@ sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.
 - **8 个桌面接管工具（`--enable-takeover`）**：`takeover_*` IPC 会话控制与 `darkroom_assist`。
 
 - CLI 参数与构建：[共享核心与 CLI 文档](../../lutools/README.md)
-- Edit JSON 规范（`v1`–`v28`）：[Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md)
+- Edit JSON 规范（`v1`–`v29`）：[Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md)
 - MCP 安装与配置：[RawLab MCP 文档](../../tools/mcp/README.md)
