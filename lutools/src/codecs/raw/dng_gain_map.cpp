@@ -239,11 +239,6 @@ std::pair<int, float> locate(double index, int count) {
     return {base, float(index - base)};
 }
 
-LensCorrectionOptions withoutVignetting(LensCorrectionOptions options, bool remove) {
-    if (remove) options.vignetting = false;
-    return options;
-}
-
 } // namespace
 
 std::shared_ptr<const DngGainMap> DngGainMap::parse(
@@ -298,7 +293,7 @@ std::array<float, 3> DngGainMap::at(float x, float y) const {
 CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase> database,
     const LensMetadata& metadata, const LensCorrectionOptions& options, int width, int height, int channels,
     std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed)
-    : lens_(database, metadata, withoutVignetting(options, fileGain != nullptr), width, height, channels),
+    : lens_(std::move(database), metadata, options, width, height, channels),
       report_(lens_.report()), fileGain_(std::move(fileGain)),
       lensVignetting_(report_.appliedVignetting), lensTca_(report_.appliedTCA) {
     if (!fileGain_) return;
@@ -306,12 +301,9 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
     step_ = width == fileGain_->width() ? 1.f : 2.f;
     white_ = *std::min_element(wbUsed.begin(), wbUsed.end());
     if (!options.vignetting) return;
-    // 用户要的暗角校正已由文件完成。只开了暗角时仍查一次镜头，界面才有镜头名称，其他开关也不会被禁用。
-    if (!options.distortion && !options.tca) {
-        if (database) report_ = database->inspect(metadata, options);
-        report_.state = LensCorrectionState::Matched;
-    }
+    // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
     report_.appliedVignetting = true;
+    if (!options.distortion && !options.tca) report_.state = LensCorrectionState::Matched;
 }
 
 std::array<float, 3> CameraCorrection::gains(int col, int row, const float* coordinates,
