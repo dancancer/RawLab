@@ -37,10 +37,12 @@ extension Sony2FujiProcessor {
     /// 核心说内存不够时，等内存回来再解最后一次；还是不够就照旧抛出核心的错误。
     /// 最多等 15 秒：在同一代系统的 Mac 上，看完一张大照片接着解 4500 万像素的，40 次里 13 次过了 6 秒内存才够，最久 12.2 秒。
     func developOnceMemoryIsBack<T>(_ url: URL, cancelled: () -> Bool, _ develop: () throws -> T) throws -> T {
+        if cancelled() { throw CancellationError() }
         do {
             return try develop()
         } catch let error as ProcessorError where error.diagnosticStatus == SONY2FUJI_STATUS_OUT_OF_MEMORY {
             makeRoom(for: memoryToDevelop(url) ?? .max, seconds: 15, cancelled: cancelled)
+            if cancelled() { throw CancellationError() }
             return try develop()
         }
     }

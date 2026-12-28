@@ -407,8 +407,12 @@ extension Sony2FujiProcessor {
                 inputPath: url.path,
                 outputPath: outputURL.path
             )
-            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR { throw ProcessorError.outputIO }
+            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw ProcessorError.outputIO
+            }
             guard status == SONY2FUJI_STATUS_OK else {
+                try? FileManager.default.removeItem(at: outputURL)
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
@@ -502,8 +506,12 @@ extension Sony2FujiProcessor {
                 inputPath: url.path,
                 outputPath: outputURL.path
             )
-            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR { throw ProcessorError.outputIO }
+            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw ProcessorError.outputIO
+            }
             guard status == SONY2FUJI_STATUS_OK else {
+                try? FileManager.default.removeItem(at: outputURL)
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
@@ -627,8 +635,12 @@ extension Sony2FujiProcessor {
                 inputPath: url.path,
                 outputPath: outputURL.path
             )
-            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR { throw ProcessorError.outputIO }
+            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw ProcessorError.outputIO
+            }
             guard status == SONY2FUJI_STATUS_OK else {
+                try? FileManager.default.removeItem(at: outputURL)
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
