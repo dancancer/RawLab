@@ -107,7 +107,7 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
         val isX3f = photo.isX3f
         val record = store.readState(photo.identity, isX3f)
         val saved = record.settings ?: return@work
-        if (renderedSettings.normalizedWhiteBalance() != saved.normalizedWhiteBalance()) return@work
+        if (renderedSettings.normalizedWhiteBalance(photo.inputKind) != saved.normalizedWhiteBalance(photo.inputKind)) return@work
         if (!EditedPhotoPreviewKey.isEdited(saved, photo.inputKind, isX3f)) return@work
         photo.validateOriginal?.invoke()
         val stamp = OriginalPhotoSource.fingerprint(context.contentResolver, photo.uri)
@@ -120,11 +120,11 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
         completed.tryEmit(photo.identity)
     }
 
-    private fun EditSettings.normalizedWhiteBalance(): EditSettings {
+    private fun EditSettings.normalizedWhiteBalance(inputKind: PhotoInputKind): EditSettings {
         val synchronized = synchronizeHDR().canonicalZeros()
-        return if (!synchronized.isHDREditing && !synchronized.customWb)
-            synchronized.copy(temperature = 6500f, tint = if (synchronized.recipeID == null) 0f else synchronized.tint)
-        else synchronized
+        if (synchronized.isHDREditing || synchronized.customWb) return synchronized
+        if (inputKind == PhotoInputKind.RASTER && synchronized.recipeID == null) return synchronized
+        return synchronized.copy(temperature = 6500f, tint = if (synchronized.recipeID == null) 0f else synchronized.tint)
     }
     private fun resources(settings: EditSettings): String {
         val files = mutableListOf<File>()

@@ -505,11 +505,13 @@ final class ViewportRenderEngine {
         if sourceKind != .raw {
             lhs.exposureMode = .sensor
             rhs.exposureMode = .sensor
-            lhs.whiteBalanceMode = .camera
+            if lhs.masterRecipeID != nil || lhs.whiteBalanceMode != .camera {
+                lhs.whiteBalanceMode = .camera
+                lhs.temperature = 6500
+                lhs.tint = 0
+            }
             rhs.whiteBalanceMode = .camera
-            lhs.temperature = 6500
             rhs.temperature = 6500
-            lhs.tint = 0
             rhs.tint = 0
         } else if lhs.masterRecipeID == nil && lhs.whiteBalanceMode == .camera && rhs.whiteBalanceMode == .camera {
             lhs.temperature = 6500
