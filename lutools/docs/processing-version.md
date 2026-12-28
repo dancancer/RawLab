@@ -16,6 +16,8 @@
 | `4` | `ProcessingVersion::FrontEndV4` | `rawlab/4/standard` | [`DualAAHDVNG`](color-contract.md#dual-demosaic-processing-version-4)（AAHD 与 VNG 按噪声逐像素混合） | 标准边框裁切 | 是 | 沿用 `BasicV3` | [`usesCaptureSharpening`](color-contract.md#capture-sharpening-processing-version-4)（RAW 默认开；非 RAW 禁止） | `usesSceneGamutCompression`（中性显示变换前） | 允许（需 `raw` 非 `normal-v1` X3F） |
 | `5` | `ProcessingVersion::BasicV5` | `rawlab/5/standard` | [`DualAAHDVNG`](color-contract.md#dual-demosaic-processing-version-4)（沿用 v4 双去马赛克） | 标准边框裁切 | 是 | `BasicV5`（沿用 v3 控件集与氛围映射；新基础滑杆由 `usesBasicV5Controls` 分流） | [`usesCaptureSharpening`](color-contract.md#capture-sharpening-processing-version-4)（RAW 默认开；非 RAW 禁止） | `usesSceneGamutCompression`（中性显示变换前） | 允许（需 `raw` 非 `normal-v1` X3F） |
 
+版本 5 与版本 4 有两处不同：新基础滑杆，以及应用 DNG 文件自带的亮度校正（`GainMap`，见 [`color-contract.md`](color-contract.md#dng-brightness-correction-processing-version-5)）。版本 1–4 不读取这份校正，已编辑的照片逐像素不变；没有这份校正的文件在版本 5 下的解码结果与版本 4 相同。
+
 > 注：非 Bayer 传感器（如 X-Trans、Foveon X3F、四色滤镜或线性 DNG/raster）不经过 Bayer `bayerDemosaicFor()` 分支，由各自原生解码器处理。
 
 ## 2. 派生谓词契约（`processing_version.h`）
@@ -27,6 +29,7 @@
 | `usesLegacySonyCrop(v)` | `1, 2` | 保留历史 Sony active-area 裁切行为 |
 | `usesBasicV3Controls(v)` | `3, 4, 5` | 启用 v3 基础控件集合与氛围参数映射 |
 | `usesBasicV5Controls(v)` | `5` | 启用 v5 新基础滑杆算法（对比度等） |
+| `usesDngGainMap(v)` | `5` | 应用 DNG 文件自带的亮度校正，SDR、相机 HDR、预览与导出一致 |
 | `usesFrontEndV4(v)` | `4, 5` | 启用 v4 RAW 前端（双去马赛克、捕获锐化、场景色域压缩、相机配置文件） |
 | `usesCaptureSharpening(v)` | `4, 5` | RAW 输入默认启用两阶段高光/边缘抑制捕获锐化；可通过 `raw_detail: "off"` 关闭 |
 | `usesSceneGamutCompression(v)` | `4, 5` | 在中性显示变换内启用 OkLCh LMSReg 场景端软色域压缩 |

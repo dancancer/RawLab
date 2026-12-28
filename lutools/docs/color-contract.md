@@ -15,6 +15,7 @@ For normal Bayer/multi-sample RAW inputs (when not routed to `normal-v1` X3F):
 | Stage | Domain / Space | Key Implementation |
 | :--- | :--- | :--- |
 | 1. Sensor decode & demosaic | Linear sensor RGB (`uint16[4]` -> scene linear `f32`) | [`codecs/raw/raw_processor.cpp`](../src/codecs/raw/raw_processor.cpp), [`raw_processor_decode.cpp`](../src/codecs/raw/raw_processor_decode.cpp) |
+| 1b. DNG brightness correction (v5) | Per-channel gain on balanced camera RGB, before the camera matrix | [`codecs/raw/dng_gain_map.cpp`](../src/codecs/raw/dng_gain_map.cpp) |
 | 2. White balance & `input_profile` (v4+) | Balanced camera RGB -> linear ProPhoto -> linear BT.709/sRGB | [`codecs/raw/white_balance.cpp`](../src/codecs/raw/white_balance.cpp), [`domain/color/camera_input_profile.cpp`](../src/domain/color/camera_input_profile.cpp) |
 | 3. Capture sharpening (`raw_detail`, v4+ RAW) | Linear working luminance `Y` (`sigma=0.8`, `iterations=3`, `clipGuardRadius=3`) | [`codecs/raw/capture_sharpening.cpp`](../src/codecs/raw/capture_sharpening.cpp) |
 | 4. Geometry & lens correction | Upright orientation, straighten, crop, distortion/TCA/vignetting | [`domain/geometry/photo_geometry.cpp`](../src/domain/geometry/photo_geometry.cpp), [`pipeline/sdr/pipeline_lens.cpp`](../src/pipeline/sdr/pipeline_lens.cpp) |
@@ -48,6 +49,21 @@ Enabled by default for RAW under `usesCaptureSharpening(v)` (`ProcessingVersion:
   3. Preserves saturated regions strictly unmodified inside a `clipGuardRadius = 3` pixel dilation of raw CFA white-level saturation (`CaptureClipMask`).
   4. Scales all camera channels proportionally by `Y' / Y` to preserve chromaticity.
 - **Invariants**: Clean-room implementation; rejected if specified on `raster` inputs or `!usesCaptureSharpening(processing_version)` (`processing_version < 4`).
+
+---
+
+## DNG Brightness Correction (Processing Version 5)
+
+Many DNG files (drones, phones, compact cameras) carry their lens shading correction as `GainMap` opcodes and expect the reader to apply it; without it the corners are too dark and tinted. `usesDngGainMap(v)` applies it for `ProcessingVersion::BasicV5` = 5 only.
+
+- **Source**: `GainMap` (opcode 9) in `OpcodeList2` and `OpcodeList3`. All other opcodes are skipped; distortion opcodes are not applied. The bytes are untrusted: a broken, unsupported or partly covering list, or a map of ones, means no correction at all, never part of one.
+- **Position**: normalized to `ActiveArea` as the DNG specification defines it, with `DefaultCrop`, half-size decoding, orientation and lens distortion on top. Bilinear between the grid points, edge value outside.
+- **Order**: after demosaic, before the camera matrix. `OpcodeList2` addresses single Bayer positions; the two green positions are averaged because only one green channel is left after demosaic.
+- **One source for all paths**: `CameraCorrection` (`codecs/raw/dng_gain_map.h`) serves the whole picture, the half-size preview, the local highlight decode, the AI denoise residual and the match to the embedded preview, in SDR and camera HDR.
+- **Highlights**: nothing is cut off at white. A pixel that LibRaw already treats as clipped gets one common gain, the largest of the three, so white corners stay neutral; the change-over starts at `white * min(gain) / max(gain)`.
+- **Applied once**: a list the DNG SDK has already executed while unpacking is skipped. Rendered DNG exports carry no opcode lists.
+- **Lens database**: the correction in the file replaces the lens database vignetting and counts as applied when vignetting is requested. Distortion and TCA still come from the lens database.
+- **Caches**: the demosaic cache holds pixels from before the gain. Developed RAW, HDR and AI scene caches keep version 5 apart from versions 1–4.
 
 ---
 
