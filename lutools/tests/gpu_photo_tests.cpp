@@ -337,7 +337,7 @@ void testBasicV5ShadowsHighlightsParity() {
         for (int x = 0; x < W; ++x) {
             const float fx = float(x) / float(W - 1);
             const float fy = float(y) / float(H - 1);
-            const float v = (x < W / 2) ? (0.04f + 0.35f * fx) : (0.55f + 0.45f * fy);
+            const float v = (x < W / 3) ? (0.04f + 0.30f * fx) : (0.36f + 0.60f * fy);
             const size_t idx = (size_t(y) * W + size_t(x)) * 3u;
             dispRgb[idx + 0] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
             dispRgb[idx + 1] = static_cast<uint8_t>(std::lround(std::clamp(v * 0.95f, 0.0f, 1.0f) * 255.0f));
@@ -451,6 +451,118 @@ void testBasicV5ShadowsHighlightsParity() {
         }
         checkPass(okCpu && okMetal && maxDn <= 2,
             "BasicV5 shadows/highlights ROI preview CPU vs Metal maxDn=" + std::to_string(maxDn));
+    }
+
+    // Whole-image adaptive consistency: bright top half + dark bottom half; cropping or ROI-previewing
+    // ONLY the dark bottom half must match the bottom half of the full-image render (and banded/export).
+    {
+        constexpr int CW = 160, CH = 128;
+        std::vector<uint8_t> splitRgb(size_t(CW) * CH * 3u);
+        for (int y = 0; y < CH; ++y) {
+            for (int x = 0; x < CW; ++x) {
+                const float v = (y < CH / 2) ? (0.82f + 0.14f * float(x) / float(CW - 1))
+                                             : (0.14f + 0.12f * float(x) / float(CW - 1));
+                const size_t idx = (size_t(y) * CW + size_t(x)) * 3u;
+                splitRgb[idx + 0] = static_cast<uint8_t>(std::lround(v * 255.0f));
+                splitRgb[idx + 1] = static_cast<uint8_t>(std::lround(v * 0.96f * 255.0f));
+                splitRgb[idx + 2] = static_cast<uint8_t>(std::lround(v * 0.90f * 255.0f));
+            }
+        }
+        auto makeRo = [&]() {
+            sony2fuji::Pipeline::RenderExecutionOptions ro{};
+            ro.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+            ro.inputPixels = splitRgb.data();
+            ro.inputWidth = CW;
+            ro.inputHeight = CH;
+            ro.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            ro.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            ro.inputIsLinear = false;
+            ro.intent = sony2fuji::RenderIntent::Final;
+            ro.sizeMode = sony2fuji::RenderSizeMode::Native;
+            ro.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            ro.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+            return ro;
+        };
+        const char* fullJson = R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"highlights":-0.60,"shadows":0.65}}})";
+        const char* cropJson = R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"highlights":-0.60,"shadows":0.65},"geometry":{"crop":{"x":0.0,"y":0.5,"width":1.0,"height":0.5}}}})";
+
+        sony2fuji::Pipeline cpuFullPipe, metalFullPipe, cpuCropPipe, metalCropPipe, roiCpuPipe, roiMetalPipe;
+        cpuFullPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        metalFullPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        cpuCropPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        metalCropPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        roiCpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        roiMetalPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+
+        sony2fuji::ImageData cpuFull, metalFull, cpuCrop, metalCrop;
+        const auto roFull = makeRo();
+        checkPass(cpuFullPipe.renderToImageDataWithOptions(roFull, fullJson, cpuFull) == sony2fuji::RenderStatus::Ok &&
+                  metalFullPipe.renderToImageDataWithOptions(roFull, fullJson, metalFull) == sony2fuji::RenderStatus::Ok &&
+                  metalFullPipe.lastBackend() == sony2fuji::RenderBackend::Metal,
+                  "BasicV5 adaptive split-scene full CPU/Metal render");
+        checkPass(cpuCropPipe.renderToImageDataWithOptions(roFull, cropJson, cpuCrop) == sony2fuji::RenderStatus::Ok &&
+                  metalCropPipe.renderToImageDataWithOptions(roFull, cropJson, metalCrop) == sony2fuji::RenderStatus::Ok &&
+                  metalCropPipe.lastBackend() == sony2fuji::RenderBackend::Metal,
+                  "BasicV5 adaptive split-scene cropped CPU/Metal render");
+
+        auto bottomHalfMaxDiff = [&](const sony2fuji::ImageData& fullImg, const sony2fuji::ImageData& cropImg) {
+            if (cropImg.width != CW || cropImg.height != CH / 2) return 999.0;
+            double md = 0.0;
+            for (int y = 0; y < CH / 2; ++y) {
+                for (int x = 0; x < CW; ++x) {
+                    const auto& a = fullImg.at(x, y + CH / 2);
+                    const auto& b = cropImg.at(x, y);
+                    md = std::max(md, double(std::abs(a.r - b.r)));
+                    md = std::max(md, double(std::abs(a.g - b.g)));
+                    md = std::max(md, double(std::abs(a.b - b.b)));
+                }
+            }
+            return md;
+        };
+        const double dCpuCrop = bottomHalfMaxDiff(cpuFull, cpuCrop);
+        const double dMetalCrop = bottomHalfMaxDiff(metalFull, metalCrop);
+        const double dFullParity = maxImgDiff(cpuFull, metalFull);
+        checkPass(dFullParity <= 2e-3 && dCpuCrop <= 2e-3 && dMetalCrop <= 2e-3,
+            "BasicV5 adaptive crop uses whole-image stats (full=" + std::to_string(dFullParity) +
+            " cpuCrop=" + std::to_string(dCpuCrop) + " metalCrop=" + std::to_string(dMetalCrop) + ")");
+
+        // Export RGB8 buffer vs ROI preview of the dark bottom half (CPU and Metal).
+        sony2fuji::OwnedPixelBuffer expBuf, roiCpuBuf, roiMetalBuf;
+        sony2fuji::Pipeline::ViewportRoiResult roiCpuRes{}, roiMetalRes{};
+        auto roRoi = makeRo();
+        roRoi.intent = sony2fuji::RenderIntent::Preview;
+        roRoi.viewportRoi.enabled = true;
+        roRoi.viewportRoi.normX0 = 0.0;
+        roRoi.viewportRoi.normY0 = 0.5;
+        roRoi.viewportRoi.normX1 = 1.0;
+        roRoi.viewportRoi.normY1 = 1.0;
+        roRoi.viewportRoi.maxOutputLongEdge = 256;
+        const bool okExp = cpuFullPipe.renderWithOptions(roFull, fullJson, &expBuf, nullptr) == sony2fuji::RenderStatus::Ok;
+        const bool okRoiC = roiCpuPipe.renderWithOptions(roRoi, fullJson, &roiCpuBuf, &roiCpuRes) == sony2fuji::RenderStatus::Ok;
+        const bool okRoiM = roiMetalPipe.renderWithOptions(roRoi, fullJson, &roiMetalBuf, &roiMetalRes) == sony2fuji::RenderStatus::Ok &&
+            roiMetalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+        int maxRoiVsExpDn = 999, maxRoiMetalDn = 999;
+        if (okExp && okRoiC && okRoiM && roiCpuBuf.width == CW && roiCpuBuf.height == CH / 2 &&
+            roiMetalBuf.sizeBytes == roiCpuBuf.sizeBytes) {
+            maxRoiVsExpDn = 0;
+            maxRoiMetalDn = 0;
+            const auto* expP = static_cast<const uint8_t*>(expBuf.data);
+            const auto* rcP = static_cast<const uint8_t*>(roiCpuBuf.data);
+            const auto* rmP = static_cast<const uint8_t*>(roiMetalBuf.data);
+            for (int y = 0; y < CH / 2; ++y) {
+                for (int x = 0; x < CW; ++x) {
+                    const size_t iFull = (size_t(y + CH / 2) * CW + size_t(x)) * 3u;
+                    const size_t iRoi = (size_t(y) * CW + size_t(x)) * 3u;
+                    for (int c = 0; c < 3; ++c) {
+                        maxRoiVsExpDn = std::max(maxRoiVsExpDn, std::abs(int(expP[iFull + c]) - int(rcP[iRoi + c])));
+                        maxRoiMetalDn = std::max(maxRoiMetalDn, std::abs(int(rcP[iRoi + c]) - int(rmP[iRoi + c])));
+                    }
+                }
+            }
+        }
+        checkPass(okExp && okRoiC && okRoiM && maxRoiVsExpDn <= 2 && maxRoiMetalDn <= 2,
+            "BasicV5 adaptive ROI dark-half matches full export (roiVsExpDn=" +
+            std::to_string(maxRoiVsExpDn) + " roiMetalDn=" + std::to_string(maxRoiMetalDn) + ")");
     }
 }
 

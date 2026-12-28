@@ -353,39 +353,50 @@ static void contrastV5ColorAndLightroomPatches() {
 }
 
 static void shadowsHighlightsV5ReferenceAndInvariants() {
-    // 1. Independent reference table across both parameter sets (raster vs RAW neutralDisplay),
-    // s/h in {-1, -0.5, 0, +0.5, +1}, base in {-10..6}, CPU error <= 1e-5.
-    static constexpr float kBases[11] = {-10.0f, -8.0f, -6.0f, -4.0f, -2.0f, 0.0f, 1.0f, 2.0f, 2.44f, 4.0f, 6.0f};
-    struct RefRow { float s; float h; float g[11]; };
+    // 1. Independent reference table across both parameter sets (raster vs RAW neutralDisplay)
+    // with mS in {-4, ref, 1} and mH in {-6, ref, 0} (mH <= mS), CPU error <= 1e-5.
+    static constexpr float kBases[7] = {-10.0f, -6.0f, -3.0f, 0.0f, 1.5f, 2.44f, 5.0f};
+    struct RefRow { float mS; float mH; float s; float h; float g[7]; };
     static constexpr RefRow kRasterRef[] = {
-        {-1.0f, +0.0f, {0.09739557f, 0.09739557f, 0.10998448f, 0.18858412f, 0.39037459f, 0.74469906f, 0.91680408f, 0.99936245f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {-0.5f, +0.0f, {0.31208264f, 0.31208264f, 0.33163908f, 0.43426273f, 0.62479964f, 0.86295948f, 0.95749887f, 0.99968117f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+0.0f, +0.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+0.5f, +0.0f, {3.21540396f, 3.21540396f, 3.02524733f, 2.30847703f, 1.60275501f, 1.15931139f, 1.04452266f, 1.00031988f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+1.0f, +0.0f, {10.33882265f, 10.33882265f, 9.15212140f, 5.32906622f, 2.56882362f, 1.34400290f, 1.09102759f, 1.00063986f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+0.0f, -1.0f, {1.00000000f, 1.00000000f, 0.99760443f, 0.92954366f, 0.80105695f, 0.65588076f, 0.58711124f, 0.61726991f, 0.81283363f, 0.90897386f, 0.88996955f}},
-        {+0.0f, -0.5f, {1.00000000f, 1.00000000f, 0.99880150f, 0.96412845f, 0.89501785f, 0.80986465f, 0.76623184f, 0.78566527f, 0.90157286f, 0.95340121f, 0.94338198f}},
-        {+0.0f, +0.5f, {1.00000000f, 1.00000000f, 1.00100652f, 1.03111964f, 1.09750841f, 1.19352572f, 1.25028479f, 1.25583255f, 1.17694988f, 1.17365796f, 1.21601029f}},
-        {+0.0f, +1.0f, {1.00000000f, 1.00000000f, 1.00201406f, 1.06320771f, 1.20452470f, 1.42450364f, 1.56321204f, 1.57711541f, 1.38521102f, 1.37747300f, 1.47868103f}},
-        {+1.0f, -1.0f, {10.33882265f, 10.33882265f, 9.13019683f, 4.95359972f, 2.05777401f, 0.88150564f, 0.64055456f, 0.61766488f, 0.81283363f, 0.90897386f, 0.88996955f}},
-        {-1.0f, +1.0f, {0.09739557f, 0.09739557f, 0.11020600f, 0.20050409f, 0.47021584f, 1.06082652f, 1.43315918f, 1.57610991f, 1.38521102f, 1.37747300f, 1.47868103f}},
-        {+0.5f, -0.5f, {3.21540396f, 3.21540396f, 3.02162156f, 2.22566838f, 1.43449434f, 0.93888532f, 0.80034653f, 0.78591659f, 0.90157286f, 0.95340121f, 0.94338198f}},
-        {-0.5f, +0.5f, {0.31208264f, 0.31208264f, 0.33197288f, 0.44777683f, 0.68572286f, 1.02996433f, 1.19714627f, 1.25543216f, 1.17694988f, 1.17365796f, 1.21601029f}},
+        {-4.00f, -6.00f, +1.0f, +0.0f, {6.3772948f, 2.9688842f, 1.2809642f, 1.0000000f, 1.0000000f, 1.0000000f, 1.0000000f}},
+        {-4.00f, -6.00f, -1.0f, +0.0f, {0.1335137f, 0.3064704f, 0.7640635f, 1.0000000f, 1.0000000f, 1.0000000f, 1.0000000f}},
+        {-4.00f, -6.00f, +0.0f, -1.0f, {1.0000000f, 0.9747578f, 0.7375542f, 0.4833458f, 0.6637184f, 0.7322656f, 0.6638867f}},
+        {-4.00f, -6.00f, +0.0f, +1.0f, {1.0000000f, 1.0217040f, 1.2913180f, 1.8360947f, 1.3535402f, 1.2250691f, 1.3058566f}},
+        {-4.00f, -6.00f, +0.5f, -0.5f, {2.5253306f, 1.7011593f, 0.9719982f, 0.6952307f, 0.8146892f, 0.8557252f, 0.8147925f}},
+        {+0.03f, -6.00f, +1.0f, +0.0f, {6.3775398f, 5.7225006f, 2.6980033f, 1.2011289f, 1.0049352f, 1.0000000f, 1.0000000f}},
+        {+0.03f, -6.00f, -1.0f, +0.0f, {0.1335082f, 0.1501967f, 0.3400523f, 0.8194124f, 0.9946639f, 1.0000000f, 1.0000000f}},
+        {+0.03f, -2.87f, +1.0f, +0.0f, {6.3775398f, 5.7225006f, 2.6980033f, 1.2011289f, 1.0049352f, 1.0000000f, 1.0000000f}},
+        {+0.03f, -2.87f, +0.0f, -1.0f, {1.0000000f, 1.0000000f, 0.9800690f, 0.8394205f, 0.7477084f, 0.6927661f, 0.8555141f}},
+        {+0.03f, -2.87f, +0.0f, +1.0f, {1.0000000f, 1.0000000f, 1.0170519f, 1.1583658f, 1.2765737f, 1.3607813f, 1.1070063f}},
+        {+0.03f, -2.87f, +0.5f, -0.5f, {2.5253791f, 2.3921749f, 1.6261087f, 1.0041176f, 0.8668325f, 0.8323257f, 0.9249401f}},
+        {+0.03f, +0.00f, +0.0f, -1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 0.9804145f, 0.9422812f, 0.9115856f, 0.8184834f}},
+        {+0.03f, +0.00f, +0.0f, +1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 1.0167508f, 1.0511979f, 1.0808466f, 1.1829477f}},
+        {+1.00f, -6.00f, +1.0f, +0.0f, {6.3775398f, 6.1853973f, 3.2753005f, 1.3806014f, 1.0542485f, 1.0000000f, 1.0000000f}},
+        {+1.00f, -2.87f, +0.5f, -0.5f, {2.5253791f, 2.4870459f, 1.7916530f, 1.0765246f, 0.8878460f, 0.8323257f, 0.9249401f}},
+        {+1.00f, +0.00f, +1.0f, +0.0f, {6.3775398f, 6.1853973f, 3.2753005f, 1.3806014f, 1.0542485f, 1.0000000f, 1.0000000f}},
+        {+1.00f, +0.00f, -1.0f, +0.0f, {0.1335082f, 0.1380214f, 0.2754408f, 0.7043274f, 0.9442037f, 1.0000000f, 1.0000000f}},
+        {+1.00f, +0.00f, +0.5f, -0.5f, {2.5253791f, 2.4870459f, 1.8097791f, 1.1634267f, 0.9966938f, 0.9547699f, 0.9047007f}},
     };
     static constexpr RefRow kRawRef[] = {
-        {-1.0f, +0.0f, {0.18685616f, 0.18685616f, 0.18685616f, 0.23002263f, 0.40087676f, 0.72550813f, 0.89726252f, 0.99557139f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {-0.5f, +0.0f, {0.43226862f, 0.43226862f, 0.43226862f, 0.47960674f, 0.63314829f, 0.85176765f, 0.94723942f, 0.99778324f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+0.0f, +0.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+0.5f, +0.0f, {2.20381023f, 2.20381023f, 2.20381023f, 1.99826711f, 1.53819503f, 1.16318248f, 1.05239410f, 1.00209302f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+1.0f, +0.0f, {4.85677954f, 4.85677954f, 4.85677954f, 3.99307143f, 2.36604396f, 1.35299347f, 1.10753334f, 1.00419043f, 1.00000000f, 1.00000000f, 1.00000000f}},
-        {+0.0f, -1.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 0.84505565f, 0.66897297f, 0.50070037f, 0.43699987f, 0.27334180f, 0.18279832f}},
-        {+0.0f, -0.5f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 0.91926909f, 0.81790768f, 0.70760184f, 0.66105965f, 0.52282100f, 0.42754920f}},
-        {+0.0f, +0.5f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.11927633f, 1.30875396f, 1.58883694f, 1.74033970f, 2.38245899f, 2.64368433f}},
-        {+0.0f, +1.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.25277951f, 1.71283692f, 2.52440281f, 3.02878228f, 5.67611084f, 6.98906683f}},
-        {+1.0f, -1.0f, {4.85677954f, 4.85677954f, 4.85677954f, 3.99307143f, 2.36604396f, 1.14335478f, 0.74090987f, 0.50279852f, 0.43699987f, 0.27334180f, 0.18279832f}},
-        {-1.0f, +1.0f, {0.18685616f, 0.18685616f, 0.18685616f, 0.23002263f, 0.40087676f, 0.90890172f, 1.53686437f, 2.51322322f, 3.02878228f, 5.67611084f, 6.98906683f}},
-        {+0.5f, -0.5f, {2.20381023f, 2.20381023f, 2.20381023f, 1.99826711f, 1.53819503f, 1.06927769f, 0.86076122f, 0.70908287f, 0.66105965f, 0.52282100f, 0.42754920f}},
-        {-0.5f, +0.5f, {0.43226862f, 0.43226862f, 0.43226862f, 0.47960674f, 0.63314829f, 0.95336337f, 1.23970334f, 1.58531487f, 1.74033970f, 2.38245899f, 2.64368433f}},
+        {-4.00f, -6.00f, +1.0f, +0.0f, {3.3620553f, 2.4163137f, 1.1474446f, 1.0000000f, 1.0000000f, 1.0000000f, 1.0000000f}},
+        {-4.00f, -6.00f, -1.0f, +0.0f, {0.2942854f, 0.4106582f, 0.8704493f, 1.0000000f, 1.0000000f, 1.0000000f, 1.0000000f}},
+        {-4.00f, -6.00f, +0.0f, -1.0f, {1.0000000f, 1.0000000f, 0.9894072f, 0.6513354f, 0.4538606f, 0.3524332f, 0.1763058f}},
+        {-4.00f, -6.00f, +0.0f, +1.0f, {1.0000000f, 1.0000000f, 1.0110540f, 1.5560396f, 2.2473606f, 2.9125304f, 5.9240271f}},
+        {-4.00f, -6.00f, +0.5f, -0.5f, {1.8335908f, 1.5544496f, 1.0654999f, 0.8070535f, 0.6736918f, 0.5936609f, 0.4198878f}},
+        {-4.00f, -4.12f, +0.0f, -1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 0.7965316f, 0.5982653f, 0.4830254f, 0.2557576f}},
+        {+0.28f, -6.00f, +1.0f, +0.0f, {3.8237813f, 3.8237813f, 2.9004962f, 1.2535667f, 1.0054217f, 1.0000000f, 1.0000000f}},
+        {+0.28f, -4.12f, +1.0f, +0.0f, {3.8237813f, 3.8237813f, 2.9004962f, 1.2535667f, 1.0054217f, 1.0000000f, 1.0000000f}},
+        {+0.28f, -4.12f, -1.0f, +0.0f, {0.2584577f, 0.2584577f, 0.3415581f, 0.7961415f, 0.9945603f, 1.0000000f, 1.0000000f}},
+        {+0.28f, -4.12f, +0.0f, -1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 0.7965316f, 0.5982653f, 0.4830254f, 0.2557576f}},
+        {+0.28f, -4.12f, +0.0f, +1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 1.2647043f, 1.6957906f, 2.1083742f, 4.0458287f}},
+        {+0.28f, -4.12f, +0.5f, -0.5f, {1.9554491f, 1.9554491f, 1.7030843f, 0.9992524f, 0.7755700f, 0.6950003f, 0.5057248f}},
+        {+0.28f, +0.00f, +0.0f, -1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 0.9879058f, 0.8806247f, 0.7790583f, 0.4933703f}},
+        {+0.28f, +0.00f, +0.0f, +1.0f, {1.0000000f, 1.0000000f, 1.0000000f, 1.0126403f, 1.1402311f, 1.2939968f, 2.0630706f}},
+        {+1.00f, -6.00f, +1.0f, +0.0f, {3.9125622f, 3.9125622f, 3.3581793f, 1.4539314f, 1.0565837f, 1.0000000f, 1.0000000f}},
+        {+1.00f, -4.12f, +0.5f, -0.5f, {1.9780198f, 1.9780198f, 1.8325336f, 1.0761516f, 0.7950581f, 0.6950003f, 0.5057248f}},
+        {+1.00f, +0.00f, +1.0f, +0.0f, {3.9125622f, 3.9125622f, 3.3581793f, 1.4539314f, 1.0565837f, 1.0000000f, 1.0000000f}},
+        {+1.00f, +0.00f, -1.0f, +0.0f, {0.2525420f, 0.2525420f, 0.2946280f, 0.6855325f, 0.9459890f, 1.0000000f, 1.0000000f}},
+        {+1.00f, +0.00f, +0.5f, -0.5f, {1.9780198f, 1.9780198f, 1.8325336f, 1.1984771f, 0.9646003f, 0.8826428f, 0.7024032f}},
     };
     auto checkTable = [](bool rawDisplay, const RefRow* rows, size_t count) {
         BasicToneV3Field flatField;
@@ -394,22 +405,32 @@ static void shadowsHighlightsV5ReferenceAndInvariants() {
         flatField.slope = {0.0f};
         flatField.intercept = {0.0f};
         for (size_t r = 0; r < count; ++r) {
+            const BasicToneV5AdaptiveStats st{true, rows[r].mS, rows[r].mH};
             const auto params = basicToneV5GainParams(
-                ProcessingVersion::BasicV5, rawDisplay, rows[r].h, rows[r].s);
-            for (int i = 0; i < 11; ++i) {
+                ProcessingVersion::BasicV5, rawDisplay, rows[r].h, rows[r].s, &st);
+            for (int i = 0; i < 7; ++i) {
                 const float g = basicToneV5GainFromBase(kBases[i], params);
                 require(std::abs(g - rows[r].g[i]) <= 1e-5f,
-                    "v5 shadows/highlights gain must match independent reference table within 1e-5");
+                    "v5 adaptive shadows/highlights gain must match independent reference table within 1e-5");
                 flatField.intercept[0] = kBases[i];
                 const auto prep = BasicToneV3Prepared::make(
                     1, 1, BasicToneV3{rows[r].h, rows[r].s}, &flatField, {},
-                    ProcessingVersion::BasicV5, rawDisplay);
+                    ProcessingVersion::BasicV5, rawDisplay, &st);
                 const RGB in(0.1845f, 0.1845f, 0.1845f);
                 const RGB out = prep.active ? prep.applyPixel(in, 0, prep.prepareRow(0)) : in;
                 require(std::abs(out.r / in.r - rows[r].g[i]) <= 1e-5f,
-                    "BasicToneV3Prepared v5 pixel gain must match reference table within 1e-5");
+                    "BasicToneV3Prepared v5 adaptive pixel gain must match reference table within 1e-5");
             }
         }
+        // Non-finite stats must fall back uniformly to ref (matching nullptr stats).
+        const auto pRef = basicToneV5GainParams(ProcessingVersion::BasicV5, rawDisplay, -0.6f, 0.7f, nullptr);
+        const BasicToneV5AdaptiveStats nanSt{true, std::numeric_limits<float>::quiet_NaN(), -2.0f};
+        const auto pNan = basicToneV5GainParams(ProcessingVersion::BasicV5, rawDisplay, -0.6f, 0.7f, &nanSt);
+        require(pRef.active == pNan.active && pRef.sLo == pNan.sLo && pRef.sSpan == pNan.sSpan &&
+                pRef.sCoeff == pNan.sCoeff && pRef.hLo == pNan.hLo && pRef.hSpan == pNan.hSpan &&
+                pRef.hCoeff == pNan.hCoeff && pRef.hHi == pNan.hHi &&
+                pRef.hTaperSpan == pNan.hTaperSpan && pRef.hTaper == pNan.hTaper,
+            "non-finite adaptive stats must fall back uniformly to ref");
     };
     checkTable(false, kRasterRef, sizeof(kRasterRef) / sizeof(kRasterRef[0]));
     checkTable(true, kRawRef, sizeof(kRawRef) / sizeof(kRawRef[0]));
@@ -424,35 +445,101 @@ static void shadowsHighlightsV5ReferenceAndInvariants() {
             "v5 shadows/highlights zero controls preserve every bit");
     }
 
-    // 3. Monotonicity of base + log2(gain) across extreme combinations (raster <= 2.44, RAW <= 6.0).
+    // 3. Monotonicity of base + log2(gain) across ALL clamped (mS, mH) with mH <= mS and extreme sliders.
     for (bool rawDisplay : {false, true}) {
         const float hiBase = rawDisplay ? 6.0f : 2.44f;
-        for (float s : {-1.0f, 1.0f}) {
-            for (float h : {-1.0f, 1.0f}) {
-                const auto params = basicToneV5GainParams(ProcessingVersion::BasicV5, rawDisplay, h, s);
-                float prev = -1e9f;
-                for (int i = 0; i <= 3000; ++i) {
-                    const float base = -11.0f + (hiBase + 11.0f) * float(i) / 3000.0f;
-                    const float mapped = base + std::log2(basicToneV5GainFromBase(base, params));
-                    require(std::isfinite(mapped) && mapped >= prev - 1e-6f,
-                        "v5 base + log2(gain) must be monotonically increasing at extreme slider combinations");
-                    prev = mapped;
+        for (int iS = 0; iS <= 5; ++iS) {
+            const float mS = -4.0f + float(iS);
+            for (int iH = 0; iH <= 6; ++iH) {
+                const float mH = -6.0f + float(iH);
+                if (mH > mS + 1e-6f) continue;
+                const BasicToneV5AdaptiveStats st{true, mS, mH};
+                for (float s : {-1.0f, 1.0f}) {
+                    for (float h : {-1.0f, 1.0f}) {
+                        const auto params = basicToneV5GainParams(ProcessingVersion::BasicV5, rawDisplay, h, s, &st);
+                        float prev = -1e9f;
+                        for (int i = 0; i <= 1000; ++i) {
+                            const float base = -11.0f + (hiBase + 11.0f) * float(i) / 1000.0f;
+                            const float mapped = base + std::log2(basicToneV5GainFromBase(base, params));
+                            require(std::isfinite(mapped) && mapped >= prev - 1e-6f,
+                                "v5 base + log2(gain) must remain monotone for all (mS, mH) and extreme sliders");
+                            prev = mapped;
+                        }
+                    }
                 }
             }
         }
     }
 
-    // 4. Raster highlights = -100 keeps pure white >= 226 (0..255 sRGB).
-    {
-        ImageData white(16, 16);
-        std::fill(white.pixels.begin(), white.pixels.end(), RGB(1.0f, 1.0f, 1.0f));
-        applyBasicToneV3(white, {-1.0f, 0.0f}, 0, 0, ProcessingVersion::BasicV5, false);
-        const float code255 = encodeSrgbWorkingTrc(white.pixels[0].r) * 255.0f;
-        require(code255 >= 226.0f && code255 <= 255.0f,
-            "v5 raster highlights -100 must keep pure white >= 226 (0..255)");
+    // 4. Dark photo vs Bright photo at identical +50 slider must apply different gain at an identical patch.
+    for (bool rawDisplay : {false, true}) {
+        auto makeSceneWithPatch = [](float bgVal, float patchVal) {
+            ImageData img(128, 128);
+            std::fill(img.pixels.begin(), img.pixels.end(), RGB(bgVal, bgVal, bgVal));
+            // 32x32 uniform patch in top-left corner so its local guide base equals log2(patchVal / 0.1845).
+            for (int y = 0; y < 32; ++y)
+                for (int x = 0; x < 32; ++x)
+                    img.at(x, y) = RGB(patchVal, patchVal, patchVal);
+            return img;
+        };
+        auto darkS = makeSceneWithPatch(0.015f, 0.045f);
+        auto brightS = makeSceneWithPatch(0.45f, 0.045f);
+        applyBasicToneV3(darkS, {0.0f, 0.5f}, 0, 0, ProcessingVersion::BasicV5, rawDisplay);
+        applyBasicToneV3(brightS, {0.0f, 0.5f}, 0, 0, ProcessingVersion::BasicV5, rawDisplay);
+        const float gDarkS = darkS.at(16, 16).r / 0.045f;
+        const float gBrightS = brightS.at(16, 16).r / 0.045f;
+        require(std::abs(gDarkS - gBrightS) > 0.08f,
+            "v5 adaptive shadows +50 must produce different strength on dark vs bright photos");
+
+        auto darkH = makeSceneWithPatch(0.010f, 0.35f);
+        auto brightH = makeSceneWithPatch(0.45f, 0.35f);
+        applyBasicToneV3(darkH, {0.5f, 0.0f}, 0, 0, ProcessingVersion::BasicV5, rawDisplay);
+        applyBasicToneV3(brightH, {0.5f, 0.0f}, 0, 0, ProcessingVersion::BasicV5, rawDisplay);
+        const float gDarkH = darkH.at(16, 16).r / 0.35f;
+        const float gBrightH = brightH.at(16, 16).r / 0.35f;
+        require(std::abs(gDarkH - gBrightH) > 0.04f,
+            "v5 adaptive highlights +50 must produce different strength on dark vs bright photos");
     }
 
-    // 5. Field variance epsilon 1.0 vs 0.25 reduces slope on a step edge.
+    // 5. Resolution invariance (1024, 2048 vs native 3000x2000 <= 0.05) and fast GPU estimator parity (<= 0.02).
+    {
+        auto buildSyntheticScene = [](int W, int H) {
+            ImageData img(W, H);
+            for (int y = 0; y < H; ++y) {
+                const float fy = float(y) / float(H - 1);
+                for (int x = 0; x < W; ++x) {
+                    const float fx = float(x) / float(W - 1);
+                    const float l = (fy < 0.35f) ? (0.4f + 1.4f * fx) : (0.008f + 0.25f * fx * fy);
+                    img.at(x, y) = RGB(l, l * 0.96f, l * 0.90f);
+                }
+            }
+            return img;
+        };
+        const auto nativeImg = buildSyntheticScene(3000, 2000);
+        const auto prev2048 = buildSyntheticScene(2048, 1365);
+        const auto prev1024 = buildSyntheticScene(1024, 683);
+        const auto fNative = buildBasicToneV3Field(nativeImg, 0, 0, 1.0f);
+        const auto f2048 = buildBasicToneV3Field(prev2048, 0, 0, 1.0f);
+        const auto f1024 = buildBasicToneV3Field(prev1024, 0, 0, 1.0f);
+        static const ColorConverter::Matrix3x3 id{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+        const auto qFast = estimateBasicToneGuideQuantiles(
+            nativeImg.pixels.data(), nativeImg.width, nativeImg.height, id, RGB(1, 1, 1));
+        for (bool rawDisplay : {false, true}) {
+            const auto sNative = basicToneV5StatsFromQuantiles(fNative.guideQuantiles, rawDisplay);
+            const auto s2048 = basicToneV5StatsFromQuantiles(f2048.guideQuantiles, rawDisplay);
+            const auto s1024 = basicToneV5StatsFromQuantiles(f1024.guideQuantiles, rawDisplay);
+            const auto sFast = basicToneV5StatsFromQuantiles(qFast, rawDisplay);
+            require(sNative.valid && s2048.valid && s1024.valid && sFast.valid, "valid stats across resolutions");
+            require(std::abs(s2048.mS - sNative.mS) <= 0.05f && std::abs(s2048.mH - sNative.mH) <= 0.05f,
+                "2048 preview mS/mH must stay within 0.05 of native");
+            require(std::abs(s1024.mS - sNative.mS) <= 0.05f && std::abs(s1024.mH - sNative.mH) <= 0.05f,
+                "1024 preview mS/mH must stay within 0.05 of native");
+            require(std::abs(sFast.mS - sNative.mS) <= 0.02f && std::abs(sFast.mH - sNative.mH) <= 0.02f,
+                "fast subsampled GPU guide estimator must stay within 0.02 of exact 768 guide");
+        }
+    }
+
+    // 6. Field variance epsilon 1.0 vs 0.25 reduces slope on a step edge.
     {
         ImageData step(64, 64);
         for (int y = 0; y < 64; ++y) {
@@ -469,7 +556,7 @@ static void shadowsHighlightsV5ReferenceAndInvariants() {
             "v5 basic field variance eps 1.0 must produce noticeably lower edge slope than v4 eps 0.25");
     }
 
-    // 6. D3D11 shader source checks (no hardcoded 0.25 in basic field, v5 gain wired via uniforms).
+    // 7. D3D11 shader source checks (no hardcoded 0.25 in basic field, v5 gain wired via uniforms).
     require(kD3DPhotoShader.find("float4 basicToneV5A;") != std::string::npos &&
             kD3DPhotoShader.find("float4 basicToneV5B;") != std::string::npos &&
             kD3DPhotoShader.find("tcBasicToneV5Gain(tcLuminance(scene),si.x,si.y,") != std::string::npos,

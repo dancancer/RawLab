@@ -3332,6 +3332,53 @@ void testBasicV5ContrastGlesParity() {
             std::string("GLES BasicV5 shadows/highlights differs from FrontEndV4 ") +
             (displayIn ? "raster" : "raw") + " diff=" + std::to_string(v4v5Diff));
     }
+
+    // GLES adaptive dark-vs-bright parity with CPU (verifies GPU-built field uses adaptive mS/mH).
+    auto makeSplitPatch = [](float bgVal, float patchVal) {
+        sony2fuji::ImageData img(32, 32);
+        std::fill(img.pixels.begin(), img.pixels.end(), sony2fuji::RGB{bgVal, bgVal, bgVal});
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                img.at(x, y) = {patchVal, patchVal, patchVal};
+        return img;
+    };
+    const auto glesDark = makeSplitPatch(0.015f, 0.045f);
+    const auto glesBright = makeSplitPatch(0.45f, 0.045f);
+    for (bool displayIn : {true, false}) {
+        sony2fuji::RenderParams p;
+        p.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        p.basicV3 = true;
+        p.basicTone = {0.0f, 0.5f};
+        p.displayInput = displayIn;
+        p.computeBasicToneFieldOnGpu = true;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.intent = sony2fuji::RenderIntent::Final;
+        sony2fuji::ImageData outDark, outBright;
+        const bool okD = renderer.render(glesDark, sony2fuji::ColorSpace::sRGB, p, 32, 32, displayIn ? 201u : 203u, outDark);
+        const bool okB = renderer.render(glesBright, sony2fuji::ColorSpace::sRGB, p, 32, 32, displayIn ? 202u : 204u, outBright);
+        auto runCpuOne = [&](sony2fuji::ImageData img) {
+            sony2fuji::applyBasicToneV3(img, {0.0f, 0.5f}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, !displayIn);
+            for (auto& px : img.pixels) {
+                if (displayIn) {
+                    px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                } else {
+                    const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                }
+            }
+            return img;
+        };
+        const auto cpuD = runCpuOne(glesDark), cpuB = runCpuOne(glesBright);
+        const double diffD = maxPixelDiff(outDark, cpuD), diffB = maxPixelDiff(outBright, cpuB);
+        const double patchDelta = std::abs(outDark.at(4, 4).r - outBright.at(4, 4).r);
+        checkPass(okD && okB && diffD <= 1e-3 && diffB <= 1e-3 && patchDelta > 0.01,
+            std::string("GLES BasicV5 adaptive dark-vs-bright ") + (displayIn ? "raster" : "raw") +
+            " diffD=" + std::to_string(diffD) + " diffB=" + std::to_string(diffB) +
+            " patchDelta=" + std::to_string(patchDelta));
+    }
 }
 
 }
