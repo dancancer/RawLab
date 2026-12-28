@@ -875,6 +875,19 @@ private slots:
                                             .arg(tag, txt).arg(textW, 0, 'f', 1).arg(availW, 0, 'f', 1);
                         }
                     }
+                } else if (item->inherits("QQuickTextInput") && item->parentItem()
+                           && item->parentItem()->inherits("QQuickSpinBox")) {
+                    const QString txt = item->property("text").toString();
+                    if (!txt.isEmpty()) {
+                        ++checkedTexts;
+                        const qreal textW = item->property("contentWidth").toReal();
+                        const qreal availW = item->width() - item->property("leftPadding").toReal()
+                                             - item->property("rightPadding").toReal();
+                        if (textW > availW + 1.5) {
+                            failures << QStringLiteral("%1: spin input '%2' overflows box (%3 > %4)")
+                                            .arg(tag, txt).arg(textW, 0, 'f', 1).arg(availW, 0, 'f', 1);
+                        }
+                    }
                 }
                 const QString cls = QString::fromLatin1(item->metaObject()->className());
                 if (cls.contains(QStringLiteral("LinearLayout")) || cls.contains(QStringLiteral("RowLayout"))) {
@@ -954,8 +967,13 @@ private slots:
 
             exportDlg->setProperty("exportFormat", 1);
             exportDlg->setProperty("limitLongEdge", true);
+            exportDlg->setProperty("longEdgePx", 2048);
             QTest::qWait(40);
             checkDialogLayout(w.window, exportDlg, QStringLiteral("ExportDialog[%1/tiff+edge]").arg(locale));
+            dumpPopup(w.window, exportDlg, QStringLiteral("export-edge-%1.png").arg(locale));
+            exportDlg->setProperty("longEdgePx", 65500);
+            QTest::qWait(20);
+            checkDialogLayout(w.window, exportDlg, QStringLiteral("ExportDialog[%1/tiff+edge65500]").arg(locale));
             w.close(exportDlg);
 
             w.photo->workflow()->selectAllVisible();
