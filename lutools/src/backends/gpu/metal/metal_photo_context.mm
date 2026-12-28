@@ -207,13 +207,8 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state) {
     state.smallBufferBudget = static_cast<size_t>(std::min<uint64_t>(state.iosBudget.maxBufferBytes, SIZE_MAX));
     const uint32_t preInputW = static_cast<uint32_t>(state.inputSpan.width);
     const uint32_t preInputH = static_cast<uint32_t>(state.inputSpan.height);
-    const bool preEarlyResize = renderParams.intent == RenderIntent::Preview &&
-        renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
-        !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
-        !renderParams.atmosphere.active() && !renderParams.defringe.active() &&
-        !renderParams.filmOptics.active() && !renderParams.preserveSourceResolution &&
-        !renderParams.roiMap.active() && !renderParams.applyGeometryOnGpu &&
-        (state.targetWidth != preInputW || state.targetHeight != preInputH);
+    const bool preEarlyResize = metalCanEarlyResize(
+        renderParams, preInputW, preInputH, state.targetWidth, state.targetHeight);
     const uint32_t preWorkW = preEarlyResize ? state.targetWidth : preInputW;
     const uint32_t preWorkH = preEarlyResize ? state.targetHeight : preInputH;
     uint32_t preGeomW = preWorkW;
@@ -227,7 +222,8 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state) {
     const GpuPlanSize iosPlanSize{
         preInputW, preInputH, preWorkW, preWorkH, preGeomW, preGeomH, state.targetWidth, state.targetHeight,
         static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
-        static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0)
+        static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0),
+        countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks)
     };
     const GpuExecutionPlan iosPlan = planGpuExecution(iosStages, iosPlanSize, state.iosBudget);
     state.localReport.planned = true;

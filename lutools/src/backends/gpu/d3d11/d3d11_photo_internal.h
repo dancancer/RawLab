@@ -162,6 +162,8 @@ struct PhotoPreparedSetup {
     bool defringeActive = false;
     bool dehazeActive = false;
     bool maskDehazeV5Active = false;
+    bool maskContrastV5Active = false;
+    bool postLookMaskReadsColor = false;
     bool clarityActive = false;
     bool textureActive = false;
     bool sharpenV2Active = false;
@@ -389,19 +391,24 @@ struct D3D11PhotoRenderer::Impl {
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
         uint32_t w, uint32_t h, uint32_t totalPoints, Buffer*& curPtr,
         const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf = nullptr,
-        const Buffer* dehazeFieldBuf = nullptr, bool postLookDehaze = false);
+        const Buffer* dehazeFieldBuf = nullptr,
+        LocalMaskGpuPassMode postLookPassMode = LocalMaskGpuPassMode::NonSpatial,
+        const Buffer* weightBuf = nullptr, bool bandedWeightSlot0 = false);
     void runLocalMasksResident(Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn,
         uint32_t w, uint32_t h, const RenderParams& params,
         const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
-        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr);
+        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr,
+        Buffer* savedWeightBufOut = nullptr, const Buffer* savedWeightBufIn = nullptr);
     void runLocalMasksBanded(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
         const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
-        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr);
-    void runLocalMaskBandedGroup(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
-        const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, bool basicV5, const LocalMaskGpuPackResult& fullPack,
-        uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd,
-        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
-        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr);
+        const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr, const Buffer* dehazeFieldBuf = nullptr,
+        LocalMaskSavedWeights* savedWeightsOut = nullptr, const LocalMaskSavedWeights* savedWeightsIn = nullptr);
+    void runToneAndContrastMasksResident(const RenderParams& params, const PhotoPreparedSetup& setup,
+        const Parameters& activeP, uint32_t stageMode, Buffer*& cur,
+        const std::function<Buffer&()>& nextSlot, const Buffer* weightBuf = nullptr);
+    void runToneAndContrastMasksBanded(ImageData& img, const RenderParams& params, const PhotoPreparedSetup& setup,
+        const Parameters& activeP, uint32_t bpw, uint32_t bph, uint32_t stageMode,
+        const LocalMaskSavedWeights* savedWeightsIn = nullptr);
     void runGeometryResident(Buffer& srcBuf, Buffer& dstBuf, D3DGeometryGpuParams gp);
 
     void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength,
@@ -423,7 +430,8 @@ struct D3D11PhotoRenderer::Impl {
         Parameters& pId, bool basicFieldAlreadyBuilt = false);
     void applyDehazeResident(const RenderParams& params, const PhotoPreparedSetup& setup,
         uint64_t dehazeKey, int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
-        bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey);
+        bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey,
+        const Buffer* weightBuf = nullptr);
     bool runResidentDiffusionAndDefringe(const RenderParams& params, const PhotoPreparedSetup& setup,
         int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot, GpuRenderOutcome& outcome);
     bool runResidentAnalogFilmLook(const RenderParams& params, const PhotoPreparedSetup& setup,
@@ -445,13 +453,13 @@ struct D3D11PhotoRenderer::Impl {
         const D3D11_TEXTURE2D_DESC& sharedTexDesc, ImageData& output, GpuRenderOutcome& outcome);
 
     void applyDehazeBanded(ImageData& img, const RenderParams& params, const PhotoPreparedSetup& setup,
-        uint32_t bpw, uint32_t bph, int diagSrcW, int diagSrcH);
+        uint32_t bpw, uint32_t bph, int diagSrcW, int diagSrcH, const LocalMaskSavedWeights* savedWeightsIn = nullptr);
     bool runBandedPostLookTail(ImageData& native, const RenderParams& params, const PhotoPreparedSetup& setup,
         uint32_t bpw, uint32_t bph, uint32_t bandOutW, uint32_t bandOutH,
         int diagSrcW, int diagSrcH, GpuRenderOutcome& outcome);
     bool runPartialResidentPreLook(const GpuSourceSpan& input, const RenderParams& params,
         const PhotoPreparedSetup& setup, int diagSrcW, int diagSrcH,
-        ImageData& preLookLinear, GpuRenderOutcome& outcome);
+        ImageData& preLookLinear, GpuRenderOutcome& outcome, LocalMaskSavedWeights* savedWeightsOut = nullptr);
     bool renderPartialResidentPath(const GpuSourceSpan& input, const RenderParams& params, uint32_t width, uint32_t height,
         const PhotoPreparedSetup& setup, ImageData& output, GpuRenderOutcome& outcome);
     void runBandedPreLookCalibAndTone(ImageData& native, const RenderParams& params,

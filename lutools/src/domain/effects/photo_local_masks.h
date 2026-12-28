@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/color/photo_gamut.h"
 #include "domain/effects/raster_mask.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/tone/photo_tone_curve.h"
@@ -198,6 +199,7 @@ struct LocalMaskAdjustments {
     bool valid() const;
     bool active() const;
     bool activeIgnoringDehaze() const;
+    bool activeIgnoringPostLookV5() const;
     bool gpuSupported() const;
     bool hasSpatialOps() const noexcept {
         return dehaze != 0.0f || denoise > 0.0f || clarity != 0.0f ||
@@ -337,6 +339,27 @@ bool projectMaskPointSourceToOutput(
 struct BasicToneV3Field;
 struct DehazeAnalysis;
 
+struct LocalMaskSavedWeights {
+    int width = 0;
+    int height = 0;
+    int layerCount = 0;
+    std::vector<int> layerSlot; // indexed by active layer order; -1 if layer does not save weights
+    std::vector<uint16_t> data; // layerCount * width * height; q = round(clamp(w,0,1) * 65535)
+
+    bool empty() const noexcept { return layerCount <= 0 || width <= 0 || height <= 0 || data.empty(); }
+    void allocate(int w, int h, int count) {
+        width = w; height = h; layerCount = count;
+        data.assign(static_cast<size_t>(std::max(0, count)) * static_cast<size_t>(std::max(0, w)) *
+                    static_cast<size_t>(std::max(0, h)), 0u);
+    }
+    uint16_t* plane(int slot) noexcept {
+        return data.data() + static_cast<size_t>(slot) * static_cast<size_t>(width) * static_cast<size_t>(height);
+    }
+    const uint16_t* plane(int slot) const noexcept {
+        return data.data() + static_cast<size_t>(slot) * static_cast<size_t>(width) * static_cast<size_t>(height);
+    }
+};
+
 inline bool localMasksNeedBasicV5Field(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
     if (!usesBasicV5Controls(version) || !options.active()) return false;
     for (const auto& layer : options.layers) {
@@ -353,11 +376,57 @@ inline bool localMasksNeedBasicV5Dehaze(ProcessingVersion version, const LocalMa
     return false;
 }
 
+inline bool localMasksNeedBasicV5Contrast(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!usesBasicV5Controls(version) || !options.valid()) return false;
+    for (const auto& layer : options.layers) {
+        if (layer.maskActive() && layer.adjustments.contrast != 0.0f) return true;
+    }
+    return false;
+}
+
+inline bool localMasksNeedBasicV5PostLook(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    return localMasksNeedBasicV5Dehaze(version, options) || localMasksNeedBasicV5Contrast(version, options);
+}
+
+inline bool localMaskLayerReadsPixelColor(const LocalMaskLayer& layer) noexcept {
+    for (const auto& comp : layer.components) {
+        if (!comp.enabled || comp.opacity <= 0.0f) continue;
+        if (comp.kind == MaskComponentKind::LuminanceRange || comp.kind == MaskComponentKind::ColorRange ||
+            comp.kind == MaskComponentKind::LowSatProtect) return true;
+        if (comp.kind == MaskComponentKind::Brush) {
+            for (const auto& st : comp.brush.strokes) {
+                if (st.autoMask && !st.points.empty()) return true;
+            }
+        }
+    }
+    return false;
+}
+
+inline bool localMaskLayerNeedsSavedWeightV5(ProcessingVersion version, const LocalMaskLayer& layer) noexcept {
+    return usesBasicV5Controls(version) && layer.maskActive() &&
+        (layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f) &&
+        localMaskLayerReadsPixelColor(layer);
+}
+
+inline uint32_t countSavedWeightLayersV5(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!usesBasicV5Controls(version) || !options.valid()) return 0u;
+    uint32_t count = 0u;
+    for (const auto& layer : options.layers) {
+        if (localMaskLayerNeedsSavedWeightV5(version, layer)) ++count;
+    }
+    return count;
+}
+
+inline bool localMasksPostLookV5ReadsColor(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    return countSavedWeightLayersV5(version, options) > 0u;
+}
+
 inline bool localMasksHavePreLookWork(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
     if (!options.active()) return false;
     if (!usesBasicV5Controls(version)) return true;
     for (const auto& layer : options.layers) {
-        if (layer.maskActive() && layer.adjustments.activeIgnoringDehaze()) return true;
+        if (layer.maskActive() && (layer.adjustments.activeIgnoringPostLookV5() ||
+            localMaskLayerNeedsSavedWeightV5(version, layer))) return true;
     }
     return false;
 }
@@ -367,7 +436,17 @@ void applyLocalMasksPostLookDehazeV5(
     const LocalMaskStackOptions& options,
     const DehazeAnalysis& dehazeAnalysis,
     const SubRectMap& roiMap = {},
-    const LocalMaskPreparedAnchors* precomputedAnchors = nullptr
+    const LocalMaskPreparedAnchors* precomputedAnchors = nullptr,
+    const LocalMaskSavedWeights* savedWeights = nullptr
+);
+
+void applyLocalMasksPostLookContrastV5(
+    ImageData& image,
+    const LocalMaskStackOptions& options,
+    TargetGamut targetGamut = TargetGamut::sRGB,
+    const SubRectMap& roiMap = {},
+    const LocalMaskPreparedAnchors* precomputedAnchors = nullptr,
+    const LocalMaskSavedWeights* savedWeights = nullptr
 );
 
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false,
@@ -380,7 +459,8 @@ void applyLocalMasks(
     bool unbounded = false,
     bool basicV5 = false,
     const BasicToneV3Field* basicField = nullptr,
-    bool displayInput = false
+    bool displayInput = false,
+    LocalMaskSavedWeights* savedWeightsOut = nullptr
 );
 
 bool evaluateLocalMaskOverlayWeights(

@@ -357,13 +357,18 @@ struct GlesPhotoContext {
                            GLuint basicFieldBuf = 0u);
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
                                uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u,
-                               GLuint basicFieldBuf = 0u, bool postLookDehaze = false);
+                               GLuint basicFieldBuf = 0u,
+                               LocalMaskGpuPassMode postLookMode = LocalMaskGpuPassMode::NonSpatial,
+                               GLuint weightBuf = 0u, bool bandedWeightSlot0 = false);
     void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
                                const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
-                               const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr);
+                               const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr,
+                               GLuint* savedWeightBufOut = nullptr, GLuint savedWeightBufIn = 0u);
     void runLocalMasksBanded(ImageData& host, const RenderParams& params,
                              const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
-                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr);
+                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr,
+                             LocalMaskSavedWeights* savedWeightsOut = nullptr,
+                             const LocalMaskSavedWeights* savedWeightsIn = nullptr);
     void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,
                            bool unbounded = false);
     void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
@@ -483,6 +488,8 @@ struct PhotoRenderSetup {
     bool defringeActive;
     bool dehazeActive;
     bool maskDehazeV5Active;
+    bool maskContrastV5Active;
+    bool postLookMaskReadsColor;
     bool clarityActive;
     bool textureActive;
     bool sharpenV2Active;
@@ -516,6 +523,8 @@ struct PhotoRenderSetup {
     std::shared_ptr<const BasicToneV3Field> fallbackBasicFieldPtr;
     BasicToneGuideQuantiles resolvedBasicQuantiles{};
     uint64_t sourceFingerprint = 0;
+    GLuint preLookWeightBuf = 0u;
+    LocalMaskSavedWeights savedMaskWeights{};
 };
 
 inline bool glesDeferGpuBasicField(const PhotoRenderSetup& setup) noexcept {

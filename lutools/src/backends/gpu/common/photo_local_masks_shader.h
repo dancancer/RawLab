@@ -31,6 +31,8 @@ enum class LocalMaskGpuPassMode : uint32_t {
     SpatialBlend = 5u,
     SampleAnchors = 6u,
     PostLookDehaze = 7u,
+    PostLookContrast = 8u,
+    SaveWeight = 9u,
 };
 
 enum class LocalMaskGpuBlurKind : uint32_t {
@@ -173,12 +175,15 @@ struct LocalMaskGpuLayerDispatchMeta {
     float sharpenSigma = 0.8f;
     uint32_t sharpenRadius = 3u;
     uint32_t directBrushPoints = 0u;
+    bool hasStage6Work = true;
+    int savedWeightSlot = -1;
 };
 
 struct LocalMaskGpuPackResult {
     std::vector<uint32_t> words;
     std::vector<LocalMaskGpuLayerDispatchMeta> layers;
     uint32_t totalPoints = 0u;
+    uint32_t savedWeightLayerCount = 0u;
     bool anyAutoMask = false;
     bool anySpatialOps = false;
     uint64_t descriptorHash = 0u;
@@ -248,6 +253,8 @@ inline bool packLocalMasksGpuDescriptor(
         return false;
     }
     const bool postLookDehazeMode = (dehazeV5Ctx != nullptr && dehazeV5Ctx->hasField());
+    const bool postLookContrastMode = (dehazeV5Ctx != nullptr && dehazeV5Ctx->isPostLookContrast());
+    const bool postLookMode = postLookDehazeMode || postLookContrastMode;
 
     const float roiOffsetX = roiRect ? roiRect[0] : 0.0f;
     const float roiOffsetY = roiRect ? roiRect[1] : 0.0f;
@@ -264,18 +271,25 @@ inline bool packLocalMasksGpuDescriptor(
     std::vector<const RasterMaskImage*> rasterImages;
     size_t anchorCursor = 0u;
     size_t activeLayerIdx = 0u;
+    int nextWeightSlot = 0;
 
     for (const auto& layer : options.layers) {
         if (!layer.active()) continue;
         const GpuBrushLayerPlan* lp = (brushPlan && activeLayerIdx < brushPlan->layers.size()) ? &brushPlan->layers[activeLayerIdx] : nullptr;
         ++activeLayerIdx;
         const auto& adj = layer.adjustments;
-        if (postLookDehazeMode ? (adj.dehaze == 0.0f) : (basicV5 && !adj.activeIgnoringDehaze())) {
+        const int wSlot = (basicV5 && (adj.dehaze != 0.0f || adj.contrast != 0.0f) && localMaskLayerReadsPixelColor(layer))
+            ? nextWeightSlot++ : -1;
+        const bool hasStage6Work = !basicV5 || adj.activeIgnoringPostLookV5();
+        if (postLookDehazeMode ? (adj.dehaze == 0.0f)
+            : (postLookContrastMode ? (adj.contrast == 0.0f) : (!hasStage6Work && wSlot < 0))) {
             anchorCursor += layer.brushPointCount();
             continue;
         }
         LocalMaskGpuLayer gl{};
         LocalMaskGpuLayerDispatchMeta meta{};
+        meta.hasStage6Work = hasStage6Work;
+        meta.savedWeightSlot = wSlot;
 
         float wbR = 1.0f, wbG = 1.0f, wbB = 1.0f;
         computeLocalMaskWbGains(adj.temperature, adj.tint, wbR, wbG, wbB);
@@ -284,36 +298,24 @@ inline bool packLocalMasksGpuDescriptor(
         gl.adjustments[4] = adj.dehaze; gl.adjustments[5] = adj.highlights;
         gl.adjustments[6] = adj.shadows; gl.adjustments[7] = adj.whitePoint;
         gl.adjustments[8] = adj.blackPoint; gl.adjustments[9] = adj.contrast;
-        const bool layerBasicV5Tone = !postLookDehazeMode && packLocalMaskBasicV5ToneParams(
+        const bool layerBasicV5Tone = !postLookMode && packLocalMaskBasicV5ToneParams(
             adj.highlights, adj.shadows, basicV5, basicV5Ctx, gl.basicToneV5, gl.basicToneFieldDims);
         if (postLookDehazeMode) packLocalMaskDehazeV5LayerParams(adj.dehaze, *dehazeV5Ctx, gl.basicToneV5, gl.basicToneFieldDims);
         gl.adjustments[10] = std::max(0.0f,
             (1.0f + (layerBasicV5Tone ? 0.0f : 0.5f * adj.highlights) + 0.35f * adj.whitePoint) *
-            (1.0f + 0.25f * adj.contrast));
-        gl.adjustments[11] = adj.hueShift;
-        gl.adjustments[12] = adj.saturation;
-        gl.adjustments[13] = adj.denoise;
-        gl.adjustments[14] = adj.clarity;
-        gl.adjustments[15] = adj.texture;
-        gl.adjustments[16] = adj.sharpening;
-
+            (1.0f + (basicV5 ? 0.0f : 0.25f * adj.contrast)));
+        gl.adjustments[11] = adj.hueShift; gl.adjustments[12] = adj.saturation;
+        gl.adjustments[13] = adj.denoise; gl.adjustments[14] = adj.clarity;
+        gl.adjustments[15] = adj.texture; gl.adjustments[16] = adj.sharpening;
         const float claritySigma = std::clamp(refDim * 0.014f, 3.0f, 32.0f);
         const float textureSigma = std::clamp(refDim * 0.0022f, 1.0f, 8.0f);
         const float sharpenSigma = std::clamp(refDim * 0.0012f, 0.8f, 3.0f);
         const int dehazeRadius = std::clamp(static_cast<int>(std::lround(refDim * 0.008f)), 4, 24);
-        gl.adjustments[17] = claritySigma;
-        gl.adjustments[18] = textureSigma;
-        gl.adjustments[19] = sharpenSigma;
+        gl.adjustments[17] = claritySigma; gl.adjustments[18] = textureSigma; gl.adjustments[19] = sharpenSigma;
         const float denoiseSr = 0.04f + 0.14f * std::clamp(adj.denoise, 0.0f, 1.0f);
         gl.adjustments[20] = 0.5f / (denoiseSr * denoiseSr);
-        if (basicV5) {
-            const auto cv5 = basicContrastV5Params(adj.contrast);
-            gl.adjustments[21] = cv5.exponent;
-            gl.adjustments[22] = cv5.pivotScale;
-        } else {
-            gl.adjustments[21] = adj.temperature;
-            gl.adjustments[22] = adj.tint;
-        }
+        if (basicV5) { const auto cv5 = basicContrastV5Params(adj.contrast); gl.adjustments[21] = cv5.exponent; gl.adjustments[22] = cv5.pivotScale; }
+        else { gl.adjustments[21] = adj.temperature; gl.adjustments[22] = adj.tint; }
         gl.adjustments[23] = static_cast<float>(dehazeRadius);
 
         if (adj.toneCurve.mode == ToneCurveMode::Custom) {
@@ -330,11 +332,11 @@ inline bool packLocalMasksGpuDescriptor(
             }
         }
 
-        meta.hasDehaze = !postLookDehazeMode && !basicV5 && adj.dehaze != 0.0f;
-        meta.hasDenoise = !postLookDehazeMode && adj.denoise > 0.0f;
-        meta.hasClarity = !postLookDehazeMode && adj.clarity != 0.0f;
-        meta.hasTexture = !postLookDehazeMode && adj.texture != 0.0f;
-        meta.hasSharpening = !postLookDehazeMode && adj.sharpening != 0.0f;
+        meta.hasDehaze = !postLookMode && hasStage6Work && !basicV5 && adj.dehaze != 0.0f;
+        meta.hasDenoise = !postLookMode && hasStage6Work && adj.denoise > 0.0f;
+        meta.hasClarity = !postLookMode && hasStage6Work && adj.clarity != 0.0f;
+        meta.hasTexture = !postLookMode && hasStage6Work && adj.texture != 0.0f;
+        meta.hasSharpening = !postLookMode && hasStage6Work && adj.sharpening != 0.0f;
         meta.hasSpatialOps = meta.hasDehaze || meta.hasDenoise || meta.hasClarity || meta.hasTexture || meta.hasSharpening;
         meta.dehazeRadius = static_cast<uint32_t>(dehazeRadius);
         meta.claritySigma = claritySigma;
@@ -344,39 +346,31 @@ inline bool packLocalMasksGpuDescriptor(
         meta.sharpenSigma = sharpenSigma;
         meta.sharpenRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::ceil(3.0f * sharpenSigma))));
 
+        const bool useSavedWeightHere = postLookMode && dehazeV5Ctx->useSavedWeights && wSlot >= 0;
+        const uint32_t encodedSlotP1 = useSavedWeightHere
+            ? (static_cast<uint32_t>(dehazeV5Ctx->bandedWeightSlot0 ? 0 : wSlot) + 1u) : 0u;
         gl.spatialFlags = (meta.hasDehaze ? 1u : 0u) |
                           (meta.hasDenoise ? 2u : 0u) |
                           (meta.hasClarity ? 4u : 0u) |
                           (meta.hasTexture ? 8u : 0u) |
-                          (meta.hasSharpening ? 16u : 0u);
+                          (meta.hasSharpening ? 16u : 0u) |
+                          (encodedSlotP1 << 8u);
         gl.hasSpatialOps = meta.hasSpatialOps ? 1u : 0u;
         gl.inverted = layer.inverted ? 1u : 0u;
         gl.amountNorm = std::clamp(layer.amount * 0.01f, 0.0f, 1.0f);
         gl.componentOffset = static_cast<uint32_t>(gpuComponents.size());
 
-        bool tightCandidate = !layer.inverted;
-        bool hasBoundedComp = false;
-        float bboxMinX = 1.0f;
-        float bboxMinY = 1.0f;
-        float bboxMaxX = 0.0f;
-        float bboxMaxY = 0.0f;
+        bool tightCandidate = !layer.inverted && !useSavedWeightHere, hasBoundedComp = false;
+        float bboxMinX = 1.0f, bboxMinY = 1.0f, bboxMaxX = 0.0f, bboxMaxY = 0.0f;
         auto expandBbox = [&](float x0, float y0, float x1, float y1) {
             if (x1 < x0 || y1 < y0) return;
-            if (!hasBoundedComp) {
-                bboxMinX = x0;
-                bboxMinY = y0;
-                bboxMaxX = x1;
-                bboxMaxY = y1;
-                hasBoundedComp = true;
-            } else {
-                bboxMinX = std::min(bboxMinX, x0);
-                bboxMinY = std::min(bboxMinY, y0);
-                bboxMaxX = std::max(bboxMaxX, x1);
-                bboxMaxY = std::max(bboxMaxY, y1);
-            }
+            if (!hasBoundedComp) { bboxMinX = x0; bboxMinY = y0; bboxMaxX = x1; bboxMaxY = y1; hasBoundedComp = true; }
+            else { bboxMinX = std::min(bboxMinX, x0); bboxMinY = std::min(bboxMinY, y0); bboxMaxX = std::max(bboxMaxX, x1); bboxMaxY = std::max(bboxMaxY, y1); }
         };
 
-        for (size_t ci = 0; ci < layer.components.size(); ++ci) {
+        if (useSavedWeightHere) {
+            anchorCursor += layer.brushPointCount();
+        } else for (size_t ci = 0; ci < layer.components.size(); ++ci) {
             const auto& comp = layer.components[ci];
             if (!comp.enabled || comp.opacity <= 0.0f) continue;
             if (comp.inverted) tightCandidate = false;
@@ -513,13 +507,15 @@ inline bool packLocalMasksGpuDescriptor(
         }
     }
     hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
-    const bool hasBasicFieldFlag = !postLookDehazeMode && basicV5 && basicV5Ctx != nullptr && basicV5Ctx->hasField();
+    const bool hasBasicFieldFlag = !postLookMode && basicV5 && basicV5Ctx != nullptr && basicV5Ctx->hasField();
     hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) |
         (unbounded ? 4u : 0u) | (basicV5 ? 8u : 0u) |
         ((hasBasicFieldFlag && basicV5Ctx->displayInput) ? 16u : 0u) | (hasBasicFieldFlag ? 32u : 0u) |
-        (postLookDehazeMode ? (64u | ((static_cast<uint32_t>(dehazeV5Ctx->targetGamut) & 3u) << 7u)) : 0u);
+        (postLookMode ? (((static_cast<uint32_t>(dehazeV5Ctx->targetGamut) & 3u) << 7u) |
+                         (postLookContrastMode ? 1024u : 2048u)) : 0u);
 
     out.totalPoints = hdr.totalPoints;
+    out.savedWeightLayerCount = static_cast<uint32_t>(nextWeightSlot);
     out.words.reserve(hdr.totalWords);
     lmAppendStructWords(hdr, out.words);
     for (const auto& l : gpuLayers) lmAppendStructWords(l, out.words);
@@ -715,7 +711,7 @@ LM_FN float lmEvalLayerCurveScalar(uint layerBase, uint curveCount, float v LM_C
     return outY;
 }
 )lm");
-    out.append(basicContrastV5ColorShader("lm", "LM_FN ", "LM_V3"));
+    out.append(basicContrastV5ColorShader("lm", "LM_FN ", "LM_V3", true));
     out.append(localMaskBasicToneV5Shader(dialect));
     out.append(localMaskDehazeV5ShaderSnippet());
     out.append(R"lm(
@@ -760,14 +756,9 @@ LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     if (LM_DESC_U(layerBase + 299u) == 0u) s = lmApplyHighlightsShadows(s, highlights, shadows);
     s = lmClamp01_v3(s);
     s = lmApplyBlackWhite(s, blackPoint, whitePoint);
-    if (contrast != 0.0) {
-        if ((LM_DESC_U(15u) & 8u) != 0u) {
-            float e = LM_DESC_F(layerBase + 21u), c = LM_DESC_F(layerBase + 22u);
-            s = lmBasicContrastV5Color(s, e, c);
-        } else {
-            float cf = 1.0 + contrast * 0.6;
-            s = lmClamp01_v3(LM_V3C((s.x - 0.5) * cf + 0.5, (s.y - 0.5) * cf + 0.5, (s.z - 0.5) * cf + 0.5));
-        }
+    if (contrast != 0.0 && (LM_DESC_U(15u) & 8u) == 0u) {
+        float cf = 1.0 + contrast * 0.6;
+        s = lmClamp01_v3(LM_V3C((s.x - 0.5) * cf + 0.5, (s.y - 0.5) * cf + 0.5, (s.z - 0.5) * cf + 0.5));
     }
     if (curveCount > 0u) {
         s = LM_V3C(
@@ -1009,12 +1000,21 @@ LM_FN LM_V3 lmCombinedLayerPixel(
     LM_CTX_DECL
 ) {
     LM_V3 baseLin = LM_SRC_LOAD(x, y);
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
     float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    float finalW = (passMode == 1u) ? 1.0 : lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG);
+    uint wSlotP1 = (passMode == 7u || passMode == 8u) ? (LM_DESC_U(layerBase + 287u) >> 8u) : 0u;
+    float finalW = (passMode == 1u) ? 1.0
+        : ((wSlotP1 != 0u) ? LM_SAVED_WEIGHT_LOAD((wSlotP1 - 1u) * (width * height) + uint(y) * width + uint(x))
+                           : lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG));
+    if (passMode == 9u) return LM_V3C(finalW, 0.0, 0.0);
     if (!(finalW > 1.0e-6)) return baseLin;
-    uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     if (passMode == 7u) return lmApplyLayerDehazeV5(baseLin, layerBase, u, v, finalW LM_CTX_ARG);
+    if (passMode == 8u) {
+        uint tgtGamut = (LM_DESC_U(15u) >> 7u) & 3u;
+        LM_V3 cOut = lmBasicContrastV5Color(baseLin, LM_DESC_F(layerBase + 21u), LM_DESC_F(layerBase + 22u), tgtGamut);
+        return LM_LERP(baseLin, cOut, finalW);
+    }
     float expMul = LM_DESC_F(layerBase + 0u);
     LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
     LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);

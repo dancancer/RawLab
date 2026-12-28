@@ -98,13 +98,27 @@ inline std::string photoAtmoV5ProPhotoShader(
     return ss.str();
 }
 
+enum class LocalMaskPostLookV5Kind : uint8_t {
+    Dehaze = 0,
+    Contrast = 1
+};
+
 struct LocalMaskDehazeV5GpuContext {
     uint32_t fieldWidth = 0u;
     uint32_t fieldHeight = 0u;
     TargetGamut targetGamut = TargetGamut::sRGB;
     RGB airlight{0.5f, 0.5f, 0.5f};
     bool useBufferAirlight = false;
-    bool hasField() const noexcept { return fieldWidth > 0u && fieldHeight > 0u; }
+    LocalMaskPostLookV5Kind kind = LocalMaskPostLookV5Kind::Dehaze;
+    bool useSavedWeights = false;
+    bool bandedWeightSlot0 = false;
+    bool hasField() const noexcept { return kind == LocalMaskPostLookV5Kind::Dehaze && fieldWidth > 0u && fieldHeight > 0u; }
+    bool isPostLookContrast() const noexcept { return kind == LocalMaskPostLookV5Kind::Contrast; }
+    bool isPostLook() const noexcept { return hasField() || isPostLookContrast(); }
+    static LocalMaskDehazeV5GpuContext makeContrast(TargetGamut gamut, bool useSavedWeights = false, bool bandedSlot0 = false) noexcept {
+        return LocalMaskDehazeV5GpuContext{0u, 0u, gamut, RGB(0.5f, 0.5f, 0.5f), false,
+            LocalMaskPostLookV5Kind::Contrast, useSavedWeights, bandedSlot0};
+    }
 };
 
 inline void packLocalMaskDehazeV5LayerParams(

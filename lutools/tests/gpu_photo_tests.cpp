@@ -1945,6 +1945,29 @@ int main() {
                       "BasicV5 ROI whole/mask matches full frame (whole=" + std::to_string(maxRoiWhole) +
                       ", mask=" + std::to_string(maxRoiMask) + ")");
         }
+
+        // 03b F3: Metal Preview downscale with ONLY BasicV5 mask dehaze or mask contrast must NOT earlyResize.
+        {
+            sony2fuji::ImageData srcImg(128, 96);
+            std::fill(srcImg.pixels.begin(), srcImg.pixels.end(), sony2fuji::RGB{0.35f, 0.30f, 0.25f});
+            for (bool isContrast : {false, true}) {
+                sony2fuji::MetalPhotoRenderer mr;
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                sony2fuji::LocalMaskLayer l; l.id = "m"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                if (isContrast) l.adjustments.contrast = 0.5f; else l.adjustments.dehaze = 0.5f;
+                rp.localMasks.layers = {l};
+                sony2fuji::ImageData out;
+                const bool ok = mr.renderWithOutcome(srcImg, sony2fuji::ColorSpace::sRGB, rp, 64, 48, 0, out).succeeded();
+                const auto rep = mr.lastExecutionReport();
+                checkPass(ok && rep.workWidth == 128u && rep.workHeight == 96u,
+                    std::string("03b F3 Metal Preview downscale with BasicV5 mask ") +
+                    (isContrast ? "contrast" : "dehaze") + " disables earlyResize (work=" +
+                    std::to_string(rep.workWidth) + "x" + std::to_string(rep.workHeight) + ")");
+            }
+        }
     }
 
     sony2fuji_session_destroy(session);

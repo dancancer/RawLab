@@ -223,7 +223,7 @@ void D3D11PhotoRenderer::Impl::runSpotHealAndPrepareBasicTone(
 void D3D11PhotoRenderer::Impl::applyDehazeResident(
     const RenderParams& params, const PhotoPreparedSetup& setup,
     uint64_t dehazeKey, int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
-    bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey) {
+    bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey, const Buffer* weightBuf) {
     const auto tgtGamut = static_cast<TargetGamut>(setup.targetGamut);
     SpatialGpuParams spDehaze{};
     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
@@ -287,8 +287,9 @@ void D3D11PhotoRenderer::Impl::applyDehazeResident(
     }
     if (setup.maskDehazeV5Active) {
         LocalMaskDehazeV5GpuContext dzCtx{spDehaze.flags[1], spDehaze.flags[2], tgtGamut,
-            RGB(spDehaze.airlight[0], spDehaze.airlight[1], spDehaze.airlight[2]), spDehaze.airlight[3] < 0.0f};
-        runLocalMasksResident(cur, nextSlot, setup.pw, setup.ph, params, nullptr, &dzCtx, fieldOverride ? fieldOverride : &spField);
+            RGB(spDehaze.airlight[0], spDehaze.airlight[1], spDehaze.airlight[2]), spDehaze.airlight[3] < 0.0f,
+            LocalMaskPostLookV5Kind::Dehaze, weightBuf != nullptr, false};
+        runLocalMasksResident(cur, nextSlot, setup.pw, setup.ph, params, nullptr, &dzCtx, fieldOverride ? fieldOverride : &spField, nullptr, weightBuf);
     }
 }
 
@@ -374,11 +375,13 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
         const bool fieldBuiltPreStage2 = setup.buildBasicFieldOnGpu &&
             !(params.spotHeal.active() || params.basicToneGpuAfterCalibration || setup.earlyResize);
         runSpotHealAndPrepareBasicTone(input, params, setup, cur, nextSlot, pId, fieldBuiltPreStage2);
-        if (setup.analogActive || setup.defringeActive || localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
+        if (setup.analogActive || setup.defringeActive || localMasksHavePreLookWork(params.processingVersion, params.localMasks) || setup.postLookMaskReadsColor) {
             Buffer& preDst = nextSlot();
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
             cur = &preDst;
             if (!runResidentDiffusionAndDefringe(params, setup, diagSrcW, diagSrcH, cur, nextSlot, outcome)) return false;
+            Buffer preLookWeightBuf;
+            const Buffer* weightPtr = nullptr;
             if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
                 LocalMaskBasicV5GpuContext lmBasicCtx{};
                 const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
@@ -389,38 +392,34 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
                     lmBasicCtx.displayInput = params.displayInput;
                     if (lmBasicCtx.hasField()) lmBasicCtxPtr = &lmBasicCtx;
                 }
-                runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr);
+                runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr, nullptr, nullptr,
+                    setup.postLookMaskReadsColor ? &preLookWeightBuf : nullptr, nullptr);
+                if (preLookWeightBuf.srv) weightPtr = &preLookWeightBuf;
             }
             if (setup.analogActive && params.analog.filmEnabled) {
                 if (!runResidentAnalogFilmLook(params, setup, pId, diagSrcW, diagSrcH, cur, nextSlot, outcome)) return false;
-                if (setup.dehazeActive) applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey);
-                Buffer& toneDst = nextSlot();
-                dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
-                cur = &toneDst;
-            } else if (setup.dehazeActive) {
+                if (setup.dehazeActive) applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey, weightPtr);
+                runToneAndContrastMasksResident(params, setup, pId, 4u, cur, nextSlot, weightPtr);
+            } else if (setup.dehazeActive || setup.maskContrastV5Active) {
                 Buffer& lookDst = nextSlot();
                 dispatch(*cur, lookDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 2u);
                 cur = &lookDst;
                 if (!checkDcpValid()) return false;
-                applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey);
-                Buffer& toneDst = nextSlot();
-                dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
-                cur = &toneDst;
+                if (setup.dehazeActive) applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey, weightPtr);
+                runToneAndContrastMasksResident(params, setup, pId, 4u, cur, nextSlot, weightPtr);
             } else {
                 Buffer& lookToneDst = nextSlot();
                 dispatch(*cur, lookToneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 5u);
                 cur = &lookToneDst;
                 if (!checkDcpValid()) return false;
             }
-        } else if (setup.dehazeActive) {
+        } else if (setup.dehazeActive || setup.maskContrastV5Active) {
             Buffer& preDst = nextSlot();
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 4u);
             cur = &preDst;
             if (!checkDcpValid()) return false;
-            applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey);
-            Buffer& toneDst = nextSlot();
-            dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
-            cur = &toneDst;
+            if (setup.dehazeActive) applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey);
+            runToneAndContrastMasksResident(params, setup, pId, 4u, cur, nextSlot);
         } else {
             Buffer& dst = nextSlot();
             dispatch(*cur, dst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 0u);

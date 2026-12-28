@@ -25,6 +25,8 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.hasPreLookLinearStages = renderParams.hasPreLookLinearStages();
     state.defringeActive = renderParams.defringe.active();
     state.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(renderParams.processingVersion, renderParams.localMasks);
+    state.maskContrastV5Active = localMasksNeedBasicV5Contrast(renderParams.processingVersion, renderParams.localMasks);
+    state.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(renderParams.processingVersion, renderParams.localMasks);
     state.dehazeActive = (renderParams.atmosphere.dehaze != 0.0f) || state.maskDehazeV5Active;
     state.clarityActive = renderParams.atmosphere.clarity != 0.0f;
     state.textureActive = renderParams.atmosphere.texture != 0.0f;
@@ -33,13 +35,8 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
 
     state.inputWidth = static_cast<uint32_t>(state.inputSpan.width);
     state.inputHeight = static_cast<uint32_t>(state.inputSpan.height);
-    state.earlyResize = renderParams.intent == RenderIntent::Preview &&
-        renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
-        !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
-        !renderParams.atmosphere.active() && !state.maskDehazeV5Active && !state.defringeActive && !state.filmOpticsActive &&
-        !renderParams.preserveSourceResolution && !renderParams.roiMap.active() &&
-        !renderParams.applyGeometryOnGpu &&
-        (state.targetWidth != state.inputWidth || state.targetHeight != state.inputHeight);
+    state.earlyResize = metalCanEarlyResize(
+        renderParams, state.inputWidth, state.inputHeight, state.targetWidth, state.targetHeight);
     state.processingWidth = state.earlyResize ? state.targetWidth : state.inputWidth;
     state.processingHeight = state.earlyResize ? state.targetHeight : state.inputHeight;
     if (!checkedCount(state.processingWidth, state.processingHeight, &state.processingCount)) {
@@ -157,9 +154,13 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     state.analogPurpose = (renderParams.intent == RenderIntent::Preview)
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
+    const uint32_t savedWeightLayers = countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks);
+    state.savedMaskWeightBytes = savedWeightLayers > 0u
+        ? (static_cast<size_t>(savedWeightLayers) * state.processingCount * sizeof(float)) : 0u;
 #if TARGET_OS_IPHONE
     state.fullResident = state.localReport.plannedTier == GpuExecutionTier::Resident &&
         state.inputBytes <= state.budget && state.workBytes <= state.budget &&
+        state.savedMaskWeightBytes <= state.budget &&
         state.geomBytes <= state.budget && state.dstBytes <= state.budget &&
         state.directUint8Bytes <= state.budget;
     if (!state.fullResident) {
@@ -169,7 +170,8 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
             state.inputWidth, state.inputHeight, state.processingWidth, state.processingHeight,
             state.geomW, state.geomH, state.targetWidth, state.targetHeight,
             static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
-            static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0)
+            static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0),
+            savedWeightLayers
         };
         const GpuExecutionPlan iosPlan = planGpuExecution(iosStages, iosPlanSize, state.iosBudget);
         state.localReport.bandRows = iosPlan.bandRows;
@@ -177,6 +179,7 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     }
 #else
     state.fullResident = state.inputBytes <= state.budget && state.workBytes <= state.budget &&
+        state.savedMaskWeightBytes <= state.budget &&
         state.geomBytes <= state.budget && state.dstBytes <= state.budget &&
         state.directUint8Bytes <= state.budget;
     state.localReport.planned = true;

@@ -17,7 +17,8 @@ enum class GpuFootprintScale : uint8_t {
     ToneField,
     FilmProxy,
     ChromaGuided,
-    ChromaPatches
+    ChromaPatches,
+    LocalMaskWeights
 };
 
 enum class GpuBufferGroup : uint8_t {
@@ -32,6 +33,7 @@ enum class GpuBufferGroup : uint8_t {
     SpatialAux1,
     SpatialAux2,
     LocalMaskWork,
+    LocalMaskWeights,
     ChromaWork,
     ChromaCandidate,
     ChromaGuided,
@@ -74,6 +76,7 @@ inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBuffer
     {GpuBufferGroup::SpatialAux1, "spAux1", GpuFootprintScale::Work, 12, 12, 0, 0, true},
     {GpuBufferGroup::SpatialAux2, "spAux2", GpuFootprintScale::Work, 12, 12, 0, 0, true},
     {GpuBufferGroup::LocalMaskWork, "localMaskWork0/1+Aux", GpuFootprintScale::Work, 36, 12, 0, 0, true},
+    {GpuBufferGroup::LocalMaskWeights, "localMaskWeights", GpuFootprintScale::LocalMaskWeights, 4, 4, 0, 0, true},
     {GpuBufferGroup::ChromaWork, "chroma Lab/Ab/Delta/Tmp2/Tmp3/ScA/ScB", GpuFootprintScale::Work, 56, 12, 0, 0,
         true},
     {GpuBufferGroup::ChromaCandidate, "chromaCand", GpuFootprintScale::Work, 8, 8, 0, 0, true},
@@ -129,6 +132,7 @@ enum class GpuStage : uint8_t {
     SpotHeal,
     LocalMasks,
     LocalMaskSpatial,
+    LocalMaskWeights,
     Count
 };
 
@@ -190,6 +194,8 @@ inline constexpr std::array<GpuStageFootprint, kGpuStageCount> kGpuStageFootprin
         {S::LocalMasks, "local masks", 0, 0, 0, true, true, 0, false},
         {S::LocalMaskSpatial, "local mask spatial ops", g(G::LocalMaskWork), g(G::LocalMaskWork), 0,
             true, true, 155, false},
+        {S::LocalMaskWeights, "local mask saved weights", g(G::LocalMaskWeights), g(G::LocalMaskWeights), 0,
+            true, true, 0, false},
     }};
 }();
 

@@ -69,12 +69,40 @@ RGB applyTint(const RGB& base, float tint) {
     return normalizeWhiteBalance(base.r, g, base.b);
 }
 
+void applyPostLookWithMasksV5(
+    ImageData& image, const RenderParams& params, const CpuStagePass& pass,
+    const SubRectMap& maskRoi, bool guide, bool maskContrastV5, TargetGamut targetGamut,
+    const PreparedPostLook& prepPostLook, const LocalMaskSavedWeights* savedWeights
+) {
+    if (!maskContrastV5) {
+        if (prepPostLook.anyActive) {
+            parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+                prepPostLook.applyChunk(image.pixels.data() + first, last - first);
+            });
+        }
+        return;
+    }
+    if (prepPostLook.hasPreContrastOps()) {
+        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+            prepPostLook.applyPreContrastChunk(image.pixels.data() + first, last - first);
+        });
+    }
+    const LocalMaskPreparedAnchors* anchors = (guide && pass.localMaskAnchorsOut) ? pass.localMaskAnchorsOut : pass.localMaskAnchors;
+    applyLocalMasksPostLookContrastV5(image, params.localMasks, targetGamut, maskRoi, anchors, savedWeights);
+    if (prepPostLook.hasPostContrastOps()) {
+        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+            prepPostLook.applyPostContrastChunk(image.pixels.data() + first, last - first);
+        });
+    }
+}
+
 void applyPostLookDehazeV5MasksAndStage(
     ImageData& image, RenderParams& params, const CpuStagePass& pass,
     const DehazeAnalysis& activeDehaze, const SubRectMap& dehazeRoi,
-    bool guide, float dehaze, bool maskDehazeV5, const PreparedPostLook& prepPostLook
+    bool guide, float dehaze, bool maskDehazeV5, bool maskContrastV5, TargetGamut targetGamut,
+    const PreparedPostLook& prepPostLook, const LocalMaskSavedWeights* savedWeights
 ) {
-    if (dehaze != 0.0f && !maskDehazeV5 && prepPostLook.anyActive) {
+    if (dehaze != 0.0f && !maskDehazeV5 && !maskContrastV5 && prepPostLook.anyActive) {
         const int width = image.width, height = image.height;
         parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
             constexpr size_t kBlock = 4096;
@@ -92,13 +120,9 @@ void applyPostLookDehazeV5MasksAndStage(
     if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, activeDehaze, dehazeRoi);
     if (maskDehazeV5) {
         const LocalMaskPreparedAnchors* anchors = (guide && pass.localMaskAnchorsOut) ? pass.localMaskAnchorsOut : pass.localMaskAnchors;
-        applyLocalMasksPostLookDehazeV5(image, params.localMasks, activeDehaze, dehazeRoi, anchors);
+        applyLocalMasksPostLookDehazeV5(image, params.localMasks, activeDehaze, dehazeRoi, anchors, savedWeights);
     }
-    if (prepPostLook.anyActive) {
-        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-            prepPostLook.applyChunk(image.pixels.data() + first, last - first);
-        });
-    }
+    applyPostLookWithMasksV5(image, params, pass, dehazeRoi, guide, maskContrastV5, targetGamut, prepPostLook, savedWeights);
 }
 
 }
@@ -235,6 +259,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const float dehaze = params.atmosphere.dehaze;
     const float clarity = params.atmosphere.clarity;
     const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    const bool maskContrastV5 = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    const bool savePreLookWeights = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
     const bool anyDehaze = (dehaze != 0.0f) || maskDehazeV5;
     const bool filmOptics = params.filmOptics.active();
     const bool guideNeedsLook = anyDehaze || clarity != 0.0f || filmOptics;
@@ -473,16 +499,18 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (params.defringe.active()) {
             applyDefringe(image, params.defringe);
         }
+        LocalMaskSavedWeights savedMaskWeights;
         if (params.localMasks.active()) {
             const LocalMaskPreparedAnchors* anchors = pass.localMaskAnchors;
             if (guide && pass.localMaskAnchorsOut != nullptr) {
                 *pass.localMaskAnchorsOut = prepareLocalMaskAnchors(image, params.localMasks);
                 anchors = pass.localMaskAnchorsOut;
             }
-            if (!guide || guideNeedsLook) {
+            if ((!guide || guideNeedsLook) && localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
                 applyLocalMasks(image, params.localMasks, guide ? SubRectMap{} : pass.roiMap, anchors,
                     usesSceneGamutCompression(params.processingVersion),
-                    usesBasicV5Controls(params.processingVersion), basicField, pass.displayInput);
+                    usesBasicV5Controls(params.processingVersion), basicField, pass.displayInput,
+                    (savePreLookWeights && (!guide || guideNeedsPostLook)) ? &savedMaskWeights : nullptr);
             }
         }
         if (guide && !guideNeedsLook) return RenderStatus::Ok;
@@ -514,45 +542,46 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         checkProcessingCancellation();
         const PreparedPostLook prepPostLook(params, params.toneControls, params.hsl, params.colorGrading,
             params.channelCurves, pass.basicV3, !pass.stopBeforeHsl);
+        const LocalMaskSavedWeights* savedWeightsPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
+        const SubRectMap postMaskRoi = tile ? pass.roiMap : SubRectMap{};
         if (anyDehaze && fullPixelGrid) {
             DehazeAnalysis localDehaze;
             const DehazeAnalysis* activeDehaze = nullptr;
-            SubRectMap dehazeRoi{};
             if (guide) {
                 *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
                 activeDehaze = pass.dehaze;
             } else if (tile) {
                 activeDehaze = pass.dehaze;
-                dehazeRoi = pass.roiMap;
             } else {
                 activeDehaze = &resolveDehazeAnalysis(
                     image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze, targetGamut);
             }
             if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
             applyPostLookDehazeV5MasksAndStage(
-                image, params, pass, *activeDehaze, dehazeRoi, guide, dehaze, maskDehazeV5, prepPostLook);
+                image, params, pass, *activeDehaze, postMaskRoi, guide, dehaze, maskDehazeV5, maskContrastV5,
+                targetGamut, prepPostLook, savedWeightsPtr);
         } else {
             if (anyDehaze) {
                 if (guide) {
                     *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
                     if (guideNeedsPostLook) {
                         if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, *pass.dehaze, {});
-                        if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, *pass.dehaze, {}, pass.localMaskAnchorsOut);
+                        if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, *pass.dehaze, {}, pass.localMaskAnchorsOut, savedWeightsPtr);
                     }
                 } else if (tile) {
                     if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, *pass.dehaze, pass.roiMap);
-                    if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, *pass.dehaze, pass.roiMap, pass.localMaskAnchors);
+                    if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, *pass.dehaze, pass.roiMap, pass.localMaskAnchors, savedWeightsPtr);
                 } else {
                     DehazeAnalysis localDehaze;
                     const auto& activeDehaze = resolveDehazeAnalysis(
                         image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze, targetGamut);
                     if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, activeDehaze, {});
-                    if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, activeDehaze, {}, pass.localMaskAnchors);
+                    if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, activeDehaze, {}, pass.localMaskAnchors, savedWeightsPtr);
                 }
             }
             if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
-            applyPostLookStages(image, params, params.toneControls, params.hsl, params.colorGrading,
-                params.channelCurves, pass.basicV3, !pass.stopBeforeHsl);
+            applyPostLookWithMasksV5(
+                image, params, pass, postMaskRoi, guide, maskContrastV5, targetGamut, prepPostLook, savedWeightsPtr);
         }
         if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
         if (pass.stopBeforeHsl) return RenderStatus::Ok;

@@ -32,6 +32,8 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
         addIf(std::any_of(params.localMasks.layers.begin(), params.localMasks.layers.end(),
             [](const LocalMaskLayer& layer) { return layer.active() && layer.adjustments.hasSpatialOps(); }),
             GpuStage::LocalMaskSpatial);
+        addIf(countSavedWeightLayersV5(params.processingVersion, params.localMasks) > 0u,
+            GpuStage::LocalMaskWeights);
     }
     return stages;
 }

@@ -81,6 +81,11 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planS
         const uint64_t patch = cols * rows * kChromaPatchBytes;
         return {patch + kChromaPatchExtrasBytes, patch};
     }
+    case GpuFootprintScale::LocalMaskWeights: {
+        const uint64_t layers = std::max<uint32_t>(1u, planSize.maskWeightLayers);
+        const uint64_t bytes = saturatingMul(pixels(s.workW, s.workH) * fp.bytesPerPixel, layers);
+        return {bytes, bytes};
+    }
     }
     return {count * fp.bytesPerPixel + fp.fixedBytes,
         std::max(count * fp.largestBytesPerPixel, fp.largestFixedBytes)};
@@ -159,7 +164,8 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         bandBufBytes = bandBytes + 2u * uint64_t(plan.haloRows) * workRowBytes;
     }
     const uint64_t bandBufferCount = stages.has(GpuStage::LocalMaskSpatial) ? 5u : 4u;
-    plan.bandedDeviceBytes = bandedFixedDeviceBytes + saturatingMul(bandBufferCount, bandBufBytes);
+    const uint64_t bandWeightBytes = stages.has(GpuStage::LocalMaskWeights) ? ((bandBufBytes + 2u) / 3u) : 0u;
+    plan.bandedDeviceBytes = bandedFixedDeviceBytes + saturatingMul(bandBufferCount, bandBufBytes) + bandWeightBytes;
     const uint64_t bandedMaxSingleBuffer = std::max(
         bandedLargestBufferBytes, hasPreLookBands ? bandBufBytes : bandBytes);
     const uint64_t postLookBandedDeviceBytes = bandedFixedDeviceBytes +

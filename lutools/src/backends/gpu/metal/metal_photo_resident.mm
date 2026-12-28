@@ -460,12 +460,10 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
 
     if (!encodeResidentPreLookAndLook(state)) return false;
     if (!encodeResidentDehaze(state)) return false;
-    if (!runResidentPhotoStage(state, state.context->tonePipeline, nil, nullptr, nil,
-            &state.csValues, sizeof(state.csValues))) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
-            "Failed to encode Metal tone pass");
-    }
+    if (!encodeMetalToneAndContrastMasks(state, state.activeEnc, state.workParams,
+            state.processingWidth, state.processingHeight, 0u, state.processingHeight,
+            true, state.current, state.next)) return false;
+    state.postLookMaskWeightBuf = nil;
     if (!encodeResidentChromaDenoise(state)) return false;
     if (state.renderParams.noiseReduction > 0.0f) {
         if (!runResidentPhotoStage(state, state.context->noisePipeline, nil)) {

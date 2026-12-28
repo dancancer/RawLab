@@ -469,9 +469,9 @@ bool encodeResidentDehaze(PhotoRenderState& state) {
         std::swap(state.current, state.next);
     }
     if (state.maskDehazeV5Active) {
-        return encodeMetalPostLookDehazeMasks(state, state.activeEnc,
+        return encodeMetalPostLookV5Masks(state, state.activeEnc,
             state.processingWidth, state.processingHeight, 0u, state.processingHeight,
-            true, state.current, state.next);
+            true, false, state.current, state.next);
     }
     return true;
 }

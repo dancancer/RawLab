@@ -1344,6 +1344,30 @@ int main(int argc, char** argv) {
         stepDownPlanner();
         stepDownDriver();
         executionReport();
+        {
+            // 03b: LocalMaskWeights budget accounting & automatic Banded step-down.
+            GpuPlanSize sz = GpuPlanSize::uniform(6000, 4000);
+            sz.maskWeightLayers = 2;
+            const auto wb = gpuBufferGroupBytes(GpuBufferGroup::LocalMaskWeights, sz);
+            RAWLAB_CHECK(wb.totalBytes == uint64_t(6000) * 4000u * 4u * 2u, "LocalMaskWeights scales by maskWeightLayers * 4 B/px");
+            RenderParams rp{};
+            rp.processingVersion = ProcessingVersion::BasicV5;
+            LocalMaskLayer l; l.id = "cr"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent c; c.id = "c"; c.kind = MaskComponentKind::ColorRange;
+            l.components = {c}; l.adjustments.dehaze = 0.5f;
+            rp.localMasks.layers = {l};
+            const GpuStageSet stWithW = photoGpuStages(rp, false);
+            RAWLAB_CHECK(stWithW.has(GpuStage::LocalMaskWeights), "BasicV5 pixel-dependent Stage 8 mask sets GpuStage::LocalMaskWeights");
+            rp.localMasks.layers[0].components.clear();
+            rp.localMasks.layers[0].inverted = true;
+            RAWLAB_CHECK(!photoGpuStages(rp, false).has(GpuStage::LocalMaskWeights), "Pure-geometry Stage 8 mask does NOT allocate LocalMaskWeights");
+            const GpuPlanSize sz0 = GpuPlanSize::uniform(6000, 4000);
+            const auto planNoW = planGpuExecution(GpuStageSet::core().with(GpuStage::LocalMasks), sz0, kSim8);
+            const auto planWithW = planGpuExecution(stWithW, sz, kSim8);
+            RAWLAB_CHECK(planWithW.residentDeviceBytes > planNoW.residentDeviceBytes &&
+                         planWithW.bandedDeviceBytes > planNoW.bandedDeviceBytes,
+                "LocalMaskWeights increases Resident and Banded peak budget");
+        }
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

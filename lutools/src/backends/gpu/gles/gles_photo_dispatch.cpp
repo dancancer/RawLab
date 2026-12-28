@@ -34,10 +34,86 @@ void applyDehazeBanded(GlesPhotoContext& context, const PhotoRenderSetup& setup,
     }
     if (setup.maskDehazeV5Active) {
         context.uploadField(&dehazeData);
+        const LocalMaskSavedWeights* wHost = setup.savedMaskWeights.empty() ? nullptr : &setup.savedMaskWeights;
         LocalMaskDehazeV5GpuContext dzCtx{static_cast<uint32_t>(dehazeState.width),
-            static_cast<uint32_t>(dehazeState.height), tgtGamut, dehazeState.airlight, false};
-        context.runLocalMasksBanded(native, params, nullptr, context.buffers[3], &dzCtx);
+            static_cast<uint32_t>(dehazeState.height), tgtGamut, dehazeState.airlight, false,
+            LocalMaskPostLookV5Kind::Dehaze, wHost != nullptr, true};
+        context.runLocalMasksBanded(native, params, nullptr, context.buffers[3], &dzCtx, nullptr, wHost);
     }
+}
+
+void runToneAndContrastMasksBanded(GlesPhotoContext& context, const PhotoRenderSetup& setup,
+                                   ImageData& native, uint32_t curW, uint32_t curH) {
+    const auto& params = setup.params;
+    restoreBandedPhotoProgramState(context);
+    context.setAuxAndDcp(setup.effectiveParams, false);
+    if (!setup.maskContrastV5Active) {
+        ImageData toned(static_cast<int>(curW), static_cast<int>(curH));
+        context.bands(native, curW, curH, 2, &toned, 3);
+        native = std::move(toned);
+        return;
+    }
+    const bool hasPre = (setup.csUbo.csFlags[1] != 0u) || params.toneControls.blackPoint != 0.0f ||
+        params.toneControls.whitePoint != 0.0f || setup.anyCurve || params.parametricCurve.active() ||
+        params.toneCurve != 0.0f || std::clamp(params.contrast, 0.f, 2.f) != 1.0f;
+    const bool hasPost = std::clamp(params.saturation, 0.f, 2.f) != 1.0f || params.toneControls.vibrance != 0.0f ||
+        params.hsl.active() || params.colorGrading.active() ||
+        (setup.csUbo.csFlags[2] != 0u) || ((setup.csUbo.csFlags[3] & 1u) != 0u);
+    auto restoreToneUniforms = [&]() {
+        glUseProgram(context.program);
+        glUniform4f(context.uniform("tone"), std::clamp(params.contrast, 0.f, 2.f), std::clamp(params.saturation, 0.f, 2.f),
+            std::clamp(params.highlights, -1.f, 1.f), std::clamp(params.shadows, -1.f, 1.f));
+        glUniform3f(context.uniform("toneControls"), params.toneControls.blackPoint, params.toneControls.whitePoint, params.toneControls.vibrance);
+        glUniform1i(context.uniform("hslActive"), params.hsl.active());
+        const auto cv5 = basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f);
+        glUniform3f(context.uniform("contrastV5"), 1.0f, cv5.exponent, cv5.pivotScale);
+        const auto grading = colorGradingParameters(params.colorGrading);
+        const float coeffs[16] = {
+            grading.coefficients[0].r, grading.coefficients[0].g, grading.coefficients[0].b, grading.luminance[0],
+            grading.coefficients[1].r, grading.coefficients[1].g, grading.coefficients[1].b, grading.luminance[1],
+            grading.coefficients[2].r, grading.coefficients[2].g, grading.coefficients[2].b, grading.luminance[2],
+            grading.coefficients[3].r, grading.coefficients[3].g, grading.coefficients[3].b, grading.luminance[3]};
+        glUniform4fv(context.uniform("colorGrading[0]"), 4, coeffs);
+        glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &setup.csUbo);
+    };
+    if (hasPre) {
+        glUseProgram(context.program);
+        glUniform4f(context.uniform("tone"), std::clamp(params.contrast, 0.f, 2.f), 1.0f, 0.0f, 0.0f);
+        glUniform3f(context.uniform("toneControls"), params.toneControls.blackPoint, params.toneControls.whitePoint, 0.0f);
+        glUniform1i(context.uniform("hslActive"), 0);
+        const float zeros[16]{};
+        glUniform4fv(context.uniform("colorGrading[0]"), 4, zeros);
+        ColorScienceGpuParams csPre = setup.csUbo; csPre.csFlags[2] = 0u; csPre.csFlags[3] &= 4u;
+        glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &csPre);
+        ImageData toned(static_cast<int>(curW), static_cast<int>(curH));
+        context.bands(native, curW, curH, 2, &toned, 3);
+        native = std::move(toned);
+    }
+    const LocalMaskSavedWeights* wHost = setup.savedMaskWeights.empty() ? nullptr : &setup.savedMaskWeights;
+    const auto cCtx = LocalMaskDehazeV5GpuContext::makeContrast(static_cast<TargetGamut>(setup.targetGamut), wHost != nullptr, true);
+    context.runLocalMasksBanded(native, params, nullptr, 0u, &cCtx, nullptr, wHost);
+    if (hasPost) {
+        restoreBandedPhotoProgramState(context);
+        context.setAuxAndDcp(setup.effectiveParams, false);
+        restoreToneUniforms();
+        glUniform4f(context.uniform("tone"), 1.0f, std::clamp(params.saturation, 0.f, 2.f), 0.0f, 0.0f);
+        glUniform3f(context.uniform("toneControls"), 0.0f, 0.0f, params.toneControls.vibrance);
+        glUniform1f(context.uniform("curve"), 0.0f);
+        glUniform3f(context.uniform("contrastV5"), 0.0f, 1.0f, 1.0f);
+        uint32_t zeroCurve[8]{}; zeroCurve[6] = params.displayInput ? 1u : 0u;
+        zeroCurve[7] = (usesSceneGamutCompression(params.processingVersion) ? 1u : 0u) | ((setup.targetGamut & 3u) << 1u);
+        glBindBuffer(GL_UNIFORM_BUFFER, context.curveUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(zeroCurve), zeroCurve);
+        ColorScienceGpuParams csPost = setup.csUbo; csPost.csFlags[1] = 0u;
+        glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &csPost);
+        ImageData toned(static_cast<int>(curW), static_cast<int>(curH));
+        context.bands(native, curW, curH, 2, &toned, 3);
+        native = std::move(toned);
+    }
+    restoreToneUniforms();
 }
 
 void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSetup& setup,
@@ -186,7 +262,8 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
             lmBasicCtxPtr = &lmBasicCtx;
             lmFieldBuf = context.buffers[3];
         }
-        context.runLocalMasksBanded(native, params, lmBasicCtxPtr, lmFieldBuf);
+        context.runLocalMasksBanded(native, params, lmBasicCtxPtr, lmFieldBuf, nullptr,
+            setup.postLookMaskReadsColor ? &setup.savedMaskWeights : nullptr, nullptr);
     }
 
     if (setup.analogActive && params.analog.filmEnabled) {
@@ -209,18 +286,15 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
             native = std::move(converted);
         }
         if (setup.dehazeActive) applyDehazeBanded(context, setup, native, curW, curH);
-        restoreBandedPhotoProgramState(context);
-        context.setAuxAndDcp(setup.effectiveParams, false);
-        ImageData toned(static_cast<int>(curW), static_cast<int>(curH));
-        context.bands(native, curW, curH, 2, &toned, 3);
-        native = std::move(toned);
+        runToneAndContrastMasksBanded(context, setup, native, curW, curH);
+        setup.savedMaskWeights = {};
         return true;
     }
 
     restoreBandedPhotoProgramState(context);
     context.setLut(setup.useLut ? params.lut : nullptr);
     context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
-    if (setup.dehazeActive) {
+    if (setup.dehazeActive || setup.maskContrastV5Active) {
         ImageData baseOut(static_cast<int>(curW), static_cast<int>(curH));
         context.bands(native, curW, curH, 2, &baseOut, 2);
         if (setup.useDcp && context.hasDcpInvalid()) {
@@ -228,12 +302,9 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
             return false;
         }
         native = std::move(baseOut);
-        applyDehazeBanded(context, setup, native, curW, curH);
-        restoreBandedPhotoProgramState(context);
-        context.setAuxAndDcp(setup.effectiveParams, false);
-        ImageData toned(static_cast<int>(curW), static_cast<int>(curH));
-        context.bands(native, curW, curH, 2, &toned, 3);
-        native = std::move(toned);
+        if (setup.dehazeActive) applyDehazeBanded(context, setup, native, curW, curH);
+        runToneAndContrastMasksBanded(context, setup, native, curW, curH);
+        setup.savedMaskWeights = {};
     } else {
         ImageData postLook(static_cast<int>(curW), static_cast<int>(curH));
         context.bands(native, curW, curH, 2, &postLook, 5);

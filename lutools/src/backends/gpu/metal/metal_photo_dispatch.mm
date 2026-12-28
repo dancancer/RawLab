@@ -252,17 +252,13 @@ bool encodeBandAtmosphereAndToneStages(
             std::swap(current, next);
         }
         if (state.maskDehazeV5Active) {
-            if (!encodeMetalPostLookDehazeMasks(state, encoder, cfg.workWidth, cfg.workHeight,
-                    workRowOffset, bandRows, false, current, next)) return false;
+            if (!encodeMetalPostLookV5Masks(state, encoder, cfg.workWidth, cfg.workHeight,
+                    workRowOffset, bandRows, false, false, current, next)) return false;
         }
     }
     if (cfg.stages & kStageTone) {
-        if (!dispatchPhotoKernel(encoder, context.tonePipeline, params, current, next, nil,
-                bandCount, nullptr, nullptr, nil, &state.csValues, sizeof(state.csValues))) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError, "Failed to encode Metal tone pass");
-        }
-        std::swap(current, next);
+        if (!encodeMetalToneAndContrastMasks(state, encoder, params, cfg.workWidth, cfg.workHeight,
+                workRowOffset, bandRows, false, current, next)) return false;
     }
     if ((cfg.stages & kStageNoise) && renderParams.noiseReduction > 0.0f) {
         if (!dispatchPhotoKernel(encoder, context.noisePipeline, params, current, next, nil, bandCount)) {

@@ -82,9 +82,84 @@ void applyDehazeResident(GlesPhotoContext& context, const PhotoRenderSetup& setu
     }
     if (setup.maskDehazeV5Active) {
         LocalMaskDehazeV5GpuContext dzCtx{spDehaze.flags[1], spDehaze.flags[2], tgtGamut,
-            RGB(spDehaze.airlight[0], spDehaze.airlight[1], spDehaze.airlight[2]), spDehaze.airlight[3] < 0.0f};
-        context.runLocalMasksResident(cur, curW, curH, params, nullptr, dehazeFieldBuf, &dzCtx);
+            RGB(spDehaze.airlight[0], spDehaze.airlight[1], spDehaze.airlight[2]), spDehaze.airlight[3] < 0.0f,
+            LocalMaskPostLookV5Kind::Dehaze, setup.preLookWeightBuf != 0u, false};
+        context.runLocalMasksResident(cur, curW, curH, params, nullptr, dehazeFieldBuf, &dzCtx, nullptr, setup.preLookWeightBuf);
     }
+}
+
+void runToneAndContrastMasksResident(GlesPhotoContext& context, const PhotoRenderSetup& setup,
+                                     int& cur, uint32_t curW, uint32_t curH) {
+    const auto& params = setup.params;
+    restorePhotoProgramState(context);
+    context.setAuxAndDcp(setup.effectiveParams, false);
+    if (!setup.maskContrastV5Active) {
+        int dst = nextPingPongSlot(cur);
+        context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 3);
+        cur = dst;
+        return;
+    }
+    const bool hasPre = (setup.csUbo.csFlags[1] != 0u) || params.toneControls.blackPoint != 0.0f ||
+        params.toneControls.whitePoint != 0.0f || setup.anyCurve || params.parametricCurve.active() ||
+        params.toneCurve != 0.0f || std::clamp(params.contrast, 0.f, 2.f) != 1.0f;
+    const bool hasPost = std::clamp(params.saturation, 0.f, 2.f) != 1.0f || params.toneControls.vibrance != 0.0f ||
+        params.hsl.active() || params.colorGrading.active() ||
+        (setup.csUbo.csFlags[2] != 0u) || ((setup.csUbo.csFlags[3] & 1u) != 0u);
+    auto restoreToneUniforms = [&]() {
+        glUseProgram(context.program);
+        glUniform4f(context.uniform("tone"), std::clamp(params.contrast, 0.f, 2.f), std::clamp(params.saturation, 0.f, 2.f),
+            std::clamp(params.highlights, -1.f, 1.f), std::clamp(params.shadows, -1.f, 1.f));
+        glUniform3f(context.uniform("toneControls"), params.toneControls.blackPoint, params.toneControls.whitePoint, params.toneControls.vibrance);
+        glUniform1i(context.uniform("hslActive"), params.hsl.active());
+        const auto cv5 = basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f);
+        glUniform3f(context.uniform("contrastV5"), 1.0f, cv5.exponent, cv5.pivotScale);
+        const auto grading = colorGradingParameters(params.colorGrading);
+        const float coeffs[16] = {
+            grading.coefficients[0].r, grading.coefficients[0].g, grading.coefficients[0].b, grading.luminance[0],
+            grading.coefficients[1].r, grading.coefficients[1].g, grading.coefficients[1].b, grading.luminance[1],
+            grading.coefficients[2].r, grading.coefficients[2].g, grading.coefficients[2].b, grading.luminance[2],
+            grading.coefficients[3].r, grading.coefficients[3].g, grading.coefficients[3].b, grading.luminance[3]};
+        glUniform4fv(context.uniform("colorGrading[0]"), 4, coeffs);
+        glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &setup.csUbo);
+    };
+    if (hasPre) {
+        glUseProgram(context.program);
+        glUniform4f(context.uniform("tone"), std::clamp(params.contrast, 0.f, 2.f), 1.0f, 0.0f, 0.0f);
+        glUniform3f(context.uniform("toneControls"), params.toneControls.blackPoint, params.toneControls.whitePoint, 0.0f);
+        glUniform1i(context.uniform("hslActive"), 0);
+        const float zeros[16]{};
+        glUniform4fv(context.uniform("colorGrading[0]"), 4, zeros);
+        ColorScienceGpuParams csPre = setup.csUbo; csPre.csFlags[2] = 0u; csPre.csFlags[3] &= 4u;
+        glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &csPre);
+        int dst = nextPingPongSlot(cur);
+        context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 3);
+        cur = dst;
+    }
+    const auto cCtx = LocalMaskDehazeV5GpuContext::makeContrast(
+        static_cast<TargetGamut>(setup.targetGamut), setup.preLookWeightBuf != 0u, false);
+    context.runLocalMasksResident(cur, curW, curH, params, nullptr, 0u, &cCtx, nullptr, setup.preLookWeightBuf);
+    if (hasPost) {
+        restorePhotoProgramState(context);
+        context.setAuxAndDcp(setup.effectiveParams, false);
+        restoreToneUniforms();
+        glUniform4f(context.uniform("tone"), 1.0f, std::clamp(params.saturation, 0.f, 2.f), 0.0f, 0.0f);
+        glUniform3f(context.uniform("toneControls"), 0.0f, 0.0f, params.toneControls.vibrance);
+        glUniform1f(context.uniform("curve"), 0.0f);
+        glUniform3f(context.uniform("contrastV5"), 0.0f, 1.0f, 1.0f);
+        uint32_t zeroCurve[8]{}; zeroCurve[6] = params.displayInput ? 1u : 0u;
+        zeroCurve[7] = (usesSceneGamutCompression(params.processingVersion) ? 1u : 0u) | ((setup.targetGamut & 3u) << 1u);
+        glBindBuffer(GL_UNIFORM_BUFFER, context.curveUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(zeroCurve), zeroCurve);
+        ColorScienceGpuParams csPost = setup.csUbo; csPost.csFlags[1] = 0u;
+        glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &csPost);
+        int dst = nextPingPongSlot(cur);
+        context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 3);
+        cur = dst;
+    }
+    restoreToneUniforms();
 }
 
 void runResidentSpotHeal(GlesPhotoContext& context, const PhotoRenderSetup& setup,
@@ -242,6 +317,12 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
         context.runSpatialResident(cur, dst, curW, curH, spDefringe, nullptr);
         cur = dst;
     }
+    struct PreLookWeightGuard {
+        PhotoRenderSetup& s;
+        ~PreLookWeightGuard() noexcept {
+            if (s.preLookWeightBuf != 0u) { glDeleteBuffers(1, &s.preLookWeightBuf); s.preLookWeightBuf = 0u; }
+        }
+    } weightGuard{setup};
     if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
         LocalMaskBasicV5GpuContext lmBasicCtx{};
         const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
@@ -261,7 +342,8 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
                 }
             }
         }
-        context.runLocalMasksResident(cur, curW, curH, params, lmBasicCtxPtr, lmFieldBuf);
+        context.runLocalMasksResident(cur, curW, curH, params, lmBasicCtxPtr, lmFieldBuf, nullptr,
+            setup.postLookMaskReadsColor ? &setup.preLookWeightBuf : nullptr, 0u);
     }
     if (setup.analogActive && params.analog.filmEnabled) {
         {
@@ -285,18 +367,14 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
             cur = dst;
         }
         if (setup.dehazeActive) applyDehazeResident(context, setup, dehazeKey, syncHostAtmo, cur, curW, curH);
-        restorePhotoProgramState(context);
-        context.setAuxAndDcp(setup.effectiveParams, false);
-        dst = nextPingPongSlot(cur);
-        context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 3);
-        cur = dst;
+        runToneAndContrastMasksResident(context, setup, cur, curW, curH);
         return true;
     }
     restorePhotoProgramState(context);
     context.setLut(setup.useLut ? params.lut : nullptr);
     if (setup.useGpuBasicField) context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
     else context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
-    if (setup.dehazeActive) {
+    if (setup.dehazeActive || setup.maskContrastV5Active) {
         dst = nextPingPongSlot(cur);
         context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 2);
         cur = dst;
@@ -304,11 +382,8 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
             outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
             return false;
         }
-        applyDehazeResident(context, setup, dehazeKey, syncHostAtmo, cur, curW, curH);
-        context.setAuxAndDcp(setup.effectiveParams, false);
-        dst = nextPingPongSlot(cur);
-        context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 3);
-        cur = dst;
+        if (setup.dehazeActive) applyDehazeResident(context, setup, dehazeKey, syncHostAtmo, cur, curW, curH);
+        runToneAndContrastMasksResident(context, setup, cur, curW, curH);
     } else {
         dst = nextPingPongSlot(cur);
         context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 5);
@@ -345,11 +420,12 @@ bool runResidentPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& set
     runResidentSpotHeal(context, setup, cur, curW, curH);
     runResidentCalibrationAndBasicTone(context, setup, cur, curW, curH);
 
-    if (setup.analogActive || setup.defringeActive || localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
+    if (setup.analogActive || setup.defringeActive || localMasksHavePreLookWork(params.processingVersion, params.localMasks) ||
+        setup.postLookMaskReadsColor) {
         return runResidentPreLookPostStages(context, setup, dehazeKey, syncHostAtmo, analogPurpose,
                                             cur, curW, curH, outcome);
     }
-    if (setup.dehazeActive) {
+    if (setup.dehazeActive || setup.maskContrastV5Active) {
         dst = nextPingPongSlot(cur);
         context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 4);
         cur = dst;
@@ -357,11 +433,8 @@ bool runResidentPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& set
             outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
             return false;
         }
-        applyDehazeResident(context, setup, dehazeKey, syncHostAtmo, cur, curW, curH);
-        context.setAuxAndDcp(setup.effectiveParams, false);
-        dst = nextPingPongSlot(cur);
-        context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 3);
-        cur = dst;
+        if (setup.dehazeActive) applyDehazeResident(context, setup, dehazeKey, syncHostAtmo, cur, curW, curH);
+        runToneAndContrastMasksResident(context, setup, cur, curW, curH);
         return true;
     }
     dst = nextPingPongSlot(cur);

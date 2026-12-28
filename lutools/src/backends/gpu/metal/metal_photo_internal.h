@@ -486,6 +486,8 @@ struct PhotoRenderState {
     bool defringeActive = false;
     bool dehazeActive = false;
     bool maskDehazeV5Active = false;
+    bool maskContrastV5Active = false;
+    bool postLookMaskReadsColor = false;
     bool clarityActive = false;
     bool textureActive = false;
     bool sharpenV2Active = false;
@@ -528,6 +530,7 @@ struct PhotoRenderState {
     GeometryGpuParams geomParams{};
     size_t geomCount = 0;
     size_t workBytes = 0;
+    size_t savedMaskWeightBytes = 0;
     size_t geomBytes = 0;
     size_t dstBytes = 0;
     uint32_t directChannels = 3u;
@@ -542,6 +545,8 @@ struct PhotoRenderState {
     id<MTLBuffer> aux2 = nil;
     id<MTLBuffer> current = nil;
     id<MTLBuffer> next = nil;
+    id<MTLBuffer> postLookMaskWeightBuf = nil;
+    LocalMaskSavedWeights savedMaskWeights{};
     id<MTLCommandBuffer> activeCmd = nil;
     id<MTLComputeCommandEncoder> activeEnc = nil;
     uint64_t sourceFingerprint = 0;
@@ -698,19 +703,39 @@ bool runResidentPhotoStage(PhotoRenderState& state, id<MTLComputePipelineState> 
                            const PhotoParams* overrideParams = nullptr);
 bool executeResidentRender(PhotoRenderState& state, ImageData& output);
 
+inline bool metalCanEarlyResize(const RenderParams& renderParams,
+    uint32_t inputWidth, uint32_t inputHeight, uint32_t targetWidth, uint32_t targetHeight) noexcept {
+    return renderParams.intent == RenderIntent::Preview &&
+        renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
+        !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
+        !renderParams.atmosphere.active() &&
+        !localMasksNeedBasicV5PostLook(renderParams.processingVersion, renderParams.localMasks) &&
+        !renderParams.defringe.active() && !renderParams.filmOptics.active() &&
+        !renderParams.preserveSourceResolution && !renderParams.roiMap.active() &&
+        !renderParams.applyGeometryOnGpu &&
+        (targetWidth != inputWidth || targetHeight != inputHeight);
+}
+
 const char* encodeMetalLocalMaskLayers(
     id<MTLComputeCommandEncoder> encoder, const MetalContext& context,
     const LocalMaskGpuPackResult& pack, uint32_t layerBegin, uint32_t layerEnd,
     uint32_t width, uint32_t height, id<MTLBuffer> descBuf, id<MTLBuffer> prefixBuf,
     id<MTLBuffer> basicFieldBuf,
     __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
-    id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux);
+    id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux,
+    id<MTLBuffer> weightBuf = nil, bool bandedWeightSlot0 = false);
 bool encodeResidentSpotHeal(PhotoRenderState& state);
 bool encodeResidentLocalMasks(PhotoRenderState& state);
-bool encodeMetalPostLookDehazeMasks(
+bool encodeMetalPostLookV5Masks(
     PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
     uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
-    bool allowAnchorSample, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+    bool allowAnchorSample, bool isContrast, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+);
+bool encodeMetalToneAndContrastMasks(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
+    const PhotoParams& params, uint32_t workWidth, uint32_t workHeight,
+    uint32_t workRowOffset, uint32_t bandRows, bool allowAnchorSample,
+    __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
 );
 void runSpotHealBandedMetal(PhotoRenderState& state, ImageData& work,
                             const std::vector<ResolvedSpotHealItem>& resolved);

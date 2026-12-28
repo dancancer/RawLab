@@ -193,19 +193,31 @@ void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLui
 }
 
 void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
-                                                    uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx,
-                                                    GLuint prefixBuf, GLuint basicFieldBuf, bool postLookDehaze) {
+                                             uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx,
+                                             GLuint prefixBuf, GLuint basicFieldBuf,
+                                             LocalMaskGpuPassMode postLookMode, GLuint weightBuf, bool bandedWeightSlot0) {
     const size_t totalPixels = static_cast<size_t>(w) * h;
     const size_t workBytes = totalPixels * sizeof(RGB);
     const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
+    const bool isPostLook = (postLookMode == LocalMaskGpuPassMode::PostLookDehaze ||
+                             postLookMode == LocalMaskGpuPassMode::PostLookContrast);
     GlesLocalMaskUbo ubo{};
     ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = li;
     ubo.dispatch[2] = totalPoints;
+    if (!isPostLook && meta.savedWeightSlot >= 0 && weightBuf != 0u) {
+        GlesLocalMaskUbo wUbo = ubo;
+        wUbo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
+        wUbo.dispatch[1] = static_cast<uint32_t>(bandedWeightSlot0 ? 0 : meta.savedWeightSlot) * static_cast<uint32_t>(totalPixels);
+        dispatchLocalMask(lmMasksProgram, wUbo, buffers[curIdx], weightBuf, lmBuffers[0], buffers[curIdx],
+                          totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, basicFieldBuf);
+    }
+    if (!isPostLook && !meta.hasStage6Work) return;
     if (!meta.hasSpatialOps) {
         const int dstIdx = nextPingPongSlot(curIdx);
         allocate(dstIdx, workBytes);
-        ubo.dims[3] = static_cast<uint32_t>(postLookDehaze ? LocalMaskGpuPassMode::PostLookDehaze : LocalMaskGpuPassMode::NonSpatial);
-        dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx],
+        ubo.dims[3] = static_cast<uint32_t>(postLookMode);
+        const GLuint boundAux = (isPostLook && meta.savedWeightSlot >= 0 && weightBuf != 0u) ? weightBuf : buffers[curIdx];
+        dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], boundAux,
                           totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, basicFieldBuf);
         curIdx = dstIdx;
         return;
@@ -254,7 +266,8 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
 
 void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
                                              const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf,
-                                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx) {
+                                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx,
+                                             GLuint* savedWeightBufOut, GLuint savedWeightBufIn) {
     ensureLocalMaskPrograms();
     float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, lmRoiRect);
@@ -349,18 +362,39 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         allocateLmBuffer(2, workBytes);
         allocateLmBuffer(3, workBytes);
     }
+    GLuint weightBuf = savedWeightBufIn;
+    if (dehazeV5Ctx == nullptr && pack.savedWeightLayerCount > 0u && savedWeightBufOut != nullptr) {
+        const size_t wBytes = static_cast<size_t>(pack.savedWeightLayerCount) * totalPixels * sizeof(float);
+        if (wBytes > activeResidentLimit) {
+            throw GpuCapabilityLimitError("Local masks saved weights exceed GLES resident budget");
+        }
+        glGenBuffers(1, savedWeightBufOut);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, *savedWeightBufOut);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(wBytes), nullptr, GL_DYNAMIC_DRAW);
+        checkGL();
+        weightBuf = *savedWeightBufOut;
+    }
+    const LocalMaskGpuPassMode postMode = dehazeV5Ctx
+        ? (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)
+        : LocalMaskGpuPassMode::NonSpatial;
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, dehazeV5Ctx != nullptr);
+        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, postMode, weightBuf, false);
     }
 }
 
 void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& params,
                                           const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf,
-                                          const LocalMaskDehazeV5GpuContext* dehazeV5Ctx) {
+                                          const LocalMaskDehazeV5GpuContext* dehazeV5Ctx,
+                                          LocalMaskSavedWeights* savedWeightsOut,
+                                          const LocalMaskSavedWeights* savedWeightsIn) {
     ensureLocalMaskPrograms();
+    GLuint bandWeightBuf = 0u;
+    size_t bandWeightCap = 0u;
     struct BandGuard {
         GlesPhotoContext& impl;
+        GLuint& wBuf;
         ~BandGuard() noexcept {
+            if (wBuf != 0u) { glDeleteBuffers(1, &wBuf); wBuf = 0u; }
             impl.shrinkSsbo(impl.buffers[0], impl.capacities[0]);
             impl.shrinkSsbo(impl.buffers[2], impl.capacities[2]);
             for (int idx = 0; idx < 4; ++idx) impl.shrinkSsbo(impl.lmBuffers[idx], impl.lmCapacities[idx]);
@@ -368,7 +402,11 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
             impl.lmDescNeedsSample = false;
             while (glGetError() != GL_NO_ERROR) {}
         }
-    } guard{*this};
+    } guard{*this, bandWeightBuf};
+    const LocalMaskGpuPassMode postMode = dehazeV5Ctx
+        ? (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)
+        : LocalMaskGpuPassMode::NonSpatial;
+    std::vector<float> weightStage;
     prelook_bands::BandLimits limits{
         std::min(activeBandLimit, blockLimit), std::min(activeMaxBufferLimit, blockLimit), dispatchLimit, "GLES"};
     prelook_bands::runLocalMasksBanded(host, params, limits, [&](const prelook_bands::LocalMaskBandJob& job) {
@@ -377,27 +415,58 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
         upload(job.source, bandBytes);
         allocate(2, bandBytes);
         if (job.spatial) {
-            allocateLmBuffer(1, bandBytes);
-            allocateLmBuffer(2, bandBytes);
-            allocateLmBuffer(3, bandBytes);
+            allocateLmBuffer(1, bandBytes); allocateLmBuffer(2, bandBytes); allocateLmBuffer(3, bandBytes);
         } else {
             for (int idx = 1; idx < 4; ++idx) shrinkSsbo(lmBuffers[idx], lmCapacities[idx]);
+        }
+        GLuint wBuf = 0u;
+        if (job.savedWeightOut != nullptr || job.savedWeightIn != nullptr) {
+            const size_t wBytes = bandPixels * sizeof(float);
+            if (bandWeightBuf == 0u) glGenBuffers(1, &bandWeightBuf);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, bandWeightBuf);
+            if (bandWeightCap < wBytes) {
+                glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(wBytes), nullptr, GL_DYNAMIC_DRAW);
+                checkGL();
+                bandWeightCap = wBytes;
+            }
+            if (job.savedWeightIn != nullptr) {
+                weightStage.resize(bandPixels);
+                for (size_t i = 0; i < bandPixels; ++i) weightStage[i] = static_cast<float>(job.savedWeightIn[i]) * (1.0f / 65535.0f);
+                glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(wBytes), weightStage.data());
+                checkGL();
+            }
+            wBuf = bandWeightBuf;
         }
         const size_t descBytes = job.pack->words.size() * sizeof(uint32_t);
         allocateLmBuffer(0, descBytes);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, lmBuffers[0]);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes), job.pack->words.data());
         checkGL();
-        lmDescHash = 0u;
-        lmDescNeedsSample = false;
+        lmDescHash = 0u; lmDescNeedsSample = false;
         int curIdx = 0;
         for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
             executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows,
-                                  job.pack->totalPoints, curIdx, 0u, basicFieldBuf, dehazeV5Ctx != nullptr);
+                                  job.pack->totalPoints, curIdx, 0u, basicFieldBuf, postMode, wBuf, true);
         }
-        readBufferRange(curIdx, static_cast<size_t>(job.outRowOffset) * job.width,
-                        job.out, static_cast<size_t>(job.outRows) * job.width);
-    }, basicV5Ctx, dehazeV5Ctx);
+        if (job.savedWeightOut != nullptr && wBuf != 0u) {
+            const size_t outCount = static_cast<size_t>(job.outRows) * job.width;
+            const size_t offBytes = static_cast<size_t>(job.outRowOffset) * job.width * sizeof(float);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, wBuf);
+            const auto* mapped = static_cast<const float*>(glMapBufferRange(
+                GL_SHADER_STORAGE_BUFFER, static_cast<GLintptr>(offBytes),
+                static_cast<GLsizeiptr>(outCount * sizeof(float)), GL_MAP_READ_BIT));
+            if (mapped) {
+                for (size_t i = 0; i < outCount; ++i)
+                    job.savedWeightOut[i] = static_cast<uint16_t>(std::lround(std::clamp(mapped[i], 0.0f, 1.0f) * 65535.0f));
+                glUnmapBuffer(GL_SHADER_STORAGE_BUFFER);
+            }
+            checkGL();
+        }
+        if (job.modifiesImage && job.out != nullptr) {
+            readBufferRange(curIdx, static_cast<size_t>(job.outRowOffset) * job.width,
+                            job.out, static_cast<size_t>(job.outRows) * job.width);
+        }
+    }, basicV5Ctx, dehazeV5Ctx, savedWeightsOut, savedWeightsIn);
 }
 
 }

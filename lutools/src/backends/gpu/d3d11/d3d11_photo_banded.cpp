@@ -56,7 +56,7 @@ bool mapAnalogBandedError(RenderStatus st, const char* stageName, GpuRenderOutco
 
 void D3D11PhotoRenderer::Impl::applyDehazeBanded(
     ImageData& img, const RenderParams& params, const PhotoPreparedSetup& setup,
-    uint32_t bpw, uint32_t bph, int diagSrcW, int diagSrcH) {
+    uint32_t bpw, uint32_t bph, int diagSrcW, int diagSrcH, const LocalMaskSavedWeights* savedWeightsIn) {
     const auto tgtGamut = static_cast<TargetGamut>(setup.targetGamut);
     const bool hasPre = params.precomputedDehaze && !params.precomputedDehaze->slope.empty();
     DehazeAnalysis localDehaze;
@@ -78,8 +78,9 @@ void D3D11PhotoRenderer::Impl::applyDehazeBanded(
     if (setup.maskDehazeV5Active) {
         uploadSpField(&dehazeData);
         LocalMaskDehazeV5GpuContext dzCtx{static_cast<uint32_t>(dehazeState.width),
-            static_cast<uint32_t>(dehazeState.height), tgtGamut, dehazeState.airlight, false};
-        runLocalMasksBanded(img, bpw, bph, params, nullptr, &dzCtx, &spField);
+            static_cast<uint32_t>(dehazeState.height), tgtGamut, dehazeState.airlight, false,
+            LocalMaskPostLookV5Kind::Dehaze, savedWeightsIn && !savedWeightsIn->empty(), true};
+        runLocalMasksBanded(img, bpw, bph, params, nullptr, &dzCtx, &spField, nullptr, savedWeightsIn);
     }
 }
 
@@ -159,7 +160,8 @@ bool D3D11PhotoRenderer::Impl::runBandedPostLookTail(
 
 bool D3D11PhotoRenderer::Impl::runPartialResidentPreLook(
     const GpuSourceSpan& input, const RenderParams& params, const PhotoPreparedSetup& setup,
-    int diagSrcW, int diagSrcH, ImageData& preLookLinear, GpuRenderOutcome& outcome) {
+    int diagSrcW, int diagSrcH, ImageData& preLookLinear, GpuRenderOutcome& outcome,
+    LocalMaskSavedWeights* savedWeightsOut) {
     const uint32_t pw = setup.pw, ph = setup.ph;
     const uint32_t stageMode = setup.earlyResize ? 0u : 4u;
     const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
@@ -228,7 +230,19 @@ bool D3D11PhotoRenderer::Impl::runPartialResidentPreLook(
             lmBasicCtx.displayInput = params.displayInput;
             if (lmBasicCtx.hasField()) lmBasicCtxPtr = &lmBasicCtx;
         }
-        runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr);
+        Buffer weightBuf;
+        runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr, nullptr, nullptr,
+            (savedWeightsOut && setup.postLookMaskReadsColor) ? &weightBuf : nullptr, nullptr);
+        if (savedWeightsOut && weightBuf.data && weightBuf.bytes > 0u) {
+            const uint32_t layers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
+            savedWeightsOut->allocate(static_cast<int>(pw), static_cast<int>(ph), static_cast<int>(layers));
+            const size_t total = static_cast<size_t>(layers) * pw * ph;
+            withMappedReadRange(weightBuf, 0u, total * sizeof(float), [&](const void* ptr) {
+                const auto* srcF = static_cast<const float*>(ptr);
+                for (size_t i = 0; i < total; ++i)
+                    savedWeightsOut->data[i] = static_cast<uint16_t>(std::lround(std::clamp(srcF[i], 0.0f, 1.0f) * 65535.0f));
+            });
+        }
     }
     readBanded(*cur, preLookLinear);
     return true;
@@ -261,9 +275,12 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
     ImageData preLookLinear(static_cast<int>(pw), static_cast<int>(ph));
-    if (!runPartialResidentPreLook(input, params, setup, diagSrcW, diagSrcH, preLookLinear, outcome)) {
+    LocalMaskSavedWeights savedMaskWeights;
+    if (!runPartialResidentPreLook(input, params, setup, diagSrcW, diagSrcH, preLookLinear, outcome,
+                                   setup.postLookMaskReadsColor ? &savedMaskWeights : nullptr)) {
         return false;
     }
+    const LocalMaskSavedWeights* weightPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
     context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);
 
     const uint32_t bandOutW = setup.doGeom ? pw : width;
@@ -296,11 +313,9 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
             bands(native, pw, ph, setup.p, 4u, tgtOut, 6u);
             native = std::move(tgtOut);
         }
-        if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH);
-        ImageData toned(static_cast<int>(pw), static_cast<int>(ph));
-        bands(native, pw, ph, setup.p, 4u, toned, 3u);
-        native = std::move(toned);
-    } else if (setup.dehazeActive) {
+        if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
+        runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
+    } else if (setup.dehazeActive || setup.maskContrastV5Active) {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 2u);
         preLookLinear = {};
@@ -309,10 +324,8 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
             OutputDebugStringA(outcome.message.c_str());
             return false;
         }
-        applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH);
-        ImageData toned(static_cast<int>(pw), static_cast<int>(ph));
-        bands(native, pw, ph, setup.p, 4u, toned, 3u);
-        native = std::move(toned);
+        if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
+        runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
     } else {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 5u);
@@ -431,6 +444,7 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
         spatialBands(native, defringed, spDefringe, 3u, nullptr);
         native = std::move(defringed);
     }
+    LocalMaskSavedWeights savedMaskWeights;
     if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
         LocalMaskBasicV5GpuContext lmBasicCtx{};
         const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
@@ -441,8 +455,10 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
             lmBasicCtx.displayInput = params.displayInput;
             if (lmBasicCtx.hasField()) lmBasicCtxPtr = &lmBasicCtx;
         }
-        runLocalMasksBanded(native, bpw, bph, params, lmBasicCtxPtr);
+        runLocalMasksBanded(native, bpw, bph, params, lmBasicCtxPtr, nullptr, nullptr,
+            setup.postLookMaskReadsColor ? &savedMaskWeights : nullptr, nullptr);
     }
+    const LocalMaskSavedWeights* weightPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
 
     if (setup.analogActive && params.analog.filmEnabled) {
         {
@@ -472,11 +488,9 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
             bands(postLook, bpw, bph, pId, 4u, tgtOut, 6u);
             postLook = std::move(tgtOut);
         }
-        if (setup.dehazeActive) applyDehazeBanded(postLook, params, setup, bpw, bph, diagSrcW, diagSrcH);
-        ImageData toned(static_cast<int>(bpw), static_cast<int>(bph));
-        bands(postLook, bpw, bph, pId, 4u, toned, 3u);
-        postLook = std::move(toned);
-    } else if (setup.dehazeActive) {
+        if (setup.dehazeActive) applyDehazeBanded(postLook, params, setup, bpw, bph, diagSrcW, diagSrcH, weightPtr);
+        runToneAndContrastMasksBanded(postLook, params, setup, pId, bpw, bph, 4u, weightPtr);
+    } else if (setup.dehazeActive || setup.maskContrastV5Active) {
         postLook = ImageData(static_cast<int>(bpw), static_cast<int>(bph));
         bands(native, bpw, bph, pId, 4u, postLook, 2u);
         native = {};
@@ -485,10 +499,8 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
             OutputDebugStringA(outcome.message.c_str());
             return false;
         }
-        applyDehazeBanded(postLook, params, setup, bpw, bph, diagSrcW, diagSrcH);
-        ImageData toned(static_cast<int>(bpw), static_cast<int>(bph));
-        bands(postLook, bpw, bph, pId, 4u, toned, 3u);
-        postLook = std::move(toned);
+        if (setup.dehazeActive) applyDehazeBanded(postLook, params, setup, bpw, bph, diagSrcW, diagSrcH, weightPtr);
+        runToneAndContrastMasksBanded(postLook, params, setup, pId, bpw, bph, 4u, weightPtr);
     } else {
         postLook = ImageData(static_cast<int>(bpw), static_cast<int>(bph));
         bands(native, bpw, bph, pId, 4u, postLook, 5u);

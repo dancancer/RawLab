@@ -89,7 +89,22 @@ struct PreparedPostLook {
     );
 
     float evalMaster(float v) const noexcept;
-    void applyChunk(RGB* block, size_t count) const noexcept;
+    bool hasPreContrastOps() const noexcept {
+        if (bwMixerActive || bwV3Active || bwLegacyActive) return true;
+        return toneActive && (highlights != 0.0f || shadows != 0.0f || masterActive || channelsActive ||
+            (basicV3 && !basicV5 && contrastLut.active) || (basicV5 && contrastV5Lut.active));
+    }
+    bool hasPostContrastOps() const noexcept {
+        return vibranceActive || hslActive || pointColorActive || selectiveColorActive || gradingActive ||
+            (toneActive && ((!basicV3 && contrast != 1.0f) || saturation != 1.0f));
+    }
+    void applyPreContrastChunk(RGB* block, size_t count) const noexcept;
+    void applyPostContrastChunk(RGB* block, size_t count) const noexcept;
+    void applyChunk(RGB* block, size_t count) const noexcept {
+        if (!anyActive || count == 0) return;
+        applyPreContrastChunk(block, count);
+        applyPostContrastChunk(block, count);
+    }
 };
 
 struct PreparedPhotoLook {

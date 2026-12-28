@@ -189,6 +189,9 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
         dstBytes <= maxResBytes && dstPixels <= context.dispatchLimit &&
         directWords * sizeof(uint32_t) <= maxResBytes && directWords <= context.dispatchLimit;
 
+    const uint32_t savedWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
+    const size_t savedWeightBytes = savedWeightLayers > 0u
+        ? (static_cast<size_t>(savedWeightLayers) * static_cast<size_t>(setup.upw) * setup.uph * sizeof(float)) : 0u;
     bool plannedResidentAllowed = true;
     uint32_t plannedBandRows = 0;
     uint32_t plannedHaloRows = 0;
@@ -198,7 +201,8 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
         const GpuPlanSize planSize{
             setup.upw, setup.uph, setup.upw, setup.uph, geomOutW, geomOutH, setup.width, setup.height,
             static_cast<uint32_t>(params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : 0),
-            static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0)
+            static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0),
+            savedWeightLayers
         };
         const GpuExecutionPlan glesPlan = planGlesStagesForTarget(
             stages, planSize, glesBudget, setup.doSurface && !setup.doGeom && surfaceDstFits);
@@ -223,7 +227,7 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
     }
 
     const bool fullResident = plannedResidentAllowed &&
-        srcBytes <= maxResBytes && dstBytes <= maxResBytes &&
+        srcBytes <= maxResBytes && dstBytes <= maxResBytes && savedWeightBytes <= maxResBytes &&
         srcPixels <= context.dispatchLimit && dstPixels <= context.dispatchLimit &&
         (!setup.doGeom || (geomBytes <= maxResBytes && geomPixels <= context.dispatchLimit)) &&
         (!(setup.doDirect || setup.doSurface) ||
@@ -419,6 +423,8 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const uint32_t uph = static_cast<uint32_t>(ph);
     const bool defringeActive = params.defringe.active();
     const bool maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    const bool maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    const bool postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
     const bool dehazeActive = (params.atmosphere.dehaze != 0.0f) || maskDehazeV5Active;
     const bool clarityActive = params.atmosphere.clarity != 0.0f;
     const bool textureActive = params.atmosphere.texture != 0.0f;
@@ -443,6 +449,7 @@ PhotoRenderSetup buildPhotoRenderSetup(
                 : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB)),
         std::exp2(params.exposureEV) * params.brightness,
         analogActive, suppressBaseLook, useDcp, useLut, defringeActive, dehazeActive, maskDehazeV5Active,
+        maskContrastV5Active, postLookMaskReadsColor,
         clarityActive, textureActive, sharpenV2Active, doGeom, doOutSharpen, doSurface, doDirect,
         (doSurface || params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u,
         otherNativeFilters || analogActive, otherNativeFilters, params.hasPreLookLinearStages(),

@@ -816,6 +816,400 @@ void verifyBasicV5LocalMaskToneContract(const std::string& rawPath) {
     }
 }
 
+void verifyBasicV5LocalMaskContrastContract(const std::string& rawPath) {
+    auto makeOrdImage = [](int w, int h) {
+        std::vector<uint8_t> buf(static_cast<size_t>(w) * h * 3u);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const float fx = float(x) / std::max(1, w - 1);
+                const float fy = float(y) / std::max(1, h - 1);
+                const float r = std::clamp(0.06f + 0.88f * fx, 0.0f, 1.0f);
+                const float g = std::clamp(0.08f + 0.82f * fy, 0.0f, 1.0f);
+                const float b = std::clamp(0.85f - 0.72f * fx * fy, 0.0f, 1.0f);
+                const size_t i = (static_cast<size_t>(y) * w + x) * 3u;
+                buf[i + 0] = static_cast<uint8_t>(std::lround(r * 255.0f));
+                buf[i + 1] = static_cast<uint8_t>(std::lround(g * 255.0f));
+                buf[i + 2] = static_cast<uint8_t>(std::lround(b * 255.0f));
+            }
+        }
+        return buf;
+    };
+    const int ow = 128, oh = 96;
+    const auto ordBuf = makeOrdImage(ow, oh);
+    auto makeFullMask = [](float contrast, float dehaze = 0.0f, float hl = 0.0f) {
+        LocalMaskStackOptions lm;
+        LocalMaskLayer l;
+        l.id = "full_c"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+        l.adjustments.contrast = contrast; l.adjustments.dehaze = dehaze; l.adjustments.highlights = hl;
+        lm.layers.push_back(l);
+        return lm;
+    };
+    auto diffBuffers = [](const OwnedPixelBuffer& a, const OwnedPixelBuffer& b) -> int {
+        require(a.width == b.width && a.height == b.height && a.sizeBytes == b.sizeBytes && a.data && b.data, "buffer mismatch");
+        int mx = 0;
+        const auto* pa = static_cast<const uint8_t*>(a.data);
+        const auto* pb = static_cast<const uint8_t*>(b.data);
+        for (size_t i = 0; i < a.sizeBytes; ++i) mx = std::max(mx, std::abs(int(pa[i]) - int(pb[i])));
+        return mx;
+    };
+
+    Pipeline::RenderExecutionOptions ordRo{};
+    ordRo.inputType = RenderInputType::DisplayBuffer;
+    ordRo.inputPixels = ordBuf.data();
+    ordRo.inputWidth = ow; ordRo.inputHeight = oh;
+    ordRo.inputPixelFormat = PixelBufferFormat::RGB8;
+    ordRo.inputColorSpace = ColorSpace::sRGB;
+    ordRo.intent = RenderIntent::Final;
+    ordRo.outputFormat = RenderOutputFormat::RGB8;
+
+    Pipeline::RenderExecutionOptions rawRo{};
+    rawRo.inputType = RenderInputType::Raw;
+    rawRo.inputPath = rawPath;
+    rawRo.intent = RenderIntent::Final;
+    rawRo.outputFormat = RenderOutputFormat::RGB8;
+
+    // 1) 100% mask contrast == whole contrast on Ordinary (sRGB & DisplayP3) and RAW (sRGB), CPU & Metal; 0 field builds; c==0 bit-exact.
+    for (bool isRaw : {false, true}) {
+        const auto& baseRo = isRaw ? rawRo : ordRo;
+        for (ExportColorSpace ecs : {ExportColorSpace::sRGB, ExportColorSpace::DisplayP3}) {
+            if (isRaw && ecs == ExportColorSpace::DisplayP3) continue; // DisplayP3 covered on Ordinary + GLES
+            for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+                Pipeline pipe;
+                pipe.setGpuConfig(mode);
+                CanonicalEditState base{};
+                base.processingVersion = ProcessingVersion::BasicV5;
+                base.exportColorSpace = ecs;
+                base.saturation = 1.15f; // verify whole-contrast -> mask-contrast -> saturation order
+                OwnedPixelBuffer outZeroWhole, outZeroMask;
+                require(pipe.applyEditState(base) == RenderStatus::Ok && pipe.renderWithOptions(baseRo, nullptr, &outZeroWhole) == RenderStatus::Ok, "02i base render");
+                auto stZeroMask = base;
+                stZeroMask.localMasks = makeFullMask(0.0f);
+                require(pipe.applyEditState(stZeroMask) == RenderStatus::Ok && pipe.renderWithOptions(baseRo, nullptr, &outZeroMask) == RenderStatus::Ok, "02i c=0 mask render");
+                require(diffBuffers(outZeroWhole, outZeroMask) == 0, "02i contrast==0 mask must be bit-identical");
+
+                for (float c : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                    auto stW = base; stW.contrast = 1.0f + c;
+                    auto stM = base; stM.localMasks = makeFullMask(c);
+                    OwnedPixelBuffer outW, outM;
+                    require(pipe.applyEditState(stW) == RenderStatus::Ok && pipe.renderWithOptions(baseRo, nullptr, &outW) == RenderStatus::Ok, "02i whole render");
+                    require(pipe.applyEditState(stM) == RenderStatus::Ok && pipe.renderWithOptions(baseRo, nullptr, &outM) == RenderStatus::Ok, "02i mask render");
+                    const int d = diffBuffers(outW, outM);
+                    require(d <= 2, "02i 100% mask contrast must match whole <= 2 DN (isRaw=" +
+                        std::to_string(isRaw) + " ecs=" + std::to_string(int(ecs)) + " gpu=" +
+                        std::to_string(int(mode)) + " c=" + std::to_string(c) + " got=" + std::to_string(d) + ")");
+                }
+                require(pipe.basicToneFieldBuildCount() == 0, "02i contrast-only mask must build 0 BasicToneV3Field");
+                require(pipe.dehazeAnalysisBuilds() == 0, "02i contrast-only mask must build 0 DehazeAnalysis");
+            }
+        }
+    }
+
+    // 2) Combined highlights + dehaze + contrast 100% mask == whole 3-slider parity on RAW & Ordinary (CPU & Metal).
+    for (bool isRaw : {false, true}) {
+        const auto& ro = isRaw ? rawRo : ordRo;
+        for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+            Pipeline pipe;
+            pipe.setGpuConfig(mode);
+            CanonicalEditState stW{}, stM{};
+            stW.processingVersion = stM.processingVersion = ProcessingVersion::BasicV5;
+            stW.highlights = 0.5f; stW.atmosphere.dehaze = 0.4f; stW.contrast = 1.55f;
+            stM.localMasks = makeFullMask(0.55f, 0.4f, 0.5f);
+            OwnedPixelBuffer outW, outM;
+            require(pipe.applyEditState(stW) == RenderStatus::Ok && pipe.renderWithOptions(ro, nullptr, &outW) == RenderStatus::Ok, "02i combo whole");
+            require(pipe.applyEditState(stM) == RenderStatus::Ok && pipe.renderWithOptions(ro, nullptr, &outM) == RenderStatus::Ok, "02i combo mask");
+            const int d = diffBuffers(outW, outM);
+            require(d <= 2, "02i combined hl+dehaze+contrast 100% mask must match whole <= 2 DN (got=" + std::to_string(d) + ")");
+        }
+    }
+
+    // 3) Stage 6 selection-weight preservation for ColorRange & LuminanceRange on RAW (CPU vs Metal <= 1 DN,
+    //    and adding whole-image contrast/dehaze does not shift mask boundary in unaffected regions).
+    {
+        LocalMaskStackOptions lm;
+        LocalMaskLayer lCr;
+        lCr.id = "cr"; lCr.enabled = true; lCr.amount = 100.0f;
+        MaskComponent compCr;
+        compCr.id = "c"; compCr.kind = MaskComponentKind::ColorRange;
+        compCr.colorRange = {20.0f, 0.55f, 0.45f, 45.0f, 35.0f, 40.0f, 40.0f};
+        lCr.components = {compCr};
+        lCr.adjustments.contrast = 0.85f; lCr.adjustments.dehaze = 0.45f;
+        lm.layers.push_back(lCr);
+
+        LocalMaskLayer lLr;
+        lLr.id = "lr"; lLr.enabled = true; lLr.amount = 100.0f;
+        MaskComponent compLr;
+        compLr.id = "l"; compLr.kind = MaskComponentKind::LuminanceRange;
+        compLr.luminanceRange = {0.55f, 0.95f, 0.10f, 0.10f};
+        lLr.components = {compLr};
+        lLr.adjustments.contrast = -0.6f;
+        lm.layers.push_back(lLr);
+
+        CanonicalEditState st{};
+        st.processingVersion = ProcessingVersion::BasicV5;
+        st.contrast = 1.4f; st.atmosphere.dehaze = 0.35f; st.saturation = 1.2f;
+        st.localMasks = lm;
+
+        Pipeline pCpu, pGpu;
+        pCpu.setGpuConfig(GpuMode::Off);
+        pGpu.setGpuConfig(GpuMode::Auto);
+        OwnedPixelBuffer outCpu, outGpu;
+        require(pCpu.applyEditState(st) == RenderStatus::Ok && pCpu.renderWithOptions(rawRo, nullptr, &outCpu) == RenderStatus::Ok, "02i weight CPU");
+        require(pGpu.applyEditState(st) == RenderStatus::Ok && pGpu.renderWithOptions(rawRo, nullptr, &outGpu) == RenderStatus::Ok, "02i weight GPU");
+        const int dGpu = diffBuffers(outCpu, outGpu);
+        require(dGpu <= 1, "02i ColorRange+LuminanceRange CPU vs Metal must match <= 1 DN (got=" + std::to_string(dGpu) + ")");
+
+        // Also verify pixels outside a tight LuminanceRange(0.75..1.0) on Ordinary with strong whole contrast (+1.0)
+        // stay untouched by mask contrast (if Stage 8 weights were used, whole contrast +1.0 would push bright/dark across boundary).
+        LocalMaskStackOptions darkLm;
+        LocalMaskLayer dl;
+        dl.id = "dark"; dl.enabled = true; dl.amount = 100.0f;
+        MaskComponent dc;
+        dc.id = "dc"; dc.kind = MaskComponentKind::LuminanceRange;
+        dc.luminanceRange = {0.0f, 0.20f, 0.0f, 0.02f};
+        dl.components = {dc};
+        dl.adjustments.contrast = -1.0f;
+        darkLm.layers.push_back(dl);
+
+        CanonicalEditState stNoMask{}, stWithMask{};
+        stNoMask.processingVersion = stWithMask.processingVersion = ProcessingVersion::BasicV5;
+        stNoMask.contrast = stWithMask.contrast = 2.0f; // pushes mid-low tones darker in Stage 8
+        stWithMask.localMasks = darkLm;
+        OwnedPixelBuffer oNo, oYes;
+        require(pCpu.applyEditState(stNoMask) == RenderStatus::Ok && pCpu.renderWithOptions(ordRo, nullptr, &oNo) == RenderStatus::Ok, "02i lr no mask");
+        require(pCpu.applyEditState(stWithMask) == RenderStatus::Ok && pCpu.renderWithOptions(ordRo, nullptr, &oYes) == RenderStatus::Ok, "02i lr with mask");
+        // Check a pixel at x=ow/2, y=oh/2 where Stage 6 sRGB luma is ~0.50 (well outside 0..0.22): MUST be 0 DN diff!
+        const size_t midIdx = (static_cast<size_t>(oh / 2) * ow + (ow / 2)) * 3u;
+        const auto* pNo = static_cast<const uint8_t*>(oNo.data);
+        const auto* pYes = static_cast<const uint8_t*>(oYes.data);
+        for (int c = 0; c < 3; ++c) {
+            require(pNo[midIdx + c] == pYes[midIdx + c], "02i LuminanceRange Stage 6 boundary must not leak into midtones");
+        }
+    }
+
+    // 4) Zoomed ROI preview with BasicV5 mask contrast matches full frame (<= 2 DN) on CPU & Metal.
+    {
+        CanonicalEditState st{};
+        st.processingVersion = ProcessingVersion::BasicV5;
+        st.saturation = 1.12f;
+        st.localMasks = makeFullMask(0.75f);
+        auto roiRo = ordRo;
+        roiRo.intent = RenderIntent::Preview;
+        roiRo.viewportRoi = {true, 0.25, 0.25, 0.75, 0.75, 256};
+        for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+            Pipeline fullPipe, roiPipe;
+            fullPipe.setGpuConfig(mode);
+            roiPipe.setGpuConfig(mode);
+            OwnedPixelBuffer fullOut, roiOut;
+            require(fullPipe.applyEditState(st) == RenderStatus::Ok && fullPipe.renderWithOptions(ordRo, nullptr, &fullOut) == RenderStatus::Ok, "02i roi full");
+            require(roiPipe.applyEditState(st) == RenderStatus::Ok && roiPipe.renderWithOptions(roiRo, nullptr, &roiOut) == RenderStatus::Ok, "02i roi crop");
+            int mx = 0;
+            const auto* fp = static_cast<const uint8_t*>(fullOut.data);
+            const auto* rp = static_cast<const uint8_t*>(roiOut.data);
+            const int ox = fullOut.width / 4, oy = fullOut.height / 4;
+            for (int y = 0; y < roiOut.height; ++y)
+                for (int x = 0; x < roiOut.width; ++x)
+                    for (int c = 0; c < 3; ++c)
+                        mx = std::max(mx, std::abs(int(fp[(size_t(oy + y) * fullOut.width + ox + x) * 3u + c]) -
+                                                   int(rp[(size_t(y) * roiOut.width + x) * 3u + c])));
+            require(mx <= 2, "02i mask contrast ROI must match full frame <= 2 DN (got=" + std::to_string(mx) + ")");
+        }
+    }
+
+    // 5) 03b Tests 1-6: autoMask brush (CPU/Metal Resident/Metal Banded/ROI, Ord & RAW),
+    //    same-layer ColorRange sat=-1+dehaze, RAW LuminanceRange [0.85,1.0] vs MaskOverlay,
+    //    wide-gamut ColorRange weight invariance (sRGB/DisplayP3/AdobeRGB), and 2-layer ordering.
+    {
+        auto makeBrushMask = [](bool autoM, float dz, float ct) {
+            LocalMaskStackOptions lm;
+            LocalMaskLayer l;
+            l.id = "bm"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent c;
+            c.id = "bc"; c.kind = MaskComponentKind::Brush;
+            BrushStroke bs;
+            bs.radius = 0.25f; bs.feather = 0.0f; bs.flow = 100.0f; bs.density = 100.0f; bs.autoMask = autoM;
+            bs.points = {{0.5f, 0.5f}};
+            c.brush.strokes = {bs};
+            l.components = {c};
+            l.adjustments.dehaze = dz; l.adjustments.contrast = ct;
+            lm.layers = {l};
+            return lm;
+        };
+        // Test 1 & 2: autoMask brush on uniform patches (0.2..0.8), Ord & RAW, CPU vs Metal Resident vs Metal Banded vs ROI <= 1 DN.
+        for (uint8_t lv : {uint8_t(51), uint8_t(128), uint8_t(204)}) {
+            std::vector<uint8_t> flat(size_t(ow) * oh * 3u, lv);
+            auto fRo = ordRo; fRo.inputPixels = flat.data();
+            CanonicalEditState stA{}, stP{};
+            stA.processingVersion = stP.processingVersion = ProcessingVersion::BasicV5;
+            stA.localMasks = makeBrushMask(true, 0.8f, 0.5f);
+            stP.localMasks = makeBrushMask(false, 0.8f, 0.5f);
+            Pipeline pCpu, pGpu, pRoi;
+            pCpu.setGpuConfig(GpuMode::Off); pGpu.setGpuConfig(GpuMode::Auto); pRoi.setGpuConfig(GpuMode::Auto);
+            OwnedPixelBuffer cA, cP, gA, rA;
+            require(pCpu.applyEditState(stA) == RenderStatus::Ok && pCpu.renderWithOptions(fRo, nullptr, &cA) == RenderStatus::Ok, "03b cpu auto");
+            require(pCpu.applyEditState(stP) == RenderStatus::Ok && pCpu.renderWithOptions(fRo, nullptr, &cP) == RenderStatus::Ok, "03b cpu plain");
+            require(pGpu.applyEditState(stA) == RenderStatus::Ok && pGpu.renderWithOptions(fRo, nullptr, &gA) == RenderStatus::Ok, "03b gpu auto");
+            require(diffBuffers(cA, cP) <= 1, "03b Test 1 Ord autoMask vs plain <= 1 DN");
+            require(diffBuffers(cA, gA) <= 1, "03b Test 2 Ord CPU vs Metal <= 1 DN");
+            auto roiF = fRo; roiF.intent = RenderIntent::Preview;
+            roiF.viewportRoi = {true, 0.25, 0.25, 0.75, 0.75, 256};
+            require(pRoi.applyEditState(stA) == RenderStatus::Ok && pRoi.renderWithOptions(roiF, nullptr, &rA) == RenderStatus::Ok, "03b roi auto");
+            int roiDiff = 0;
+            const auto* cp = static_cast<const uint8_t*>(cA.data);
+            const auto* rp = static_cast<const uint8_t*>(rA.data);
+            for (int y = 0; y < rA.height; ++y)
+                for (int x = 0; x < rA.width; ++x)
+                    for (int ch = 0; ch < 3; ++ch)
+                        roiDiff = std::max(roiDiff, std::abs(int(cp[(size_t(oh / 4 + y) * ow + ow / 4 + x) * 3u + ch]) - int(rp[(size_t(y) * rA.width + x) * 3u + ch])));
+            require(roiDiff <= 1, "03b Test 2 Ord ROI vs full <= 1 DN (got=" + std::to_string(roiDiff) + ")");
+        }
+        // Test 1 & 2 on RAW + Metal Banded (1536x1024 with 16MiB VRAM cap)
+        {
+            CanonicalEditState stA{}; stA.processingVersion = ProcessingVersion::BasicV5;
+            stA.localMasks = makeBrushMask(true, 0.8f, 0.5f);
+            Pipeline pCpu, pGpu; pCpu.setGpuConfig(GpuMode::Off); pGpu.setGpuConfig(GpuMode::Auto);
+            OwnedPixelBuffer cA, gA;
+            require(pCpu.applyEditState(stA) == RenderStatus::Ok && pCpu.renderWithOptions(rawRo, nullptr, &cA) == RenderStatus::Ok, "03b raw cpu");
+            require(pGpu.applyEditState(stA) == RenderStatus::Ok && pGpu.renderWithOptions(rawRo, nullptr, &gA) == RenderStatus::Ok, "03b raw gpu");
+            require(diffBuffers(cA, gA) <= 1, "03b Test 2 RAW autoMask CPU vs Metal <= 1 DN");
+
+            const int bw = 1536, bh = 1024;
+            std::vector<uint8_t> bigFlat(size_t(bw) * bh * 3u, uint8_t(153));
+            auto bRo = ordRo; bRo.inputPixels = bigFlat.data(); bRo.inputWidth = bw; bRo.inputHeight = bh;
+            CanonicalEditState stP = stA; stP.localMasks = makeBrushMask(false, 0.8f, 0.5f);
+            setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16777216", 1);
+            Pipeline pBand; pBand.setGpuConfig(GpuMode::Auto);
+            OwnedPixelBuffer bA, bP;
+            const bool okBA = pBand.applyEditState(stA) == RenderStatus::Ok && pBand.renderWithOptions(bRo, nullptr, &bA) == RenderStatus::Ok;
+            const bool okBP = pBand.applyEditState(stP) == RenderStatus::Ok && pBand.renderWithOptions(bRo, nullptr, &bP) == RenderStatus::Ok;
+            unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+            require(okBA && okBP && diffBuffers(bA, bP) <= 1, "03b Test 2 Metal Banded autoMask vs plain <= 1 DN");
+        }
+        // Test 3: Same-layer blue sky ColorRange: sat=-1 + dehaze=+0.6
+        {
+            std::vector<uint8_t> sky(size_t(ow) * oh * 3u);
+            for (int y = 0; y < oh; ++y)
+                for (int x = 0; x < ow; ++x) {
+                    const size_t i = (size_t(y) * ow + x) * 3u;
+                    if (y < 6) { sky[i] = 248; sky[i + 1] = 248; sky[i + 2] = 248; } // bright cloud sets airlight A > sky
+                    else if (y < oh / 2) { sky[i] = 88; sky[i + 1] = 148; sky[i + 2] = 228; }
+                    else { sky[i] = 170; sky[i + 1] = 150; sky[i + 2] = 102; }
+                }
+            auto sRo = ordRo; sRo.inputPixels = sky.data();
+            LocalMaskStackOptions lmBoth, lmSat;
+            LocalMaskLayer l; l.id = "sky"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent cr; cr.id = "c"; cr.kind = MaskComponentKind::ColorRange;
+            cr.colorRange = {215.0f, 0.70f, 0.60f, 60.0f, 50.0f, 60.0f, 60.0f};
+            l.components = {cr}; l.adjustments.saturation = -1.0f;
+            lmSat.layers = {l}; l.adjustments.dehaze = 0.6f; lmBoth.layers = {l};
+            CanonicalEditState stS{}, stB{};
+            stS.processingVersion = stB.processingVersion = ProcessingVersion::BasicV5;
+            stS.localMasks = lmSat; stB.localMasks = lmBoth;
+            for (GpuMode gm : {GpuMode::Off, GpuMode::Auto}) {
+                Pipeline p; p.setGpuConfig(gm);
+                OwnedPixelBuffer oS, oB;
+                require(p.applyEditState(stS) == RenderStatus::Ok && p.renderWithOptions(sRo, nullptr, &oS) == RenderStatus::Ok, "03b t3 sat");
+                require(p.applyEditState(stB) == RenderStatus::Ok && p.renderWithOptions(sRo, nullptr, &oB) == RenderStatus::Ok, "03b t3 both");
+                const size_t skyIdx = (size_t(oh / 4) * ow + ow / 2) * 3u;
+                const size_t gndIdx = (size_t(oh * 3 / 4) * ow + ow / 2) * 3u;
+                const int skyDelta = std::abs(int(static_cast<const uint8_t*>(oB.data)[skyIdx]) - int(static_cast<const uint8_t*>(oS.data)[skyIdx]));
+                const int gndDelta = std::abs(int(static_cast<const uint8_t*>(oB.data)[gndIdx]) - int(static_cast<const uint8_t*>(oS.data)[gndIdx]));
+                require(skyDelta > 5 && gndDelta == 0, "03b Test 3 same-layer ColorRange sat=-1+dehaze must affect sky only");
+            }
+        }
+        // Test 4: RAW LuminanceRange [0.85, 1.0] + dehaze matches MaskOverlay active region
+        {
+            LocalMaskStackOptions lrLm;
+            LocalMaskLayer l; l.id = "hl"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent c; c.id = "lr"; c.kind = MaskComponentKind::LuminanceRange;
+            c.luminanceRange = {0.85f, 1.0f, 0.02f, 0.0f};
+            l.components = {c}; l.adjustments.dehaze = 0.8f;
+            lrLm.layers = {l};
+            CanonicalEditState stBase{}, stMask{};
+            stBase.processingVersion = stMask.processingVersion = ProcessingVersion::BasicV5;
+            stBase.exposureEv = stMask.exposureEv = 1.5f; // ensure bright pixels exist in [0.85, 1.0]
+            stMask.localMasks = lrLm;
+            Pipeline p; p.setGpuConfig(GpuMode::Auto);
+            OwnedPixelBuffer oBase, oMask, oOverlay;
+            require(p.applyEditState(stBase) == RenderStatus::Ok && p.renderWithOptions(rawRo, nullptr, &oBase) == RenderStatus::Ok, "03b t4 base");
+            require(p.applyEditState(stMask) == RenderStatus::Ok && p.renderWithOptions(rawRo, nullptr, &oMask) == RenderStatus::Ok, "03b t4 mask");
+            Pipeline::MaskOverlayOptions ov{}; ov.layerIndex = 0; ov.opacity = 1.0f;
+            require(p.renderMaskOverlayWithOptions(rawRo, ov, nullptr, oOverlay) == RenderStatus::Ok, "03b t4 overlay");
+            const auto* pb = static_cast<const uint8_t*>(oBase.data);
+            const auto* pm = static_cast<const uint8_t*>(oMask.data);
+            const auto* po = static_cast<const uint8_t*>(oOverlay.data);
+            int affectedInside = 0, leakedOutside = 0;
+            for (int i = 0; i < oBase.width * oBase.height; ++i) {
+                const uint8_t a = po[size_t(i) * 4u + 3u];
+                const int d = std::max({std::abs(int(pb[i * 3]) - int(pm[i * 3])),
+                    std::abs(int(pb[i * 3 + 1]) - int(pm[i * 3 + 1])), std::abs(int(pb[i * 3 + 2]) - int(pm[i * 3 + 2]))});
+                if (a >= 200 && d >= 2) ++affectedInside;
+                if (a == 0 && d > 0) ++leakedOutside;
+            }
+            require(affectedInside > 0 && leakedOutside == 0,
+                "03b Test 4 RAW LuminanceRange [0.85,1.0] must match MaskOverlay (inside=" +
+                std::to_string(affectedInside) + " leaked=" + std::to_string(leakedOutside) + ")");
+        }
+        // Test 5: ColorRange weights invariant across sRGB, DisplayP3, AdobeRGB
+        {
+            LocalMaskStackOptions crLm;
+            LocalMaskLayer l; l.id = "cr"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent cr; cr.id = "c"; cr.kind = MaskComponentKind::ColorRange;
+            cr.colorRange = {20.0f, 0.55f, 0.50f, 35.0f, 30.0f, 35.0f, 35.0f};
+            l.components = {cr}; l.adjustments.dehaze = 0.7f; l.adjustments.contrast = 0.6f;
+            crLm.layers = {l};
+            std::vector<uint8_t> footprint[3];
+            const ExportColorSpace spaces[3] = {ExportColorSpace::sRGB, ExportColorSpace::DisplayP3, ExportColorSpace::AdobeRGB};
+            for (int si = 0; si < 3; ++si) {
+                CanonicalEditState st0{}, st1{};
+                st0.processingVersion = st1.processingVersion = ProcessingVersion::BasicV5;
+                st0.exportColorSpace = st1.exportColorSpace = spaces[si];
+                st1.localMasks = crLm;
+                Pipeline p; p.setGpuConfig(GpuMode::Auto);
+                OwnedPixelBuffer o0, o1;
+                require(p.applyEditState(st0) == RenderStatus::Ok && p.renderWithOptions(ordRo, nullptr, &o0) == RenderStatus::Ok, "03b t5 base");
+                require(p.applyEditState(st1) == RenderStatus::Ok && p.renderWithOptions(ordRo, nullptr, &o1) == RenderStatus::Ok, "03b t5 mask");
+                footprint[si].resize(size_t(ow) * oh);
+                const auto* p0 = static_cast<const uint8_t*>(o0.data);
+                const auto* p1 = static_cast<const uint8_t*>(o1.data);
+                for (int i = 0; i < ow * oh; ++i) {
+                    const int d = std::max({std::abs(int(p0[i * 3]) - int(p1[i * 3])),
+                        std::abs(int(p0[i * 3 + 1]) - int(p1[i * 3 + 1])), std::abs(int(p0[i * 3 + 2]) - int(p1[i * 3 + 2]))});
+                    footprint[si][i] = (d >= 3) ? 2u : (d == 0 ? 0u : 1u);
+                }
+            }
+            int strongMismatch = 0;
+            for (int i = 0; i < ow * oh; ++i) {
+                if ((footprint[0][i] == 2u && (footprint[1][i] == 0u || footprint[2][i] == 0u)) ||
+                    (footprint[0][i] == 0u && (footprint[1][i] == 2u || footprint[2][i] == 2u))) ++strongMismatch;
+            }
+            require(strongMismatch == 0, "03b Test 5 ColorRange footprint must stay invariant across sRGB/DisplayP3/AdobeRGB");
+        }
+        // Test 6: 2-layer pixel-dependent masks (Layer 0 +2EV -> Layer 1 LuminanceRange [0.50, 1.0] + dehaze/contrast)
+        {
+            std::vector<uint8_t> dark(size_t(ow) * oh * 3u, uint8_t(76));
+            auto dRo = ordRo; dRo.inputPixels = dark.data();
+            LocalMaskStackOptions oneL, twoL;
+            LocalMaskLayer l0, l1;
+            l0.id = "l0"; l0.enabled = true; l0.inverted = true; l0.amount = 100.0f;
+            l0.adjustments.exposureEv = 2.6f; l0.adjustments.dehaze = 0.2f;
+            l1.id = "l1"; l1.enabled = true; l1.amount = 100.0f;
+            MaskComponent lr; lr.id = "lr"; lr.kind = MaskComponentKind::LuminanceRange;
+            lr.luminanceRange = {0.50f, 1.0f, 0.02f, 0.0f};
+            l1.components = {lr}; l1.adjustments.dehaze = 0.8f; l1.adjustments.contrast = 0.8f;
+            oneL.layers = {l0}; twoL.layers = {l0, l1};
+            CanonicalEditState st1{}, st2{};
+            st1.processingVersion = st2.processingVersion = ProcessingVersion::BasicV5;
+            st1.localMasks = oneL; st2.localMasks = twoL;
+            OwnedPixelBuffer c1, c2, g2;
+            Pipeline pCpu, pGpu; pCpu.setGpuConfig(GpuMode::Off); pGpu.setGpuConfig(GpuMode::Auto);
+            require(pCpu.applyEditState(st1) == RenderStatus::Ok && pCpu.renderWithOptions(dRo, nullptr, &c1) == RenderStatus::Ok, "03b t6 c1");
+            require(pCpu.applyEditState(st2) == RenderStatus::Ok && pCpu.renderWithOptions(dRo, nullptr, &c2) == RenderStatus::Ok, "03b t6 c2");
+            require(pGpu.applyEditState(st2) == RenderStatus::Ok && pGpu.renderWithOptions(dRo, nullptr, &g2) == RenderStatus::Ok, "03b t6 g2");
+            require(diffBuffers(c1, c2) > 5 && diffBuffers(c2, g2) <= 1, "03b Test 6 2-layer pixel-dependent ordering");
+        }
+    }
+}
+
 }
 
 int main() {
@@ -830,6 +1224,7 @@ int main() {
         verifyRoiAndMaskOverlayFieldCacheCounts(rawPath);
         verifyNonZoomedMaskOverlayMatchesFullResField();
         verifyBasicV5LocalMaskToneContract(rawPath);
+        verifyBasicV5LocalMaskContrastContract(rawPath);
         std::cout << "PASS: BasicToneV3Field cache decouples scalar exposure, caches ROI/mask overlay, and isolates v4/v5 across CPU/Auto\n";
         return 0;
     } catch (const std::exception& error) {

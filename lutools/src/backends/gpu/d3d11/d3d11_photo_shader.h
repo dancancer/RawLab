@@ -2443,7 +2443,9 @@ float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uin
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) lmBasicField[(idx)]
 #define LM_DEHAZE_FIELD_F(idx) lmDehazeField[(idx)]
+#define LM_SAVED_WEIGHT_LOAD(idx) lmPrefix[(idx)]
 )hlsl") + photoLocalMasksShaderBody(ShaderDialect::Hlsl) + R"hlsl(
+#undef LM_SAVED_WEIGHT_LOAD
 #undef LM_DEHAZE_FIELD_F
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
@@ -2472,6 +2474,7 @@ void localMasksExecute(uint3 id : SV_DispatchThreadID) {
     else if (lmPassMode == 3u) outCol = lmBlurVApplyPixel(x, y, lmLayerIndex, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
     else if (lmPassMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmLayerIndex);
     else outCol = lmCombinedLayerPixel(x, y, lmWidth, lmHeight, lmLayerIndex, lmPassMode);
+    if (lmPassMode == 9u) { lmPrefixRW[lmBlurRadius + gid] = outCol.x; return; }
     lmDst[gid] = outCol;
 }
 [numthreads(128, 1, 1)]

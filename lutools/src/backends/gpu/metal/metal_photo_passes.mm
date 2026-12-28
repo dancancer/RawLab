@@ -432,6 +432,63 @@ bool encodeResidentPreLookAndLook(PhotoRenderState& state) {
     return true;
 }
 
+bool encodeMetalToneAndContrastMasks(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
+    const PhotoParams& params, uint32_t workWidth, uint32_t workHeight,
+    uint32_t workRowOffset, uint32_t bandRows, bool allowAnchorSample,
+    __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+) {
+    MetalContext& context = *state.context;
+    const size_t bandCount = static_cast<size_t>(workWidth) * bandRows;
+    if (!state.maskContrastV5Active) {
+        if (!dispatchPhotoKernel(encoder, context.tonePipeline, params, current, next, nil,
+                bandCount, nullptr, nullptr, nil, &state.csValues, sizeof(state.csValues))) {
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal tone pass");
+        }
+        std::swap(current, next);
+        return true;
+    }
+    const bool hasPre = (state.csValues.csFlags[1] != 0u) || params.blackPoint != 0.0f || params.whitePoint != 0.0f ||
+        (params.toneEnabled != 0u && (params.parametricActive != 0u || params.customCurveCount != 0u || params.toneCurve != 0.0f ||
+            params.channelCurveCount[0] != 0u || params.channelCurveCount[1] != 0u || params.channelCurveCount[2] != 0u ||
+            params.contrast != 1.0f));
+    bool hasGrading = false;
+    for (float v : params.colorGrading) if (v != 0.0f) hasGrading = true;
+    for (float v : params.colorGradingLuminance) if (v != 0.0f) hasGrading = true;
+    const bool hasPost = (params.toneEnabled != 0u && params.saturation != 1.0f) || params.vibrance != 0.0f ||
+        params.hslEnabled != 0u || hasGrading || (state.csValues.csFlags[2] != 0u) || ((state.csValues.csFlags[3] & 1u) != 0u);
+    if (hasPre) {
+        PhotoParams pPre = params;
+        pPre.saturation = 1.0f; pPre.vibrance = 0.0f; pPre.hslEnabled = 0u;
+        std::memset(pPre.colorGrading, 0, sizeof(pPre.colorGrading));
+        std::memset(pPre.colorGradingLuminance, 0, sizeof(pPre.colorGradingLuminance));
+        ColorScienceGpuParams csPre = state.csValues;
+        csPre.csFlags[2] = 0u; csPre.csFlags[3] &= 4u;
+        if (!dispatchPhotoKernel(encoder, context.tonePipeline, pPre, current, next, nil,
+                bandCount, nullptr, nullptr, nil, &csPre, sizeof(csPre))) {
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal pre-contrast tone pass");
+        }
+        std::swap(current, next);
+    }
+    if (!encodeMetalPostLookV5Masks(state, encoder, workWidth, workHeight, workRowOffset, bandRows,
+            allowAnchorSample, true, current, next)) return false;
+    if (hasPost) {
+        PhotoParams pPost = params;
+        pPost.blackPoint = 0.0f; pPost.whitePoint = 0.0f; pPost.highlights = 0.0f; pPost.shadows = 0.0f;
+        pPost.toneCurve = 0.0f; pPost.customCurveCount = 0u; pPost.parametricActive = 0u;
+        pPost.channelCurveCount[0] = pPost.channelCurveCount[1] = pPost.channelCurveCount[2] = 0u;
+        pPost.contrast = 1.0f; pPost.basicV5 = 0u; pPost.toneEnabled = (params.saturation != 1.0f) ? 1u : 0u;
+        ColorScienceGpuParams csPost = state.csValues;
+        csPost.csFlags[1] = 0u;
+        if (!dispatchPhotoKernel(encoder, context.tonePipeline, pPost, current, next, nil,
+                bandCount, nullptr, nullptr, nil, &csPost, sizeof(csPost))) {
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal post-contrast tone pass");
+        }
+        std::swap(current, next);
+    }
+    return true;
+}
+
 bool encodeResidentChromaDenoise(PhotoRenderState& state) {
     const RenderParams& renderParams = state.renderParams;
     if (renderParams.chromaDenoise == 0) return true;

@@ -2799,7 +2799,9 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) vec2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
+#define LM_SAVED_WEIGHT_LOAD(idx) lmAux[(idx)]
 )glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl) + R"glsl(
+#undef LM_SAVED_WEIGHT_LOAD
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
@@ -2833,6 +2835,7 @@ void main() {
     vec3 outCol = vec3(0.0);
     if (passMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
     else outCol = lmCombinedLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z, passMode);
+    if (passMode == 9u) { lmDst[lmDispatch.y + gid] = outCol.x; return; }
     uint outOff = gid * 3u;
     lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }
@@ -2878,9 +2881,11 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) 0.0
 #define LM_BASIC_FIELD_SI(idx) vec2(0.0, 0.0)
+#define LM_SAVED_WEIGHT_LOAD(idx) 0.0
 #define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
 #define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
 )glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl) + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+#undef LM_SAVED_WEIGHT_LOAD
 #undef LM_BASIC_FIELD_SI
 #undef LM_PREFIX_STORE_RW
 #undef LM_PREFIX_LOAD_RW

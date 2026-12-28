@@ -39,11 +39,13 @@ bool validatePhotoRenderInputs(
     }
     setup.defringeActive = params.defringe.active();
     setup.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    setup.maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    setup.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
     setup.dehazeActive = (params.atmosphere.dehaze != 0.0f) || setup.maskDehazeV5Active;
     setup.clarityActive = params.atmosphere.clarity != 0.0f;
     setup.textureActive = params.atmosphere.texture != 0.0f;
     setup.sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
-    setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() || setup.maskDehazeV5Active || setup.sharpenV2Active ||
+    setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() || setup.maskDehazeV5Active || setup.maskContrastV5Active || setup.sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();
@@ -526,6 +528,7 @@ bool D3D11PhotoRenderer::Impl::buildAndCheckExecutionPlan(
     planSize.outputHeight = height;
     planSize.analysisWidth = params.atmosphereSourceWidth > 0 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : setup.inputW;
     planSize.analysisHeight = params.atmosphereSourceHeight > 0 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : setup.inputH;
+    planSize.maskWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
     budget = currentBudget();
     const GpuStageSet stages = photoGpuStages(params, setup.geomW != width || setup.geomH != height);
     lastPlan = planGpuExecution(stages, planSize, budget, tierFloor);
