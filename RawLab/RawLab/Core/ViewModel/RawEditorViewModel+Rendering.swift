@@ -261,11 +261,12 @@ extension RawEditorViewModel {
                             normalizedSettings.temperature = RawSettings.default.temperature
                             normalizedSettings.tint = RawSettings.default.tint
                         }
-                        let matchesNeutral = lutURL == nil && normalizedSettings == Self.neutralComparisonSettings(for: referenceSettings, baseline: sdrBaselineCS)
+                        let comparisonNeutral = Self.neutralComparisonSettings(for: referenceSettings, baseline: sdrBaselineCS)
+                        let matchesNeutral = lutURL == nil && normalizedSettings == comparisonNeutral
                         let comparison = (shouldRenderComparison && !matchesNeutral) ? try self.waitingForMemory(sourceURL, renderID, quality) { try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: sdrBaselineCS.enabled, captureSharpening: sdrBaselineCS,
-                            x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
+                            x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile, exposureMode: comparisonNeutral.exposureMode,
                             lens: referenceSettings.lensSettings, longEdge: maxDimension, cancelled: isCancelled) } : nil
                         if let surfaceResult = try self.waitingForMemory(sourceURL, renderID, quality, { try self.processor.processRawSurfacePreview(
                             url: sourceURL, settings: settings, previewLongEdge: CGFloat(maxDimension), lutURL: lutURL,
@@ -561,16 +562,12 @@ extension RawEditorViewModel {
 
     func renderComparisonFrame(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
                                geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
-                               x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil,
+                               x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil, exposureMode: RawExposureMode = RawSettings.default.exposureMode,
                               lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil,
                               cancelled: () -> Bool = { false }) throws -> ComparisonFrameResult {
-        var neutral = RawSettings.default
-        neutral.geometry = geometry
-        neutral.processing = processing
+        var neutral = RawSettings.default; neutral.geometry = geometry; neutral.processing = processing
         neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
-        neutral.x3fMode = x3fMode
-        neutral.inputProfile = inputProfile
-        neutral.lensCorrection = lens
+        neutral.x3fMode = x3fMode; neutral.inputProfile = inputProfile; neutral.exposureMode = exposureMode; neutral.lensCorrection = lens
         let edge = CGFloat(longEdge ?? Int(previewMaxDimension))
         if let url, let surf = try processor.processRawSurfacePreview(
             url: url, settings: neutral, previewLongEdge: edge, lutURL: nil,
@@ -585,7 +582,7 @@ extension RawEditorViewModel {
             return ComparisonFrameResult(image: nil, surface: surf.surface, histogram: surf.histogram)
         }
         let legacy = try renderComparison(url: url, buffer: buffer, geometry: geometry, processing: processing, rawDetail: rawDetail, captureSharpening: captureSharpening,
-                                          x3fMode: x3fMode, inputProfile: inputProfile, lens: lens, longEdge: longEdge, cancelled: cancelled)
+                                          x3fMode: x3fMode, inputProfile: inputProfile, exposureMode: exposureMode, lens: lens, longEdge: longEdge, cancelled: cancelled)
         return ComparisonFrameResult(image: legacy.0, surface: nil, histogram: legacy.1)
     }
 
@@ -605,16 +602,12 @@ extension RawEditorViewModel {
 
     func renderComparison(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
                           geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
-                          x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil,
+                          x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil, exposureMode: RawExposureMode = RawSettings.default.exposureMode,
                           lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil,
                           cancelled: () -> Bool = { false }) throws -> (UIImage?, Sony2FujiProcessor.RGBHistogram?) {
-        var neutral = RawSettings.default
-        neutral.geometry = geometry
-        neutral.processing = processing
+        var neutral = RawSettings.default; neutral.geometry = geometry; neutral.processing = processing
         neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
-        neutral.x3fMode = x3fMode
-        neutral.inputProfile = inputProfile
-        neutral.lensCorrection = lens
+        neutral.x3fMode = x3fMode; neutral.inputProfile = inputProfile; neutral.exposureMode = exposureMode; neutral.lensCorrection = lens
         let output: Sony2FujiProcessor.Buffer
         if let url {
             output = try processor.processRaw(url: url, settings: neutral,
@@ -642,8 +635,8 @@ extension RawEditorViewModel {
     func comparisonKey(settings: RawSettings, longEdge: Int) -> ComparisonReferenceKey {
         ComparisonReferenceKey(sourceRevision: sourceRevision, file: sourceFile, identity: sourceIdentity,
                                kind: sourceKind, processing: settings.processing, captureSharpening: baselineCaptureSharpening(for: settings.processing), x3fMode: settings.x3fMode,
-                               inputProfile: settings.inputProfile, geometry: settings.geometrySettings,
-                               lens: settings.lensSettings, longEdge: longEdge,hdrMode:settings.hdr?.mode,
+                               inputProfile: settings.inputProfile, exposureMode: settings.exposureMode == .preview ? .preview : RawSettings.default.exposureMode,
+                               geometry: settings.geometrySettings, lens: settings.lensSettings, longEdge: longEdge, hdrMode: settings.hdr?.mode,
                                hdrCamera: settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil)
     }
 

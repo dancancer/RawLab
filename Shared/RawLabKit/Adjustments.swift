@@ -313,7 +313,9 @@ public struct Adjustments: Equatable, Codable {
 
     public var neutralSettings: Adjustments {
         if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; n.aiDenoiseMode = .fast; return n }
-        var n = Adjustments(); n.processing = processing; n.inputProfile = inputProfile; n.x3fMode = x3fMode; return n
+        var n = Adjustments(); n.processing = processing; n.inputProfile = inputProfile; n.x3fMode = x3fMode
+        if exposureMode == .preview { n.exposureMode = .preview }
+        return n
     }
     public var neutralGeometrySettings: Adjustments {
         var n = neutralSettings; n.setGeometrySettings(geometrySettings)

@@ -88,7 +88,8 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
     val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
-    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail))
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
+    val exposureMode: Int = EditSettings().exposureMode)
 
 internal data class MaskOverlayRenderKey(
     val sourceRevision: Long,
@@ -154,7 +155,8 @@ internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inpu
     val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
     val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
-    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail))
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
+    val exposureMode: Int = EditSettings().exposureMode)
 
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
     require(width > 0 && height > 0)
