@@ -1411,7 +1411,7 @@ bool isCanonicalPresetEntry(const Json& entry) {
     const bool isRaw = source.at("is_raw").get<bool>();
     int64_t procVer = 0;
     if (!isStrictIntJson(source.at("processing_version"), procVer) ||
-        !validProcessingVersion(static_cast<ProcessingVersion>(procVer))) return false;
+        !validProcessingVersion(procVer)) return false;
 
     std::optional<int> hdrVer;
     const bool hasHdrField = source.contains("hdr_processing_version") && !source.at("hdr_processing_version").is_null();

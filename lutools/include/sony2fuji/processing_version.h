@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "sony2fuji/raw_processor.h"
 
 namespace sony2fuji {
@@ -18,6 +20,11 @@ inline bool validProcessingVersion(ProcessingVersion version) {
     return version == ProcessingVersion::Legacy || version == ProcessingVersion::C5V2 ||
         version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4 ||
         version == ProcessingVersion::BasicV5;
+}
+
+inline bool validProcessingVersion(int64_t version) {
+    return version >= static_cast<int64_t>(ProcessingVersion::Legacy) &&
+        version <= static_cast<int64_t>(ProcessingVersion::BasicV5);
 }
 
 inline bool usesC5Denoise(ProcessingVersion version) {
@@ -43,6 +50,10 @@ inline bool usesBasicV5Controls(ProcessingVersion version) {
 // v4 及以上版本共用 v4 RAW 前端（双去马赛克、捕获锐化、场景色域压缩、相机配置文件）。
 inline bool usesFrontEndV4(ProcessingVersion version) {
     return version == ProcessingVersion::FrontEndV4 || version == ProcessingVersion::BasicV5;
+}
+
+inline bool usesFrontEndV4(int64_t version) {
+    return validProcessingVersion(version) && usesFrontEndV4(static_cast<ProcessingVersion>(version));
 }
 
 // v4+ 的“RAW 细节优化”（捕获锐化）：配方根字段 raw_detail，缺省为开，只对 v4/v5 有意义。

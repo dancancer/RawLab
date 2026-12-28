@@ -76,7 +76,7 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
         }
         int64_t pv = 0;
         if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) ||
-            !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+            !validProcessingVersion(pv)) {
             return false;
         }
     }
@@ -104,7 +104,7 @@ bool isSupportedWindowsSettings(const Json& settings) {
         }
         int64_t pv = 0;
         if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) ||
-            !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+            !validProcessingVersion(pv)) {
             return false;
         }
     }
@@ -248,7 +248,7 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         int64_t pv = 0;
         const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
             s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) &&
-            usesFrontEndV4(static_cast<ProcessingVersion>(pv));
+            usesFrontEndV4(pv);
         if (s.at("inputProfile").is_null() || !s.at("inputProfile").is_object() || !v4) {
             s.erase("inputProfile");
         }
@@ -346,10 +346,11 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("Processing")) s["processing"] = inSettings.at("Processing");
     canonicalizeWindowsCaptureSharpening(inSettings, s);
     if (inSettings.contains("InputProfile") && inSettings.at("InputProfile").is_object()) {
+        int64_t pv = 0;
         const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
             inSettings.at("Processing").contains("version") &&
-            inSettings.at("Processing").at("version").is_number_integer() &&
-            usesFrontEndV4(static_cast<ProcessingVersion>(inSettings.at("Processing").at("version").get<int>()));
+            isStrictIntJson(inSettings.at("Processing").at("version"), pv) &&
+            usesFrontEndV4(pv);
         if (isV4) {
             s["inputProfile"] = inSettings.at("InputProfile");
         }
@@ -561,7 +562,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         const Json& proc = sIn.at("processing");
         int64_t procVer = 0;
         if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) ||
-            !validProcessingVersion(static_cast<ProcessingVersion>(procVer))) {
+            !validProcessingVersion(procVer)) {
             throw StoreError(6, "output_io_error", "Unsupported Android processing version");
         }
 
@@ -628,7 +629,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             if (!sIn.at("inputProfile").is_object()) {
                 throw StoreError(6, "output_io_error", "Invalid inputProfile in Android structured settings");
             }
-            if (usesFrontEndV4(static_cast<ProcessingVersion>(procVer))) {
+            if (usesFrontEndV4(procVer)) {
                 s["inputProfile"] = sIn.at("inputProfile");
             }
         }
@@ -745,7 +746,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             throw StoreError(6, "output_io_error", "Invalid Android legacy processing identity");
         }
         const int64_t pv = parseStrictInt64(parts[1], "Invalid Android legacy processing version");
-        if (!validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+        if (!validProcessingVersion(pv)) {
             throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
         }
         procObj["version"] = pv;

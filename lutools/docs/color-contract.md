@@ -15,11 +15,11 @@ For normal Bayer/multi-sample RAW inputs (when not routed to `normal-v1` X3F):
 | Stage | Domain / Space | Key Implementation |
 | :--- | :--- | :--- |
 | 1. Sensor decode & demosaic | Linear sensor RGB (`uint16[4]` -> scene linear `f32`) | [`codecs/raw/raw_processor.cpp`](../src/codecs/raw/raw_processor.cpp), [`raw_processor_decode.cpp`](../src/codecs/raw/raw_processor_decode.cpp) |
-| 2. White balance & `input_profile` (v4) | Balanced camera RGB -> linear ProPhoto -> linear BT.709/sRGB | [`codecs/raw/white_balance.cpp`](../src/codecs/raw/white_balance.cpp), [`domain/color/camera_input_profile.cpp`](../src/domain/color/camera_input_profile.cpp) |
-| 3. Capture sharpening (`raw_detail`, v4 RAW) | Linear working luminance `Y` (`sigma=0.8`, `iterations=3`, `clipGuardRadius=3`) | [`codecs/raw/capture_sharpening.cpp`](../src/codecs/raw/capture_sharpening.cpp) |
+| 2. White balance & `input_profile` (v4+) | Balanced camera RGB -> linear ProPhoto -> linear BT.709/sRGB | [`codecs/raw/white_balance.cpp`](../src/codecs/raw/white_balance.cpp), [`domain/color/camera_input_profile.cpp`](../src/domain/color/camera_input_profile.cpp) |
+| 3. Capture sharpening (`raw_detail`, v4+ RAW) | Linear working luminance `Y` (`sigma=0.8`, `iterations=3`, `clipGuardRadius=3`) | [`codecs/raw/capture_sharpening.cpp`](../src/codecs/raw/capture_sharpening.cpp) |
 | 4. Geometry & lens correction | Upright orientation, straighten, crop, distortion/TCA/vignetting | [`domain/geometry/photo_geometry.cpp`](../src/domain/geometry/photo_geometry.cpp), [`pipeline/sdr/pipeline_lens.cpp`](../src/pipeline/sdr/pipeline_lens.cpp) |
 | 5. Denoise & defringe | Chroma denoise, C5/EAW wavelet denoise, AI denoise (`DualDn`, GPU only), defringe | [`pipeline/sdr/chroma_denoise.cpp`](../src/pipeline/sdr/chroma_denoise.cpp), [`wavelet_denoise.cpp`](../src/pipeline/sdr/wavelet_denoise.cpp), [`backends/ai/ai_session.cpp`](../src/backends/ai/ai_session.cpp) |
-| 6. Pre-look exposure, basic tone & OkLCh soft gamut mapping (v4) | Scene linear -> `OkLCh_LMSReg` (v4) -> display/working buffer | [`domain/tone/photo_basic_controls_v3.cpp`](../src/domain/tone/photo_basic_controls_v3.cpp), [`domain/color/photo_gamut.h`](../src/domain/color/photo_gamut.h) |
+| 6. Pre-look exposure, basic tone & OkLCh soft gamut mapping (v4+) | Scene linear -> `OkLCh_LMSReg` (v4+) -> display/working buffer | [`domain/tone/photo_basic_controls_v3.cpp`](../src/domain/tone/photo_basic_controls_v3.cpp), [`domain/color/photo_gamut.h`](../src/domain/color/photo_gamut.h) |
 | 7. Tone curve, HSL, color grading, calibration, local masks, spot heal | Display/linear RGB stages | [`domain/tone/photo_tone_curve.cpp`](../src/domain/tone/photo_tone_curve.cpp), [`domain/color/photo_color_grading.cpp`](../src/domain/color/photo_color_grading.cpp), [`domain/effects/photo_local_masks.cpp`](../src/domain/effects/photo_local_masks.cpp) |
 | 8. Analog / Film / 3D LUT / DCP Look | Pre-look + `.cube` / `.rlook` / `.dcp` + film emulsion / optical diffusion | [`pipeline/sdr/photo_pipeline_look.cpp`](../src/pipeline/sdr/photo_pipeline_look.cpp), [`analog/`](../src/analog/) |
 | 9. Post-look detail, grain, vignette, output sharpening, export gamut & encode | Target export primaries (`srgb`, `display_p3`, `adobe_rgb`, `prophoto_rgb`), JPEG/PNG/16-bit TIFF/Rendered DNG | [`pipeline/sdr/photo_pipeline_post_look.cpp`](../src/pipeline/sdr/photo_pipeline_post_look.cpp), [`codecs/raster/image_encoder.cpp`](../src/codecs/raster/image_encoder.cpp) |
@@ -30,7 +30,7 @@ For normal Bayer/multi-sample RAW inputs (when not routed to `normal-v1` X3F):
 
 ### Dual Demosaic (Processing Version 4)
 
-For three-color Bayer RAW files under `ProcessingVersion::FrontEndV4` (`bayerDemosaicFor(4) == BayerDemosaicMethod::DualAAHDVNG`):
+For three-color Bayer RAW files under `usesFrontEndV4(v)` (`ProcessingVersion::FrontEndV4` = 4 and `ProcessingVersion::BasicV5` = 5; `bayerDemosaicFor(v) == BayerDemosaicMethod::DualAAHDVNG`):
 - **Method** (`lutools/src/codecs/raw/dual_demosaic_weight.h`, [`dual_demosaic_weight.cpp`](../src/codecs/raw/dual_demosaic_weight.cpp)):
   1. Interpolate both **VNG** and **AAHD** on the same sensor mosaic.
   2. Fit per-photo VNG luminance noise model `varY(L) = a * max(L, 0) + b` and calibration medians `(kPixel, kWindow)` over flat tiles (`>= 8` tiles required; falls back to `weight == 1` pure AAHD if unavailable).
@@ -41,13 +41,13 @@ For three-color Bayer RAW files under `ProcessingVersion::FrontEndV4` (`bayerDem
 
 ### Capture Sharpening (Processing Version 4)
 
-Enabled by default for RAW under `ProcessingVersion::FrontEndV4` (`raw_detail: "on"`, disable per recipe with `raw_detail: "off"`):
+Enabled by default for RAW under `usesCaptureSharpening(v)` (`ProcessingVersion::FrontEndV4` = 4 and `ProcessingVersion::BasicV5` = 5; `raw_detail: "on"`, disable per recipe with `raw_detail: "off"`):
 - **Method** (`lutools/src/codecs/raw/capture_sharpening.h`, [`capture_sharpening.cpp`](../src/codecs/raw/capture_sharpening.cpp)):
   1. Runs **Richardson–Lucy deconvolution** (`sigma = 0.8f`, `iterations = 3`) in linear working luminance `Y`.
   2. Gates updates using the shared flat-tile noise model gradient SNR mask (`smoothstep` over `[maskLow, maskHigh] = [2.0, 4.0]`) and `3x3` local range clamping (`rangeTolerance = 0`).
   3. Preserves saturated regions strictly unmodified inside a `clipGuardRadius = 3` pixel dilation of raw CFA white-level saturation (`CaptureClipMask`).
   4. Scales all camera channels proportionally by `Y' / Y` to preserve chromaticity.
-- **Invariants**: Clean-room implementation; rejected if specified on `raster` inputs or `processing_version != 4`.
+- **Invariants**: Clean-room implementation; rejected if specified on `raster` inputs or `!usesCaptureSharpening(processing_version)` (`processing_version < 4`).
 
 ---
 
@@ -56,7 +56,7 @@ Enabled by default for RAW under `ProcessingVersion::FrontEndV4` (`raw_detail: "
 ### OkLCh LMSReg Gamut Compression & Export Target Primaries (`photo_gamut.h`)
 
 - `TargetGamut` enumerates `sRGB`, `DisplayP3`, `AdobeRGB`, and `ProPhotoRGB`, supplying paired `Oklab LMS <-> target linear RGB` matrices (`gamutMatricesFor()`).
-- **Scene-side compression** (`usesSceneGamutCompression(FrontEndV4)`): Smoothly compresses out-of-gamut high-chroma colors toward the target cusp along constant Oklab lightness/hue prior to neutral display rendering.
+- **Scene-side compression** (`usesSceneGamutCompression(v)` for `FrontEndV4` / `BasicV5`): Smoothly compresses out-of-gamut high-chroma colors toward the target cusp along constant Oklab lightness/hue prior to neutral display rendering.
 - **Export color encoding**: Pre-encode gamut mapping targets the declared export ICC profile (`srgb`, `display_p3`, `adobe_rgb`, `prophoto_rgb`). Rendered DNG rejects non-`srgb` export color spaces.
 
 ### LUT & DCP Look Contracts

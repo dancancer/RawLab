@@ -1,6 +1,6 @@
 # Scene-Linear Camera Input Profile Contract (DCP)
 
-Defines the scene-linear `.dcp` / DNG embedded camera calibration contract supported by `lutools` under `ProcessingVersion::FrontEndV4` (`processing = 4`).
+Defines the scene-linear `.dcp` / DNG embedded camera calibration contract supported by `lutools` under `usesFrontEndV4()` (`ProcessingVersion::FrontEndV4` = `4` and `ProcessingVersion::BasicV5` = `5`).
 
 - Core header & implementation: [`lutools/include/sony2fuji/camera_input_profile.h`](../include/sony2fuji/camera_input_profile.h), [`lutools/src/domain/color/camera_input_profile.cpp`](../src/domain/color/camera_input_profile.cpp)
 - C ABI inspection & TLV wire format: [`lutools/include/sony2fuji/ffi/sony2fuji_c.h`](../include/sony2fuji/ffi/sony2fuji_c.h), [`lutools/src/ffi/camera_input_profile_c.cpp`](../src/ffi/camera_input_profile_c.cpp), [`lutools/src/domain/recipe/params_binary_tlv.h`](../src/domain/recipe/params_binary_tlv.h)
@@ -10,7 +10,7 @@ Defines the scene-linear `.dcp` / DNG embedded camera calibration contract suppo
 
 | Rule | Accepted Domain | Error / Rejection Behavior |
 | :--- | :--- | :--- |
-| Processing version | `ProcessingVersion::FrontEndV4` (`4`) only | Older versions (`1`, `2`, `3`) fail with `CameraInputProfileError::UnsupportedProcessingVersion` |
+| Processing version | `usesFrontEndV4()` (`FrontEndV4` = `4`, `BasicV5` = `5`) | Older versions (`1`, `2`, `3`) fail with `CameraInputProfileError::UnsupportedProcessingVersion` |
 | Input source type | Linear Bayer / multi-sample RAW (`raw`); not `raster`, not HDR, not `normal-v1` X3F | Fails with `UnsupportedSource` |
 | Illuminant count | 1 (single-illuminant) or 2 (dual-illuminant, sorted ascending by `temperatureK`) | `0` or invalid -> `InvalidCalibration`; `3` -> `TripleIlluminant`; unsupported DNG illuminant tag -> `UnsupportedIlluminant` |
 | Binary size & container | Standalone `.dcp` `<= maxDcpSourceBytes` (`128 MiB`, `128u * 1024u * 1024u` in `dcp_compiler.h`); DNG `Calibration1`/`Calibration2` must match `CameraCalibrationSignature` / `ProfileCalibrationSignature` | Oversized -> `TooLarge`; non-identity calibration -> `NonIdentityDngCalibration` |

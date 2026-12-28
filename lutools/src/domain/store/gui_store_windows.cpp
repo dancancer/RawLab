@@ -164,11 +164,11 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
     const bool explicitProc = adj.explicitInputs.count("processing_version") > 0;
     if (existingRecord.is_object() && existingRecord.contains("Settings") && existingRecord.at("Settings").is_object()) {
         const Json& existingSettings = existingRecord.at("Settings");
-        std::optional<int> oldProcVer;
+        std::optional<int64_t> oldProcVer;
         if (existingSettings.contains("Processing") && existingSettings.at("Processing").is_object() &&
-            existingSettings.at("Processing").contains("version") &&
-            existingSettings.at("Processing").at("version").is_number_integer()) {
-            oldProcVer = existingSettings.at("Processing").at("version").get<int>();
+            existingSettings.at("Processing").contains("version")) {
+            int64_t pv = 0;
+            if (isStrictIntJson(existingSettings.at("Processing").at("version"), pv)) oldProcVer = pv;
         }
 
         Json mergedSettings = existingSettings;
@@ -349,14 +349,14 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             finalRecord["Look"] = nullptr;
         }
 
-        std::optional<int> newProcVer;
+        std::optional<int64_t> newProcVer;
         if (mergedSettings.contains("Processing") && mergedSettings.at("Processing").is_object() &&
-            mergedSettings.at("Processing").contains("version") &&
-            mergedSettings.at("Processing").at("version").is_number_integer()) {
-            newProcVer = mergedSettings.at("Processing").at("version").get<int>();
+            mergedSettings.at("Processing").contains("version")) {
+            int64_t pv = 0;
+            if (isStrictIntJson(mergedSettings.at("Processing").at("version"), pv)) newProcVer = pv;
         }
-        if (!oldProcVer.has_value() || !usesFrontEndV4(static_cast<ProcessingVersion>(*oldProcVer)) ||
-            !newProcVer.has_value() || !usesFrontEndV4(static_cast<ProcessingVersion>(*newProcVer))) {
+        if (!oldProcVer.has_value() || !usesFrontEndV4(*oldProcVer) ||
+            !newProcVer.has_value() || !usesFrontEndV4(*newProcVer)) {
             mergedSettings.erase("InputProfile");
         }
         mergeStoreCaptureSharpening(adj, oldProcVer, newProcVer, mergedSettings, true);

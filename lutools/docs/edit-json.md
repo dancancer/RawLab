@@ -40,13 +40,13 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `20` | `1..3` | Same as `18` | Adds `edits.effects.halation` and `edits.effects.bloom` |
 | `21` | `1..3` | + `edits.optical_diffusion`, `edits.film_emulsion` | Analog optical diffusion & film emulsion model (`output_mode == print`) |
 | `22` | `1..3` | + `edits.local_masks`, `edits.spot_heal` | Layered radial/linear/brush local masks and spot heal strokes |
-| `23` | `1..4` | + `raw_detail` (`"on"`\|`"off"`) | Enables `processing.version = 4` (`FrontEndV4`, dual demosaic, capture sharpening, OkLCh gamut compression) |
-| `24` | `1..4` | Same root as `23` | Adds `output.format: "tiff"\|"tif"`, `output.tiff_compression: "deflate"\|"zip"\|"lzw"`, `output.color_space: "srgb"\|"display_p3"\|"adobe_rgb"\|"prophoto_rgb"` |
-| `25` | `1..4` | + `edits.input_profile` | Scene-linear DCP / DNG embedded camera profile calibration (`raw` v4, non-`normal-v1`) |
-| `26` | `1..4` | + `film_emulsion.output_mode`, `negative_scan` | Film negative scan inversion controls (`output_mode: "print"\|"negative_scan"`) |
-| `27` | `1..4` | + `edits.capture_sharpening` | Capture Sharpening v2 controls (`enabled`, `radius_mode`, `radius`, `threshold_mode`, `threshold`, `iterations`, `anti_ringing`, `corner_boost`; `raw` v4 only) |
-| `28` | `1..4` | + `raster` component in `edits.local_masks` | Frozen 8-bit masks of the photo or of a part of it, stored with the edit ([Raster Masks](#raster-masks)); written only when a raster component is present |
-| `29` | `1..4` | Same root as `28` | + `edits.exposure.mode: "preview_display"`, see [Exposure Modes](#exposure-modes); written only when that mode is used |
+| `23` | `1..5` | + `raw_detail` (`"on"`\|`"off"`) | Enables `processing.version = 4` (`FrontEndV4`, dual demosaic, capture sharpening, OkLCh gamut compression); also accepts `5` (`BasicV5`) |
+| `24` | `1..5` | Same root as `23` | Adds `output.format: "tiff"\|"tif"`, `output.tiff_compression: "deflate"\|"zip"\|"lzw"`, `output.color_space: "srgb"\|"display_p3"\|"adobe_rgb"\|"prophoto_rgb"` |
+| `25` | `1..5` | + `edits.input_profile` | Scene-linear DCP / DNG embedded camera profile calibration (`raw` v4+, non-`normal-v1`) |
+| `26` | `1..5` | + `film_emulsion.output_mode`, `negative_scan` | Film negative scan inversion controls (`output_mode: "print"\|"negative_scan"`) |
+| `27` | `1..5` | + `edits.capture_sharpening` | Capture Sharpening v2 controls (`enabled`, `radius_mode`, `radius`, `threshold_mode`, `threshold`, `iterations`, `anti_ringing`, `corner_boost`; `raw` v4+ only) |
+| `28` | `1..5` | + `raster` component in `edits.local_masks` | Frozen 8-bit masks of the photo or of a part of it, stored with the edit ([Raster Masks](#raster-masks)); written only when a raster component is present |
+| `29` | `1..5` | Same root as `28` | + `edits.exposure.mode: "preview_display"`, see [Exposure Modes](#exposure-modes); written only when that mode is used |
 
 ### 2.2 HDR Schemas (`rawlab_hdr`)
 
@@ -85,9 +85,9 @@ Root `edits.geometry` fields:
 ### v5 Processing Identity
 
 For SDR `schema_version >= 5`:
-- Root `processing` is required: `{"family": "rawlab", "version": 1..4, "quality": "standard"}`.
-- `processing.version` selects the exact `ProcessingVersion` (`Legacy=1`, `C5V2=2`, `BasicV3=3`, `FrontEndV4=4`); `raw_detail` is rejected unless `processing.version == 4` and `input.type == "raw"`.
-- `schema_version >= 23` accepts `processing.version = 4` and root `raw_detail: "on" | "off"`.
+- Root `processing` is required: `{"family": "rawlab", "version": 1..5, "quality": "standard"}`.
+- `processing.version` selects the exact `ProcessingVersion` (`Legacy=1`, `C5V2=2`, `BasicV3=3`, `FrontEndV4=4`, `BasicV5=5`); `raw_detail` is rejected unless `processing.version >= 4` (`usesFrontEndV4`) and `input.type == "raw"`.
+- `schema_version >= 23` introduced `processing.version = 4` and root `raw_detail: "on" | "off"` (and accepts `processing.version = 5`, which shares the v4 RAW front-end).
 
 ---
 
@@ -110,8 +110,8 @@ For SDR `schema_version >= 5`:
 | `edits.film_emulsion` | (`v21+`) `enabled`, `stock`, `print_profile`, `format` (`8mm..4x5`), `strength`, `exposure_ev`, `halation`, `grain`, `lab`, `acutance`; (`v26+`) `output_mode` (`print\|negative_scan`), `negative_scan` |
 | `edits.local_masks` | (`v22+`) `layers[]` (radial/linear/brush/luminance/color masks + local adjustments + free `tone_curve`); (`v28+`) `raster` masks, see [Raster Masks](#raster-masks) |
 | `edits.spot_heal` | (`v22+`) `items[]` (circle/brush spot heal/clone patches within point budgets) |
-| `edits.input_profile` | (`v25+`, v4 RAW only) `source` (`dcp_file\|dng_embedded`), `path`, `sha256`, `dng_profile_index`, toggles (`hue_sat_map`, `look_table`, `tone_curve`); see [`camera-input-profile.md`](camera-input-profile.md) |
-| `edits.capture_sharpening` | (`v27+`, v4 RAW only) `enabled`, `radius_mode` (`v4_legacy\|auto\|manual`), `radius` `[0.4, 1.5]`, `threshold_mode` (`auto\|manual`), `threshold` `[0, 100]`, `iterations` `1..10`, `anti_ringing`, `corner_boost` `[0.0, 0.5]` |
+| `edits.input_profile` | (`v25+`, v4+ RAW only) `source` (`dcp_file\|dng_embedded`), `path`, `sha256`, `dng_profile_index`, toggles (`hue_sat_map`, `look_table`, `tone_curve`); see [`camera-input-profile.md`](camera-input-profile.md) |
+| `edits.capture_sharpening` | (`v27+`, v4+ RAW only) `enabled`, `radius_mode` (`v4_legacy\|auto\|manual`), `radius` `[0.4, 1.5]`, `threshold_mode` (`auto\|manual`), `threshold` `[0, 100]`, `iterations` `1..10`, `anti_ringing`, `corner_boost` `[0.0, 0.5]` |
 | `output` | `path`, `format` (`jpeg\|png\|dng\|tiff\|tif`), `jpeg_quality` (`1..100`), `size` (`native`\|`limit_long_edge`+`long_edge`), `output_sharpening` (`off\|low\|standard\|high`), `tiff_compression` (`v24+`: `deflate\|zip\|lzw`), `color_space` (`v24+`: `srgb\|display_p3\|adobe_rgb\|prophoto_rgb`; DNG requires `srgb`) |
 
 ### Exposure Modes

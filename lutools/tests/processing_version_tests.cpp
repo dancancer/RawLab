@@ -63,6 +63,14 @@ static void identityChecks() {
             "versions 4 and 5 are valid");
     require(!validProcessingVersion(ProcessingVersion(0)) && !validProcessingVersion(ProcessingVersion(6)),
             "versions 0 and 6 stay invalid");
+    require(validProcessingVersion(int64_t{1}) && validProcessingVersion(int64_t{5}) &&
+                !validProcessingVersion(int64_t{0}) && !validProcessingVersion(int64_t{6}) &&
+                !validProcessingVersion(int64_t{4294967300LL}) && !validProcessingVersion(int64_t{4294967301LL}) &&
+                !validProcessingVersion(int64_t{-4294967291LL}),
+            "int64 overload rejects 32-bit wrapped processing versions");
+    require(usesFrontEndV4(int64_t{4}) && usesFrontEndV4(int64_t{5}) && !usesFrontEndV4(int64_t{3}) &&
+                !usesFrontEndV4(int64_t{4294967300LL}) && !usesFrontEndV4(int64_t{4294967301LL}),
+            "int64 usesFrontEndV4 rejects 32-bit wrapped versions");
     require(usesBasicV3Controls(v5) && usesBasicV3Controls(v4) && usesBasicV3Controls(ProcessingVersion::BasicV3),
             "v3, v4 and v5 use basic controls v3 set");
     require(!usesBasicV3Controls(ProcessingVersion::Legacy) && !usesBasicV3Controls(ProcessingVersion::C5V2),

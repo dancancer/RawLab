@@ -1136,7 +1136,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (requiresV25) {
         if (recipe.schemaVersion < 25)
             throw std::invalid_argument("edits.input_profile requires schema_version 25");
-        if (!usesFrontEndV4(static_cast<ProcessingVersion>(recipe.processingVersion)))
+        if (!usesFrontEndV4(static_cast<int64_t>(recipe.processingVersion)))
             throw std::invalid_argument("edits.input_profile requires processing version >= 4");
         if (recipe.rasterInput)
             throw std::invalid_argument("edits.input_profile requires a raw input");
@@ -1192,7 +1192,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (!allowV12 && (recipe.curveApplyToLuminosity || !isDefaultParametricCurve(recipe.parametricCurve) ||
         recipe.outputSharpening != SONY2FUJI_OUTPUT_SHARPENING_OFF))
         throw std::invalid_argument("SDR v0.12 fields require schema_version 17");
-    if (!validProcessingVersion(static_cast<ProcessingVersion>(recipe.processingVersion)))
+    if (!validProcessingVersion(static_cast<int64_t>(recipe.processingVersion)))
         throw std::invalid_argument("Unsupported processing.version");
     if (recipe.schemaVersion < 5 && recipe.processingVersion != SONY2FUJI_PROCESSING_LEGACY)
         throw std::invalid_argument("processing.version requires schema_version 5");

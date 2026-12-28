@@ -283,7 +283,7 @@ ParsedAdjustments parseAndValidateAdjustments(
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
         if (!isStrictIntJson(adjustments.at("processing_version"), pv) ||
-            !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+            !validProcessingVersion(pv)) {
             throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, 4, or 5");
         }
         out.procVer = static_cast<int>(pv);

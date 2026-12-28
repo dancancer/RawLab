@@ -248,12 +248,13 @@ void testProcessingV4RawDetailRecords() {
         record("/P/V4Str.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4}, \"rawDetail\": \"off\"}") + "," +
         record("/P/NoProcOff.ARW", "{\"settingsVersion\": 2, \"rawDetail\": false}") + "," +
         record("/P/V5Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "5}, \"rawDetail\": false}") + "," +
-        record("/P/V6.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "6}}") +
+        record("/P/V6.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "6}}") + "," +
+        record("/P/V5Overflow.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4294967301}}") +
         "}}";
     writeRaw(dataDir / "Edits" / "edits.json", macRaw);
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
     const auto sum = store->migrateLegacy();
-    assert(sum.editsMigrated && sum.migratedEditCount == 7);
+    assert(sum.editsMigrated && sum.migratedEditCount == 8);
 
     EditRecordEntry e;
     assert(store->getEdit("/P/V4Off.ARW", false, e) && !e.isUnusable);
@@ -278,7 +279,7 @@ void testProcessingV4RawDetailRecords() {
         const Json slices = Json::parse(r.unknownSlicesJson);
         assert(slices.at("raw_bridge_slice").get<std::string>().find("\"rawDetail\": false") != std::string::npos);
     }
-    for (const char* unusable : {"/P/V4Str.ARW", "/P/V6.ARW"}) {
+    for (const char* unusable : {"/P/V4Str.ARW", "/P/V6.ARW", "/P/V5Overflow.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, false, u));
         assert(u.isUnusable);
@@ -302,12 +303,13 @@ void testWindowsProcessingV4RawDetailRecords() {
         record("C:/P/NoProcOff.ARW", "{" + baseVals + "\"RawDetail\": false}") + "," +
         record("C:/P/V4Str.ARW", "{" + baseVals + "\"Processing\": " + proc + "4}, \"RawDetail\": \"off\"}") + "," +
         record("C:/P/V5Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "5}, \"RawDetail\": false}") + "," +
-        record("C:/P/V6.ARW", "{" + baseVals + "\"Processing\": " + proc + "6}}") +
+        record("C:/P/V6.ARW", "{" + baseVals + "\"Processing\": " + proc + "6}}") + "," +
+        record("C:/P/V5Overflow.ARW", "{" + baseVals + "\"Processing\": " + proc + "4294967301}}") +
         "}}";
     writeRaw(dataDir / "Edits" / "edits.json", winRaw);
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
     const auto sum = store->migrateLegacy();
-    assert(sum.editsMigrated && sum.migratedEditCount == 7);
+    assert(sum.editsMigrated && sum.migratedEditCount == 8);
 
     EditRecordEntry e;
     assert(store->getEdit("C:/P/V4Off.ARW", true, e) && !e.isUnusable);
@@ -330,7 +332,7 @@ void testWindowsProcessingV4RawDetailRecords() {
         assert(store->getEdit(repaired, true, r) && !r.isUnusable);
         assert(!Json::parse(r.canonicalStateJson).at("settings").contains("rawDetail"));
     }
-    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V6.ARW"}) {
+    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V6.ARW", "C:/P/V5Overflow.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, true, u));
         assert(u.isUnusable);
@@ -2030,7 +2032,7 @@ void testWave2LocalMasksSpotHealPersistenceAndUnknownSlices() {
 void testAndroidStructuredRawDetailMigration() {
     TempDirGuard guard("rawlab-sqlite-android-rawdetail");
     const auto dataDir = guard.dir / "data";
-    auto makeEnvelope = [](int procVer, const Json* rawDetailVal) {
+    auto makeEnvelope = [](int64_t procVer, const Json* rawDetailVal) {
         Json s = {
             {"film", "neutral"},
             {"strength", 1.0},
@@ -2062,12 +2064,14 @@ void testAndroidStructuredRawDetailMigration() {
     const std::string idV4Off = "content://media/external/v4_off";
     const std::string idV3Stale = "content://media/external/v3_stale";
     const std::string idBadType = "content://media/external/bad_rawdetail";
+    const std::string idOverflow = "content://media/external/v5_overflow";
     const Json jFalse = false;
     const Json jBad = "off";
     const std::string props = "format.version=1\n"
         "record." + base64UrlNoPad(idV4Off) + ".values=v3:" + makeEnvelope(4, &jFalse).dump() + "\n"
         "record." + base64UrlNoPad(idV3Stale) + ".values=v3:" + makeEnvelope(3, &jFalse).dump() + "\n"
-        "record." + base64UrlNoPad(idBadType) + ".values=v3:" + makeEnvelope(4, &jBad).dump() + "\n";
+        "record." + base64UrlNoPad(idBadType) + ".values=v3:" + makeEnvelope(4, &jBad).dump() + "\n"
+        "record." + base64UrlNoPad(idOverflow) + ".values=v3:" + makeEnvelope(int64_t{4294967301LL}, nullptr).dump() + "\n";
     writeRaw(dataDir / "Edits" / "edits.properties", props);
 
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
@@ -2085,6 +2089,7 @@ void testAndroidStructuredRawDetailMigration() {
     assert(!unkV3.contains("settings") || !unkV3.at("settings").contains("rawDetail"));
 
     assert(store->getEdit(idBadType, false, e) && e.isUnusable);
+    assert(store->getEdit(idOverflow, false, e) && e.isUnusable);
 }
 
 void testSnapshotSchemaV1ToV2MigrationIdempotent() {
@@ -2263,6 +2268,8 @@ void testSnapshotSdrHdrIndependenceAndV4RawDetail() {
     for (const Json& badReq : {
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV6"},
              {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 6}}}}}}}},
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV5Overflow"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", int64_t{4294967301LL}}}}}}}}},
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadSdrActiveHdr"},
              {"payload", {{"settings", {{"settingsVersion", 2}, {"hdr", {{"mode", "hdr"}}}}}}}},
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "hdr"}, {"name", "BadHdrNoObj"},

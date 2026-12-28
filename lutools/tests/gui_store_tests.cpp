@@ -1232,6 +1232,8 @@ void testProcessingV4AndRawDetailSync() {
     assert(!std::filesystem::exists(dataDir / "Edits" / "edits.json"));
     r = sync({{"processing_version", 6}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", int64_t{4294967301LL}}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     r = sync({{"processing_version", 5}, {"raw_detail", "off"}});
     assert(r.ok);
     assert(settings().at("processing").at("version") == 5 && settings().at("rawDetail") == false);
@@ -1439,6 +1441,11 @@ void testProcessingV4AndRawDetailSync() {
     presetV6["processing_version"] = 6;
     const auto p6 = savePresetFromRequestJson(presetV6.dump());
     assert(!p6.ok && p6.status == GuiStoreStatus::InvalidArgument);
+    Json presetOverflow = presetV4;
+    presetOverflow["name"] = "V5 overflow look";
+    presetOverflow["processing_version"] = int64_t{4294967301LL};
+    const auto pOverflow = savePresetFromRequestJson(presetOverflow.dump());
+    assert(!pOverflow.ok && pOverflow.status == GuiStoreStatus::InvalidArgument);
 
     GuiStoreOptions winPresetOpts;
     winPresetOpts.targetPlatform = GuiStorePlatform::Windows;
