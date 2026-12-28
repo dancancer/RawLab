@@ -160,8 +160,16 @@ float basicContrastV5(float value, float amount);
 // Wide-gamut (ProPhoto D50) hue-preserving RGB contrast for v5: applies the scalar curve to
 // max/min channels in sRGB-TRC-encoded ProPhoto RGB and interpolates the middle channel
 // linearly (DNG hue-preserving tone-curve scaling), keeping neutral gray invariant to f(x).
-RGB basicContrastV5ColorWithParams(const RGB& pixel, const BasicContrastV5Params& params) noexcept;
-RGB basicContrastV5Color(const RGB& pixel, float amount);
+RGB basicContrastV5ColorWithParams(
+    const RGB& pixel,
+    const BasicContrastV5Params& params,
+    TargetGamut gamut = TargetGamut::sRGB
+) noexcept;
+RGB basicContrastV5Color(
+    const RGB& pixel,
+    float amount,
+    TargetGamut gamut = TargetGamut::sRGB
+);
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options);
 RGB basicVibranceV3(const RGB& pixel, float amount);
 void applyBasicBlackWhiteV3(ImageData& image, const ToneControlsOptions& options);
@@ -243,17 +251,33 @@ struct BasicContrastV5Lut {
 
     inline RGB applyColor(
         const RGB& pixel,
-        const simd::SrgbTransferLut& srgbLut = simd::SrgbTransferLut::instance()
+        const simd::SrgbTransferLut& srgbLut = simd::SrgbTransferLut::instance(),
+        TargetGamut gamut = TargetGamut::sRGB
     ) const noexcept {
         if (!active) return pixel;
         if (pixel.r == pixel.g && pixel.g == pixel.b) {
             const float v = apply(pixel.r);
             return RGB(v, v, v);
         }
-        if (!(pixel.r >= 0.0f && pixel.r <= 1.0f &&
+        if (gamut == TargetGamut::ProPhotoRGB) {
+            const float mx = std::max({pixel.r, pixel.g, pixel.b});
+            const float mn = std::min({pixel.r, pixel.g, pixel.b});
+            const float a = apply(mx);
+            const float b = apply(mn);
+            const float span = mx - mn;
+            if (!(span > 0.0f)) return RGB(a, a, a);
+            const float scale = (a - b) / span;
+            return RGB(b + (pixel.r - mn) * scale, b + (pixel.g - mn) * scale, b + (pixel.b - mn) * scale);
+        }
+        // DisplayP3 -> ProPhoto has a small negative entry (fwd[2][0] ~= -0.00127), so saturated
+        // P3 reds can produce slightly negative ProPhoto blue; route DisplayP3 and out-of-[0,1]
+        // pixels through the exact signed-TRC path. sRGB and AdobeRGB have strictly non-negative
+        // forward matrices with row sums 1, so [0,1] inputs stay in [0,1] for the LUT fast path.
+        if (gamut == TargetGamut::DisplayP3 ||
+            !(pixel.r >= 0.0f && pixel.r <= 1.0f &&
               pixel.g >= 0.0f && pixel.g <= 1.0f &&
               pixel.b >= 0.0f && pixel.b <= 1.0f)) {
-            return basicContrastV5ColorWithParams(pixel, params);
+            return basicContrastV5ColorWithParams(pixel, params, gamut);
         }
         auto dec01 = [&](float x) noexcept -> float {
             if (x <= simd::SrgbTransferLut::kDecodeKnee) return x * (1.0f / 12.92f);
@@ -274,8 +298,8 @@ struct BasicContrastV5Lut {
             const float enc = (a <= 1.0f) ? enc01(a) : encodeSrgbWorkingTrc(a);
             return x < 0.0f ? -enc : enc;
         };
-        const auto& fwd = srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
-        const auto& inv = targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+        const auto& fwd = targetToProPhotoMatrix(gamut);
+        const auto& inv = proPhotoToTargetMatrix(gamut);
         const RGB lin(dec01(pixel.r), dec01(pixel.g), dec01(pixel.b));
         const RGB ppRaw = applyGamutMat3(lin, fwd);
         const RGB d(enc01(std::min(1.0f, ppRaw.r)), enc01(std::min(1.0f, ppRaw.g)), enc01(std::min(1.0f, ppRaw.b)));

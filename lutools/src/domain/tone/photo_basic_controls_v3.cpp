@@ -254,14 +254,28 @@ float basicContrastV5(float value, float amount) {
     return basicContrastV5WithParams(value, basicContrastV5Params(amount));
 }
 
-RGB basicContrastV5ColorWithParams(const RGB& pixel, const BasicContrastV5Params& params) noexcept {
+RGB basicContrastV5ColorWithParams(
+    const RGB& pixel,
+    const BasicContrastV5Params& params,
+    TargetGamut gamut
+) noexcept {
     if (!params.active) return pixel;
     if (pixel.r == pixel.g && pixel.g == pixel.b) {
         const float v = basicContrastV5WithParams(pixel.r, params);
         return RGB(v, v, v);
     }
-    const auto& fwd = srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
-    const auto& inv = targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+    if (gamut == TargetGamut::ProPhotoRGB) {
+        const float mx = std::max({pixel.r, pixel.g, pixel.b});
+        const float mn = std::min({pixel.r, pixel.g, pixel.b});
+        const float a = basicContrastV5WithParams(mx, params);
+        const float b = basicContrastV5WithParams(mn, params);
+        const float span = mx - mn;
+        if (!(span > 0.0f)) return RGB(a, a, a);
+        const float scale = (a - b) / span;
+        return RGB(b + (pixel.r - mn) * scale, b + (pixel.g - mn) * scale, b + (pixel.b - mn) * scale);
+    }
+    const auto& fwd = targetToProPhotoMatrix(gamut);
+    const auto& inv = proPhotoToTargetMatrix(gamut);
     const RGB lin(
         decodeSrgbWorkingTrc(pixel.r),
         decodeSrgbWorkingTrc(pixel.g),
@@ -292,9 +306,9 @@ RGB basicContrastV5ColorWithParams(const RGB& pixel, const BasicContrastV5Params
         encodeSrgbWorkingTrc(linOut.b));
 }
 
-RGB basicContrastV5Color(const RGB& pixel, float amount) {
+RGB basicContrastV5Color(const RGB& pixel, float amount, TargetGamut gamut) {
     if (amount == 0.0f) return pixel;
-    return basicContrastV5ColorWithParams(pixel, basicContrastV5Params(amount));
+    return basicContrastV5ColorWithParams(pixel, basicContrastV5Params(amount), gamut);
 }
 
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options) {

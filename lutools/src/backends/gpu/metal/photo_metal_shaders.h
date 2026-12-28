@@ -561,7 +561,7 @@ kernel void toneAdjustments(
     float contrast = clamp(params.contrast, 0.0f, 2.0f);
     float saturation = clamp(params.saturation, 0.0f, 2.0f);
     if (params.basicV5 != 0u && contrast != 1.0f) {
-        pixel = tcBasicContrastV5Color(pixel, params.contrastV5Exponent, params.contrastV5PivotScale);
+        pixel = tcBasicContrastV5Color(pixel, params.contrastV5Exponent, params.contrastV5PivotScale, params.targetGamut);
     } else if (params.basicV3 != 0u && contrast != 1.0f) {
         float amount = contrast - 1.0f;
         pixel = float3(tcBasicContrastV3(pixel.r, amount), tcBasicContrastV3(pixel.g, amount), tcBasicContrastV3(pixel.b, amount));

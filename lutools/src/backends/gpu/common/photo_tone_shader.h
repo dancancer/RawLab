@@ -19,14 +19,25 @@ namespace sony2fuji {
 inline std::string basicContrastV5ColorShader(
     const char* prefix,
     const char* fnQual,
-    const char* vectorType
+    const char* vectorType,
+    bool multiGamut = false
 ) {
-    const auto& fwd = srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
-    const auto& inv = targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+    const auto& fwdSrgb = targetToProPhotoMatrix(TargetGamut::sRGB);
+    const auto& invSrgb = proPhotoToTargetMatrix(TargetGamut::sRGB);
+    const auto& fwdP3 = targetToProPhotoMatrix(TargetGamut::DisplayP3);
+    const auto& invP3 = proPhotoToTargetMatrix(TargetGamut::DisplayP3);
+    const auto& fwdAdobe = targetToProPhotoMatrix(TargetGamut::AdobeRGB);
+    const auto& invAdobe = proPhotoToTargetMatrix(TargetGamut::AdobeRGB);
     std::ostringstream ss;
     ss.imbue(std::locale::classic());
     ss << std::fixed << std::setprecision(9);
     const std::string p(prefix), q(fnQual), v(vectorType);
+    auto emitMatMul = [&](const char* outVar, const char* inVar, const GamutMat3& m) {
+        ss << outVar << " = " << v << "(\n"
+           << "        " << m[0][0] << " * " << inVar << ".x + " << m[0][1] << " * " << inVar << ".y + " << m[0][2] << " * " << inVar << ".z,\n"
+           << "        " << m[1][0] << " * " << inVar << ".x + " << m[1][1] << " * " << inVar << ".y + " << m[1][2] << " * " << inVar << ".z,\n"
+           << "        " << m[2][0] << " * " << inVar << ".x + " << m[2][1] << " * " << inVar << ".y + " << m[2][2] << " * " << inVar << ".z);\n";
+    };
     ss << "\n" << q << v << " " << p << "SrgbDecSigned3(" << v << " val) {\n"
        << "    " << v << " a = abs(val);\n"
        << "    " << v << " k = " << v << "(0.04045, 0.04045, 0.04045);\n"
@@ -41,15 +52,30 @@ inline std::string basicContrastV5ColorShader(
        << "    " << v << " hi = 1.055 * pow(max(a, k), " << v << "(0.416666657, 0.416666657, 0.416666657)) - " << v << "(0.055, 0.055, 0.055);\n"
        << "    return sign(val) * ((a * 12.92) * (" << v << "(1.0, 1.0, 1.0) - t) + hi * t);\n"
        << "}\n"
-       << q << v << " " << p << "BasicContrastV5Color(" << v << " pixel, float exponent, float pivotScale) {\n"
-       << "    if (exponent == 1.0) return pixel;\n"
-       << "    " << v << " lin = " << p << "SrgbDecSigned3(pixel);\n"
-       << "    " << v << " pp = " << v << "(\n"
-       << "        " << fwd[0][0] << " * lin.x + " << fwd[0][1] << " * lin.y + " << fwd[0][2] << " * lin.z,\n"
-       << "        " << fwd[1][0] << " * lin.x + " << fwd[1][1] << " * lin.y + " << fwd[1][2] << " * lin.z,\n"
-       << "        " << fwd[2][0] << " * lin.x + " << fwd[2][1] << " * lin.y + " << fwd[2][2] << " * lin.z);\n"
-       << "    " << v << " d = " << p << "SrgbEncSigned3(pp);\n"
-       << "    float mx = max(d.x, max(d.y, d.z));\n"
+       << q << v << " " << p << "BasicContrastV5Color(" << v << " pixel, float exponent, float pivotScale"
+       << (multiGamut ? ", uint targetGamut" : "") << ") {\n"
+       << "    if (exponent == 1.0) return pixel;\n";
+    if (multiGamut) {
+        ss << "    " << v << " d = pixel;\n"
+           << "    if (targetGamut != 3u) {\n"
+           << "        " << v << " lin = " << p << "SrgbDecSigned3(pixel);\n"
+           << "        " << v << " pp;\n"
+           << "        if (targetGamut == 1u) {\n            ";
+        emitMatMul("pp", "lin", fwdP3);
+        ss << "        } else if (targetGamut == 2u) {\n            ";
+        emitMatMul("pp", "lin", fwdAdobe);
+        ss << "        } else {\n            ";
+        emitMatMul("pp", "lin", fwdSrgb);
+        ss << "        }\n"
+           << "        d = " << p << "SrgbEncSigned3(pp);\n"
+           << "    }\n";
+    } else {
+        ss << "    " << v << " lin = " << p << "SrgbDecSigned3(pixel);\n"
+           << "    " << v << " pp;\n    ";
+        emitMatMul("pp", "lin", fwdSrgb);
+        ss << "    " << v << " d = " << p << "SrgbEncSigned3(pp);\n";
+    }
+    ss << "    float mx = max(d.x, max(d.y, d.z));\n"
        << "    float mn = min(d.x, min(d.y, d.z));\n"
        << "    " << v << " ev = " << v << "(exponent, exponent, exponent);\n"
        << "    " << v << " mm = " << v << "(mx, mn, 0.5);\n"
@@ -59,14 +85,27 @@ inline std::string basicContrastV5ColorShader(
        << "    float a = (mx <= 0.0 || mx >= 1.0) ? mx : ab.x;\n"
        << "    float b = (mn <= 0.0 || mn >= 1.0) ? mn : ab.y;\n"
        << "    float span = mx - mn;\n"
-       << "    " << v << " dp = span > 1e-6 ? (" << v << "(b, b, b) + (d - " << v << "(mn, mn, mn)) * ((a - b) / span)) : " << v << "(a, a, a);\n"
-       << "    " << v << " ppOut = " << p << "SrgbDecSigned3(dp);\n"
-       << "    " << v << " linOut = " << v << "(\n"
-       << "        " << inv[0][0] << " * ppOut.x + " << inv[0][1] << " * ppOut.y + " << inv[0][2] << " * ppOut.z,\n"
-       << "        " << inv[1][0] << " * ppOut.x + " << inv[1][1] << " * ppOut.y + " << inv[1][2] << " * ppOut.z,\n"
-       << "        " << inv[2][0] << " * ppOut.x + " << inv[2][1] << " * ppOut.y + " << inv[2][2] << " * ppOut.z);\n"
-       << "    return " << p << "SrgbEncSigned3(linOut);\n"
-       << "}\n";
+       << "    " << v << " dp = span > 1e-6 ? (" << v << "(b, b, b) + (d - " << v << "(mn, mn, mn)) * ((a - b) / span)) : " << v << "(a, a, a);\n";
+    if (multiGamut) {
+        ss << "    if (targetGamut == 3u) return dp;\n"
+           << "    " << v << " ppOut = " << p << "SrgbDecSigned3(dp);\n"
+           << "    " << v << " linOut;\n"
+           << "    if (targetGamut == 1u) {\n        ";
+        emitMatMul("linOut", "ppOut", invP3);
+        ss << "    } else if (targetGamut == 2u) {\n        ";
+        emitMatMul("linOut", "ppOut", invAdobe);
+        ss << "    } else {\n        ";
+        emitMatMul("linOut", "ppOut", invSrgb);
+        ss << "    }\n"
+           << "    return " << p << "SrgbEncSigned3(linOut);\n"
+           << "}\n";
+    } else {
+        ss << "    " << v << " ppOut = " << p << "SrgbDecSigned3(dp);\n"
+           << "    " << v << " linOut;\n    ";
+        emitMatMul("linOut", "ppOut", invSrgb);
+        ss << "    return " << p << "SrgbEncSigned3(linOut);\n"
+           << "}\n";
+    }
     return ss.str();
 }
 
@@ -128,7 +167,7 @@ float tcBasicContrastV3(float value, float amount) {
     float high = pow(1.0 - value, exponent);
     return low / (low + high);
 }
-)shader" + basicContrastV5ColorShader("tc", "", vectorType) + R"shader(
+)shader" + basicContrastV5ColorShader("tc", "", vectorType, true) + R"shader(
 TC_RGB tcBasicBlackWhiteV3(TC_RGB pixel, float blackPoint, float whitePoint) {
     if (blackPoint == 0.0 && whitePoint == 0.0) return pixel;
     TC_RGB result = pixel;

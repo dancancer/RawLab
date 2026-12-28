@@ -1,5 +1,6 @@
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "backends/gpu/d3d11/d3d11_photo_shader.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -309,6 +310,46 @@ static void contrastV5ColorAndLightroomPatches() {
         require(meanV5 < meanV4 && meanLut < meanV4,
             "v5 wide-gamut contrast must beat v4 Lab deltaE on 48 color patches at every level");
     }
+
+    // 3. Multi-gamut invariance: converting an sRGB pixel into DisplayP3 / AdobeRGB / ProPhotoRGB
+    // (working sRGB TRC), applying v5 contrast in that gamut, and converting back to sRGB must
+    // match sRGB v5 contrast, and BasicContrastV5Lut must match exact direct math on every gamut
+    // (including saturated DisplayP3 reds where DisplayP3->ProPhoto has a negative entry).
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
+    for (float amount : {-1.f, -.5f, .5f, 1.f}) {
+        const BasicContrastV5Lut lut(amount);
+        for (TargetGamut tg : {TargetGamut::DisplayP3, TargetGamut::AdobeRGB, TargetGamut::ProPhotoRGB}) {
+            const auto& toTgt = srgbToTargetMatrix(tg);
+            const auto& toSrgb = targetToSrgbMatrix(tg);
+            for (const auto& p : kPatches) {
+                const RGB srgbIn(p.base[0], p.base[1], p.base[2]);
+                const RGB refDir = basicContrastV5Color(srgbIn, amount, TargetGamut::sRGB);
+                const RGB linS(decodeSrgbWorkingTrc(srgbIn.r), decodeSrgbWorkingTrc(srgbIn.g), decodeSrgbWorkingTrc(srgbIn.b));
+                const RGB linT = applyGamutMat3(linS, toTgt);
+                const RGB tgtIn(encodeSrgbWorkingTrc(linT.r), encodeSrgbWorkingTrc(linT.g), encodeSrgbWorkingTrc(linT.b));
+                const RGB outDir = basicContrastV5Color(tgtIn, amount, tg);
+                const RGB outLut = lut.applyColor(tgtIn, srgbLut, tg);
+                require(std::max({std::abs(outDir.r - outLut.r), std::abs(outDir.g - outLut.g),
+                                  std::abs(outDir.b - outLut.b)}) <= 1e-4f,
+                    "v5 contrast LUT matches direct math across wide gamuts");
+                const RGB outLinT(decodeSrgbWorkingTrc(outDir.r), decodeSrgbWorkingTrc(outDir.g), decodeSrgbWorkingTrc(outDir.b));
+                const RGB backLinS = applyGamutMat3(outLinT, toSrgb);
+                const RGB backS(encodeSrgbWorkingTrc(backLinS.r), encodeSrgbWorkingTrc(backLinS.g), encodeSrgbWorkingTrc(backLinS.b));
+                require(std::max({std::abs(backS.r - refDir.r), std::abs(backS.g - refDir.g),
+                                  std::abs(backS.b - refDir.b)}) <= 2e-4f,
+                    "v5 contrast in wide gamut converts back to match sRGB v5 contrast");
+            }
+            const RGB satRed(1.0f, 0.0f, 0.0f);
+            const RGB satDir = basicContrastV5Color(satRed, amount, tg);
+            const RGB satLut = lut.applyColor(satRed, srgbLut, tg);
+            require(std::isfinite(satDir.r) && std::isfinite(satDir.g) && std::isfinite(satDir.b) &&
+                    std::max({std::abs(satDir.r - satLut.r), std::abs(satDir.g - satLut.g),
+                              std::abs(satDir.b - satLut.b)}) <= 1e-4f,
+                "v5 contrast LUT handles saturated primaries safely in every gamut");
+        }
+    }
+    require(kD3DPhotoShader.find("tcBasicContrastV5Color(pixel,contrastV5.y,contrastV5.z,targetGamut)") != std::string::npos,
+        "D3D11 photo shader must pass targetGamut into tcBasicContrastV5Color");
 }
 
 static void endpointsAndVibrance() {

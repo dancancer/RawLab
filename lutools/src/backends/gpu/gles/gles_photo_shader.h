@@ -363,7 +363,7 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     pixel.g = customToneCurve(pixel.g, int(curveCounts.z), 64);
     pixel.b = customToneCurve(pixel.b, int(curveCounts.w), 96);
     if (contrastV5.x != 0.0 && tone.x != 1.0) {
-        pixel = tcBasicContrastV5Color(pixel, contrastV5.y, contrastV5.z);
+        pixel = tcBasicContrastV5Color(pixel, contrastV5.y, contrastV5.z, targetGamut);
     } else if (basicV3 != 0 && tone.x != 1.0) {
         pixel = vec3(tcBasicContrastV3(pixel.r, tone.x - 1.0), tcBasicContrastV3(pixel.g, tone.x - 1.0), tcBasicContrastV3(pixel.b, tone.x - 1.0));
     }

@@ -324,7 +324,7 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
     pixel.g=customToneCurve(pixel.g,curveCounts.z,64u);
     pixel.b=customToneCurve(pixel.b,curveCounts.w,96u);
     if(contrastV5.x!=0.0 && tone.x!=1) {
-        pixel=tcBasicContrastV5Color(pixel,contrastV5.y,contrastV5.z);
+        pixel=tcBasicContrastV5Color(pixel,contrastV5.y,contrastV5.z,targetGamut);
     } else if(basicV3.x!=0 && tone.x!=1) {
         pixel=float3(tcBasicContrastV3(pixel.r,tone.x-1.0),tcBasicContrastV3(pixel.g,tone.x-1.0),tcBasicContrastV3(pixel.b,tone.x-1.0));
     }

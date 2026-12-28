@@ -384,6 +384,46 @@ inline GamutMat3 mulGamutMat3(const GamutMat3& a, const GamutMat3& b) noexcept {
     return out;
 }
 
+inline const GamutMat3& targetToProPhotoMatrix(TargetGamut gamut) noexcept {
+    static constexpr GamutMat3 kIdentity{{
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+    static const GamutMat3 kP3ToProPhoto =
+        mulGamutMat3(srgbToTargetMatrix(TargetGamut::ProPhotoRGB), targetToSrgbMatrix(TargetGamut::DisplayP3));
+    static const GamutMat3 kAdobeToProPhoto =
+        mulGamutMat3(srgbToTargetMatrix(TargetGamut::ProPhotoRGB), targetToSrgbMatrix(TargetGamut::AdobeRGB));
+    switch (gamut) {
+        case TargetGamut::DisplayP3: return kP3ToProPhoto;
+        case TargetGamut::AdobeRGB: return kAdobeToProPhoto;
+        case TargetGamut::ProPhotoRGB: return kIdentity;
+        case TargetGamut::sRGB:
+        default:
+            return srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
+    }
+}
+
+inline const GamutMat3& proPhotoToTargetMatrix(TargetGamut gamut) noexcept {
+    static constexpr GamutMat3 kIdentity{{
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+    static const GamutMat3 kProPhotoToP3 =
+        mulGamutMat3(srgbToTargetMatrix(TargetGamut::DisplayP3), targetToSrgbMatrix(TargetGamut::ProPhotoRGB));
+    static const GamutMat3 kProPhotoToAdobe =
+        mulGamutMat3(srgbToTargetMatrix(TargetGamut::AdobeRGB), targetToSrgbMatrix(TargetGamut::ProPhotoRGB));
+    switch (gamut) {
+        case TargetGamut::DisplayP3: return kProPhotoToP3;
+        case TargetGamut::AdobeRGB: return kProPhotoToAdobe;
+        case TargetGamut::ProPhotoRGB: return kIdentity;
+        case TargetGamut::sRGB:
+        default:
+            return targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+    }
+}
+
 inline std::array<float, 3> targetGamutLumaCoeffs(TargetGamut gamut) noexcept {
     switch (gamut) {
         case TargetGamut::DisplayP3: return {0.2289746f, 0.6917385f, 0.0792869f};

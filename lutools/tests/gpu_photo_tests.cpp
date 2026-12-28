@@ -4,6 +4,7 @@
 #include "sony2fuji/lut_parser.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include "pipeline/sdr/pipeline.h"
+#include "domain/color/photo_gamut.h"
 #include "base/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
@@ -239,6 +240,91 @@ void compareForcedCase(sony2fuji_session* cpuSession, sony2fuji_session* gpuSess
     checkPass(matched, name + " forced CPU/GPU parity (max DN " + std::to_string(maximum) + ")");
     sony2fuji_release_buffer(&cpu);
     sony2fuji_release_buffer(&gpu);
+}
+
+void testBasicV5ExportGamutParity() {
+    // 16 color patches spanning muted to moderately saturated hues in sRGB (plus gray).
+    static constexpr float kPatches[16][3] = {
+        {0.70f, 0.56f, 0.56f}, {0.70f, 0.64f, 0.56f}, {0.70f, 0.70f, 0.56f}, {0.56f, 0.70f, 0.56f},
+        {0.56f, 0.70f, 0.70f}, {0.56f, 0.61f, 0.70f}, {0.56f, 0.56f, 0.70f}, {0.70f, 0.56f, 0.70f},
+        {0.70f, 0.35f, 0.35f}, {0.70f, 0.55f, 0.35f}, {0.35f, 0.70f, 0.35f}, {0.35f, 0.47f, 0.70f},
+        {0.30f, 0.18f, 0.14f}, {0.18f, 0.30f, 0.28f}, {0.82f, 0.58f, 0.48f}, {0.54f, 0.54f, 0.54f},
+    };
+    std::vector<uint8_t> dispRgb(16u * 3u);
+    for (int i = 0; i < 16; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            dispRgb[size_t(i) * 3u + size_t(c)] = static_cast<uint8_t>(std::lround(kPatches[i][c] * 255.0f));
+        }
+    }
+    auto renderGamut = [&](sony2fuji::GpuMode mode, const char* csName, float contrastVal, sony2fuji::ImageData& out) {
+        sony2fuji::Pipeline pipe;
+        pipe.setGpuConfig(mode);
+        sony2fuji::Pipeline::RenderExecutionOptions ro{};
+        ro.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+        ro.inputPixels = dispRgb.data();
+        ro.inputWidth = 16;
+        ro.inputHeight = 1;
+        ro.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+        ro.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        ro.inputIsLinear = false;
+        ro.intent = sony2fuji::RenderIntent::Final;
+        ro.sizeMode = sony2fuji::RenderSizeMode::Native;
+        ro.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        ro.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+        const std::string json = std::string(
+            R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"contrast":)") +
+            std::to_string(contrastVal) + R"(}},"output":{"color_space":")" + csName + R"("}})";
+        return pipe.renderToImageDataWithOptions(ro, json.c_str(), out) == sony2fuji::RenderStatus::Ok &&
+            (mode != sony2fuji::GpuMode::Force || pipe.lastBackend() == sony2fuji::RenderBackend::Metal);
+    };
+    const std::pair<const char*, sony2fuji::TargetGamut> kGamuts[3] = {
+        {"display_p3", sony2fuji::TargetGamut::DisplayP3},
+        {"adobe_rgb", sony2fuji::TargetGamut::AdobeRGB},
+        {"prophoto_rgb", sony2fuji::TargetGamut::ProPhotoRGB},
+    };
+    const std::pair<const char*, sony2fuji::GpuMode> kModes[] = {
+        {"CPU", sony2fuji::GpuMode::Off},
+#if defined(SONY2FUJI_ENABLE_METAL)
+        {"Metal", sony2fuji::GpuMode::Force},
+#endif
+    };
+    for (const auto& [modeName, mode] : kModes) {
+        for (float contrastVal : {0.0f, 0.5f, 1.5f, 2.0f}) {
+            sony2fuji::ImageData srgbOut;
+            checkPass(renderGamut(mode, "srgb", contrastVal, srgbOut),
+                std::string("BasicV5 export gamut srgb ") + modeName);
+            for (const auto& [csName, tg] : kGamuts) {
+                sony2fuji::ImageData tgtOut;
+                checkPass(renderGamut(mode, csName, contrastVal, tgtOut),
+                    std::string("BasicV5 export gamut ") + csName + " " + modeName);
+                double maxDiff = 0.0;
+                int checked = 0;
+                for (size_t i = 0; i < srgbOut.pixels.size(); ++i) {
+                    const sony2fuji::RGB& s = srgbOut.pixels[i];
+                    if (s.r <= 0.002f || s.r >= 0.998f || s.g <= 0.002f || s.g >= 0.998f ||
+                        s.b <= 0.002f || s.b >= 0.998f) continue;
+                    const sony2fuji::RGB& p = tgtOut.pixels[i];
+                    const sony2fuji::RGB linTgt(
+                        sony2fuji::decodeTargetTrc(p.r, tg),
+                        sony2fuji::decodeTargetTrc(p.g, tg),
+                        sony2fuji::decodeTargetTrc(p.b, tg));
+                    const sony2fuji::RGB linS = sony2fuji::applyGamutMat3(linTgt, sony2fuji::targetToSrgbMatrix(tg));
+                    const sony2fuji::RGB back(
+                        sony2fuji::encodeSrgbWorkingTrc(linS.r),
+                        sony2fuji::encodeSrgbWorkingTrc(linS.g),
+                        sony2fuji::encodeSrgbWorkingTrc(linS.b));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.r - s.r)));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.g - s.g)));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.b - s.b)));
+                    ++checked;
+                }
+                checkPass(checked >= 10 && maxDiff <= 1e-3,
+                    std::string("BasicV5 export gamut parity ") + modeName + " " + csName +
+                    " contrast=" + std::to_string(contrastVal) + " checked=" + std::to_string(checked) +
+                    " maxDiff=" + std::to_string(maxDiff));
+            }
+        }
+    }
 }
 
 }
@@ -929,6 +1015,7 @@ int main() {
             for (auto* target : {session, forced}) {
                 sony2fuji_session_set_processing_version(target, SONY2FUJI_PROCESSING_LEGACY);
             }
+            testBasicV5ExportGamutParity();
         }
         std::filesystem::remove(srgbLutPath);
     }

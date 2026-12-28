@@ -3164,6 +3164,67 @@ void testBasicV5ContrastGlesParity() {
         checkPass(diffV4V5 > 1e-3, "GLES BasicV5 contrast differs from FrontEndV4 diff=" + std::to_string(diffV4V5));
     }
 
+    // 4-gamut export parity on GLES: DisplayP3 / AdobeRGB / ProPhotoRGB must match sRGB within 1e-3 on in-gamut patches.
+    {
+        static constexpr float kPatches[16][3] = {
+            {0.70f, 0.56f, 0.56f}, {0.70f, 0.64f, 0.56f}, {0.70f, 0.70f, 0.56f}, {0.56f, 0.70f, 0.56f},
+            {0.56f, 0.70f, 0.70f}, {0.56f, 0.61f, 0.70f}, {0.56f, 0.56f, 0.70f}, {0.70f, 0.56f, 0.70f},
+            {0.70f, 0.35f, 0.35f}, {0.70f, 0.55f, 0.35f}, {0.35f, 0.70f, 0.35f}, {0.35f, 0.47f, 0.70f},
+            {0.30f, 0.18f, 0.14f}, {0.18f, 0.30f, 0.28f}, {0.82f, 0.58f, 0.48f}, {0.54f, 0.54f, 0.54f},
+        };
+        sony2fuji::ImageData patchImg(16, 1);
+        for (int i = 0; i < 16; ++i) {
+            patchImg.pixels[i] = sony2fuji::RGB(
+                sony2fuji::decodeSrgbWorkingTrc(kPatches[i][0]),
+                sony2fuji::decodeSrgbWorkingTrc(kPatches[i][1]),
+                sony2fuji::decodeSrgbWorkingTrc(kPatches[i][2]));
+        }
+        for (float contrast : {0.0f, 0.5f, 1.5f, 2.0f}) {
+            auto rpSrgb = makeParams(sony2fuji::ProcessingVersion::BasicV5, contrast);
+            rpSrgb.exportColorSpace = sony2fuji::ExportColorSpace::sRGB;
+            sony2fuji::ImageData outSrgb;
+            checkPass(renderer.render(patchImg, sony2fuji::ColorSpace::sRGB, rpSrgb, 16, 1, 1, outSrgb),
+                "GLES BasicV5 export sRGB renders");
+            for (auto cs : {sony2fuji::ExportColorSpace::DisplayP3,
+                            sony2fuji::ExportColorSpace::AdobeRGB,
+                            sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+                auto rpTgt = rpSrgb;
+                rpTgt.exportColorSpace = cs;
+                sony2fuji::ImageData outTgt;
+                checkPass(renderer.render(patchImg, sony2fuji::ColorSpace::sRGB, rpTgt, 16, 1, 1, outTgt),
+                    "GLES BasicV5 export target gamut renders");
+                const auto tg = sony2fuji::targetGamutFromExportColorSpace(cs);
+                double maxDiff = 0.0;
+                int checked = 0;
+                for (size_t i = 0; i < outSrgb.pixels.size(); ++i) {
+                    const auto& s = outSrgb.pixels[i];
+                    if (s.r <= 0.002f || s.r >= 0.998f || s.g <= 0.002f || s.g >= 0.998f ||
+                        s.b <= 0.002f || s.b >= 0.998f) continue;
+                    const auto& p = outTgt.pixels[i];
+                    const sony2fuji::RGB linTgt(
+                        sony2fuji::decodeSrgbWorkingTrc(p.r),
+                        sony2fuji::decodeSrgbWorkingTrc(p.g),
+                        sony2fuji::decodeSrgbWorkingTrc(p.b));
+                    const sony2fuji::RGB linS = sony2fuji::applyGamutMat3(linTgt, sony2fuji::targetToSrgbMatrix(tg));
+                    const sony2fuji::RGB back(
+                        sony2fuji::encodeSrgbWorkingTrc(linS.r),
+                        sony2fuji::encodeSrgbWorkingTrc(linS.g),
+                        sony2fuji::encodeSrgbWorkingTrc(linS.b));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.r - s.r)));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.g - s.g)));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.b - s.b)));
+                    ++checked;
+                }
+                const char* csName = cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3"
+                    : (cs == sony2fuji::ExportColorSpace::AdobeRGB ? "adobe_rgb" : "prophoto_rgb");
+                checkPass(checked >= 10 && maxDiff <= 1e-3,
+                    std::string("GLES BasicV5 export gamut parity ") + csName +
+                    " contrast=" + std::to_string(contrast) + " checked=" + std::to_string(checked) +
+                    " maxDiff=" + std::to_string(maxDiff));
+            }
+        }
+    }
+
     // Local masks v5 contrast parity on GLES vs CPU.
     sony2fuji::LocalMaskStackOptions masks;
     sony2fuji::LocalMaskLayer layer;
