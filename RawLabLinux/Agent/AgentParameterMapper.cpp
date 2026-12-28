@@ -333,7 +333,10 @@ void applySingleAgentField(
                 ? static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE) : 0u;
         }
     } else if (key == QStringLiteral("color.white_balance.temperature_kelvin")) {
-        applyDirectRange(candidate.params.wbTempKelvin, 2000.0, 50000.0);
+        const double num = requireFiniteNumber(val, key, clamped);
+        const double cur = static_cast<double>(candidate.params.wbTempKelvin);
+        const double rawNext = (diff && !(cur >= 2000.0 && num >= 2000.0 && num <= 50000.0)) ? (cur + num) : num;
+        candidate.params.wbTempKelvin = static_cast<float>(clampTrack(rawNext, 2000.0, 50000.0, key, clamped));
         if (!isRaster) candidate.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE);
     } else if (key == QStringLiteral("color.white_balance.tint")) {
         applyDirectRange(candidate.params.wbTint, -150.0, 150.0);
