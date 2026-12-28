@@ -15,8 +15,8 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME dng_gain_map
-        SOURCES tests/dng_gain_map_tests.cpp
-        INCLUDES src
+        SOURCES tests/codecs/dng_gain_map_tests.cpp
+        INCLUDES tests src
         LIBRARIES sony2fuji_core
         LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -26,8 +26,8 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     rawlab_add_test(
         NAME dng_gain_map_render
-        SOURCES tests/dng_gain_map_render_tests.cpp
-        INCLUDES src third_party
+        SOURCES tests/codecs/dng_gain_map_render_tests.cpp
+        INCLUDES tests src third_party
         DEFINES ${dng_gain_map_render_defs}
         LIBRARIES sony2fuji_core
         LABELS raw hdr ci_macos_arm64 ci_macos_x86_64 ci_windows
