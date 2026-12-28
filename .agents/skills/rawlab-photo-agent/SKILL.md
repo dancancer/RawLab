@@ -22,11 +22,11 @@ Two different jobs. Do not mix them:
 2. **Say what you see** before touching a slider. See "Read the light first".
 3. **Brightness.** `$T sheet --work W exposure 0 0.4 0.8 1.2 1.6 2.0`, pick a cell, **save it** with `$T set --work W exposure=0.8`. A sheet only shows options; nothing is kept until `set`. See "How bright".
 4. **White balance.** `$T neutral --work W --white 0.44,0.75,0.48,0.78 --white 0.52,0.74,0.56,0.79` with a tight box around each white thing: left, top, right, bottom as fractions of the image (0 to 1), one box per flag. Pick a cell, save it with `set`. See "What color".
-5. **Tone, then compare.** `$T set --work W highlights=-15 shadows=20 blacks=-12` keeps earlier values and shows before and after. Correct exposure and color again here if they look off next to the original. Two or three rounds are normal; stop when the next change would be a matter of taste.
-6. **Level.** If the horizon or the uprights lean, `$T level --work W --line 0.05,0.62,0.9,0.61` measures it. See "Level".
+5. **Tone, then compare.** `$T set --work W highlights=... shadows=... blacks=...` with values from the strength table keeps earlier values and shows before and after. Correct exposure and color again here if they look off next to the original. Two or three rounds are normal; stop when the next change would be a matter of taste.
+6. **Level.** If the horizon or the uprights lean, `$T level --work W --building 0.1,0.2,0.4,0.9` or `--far-edge` or `--line` measures it. See "Level".
 7. **Check** with the list below, then `$T finish --work W --verdict tuned --why "..."` writes `recipe.json`.
 
-Sheets also take combinations: `$T sheet --work W mix "exposure=1.2,shadows=40" "exposure=1.6,shadows=20"`.
+Sheets also take combinations: `$T sheet --work W mix "exposure=1.2,temp=5000" "exposure=1.6,temp=5300"`.
 
 ## Read the light first
 
@@ -61,10 +61,10 @@ Then shift the whole ruler for the light, because eyes do not adapt fully when i
 - **Ask what the brightest matte surface is.** Lamps, sun glints and the sun itself do not count. If it is snow or a white wall and reads 150, the frame is underexposed, even if it already looks better than the camera's. If the brightest thing is a leaf, nothing needs to be near white.
 - **A dim place must stay dimmer than a sunny one.** Below about 10 in `scene_ev100` (rooms, churches, dusk, a covered street) the meter has often lifted the frame to daylight level already. Count on a middle tone (`median`) of at most about 130 and `p95` of about 210. If the camera is there already, add nothing or almost nothing: dark surroundings around a lit subject are the scene, not a fault. Dawn sky is not white either; when half of the frame moves above 215, go back.
 - **Something should be bright where the sun shines.** If `p99` stays below about 135 although sun touches a peak, a wall or a cloud, lift until that spot glows, also at dawn.
-- **Highlights pay for exposure.** Whatever you add lifts sunlit stone, white shirts and clouds too, and they lose their texture first. After every lift look at the brightest textured surface at full size. If `p99` went above about 232, or above the camera's value when that was higher, lower `highlights` (-15 to -45) until the texture is back.
+- **Highlights pay for exposure.** Whatever you add lifts sunlit stone, white shirts and clouds too, and they lose their texture first. After every lift look at the brightest textured surface at full size. If `p99` went above about 232, or above the camera's value when that was higher, use *highlight recovery* until the texture is back.
 - **A face outranks everything else.** With a person as the subject, set exposure for the skin, even if floor or walls come out a little above their value.
 - Bright enough and still dull? Then it lacks contrast or color, not exposure. See "Depth and color".
-- One part right and another too dark: that is contrast between lights, not exposure. Set exposure for the subject, then `highlights` down and `shadows` up, moderately.
+- One part right and another too dark: that is contrast between lights, not exposure. Set exposure for the subject, then *highlight recovery* and *shadow lift*, moderately. When the camera looked into the sun, the sky is at its limit and the ground is still nearly black: *ground against the sun*.
 - A large white surface next to a dark scene: expose for the scene and hold the white with `highlights`.
 - A silhouette, fog, a spotlight on black: judge the lit or glowing part, leave the rest dark or pale.
 - **Darkening needs a reason:** a surface above its ruler value, or a night that the meter lifted to dusk. A night with a black sky needs none. A dim mood alone is not a reason; the camera's version of low sun and backlight is usually dark enough.
@@ -109,16 +109,16 @@ Raising exposure and lifting shadows flatten a picture. A corrected photo needs 
 
 - **Anchor black.** Something should be black, or nearly: a gap, a dark coat, the far side of a trunk. If the darkest part is gray and there is no fog, use `blacks` down, then `contrast`. If real black is already there (`p5` under about 8), leave `blacks` at 0 and add little contrast, or the dark half of the picture closes up. Each lift of `shadows` needs some of both.
 - **Match contrast to the light.** Sunshine has crisp shadows; if they look milky, add `contrast` and `whites`. Overcast light is soft, so add a little and stop before it looks like sun. Portraits need less than landscapes.
-- **Shadows show the light.** Lift them until the subject reads, not until they disappear. After a large exposure lift they rarely need more than 20 to 25.
-- **Haze** is a layer of bright air: contrast and color fall with distance. `dehaze` 30 to 50 with some `contrast` and little `shadows` removes most of it. Keep far things lighter and paler than near ones, or the depth is gone. Dehaze also strengthens the blue or cyan that is left in the distance, so check `temp` again after it. Haze lit by a low sun is part of the hour: at most 10 to 20. Fog that is the subject stays.
-- **Color grows by itself** when exposure, contrast or dehaze go up. Look again before adding `vibrance`. Colors that are already rich get none; gray light gets 5 to 15; skin in the frame, stay below 10. Sky and grass that catch the eye before the subject are too strong.
-- **Low sun and twilight live on color contrast**: warm light against cool sky and shade. Set `temp` as described above, keep the frame dim, keep `shadows` low so trees and buildings stay as shapes, then, unless large parts are black already, give more depth than usual (`contrast` 15 to 25, `blacks` -15 to -20). Add `vibrance` only where the picture is still gray. White walls and skin should lean blue or gold, not look painted.
+- **Shadows show the light.** Lift them until the subject reads, not until they disappear. After a large exposure lift they rarely need more than the medium *shadow lift*.
+- **Haze** is a layer of bright air: contrast and color fall with distance. *Haze removal* with some `contrast` and little `shadows` takes most of it away. Keep far things lighter and paler than near ones, or the depth is gone. Dehaze also strengthens the blue or cyan that is left in the distance, so check `temp` again after it. Haze lit by a low sun is part of the hour: only *haze at low sun*. Fog that is the subject stays.
+- **Color grows by itself** when exposure, contrast or dehaze go up. Look again before adding `vibrance`. Colors that are already rich get none; gray light gets a *color lift*; with skin in the frame, at most the medium one. Sky and grass that catch the eye before the subject are too strong.
+- **Low sun and twilight live on color contrast**: warm light against cool sky and shade. Set `temp` as described above, keep the frame dim, keep `shadows` low so trees and buildings stay as shapes, then, unless large parts are black already, give more depth than usual: *low-sun contrast* and *black anchor*. Add `vibrance` only where the picture is still gray. White walls and skin should lean blue or gold, not look painted.
 
 **Lens.** `start` looks up the lens and corrects distortion and color fringes for the whole session. `lens: matched` means it worked; `no_lens` or `missing_focal_length` means an old or manual lens, then nothing changes. Use `start --no-lens` only when the distortion is wanted, as with a fisheye. RawLab's own X3F rendering has no lens correction.
 
 **Capture sharpening** is on by default and restores what the optics softened. Leave it on; it is not a look. For a very grainy frame switch it off (`capture_sharpening.enabled=false`), because it sharpens grain as well.
 
-**Noise.** Colored specks carry no detail, brightness grain does. So remove color noise and leave the grain: `denoise.chroma_mode=1 denoise.wavelet.enabled=true denoise.wavelet.luma=0 denoise.wavelet.chroma=30` when specks show at full size. **Lifting is the same as shooting at a higher ISO:** multiply the ISO by two for every stop you add, so ISO 1600 with `exposure` +1 counts as 3200. From about 2500 on, or when deep shadows were opened a lot, switch it on; small and old sensors need it earlier. Brightness denoise costs texture quickly (`luma` 8 already softens roof tiles); leave it at 0 unless the user asks for a smoother picture. **AI denoise is better than both**, because it removes the grain and keeps the texture. Use it for the final file of photos that needed color denoise, when the command line has it (`sony2fuji --help` lists `--ai-denoise`) and a model is on the machine:
+**Noise.** Colored specks carry no detail, brightness grain does. So remove color noise and leave the grain: *color denoise* when specks show at full size. **Lifting is the same as shooting at a higher ISO:** multiply the ISO by two for every stop you add, so ISO 1600 with `exposure` +1 counts as 3200. From about 2500 on, or when deep shadows were opened a lot, switch it on; small and old sensors need it earlier. Brightness denoise costs texture quickly; leave it at 0 unless the user asks for a smoother picture. **AI denoise is better than both**, because it removes the grain and keeps the texture. Use it for the final file of photos that needed color denoise, when the command line has it (`sony2fuji --help` lists `--ai-denoise`) and a model is on the machine:
 
   `sony2fuji --recipe recipe.json --ai-denoise quality --ai-model-dir DIR --lens-database DIR --json`
 
@@ -128,6 +128,9 @@ Raising exposure and lifting shadows flatten a picture. A corrected photo needs 
 
 A slight unintended tilt disturbs more than it seems, most of all with sea, skylines and buildings. Do it last, because boxes and lines refer to the picture as taken.
 
+- **Buildings: let the program take every upright at once.** Box each building, wall, fence or pillar, near and far: `$T level --work W --building 0,0,0.3,0.85 --building 0.55,0.1,0.72,0.8`. It finds all upright edges in the boxes, usually dozens, and separates perspective from tilt. This is steadier than a few lines set by hand. Include something on the left and on the right.
+- **Open water or a plain: box its far edge**, over the whole width where it shows: `$T level --work W --far-edge 0,0.45,1,0.52`. Not for a near shore, a river bank or a pier.
+- Both answer `trust: false` when there are too few edges, when they disagree, or when they sit on one side only. Then mark lines yourself:
 - Mark long, clean lines that are level or upright **in reality**, and end them where the edge ends: the sea horizon, the far shore, window frames, corners of buildings, masts. `$T level --work W --line x0,y0,x1,y1`, one flag per line. The program finds the exact slope near your line and tells you when it cannot.
 - Not level in the picture: hills, roads, bridge decks, near shores, piers, pool edges, roofs and rows of windows seen at an angle. They run away from the camera, so they slope even when the camera was held straight. When such a line disagrees with a tower, mast or sign post near the middle, the upright is right.
 - A camera pointed up or down makes uprights lean toward or away from the middle. That is perspective, not tilt. Mark uprights on both sides of the middle and the program separates the two; a single upright only counts near the middle.
@@ -169,37 +172,11 @@ Photos of one place at one time should look like it.
 
 ## What RawLab's sliders really do
 
-Measured on RawLab output, change in 0-255 brightness for pixels that started in each band; approximate, it varies with the picture.
+How strongly a slider acts depends on the processing version of the recipe, so this guide names the direction and the **strength table** gives the numbers: one file per version, `references/strengths-v<version>.md`. `start` prints the version it uses and the path of its table as `strengths`. **Read that table before you touch a tone slider**, and never take numbers from the table of another version.
 
-| Slider (UI units) | 5-25 | 25-60 | 60-110 | 110-160 | 160-205 | 205-250 | Color | Use it for |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| `exposure +0.5` | +8 | +14 | +21 | +25 | +22 | +11 | 1.0x | overall brightness; highlights roll off, so +1.5 rarely clips |
-| `shadows +50` | +18 | +18 | +11 | +3 | 0 | 0 | 1.05x | dark foreground; +20 to +40 is plenty |
-| `highlights -50` | 0 | 0 | -1 | -9 | -21 | -31 | 1.0x | bright sky and cloud; strong, above -40 turns white into gray |
-| `whites +30` | 0 | +1 | +3 | +6 | +8 | +8 | 1.04x | a little sparkle; gentle, safe to +30 |
-| `blacks -30` | -5 | -5 | -4 | -3 | -2 | -1 | 1.02x | anchors lifted shadows; gentle, cannot clear a gray veil alone |
-| `contrast +30` | -7 | -9 | -6 | +1 | +7 | +7 | 1.1x | flat light; also deepens color |
-| `s_curve +40` | -6 | -12 | -10 | +5 | +14 | +8 | 1.2x | stronger than contrast; rarely needed in correction |
-| `dehaze +50` | -1 | -2 | -5 | -7 | -11 | -7 | 1.16x | real haze: +30 light, +40 to +50 strong; +80 turns dirty |
-| `vibrance +30` | 0 | 0 | 0 | 0 | 0 | 0 | 1.3x | strong here; +5 to +15 is the useful range |
-| `saturation +20` | 0 | 0 | 0 | 0 | 0 | 0 | 1.2x | blunt; avoid in correction |
+A name in *italics* in this guide, such as *highlight recovery*, is a row in that table with a light, a medium and a strong value. Start light or medium. Strong is where the slider starts to harm. The table also has a starting tone for each kind of light, the measured effect of every slider, and the conversion for Lightroom and Camera Raw advice.
 
-**Using Lightroom or Camera Raw advice.** Their tutorials work here once the numbers are converted. Measured on RAW against Lightroom Classic 15.5.1 with the current processing version 4. These are starting points, not equivalents: Lightroom's highlights, shadows, whites and contrast also react to the whole picture, RawLab's do not. Convert, look, adjust.
-
-| Their slider | Start in RawLab with |
-| :--- | :--- |
-| Exposure within 1.5, Temp 4000 to 25000 K, Tint, Blacks, Saturation -100 to +50 | the same number |
-| Whites within 50 | the same or slightly less. Beyond that Lightroom does more, most of all in pictures without bright parts |
-| Contrast | 0.8 of it. Recipes with processing version 5 or later: the same number (version 5 comes with a release after 0.19.0; `processing.version` in the recipe tells) |
-| Highlights -20 to -50 | 0.8 of it. Stop at -45: Lightroom keeps pure white white, RawLab turns it gray |
-| Shadows | no factor. Lightroom also lifts the midtones, so take a moderate value and add a little `exposure` |
-| Vibrance, positive up to +50 | 0.4 of it, less with red lips or clothes |
-| Texture +5 to +38 / negative | 2.5 times / 1.3 times. Higher values cannot be reached |
-| Dehaze +10 to +35 | twice as much. Higher values cannot be reached |
-| Dehaze, negative | never: -25 already turns black into gray |
-| Clarity, positive | do not translate: RawLab sharpens fine grain where Lightroom adds volume. Use a little `texture` and `contrast` |
-
-On JPEG and TIFF only blacks, contrast (0.8), saturation and whites up to +50 carry over. `exposure` clips hard there, and `temp` and `tint` use another scale.
+`exposure`, `temp` and `tint` are not in it: a stop is a stop and a Kelvin is a Kelvin in every version.
 
 Order: exposure, white balance, highlights and shadows, blacks and whites, contrast, then vibrance last. Tone before color, whole before local.
 
@@ -216,11 +193,11 @@ Look at the before and after once more and answer each with yes:
 - Is there no halo along hills and roofs, no banding in the sky, no neon grass or water?
 - Is it better than the camera's version? **If not clearly, finish with `--verdict keep`.** Blurred, accidental or already good frames get `keep`. If you cannot tell, use `unsure` and say why. When another model or a person helps to judge, ask blind: show both without saying which one was edited, once in each order. Told which is the edit, a judge prefers it every time.
 
-Typical size of a correction: exposure and white balance, plus two to four tone sliders at 10 to 35. More sliders than that usually means the exposure or the white balance is still wrong.
+Typical size of a correction: exposure and white balance, plus two to four tone sliders at their light to medium values. More sliders than that usually means the exposure or the white balance is still wrong.
 
 ## Numbers
 
-Read `stats` next to the picture, never instead of it. Useful: `white_clip_pct` rising above about 0.5 where detail mattered; `p99` below about 200 in a sunny scene (nothing is bright, probably too dark); `p5` above about 60 without fog (gray veil: `contrast` 10 to 20 with `blacks` -15 to -30; on a pale beach or snow it is simply the scene). There is no target median. Details and skin windows: [references/02-seeing-and-measuring.md](references/02-seeing-and-measuring.md).
+Read `stats` next to the picture, never instead of it. Useful: `white_clip_pct` rising above about 0.5 where detail mattered; `p99` below about 200 in a sunny scene (nothing is bright, probably too dark); `p5` above about 60 without fog (*gray veil*; on a pale beach or snow it is simply the scene). There is no target median. Details and skin windows: [references/02-seeing-and-measuring.md](references/02-seeing-and-measuring.md).
 
 ## Handing over
 

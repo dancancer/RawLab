@@ -31,6 +31,7 @@ except ImportError:
 
 PARALLEL = 3        # one render already uses several cores
 WORK_EDGE = 1024
+TABLES = Path(__file__).resolve().parent.parent / "references"
 KEYS = {"exposure": "exposure_ev", "temp": "temperature_kelvin", "blacks": "black_point", "whites": "white_point",
         "straighten": "geometry.straighten_degrees"}
 
@@ -55,6 +56,11 @@ def discover_lens_database(cli: str) -> str | None:
             places += [up / "third_party/lensfun/version_1", up / "lutools/third_party/lensfun/version_1", up / "Resources/Lensfun"]
     places += sorted(Path("/Applications").glob("RawLab*.app/Contents/Resources/Lensfun"))
     return next((str(d) for d in places if d.is_dir() and any(d.glob("*.xml"))), None)
+
+
+def strength_tables() -> dict[int, Path]:
+    """How strongly each slider acts, measured once per processing version: references/strengths-v<version>.md."""
+    return {int(p.stem.rpartition("-v")[2]): p for p in TABLES.glob("strengths-v*.md") if p.stem.rpartition("-v")[2].isdigit()}
 
 
 class Session:
@@ -84,6 +90,13 @@ class Session:
         if self.data.get("lens_database"):
             doc["edits"].setdefault("lens_correction", {}).update({"distortion": True, "tca": True})
         return doc
+
+    def accepts(self, version: int) -> bool:
+        with tempfile.TemporaryDirectory(prefix="rawlab-tune-") as tmp:
+            doc, recipe = self.recipe({}), os.path.join(tmp, "r.json")
+            doc["processing"]["version"] = version
+            Path(recipe).write_text(json.dumps(doc), "utf-8")
+            return bool(run_cli_json(self.cli, ["--recipe", recipe, "--print-recipe", "--json"], allow_error=True).get("ok"))
 
     def render(self, spec: dict, edge: int = WORK_EDGE) -> Image.Image:
         with tempfile.TemporaryDirectory(prefix="rawlab-tune-") as tmp:
@@ -230,6 +243,11 @@ def cmd_start(a) -> dict:
     if cap_i.get("aperture") and cap_i.get("shutter_seconds") and cap_i.get("iso"):
         ev100 = round(math.log2(cap_i["aperture"] ** 2 / cap_i["shutter_seconds"]) - math.log2(cap_i["iso"] / 100), 1)
     s.data["scene_ev100"] = ev100
+    # a newer processing version is used as soon as this RawLab accepts it and its strengths have been measured
+    tables = strength_tables()
+    version = next((v for v in sorted(tables, reverse=True) if v > s.data["processing_version"] and s.accepts(v)), s.data["processing_version"])
+    s.data["processing_version"] = version
+    table = tables.get(version) or tables[min(tables, key=lambda v: abs(v - version))]
     s.data["camera"] = " ".join(v for v in ((info.get("camera") or {}).get(k) for k in ("make", "model")) if v) or None
     s.dir.mkdir(parents=True, exist_ok=True)
     # distortion and color fringes come from the lens, not from taste: correct them before anything is judged or boxed
@@ -245,6 +263,7 @@ def cmd_start(a) -> dict:
     im.save(s.dir / "start.jpg", quality=92)
     s.save()
     return {"look_at": str(s.dir / "start.jpg"), "as_shot": s.data["as_shot"], "as_shot_known": s.data["as_shot_known"], "scene_ev100": ev100,
+            "processing_version": version, "strengths": str(table),
             "camera": s.data["camera"], "lens": lens, "taken_at": taken_at(s.data["input"]), "capture": cap_i, "size": im.size, "stats": stats(im)}
 
 
@@ -394,14 +413,41 @@ def line_angle(im: Image.Image, line: tuple[float, float, float, float]) -> tupl
     return angle, 0.0 if abs(angle - rough) > reach - 0.06 else clear
 
 
+def show_level(s: Session, edits: dict, im: Image.Image, found: dict) -> dict:
+    degrees = found["straighten"]
+    after = s.render(merge(edits, {"geometry": {"straighten_degrees": degrees}}), WORK_EDGE)
+    before = im.resize(after.size, Image.LANCZOS)
+    for frame in (before, after):   # thin level and upright guides to judge by eye
+        d = ImageDraw.Draw(frame)
+        for k in (0.2, 0.4, 0.6, 0.8):
+            d.line([(0, k * frame.height), (frame.width, k * frame.height)], fill=(255, 70, 70))
+            d.line([(k * frame.width, 0), (k * frame.width, frame.height)], fill=(255, 70, 70))
+    out = s.dir / "sheet-level.jpg"
+    sheet([before, after], ["A  as taken", f"B  straighten {degrees:+g}"], out)
+    return {"look_at": str(out), **found,
+            "next": "already level, leave it" if abs(degrees) < 0.25 else f"if B looks right: set straighten={degrees}" if found["trust"] else "the lines disagree: look which one is not level or upright in reality"}
+
+
 def cmd_level(a) -> dict:
     """The agent marks lines that are level or upright in reality, the program measures them and shows the result.
 
     A camera pointed up or down makes uprights lean toward or away from the middle, more the farther out they stand.
     That is perspective, not tilt. With several uprights the lean is fitted over the width and read at the middle.
     """
+    if not (a.line or a.building or a.far_edge):
+        raise AgentError("bad_line", "Give --building, --far-edge or --line.")
     s = Session(a.work, a.cli)
     edits = {k: v for k, v in s.data["edits"].items() if k != "geometry"}
+    if a.building or a.far_edge:
+        try:
+            import photo_upright
+        except ImportError:
+            raise AgentError("missing_numpy", "--building and --far-edge need numpy: pip install numpy. Or mark lines with --line.") from None
+        im = s.render(edits, 2000)
+        found = photo_upright.building_tilt(im, [parse_box(b) for b in a.building]) if a.building else photo_upright.far_edge_tilt(im, parse_box(a.far_edge))
+        if not found["trust"]:
+            return {**found, "next": "not enough proof: add boxes on the other side of the picture, or mark lines with --line"}
+        return show_level(s, edits, im, found)
     im = s.render(edits, 3000)
     flat = im.transpose(Image.TRANSPOSE)
     level, upright, report, strong = [], [], [], False
@@ -431,6 +477,20 @@ def cmd_level(a) -> dict:
         if good:
             (upright if stands else level).append(((x0 + x1) / 2 - 0.5, slope))
             strong = strong or line[2] - line[0] > 0.3 and clear >= 1.5
+    agree = True
+    if len(upright) >= 3:   # one line on a leaning thing or on the wrong edge must not decide: drop the one that fits worst
+        def misfit(rows):
+            n, mx, mv = len(rows), sum(x for x, _ in rows) / len(rows), sum(v for _, v in rows) / len(rows)
+            wide = sum((x - mx) ** 2 for x, _ in rows)
+            lean = sum((x - mx) * (v - mv) for x, v in rows) / wide if wide > 0.01 else 0.0
+            return [abs(v - mv - lean * (x - mx)) for x, v in rows]
+        while len(upright) > 3 and max(misfit(upright)) > 0.6:
+            trials = [upright[:k] + upright[k + 1:] for k in range(len(upright))]
+            keep = min(trials, key=lambda rows: max(misfit(rows)))
+            gone = next(row for row in upright if row not in keep)
+            next(row for row in report if row["upright"] and row["used"] and row["needs"] == round(gone[1], 2)).update(used=False, why="does not fit the other uprights")
+            upright = keep
+        agree = max(misfit(upright)) <= 0.6
     parts = []
     if level:
         slopes = [v for _, v in level]
@@ -451,18 +511,8 @@ def cmd_level(a) -> dict:
     if len(level) + len(upright) == 1 and not strong:
         return {"straighten": 0.0, "trust": False, "lines": report, "next": "one short or faint line proves nothing. Mark a second one elsewhere in the picture, or a longer one, or leave it"}
     degrees = round(sum(parts) / len(parts), 2)
-    trust = abs(degrees) <= 6 and max(parts) - min(parts) <= 0.6
-    after = s.render(merge(edits, {"geometry": {"straighten_degrees": degrees}}), WORK_EDGE)
-    before = im.resize(after.size, Image.LANCZOS)
-    for frame in (before, after):   # thin level and upright guides to judge by eye
-        d = ImageDraw.Draw(frame)
-        for k in (0.2, 0.4, 0.6, 0.8):
-            d.line([(0, k * frame.height), (frame.width, k * frame.height)], fill=(255, 70, 70))
-            d.line([(k * frame.width, 0), (k * frame.width, frame.height)], fill=(255, 70, 70))
-    out = s.dir / "sheet-level.jpg"
-    sheet([before, after], ["A  as taken", f"B  straighten {degrees:+g}"], out)
-    return {"look_at": str(out), "straighten": degrees, "trust": trust, "lines": report,
-            "next": "already level, leave it" if abs(degrees) < 0.25 else f"if B looks right: set straighten={degrees}" if trust else "the lines disagree: look which one is not level or upright in reality"}
+    trust = agree and abs(degrees) <= 6 and max(parts) - min(parts) <= 0.6
+    return show_level(s, edits, im, {"straighten": degrees, "trust": trust, "lines": report})
 
 
 def cmd_set(a) -> dict:
@@ -551,7 +601,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--box", help="only look here, same format as neutral; default is the brightest part of the picture")
     q.add_argument("--lamps", action="store_true", help="night scene lit by lamps")
     q = add("level", cmd_level, "measure a tilted horizon or upright edge")
-    q.add_argument("--line", action="append", required=True, help="x0,y0,x1,y1: both ends of a line that is level or upright in reality, as fractions 0 to 1; repeat for more lines")
+    q.add_argument("--building", action="append", help="box around a building, wall, fence or pillar: x0,y0,x1,y1 as fractions 0 to 1; repeat for more, near and far (needs numpy)")
+    q.add_argument("--far-edge", help="flat box around the far edge of open water or a plain, same format (needs numpy)")
+    q.add_argument("--line", action="append", help="x0,y0,x1,y1: both ends of a line that is level or upright in reality, as fractions 0 to 1; repeat for more lines")
     q = add("set", cmd_set, "change values, keep the rest, compare")
     q.add_argument("edits", nargs="+", help="name=value in RawLab's own slider units")
     q.add_argument("--reset", action="store_true", help="drop earlier edits first")

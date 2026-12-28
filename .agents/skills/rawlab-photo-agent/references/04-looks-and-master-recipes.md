@@ -1,5 +1,7 @@
 # 04 · Built-In Looks & Master Recipes Catalog (`55` Total)
 
+> The slider values here were set with processing version 4. With a newer version, compare the strength tables of both versions first and adapt them.
+
 Synced directly from RawLab's `tools/mcp/src/rawlab_mcp/catalog_data.json` (`catalog_version: 2`).
 
 > **Important Update (`settingsVersion: 5`)**: All 14 **Master Recipes** are now pure **native v25 parameter presets** (`lutFileName: null`; legacy `.cube` filenames kept only for backward reference). When compiled via `rawlab_agent.py`, their full `calibration`, `grading` (v2), `curve` (`apply_to_luminosity`), `selectiveColor`, `grain`, and `filmOptics` fields are expanded automatically!

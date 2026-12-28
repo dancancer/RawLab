@@ -21,28 +21,30 @@ Your own eyes adapt too. After looking at a strongly colored version, a neutral 
 ## 2. Reading a scene
 
 - **Direction and hardness of light.** Crisp shadow edges mean sun: contrast is allowed. Soft or no shadows mean overcast or shade: keep it soft; forcing contrast draws halos along hills and roofs.
-- **Air.** Distance is lighter, bluer, softer and less saturated than the foreground. Keep that order. `dehaze` and saturation that make far hills as dark and rich as near trees flatten the picture. Clear a milky view with `dehaze` 30 to 50 plus `contrast`, and stop while the far part is still lighter than the near part.
+- **Air.** Distance is lighter, bluer, softer and less saturated than the foreground. Keep that order. `dehaze` and saturation that make far hills as dark and rich as near trees flatten the picture. Clear a milky view with *haze removal* plus `contrast`, and stop while the far part is still lighter than the near part.
 - **Warm near, cool far.** In sun, lit surfaces are slightly warm and shadows slightly blue. That is real. Do not neutralize shadows on snow to gray.
 - **Where the eye should land.** The subject needs the best separation, by brightness before color. If the correction made the background louder than the subject, step back.
 
 ## 3. Brightness problems, in the order to try
 
+Names in *italics* are rows in the strength table of your processing version (`strengths` in the answer of `start`).
+
 1. Everything too dark or too bright: `exposure`.
-2. Sky or white subject loses texture after that: `highlights` down, 15 to 40. If the texture is gone at every setting, it was never recorded; leave it white rather than gray.
-3. Foreground or faces still dark: `shadows` up, 15 to 40. Hair and tree trunks turning gray and stringy means too far.
-4. Looks washed out now: `blacks` down 10 to 30. Lifting shadows nearly always needs a little of this.
-5. Nothing shines: `whites` up 10 to 25.
-6. Still flat: `contrast` up 5 to 15.
+2. Sky or white subject loses texture after that: *highlight recovery*. If the texture is gone at every setting, it was never recorded; leave it white rather than gray.
+3. Foreground or faces still dark: *shadow lift*. Hair and tree trunks turning gray and stringy means too far.
+4. Looks washed out now: *black anchor*. Lifting shadows nearly always needs a little of this.
+5. Nothing shines: *sparkle*.
+6. Still flat: *contrast*.
 
 In a photo whose sky is already near white, pull `highlights` in the same step as you raise `exposure`, not afterwards by eye.
 
-Brightening makes color look paler, darkening makes it look richer. Add `vibrance` 5 to 12 after a large lift only if it really looks pale; never answer paleness with `saturation`.
+Brightening makes color look paler, darkening makes it look richer. Add a light *color lift* after a large exposure lift only if it really looks pale; never answer paleness with `saturation`.
 
 ## 4. White balance details
 
 - `temp` moves blue to yellow, `tint` moves green to magenta (positive is magenta). Higher `temp` makes the picture warmer.
 - Common causes: some cameras or profiles show the same `tint` error in every frame (measure it with `bias`, never assume it); open shade is blue; forest light is green; LED lamps are green or magenta; window plus lamp is two colors at once.
-- A cast in dark areas only is not a white balance problem. Fix the main light and leave the rest, or use a mild `color_grading.shadows` wheel (saturation 2 to 6).
+- A cast in dark areas only is not a white balance problem. Fix the main light and leave the rest, or use the *mild shadow wheel*.
 - Kelvin values describe the setting, not the result. Two cameras at 5300 K differ. Trust the white object.
 
 ## 5. People

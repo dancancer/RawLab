@@ -8,7 +8,7 @@ Rooted in a 141-video computational color-grading knowledge base (`B -> S -> H` 
 
 ## Features
 
-- **Look-first correction** (`scripts/photo_tune.py`): the agent judges by eye on side-by-side sheets, the program solves white balance from real white objects and writes the recipe. Needs an agent that can view images, and Pillow.
+- **Look-first correction** (`scripts/photo_tune.py`): the agent judges by eye on side-by-side sheets, the program solves white balance from real white objects and writes the recipe. Needs an agent that can view images, and Pillow. `level --building` and `level --far-edge` also need numpy.
 - **Everything else without third-party Python packages**: built strictly on Python 3.9+ standard library (`scripts/rawlab_agent.py`), using native C++ `sony2fuji --analyze` when available with a pure-stdlib 8/16-bit PNG decoder fallback.
 - **Exact RawLab Engine Alignment**: Automatically handles UI-to-Core sign/scale conversions (`highlights` sign inversion, `black_point`/`clarity`/`vibrance`/`dehaze` `-100..100` vs `-1..1` differences, fixed `[0,0]`/`[1,1]` PCHIP tone curves, `camera` WB schema rules, Sigma `.x3f` schema `v7`).
 - **Quantitative `B -> S -> H` Diagnostics**: Computes 5-zone luma percentages, clipping/crush risk, midtone color balance ratios (`R/G`, `B/G`), "Visual Fuse" melting saturation risk, 8-band HSL distribution, and exact pixel-patch HSB probing (`--sample x,y,label` with portrait cheek check).
@@ -29,18 +29,32 @@ rawlab-photo-agent/
 │   └── catalog_metadata.json            # Metadata for 14 Master Recipes, 11 Fuji F-Log2, 29 Bundled Looks
 ├── scripts/
 │   ├── photo_tune.py                    # Look, option sheets, white balance from neutrals, compare, recipe (needs Pillow)
+│   ├── photo_upright.py                 # Tilt from all upright edges of buildings or a far shore (needs numpy)
 │   └── rawlab_agent.py                  # Main CLI bridge & PNG BSH analyzer (Python >= 3.9)
 ├── references/
 │   ├── 01-rawlab-parameter-mapping.md   # UI <-> Edit JSON v25/v5/v7 <-> presets.json <-> sync_photo_edit
 │   ├── 02-seeing-and-measuring.md       # Judging scene, light, white balance and skin by eye, with numbers as support
 │   ├── 03-genre-grading-playbooks.md    # 7 genre grading recipes & curve blueprints
 │   ├── 04-looks-and-master-recipes.md   # Reference guide for all 54 built-in looks
-│   └── 05-pitfalls-and-anti-patterns.md # Traps seen on RawLab output
+│   ├── 05-pitfalls-and-anti-patterns.md # Traps seen on RawLab output
+│   └── strengths-v4.md                  # How strongly each slider acts, one file per processing version
 └── examples/
     ├── japanese-airy-daylight-spec.json
     ├── portrait-clean-film-spec.json
     └── landscape-golden-hour-spec.json
 ```
+
+---
+
+## When RawLab gets a new processing version
+
+The guide says what to do, `references/strengths-v<version>.md` says how much. A new version needs a new table, not a new guide:
+
+1. Measure every slider again on real photos and on step wedges.
+2. Copy the newest table to `strengths-v<new>.md`. Keep the headings, the row names and the column order, because programs read them. Replace the numbers, and delete advice that no longer holds.
+3. If the new version needs a newer Edit JSON schema, set it in `Session.recipe` in `scripts/photo_tune.py`. `start` then picks the new version by itself on every RawLab that accepts it, and older ones keep their table.
+4. Tune the same photos with the old and the new table, in all kinds of light, and compare them side by side.
+5. The style recipes in references 03 and 04 are written for version 4. Adapt or mark them.
 
 ---
 

@@ -1,5 +1,7 @@
 # 03 · Scene Grading Playbooks (`v25` · 8 Playbooks)
 
+> The slider values here were set with processing version 4. With a newer version, compare the strength tables of both versions first and adapt them.
+
 > **Only for a requested style, after the correction in [SKILL.md](../SKILL.md) is done.** Exposure and white balance values below are style offsets on top of a corrected photo, not a replacement for correcting it. The slider ranges come from general grading practice; RawLab's strengths differ (see the measured table), so start at the low end and look.
 
 Choose one primary playbook based on scene intent and baseline B→S→H diagnostics. Always adapt deltas to measured histogram values — never paste numbers blindly.

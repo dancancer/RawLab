@@ -1,5 +1,7 @@
 # 05 · Traps
 
+Names in *italics* are rows in the strength table of your processing version.
+
 Seen on real RawLab output, or carried over from general practice where marked *(general)*.
 
 ## Judging
@@ -21,17 +23,17 @@ Seen on real RawLab output, or carried over from general practice where marked *
 
 ## Tone
 
-12. **`highlights` pushed too far.** -50 takes about 30 levels off near-white. Snow and white cloth go gray. Stay within -40 unless a sky needs it.
-13. **`shadows` without an anchor.** After +30 or more, the darkest parts turn milky. Add `blacks` -10 to -25.
+12. **`highlights` pushed too far.** Snow and white cloth go gray. Stay below the strong *highlight recovery* unless a sky needs it.
+13. **`shadows` without an anchor.** After a strong *shadow lift* the darkest parts turn milky. Add a *black anchor*.
 14. **Stopping at "brighter than the camera".** On sunny frames the camera can be 2 stops off. Check that the result looks sunny, not that it improved.
 15. **More `exposure` when only the foreground is dark.** The sky goes pale and the foreground is still dark. Use `shadows`.
-16. **`dehaze` too timid or too strong.** +10 does nothing visible; hazy views need 30 to 50. +80 turns bright parts dirty. A flat photo without haze needs `contrast` and `blacks` instead.
+16. **`dehaze` too timid or too strong.** Small values do nothing visible, very large ones turn bright parts dirty. Hazy views need the whole *haze removal* range. A flat photo without haze needs `contrast` and `blacks` instead.
 17. **`s_curve` and a custom curve together.** The custom curve wins and `s_curve` becomes 0.
 18. **Heavy `clarity` along skylines or `clarity` below -25 on faces** *(general)*. Halos, and smeared eyes and hair.
 
 ## Color
 
-19. **`vibrance` above +15 in a correction.** +30 already means a third more color. Water and grass turn neon first.
+19. **`vibrance` above the strong *color lift* in a correction.** Water and grass turn neon first.
 20. **`saturation` to fix paleness after brightening.** Pale usually means too bright or no blacks.
 21. **Positive `variance` on skin.** It spreads the colors apart. Negative evens them out.
 22. **Darkening `blue` a lot in HSL to get a richer sky** *(general)*. Jagged dark edges along trees and hair. Use a gradient mask.
