@@ -431,7 +431,7 @@ enum LargeRawOpenChecks {
                 check(false, "running RAW TIFF cancel should throw CancellationError, got: \(String(describing: result))")
                 return
             }
-            check(cancelDelay < 1.2, "running RAW TIFF cancel stops promptly during render: delay=\(cancelDelay) s")
+            check(cancelDelay < 0.3, "running RAW TIFF cancel stops promptly during render: delay=\(cancelDelay) s")
             check(tmpEntries().subtracting(beforeTmp).isEmpty, "cancelled running RAW TIFF leaves no temp file")
         }
 
