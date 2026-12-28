@@ -874,6 +874,27 @@ private slots:
         controller.resetAdjustments();
         QVERIFY(controller.flushPendingSave());
         verifyCarried(readRawRecord(neutralPhoto), 0.0, 1.5, QStringLiteral("keep"), false, true);
+
+        // 场景 D：有未保存草稿且外部同时改了曝光与 HDR 弹出冲突提示条：
+        // (1) 点“保留本地”，(2) 不作回答直接切到下一张照片；两次都必须保留本地曝光与外部 HDR 透传字段。
+        controller.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        controller.setExposureEv(1.4, false);
+        QVERIFY(writeCarried(photo, 0.1, 4.25, QStringLiteral("v4"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+        controller.keepLocalDraftOverExternal();
+        verifyCarried(readRawRecord(photo), 1.4, 4.25, QStringLiteral("v4"), true, true);
+
+        controller.setExposureEv(1.9, false);
+        QVERIFY(writeCarried(photo, 0.2, 5.0, QStringLiteral("v5"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+        controller.openFile(neutralPhoto);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        verifyCarried(readRawRecord(photo), 1.9, 5.0, QStringLiteral("v5"), true, true);
     }
 
 private:

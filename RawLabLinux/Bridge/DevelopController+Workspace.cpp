@@ -40,6 +40,8 @@ bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool
            a.filmEmulsion.toJson(false) == b.filmEmulsion.toJson(false);
 }
 
+}  // namespace
+
 // 同步 Linux 不直接编辑、只原样带走的字段（HDR、wrapper/state/unknown_slices 及胶片/柔焦未知项），
 // 避免下次保存把外部程序刚更新的透传字段写回旧值。
 void adoptCarriedFields(DarkroomState& dst, const DarkroomState& src) {
@@ -56,8 +58,6 @@ void adoptCarriedFields(DarkroomState& dst, const DarkroomState& src) {
     dst.filmEmulsion.unknownAcutance = src.filmEmulsion.unknownAcutance;
     dst.filmEmulsion.unknownNegativeScan = src.filmEmulsion.unknownNegativeScan;
 }
-
-}  // namespace
 
 void DevelopController::initWorkspaceAndWatcher() {
     workspaceModel_.setDataDir(editStore_.dataDir());

@@ -458,17 +458,30 @@ Popup {
                 id: longEdgeSpin
                 objectName: "exportLongEdgeSpin"
                 visible: root.limitLongEdge
-                Layout.preferredWidth: 108
+                Layout.preferredWidth: 114
                 Layout.preferredHeight: 26
-                from: 512
-                to: 65500
-                stepSize: 256
-                value: root.longEdgePx
-                editable: true
-                onValueModified: {
-                    root.longEdgePx = value
-                    root.refreshEstimate()
+                from: 512; to: 65500; stepSize: 256; value: root.longEdgePx; editable: true
+                onValueModified: { root.longEdgePx = value; root.refreshEstimate() }
+                contentItem: TextInput {
+                    z: 2; text: longEdgeSpin.textFromValue(longEdgeSpin.value, longEdgeSpin.locale)
+                    font.family: "monospace"; font.pixelSize: 11; color: "#eeeef2"
+                    selectionColor: "#f2ce48"; selectedTextColor: "#252110"
+                    horizontalAlignment: Qt.AlignHCenter; verticalAlignment: Qt.AlignVCenter
+                    readOnly: !longEdgeSpin.editable; validator: longEdgeSpin.validator; inputMethodHints: Qt.ImhFormattedNumbersOnly
                 }
+                up.indicator: Rectangle {
+                    x: longEdgeSpin.width - width; height: parent.height; implicitWidth: 24; radius: 4
+                    color: longEdgeSpin.up.pressed ? "#444752" : (longEdgeSpin.up.hovered ? "#343740" : "#25262b")
+                    border.width: 1; border.color: "#444449"
+                    Text { anchors.centerIn: parent; text: "+"; color: "#eeeef2"; font.pixelSize: 12 }
+                }
+                down.indicator: Rectangle {
+                    x: 0; height: parent.height; implicitWidth: 24; radius: 4
+                    color: longEdgeSpin.down.pressed ? "#444752" : (longEdgeSpin.down.hovered ? "#343740" : "#25262b")
+                    border.width: 1; border.color: "#444449"
+                    Text { anchors.centerIn: parent; text: "−"; color: "#eeeef2"; font.pixelSize: 12 }
+                }
+                background: Rectangle { radius: 4; color: "#212124"; border.width: 1; border.color: longEdgeSpin.activeFocus ? "#f2ce48" : "#444449" }
             }
         }
 
@@ -706,7 +719,7 @@ Popup {
             text: root.controller.exportStatusMessage
             color: root.controller.exporting ? "#f2ce48" : "#b1b1bc"
             font.pixelSize: 11
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
         }
 
         // Footer action buttons
