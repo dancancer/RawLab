@@ -2,7 +2,7 @@
 
 [English](user-manual.md) | [简体中文](user-manual.zh-CN.md) | [Interactive Online Manual (GitHub Pages)](https://dancancer.github.io/RawLab/en/) | [Official Website](https://raw-lab.io)
 
-> Guide for **RawLab v0.19.0 (Build 41)** on macOS, Windows, iPhone, iPad, and Android: quick start, supported formats, Processing v4, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
+> Guide for **RawLab v0.19.0 (Build 41)** on macOS, Windows, iPhone, iPad, and Android, and for the Linux beta: quick start, supported formats, Processing v4, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
 
 ---
 

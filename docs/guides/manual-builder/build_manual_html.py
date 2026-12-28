@@ -1601,7 +1601,7 @@ def build_locale_html(
             <span class="stat-chip">{f'共 {len(tiddlers)} 章节' if is_zh else f'{len(tiddlers)} Chapters'}</span>
             <span class="stat-chip">{f'{total_shots} 张实机截图与样片对照' if is_zh else f'{total_shots} Real UI Screenshots & Proofs'}</span>
             <span class="stat-chip">{'全文检索 · 暗/亮双主题' if is_zh else 'Instant Search · Dark & Light Themes'}</span>
-            <span class="stat-chip">{'macOS · Windows · iOS/iPadOS · Android'}</span>
+            <span class="stat-chip">{'macOS · Windows · iOS/iPadOS · Android · Linux ' + ('测试版' if is_zh else 'beta')}</span>
           </div>
         </section>
 
