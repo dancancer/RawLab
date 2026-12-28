@@ -126,9 +126,9 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
     D3D11_SHADER_BUFFER_DESC description{};
     auto* buffer = reflectCbuffer(code, "RawLab photo shader:main", "Params", reflection, description);
     if (!buffer) return false;
-    if (description.Size != 4640) {
+    if (description.Size != 4672) {
         std::cerr << "FAIL: RawLab photo shader:main cbuffer Params is " << description.Size
-                  << " B, host struct is 4640 B\n";
+                  << " B, host struct is 4672 B\n";
         return false;
     }
     const char* hsl[] = {"hslHue", "hslSaturation", "hslLightness"};
@@ -141,7 +141,8 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
         variableAt(buffer, "parametricAmps", 4512, 16) && variableAt(buffer, "parametricSplits", 4528, 16) &&
         variableAt(buffer, "colorGradingGlobal", 4544, 16) && variableAt(buffer, "colorGradingMix", 4560, 16) &&
         variableAt(buffer, "band", 4576, 16) && variableAt(buffer, "basicV3", 4592, 16) &&
-        variableAt(buffer, "basicTone", 4608, 16) && variableAt(buffer, "contrastV5", 4624, 16);
+        variableAt(buffer, "basicTone", 4608, 16) && variableAt(buffer, "contrastV5", 4624, 16) &&
+        variableAt(buffer, "basicToneV5A", 4640, 16) && variableAt(buffer, "basicToneV5B", 4656, 16);
 }
 }
 
@@ -317,7 +318,7 @@ int main() {
     }
 
     std::cout << "PASS: " << shaders.size() << " D3D11 entry points compile cold within their DXBC size and "
-              << "compile-time ceilings; reflected constants match host layouts (4640B, "
+              << "compile-time ceilings; reflected constants match host layouts (4672B, "
               << sizeof(SpatialGpuParams) << "B, " << sizeof(FilterParams) << "B)\n";
     std::cout << "Shader compilation/reflection does not establish hardware GPU execution\n";
     return 0;

@@ -327,6 +327,133 @@ void testBasicV5ExportGamutParity() {
     }
 }
 
+void testBasicV5ShadowsHighlightsParity() {
+    // Verify CPU vs Metal parity for BasicV5 shadows/highlights across:
+    // (a) ordinary raster (DisplayBuffer, no neutralDisplay), (b) RAW (neutralDisplay),
+    // (c) full-image, banded (spot-heal pre-look banded path), and viewport ROI preview.
+    constexpr int W = 96, H = 64;
+    std::vector<uint8_t> dispRgb(size_t(W) * H * 3u);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const float fx = float(x) / float(W - 1);
+            const float fy = float(y) / float(H - 1);
+            const float v = (x < W / 2) ? (0.04f + 0.35f * fx) : (0.55f + 0.45f * fy);
+            const size_t idx = (size_t(y) * W + size_t(x)) * 3u;
+            dispRgb[idx + 0] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+            dispRgb[idx + 1] = static_cast<uint8_t>(std::lround(std::clamp(v * 0.95f, 0.0f, 1.0f) * 255.0f));
+            dispRgb[idx + 2] = static_cast<uint8_t>(std::lround(std::clamp(v * 0.88f, 0.0f, 1.0f) * 255.0f));
+        }
+    }
+    const auto dngU8 = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+    const std::string dngPath(dngU8.begin(), dngU8.end());
+
+    auto maxImgDiff = [](const sony2fuji::ImageData& a, const sony2fuji::ImageData& b) {
+        if (a.width != b.width || a.height != b.height || a.pixels.size() != b.pixels.size()) return 999.0;
+        double md = 0.0;
+        for (size_t i = 0; i < a.pixels.size(); ++i) {
+            md = std::max(md, double(std::abs(a.pixels[i].r - b.pixels[i].r)));
+            md = std::max(md, double(std::abs(a.pixels[i].g - b.pixels[i].g)));
+            md = std::max(md, double(std::abs(a.pixels[i].b - b.pixels[i].b)));
+        }
+        return md;
+    };
+
+    for (int kind = 0; kind < 4; ++kind) {
+        const bool isRaw = (kind >= 2);
+        const bool banded = (kind % 2 == 1);
+        struct VramScope {
+            bool active = false;
+            explicit VramScope(bool on, const char* bytes) : active(on) {
+                if (active) {
+#if defined(_WIN32)
+                    _putenv_s("SONY2FUJI_SIMULATED_VRAM_BYTES", bytes);
+#else
+                    setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", bytes, 1);
+#endif
+                }
+            }
+            ~VramScope() {
+                if (active) {
+#if defined(_WIN32)
+                    _putenv_s("SONY2FUJI_SIMULATED_VRAM_BYTES", "");
+#else
+                    unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+#endif
+                }
+            }
+        } vramScope(banded, isRaw ? "524288" : "16384");
+        sony2fuji::Pipeline cpuPipe, metalPipe;
+        cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        metalPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        sony2fuji::Pipeline::RenderExecutionOptions ro{};
+        if (isRaw) {
+            ro.inputType = sony2fuji::RenderInputType::Raw;
+            ro.inputPath = dngPath;
+        } else {
+            ro.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+            ro.inputPixels = dispRgb.data();
+            ro.inputWidth = W;
+            ro.inputHeight = H;
+            ro.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            ro.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            ro.inputIsLinear = false;
+        }
+        ro.intent = sony2fuji::RenderIntent::Final;
+        ro.sizeMode = sony2fuji::RenderSizeMode::Native;
+        ro.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        ro.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+        const std::string spot = banded
+            ? R"(,"spot_heal":{"items":[{"id":"s1","enabled":true,"mode":"heal","shape":"circle","source_mode":"manual","radius":0.03,"feather":40.0,"opacity":80.0,"target":{"x":0.5,"y":0.5},"source":{"x":0.3,"y":0.3}}]})"
+            : "";
+        const std::string fullJson = std::string(
+            R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"highlights":-0.75,"shadows":0.80})") +
+            spot + "}}";
+        sony2fuji::ImageData cpuOut, metalOut;
+        const bool okCpu = cpuPipe.renderToImageDataWithOptions(ro, fullJson.c_str(), cpuOut) == sony2fuji::RenderStatus::Ok;
+        const bool okMetal = metalPipe.renderToImageDataWithOptions(ro, fullJson.c_str(), metalOut) == sony2fuji::RenderStatus::Ok &&
+            metalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+        const double diff = maxImgDiff(cpuOut, metalOut);
+        checkPass(okCpu && okMetal && diff <= 2e-3,
+            std::string("BasicV5 shadows/highlights CPU vs Metal ") + (isRaw ? "RAW" : "Raster") +
+            (banded ? " banded" : " full") + " maxDiff=" + std::to_string(diff));
+    }
+
+    // Viewport ROI preview path parity (CPU vs Metal).
+    {
+        sony2fuji::Pipeline cpuPipe, metalPipe;
+        cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        metalPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        sony2fuji::Pipeline::RenderExecutionOptions ro{};
+        ro.inputType = sony2fuji::RenderInputType::Raw;
+        ro.inputPath = dngPath;
+        ro.intent = sony2fuji::RenderIntent::Preview;
+        ro.sizeMode = sony2fuji::RenderSizeMode::Native;
+        ro.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        ro.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+        ro.viewportRoi.enabled = true;
+        ro.viewportRoi.normX0 = 0.2;
+        ro.viewportRoi.normY0 = 0.2;
+        ro.viewportRoi.normX1 = 0.7;
+        ro.viewportRoi.normY1 = 0.7;
+        ro.viewportRoi.maxOutputLongEdge = 64;
+        const char* json = R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"highlights":-0.65,"shadows":0.75}}})";
+        sony2fuji::OwnedPixelBuffer cpuBuf, metalBuf;
+        sony2fuji::Pipeline::ViewportRoiResult cpuRoi{}, metalRoi{};
+        const bool okCpu = cpuPipe.renderWithOptions(ro, json, &cpuBuf, &cpuRoi) == sony2fuji::RenderStatus::Ok;
+        const bool okMetal = metalPipe.renderWithOptions(ro, json, &metalBuf, &metalRoi) == sony2fuji::RenderStatus::Ok &&
+            metalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+        int maxDn = 999;
+        if (okCpu && okMetal && cpuBuf.sizeBytes == metalBuf.sizeBytes && cpuBuf.data && metalBuf.data) {
+            maxDn = 0;
+            const auto* a = static_cast<const uint8_t*>(cpuBuf.data);
+            const auto* b = static_cast<const uint8_t*>(metalBuf.data);
+            for (size_t i = 0; i < cpuBuf.sizeBytes; ++i) maxDn = std::max(maxDn, std::abs(int(a[i]) - int(b[i])));
+        }
+        checkPass(okCpu && okMetal && maxDn <= 2,
+            "BasicV5 shadows/highlights ROI preview CPU vs Metal maxDn=" + std::to_string(maxDn));
+    }
+}
+
 }
 
 int main() {
@@ -1016,6 +1143,7 @@ int main() {
                 sony2fuji_session_set_processing_version(target, SONY2FUJI_PROCESSING_LEGACY);
             }
             testBasicV5ExportGamutParity();
+            testBasicV5ShadowsHighlightsParity();
         }
         std::filesystem::remove(srgbLutPath);
     }

@@ -352,6 +352,133 @@ static void contrastV5ColorAndLightroomPatches() {
         "D3D11 photo shader must pass targetGamut into tcBasicContrastV5Color");
 }
 
+static void shadowsHighlightsV5ReferenceAndInvariants() {
+    // 1. Independent reference table across both parameter sets (raster vs RAW neutralDisplay),
+    // s/h in {-1, -0.5, 0, +0.5, +1}, base in {-10..6}, CPU error <= 1e-5.
+    static constexpr float kBases[11] = {-10.0f, -8.0f, -6.0f, -4.0f, -2.0f, 0.0f, 1.0f, 2.0f, 2.44f, 4.0f, 6.0f};
+    struct RefRow { float s; float h; float g[11]; };
+    static constexpr RefRow kRasterRef[] = {
+        {-1.0f, +0.0f, {0.09739557f, 0.09739557f, 0.10998448f, 0.18858412f, 0.39037459f, 0.74469906f, 0.91680408f, 0.99936245f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {-0.5f, +0.0f, {0.31208264f, 0.31208264f, 0.33163908f, 0.43426273f, 0.62479964f, 0.86295948f, 0.95749887f, 0.99968117f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+0.0f, +0.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+0.5f, +0.0f, {3.21540396f, 3.21540396f, 3.02524733f, 2.30847703f, 1.60275501f, 1.15931139f, 1.04452266f, 1.00031988f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+1.0f, +0.0f, {10.33882265f, 10.33882265f, 9.15212140f, 5.32906622f, 2.56882362f, 1.34400290f, 1.09102759f, 1.00063986f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+0.0f, -1.0f, {1.00000000f, 1.00000000f, 0.99760443f, 0.92954366f, 0.80105695f, 0.65588076f, 0.58711124f, 0.61726991f, 0.81283363f, 0.90897386f, 0.88996955f}},
+        {+0.0f, -0.5f, {1.00000000f, 1.00000000f, 0.99880150f, 0.96412845f, 0.89501785f, 0.80986465f, 0.76623184f, 0.78566527f, 0.90157286f, 0.95340121f, 0.94338198f}},
+        {+0.0f, +0.5f, {1.00000000f, 1.00000000f, 1.00100652f, 1.03111964f, 1.09750841f, 1.19352572f, 1.25028479f, 1.25583255f, 1.17694988f, 1.17365796f, 1.21601029f}},
+        {+0.0f, +1.0f, {1.00000000f, 1.00000000f, 1.00201406f, 1.06320771f, 1.20452470f, 1.42450364f, 1.56321204f, 1.57711541f, 1.38521102f, 1.37747300f, 1.47868103f}},
+        {+1.0f, -1.0f, {10.33882265f, 10.33882265f, 9.13019683f, 4.95359972f, 2.05777401f, 0.88150564f, 0.64055456f, 0.61766488f, 0.81283363f, 0.90897386f, 0.88996955f}},
+        {-1.0f, +1.0f, {0.09739557f, 0.09739557f, 0.11020600f, 0.20050409f, 0.47021584f, 1.06082652f, 1.43315918f, 1.57610991f, 1.38521102f, 1.37747300f, 1.47868103f}},
+        {+0.5f, -0.5f, {3.21540396f, 3.21540396f, 3.02162156f, 2.22566838f, 1.43449434f, 0.93888532f, 0.80034653f, 0.78591659f, 0.90157286f, 0.95340121f, 0.94338198f}},
+        {-0.5f, +0.5f, {0.31208264f, 0.31208264f, 0.33197288f, 0.44777683f, 0.68572286f, 1.02996433f, 1.19714627f, 1.25543216f, 1.17694988f, 1.17365796f, 1.21601029f}},
+    };
+    static constexpr RefRow kRawRef[] = {
+        {-1.0f, +0.0f, {0.18685616f, 0.18685616f, 0.18685616f, 0.23002263f, 0.40087676f, 0.72550813f, 0.89726252f, 0.99557139f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {-0.5f, +0.0f, {0.43226862f, 0.43226862f, 0.43226862f, 0.47960674f, 0.63314829f, 0.85176765f, 0.94723942f, 0.99778324f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+0.0f, +0.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+0.5f, +0.0f, {2.20381023f, 2.20381023f, 2.20381023f, 1.99826711f, 1.53819503f, 1.16318248f, 1.05239410f, 1.00209302f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+1.0f, +0.0f, {4.85677954f, 4.85677954f, 4.85677954f, 3.99307143f, 2.36604396f, 1.35299347f, 1.10753334f, 1.00419043f, 1.00000000f, 1.00000000f, 1.00000000f}},
+        {+0.0f, -1.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 0.84505565f, 0.66897297f, 0.50070037f, 0.43699987f, 0.27334180f, 0.18279832f}},
+        {+0.0f, -0.5f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 0.91926909f, 0.81790768f, 0.70760184f, 0.66105965f, 0.52282100f, 0.42754920f}},
+        {+0.0f, +0.5f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.11927633f, 1.30875396f, 1.58883694f, 1.74033970f, 2.38245899f, 2.64368433f}},
+        {+0.0f, +1.0f, {1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.00000000f, 1.25277951f, 1.71283692f, 2.52440281f, 3.02878228f, 5.67611084f, 6.98906683f}},
+        {+1.0f, -1.0f, {4.85677954f, 4.85677954f, 4.85677954f, 3.99307143f, 2.36604396f, 1.14335478f, 0.74090987f, 0.50279852f, 0.43699987f, 0.27334180f, 0.18279832f}},
+        {-1.0f, +1.0f, {0.18685616f, 0.18685616f, 0.18685616f, 0.23002263f, 0.40087676f, 0.90890172f, 1.53686437f, 2.51322322f, 3.02878228f, 5.67611084f, 6.98906683f}},
+        {+0.5f, -0.5f, {2.20381023f, 2.20381023f, 2.20381023f, 1.99826711f, 1.53819503f, 1.06927769f, 0.86076122f, 0.70908287f, 0.66105965f, 0.52282100f, 0.42754920f}},
+        {-0.5f, +0.5f, {0.43226862f, 0.43226862f, 0.43226862f, 0.47960674f, 0.63314829f, 0.95336337f, 1.23970334f, 1.58531487f, 1.74033970f, 2.38245899f, 2.64368433f}},
+    };
+    auto checkTable = [](bool rawDisplay, const RefRow* rows, size_t count) {
+        BasicToneV3Field flatField;
+        flatField.width = 1;
+        flatField.height = 1;
+        flatField.slope = {0.0f};
+        flatField.intercept = {0.0f};
+        for (size_t r = 0; r < count; ++r) {
+            const auto params = basicToneV5GainParams(
+                ProcessingVersion::BasicV5, rawDisplay, rows[r].h, rows[r].s);
+            for (int i = 0; i < 11; ++i) {
+                const float g = basicToneV5GainFromBase(kBases[i], params);
+                require(std::abs(g - rows[r].g[i]) <= 1e-5f,
+                    "v5 shadows/highlights gain must match independent reference table within 1e-5");
+                flatField.intercept[0] = kBases[i];
+                const auto prep = BasicToneV3Prepared::make(
+                    1, 1, BasicToneV3{rows[r].h, rows[r].s}, &flatField, {},
+                    ProcessingVersion::BasicV5, rawDisplay);
+                const RGB in(0.1845f, 0.1845f, 0.1845f);
+                const RGB out = prep.active ? prep.applyPixel(in, 0, prep.prepareRow(0)) : in;
+                require(std::abs(out.r / in.r - rows[r].g[i]) <= 1e-5f,
+                    "BasicToneV3Prepared v5 pixel gain must match reference table within 1e-5");
+            }
+        }
+    };
+    checkTable(false, kRasterRef, sizeof(kRasterRef) / sizeof(kRasterRef[0]));
+    checkTable(true, kRawRef, sizeof(kRawRef) / sizeof(kRawRef[0]));
+
+    // 2. s = h = 0 byte-for-byte identity for both raster and RAW v5.
+    for (bool rawDisplay : {false, true}) {
+        ImageData image(4, 1);
+        image.pixels = {RGB(-.1f, .2f, 4), RGB(0, 0, 0), RGB(.18f, .18f, .18f), RGB(8, 4, 2)};
+        const auto original = image;
+        applyBasicToneV3(image, {0.0f, 0.0f}, 0, 0, ProcessingVersion::BasicV5, rawDisplay);
+        require(std::memcmp(image.pixels.data(), original.pixels.data(), image.pixels.size() * sizeof(RGB)) == 0,
+            "v5 shadows/highlights zero controls preserve every bit");
+    }
+
+    // 3. Monotonicity of base + log2(gain) across extreme combinations (raster <= 2.44, RAW <= 6.0).
+    for (bool rawDisplay : {false, true}) {
+        const float hiBase = rawDisplay ? 6.0f : 2.44f;
+        for (float s : {-1.0f, 1.0f}) {
+            for (float h : {-1.0f, 1.0f}) {
+                const auto params = basicToneV5GainParams(ProcessingVersion::BasicV5, rawDisplay, h, s);
+                float prev = -1e9f;
+                for (int i = 0; i <= 3000; ++i) {
+                    const float base = -11.0f + (hiBase + 11.0f) * float(i) / 3000.0f;
+                    const float mapped = base + std::log2(basicToneV5GainFromBase(base, params));
+                    require(std::isfinite(mapped) && mapped >= prev - 1e-6f,
+                        "v5 base + log2(gain) must be monotonically increasing at extreme slider combinations");
+                    prev = mapped;
+                }
+            }
+        }
+    }
+
+    // 4. Raster highlights = -100 keeps pure white >= 226 (0..255 sRGB).
+    {
+        ImageData white(16, 16);
+        std::fill(white.pixels.begin(), white.pixels.end(), RGB(1.0f, 1.0f, 1.0f));
+        applyBasicToneV3(white, {-1.0f, 0.0f}, 0, 0, ProcessingVersion::BasicV5, false);
+        const float code255 = encodeSrgbWorkingTrc(white.pixels[0].r) * 255.0f;
+        require(code255 >= 226.0f && code255 <= 255.0f,
+            "v5 raster highlights -100 must keep pure white >= 226 (0..255)");
+    }
+
+    // 5. Field variance epsilon 1.0 vs 0.25 reduces slope on a step edge.
+    {
+        ImageData step(64, 64);
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                const float v = x < 32 ? 0.05f : 0.60f;
+                step.at(x, y) = RGB(v, v, v);
+            }
+        }
+        const auto fieldV4 = buildBasicToneV3Field(step, 0, 0, basicToneFieldVarianceEps(ProcessingVersion::FrontEndV4));
+        const auto fieldV5 = buildBasicToneV3Field(step, 0, 0, basicToneFieldVarianceEps(ProcessingVersion::BasicV5));
+        const float s4 = fieldV4.slope[32 * fieldV4.width + 32];
+        const float s5 = fieldV5.slope[32 * fieldV5.width + 32];
+        require(s4 > s5 + 0.05f,
+            "v5 basic field variance eps 1.0 must produce noticeably lower edge slope than v4 eps 0.25");
+    }
+
+    // 6. D3D11 shader source checks (no hardcoded 0.25 in basic field, v5 gain wired via uniforms).
+    require(kD3DPhotoShader.find("float4 basicToneV5A;") != std::string::npos &&
+            kD3DPhotoShader.find("float4 basicToneV5B;") != std::string::npos &&
+            kD3DPhotoShader.find("tcBasicToneV5Gain(tcLuminance(scene),si.x,si.y,") != std::string::npos,
+        "D3D11 photo shader must declare basicToneV5A/B and invoke tcBasicToneV5Gain");
+    require(kD3DBasicFieldShader.find("variance / (variance + bfWb.w)") != std::string::npos &&
+            kD3DBasicFieldShader.find("variance + 0.25") == std::string::npos,
+        "D3D11 basic field shader must parameterize variance eps via bfWb.w");
+}
+
 static void endpointsAndVibrance() {
     const RGB extended(-.1f, .4f, 1.2f);
     const auto identity = basicBlackWhiteV3(extended, {});
@@ -425,6 +552,7 @@ int main() {
         contrastResponse();
         contrastV5ResponseAndLightroomParity();
         contrastV5ColorAndLightroomPatches();
+        shadowsHighlightsV5ReferenceAndInvariants();
         endpointsAndVibrance();
         atmosphereSafety();
         std::cout << "Basic controls v3 identity, scene headroom, tonal order, detail and contrast passed\n";

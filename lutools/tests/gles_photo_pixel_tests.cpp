@@ -3260,6 +3260,78 @@ void testBasicV5ContrastGlesParity() {
     const double lmV4V5Diff = maxPixelDiff(lmGlesV4, lmGlesV5);
     checkPass(lmDiff <= 2e-4, "GLES BasicV5 local masks contrast matches CPU <= 2e-4 maxDiff=" + std::to_string(lmDiff));
     checkPass(lmV4V5Diff > 1e-3, "GLES BasicV5 local masks contrast differs from FrontEndV4 diff=" + std::to_string(lmV4V5Diff));
+
+    // BasicV5 shadows & highlights on GLES vs CPU: both raster (displayInput=true) and RAW
+    // (displayInput=false), GPU-built field + CPU-uploaded field + banded, plus v4 <-> v5 switch.
+    sony2fuji::ImageData shImg(32, 24);
+    for (int y = 0; y < 24; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const float v = (x < 16) ? (0.02f + 0.12f * float(x) / 15.0f)
+                                     : (0.45f + 0.50f * float(y) / 23.0f);
+            shImg.at(x, y) = {v, v * 0.92f, v * 0.84f};
+        }
+    }
+    auto makeShParams = [&](sony2fuji::ProcessingVersion pv, bool displayIn, bool gpuField) {
+        sony2fuji::RenderParams p;
+        p.processingVersion = pv;
+        p.basicV3 = true;
+        p.basicTone = {-0.75f, 0.80f};
+        p.displayInput = displayIn;
+        p.computeBasicToneFieldOnGpu = gpuField;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.intent = sony2fuji::RenderIntent::Final;
+        if (!gpuField) {
+            p.basicToneField = std::make_shared<sony2fuji::BasicToneV3Field>(
+                sony2fuji::buildBasicToneV3Field(shImg, 0, 0, sony2fuji::basicToneFieldVarianceEps(pv)));
+        }
+        return p;
+    };
+    auto cpuShRef = [&](sony2fuji::ProcessingVersion pv, bool displayIn) {
+        sony2fuji::ImageData out = shImg;
+        sony2fuji::applyBasicToneV3(out, {-0.75f, 0.80f}, 0, 0, pv, !displayIn);
+        for (auto& px : out.pixels) {
+            if (displayIn) {
+                px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                      sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                      sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+            } else {
+                const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+            }
+        }
+        return out;
+    };
+    for (bool displayIn : {true, false}) {
+        const auto cpuV4 = cpuShRef(sony2fuji::ProcessingVersion::FrontEndV4, displayIn);
+        const auto cpuV5 = cpuShRef(sony2fuji::ProcessingVersion::BasicV5, displayIn);
+        const uint64_t rev = displayIn ? 101u : 102u;
+        // Repeated v4 <-> v5 switching on the same renderer with GPU-built field cache.
+        for (int step = 0; step < 4; ++step) {
+            const auto pv = (step % 2 == 0) ? sony2fuji::ProcessingVersion::FrontEndV4 : sony2fuji::ProcessingVersion::BasicV5;
+            sony2fuji::ImageData glesOut;
+            const auto p = makeShParams(pv, displayIn, true);
+            const bool ok = renderer.render(shImg, sony2fuji::ColorSpace::sRGB, p, 32, 24, rev, glesOut);
+            const double diff = maxPixelDiff(glesOut, pv == sony2fuji::ProcessingVersion::BasicV5 ? cpuV5 : cpuV4);
+            checkPass(ok && diff <= 2e-3,
+                std::string("GLES BasicV5 shadows/highlights GPU-field ") + (displayIn ? "raster" : "raw") +
+                " step=" + std::to_string(step) + " maxDiff=" + std::to_string(diff));
+        }
+        // CPU-uploaded field + banded path (via small band override via spotHeal/non-resident fallback).
+        {
+            sony2fuji::ImageData glesOut;
+            auto p = makeShParams(sony2fuji::ProcessingVersion::BasicV5, displayIn, false);
+            const bool ok = renderer.render(shImg, sony2fuji::ColorSpace::sRGB, p, 32, 24, 0u, glesOut);
+            const double diff = maxPixelDiff(glesOut, cpuV5);
+            checkPass(ok && diff <= 2e-4,
+                std::string("GLES BasicV5 shadows/highlights CPU-field ") + (displayIn ? "raster" : "raw") +
+                " maxDiff=" + std::to_string(diff));
+        }
+        const double v4v5Diff = maxPixelDiff(cpuV4, cpuV5);
+        checkPass(v4v5Diff > 1e-2,
+            std::string("GLES BasicV5 shadows/highlights differs from FrontEndV4 ") +
+            (displayIn ? "raster" : "raw") + " diff=" + std::to_string(v4v5Diff));
+    }
 }
 
 }

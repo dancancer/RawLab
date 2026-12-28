@@ -141,6 +141,52 @@ void verifyCachedMatchesUncached(const std::string& rawPath, GpuMode gpuMode, bo
     }
 }
 
+void verifyV4V5FieldSwitchIsolation(const std::string& rawPath, GpuMode gpuMode) {
+    Pipeline pipe;
+    pipe.setGpuConfig(gpuMode);
+    auto params = makeParams(rawPath, 0.2f, 1.0f);
+    params.highlights = -0.7f;
+    params.shadows = 0.8f;
+
+    auto renderFresh = [&](ProcessingVersion pv) {
+        Pipeline fresh;
+        fresh.setGpuConfig(gpuMode);
+        require(fresh.setProcessingVersion(pv) == RenderStatus::Ok, "fresh setProcessingVersion");
+        OwnedPixelBuffer buf;
+        require(fresh.process(params, &buf) == RenderStatus::Ok, "fresh render");
+        return buf;
+    };
+    const auto refV4 = renderFresh(ProcessingVersion::FrontEndV4);
+    const auto refV5 = renderFresh(ProcessingVersion::BasicV5);
+    auto maxBufDiff = [](const OwnedPixelBuffer& a, const OwnedPixelBuffer& b) {
+        require(a.sizeBytes == b.sizeBytes && a.data && b.data, "matching sizes");
+        const auto* pa = static_cast<const uint8_t*>(a.data);
+        const auto* pb = static_cast<const uint8_t*>(b.data);
+        int md = 0;
+        for (size_t i = 0; i < a.sizeBytes; ++i) md = std::max(md, std::abs(int(pa[i]) - int(pb[i])));
+        return md;
+    };
+    require(maxBufDiff(refV4, refV5) >= 4, "v4 and v5 shadows/highlights outputs must differ on RAW");
+
+    const ProcessingVersion seq[4] = {
+        ProcessingVersion::FrontEndV4, ProcessingVersion::BasicV5,
+        ProcessingVersion::FrontEndV4, ProcessingVersion::BasicV5
+    };
+    uint64_t prevBuilds = 0;
+    for (int step = 0; step < 4; ++step) {
+        require(pipe.setProcessingVersion(seq[step]) == RenderStatus::Ok, "switch setProcessingVersion");
+        OwnedPixelBuffer out;
+        require(pipe.process(params, &out) == RenderStatus::Ok, "switched render");
+        const auto& ref = (seq[step] == ProcessingVersion::BasicV5) ? refV5 : refV4;
+        const int diff = maxBufDiff(out, ref);
+        require(diff <= 1, "v4<->v5 switch must not cross-contaminate basic field cache (diff=" +
+            std::to_string(diff) + ")");
+        const uint64_t builds = pipe.basicToneFieldBuildCount();
+        require(builds == prevBuilds + 1, "switching between v4 and v5 must rebuild basic field");
+        prevBuilds = builds;
+    }
+}
+
 }
 
 int main() {
@@ -150,7 +196,9 @@ int main() {
         verifyCachedMatchesUncached(rawPath, GpuMode::Off, true);
         verifyCachedMatchesUncached(rawPath, GpuMode::Auto, false);
         verifyCachedMatchesUncached(rawPath, GpuMode::Auto, true);
-        std::cout << "PASS: BasicToneV3Field cache decouples scalar exposure across CPU/Auto and viewport/preview\n";
+        verifyV4V5FieldSwitchIsolation(rawPath, GpuMode::Off);
+        verifyV4V5FieldSwitchIsolation(rawPath, GpuMode::Auto);
+        std::cout << "PASS: BasicToneV3Field cache decouples scalar exposure and isolates v4/v5 across CPU/Auto\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
