@@ -12,6 +12,8 @@ Two different jobs. Do not mix them:
 - **Correction** (the default, and all you do unless a style was asked for): the photo should look the way the place looked. A viewer should not notice it was edited.
 - **Style** (only on request): correct first, then read [references/03-genre-grading-playbooks.md](references/03-genre-grading-playbooks.md) and [references/04-looks-and-master-recipes.md](references/04-looks-and-master-recipes.md).
 
+**Whose taste.** If `~/.config/rawlab/photo-taste.md` exists (or the file named by `RAWLAB_PHOTO_TASTE`), read it before the first photo. It holds what this photographer keeps asking for. It decides between good versions and wins over the defaults here; it does not excuse a color cast or lost detail. Add a line only after the same remark on several photos, and tell the photographer what you added. Never put a personal preference into this guide.
+
 ## The loop
 
 `T="python3 <skill>/scripts/photo_tune.py"`, one work directory per photo. Every command returns `look_at`: **open that image before you decide anything.** Needs Pillow; `--cli` or `RAWLAB_CLI` points to `sony2fuji`.
@@ -21,7 +23,8 @@ Two different jobs. Do not mix them:
 3. **Brightness.** `$T sheet --work W exposure 0 0.4 0.8 1.2 1.6 2.0`, pick a cell, **save it** with `$T set --work W exposure=0.8`. A sheet only shows options; nothing is kept until `set`. See "How bright".
 4. **White balance.** `$T neutral --work W --white 0.44,0.75,0.48,0.78 --white 0.52,0.74,0.56,0.79` with a tight box around each white thing: left, top, right, bottom as fractions of the image (0 to 1), one box per flag. Pick a cell, save it with `set`. See "What color".
 5. **Tone, then compare.** `$T set --work W highlights=-15 shadows=20 blacks=-12` keeps earlier values and shows before and after. Correct exposure and color again here if they look off next to the original. Two or three rounds are normal; stop when the next change would be a matter of taste.
-6. **Check** with the list below, then `$T finish --work W --verdict tuned --why "..."` writes `recipe.json`.
+6. **Level.** If the horizon or the uprights lean, `$T level --work W --line 0.05,0.62,0.9,0.61` measures it. See "Level".
+7. **Check** with the list below, then `$T finish --work W --verdict tuned --why "..."` writes `recipe.json`.
 
 Sheets also take combinations: `$T sheet --work W mix "exposure=1.2,shadows=40" "exposure=1.6,shadows=20"`.
 
@@ -29,7 +32,7 @@ Sheets also take combinations: `$T sheet --work W mix "exposure=1.2,shadows=40" 
 
 Every later choice follows from these five answers. Write them down in one or two lines.
 
-1. **Main light**: what lights the subject? Sun, sky (shade, overcast), low sun, twilight, lamps, stage, several at once.
+1. **Main light**: what lights the subject? Sun, sky (shade, overcast), low sun, twilight, lamps, stage, several at once. If only peaks, roofs or treetops are in the sun and the ground lies in shadow, the sun is low, however blue the sky is. If you hesitate between two answers, choose the one that needs the smaller change.
 2. **Hard or soft**: sharp shadows or none. Hard light brings its own contrast; soft light and haze need some help.
 3. **Subject and surfaces**: what matters, and what is it made of? Skin, snow, leaves, stone, metal.
 4. **What is truly white, gray and black** in the main light? If nothing is, say so.
@@ -56,11 +59,15 @@ Then shift the whole ruler for the light, because eyes do not adapt fully when i
 
 - Pick one or two surfaces in the **main light** and let the program read them: `$T sheet --work W exposure 0 0.4 0.8 1.2 1.6 2.0 --read 0.44,0.75,0.48,0.78`. Each cell then lists the value of that surface. Take the cells where the ruler is right, and among them decide by eye. If a "white" reads darker than stone or grass in the same light, the box is misplaced: look again, do not brighten for it. No known surface should end up above its value.
 - **Ask what the brightest matte surface is.** Lamps, sun glints and the sun itself do not count. If it is snow or a white wall and reads 150, the frame is underexposed, even if it already looks better than the camera's. If the brightest thing is a leaf, nothing needs to be near white.
+- **A dim place must stay dimmer than a sunny one.** Below about 10 in `scene_ev100` (rooms, churches, dusk, a covered street) the meter has often lifted the frame to daylight level already. Count on a middle tone (`median`) of at most about 130 and `p95` of about 210. If the camera is there already, add nothing or almost nothing: dark surroundings around a lit subject are the scene, not a fault. Dawn sky is not white either; when half of the frame moves above 215, go back.
+- **Something should be bright where the sun shines.** If `p99` stays below about 135 although sun touches a peak, a wall or a cloud, lift until that spot glows, also at dawn.
+- **Highlights pay for exposure.** Whatever you add lifts sunlit stone, white shirts and clouds too, and they lose their texture first. After every lift look at the brightest textured surface at full size. If `p99` went above about 232, or above the camera's value when that was higher, lower `highlights` (-15 to -45) until the texture is back.
+- **A face outranks everything else.** With a person as the subject, set exposure for the skin, even if floor or walls come out a little above their value.
 - Bright enough and still dull? Then it lacks contrast or color, not exposure. See "Depth and color".
 - One part right and another too dark: that is contrast between lights, not exposure. Set exposure for the subject, then `highlights` down and `shadows` up, moderately.
 - A large white surface next to a dark scene: expose for the scene and hold the white with `highlights`.
 - A silhouette, fog, a spotlight on black: judge the lit or glowing part, leave the rest dark or pale.
-- **Darkening needs a reason:** a surface above its ruler value, or a night that the meter lifted to dusk. A dim mood alone is not one; the camera's version of low sun and backlight is usually dark enough.
+- **Darkening needs a reason:** a surface above its ruler value, or a night that the meter lifted to dusk. A night with a black sky needs none. A dim mood alone is not a reason; the camera's version of low sun and backlight is usually dark enough.
 - When two cells both look right, take the darker one for dim light and the brighter one for sunshine.
 
 Sheets start at `0 0.4 0.8 1.2 1.6 2.0`. Extend them when the frame is far off (up to +3), and use steps of 0.2 around 0, including negative values, when it is dim or already bright.
@@ -75,13 +82,17 @@ White balance removes the color of the light, **as far as the viewer's eyes woul
 | Light | Eyes adapt | Set `temp` |
 | :--- | :--- | :--- |
 | sun, overcast | fully | neutral, or slightly warm for sunshine |
-| shade as the main light | nearly | close to neutral, a little cool is honest |
+| shade as the main light | nearly | close to neutral. On a sunny day lean to the warm side: stone gray, not blue |
 | lit room, candlelight, restaurant | mostly | between lamp and daylight, near the lamp: whites stay a little creamy, skin looks alive |
 | sunset, sunrise, twilight, blue hour | little | from the camera's value **toward daylight, and stop where warm and cool are both clearly there** |
-| city night, mixed lamps | to neither | choose for the subject; sky should be black or deep blue, not brown or purple |
+| city night, mixed lamps | to neither | the camera's value or somewhat warmer. Lamps are golden: when they turn white and the streets blue, `temp` is too low. Sky black or deep blue, not brown or purple |
 | stage, neon | none | leave it |
 
 **The camera's auto white balance** (`as_shot`) is only a guess from the colors in the frame. It usually gets sun right, removes the mood of dawn, dusk and lamps by half or more, and is misled by frames full of one color: leaves, sea, wood, a red wall. At dawn or dusk it can miss on either side. Well above daylight, it canceled the blue: go down, and the sky turns blue while the last light turns pink. Well below, it canceled the gold or followed the lamps: go up, often only a third of the way. Compare three or four steps between `as_shot` and 5500. When the whole frame has become one color, blue or yellow, you went too far. With people or buildings in the frame, stop earlier.
+
+**Daylight has limits.** Light from a high sun is about 5000 to 5600 K, from clouds 6000 to 6500, from blue sky in the shade higher still. An `as_shot` below about 4700 outdoors in the daytime is therefore not the light: yellow leaves, dry grass, wood or brick fooled the camera, and it answered with blue. (Below about 8 in `scene_ev100` the place is lit by lamps or dusk, and this does not apply.) Compare 4700, 5100 and 5500 and take the one where stone and asphalt are gray and sunny spots feel warm. **Under trees** the light really is a little green, because leaves filter and reflect it. The camera answers with magenta, seen as purple bark, stone and shadows. Lower `tint` until the purple is gone, and accept neutral things that keep a trace of green.
+
+**`tint` at sunset and at night.** Nothing is neutral then, but sun, sky, fire and filament lamps all lie on one line of natural colors. `$T glow --work W` reads the brightest part and computes how far it is off that line, toward green or magenta; add `--lamps` at night and `--box` when the glow is only in one place. It answers `usable: false` when the bright part is blue sky or haze, then keep the camera's `tint`. Look at the result: clouds and stone in that light are gold, orange or pink, never yellow-green; clouds in shade are gray, blue or violet, never teal; a night sky is black or deep blue, not purple. Blue haze in a valley is not a cast.
 
 Finding the error:
 
@@ -99,11 +110,25 @@ Raising exposure and lifting shadows flatten a picture. A corrected photo needs 
 - **Anchor black.** Something should be black, or nearly: a gap, a dark coat, the far side of a trunk. If the darkest part is gray and there is no fog, use `blacks` down, then `contrast`. If real black is already there (`p5` under about 8), leave `blacks` at 0 and add little contrast, or the dark half of the picture closes up. Each lift of `shadows` needs some of both.
 - **Match contrast to the light.** Sunshine has crisp shadows; if they look milky, add `contrast` and `whites`. Overcast light is soft, so add a little and stop before it looks like sun. Portraits need less than landscapes.
 - **Shadows show the light.** Lift them until the subject reads, not until they disappear. After a large exposure lift they rarely need more than 20 to 25.
-- **Haze** is a layer of bright air: contrast and color fall with distance. `dehaze` 30 to 50 with some `contrast` and little `shadows` removes most of it. Keep far things lighter and paler than near ones, or the depth is gone. Dehaze also strengthens the blue or cyan that is left in the distance, so check `temp` again after it. Fog that is the subject stays.
+- **Haze** is a layer of bright air: contrast and color fall with distance. `dehaze` 30 to 50 with some `contrast` and little `shadows` removes most of it. Keep far things lighter and paler than near ones, or the depth is gone. Dehaze also strengthens the blue or cyan that is left in the distance, so check `temp` again after it. Haze lit by a low sun is part of the hour: at most 10 to 20. Fog that is the subject stays.
 - **Color grows by itself** when exposure, contrast or dehaze go up. Look again before adding `vibrance`. Colors that are already rich get none; gray light gets 5 to 15; skin in the frame, stay below 10. Sky and grass that catch the eye before the subject are too strong.
 - **Low sun and twilight live on color contrast**: warm light against cool sky and shade. Set `temp` as described above, keep the frame dim, keep `shadows` low so trees and buildings stay as shapes, then, unless large parts are black already, give more depth than usual (`contrast` 15 to 25, `blacks` -15 to -20). Add `vibrance` only where the picture is still gray. White walls and skin should lean blue or gold, not look painted.
 
-**Noise.** Colored specks carry no detail, brightness grain does. So remove color noise and leave the grain: `denoise.chroma_mode=1 denoise.wavelet.enabled=true denoise.wavelet.luma=0 denoise.wavelet.chroma=30` when specks show at full size, usually from ISO 3200 or in shadows that were lifted a lot. Brightness denoise costs texture quickly (`luma` 8 already softens roof tiles); leave it at 0 unless the user asks for a smoother picture. AI denoise is better than both but only exists inside the RawLab app; name the photos that would gain from it.
+**Lens.** `start` looks up the lens and corrects distortion and color fringes for the whole session. `lens: matched` means it worked; `no_lens` or `missing_focal_length` means an old or manual lens, then nothing changes. Use `start --no-lens` only when the distortion is wanted, as with a fisheye. RawLab's own X3F rendering has no lens correction.
+
+**Capture sharpening** is on by default and restores what the optics softened. Leave it on; it is not a look. For a very grainy frame switch it off (`capture_sharpening.enabled=false`), because it sharpens grain as well.
+
+**Noise.** Colored specks carry no detail, brightness grain does. So remove color noise and leave the grain: `denoise.chroma_mode=1 denoise.wavelet.enabled=true denoise.wavelet.luma=0 denoise.wavelet.chroma=30` when specks show at full size. **Lifting is the same as shooting at a higher ISO:** multiply the ISO by two for every stop you add, so ISO 1600 with `exposure` +1 counts as 3200. From about 2500 on, or when deep shadows were opened a lot, switch it on; small and old sensors need it earlier. Brightness denoise costs texture quickly (`luma` 8 already softens roof tiles); leave it at 0 unless the user asks for a smoother picture. AI denoise is better than both but only exists inside the RawLab app; name the photos that would gain from it.
+
+## Level
+
+A slight unintended tilt disturbs more than it seems, most of all with sea, skylines and buildings. Do it last, because boxes and lines refer to the picture as taken.
+
+- Mark long, clean lines that are level or upright **in reality**, and end them where the edge ends: the sea horizon, the far shore, window frames, corners of buildings, masts. `$T level --work W --line x0,y0,x1,y1`, one flag per line. The program finds the exact slope near your line and tells you when it cannot.
+- Not level in reality: hills, roads, near shores, piers, pool edges, roofs and rows of windows seen at an angle.
+- A camera pointed up or down makes uprights lean toward or away from the middle. That is perspective, not tilt. Mark uprights on both sides of the middle and the program separates the two; a single upright only counts near the middle.
+- Two lines that agree are proof; one short or faint line is not, and the program says so. A pier or shore running away from the camera looks like a horizon and is not: when level lines disagree, look for a second clean part of the true horizon. If you cannot find proof, leave the picture as it is and tell the photographer that it may lean.
+- Set it when B clearly looks calmer: `$T set --work W straighten=-1.2`. Positive turns clockwise. Leave tilts below 0.25 degrees, and strong ones that were meant. The picture is enlarged a little to fill the frame, so check that no foot, head or tower at the edge is cut off.
 
 ## What fools camera and editor
 
@@ -175,8 +200,9 @@ Look at the before and after once more and answer each with yes:
 - Is there still detail in the snow, clouds, faces and white clothes that matter?
 - Are blacks black, without a gray or milky veil, and without crushed subjects?
 - Can you still tell the hour and the weather? Does sunshine feel sunny, twilight cool, lamplight warm?
+- Do the horizon and the walls stand straight?
 - Is there no halo along hills and roofs, no banding in the sky, no neon grass or water?
-- Is it better than the camera's version? **If not clearly, finish with `--verdict keep`.** Blurred, accidental or already good frames get `keep`. If you cannot tell, use `unsure` and say why.
+- Is it better than the camera's version? **If not clearly, finish with `--verdict keep`.** Blurred, accidental or already good frames get `keep`. If you cannot tell, use `unsure` and say why. When another model or a person helps to judge, ask blind: show both without saying which one was edited, once in each order. Told which is the edit, a judge prefers it every time.
 
 Typical size of a correction: exposure and white balance, plus two to four tone sliders at 10 to 35. More sliders than that usually means the exposure or the white balance is still wrong.
 

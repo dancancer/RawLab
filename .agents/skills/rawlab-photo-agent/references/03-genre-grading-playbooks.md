@@ -49,7 +49,7 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
   - `calibration`: `blue_hue -18..-32`, `blue_saturation +10..+24`, `green_hue +10..+25`.
   - `color_grading`: `shadows` (`hue:195..215, sat:10..18, lum:-4`), `highlights` (`hue:28..48` tungsten or `320..340` magenta neon, `sat:8..14`), `balance: -15`.
   - `halation`: `{amount: 18..36, threshold: 66..76, radius: 38..55, hue: -12..0}` (iconic CineStill red halation around streetlights!).
-  - `denoise`: `chroma_mode: 1..2`, `wavelet: {enabled: true, luma: 15..30, chroma: 50..65, coarse: 45, preset: "detail"}`.
+  - `denoise`: color noise only, `chroma_mode: 1`, `wavelet: {enabled: true, luma: 0, chroma: 30..50}`. Brightness grain stays unless the user asks for a smoother picture.
 
 ## Playbook 6: Minimalist Monochrome Zen (黑白禅意 · 银盐影调)
 - **Base Look**: `fuji:ACROS`, `RawLab_look_trix_400_sRGB_v1`, `RawLab_look_tmax_400_sRGB_v1`, or `bw.enabled: true`.

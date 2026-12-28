@@ -8,6 +8,7 @@ Only the camera original is read; nothing is written to RawLab's own data.
 from __future__ import annotations
 
 import argparse
+import array
 import json
 import math
 import os
@@ -24,13 +25,14 @@ from agent_serializers import to_edit_json  # noqa: E402
 from agent_spec_norm import normalize_spec  # noqa: E402
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFilter
 except ImportError:
     Image = ImageDraw = None
 
 PARALLEL = 3        # one render already uses several cores
 WORK_EDGE = 1024
-KEYS = {"exposure": "exposure_ev", "temp": "temperature_kelvin", "blacks": "black_point", "whites": "white_point"}
+KEYS = {"exposure": "exposure_ev", "temp": "temperature_kelvin", "blacks": "black_point", "whites": "white_point",
+        "straighten": "geometry.straighten_degrees"}
 
 
 def _linear(v: float) -> float:
@@ -38,6 +40,21 @@ def _linear(v: float) -> float:
 
 
 LINEAR = [_linear(i / 255) for i in range(256)]
+
+
+def pixels(im: Image.Image) -> list:
+    return list((getattr(im, "get_flattened_data", None) or im.getdata)())   # Pillow before 12.1 only has getdata
+
+
+def discover_lens_database(cli: str) -> str | None:
+    """RawLab's lens profiles: RAWLAB_LENS_DATABASE, else next to the CLI, in this repository or in an installed app."""
+    env = os.environ.get("RAWLAB_LENS_DATABASE")
+    places = [Path(env).expanduser()] if env else []
+    for start in (Path(cli).resolve(), Path(__file__).resolve()):
+        for up in start.parents:
+            places += [up / "third_party/lensfun/version_1", up / "lutools/third_party/lensfun/version_1", up / "Resources/Lensfun"]
+    places += sorted(Path("/Applications").glob("RawLab*.app/Contents/Resources/Lensfun"))
+    return next((str(d) for d in places if d.is_dir() and any(d.glob("*.xml"))), None)
 
 
 class Session:
@@ -64,13 +81,17 @@ class Session:
         if self.data["exposure_mode"] == "preview_display" and doc["input"]["type"] == "raw":
             doc["schema_version"] = 29
             doc["edits"]["exposure"]["mode"] = "preview_display"
+        if self.data.get("lens_database"):
+            doc["edits"].setdefault("lens_correction", {}).update({"distortion": True, "tca": True})
         return doc
 
     def render(self, spec: dict, edge: int = WORK_EDGE) -> Image.Image:
         with tempfile.TemporaryDirectory(prefix="rawlab-tune-") as tmp:
             recipe, out = os.path.join(tmp, "r.json"), os.path.join(tmp, "p.png")
             Path(recipe).write_text(json.dumps(self.recipe(spec)), "utf-8")
-            run_cli_json(self.cli, ["--recipe", recipe, "--preview", out, "--long-edge", str(edge), "--json"])
+            lens = ["--lens-database", self.data["lens_database"]] if self.data.get("lens_database") else []
+            done = run_cli_json(self.cli, ["--recipe", recipe, "--preview", out, "--long-edge", str(edge), *lens, "--json"])
+            self.lens = (done.get("result") or {}).get("lens_correction") or {}
             with Image.open(out) as im:
                 return im.convert("RGB")
 
@@ -83,7 +104,7 @@ def stats(im: Image.Image) -> dict:
     """The few numbers worth reading next to the picture."""
     small = im.copy()
     small.thumbnail((400, 400))
-    px = list(small.get_flattened_data())
+    px = pixels(small)
     lum = sorted(0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in px)
     n = len(lum)
     at = lambda q: round(lum[min(n - 1, int(q * n))])
@@ -147,7 +168,7 @@ def patch(im: Image.Image, box: tuple[float, ...], kind: str) -> tuple[float, fl
     w, h = im.size
     x0, y0, x1, y1 = box
     crop = im.crop((int(x0 * w), int(y0 * h), max(int(x1 * w), int(x0 * w) + 2), max(int(y1 * h), int(y0 * h) + 2)))
-    px = sorted((p for p in crop.get_flattened_data() if 12 < max(p) < 236), key=sum)
+    px = sorted((p for p in pixels(crop) if 12 < max(p) < 236), key=sum)
     if len(px) < 4:
         raise AgentError("bad_patch", f"Box {box} is nearly white or black in camera, so its color cannot be trusted; choose another neutral.")
     n = len(px)
@@ -201,8 +222,9 @@ def cmd_start(a) -> dict:
     else:
         wb = info.get("as_shot_white_balance")
     wb = wb or {}
-    s.data["as_shot"] = {"temp": wb.get("temperature_kelvin") or 5500, "tint": wb.get("tint") or 0}
-    s.data["as_shot_known"] = bool(wb.get("temperature_kelvin"))
+    x3f = s.data["input"].lower().endswith(".x3f")   # RawLab's own X3F rendering counts from 6500 / 0, whatever the light was
+    s.data["as_shot"] = {"temp": wb.get("temperature_kelvin") or (6500 if x3f else 5500), "tint": wb.get("tint") or 0}
+    s.data["as_shot_known"] = x3f or bool(wb.get("temperature_kelvin"))
     cap_i = info.get("capture") or {}
     ev100 = None
     if cap_i.get("aperture") and cap_i.get("shutter_seconds") and cap_i.get("iso"):
@@ -210,11 +232,20 @@ def cmd_start(a) -> dict:
     s.data["scene_ev100"] = ev100
     s.data["camera"] = " ".join(v for v in ((info.get("camera") or {}).get(k) for k in ("make", "model")) if v) or None
     s.dir.mkdir(parents=True, exist_ok=True)
-    im = s.render({})
+    # distortion and color fringes come from the lens, not from taste: correct them before anything is judged or boxed
+    s.data["lens_database"] = None if x3f or a.no_lens else discover_lens_database(s.cli)
+    try:
+        im = s.render({})
+    except AgentError:
+        if not s.data["lens_database"]:
+            raise
+        s.data["lens_database"] = None   # this input cannot take lens correction
+        im = s.render({})
+    lens = s.lens.get("state", "off")
     im.save(s.dir / "start.jpg", quality=92)
     s.save()
     return {"look_at": str(s.dir / "start.jpg"), "as_shot": s.data["as_shot"], "as_shot_known": s.data["as_shot_known"], "scene_ev100": ev100,
-            "camera": s.data["camera"], "taken_at": taken_at(s.data["input"]), "capture": cap_i, "size": im.size, "stats": stats(im)}
+            "camera": s.data["camera"], "lens": lens, "taken_at": taken_at(s.data["input"]), "capture": cap_i, "size": im.size, "stats": stats(im)}
 
 
 def lightness(im: Image.Image, box: tuple[float, float, float, float]) -> int:
@@ -283,6 +314,155 @@ def cmd_neutral(a) -> dict:
     s.save()
     return {"look_at": str(out), **options, "residual_cast": [round(v, 3) for v in c],
             "patches_disagree": round(spread, 3) if len(boxes) > 1 else None}
+
+
+def natural_green(red_blue: float) -> float:
+    """Where sun, sky, fire and filament light lie: ln(G / sqrt(RB)) for a given ln(R / B), in linear sRGB (Kim et al. fit of the Planckian locus)."""
+    line = []
+    for mired in range(40, 330, 4):
+        t = 1e6 / mired
+        x = (-3.0258469e9 / t**3 + 2.1070379e6 / t**2 + 222.6347 / t + 0.24039 if t > 4000 else -0.2661239e9 / t**3 - 0.234358e6 / t**2 + 877.6956 / t + 0.17991)
+        a = (3.081758, -5.8733867, 3.75112997, -0.37001483) if t > 4000 else (-0.9549476, -1.37418593, 2.09137015, -0.16748867)
+        y = a[0] * x**3 + a[1] * x**2 + a[2] * x + a[3]
+        big_x, big_z = x / y, (1 - x - y) / y
+        r, g, b = 3.2406 * big_x - 1.5372 - 0.4986 * big_z, -0.9689 * big_x + 1.8758 + 0.0415 * big_z, 0.0557 * big_x - 0.2040 + 1.0570 * big_z
+        if min(r, g, b) > 0:
+            line.append((math.log(r / b), math.log(g / math.sqrt(r * b))))
+    zero = min(line, key=lambda p: abs(p[0]))[1]
+    red_blue = max(line[0][0], min(line[-1][0], red_blue))
+    for (a, u), (b, v) in zip(line, line[1:]):
+        if a <= red_blue <= b:
+            return u + (v - u) * (red_blue - a) / (b - a) - zero
+    return 0.0
+
+
+def cmd_glow(a) -> dict:
+    """Tint at sunset or at night, where nothing is neutral: clouds lit by a low sun, or walls lit by lamps, must lie on the line of natural light."""
+    s = Session(a.work, a.cli)
+    box = parse_box(a.box) if a.box else (0.0, 0.0, 1.0, 1.0)
+    t0, g0 = s.data["as_shot"]["temp"], s.data["as_shot"]["tint"]
+    temp = t0 if a.lamps else 5500
+
+    def read(im):
+        w, h = im.size
+        part = im.crop((int(box[0] * w), int(box[1] * h), math.ceil(box[2] * w), math.ceil(box[3] * h)))
+        part.thumbnail((300, 300))
+        px = sorted((p for p in pixels(part) if max(p) < 240 and min(p) > 6), key=lambda p: 0.21 * p[0] + 0.72 * p[1] + 0.07 * p[2])
+        if len(px) < 200:
+            raise AgentError("no_glow", "Too few usable bright pixels; keep the camera's tint.")
+        rows = []
+        for p in px[int(0.8 * len(px)):int(0.985 * len(px))]:
+            r, g, b = (LINEAR[c] for c in p)
+            rows.append((math.log(g / math.sqrt(r * b)) - natural_green(math.log(r / b)), math.log(r / b)))
+        return sorted(rows)[len(rows) // 2][0], sorted(v for _, v in rows)[len(rows) // 2]
+
+    low, mid, high = (read(im) for im in s.render_many([{"temperature_kelvin": temp, "tint": g0 + d} for d in (-14, 0, 14)], 400))
+    slope = (high[0] - low[0]) / 28
+    if mid[1] < 0.1 or slope > -1e-4:
+        return {"tint": g0, "warm": round(mid[1], 2), "usable": False, "next": "the bright part is not lit warm (blue sky, haze, snow in shade): keep the camera's tint, or box the glow"}
+    full, limit = -mid[0] / slope, 8 if a.lamps else 12
+    sure = min(1, mid[1] / 0.6)   # a faint glow is mixed with skylight and proves less
+    half = max(-limit, min(limit, full / 2 * sure))   # clouds and stone have some color of their own
+    return {"tint": round(g0 + half, 1), "change": round(half, 1), "full_change": round(full, 1), "warm": round(mid[1], 2), "usable": True, "next": f"compare tint {g0:g} and {g0 + half:.1f}"}
+
+
+def line_angle(im: Image.Image, line: tuple[float, float, float, float]) -> tuple[float, float]:
+    """Exact slope in degrees of a roughly marked, nearly horizontal edge (down to the right is positive), and how clear it is.
+
+    Turns a band around the edge in small steps. When the edge lies level, the average of each row changes most abruptly.
+    """
+    w, h = im.size
+    x0, y0, x1, y1 = line[0] * w, line[1] * h, line[2] * w, line[3] * h
+    rough = math.degrees(math.atan2(y1 - y0, x1 - x0))
+    length = math.hypot(x1 - x0, y1 - y0)
+    pad = round(max(8, min(0.022 * h, 0.1 * length)))
+    reach = min(4.0, max(1.5, math.degrees(math.atan2(0.006 * h, length))))   # a short line is marked less exactly
+    cx, cy, half = (x0 + x1) / 2, (y0 + y1) / 2, math.ceil(length / 2 * math.sin(math.radians(abs(rough) + reach))) + pad + 4
+    left, top = max(0, int(cx - length / 2) - 4), max(0, int(cy - half))
+    band = im.crop((left, top, min(w, int(cx + length / 2) + 4), min(h, int(cy + half)))).convert("L")
+    band = band.filter(ImageFilter.GaussianBlur(1.6)).convert("F")   # turning softens the picture a little; without this, "not turned" always wins
+    cx, cy = cx - left, cy - top
+    scores = []
+    for k in range(-round(reach / 0.05), round(reach / 0.05) + 1):
+        angle = rough + k * 0.05
+        turned = band.rotate(angle, Image.BILINEAR, center=(cx, cy))
+        cut = 0.47 * length * math.cos(math.radians(angle))
+        rows = array.array("f", turned.crop((int(cx - cut), int(cy - pad), int(cx + cut), int(cy + pad))).resize((1, 2 * pad), Image.BOX).tobytes())
+        scores.append((sum((b - a) ** 2 for a, b in zip(rows, rows[1:])), angle))
+    best, angle = max(scores)
+    clear = best / max(1e-6, sorted(s for s, _ in scores)[len(scores) // 2])
+    return angle, 0.0 if abs(angle - rough) > reach - 0.06 else clear
+
+
+def cmd_level(a) -> dict:
+    """The agent marks lines that are level or upright in reality, the program measures them and shows the result.
+
+    A camera pointed up or down makes uprights lean toward or away from the middle, more the farther out they stand.
+    That is perspective, not tilt. With several uprights the lean is fitted over the width and read at the middle.
+    """
+    s = Session(a.work, a.cli)
+    edits = {k: v for k, v in s.data["edits"].items() if k != "geometry"}
+    im = s.render(edits, 3000)
+    flat = im.transpose(Image.TRANSPOSE)
+    level, upright, report, strong = [], [], [], False
+    for raw in a.line:
+        try:
+            x0, y0, x1, y1 = (float(v) for v in raw.split(","))
+        except ValueError:
+            raise AgentError("bad_line", "Give --line x0,y0,x1,y1: the two ends of the line as fractions of the image.") from None
+        if math.hypot((x1 - x0) * im.width, (y1 - y0) * im.height) < 60:
+            raise AgentError("bad_line", f"'{raw}' is too short to measure. Mark a longer line.")
+        stands = abs(y1 - y0) * im.height > abs(x1 - x0) * im.width
+        picture, line = (flat, (y0, x0, y1, x1)) if stands else (im, (x0, y0, x1, y1))
+        if line[0] > line[2]:
+            line = line[2:] + line[:2]
+        slope, clear = line_angle(picture, line)
+        good, why = clear >= 1.25, "" if clear >= 1.25 else "no clear edge here"
+        edge = 0.006 + min(0.022, 0.1 * (line[2] - line[0]) * picture.width / picture.height)
+        if min(line[1], line[3]) < edge or max(line[1], line[3]) > 1 - edge:   # the border of the picture itself would be measured
+            good, why = False, "too close to the border of the picture"
+        if good and not stands and line[2] - line[0] > 0.3:   # one straight edge has the same slope in both halves
+            xm, ym = (line[0] + line[2]) / 2, (line[1] + line[3]) / 2
+            halves = [line_angle(picture, part)[0] for part in ((*line[:2], xm, ym), (xm, ym, *line[2:]))]
+            if max(abs(v - slope) for v in halves) > 0.5:
+                good, why = False, "runs over several edges, mark only the clean part"
+        slope = slope if stands else -slope
+        report.append({"line": raw, "upright": stands, "needs": round(slope, 2), "clear": round(clear, 1), "used": good, **({"why": why} if why else {})})
+        if good:
+            (upright if stands else level).append(((x0 + x1) / 2 - 0.5, slope))
+            strong = strong or line[2] - line[0] > 0.3 and clear >= 1.5
+    parts = []
+    if level:
+        slopes = [v for _, v in level]
+        group = max(([v for v in slopes if abs(v - m) <= 0.4] for m in slopes), key=len)
+        if len(group) * 2 <= len(slopes):   # a pier or shore seen at an angle was marked as well, and nothing tells which line is the true one
+            return {"straighten": 0.0, "trust": False, "lines": report, "next": "the level lines disagree. A pier, shore or roof running away from the camera is not level in the picture. Mark the true horizon, in two separate clean parts"}
+        parts.append(sum(group) / len(group))
+    if upright:
+        n, mx, mv = len(upright), sum(x for x, _ in upright) / len(upright), sum(v for _, v in upright) / len(upright)
+        wide = sum((x - mx) ** 2 for x, _ in upright)
+        lean = sum((x - mx) * (v - mv) for x, v in upright) / wide if n > 1 and wide > 0.01 else 0.0
+        if n > 1 and wide > 0.01 or abs(mx) < 0.06:
+            parts.append(mv - lean * mx)
+        elif not parts:
+            return {"straighten": 0.0, "trust": False, "lines": report, "next": "uprights only on one side: perspective and tilt cannot be told apart. Mark one near the middle or on the other side"}
+    if not parts:
+        return {"straighten": 0.0, "trust": False, "lines": report, "next": "mark a longer or clearer line, uprights on both sides of the middle, or leave it"}
+    if len(level) + len(upright) == 1 and not strong:
+        return {"straighten": 0.0, "trust": False, "lines": report, "next": "one short or faint line proves nothing. Mark a second one elsewhere in the picture, or a longer one, or leave it"}
+    degrees = round(sum(parts) / len(parts), 2)
+    trust = abs(degrees) <= 6 and max(parts) - min(parts) <= 0.6
+    after = s.render(merge(edits, {"geometry": {"straighten_degrees": degrees}}), WORK_EDGE)
+    before = im.resize(after.size, Image.LANCZOS)
+    for frame in (before, after):   # thin level and upright guides to judge by eye
+        d = ImageDraw.Draw(frame)
+        for k in (0.2, 0.4, 0.6, 0.8):
+            d.line([(0, k * frame.height), (frame.width, k * frame.height)], fill=(255, 70, 70))
+            d.line([(k * frame.width, 0), (k * frame.width, frame.height)], fill=(255, 70, 70))
+    out = s.dir / "sheet-level.jpg"
+    sheet([before, after], ["A  as taken", f"B  straighten {degrees:+g}"], out)
+    return {"look_at": str(out), "straighten": degrees, "trust": trust, "lines": report,
+            "next": "already level, leave it" if abs(degrees) < 0.25 else f"if B looks right: set straighten={degrees}" if trust else "the lines disagree: look which one is not level or upright in reality"}
 
 
 def cmd_set(a) -> dict:
@@ -357,7 +537,9 @@ def build_parser() -> argparse.ArgumentParser:
         q.set_defaults(fn=fn)
         return q
 
-    add("start", cmd_start, "render the camera's brightness and color, print capture facts").add_argument("input")
+    q = add("start", cmd_start, "render the camera's brightness and color, print capture facts")
+    q.add_argument("input")
+    q.add_argument("--no-lens", action="store_true", help="leave distortion and color fringes of the lens uncorrected")
     q = add("sheet", cmd_sheet, "render several values side by side")
     q.add_argument("name", help="exposure, temp, tint, highlights, shadows, blacks, whites, contrast, vibrance ...")
     q.add_argument("values", nargs="+", help="values, or name=v,name=v combinations")
@@ -365,6 +547,11 @@ def build_parser() -> argparse.ArgumentParser:
     q = add("neutral", cmd_neutral, "solve white balance from things that are really white or gray")
     q.add_argument("--white", action="append", help="box around a white object: x0,y0,x1,y1 as fractions 0 to 1; repeat the flag for more boxes")
     q.add_argument("--gray", action="append", help="box inside an even gray surface, same format")
+    q = add("glow", cmd_glow, "tint at sunset or at night, from what the low sun or the lamps light")
+    q.add_argument("--box", help="only look here, same format as neutral; default is the brightest part of the picture")
+    q.add_argument("--lamps", action="store_true", help="night scene lit by lamps")
+    q = add("level", cmd_level, "measure a tilted horizon or upright edge")
+    q.add_argument("--line", action="append", required=True, help="x0,y0,x1,y1: both ends of a line that is level or upright in reality, as fractions 0 to 1; repeat for more lines")
     q = add("set", cmd_set, "change values, keep the rest, compare")
     q.add_argument("edits", nargs="+", help="name=value in RawLab's own slider units")
     q.add_argument("--reset", action="store_true", help="drop earlier edits first")
