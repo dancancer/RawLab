@@ -301,7 +301,7 @@ public struct BatchSourceSnapshot: Codable, Equatable {
     }
     public var sourceURL: URL { get { sourceFile.withReadAccess { $0 } } set { sourceFile = .externallyManaged(newValue) } }
     public func settings(for targetKind: BatchSourceKind) -> Adjustments {
-        if sourceKind == .raw, targetKind == .raster { var r = settings; r.lensCorrection = r.lensCorrection?.defringeOnly; return r }
+        if sourceKind == .raw, targetKind == .raster { var r = settings; r.whiteBalanceMode = .camera; r.resolveWhiteBalance(nil); r.temperature = 6500; r.tint = 0; r.lensCorrection = r.lensCorrection?.defringeOnly; return r }
         guard sourceKind == .raster, targetKind == .raw else { return settings }
         var r = settings; r.exposureMode = Adjustments.default.exposureMode; r.whiteBalanceMode = .camera; r.temperature = 6500
         if r.masterRecipeID == nil { r.tint = 0 }; r.lensCorrection = r.lensCorrection?.defringeOnly; return r

@@ -161,6 +161,7 @@ extension EditorModel {
                 mode: "diff",
                 units: "ui",
                 asShotWB: settings.asShotWhiteBalance,
+                isRaster: file.map(RenderEngine.isRasterInput) ?? false,
                 disambiguateDiffTargets: false
             )
         }

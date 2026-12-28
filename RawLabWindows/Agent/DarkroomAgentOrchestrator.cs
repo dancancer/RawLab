@@ -39,6 +39,7 @@ public interface IDarkroomEnvironmentAdapter
     Adjustments CaptureCurrentSettings();
     string? CaptureCurrentFilmId();
     internal IReadOnlyList<FilmEntry>? CaptureAvailableFilms() => null;
+    internal bool IsRaster() => false;
     Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
         Adjustments candidateSettings,
         string? candidateFilmId,
@@ -99,6 +100,7 @@ public sealed partial class DarkroomAgentOrchestrator
         var workingSettings = environment.CaptureCurrentSettings().Capture().Restore();
         var workingFilmId = environment.CaptureCurrentFilmId();
         var availableFilms = environment.CaptureAvailableFilms();
+        var isRaster = environment.IsRaster();
         var photoMasks = workingSettings.LocalMasks.Copy();
         var initialUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
         var steps = new List<DarkroomStepTrace>();
@@ -178,7 +180,8 @@ public sealed partial class DarkroomAgentOrchestrator
                         units: "ui",
                         disambiguateDiffTargets: false,
                         preResolvedMasks: hasMaskChanges ? maskRes.Stack : null,
-                        leftOut: leftOut);
+                        leftOut: leftOut,
+                        isRaster: isRaster);
                     clampedThisStep.AddRange(leftOut);
                     allClampedOrScrubbed.AddRange(leftOut);
                 }
@@ -325,10 +328,11 @@ public sealed partial class DarkroomAgentOrchestrator
         Adjustments currentSettings,
         string? currentFilmId,
         IReadOnlyList<FilmEntry>? films = null,
-        DarkroomProposalResolutionCache? cache = null) =>
+        DarkroomProposalResolutionCache? cache = null,
+        bool isRaster = false) =>
         cache != null
-            ? cache.Resolve(proposal, currentSettings, currentFilmId, films)
-            : DarkroomProposalResolutionCache.ResolveCore(proposal, currentSettings, currentFilmId, films, cachedMasks: null, onMasksMerged: null);
+            ? cache.Resolve(proposal, currentSettings, currentFilmId, films, isRaster)
+            : DarkroomProposalResolutionCache.ResolveCore(proposal, currentSettings, currentFilmId, films, cachedMasks: null, onMasksMerged: null, isRaster: isRaster);
 }
 
 internal sealed class DarkroomProposalResolutionCache
@@ -358,7 +362,8 @@ internal sealed class DarkroomProposalResolutionCache
         DarkroomAgentRunResult proposal,
         Adjustments currentSettings,
         string? currentFilmId,
-        IReadOnlyList<FilmEntry>? films = null)
+        IReadOnlyList<FilmEntry>? films = null,
+        bool isRaster = false)
     {
         var snapshot = currentSettings.Capture();
         if (lastResolved != null &&
@@ -378,7 +383,7 @@ internal sealed class DarkroomProposalResolutionCache
             if (merged.Stack != null) MaskDecodeCount++;
             maskKey = (proposal, live, currentSettings.IsHDREditing);
             resolvedMasks = merged;
-        });
+        }, isRaster);
 
         lastProposal = proposal;
         lastSettings = snapshot;
@@ -393,7 +398,8 @@ internal sealed class DarkroomProposalResolutionCache
         string? currentFilmId,
         IReadOnlyList<FilmEntry>? films,
         AgentMaskEditResolution? cachedMasks,
-        Action<AgentMaskEditResolution>? onMasksMerged)
+        Action<AgentMaskEditResolution>? onMasksMerged,
+        bool isRaster = false)
     {
         // 蒙版部分并到照片现在的蒙版上：用户在方案生成后改过的图层由核心拒绝，没点名的图层原样保留。
         // 拖滑块不改蒙版，沿用上次的合并结果，不重复解压图像蒙版。
@@ -413,7 +419,7 @@ internal sealed class DarkroomProposalResolutionCache
         {
             AgentV25ParameterMapper.ApplyChanges(
                 masks.Changes, preview, ref previewFilmId, films: films,
-                mode: "diff", units: "ui", disambiguateDiffTargets: false, isNetDiff: true);
+                mode: "diff", units: "ui", disambiguateDiffTargets: false, isNetDiff: true, isRaster: isRaster);
         }
         if (!masks.IsRefused && masks.HasChanges && masks.Stack != null)
             preview.LocalMasks = masks.Stack.Copy();

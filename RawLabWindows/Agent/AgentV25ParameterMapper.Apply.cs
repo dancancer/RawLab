@@ -75,7 +75,7 @@ public static partial class AgentV25ParameterMapper
         key is "light.exposure_mode" or "color.white_balance.mode" or "looks.reference" ||
         IsAdvancedEnumOrObjectField(key);
 
-    private static bool ApplyScalarField(string key, double value, bool isDiff, bool isProtocol, Adjustments settings)
+    private static bool ApplyScalarField(string key, double value, bool isDiff, bool isProtocol, Adjustments settings, bool isRaster = false)
     {
         switch (key)
         {
@@ -97,10 +97,8 @@ public static partial class AgentV25ParameterMapper
                 SetStandardParameter(Parameter.ToneCurve, value, isDiff, isProtocol, settings);
                 return true;
             case "color.white_balance.temperature_kelvin":
-                SetStandardParameter(Parameter.Temperature, value, isDiff, isProtocol: true, settings);
-                return true;
             case "color.white_balance.tint":
-                SetStandardParameter(Parameter.Tint, value, isDiff, isProtocol: true, settings);
+                ApplyWhiteBalanceScalar(key.EndsWith("tint", StringComparison.Ordinal) ? Parameter.Tint : Parameter.Temperature, value, isDiff, settings, isRaster);
                 return true;
             case "color.saturation":
                 SetStandardParameter(Parameter.Saturation, value, isDiff, isProtocol, settings);
@@ -244,6 +242,14 @@ public static partial class AgentV25ParameterMapper
         }
 
         return TryApplyAdvancedScalarField(key, value, isDiff, settings);
+    }
+
+    private static void ApplyWhiteBalanceScalar(Parameter id, double value, bool isDiff, Adjustments settings, bool isRaster)
+    {
+        if (isRaster && !settings.IsHDREditing)
+            settings.SetRasterWhiteBalance(id, isDiff ? settings[id] + value : value);
+        else
+            SetStandardParameter(id, value, isDiff, isProtocol: true, settings);
     }
 
     private static void SetStandardParameter(
