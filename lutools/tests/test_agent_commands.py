@@ -463,9 +463,14 @@ class AgentCommands(unittest.TestCase):
         del self.document["raw_detail"]
         self.document["schema_version"] = 5
         self.write_recipe()
-        refused = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
-                                "print_transfer", "invalid_recipe")
-        self.assertIn("processing", refused["error"]["message"])
+        refused_v5 = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                   "print_transfer", "unsupported")
+        self.assertIn("processing", refused_v5["error"]["message"])
+        self.document["processing"]["version"] = 6
+        self.write_recipe()
+        refused_v6 = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                   "print_transfer", "invalid_recipe")
+        self.assertIn("processing", refused_v6["error"]["message"])
 
     def test_hdr_oversized_long_edge_is_an_argument_error(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]

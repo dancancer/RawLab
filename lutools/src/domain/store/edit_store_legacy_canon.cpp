@@ -1,5 +1,6 @@
 #include "domain/store/edit_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
+#include "sony2fuji/processing_version.h"
 
 #include <array>
 #include <cctype>
@@ -74,7 +75,8 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) ||
+            !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
             return false;
         }
     }
@@ -101,7 +103,8 @@ bool isSupportedWindowsSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) ||
+            !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
             return false;
         }
     }
@@ -244,7 +247,8 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("inputProfile")) {
         int64_t pv = 0;
         const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
-            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) &&
+            usesFrontEndV4(static_cast<ProcessingVersion>(pv));
         if (s.at("inputProfile").is_null() || !s.at("inputProfile").is_object() || !v4) {
             s.erase("inputProfile");
         }
@@ -345,7 +349,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
             inSettings.at("Processing").contains("version") &&
             inSettings.at("Processing").at("version").is_number_integer() &&
-            inSettings.at("Processing").at("version").get<int>() == 4;
+            usesFrontEndV4(static_cast<ProcessingVersion>(inSettings.at("Processing").at("version").get<int>()));
         if (isV4) {
             s["inputProfile"] = inSettings.at("InputProfile");
         }
@@ -556,7 +560,8 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         }
         const Json& proc = sIn.at("processing");
         int64_t procVer = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) || procVer < 1 || procVer > 4) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) ||
+            !validProcessingVersion(static_cast<ProcessingVersion>(procVer))) {
             throw StoreError(6, "output_io_error", "Unsupported Android processing version");
         }
 
@@ -623,7 +628,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             if (!sIn.at("inputProfile").is_object()) {
                 throw StoreError(6, "output_io_error", "Invalid inputProfile in Android structured settings");
             }
-            if (procVer == 4) {
+            if (usesFrontEndV4(static_cast<ProcessingVersion>(procVer))) {
                 s["inputProfile"] = sIn.at("inputProfile");
             }
         }
@@ -740,7 +745,9 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             throw StoreError(6, "output_io_error", "Invalid Android legacy processing identity");
         }
         const int64_t pv = parseStrictInt64(parts[1], "Invalid Android legacy processing version");
-        if (pv < 1 || pv > 4) throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
+        if (!validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+            throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
+        }
         procObj["version"] = pv;
     }
 

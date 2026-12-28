@@ -611,7 +611,7 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     if (spec.useAi && raw.rawNoiseReduction != 0) {
         fail(kHdrReasonCameraAi, kHdrFieldCameraDevelopment, "FBDD and HDR AI cannot be combined");
     }
-    const bool v4FrontEnd = spec.processingVersion == ProcessingVersion::FrontEndV4;
+    const bool v4FrontEnd = usesFrontEndV4(spec.processingVersion);
     const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(spec.rawDetail, spec.captureSharpening);
     raw.bayerDemosaic = v4FrontEnd ? BayerDemosaicMethod::DualAAHDVNG : BayerDemosaicMethod::Legacy;
     raw.captureSharpening = v4FrontEnd && effCs.enabled && !spec.useAi;

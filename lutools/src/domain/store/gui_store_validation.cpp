@@ -6,6 +6,7 @@
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "sony2fuji/edit_recipe.h"
+#include "sony2fuji/processing_version.h"
 
 #include <array>
 #include <cmath>
@@ -281,8 +282,9 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
-        if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 4) {
-            throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
+        if (!isStrictIntJson(adjustments.at("processing_version"), pv) ||
+            !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+            throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, 4, or 5");
         }
         out.procVer = static_cast<int>(pv);
     }

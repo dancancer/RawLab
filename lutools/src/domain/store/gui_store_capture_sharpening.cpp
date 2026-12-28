@@ -2,6 +2,7 @@
 
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/store/edit_store_internal.h"
+#include "sony2fuji/processing_version.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -68,7 +69,8 @@ bool isV4Processing(const Json& settings, const char* procKey) {
     if (!settings.contains(procKey) || !settings.at(procKey).is_object()) return false;
     const Json& proc = settings.at(procKey);
     int64_t pv = 0;
-    return proc.contains("version") && isStrictIntJson(proc.at("version"), pv) && pv == 4;
+    return proc.contains("version") && isStrictIntJson(proc.at("version"), pv) &&
+        usesFrontEndV4(static_cast<ProcessingVersion>(pv));
 }
 
 } // namespace
@@ -240,13 +242,13 @@ void canonicalizeAndroidCaptureSharpening(const Json& sIn, int64_t procVer, Json
         if (hasRawDetail && rawDetailVal != cfg.enabled) {
             throw StoreError(6, "output_io_error", "Conflicting rawDetail and captureSharpening in Android structured settings");
         }
-        if (procVer == 4) {
+        if (usesFrontEndV4(static_cast<ProcessingVersion>(procVer))) {
             if (cfg.isLegacyV4SimpleOff()) s["rawDetail"] = false;
             else if (!cfg.isLegacyV4Default()) s["captureSharpening"] = serializeStoreCaptureSharpening(cfg, false);
         }
         return;
     }
-    if (hasRawDetail && procVer == 4 && !rawDetailVal) {
+    if (hasRawDetail && usesFrontEndV4(static_cast<ProcessingVersion>(procVer)) && !rawDetailVal) {
         s["rawDetail"] = false;
     }
 }
@@ -305,8 +307,9 @@ void parseAdjustmentsCaptureSharpening(
             }
             out.rawDetail = detail.get<std::string>() == "on";
         }
-        if (!*out.rawDetail && (isRaster || (adjustments.contains("processing_version") && out.procVer != 4))) {
-            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+        if (!*out.rawDetail && (isRaster || (adjustments.contains("processing_version") &&
+                !usesFrontEndV4(static_cast<ProcessingVersion>(out.procVer))))) {
+            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version >= 4");
         }
     }
     if (adjustments.contains("capture_sharpening")) {
@@ -328,8 +331,9 @@ void parseAdjustmentsCaptureSharpening(
         if (hasRawDetail && *out.rawDetail != cfg.enabled) {
             throw StoreError(2, "invalid_argument", "capture_sharpening.enabled conflicts with raw_detail");
         }
-        if (!cfg.isLegacyV4Default() && (isRaster || (adjustments.contains("processing_version") && out.procVer != 4))) {
-            throw StoreError(2, "invalid_argument", "capture_sharpening requires a RAW photo at processing_version 4");
+        if (!cfg.isLegacyV4Default() && (isRaster || (adjustments.contains("processing_version") &&
+                !usesFrontEndV4(static_cast<ProcessingVersion>(out.procVer))))) {
+            throw StoreError(2, "invalid_argument", "capture_sharpening requires a RAW photo at processing_version >= 4");
         }
         out.captureSharpening = cfg;
         out.rawDetail = cfg.enabled;
@@ -348,11 +352,13 @@ void applyNewStoreCaptureSharpening(
 }
 
 void validateNewStoreCaptureSharpening(const ParsedAdjustments& adj) {
-    if (adj.captureSharpening.has_value() && !adj.captureSharpening->isLegacyV4Default() && adj.procVer != 4) {
-        throw StoreError(2, "invalid_argument", "capture_sharpening requires a RAW photo at processing_version 4");
+    if (adj.captureSharpening.has_value() && !adj.captureSharpening->isLegacyV4Default() &&
+        !usesFrontEndV4(static_cast<ProcessingVersion>(adj.procVer))) {
+        throw StoreError(2, "invalid_argument", "capture_sharpening requires a RAW photo at processing_version >= 4");
     }
-    if (adj.rawDetail.has_value() && !*adj.rawDetail && adj.procVer != 4) {
-        throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+    if (adj.rawDetail.has_value() && !*adj.rawDetail &&
+        !usesFrontEndV4(static_cast<ProcessingVersion>(adj.procVer))) {
+        throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version >= 4");
     }
 }
 
@@ -364,8 +370,8 @@ void mergeStoreCaptureSharpening(
     bool pascalCase) {
     const char* rawKey = pascalCase ? "RawDetail" : "rawDetail";
     const char* csKey = pascalCase ? "CaptureSharpening" : "captureSharpening";
-    const bool newIsV4 = newProcVer.has_value() && *newProcVer == 4;
-    const bool oldIsV4 = oldProcVer.has_value() && *oldProcVer == 4;
+    const bool newIsV4 = newProcVer.has_value() && usesFrontEndV4(static_cast<ProcessingVersion>(*newProcVer));
+    const bool oldIsV4 = oldProcVer.has_value() && usesFrontEndV4(static_cast<ProcessingVersion>(*oldProcVer));
 
     if (!oldIsV4 && !adj.rawDetail.has_value() && !adj.captureSharpening.has_value()) {
         mergedSettings.erase(rawKey);
@@ -373,14 +379,14 @@ void mergeStoreCaptureSharpening(
     }
     if (adj.captureSharpening.has_value()) {
         if (!adj.captureSharpening->isLegacyV4Default() && !newIsV4) {
-            throw StoreError(2, "invalid_argument", "capture_sharpening requires a RAW photo at processing_version 4");
+            throw StoreError(2, "invalid_argument", "capture_sharpening requires a RAW photo at processing_version >= 4");
         }
         writeStoreCaptureSharpeningFields(*adj.captureSharpening, mergedSettings, pascalCase);
         return;
     }
     if (adj.rawDetail.has_value()) {
         if (!*adj.rawDetail && !newIsV4) {
-            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version >= 4");
         }
         if (mergedSettings.contains(csKey) && mergedSettings.at(csKey).is_object()) {
             CaptureSharpeningConfig existing{};

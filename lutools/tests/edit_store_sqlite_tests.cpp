@@ -247,12 +247,13 @@ void testProcessingV4RawDetailRecords() {
         record("/P/V3Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "3}, \"rawDetail\": false}") + "," +
         record("/P/V4Str.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4}, \"rawDetail\": \"off\"}") + "," +
         record("/P/NoProcOff.ARW", "{\"settingsVersion\": 2, \"rawDetail\": false}") + "," +
-        record("/P/V5.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "5}}") +
+        record("/P/V5Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "5}, \"rawDetail\": false}") + "," +
+        record("/P/V6.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "6}}") +
         "}}";
     writeRaw(dataDir / "Edits" / "edits.json", macRaw);
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
     const auto sum = store->migrateLegacy();
-    assert(sum.editsMigrated && sum.migratedEditCount == 6);
+    assert(sum.editsMigrated && sum.migratedEditCount == 7);
 
     EditRecordEntry e;
     assert(store->getEdit("/P/V4Off.ARW", false, e) && !e.isUnusable);
@@ -261,6 +262,10 @@ void testProcessingV4RawDetailRecords() {
     assert(off.at("rawDetail") == false);
     const Json offUnknown = Json::parse(e.unknownSlicesJson);
     assert(!offUnknown.contains("settings") || !offUnknown.at("settings").contains("rawDetail"));
+
+    assert(store->getEdit("/P/V5Off.ARW", false, e) && !e.isUnusable);
+    const Json v5Off = Json::parse(e.canonicalStateJson).at("settings");
+    assert(v5Off.at("processing").at("version") == 5 && v5Off.at("rawDetail") == false);
 
     assert(store->getEdit("/P/V4.ARW", false, e) && !e.isUnusable);
     const Json on = Json::parse(e.canonicalStateJson).at("settings");
@@ -273,7 +278,7 @@ void testProcessingV4RawDetailRecords() {
         const Json slices = Json::parse(r.unknownSlicesJson);
         assert(slices.at("raw_bridge_slice").get<std::string>().find("\"rawDetail\": false") != std::string::npos);
     }
-    for (const char* unusable : {"/P/V4Str.ARW", "/P/V5.ARW"}) {
+    for (const char* unusable : {"/P/V4Str.ARW", "/P/V6.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, false, u));
         assert(u.isUnusable);
@@ -296,12 +301,13 @@ void testWindowsProcessingV4RawDetailRecords() {
         record("C:/P/V3Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "3}, \"RawDetail\": false}") + "," +
         record("C:/P/NoProcOff.ARW", "{" + baseVals + "\"RawDetail\": false}") + "," +
         record("C:/P/V4Str.ARW", "{" + baseVals + "\"Processing\": " + proc + "4}, \"RawDetail\": \"off\"}") + "," +
-        record("C:/P/V5.ARW", "{" + baseVals + "\"Processing\": " + proc + "5}}") +
+        record("C:/P/V5Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "5}, \"RawDetail\": false}") + "," +
+        record("C:/P/V6.ARW", "{" + baseVals + "\"Processing\": " + proc + "6}}") +
         "}}";
     writeRaw(dataDir / "Edits" / "edits.json", winRaw);
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
     const auto sum = store->migrateLegacy();
-    assert(sum.editsMigrated && sum.migratedEditCount == 6);
+    assert(sum.editsMigrated && sum.migratedEditCount == 7);
 
     EditRecordEntry e;
     assert(store->getEdit("C:/P/V4Off.ARW", true, e) && !e.isUnusable);
@@ -310,6 +316,10 @@ void testWindowsProcessingV4RawDetailRecords() {
     assert(off.at("rawDetail") == false);
     const Json offUnknown = Json::parse(e.unknownSlicesJson);
     assert(!offUnknown.contains("settings") || !offUnknown.at("settings").contains("RawDetail"));
+
+    assert(store->getEdit("C:/P/V5Off.ARW", true, e) && !e.isUnusable);
+    const Json v5Off = Json::parse(e.canonicalStateJson).at("settings");
+    assert(v5Off.at("processing").at("version") == 5 && v5Off.at("rawDetail") == false);
 
     assert(store->getEdit("C:/P/V4On.ARW", true, e) && !e.isUnusable);
     const Json on = Json::parse(e.canonicalStateJson).at("settings");
@@ -320,7 +330,7 @@ void testWindowsProcessingV4RawDetailRecords() {
         assert(store->getEdit(repaired, true, r) && !r.isUnusable);
         assert(!Json::parse(r.canonicalStateJson).at("settings").contains("rawDetail"));
     }
-    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V5.ARW"}) {
+    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V6.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, true, u));
         assert(u.isUnusable);
@@ -2243,9 +2253,16 @@ void testSnapshotSdrHdrIndependenceAndV4RawDetail() {
     assert(listBoth.at("rendition").is_null());
     assert(listBoth.at("snapshots").size() == 2);
 
+    const Json v5SnapReq = {
+        {"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "GoodV5"},
+        {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 5}}}}}}}
+    };
+    const Json v5Created = Json::parse(store->createEditSnapshotJson(v5SnapReq.dump()));
+    assert(store->deleteEditSnapshot(v5Created.at("snapshot_id").get<std::string>()));
+
     for (const Json& badReq : {
-        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV5"},
-             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 5}}}}}}}},
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV6"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 6}}}}}}}},
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadSdrActiveHdr"},
              {"payload", {{"settings", {{"settingsVersion", 2}, {"hdr", {{"mode", "hdr"}}}}}}}},
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "hdr"}, {"name", "BadHdrNoObj"},

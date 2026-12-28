@@ -193,7 +193,7 @@ void parseSdrCaptureSharpeningJson(
             throw std::invalid_argument("raw_detail must be on or off");
         }
         if (!usesCaptureSharpening(parsed.processingVersion)) {
-            throw std::invalid_argument("raw_detail requires processing version 4");
+            throw std::invalid_argument("raw_detail requires processing version >= 4");
         }
         if (parsed.rasterInput) {
             throw std::invalid_argument("raw_detail requires a raw input");
@@ -205,7 +205,7 @@ void parseSdrCaptureSharpeningJson(
 
     if (allowCaptureSharpening && edits && edits->contains("capture_sharpening")) {
         if (!usesCaptureSharpening(parsed.processingVersion)) {
-            throw std::invalid_argument("edits.capture_sharpening requires processing version 4");
+            throw std::invalid_argument("edits.capture_sharpening requires processing version >= 4");
         }
         if (parsed.rasterInput) {
             throw std::invalid_argument("edits.capture_sharpening requires a raw input");
@@ -234,8 +234,8 @@ SerializedCaptureSharpeningDecision validateCaptureSharpeningForSerialization(
     const bool simpleOff = cs.isLegacyV4SimpleOff();
     const bool requiresV27 = !cs.isLegacyV4Default() && !simpleOff;
     if (simpleOff) {
-        if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4) {
-            throw std::invalid_argument("raw_detail requires processing version 4");
+        if (!usesCaptureSharpening(static_cast<ProcessingVersion>(recipe.processingVersion))) {
+            throw std::invalid_argument("raw_detail requires processing version >= 4");
         }
         if (recipe.rasterInput) {
             throw std::invalid_argument("raw_detail requires a raw input");
@@ -244,8 +244,8 @@ SerializedCaptureSharpeningDecision validateCaptureSharpeningForSerialization(
             throw std::invalid_argument("raw_detail requires schema_version 23");
         }
     } else if (requiresV27) {
-        if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4) {
-            throw std::invalid_argument("edits.capture_sharpening requires processing version 4");
+        if (!usesCaptureSharpening(static_cast<ProcessingVersion>(recipe.processingVersion))) {
+            throw std::invalid_argument("edits.capture_sharpening requires processing version >= 4");
         }
         if (recipe.rasterInput) {
             throw std::invalid_argument("edits.capture_sharpening requires a raw input");

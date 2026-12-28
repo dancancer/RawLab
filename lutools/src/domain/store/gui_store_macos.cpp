@@ -2,6 +2,7 @@
 #include "domain/store/gui_store_capture_sharpening.h"
 
 #include "domain/recipe/local_masks_recipe.h"
+#include "sony2fuji/processing_version.h"
 
 #include <array>
 #include <unordered_map>
@@ -434,7 +435,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             mergedSettings.at("processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("processing").at("version").get<int>();
         }
-        if (!oldProcVer.has_value() || *oldProcVer != 4 || newProcVer != 4) {
+        if (!oldProcVer.has_value() || !usesFrontEndV4(static_cast<ProcessingVersion>(*oldProcVer)) ||
+            !newProcVer.has_value() || !usesFrontEndV4(static_cast<ProcessingVersion>(*newProcVer))) {
             mergedSettings.erase("inputProfile");
         }
         mergeStoreCaptureSharpening(adj, oldProcVer, newProcVer, mergedSettings, false);

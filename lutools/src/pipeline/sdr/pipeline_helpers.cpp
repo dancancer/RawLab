@@ -551,7 +551,7 @@ bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
         local_.intent != RenderIntent::Preview ||
         (local_.previewLongEdge == 0 && local_.sizeMode == RenderSizeMode::Native) ||
         normalX3f_ || useAI_ || state.rawNoiseReduction != 0 || chromaMode_ != 0 ||
-        state.processingVersion != ProcessingVersion::FrontEndV4 ||
+        !usesFrontEndV4(state.processingVersion) ||
         (matchesEmbeddedPreview(state.rawExposureMode) && local_.wbMode == RenderWhiteBalanceMode::Camera)) {
         return false;
     }

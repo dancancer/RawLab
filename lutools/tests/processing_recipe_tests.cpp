@@ -78,13 +78,18 @@ int main() {
             }
             require(rejected, "a v5 transfer payload is rejected");
         }
+        document["processing"]["version"] = 5;
+        require(parseEditRecipe(document.dump(), recipe, error) &&
+                recipe.processingVersion == SONY2FUJI_PROCESSING_BASIC_V5, "v5 selects basic v5: " + error);
+        require(Json::parse(serializeEditRecipe(recipe)).at("processing") == document.at("processing"),
+                "v5 identity survives normalization");
         document["processing"]["version"] = 3;
         require(parseEditRecipe(document.dump(), recipe, error), "back to v3");
         const auto unchanged = serializeEditRecipe(recipe);
         for (const Json& invalid : std::vector<Json>{nullptr, Json::array(), 2,
                  {{"family", "other"}, {"version", 1}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", 0}, {"quality", "standard"}},
-                 {{"family", "rawlab"}, {"version", 5}, {"quality", "standard"}},
+                 {{"family", "rawlab"}, {"version", 6}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", true}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", 1.0}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", 1}, {"quality", "fast"}},
@@ -106,7 +111,8 @@ int main() {
                     !Json::parse(serializeEditRecipe(recipe)).contains("processing"), "old schema remains legacy");
             old["processing"] = document.at("processing");
             require(!parseEditRecipe(old.dump(), recipe, error), "old schema rejects new field");
-            for (const auto current : {SONY2FUJI_PROCESSING_C5_V2, SONY2FUJI_PROCESSING_FRONTEND_V4}) {
+            for (const auto current : {SONY2FUJI_PROCESSING_C5_V2, SONY2FUJI_PROCESSING_FRONTEND_V4,
+                                       SONY2FUJI_PROCESSING_BASIC_V5}) {
                 recipe.processingVersion = current;
                 bool rejected = false;
                 try { serializeEditRecipe(recipe); } catch (const std::invalid_argument&) { rejected = true; }

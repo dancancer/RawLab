@@ -1,6 +1,7 @@
 #include "domain/store/gui_store_internal.h"
 
 #include "domain/store/edit_store_internal.h"
+#include "sony2fuji/processing_version.h"
 
 #include <filesystem>
 #include <unordered_set>
@@ -126,8 +127,9 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
-            if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
-                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
+            if (!isStrictIntJson(req.at("processing_version"), pv) ||
+                !validProcessingVersion(static_cast<ProcessingVersion>(pv))) {
+                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, 4, or 5");
             }
             procVer = static_cast<int>(pv);
         }

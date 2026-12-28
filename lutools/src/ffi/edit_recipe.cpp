@@ -1136,8 +1136,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (requiresV25) {
         if (recipe.schemaVersion < 25)
             throw std::invalid_argument("edits.input_profile requires schema_version 25");
-        if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
-            throw std::invalid_argument("edits.input_profile requires processing version 4");
+        if (!usesFrontEndV4(static_cast<ProcessingVersion>(recipe.processingVersion)))
+            throw std::invalid_argument("edits.input_profile requires processing version >= 4");
         if (recipe.rasterInput)
             throw std::invalid_argument("edits.input_profile requires a raw input");
         if (recipe.x3fMode == SONY2FUJI_X3F_NORMAL)

@@ -495,8 +495,8 @@ RenderStatus Pipeline::loadRawImage(
     }
     std::shared_ptr<const CameraInputProfile> resolvedInputProfile;
     if (state_->inputProfile.active()) {
-        if (state_->processingVersion != ProcessingVersion::FrontEndV4) {
-            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version 4";
+        if (!usesFrontEndV4(state_->processingVersion)) {
+            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version >= 4";
             return RenderStatus::InvalidArgument;
         }
         if (normalX3f) {

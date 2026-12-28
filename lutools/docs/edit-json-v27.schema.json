@@ -2159,7 +2159,8 @@
             1,
             2,
             3,
-            4
+            4,
+            5
           ]
         },
         "quality": {
@@ -2326,7 +2327,10 @@
           "processing": {
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           }
@@ -2362,7 +2366,10 @@
             ],
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           },
@@ -2408,7 +2415,10 @@
             ],
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           },
