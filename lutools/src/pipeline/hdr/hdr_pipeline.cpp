@@ -563,6 +563,8 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     RAWProcessOptions raw;
     raw.outputLinear = true;
     raw.applyBaselineExposure = false;
+    raw.processingVersion = static_cast<int>(spec.processingVersion);
+    raw.keepDemosaicCache = false;
     bool useMetadataExposure = true;
     std::optional<CameraProfileResource> profile;
     if (spec.hasDevelopment) {
