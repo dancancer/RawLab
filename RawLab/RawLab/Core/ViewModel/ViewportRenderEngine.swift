@@ -476,6 +476,7 @@ final class ViewportRenderEngine {
         neutral.captureSharpening = baselineCaptureSharpening
         neutral.x3fMode = referenceSettings.x3fMode
         neutral.inputProfile = referenceSettings.inputProfile
+        if referenceSettings.exposureMode == .preview { neutral.exposureMode = .preview }
         neutral.lensCorrection = referenceSettings.lensSettings
         return neutral
     }

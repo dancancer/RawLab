@@ -1319,11 +1319,12 @@ internal class EditorRenderer(
                 captureSharpeningReport = if (work.refineOnAccept) null else film.captureSharpeningReport)
         }
         val neutralCs = effectiveNeutralCaptureSharpening(work.photo, work.edits, work.baselineCaptureSharpening)
-        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs)
+        val neutralExposureMode = RawOpenPolicy.neutralExposureModeFor(work.photo.inputKind, work.edits)
+        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs, neutralExposureMode)
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val neutralSource = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs), 1600, false, work.photo.inputKind, generation, preferHw)
+            val neutralSource = native.preview(work.photo.file, null, EditSettings(exposureMode = neutralExposureMode, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs), 1600, false, work.photo.inputKind, generation, preferHw)
             originalAspect = neutralSource.geometryWidth.toFloat() / neutralSource.geometryHeight
             val neutralBitmap = neutralSource.bitmap()
             original = sourceKey to ReferenceFrame(neutralBitmap, neutralSource.histogram)
@@ -1337,10 +1338,10 @@ internal class EditorRenderer(
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
             val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens,
-                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs)
+                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs, neutralExposureMode)
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
-                val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs)
+                val comparison = EditSettings(exposureMode = neutralExposureMode, geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs)
                 val frame = native.preview(work.photo.file, null, comparison, 1600, false, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
@@ -1655,6 +1656,7 @@ internal class EditorRenderer(
                 val afterBitmap = afterRoi.frame.bitmap()
                 val neutralCs = effectiveNeutralCaptureSharpening(work.photo, work.edits, work.baselineCaptureSharpening)
                 val neutralSettings = EditSettings(
+                    exposureMode = RawOpenPolicy.neutralExposureModeFor(work.photo.inputKind, work.edits),
                     geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing,
                     rawDetail = neutralCs.enabled, inputProfile = work.edits.inputProfile,
                     x3fMode = work.edits.x3fMode, captureSharpening = neutralCs,

@@ -143,6 +143,7 @@ extension RawEditorViewModel {
         neutral.captureSharpening = baseline
         neutral.x3fMode = settings.x3fMode
         neutral.inputProfile = settings.inputProfile
+        if settings.exposureMode == .preview { neutral.exposureMode = .preview }
         neutral.setGeometrySettings(settings.geometrySettings)
         neutral.lensCorrection = settings.lensCorrection
         return neutral

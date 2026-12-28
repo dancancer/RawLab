@@ -52,7 +52,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LIC
 跨语言调用统一经由 [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 与 [sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h) 穿越 FFI 边界，并受 `scripts/ci/` 静态守卫约束：
 
 - **冻结的旧 setter**：30 个历史 `sony2fuji_session_set_*` setter 已冻结（`scripts/ci/test_abi_header_freeze.py`），禁止新增逐字段 C ABI setter。
-- **JSON 参数通道**：`sony2fuji_apply_params` 消费符合 `lutools/docs/edit-json-v1..v28.schema.json` 的规范 `EditRecipe` / `edit_state_json`。
+- **JSON 参数通道**：`sony2fuji_apply_params` 消费符合 `lutools/docs/edit-json-v1..v29.schema.json` 的规范 `EditRecipe` / `edit_state_json`。
 - **统一二进制 TLV 通道（`RFB1`）**：[params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h) 与 `sony2fuji_apply_params_binary` 提供 SDR/HDR 事务性二进制提交（`FullSnapshot` 与 `IncrementalPatch`；头/tag/范围非法时原子回滚）。
 - **模块化 FFI 域入口**（`lutools/src/ffi/`）：
   - [domain_c.cpp](../../lutools/src/ffi/domain_c.cpp)：参数传输校验/捕获/预览摘要（`sony2fuji_transfer_*`）、EditRecipe 规范化、批处理日志（`sony2fuji_batch_journal_*`）与脱敏诊断（`sony2fuji_diag_*`）。

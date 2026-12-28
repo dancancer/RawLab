@@ -3,6 +3,13 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [Unreleased]
+
+### Fixed
+
+- **Before Picture on Older RAW Edits**: Viewing the Before picture on a RAW edit saved with the legacy embedded-preview brightness baseline now uses the same baseline instead of showing a brightness jump or decoding the RAW a second time.
+- **Copy Adjustments and Presets Across Brightness Baselines**: Copying adjustments or applying a preset from an older RAW edit no longer pulls the legacy brightness baseline onto newer photos, keeping each preview-matched photo's own baseline while copying exposure, white balance, and other edits as usual.
+
 ## [0.19.0]
 
 ### Added

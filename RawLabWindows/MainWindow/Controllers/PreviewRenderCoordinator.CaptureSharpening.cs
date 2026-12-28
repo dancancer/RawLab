@@ -55,7 +55,8 @@ internal sealed partial class PreviewRenderCoordinator
             settings.X3fMode,
             NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
             neutralCs.Enabled,
-            CaptureSharpening: neutralCs);
+            CaptureSharpening: neutralCs,
+            ExposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings));
     }
 
     internal (CaptureSharpeningMaskKey Key, BitmapSource Mask)? CaptureSharpeningMaskOverlay

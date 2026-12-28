@@ -25,6 +25,13 @@ internal static class AdjustmentTransferChecks
         if (candidate.Settings.Restore()[Parameter.Exposure] != 1.25 || candidate.Settings.Processing != ProcessingIdentity.Legacy)
             throw new Exception("Frozen logical values preserve target processing");
         Console.WriteLine("PASS: Windows selective payload capture, frozen JSON and processing provenance");
+        var legacyEdited = new Adjustments { ExposureMode = 1 }; legacyEdited.Set(Parameter.Exposure, 0.5);
+        var legacyModified = AdjustmentTransfer.PreviewCapture(AdjustmentScope.Modified, Edit(legacyEdited), Edit(legacyEdited), context);
+        Check(legacyModified[F.ExposureMode] == null && Number(legacyModified[F.Exposure]) == 0.5,
+            "Modified-scope copy preview omits legacy preview exposure_mode");
+        var legacyUntouched = new Adjustments { ExposureMode = 1 };
+        Reject(() => AdjustmentTransfer.PreviewCapture(AdjustmentScope.Modified, Edit(legacyUntouched), Edit(legacyUntouched), context),
+            "Untouched legacy preview edit has empty modified copy scope");
         Vectors(); Scenarios(); DecimalVectors(); AdapterChecks(); GlobalGradingStrengthConversionChecks(); TransferNoticeLifecycleChecks();
     }
     private static void Check(bool condition,string message) {if(!condition)throw new Exception(message);}
@@ -205,6 +212,11 @@ internal static class AdjustmentTransferChecks
             var seedPayload = AdjustmentPayload.Parse(seedElem.GetRawText());
             Check(SamePayload(seedPayload, AdjustmentPayload.Parse(seedPayload.ToJson())), $"Scenario {id}: seed payload round-trip");
             targetState = AdjustmentTransfer.Prepare(seedPayload, targetState, scenarioContext with { ValidateLens = _ => { } });
+            if (kind == "sdr_raw" && Text(seedPayload[F.ExposureMode]) is { } seedMode)
+            {
+                var idx = Array.IndexOf(new[] { "scene", "preview", "sensor", "preview_display" }, seedMode);
+                if (idx >= 0) targetState = targetState with { Settings = targetState.Settings with { ExposureMode = idx } };
+            }
         }
         if (targetSpec.TryGetProperty("ai_denoise_enabled", out var aiElem) && aiElem.ValueKind == JsonValueKind.True)
         {

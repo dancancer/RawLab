@@ -735,7 +735,16 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     if (parsed.values.contains("light.exposure_mode")) {
         if (parsed.source.isRaw || !targetIsRaw) {
             const std::string mode = parsed.values.at("light.exposure_mode").get<std::string>();
-            ctx.state["light.exposure_mode"] = targetIsRaw ? mode : std::string("sensor");
+            if (!targetIsRaw) {
+                ctx.state["light.exposure_mode"] = std::string("sensor");
+            } else if (mode == "preview" || mode == "preview_display") {
+                const std::string cur = ctx.state.value("light.exposure_mode", std::string("preview_display"));
+                if (cur != "preview" && cur != "preview_display") {
+                    ctx.state["light.exposure_mode"] = std::string("preview_display");
+                }
+            } else {
+                ctx.state["light.exposure_mode"] = mode;
+            }
         }
     }
 

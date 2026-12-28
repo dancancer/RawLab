@@ -521,8 +521,42 @@ void testAdjustmentTransferAndFixtures() {
             }
             ++checked;
         }
-        assert(checked == 88);
+        assert(checked == 96);
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
+    }
+
+    {
+        // Modified-scope capture treats legacy preview and preview_display as equivalent preview baseline.
+        Json legacyPreviewModifiedReq = {
+            {"is_hdr", false},
+            {"is_raw", true},
+            {"identifier", "legacy.ARW"},
+            {"processing_version", 3},
+            {"scope", "modified"},
+            {"values", {
+                {"light.exposure_mode", "preview"},
+                {"light.exposure", 0.5},
+            }},
+        };
+        Json captured = captureTransferJson(legacyPreviewModifiedReq);
+        assert(!captured.at("values").contains("light.exposure_mode"));
+        assert(captured.at("values").at("light.exposure").get<double>() == 0.5);
+
+        Json legacyPreviewOnlyReq = legacyPreviewModifiedReq;
+        legacyPreviewOnlyReq["values"] = {{"light.exposure_mode", "preview"}};
+        bool threwEmpty = false;
+        try {
+            (void)captureTransferJson(legacyPreviewOnlyReq);
+        } catch (const TransferError& err) {
+            threwEmpty = (err.reason == TransferErrorReason::EmptyScope);
+        }
+        assert(threwEmpty);
+
+        Json sceneModifiedReq = legacyPreviewModifiedReq;
+        sceneModifiedReq["values"] = {{"light.exposure_mode", "scene"}};
+        Json capturedScene = captureTransferJson(sceneModifiedReq);
+        assert(capturedScene.at("values").at("light.exposure_mode") == "scene");
+        std::cout << "  [OK] capture modified omits legacy preview exposure_mode\n";
     }
 
     {
