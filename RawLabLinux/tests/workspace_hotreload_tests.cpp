@@ -895,6 +895,39 @@ private slots:
         controller.openFile(neutralPhoto);
         QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
         verifyCarried(readRawRecord(photo), 1.9, 5.0, QStringLiteral("v5"), true, true);
+
+        // 场景 E（第 11 项）：冲突条打开时先导出（不作答），再点“采用外部”：画面与磁盘都必须回到外部值 0.75，重开仍为 0.75；
+        // 若磁盘本来就已经是外部值（未导出/重置），点“采用外部”不应多余写盘。
+        controller.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        controller.setExposureEv(1.0, false);
+        QVERIFY(writeCarried(photo, 0.75, 5.25, QStringLiteral("v6"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+
+        const QString outJpg = photoDir.filePath(QStringLiteral("conflict-export.jpg"));
+        controller.startExport(outJpg, 0, 0, 90, 0, 0, 0, false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.exporting(), 15000);
+        QVERIFY(QFileInfo::exists(outJpg));
+        QVERIFY(std::abs(readRawRecord(photo).value(QStringLiteral("state")).toObject()
+                             .value(QStringLiteral("settings")).toObject()
+                             .value(QStringLiteral("exposure")).toDouble() - 1.0) < 0.01);
+
+        controller.acceptExternalReload();
+        QVERIFY(std::abs(controller.exposureEv() - 0.75) < 0.01);
+        verifyCarried(readRawRecord(photo), 0.75, 5.25, QStringLiteral("v6"), true, true);
+
+        // 正常场景（无中途导出）：磁盘已是外部值，点“采用外部”不触发多余写盘。
+        controller.setExposureEv(1.2, false);
+        QVERIFY(writeCarried(photo, 0.6, 5.5, QStringLiteral("v7"), true));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QVERIFY(controller.externalReloadBannerVisible());
+        const uint64_t seqBefore = readEditsNotifySeq(testDataDir_->path());
+        controller.acceptExternalReload();
+        QVERIFY(std::abs(controller.exposureEv() - 0.6) < 0.01);
+        QCOMPARE(readEditsNotifySeq(testDataDir_->path()), seqBefore);
     }
 
 private:

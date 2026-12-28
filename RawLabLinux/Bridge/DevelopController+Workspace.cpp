@@ -377,7 +377,22 @@ void DevelopController::acceptExternalReload() {
         return;
     }
     const DarkroomState next = pendingExternalState_;
+    DarkroomState onDisk{};
+    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, onDisk, nullptr, true);
+    if (loaded) {
+        onDisk.params.x3fInput = isX3fPhoto_;
+        onDisk.params.dropAiForNormalX3f();
+        if (!isRasterPhoto_ && hasAsShotWb_ && onDisk.params.wbMode == 0u && onDisk.lookKind != QStringLiteral("recipe")) {
+            onDisk.params.wbTempKelvin = asShotTempKelvin_;
+            onDisk.params.wbTint = asShotTint_;
+        }
+    }
+    const bool diskMatches = loaded && statesEffectivelyEqual(onDisk, next, isRasterPhoto_, isX3fPhoto_);
     applyExternalStateToEditor(next, true);
+    if (!diskMatches && hasPhoto_) {
+        dirtySave_ = true;
+        (void)flushPendingSave();
+    }
 }
 
 void DevelopController::keepLocalDraftOverExternal() {
