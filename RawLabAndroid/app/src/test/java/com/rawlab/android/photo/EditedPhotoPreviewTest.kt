@@ -331,6 +331,58 @@ class EditedPhotoPreviewTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun acceptRejectsStaleRasterWhiteBalanceAndAcceptsMatchingRasterAndRawAsShot() = runBlocking {
+        val root = Files.createTempDirectory("rawlab-preview-raster-wb").toFile()
+        try {
+            val app = TestEditorApplication(root)
+            val store = EditStore(File(app.filesDir, "edits"))
+            val rasterFile = File(root, "photo.png").apply { writeText("png") }
+            val rawFile = File(root, "photo.dng").apply { writeText("dng") }
+            val previews = EditedPhotoPreviews(app)
+            try {
+                class ReachedCacheWrite : RuntimeException()
+                val rasterUri = TestUri.of("/raster-wb", authority = "photos")
+                val savedRaster = EditSettings(exposureMode = 2, temperature = 4000f, tint = 18f, customWb = false)
+                store.save(PhotoIdentity(rasterUri.toString()), savedRaster)
+
+                var reachedForStale = false
+                val stalePhoto = ImportedPhoto(
+                    rasterUri, "photo.png", rasterFile, inputKind = PhotoInputKind.RASTER,
+                    validateOriginal = { reachedForStale = true; throw ReachedCacheWrite() },
+                )
+                val staleRendered = EditSettings(exposureMode = 2, temperature = 6500f, tint = 0f, customWb = false)
+                runCatching { previews.accept(stalePhoto, staleRendered, TestBitmaps.stub()) }
+                    .onFailure { if (it !is ReachedCacheWrite) throw it }
+                assertFalse("stale 6500K raster preview must not be accepted for saved 4000K/+18 edit", reachedForStale)
+
+                var reachedForMatching = false
+                val matchingPhoto = ImportedPhoto(
+                    rasterUri, "photo.png", rasterFile, inputKind = PhotoInputKind.RASTER,
+                    validateOriginal = { reachedForMatching = true; throw ReachedCacheWrite() },
+                )
+                runCatching { previews.accept(matchingPhoto, savedRaster, TestBitmaps.stub()) }
+                    .onFailure { if (it !is ReachedCacheWrite) throw it }
+                assertTrue("matching 4000K/+18 raster preview must be accepted", reachedForMatching)
+
+                // RAW in as-shot WB mode still normalizes camera temperature/tint metadata differences.
+                val rawUri = TestUri.of("/raw-wb", authority = "photos")
+                val savedRaw = EditSettings(exposure = 0.5f, temperature = 6500f, tint = 0f, customWb = false)
+                store.save(PhotoIdentity(rawUri.toString()), savedRaw)
+                var reachedForRaw = false
+                val rawPhoto = ImportedPhoto(
+                    rawUri, "photo.dng", rawFile, inputKind = PhotoInputKind.RAW,
+                    validateOriginal = { reachedForRaw = true; throw ReachedCacheWrite() },
+                )
+                val renderedRaw = EditSettings(exposure = 0.5f, temperature = 5200f, tint = 8f, customWb = false)
+                runCatching { previews.accept(rawPhoto, renderedRaw, TestBitmaps.stub()) }
+                    .onFailure { if (it !is ReachedCacheWrite) throw it }
+                assertTrue("RAW preview with resolved as-shot WB metadata must still be accepted", reachedForRaw)
+            } finally {
+                previews.close()
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     private fun jpegBytes(body: Int): ByteArray =
         byteArrayOf(0xFF.toByte(), 0xD8.toByte(), body.toByte(), 0xFF.toByte(), 0xD9.toByte())
 }
