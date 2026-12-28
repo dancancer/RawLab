@@ -64,7 +64,7 @@
 
    **门禁判断**：退出 `0`，第一行的提交与 `$COMMIT_SHA` 一致；记下第二行的 SHA-256。不要直接用 `git archive`：`0.9.0` 到 `0.18.4` 就是这样漏掉了依赖库源码，`upload-draft-release.sh` 会拒绝这样的归档。
 
-   准备 UTF-8 格式 `$NOTES_FILE`（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `upload-draft-release.sh --notes-file`）。
+   发布说明里的链接要写完整地址（`https://github.com/dancancer/RawLab/blob/v<version>/docs/...`）：相对链接在 GitHub Release 页面上打不开。准备 UTF-8 格式 `$NOTES_FILE`（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `upload-draft-release.sh --notes-file`）。
 
 3. **在切 `release/*` 前与打包 worktree 中各跑一次发版前本机快检**：
 
@@ -201,7 +201,8 @@
      RAWLAB_RELEASE_PASSWORD_FILE="$RAWLAB_RELEASE_PASSWORD_FILE" \
      bash RawLabAndroid/scripts/build-release.sh
    ```
-   **门禁判断**：`build-release.sh` 硬性验证 `assets/AnalogAssets/` 仅含校验通过的 `film_pack_v4.rfilm` 与 `diffusion_catalog.roptics`、无 `librawlab_analog.so`、DEX 含全部 RawLab/RUM JNI 类、`apksigner` 指纹匹配 `$RAWLAB_ANDROID_CERT_SHA256`、全部 `.so` 通过 16 KiB 对齐。
+   脚本会先核对“选择主体”和“选择物体”用的 ONNX Runtime（默认在主工作区 `.cache/shared/onnxruntime-android/`，可用 `RAWLAB_ANDROID_ONNXRUNTIME_ROOT` 指定，须写绝对路径），没有时从官方源码编译，约 15 分钟，需要 cmake 3.28+、ninja、Python 3.10+ 并能访问 GitHub。
+   **门禁判断**：`build-release.sh` 硬性验证包内有 `lib/arm64-v8a/libonnxruntime.so`、`assets/AnalogAssets/` 仅含校验通过的 `film_pack_v4.rfilm` 与 `diffusion_catalog.roptics`、无 `librawlab_analog.so`、DEX 含全部 RawLab/RUM JNI 类、全部 `.so` 通过 16 KiB 对齐。脚本只打印签名证书，不做比对：须人工核对指纹与 `$RAWLAB_ANDROID_CERT_SHA256` 一致。
 2. **模拟器冷启动冒烟**（**严禁对真机运行以免卸载用户数据**）：
    ```bash
    ANDROID_HOME="$HOME/Library/Android/sdk" \

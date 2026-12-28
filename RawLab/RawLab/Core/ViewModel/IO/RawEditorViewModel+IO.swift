@@ -73,14 +73,14 @@ extension RawEditorViewModel {
         neutral.inputProfile = inputProfile
         neutral.geometry = geometry
         neutral.lensCorrection = lens
-        let comparison = try processor.processRaw(
+        let comparison = try processor.developOnceMemoryIsBack(url, cancelled: cancelled) { try processor.processRaw(
             url: url,
             settings: neutral,
             previewLongEdge: previewMaxDimension,
             lutURL: nil,
             viewportPreview: true,
             cancelled: cancelled
-        )
+        ) }
         if cancelled() { throw CancellationError() }
         let basePreviewImage = processor.makeUIImage(from: comparison.buffer, orientation: .up)
         let baseHistogram = processor.computeRGBHistogram(from: comparison.buffer)
@@ -320,11 +320,11 @@ extension RawEditorViewModel {
                                         supportsRawDetail: rawBase.supportsRawDetail, captureSharpeningReport: rawBase.captureSharpeningReport
                                     )
                                 } else {
-                                    previewResult = try self.processor.processRaw(
+                                    previewResult = try self.processor.developOnceMemoryIsBack(localURL, cancelled: { cancellation.isCancelled }) { try self.processor.processRaw(
                                         url: localURL, settings: restoredSettings,
                                         previewLongEdge: self.previewMaxDimension, lutURL: lutURL,
                                         viewportPreview: true, cancelled: { cancellation.isCancelled }
-                                    )
+                                    ) }
                                 }
                                 if cancellation.isCancelled { throw CancellationError() }
                                 let adjustedImage = self.processor.makeUIImage(

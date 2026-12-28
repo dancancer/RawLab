@@ -733,8 +733,8 @@ class EditStore internal constructor(
                 JSONObject(jsonBody).optJSONObject("settings")?.opt("exposureMode")
             }.getOrNull() ?: continue
             val valid = when (rawMode) {
-                is Number -> rawMode.toDouble() == rawMode.toInt().toDouble() && rawMode.toInt() in 0..2
-                is String -> rawMode in setOf("scene", "preview", "sensor", "标准显影", "匹配内嵌预览", "传感器基准")
+                is Number -> rawMode.toDouble() == rawMode.toInt().toDouble() && rawMode.toInt() in 0..3
+                is String -> rawMode in setOf("scene", "preview", "sensor", "preview_display", "标准显影", "匹配内嵌预览", "传感器基准")
                 else -> false
             }
             if (!valid) {

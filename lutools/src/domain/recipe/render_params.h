@@ -53,8 +53,16 @@ enum class RenderWhiteBalanceMode : int32_t {
 enum class RawExposureMode : int32_t {
     Scene = 0,
     Preview = 1,
-    Sensor = 2
+    Sensor = 2,
+    PreviewDisplay = 3
 };
+
+// 配方从这个版本起接受 exposure.mode: "preview_display"。
+inline constexpr uint32_t kPreviewDisplaySchemaVersion = 29;
+
+inline bool matchesEmbeddedPreview(RawExposureMode mode) noexcept {
+    return mode == RawExposureMode::Preview || mode == RawExposureMode::PreviewDisplay;
+}
 
 enum class OutputSharpening : int32_t {
     Off = 0,

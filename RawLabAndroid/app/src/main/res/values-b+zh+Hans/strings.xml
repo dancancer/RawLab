@@ -286,6 +286,7 @@
     <string name="exposure">"曝光"</string>
     <string name="exposure_basis">"曝光基准"</string>
     <string name="exposure_preview">"匹配内嵌预览"</string>
+    <string name="exposure_preview_legacy">"匹配内嵌预览（旧版）"</string>
     <string name="exposure_scene">"标准显影"</string>
     <string name="exposure_sensor">"传感器基准"</string>
     <string name="film">"胶片"</string>

@@ -3711,7 +3711,7 @@
           "processing_version": 3
         },
         "values": {
-          "light.exposure_mode": "preview",
+          "light.exposure_mode": "preview_display",
           "detail.denoise.chroma_mode": 0,
           "detail.denoise.wavelet": {
             "enabled": false,

@@ -144,7 +144,7 @@ enum PinejayReferenceBorrow {
             sourceIsBayerHDR: isHDR && isRaw,
             sourceIsX3f: false,
             availableLookIDs: availableLooks,
-            defaultExposureMode: isRaw ? .preview : .sensor,
+            defaultExposureMode: isRaw ? .previewDisplay : .sensor,
             hasUncommittedDraft: false,
             analogAvailable: analogAvailable,
             defaultCaptureSharpening: defaultCaptureSharpening

@@ -735,6 +735,7 @@ struct ViewingRenderTests {
             ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
         try ImageMaskRenderChecks.run(out: out, raw: rawFixture)
         try ImageMaskRenderChecks.runShortOfMemory(out: out, raw: URL(fileURLWithPath: CommandLine.arguments[4]))
+        try LargeRawOpenChecks.run(out: out, bayer: URL(fileURLWithPath: CommandLine.arguments[4]))
         try runProgressiveRawOpenTests(raw: rawFixture, out: out)
     }
 

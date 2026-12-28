@@ -14,121 +14,79 @@
 namespace sony2fuji::diagnostics {
 namespace {
 
-bool isAsciiAlpha(unsigned char c) noexcept {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-}
-
-bool isAsciiDigit(unsigned char c) noexcept {
-    return c >= '0' && c <= '9';
-}
-
-bool isAsciiAlnum(unsigned char c) noexcept {
-    return isAsciiAlpha(c) || isAsciiDigit(c);
-}
-
-bool isUpperHexDigit(unsigned char c) noexcept {
-    return isAsciiDigit(c) || (c >= 'A' && c <= 'F');
-}
-
-char toLowerAscii(unsigned char c) noexcept {
-    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
-}
+bool isAsciiAlpha(unsigned char c) noexcept { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+bool isAsciiDigit(unsigned char c) noexcept { return c >= '0' && c <= '9'; }
+bool isAsciiAlnum(unsigned char c) noexcept { return isAsciiAlpha(c) || isAsciiDigit(c); }
+bool isUpperHexDigit(unsigned char c) noexcept { return isAsciiDigit(c) || (c >= 'A' && c <= 'F'); }
+char toLowerAscii(unsigned char c) noexcept { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c); }
 
 bool iequalsAscii(const std::string& a, size_t pos, const char* lit, size_t litLen) noexcept {
     if (pos + litLen > a.size()) return false;
     for (size_t i = 0; i < litLen; ++i) {
-        if (toLowerAscii(static_cast<unsigned char>(a[pos + i])) !=
-            toLowerAscii(static_cast<unsigned char>(lit[i]))) {
-            return false;
-        }
+        if (toLowerAscii(static_cast<unsigned char>(a[pos + i])) != toLowerAscii(static_cast<unsigned char>(lit[i]))) return false;
     }
     return true;
 }
 
-bool isWsOrControl(unsigned char c) noexcept {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
-}
-
+bool isWsOrControl(unsigned char c) noexcept { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; }
 bool isUriStopChar(unsigned char c) noexcept {
-    return isWsOrControl(c) || c == '"' || c == '\'' || c == '<' || c == '>' ||
-           c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}';
+    return isWsOrControl(c) || c == '"' || c == '\'' || c == '<' || c == '>' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}';
 }
-
 bool isPathStopStrict(unsigned char c) noexcept {
-    return isWsOrControl(c) || c == '\\' || c == '/' || c == '"' || c == '\'' ||
-           c == '<' || c == '>' || c == ':' || c == '*' || c == '?' || c == '|';
+    return isWsOrControl(c) || c == '\\' || c == '/' || c == '"' || c == '\'' || c == '<' || c == '>' || c == ':' || c == '*' || c == '?' || c == '|';
 }
-
-bool isPathLeafStop(unsigned char c) noexcept {
-    return isPathStopStrict(c) || c == '(' || c == ')' || c == '[' || c == ']' ||
-           c == '{' || c == '}';
-}
-
-bool isSlash(unsigned char c) noexcept {
-    return c == '/' || c == '\\';
-}
+bool isPathLeafStop(unsigned char c) noexcept { return isPathStopStrict(c) || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}'; }
+bool isPathLeafStopNoSpace(unsigned char c) noexcept { return (c != ' ' && isPathLeafStop(c)) || c == ',' || c == ';'; }
+bool isSlash(unsigned char c) noexcept { return c == '/' || c == '\\'; }
 
 size_t scanPathTail(const std::string& s, size_t pos) noexcept {
+    constexpr size_t kMaxSegBytes = 768;
     size_t cur = pos;
     while (cur < s.size() && isSlash(static_cast<unsigned char>(s[cur]))) {
         const size_t segStart = cur + 1;
-        if (segStart >= s.size()) {
-            cur = segStart;
-            break;
-        }
-        size_t i = segStart;
+        if (segStart >= s.size() || isSlash(static_cast<unsigned char>(s[segStart]))) break;
+        size_t i = segStart, nextSlash = std::string::npos, lastSpace = std::string::npos;
         bool hitHardStop = false;
-        size_t nextSlash = std::string::npos;
-        size_t firstSpace = std::string::npos;
-        while (i < s.size() && i - segStart <= 128) {
+        int parenDepth = 0;
+        while (i < s.size() && i - segStart <= kMaxSegBytes) {
             const unsigned char ch = static_cast<unsigned char>(s[i]);
             if (isSlash(ch)) {
-                nextSlash = i;
+                if (i > segStart && s[i - 1] == ' ') { hitHardStop = true; i = lastSpace; }
+                else nextSlash = i;
                 break;
             }
-            if (ch == '\r' || ch == '\n' || ch == '"' || ch == '\'' || ch == '<' ||
-                ch == '>' || ch == ':' || ch == '*' || ch == '?' || ch == '|') {
+            if (ch == ' ') { lastSpace = i++; continue; }
+            if (ch == '=' && lastSpace != std::string::npos && lastSpace + 1 < i) { hitHardStop = true; i = lastSpace; break; }
+            if (ch == '(') ++parenDepth;
+            else if (ch == ')') {
+                if (parenDepth == 0) { hitHardStop = true; break; }
+                --parenDepth;
+            }
+            if (ch < 0x20u || ch == '"' || ch == '\'' || ch == '<' || ch == '>' ||
+                ch == ':' || ch == '*' || ch == '?' || ch == '|' || ch == ';') {
+                if (ch == ':' && lastSpace != std::string::npos &&
+                    ((i + 2 < s.size() && s[i + 1] == '/' && s[i + 2] == '/') ||
+                     (i == lastSpace + 2 && isAsciiAlpha(static_cast<unsigned char>(s[lastSpace + 1])) &&
+                      i + 1 < s.size() && isSlash(static_cast<unsigned char>(s[i + 1]))))) {
+                    i = lastSpace;
+                }
                 hitHardStop = true;
                 break;
             }
-            if (isWsOrControl(ch) && firstSpace == std::string::npos) {
-                firstSpace = i;
-            }
             ++i;
         }
-
         if (nextSlash != std::string::npos) {
-            if (nextSlash > segStart &&
-                !isWsOrControl(static_cast<unsigned char>(s[segStart])) &&
-                !isWsOrControl(static_cast<unsigned char>(s[nextSlash - 1])) &&
-                (nextSlash - segStart) <= 82) {
-                cur = nextSlash;
-                continue;
-            }
-            if (firstSpace != std::string::npos && firstSpace > segStart) {
-                size_t leafEnd = segStart;
-                while (leafEnd < firstSpace && !isPathLeafStop(static_cast<unsigned char>(s[leafEnd]))) {
-                    ++leafEnd;
-                }
-                return leafEnd;
-            }
+            if (nextSlash > segStart && !isWsOrControl(static_cast<unsigned char>(s[segStart]))) { cur = nextSlash; continue; }
             return cur;
         }
-
-        size_t limit = hitHardStop ? i : std::min(s.size(), segStart + 132);
+        const size_t limit = hitHardStop ? i : std::min(s.size(), segStart + kMaxSegBytes);
         size_t extLeafEnd = std::string::npos;
         if (!isWsOrControl(static_cast<unsigned char>(s[segStart]))) {
             for (size_t j = segStart + 1; j < limit; ++j) {
-                if (extLeafEnd != std::string::npos && isWsOrControl(static_cast<unsigned char>(s[j]))) {
-                    break;
-                }
+                if (extLeafEnd != std::string::npos && isWsOrControl(static_cast<unsigned char>(s[j]))) break;
                 if (s[j] == '.') {
-                    size_t extStart = j + 1;
-                    size_t extEnd = extStart;
-                    while (extEnd < limit && extEnd - extStart < 10 &&
-                           isAsciiAlnum(static_cast<unsigned char>(s[extEnd]))) {
-                        ++extEnd;
-                    }
+                    size_t extStart = j + 1, extEnd = extStart;
+                    while (extEnd < limit && extEnd - extStart < 10 && isAsciiAlnum(static_cast<unsigned char>(s[extEnd]))) ++extEnd;
                     if (extEnd > extStart &&
                         (extEnd == s.size() || (!isAsciiAlnum(static_cast<unsigned char>(s[extEnd])) && s[extEnd] != '_'))) {
                         extLeafEnd = extEnd;
@@ -136,14 +94,21 @@ size_t scanPathTail(const std::string& s, size_t pos) noexcept {
                 }
             }
         }
-        if (extLeafEnd != std::string::npos) {
-            return extLeafEnd;
-        }
+        if (extLeafEnd != std::string::npos) return extLeafEnd;
         size_t leafEnd = segStart;
-        while (leafEnd < limit && !isPathLeafStop(static_cast<unsigned char>(s[leafEnd]))) {
+        int leafParen = 0;
+        while (leafEnd < limit) {
+            const unsigned char ch = static_cast<unsigned char>(s[leafEnd]);
+            if (ch == '(') { ++leafParen; ++leafEnd; continue; }
+            if (ch == ')') {
+                if (leafParen == 0) break;
+                --leafParen; ++leafEnd; continue;
+            }
+            if (isPathLeafStopNoSpace(ch)) break;
             ++leafEnd;
         }
-        return leafEnd;
+        while (leafEnd > segStart && s[leafEnd - 1] == ' ') --leafEnd;
+        return leafEnd > segStart ? leafEnd : cur;
     }
     return cur;
 }
@@ -266,26 +231,40 @@ std::string replaceWindowsPaths(const std::string& input) {
     out.reserve(input.size());
     size_t i = 0;
     while (i < input.size()) {
-        if (i + 2 < input.size() && isAsciiAlpha(static_cast<unsigned char>(input[i])) &&
+        if (i + 2 < input.size() && (i == 0 || !isAsciiAlnum(static_cast<unsigned char>(input[i - 1]))) &&
+            isAsciiAlpha(static_cast<unsigned char>(input[i])) &&
             input[i + 1] == ':' && isSlash(static_cast<unsigned char>(input[i + 2]))) {
             const size_t endPos = scanPathTail(input, i + 2);
-            if (endPos > i + 2) {
-                out += "<path>";
-                i = endPos;
-                continue;
+            if (endPos > i + 2) { out += "<path>"; i = endPos; continue; }
+        }
+        const bool validUncStart = (i == 0) ||
+            (input[i - 1] != ':' && !isSlash(static_cast<unsigned char>(input[i - 1])) &&
+             !isAsciiAlnum(static_cast<unsigned char>(input[i - 1])));
+        if (validUncStart && i + 3 < input.size() &&
+            isSlash(static_cast<unsigned char>(input[i])) && isSlash(static_cast<unsigned char>(input[i + 1])) &&
+            (input[i + 2] == '?' || input[i + 2] == '.') && isSlash(static_cast<unsigned char>(input[i + 3]))) {
+            size_t tailPos = i + 3;
+            if (iequalsAscii(input, i + 4, "UNC", 3) && i + 7 < input.size() && isSlash(static_cast<unsigned char>(input[i + 7]))) {
+                size_t j = i + 8;
+                while (j < input.size() && !isPathStopStrict(static_cast<unsigned char>(input[j]))) ++j;
+                tailPos = (j > i + 8 && j < input.size() && isSlash(static_cast<unsigned char>(input[j]))) ? j : input.size();
+            } else if (i + 6 < input.size() && isAsciiAlpha(static_cast<unsigned char>(input[i + 4])) &&
+                       input[i + 5] == ':' && isSlash(static_cast<unsigned char>(input[i + 6]))) {
+                tailPos = i + 6;
+            }
+            if (tailPos < input.size()) {
+                const size_t endPos = scanPathTail(input, tailPos);
+                if (endPos > tailPos + 1) { out += "<path>"; i = endPos; continue; }
             }
         }
-        if (i + 3 < input.size() && input[i] == '\\' && input[i + 1] == '\\' &&
+        if (validUncStart && i + 3 < input.size() &&
+            ((input[i] == '\\' && input[i + 1] == '\\') || (input[i] == '/' && input[i + 1] == '/')) &&
             !isPathStopStrict(static_cast<unsigned char>(input[i + 2]))) {
             size_t j = i + 2;
             while (j < input.size() && !isPathStopStrict(static_cast<unsigned char>(input[j]))) ++j;
             if (j > i + 2 && j < input.size() && isSlash(static_cast<unsigned char>(input[j]))) {
                 const size_t endPos = scanPathTail(input, j);
-                if (endPos > j) {
-                    out += "<path>";
-                    i = endPos;
-                    continue;
-                }
+                if (endPos > j + 1) { out += "<path>"; i = endPos; continue; }
             }
         }
         out.push_back(input[i]);
@@ -306,7 +285,10 @@ std::string replacePosixSensitivePaths(const std::string& input) {
     size_t i = 0;
     while (i < input.size()) {
         bool matched = false;
-        if (input[i] == '/') {
+        const bool boundary = (i == 0) ||
+            (!isAsciiAlnum(static_cast<unsigned char>(input[i - 1])) && input[i - 1] != '.' &&
+             !isSlash(static_cast<unsigned char>(input[i - 1])));
+        if (boundary && input[i] == '/') {
             for (const char* pref : kPrefixes) {
                 const size_t len = std::strlen(pref);
                 bool ok = false;

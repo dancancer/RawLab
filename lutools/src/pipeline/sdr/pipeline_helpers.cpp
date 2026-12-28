@@ -552,7 +552,7 @@ bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
         (local_.previewLongEdge == 0 && local_.sizeMode == RenderSizeMode::Native) ||
         normalX3f_ || useAI_ || state.rawNoiseReduction != 0 || chromaMode_ != 0 ||
         state.processingVersion != ProcessingVersion::FrontEndV4 ||
-        (state.rawExposureMode == RawExposureMode::Preview && local_.wbMode == RenderWhiteBalanceMode::Camera)) {
+        (matchesEmbeddedPreview(state.rawExposureMode) && local_.wbMode == RenderWhiteBalanceMode::Camera)) {
         return false;
     }
     if (local_.wbMode == RenderWhiteBalanceMode::Camera && rawCache.rawCache.empty()) {

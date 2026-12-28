@@ -17,7 +17,7 @@ enum PinejayAutoRecipeTests {
 
     private static func recipe(_ edits: [String: Any], version: Int = 4, extra: [String: Any] = [:]) -> [String: Any] {
         [
-            "schema_version": 24, "processing": ["family": "rawlab", "version": version, "quality": "standard"],
+            "schema_version": 29, "processing": ["family": "rawlab", "version": version, "quality": "standard"],
             "input": ["path": "/照片/IMG_0012.DNG", "type": "raw"], "edits": edits
         ].merging(extra) { $1 }
     }
@@ -27,7 +27,7 @@ enum PinejayAutoRecipeTests {
     }
 
     private static let full: [String: Any] = [
-        "exposure": ["mode": "preview", "ev": 0.15],
+        "exposure": ["mode": "preview_display", "ev": 0.15],
         "white_balance": ["mode": "temperature", "temperature_kelvin": 5200, "tint": -6],
         "tone": ["highlights": 0.06, "shadows": 0.12, "black_point": -0.19, "white_point": 0.07],
         "color": ["vibrance": 0.11]
@@ -37,6 +37,7 @@ enum PinejayAutoRecipeTests {
 
     static func testMapping() throws {
         var expected = Adjustments()
+        expected.exposureMode = .previewDisplay
         expected.exposure = 0.15
         expected.whiteBalanceMode = .custom
         expected.temperature = 5200
@@ -50,6 +51,7 @@ enum PinejayAutoRecipeTests {
         let parsed = parse(recipe(full))
         try check(parsed?.settings == expected, "整份参数换算，得到 \(String(describing: parsed?.settings))")
         try check(parsed?.unknownSlicesJSON == nil, "都认得出就没有剩下的，路径和版本号不算")
+        try check(parse(recipe(["exposure": ["mode": "preview", "ev": 0.2]]))?.settings.exposureMode == .preview, "旧的自动修图照原来的亮度算法")
 
         let x3f = parse(recipe(["exposure": ["mode": "preview", "ev": 0.2]], version: 3, extra: ["x3f_mode": "normal-v1"]))
         try check(x3f?.settings.x3fMode == .normal && x3f?.settings.exposure == 0.2, "X3F 用正常显影")

@@ -149,6 +149,11 @@ https://huggingface.co/ZhengPeng7/BiRefNet_lite). Each download contains the lic
 and BiRefNet-NOTICE.txt, which records that part of the training data (DIS5K, ImageNet)
 is limited to non-commercial use.
 
+The object selection model is not part of the app either. It is downloaded on request and
+is an ONNX conversion of SAM 2.1 Hiera small by Meta (Apache-2.0,
+https://github.com/facebookresearch/sam2). The download contains the licence and
+SAM2-NOTICE.txt, which lists what was changed.
+
 JSch 2.28.0 (com.github.mwiede:jsch, https://github.com/mwiede/jsch) is
 licensed under BSD-3-Clause (with bundled JZlib and jBCrypt notices).
 See jsch-LICENSE.txt for the full license text.

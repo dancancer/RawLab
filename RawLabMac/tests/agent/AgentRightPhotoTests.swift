@@ -683,4 +683,183 @@ extension MacAgentTests {
             check(model.settings == before, "one undo turns the photo back")
         }
     }
+
+    private final class TwoStepLookVlmClient: AgentVlmClientProtocol, @unchecked Sendable {
+        private var turn = 0
+        private let knownRecipeID: String
+        init(knownRecipeID: String) { self.knownRecipeID = knownRecipeID }
+        func planNextStep(input: AgentVlmTurnInput) async throws -> AgentVlmPlannerResponse {
+            turn += 1
+            if turn == 1 {
+                return AgentVlmPlannerResponse(
+                    stepSummary: "Apply known recipe",
+                    reasoning: "Valid recipe look",
+                    changes: ["looks.reference": .object(["kind": .string("recipe"), "id": .string(knownRecipeID)])],
+                    done: false
+                )
+            }
+            return AgentVlmPlannerResponse(
+                stepSummary: "Try unknown look with exposure",
+                reasoning: "Unknown look must be left out",
+                changes: [
+                    "looks.reference": .object(["kind": .string("builtin"), "id": .string("nope.cube")]),
+                    "light.exposure": .number(0.25),
+                ],
+                done: true
+            )
+        }
+    }
+
+    @MainActor
+    static func testUnknownLookIsNamedAsLeftOut() async throws {
+        let bench = try RightPhotoBench(), model = bench.model
+        await bench.open(bench.photoA)
+        _ = try await bench.getState()
+
+        let unknownLook: [String: Any] = ["kind": "builtin", "id": "nope.cube"]
+        let both = try await bench.edit(["looks.reference": unknownLook, "light.exposure": 0.5])
+        check(both["applied_fields"] as? [String] == ["light.exposure"],
+              "unknown look is omitted from applied_fields (got \(both["applied_fields"] ?? ""))")
+        check(both["clamped_fields"] as? [String] == ["looks.reference"],
+              "unknown look is listed in clamped_fields (got \(both["clamped_fields"] ?? ""))")
+        check(abs(model.settings.exposure - 0.5) < 1e-6 && model.selectedFilmID.isEmpty && model.settings.masterRecipeID == nil,
+              "other fields apply while photo look stays untouched")
+
+        let only = try await bench.edit(["looks.reference": unknownLook])
+        check(only["applied_fields"] as? [String] == [],
+              "unknown-only look edit applies nothing (got \(only["applied_fields"] ?? ""))")
+        check(only["clamped_fields"] as? [String] == ["looks.reference"],
+              "unknown-only look edit reports looks.reference in clamped_fields (got \(only["clamped_fields"] ?? ""))")
+
+        do {
+            _ = try await model.handleAgentRpc(
+                method: "render_preview",
+                params: ["adjustments_override": ["changes": ["looks.reference": unknownLook]]]
+            )
+            check(false, "render_preview must reject an unknown look")
+        } catch let err as AgentRpcError {
+            check(err.code == .invalidParams && err.message.contains("looks.reference"),
+                  "render_preview names looks.reference in InvalidParams (\(err.message))")
+        }
+        try await bench.release()
+
+        // 照片已经在用、只是文件暂时不在的外观，发回来时在三种模式下都保留。
+        for mode in ["diff", "absolute", "replace"] {
+            var s = Adjustments()
+            var film = "/gone/my look.cube"
+            let sentBack = AgentV25ParameterMapper.snapshotUIState(
+                from: s, filmID: film, activePhotoPath: nil, windowID: "w", isRaw: false
+            )["state_ui"]?.objectValue?["looks.reference"]?.foundationObject ?? [:]
+            let clamped = try AgentV25ParameterMapper.applyChanges(
+                ["looks.reference": sentBack], to: &s, filmID: &film, films: [], mode: mode
+            )
+            check(film == "/gone/my look.cube" && clamped.isEmpty,
+                  "\(mode): look whose file is missing is kept when sent back (film=\(film), clamped=\(clamped))")
+        }
+
+        // 暗房助手步骤里遇到不存在的外观时保留原外观，且从该步修改与最终建议中剔除。
+        if let knownRecipeID = MasterRecipe.allRecipes.first?.id {
+            let proposal = try await bench.plan(TwoStepLookVlmClient(knownRecipeID: knownRecipeID))
+            check(proposal.targetSettings.masterRecipeID == knownRecipeID,
+                  "assistant preserves the known look when a later step names an unknown look")
+            check(proposal.steps.count >= 2
+                    && proposal.steps[0].proposedChanges["looks.reference"] != nil
+                    && proposal.steps[1].proposedChanges["looks.reference"] == nil,
+                  "assistant removes unknown look from the step that proposed it")
+        }
+
+        // LooksNamedLikeTheCatalogAreFoundInARealReply: list_catalog_looks 给的文件名、名称对象与纯文本名称在真实模型回复中都能命中。
+        let tealFilm = Film(name: "Teal", url: URL(fileURLWithPath: "/x/LUTs/Teal_Test.cube"))
+        for lookJSON in [#"{"kind":"builtin","id":"Teal_Test.cube"}"#, #"{"id":"Teal"}"#, #""Teal""#] {
+            let parsed = try AgentVlmPlannerResponse.parse(
+                fromContent: #"{"reasoning":"r","mode":"diff","done":true,"changes":{"looks.reference":"# + lookJSON + "}}"
+            )
+            var s = Adjustments()
+            var film = ""
+            let clamped = try AgentV25ParameterMapper.applyChanges(
+                parsed.changes.mapValues(\.foundationObject), to: &s, filmID: &film, films: [tealFilm]
+            )
+            check(film == "/x/LUTs/Teal_Test.cube" && clamped.isEmpty,
+                  "catalog look \(lookJSON) resolves to Teal_Test.cube (got film=\(film), clamped=\(clamped))")
+        }
+
+        // OnlyAClearRequestRemovesTheLook: 只有明确的清除请求才移除当前外观；无有效 id 的对象或数字保持原样并记入 clamped。
+        func parseAnyJSON(_ text: String) throws -> Any {
+            try JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])
+        }
+        for (lookJSON, shouldClear) in [
+            (#"{"kind":"builtin","name":"Velvia"}"#, false),
+            (#"{"kind":"builtin","id":5}"#, false),
+            ("5", false),
+            ("null", true),
+            (#""""#, true),
+            (#"{"kind":"neutral"}"#, true),
+            (#"{"kind":"neutral","id":null}"#, true),
+            (#"{"id":null}"#, true),
+        ] {
+            var s = Adjustments()
+            var film = "/x/LUTs/Teal_Test.cube"
+            let rawLook = try parseAnyJSON(lookJSON)
+            let clamped = try AgentV25ParameterMapper.applyChanges(
+                ["looks.reference": rawLook], to: &s, filmID: &film, films: []
+            )
+            check(film == (shouldClear ? "" : "/x/LUTs/Teal_Test.cube"),
+                  "OnlyAClearRequestRemovesTheLook(\(lookJSON)): film=\(film), expected clear=\(shouldClear)")
+            check(clamped == (shouldClear ? [] : ["looks.reference"]),
+                  "OnlyAClearRequestRemovesTheLook(\(lookJSON)): clamped=\(clamped)")
+        }
+
+        // LookThatCannotBeUsedHereIsLeftOut: 类型不对或 HDR 下请求换外观都记入 clamped，原样传回照片已有外观则不报。
+        for (lookJSON, isHDR) in [
+            ("true", false),
+            (#"["Teal"]"#, false),
+            (#""Teal""#, true),
+            (#"{"kind":"recipe","id":"\#(MasterRecipe.allRecipes.first!.id)"}"#, true),
+            ("null", true),
+        ] {
+            var s = Adjustments()
+            if isHDR { s.hdr = HDRSettings() }
+            var film = "/x/LUTs/Other.cube"
+            let rawLook = try parseAnyJSON(lookJSON)
+            let clamped = try AgentV25ParameterMapper.applyChanges(
+                ["looks.reference": rawLook], to: &s, filmID: &film, films: [tealFilm]
+            )
+            check(film == "/x/LUTs/Other.cube" && clamped == ["looks.reference"],
+                  "LookThatCannotBeUsedHereIsLeftOut(\(lookJSON), hdr=\(isHDR)): film=\(film), clamped=\(clamped)")
+            if isHDR {
+                let sentBack = AgentV25ParameterMapper.snapshotUIState(
+                    from: s, filmID: film, activePhotoPath: nil, windowID: "w", isRaw: false
+                )["state_ui"]?.objectValue?["looks.reference"]?.foundationObject ?? NSNull()
+                let echoClamped = try AgentV25ParameterMapper.applyChanges(
+                    ["looks.reference": sentBack], to: &s, filmID: &film, films: [tealFilm]
+                )
+                check(film == "/x/LUTs/Other.cube" && echoClamped.isEmpty,
+                      "HDR echo of photo's current look is never reported (clamped=\(echoClamped))")
+            }
+        }
+
+        // LookAskedForInHdrIsNamedAsLeftOut: HDR 照片上通过 apply_edits / render_preview 请求换外观。
+        bench.userEdit { $0 = Adjustments(); $0.hdr = HDRSettings() }
+        _ = try await bench.getState()
+        let hdrChanges: [String: Any] = [
+            "looks.reference": ["kind": "recipe", "id": MasterRecipe.allRecipes.first!.id],
+            "light.exposure": 0.5,
+        ]
+        let hdrReply = try await bench.edit(hdrChanges)
+        check(hdrReply["applied_fields"] as? [String] == ["light.exposure"],
+              "HDR look request omitted from applied_fields (got \(hdrReply["applied_fields"] ?? ""))")
+        check(hdrReply["clamped_fields"] as? [String] == ["looks.reference"],
+              "HDR look request listed in clamped_fields (got \(hdrReply["clamped_fields"] ?? ""))")
+        do {
+            _ = try await model.handleAgentRpc(
+                method: "render_preview",
+                params: ["adjustments_override": ["changes": hdrChanges]]
+            )
+            check(false, "HDR render_preview must reject a look change")
+        } catch let err as AgentRpcError {
+            check(err.code == .invalidParams && err.message.contains("looks.reference"),
+                  "HDR render_preview names looks.reference in InvalidParams (\(err.message))")
+        }
+        try await bench.release()
+    }
 }

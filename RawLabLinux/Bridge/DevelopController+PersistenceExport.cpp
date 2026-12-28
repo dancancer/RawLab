@@ -57,9 +57,7 @@ void DevelopController::scheduleSave(bool interactive) {
 
 void DevelopController::enqueueAsyncSaveCurrent() {
     saveTimer_.stop();
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_) {
-        return;
-    }
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_ || refuseUnreadEditsSave(true)) return;
     const QString pathSnapshot = currentPath_;
     const DarkroomState stateSnapshot = state_;
     const bool rasterSnapshot = isRasterPhoto_;
@@ -120,7 +118,7 @@ void DevelopController::handleAsyncSaveCompleted(
             lastCommittedGeneration_ = savedGeneration;
             if (savedGeneration == editGeneration_) {
                 dirtySave_ = false;
-                saveStatusText_ = trKey(QStringLiteral("已保存"));
+                saveStatusText_ = trKey(QStringLiteral("已保存")); saveError_ = false;
                 if (agent_) agent_->clearStatusNotice();
             }
             if (!exporting_ && !exportStatusMessage_.isEmpty()) {
@@ -134,7 +132,7 @@ void DevelopController::handleAsyncSaveCompleted(
                 emit folderChanged();
             }
         } else if (!error.isEmpty()) {
-            saveStatusText_ = error;
+            saveStatusText_ = error; saveError_ = true;
             if (agent_) agent_->clearStatusNotice();
         }
         emit persistenceChanged();
@@ -151,9 +149,8 @@ bool DevelopController::flushPendingSave() {
 bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
     (void)editStore_.drainPendingSaves(5000);
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
-        return true;
-    }
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) return true;
+    if (refuseUnreadEditsSave(emitSignals)) return false;
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     const DarkroomState stateSnapshot = state_;
     QString err;
@@ -168,7 +165,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     if (ok) {
         lastCommittedState_ = stateSnapshot;
         lastCommittedGeneration_ = editGeneration_;
-        saveStatusText_ = trKey(QStringLiteral("已保存"));
+        saveStatusText_ = trKey(QStringLiteral("已保存")); saveError_ = false;
         if (agent_) {
             if (emitSignals) agent_->clearStatusNotice();
         }
@@ -185,7 +182,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
             }
         }
     } else if (!err.isEmpty()) {
-        saveStatusText_ = err;
+        saveStatusText_ = err; saveError_ = true;
         if (emitSignals && agent_) agent_->clearStatusNotice();
     }
     if (emitSignals) {
@@ -769,7 +766,10 @@ void DevelopController::updateRenderIndicator(bool atOnce) {
     emit renderIndicatorChanged();
 }
 
-void DevelopController::setErrorMessage(const QString& message) {
+void DevelopController::setErrorMessage(const QString& text) {
+    // 画面恢复了，但保存过的调整还没读到：提示和“重试”要留着，否则之后的修改一直存不上。
+    const QString message = text.isEmpty() && !editsRead_
+        ? trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。")) : text;
     if (message == errorMessage_) return;
     errorMessage_ = message;
     emit errorMessageChanged();
@@ -781,7 +781,7 @@ void DevelopController::retryPreview() {
         if (ai_->canRetry()) ai_->retry();
         return;
     }
-    if (settledEpoch_ == 0u) {
+    if (settledEpoch_ == 0u || !editsRead_) {
         if (!editsRead_) dirtySave_ = false;  // 打开时文件不在：盲目改的不能盖掉还没读到的保存内容
         return openFile(currentPath_);
     }

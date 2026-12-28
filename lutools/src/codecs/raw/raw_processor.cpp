@@ -548,7 +548,8 @@ float RAWProcessor::Impl::measureBaselineEV(
                 luminance.push_back(std::max(0.0f, .2126f * p.r + .7152f * p.g + .0722f * p.b));
             }
             bool matched = false;
-            const float matchedEV = estimatePreviewExposureEV(std::move(luminance), std::move(preview), &matched);
+            const auto estimate = options.matchPreviewAfterDisplay ? estimatePreviewDisplayExposureEV : estimatePreviewExposureEV;
+            const float matchedEV = estimate(std::move(luminance), std::move(preview), &matched);
             if (outPreviewEV) *outPreviewEV = matchedEV;
             if (matched) baseline = matchedEV;
         }

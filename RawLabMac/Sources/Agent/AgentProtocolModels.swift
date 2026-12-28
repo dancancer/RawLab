@@ -334,6 +334,9 @@ public enum AgentV25ParameterMapper {
                 continue
             }
             if !desc.macosUI.modes.isEmpty && !desc.macosUI.modes.contains(activeMode) {
+                if fieldID == "looks.reference", JSONValue.from(foundation: rawVal) != currentUIState[fieldID] {
+                    clampedFields.append(fieldID)
+                }
                 continue
             }
 
@@ -421,19 +424,24 @@ public enum AgentV25ParameterMapper {
 
             case .object:
                 if rawVal is NSNull {
-                    if desc.protocolSpec.nullable {
-                        sanitized[fieldID] = .null
-                        nextState[fieldID] = .null
+                    if desc.protocolSpec.nullable || fieldID == "looks.reference" { sanitized[fieldID] = .null; nextState[fieldID] = .null }
+                    continue
+                }
+                if fieldID == "looks.reference" {
+                    if !(rawVal is NSNumber), let str = rawVal as? String {
+                        sanitized[fieldID] = .string(str); nextState[fieldID] = .string(str)
+                    } else if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
+                        sanitized[fieldID] = jsonVal; nextState[fieldID] = jsonVal
+                    } else if JSONValue.from(foundation: rawVal) != currentUIState[fieldID] {
+                        clampedFields.append(fieldID)
                     }
                     continue
                 }
                 if let adv = AgentV25AdvancedMapper.sanitizeAdvancedObjectField(fieldID, rawVal: rawVal) {
-                    sanitized[fieldID] = adv.value
-                    nextState[fieldID] = adv.value
+                    sanitized[fieldID] = adv.value; nextState[fieldID] = adv.value
                     if adv.clamped { clampedFields.append(fieldID) }
                 } else if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
-                    sanitized[fieldID] = jsonVal
-                    nextState[fieldID] = jsonVal
+                    sanitized[fieldID] = jsonVal; nextState[fieldID] = jsonVal
                 }
             }
         }
@@ -626,13 +634,71 @@ public enum AgentV25ParameterMapper {
     /// Returns clamped or scrubbed field IDs.
     @discardableResult
     public static func applyChanges(
-        _ rawChanges: [String: Any],
-        to settings: inout Adjustments,
-        filmID: inout String,
-        films: [Film],
-        mode: String = "diff",
-        units: String = "ui",
-        asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
+        _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
+    ) throws -> [String] {
+        var ignoredLeftOut: [String] = []
+        return try applyChanges(rawChanges, to: &settings, filmID: &filmID, films: films, mode: mode, units: units,
+                                asShotWB: asShotWB, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut)
+    }
+
+    /// 找不到这个外观时返回 false：照片保持原样，由调用方告诉代理这一项没有应用。
+    private static func applyLookReference(
+        _ val: Any, to settings: inout Adjustments, filmID: inout String, films: [Film], heldFilmID: String, heldLutID: String?
+    ) -> Bool {
+        if val is NSNull { settings.masterRecipeID = nil; settings.lutID = nil; filmID = ""; return true }
+        var rawID: String? = nil, rawKind: String? = nil
+        if !(val is NSNumber), let s = val as? String {
+            rawID = s
+        } else if let obj = val as? [String: Any] {
+            if let kVal = obj["kind"] {
+                guard let kStr = kVal as? String else { return false }
+                rawKind = kStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let idVal = obj["id"] {
+                if idVal is NSNull { rawID = "" }
+                else if !(idVal is NSNumber), let idStr = idVal as? String { rawID = idStr }
+            }
+        } else { return false }
+        let kind = rawKind?.lowercased(), isNeutral = (kind == "neutral")
+        if rawID == nil && !isNeutral { return false }
+        let refID = rawID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if isNeutral || refID.isEmpty { settings.masterRecipeID = nil; settings.lutID = nil; filmID = ""; return true }
+        if kind == nil || kind == "recipe" || kind == "master_recipe" {
+            if let recipe = MasterRecipe.recipe(for: refID) {
+                settings.masterRecipeID = recipe.id; settings.lutID = nil; filmID = ""; return true
+            }
+            if kind != nil { return false }
+        }
+        guard kind == nil || kind == "managed" || kind == "builtin" || kind == "recipe_lut" else { return false }
+        if let matched = films.first(where: { f in
+            f.name.caseInsensitiveCompare(refID) == .orderedSame || f.id.caseInsensitiveCompare(refID) == .orderedSame ||
+            (f.managedID?.caseInsensitiveCompare(refID) == .orderedSame) || f.browserID.caseInsensitiveCompare(refID) == .orderedSame ||
+            f.url.lastPathComponent.caseInsensitiveCompare(refID) == .orderedSame ||
+            f.url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(refID) == .orderedSame
+        }) {
+            settings.masterRecipeID = nil; settings.lutID = matched.id; filmID = matched.id; return true
+        }
+        if kind == "recipe_lut" || refID.hasPrefix("recipe-lut:"),
+           let indep = Film.independentRecipe(refID.hasPrefix("recipe-lut:") ? refID : "recipe-lut:\(refID)") {
+            settings.masterRecipeID = nil; settings.lutID = indep.id; filmID = indep.id; return true
+        }
+        if !heldFilmID.isEmpty && heldFilmID.caseInsensitiveCompare(refID) == .orderedSame {
+            settings.masterRecipeID = nil; settings.lutID = heldLutID ?? heldFilmID; filmID = heldFilmID; return true
+        }
+        return false
+    }
+
+    public static func isLookReferenceKnown(_ val: Any, films: [Film], heldFilmID: String) -> Bool {
+        var dummySettings = Adjustments(), dummyFilm = heldFilmID
+        return applyLookReference(val, to: &dummySettings, filmID: &dummyFilm, films: films, heldFilmID: heldFilmID, heldLutID: nil)
+    }
+
+    @discardableResult
+    public static func applyChanges(
+        _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil,
+        disambiguateDiffTargets: Bool = true, leftOut: inout [String]
     ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
@@ -641,6 +707,8 @@ public enum AgentV25ParameterMapper {
         let maskResolution = AgentV25AdvancedMapper.resolveMaskEdit(
             in: rawChanges, stored: storedMasks, isHDREditing: settings.isHDREditing
         )
+        let heldFilmID = filmID, heldLutID = settings.lutID
+        let heldLookUI = snapshotUIState(from: settings, filmID: heldFilmID, activePhotoPath: nil, windowID: "", isRaw: true)["state_ui"]?.objectValue?["looks.reference"]
 
         if mode == "replace" {
             settings = resetForReplaceMode(from: settings, asShotWB: asShotWB)
@@ -648,20 +716,12 @@ public enum AgentV25ParameterMapper {
         }
 
         let isUI = (units != "protocol")
-        let uiDeltaOrValueChanges: [String: Any]
-        if isUI {
-            uiDeltaOrValueChanges = maskResolution.changes
-        } else {
-            uiDeltaOrValueChanges = convertProtocolToUI(maskResolution.changes, isDelta: mode == "diff")
-        }
+        let uiDeltaOrValueChanges = isUI ? maskResolution.changes : convertProtocolToUI(maskResolution.changes, isDelta: mode == "diff")
 
-        let currentUI = snapshotUIState(
-            from: settings,
-            filmID: filmID,
-            activePhotoPath: nil,
-            windowID: "",
-            isRaw: true
+        var currentUI = snapshotUIState(
+            from: settings, filmID: filmID, activePhotoPath: nil, windowID: "", isRaw: true
         )["state_ui"]?.objectValue ?? [:]
+        if let heldLookUI { currentUI["looks.reference"] = heldLookUI }
 
         let clampReport = sanitizeAndClampChangesWithReport(
             uiDeltaOrValueChanges,
@@ -670,17 +730,16 @@ public enum AgentV25ParameterMapper {
             isHDREditing: settings.isHDREditing,
             disambiguateDiffTargets: disambiguateDiffTargets
         )
+        if clampReport.clampedOrScrubbedFields.contains("looks.reference") { leftOut.append("looks.reference") }
 
         var normalizedChanges: [String: Any] = [:]
         for fieldID in clampReport.sanitizedChanges.keys {
-            if let resolved = clampReport.nextUIState[fieldID] {
-                normalizedChanges[fieldID] = resolved.foundationObject
-            }
+            if let resolved = clampReport.nextUIState[fieldID] { normalizedChanges[fieldID] = resolved.foundationObject }
         }
 
         let hslChannels = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
-
-        for (fieldID, val) in normalizedChanges {
+        for fieldID in normalizedChanges.keys.sorted(by: { ($0 == "looks.reference" ? 0 : 1, $0) < ($1 == "looks.reference" ? 0 : 1, $1) }) {
+            let val = normalizedChanges[fieldID]!
             switch fieldID {
             case "light.exposure":
                 if let v = numericValue(val) {
@@ -771,30 +830,8 @@ public enum AgentV25ParameterMapper {
             case "looks.strength":
                 if let v = numericValue(val) { settings.strength = min(max(v / 100.0, 0.0), 2.0) }
             case "looks.reference":
-                if let obj = val as? [String: Any], let kind = obj["kind"] as? String {
-                    let refID = obj["id"] as? String
-                    switch kind {
-                    case "neutral":
-                        settings.masterRecipeID = nil
-                        settings.lutID = nil
-                        filmID = ""
-                    case "recipe":
-                        if let refID, MasterRecipe.recipe(for: refID) != nil {
-                            settings.masterRecipeID = refID
-                            settings.lutID = nil
-                            filmID = ""
-                        }
-                    case "managed", "builtin", "recipe_lut":
-                        if let refID {
-                            if let matched = films.first(where: { $0.managedID == refID || "builtin:\($0.url.lastPathComponent)" == refID || $0.id == refID }) {
-                                settings.masterRecipeID = nil
-                                settings.lutID = matched.id
-                                filmID = matched.id
-                            }
-                        }
-                    default:
-                        break
-                    }
+                if !applyLookReference(val, to: &settings, filmID: &filmID, films: films, heldFilmID: heldFilmID, heldLutID: heldLutID) {
+                    leftOut.append(fieldID)
                 }
             case "effects.clarity":
                 if let v = numericValue(val) { settings.clarity = min(max(v, -100.0), 100.0) }
@@ -879,7 +916,7 @@ public enum AgentV25ParameterMapper {
         if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
             settings.localMaskSettings = nextMasks
         }
-        return Array(Set(clampReport.clampedOrScrubbedFields + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
+        return Array(Set(clampReport.clampedOrScrubbedFields + leftOut + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
     }
 
     private static func convertProtocolToUI(_ raw: [String: Any], isDelta: Bool = false) -> [String: Any] {

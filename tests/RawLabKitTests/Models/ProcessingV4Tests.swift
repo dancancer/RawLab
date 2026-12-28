@@ -64,6 +64,7 @@ final class ProcessingV4Tests: XCTestCase {
     func testV3RecordsReencodeByteIdenticalToPreChangeFixture() throws {
         var v3 = Adjustments()
         v3.processing = .v3
+        v3.exposureMode = .preview
         v3.exposure = 0.5
         v3.contrast = 1.2
         XCTAssertEqual(try encode(v3, legacyV1: true), Self.preChangeMacV3)
@@ -170,5 +171,63 @@ final class ProcessingV4Tests: XCTestCase {
         let raw = try Data(contentsOf: root.appendingPathComponent("edits/edits.json"))
         XCTAssertFalse(String(decoding: raw, as: UTF8.self).contains("rawDetail"),
                        "an old rawDetail:false must not survive as an unknown field")
+    }
+
+    func testExposureModePersistenceLegacyPreviewPreservedAndPreviewDisplayRoundTrips() throws {
+        XCTAssertEqual(ExposureMode.allCases, [.scene, .previewDisplay, .sensor, .preview])
+        XCTAssertEqual(Adjustments().exposureMode, .previewDisplay)
+
+        // 1) Legacy records with "preview" / "匹配内嵌预览" / integer 1 stay .preview across read & write.
+        let legacyCanonical = try decode(Self.preChangeCanonicalV3)
+        XCTAssertEqual(legacyCanonical.settings.exposureMode, .preview)
+        XCTAssertEqual(try encode(legacyCanonical.settings, legacyV1: false), Self.preChangeCanonicalV3)
+
+        let legacyChinese = try decode(Self.preChangeMacV3)
+        XCTAssertEqual(legacyChinese.settings.exposureMode, .preview)
+        XCTAssertEqual(try encode(legacyChinese.settings, legacyV1: true), Self.preChangeMacV3)
+
+        let intDecoded = try JSONDecoder().decode([ExposureMode].self, from: Data("[0,1,2,3]".utf8))
+        XCTAssertEqual(intDecoded, [.scene, .preview, .sensor, .previewDisplay])
+        XCTAssertThrowsError(try JSONDecoder().decode(ExposureMode.self, from: Data("4".utf8)))
+
+        // 2) PreviewDisplay persists as "preview_display" in both canonical and legacyV1 and survives Mac/iOS stores.
+        let fresh = Adjustments()
+        let v2Json = try encode(fresh, legacyV1: false)
+        XCTAssertTrue(v2Json.contains(#""exposureMode":"preview_display""#))
+        XCTAssertEqual(try decode(v2Json).settings.exposureMode, .previewDisplay)
+        let v1Json = try encode(fresh, legacyV1: true)
+        XCTAssertTrue(v1Json.contains(#""exposureMode":"preview_display""#))
+        XCTAssertEqual(try decode(v1Json).settings.exposureMode, .previewDisplay)
+
+        let macStore = try MacEditPersistence(directory: root.appendingPathComponent("mac-exp", isDirectory: true))
+        let photoURL = root.appendingPathComponent("exp.ARW")
+        try Data("raw".utf8).write(to: photoURL)
+        try macStore.save(photoURL, state: PhotoEditState(settings: fresh, filmID: ""))
+        XCTAssertEqual(try macStore.state(for: photoURL)?.settings.exposureMode, .previewDisplay)
+
+        var legacyEdit = Adjustments()
+        legacyEdit.exposureMode = .preview
+        try macStore.save(photoURL, state: PhotoEditState(settings: legacyEdit, filmID: ""))
+        let reopenedLegacy = try XCTUnwrap(try macStore.state(for: photoURL))
+        XCTAssertEqual(reopenedLegacy.settings.exposureMode, .preview)
+        try macStore.save(photoURL, state: reopenedLegacy)
+        XCTAssertEqual(try macStore.state(for: photoURL)?.settings.exposureMode, .preview)
+
+        let iosStore = try EditPersistence(directory: root.appendingPathComponent("ios-exp", isDirectory: true))
+        let iosId = PhotoIdentity(resourceIdentifier: "ios-exp-photo")
+        try iosStore.save(iosId, state: PhotoEditState(settings: fresh))
+        XCTAssertEqual(try iosStore.state(for: iosId)?.settings.exposureMode, .previewDisplay)
+        try iosStore.save(iosId, state: PhotoEditState(settings: legacyEdit))
+        let reopenedIOSLegacy = try XCTUnwrap(try iosStore.state(for: iosId))
+        XCTAssertEqual(reopenedIOSLegacy.settings.exposureMode, .preview)
+        try iosStore.save(iosId, state: reopenedIOSLegacy)
+        XCTAssertEqual(try iosStore.state(for: iosId)?.settings.exposureMode, .preview)
+
+        let int3Raw = Data(#"{"settings":{"exposureMode":3,"settingsVersion":2}}"#.utf8)
+        let int3State = try JSONDecoder().decode(PhotoEditState.self, from: int3Raw)
+        XCTAssertEqual(int3State.settings.exposureMode, .previewDisplay)
+        XCTAssertNoThrow(try EditRecordCodec.validateState(int3State, isMac: false, rawData: int3Raw))
+        let int4Raw = Data(#"{"settings":{"exposureMode":4,"settingsVersion":2}}"#.utf8)
+        XCTAssertThrowsError(try EditRecordCodec.validateState(int3State, isMac: false, rawData: int4Raw))
     }
 }

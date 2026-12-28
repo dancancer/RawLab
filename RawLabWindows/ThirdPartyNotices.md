@@ -28,6 +28,14 @@
   `Licenses/DualDn`; development builds without `-AIDenoise` or `-DualDnModel`
   omit the AI runtime as well.
 
+- Selection models: release packages do not contain them; users download them in the
+  app on request. Select Subject uses ONNX conversions of BiRefNet_lite by ZhengPeng
+  (https://huggingface.co/ZhengPeng7/BiRefNet_lite, MIT; part of the training data is
+  limited to non-commercial use, see `BiRefNet-NOTICE.txt` in the download). Select
+  Object uses an ONNX conversion of SAM 2.1 Hiera small by Meta
+  (https://github.com/facebookresearch/sam2, Apache-2.0). Each download contains the
+  licence and a notice of the changes.
+
 - Lens correction: Lensfun 0.3.4 (LGPL-3.0-or-later), GLib 2.84.4
   (LGPL-2.1-or-later), PCRE2 10.44 (BSD), proxy-libintl (LGPL-2.0-or-later)
   and upstream bundled TRE. Statically linked into sony2fuji.dll.

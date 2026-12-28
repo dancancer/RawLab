@@ -103,6 +103,7 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var cancelCollectionPrepCount = 0
     var cancelQuickPresetCount = 0
     var cancelHDRExportCount = 0
+    var memoryWaitPauses: [Bool] = []
     var closeQuickPresetsCount = 0
     var consumedRestored = false
     var consumedPersisted = false
@@ -278,6 +279,7 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     func cancelCollectionExportPreparation() { cancelCollectionPrepCount += 1 }
     func cancelQuickPreset() { cancelQuickPresetCount += 1 }
     func cancelHDRExport() { cancelHDRExportCount += 1 }
+    func pauseMemoryWait(_ paused: Bool) { memoryWaitPauses.append(paused) }
 
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool {
         defer { consumedRestored = false }
@@ -677,6 +679,9 @@ struct EditorCoordinatorTests {
               backend.cancelHDRExportCount == 1 && backend.cancelCollectionPrepCount == 1 &&
               backend.cancelQuickPresetCount == 1 && !coordinator.photoViewing.holdingBefore,
               "handleScenePhaseChange(.background) cancels running batch, HDR export, presets, and temporary viewing")
+        check(backend.memoryWaitPauses == [true], "moving to the background stops waiting for memory")
+        coordinator.handleScenePhaseChange(.active)
+        check(backend.memoryWaitPauses == [true, false], "coming back lets the preview go on")
     }
 
     static func testDraftPersistenceRoundTrip() {

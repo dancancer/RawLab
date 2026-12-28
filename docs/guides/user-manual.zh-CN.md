@@ -1,8 +1,8 @@
-# RawLab 用户操作手册（v0.18.0）
+# RawLab 用户操作手册（v0.19.0）
 
 [简体中文](user-manual.zh-CN.md) | [English](user-manual.md) | [在线交互式手册（GitHub Pages）](https://dancancer.github.io/RawLab/zh/) | [官方网站](https://raw-lab.io/zh/)
 
-> 面向 **RawLab v0.18.0（Build 35）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
+> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
 
 ---
 
@@ -65,6 +65,8 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 | 处理版本 v4（`rawlab/4/standard`）、DCP 校准、色彩科学与曲线 | 支持 | 支持 | 支持 | 支持 | 支持 |
 | **RawLab Analog** 物理胶片暗房（20 款乳剂、22 档柔光、带 8 套预设的负片直扫） | 支持（Metal） | 支持 | 支持（D3D11） | 支持（GLES 3.1） | 支持（Metal） |
 | 局部蒙版 `Mask Stack v1` 与 `Spot Heal v1`（SDR） | 支持（Metal） | 支持 | 支持（D3D11） | 支持（GLES 3.1） | 支持（Metal） |
+| **选择主体**（自动生成图像蒙版，需要硬件加速） | 支持 | 未实测 | 支持（模型约 82 MB） | 支持（仅 ARM64，模型约 82 MB） | 支持 |
+| **选择物体**（画框或点击，生成图像蒙版，需要硬件加速） | macOS 14.4+（模型约 85 MB） | **不含** | 支持（模型约 73 MB） | 支持（仅 ARM64，模型约 73 MB） | 支持（模型约 85 MB） |
 | 桌面专业示波器（波形图 / RGB 分量图 / 矢量示波器 + 4 点曲线探针） | 支持 | 支持 | 支持 | 不含 | 不含 |
 | 暗房助手（本机 VLM / 可选 BYOK）与本地 IPC 窗口接管 | 支持（`0600` UDS） | 支持（`0600` UDS） | 支持（Named Pipe） | 预留 | 预留 |
 | 硬件 GPU 加速（分层显存规划与 CPU 回退；最高 200 MP，Android 位图 128 MP） | Metal | Metal | Direct3D 11 | OpenGL ES 3.1 | Metal |
@@ -81,6 +83,7 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 
 - **手机 HDR 照片**：带增益图的照片会当作普通 SDR 照片打开、编辑和导出，状态栏显示“HDR → SDR”。PQ 和 HLG 格式的 HEIF 还打不开。
 - **还没有的功能**：HDR 编辑和导出；白平衡吸管、自动曝光、相机校准、点颜色、可选颜色和黑白混合器；在照片上拖动来调整 HSL 和色调曲线；DCP 相机配置；专业示波器、取色采样、并排对比、参考对照和五种视觉检视层；命名快照和操作历史；暗房助手；导入 `.cube` / `.rlook` / `.dcp` / `.xmp` 文件；导入或导出调整 JSON；导出 PNG 和 DNG；继续中断的批量导出、重试单张照片；诊断日志；设置窗口。Linux 版不收集使用统计。
+- **选择主体和选择物体**：已经包含，用法见[第八部分](#82-选择主体与选择物体自动生成蒙版)，需要装有 Vulkan 驱动的显卡。
 - **星级**：按 `Alt+0` 到 `Alt+5`。`1` 是 100% 显示，与 macOS、Windows 相同。按 `?` 查看全部快捷键。
 - **数据位置**：编辑记录、预设和标记（星级、留用/淘汰、颜色标签）存在 `~/.local/share/RawLab/`；设了 `XDG_DATA_HOME` 时存在 `$XDG_DATA_HOME/RawLab/`。标记在其中的 `Marks` 文件夹。
 - **`.xmp` 文件**：默认不在照片旁边写标记，但会读取已有 `.xmp` 里的标记。想把新标记也写进 `.xmp`，打开 **文件 → 新的星级和标记也写入 .xmp 文件**。
@@ -91,11 +94,11 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 
 <!-- manual-meta: id="installation" tag="入门指南" difficulty="beginner" -->
 
-从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.18.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
+从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.19.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
 
 ### macOS（macOS 14+，HDR 编辑需 macOS 15+）
 
-1. 下载 `RawLab-Mac-0.18.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.18.0-x86_64.zip`（Intel）。
+1. 下载 `RawLab-Mac-0.19.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.19.0-x86_64.zip`（Intel）。
 2. 解压后将 `RawLab Mac.app` 移至用户可写目录（如 `/Applications`）。
 3. 首次启动若被拦截，前往 **系统设置 → 隐私与安全性** 点击 **仍要打开**。
 
@@ -104,19 +107,19 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 ### Windows（Windows 10 / 11 x64）
 
 1. **推荐**：运行 `RawLab.Desktop-stable-Setup.exe`，支持 P-256 验签自动更新。
-2. **便携版**：解压 `RawLab-Windows-0.18.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
+2. **便携版**：解压 `RawLab-Windows-0.19.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
 3. 若弹出 SmartScreen 提示，点击 **更多信息 → 仍要运行**。
 
 ### Android（Android 8.0+，ARM64 / x86_64）
 
-1. 下载安装正式签名 `RawLab-Android-0.18.0.apk`。
+1. 下载安装正式签名 `RawLab-Android-0.19.0.apk`。
 2. 后续正式 APK 沿用同一签名，可直接覆盖升级。
 
 > **警告**：正式 APK 无法覆盖本地编译的 Debug 包；请先导出重要成片与配方，卸载 Debug 包后再安装正式版。
 
 ### iPhone / iPad（iOS 18+）
 
-官方发布未签名包 `RawLab-iOS-0.18.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
+官方发布未签名包 `RawLab-iOS-0.19.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
 
 ### Linux 测试版（x86_64）
 
@@ -126,8 +129,9 @@ Linux 测试版从 0.19.0 开始发布，更早的版本没有 Linux 下载。
 
 **还没有测过的内容**：
 
-- 应用窗口目前只在软件渲染下试过，还没有在真实显卡上试过。AI 降噪只在一块 NVIDIA 显卡（Tesla T10）上实测过。AMD 显卡、Intel 显卡和装有两块显卡的电脑都没有测过。
-- 电脑有两块显卡时，AI 降噪不会启用，除非你指定其中一块。方法见 [AI 降噪模型安装指南](ai-model-installation.zh-CN.md#五linux-测试版)。
+- 应用窗口目前只在软件渲染下试过，还没有在真实显卡上试过。AI 降噪、选择主体和选择物体只在一块 NVIDIA 显卡（Tesla T10）上实测过。AMD 显卡、Intel 显卡和装有两块显卡的电脑都没有测过。
+- 选择物体还没有在 Wayland 桌面上试过。
+- 电脑有两块显卡时，AI 降噪、选择主体和选择物体都不能用，除非你指定其中一块。方法见 [AI 降噪模型安装指南](ai-model-installation.zh-CN.md#五linux-测试版)。
 - 从相机导入照片和联机拍摄（USB 和 Sony Wi-Fi）都没有用真实相机试过。
 
 **下载并校验**：从[最新版本](https://github.com/dancancer/RawLab/releases/latest)下载 `RawLab-Linux-<版本>-x86_64.AppImage` 和 `SHA256SUMS.txt`，放在同一个文件夹里。在这个文件夹里打开终端，运行下面的命令。AppImage 那一行的结尾应该是 `OK`（中文系统显示“成功”）。
@@ -196,7 +200,7 @@ rm -rf ~/.cache/RawLab ~/.cache/rawlab
 ### 画布缩放、平移与面板展开习惯
 
 - **一击贴边缩放**：画布左键单击或按 `Z` 在 **适合窗口 ↔ 100%** 间切换，以点击处为锚点紧贴边缘。
-- **抓手与步进**：按住 **`Space`** 拖动平移；`Cmd/Ctrl+0` 适合窗口，`1` 为 100%，`+` / `-` 逐级缩放。
+- **抓手与步进**：按住 **`Space`** 或鼠标中键拖动平移；`Cmd/Ctrl+0` 适合窗口，`1` 为 100%，`+` / `-` 逐级缩放。
 - **三种面板展开模式**（**设置 → 通用 → 面板展开模式**）：**全部互斥**、**仅大类互斥** 或 **并行**。
 - **右键菜单**：在画布、胶片带或网格右键可复制/粘贴调整、应用当前设置、导出或定位原图。
 
@@ -235,7 +239,7 @@ rm -rf ~/.cache/RawLab ~/.cache/rawlab
 
 ### RawLab Analog 物理胶片暗房与窄带负片直扫
 
-RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片暗房直接静态编入四端原生应用、`sony2fuji` CLI 与 `rawlab_mcp`，全部离线光谱数据由 **23 份厂商技术手册**重新数字化构建：
+RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片暗房直接静态编入四端原生应用、`sony2fuji` CLI 与 `rawlab_mcp`，全部离线光谱数据由 **23 份厂商技术手册**重新数字化构建：
 
 1. **20 款光谱乳剂与 10 套相纸/观片特性**：
    - **8 款彩色负片**：`Portra 160`、`Portra 400`、`Portra 800`、`Gold 200`、`Ektar 100`、`ColorPlus 200`、`800T 无防光晕层`、`400D 无防光晕层`。
@@ -354,7 +358,39 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 
 > **提示**：蒙版基于未裁切原始归一化画幅存储，后续旋转、拉直、透视校正或二次裁切仍能精准跟随。
 
-### 8.2 污点修复与仿制图章（Spot Heal / Clone v1）
+### 8.2 选择主体与选择物体：自动生成蒙版
+
+这两个按钮在 **局部蒙版** 面板的顶部。识别在本机完成，照片不会上传。结果是一个普通的蒙版图层，撤销一次就能去掉。
+
+**选择主体**：一键选中照片里最明显的主体。
+
+1. 点击 **选择主体**。Windows、Linux 测试版和 Android 第一次使用时会提示下载识别模型（约 82 MB），点击 **下载并选择**。Mac、iPhone 和 iPad 使用系统自带的识别，不用下载。
+2. 完成后会多出一个名为「主体」的图层，洋红色区域就是选中的部分。接着用局部调整滑块修改它。
+3. Android 可以在按钮旁选择识别档位：**快速**、**均衡**（默认）或 **细致**。越细致边缘越好，但更慢、更占内存；每一档要单独下载。Windows 和 Linux 先用最细的一档，显存不够时自动改用低一档，这时可能要再下载一个模型。
+
+**选择物体**：自己指定要选什么。
+
+1. 点击 **选择物体**。第一次使用时先点击 **下载模型**（Mac、iPhone 和 iPad 约 85 MB，Windows、Linux 测试版和 Android 约 73 MB）。
+2. 贴着物体拖一个框，把它整个圈进去；也可以直接点物体。
+3. 继续点击来修改：点没选上的地方会加上，点多选的地方会去掉。点一下已有的标记会删除它；重新画框就是从头再选。
+4. 改错了就点击 **退一步**，桌面端也可以按 `Cmd/Ctrl+Z`。
+5. 停下来后，RawLab 会自动把边缘处理得更细。点击 **完成**（桌面端也可以按回车）生成名为「物体」的图层；**取消**（桌面端 `Esc`）放弃这次选择。在 Android 上处理边缘可能要十几秒。
+
+> **放大后移动照片**：选择物体时，单指或左键用来画框和点击。桌面端按住空格键或鼠标中键拖动照片，Mac 触控板也可以双指滑动；手机和平板用两根手指拖动。打开工具时照片上方会显示这条提示，点击 **不再提醒** 后不再出现。
+
+**用画笔修改选区**
+
+1. 选中图层里的 **图像蒙版** 组件，直接在照片上涂抹：**绘制** 会加入，**擦除** 会去掉。Windows 上只有 **擦除** 复选框，不勾选就是绘制。
+2. 调节 **边缘羽化**（0–100%）让边缘变柔和。
+3. 笔画存在单独的画笔组件里，识别出来的选区不会被改掉。选中画笔组件时，擦除只影响这支画笔画过的区域。
+
+> **注意**：
+> - 识别只用硬件加速，不会改用处理器运算。选择物体在 Mac 上需要 Apple 芯片和 macOS 14.4 或更新版本；Windows 需要支持 Direct3D 12 的硬件显卡；Linux 需要 Vulkan 驱动；Android 需要 ARM64 设备，显卡也要支持。设备不支持时，Android 不显示按钮，其他平台会提示不支持。
+> - 做好蒙版后又改了镜头校正，蒙版可能对不准。看到“照片设置已变化”时，请重新选择。
+> - 0.18.5 及更早版本读不了含有图像蒙版的编辑。
+> - 模型的大小和删除方法见 [AI 模型安装指南第六部分](ai-model-installation.zh-CN.md#六选择主体与选择物体的模型)。
+
+### 8.3 污点修复与仿制图章（Spot Heal / Clone v1）
 
 1. 按 **`Q`** 或进入 **局部 → 污点修复**（单张最多 **128 项**）。
 2. `[` / `]` 调半径，`Shift+[` / `Shift+]` 调羽化。
@@ -603,6 +639,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 2. **性能与 AI**：
    - **渲染加速**：**GPU 自动**（默认，安全回退 CPU）、**强制 GPU**（严格排障）或 **仅 CPU**。
    - **AI 降噪模型管理**：按需下载 `rawlab-ai-denoise-v2`、查看非商用许可，或点击 **删除已下载模型** 释放约 **124 MB**（macOS）/ **249 MB**（Windows）。
+   - **选择主体的识别模型** / **选择物体的识别模型**：查看占用的空间，或点击 **删除已下载模型**。Mac 只有选择物体的模型。iPhone 和 iPad 直接在 **设置** 里，Android 在 **设置 → 存储与缓存** 里合成一项，Linux 测试版在 **查看 → AI 降噪模型管理…** 里。
 3. **存储与缓存**：清理缩略图等临时缓存，**绝不删除原片、编辑参数、预设或已导入外观**。
 4. **隐私与更新**：
    - **匿名使用统计（RUM）**：随时关闭，绝不包含像素、预览、文件名、路径或 EXIF（[使用统计契约](../reference/rum-analytics.md)）。
@@ -622,7 +659,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 - **Windows**：`%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**：应用私有沙盒目录
 
-> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`0.18.0` 最高至 `v26`，涵盖 `raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25 与 Analog 负片扫描 v26）。
+> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25、Analog 负片扫描 v26、捕获锐化 v2 为 v27）。含有图像蒙版的编辑从 `0.19.0` 起使用 `v28`。
 
 ### 常见问题与故障排查
 
@@ -631,6 +668,12 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 | macOS 首次提示“无法验证开发者” | 固定自签名证书，未做 Apple 公证 | **系统设置 → 隐私与安全性 → 仍要打开** |
 | Windows SmartScreen 警告 | 未使用商业 Authenticode 证书 | **更多信息 → 仍要运行**（自动更新校验 P-256 签名） |
 | 找不到 AI 降噪或提示不支持 | Intel Mac、移动端、未下载模型或缺少 DirectML 显卡 | 仅 Apple Silicon Mac 与 Windows x64 DirectML 独显支持；在 **设置 → 性能与 AI** 下载模型，或参考 [AI 模型手动/镜像安装指南](ai-model-installation.zh-CN.md)。Linux 见[该指南第五部分](ai-model-installation.zh-CN.md#五linux-测试版) |
+| 提示“此设备不支持选择主体”（Mac 上是“这台 Mac 不支持选择主体”）或“此设备不支持选择物体”，或 Android 上没有这两个按钮 | 没有可用的硬件显卡，或系统版本太低；Intel Mac 不含选择物体 | 核对 [8.2](#82-选择主体与选择物体自动生成蒙版) 里的要求并更新显卡驱动；也可以改用画笔、渐变或范围蒙版。Linux 电脑有两块显卡时，按 [AI 模型安装指南第五部分](ai-model-installation.zh-CN.md#五linux-测试版)指定一块 |
+| 识别模型下载没有完成 | 网络中断、连不上 GitHub，或存储空间不够 | 检查网络和空间后再点一次下载，会从中断的地方继续；提示暂时下载不到时，稍后再试或更新 RawLab |
+| 选择主体或选择物体时提示“可用内存不够” | 内存或显存被其他应用占用 | 关掉一些应用后再试；Android 可以把选择主体改成 **均衡** 或 **快速** |
+| 提示“照片设置已变化，请重新选择主体”或“…重新选择物体” | 做好蒙版后改了镜头校正 | 重新选择，或把镜头校正改回原来的设置 |
+| 提示“这次的边缘没有修细” | 细化边缘没有成功，保留了较粗的选区 | 选中 **图像蒙版** 组件，用画笔修整，或调节 **边缘羽化** |
+| 提示“所选 AI 显卡不可用” | 设置里指定的显卡已经拔掉或停用 | Windows 在 **设置 → 性能与 AI** 重新选择 **AI 降噪显卡**；Linux 点击提示旁的 **AI 降噪显卡…** |
 | 导出大图或开蒙版报错渲染失败 | 手动设为 **强制 GPU** 且显存不足 | 在 **设置 → 性能与 AI** 改回 **GPU 自动**（或切至 `Fast` AI 降噪） |
 | 提示“外部外观缺失” | `.cube` / `.rlook` / `.dcp` 文件被移动或删除 | 放回原位、重新导入或切换内置外观 |
 | HDR 模式无法使用局部蒙版或污点修复 | `Mask Stack v1` 与 `Spot Heal v1` 仅支持 SDR | 切回 SDR 编辑轨道执行局部精修 |
@@ -660,7 +703,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 | 上一张 / 下一张 | `←` / `→` | `←` / `→` |
 | 适合窗口 ↔ 100% | 画布单击 或 `Z` | 画布单击 或 `Z` |
 | 适合窗口 / 100% / 缩放 | `Cmd+0` / `1` (`Cmd+1`) / `+` `-` | `Ctrl+0` / `1` (`Ctrl+1`) / `+` `-` |
-| 临时抓手平移 | 按住 `Space` 拖动 | 按住 `Space` 拖动 |
+| 临时抓手平移 | 按住 `Space` 或鼠标中键拖动 | 按住 `Space` 或鼠标中键拖动 |
 
 ### 对比、检视与修图工具
 
@@ -672,6 +715,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 | 循环照片信息叠层 | `I` | `I` |
 | 裁切与几何 / 白平衡吸管 / 污点修复 | `R` / `W` / `Q` | `R` / `W` / `Q` |
 | 局部画笔 / 线性渐变 / 径向渐变 | `K` / `M` / `Shift+M` | `K` / `M` / `Shift+M` |
+| 选择物体：完成 / 取消 / 退一步 | `Return` / `Esc` / `Cmd+Z` | `Enter` / `Esc` / `Ctrl+Z` |
 | 洋红遮罩开关 | `O` | `O` |
 | 画笔/修复点半径与羽化（±5%） | `[` `]` / `Shift+[` `Shift+]` | `[` `]` / `Shift+[` `Shift+]` |
 
@@ -708,10 +752,10 @@ for raw in photos/*.ARW; do
 done
 ```
 
-### Edit JSON 配方校验（`v1`–`v26`）与量化诊断
+### Edit JSON 配方校验（`v1`–`v28`）与量化诊断
 
 ```bash
-# 校验 Edit JSON 配方（最高支持 v25 / v26）
+# 校验 Edit JSON 配方（最高支持 v28）
 sony2fuji --recipe recipe.json --print-recipe --json
 
 # 执行 B->S->H 直方图诊断并在指定归一化坐标采样 RGB/HSB
@@ -726,5 +770,5 @@ sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.
 - **8 个桌面接管工具（`--enable-takeover`）**：`takeover_*` IPC 会话控制与 `darkroom_assist`。
 
 - CLI 参数与构建：[共享核心与 CLI 文档](../../lutools/README.md)
-- Edit JSON 规范（`v1`–`v26`）：[Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md)
+- Edit JSON 规范（`v1`–`v28`）：[Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md)
 - MCP 安装与配置：[RawLab MCP 文档](../../tools/mcp/README.md)

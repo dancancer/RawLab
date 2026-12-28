@@ -326,7 +326,7 @@ class EditorAdjustmentRulesTest {
         val old = SettingsCodec.decode("neutral|1.0|0.5|0.0|0.0|0.0|0.0|0.0|false|6500.0|0.0|0.0")
         assertEquals(0, old.exposureMode)
         val result = candidate(EditorResetScope.Tool(2), old)
-        assertEquals(1, result.exposureMode)
+        assertEquals(3, result.exposureMode)
         val source = EditSettings(recipeID = recipeId, strength = .5f, hsl = HslSettings(List(24) { .5f }))
         val independent = candidate(EditorResetScope.Tool(15), source)
         assertEquals(.25f, independent.hsl.value(2, 7))

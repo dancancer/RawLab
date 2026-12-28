@@ -138,7 +138,7 @@ public static partial class AgentV25ParameterMapper
         var ui = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["light.exposure"] = Math.Round(s[Parameter.Exposure], 4),
-            ["light.exposure_mode"] = s.ExposureMode switch { 0 => "scene", 2 => "sensor", _ => "preview" },
+            ["light.exposure_mode"] = s.ExposureMode switch { 0 => "scene", 1 => "preview", 2 => "sensor", _ => "preview_display" },
             ["light.contrast"] = Math.Round(ParameterSpec.All[(int)Parameter.Contrast].ToDisplay(s[Parameter.Contrast]), 3),
             ["light.highlights"] = Math.Round(ParameterSpec.All[(int)Parameter.Highlights].ToDisplay(s[Parameter.Highlights]), 3),
             ["light.shadows"] = Math.Round(ParameterSpec.All[(int)Parameter.Shadows].ToDisplay(s[Parameter.Shadows]), 3),
@@ -493,7 +493,7 @@ public static partial class AgentV25ParameterMapper
 
             if (key == "light.exposure_mode" && value is string modeStr)
             {
-                settings.ExposureMode = modeStr switch { "scene" => 0, "sensor" => 2, _ => 1 };
+                settings.ExposureMode = modeStr switch { "scene" => 0, "preview" => 1, "sensor" => 2, "preview_display" => 3, _ => 3 };
                 applied.Add(key);
                 continue;
             }

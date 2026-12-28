@@ -152,6 +152,7 @@ final class LocalMaskRasterTests: XCTestCase {
     func testSchema28IsSentOnlyWithARasterComponent() throws {
         var base = Adjustments()
         base.processing = .current
+        base.exposureMode = .preview
         var tiff = ExportFormat?.none
         let check = { (settings: Adjustments, expected: Int, label: String) in
             let file = try settings.canonicalParamsJSON(outputFormat: tiff)

@@ -1,8 +1,8 @@
-# RawLab User Manual (v0.18.0)
+# RawLab User Manual (v0.19.0)
 
 [English](user-manual.md) | [简体中文](user-manual.zh-CN.md) | [Interactive Online Manual (GitHub Pages)](https://dancancer.github.io/RawLab/en/) | [Official Website](https://raw-lab.io)
 
-> Guide for **RawLab v0.18.0 (Build 35)** on macOS, Windows, iPhone, iPad, and Android: quick start, supported formats, Processing v4, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
+> Guide for **RawLab v0.19.0 (Build 41)** on macOS, Windows, iPhone, iPad, and Android: quick start, supported formats, Processing v4, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
 
 ---
 
@@ -65,6 +65,8 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 | Processing v4 (`rawlab/4/standard`), DCP profiles, color science & curves | Yes | Yes | Yes | Yes | Yes |
 | **RawLab Analog** physical darkroom (20 stocks, 22 diffusion presets, Negative Scan w/ 8 presets) | Yes (Metal) | Yes | Yes (D3D11) | Yes (GLES 3.1) | Yes (Metal) |
 | Local `Mask Stack v1` & `Spot Heal v1` (SDR) | Yes (Metal) | Yes | Yes (D3D11) | Yes (GLES 3.1) | Yes (Metal) |
+| **Select Subject** (makes an image mask, needs hardware acceleration) | Yes | Not tested | Yes (~82 MB model) | Yes (ARM64 only, ~82 MB model) | Yes |
+| **Select Object** (box or clicks, makes an image mask, needs hardware acceleration) | macOS 14.4+ (~85 MB model) | **Not included** | Yes (~73 MB model) | Yes (ARM64 only, ~73 MB model) | Yes (~85 MB model) |
 | Desktop Pro Scopes (Waveform / RGB Parade / Vectorscope + 4 curve probes) | Yes | Yes | Yes | Not included | Not included |
 | Darkroom Assistant (local VLM / opt-in BYOK) & Local IPC Takeover | Yes (`0600` UDS) | Yes (`0600` UDS) | Yes (Named Pipe) | Reserved | Reserved |
 | Hardware GPU acceleration (tiered VRAM planner & CPU fallback; up to 200 MP, 128 MP Android bitmap) | Metal | Metal | Direct3D 11 | OpenGL ES 3.1 | Metal |
@@ -81,6 +83,7 @@ The Linux beta is first published with 0.19.0. The tables in this manual do not 
 
 - **Phone HDR photos**: Photos with a gain map open, edit, and export as ordinary SDR photos, and the status bar shows `HDR → SDR`. PQ and HLG HEIF files do not open yet.
 - **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Auto Exposure, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging on the photo to adjust HSL or the tone curve; DCP camera profiles; Pro Scopes, color sampling, Side-by-Side, Reference Split View, and the five visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; importing or exporting adjustment JSON; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
+- **Select Subject and Select Object**: Included; see [Section 8](#82-select-subject--select-object-automatic-masks). They need a graphics card with a Vulkan driver.
 - **Star ratings**: Press `Alt+0` to `Alt+5`. `1` zooms to 100%, as on macOS and Windows. Press `?` to see all shortcuts.
 - **Where your data is**: Edits, presets, and marks (stars, pick/reject flags, and color labels) are in `~/.local/share/RawLab/`, or in `$XDG_DATA_HOME/RawLab/` if `XDG_DATA_HOME` is set. Marks are in its `Marks` folder.
 - **`.xmp` files**: Marks are not written next to your photos by default, but marks in existing `.xmp` files are read. To write new marks to `.xmp` files too, turn on **File → Also Save New Ratings and Labels to .xmp**.
@@ -91,11 +94,11 @@ The Linux beta is first published with 0.19.0. The tables in this manual do not 
 
 <!-- manual-meta: id="installation" tag="Getting Started" difficulty="beginner" -->
 
-Download official `0.18.0` packages and `SHA256SUMS.txt` from the [Official Download Page](https://raw-lab.io/download/) or [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest). See [Installation Guide](installation.md) for checksums and licenses.
+Download official `0.19.0` packages and `SHA256SUMS.txt` from the [Official Download Page](https://raw-lab.io/download/) or [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest). See [Installation Guide](installation.md) for checksums and licenses.
 
 ### macOS (macOS 14+, macOS 15+ for HDR)
 
-1. Download `RawLab-Mac-0.18.0-arm64.zip` (Apple Silicon) or `RawLab-Mac-0.18.0-x86_64.zip` (Intel).
+1. Download `RawLab-Mac-0.19.0-arm64.zip` (Apple Silicon) or `RawLab-Mac-0.19.0-x86_64.zip` (Intel).
 2. Unzip and move `RawLab Mac.app` to a user-writable folder such as `/Applications`.
 3. If blocked on first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.
 
@@ -104,19 +107,19 @@ Download official `0.18.0` packages and `SHA256SUMS.txt` from the [Official Down
 ### Windows (Windows 10 / 11 x64)
 
 1. **Recommended**: Run `RawLab.Desktop-stable-Setup.exe` for per-user install with P-256 signed auto-updates.
-2. **Portable ZIP**: Extract `RawLab-Windows-0.18.0-x64.zip`, keep the entire folder intact, and launch `RawLab.exe` (manual updates).
+2. **Portable ZIP**: Extract `RawLab-Windows-0.19.0-x64.zip`, keep the entire folder intact, and launch `RawLab.exe` (manual updates).
 3. If SmartScreen appears, click **More info → Run anyway**.
 
 ### Android (Android 8.0+, ARM64 / x86_64)
 
-1. Download and install the release-signed `RawLab-Android-0.18.0.apk`.
+1. Download and install the release-signed `RawLab-Android-0.19.0.apk`.
 2. Future release APKs share the same signing key for in-place upgrades.
 
 > **Warning**: Release APKs cannot overwrite a locally compiled Debug APK. Export important edits first, uninstall the debug build, then install the release APK.
 
 ### iPhone / iPad (iOS 18+)
 
-RawLab publishes an unsigned IPA (`RawLab-iOS-0.18.0-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
+RawLab publishes an unsigned IPA (`RawLab-iOS-0.19.0-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
 
 ### Linux Beta (x86_64)
 
@@ -126,8 +129,9 @@ The Linux beta is first published with 0.19.0. Earlier releases have no Linux do
 
 **Not tested yet**:
 
-- The app window has been tried only with software rendering, not yet on a real graphics card. AI denoise has been tested only on one NVIDIA card (Tesla T10). AMD graphics, Intel graphics, and computers with two graphics cards have not been tested.
-- AI denoise stays off when the computer has two graphics cards, unless you choose one. See the [AI Model Installation Guide](ai-model-installation.md#5-linux-beta).
+- The app window has been tried only with software rendering, not yet on a real graphics card. AI denoise, Select Subject, and Select Object have been tested only on one NVIDIA card (Tesla T10). AMD graphics, Intel graphics, and computers with two graphics cards have not been tested.
+- Select Object has not been tried on a Wayland desktop.
+- AI denoise, Select Subject, and Select Object do not work when the computer has two graphics cards, unless you choose one. See the [AI Model Installation Guide](ai-model-installation.md#5-linux-beta).
 - Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera.
 
 **Download and check**: get `RawLab-Linux-<version>-x86_64.AppImage` and `SHA256SUMS.txt` from the [latest release](https://github.com/dancancer/RawLab/releases/latest) and put them in the same folder. Open a terminal in that folder and run the command below. The AppImage line must end in `OK`.
@@ -196,7 +200,7 @@ Desktop RawLab separates **Selection**, **Editing**, and **Preview** modes by si
 ### Viewport Zoom, Panning & Inspector Modes
 
 - **Single-Click `Fit ↔ 100%`**: Click the canvas (or press `Z`) to zoom at your cursor clamped flush to image edges.
-- **Hand Pan & Steps**: Hold **`Space`** and drag to pan; `Cmd/Ctrl+0` fits, `1` jumps to 100%, `+` / `-` steps zoom.
+- **Hand Pan & Steps**: Hold **`Space`** or the middle mouse button and drag to pan; `Cmd/Ctrl+0` fits, `1` jumps to 100%, `+` / `-` steps zoom.
 - **Three Inspector Expansion Modes** (**Settings → General → Inspector Expansion Mode**): **Exclusive** (one tool), **Category-Exclusive** (one category), or **Parallel** (multiple categories).
 - **Context Menus**: Right-click canvas, filmstrip, or grid to copy/paste adjustments, apply current settings, export, or reveal on disk.
 
@@ -235,7 +239,7 @@ Choosing a look or master recipe early anchors the color pipeline before fine-tu
 
 ### RawLab Analog Physical Film Darkroom & Negative Scan
 
-RawLab `0.18.0` compiles the open-source (`GPL-3.0-only`) **RawLab Analog** spectral film darkroom directly into all four native clients, `sony2fuji` CLI, and `rawlab_mcp`, using offline spectral tables digitized from **23 manufacturer datasheets**:
+Since `0.18.0`, RawLab compiles the open-source (`GPL-3.0-only`) **RawLab Analog** spectral film darkroom directly into all four native clients, `sony2fuji` CLI, and `rawlab_mcp`, using offline spectral tables digitized from **23 manufacturer datasheets**:
 
 1. **20 Spectral Emulsions & 10 Print/Viewing Profiles**:
    - **Color Negative (8)**: `Portra 160`, `Portra 400`, `Portra 800`, `Gold 200`, `Ektar 100`, `ColorPlus 200`, `800T Unbacked`, and `400D Unbacked`.
@@ -354,7 +358,39 @@ For high-ISO scenes, Apple Silicon Macs (Core ML) and Windows x64 PCs (DirectML/
 
 > **Tip**: Masks live in uncropped normalized source coordinates, so they stay aligned if you rotate, straighten, correct perspective, or re-crop later.
 
-### 8.2 Spot Heal & Clone (`Spot Heal / Clone v1`)
+### 8.2 Select Subject & Select Object: Automatic Masks
+
+Both buttons are at the top of the **Local Masks** panel (**Masks** on Android). Detection runs on your device and never uploads the photo. The result is an ordinary mask layer that one Undo removes.
+
+**Select Subject**: one click selects the most obvious subject of the photo.
+
+1. Click **Select Subject**. On Windows, the Linux beta, and Android, the first use asks you to download a model (~82 MB); click **Download and Select**. Mac, iPhone, and iPad use the detection built into the system and need no download.
+2. A layer named “Subject” appears, and the magenta area shows what is selected. Change it with the local adjustment sliders.
+3. On Android you can choose the detail level beside the button: **Fast**, **Balanced** (default), or **Detailed**. More detail gives better edges but is slower and uses more memory; each level is a separate download. Windows and Linux start with the finest level and step down when graphics memory is short, which may need another model download.
+
+**Select Object**: you decide what to select.
+
+1. Click **Select Object**. On first use, click **Download Models** (~85 MB on Mac, iPhone, and iPad; ~73 MB on Windows, the Linux beta, and Android).
+2. Drag a box closely around the whole object, or click the object.
+3. Keep clicking to correct it: click a missed area to add it, or an extra area to remove it. Clicking an existing marker deletes it; drawing a new box starts over.
+4. To take back a step, click **Step Back**, or press `Cmd/Ctrl+Z` on the desktop.
+5. When you pause, RawLab refines the edges by itself. **Done** (or Return/Enter on the desktop) creates a layer named “Object”; **Cancel** (`Esc` on the desktop) drops the selection. On Android, refining the edges can take more than ten seconds.
+
+> **Moving the photo while zoomed in**: In Select Object, one finger or the left button draws and clicks. On the desktop, hold the space bar or the middle mouse button and drag, or slide two fingers on a Mac trackpad; on phones and tablets, drag with two fingers. A tip above the photo says so when the tool opens; **Don’t Show Again** turns it off for good.
+
+**Correct the selection with the brush**
+
+1. Select the **Image Mask** component of the layer and paint on the photo: **Paint** adds to the selection, **Erase** removes from it. Windows has only an **Erase** checkbox; leave it off to paint.
+2. Soften the edge with **Edge Feather** (0–100%).
+3. Strokes are kept in separate brush components, so the detected selection itself stays unchanged. With a brush component selected, erasing only affects what that brush painted.
+
+> **Note**:
+> - Detection uses hardware acceleration only and never falls back to the processor. Select Object needs an Apple Silicon Mac with macOS 14.4 or newer; Windows needs a hardware graphics card with Direct3D 12; Linux needs a Vulkan driver; Android needs an ARM64 device with a supported graphics chip. On unsupported devices Android hides the buttons, and the other platforms say that the feature is not supported.
+> - If you change lens correction after making a mask, the mask may no longer fit. When you see “The photo settings changed”, select again.
+> - Version 0.18.5 and earlier cannot read edits that contain an image mask.
+> - For the size and removal of the models, see [section 6 of the AI Model Installation Guide](ai-model-installation.md#6-models-for-select-subject--select-object).
+
+### 8.3 Spot Heal & Clone (`Spot Heal / Clone v1`)
 
 1. Press **`Q`** or open **Local → Spot Heal** (up to **128 items** per photo).
 2. Size with `[` / `]` and feather with `Shift+[` / `Shift+]`.
@@ -603,6 +639,7 @@ Eight end-to-end recipes scaled from quick edits to multi-stage finishing.
 2. **Performance & AI**:
    - **Rendering Acceleration**: **GPU Auto** (default, safe CPU fallback), **Force GPU** (strict diagnostics), or **CPU Only**.
    - **AI Denoise Model Management**: Download `rawlab-ai-denoise-v2` on demand, inspect noncommercial licenses, or click **Delete downloaded model** to reclaim ~124 MB (macOS) / ~249 MB (Windows).
+   - **Select Subject Models** / **Select Object Model**: See the space they use, or click **Remove Downloaded Models**. The Mac has only the Select Object model. On iPhone and iPad this is directly in **Settings**, on Android as one entry for both in **Settings → Storage & Cache**, and in the Linux beta in **View → AI Denoise Model Package…**.
 3. **Storage & Cache**: Clear edited thumbnail caches without touching originals, edits, presets, or imported looks.
 4. **Privacy & Updates**:
    - **Anonymous Usage Analytics (RUM)**: Opt-out anytime; never collects pixels, previews, filenames, paths, or EXIF ([RUM Contract](../reference/rum-analytics.md)).
@@ -622,7 +659,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 - **Windows**: `%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**: App private sandbox storage
 
-> **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (up to `v26` in `0.18.0`, covering `raw_detail` v23, wide-gamut/TIFF export v24, DCP `input_profile` v25, and Analog negative scan v26).
+> **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (`raw_detail` v23, wide-gamut/TIFF export v24, DCP `input_profile` v25, Analog negative scan v26, and Capture Sharpening v2 v27). From `0.19.0` on, edits with an image mask use `v28`.
 
 ### Troubleshooting Matrix
 
@@ -631,6 +668,12 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | macOS blocks first launch ("unidentified developer") | Self-signed release build without Apple notarization | **System Settings → Privacy & Security → Open Anyway** |
 | Windows SmartScreen warning | Release installer lacks commercial Authenticode | **More info → Run anyway** (auto-updates verify P-256 signatures) |
 | AI Denoise missing or disabled | Intel Mac, mobile, missing model download, or non-DirectML GPU | Requires Apple Silicon Mac or Windows x64 DirectML GPU; download weights in **Settings → Performance & AI** or follow the [AI Model Installation Guide](ai-model-installation.md). On Linux, see [its section 5](ai-model-installation.md#5-linux-beta) |
+| "Select Subject is not supported on this device" (on a Mac "… on this Mac") or "Select Object is not supported on this device", or the buttons are missing on Android | No usable hardware graphics, or the system is too old; Intel Macs do not include Select Object | Check the requirements in [8.2](#82-select-subject--select-object-automatic-masks) and update the graphics driver, or use the brush, gradients, or range masks. On a Linux computer with two graphics cards, choose one as described in [section 5 of the AI Model Installation Guide](ai-model-installation.md#5-linux-beta) |
+| The model download for Select Subject or Select Object does not finish | Connection lost, GitHub not reachable, or not enough storage | Check the connection and free space, then click download again; it continues where it stopped. If the model isn’t available right now, try later or update RawLab |
+| "There isn’t enough free memory" in Select Subject or Select Object | Other apps use the memory or graphics memory | Close some apps and try again; on Android, set Select Subject to **Balanced** or **Fast** |
+| "The photo settings changed. Select the subject again." or "… Select the object again." | Lens correction was changed after the mask was made | Select again, or set lens correction back |
+| "The edges weren’t refined this time" | Refining failed, so the coarser selection was kept | Select the **Image Mask** component and touch it up with the brush or **Edge Feather** |
+| "The selected AI GPU is unavailable" | The graphics card chosen in the settings was removed or turned off | On Windows, choose **AI denoise GPU** again in **Settings → Performance & AI**; on Linux, click **AI denoise GPU…** beside the message |
 | Rendering error on large exports or masks | Acceleration set to **Force GPU** under low VRAM | Switch back to **GPU Auto** in **Settings → Performance & AI** (or use `Fast` AI denoise mode) |
 | "Missing external look" warning | Referenced `.cube` / `.rlook` / `.dcp` moved or deleted | Restore file, re-import, or pick another look |
 | Cannot add Local Masks or Spot Heal in HDR mode | `Mask Stack v1` and `Spot Heal v1` are SDR-only | Switch to the SDR edit track for local retouching |
@@ -660,7 +703,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | Previous / Next photo | `←` / `→` | `←` / `→` |
 | Toggle Fit ↔ 100% | Single click or `Z` | Single click or `Z` |
 | Fit / 100% / Step zoom | `Cmd+0` / `1` (`Cmd+1`) / `+` `-` | `Ctrl+0` / `1` (`Ctrl+1`) / `+` `-` |
-| Temporary Hand pan | Hold `Space` + drag | Hold `Space` + drag |
+| Temporary Hand pan | Hold `Space` or the middle mouse button + drag | Hold `Space` or the middle mouse button + drag |
 
 ### Comparison, Inspection & Tools
 
@@ -672,6 +715,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | Cycle photo info overlay | `I` | `I` |
 | Crop & Geometry / WB eyedropper / Spot Heal | `R` / `W` / `Q` | `R` / `W` / `Q` |
 | Local Brush / Linear / Radial Gradient | `K` / `M` / `Shift+M` | `K` / `M` / `Shift+M` |
+| Select Object: Done / Cancel / Step Back | `Return` / `Esc` / `Cmd+Z` | `Enter` / `Esc` / `Ctrl+Z` |
 | Magenta mask overlay | `O` | `O` |
 | Brush/spot radius & feather (±5%) | `[` `]` / `Shift+[` `Shift+]` | `[` `]` / `Shift+[` `Shift+]` |
 
@@ -708,10 +752,10 @@ for raw in photos/*.ARW; do
 done
 ```
 
-### Edit JSON Validation (`v1`–`v26`) & Quantitative Sampling
+### Edit JSON Validation (`v1`–`v28`) & Quantitative Sampling
 
 ```bash
-# Validate an Edit JSON recipe (up to schema v25 / v26)
+# Validate an Edit JSON recipe (up to schema v28)
 sony2fuji --recipe recipe.json --print-recipe --json
 
 # Run B->S->H histogram diagnostics and sample normalized RGB/HSB coordinates
@@ -726,5 +770,5 @@ sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.
 - **8 desktop takeover tools (`--enable-takeover`)**: `takeover_*` IPC session controls plus `darkroom_assist`.
 
 - Core & CLI reference: [Core & CLI Guide](../../lutools/README.md)
-- Edit JSON schema specification (`v1`–`v26`): [Edit JSON & Agent Interface](../../lutools/docs/edit-json.md)
+- Edit JSON schema specification (`v1`–`v28`): [Edit JSON & Agent Interface](../../lutools/docs/edit-json.md)
 - MCP installation & client setup: [RawLab MCP Documentation](../../tools/mcp/README.md)

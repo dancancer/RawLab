@@ -567,6 +567,50 @@ void testMacPartialMergeAndZeroResets() {
     assert(!st3.contains("atmosphere"));
 }
 
+// 旧记录没写曝光基准时按标准显影读，改别的参数不能顺带换成新照片的默认值。
+void testPartialSyncKeepsMissingExposureMode() {
+    TempDirGuard guard("rawlab-gui-store-missing-mode");
+    const auto photo = guard.dir / "IMG_0004.ARW";
+    writeRaw(photo, "RAWDATA");
+    const std::string photoPath = pathToUtf8(photo);
+    for (const bool windows : {false, true}) {
+        const auto dataDir = guard.dir / (windows ? "win" : "mac");
+        const char* const records = windows ? "Records" : "records";
+        const char* const mode = windows ? "ExposureMode" : "exposureMode";
+        GuiStoreOptions opts;
+        opts.targetPlatform = windows ? GuiStorePlatform::Windows : GuiStorePlatform::MacOS;
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 7;
+            id.macModified = 750000000.25;
+            id.macFileNumber = 654321;
+            id.winModifiedTicks = 638500000000000000LL;
+            id.winCreatedTicks = 638400000000000000LL;
+            id.winFileId = "abcd1234-00000001-00000002";
+            return id;
+        };
+        const Json record = windows
+            ? Json{{"Identity", {{"Path", photoPath}, {"Length", 7}, {"Modified", 638500000000000000LL}, {"Created", 638400000000000000LL}}},
+                   {"Settings", {{"SettingsVersion", 1}, {"Values", {100, 0.25, 6500, 0, 0, 0, 0, 0, 0, 0}}}}, {"Look", nullptr}}
+            : Json{{"identity", {{"fileNumber", 654321}, {"modified", 750000000.25}, {"path", photoPath}, {"size", 7}}},
+                   {"state", {{"filmID", ""}, {"masterRecipeID", nullptr}, {"settings", {{"exposure", 0.25}}}}}};
+        const Json file = {{windows ? "Version" : "version", 1}, {records, {{photoPath, record}}}};
+        writeRaw(dataDir / "Edits" / "edits.json", file.dump());
+        const auto settingsAfter = [&](const Json& adjustments) {
+            const Json request = {{"data_dir", pathToUtf8(dataDir)}, {"photo_path", photoPath},
+                {"is_raster", false}, {"adjustments", adjustments}};
+            assert(syncPhotoEditFromRequestJson(request.dump(), opts).ok);
+            const Json saved = Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at(records).at(photoPath);
+            return windows ? saved.at("Settings") : saved.at("state").at("settings");
+        };
+        const Json partial = settingsAfter({{"contrast", 10.0}});
+        assert(!partial.contains(mode) || partial.at(mode) == (windows ? Json(0) : Json("标准显影")));
+        const Json chosen = settingsAfter({{"exposure_mode", "preview_display"}});
+        assert(chosen.at(mode) == (windows ? Json(3) : Json("preview_display")));
+    }
+}
+
 void testOverflowVersionAndNormalizedUnreadablePresetCollision() {
     TempDirGuard guard("rawlab-gui-store-overflow");
     const auto dataDir = guard.dir / "data";
@@ -1906,6 +1950,7 @@ int main() {
     testWindowsEditSyncSchemaMergeAndOrdinalIgnoreCase();
     testSymlinkRejections();
     testMacPartialMergeAndZeroResets();
+    testPartialSyncKeepsMissingExposureMode();
     testOverflowVersionAndNormalizedUnreadablePresetCollision();
     testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation();
     testAnalogPresetValidationAndDesktopEditSync();

@@ -592,7 +592,7 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
             try Data("mixed".utf8).write(to: destination)
         }
         try check(resolved?.whiteBalanceMode == .asShot && resolved?.temperature == 6500 &&
-                  resolved?.tint == dormant.tint && resolved?.exposureMode == .preview &&
+                  resolved?.tint == dormant.tint && resolved?.exposureMode == .previewDisplay &&
                   resolved?.rawNoiseReduction == 0 && resolved?.lensSettings == LensCorrectionSettings(),
                   "raster-source batch cannot apply dormant camera controls to a RAW target")
         try check(resolved?.masterRecipeID == dormant.masterRecipeID && resolved?.strength == dormant.strength &&

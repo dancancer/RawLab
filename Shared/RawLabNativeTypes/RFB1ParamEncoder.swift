@@ -532,7 +532,7 @@ public struct RFB1Snapshot: Equatable {
         let effectiveMasterTint = (!customWB && settings.clampedLUTStrength == 0) ? 0 : settings.tint
         let hasMaster = !isRaster && settings.masterRecipe != nil
 
-        let expModeCode: UInt32 = isRaster ? 2 : (settings.exposureMode == .scene ? 0 : settings.exposureMode == .preview ? 1 : 2)
+        let expModeCode: UInt32 = isRaster ? 2 : UInt32(settings.exposureMode.core.rawValue)
         let wbMode: RFB1WhiteBalanceMode
         var wbTemp: Float = 6500
         var wbTint: Float = 0

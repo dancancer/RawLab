@@ -48,7 +48,7 @@ internal sealed class AdjustmentSummary
             F.OpticalDiffusion => OpticalDiffusionText(value),
             F.FilmEmulsion => FilmEmulsionText(value),
             F.Exposure => NumberText(number, 2, true) + " EV",
-            F.ExposureMode => text(Text(value) switch { "scene" => "场景", "preview" => "预览", _ => "传感器基准" }),
+            F.ExposureMode => text(Text(value) switch { "scene" => "场景", "preview_display" => "匹配内嵌预览", "preview" => "匹配内嵌预览（旧版）", _ => "传感器基准" }),
             F.Contrast or F.Saturation => Percent(number - 1, true),
             F.Highlights => Percent(-number, true),
             F.Shadows or F.SCurve => Percent(number, true),

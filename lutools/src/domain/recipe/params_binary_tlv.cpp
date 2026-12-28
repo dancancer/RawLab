@@ -138,7 +138,8 @@ bool isLowerHex64(const std::string& value) noexcept {
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
     return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
-           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u || v == 28u;
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u || v == 28u ||
+           v == kPreviewDisplaySchemaVersion;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -722,7 +723,7 @@ std::vector<uint8_t> FrameBuilder::build() const {
 std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     FrameBuilder fb(FrameOp::FullSnapshot, state.isHdr ? FrameMode::Hdr : FrameMode::Sdr);
 
-    fb.addU32(Tag::SchemaVersion, hasRasterMask(state.localMasks) ? kRasterMaskSchemaVersion : state.schemaVersion);
+    fb.addU32(Tag::SchemaVersion, hasRasterMask(state.localMasks) ? std::max<uint32_t>(kRasterMaskSchemaVersion, state.schemaVersion) : state.schemaVersion);
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
@@ -1308,7 +1309,7 @@ bool decodeEditStateBinaryFrame(
         }
         case Tag::ExposureMode: {
             uint32_t v = 0;
-            if (!readU32Val(v) || v > 2u) return fail("Invalid TAG_EXPOSURE_MODE");
+            if (!readU32Val(v) || v > 3u) return fail("Invalid TAG_EXPOSURE_MODE");
             candidate.exposureMode = static_cast<RawExposureMode>(v);
             sawExposureMode = true;
             break;

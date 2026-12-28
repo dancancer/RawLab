@@ -101,7 +101,7 @@ internal static class AgentRecipeChecks
                 !state.BwMixer.IsDefault || !state.SharpenV2.IsDefault || !state.RenderFilmOptics.IsDefault ||
                 state.RenderAtmosphere.Texture!=0 || state.RenderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
                 state.RenderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || state.Lens.HasDefringeSettings;
-            var expectedSchema=hasV14 ? 20 : state.RenderCurve.HasFreeEndpointX ? 18 :
+            var expectedSchema=state.ExposureMode==3 ? 29 : hasV14 ? 20 : state.RenderCurve.HasFreeEndpointX ? 18 :
                 (state.RenderCurve.HasV2Extensions || state.RenderGrading.HasV2Extensions) ? 17 : 5;
             check(root.GetProperty("schema_version").GetInt32()==expectedSchema && root.GetProperty("input").GetProperty("type").GetString()=="raw",$"Agent emits explicit RAW v{expectedSchema}: "+name);
             var processing=root.GetProperty("processing");

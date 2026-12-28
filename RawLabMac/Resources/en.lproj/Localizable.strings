@@ -407,6 +407,7 @@
 "包含相机与镜头序列号" = "Include Camera & Lens Serial Numbers";
 "化学边缘锐度 (Acutance)" = "Chemical Acutance";
 "匹配内嵌预览" = "Match embedded preview";
+"匹配内嵌预览（旧版）" = "Match embedded preview (legacy)";
 "匹配照片" = "Matches Photo";
 "半径" = "Radius";
 "单张微调" = "Fine-tune photo";

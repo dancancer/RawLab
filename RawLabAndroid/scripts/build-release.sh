@@ -11,7 +11,12 @@ RUM="${RAWLAB_RUM_RELEASE:-true}"
 test -r "$KEYSTORE"
 test -r "$PASSWORD"
 python3 "$ROOT/tests/test_rum_jni_class_check.py"
-"$ROOT/gradlew" -p "$ROOT" -PrawlabRumRelease="$RUM" :app:assembleRelease
+# 没有推理运行库时应用照样能打包，但“选择主体”和“选择物体”两个按钮会消失。
+source "$ROOT/scripts/onnxruntime.properties"
+COMMON_GIT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
+ONNXRUNTIME="${RAWLAB_ANDROID_ONNXRUNTIME_ROOT:-$(dirname "$COMMON_GIT")/.cache/shared/onnxruntime-android/$ORT_ANDROID_VERSION}"
+bash "$ROOT/scripts/build-onnxruntime.sh" "$ONNXRUNTIME"
+"$ROOT/gradlew" -p "$ROOT" -PrawlabRumRelease="$RUM" -PrawlabOnnxRuntime="$ONNXRUNTIME" :app:assembleRelease
 UNSIGNED="$ROOT/app/build/outputs/apk/release/app-release-unsigned.apk"
 python3 - "$UNSIGNED" "$ROOT/.." <<'PY'
 import hashlib, sys, zipfile
@@ -38,6 +43,10 @@ engine_entries = [name for name in names if name.endswith("/librawlab_analog.so"
 if engine_entries:
     sys.exit(f"Release APK must not contain a separate Analog engine: {engine_entries}")
 PY
+if ! unzip -Z1 "$UNSIGNED" lib/arm64-v8a/libonnxruntime.so > /dev/null 2>&1; then
+  printf 'Release APK is missing the ONNX Runtime for Select Subject and Select Object; refusing to sign it.\n' >&2
+  exit 2
+fi
 if [[ "$RUM" == true ]]; then
   if ! unzip -Z1 "$UNSIGNED" lib/arm64-v8a/libproducer.so > /dev/null 2>&1; then
     printf 'Release APK is missing the Aliyun RUM SDK; refusing to sign it.\n' >&2

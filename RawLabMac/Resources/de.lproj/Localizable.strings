@@ -407,6 +407,7 @@
 "包含相机与镜头序列号" = "Kamera- & Objektiv-Seriennummern einschließen";
 "化学边缘锐度 (Acutance)" = "Chemische Kantenschärfe (Acutance)";
 "匹配内嵌预览" = "An eingebettete Vorschau anpassen";
+"匹配内嵌预览（旧版）" = "An eingebettete Vorschau anpassen (alt)";
 "匹配照片" = "Passt zum Foto";
 "半径" = "Radius";
 "单张微调" = "Foto feinjustieren";

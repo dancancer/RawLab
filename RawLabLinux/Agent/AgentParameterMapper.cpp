@@ -163,7 +163,9 @@ void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& pr
     ui.insert(QStringLiteral("light.exposure"), static_cast<double>(p.exposureEv));
     proto.insert(QStringLiteral("light.exposure"), static_cast<double>(p.exposureEv));
     const QString expMode = (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE)) ? QStringLiteral("scene")
-        : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR) ? QStringLiteral("sensor") : QStringLiteral("preview"));
+        : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR) ? QStringLiteral("sensor")
+           : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW) ? QStringLiteral("preview")
+              : QStringLiteral("preview_display")));
     ui.insert(QStringLiteral("light.exposure_mode"), expMode);
     proto.insert(QStringLiteral("light.exposure_mode"), expMode);
 
@@ -308,6 +310,7 @@ void applySingleAgentField(
         if (s == QStringLiteral("scene")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE);
         else if (s == QStringLiteral("sensor")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
         else if (s == QStringLiteral("preview")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+        else if (s == QStringLiteral("preview_display")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
         else throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Invalid light.exposure_mode"));
     } else if (key == QStringLiteral("light.contrast")) applyUnit100(candidate.params.contrast, true, false);
     else if (key == QStringLiteral("light.highlights")) applyUnit100(candidate.params.highlights, false, true);

@@ -322,6 +322,7 @@
 "包含筛选范围外的已选照片" = "Contient des photos sélectionnées hors du filtre";
 "化学边缘锐度 (Acutance)" = "Acutance chimique";
 "匹配内嵌预览" = "Adapter à l'aperçu intégré";
+"匹配内嵌预览（旧版）" = "Adapter à l'aperçu intégré (ancien)";
 "匹配照片" = "Correspond à la photo";
 "半径" = "Rayon";
 "单张微调" = "Affiner la photo";

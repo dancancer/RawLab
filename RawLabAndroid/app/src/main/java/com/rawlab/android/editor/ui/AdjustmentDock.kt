@@ -386,17 +386,22 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 NumericControl(R.string.exposure, edits.exposure, if (edits.isHDREditing) -4f..4f else -5f..5f, "EV", parameterEnabled,
                     { value, dragging -> editParameter(edits.copy(exposure = value), dragging) }, { editParameter(edits.copy(exposure = 0f), false) })
                 var modeMenu by remember { mutableStateOf(false) }
-                val modes = listOf(R.string.exposure_scene, R.string.exposure_preview, R.string.exposure_sensor)
+                val modes = listOf(
+                    R.string.exposure_scene,
+                    R.string.exposure_preview,
+                    R.string.exposure_sensor,
+                    R.string.exposure_preview_legacy,
+                )
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     TextButton(onClick = { modeMenu = true }, enabled = parameterEnabled && rawInput && !normalX3f,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                        Text(stringResource(modes[edits.exposureMode]), style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(modes[com.rawlab.android.settings.ExposureModeOrder.displayIndexForMode(edits.exposureMode)]), style = MaterialTheme.typography.labelMedium)
                     }
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                         modes.forEachIndexed { index, title ->
                             DropdownMenuItem(text = { Text(stringResource(title)) }, onClick = {
-                                modeMenu = false; editParameter(edits.copy(exposureMode = index), false)
+                                modeMenu = false; editParameter(edits.copy(exposureMode = com.rawlab.android.settings.ExposureModeOrder.modeForDisplayIndex(index)), false)
                             })
                         }
                     }

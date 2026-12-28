@@ -97,7 +97,7 @@ extension EditorModel {
             sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
             sourceIsX3f: RenderEngine.isX3fInput(url),
             availableLookIDs: availableAdjustmentLooks,
-            defaultExposureMode: RenderEngine.isRasterInput(url) ? .sensor : .preview,
+            defaultExposureMode: RenderEngine.isRasterInput(url) ? .sensor : .previewDisplay,
             hasUncommittedDraft: file == url && (geometryDraft != nil || dirty), analogAvailable: adjustmentAnalogAvailable,
             defaultCaptureSharpening: file == url ? openBaselineCaptureSharpening : configuredCaptureSharpeningDefault)
     }
@@ -248,7 +248,7 @@ extension EditorModel {
                     sourceIsHDR: (try? sourceIsHDR.get()) ?? false,
                     sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
                     sourceIsX3f: x3f,
-                    availableLookIDs: looks, defaultExposureMode: raster ? .sensor : .preview,
+                    availableLookIDs: looks, defaultExposureMode: raster ? .sensor : .previewDisplay,
                     hasUncommittedDraft: activeFile == url && activeDraft, analogAvailable: analogAvailable,
                     defaultCaptureSharpening: targetBaselineCS)
                 if context.sourceIsBayerHDR {

@@ -827,7 +827,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         let rasterMode = try MacAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(), context: raster)
         XCTAssertEqual(
             try MacAdjustmentTransfer.prepare(payload: rasterMode, target: state(), context: raw).settings.exposureMode,
-            .preview,
+            .previewDisplay,
             "Raster sensor placeholder does not replace the RAW exposure baseline"
         )
         assertRejects("RAW white balance is explicitly incompatible with raster target") {
@@ -1134,7 +1134,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
                 isRaw: kind == "sdr_raw",
                 sourceIsHDR: kind == "hdr",
                 availableLookIDs: availableLooks,
-                defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+                defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
                 validateLensRequest: lensValid ? { _ in } : nil
             )
             var targetState = state(initialSettings)
@@ -1420,5 +1420,29 @@ final class MacAdjustmentTransferTests: XCTestCase {
                 "Returning to legacy X3F does not re-enable lens correction or AI denoise"
             )
         }
+    }
+
+    func testPreviewDisplayRoundTripsThroughMacTransferAndSummary() throws {
+        var source = Adjustments()
+        source.exposureMode = .previewDisplay
+        let payload = try MacAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(source), context: raw)
+        XCTAssertEqual(payload[.exposureMode], .string("preview_display"))
+        let restored = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONEncoder().encode(payload))
+        var target = Adjustments()
+        target.exposureMode = .scene
+        let applied = try MacAdjustmentTransfer.prepare(payload: restored, target: state(target), context: raw)
+        XCTAssertEqual(applied.settings.exposureMode, .previewDisplay)
+
+        let summary = AdjustmentTransferSummary(payload: payload, locale: Locale(identifier: "zh-Hans"), text: { $0 })
+        XCTAssertEqual(summary.valueText(for: .exposureMode, lookName: { _, _ in nil }), "匹配内嵌预览")
+
+        var legacy = Adjustments()
+        legacy.exposureMode = .preview
+        let legacyPayload = try MacAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(legacy), context: raw)
+        XCTAssertEqual(legacyPayload[.exposureMode], .string("preview"))
+        let legacySummary = AdjustmentTransferSummary(payload: legacyPayload, locale: Locale(identifier: "zh-Hans"), text: { $0 })
+        XCTAssertEqual(legacySummary.valueText(for: .exposureMode, lookName: { _, _ in nil }), "匹配内嵌预览（旧版）")
+        let appliedLegacy = try MacAdjustmentTransfer.prepare(payload: legacyPayload, target: state(source), context: raw)
+        XCTAssertEqual(appliedLegacy.settings.exposureMode, .preview)
     }
 }

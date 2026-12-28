@@ -1116,6 +1116,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     const QJsonObject raster = rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfA="));
     const QJsonObject wire = rasterMasks(raster);
     rawlab::SdrDevelopParams p{};
+    p.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     p.localMasks = rawlab::LocalMaskStackState::fromJson(wire);
     QCOMPARE(p.localMasks.toJson(), wire);
     QJsonObject anonymous = raster;
@@ -1129,6 +1130,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     QCOMPARE(firstRaster(part.toJson()).value(QStringLiteral("rect")).toArray(), area);
 
     rawlab::SdrDevelopParams plain{};
+    plain.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     plain.localMasks = buildRichLocalMaskStack();
     rawlab::CatalogRepository catalog;
     for (bool isRaster : {false, true}) {
@@ -2462,7 +2464,8 @@ void LocalMasksSpotHealTests::testIdleMaskEditsRetryAPhotoThatFailedToRender() {
 
     edit(ctrl);
     QVERIFY(waitForSettledPhoto(ctrl));
-    QVERIFY(ctrl.errorMessage().isEmpty());
+    // 画面回来了，但打开时文件不在，保存过的调整还没读到：原因和“重试”要留着。
+    QCOMPARE(ctrl.errorMessage(), ctrl.trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。")));
     QVERIFY(ctrl.latestFrame() != nullptr);
     QVERIFY(!ctrl.latestFrame()->interactive);
 }
@@ -2488,6 +2491,10 @@ void LocalMasksSpotHealTests::testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerD
     QVERIFY(!ctrl.renderIndicatorVisible());
 
     ctrl.setComparingBefore(false);
+    // 打开时文件不在，保存过的调整还没读到：先重试，之后的修改才会保存。
+    QVERIFY(drainWorker(ctrl));
+    ctrl.retryPreview();
+    QVERIFY(waitForSettledPhoto(ctrl));
     ctrl.setExposureEv(0.4, false);
     // 带着已保存的编辑重新打开，原图就需要单独渲染。
     ctrl.openFile(photo);

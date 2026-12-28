@@ -22,6 +22,7 @@ struct PinejayAutoRecipe: Equatable {
         guard reader.takeProcessing(processing) else { return nil }
 
         // 数值含义以命令行写 recipe 的地方为准（agent_commands_auto.cpp）
+        if reader.takeEdit("exposure", "mode", as: "preview_display") { settings.exposureMode = .previewDisplay }
         if reader.takeEdit("exposure", "mode", as: "preview") { settings.exposureMode = .preview }
         if reader.takeEdit("exposure", "mode", as: "sensor") { settings.exposureMode = .sensor }
         if let ev = reader.number("exposure", "ev") { settings.exposure = ev }

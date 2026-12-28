@@ -19,6 +19,25 @@ class EditPersistenceTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun previewDisplayAndLegacyPreviewRoundTripThroughEditStoreUnchanged() {
+        val directory = Files.createTempDirectory("rawlab-exposure-modes").toFile()
+        try {
+            val legacyId = PhotoIdentity("content://legacy-preview")
+            EditStore(directory).save(legacyId, EditSettings(exposureMode = 1))
+            val loadedLegacy = requireNotNull(EditStore(directory).load(legacyId))
+            assertEquals(1, loadedLegacy.exposureMode)
+            EditStore(directory).save(legacyId, loadedLegacy)
+            assertEquals(1, EditStore(directory).load(legacyId)?.exposureMode)
+
+            val newId = PhotoIdentity("content://preview-display")
+            EditStore(directory).save(newId, EditSettings(exposureMode = 3))
+            val loadedNew = requireNotNull(EditStore(directory).load(newId))
+            assertEquals(3, loadedNew.exposureMode)
+            val canonical = CanonicalStateCodec.encodeRecordJson(loadedNew)
+            assertTrue(canonical.contains("\"preview_display\""))
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun failedReplacementKeepsLastDurableValueInMemory() {
         val root = Files.createTempDirectory("rawlab-atomic").toFile()
         try {

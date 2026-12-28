@@ -54,11 +54,12 @@ extension RenderEngine {
         let rasterRelativeActive = raster && (canonicalState.relativeTemperature != 6500 || canonicalState.relativeTint != 0)
         let hasV12Features = canonicalState.toneCurve.hasV2Extensions || canonicalState.colorGrading.hasV2Extensions ||
             canonicalState.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = exportFormat == .tiff ? 24 :
+        let schemaVersion = (!raster && state.exposureMode == .previewDisplay) ? 29 :
+            (exportFormat == .tiff ? 24 :
             (canonicalState.hasV22Features ? 22 :
             (canonicalState.hasV14Features ? 20 :
                 (canonicalState.toneCurve.hasFreeEndpointX ? 18 :
-                    (hasV12Features ? 17 : (isX3f ? 7 : 5)))))
+                    (hasV12Features ? 17 : (isX3f ? 7 : 5))))))
         document["schema_version"] = schemaVersion
         document["input"] = ["path": url.standardizedFileURL.path, "type": raster ? "raster" : "raw"]
         document["output"] = ["path": output.standardizedFileURL.path, "format": format, "jpeg_quality": 95, "size": size]
@@ -76,6 +77,7 @@ extension RenderEngine {
             case .scene: exposure = "scene"
             case .preview: exposure = "preview"
             case .sensor: exposure = "sensor"
+            case .previewDisplay: exposure = "preview_display"
             }
         }
         var wb: [String: Any] = raster ? ["mode": "none"] : ["mode": "camera"]

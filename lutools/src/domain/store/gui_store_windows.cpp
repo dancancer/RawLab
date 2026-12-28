@@ -144,7 +144,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         identityJson["FileID"] = identity.winFileId;
     }
 
-    const int expModeInt = (adj.expModeCanonical == "scene") ? 0 : (adj.expModeCanonical == "preview" ? 1 : 2);
+    const int expModeInt = (adj.expModeCanonical == "scene") ? 0 : (adj.expModeCanonical == "preview" ? 1 : adj.expModeCanonical == "preview_display" ? 3 : 2);
     const bool cameraWb = isRaster ? true : (adj.wbModeInput == "camera");
     const std::string& photoKey = identity.path;
     outHadExisting = ctx.existingRecordJson.has_value();
@@ -195,7 +195,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             vals[5], vals[6], vals[7], vals[8], vals[9],
         });
 
-        if (adj.explicitInputs.count("exposure_mode") || !mergedSettings.contains("ExposureMode")) {
+        if (adj.explicitInputs.count("exposure_mode") || (isRaster && !mergedSettings.contains("ExposureMode"))) {
             mergedSettings["ExposureMode"] = expModeInt;
         }
         if (adj.hasWhiteBalanceMode || !mergedSettings.contains("CameraWhiteBalance")) {
