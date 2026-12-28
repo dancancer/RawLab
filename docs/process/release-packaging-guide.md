@@ -64,7 +64,7 @@
 
    **门禁判断**：退出 `0`，第一行的提交与 `$COMMIT_SHA` 一致；记下第二行的 SHA-256。不要直接用 `git archive`：`0.9.0` 到 `0.18.4` 就是这样漏掉了依赖库源码，`upload-draft-release.sh` 会拒绝这样的归档。
 
-   准备 UTF-8 格式 `$NOTES_FILE`（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `upload-draft-release.sh --notes-file`）。
+   发布说明里的链接要写完整地址（`https://github.com/dancancer/RawLab/blob/v<version>/docs/...`）：相对链接在 GitHub Release 页面上打不开。准备 UTF-8 格式 `$NOTES_FILE`（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `upload-draft-release.sh --notes-file`）。
 
 3. **在切 `release/*` 前与打包 worktree 中各跑一次发版前本机快检**：
 

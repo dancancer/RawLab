@@ -92,6 +92,11 @@ RawLab 0.19.0 on, its source is in `dependency-sources/onnxruntime-1.23` of
 runtime nor models. Non-release development and CI builds may opt in to bundling
 a local model package.
 
+The Select Object model is not part of the app. Users download it on request. It is a
+Core ML conversion of SAM 2.1 Hiera small by Meta (Apache-2.0,
+https://github.com/facebookresearch/sam2); the download contains the licence and
+`SAM2-NOTICE.txt`, which lists what was changed.
+
 This product includes DNG technology under license by Adobe.
 JPEG XL DNG decoding uses the DNG SDK only for the JPEG XL decoder path.
 The SDK is built without its command-line validator, XMP metadata editing or
