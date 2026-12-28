@@ -564,6 +564,150 @@ void testBasicV5ShadowsHighlightsParity() {
             "BasicV5 adaptive ROI dark-half matches full export (roiVsExpDn=" +
             std::to_string(maxRoiVsExpDn) + " roiMetalDn=" + std::to_string(maxRoiMetalDn) + ")");
     }
+
+    // Large-image (>= 1536) F1 regression guard: split, soft horizon, fine vertical stripes across
+    // CPU full, Metal resident full, Metal banded, and viewport ROI preview (pixel diff <= 1 DN).
+    {
+        constexpr int LW = 1536, LH = 1024;
+        auto makeScene = [&](int kind) {
+            std::vector<uint8_t> rgb(size_t(LW) * LH * 3u);
+            for (int y = 0; y < LH; ++y) {
+                const float t = std::clamp((float(y) - (float(LH) * 0.5f - 4.0f)) / 8.0f, 0.0f, 1.0f);
+                const float s = t * t * (3.0f - 2.0f * t);
+                const float hLin = 0.72f * (1.0f - s) + 0.012f * s;
+                for (int x = 0; x < LW; ++x) {
+                    float r = 0.f, g = 0.f, b = 0.f;
+                    if (kind == 0) {
+                        const float v = (y < LH / 2) ? (0.82f + 0.14f * float(x) / float(LW - 1))
+                                                     : (0.14f + 0.12f * float(x) / float(LW - 1));
+                        r = v; g = v * 0.96f; b = v * 0.90f;
+                    } else if (kind == 1) {
+                        r = g = b = sony2fuji::GammaConverter::applySRGBGamma(hLin);
+                    } else {
+                        const float lin = ((x % 6) == 2 || (x % 6) == 3) ? 0.70f : 0.010f;
+                        r = g = b = sony2fuji::GammaConverter::applySRGBGamma(lin);
+                    }
+                    const size_t i = (size_t(y) * LW + size_t(x)) * 3u;
+                    rgb[i + 0] = static_cast<uint8_t>(std::lround(std::clamp(r, 0.f, 1.f) * 255.f));
+                    rgb[i + 1] = static_cast<uint8_t>(std::lround(std::clamp(g, 0.f, 1.f) * 255.f));
+                    rgb[i + 2] = static_cast<uint8_t>(std::lround(std::clamp(b, 0.f, 1.f) * 255.f));
+                }
+            }
+            return rgb;
+        };
+        const char* names[3] = {"split", "soft_horizon", "fine_stripes"};
+        const char* json = R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"highlights":-0.60,"shadows":0.65}}})";
+        for (int kind = 0; kind < 3; ++kind) {
+            const auto rgb = makeScene(kind);
+            sony2fuji::Pipeline::RenderExecutionOptions ro{};
+            ro.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+            ro.inputPixels = rgb.data();
+            ro.inputWidth = LW; ro.inputHeight = LH;
+            ro.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            ro.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            ro.inputIsLinear = false;
+            ro.intent = sony2fuji::RenderIntent::Final;
+            ro.sizeMode = sony2fuji::RenderSizeMode::Native;
+            ro.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            ro.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+
+            sony2fuji::Pipeline cpuPipe, metalPipe, bandPipe, roiPipe;
+            cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+            metalPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+            bandPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+            roiPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+            sony2fuji::OwnedPixelBuffer cpuBuf, metalBuf, bandBuf, roiBuf;
+            const bool okC = cpuPipe.renderWithOptions(ro, json, &cpuBuf, nullptr) == sony2fuji::RenderStatus::Ok;
+            const bool okM = metalPipe.renderWithOptions(ro, json, &metalBuf, nullptr) == sony2fuji::RenderStatus::Ok &&
+                metalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+            setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16777216", 1);
+            const bool okB = bandPipe.renderWithOptions(ro, json, &bandBuf, nullptr) == sony2fuji::RenderStatus::Ok &&
+                bandPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+            unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+
+            auto roRoi = ro;
+            roRoi.intent = sony2fuji::RenderIntent::Preview;
+            roRoi.viewportRoi.enabled = true;
+            roRoi.viewportRoi.normX0 = 0.0; roRoi.viewportRoi.normY0 = 0.5;
+            roRoi.viewportRoi.normX1 = 0.25; roRoi.viewportRoi.normY1 = 0.75;
+            roRoi.viewportRoi.maxOutputLongEdge = 384;
+            sony2fuji::Pipeline::ViewportRoiResult roiRes{};
+            const bool okR = roiPipe.renderWithOptions(roRoi, json, &roiBuf, &roiRes) == sony2fuji::RenderStatus::Ok &&
+                roiPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+
+            int dnM = 999, dnB = 999, dnR = 999;
+            if (okC && okM && okB && cpuBuf.sizeBytes == metalBuf.sizeBytes && cpuBuf.sizeBytes == bandBuf.sizeBytes) {
+                dnM = 0; dnB = 0;
+                const auto* cP = static_cast<const uint8_t*>(cpuBuf.data);
+                const auto* mP = static_cast<const uint8_t*>(metalBuf.data);
+                const auto* bP = static_cast<const uint8_t*>(bandBuf.data);
+                for (size_t i = 0; i < cpuBuf.sizeBytes; ++i) {
+                    dnM = std::max(dnM, std::abs(int(cP[i]) - int(mP[i])));
+                    dnB = std::max(dnB, std::abs(int(cP[i]) - int(bP[i])));
+                }
+            }
+            if (okC && okR && roiBuf.width == LW / 4 && roiBuf.height == LH / 4) {
+                dnR = 0;
+                const auto* cP = static_cast<const uint8_t*>(cpuBuf.data);
+                const auto* rP = static_cast<const uint8_t*>(roiBuf.data);
+                for (int y = 0; y < LH / 4; ++y)
+                    for (int x = 0; x < LW / 4; ++x) {
+                        const size_t iF = (size_t(y + LH / 2) * LW + size_t(x)) * 3u;
+                        const size_t iR = (size_t(y) * (LW / 4) + size_t(x)) * 3u;
+                        for (int c = 0; c < 3; ++c)
+                            dnR = std::max(dnR, std::abs(int(cP[iF + c]) - int(rP[iR + c])));
+                    }
+            }
+            checkPass(okC && okM && okB && okR && dnM <= 1 && dnB <= 1 && dnR <= 1,
+                std::string("BasicV5 large-image 1536x1024 ") + names[kind] +
+                " metalDn=" + std::to_string(dnM) + " bandDn=" + std::to_string(dnB) +
+                " roiDn=" + std::to_string(dnR));
+        }
+
+        // Ordinary image +1 EV -> highlights=-100 highlight recovery + exposure-change cache invalidation.
+        sony2fuji::ImageData skyExp(64, 64);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const float v = (y >= 32) ? 0.02f : ((x < 32) ? 0.60f : 0.98f);
+                skyExp.at(x, y) = {v, v * 0.92f, v * 0.85f};
+            }
+        sony2fuji::MetalPhotoRenderer metalSession;
+        sony2fuji::RenderParams rp{};
+        rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        rp.basicV3 = true;
+        rp.basicTone = {-1.0f, 0.0f};
+        rp.displayInput = true;
+        rp.computeBasicToneFieldOnGpu = true;
+        rp.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        rp.basicToneGpuScalarExposure = 1.0f;
+        rp.exposureEV = 0.0f;
+        rp.intent = sony2fuji::RenderIntent::Final;
+        sony2fuji::ImageData warmOut, ev1Cached, ev1Fresh;
+        checkPass(metalSession.renderWithOutcome(skyExp, sony2fuji::ColorSpace::sRGB, rp, 64, 64, 901u, warmOut).succeeded(),
+            "BasicV5 ordinary Metal session warm-up at 0 EV");
+        rp.exposureEV = 1.0f;
+        rp.basicToneGpuScalarExposure = 2.0f;
+        checkPass(metalSession.renderWithOutcome(skyExp, sony2fuji::ColorSpace::sRGB, rp, 64, 64, 901u, ev1Cached).succeeded(),
+            "BasicV5 ordinary Metal session +1 EV after 0 EV");
+        sony2fuji::MetalPhotoRenderer freshMetal;
+        checkPass(freshMetal.renderWithOutcome(skyExp, sony2fuji::ColorSpace::sRGB, rp, 64, 64, 902u, ev1Fresh).succeeded(),
+            "BasicV5 ordinary fresh Metal +1 EV");
+        sony2fuji::ImageData cpuRef = skyExp;
+        for (auto& px : cpuRef.pixels) px = {px.r * 2.0f, px.g * 2.0f, px.b * 2.0f};
+        sony2fuji::applyBasicToneV3(cpuRef, {-1.0f, 0.0f}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, false);
+        for (auto& px : cpuRef.pixels) {
+            px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+        }
+        const double dCache = maxImgDiff(ev1Cached, ev1Fresh);
+        const double dCpu = maxImgDiff(ev1Cached, cpuRef);
+        const float lRec = ev1Cached.at(12, 12).r, rRec = ev1Cached.at(52, 12).r;
+        checkPass(dCache <= 1e-4 && dCpu <= 1e-3 && lRec < 0.99f && rRec < 0.998f && rRec > lRec + 0.004f,
+            "BasicV5 ordinary +1 EV highlights=-100 recovery & cache invalidation (cacheDiff=" +
+            std::to_string(dCache) + " cpuDiff=" + std::to_string(dCpu) +
+            " lRec=" + std::to_string(lRec) + " rRec=" + std::to_string(rRec) + ")");
+    }
 }
 
 }

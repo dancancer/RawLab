@@ -3283,7 +3283,8 @@ void testBasicV5ContrastGlesParity() {
         p.intent = sony2fuji::RenderIntent::Final;
         if (!gpuField) {
             p.basicToneField = std::make_shared<sony2fuji::BasicToneV3Field>(
-                sony2fuji::buildBasicToneV3Field(shImg, 0, 0, sony2fuji::basicToneFieldVarianceEps(pv)));
+                sony2fuji::buildBasicToneV3Field(shImg, 0, 0, sony2fuji::basicToneFieldVarianceEps(pv),
+                    sony2fuji::basicToneV5UnrollsDisplayShoulder(pv, !displayIn)));
         }
         return p;
     };
@@ -3378,6 +3379,44 @@ void testBasicV5ContrastGlesParity() {
             std::string("GLES BasicV5 adaptive dark-vs-bright ") + (displayIn ? "raster" : "raw") +
             " diffD=" + std::to_string(diffD) + " diffB=" + std::to_string(diffB) +
             " patchDelta=" + std::to_string(patchDelta));
+    }
+
+    // GLES ordinary image colored sky-blue + >1 recovery after +1 EV (and exposure-change cache rebuild).
+    {
+        sony2fuji::ImageData skyImg(32, 32);
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 32; ++x)
+                skyImg.at(x, y) = (x < 16) ? sony2fuji::RGB{0.0781874f, 0.2122308f, 0.5209956f}
+                                           : sony2fuji::RGB{0.85f, 0.78f, 0.70f};
+        sony2fuji::RenderParams p{};
+        p.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        p.basicV3 = true;
+        p.basicTone = {-1.0f, 0.0f};
+        p.displayInput = true;
+        p.computeBasicToneFieldOnGpu = true;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.exposureEV = 0.0f;
+        p.intent = sony2fuji::RenderIntent::Final;
+        sony2fuji::ImageData warm, ev1Cached, ev1Fresh;
+        const bool okW = renderer.render(skyImg, sony2fuji::ColorSpace::sRGB, p, 32, 32, 301u, warm);
+        p.exposureEV = 1.0f;
+        p.basicToneGpuScalarExposure = 2.0f;
+        const bool okC = renderer.render(skyImg, sony2fuji::ColorSpace::sRGB, p, 32, 32, 301u, ev1Cached);
+        const bool okF = renderer.render(skyImg, sony2fuji::ColorSpace::sRGB, p, 32, 32, 302u, ev1Fresh);
+        sony2fuji::ImageData cpuRef = skyImg;
+        for (auto& px : cpuRef.pixels) px = {px.r * 2.0f, px.g * 2.0f, px.b * 2.0f};
+        sony2fuji::applyBasicToneV3(cpuRef, {-1.0f, 0.0f}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, false);
+        for (auto& px : cpuRef.pixels) {
+            px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+        }
+        const double dCache = maxPixelDiff(ev1Cached, ev1Fresh);
+        const double dCpu = maxPixelDiff(ev1Cached, cpuRef);
+        checkPass(okW && okC && okF && dCache <= 1e-4 && dCpu <= 1e-3,
+            "GLES BasicV5 ordinary sky/+1EV highlights=-100 parity & cache rebuild cacheDiff=" +
+            std::to_string(dCache) + " cpuDiff=" + std::to_string(dCpu));
     }
 }
 
