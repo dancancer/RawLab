@@ -5,6 +5,8 @@
 #include "pipeline/hdr/hdr_pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
+#include <libraw/libraw.h>
+
 #include <iostream>
 #include <memory>
 
@@ -83,24 +85,24 @@ void wholePicture(const TempDir& dir) {
         for (const bool half : {false, true}) {
             auto v4 = versionOptions(4), v5 = versionOptions(5);
             v4.halfSize = v5.halfSize = half;
-            const auto before = decode(plain, v4);
+            const auto before = develop(plain, v4);
             const int step = half ? 2 : 1;
             const int width = (frame.width + step - 1) / step, height = (frame.height + step - 1) / step;
             const bool turned = frame.orientation == 6 || frame.orientation == 8;
             require(before.width == (turned ? height : width) && before.height == (turned ? width : height),
                     "the DNG crop decides the picture size");
             const std::string label = name + (half ? ", half size" : "");
-            requirePass(worstGainError(before, decode(two, v5), matrix, frame, bayerExpected(frame), step) < 2e-3,
+            requirePass(worstGainError(before, develop(two, v5), matrix, frame, bayerExpected(frame), step) < 2e-3,
                         label + ": version 5 applies the list 2 gains at every pixel");
-            requirePass(worstGainError(before, decode(three, v5), matrix, frame, colorExpected(frame), step) < 2e-3,
+            requirePass(worstGainError(before, develop(three, v5), matrix, frame, colorExpected(frame), step) < 2e-3,
                         label + ": version 5 applies the list 3 gains at every pixel");
-            requirePass(identical(before, decode(plain, v5)), label + ": without a map version 5 decodes like version 4");
+            requirePass(identical(before, develop(plain, v5)), label + ": without a map version 5 decodes like version 4");
             bool unchanged = true;
             for (int version = 0; version <= 4; ++version) {
                 auto options = v4;
                 options.processingVersion = version;
-                const auto reference = decode(plain, options);
-                unchanged = unchanged && identical(reference, decode(two, options)) && identical(reference, decode(three, options));
+                const auto reference = develop(plain, options);
+                unchanged = unchanged && identical(reference, develop(two, options)) && identical(reference, develop(three, options));
             }
             requirePass(unchanged, label + ": versions 1 to 4 ignore the lists byte for byte");
         }
@@ -115,7 +117,7 @@ void oddActiveArea(const TempDir& dir) {
     writeBayer(plain, frame, smooth());
     writeBayer(two, frame, smooth(), {tag(kOpcodeList2, opcodeList(bayerRamps(frame)))});
     writeBayer(three, frame, smooth(), {tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
-    const auto before = decode(plain, versionOptions(4));
+    const auto before = develop(plain, versionOptions(4));
     auto visible = frame;
     visible.cropLeft = frame.activeWidth - before.width;
     visible.cropTop = frame.activeHeight - before.height;
@@ -124,8 +126,8 @@ void oddActiveArea(const TempDir& dir) {
     require(visible.cropLeft >= 0 && visible.cropLeft <= 1 && visible.cropTop >= 0 && visible.cropTop <= 1,
             "at most one row and column are lost");
     const auto matrix = toCamera(plain);
-    requirePass(worstGainError(before, decode(two, versionOptions(5)), matrix, visible, bayerExpected(frame)) < 2e-3 &&
-                    worstGainError(before, decode(three, versionOptions(5)), matrix, visible, colorExpected(frame)) < 2e-3,
+    requirePass(worstGainError(before, develop(two, versionOptions(5)), matrix, visible, bayerExpected(frame)) < 2e-3 &&
+                    worstGainError(before, develop(three, versionOptions(5)), matrix, visible, colorExpected(frame)) < 2e-3,
                 "odd active area margins keep the gains on their pixels and colours");
 }
 
@@ -141,8 +143,8 @@ void matchesCorrectedMosaic(const TempDir& dir) {
                                          : slotGain(frame, slot, row, col);
         return signal(channel, slot, row, col) * gain;
     });
-    const auto expected = decode(corrected, versionOptions(4)), actual = decode(path, versionOptions(5));
-    const auto uncorrected = decode(path, versionOptions(4));
+    const auto expected = develop(corrected, versionOptions(4)), actual = develop(path, versionOptions(5));
+    const auto uncorrected = develop(path, versionOptions(4));
     double worst = 0, before = 0;
     for (int y = 4; y < expected.height - 4; ++y)
         for (int x = 4; x < expected.width - 4; ++x) {
@@ -162,7 +164,7 @@ void brightCorners(const TempDir& dir) {
         return col < frame.activeWidth / 2 ? std::min(level, 2.) : channel == 0 ? 1.6 : channel == 1 ? .8 : .2;
     }, {tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
     const auto matrix = toCamera(path);
-    const auto before = decode(path, versionOptions(4)), after = decode(path, versionOptions(5));
+    const auto before = develop(path, versionOptions(4)), after = develop(path, versionOptions(5));
     double tint = 0, peak = 0, darker = 0;
     for (int y = frame.height * 3 / 4; y < frame.height - 4; ++y)
         for (int x = 4; x < frame.width / 2 - 8; ++x) {
@@ -224,7 +226,7 @@ void hdrMatchesSdr(const TempDir& dir) {
         spec.preview = preview;
         auto options = versionOptions(5);
         options.halfSize = preview;
-        requirePass(sameUpToScale(hdr::decodeCameraRaw(mapped.c_str(), spec).pixels.hdr, decode(mapped, options), 4),
+        requirePass(sameUpToScale(hdr::decodeCameraRaw(mapped.c_str(), spec).pixels.hdr, develop(mapped, options), 4),
                     preview ? "HDR preview and SDR half size carry the same correction" : "HDR and SDR carry the same correction");
     }
     auto wanted = hdrSpec(ProcessingVersion::BasicV5);
@@ -252,7 +254,7 @@ void localDecodeMatchesWhole(const TempDir& dir) {
     writeBayer(path, frame, [](int, int, int row, int col) { return row > 400 && col > 530 ? .15 : .008; },
                {tag(kOpcodeList3, opcodeList({map}))});
     const auto options = versionOptions(5);
-    const auto whole = decode(path, options);
+    const auto whole = develop(path, options);
     RAWProcessor processor;
     ImageData local;
     require(processor.loadFile(path) == ErrorCode::Success && processor.process(options, local) == ErrorCode::Success, "decode");
@@ -289,9 +291,9 @@ void aiResidualIsCorrectedToo(const TempDir& dir) {
         }
     residual.cameraCorrection.assign(size_t(frame.width) * size_t(frame.height), RGB(.02f, -.01f, .015f));
     auto four = versionOptions(4), five = versionOptions(5);
-    const auto plain = decode(path, four);
+    const auto plain = develop(path, four);
     four.bayerOverride = five.bayerOverride = &residual;
-    const auto before = decode(path, four), after = decode(path, five);
+    const auto before = develop(path, four), after = develop(path, five);
     requirePass(!identical(plain, before) && worstGainError(before, after, toCamera(path), frame, colorExpected(frame)) < 2e-3,
                 "the AI denoise residual gets the same gain as the picture");
 }
@@ -356,7 +358,7 @@ void exposureFollowsPreview(const TempDir& dir) {
     writeBayer(flat, frame, [&](int c, int slot, int row, int col) {
         return std::min(signal(c, slot, row, col) * gain(c, row, col), 1.9);
     });
-    auto preview = decode(flat, versionOptions(4));
+    auto preview = develop(flat, versionOptions(4));
     for (auto& pixel : preview.pixels)
         for (float* value : {&pixel.r, &pixel.g, &pixel.b}) *value = std::pow(std::clamp(*value * .8f, 0.f, 1.f), 1 / 2.2f);
     addPreview(source, mapped, preview, dir);
@@ -395,15 +397,15 @@ bool close(const ImageData& a, const ImageData& b, float tolerance) {
 // 有些文件由 DNG SDK 解码，SDK 会自己执行列表。那种情况下不能再乘一次。
 void sdkCorrectsOnce(const TempDir& dir) {
     const std::string fixtures = TEST_FIXTURE_DIR;
-    const auto doubled = decode(fixtures + "/linear-doubled.dng", versionOptions(5));
-    requirePass(close(decode(fixtures + "/linear-jxl-gain.dng", versionOptions(5)), doubled, 1e-5f) &&
-                    close(decode(fixtures + "/linear-jxl-gain.dng", versionOptions(4)), doubled, 1e-5f),
+    const auto doubled = develop(fixtures + "/linear-doubled.dng", versionOptions(5));
+    requirePass(close(develop(fixtures + "/linear-jxl-gain.dng", versionOptions(5)), doubled, 1e-5f) &&
+                    close(develop(fixtures + "/linear-jxl-gain.dng", versionOptions(4)), doubled, 1e-5f),
                 "a JPEG XL DNG is corrected once: by the SDK, not again by RawLab");
     auto gain = GainMap{};
     gain.bottom = 24; gain.right = 32; gain.planes = 3; gain.gains = {2};
     const auto third = dir.file("jxl-list3.dng");
     copyWithTags(fixtures + "/linear-jxl-gain.dng", third, {tag(kOpcodeList3, opcodeList({gain}))}, {kOpcodeList2});
-    requirePass(close(decode(third, versionOptions(5)), doubled, 1e-5f), "list 3 of a JPEG XL DNG is applied exactly once");
+    requirePass(close(develop(third, versionOptions(5)), doubled, 1e-5f), "list 3 of a JPEG XL DNG is applied exactly once");
 
     const auto frame = plainFrame();
     const auto two = dir.file("two.dng"), three = dir.file("three.dng");
@@ -413,14 +415,14 @@ void sdkCorrectsOnce(const TempDir& dir) {
     writeBayer(three, frame, smooth(), {tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
     deflate(two, packedTwo);
     deflate(three, packedThree);
-    const auto bySdk = decode(packedTwo, versionOptions(5)), byUs = decode(two, versionOptions(5));
+    const auto bySdk = develop(packedTwo, versionOptions(5)), byUs = develop(two, versionOptions(5));
     double worst = 0;
     for (int y = 4; y < bySdk.height - 4; ++y)
         for (int x = 4; x < bySdk.width - 4; ++x) worst = std::max(worst, double(std::abs(bySdk.at(x, y).g / byUs.at(x, y).g - 1)));
     std::cout << "list 2 by the DNG SDK and by RawLab: worst green difference " << worst << '\n';
-    requirePass(worst < 5e-3 && identical(bySdk, decode(packedTwo, versionOptions(4))),
+    requirePass(worst < 5e-3 && identical(bySdk, develop(packedTwo, versionOptions(4))),
                 "a list the SDK has already applied is not applied again, and both ways give the same picture");
-    requirePass(close(decode(packedThree, versionOptions(5)), decode(three, versionOptions(5)), 1e-4f),
+    requirePass(close(develop(packedThree, versionOptions(5)), develop(three, versionOptions(5)), 1e-4f),
                 "list 3 of a DNG unpacked by the SDK is still applied by RawLab");
 }
 #endif
@@ -489,7 +491,7 @@ void sessionVersionsAndTiles(const TempDir& dir) {
     require(processor.loadFile(path) == ErrorCode::Success && processor.process(versionOptions(4), first) == ErrorCode::Success &&
             processor.process(versionOptions(5), second) == ErrorCode::Success && processor.hasWarmCaptureSharpeningCache() &&
             processor.process(versionOptions(4), third) == ErrorCode::Success, "decode three times");
-    requirePass(identical(first, third) && identical(second, decode(path, versionOptions(5))),
+    requirePass(identical(first, third) && identical(second, develop(path, versionOptions(5))),
                 "one decoder with a warm demosaic cache keeps the versions apart");
 
     sony2fuji_viewport_roi roi{};
@@ -517,7 +519,7 @@ void exportedDngHasNoLists(const TempDir& dir) {
     const auto frame = croppedFrame(1);
     const auto path = dir.file("source.dng"), output = dir.file("export.dng");
     writeBayer(path, frame, smooth(), {tag(kOpcodeList2, opcodeList(bayerRamps(frame))), tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
-    const auto image = decode(path, versionOptions(5));
+    const auto image = develop(path, versionOptions(5));
     require(saveRenderedDNG(image, output) == ErrorCode::Success, "write the DNG");
     const auto file = readFile(output), source = readFile(path);
     // 标签 51008 到 51022 的目录项；像素数据里碰巧出现同样字节时类型不会同为 7（UNDEFINED）。
@@ -529,14 +531,106 @@ void exportedDngHasNoLists(const TempDir& dir) {
     requirePass(contains(source, kOpcodeList2) && contains(source, kOpcodeList3) && !contains(file, kOpcodeList1) &&
                     !contains(file, kOpcodeList2) && !contains(file, kOpcodeList3),
                 "an exported DNG carries no opcode lists, so nobody corrects it twice");
-    const auto reopened = decode(output, versionOptions(5));
-    requirePass(identical(reopened, decode(output, versionOptions(4))), "opening the export again adds no correction");
+    const auto reopened = develop(output, versionOptions(5));
+    requirePass(identical(reopened, develop(output, versionOptions(4))), "opening the export again adds no correction");
+}
+
+// 从样片里取出列表 3 的 GainMap，读法与产品代码无关。
+GainMap sampleMap(const LibRaw& raw) {
+    const auto& list = raw.imgdata.color.dng_levels.rawopcodes[2];
+    const auto* bytes = static_cast<const uint8_t*>(list.data);
+    const auto word = [&](size_t at) {
+        require(at + 4 <= list.len, "the sample list is complete");
+        return uint32_t(bytes[at]) << 24 | uint32_t(bytes[at + 1]) << 16 | uint32_t(bytes[at + 2]) << 8 | bytes[at + 3];
+    };
+    const auto real = [&](size_t at) {
+        const uint64_t bits = uint64_t(word(at)) << 32 | word(at + 4);
+        double value;
+        std::memcpy(&value, &bits, sizeof(value));
+        return value;
+    };
+    size_t at = 4;
+    for (uint32_t i = 0; i < word(0) && word(at) != 9; ++i) at += 16 + word(at + 12);
+    require(word(at) == 9, "the sample has a list 3 GainMap");
+    at += 16;
+    GainMap map;
+    map.rows = word(at + 32); map.cols = word(at + 36);
+    map.rowSpacing = real(at + 40); map.colSpacing = real(at + 48);
+    map.rowOrigin = real(at + 56); map.colOrigin = real(at + 64);
+    map.mapPlanes = word(at + 72);
+    require(map.mapPlanes == 3, "the sample map has one plane per colour");
+    map.gains.clear();
+    for (size_t i = 0; i < size_t(map.rows) * map.cols * 3; ++i) {
+        const uint32_t bits = word(at + 76 + i * 4);
+        float value;
+        std::memcpy(&value, &bits, sizeof(value));
+        map.gains.push_back(value);
+    }
+    return map;
+}
+
+void realPhoto(const std::string& path) {
+    LibRaw raw;
+#ifdef _WIN32
+    require(raw.open_file(std::filesystem::u8path(path).wstring().c_str()) == LIBRAW_SUCCESS, "open the sample");
+#else
+    require(raw.open_file(path.c_str()) == LIBRAW_SUCCESS, "open the sample");
+#endif
+    const auto& sizes = raw.imgdata.sizes;
+    require(sizes.flip == 0 && sizes.left_margin == 0 && sizes.top_margin == 0, "the sample is not cropped or turned");
+    const auto map = sampleMap(raw);
+    const auto matrix = toCamera(path);
+    const auto before = develop(path, versionOptions(4)), after = develop(path, versionOptions(5));
+    require(before.width == sizes.width && before.height == sizes.height, "the sample keeps its size");
+    std::array<std::vector<double>, 10> rings, wanted;
+    double worst = 0;
+    size_t compared = 0;
+    for (int y = 1; y < before.height; y += 3)
+        for (int x = 1; x < before.width; x += 3) {
+            const auto from = camera(matrix, before.at(x, y)), to = camera(matrix, after.at(x, y));
+            std::array<double, 3> gain{};
+            for (int c = 0; c < 3; ++c) gain[size_t(c)] = referenceGain(map, c, y, x, before.width, before.height);
+            const auto [low, high] = std::minmax_element(gain.begin(), gain.end());
+            const auto [dark, light] = std::minmax_element(from.begin(), from.end());
+            // 太暗的像素除不准；接近过曝的像素按亮部规则另行处理。
+            if (*dark < .01 || *light > .9 * *low / *high) continue;
+            ++compared;
+            for (size_t c = 0; c < 3; ++c) worst = std::max(worst, std::abs(to[c] / from[c] / gain[c] - 1));
+            const double radius = std::hypot(x - before.width / 2., y - before.height / 2.) /
+                std::hypot(before.width / 2., before.height / 2.);
+            const size_t ring = std::min(size_t(radius * 10), size_t(9));
+            const auto luma = [](const RGB& p) { return .2126 * p.r + .7152 * p.g + .0722 * p.b; };
+            rings[ring].push_back(std::log2(luma(after.at(x, y)) / luma(before.at(x, y))));
+            wanted[ring].push_back(std::log2(.2126 * gain[0] + .7152 * gain[1] + .0722 * gain[2]));
+        }
+    const auto median = [](std::vector<double>& values) {
+        if (values.empty()) return 0.;
+        std::nth_element(values.begin(), values.begin() + std::ptrdiff_t(values.size() / 2), values.end());
+        return values[values.size() / 2];
+    };
+    std::cout << "sample: " << compared << " pixels, worst difference from the map " << worst << "\nEV by radius, picture / map:";
+    std::array<double, 10> ev{};
+    for (size_t i = 0; i < rings.size(); ++i) {
+        ev[i] = median(rings[i]);
+        std::cout << ' ' << ev[i] << '/' << median(wanted[i]);
+    }
+    std::cout << '\n';
+    requirePass(compared > 100000 && worst < .01, "every compared pixel of the sample follows the map in the file");
+    requirePass(std::abs(ev[0]) < .1 && ev[9] > 1, "the centre keeps its brightness and the corners gain more than one stop");
 }
 
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--sample") {
+            if (!std::filesystem::is_regular_file(std::filesystem::u8path(argv[2]))) {
+                std::cout << "SKIP dng_gain_map_sample: RAW sample not present (" << argv[2] << ")\n";
+                return 77;
+            }
+            realPhoto(argv[2]);
+            return rawlab::test::exitCode();
+        }
         const TempDir dir("rawlab-dng-gain-é中");
         wholePicture(dir);
         oddActiveArea(dir);

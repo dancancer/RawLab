@@ -230,7 +230,7 @@ inline sony2fuji::RAWProcessOptions versionOptions(int version) {
     return options;
 }
 
-inline sony2fuji::ImageData decode(const std::string& path, const sony2fuji::RAWProcessOptions& options) {
+inline sony2fuji::ImageData develop(const std::string& path, const sony2fuji::RAWProcessOptions& options) {
     sony2fuji::RAWProcessor processor;
     sony2fuji::ImageData image;
     require(processor.loadFile(path) == sony2fuji::ErrorCode::Success, "load " + path);
