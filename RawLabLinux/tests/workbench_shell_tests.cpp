@@ -842,6 +842,143 @@ private slots:
                  qPrintable(qmlWarnings.isEmpty() ? QString() : qmlWarnings.first().toString()));
     }
 
+    // 导出与批量导出窗口在 6 种语言下都不能出现标签文字溢出压到右侧控件、或同行控件重叠/越界。
+    void exportDialogsDoNotOverlapLabelsInAnyLocale() {
+        const QString dumpDir = qEnvironmentVariable("RAWLAB_DUMP_EXPORT_SHEETS").trimmed();
+        if (!dumpDir.isEmpty()) {
+            QVERIFY(QDir().mkpath(dumpDir));
+        }
+        const QStringList locales = {
+            QStringLiteral("zh_CN"), QStringLiteral("en_US"), QStringLiteral("ja_JP"),
+            QStringLiteral("fr_FR"), QStringLiteral("de_DE"), QStringLiteral("es_ES")
+        };
+        QStringList failures;
+
+        const auto checkDialogLayout = [&](QQuickWindow* window, QObject* popup, const QString& tag) {
+            auto* content = popup->property("contentItem").value<QQuickItem*>();
+            QVERIFY2(content != nullptr, qPrintable(tag));
+            const QRectF contentScene(content->mapToScene(QPointF(0, 0)), QSizeF(content->width(), content->height()));
+            int checkedTexts = 0;
+
+            std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+                if (!item || !item->isVisible()) return;
+                if (item->inherits("QQuickText")
+                    && item->property("elide").toInt() == static_cast<int>(Qt::ElideNone)) {
+                    const QString txt = item->property("text").toString();
+                    if (!txt.isEmpty()) {
+                        ++checkedTexts;
+                        const qreal textW = item->property("contentWidth").toReal();
+                        const qreal availW = item->width() - item->property("leftPadding").toReal()
+                                             - item->property("rightPadding").toReal();
+                        if (textW > availW + 1.5) {
+                            failures << QStringLiteral("%1: text '%2' overflows box (%3 > %4)")
+                                            .arg(tag, txt).arg(textW, 0, 'f', 1).arg(availW, 0, 'f', 1);
+                        }
+                    }
+                }
+                const QString cls = QString::fromLatin1(item->metaObject()->className());
+                if (cls.contains(QStringLiteral("LinearLayout")) || cls.contains(QStringLiteral("RowLayout"))) {
+                    QList<QQuickItem*> visible;
+                    for (QQuickItem* child : item->childItems()) {
+                        if (child && child->isVisible() && child->width() > 0.5 && child->height() > 0.5) {
+                            visible.push_back(child);
+                        }
+                    }
+                    // 检查同一水平行内的子项是否互相重叠或超出弹窗右边界。
+                    for (int i = 0; i < visible.size(); ++i) {
+                        const QRectF a(visible[i]->mapToScene(QPointF(0, 0)), QSizeF(visible[i]->width(), visible[i]->height()));
+                        if (a.right() > contentScene.right() + 2.0) {
+                            failures << QStringLiteral("%1: child '%2' overflows dialog right (%3 > %4)")
+                                            .arg(tag, visible[i]->property("text").toString().isEmpty()
+                                                          ? QString::fromLatin1(visible[i]->metaObject()->className())
+                                                          : visible[i]->property("text").toString())
+                                            .arg(a.right(), 0, 'f', 1).arg(contentScene.right(), 0, 'f', 1);
+                        }
+                        for (int j = i + 1; j < visible.size(); ++j) {
+                            const QRectF b(visible[j]->mapToScene(QPointF(0, 0)), QSizeF(visible[j]->width(), visible[j]->height()));
+                            const qreal yOverlap = std::min(a.bottom(), b.bottom()) - std::max(a.top(), b.top());
+                            const qreal xOverlap = std::min(a.right(), b.right()) - std::max(a.left(), b.left());
+                            if (yOverlap > 2.0 && xOverlap > 1.0) {
+                                failures << QStringLiteral("%1: sibling overlap (%2 vs %3)")
+                                                .arg(tag, QString::fromLatin1(visible[i]->metaObject()->className()),
+                                                     QString::fromLatin1(visible[j]->metaObject()->className()));
+                            }
+                        }
+                    }
+                }
+                for (QQuickItem* child : item->childItems()) walk(child);
+            };
+            walk(content);
+            QVERIFY2(checkedTexts >= 8, qPrintable(QStringLiteral("%1: expected >= 8 text items, got %2 (content=%3 vis=%4 kids=%5)")
+                .arg(tag).arg(checkedTexts).arg(QString::fromLatin1(content->metaObject()->className()))
+                .arg(content->isVisible()).arg(content->childItems().size())));
+            Q_UNUSED(window);
+        };
+
+        const auto dumpPopup = [&](QQuickWindow* window, QObject* popup, const QString& fileName) {
+            if (dumpDir.isEmpty()) return;
+            auto* bg = popup->property("background").value<QQuickItem*>();
+            QQuickItem* target = bg ? bg : popup->property("contentItem").value<QQuickItem*>();
+            if (!target) return;
+            const QImage frame = window->grabWindow();
+            if (frame.isNull()) return;
+            const qreal dpr = frame.devicePixelRatio();
+            const QPointF topLeft = target->mapToScene(QPointF(0, 0));
+            const QRect crop(
+                std::max(0, static_cast<int>(std::floor((topLeft.x() - 12.0) * dpr))),
+                std::max(0, static_cast<int>(std::floor((topLeft.y() - 12.0) * dpr))),
+                std::min(frame.width(), static_cast<int>(std::ceil((target->width() + 24.0) * dpr))),
+                std::min(frame.height(), static_cast<int>(std::ceil((target->height() + 24.0) * dpr)))
+            );
+            const QRect bounded = crop.intersected(frame.rect());
+            if (!bounded.isEmpty()) {
+                QVERIFY(frame.copy(bounded).save(QDir(dumpDir).filePath(fileName)));
+            }
+        };
+
+        for (const QString& locale : locales) {
+            KeyWindow w(locale);
+            QVERIFY2(w.window && w.ready, qPrintable(locale));
+            w.window->resize(1280, 820);
+            QCoreApplication::processEvents();
+
+            QObject* exportDlg = w.dialog("exportDialog");
+            QVERIFY(exportDlg != nullptr);
+            exportDlg->setProperty("exportFormat", 0);
+            exportDlg->setProperty("limitLongEdge", false);
+            QVERIFY(QMetaObject::invokeMethod(exportDlg, "open"));
+            QTRY_VERIFY(exportDlg->property("opened").toBool());
+            QTest::qWait(40);
+            checkDialogLayout(w.window, exportDlg, QStringLiteral("ExportDialog[%1/jpeg]").arg(locale));
+            dumpPopup(w.window, exportDlg, QStringLiteral("export-%1.png").arg(locale));
+
+            exportDlg->setProperty("exportFormat", 1);
+            exportDlg->setProperty("limitLongEdge", true);
+            QTest::qWait(40);
+            checkDialogLayout(w.window, exportDlg, QStringLiteral("ExportDialog[%1/tiff+edge]").arg(locale));
+            w.close(exportDlg);
+
+            w.photo->workflow()->selectAllVisible();
+            QObject* batchDlg = w.dialog("batchExportDialog");
+            QVERIFY(batchDlg != nullptr);
+            batchDlg->setProperty("exportFormat", 0);
+            batchDlg->setProperty("limitLongEdge", false);
+            QVERIFY(QMetaObject::invokeMethod(batchDlg, "open"));
+            QTRY_VERIFY(batchDlg->property("opened").toBool());
+            QTest::qWait(40);
+            checkDialogLayout(w.window, batchDlg, QStringLiteral("BatchExportDialog[%1/jpeg]").arg(locale));
+            dumpPopup(w.window, batchDlg, QStringLiteral("batch-%1.png").arg(locale));
+
+            batchDlg->setProperty("exportFormat", 1);
+            batchDlg->setProperty("limitLongEdge", true);
+            QTest::qWait(40);
+            checkDialogLayout(w.window, batchDlg, QStringLiteral("BatchExportDialog[%1/tiff+edge]").arg(locale));
+            w.close(batchDlg);
+        }
+
+        QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+    }
+
     // 把快捷键窗口里写的每个按键真的按一遍，看做的是不是写的那件事。新增一行却没写检查也算失败。
     void everyListedShortcutDoesWhatItSays() {
         KeyWindow w;
