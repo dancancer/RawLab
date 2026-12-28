@@ -635,11 +635,12 @@ public enum AgentV25ParameterMapper {
     @discardableResult
     public static func applyChanges(
         _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
-        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil,
+        isRaster: Bool = false, disambiguateDiffTargets: Bool = true
     ) throws -> [String] {
         var ignoredLeftOut: [String] = []
         return try applyChanges(rawChanges, to: &settings, filmID: &filmID, films: films, mode: mode, units: units,
-                                asShotWB: asShotWB, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut)
+                                asShotWB: asShotWB, isRaster: isRaster, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut)
     }
 
     /// 找不到这个外观时返回 false：照片保持原样，由调用方告诉代理这一项没有应用。
@@ -698,7 +699,7 @@ public enum AgentV25ParameterMapper {
     public static func applyChanges(
         _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
         mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil,
-        disambiguateDiffTargets: Bool = true, leftOut: inout [String]
+        isRaster: Bool = false, disambiguateDiffTargets: Bool = true, leftOut: inout [String]
     ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
@@ -782,48 +783,47 @@ public enum AgentV25ParameterMapper {
                 }
             case "color.white_balance.mode":
                 if let s = val as? String {
-                    if s == "camera" {
+                    if isRaster && !settings.isHDREditing {
+                        if settings.masterRecipeID != nil { leftOut.append(fieldID); continue }
+                        let (t, n) = (s == "camera" || s == "none") ? (6500.0, 0.0) : (settings.temperature, settings.tint)
+                        settings.whiteBalanceMode = .camera; settings.resolveWhiteBalance(nil); settings.temperature = t; settings.tint = n
+                    } else if s == "camera" {
                         settings.whiteBalanceMode = .camera
-                        if let wb = asShotWB ?? settings.asShotWhiteBalance {
-                            settings.temperature = wb.temperature
-                            settings.tint = wb.tint
-                        } else {
-                            settings.temperature = 6500.0
-                            settings.tint = 0.0
-                        }
+                        if let wb = asShotWB ?? settings.asShotWhiteBalance { settings.temperature = wb.temperature; settings.tint = wb.tint }
+                        else { settings.temperature = 6500.0; settings.tint = 0.0 }
                     } else if s == "temperature" {
                         if settings.whiteBalanceMode == .camera {
                             let cam = asShotWB ?? settings.asShotWhiteBalance
-                            settings = settings.customWhiteBalance(
-                                cameraTemperature: cam?.temperature ?? 6500.0,
-                                cameraTint: cam?.tint ?? 0.0
-                            )
+                            settings = settings.customWhiteBalance(cameraTemperature: cam?.temperature ?? 6500.0, cameraTint: cam?.tint ?? 0.0)
                         }
                         settings.whiteBalanceMode = .custom
                     }
                 }
             case "color.white_balance.temperature_kelvin":
                 if let v = numericValue(val) {
+                    if isRaster && !settings.isHDREditing {
+                        if settings.masterRecipeID != nil { leftOut.append(fieldID); continue }
+                        let n = settings.tint; settings.whiteBalanceMode = .camera; settings.resolveWhiteBalance(nil)
+                        settings.temperature = min(max(v, Adjustments.temperatureRange.lowerBound), Adjustments.temperatureRange.upperBound); settings.tint = n; continue
+                    }
                     let clamped = min(max(v, Adjustments.temperatureRange.lowerBound), Adjustments.temperatureRange.upperBound)
                     if settings.whiteBalanceMode == .camera {
                         let cam = asShotWB ?? settings.asShotWhiteBalance
-                        settings = settings.customWhiteBalance(
-                            cameraTemperature: cam?.temperature ?? 6500.0,
-                            cameraTint: cam?.tint ?? 0.0
-                        )
+                        settings = settings.customWhiteBalance(cameraTemperature: cam?.temperature ?? 6500.0, cameraTint: cam?.tint ?? 0.0)
                     }
-                    settings.temperature = clamped
-                    settings.whiteBalanceMode = .custom
+                    settings.temperature = clamped; settings.whiteBalanceMode = .custom
                 }
             case "color.white_balance.tint":
                 if let v = numericValue(val) {
+                    if isRaster && !settings.isHDREditing {
+                        if settings.masterRecipeID != nil { leftOut.append(fieldID); continue }
+                        let t = settings.temperature; settings.whiteBalanceMode = .camera; settings.resolveWhiteBalance(nil)
+                        settings.temperature = t; settings.tint = min(max(v, Adjustments.tintRange.lowerBound), Adjustments.tintRange.upperBound); continue
+                    }
                     let clamped = min(max(v, Adjustments.tintRange.lowerBound), Adjustments.tintRange.upperBound)
                     if settings.whiteBalanceMode == .camera && settings.masterRecipeID == nil {
                         let cam = asShotWB ?? settings.asShotWhiteBalance
-                        settings = settings.customWhiteBalance(
-                            cameraTemperature: cam?.temperature ?? 6500.0,
-                            cameraTint: cam?.tint ?? 0.0
-                        )
+                        settings = settings.customWhiteBalance(cameraTemperature: cam?.temperature ?? 6500.0, cameraTint: cam?.tint ?? 0.0)
                     }
                     settings.tint = clamped
                 }

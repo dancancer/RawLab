@@ -669,7 +669,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
             disambiguateDiffTargets: disambiguateDiffTargets,
             preResolvedMasks: !maskRes.IsRefused && maskRes.HasChanges ? maskRes.Stack : null,
             leftOut: leftOut,
-            isNetDiff: isNetDiff);
+            isNetDiff: isNetDiff,
+            isRaster: !isRaw);
 
         var beforeLookKey = documentController.Settings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(documentController.Lut) ?? documentController.Lut;
         var beforeEdit = new SavedEdit(identity, documentController.Settings.Capture(), beforeLookKey);

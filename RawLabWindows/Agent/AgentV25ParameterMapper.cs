@@ -423,7 +423,8 @@ public static partial class AgentV25ParameterMapper
         bool disambiguateDiffTargets = true,
         LocalMaskStackSettings? preResolvedMasks = null,
         ICollection<string>? leftOut = null,
-        bool isNetDiff = false)
+        bool isNetDiff = false,
+        bool isRaster = false)
     {
         LocalMaskStackSettings? resolvedMasks = preResolvedMasks;
         IReadOnlyDictionary<string, object?> nonMaskChanges = rawChanges;
@@ -460,7 +461,7 @@ public static partial class AgentV25ParameterMapper
                 Geometry = settings.Geometry,
                 Lens = settings.Lens
             };
-            if (asShot != null) defaults.ResolveWhiteBalance(asShot);
+            if (!isRaster && asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
             if (!preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
             CopyCoreState(defaults, settings);
@@ -498,8 +499,32 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
+            if (isRaster && !settings.IsHDREditing &&
+                key is "color.white_balance.mode" or "color.white_balance.temperature_kelvin" or "color.white_balance.tint")
+            {
+                if (settings.MasterRecipeID != null) { leftOut?.Add(key); continue; }
+                if (key == "color.white_balance.mode" && value is string rwbMode)
+                {
+                    if (rwbMode.Equals("camera", StringComparison.OrdinalIgnoreCase) ||
+                        rwbMode.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+                        rwbMode.Equals("as_shot", StringComparison.OrdinalIgnoreCase))
+                    {
+                        settings.SetRelativeWhiteBalance(6500.0, 0.0);
+                        applied.Add(key);
+                    }
+                    else if (rwbMode.Equals("temperature", StringComparison.OrdinalIgnoreCase) ||
+                             rwbMode.Equals("relative", StringComparison.OrdinalIgnoreCase))
+                    {
+                        settings.SetRelativeWhiteBalance(settings[Parameter.Temperature], settings[Parameter.Tint]);
+                        applied.Add(key);
+                    }
+                    continue;
+                }
+            }
+
             if (key == "color.white_balance.mode" && value is string wbMode &&
-                string.Equals(wbMode, "as_shot", StringComparison.OrdinalIgnoreCase))
+                (string.Equals(wbMode, "as_shot", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(wbMode, "camera", StringComparison.OrdinalIgnoreCase)))
             {
                 settings.ResetWhiteBalance();
                 applied.Add(key);
@@ -529,7 +554,7 @@ public static partial class AgentV25ParameterMapper
             if (!TryGetFiniteDouble(value, out var num))
                 continue;
 
-            if (ApplyScalarField(key, num, isDiff, isProtocol, settings))
+            if (ApplyScalarField(key, num, isDiff, isProtocol, settings, isRaster))
                 applied.Add(key);
         }
 
