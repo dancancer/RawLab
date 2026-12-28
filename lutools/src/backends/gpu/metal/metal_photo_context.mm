@@ -693,6 +693,9 @@ PhotoParams makeParams(
     params.basicV5 = isBasicV5 ? 1u : 0u;
     params.contrastV5Exponent = cv5.exponent;
     params.contrastV5PivotScale = cv5.pivotScale;
+    const auto vv5 = isBasicV5 ? basicVibranceV5Params(renderParams.toneControls.vibrance) : BasicVibranceV5Params{};
+    std::memcpy(params.vibranceV5A, vv5.coeffA, sizeof(params.vibranceV5A));
+    std::memcpy(params.vibranceV5B, vv5.coeffB, sizeof(params.vibranceV5B));
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(renderParams.roiMap, roiRect);
     params.roiOffsetX = roiRect[0];

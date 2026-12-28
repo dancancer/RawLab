@@ -75,6 +75,8 @@ uniform int basicV3;
 uniform vec3 contrastV5;
 uniform vec3 basicToneV5S;
 uniform vec4 basicToneV5H;
+uniform vec4 vibranceV5A;
+uniform vec4 vibranceV5B;
 uniform int basicToneActive;
 uniform uvec2 basicFieldSize;
 uniform vec4 basicTone;
@@ -375,7 +377,9 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         float luminance = dot(pixel, lumaC);
         pixel = vec3(luminance) + (pixel - luminance) * tone.y;
     }
-    vec3 vibranced = basicV3 != 0 ? tcBasicVibranceV3(pixel, toneControls.z) : tcVibrance(pixel, toneControls.z);
+    vec3 vibranced = contrastV5.x != 0.0
+        ? tcBasicVibranceV5(pixel, toneControls.z, vibranceV5A, vibranceV5B, targetGamut)
+        : (basicV3 != 0 ? tcBasicVibranceV3(pixel, toneControls.z) : tcVibrance(pixel, toneControls.z));
     vec3 colored = csApplySelectiveColor(csApplyPointColor(applyHsl(vibranced)));
     return cgApply(colored,
         colorGrading[0].xyz, colorGrading[0].w,

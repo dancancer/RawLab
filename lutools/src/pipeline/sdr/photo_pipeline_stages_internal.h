@@ -67,6 +67,7 @@ struct PreparedPostLook {
     ToneCurvePoints curve{};
     BwMixerOptions bw{};
     ToneControlsOptions toneControls{};
+    BasicVibranceV5Params vibranceV5{};
     BasicBlackWhiteV3Prepared bwV3;
     BasicContrastV3Lut contrastLut;
     BasicContrastV5Lut contrastV5Lut;

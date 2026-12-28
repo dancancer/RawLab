@@ -226,6 +226,9 @@ PreparedPostLook::PreparedPostLook(
     bwLegacyActive = !basicV3 && (toneControls.blackPoint != 0.0f || toneControls.whitePoint != 0.0f);
     bwMixerActive = bw.active();
     vibranceActive = toneControls.vibrance != 0.0f;
+    if (basicV5 && vibranceActive) {
+        vibranceV5 = basicVibranceV5Params(toneControls.vibrance);
+    }
     hslActive = applyHslAndGrading && hsl.active();
     pointColorActive = applyHslAndGrading && pointColor.active();
     selectiveColorActive = applyHslAndGrading && selectiveColor.active();
@@ -290,7 +293,8 @@ void PreparedPostLook::applyPostContrastChunk(RGB* block, size_t count) const no
         photo_color_hwy::applyContrastSaturation(block, count, basicV3 ? 1.0f : contrast, saturation, targetGamut);
     }
     if (vibranceActive) {
-        if (basicV3) for (size_t i = 0; i < count; ++i) block[i] = basicVibranceV3(block[i], toneControls.vibrance);
+        if (basicV5) for (size_t i = 0; i < count; ++i) block[i] = basicVibranceV5WithParams(block[i], vibranceV5, targetGamut);
+        else if (basicV3) for (size_t i = 0; i < count; ++i) block[i] = basicVibranceV3(block[i], toneControls.vibrance);
         else for (size_t i = 0; i < count; ++i) block[i] = applyVibrance(block[i], toneControls);
     }
     if (hslActive) for (size_t i = 0; i < count; ++i) block[i] = applyHsl(block[i], hsl);

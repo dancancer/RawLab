@@ -136,13 +136,15 @@ bool openSharedPhotoSurface(
 BasicToneGuideQuantiles fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& input,
                             const ColorConverter::Matrix3x3& toSrgb, uint64_t revision,
                             uint64_t* qKey, BasicToneGuideQuantiles* qCache,
-                            float contrastOut[4], float toneAOut[4], float toneBOut[4]) {
+                            float contrastOut[4], float toneAOut[4], float toneBOut[4],
+                            float vibAOut[4], float vibBOut[4]) {
     const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
     const auto cv5 = isBasicV5
         ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
         : BasicContrastV5Params{};
     const auto btQ = resolveGpuBasicToneGuideQuantilesForParams(params, input, toSrgb, revision, qKey, qCache);
     const auto btV5 = resolveGpuBasicToneV5GainParams(params, btQ);
+    const auto vv5 = isBasicV5 ? basicVibranceV5Params(params.toneControls.vibrance) : BasicVibranceV5Params{};
     contrastOut[0] = isBasicV5 ? 1.0f : 0.0f;
     contrastOut[1] = cv5.exponent;
     contrastOut[2] = cv5.pivotScale;
@@ -155,6 +157,8 @@ BasicToneGuideQuantiles fillD3D11BasicV5Params(const RenderParams& params, const
     toneBOut[1] = btV5.hCoeff;
     toneBOut[2] = btV5.displayMix;
     toneBOut[3] = 0.0f;
+    std::memcpy(vibAOut, vv5.coeffA, sizeof(vv5.coeffA));
+    std::memcpy(vibBOut, vv5.coeffB, sizeof(vv5.coeffB));
     return btQ;
 }
 
@@ -248,7 +252,8 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     p.basicTone[1] = btActive ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
     p.basicTone[2] = roiRect[0]; p.basicTone[3] = roiRect[1];
     setup.resolvedBasicQuantiles = fillD3D11BasicV5Params(params, input, setup.toSrgb, revision,
-        &basicQuantilesKey, &basicQuantiles, p.contrastV5, p.basicToneV5A, p.basicToneV5B);
+        &basicQuantilesKey, &basicQuantiles, p.contrastV5, p.basicToneV5A, p.basicToneV5B,
+        p.vibranceV5A, p.vibranceV5B);
 
     setup.csParams = colorScienceGpuParameters(params);
     context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);

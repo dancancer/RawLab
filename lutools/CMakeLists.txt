@@ -369,6 +369,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_math.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_curve_math.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_basic_controls_v3.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_controls.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_local_masks.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_dehaze_v5.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/color/photo_log_math.h"

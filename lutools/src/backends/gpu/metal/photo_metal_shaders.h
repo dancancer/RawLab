@@ -80,7 +80,7 @@ struct Params {
     float roiScaleY;
     uint sceneGamutCompress;
     uint targetGamut;
-    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[7];
+    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[7]; float vibranceV5A[4]; float vibranceV5B[4];
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -530,9 +530,9 @@ kernel void toneAdjustments(
         ? tcBasicBlackWhiteV3(raw, params.blackPoint, params.whitePoint)
         : tcBlackWhite(raw, params.blackPoint, params.whitePoint);
     if (params.toneEnabled == 0u) {
-        float3 vibranced = params.basicV3 != 0u
-            ? tcBasicVibranceV3(pixel, params.vibrance)
-            : tcVibrance(pixel, params.vibrance);
+        float4 vA(params.vibranceV5A[0], params.vibranceV5A[1], params.vibranceV5A[2], params.vibranceV5A[3]);
+        float4 vB(params.vibranceV5B[0], params.vibranceV5B[1], params.vibranceV5B[2], params.vibranceV5B[3]);
+        float3 vibranced = params.basicV5 != 0u ? tcBasicVibranceV5(pixel, params.vibrance, vA, vB, params.targetGamut) : (params.basicV3 != 0u ? tcBasicVibranceV3(pixel, params.vibrance) : tcVibrance(pixel, params.vibrance));
         float3 colored = csApplySelectiveColor(
             csApplyPointColor(applyHsl(vibranced, params), colorScience),
             colorScience
@@ -578,9 +578,9 @@ kernel void toneAdjustments(
             luminance + (pixel.b - luminance) * saturation
         );
     }
-    float3 vibranced = params.basicV3 != 0u
-        ? tcBasicVibranceV3(pixel, params.vibrance)
-        : tcVibrance(pixel, params.vibrance);
+    float4 vA(params.vibranceV5A[0], params.vibranceV5A[1], params.vibranceV5A[2], params.vibranceV5A[3]);
+    float4 vB(params.vibranceV5B[0], params.vibranceV5B[1], params.vibranceV5B[2], params.vibranceV5B[3]);
+    float3 vibranced = params.basicV5 != 0u ? tcBasicVibranceV5(pixel, params.vibrance, vA, vB, params.targetGamut) : (params.basicV3 != 0u ? tcBasicVibranceV3(pixel, params.vibrance) : tcVibrance(pixel, params.vibrance));
     float3 colored = csApplySelectiveColor(
         csApplyPointColor(applyHsl(vibranced, params), colorScience),
         colorScience

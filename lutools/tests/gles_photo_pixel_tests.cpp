@@ -3963,6 +3963,72 @@ void testBasicV5ContrastGlesParity() {
                     "GLES 03b 2-layer pixel-dependent ordering l1EffectDN=" + std::to_string(l1Effect) +
                     " bandVsResDN=" + std::to_string(bandDiff));
             }
+            // 04-1: BasicV5 vibrance GLES (resident + banded, sRGB + DisplayP3, Ord + RAW, + mask contrast split) & D3D11 static check.
+            {
+                sony2fuji::ImageData vImg(64, 48);
+                for (int y = 0; y < 48; ++y)
+                    for (int x = 0; x < 64; ++x)
+                        vImg.at(x, y) = sony2fuji::RGB{
+                            0.05f + 0.90f * (float(x) / 63.0f),
+                            0.05f + 0.85f * (float(y) / 47.0f),
+                            0.05f + 0.85f * (1.0f - 0.5f * (float(x) / 63.0f + float(y) / 47.0f))};
+                for (bool displayIn : {true, false}) {
+                    for (sony2fuji::ExportColorSpace ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                        for (float vib : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                            sony2fuji::RenderParams rp{};
+                            rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            rp.basicV3 = true; rp.displayInput = displayIn; rp.exportColorSpace = ecs;
+                            rp.toneControls.vibrance = vib; rp.intent = sony2fuji::RenderIntent::Final;
+                            const bool withMaskC = (displayIn && ecs == sony2fuji::ExportColorSpace::sRGB && vib == 0.5f);
+                            if (withMaskC) {
+                                sony2fuji::LocalMaskLayer l; l.id = "mc"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                                l.adjustments.contrast = 0.4f;
+                                rp.localMasks.layers = {l};
+                            }
+                            sony2fuji::ImageData gRes;
+                            const bool okR = renderer.render(vImg, sony2fuji::ColorSpace::sRGB, rp, 64, 48, 0u, gRes);
+                            const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                            sony2fuji::ImageData cpuOut = vImg;
+                            for (auto& px : cpuOut.pixels) {
+                                const auto linTgt = (tg == sony2fuji::TargetGamut::sRGB) ? px
+                                    : sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                                if (displayIn) {
+                                    px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.r)),
+                                          sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.g)),
+                                          sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.b))};
+                                } else {
+                                    const auto c = sony2fuji::compressSceneGamut(linTgt, tg);
+                                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                                }
+                                if (withMaskC) px = sony2fuji::basicContrastV5Color(px, 0.4f, tg);
+                                px = sony2fuji::basicVibranceV5(px, vib, tg);
+                            }
+                            const bool okC = true;
+                            const double diffDn = maxPixelDiff(gRes, cpuOut) * 255.0;
+                            checkPass(okR && okC && diffDn <= 1.0,
+                                std::string("GLES 04-1 BasicV5 vibrance ") + (displayIn ? "Ord" : "RAW") +
+                                " ecs=" + std::to_string(int(ecs)) + " vib=" + std::to_string(vib) +
+                                " maskC=" + std::to_string(int(withMaskC)) + " diffDN=" + std::to_string(diffDn));
+                            if (withMaskC) {
+                                sony2fuji::GlesPhotoRenderer bandR;
+                                const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                                rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+                                sony2fuji::ImageData gBand;
+                                const bool okB = bandR.render(vImg, sony2fuji::ColorSpace::sRGB, rp, 64, 48, 0u, gBand);
+                                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                                const double bDiff = maxPixelDiff(gBand, cpuOut) * 255.0;
+                                checkPass(okB && bDiff <= 1.0,
+                                    "GLES 04-1 BasicV5 vibrance+maskContrast banded diffDN=" + std::to_string(bDiff));
+                            }
+                        }
+                    }
+                }
+                const bool d3dVibOk =
+                    sony2fuji::kD3DPhotoShader.find("tcBasicVibranceV5(pixel,toneControls.z,vibranceV5A,vibranceV5B,targetGamut)") != std::string::npos &&
+                    sony2fuji::kD3DPhotoShader.find("float4 vibranceV5A;") != std::string::npos &&
+                    sony2fuji::kD3DPhotoShader.find("float4 vibranceV5B;") != std::string::npos;
+                checkPass(d3dVibOk, "D3D11 shader contains BasicV5 vibrance cbuffer and call site");
+            }
         }
     }
 }

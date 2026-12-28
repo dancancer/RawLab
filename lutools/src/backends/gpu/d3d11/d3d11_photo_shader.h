@@ -38,8 +38,7 @@ cbuffer Params : register(b0) {
     uint4 basicV3; // basicV3, basicToneActive, fieldWidth, fieldHeight
     float4 basicTone; // highlights, shadows, roiOffsetX, roiOffsetY
     float4 contrastV5; // basicV5, exponent, pivotScale, unused
-    float4 basicToneV5A; // sLo, sSpan, sCoeff, hLo
-    float4 basicToneV5B; // hSpan, hCoeff, displayMix, unused
+    float4 basicToneV5A; float4 basicToneV5B; float4 vibranceV5A; float4 vibranceV5B;
 };
 cbuffer DcpParamsBuffer : register(b1) {
     float4 dcpInput[3];
@@ -336,7 +335,7 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         float light=dot(pixel,lumaC);
         pixel=light+(pixel-light)*tone.y;
     }
-    float3 vibranced=basicV3.x!=0 ? tcBasicVibranceV3(pixel,toneControls.z) : tcVibrance(pixel,toneControls.z);
+    float3 vibranced=contrastV5.x!=0.0 ? tcBasicVibranceV5(pixel,toneControls.z,vibranceV5A,vibranceV5B,targetGamut) : (basicV3.x!=0 ? tcBasicVibranceV3(pixel,toneControls.z) : tcVibrance(pixel,toneControls.z));
     float3 colored=csApplySelectiveColor(csApplyPointColor(applyHsl(vibranced)));
     return cgApply(colored,
         colorGrading[0].xyz,colorGrading[0].w,

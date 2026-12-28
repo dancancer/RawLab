@@ -96,8 +96,10 @@ struct PhotoParams {
     float contrastV5Exponent;
     float contrastV5PivotScale;
     float basicToneV5[7];
+    float vibranceV5A[4];
+    float vibranceV5B[4];
 };
-static_assert(sizeof(PhotoParams) == 3616, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3648, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");

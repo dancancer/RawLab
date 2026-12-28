@@ -147,7 +147,7 @@ void runToneAndContrastMasksResident(GlesPhotoContext& context, const PhotoRende
         glUniform4f(context.uniform("tone"), 1.0f, std::clamp(params.saturation, 0.f, 2.f), 0.0f, 0.0f);
         glUniform3f(context.uniform("toneControls"), 0.0f, 0.0f, params.toneControls.vibrance);
         glUniform1f(context.uniform("curve"), 0.0f);
-        glUniform3f(context.uniform("contrastV5"), 0.0f, 1.0f, 1.0f);
+        glUniform3f(context.uniform("contrastV5"), 1.0f, 1.0f, 1.0f);
         uint32_t zeroCurve[8]{}; zeroCurve[6] = params.displayInput ? 1u : 0u;
         zeroCurve[7] = (usesSceneGamutCompression(params.processingVersion) ? 1u : 0u) | ((setup.targetGamut & 3u) << 1u);
         glBindBuffer(GL_UNIFORM_BUFFER, context.curveUbo);

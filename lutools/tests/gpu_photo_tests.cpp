@@ -1968,6 +1968,71 @@ int main() {
                     std::to_string(rep.workWidth) + "x" + std::to_string(rep.workHeight) + ")");
             }
         }
+
+        // 04-1: BasicV5 vibrance CPU vs Metal parity across sRGB, DisplayP3, AdobeRGB, and mask-contrast+vibrance split.
+        {
+            const int vw = 64, vh = 48;
+            sony2fuji::ImageData vImg(vw, vh);
+            for (int y = 0; y < vh; ++y) {
+                for (int x = 0; x < vw; ++x) {
+                    const float fx = float(x) / float(vw - 1), fy = float(y) / float(vh - 1);
+                    vImg.at(x, y) = sony2fuji::RGB{
+                        0.05f + 0.90f * fx,
+                        0.05f + 0.85f * fy,
+                        0.05f + 0.85f * (1.0f - 0.5f * (fx + fy))
+                    };
+                }
+            }
+            for (sony2fuji::ExportColorSpace ecs : {
+                     sony2fuji::ExportColorSpace::sRGB,
+                     sony2fuji::ExportColorSpace::DisplayP3,
+                     sony2fuji::ExportColorSpace::AdobeRGB}) {
+                for (float vib : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                    for (bool withMaskContrast : {false, true}) {
+                        if (withMaskContrast && ecs != sony2fuji::ExportColorSpace::sRGB) continue;
+                        sony2fuji::MetalPhotoRenderer mr;
+                        sony2fuji::RenderParams rp{};
+                        rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        rp.basicV3 = true; rp.displayInput = true;
+                        rp.exportColorSpace = ecs;
+                        rp.toneControls.vibrance = vib;
+                        rp.intent = sony2fuji::RenderIntent::Final;
+                        if (withMaskContrast) {
+                            sony2fuji::LocalMaskLayer l; l.id = "mc"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                            l.adjustments.contrast = 0.4f;
+                            rp.localMasks.layers = {l};
+                        }
+                        sony2fuji::ImageData gpuOut;
+                        const bool okG = mr.renderWithOutcome(vImg, sony2fuji::ColorSpace::sRGB, rp, vw, vh, 0, gpuOut).succeeded();
+                        const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                        sony2fuji::ImageData cpuOut = vImg;
+                        for (auto& px : cpuOut.pixels) {
+                            const auto linTgt = (tg == sony2fuji::TargetGamut::sRGB) ? px
+                                : sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                            px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.r)),
+                                  sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.g)),
+                                  sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.b))};
+                            if (withMaskContrast) px = sony2fuji::basicContrastV5Color(px, 0.4f, tg);
+                            px = sony2fuji::basicVibranceV5(px, vib, tg);
+                        }
+                        const bool okC = true;
+                        int maxDn = 0;
+                        if (okG && okC && gpuOut.pixels.size() == cpuOut.pixels.size()) {
+                            for (size_t i = 0; i < gpuOut.pixels.size(); ++i) {
+                                auto q = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                                maxDn = std::max(maxDn, std::abs(q(gpuOut.pixels[i].r) - q(cpuOut.pixels[i].r)));
+                                maxDn = std::max(maxDn, std::abs(q(gpuOut.pixels[i].g) - q(cpuOut.pixels[i].g)));
+                                maxDn = std::max(maxDn, std::abs(q(gpuOut.pixels[i].b) - q(cpuOut.pixels[i].b)));
+                            }
+                        }
+                        checkPass(okG && okC && maxDn <= 1,
+                            "04-1 BasicV5 vibrance CPU vs Metal ecs=" + std::to_string(int(ecs)) +
+                            " vib=" + std::to_string(vib) + " maskC=" + std::to_string(int(withMaskContrast)) +
+                            " maxDN=" + std::to_string(maxDn));
+                    }
+                }
+            }
+        }
     }
 
     sony2fuji_session_destroy(session);

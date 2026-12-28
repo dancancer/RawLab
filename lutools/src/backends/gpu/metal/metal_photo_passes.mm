@@ -477,7 +477,8 @@ bool encodeMetalToneAndContrastMasks(
         pPost.blackPoint = 0.0f; pPost.whitePoint = 0.0f; pPost.highlights = 0.0f; pPost.shadows = 0.0f;
         pPost.toneCurve = 0.0f; pPost.customCurveCount = 0u; pPost.parametricActive = 0u;
         pPost.channelCurveCount[0] = pPost.channelCurveCount[1] = pPost.channelCurveCount[2] = 0u;
-        pPost.contrast = 1.0f; pPost.basicV5 = 0u; pPost.toneEnabled = (params.saturation != 1.0f) ? 1u : 0u;
+        pPost.contrast = 1.0f; pPost.contrastV5Exponent = 1.0f; pPost.contrastV5PivotScale = 1.0f;
+        pPost.toneEnabled = (params.saturation != 1.0f) ? 1u : 0u;
         ColorScienceGpuParams csPost = state.csValues;
         csPost.csFlags[1] = 0u;
         if (!dispatchPhotoKernel(encoder, context.tonePipeline, pPost, current, next, nil,

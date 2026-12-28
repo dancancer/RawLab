@@ -404,6 +404,9 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     glUniform3f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale);
     glUniform3f(context.uniform("basicToneV5S"), btV5.sLo, btV5.sSpan, btV5.sCoeff);
     glUniform4f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff, btV5.displayMix);
+    const auto vv5 = isBasicV5 ? basicVibranceV5Params(params.toneControls.vibrance) : BasicVibranceV5Params{};
+    glUniform4fv(context.uniform("vibranceV5A"), 1, vv5.coeffA);
+    glUniform4fv(context.uniform("vibranceV5B"), 1, vv5.coeffB);
     glUniform1i(context.uniform("basicToneActive"), setup.bt ? 1 : 0);
     glUniform2ui(context.uniform("basicFieldSize"), setup.gpuFieldW, setup.gpuFieldH);
     glUniform4f(context.uniform("basicTone"),

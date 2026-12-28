@@ -53,24 +53,39 @@ inline std::string basicContrastV5ColorShader(
        << "    " << v << " t = max(sign(a - k), " << v << "(0.0, 0.0, 0.0));\n"
        << "    " << v << " hi = 1.055 * pow(max(a, k), " << v << "(0.416666657, 0.416666657, 0.416666657)) - " << v << "(0.055, 0.055, 0.055);\n"
        << "    return sign(val) * ((a * 12.92) * (" << v << "(1.0, 1.0, 1.0) - t) + hi * t);\n"
-       << "}\n"
-       << q << v << " " << p << "BasicContrastV5Color(" << v << " pixel, float exponent, float pivotScale"
+       << "}\n";
+    if (multiGamut) {
+        ss << q << v << " " << p << "TargetToProPhoto(" << v << " lin, uint targetGamut) {\n"
+           << "    if (targetGamut == 3u) return lin;\n"
+           << "    " << v << " pp;\n"
+           << "    if (targetGamut == 1u) {\n        ";
+        emitMatMul("pp", "lin", fwdP3);
+        ss << "    } else if (targetGamut == 2u) {\n        ";
+        emitMatMul("pp", "lin", fwdAdobe);
+        ss << "    } else {\n        ";
+        emitMatMul("pp", "lin", fwdSrgb);
+        ss << "    }\n"
+           << "    return pp;\n"
+           << "}\n"
+           << q << v << " " << p << "ProPhotoToTarget(" << v << " ppOut, uint targetGamut) {\n"
+           << "    if (targetGamut == 3u) return ppOut;\n"
+           << "    " << v << " linOut;\n"
+           << "    if (targetGamut == 1u) {\n        ";
+        emitMatMul("linOut", "ppOut", invP3);
+        ss << "    } else if (targetGamut == 2u) {\n        ";
+        emitMatMul("linOut", "ppOut", invAdobe);
+        ss << "    } else {\n        ";
+        emitMatMul("linOut", "ppOut", invSrgb);
+        ss << "    }\n"
+           << "    return linOut;\n"
+           << "}\n";
+    }
+    ss << q << v << " " << p << "BasicContrastV5Color(" << v << " pixel, float exponent, float pivotScale"
        << (multiGamut ? ", uint targetGamut" : "") << ") {\n"
        << "    if (exponent == 1.0) return pixel;\n";
     if (multiGamut) {
-        ss << "    " << v << " d = pixel;\n"
-           << "    if (targetGamut != 3u) {\n"
-           << "        " << v << " lin = " << p << "SrgbDecSigned3(pixel);\n"
-           << "        " << v << " pp;\n"
-           << "        if (targetGamut == 1u) {\n            ";
-        emitMatMul("pp", "lin", fwdP3);
-        ss << "        } else if (targetGamut == 2u) {\n            ";
-        emitMatMul("pp", "lin", fwdAdobe);
-        ss << "        } else {\n            ";
-        emitMatMul("pp", "lin", fwdSrgb);
-        ss << "        }\n"
-           << "        d = " << p << "SrgbEncSigned3(pp);\n"
-           << "    }\n";
+        ss << "    " << v << " d = (targetGamut == 3u) ? pixel : " << p << "SrgbEncSigned3("
+           << p << "TargetToProPhoto(" << p << "SrgbDecSigned3(pixel), targetGamut));\n";
     } else {
         ss << "    " << v << " lin = " << p << "SrgbDecSigned3(pixel);\n"
            << "    " << v << " pp;\n    ";
@@ -90,16 +105,7 @@ inline std::string basicContrastV5ColorShader(
        << "    " << v << " dp = span > 1e-6 ? (" << v << "(b, b, b) + (d - " << v << "(mn, mn, mn)) * ((a - b) / span)) : " << v << "(a, a, a);\n";
     if (multiGamut) {
         ss << "    if (targetGamut == 3u) return dp;\n"
-           << "    " << v << " ppOut = " << p << "SrgbDecSigned3(dp);\n"
-           << "    " << v << " linOut;\n"
-           << "    if (targetGamut == 1u) {\n        ";
-        emitMatMul("linOut", "ppOut", invP3);
-        ss << "    } else if (targetGamut == 2u) {\n        ";
-        emitMatMul("linOut", "ppOut", invAdobe);
-        ss << "    } else {\n        ";
-        emitMatMul("linOut", "ppOut", invSrgb);
-        ss << "    }\n"
-           << "    return " << p << "SrgbEncSigned3(linOut);\n"
+           << "    return " << p << "SrgbEncSigned3(" << p << "ProPhotoToTarget(" << p << "SrgbDecSigned3(dp), targetGamut));\n"
            << "}\n";
     } else {
         ss << "    " << v << " ppOut = " << p << "SrgbDecSigned3(dp);\n"
@@ -108,6 +114,74 @@ inline std::string basicContrastV5ColorShader(
         ss << "    return " << p << "SrgbEncSigned3(linOut);\n"
            << "}\n";
     }
+    return ss.str();
+}
+
+inline std::string basicVibranceV5Shader(
+    const char* vectorType,
+    ShaderDialect dialect = ShaderDialect::Glsl
+) {
+    using K = BasicVibranceV5Constants;
+    const std::string v(vectorType);
+    const std::string v4 = (dialect == ShaderDialect::Glsl) ? "vec4" : "float4";
+    std::ostringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << std::fixed << std::setprecision(9);
+    ss << "\nfloat tcBasicVibranceV5Unroll(float y) {\n"
+       << "    if (y <= 0.0) return 0.0;\n"
+       << "    if (y >= 1.0) return " << K::kWhite << ";\n"
+       << "    float t = y * " << K::kT << ";\n"
+       << "    float denom = " << K::kOneMinusT << " + " << K::kT << " * (1.0 - y);\n"
+       << "    float arg = (" << K::kK << " * t) / denom;\n"
+       << "    return min(" << K::kGray << " * tcBasicToneV5Pow23(max(arg, 1e-30)), " << K::kWhite << ");\n"
+       << "}\n"
+       << "float tcBasicVibranceV5Recompress(float u) {\n"
+       << "    if (u <= 0.0) return 0.0;\n"
+       << "    if (u >= " << K::kWhite << ") return 1.0;\n"
+       << "    float u15 = u * sqrt(u);\n"
+       << "    return min((u15 * " << K::kInvT << ") / (u15 + " << K::kC << "), 1.0);\n"
+       << "}\n"
+       << v << " tcBasicVibranceV5(" << v << " pixel, float amount, " << v4 << " vibA, " << v4 << " vibB, uint targetGamut) {\n"
+       << "    if (amount == 0.0) return pixel;\n"
+       << "    if (pixel.x == pixel.y && pixel.y == pixel.z) return pixel;\n"
+       << "    bool in01 = pixel.x >= 0.0 && pixel.x <= 1.0 && pixel.y >= 0.0 && pixel.y <= 1.0 && pixel.z >= 0.0 && pixel.z <= 1.0;\n"
+       << "    " << v << " lin = tcSrgbDecSigned3(pixel);\n"
+       << "    " << v << " pp = tcTargetToProPhoto(lin, targetGamut);\n"
+       << "    " << v << " x = max(pp, " << v << "(0.0, 0.0, 0.0));\n"
+       << "    float mx = max(x.x, max(x.y, x.z));\n"
+       << "    float mn = min(x.x, min(x.y, x.z));\n"
+       << "    float span = mx - mn;\n"
+       << "    if (!(span > 1e-7)) return pixel;\n"
+       << "    float V = tcBasicVibranceV5Unroll(mx);\n"
+       << "    float Vmn = tcBasicVibranceV5Unroll(mn);\n"
+       << "    float S = clamp((V - Vmn) / max(V, 1e-9), 0.0, 1.0);\n"
+       << "    float r = 1.0;\n"
+       << "    float g = 1.0;\n"
+       << "    if (amount < 0.0) {\n"
+       << "        r = max(0.0, vibA.x + S * (vibA.y + S * vibA.z));\n"
+       << "        g = exp(S * (vibB.x + S * (vibB.y + S * vibB.z)));\n"
+       << "    } else {\n"
+       << "        float h = (mx == x.x) ? ((x.y - x.z) / span) : ((mx == x.y) ? ((x.z - x.x) / span + 2.0) : ((x.x - x.y) / span + 4.0));\n"
+       << "        if (h < 0.0) h += 6.0;\n"
+       << "        float H = h * 60.0;\n"
+       << "        float d = H - (" << K::kPosHueCenter << ") + 180.0;\n"
+       << "        d = d - 360.0 * floor(d / 360.0) - 180.0;\n"
+       << "        float w = 1.0 - tcSmooth(d < 0.0 ? (-d / " << K::kPosHueNegSpan << ") : (d / " << K::kPosHuePosSpan << "));\n"
+       << "        float uC = max(0.0, vibA.x + S * (vibA.y + S * vibA.z));\n"
+       << "        r = 1.0 / max(1.0 - uC * (1.0 - w * vibA.w), 0.2);\n"
+       << "        g = exp(S * (vibB.x + S * (vibB.y + S * vibB.z)) * (1.0 - w * vibB.w));\n"
+       << "    }\n"
+       << "    float Vp = V * g;\n"
+       << "    float Sp = clamp(S * r, 0.0, 1.0);\n"
+       << "    float mxp = tcBasicVibranceV5Recompress(Vp);\n"
+       << "    float mnp = tcBasicVibranceV5Recompress(Vp * (1.0 - Sp));\n"
+       << "    float scale = (mxp - mnp) / span;\n"
+       << "    " << v << " ppOut = " << v << "(mnp, mnp, mnp) + (x - " << v << "(mn, mn, mn)) * scale;\n"
+       << "    " << v << " linOut = tcProPhotoToTarget(ppOut, targetGamut);\n"
+       << "    if (in01) linOut = clamp(linOut, " << v << "(0.0, 0.0, 0.0), " << v << "(1.0, 1.0, 1.0));\n"
+       << "    " << v << " outPx = tcSrgbEncSigned3(linOut);\n"
+       << "    return in01 ? clamp(outPx, " << v << "(0.0, 0.0, 0.0), " << v << "(1.0, 1.0, 1.0)) : outPx;\n"
+       << "}\n";
     return ss.str();
 }
 
@@ -399,7 +473,7 @@ float tcBasicToneV3Gain(float light, float slope, float intercept, float highlig
     float highlightWeight = tcSmooth((base + 1.0) / 6.0);
     return exp2(3.5 * sh * shadowWeight + 3.0 * hi * highlightWeight);
 }
-)shader" + basicToneV5Shader(vectorType, dialect) + R"shader(
+)shader" + basicToneV5Shader(vectorType, dialect) + basicVibranceV5Shader(vectorType, dialect) + R"shader(
 #define RAWLAB_HS_FN
 #define RAWLAB_HS_RGB TC_RGB
 #define RAWLAB_HS_RGB3(r, g, b) TC_RGB((r), (g), (b))

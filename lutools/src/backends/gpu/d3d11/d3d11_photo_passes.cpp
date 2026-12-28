@@ -612,7 +612,7 @@ D3DToneSplitParams buildD3DToneSplit(const RenderParams& params, const d3d11_det
     std::memset(s.pPre.colorGradingGlobal, 0, sizeof(s.pPre.colorGradingGlobal));
     s.csPre = setup.csParams; s.csPre.csFlags[0] = 0u; s.csPre.csFlags[2] = 0u; s.csPre.csFlags[3] &= 4u;
     s.pPost = activeP; s.pPost.tone[0] = 1.0f; s.pPost.toneControls[0] = 0.0f; s.pPost.toneControls[1] = 0.0f;
-    s.pPost.detail[0] = 0.0f; s.pPost.contrastV5[0] = 0.0f; s.pPost.curveFlags[1] = 0u;
+    s.pPost.detail[0] = 0.0f; s.pPost.contrastV5[1] = 1.0f; s.pPost.contrastV5[2] = 1.0f; s.pPost.curveFlags[1] = 0u;
     s.pPost.curveCounts[0] = s.pPost.curveCounts[1] = s.pPost.curveCounts[2] = s.pPost.curveCounts[3] = 0u;
     s.csPost = setup.csParams; s.csPost.csFlags[0] = 0u; s.csPost.csFlags[1] = 0u;
     return s;
