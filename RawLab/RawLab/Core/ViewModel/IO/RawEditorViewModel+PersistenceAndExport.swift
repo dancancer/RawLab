@@ -25,14 +25,16 @@ extension RawEditorViewModel {
                         url: sourceURL, settings: settings, lutURL: lutURL, outputURL: output,
                         exportLongEdge: longEdge, outputSharpening: outputSharpening,
                         tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
-                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                        cancelled: cancelled
                     )
                 } else {
                     try processor.exportPNG(
                         url: sourceURL, settings: settings, lutURL: lutURL, outputURL: output,
                         exportLongEdge: longEdge, outputSharpening: outputSharpening,
                         exportColorSpace: exportColorSpace,
-                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                        cancelled: cancelled
                     )
                 }
             }
@@ -500,14 +502,13 @@ extension RawEditorViewModel {
                                 }
                             },
                             cancelled: { cancellation.isCancelled })
-                        if cancellation.isCancelled { throw CancellationError() }
                     } else if sourceKind == .raw {
                         try self.processor.developOnceMemoryIsBack(sourceURL, cancelled: { cancellation.isCancelled }) {
                             try? FileManager.default.removeItem(at: outputURL)
                             try self.processor.exportDNG(url: sourceURL, settings: settings, lutURL: lutURL,
-                                                         outputURL: outputURL, exportLongEdge: longEdge)
+                                                         outputURL: outputURL, exportLongEdge: longEdge,
+                                                         cancelled: { cancellation.isCancelled })
                         }
-                        if cancellation.isCancelled { throw CancellationError() }
                     } else {
                         guard source.hasBuffer else { throw EditorError.noImageLoaded }
                         try autoreleasepool {
@@ -516,6 +517,7 @@ extension RawEditorViewModel {
                                                          outputURL: outputURL, exportLongEdge: longEdge)
                         }
                     }
+                    if cancellation.isCancelled { throw CancellationError() }
                     self.resultDelivery {
                         self.isBusy = false
                         self.canCancelExport = false

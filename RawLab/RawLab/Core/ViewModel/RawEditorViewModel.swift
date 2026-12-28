@@ -318,10 +318,9 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         func cancel() { lock.lock(); cancelled = true; lock.unlock() }
     }
     var hdrExportCancellation: ExportCancellation?
-    func cancelHDRExport() {
-        if isExportingHDR || canCancelExport {
-            isStoppingHDRExport = true
-        }
+    func cancelHDRExport() { if isExportingHDR { cancelExport() } }
+    func cancelExport() {
+        if isExportingHDR || canCancelExport { isStoppingHDRExport = true }
         hdrExportCancellation?.cancel()
     }
     final class ImportCancellation {

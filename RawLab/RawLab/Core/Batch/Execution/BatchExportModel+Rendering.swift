@@ -142,7 +142,8 @@ extension BatchExportModel {
                                                  tiffCompression: effectiveCompression,
                                                  exportColorSpace: effectiveColorSpace,
                                                  includeLocation: includeLocation,
-                                                 includeSerialNumbers: includeSerialNumbers)
+                                                 includeSerialNumbers: includeSerialNumbers,
+                                                 cancelled: { self.isCancellationRequested })
                     }
                     if self.isCancellationRequested { throw CancellationError() }
                     return .encodedData(try Data(contentsOf: output))
@@ -157,7 +158,8 @@ extension BatchExportModel {
                                                 outputSharpening: outputSharpening,
                                                 exportColorSpace: effectiveColorSpace,
                                                 includeLocation: includeLocation,
-                                                includeSerialNumbers: includeSerialNumbers)
+                                                includeSerialNumbers: includeSerialNumbers,
+                                                cancelled: { self.isCancellationRequested })
                     }
                     if self.isCancellationRequested { throw CancellationError() }
                     return .encodedData(try Data(contentsOf: output))
@@ -273,14 +275,15 @@ extension BatchExportModel {
                     try processor.developOnceMemoryIsBack(target.sourceURL, cancelled: { self.isCancellationRequested }) {
                         try? FileManager.default.removeItem(at: output)
                         try processor.exportDNG(url: target.sourceURL, settings: settings, lutURL: look,
-                                                outputURL: output, exportLongEdge: longEdge)
+                                                outputURL: output, exportLongEdge: longEdge,
+                                                cancelled: { self.isCancellationRequested })
                     }
-                    if self.isCancellationRequested { throw CancellationError() }
                 } else {
                     let raster = try processor.loadRasterBuffer(url: target.sourceURL)
                     try processor.exportDNG(buffer: raster.buffer, settings: settings, lutURL: look,
                                             outputURL: output, exportLongEdge: longEdge)
                 }
+                if self.isCancellationRequested { throw CancellationError() }
                 return output
             } catch let error as Sony2FujiProcessor.ProcessorError {
                 try? FileManager.default.removeItem(at: output)
