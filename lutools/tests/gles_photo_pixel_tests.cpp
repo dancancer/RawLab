@@ -3619,6 +3619,105 @@ void testBasicV5ContrastGlesParity() {
             rawlabtest::glesVmConfig().maxSsboBytes = savedMaxSsbo;
         }
     }
+
+    // 03: BasicV5 Dehaze — D3D11 struct/shader checks + GLES whole/mask/banded parity (Ordinary & RAW).
+    {
+        static_assert(sizeof(sony2fuji::D3DAtmoFieldGpuParams) == 48, "D3DAtmoFieldGpuParams size");
+        static_assert(sizeof(sony2fuji::SpatialGpuParams) == 240, "SpatialGpuParams size");
+        static_assert(offsetof(sony2fuji::SpatialGpuParams, airlight) == 64, "SpatialGpuParams airlight offset");
+        static_assert(offsetof(sony2fuji::SpatialGpuParams, flags) == 80, "SpatialGpuParams flags offset");
+        checkPass(sony2fuji::kD3DAtmoShader.find("atmoToEncodedProPhoto") != std::string::npos &&
+                  sony2fuji::kD3DAtmoShader.find("bool isMax = (atBasicV3 & 4u) != 0u;") != std::string::npos &&
+                  sony2fuji::kD3DSpatialShader.find("spDehazeV5Eval") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("StructuredBuffer<float> lmDehazeField : register(t5)") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmApplyLayerDehazeV5") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmDehazeV5Eval") != std::string::npos,
+            "D3D11 BasicV5 dehaze shaders contain ProPhoto analysis, max-filter, spatial eval, and t5 mask dehaze");
+
+        sony2fuji::ImageData dzSrc(32, 24);
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                const float fx = float(x) / 31.0f, fy = float(y) / 23.0f;
+                float r = 0.08f + 0.70f * fx, g = 0.14f + 0.62f * fy, b = 0.55f - 0.25f * fx * fy;
+                if (y == 11) { r = g = b = 0.0f; }
+                dzSrc.at(x, y) = {r, g, b};
+            }
+        }
+        auto makeFullDzMask = [](float s) {
+            sony2fuji::LocalMaskStackOptions opts;
+            sony2fuji::LocalMaskLayer l;
+            l.id = "full_dz"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+            l.adjustments.dehaze = s;
+            opts.layers.push_back(l);
+            return opts;
+        };
+        auto toPostLook = [](const sony2fuji::ImageData& src, bool displayIn) {
+            sony2fuji::ImageData out = src;
+            for (auto& px : out.pixels) {
+                if (displayIn) {
+                    px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                } else {
+                    const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                }
+            }
+            return out;
+        };
+        for (bool displayIn : {true, false}) {
+            const auto postLook = toPostLook(dzSrc, displayIn);
+            for (float s : {-0.5f, 0.5f, 1.0f}) {
+                sony2fuji::ImageData cpuRef = postLook;
+                sony2fuji::applyDehaze(cpuRef, s, nullptr, 0, 0, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                sony2fuji::RenderParams pw{};
+                pw.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pw.basicV3 = true; pw.displayInput = displayIn;
+                pw.atmosphere.dehaze = s; pw.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesWhole, glesMask;
+                const bool okW = renderer.render(dzSrc, sony2fuji::ColorSpace::sRGB, pw, 32, 24, displayIn ? 501u : 502u, glesWhole);
+                sony2fuji::RenderParams pm{};
+                pm.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pm.basicV3 = true; pm.displayInput = displayIn;
+                pm.localMasks = makeFullDzMask(s); pm.intent = sony2fuji::RenderIntent::Final;
+                const bool okM = renderer.render(dzSrc, sony2fuji::ColorSpace::sRGB, pm, 32, 24, displayIn ? 501u : 502u, glesMask);
+                const double diffCpu = maxPixelDiff(glesWhole, cpuRef) * 255.0;
+                const double diffMask = maxPixelDiff(glesMask, glesWhole) * 255.0;
+                checkPass(okW && okM && diffCpu <= 1.0 && diffMask <= 1.0,
+                    std::string("GLES 03 BasicV5 dehaze ") + (displayIn ? "Ordinary" : "RAW") +
+                    " s=" + std::to_string(s) + " diffCpuDN=" + std::to_string(diffCpu) +
+                    " diffMaskDN=" + std::to_string(diffMask));
+            }
+        }
+        // Banded GLES BasicV5 whole + 100% mask dehaze parity
+        {
+            sony2fuji::ImageData bandImg(64, 64);
+            for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+                const float fx = float(x) / 63.0f, fy = float(y) / 63.0f;
+                bandImg.at(x, y) = {0.06f + 0.72f * fx, 0.12f + 0.65f * fy, 0.60f - 0.30f * fx};
+            }
+            sony2fuji::GlesPhotoRenderer bandRenderer;
+            const size_t savedMaxSsbo = rawlabtest::glesVmConfig().maxSsboBytes;
+            rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+            for (bool isMask : {false, true}) {
+                sony2fuji::RenderParams pb{};
+                pb.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pb.basicV3 = true; pb.displayInput = true; pb.intent = sony2fuji::RenderIntent::Final;
+                pb.atmosphereSourceWidth = 32; pb.atmosphereSourceHeight = 32;
+                if (isMask) pb.localMasks = makeFullDzMask(0.6f);
+                else pb.atmosphere.dehaze = 0.6f;
+                sony2fuji::ImageData glesB;
+                const bool okB = bandRenderer.render(bandImg, sony2fuji::ColorSpace::sRGB, pb, 64, 64, 0u, glesB);
+                sony2fuji::ImageData cpuB = toPostLook(bandImg, true);
+                sony2fuji::applyDehaze(cpuB, 0.6f, nullptr, 32, 32, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                const double diffB = maxPixelDiff(glesB, cpuB) * 255.0;
+                checkPass(okB && diffB <= 1.0,
+                    std::string("GLES 03 banded BasicV5 dehaze ") + (isMask ? "mask" : "whole") +
+                    " diffCpuDN=" + std::to_string(diffB));
+            }
+            rawlabtest::glesVmConfig().maxSsboBytes = savedMaxSsbo;
+        }
+    }
 }
 
 }

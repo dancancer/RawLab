@@ -4,6 +4,7 @@
 #include "sony2fuji/lut_parser.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include "pipeline/sdr/pipeline.h"
+#include "domain/recipe/edit_recipe_params.h"
 #include "domain/color/photo_gamut.h"
 #include "base/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
@@ -1735,6 +1736,215 @@ int main() {
                   "GPU Force dehaze third render with changed pre-dehaze exposure succeeds");
         checkPass(gpuPipe.dehazeAnalysisBuilds() == 2,
                   "GPU dehaze invalidates and rebuilds cache when pre-dehaze exposure changes");
+    }
+
+    // 03: BasicV5 Dehaze — CPU vs Metal, Metal A vs CPU A <= 0.004, 100% mask vs whole (Ordinary & RAW),
+    // cache build counts, ROI parity, banded parity, and wide-gamut cache isolation.
+    {
+        constexpr int kW = 192, kH = 128;
+        std::vector<unsigned char> ordBytes(size_t(kW) * kH * 3);
+        for (int y = 0; y < kH; ++y) for (int x = 0; x < kW; ++x) {
+            const float fx = float(x) / float(kW - 1), fy = float(y) / float(kH - 1);
+            float r = 0.35f + 0.45f * fx, g = 0.50f + 0.35f * fy, b = 0.78f - 0.35f * fx * fy;
+            if (y == 48 || y == 49) { r = g = b = 0.0f; }
+            else if (y > 96 && x < 48) { r = 0.88f; g = 0.32f; b = 0.16f; }
+            const size_t o = (size_t(y) * kW + x) * 3;
+            ordBytes[o] = static_cast<unsigned char>(std::lround(std::clamp(r, 0.0f, 1.0f) * 255.0f));
+            ordBytes[o + 1] = static_cast<unsigned char>(std::lround(std::clamp(g, 0.0f, 1.0f) * 255.0f));
+            ordBytes[o + 2] = static_cast<unsigned char>(std::lround(std::clamp(b, 0.0f, 1.0f) * 255.0f));
+        }
+        auto makeFullMask = [](float dz) {
+            sony2fuji::LocalMaskStackOptions st;
+            sony2fuji::LocalMaskLayer l;
+            l.id = "full_dz"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+            l.adjustments.dehaze = dz;
+            st.layers.push_back(l);
+            return st;
+        };
+        auto maxBufDn = [](const sony2fuji::OwnedPixelBuffer& a, const sony2fuji::OwnedPixelBuffer& b) {
+            int m = 0;
+            const auto *pa = static_cast<const unsigned char*>(a.data), *pb = static_cast<const unsigned char*>(b.data);
+            for (size_t i = 0; i < a.sizeBytes; ++i) m = std::max(m, std::abs(int(pa[i]) - int(pb[i])));
+            return m;
+        };
+        sony2fuji::Pipeline gpuV5, cpuV5;
+        gpuV5.setGpuConfig(sony2fuji::GpuMode::Force);
+        cpuV5.setGpuConfig(sony2fuji::GpuMode::Off);
+        gpuV5.setRetainCachesAcrossExactRender(true);
+        cpuV5.setRetainCachesAcrossExactRender(true);
+        auto makeEdit = [](float wholeDz, const sony2fuji::LocalMaskStackOptions& masks,
+                           sony2fuji::ExportColorSpace cs = sony2fuji::ExportColorSpace::sRGB) {
+            sony2fuji::CanonicalEditState st;
+            st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+            st.atmosphere.dehaze = wholeDz;
+            st.localMasks = masks;
+            st.exportColorSpace = cs;
+            return st;
+        };
+        sony2fuji::Pipeline::RenderExecutionOptions ro;
+        ro.inputType = sony2fuji::RenderInputType::Buffer;
+        ro.inputPixels = ordBytes.data(); ro.inputWidth = kW; ro.inputHeight = kH;
+        ro.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+        ro.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        ro.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        ro.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+        ro.sizeMode = sony2fuji::RenderSizeMode::Native;
+        ro.intent = sony2fuji::RenderIntent::Final;
+
+        // Zero whole + zero mask builds 0 analyses.
+        sony2fuji::OwnedPixelBuffer zOut;
+        checkPass(gpuV5.applyEditState(makeEdit(0.0f, {})) == sony2fuji::RenderStatus::Ok &&
+                  gpuV5.renderWithOptions(ro, nullptr, &zOut) == sony2fuji::RenderStatus::Ok &&
+                  gpuV5.dehazeAnalysisBuilds() == 0,
+                  "BasicV5 zero whole+mask dehaze builds 0 analyses");
+
+        for (float s : {-0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
+            sony2fuji::OwnedPixelBuffer gWhole, cWhole, gMask, cMask;
+            checkPass(gpuV5.applyEditState(makeEdit(s, {})) == sony2fuji::RenderStatus::Ok &&
+                      cpuV5.applyEditState(makeEdit(s, {})) == sony2fuji::RenderStatus::Ok &&
+                      gpuV5.renderWithOptions(ro, nullptr, &gWhole) == sony2fuji::RenderStatus::Ok &&
+                      cpuV5.renderWithOptions(ro, nullptr, &cWhole) == sony2fuji::RenderStatus::Ok,
+                      "BasicV5 whole dehaze CPU & Metal render");
+            const int cpuGpuDn = maxBufDn(gWhole, cWhole);
+            checkPass(cpuGpuDn <= 1, "BasicV5 whole dehaze CPU vs Metal <= 1 DN (s=" + std::to_string(s) +
+                      ", maxDn=" + std::to_string(cpuGpuDn) + ")");
+            checkPass(gpuV5.applyEditState(makeEdit(0.0f, makeFullMask(s))) == sony2fuji::RenderStatus::Ok &&
+                      cpuV5.applyEditState(makeEdit(0.0f, makeFullMask(s))) == sony2fuji::RenderStatus::Ok &&
+                      gpuV5.renderWithOptions(ro, nullptr, &gMask) == sony2fuji::RenderStatus::Ok &&
+                      cpuV5.renderWithOptions(ro, nullptr, &cMask) == sony2fuji::RenderStatus::Ok,
+                      "BasicV5 100% mask dehaze CPU & Metal render");
+            checkPass(maxBufDn(gMask, gWhole) <= 2 && maxBufDn(cMask, cWhole) <= 2 && maxBufDn(gMask, cMask) <= 1,
+                      "BasicV5 100% mask matches whole dehaze <= 2 DN and CPU vs Metal <= 1 DN");
+        }
+        checkPass(gpuV5.dehazeAnalysisBuilds() == 1 && cpuV5.dehazeAnalysisBuilds() == 1,
+                  "BasicV5 whole+mask dehaze slider drags reuse single analysis (gpu=" +
+                  std::to_string(gpuV5.dehazeAnalysisBuilds()) + ", cpu=" + std::to_string(cpuV5.dehazeAnalysisBuilds()) + ")");
+
+        // Gamut switch invalidates cache and stays CPU vs Metal <= 1 DN.
+        for (sony2fuji::ExportColorSpace cs : {sony2fuji::ExportColorSpace::DisplayP3, sony2fuji::ExportColorSpace::AdobeRGB}) {
+            sony2fuji::RenderParams rpG;
+            rpG.inputType = sony2fuji::RenderInputType::Buffer;
+            rpG.inputPixels = ordBytes.data(); rpG.inputWidth = kW; rpG.inputHeight = kH;
+            rpG.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            rpG.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            rpG.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            rpG.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+            rpG.sizeMode = sony2fuji::RenderSizeMode::Native;
+            rpG.intent = sony2fuji::RenderIntent::Final;
+            rpG.exportColorSpace = cs;
+            rpG.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+            rpG.atmosphere.dehaze = 0.6f;
+            sony2fuji::OwnedPixelBuffer gG, cG;
+            checkPass(gpuV5.applyEditState(makeEdit(0.6f, {}, cs)) == sony2fuji::RenderStatus::Ok &&
+                      cpuV5.applyEditState(makeEdit(0.6f, {}, cs)) == sony2fuji::RenderStatus::Ok &&
+                      gpuV5.process(rpG, &gG) == sony2fuji::RenderStatus::Ok &&
+                      cpuV5.process(rpG, &cG) == sony2fuji::RenderStatus::Ok &&
+                      maxBufDn(gG, cG) <= 1,
+                      "BasicV5 wide-gamut dehaze CPU vs Metal <= 1 DN");
+        }
+        checkPass(gpuV5.dehazeAnalysisBuilds() == 3, "BasicV5 wide-gamut switches rebuild dehaze analysis");
+
+        // RAW DNG 100% mask vs whole parity + CPU vs Metal parity across s = +/-0.25, +/-0.5, +1.0.
+        {
+            const auto dngU8 = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+            const std::string dngPath(dngU8.begin(), dngU8.end());
+            sony2fuji::Pipeline gpuRaw, cpuRaw;
+            gpuRaw.setGpuConfig(sony2fuji::GpuMode::Force);
+            cpuRaw.setGpuConfig(sony2fuji::GpuMode::Off);
+            gpuRaw.setRetainCachesAcrossExactRender(true);
+            cpuRaw.setRetainCachesAcrossExactRender(true);
+            sony2fuji::Pipeline::RenderExecutionOptions rawRo;
+            rawRo.inputType = sony2fuji::RenderInputType::Raw;
+            rawRo.inputPath = dngPath;
+            rawRo.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            rawRo.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+            rawRo.sizeMode = sony2fuji::RenderSizeMode::Native;
+            rawRo.intent = sony2fuji::RenderIntent::Final;
+            for (float s : {-0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
+                sony2fuji::OwnedPixelBuffer gW, cW, gM, cM;
+                checkPass(gpuRaw.applyEditState(makeEdit(s, {})) == sony2fuji::RenderStatus::Ok &&
+                          cpuRaw.applyEditState(makeEdit(s, {})) == sony2fuji::RenderStatus::Ok &&
+                          gpuRaw.renderWithOptions(rawRo, nullptr, &gW) == sony2fuji::RenderStatus::Ok &&
+                          cpuRaw.renderWithOptions(rawRo, nullptr, &cW) == sony2fuji::RenderStatus::Ok &&
+                          gpuRaw.applyEditState(makeEdit(0.0f, makeFullMask(s))) == sony2fuji::RenderStatus::Ok &&
+                          cpuRaw.applyEditState(makeEdit(0.0f, makeFullMask(s))) == sony2fuji::RenderStatus::Ok &&
+                          gpuRaw.renderWithOptions(rawRo, nullptr, &gM) == sony2fuji::RenderStatus::Ok &&
+                          cpuRaw.renderWithOptions(rawRo, nullptr, &cM) == sony2fuji::RenderStatus::Ok,
+                          "BasicV5 RAW dehaze whole & 100% mask CPU & Metal render");
+                checkPass(maxBufDn(gW, cW) <= 1 && maxBufDn(gM, cM) <= 1 &&
+                          maxBufDn(gM, gW) <= 2 && maxBufDn(cM, cW) <= 2,
+                          "BasicV5 RAW 100% mask matches whole <= 2 DN and CPU vs Metal <= 1 DN");
+            }
+            checkPass(gpuRaw.dehazeAnalysisBuilds() == 1 && cpuRaw.dehazeAnalysisBuilds() == 1,
+                      "BasicV5 RAW whole+mask dehaze drags reuse single analysis");
+        }
+
+        // Verify Metal airlight A vs CPU airlight A <= 0.004 directly via renderPhotoMetal + DehazeAnalysis sync.
+        {
+            sony2fuji::ImageData linImg(kW, kH);
+            for (int i = 0; i < kW * kH; ++i) {
+                linImg.pixels[i] = {
+                    sony2fuji::decodeSrgbWorkingTrc(ordBytes[i * 3] / 255.0f),
+                    sony2fuji::decodeSrgbWorkingTrc(ordBytes[i * 3 + 1] / 255.0f),
+                    sony2fuji::decodeSrgbWorkingTrc(ordBytes[i * 3 + 2] / 255.0f)};
+            }
+            sony2fuji::DehazeAnalysis gpuDa{};
+            sony2fuji::RenderParams mp{};
+            mp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+            mp.displayInput = true;
+            mp.atmosphere.dehaze = 0.6f;
+            mp.intent = sony2fuji::RenderIntent::Final;
+            mp.dehazeCache = &gpuDa;
+            sony2fuji::ImageData mOut;
+            checkPass(sony2fuji::renderPhotoMetal(linImg, sony2fuji::ColorSpace::sRGB, mp, kW, kH, mOut),
+                      "Metal BasicV5 dehaze airlight sync render");
+            sony2fuji::ImageData encImg(kW, kH);
+            for (int i = 0; i < kW * kH; ++i) {
+                encImg.pixels[i] = {ordBytes[i * 3] / 255.0f, ordBytes[i * 3 + 1] / 255.0f, ordBytes[i * 3 + 2] / 255.0f};
+            }
+            const sony2fuji::DehazeAnalysis cpuDa = sony2fuji::buildDehazeAnalysis(
+                encImg, 0, 0, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+            const float airErr = std::max({std::abs(gpuDa.airlight.r - cpuDa.airlight.r),
+                                           std::abs(gpuDa.airlight.g - cpuDa.airlight.g),
+                                           std::abs(gpuDa.airlight.b - cpuDa.airlight.b)});
+            checkPass(airErr <= 0.004f, "Metal BasicV5 airlight A matches CPU A within 0.004 (err=" + std::to_string(airErr) + ")");
+        }
+
+        // ROI preview parity on BasicV5 whole + 100% mask dehaze (Metal).
+        {
+            sony2fuji::Pipeline::RenderExecutionOptions roFull = ro;
+            roFull.intent = sony2fuji::RenderIntent::Final;
+            roFull.viewportRoi = {};
+            sony2fuji::Pipeline::RenderExecutionOptions roRoi = ro;
+            roRoi.intent = sony2fuji::RenderIntent::Preview;
+            roRoi.viewportRoi = {true, 0.25, 0.25, 0.75, 0.75, 192};
+            sony2fuji::OwnedPixelBuffer fullRef, roiWhole, roiMask;
+            checkPass(gpuV5.applyEditState(makeEdit(0.55f, {})) == sony2fuji::RenderStatus::Ok &&
+                      gpuV5.renderWithOptions(roFull, nullptr, &fullRef) == sony2fuji::RenderStatus::Ok &&
+                      gpuV5.renderWithOptions(roRoi, nullptr, &roiWhole) == sony2fuji::RenderStatus::Ok,
+                      "BasicV5 ROI whole dehaze render");
+            checkPass(gpuV5.applyEditState(makeEdit(0.0f, makeFullMask(0.55f))) == sony2fuji::RenderStatus::Ok &&
+                      gpuV5.renderWithOptions(roRoi, nullptr, &roiMask) == sony2fuji::RenderStatus::Ok,
+                      "BasicV5 ROI 100% mask dehaze render");
+            int maxRoiWhole = 0, maxRoiMask = 0;
+            const auto* fPtr = static_cast<const unsigned char*>(fullRef.data);
+            const auto* wPtr = static_cast<const unsigned char*>(roiWhole.data);
+            const auto* mPtr = static_cast<const unsigned char*>(roiMask.data);
+            for (int y = 0; y < roiWhole.height; ++y) {
+                const int fy = y + kH / 4;
+                for (int x = 0; x < roiWhole.width; ++x) {
+                    const int fx = x + kW / 4;
+                    for (int c = 0; c < 3; ++c) {
+                        const int fv = fPtr[(size_t(fy) * kW + fx) * 4 + c];
+                        maxRoiWhole = std::max(maxRoiWhole, std::abs(fv - int(wPtr[(size_t(y) * roiWhole.width + x) * 4 + c])));
+                        maxRoiMask = std::max(maxRoiMask, std::abs(fv - int(mPtr[(size_t(y) * roiMask.width + x) * 4 + c])));
+                    }
+                }
+            }
+            checkPass(maxRoiWhole <= 1 && maxRoiMask <= 2,
+                      "BasicV5 ROI whole/mask matches full frame (whole=" + std::to_string(maxRoiWhole) +
+                      ", mask=" + std::to_string(maxRoiMask) + ")");
+        }
     }
 
     sony2fuji_session_destroy(session);
