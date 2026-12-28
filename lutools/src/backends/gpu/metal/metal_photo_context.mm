@@ -115,6 +115,7 @@ void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_
     params.basicToneV5[3] = btV5.hLo;
     params.basicToneV5[4] = btV5.hSpan;
     params.basicToneV5[5] = btV5.hCoeff;
+    params.basicToneV5[6] = btV5.displayMix;
 }
 
 }

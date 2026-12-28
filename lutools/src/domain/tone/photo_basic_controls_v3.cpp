@@ -316,6 +316,7 @@ BasicToneV5GainParams basicToneV5GainParams(
     out.hLo = kHLo + kHShift * dH;
     out.hSpan = kHSpan;
     out.hCoeff = h * (h > 0.0f ? kHGainPos : kHGainNeg);
+    out.displayMix = (h < 0.0f) ? (0.25f * std::clamp(-4.0f * h, 0.0f, 1.0f)) : 0.0f;
     return out;
 }
 

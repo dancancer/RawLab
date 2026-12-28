@@ -399,7 +399,7 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     const auto btV5 = resolveGpuBasicToneV5GainParams(params, btQ);
     glUniform3f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale);
     glUniform3f(context.uniform("basicToneV5S"), btV5.sLo, btV5.sSpan, btV5.sCoeff);
-    glUniform3f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff);
+    glUniform4f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff, btV5.displayMix);
     glUniform1i(context.uniform("basicToneActive"), setup.bt ? 1 : 0);
     glUniform2ui(context.uniform("basicFieldSize"), setup.gpuFieldW, setup.gpuFieldH);
     glUniform4f(context.uniform("basicTone"),

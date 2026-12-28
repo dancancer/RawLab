@@ -80,7 +80,7 @@ struct Params {
     float roiScaleY;
     uint sceneGamutCompress;
     uint targetGamut;
-    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[6];
+    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[7];
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -378,7 +378,7 @@ kernel void matrixExposure(
         float intercept = mix(mix(basicField[i00 + 1u], basicField[i10 + 1u], tx),
                               mix(basicField[i01 + 1u], basicField[i11 + 1u], tx), ty);
         result = params.basicV5 != 0u
-            ? tcApplyBasicToneV5(result, slope, intercept, params.basicToneV5[0], params.basicToneV5[1], params.basicToneV5[2], params.basicToneV5[3], params.basicToneV5[4], params.basicToneV5[5], params.displayInput != 0u)
+            ? tcApplyBasicToneV5(result, slope, intercept, params.basicToneV5[0], params.basicToneV5[1], params.basicToneV5[2], params.basicToneV5[3], params.basicToneV5[4], params.basicToneV5[5], params.basicToneV5[6], params.displayInput != 0u)
             : (result * tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows));
     }
     destination[gid] = packed_float3(result);

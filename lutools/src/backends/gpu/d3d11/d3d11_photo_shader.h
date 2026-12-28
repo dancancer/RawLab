@@ -39,7 +39,7 @@ cbuffer Params : register(b0) {
     float4 basicTone; // highlights, shadows, roiOffsetX, roiOffsetY
     float4 contrastV5; // basicV5, exponent, pivotScale, unused
     float4 basicToneV5A; // sLo, sSpan, sCoeff, hLo
-    float4 basicToneV5B; // hSpan, hCoeff, unused, unused
+    float4 basicToneV5B; // hSpan, hCoeff, displayMix, unused
 };
 cbuffer DcpParamsBuffer : register(b1) {
     float4 dcpInput[3];
@@ -225,7 +225,7 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         float3 scene=csApplyCalibration(float3(dot(toSrgb[0].xyz,inputColor),dot(toSrgb[1].xyz,inputColor),dot(toSrgb[2].xyz,inputColor))*exposureStrength.xyz);
         if(basicV3.y!=0) {
             float2 si=sampleBasicToneField(coord,coordSize);
-            scene=contrastV5.x!=0.0 ? tcApplyBasicToneV5(scene,si.x,si.y,basicToneV5A.x,basicToneV5A.y,basicToneV5A.z,basicToneV5A.w,basicToneV5B.x,basicToneV5B.y,curveFlags.z!=0u)
+            scene=contrastV5.x!=0.0 ? tcApplyBasicToneV5(scene,si.x,si.y,basicToneV5A.x,basicToneV5A.y,basicToneV5A.z,basicToneV5A.w,basicToneV5B.x,basicToneV5B.y,basicToneV5B.z,curveFlags.z!=0u)
                 : (scene*tcBasicToneV3Gain(tcLuminance(scene),si.x,si.y,basicTone.x,basicTone.y));
         }
         if (evalPhase == 1u) return scene;

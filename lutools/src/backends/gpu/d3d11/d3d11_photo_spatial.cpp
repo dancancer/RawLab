@@ -380,7 +380,7 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
         targetParams.basicToneV5A[0] = btV5.sLo; targetParams.basicToneV5A[1] = btV5.sSpan;
         targetParams.basicToneV5A[2] = btV5.sCoeff; targetParams.basicToneV5A[3] = btV5.hLo;
         targetParams.basicToneV5B[0] = btV5.hSpan; targetParams.basicToneV5B[1] = btV5.hCoeff;
-        targetParams.basicToneV5B[2] = 0.0f; targetParams.basicToneV5B[3] = 0.0f;
+        targetParams.basicToneV5B[2] = btV5.displayMix; targetParams.basicToneV5B[3] = 0.0f;
     }
     cachedBasicField.reset();
     basicFieldGpuKey = 0;

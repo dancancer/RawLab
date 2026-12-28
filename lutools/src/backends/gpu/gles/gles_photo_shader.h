@@ -74,7 +74,7 @@ uniform vec4 hslLightness[2];
 uniform int basicV3;
 uniform vec3 contrastV5;
 uniform vec3 basicToneV5S;
-uniform vec3 basicToneV5H;
+uniform vec4 basicToneV5H;
 uniform int basicToneActive;
 uniform uvec2 basicFieldSize;
 uniform vec4 basicTone;
@@ -264,7 +264,7 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         vec3 linear = csApplyCalibration((toSrgb * inputColor) * exposureWB);
         if (basicToneActive != 0) {
             vec2 si = sampleBasicToneField(coord, coordSize);
-            linear = contrastV5.x != 0.0 ? tcApplyBasicToneV5(linear, si.x, si.y, basicToneV5S.x, basicToneV5S.y, basicToneV5S.z, basicToneV5H.x, basicToneV5H.y, basicToneV5H.z, curveFlags.z != 0u)
+            linear = contrastV5.x != 0.0 ? tcApplyBasicToneV5(linear, si.x, si.y, basicToneV5S.x, basicToneV5S.y, basicToneV5S.z, basicToneV5H.x, basicToneV5H.y, basicToneV5H.z, basicToneV5H.w, curveFlags.z != 0u)
                 : (linear * tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y));
         }
         if (evalPhase == 1) return linear;

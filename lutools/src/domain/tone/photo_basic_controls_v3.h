@@ -111,7 +111,7 @@ inline float basicToneV5RecompressChannel(float y, float k, float k15) noexcept 
     return y < 0.0f ? -outMag : outMag;
 }
 
-inline RGB basicToneV5ApplyDisplayGain(const RGB& pixel, float k) noexcept {
+inline RGB basicToneV5ApplyDisplayGain(const RGB& pixel, float k, float displayMix = 0.0f) noexcept {
     if (!std::isfinite(k) || k <= 0.0f) return pixel;
     const float k15 = k * std::sqrt(k);
     const RGB pp = applyGamutMat3(pixel, targetToProPhotoMatrix(TargetGamut::sRGB));
@@ -119,7 +119,69 @@ inline RGB basicToneV5ApplyDisplayGain(const RGB& pixel, float k) noexcept {
         basicToneV5RecompressChannel(pp.r, k, k15),
         basicToneV5RecompressChannel(pp.g, k, k15),
         basicToneV5RecompressChannel(pp.b, k, k15));
-    return applyGamutMat3(ppOut, proPhotoToTargetMatrix(TargetGamut::sRGB));
+    const RGB o = applyGamutMat3(ppOut, proPhotoToTargetMatrix(TargetGamut::sRGB));
+    if (!(displayMix > 0.0f)) return o;
+    const float lumIn = pixel.g + 0.2126f * (pixel.r - pixel.g) + 0.0722f * (pixel.b - pixel.g);
+    if (!(lumIn > 0.0f) || !std::isfinite(lumIn)) return o;
+    const float lumOut = o.g + 0.2126f * (o.r - o.g) + 0.0722f * (o.b - o.g);
+    const float ratio = lumOut / lumIn;
+    const float oneMinusM = 1.0f - displayMix;
+    return RGB(
+        o.r * oneMinusM + pixel.r * ratio * displayMix,
+        o.g * oneMinusM + pixel.g * ratio * displayMix,
+        o.b * oneMinusM + pixel.b * ratio * displayMix);
+}
+
+inline RGB basicToneV5ApplyRawGain(const RGB& pixel, float k, float pull) noexcept {
+    if (!std::isfinite(k) || k <= 0.0f) return pixel;
+    RGB x(pixel.r * k, pixel.g * k, pixel.b * k);
+    if (!(pull > 0.0f)) return x;
+    const float maxIn = std::max({pixel.r, pixel.g, pixel.b});
+    if (!(maxIn > 0.0f)) return x;
+    const float L = std::log2(maxIn / 0.1845f);
+    const float ft = std::clamp((L - 3.0f) / 1.5f, 0.0f, 1.0f);
+    const float fade = 1.0f - ft * ft * (3.0f - 2.0f * ft);
+    const float a = 0.5f * (1.0f - std::exp2(-2.5f * pull)) * fade;
+    if (!(a > 0.0f)) return x;
+    int iLo = 0, iMd = 1, iHi = 2;
+    float vLo = x.r, vMd = x.g, vHi = x.b;
+    if (vLo > vMd) { std::swap(vLo, vMd); std::swap(iLo, iMd); }
+    if (vMd > vHi) { std::swap(vMd, vHi); std::swap(iMd, iHi); }
+    if (vLo > vMd) { std::swap(vLo, vMd); std::swap(iLo, iMd); }
+    const float hi = vHi;
+    const float md = std::max(vMd, 0.0f);
+    const float lo = std::max(vLo, 0.0f);
+    const float span = hi - lo;
+    if (md <= 0.0f || !(span > 1e-6f * std::max(1.0f, hi))) return x;
+    const float t = (md - lo) / span;
+    const float omt = 1.0f - t;
+    constexpr float kC = 0.3502847952f; // (1 - 0.1845) * sqrt(0.1845)
+    auto evalNq = [](float v, float& nOut, float& qOut) noexcept {
+        if (v <= 0.0f) { nOut = 0.0f; qOut = 1.0f; return; }
+        const float u = v * std::sqrt(v);
+        const float d = u + kC;
+        nOut = u / d;
+        qOut = kC / d;
+    };
+    float nLo = 0.0f, qLo = 1.0f, nMd = 0.0f, qMd = 1.0f, nHi = 0.0f, qHi = 1.0f;
+    evalNq(lo, nLo, qLo);
+    evalNq(md, nMd, qMd);
+    evalNq(hi, nHi, qHi);
+    const float p = omt * nLo + t * nHi;
+    const float qP = omt * qLo + t * qHi;
+    const float oma = 1.0f - a;
+    const float tgt = oma * nMd + a * p;
+    const float qTgt = oma * qMd + a * qP;
+    const float newMd = (tgt > 0.0f && qTgt > 0.0f)
+        ? [&]() noexcept {
+            const float r = std::cbrtf(kC * (tgt / qTgt));
+            return std::clamp(r * r, lo, hi);
+        }()
+        : lo;
+    if (iMd == 0) x.r = newMd;
+    else if (iMd == 1) x.g = newMd;
+    else x.b = newMd;
+    return x;
 }
 
 inline float basicToneGuideToDisplayLogLuma(float guideLog) noexcept {
@@ -176,6 +238,7 @@ struct BasicToneV5GainParams {
     float hLo = 0.0f;
     float hSpan = 1.0f;
     float hCoeff = 0.0f;
+    float displayMix = 0.0f;
 };
 
 BasicToneV5GainParams basicToneV5GainParams(
@@ -335,10 +398,18 @@ struct BasicToneV3Prepared {
         const float base = s * logLight + b;
         float gain = 1.0f;
         if (v5Params.active) {
-            gain = basicToneV5GainFromBase(base, v5Params);
+            auto sm = [](float v) noexcept {
+                v = std::clamp(v, 0.0f, 1.0f);
+                return v * v * (3.0f - 2.0f * v);
+            };
+            const float wS = 1.0f - sm((base - v5Params.sLo) / v5Params.sSpan);
+            const float wH = sm((base - v5Params.hLo) / v5Params.hSpan);
+            gain = std::exp2(v5Params.sCoeff * wS + v5Params.hCoeff * wH);
             if (unrollDisplay) {
-                return basicToneV5ApplyDisplayGain(pixel, gain);
+                return basicToneV5ApplyDisplayGain(pixel, gain, v5Params.displayMix);
             }
+            const float pull = std::max(0.0f, -v5Params.hCoeff * wH);
+            return basicToneV5ApplyRawGain(pixel, gain, pull);
         } else {
             auto sm = [](float v) noexcept {
                 v = std::clamp(v, 0.0f, 1.0f);

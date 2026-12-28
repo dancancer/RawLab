@@ -150,7 +150,7 @@ void fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& inp
     toneAOut[3] = btV5.hLo;
     toneBOut[0] = btV5.hSpan;
     toneBOut[1] = btV5.hCoeff;
-    toneBOut[2] = 0.0f;
+    toneBOut[2] = btV5.displayMix;
     toneBOut[3] = 0.0f;
 }
 

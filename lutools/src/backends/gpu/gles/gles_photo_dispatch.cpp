@@ -72,7 +72,7 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
             const auto btV5 = resolveGpuBasicToneV5GainParams(params, setup.fallbackBasicFieldPtr->guideQuantiles);
             glUniform3f(context.uniform("contrastV5"), 1.0f, cv5.exponent, cv5.pivotScale);
             glUniform3f(context.uniform("basicToneV5S"), btV5.sLo, btV5.sSpan, btV5.sCoeff);
-            glUniform3f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff);
+            glUniform4f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff, btV5.displayMix);
         }
     };
 
