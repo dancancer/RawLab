@@ -77,6 +77,9 @@ sony2fuji_status estimate(const AgentCommandOptions& opts, const EditRecipe& rec
     DiagnosticsToStderr diagnostics;
     auto status = worker.ensureSession(opts.lensDatabase, opts.hasGpuOverride, opts.gpuMode);
     if (status == SONY2FUJI_STATUS_OK) {
+        status = worker.disableAiIfNeeded();
+    }
+    if (status == SONY2FUJI_STATUS_OK) {
         status = sony2fuji_apply_params(worker.session, serializeEditRecipe(recipe).c_str());
     }
     if (status != SONY2FUJI_STATUS_OK) return status;
@@ -106,7 +109,7 @@ int handleAutoAdjustCommand(const AgentCommandOptions& opts, WorkerSessionState*
     if (opts.autoAdjustFile.empty())
         return failCommand(opts, "invalid_argument", "--auto-adjust requires an image path");
     if (!opts.recipeFile.empty() || !opts.inputFile.empty() || opts.printRecipe || opts.printTransfer || opts.analyze ||
-        !opts.rawSamples.empty() || !opts.lensDatabase.empty() || (opts.seenEdge && !opts.preview) ||
+        !opts.rawSamples.empty() || !opts.lensDatabase.empty() || opts.hasAnyAiFlag() || (opts.seenEdge && !opts.preview) ||
         (opts.preview && opts.previewFile.empty())) {
         return failCommand(opts, "invalid_argument",
             "--auto-adjust takes one image, optional --scene, --gpu, and --preview <file> with --long-edge");
@@ -165,7 +168,9 @@ int handleAutoAdjustCommand(const AgentCommandOptions& opts, WorkerSessionState*
         parse(edits, recipe);
         OwnedFfiBuffer unused;
         Json lens = nullptr;
-        status = executeSdrRender(neutralOpts, recipe, &worker, unused, lens, sourceError);
+        Json unusedCs = nullptr;
+        AiRenderOutcome unusedAi;
+        status = executeSdrRender(neutralOpts, recipe, &worker, unused, lens, unusedCs, unusedAi, sourceError);
         if (status != SONY2FUJI_STATUS_OK) return failRender(opts, status, sourceError);
         uint32_t width = 0, height = 0;
         if (!readPngSize(recipe.outputPath, width, height))

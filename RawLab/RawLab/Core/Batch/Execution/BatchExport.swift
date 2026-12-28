@@ -49,6 +49,7 @@ final class BatchExportModel {
 
     @ObservationIgnored private let journalStore: BatchJournalStore?
     @ObservationIgnored private let jpegWriter: JPEGWriter?
+    @ObservationIgnored private weak var editor: RawEditorViewModel?
     @ObservationIgnored let editPersistence: EditPersistence?
     @ObservationIgnored let queue = DispatchQueue(label: "com.rawlab.batch", qos: .userInitiated)
     @ObservationIgnored private let cancellation = NSLock()
@@ -68,6 +69,7 @@ final class BatchExportModel {
         source.lookName = source.settings.masterRecipe?.name ?? editor.availableLUTs.first { $0.id == source.settings.lutID }?.name ?? "中性"
         job = BatchExportJob(source: source, targets: [])
         jpegWriter = nil
+        self.editor = editor
         editPersistence = editor.editPersistence
         do { journalStore = try BatchJournalStore.appStore() }
         catch { journalStore = nil; validationMessage = L10n.format("任务未保存：%@", String(describing: error.localizedDescription)) }
@@ -99,6 +101,7 @@ final class BatchExportModel {
         self.job = recovered
         self.journalStore = journalStore
         self.jpegWriter = jpegWriter
+        self.editor = editor
         self.editPersistence = editor?.editPersistence
         if job.source.settings.isHDREditing,let editor { hdrPreparation=IOSHDRBatchPreparation(source:job.source,editor:editor) }
         isReady = true
@@ -366,6 +369,7 @@ final class BatchExportModel {
         }
         let resolveX3fMode = BatchExportJob.x3fModeResolver(store: editPersistence)
         queue.async { [self] in
+            self.editor?.processor.previewSession.release()
             BatchPipelineBudget.recommendedConcurrencyProvider = { stage in
                 Int(sony2fuji_executor_recommended_concurrency(stage))
             }

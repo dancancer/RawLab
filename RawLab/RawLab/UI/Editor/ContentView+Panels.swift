@@ -36,7 +36,7 @@ extension ContentView {
             } label: { Image(systemName: "camera") }
                 .disabled(editorBusy).accessibilityLabel(L10n.text("相机")).accessibilityIdentifier("editor.camera")
             if viewModel.isExportingHDR {
-                Button(action: viewModel.cancelHDRExport) {
+                Button(action: viewModel.cancelExport) {
                     if viewModel.isStoppingHDRExport && !reduceMotion {
                         ProgressView()
                             .progressViewStyle(.circular)
@@ -653,7 +653,7 @@ extension ContentView {
                         .animation(.easeOut(duration: 0.2), value: progress)
                 }
             }
-            Button(L10n.text("取消导出"), action: viewModel.cancelHDRExport)
+            Button(L10n.text("取消导出"), action: viewModel.cancelExport)
                 .font(.caption.weight(.semibold))
                 .disabled(viewModel.isStoppingHDRExport)
                 .accessibilityIdentifier("editor.exportProgress.cancel")
@@ -672,13 +672,19 @@ extension ContentView {
                     .progressViewStyle(.circular)
                     .controlSize(.small)
             }
-            Text(L10n.text("正在保存"))
+            Text(viewModel.isStoppingHDRExport ? L10n.text("正在停止…") : L10n.text("正在保存"))
                 .font(.caption.weight(.medium))
+            if viewModel.canCancelExport {
+                Button(L10n.text("取消导出"), action: viewModel.cancelExport)
+                    .font(.caption.weight(.semibold))
+                    .disabled(viewModel.isStoppingHDRExport)
+                    .accessibilityIdentifier("editor.exportSaving.cancel")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor.exportSaving")
     }
 

@@ -4,6 +4,59 @@ import ImageIO
 import UIKit
 
 extension RawEditorViewModel {
+    var canCancelExport: Bool {
+        get { exportState.canCancelExport }
+        set { exportState.canCancelExport = newValue }
+    }
+
+    private func exportRawPhotoData(
+        sourceURL: URL, settings: RawSettings, lutURL: URL?, longEdge: Int?, format: BatchOutputFormat,
+        outputSharpening: OutputSharpening, tiffCompression: TiffCompression, exportColorSpace: ExportColorSpace,
+        jpegQuality: Int, includeLocation: Bool, includeSerialNumbers: Bool, cancelled: @escaping () -> Bool
+    ) throws -> Data {
+        if format == .tiff || format == .png {
+            let output = FileManager.default.temporaryDirectory
+                .appendingPathComponent("RawLab-\(UUID().uuidString).\(format.suffix)")
+            defer { try? FileManager.default.removeItem(at: output) }
+            try processor.developOnceMemoryIsBack(sourceURL, cancelled: cancelled) {
+                try? FileManager.default.removeItem(at: output)
+                if format == .tiff {
+                    try processor.exportTIFF(
+                        url: sourceURL, settings: settings, lutURL: lutURL, outputURL: output,
+                        exportLongEdge: longEdge, outputSharpening: outputSharpening,
+                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                        cancelled: cancelled
+                    )
+                } else {
+                    try processor.exportPNG(
+                        url: sourceURL, settings: settings, lutURL: lutURL, outputURL: output,
+                        exportLongEdge: longEdge, outputSharpening: outputSharpening,
+                        exportColorSpace: exportColorSpace,
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                        cancelled: cancelled
+                    )
+                }
+            }
+            if cancelled() { throw CancellationError() }
+            return try Data(contentsOf: output)
+        }
+        let result = try processor.developOnceMemoryIsBack(sourceURL, cancelled: cancelled) {
+            try processor.processRaw(
+                url: sourceURL, settings: settings, previewLongEdge: nil, lutURL: lutURL,
+                exportLongEdge: longEdge, outputSharpening: outputSharpening,
+                exportColorSpace: exportColorSpace, cancelled: cancelled
+            )
+        }
+        if cancelled() { throw CancellationError() }
+        return try processor.makeJPEGData(
+            from: result.buffer, sourceURL: sourceURL, orientation: result.orientation,
+            quality: CGFloat(jpegQuality) / 100.0, sourceIsRaw: true,
+            exportColorSpace: exportColorSpace, includeLocation: includeLocation,
+            includeSerialNumbers: includeSerialNumbers
+        )
+    }
+
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool {
         let matches = restoredSettings == settings
         restoredSettings = nil
@@ -244,10 +297,11 @@ extension RawEditorViewModel {
             self?.processor.clearHDRSessionCache()
         }
         let cancellation = ExportCancellation()
+        hdrExportCancellation = cancellation
+        canCancelExport = true
+        isStoppingHDRExport = false
         if settings.isHDREditing {
-            hdrExportCancellation = cancellation
             isExportingHDR = true
-            isStoppingHDRExport = false
             hdrExportProgress = 0
         }
         exportQueue.async {
@@ -282,59 +336,13 @@ extension RawEditorViewModel {
                             cancelled: { cancellation.isCancelled })
                         data=try Data(contentsOf:output)
                     } else if sourceKind == .raw {
-                        if format == .tiff {
-                            let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-\(UUID().uuidString).tif")
-                            defer { try? FileManager.default.removeItem(at: output) }
-                            try self.processor.exportTIFF(
-                                url: sourceURL,
-                                settings: settings,
-                                lutURL: lutURL,
-                                outputURL: output,
-                                exportLongEdge: longEdge,
-                                outputSharpening: outputSharpening,
-                                tiffCompression: effectiveCompression,
-                                exportColorSpace: effectiveColorSpace,
-                                includeLocation: includeLocation,
-                                includeSerialNumbers: includeSerialNumbers
-                            )
-                            data = try Data(contentsOf: output)
-                        } else if format == .png {
-                            let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-\(UUID().uuidString).png")
-                            defer { try? FileManager.default.removeItem(at: output) }
-                            try self.processor.exportPNG(
-                                url: sourceURL,
-                                settings: settings,
-                                lutURL: lutURL,
-                                outputURL: output,
-                                exportLongEdge: longEdge,
-                                outputSharpening: outputSharpening,
-                                exportColorSpace: effectiveColorSpace,
-                                includeLocation: includeLocation,
-                                includeSerialNumbers: includeSerialNumbers
-                            )
-                            data = try Data(contentsOf: output)
-                        } else {
-                            let result = try self.processor.processRaw(
-                                url: sourceURL,
-                                settings: settings,
-                                previewLongEdge: nil,
-                                lutURL: lutURL,
-                                exportLongEdge: longEdge,
-                                outputSharpening: outputSharpening,
-                                exportColorSpace: effectiveColorSpace
-                            )
-                            let output = try self.processor.makeJPEGData(
-                                from: result.buffer,
-                                sourceURL: sourceURL,
-                                orientation: result.orientation,
-                                quality: CGFloat(effectiveJpegQuality) / 100.0,
-                                sourceIsRaw: true,
-                                exportColorSpace: effectiveColorSpace,
-                                includeLocation: includeLocation,
-                                includeSerialNumbers: includeSerialNumbers
-                            )
-                            data = output
-                        }
+                        data = try self.exportRawPhotoData(
+                            sourceURL: sourceURL, settings: settings, lutURL: lutURL, longEdge: longEdge,
+                            format: format, outputSharpening: outputSharpening, tiffCompression: effectiveCompression,
+                            exportColorSpace: effectiveColorSpace, jpegQuality: effectiveJpegQuality,
+                            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                            cancelled: { cancellation.isCancelled }
+                        )
                     } else {
                         guard source.hasBuffer else { throw EditorError.noImageLoaded }
                         data = try autoreleasepool {
@@ -397,6 +405,7 @@ extension RawEditorViewModel {
 
                     self.resultDelivery {
                         self.isBusy = false
+                        self.canCancelExport = false
                         self.isExportingHDR = false
                         self.isStoppingHDRExport = false
                         self.hdrExportProgress = nil
@@ -416,6 +425,7 @@ extension RawEditorViewModel {
                 } catch {
                     self.resultDelivery {
                         self.isBusy = false
+                        self.canCancelExport = false
                         self.isExportingHDR = false
                         self.isStoppingHDRExport = false
                         self.hdrExportProgress = nil
@@ -458,10 +468,11 @@ extension RawEditorViewModel {
             self?.processor.clearHDRSessionCache()
         }
         let cancellation = ExportCancellation()
+        hdrExportCancellation = cancellation
+        canCancelExport = true
+        isStoppingHDRExport = false
         if settings.isHDREditing {
-            hdrExportCancellation = cancellation
             isExportingHDR = true
-            isStoppingHDRExport = false
             hdrExportProgress = 0
         }
         let name = sourceFile.withReadAccess { $0.deletingPathExtension().lastPathComponent }
@@ -491,10 +502,13 @@ extension RawEditorViewModel {
                                 }
                             },
                             cancelled: { cancellation.isCancelled })
-                        if cancellation.isCancelled { throw CancellationError() }
                     } else if sourceKind == .raw {
-                        try self.processor.exportDNG(url: sourceURL, settings: settings, lutURL: lutURL,
-                                                     outputURL: outputURL, exportLongEdge: longEdge)
+                        try self.processor.developOnceMemoryIsBack(sourceURL, cancelled: { cancellation.isCancelled }) {
+                            try? FileManager.default.removeItem(at: outputURL)
+                            try self.processor.exportDNG(url: sourceURL, settings: settings, lutURL: lutURL,
+                                                         outputURL: outputURL, exportLongEdge: longEdge,
+                                                         cancelled: { cancellation.isCancelled })
+                        }
                     } else {
                         guard source.hasBuffer else { throw EditorError.noImageLoaded }
                         try autoreleasepool {
@@ -503,8 +517,10 @@ extension RawEditorViewModel {
                                                          outputURL: outputURL, exportLongEdge: longEdge)
                         }
                     }
+                    if cancellation.isCancelled { throw CancellationError() }
                     self.resultDelivery {
                         self.isBusy = false
+                        self.canCancelExport = false
                         self.isExportingHDR = false
                         self.isStoppingHDRExport = false
                         self.hdrExportProgress = nil
@@ -523,6 +539,7 @@ extension RawEditorViewModel {
                     try? FileManager.default.removeItem(at: outputURL)
                     self.resultDelivery {
                         self.isBusy = false
+                        self.canCancelExport = false
                         self.isExportingHDR = false
                         self.isStoppingHDRExport = false
                         self.hdrExportProgress = nil

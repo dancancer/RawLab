@@ -2349,5 +2349,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       "MacCollectionExportPreparation surfaces localized HDR TIFF rejection message")
             print("PASS: #782 MacCollectionExportPreparation HDR + 16-bit TIFF preflight rejection")
         }
+
+        do {
+            let rootDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let bayerDng = rootDir.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+            let wbRoot = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-raster-wb-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: wbRoot, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: wbRoot) }
+            try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
+        }
     }
 }

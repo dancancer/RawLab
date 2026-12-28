@@ -377,13 +377,17 @@ extension Sony2FujiProcessor {
         settings: RawSettings,
         lutURL: URL?,
         outputURL: URL,
-        exportLongEdge: Int? = nil
+        exportLongEdge: Int? = nil,
+        cancelled: () -> Bool = { false }
     ) throws {
+        if cancelled() { throw CancellationError() }
         guard ExportSize.isValid(exportLongEdge) else {
             throw ProcessorError.invalidExportSize
         }
         _ = try url.checkResourceIsReachable()
         try withRawSession(reuse: false) { session in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             let resolvedProfile = try resolveInputProfile(for: settings, isRaster: false, isExport: true)
             let inputProfileURL = resolvedProfile.path.map { URL(fileURLWithPath: $0) }
@@ -407,13 +411,21 @@ extension Sony2FujiProcessor {
                 inputPath: url.path,
                 outputPath: outputURL.path
             )
-            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR { throw ProcessorError.outputIO }
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                try? FileManager.default.removeItem(at: outputURL); throw CancellationError()
+            }
+            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw ProcessorError.outputIO
+            }
             guard status == SONY2FUJI_STATUS_OK else {
+                try? FileManager.default.removeItem(at: outputURL)
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
                 throw processingFailure(status, input: url, look: lutURL, inputProfile: inputProfileURL,
                                         output: outputURL, session: session)
+            }
             }
         }
     }
@@ -469,13 +481,17 @@ extension Sony2FujiProcessor {
         outputSharpening: OutputSharpening = .off,
         exportColorSpace: ExportColorSpace = .sRGB,
         includeLocation: Bool = false,
-        includeSerialNumbers: Bool = false
+        includeSerialNumbers: Bool = false,
+        cancelled: () -> Bool = { false }
     ) throws {
+        if cancelled() { throw CancellationError() }
         guard ExportSize.isValid(exportLongEdge) else {
             throw ProcessorError.invalidExportSize
         }
         _ = try url.checkResourceIsReachable()
         try withRawSession(reuse: false) { session in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             let resolvedProfile = try resolveInputProfile(for: settings, isRaster: false, isExport: true)
             let inputProfileURL = resolvedProfile.path.map { URL(fileURLWithPath: $0) }
@@ -502,15 +518,24 @@ extension Sony2FujiProcessor {
                 inputPath: url.path,
                 outputPath: outputURL.path
             )
-            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR { throw ProcessorError.outputIO }
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                try? FileManager.default.removeItem(at: outputURL); throw CancellationError()
+            }
+            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw ProcessorError.outputIO
+            }
             guard status == SONY2FUJI_STATUS_OK else {
+                try? FileManager.default.removeItem(at: outputURL)
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
                 throw processingFailure(status, input: url, look: lutURL, inputProfile: inputProfileURL,
                                         output: outputURL, session: session)
             }
+            }
         }
+        if cancelled() { try? FileManager.default.removeItem(at: outputURL); throw CancellationError() }
         try ExportMetadata.preserve(
             from: url,
             in: outputURL,
@@ -591,13 +616,17 @@ extension Sony2FujiProcessor {
         tiffCompression: TiffCompression = .deflate,
         exportColorSpace: ExportColorSpace = .sRGB,
         includeLocation: Bool = false,
-        includeSerialNumbers: Bool = false
+        includeSerialNumbers: Bool = false,
+        cancelled: () -> Bool = { false }
     ) throws {
+        if cancelled() { throw CancellationError() }
         guard ExportSize.isValid(exportLongEdge) else {
             throw ProcessorError.invalidExportSize
         }
         _ = try url.checkResourceIsReachable()
         try withRawSession(reuse: false) { session in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             let resolvedProfile = try resolveInputProfile(for: settings, isRaster: false, isExport: true)
             let inputProfileURL = resolvedProfile.path.map { URL(fileURLWithPath: $0) }
@@ -627,13 +656,21 @@ extension Sony2FujiProcessor {
                 inputPath: url.path,
                 outputPath: outputURL.path
             )
-            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR { throw ProcessorError.outputIO }
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                try? FileManager.default.removeItem(at: outputURL); throw CancellationError()
+            }
+            if status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw ProcessorError.outputIO
+            }
             guard status == SONY2FUJI_STATUS_OK else {
+                try? FileManager.default.removeItem(at: outputURL)
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
                 throw processingFailure(status, input: url, look: lutURL, inputProfile: inputProfileURL,
                                         output: outputURL, session: session)
+            }
             }
         }
     }

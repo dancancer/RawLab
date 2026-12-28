@@ -862,4 +862,177 @@ extension MacAgentTests {
         }
         try await bench.release()
     }
+
+    /// 普通照片的 AI 助手白平衡（预览、应用、提案、撤销、大师配方锁定与 RAW 不变）。
+    @MainActor
+    static func testAgentRasterWhiteBalanceRealRender() async throws {
+        func meanRGB(_ image: CGImage) -> (r: Double, g: Double, b: Double) {
+            let w = min(image.width, 64), h = min(image.height, 64)
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+            let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            var sr = 0.0, sg = 0.0, sb = 0.0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                sr += Double(px[i]); sg += Double(px[i + 1]); sb += Double(px[i + 2])
+            }
+            let n = Double(w * h)
+            return (sr / n, sg / n, sb / n)
+        }
+        func makeNeutralGreyPNG(at url: URL) throws {
+            let w = 128, h = 96
+            var px = [UInt8](repeating: 255, count: w * h * 4)
+            for i in stride(from: 0, to: px.count, by: 4) { px[i] = 140; px[i + 1] = 140; px[i + 2] = 140 }
+            let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+            let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                              space: cs, bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                              provider: CGDataProvider(data: Data(px) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+            let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, img, nil)
+            check(CGImageDestinationFinalize(dest), "neutral grey PNG written")
+        }
+
+        let bench = try RightPhotoBench()
+        let grey = bench.root.appendingPathComponent("neutral-grey.png")
+        try makeNeutralGreyPNG(at: grey)
+        let model = bench.model
+        func waitSettled(_ label: String) async {
+            let ok = await waitUntil { !model.busy && model.result != nil }
+            check(ok, label)
+        }
+        await bench.open(grey)
+        let neutralRGB = meanRGB(model.result!.image)
+        check(abs(neutralRGB.r - neutralRGB.b) < 3.0, "neutral PNG starts neutral: \(neutralRGB)")
+
+        // 1. 助手给 PNG 设 4000 K：预览与应用一致、画面真的变冷、模式保持 camera、撤销一步还原。
+        _ = try await bench.getState()
+        let preview = try await model.renderZeroWriteAgentPreview(
+            changes: ["color.white_balance.temperature_kelvin": 4000.0],
+            mode: "diff", units: "ui", maxEdge: 256, format: "png"
+        )
+        check(preview.settings.whiteBalanceMode == .camera && abs(preview.settings.temperature - 4000.0) < 1e-3,
+              "raster preview keeps mode=.camera and 4000 K (got mode=\(preview.settings.whiteBalanceMode), T=\(preview.settings.temperature))")
+        let previewImage = CGImageSourceCreateImageAtIndex(
+            CGImageSourceCreateWithData(Data(base64Encoded: preview.encodedBase64)! as CFData, nil)!, 0, nil)!
+        let previewRGB = meanRGB(previewImage)
+        check(previewRGB.b > previewRGB.r + 15.0, "raster preview really shifts cooler at 4000 K: \(previewRGB)")
+
+        let reply4000 = try await bench.edit(["color.white_balance.temperature_kelvin": 4000.0])
+        check(reply4000["applied_fields"] as? [String] == ["color.white_balance.temperature_kelvin"],
+              "4000 K reported in applied_fields (got \(reply4000["applied_fields"] ?? ""))")
+        check((reply4000["clamped_fields"] as? [String] ?? []).isEmpty, "4000 K has no clamped_fields")
+        await waitSettled("render settles after 4000 K apply")
+        check(model.settings.whiteBalanceMode == .camera && abs(model.settings.temperature - 4000.0) < 1e-3,
+              "applied raster WB stays .camera / 4000 K after render")
+        let appliedRGB = meanRGB(model.result!.image)
+        check(appliedRGB.b > appliedRGB.r + 15.0 && abs(appliedRGB.r - previewRGB.r) < 4.0 && abs(appliedRGB.b - previewRGB.b) < 4.0,
+              "applied raster image matches preview and really shifts cooler: apply=\(appliedRGB), preview=\(previewRGB)")
+
+        // 提案预览（EditorModel+DarkroomProposal.swift 第三调用方）同样保持 .camera 且产出 4000 K。
+        try await bench.release()
+        model.undoAdjustment()
+        let undoneOk = await waitUntil { !model.busy && abs(model.settings.temperature - 6500.0) < 1e-3 }
+        check(undoneOk, "single undo restores neutral temperature")
+        let undoneRGB = meanRGB(model.result!.image)
+        check(abs(undoneRGB.r - neutralRGB.r) < 3.0 && abs(undoneRGB.b - neutralRGB.b) < 3.0,
+              "single undo restores neutral pixels: \(undoneRGB)")
+
+        let proposal = DarkroomAssistantProposal(
+            prompt: "cool",
+            proposedChanges: ["color.white_balance.temperature_kelvin": .number(-2500.0)],
+            targetSettings: model.settings,
+            targetFilmID: model.selectedFilmID,
+            steps: [],
+            finalScopes: preview.scopes,
+            convergenceTriggered: false,
+            jumpCheck: .none,
+            requiresJumpConfirmation: false,
+            jumpConfirmed: true,
+            previewJPEGBase64: nil,
+            photoPath: model.file!.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+        let resolvedProp = model.resolveDarkroomProposal(proposal)
+        check(resolvedProp.targetSettings.whiteBalanceMode == .camera && abs(resolvedProp.targetSettings.temperature - 4000.0) < 1e-3,
+              "resolveDarkroomProposal keeps .camera / 4000 K on raster (got \(resolvedProp.targetSettings.whiteBalanceMode) / \(resolvedProp.targetSettings.temperature))")
+
+        // 2. 用户已设 4000 / +18，助手只改 tint +5：4000 K 保留、tint 变 +23、画面仍偏冷；mode=temperature/relative 不改数值；mode=camera/none 回到 6500/0。
+        bench.userEdit { $0.whiteBalanceMode = .camera; $0.temperature = 4000; $0.tint = 18 }
+        await waitSettled("user 4000/+18 renders")
+        _ = try await bench.getState()
+        _ = try await bench.edit(["color.white_balance.tint": 5.0])
+        await waitSettled("render settles after tint +5")
+        check(model.settings.whiteBalanceMode == .camera && abs(model.settings.temperature - 4000.0) < 1e-3 && abs(model.settings.tint - 23.0) < 1e-3,
+              "tint-only edit keeps 4000 K and updates tint to +23 (got \(model.settings.whiteBalanceMode) \(model.settings.temperature)/\(model.settings.tint))")
+        let tintedRGB = meanRGB(model.result!.image)
+        check(tintedRGB.b > tintedRGB.r + 12.0, "tint-only edit keeps cool rendered pixels: \(tintedRGB)")
+
+        for modeName in ["temperature", "relative"] {
+            _ = try await bench.edit(["color.white_balance.mode": modeName])
+            check(model.settings.whiteBalanceMode == .camera && abs(model.settings.temperature - 4000.0) < 1e-3 && abs(model.settings.tint - 23.0) < 1e-3,
+                  "mode=\(modeName) on raster changes no numbers")
+        }
+        for resetMode in ["camera", "none"] {
+            bench.userEdit { $0.whiteBalanceMode = .camera; $0.temperature = 4000; $0.tint = 18 }
+            _ = try await bench.getState()
+            _ = try await bench.edit(["color.white_balance.mode": resetMode])
+            await waitSettled("render settles after mode=\(resetMode)")
+            check(model.settings.whiteBalanceMode == .camera && abs(model.settings.temperature - 6500.0) < 1e-3 && abs(model.settings.tint) < 1e-3,
+                  "mode=\(resetMode) on raster resets to 6500 / 0")
+            let resetRGB = meanRGB(model.result!.image)
+            check(abs(resetRGB.r - neutralRGB.r) < 3.0 && abs(resetRGB.b - neutralRGB.b) < 3.0,
+                  "mode=\(resetMode) renders neutral pixels: \(resetRGB)")
+        }
+
+        // 3. 大师配方锁白平衡：普通照片套大师配方后，助手改白平衡记入 clamped_fields，不入 applied_fields。
+        try await bench.release()
+        let recipe = MasterRecipe.allRecipes[0]
+        bench.userEdit { $0.applyMasterRecipe(recipe) }
+        await waitSettled("master recipe renders on raster")
+        let recipeBefore = model.settings
+        _ = try await bench.getState()
+        let lockedOnly = try await bench.edit([
+            "color.white_balance.temperature_kelvin": 4000.0,
+            "color.white_balance.tint": 15.0,
+            "color.white_balance.mode": "temperature",
+        ])
+        check((lockedOnly["applied_fields"] as? [String] ?? []).isEmpty,
+              "raster master recipe locks WB out of applied_fields (got \(lockedOnly["applied_fields"] ?? ""))")
+        check(Set(lockedOnly["clamped_fields"] as? [String] ?? []) == Set(["color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint"]),
+              "raster master recipe lists locked WB in clamped_fields (got \(lockedOnly["clamped_fields"] ?? ""))")
+        check(model.settings == recipeBefore, "raster master recipe settings unchanged when only locked WB requested")
+
+        let mixedReply = try await bench.edit(["light.exposure": 0.3, "color.white_balance.temperature_kelvin": 4000.0])
+        check(mixedReply["applied_fields"] as? [String] == ["light.exposure"],
+              "mixed edit applies exposure while excluding locked WB (got \(mixedReply["applied_fields"] ?? ""))")
+        check(mixedReply["clamped_fields"] as? [String] == ["color.white_balance.temperature_kelvin"],
+              "mixed edit puts locked WB in clamped_fields (got \(mixedReply["clamped_fields"] ?? ""))")
+        let mixedPreview = try await model.renderZeroWriteAgentPreview(
+            changes: ["light.exposure": 0.1, "color.white_balance.temperature_kelvin": 4000.0],
+            mode: "diff", units: "ui", maxEdge: 256, format: "png"
+        )
+        check(abs(mixedPreview.settings.temperature - model.settings.temperature) < 1e-3,
+              "preview with locked WB succeeds and matches apply")
+        try await bench.release()
+
+        // 4. RAW 照片行为保持原样（设色温切 .custom，设 camera 回到相机白平衡）。
+        let rawSrc = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+        let rawCopy = bench.root.appendingPathComponent("sample.dng")
+        try FileManager.default.copyItem(at: rawSrc, to: rawCopy)
+        await bench.open(rawCopy)
+        let rawAsShot = model.settings.asShotWhiteBalance
+        _ = try await bench.getState()
+        _ = try await bench.edit(["color.white_balance.temperature_kelvin": 4000.0])
+        await waitSettled("RAW 4000 K renders")
+        check(model.settings.whiteBalanceMode == .custom && abs(model.settings.temperature - 4000.0) < 1e-3,
+              "RAW assistant WB still switches to .custom / 4000 K")
+        _ = try await bench.edit(["color.white_balance.mode": "camera"])
+        check(model.settings.whiteBalanceMode == .camera, "RAW mode=camera restores .camera")
+        if let rawAsShot {
+            check(abs(model.settings.temperature - rawAsShot.temperature) < 1.0,
+                  "RAW mode=camera restores camera temperature")
+        }
+        try await bench.release()
+    }
 }
