@@ -272,7 +272,7 @@ void processingVersions() {
     bool earlier = false;
     for (int64_t version = -1; version <= 4; ++version) earlier = earlier || usesDngGainMap(version);
     requirePass(!earlier && usesDngGainMap(int64_t(5)) && usesDngGainMap(ProcessingVersion::BasicV5) &&
-                    !usesDngGainMap(int64_t(6)) && !usesDngGainMap(ProcessingVersion::FrontEndV4),
+                    !usesDngGainMap(int64_t(6)) && !usesDngGainMap(int64_t{4294967301LL}) && !usesDngGainMap(ProcessingVersion::FrontEndV4),
                 "only processing version 5 uses the correction from the file");
 }
 
