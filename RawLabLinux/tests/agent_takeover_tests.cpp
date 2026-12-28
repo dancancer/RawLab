@@ -68,6 +68,7 @@ private slots:
     void testMouseStrokeIsKeptWhenThePromptOpens();
     void testExportBusyRefusalShowsNoticeInStatusBar();
     void testRasterWhiteBalanceModesAndMasterRecipeLock();
+    void testDiffKelvinTargetDisambiguationOnRasterAndRaw();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -1342,6 +1343,65 @@ void AgentTakeoverTests::testRasterWhiteBalanceModesAndMasterRecipeLock() {
     QVERIFY(!appliedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
     QVERIFY(clampedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
     QVERIFY(std::abs(ctrl.wbTempKelvin() - 6500.0) < 1.0);
+}
+
+void AgentTakeoverTests::testDiffKelvinTargetDisambiguationOnRasterAndRaw() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-ag-kelvin-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    const QString greyPng = QDir(tmp.path()).filePath(QStringLiteral("grey.png"));
+    {
+        QImage img(120, 90, QImage::Format_RGBA8888);
+        img.fill(QColor(128, 128, 128));
+        QVERIFY(img.save(greyPng));
+    }
+
+    rawlab::DevelopController ctrl;
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(120);
+    ctrl.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-kelvin")));
+    QObject::connect(ctrl.agent(), &rawlab::AgentController::stateChanged, &ctrl, [&ctrl] {
+        if (ctrl.agent()->confirmationPending()) ctrl.agent()->allowPendingTakeover();
+    });
+
+    int id = 1;
+    for (const QString& photo : {greyPng, fixtureDngPath()}) {
+        ctrl.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u && !ctrl.busy(), 10000);
+        (void)callRpcPumpingEvents(ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(),
+                                   QStringLiteral("get_state"), QJsonObject{}, id++);
+        const QString sid = QStringLiteral("sess-k-%1").arg(id);
+        auto applyTemp = [&](double val, const QString& mode) {
+            return callRpcPumpingEvents(
+                ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"),
+                QJsonObject{
+                    {QStringLiteral("session_id"), sid},
+                    {QStringLiteral("mode"), mode},
+                    {QStringLiteral("units"), QStringLiteral("ui")},
+                    {QStringLiteral("changes"), QJsonObject{{QStringLiteral("color.white_balance.temperature_kelvin"), val}}},
+                    {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_cli")},
+                                                               {QStringLiteral("source_note"), QStringLiteral("Kelvin")}}},
+                }, id++).value(QStringLiteral("result")).toObject();
+        };
+
+        QVERIFY(applyTemp(4000.0, QStringLiteral("absolute")).value(QStringLiteral("applied")).toBool());
+        QVERIFY(std::abs(ctrl.wbTempKelvin() - 4000.0) < 1.0);
+
+        // diff 模式传入 [2000, 50000] 的精确开尔文值 5000，应视为目标 5000 K 而非 4000+5000=9000 K。
+        QVERIFY(applyTemp(5000.0, QStringLiteral("diff")).value(QStringLiteral("applied")).toBool());
+        QVERIFY2(std::abs(ctrl.wbTempKelvin() - 5000.0) < 1.0,
+                 qPrintable(QStringLiteral("%1: diff 5000 from 4000 got %2").arg(photo).arg(ctrl.wbTempKelvin())));
+
+        // 相对差值 +300 与 -300 仍按加减生效。
+        QVERIFY(applyTemp(300.0, QStringLiteral("diff")).value(QStringLiteral("applied")).toBool());
+        QVERIFY2(std::abs(ctrl.wbTempKelvin() - 5300.0) < 1.0,
+                 qPrintable(QStringLiteral("%1: diff +300 from 5000 got %2").arg(photo).arg(ctrl.wbTempKelvin())));
+        QVERIFY(applyTemp(-300.0, QStringLiteral("diff")).value(QStringLiteral("applied")).toBool());
+        QVERIFY2(std::abs(ctrl.wbTempKelvin() - 5000.0) < 1.0,
+                 qPrintable(QStringLiteral("%1: diff -300 from 5300 got %2").arg(photo).arg(ctrl.wbTempKelvin())));
+
+        ctrl.agent()->stopActiveTakeover();
+    }
 }
 
 QTEST_MAIN(AgentTakeoverTests)
