@@ -317,15 +317,10 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
-            if (rawVal is string strVal && IsEnumOrReferenceField(key))
+            if (IsEnumOrReferenceField(key) &&
+                (rawVal is string strVal ? strVal : rawVal is JsonElement { ValueKind: JsonValueKind.String } strEl ? strEl.GetString() : null) is { } enumStr)
             {
-                sanitized[key] = strVal;
-                continue;
-            }
-
-            if (key == "looks.reference" && rawVal is JsonElement { ValueKind: JsonValueKind.String } lookText)
-            {
-                sanitized[key] = lookText.GetString();
+                sanitized[key] = enumStr;
                 continue;
             }
 
@@ -478,9 +473,9 @@ public static partial class AgentV25ParameterMapper
             applied.Add("local.masks");
         }
 
-        // 配方会换掉一整套数值，所以先换：排在后面会盖掉同一次修改里单独给的滑块。
-        // 助手方案的差异里已经列出配方带来的每一项改动，那时只换配方本身，否则会加两遍。
-        foreach (var (key, value) in report.SanitizedChanges.OrderBy(kv => kv.Key != "looks.reference"))
+        // 配方先换，白平衡模式排在色温/色调之前，确保同一次修改里的顺序不影响结果。
+        var hasWbModeInBatch = report.SanitizedChanges.ContainsKey("color.white_balance.mode");
+        foreach (var (key, value) in report.SanitizedChanges.OrderBy(kv => kv.Key == "looks.reference" ? 0 : kv.Key == "color.white_balance.mode" ? 1 : 2))
         {
             if (IsGeometryField(key))
                 continue;
@@ -494,40 +489,23 @@ public static partial class AgentV25ParameterMapper
 
             if (key == "light.exposure_mode" && value is string modeStr)
             {
-                settings.ExposureMode = modeStr switch { "scene" => 0, "preview" => 1, "sensor" => 2, "preview_display" => 3, _ => 3 };
-                applied.Add(key);
+                int? parsed = modeStr.ToLowerInvariant() switch { "scene" => 0, "preview" => 1, "sensor" => 2, "preview_display" => 3, _ => null };
+                if (parsed.HasValue) { settings.ExposureMode = parsed.Value; applied.Add(key); }
+                else leftOut?.Add(key);
                 continue;
             }
 
-            if (isRaster && !settings.IsHDREditing &&
+            if (isRaster && !settings.IsHDREditing && settings.MasterRecipeID != null &&
                 key is "color.white_balance.mode" or "color.white_balance.temperature_kelvin" or "color.white_balance.tint")
             {
-                if (settings.MasterRecipeID != null) { leftOut?.Add(key); continue; }
-                if (key == "color.white_balance.mode" && value is string rwbMode)
-                {
-                    if (rwbMode.Equals("camera", StringComparison.OrdinalIgnoreCase) ||
-                        rwbMode.Equals("none", StringComparison.OrdinalIgnoreCase) ||
-                        rwbMode.Equals("as_shot", StringComparison.OrdinalIgnoreCase))
-                    {
-                        settings.SetRelativeWhiteBalance(6500.0, 0.0);
-                        applied.Add(key);
-                    }
-                    else if (rwbMode.Equals("temperature", StringComparison.OrdinalIgnoreCase) ||
-                             rwbMode.Equals("relative", StringComparison.OrdinalIgnoreCase))
-                    {
-                        settings.SetRelativeWhiteBalance(settings[Parameter.Temperature], settings[Parameter.Tint]);
-                        applied.Add(key);
-                    }
-                    continue;
-                }
+                leftOut?.Add(key);
+                continue;
             }
 
-            if (key == "color.white_balance.mode" && value is string wbMode &&
-                (string.Equals(wbMode, "as_shot", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(wbMode, "camera", StringComparison.OrdinalIgnoreCase)))
+            if (key == "color.white_balance.mode" && value is string wbMode)
             {
-                settings.ResetWhiteBalance();
-                applied.Add(key);
+                if (ApplyWhiteBalanceModeField(wbMode, settings, isRaster)) applied.Add(key);
+                else leftOut?.Add(key);
                 continue;
             }
 
@@ -554,12 +532,40 @@ public static partial class AgentV25ParameterMapper
             if (!TryGetFiniteDouble(value, out var num))
                 continue;
 
-            if (ApplyScalarField(key, num, isDiff, isProtocol, settings, isRaster))
+            var useDiff = isDiff;
+            if (isDiff && hasWbModeInBatch && key is "color.white_balance.temperature_kelvin" or "color.white_balance.tint" &&
+                currentUi.TryGetValue(key, out var baseWbObj) && TryGetFiniteDouble(baseWbObj, out var baseWbVal))
+            {
+                num = baseWbVal + num;
+                useDiff = false;
+            }
+            if (ApplyScalarField(key, num, useDiff, isProtocol, settings, isRaster))
                 applied.Add(key);
         }
 
         ApplyGeometryBatch(report.SanitizedChanges, isDiff, isProtocol, settings, applied);
         return applied;
+    }
+
+    private static bool ApplyWhiteBalanceModeField(string wbMode, Adjustments settings, bool isRaster)
+    {
+        if (isRaster && !settings.IsHDREditing)
+        {
+            if (wbMode.Equals("camera", StringComparison.OrdinalIgnoreCase) || wbMode.Equals("none", StringComparison.OrdinalIgnoreCase) || wbMode.Equals("as_shot", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.SetRelativeWhiteBalance(6500.0, 0.0);
+                return true;
+            }
+            if (wbMode.Equals("temperature", StringComparison.OrdinalIgnoreCase) || wbMode.Equals("relative", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.SetRelativeWhiteBalance(settings[Parameter.Temperature], settings[Parameter.Tint]);
+                return true;
+            }
+            return false;
+        }
+        if (wbMode.Equals("as_shot", StringComparison.OrdinalIgnoreCase) || wbMode.Equals("camera", StringComparison.OrdinalIgnoreCase)) { settings.ResetWhiteBalance(); return true; }
+        if (wbMode.Equals("temperature", StringComparison.OrdinalIgnoreCase)) { settings.SetCustomWhiteBalance(); return true; }
+        return false;
     }
 
     /// <summary>
