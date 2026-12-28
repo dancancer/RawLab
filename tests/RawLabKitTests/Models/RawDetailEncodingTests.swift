@@ -15,6 +15,7 @@ final class RawDetailEncodingTests: XCTestCase {
     private func settings(_ processing: ProcessingIdentity, rawDetail: Bool = true) -> Adjustments {
         var s = Adjustments()
         s.processing = processing
+        s.exposureMode = .preview
         s.rawDetail = rawDetail
         s.exposure = 0.5
         s.contrast = 1.2
@@ -102,5 +103,29 @@ final class RawDetailEncodingTests: XCTestCase {
         exposure.exposure = 0.75
         let unrelated = try XCTUnwrap(RFB1ParamEncoder.encodePatch(from: off, to: try RFB1Snapshot.sdr(exposure)))
         XCTAssertNil(value(unrelated, Self.rawDetailTag), "an unchanged choice is not resent")
+    }
+
+    func testRFB1EncodesPreviewDisplayAs3AndCoreEnumMatches() throws {
+        XCTAssertEqual(ExposureMode.scene.core, SONY2FUJI_EXPOSURE_SCENE)
+        XCTAssertEqual(ExposureMode.preview.core, SONY2FUJI_EXPOSURE_PREVIEW)
+        XCTAssertEqual(ExposureMode.sensor.core, SONY2FUJI_EXPOSURE_SENSOR)
+        XCTAssertEqual(ExposureMode.previewDisplay.core, SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY)
+
+        let fresh = Adjustments()
+        let snap = try RFB1Snapshot.sdr(fresh, isRaster: false)
+        XCTAssertEqual(snap.exposureMode, 3)
+        XCTAssertLessThanOrEqual(snap.schemaVersion, 28)
+        let frame = RFB1ParamEncoder.encodeFullSnapshot(snap)
+        XCTAssertEqual(value(frame, 0x0201), .some(3))
+
+        let rasterSnap = try RFB1Snapshot.sdr(fresh, isRaster: true)
+        XCTAssertEqual(rasterSnap.exposureMode, 2)
+
+        var legacy = Adjustments()
+        legacy.exposureMode = .preview
+        let legacySnap = try RFB1Snapshot.sdr(legacy, isRaster: false)
+        XCTAssertEqual(legacySnap.exposureMode, 1)
+        let patch = try XCTUnwrap(RFB1ParamEncoder.encodePatch(from: legacySnap, to: snap))
+        XCTAssertEqual(value(patch, 0x0201), .some(3))
     }
 }

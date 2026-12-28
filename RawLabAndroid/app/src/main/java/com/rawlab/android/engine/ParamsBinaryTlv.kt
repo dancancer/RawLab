@@ -409,7 +409,7 @@ internal class ParamsCanonicalState private constructor(
             val clampedStrength = settings.strength.coerceIn(0f, 2f)
             val rasterRelativeWb = isRaster && settings.recipeID == null && (settings.temperature != 6500f || settings.tint != 0f)
             val hasLut = !lutPath.isNullOrEmpty()
-            val exposureMode = if (isRaster) 2 else settings.exposureMode.coerceIn(0, 2)
+            val exposureMode = if (isRaster) 2 else settings.exposureMode.coerceIn(0, 3)
 
             val wbMode: Long
             val wbTemp: Float

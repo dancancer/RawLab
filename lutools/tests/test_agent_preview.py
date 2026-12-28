@@ -522,11 +522,23 @@ class AutoAdjust(unittest.TestCase):
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual(json.loads(process.stdout)["error"]["code"], code)
 
+    def test_raw_analysis_without_a_recipe_uses_the_default_exposure(self):
+        if not RAW:
+            self.skipTest("RAW fixture is not installed")
+        recipe = self.root / "default-exposure.json"
+        recipe.write_text(json.dumps({
+            "schema_version": 29, "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": str(RAW), "type": "raw"}, "edits": {"exposure": {"mode": "preview_display"}},
+            "output": {"path": "unused.png", "format": "png"}}), encoding="utf-8")
+        plain = json.loads(self.run_cli("--input", RAW, "--analyze", "--json").stdout)["result"]
+        chosen = json.loads(self.run_cli("--recipe", recipe, "--analyze", "--json").stdout)["result"]
+        self.assertEqual(plain["luma_zones"], chosen["luma_zones"])
+
     def test_raw_starts_from_the_editor_defaults(self):
         if not RAW:
             self.skipTest("RAW fixture is not installed")
         result = self.result(RAW)
-        self.assertEqual(result["edits"]["exposure"]["mode"], "preview")
+        self.assertEqual(result["edits"]["exposure"]["mode"], "preview_display")
         self.assertEqual(result["recipe"]["input"]["type"], "raw")
         self.assertLessEqual(abs(result["edits"]["exposure"].get("ev", 0)), 2)
         self.render(result["recipe"], "raw")

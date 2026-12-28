@@ -2,6 +2,20 @@ using System.IO;
 
 namespace RawLab.Windows;
 
+public static class ExposureModeOrder
+{
+    public static readonly int[] DisplayToMode = [0, 3, 2, 1];
+
+    public static int ModeForDisplayIndex(int index) =>
+        index >= 0 && index < DisplayToMode.Length ? DisplayToMode[index] : 3;
+
+    public static int DisplayIndexForMode(int mode)
+    {
+        var idx = Array.IndexOf(DisplayToMode, mode);
+        return idx >= 0 ? idx : 1;
+    }
+}
+
 internal static class PhotoInput
 {
     internal static readonly HashSet<string> RawExtensions = new("arw arq dng nef nrw cr2 cr3 crw raf rw2 rwl orf pef srw raw 3fr fff iiq mos srf sr2 mrw kdc dcr erf x3f".Split(' '),StringComparer.OrdinalIgnoreCase);
@@ -208,7 +222,7 @@ internal static class PhotoInput
         if (IsRaster(source) && IsRaw(target)) {
             var recipeTint=value.MasterRecipeID == null ? (double?)null : value[Parameter.Tint];
             prepared=PrepareInputSettings(source,value);
-            prepared.ExposureMode=1;
+            prepared.ExposureMode=3;
             if(recipeTint is {} tint)prepared.Set(Parameter.Tint,tint);
         }
         if (IsX3f(target)) {

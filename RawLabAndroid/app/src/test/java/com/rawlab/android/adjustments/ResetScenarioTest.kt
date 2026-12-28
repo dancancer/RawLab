@@ -171,7 +171,7 @@ class ResetScenarioTest {
             availableLookIDs = looks, builtinLookIDs = builtins,
             cameraTemperature = if (rawTarget) asShot?.getDouble(0)?.toFloat() else null,
             cameraTint = if (rawTarget) asShot?.getDouble(1)?.toFloat() else null,
-            defaultExposureMode = if (rawTarget) 1 else 2,
+            defaultExposureMode = if (rawTarget) 3 else 2,
             validateLens = if (lensValid) ({ _ -> }) else null,
             sourceSupportsCameraHDR = kind == "hdr")
         val base = if (kind == "hdr") EditSettings().withHDRMode(true, true) else EditSettings()

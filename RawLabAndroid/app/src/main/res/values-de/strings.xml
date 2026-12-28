@@ -286,6 +286,7 @@
     <string name="exposure">"Belichtung"</string>
     <string name="exposure_basis">"Belichtungsreferenz"</string>
     <string name="exposure_preview">"An eingebettete Vorschau anpassen"</string>
+    <string name="exposure_preview_legacy">"An eingebettete Vorschau anpassen (alt)"</string>
     <string name="exposure_scene">"Standardentwicklung"</string>
     <string name="exposure_sensor">"Sensorreferenz"</string>
     <string name="film">"Film"</string>

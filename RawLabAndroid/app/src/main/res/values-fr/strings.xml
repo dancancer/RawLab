@@ -286,6 +286,7 @@
     <string name="exposure">"Exposition"</string>
     <string name="exposure_basis">"Référence d\'exposition"</string>
     <string name="exposure_preview">"Adapter à l\'aperçu intégré"</string>
+    <string name="exposure_preview_legacy">"Adapter à l\'aperçu intégré (ancien)"</string>
     <string name="exposure_scene">"Développement standard"</string>
     <string name="exposure_sensor">"Référence du capteur"</string>
     <string name="film">"Film"</string>

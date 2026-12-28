@@ -4,7 +4,7 @@ import XCTest
 @testable import RawLabNativeTypes
 
 final class MacControlGroupTests: XCTestCase {
-    private let rawContext = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "neutral", analogAvailable: true)
+    private let rawContext = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "neutral", analogAvailable: true)
 
     private func state(_ settings: Adjustments = Adjustments()) -> MacPhotoEditState {
         MacPhotoEditState(settings: settings, filmID: "neutral", masterRecipeID: settings.masterRecipeID)

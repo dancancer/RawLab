@@ -286,6 +286,7 @@
     <string name="exposure">"露出"</string>
     <string name="exposure_basis">"露出基準"</string>
     <string name="exposure_preview">"埋め込みプレビューに合わせる"</string>
+    <string name="exposure_preview_legacy">"埋め込みプレビューに合わせる（旧方式）"</string>
     <string name="exposure_scene">"標準現像"</string>
     <string name="exposure_sensor">"センサー基準"</string>
     <string name="film">"フィルム"</string>

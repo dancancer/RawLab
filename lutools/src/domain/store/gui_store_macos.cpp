@@ -54,6 +54,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     const ParsedAdjustments& adj,
     bool isRaster) {
     const std::string expModeCn =
+        (adj.expModeCanonical == "preview_display") ? "preview_display" :
         (adj.expModeCanonical == "preview") ? "匹配内嵌预览" :
         (adj.expModeCanonical == "scene") ? "标准显影" : "传感器基准";
     const std::string wbModeCn = isRaster
@@ -356,6 +357,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                     k == "rawDetail" || k == "captureSharpening") {
                     continue;
                 }
+                // 旧记录没写曝光基准时各端按标准显影读，不能顺手补成新照片的默认值。
+                if (k == "exposureMode" && !isRaster && !explicitKeys.count(k)) continue;
                 if (explicitKeys.count(k) || !mergedSettings.contains(k)) {
                     mergedSettings[k] = v;
                 }

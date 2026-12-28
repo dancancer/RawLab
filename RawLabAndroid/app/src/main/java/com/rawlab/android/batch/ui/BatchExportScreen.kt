@@ -462,7 +462,13 @@ internal fun SettingsSummary(settings: EditSettings, lookName: String) {
         SettingLine(AppStrings.text(R.string.message_film), lookName)
         SettingLine(AppStrings.text(R.string.grain_amount), String.format(java.util.Locale.ROOT, "%.0f%%", settings.strength * 100))
         SettingLine(AppStrings.text(R.string.message_exposure), String.format(java.util.Locale.ROOT, "%+.2f EV", settings.exposure))
-        SettingLine(AppStrings.text(R.string.exposure_basis), listOf(AppStrings.text(R.string.exposure_scene), AppStrings.text(R.string.exposure_preview), AppStrings.text(R.string.exposure_sensor))[settings.exposureMode])
+        val exposureLabels = listOf(
+            AppStrings.text(R.string.exposure_scene),
+            AppStrings.text(R.string.exposure_preview),
+            AppStrings.text(R.string.exposure_sensor),
+            AppStrings.text(R.string.exposure_preview_legacy),
+        )
+        SettingLine(AppStrings.text(R.string.exposure_basis), exposureLabels[com.rawlab.android.settings.ExposureModeOrder.displayIndexForMode(settings.exposureMode)])
         com.rawlab.android.settings.ColorGradingZone.entries.forEach { zone ->
             val title = AppStrings.text(R.string.color_grading) + " · " + AppStrings.text(com.rawlab.android.editor.ui.gradingZoneTitle(zone))
             SettingLine(title, String.format(androidx.compose.ui.platform.LocalConfiguration.current.locales[0], "%.1f° · %.1f%%",

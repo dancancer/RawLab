@@ -197,7 +197,7 @@ const char* sony2fuji_session_x3f_error(const sony2fuji_session* handle) {
 
 sony2fuji_status sony2fuji_session_set_raw_exposure_mode(sony2fuji_session* handle, sony2fuji_raw_exposure_mode mode) {
     SessionLease lease;
-    if (!SessionLease::acquire(handle, lease) || mode < SONY2FUJI_EXPOSURE_SCENE || mode > SONY2FUJI_EXPOSURE_SENSOR) {
+    if (!SessionLease::acquire(handle, lease) || mode < SONY2FUJI_EXPOSURE_SCENE || mode > SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
     lease.raw()->pipeline.setRawExposureMode(static_cast<sony2fuji::RawExposureMode>(mode));

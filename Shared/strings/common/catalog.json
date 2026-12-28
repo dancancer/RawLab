@@ -2839,6 +2839,14 @@
     "ja": "埋め込みプレビューに合わせる",
     "zh-Hans": "匹配内嵌预览"
   },
+  "匹配内嵌预览（旧版）": {
+    "de": "An eingebettete Vorschau anpassen (alt)",
+    "en": "Match embedded preview (legacy)",
+    "es": "Coincidir con la vista previa incrustada (anterior)",
+    "fr": "Adapter à l'aperçu intégré (ancien)",
+    "ja": "埋め込みプレビューに合わせる（旧方式）",
+    "zh-Hans": "匹配内嵌预览（旧版）"
+  },
   "匹配照片": {
     "de": "Passt zum Foto",
     "en": "Matches Photo",

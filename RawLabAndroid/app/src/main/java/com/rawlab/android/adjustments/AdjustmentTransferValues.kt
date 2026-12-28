@@ -108,7 +108,7 @@ internal object AdjustmentTransferValues {
         values[AdjustmentField.FILM_EMULSION] = s.filmEmulsionJson?.let {
             FilmEmulsionSettings.fromJson(it).toNormalizedJson()?.let(AdjustmentPayload::decodeJsonObject)
         } ?: AdjustmentValue.Null
-        values[AdjustmentField.EXPOSURE_MODE] = AdjustmentValue.Text(if (!context.isRaw) "sensor" else listOf("scene", "preview", "sensor")[s.exposureMode])
+        values[AdjustmentField.EXPOSURE_MODE] = AdjustmentValue.Text(if (!context.isRaw) "sensor" else listOf("scene", "preview", "sensor", "preview_display")[s.exposureMode])
         if (!context.isRaw) {
             val rasterRelative = s.recipeID == null && (s.temperature != 6500f || s.tint != 0f)
             values[AdjustmentField.WHITE_BALANCE_MODE] = AdjustmentValue.Text(if (rasterRelative) "relative" else "none")

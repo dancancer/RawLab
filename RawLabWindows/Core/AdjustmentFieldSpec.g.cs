@@ -257,8 +257,8 @@ public static class AdjustmentFieldSpec
         public static readonly AdjustmentFieldDefinition LightExposureMode = new(
             "light.exposure_mode",
             "light",
-            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.String, AdjustmentWirePrecision.EnumString, false, null, null, false, false, ["scene", "preview", "sensor"], [], [], [], false, false, false),
-            new AdjustmentFieldModelSpec(true, ["sdr"], "int", false, 0.0, 2.0, AdjustmentModelDefault.FromString("preview"), "p", AdjustmentModelQuantization.Discrete, null, null, null, null));
+            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.String, AdjustmentWirePrecision.EnumString, false, null, null, false, false, ["scene", "preview", "sensor", "preview_display"], [], [], [], false, false, false),
+            new AdjustmentFieldModelSpec(true, ["sdr"], "int", false, 0.0, 3.0, AdjustmentModelDefault.FromString("preview_display"), "p", AdjustmentModelQuantization.Discrete, null, null, null, null));
         public static readonly AdjustmentFieldDefinition LightContrast = new(
             "light.contrast",
             "light",
@@ -880,7 +880,7 @@ public static class AdjustmentFieldSpec
             true,
             Fields.LightExposureMode.Protocol,
             Fields.LightExposureMode.WindowsModel,
-            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromString("preview"), null, new Dictionary<string, double>(), null, null, null));
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromString("preview_display"), null, new Dictionary<string, double>(), null, null, null));
         public static readonly AdjustmentParameterDescriptorV25 LightContrast = new(
             Fields.LightContrast.Id,
             Fields.LightContrast.Group,

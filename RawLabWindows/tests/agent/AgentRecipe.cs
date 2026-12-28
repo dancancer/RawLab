@@ -21,7 +21,7 @@ internal static class AgentRecipeTestTool
         object whiteBalance=raster ? new {mode="none"} : request.WbMode==3
             ? new {mode="temperature",temperature_kelvin=request.Temperature,tint=request.Tint}
             : new {mode="camera"};
-        var exposure=state.ExposureMode switch{0=>"scene",1=>"preview",2=>"sensor",_=>throw new ArgumentOutOfRangeException(nameof(settings))};
+        var exposure=state.ExposureMode switch{0=>"scene",1=>"preview",2=>"sensor",3=>"preview_display",_=>throw new ArgumentOutOfRangeException(nameof(settings))};
         var format=ExportFormatExtensions.FromPath(output) switch{ExportFormat.Jpeg=>"jpeg",ExportFormat.Png=>"png",ExportFormat.RenderedDng=>"dng",_=>throw new ArgumentOutOfRangeException(nameof(output))};
         object size=longEdge is {} edge ? new{mode="limit_long_edge",long_edge=edge} : new{mode="native"};
         var atmosphereSettings=state.RenderAtmosphere;
@@ -71,15 +71,17 @@ internal static class AgentRecipeTestTool
             atmosphereSettings.Texture!=0 || renderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
             renderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || state.Lens.HasDefringeSettings;
         var v2Schema=state.RenderCurve.HasFreeEndpointX ? 18 : 17;
-        if(!x3f && !hasV2Curve && !hasV2Grading && !hasV14Features && toneControls.Vibrance==0 && state.RenderGrading.IsDefault)return json;
+        if(!x3f && !hasV2Curve && !hasV2Grading && !hasV14Features && toneControls.Vibrance==0 && state.RenderGrading.IsDefault && exposure!="preview_display")return json;
         var result=System.Text.Json.Nodes.JsonNode.Parse(json)!;
-        if(hasV14Features) {
+        if(exposure=="preview_display") {
+            result["schema_version"]=29;
+        } else if(hasV14Features) {
             result["schema_version"]=20;
         } else if(hasV2Curve || hasV2Grading) {
             result["schema_version"]=v2Schema;
         }
         if(x3f) {
-            result["schema_version"]=hasV14Features ? 20 : (hasV2Curve || hasV2Grading) ? v2Schema : 7;
+            result["schema_version"]=exposure=="preview_display" ? 29 : hasV14Features ? 20 : (hasV2Curve || hasV2Grading) ? v2Schema : 7;
             result["x3f_mode"]=state.X3fMode switch { X3fMode.Normal => "normal-v1", X3fMode.Legacy => "legacy", _ => throw new InvalidDataException("Invalid X3F rendering mode") };
         }
         if(toneControls.Vibrance!=0 || !calibration.IsDefault || !selectiveColor.IsDefault) {

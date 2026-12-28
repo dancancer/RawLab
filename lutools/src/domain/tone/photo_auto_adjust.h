@@ -14,6 +14,8 @@ struct AutoAdjustInput {
     ColorSpace space = ColorSpace::sRGB;
     // 显示参考输入（栅格、普通 X3F）按 sRGB 在 1.0 处逐通道裁切；场景参考输入经 neutralDisplay 压向白。
     bool displayReferred = false;
+    // 起点已经是相机自己给出的亮度；为真时不再压暗曝光，结果不会比相机直出更暗。
+    bool cameraReferenced = false;
     bool sceneGamutCompression = false;
     bool estimateWhiteBalance = true;
     // 采样值到场景绝对亮度的 log2 偏移；缺少光圈时由调用方按常见光圈估算并标记不精确。

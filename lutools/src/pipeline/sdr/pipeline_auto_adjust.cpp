@@ -103,6 +103,7 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
         if (status != RenderStatus::Ok) return status;
         input.scene = scene;
         input.displayReferred = !raw || rawCache_->rawDisplayReferred;
+        input.cameraReferenced = input.displayReferred || state_->rawExposureMode == RawExposureMode::PreviewDisplay;
         input.sceneGamutCompression = !input.displayReferred && usesSceneGamutCompression(state_->processingVersion);
         input.pixels = raw ? rawCache_->rawCache.data() : image.pixels.data();
         input.width = raw ? rawCache_->rawCache.width : image.width;

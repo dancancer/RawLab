@@ -122,13 +122,17 @@ public enum WhiteBalanceMode: String, CaseIterable, Identifiable, Codable, Senda
 public typealias RawWhiteBalanceMode = WhiteBalanceMode
 
 public enum ExposureMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case scene, preview, sensor
+    case scene
+    case previewDisplay = "preview_display"
+    case sensor
+    case preview
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .scene: return L10n.text("标准显影")
-        case .preview: return L10n.text("匹配内嵌预览")
+        case .previewDisplay: return L10n.text("匹配内嵌预览")
         case .sensor: return L10n.text("传感器基准")
+        case .preview: return L10n.text("匹配内嵌预览（旧版）")
         }
     }
 
@@ -139,11 +143,12 @@ public enum ExposureMode: String, CaseIterable, Identifiable, Codable, Sendable 
             case "scene", "标准显影": self = .scene
             case "preview", "匹配内嵌预览": self = .preview
             case "sensor", "传感器基准": self = .sensor
+            case "preview_display": self = .previewDisplay
             default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid ExposureMode: \(text)"))
             }
             return
         }
-        if let code = try? c.decode(Int.self), let mode = [Self.scene, .preview, .sensor][safe: code] {
+        if let code = try? c.decode(Int.self), let mode = [Self.scene, .preview, .sensor, .previewDisplay][safe: code] {
             self = mode; return
         }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid ExposureMode"))
@@ -156,6 +161,7 @@ public enum ExposureMode: String, CaseIterable, Identifiable, Codable, Sendable 
             case .scene: try c.encode("标准显影")
             case .preview: try c.encode("匹配内嵌预览")
             case .sensor: try c.encode("传感器基准")
+            case .previewDisplay: try c.encode("preview_display")
             }
         } else { try c.encode(rawValue) }
     }

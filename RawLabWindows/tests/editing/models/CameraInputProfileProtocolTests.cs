@@ -46,7 +46,7 @@ public sealed class CameraInputProfileProtocolTests
     [Fact]
     public void CanonicalEditRecipeEmitsSchemaV25NormalizesX3fModeAndPreservesNonWp4()
     {
-        var baseline = new Adjustments { Processing = ProcessingIdentity.V4, X3fMode = X3fMode.Normal };
+        var baseline = new Adjustments { Processing = ProcessingIdentity.V4, X3fMode = X3fMode.Normal, ExposureMode = 1 };
         var baselineJson = CanonicalEditRecipe.EncodeState(baseline, isRaster: false);
         using (var doc = JsonDocument.Parse(baselineJson))
         {

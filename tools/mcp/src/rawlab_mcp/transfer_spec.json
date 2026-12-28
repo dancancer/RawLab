@@ -427,7 +427,8 @@
       "allowed_values": [
         "scene",
         "preview",
-        "sensor"
+        "sensor",
+        "preview_display"
       ],
       "object_keys": null,
       "optional_keys": null,

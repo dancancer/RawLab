@@ -124,9 +124,9 @@ public sealed class ParamsBinaryTlvTests
         static uint ReadU32(byte[] frame, ParamsBinaryTlv.Tag tag) =>
             BinaryPrimitives.ReadUInt32LittleEndian(FindRecordPayload(frame, tag));
 
-        var v4On = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = true };
-        var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
-        var v3On = new Adjustments { Processing = ProcessingIdentity.V3 };
+        var v4On = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 1, RawDetail = true };
+        var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 1, RawDetail = false };
+        var v3On = new Adjustments { Processing = ProcessingIdentity.V3, ExposureMode = 1 };
 
         var sV4On = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4On, isRaster: false);
         var sV4Off = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Off, isRaster: false);

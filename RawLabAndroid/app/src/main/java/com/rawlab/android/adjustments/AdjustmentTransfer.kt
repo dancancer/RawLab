@@ -7,7 +7,7 @@ import java.io.File
 
 data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val availableLookIDs: Set<String> = emptySet(), val builtinLookIDs: Map<String, String> = emptyMap(),
-    val cameraTemperature: Float? = null, val cameraTint: Float? = null, val defaultExposureMode: Int = 1,
+    val cameraTemperature: Float? = null, val cameraTint: Float? = null, val defaultExposureMode: Int = 3,
     val hasUncommittedDraft: Boolean = false, val validateLens: ((LensSettings) -> Unit)? = null,
     val sourceSupportsCameraHDR: Boolean = false, val sourceIsProRAW: Boolean = false, val hdrLookDirectory: File? = null,
     val validateHDRCamera: ((EditSettings) -> Unit)? = null, val recipeTintDefaults: Map<String, Float> = emptyMap(),
@@ -311,7 +311,7 @@ object AdjustmentTransfer {
         result = AdjustmentTransferWB.apply(payload, target, result, context, fullRecipe, contextChanged)
         payload[AdjustmentField.EXPOSURE_MODE]?.text?.let { mode ->
             if (payload.source.isRaw || !context.isRaw) {
-                result = result.copy(exposureMode = if (!context.isRaw) 2 else listOf("scene", "preview", "sensor").indexOf(mode))
+                result = result.copy(exposureMode = if (!context.isRaw) 2 else listOf("scene", "preview", "sensor", "preview_display").indexOf(mode))
             }
         }
         result = AdjustmentTransferValues.applyObjects(payload, result, context.copy(onTransferNotice = null))

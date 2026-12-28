@@ -20,6 +20,7 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
     func testSchemaVersion22EmittedIffLocalMasksOrSpotHealNonEmpty() throws {
         var base = RawSettings.default
         base.processing = .current
+        base.exposureMode = .preview
         XCTAssertEqual(try parseSchemaVersion(base.canonicalParamsJSON(isRaster: false)), 7)
         XCTAssertEqual(try parseSchemaVersion(base.sdrSessionStateJSON(isRaster: false)), 17)
 

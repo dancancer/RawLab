@@ -4060,6 +4060,12 @@
       "source": "匹配内嵌预览",
       "types": []
     },
+    "exposure_preview_legacy": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "匹配内嵌预览（旧版）",
+      "types": []
+    },
     "exposure_scene": {
       "file": "strings.xml",
       "formats": [],

@@ -1201,7 +1201,7 @@ class AdjustmentTransferTest {
             builtinLookIDs = builtins,
             cameraTemperature = if (kind == "sdr_raw") asShot?.first else null,
             cameraTint = if (kind == "sdr_raw") asShot?.second else null,
-            defaultExposureMode = if (kind == "sdr_raw") 1 else 2,
+            defaultExposureMode = if (kind == "sdr_raw") 3 else 2,
             validateLens = if (lensValid) ({ }) else null,
             recipeTintDefaults = recipeTints,
             recipeLegacyTintDefaults = recipeLegacyTints,

@@ -32,6 +32,14 @@ enum class X3fMode(val id: String, val nativeValue: Int) {
     }
 }
 
+object ExposureModeOrder {
+    val displayToMode: IntArray = intArrayOf(0, 3, 2, 1)
+
+    fun modeForDisplayIndex(index: Int): Int = displayToMode.getOrElse(index) { 3 }
+
+    fun displayIndexForMode(mode: Int): Int = displayToMode.indexOf(mode).let { if (it >= 0) it else 1 }
+}
+
 data class EditSettings(
     val film: String = "neutral",
     val strength: Float = 1f,
@@ -48,7 +56,7 @@ data class EditSettings(
     val sharpening: Float = 0f,
     val effects: PhotoEffectsSettings = PhotoEffectsSettings(),
     val displayChromaDenoise: Int = 0,
-    val exposureMode: Int = 1,
+    val exposureMode: Int = 3,
     val hsl: HslSettings = HslSettings(),
     val recipeID: String? = null,
     val lens: LensSettings = LensSettings(),

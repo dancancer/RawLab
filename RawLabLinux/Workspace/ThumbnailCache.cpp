@@ -65,7 +65,7 @@ bool hasVisualEdit(const DarkroomState& st, bool isRaster) {
     return st.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
            (!isRaster && !st.params.rawDetail) ||
            (!isRaster && st.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
-           (!isRaster && st.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+           (!isRaster && st.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY));
 }
 
 bool loadSavedEditIfAny(
