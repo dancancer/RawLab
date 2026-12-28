@@ -189,7 +189,8 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     state.localReport.workWidth = state.processingWidth;
     state.localReport.workHeight = state.processingHeight;
     state.localReport.plannedPeakBytes = state.fullResident
-        ? static_cast<uint64_t>(state.workBytes) * 2u : static_cast<uint64_t>(state.budget);
+        ? (static_cast<uint64_t>(state.workBytes) * 2u + static_cast<uint64_t>(state.savedMaskWeightBytes))
+        : static_cast<uint64_t>(state.budget);
     state.localReport.budgetBytes = static_cast<uint64_t>(state.budget);
 #endif
     if (!state.fullResident && state.surfaceTexture != nil) {

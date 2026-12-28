@@ -315,7 +315,8 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         }
         if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
         runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
-    } else if (setup.dehazeActive || setup.maskContrastV5Active) {
+        savedMaskWeights = {}; weightPtr = nullptr;
+    } else if (setup.dehazeActive || localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks)) {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 2u);
         preLookLinear = {};
@@ -326,6 +327,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         }
         if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
         runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
+        savedMaskWeights = {}; weightPtr = nullptr;
     } else {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 5u);

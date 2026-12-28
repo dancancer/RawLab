@@ -45,7 +45,8 @@ bool validatePhotoRenderInputs(
     setup.clarityActive = params.atmosphere.clarity != 0.0f;
     setup.textureActive = params.atmosphere.texture != 0.0f;
     setup.sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
-    setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() || setup.maskDehazeV5Active || setup.maskContrastV5Active || setup.sharpenV2Active ||
+    setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() ||
+        localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks) || setup.sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();

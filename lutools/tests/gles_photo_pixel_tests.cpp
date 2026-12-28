@@ -4029,6 +4029,53 @@ void testBasicV5ContrastGlesParity() {
                     sony2fuji::kD3DPhotoShader.find("float4 vibranceV5B;") != std::string::npos;
                 checkPass(d3dVibOk, "D3D11 shader contains BasicV5 vibrance cbuffer and call site");
             }
+            // 04a: GLES Preview downscale with ONLY BasicV5 mask contrast must NOT earlyResize and must match CPU <= 1 DN.
+            {
+                const int sw = 64, sh = 48, dw = 32, dh = 24;
+                sony2fuji::ImageData stripe(sw, sh);
+                for (int y = 0; y < sh; ++y)
+                    for (int x = 0; x < sw; ++x) {
+                        const float v = ((x + y) & 1) ? 0.85f : 0.02f;
+                        stripe.at(x, y) = {v, v, v};
+                    }
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                sony2fuji::LocalMaskLayer l; l.id = "mc"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                l.adjustments.contrast = 1.0f;
+                rp.localMasks.layers = {l};
+                sony2fuji::ImageData gOut;
+                const bool okG = renderer.render(stripe, sony2fuji::ColorSpace::sRGB, rp, dw, dh, 0u, gOut);
+                const auto rep = renderer.lastExecutionReport();
+                // CPU reference: full-res sRGB encode + BasicContrastV5, then bilinear resize to dw x dh.
+                sony2fuji::ImageData fullCpu = stripe;
+                for (auto& px : fullCpu.pixels) {
+                    px = {sony2fuji::encodeSrgbWorkingTrc(px.r), sony2fuji::encodeSrgbWorkingTrc(px.g), sony2fuji::encodeSrgbWorkingTrc(px.b)};
+                    px = sony2fuji::basicContrastV5Color(px, 1.0f, sony2fuji::TargetGamut::sRGB);
+                }
+                sony2fuji::ImageData cpuOut(dw, dh);
+                for (int y = 0; y < dh; ++y) {
+                    const float sy = (dh == 1) ? 0.0f : float(y) * float(sh - 1) / float(dh - 1);
+                    const int y0 = std::min(sh - 1, int(std::floor(sy))), y1 = std::min(sh - 1, y0 + 1);
+                    const float ty = sy - float(y0);
+                    for (int x = 0; x < dw; ++x) {
+                        const float sx = (dw == 1) ? 0.0f : float(x) * float(sw - 1) / float(dw - 1);
+                        const int x0 = std::min(sw - 1, int(std::floor(sx))), x1 = std::min(sw - 1, x0 + 1);
+                        const float tx = sx - float(x0);
+                        auto mix = [](const sony2fuji::RGB& a, const sony2fuji::RGB& b, float t) {
+                            return sony2fuji::RGB{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+                        };
+                        cpuOut.at(x, y) = mix(mix(fullCpu.at(x0, y0), fullCpu.at(x1, y0), tx),
+                                              mix(fullCpu.at(x0, y1), fullCpu.at(x1, y1), tx), ty);
+                    }
+                }
+                const double diffDn = maxPixelDiff(gOut, cpuOut) * 255.0;
+                checkPass(okG && diffDn <= 1.0 && rep.workWidth == uint32_t(sw) && rep.workHeight == uint32_t(sh),
+                    "GLES 04a Preview downscale mask-contrast-only disables earlyResize work=" +
+                    std::to_string(rep.workWidth) + "x" + std::to_string(rep.workHeight) +
+                    " diffCpuDN=" + std::to_string(diffDn));
+            }
         }
     }
 }

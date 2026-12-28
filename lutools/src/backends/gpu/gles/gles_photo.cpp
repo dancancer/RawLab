@@ -436,7 +436,8 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const bool doOutSharpen = params.applyOutputSharpeningOnGpu && params.outputSharpening != OutputSharpening::Off;
     const bool doSurface = params.gpuSurface != nullptr;
     const bool doDirect = !doSurface && params.directOutBuffer != nullptr;
-    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || maskDehazeV5Active || sharpenV2Active ||
+    const bool maskPostLookV5Active = localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks);
+    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || maskPostLookV5Active || sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();

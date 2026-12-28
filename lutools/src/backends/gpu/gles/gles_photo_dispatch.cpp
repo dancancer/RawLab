@@ -294,7 +294,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
     restoreBandedPhotoProgramState(context);
     context.setLut(setup.useLut ? params.lut : nullptr);
     context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
-    if (setup.dehazeActive || setup.maskContrastV5Active) {
+    if (setup.dehazeActive || localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks)) {
         ImageData baseOut(static_cast<int>(curW), static_cast<int>(curH));
         context.bands(native, curW, curH, 2, &baseOut, 2);
         if (setup.useDcp && context.hasDcpInvalid()) {

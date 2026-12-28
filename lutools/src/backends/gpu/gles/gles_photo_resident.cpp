@@ -374,7 +374,7 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
     context.setLut(setup.useLut ? params.lut : nullptr);
     if (setup.useGpuBasicField) context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
     else context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
-    if (setup.dehazeActive || setup.maskContrastV5Active) {
+    if (setup.dehazeActive || localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks)) {
         dst = nextPingPongSlot(cur);
         context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 2);
         cur = dst;
@@ -425,7 +425,7 @@ bool runResidentPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& set
         return runResidentPreLookPostStages(context, setup, dehazeKey, syncHostAtmo, analogPurpose,
                                             cur, curW, curH, outcome);
     }
-    if (setup.dehazeActive || setup.maskContrastV5Active) {
+    if (setup.dehazeActive || localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks)) {
         dst = nextPingPongSlot(cur);
         context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 4);
         cur = dst;
@@ -783,6 +783,8 @@ bool executeResidentPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
     }
     context.lastResident = true;
     lastReport.tier = GpuExecutionTier::Resident;
+    lastReport.workWidth = curW;
+    lastReport.workHeight = curH;
     lastReport.bandRows = 0;
     lastReport.haloRows = 0;
     return true;
