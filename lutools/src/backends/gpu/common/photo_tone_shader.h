@@ -109,6 +109,72 @@ inline std::string basicContrastV5ColorShader(
     return ss.str();
 }
 
+inline std::string basicToneV5Shader(const char* vectorType) {
+    const auto& fwd = targetToProPhotoMatrix(TargetGamut::sRGB);
+    const auto& inv = proPhotoToTargetMatrix(TargetGamut::sRGB);
+    std::ostringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << std::fixed << std::setprecision(9);
+    const std::string v(vectorType);
+    auto emitMatMul = [&](const char* outVar, const char* inVar, const GamutMat3& m) {
+        ss << "    " << v << " " << outVar << " = " << v << "(\n"
+           << "        " << m[0][0] << " * " << inVar << ".x + " << m[0][1] << " * " << inVar << ".y + " << m[0][2] << " * " << inVar << ".z,\n"
+           << "        " << m[1][0] << " * " << inVar << ".x + " << m[1][1] << " * " << inVar << ".y + " << m[1][2] << " * " << inVar << ".z,\n"
+           << "        " << m[2][0] << " * " << inVar << ".x + " << m[2][1] << " * " << inVar << ".y + " << m[2][2] << " * " << inVar << ".z);\n";
+    };
+    ss << "\nfloat tcBasicToneV5LogLuma(float y, bool unrollLuma) {\n"
+       << "    float safeY = (y > 0.0 && y <= 3.4e38) ? y : 0.0;\n"
+       << "    if (!unrollLuma) return log2(max(safeY, 1e-7) / 0.1845);\n"
+       << "    if (safeY <= 0.0) return -20.81518939;\n"
+       << "    if (safeY <= 1.0) {\n"
+       << "        float t = safeY * 0.994556582;\n"
+       << "        float v = (4.420054201 * t) / (1.0 - t);\n"
+       << "        return clamp(0.666666667 * log2(max(v, 1e-20)), -20.81518939, 6.43830728);\n"
+       << "    }\n"
+       << "    return log2(safeY) + 6.43830728;\n"
+       << "}\n"
+       << "float tcBasicToneV5RecompressChan(float y, float k, float k15) {\n"
+       << "    if (y == 0.0) return 0.0;\n"
+       << "    float a = abs(y);\n"
+       << "    float outMag;\n"
+       << "    if (a <= 1.0) {\n"
+       << "        float t = a * 0.994556582;\n"
+       << "        outMag = (a * k15) / (1.0 - t + t * k15);\n"
+       << "    } else {\n"
+       << "        float u = a * k;\n"
+       << "        if (u <= 1.0) {\n"
+       << "            float u15 = u * sqrt(u);\n"
+       << "            outMag = u15 / (0.005443418 + 0.994556582 * u15);\n"
+       << "        } else if (k <= 1.0) {\n"
+       << "            outMag = u;\n"
+       << "        } else {\n"
+       << "            float u15 = u * sqrt(u);\n"
+       << "            outMag = max(a, u15 / (0.005443418 + 0.994556582 * u15));\n"
+       << "        }\n"
+       << "    }\n"
+       << "    return y < 0.0 ? -outMag : outMag;\n"
+       << "}\n"
+       << v << " tcApplyBasicToneV5(" << v << " pixel, float slope, float intercept,\n"
+       << "    float sLo, float sSpan, float sCoeff, float hLo, float hSpan, float hCoeff, bool displayInput) {\n"
+       << "    float light = tcLuminance(pixel);\n"
+       << "    if (!(light > 0.0 && light <= 3.4e38)) return pixel;\n"
+       << "    float base = slope * tcBasicToneV5LogLuma(light, displayInput) + intercept;\n"
+       << "    float wS = 1.0 - tcSmooth((base - sLo) / sSpan);\n"
+       << "    float wH = tcSmooth((base - hLo) / hSpan);\n"
+       << "    float gain = exp2(sCoeff * wS + hCoeff * wH);\n"
+       << "    if (!displayInput) return pixel * gain;\n"
+       << "    float k15 = gain * sqrt(gain);\n";
+    emitMatMul("pp", "pixel", fwd);
+    ss << "    " << v << " ppOut = " << v << "(\n"
+       << "        tcBasicToneV5RecompressChan(pp.x, gain, k15),\n"
+       << "        tcBasicToneV5RecompressChan(pp.y, gain, k15),\n"
+       << "        tcBasicToneV5RecompressChan(pp.z, gain, k15));\n";
+    emitMatMul("linOut", "ppOut", inv);
+    ss << "    return linOut;\n"
+       << "}\n";
+    return ss.str();
+}
+
 // 三种 shader 共用同一公式和常量；只替换语言的向量类型。
 inline std::string toneControlsShader(const char* vectorType) {
     return std::string("\n#define TC_RGB ") + vectorType + R"shader(
@@ -233,15 +299,7 @@ float tcBasicToneV3Gain(float light, float slope, float intercept, float highlig
     float highlightWeight = tcSmooth((base + 1.0) / 6.0);
     return exp2(3.5 * sh * shadowWeight + 3.0 * hi * highlightWeight);
 }
-float tcBasicToneV5Gain(float light, float slope, float intercept,
-    float sLo, float sSpan, float sCoeff, float hLo, float hSpan, float hCoeff,
-    float hHi, float hTaperSpan, float hTaper) {
-    if (!(light > 0.0 && light <= 3.4e38)) return 1.0;
-    float base = slope * log2(max(light, 1e-7) / 0.1845) + intercept;
-    float wS = 1.0 - tcSmooth((base - sLo) / sSpan);
-    float wH = tcSmooth((base - hLo) / hSpan) * (1.0 - hTaper * tcSmooth((base - hHi) / hTaperSpan));
-    return exp2(sCoeff * wS + hCoeff * wH);
-}
+)shader" + basicToneV5Shader(vectorType) + R"shader(
 #define RAWLAB_HS_FN
 #define RAWLAB_HS_RGB TC_RGB
 #define RAWLAB_HS_RGB3(r, g, b) TC_RGB((r), (g), (b))

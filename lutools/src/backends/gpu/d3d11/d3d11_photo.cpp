@@ -143,15 +143,15 @@ void fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& inp
     contrastOut[0] = isBasicV5 ? 1.0f : 0.0f;
     contrastOut[1] = cv5.exponent;
     contrastOut[2] = cv5.pivotScale;
-    contrastOut[3] = btV5.hTaper;
+    contrastOut[3] = 0.0f;
     toneAOut[0] = btV5.sLo;
     toneAOut[1] = btV5.sSpan;
     toneAOut[2] = btV5.sCoeff;
     toneAOut[3] = btV5.hLo;
     toneBOut[0] = btV5.hSpan;
     toneBOut[1] = btV5.hCoeff;
-    toneBOut[2] = btV5.hHi;
-    toneBOut[3] = btV5.hTaperSpan;
+    toneBOut[2] = 0.0f;
+    toneBOut[3] = 0.0f;
 }
 
 }

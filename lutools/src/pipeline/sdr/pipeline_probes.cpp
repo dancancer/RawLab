@@ -701,10 +701,10 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             BasicToneV3Field ownBasicField;
             const BasicToneV3Field* activeBasic =
                 (preBasicField != nullptr && !preBasicField->empty()) ? preBasicField : nullptr;
-            const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer;
-            const bool deferBasicForSpotHeal = spotHealActive;
+            const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer, deferBasicForSpotHeal = spotHealActive;
+            const bool unrollBasic = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
             if (basicToneActive && !activeBasic && !fieldAfterCal && !deferBasicForSpotHeal) {
-                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, expWB, aW, aH, basicToneFieldVarianceEps(local.processingVersion));
+                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, expWB, aW, aH, basicToneFieldVarianceEps(local.processingVersion), unrollBasic);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
@@ -730,7 +730,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             if (basicToneActive && !activeBasic && deferBasicForSpotHeal && !fieldAfterCal) {
-                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion));
+                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion), unrollBasic);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
@@ -742,7 +742,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             if (basicToneActive && fieldAfterCal && !activeBasic) {
-                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion));
+                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion), unrollBasic);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
@@ -791,20 +791,15 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             BasicToneV3Field guideBasicField;
             LocalMaskPreparedAnchors guideAnchors;
             if (needGuide) {
+                const bool exactV5 = basicToneActive && usesBasicV5Controls(local.processingVersion) && !spotHealActive;
+                if (exactV5) guideBasicField = source.buildBasicToneField(expWB, stateSnap.cameraCalibration, local.inputType == RenderInputType::DisplayBuffer, local.processingVersion, displayInput);
                 const int longest = std::max(canvasW, canvasH);
                 const double gs = longest > 1024 ? (1024.0 / double(longest)) : 1.0;
-                const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs)));
-                const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs)));
-                ImageData guideImg = source.resized(gW, gH);
-                const RenderStatus guideStatus = runStages1to4(guideImg, canvasW, canvasH, SubRectMap{}, nullptr,
-                    basicToneActive ? &guideBasicField : nullptr,
-                    (spotHealActive && !spotHealHasAuto) ? &resolvedSpotHeal : nullptr,
-                    nullptr,
-                    (spotHealActive && spotHealHasAuto) ? &resolvedSpotHeal : nullptr);
-                if (guideStatus != RenderStatus::Ok) return guideStatus;
-                if (localMasksNeedGuide) {
-                    guideAnchors = prepareLocalMaskAnchors(
-                        guideImg, stateSnap.localMasks, nullptr, true);
+                if (localMasksNeedGuide || !exactV5) {
+                    ImageData guideImg = source.resized(std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))), std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
+                    const RenderStatus guideStatus = runStages1to4(guideImg, canvasW, canvasH, SubRectMap{}, exactV5 ? &guideBasicField : nullptr, (basicToneActive && !exactV5) ? &guideBasicField : nullptr, (spotHealActive && !spotHealHasAuto) ? &resolvedSpotHeal : nullptr, nullptr, (spotHealActive && spotHealHasAuto) ? &resolvedSpotHeal : nullptr);
+                    if (guideStatus != RenderStatus::Ok) return guideStatus;
+                    if (localMasksNeedGuide) guideAnchors = prepareLocalMaskAnchors(guideImg, stateSnap.localMasks, nullptr, true);
                 }
             }
 

@@ -570,14 +570,15 @@ bool uploadCpuBasicField(
     const int srcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : fieldH;
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(renderParams.calibration);
     const float varianceEps = basicToneFieldVarianceEps(renderParams.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(renderParams.processingVersion, !renderParams.displayInput);
     const BasicToneV3Field cpuFallbackField = calibrateBeforeField
         ? buildBasicToneV3Field(fieldPixels, fieldW, fieldH, fieldMatrix, exposureWb,
             +[](const RGB& linear, const void* ctx) -> RGB {
                 return applyCameraCalibrationPixel(
                     linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-            }, &prepCal, srcW, srcH, varianceEps)
+            }, &prepCal, srcW, srcH, varianceEps, unrollLuma)
         : buildBasicToneV3Field(fieldPixels, fieldW, fieldH,
-            fieldMatrix, exposureWb, srcW, srcH, varianceEps);
+            fieldMatrix, exposureWb, srcW, srcH, varianceEps, unrollLuma);
     state.fallbackBasicFieldW = static_cast<uint32_t>(cpuFallbackField.width);
     state.fallbackBasicFieldH = static_cast<uint32_t>(cpuFallbackField.height);
     if (cpuFallbackField.guideQuantiles.valid) {

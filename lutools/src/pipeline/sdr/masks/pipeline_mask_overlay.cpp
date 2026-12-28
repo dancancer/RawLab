@@ -67,6 +67,24 @@ ImageData Pipeline::MaskOverlaySource::region(const RoiSubRect& rect) const {
     return extractImageSubRect(decoded, rect);
 }
 
+BasicToneV3Field Pipeline::MaskOverlaySource::buildBasicToneField(
+    const RGB& expWB, const CameraCalibrationOptions& cal, bool fieldAfterCal,
+    ProcessingVersion pv, bool displayInput
+) const {
+    if (pixels == Pixels::None) return {};
+    const float eps = basicToneFieldVarianceEps(pv);
+    const bool unroll = basicToneV5UnrollsDisplayShoulder(pv, !displayInput);
+    const PreparedCameraCalibration prepCal = fieldAfterCal ? prepareCameraCalibration(cal) : PreparedCameraCalibration{};
+    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+    };
+    const RGB* ptr = (pixels == Pixels::SessionRaw) ? sessionRaw->data() : decoded.pixels.data();
+    const int w = (pixels == Pixels::SessionRaw) ? sessionRaw->width : decoded.width;
+    const int h = (pixels == Pixels::SessionRaw) ? sessionRaw->height : decoded.height;
+    return buildBasicToneV3Field(ptr, w, h, toSrgb, expWB,
+        (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal, canvasWidth, canvasHeight, eps, unroll);
+}
+
 bool Pipeline::useSessionRawForMaskOverlay(const RenderParams& local, MaskOverlaySource& source) const {
     bool usable = false;
     source.toSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);

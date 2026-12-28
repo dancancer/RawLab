@@ -24,6 +24,9 @@ struct Pipeline::MaskOverlaySource {
 
     ImageData resized(uint32_t width, uint32_t height) const;
     ImageData region(const RoiSubRect& rect) const;
+    BasicToneV3Field buildBasicToneField(
+        const RGB& expWB, const CameraCalibrationOptions& cal, bool fieldAfterCal,
+        ProcessingVersion pv, bool displayInput) const;
 };
 
 }

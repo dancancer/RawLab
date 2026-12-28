@@ -8,7 +8,9 @@
 
 #include "sony2fuji/sony2fuji.h"
 #include "base/parallel_pixels.h"
+#include "domain/color/photo_calibration.h"
 #include "domain/color/photo_gamut.h"
+#include "domain/tone/photo_basic_controls_v3.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "base/quantize_dither.h"
 #include "codecs/raster/tiff_encoder.h"
@@ -430,6 +432,48 @@ RenderStatus Pipeline::finishOutput(
         fieldCaches_->geometryHeight = nativeHeight;
     }
     return written;
+}
+
+RenderStatus Pipeline::buildFullResBasicToneFieldForRoi(
+    const RenderParams& local, ColorSpace rawColorSpace, const ImageData& fullDisplayImage,
+    const RGB& wb, float exposure, bool displayInput, int canvasW, int canvasH,
+    BasicToneV3Field& outField
+) const {
+    const float varianceEps = basicToneFieldVarianceEps(local.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
+    const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer && local.calibration.active();
+    const PreparedCameraCalibration prepCal = fieldAfterCal ? prepareCameraCalibration(local.calibration) : PreparedCameraCalibration{};
+    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+    };
+    if (local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
+        const auto toSrgb = local.hasCustomToSrgb
+            ? local.customToSrgb
+            : ColorConverter::getConversionMatrix(rawColorSpace, ColorSpace::sRGB);
+        outField = buildBasicToneV3Field(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
+            toSrgb, expWB, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            canvasW, canvasH, varianceEps, unrollLuma);
+        return RenderStatus::Ok;
+    }
+    ImageData loaded;
+    const ImageData* src = &fullDisplayImage;
+    ColorSpace srcSpace = rawColorSpace;
+    if (fullDisplayImage.pixels.empty()) {
+        bool srcLinear = false;
+        RenderStatus st = loadBufferImage(local, loaded, &srcSpace, &srcLinear);
+        if (st != RenderStatus::Ok) return st;
+        st = ensureLinear(loaded, srcSpace, &srcLinear);
+        if (st != RenderStatus::Ok) return st;
+        src = &loaded;
+    }
+    const auto toSrgb = local.hasCustomToSrgb
+        ? local.customToSrgb
+        : ColorConverter::getConversionMatrix(srcSpace, ColorSpace::sRGB);
+    outField = buildBasicToneV3Field(src->pixels.data(), src->width, src->height,
+        toSrgb, expWB, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
+        canvasW, canvasH, varianceEps, unrollLuma);
+    return RenderStatus::Ok;
 }
 
 }

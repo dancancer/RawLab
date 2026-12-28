@@ -297,6 +297,11 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
     allocateTyped(basicBaseField, bfCount, sizeof(float) * 2, true);
     allocateTyped(basicField, bfCount, sizeof(float) * 2, true);
     const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const RGB effectiveWb = unrollLuma
+        ? RGB(unitWb.r * scalarExp, unitWb.g * scalarExp, unitWb.b * scalarExp)
+        : unitWb;
+    const uint32_t unrollFlag = unrollLuma ? 1u : 0u;
     uint64_t bfKey = 0;
     if (sourceRev != 0 && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
         bfKey = 14695981039346656037ull;
@@ -306,8 +311,9 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
         bfKey = fnvHashVal(bfKey, fw);
         bfKey = fnvHashVal(bfKey, fh);
         bfKey = fnvHashVal(bfKey, toSrgb);
-        bfKey = fnvHashVal(bfKey, unitWb);
+        bfKey = fnvHashVal(bfKey, effectiveWb);
         bfKey = fnvHashVal(bfKey, varianceEps);
+        bfKey = fnvHashVal(bfKey, unrollFlag);
         bfKey = fnvHashVal(bfKey, sony2fuji::fnvHashSpotHeal(params.spotHeal));
     }
     const bool bfHit = bfKey != 0 && bfKey == basicFieldGpuKey &&
@@ -320,10 +326,11 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
     p.fieldWidth = fw;
     p.fieldHeight = fh;
     p.radius = bfRadius;
-    p.log2Exposure = std::log2(std::max(scalarExp, 1e-7f));
+    p.log2Exposure = unrollLuma ? 0.0f : std::log2(std::max(scalarExp, 1e-7f));
     for (int r = 0; r < 3; ++r)
         for (int col = 0; col < 3; ++col) p.matrixRows[r][col] = toSrgb[r][col];
-    p.wb[0] = unitWb.r; p.wb[1] = unitWb.g; p.wb[2] = unitWb.b; p.wb[3] = varianceEps;
+    p.matrixRows[0][3] = unrollLuma ? 1.0f : 0.0f;
+    p.wb[0] = effectiveWb.r; p.wb[1] = effectiveWb.g; p.wb[2] = effectiveWb.b; p.wb[3] = varianceEps;
     const uint32_t total = static_cast<uint32_t>(bfCount);
     if (!bfHit) {
         allocateTyped(basicTmpField, bfCount, sizeof(float) * 2, true);
@@ -351,13 +358,14 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : srcH;
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
     const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
     const BasicToneV3Field field = (applyCalibBeforeField && prepCal.active)
         ? buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb,
             +[](const RGB& linear, const void* ctx) -> RGB {
                 return applyCameraCalibrationPixel(
                     linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-            }, &prepCal, diagW, diagH, varianceEps)
-        : buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb, diagW, diagH, varianceEps);
+            }, &prepCal, diagW, diagH, varianceEps, unrollLuma)
+        : buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb, diagW, diagH, varianceEps, unrollLuma);
     const size_t n = field.slope.size();
     std::vector<float> packed(n * 2u);
     for (size_t i = 0; i < n; ++i) {
@@ -368,11 +376,11 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     targetParams.basicV3[3] = static_cast<uint32_t>(field.height);
     if (field.guideQuantiles.valid && usesBasicV5Controls(params.processingVersion)) {
         const auto btV5 = resolveGpuBasicToneV5GainParams(params, field.guideQuantiles);
-        targetParams.contrastV5[3] = btV5.hTaper;
+        targetParams.contrastV5[3] = 0.0f;
         targetParams.basicToneV5A[0] = btV5.sLo; targetParams.basicToneV5A[1] = btV5.sSpan;
         targetParams.basicToneV5A[2] = btV5.sCoeff; targetParams.basicToneV5A[3] = btV5.hLo;
         targetParams.basicToneV5B[0] = btV5.hSpan; targetParams.basicToneV5B[1] = btV5.hCoeff;
-        targetParams.basicToneV5B[2] = btV5.hHi; targetParams.basicToneV5B[3] = btV5.hTaperSpan;
+        targetParams.basicToneV5B[2] = 0.0f; targetParams.basicToneV5B[3] = 0.0f;
     }
     cachedBasicField.reset();
     basicFieldGpuKey = 0;

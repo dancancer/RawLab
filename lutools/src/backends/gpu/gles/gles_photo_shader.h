@@ -72,9 +72,9 @@ uniform vec4 hslHue[2];
 uniform vec4 hslSaturation[2];
 uniform vec4 hslLightness[2];
 uniform int basicV3;
-uniform vec4 contrastV5;
-uniform vec4 basicToneV5A;
-uniform vec4 basicToneV5B;
+uniform vec3 contrastV5;
+uniform vec3 basicToneV5S;
+uniform vec3 basicToneV5H;
 uniform int basicToneActive;
 uniform uvec2 basicFieldSize;
 uniform vec4 basicTone;
@@ -264,12 +264,8 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         vec3 linear = csApplyCalibration((toSrgb * inputColor) * exposureWB);
         if (basicToneActive != 0) {
             vec2 si = sampleBasicToneField(coord, coordSize);
-            linear *= contrastV5.x != 0.0
-                ? tcBasicToneV5Gain(tcLuminance(linear), si.x, si.y,
-                    basicToneV5A.x, basicToneV5A.y, basicToneV5A.z,
-                    basicToneV5A.w, basicToneV5B.x, basicToneV5B.y,
-                    basicToneV5B.z, basicToneV5B.w, contrastV5.w)
-                : tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y);
+            linear = contrastV5.x != 0.0 ? tcApplyBasicToneV5(linear, si.x, si.y, basicToneV5S.x, basicToneV5S.y, basicToneV5S.z, basicToneV5H.x, basicToneV5H.y, basicToneV5H.z, curveFlags.z != 0u)
+                : (linear * tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y));
         }
         if (evalPhase == 1) return linear;
         inputColor = linear;
@@ -593,10 +589,14 @@ float bfPixelLogLuma(uint x, uint y) {
     uint w = bfDims.x;
     uint off = (y * w + x) * 3u;
     vec3 p = vec3(srcPixels[off], srcPixels[off + 1u], srcPixels[off + 2u]);
-    if (bfFlags.z != 0u) {
+    if ((bfFlags.z & 1u) != 0u) {
         p = vec3(dot(bfRow0.xyz, p), dot(bfRow1.xyz, p), dot(bfRow2.xyz, p)) * bfWb.xyz;
     }
     float lum = p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
+    if ((bfFlags.z & 2u) != 0u) {
+        float safeY = (lum > 0.0 && lum <= 3.4e38) ? lum : 0.0;
+        return safeY <= 0.0 ? -20.81518939 : (safeY <= 1.0 ? clamp(0.666666667 * log2(max((4.420054201 * safeY * 0.994556582) / (1.0 - safeY * 0.994556582), 1e-20)), -20.81518939, 6.43830728) : (log2(safeY) + 6.43830728));
+    }
     float safe = (abs(lum) <= 3.4e38) ? max(lum, 1e-7) : 1e-7;
     return log2(safe / 0.1845);
 }

@@ -95,9 +95,9 @@ struct PhotoParams {
     uint32_t basicV5;
     float contrastV5Exponent;
     float contrastV5PivotScale;
-    float basicToneV5[9];
+    float basicToneV5[6];
 };
-static_assert(sizeof(PhotoParams) == 3624, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3612, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");
@@ -127,6 +127,7 @@ struct BasicFieldGenGpuParams {
     float wbG;
     float wbB;
     float varianceEps;
+    uint32_t unrollLuma;
 };
 
 struct GeometryGpuParams {

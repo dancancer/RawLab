@@ -37,9 +37,9 @@ cbuffer Params : register(b0) {
     uint4 band; // source row, destination row, output rows, evalPhase
     uint4 basicV3; // basicV3, basicToneActive, fieldWidth, fieldHeight
     float4 basicTone; // highlights, shadows, roiOffsetX, roiOffsetY
-    float4 contrastV5; // basicV5, exponent, pivotScale, basicToneV5HTaper
+    float4 contrastV5; // basicV5, exponent, pivotScale, unused
     float4 basicToneV5A; // sLo, sSpan, sCoeff, hLo
-    float4 basicToneV5B; // hSpan, hCoeff, hHi, hTaperSpan
+    float4 basicToneV5B; // hSpan, hCoeff, unused, unused
 };
 cbuffer DcpParamsBuffer : register(b1) {
     float4 dcpInput[3];
@@ -225,12 +225,8 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         float3 scene=csApplyCalibration(float3(dot(toSrgb[0].xyz,inputColor),dot(toSrgb[1].xyz,inputColor),dot(toSrgb[2].xyz,inputColor))*exposureStrength.xyz);
         if(basicV3.y!=0) {
             float2 si=sampleBasicToneField(coord,coordSize);
-            scene*=contrastV5.x!=0.0
-                ? tcBasicToneV5Gain(tcLuminance(scene),si.x,si.y,
-                    basicToneV5A.x,basicToneV5A.y,basicToneV5A.z,
-                    basicToneV5A.w,basicToneV5B.x,basicToneV5B.y,
-                    basicToneV5B.z,basicToneV5B.w,contrastV5.w)
-                : tcBasicToneV3Gain(tcLuminance(scene),si.x,si.y,basicTone.x,basicTone.y);
+            scene=contrastV5.x!=0.0 ? tcApplyBasicToneV5(scene,si.x,si.y,basicToneV5A.x,basicToneV5A.y,basicToneV5A.z,basicToneV5A.w,basicToneV5B.x,basicToneV5B.y,curveFlags.z!=0u)
+                : (scene*tcBasicToneV3Gain(tcLuminance(scene),si.x,si.y,basicTone.x,basicTone.y));
         }
         if (evalPhase == 1u) return scene;
         inputColor = scene;
@@ -680,7 +676,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                 float b = dot(bfMatrix[2].xyz, raw) * bfWb.z;
                 float lum = g + 0.2126 * (r - g) + 0.0722 * (b - g);
                 float safeL = (isfinite(lum) && lum > 0.0) ? lum : 0.0;
-                float logV = log2(max(safeL, 1e-7) / 0.1845);
+                float logV = bfMatrix[0].w != 0.0
+                    ? (safeL <= 0.0 ? -20.81518939 : (safeL <= 1.0 ? clamp(0.666666667 * log2(max((4.420054201 * safeL * 0.994556582) / (1.0 - safeL * 0.994556582), 1e-20)), -20.81518939, 6.43830728) : (log2(safeL) + 6.43830728)))
+                    : log2(max(safeL, 1e-7) / 0.1845);
                 sum += (wx * wy) * logV;
             }
         }

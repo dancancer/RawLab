@@ -841,10 +841,10 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
         local_.basicToneFieldBuildCounter = nullptr;
     }
 
-    const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
-    const bool cacheScaleableBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
-    const bool cacheWaveletBasicField = local_.inputType == RenderInputType::Raw && waveletActive && (!fastWavelet_ || viewportPreview_) && !geometryActive;
-    const bool cacheBasicField = cacheScaleableBasicField || cacheWaveletBasicField;
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(local_.processingVersion, !displayInput_);
+    const bool cacheScaleableBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && std::isfinite(scalarExposure) && scalarExposure > 0.0f && !unrollLuma;
+    const bool cacheBasicField = cacheScaleableBasicField ||
+        (local_.inputType == RenderInputType::Raw && !geometryActive && ((waveletActive && (!fastWavelet_ || viewportPreview_)) || (!waveletActive && unrollLuma)));
     const float basicFieldEps = basicToneFieldVarianceEps(local_.processingVersion);
     std::string fieldKey;
     if (cacheBasicField) {
@@ -855,7 +855,7 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
         fieldKey = rawCache.rawKey + ":dec:" + std::to_string(rawCache.rawDecodeCount) +
             ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
             ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_) +
-            ":btv5:" + (usesBasicV5Controls(local_.processingVersion) ? "1" : "0");
+            ":btv5:" + (usesBasicV5Controls(local_.processingVersion) ? "1" : "0") + ":unroll:" + (unrollLuma ? "1" : "0");
         for (const auto& row : fieldToSrgb) for (float v : row) appendFloatBits(v);
         if (cacheScaleableBasicField) {
             appendFloatBits(unitWB.r); appendFloatBits(unitWB.g); appendFloatBits(unitWB.b);
@@ -906,7 +906,7 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
         const BasicToneGuideQuantiles q = estimateBasicToneGuideQuantiles(
             fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
             (fieldAfterCalibration && prepCal.active) ? +applyCal : nullptr, &prepCal,
-            atmosphereSourceWidth_, atmosphereSourceHeight_);
+            atmosphereSourceWidth_, atmosphereSourceHeight_, unrollLuma);
         if (caches.basicToneFieldCache.baseKey != fieldKey) {
             caches.basicToneFieldCache.baseKey = std::move(fieldKey);
             caches.basicToneFieldCache.baseField.reset();
@@ -931,10 +931,10 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
             };
             computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
                 fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                prepCal.active ? +applyCal : nullptr, &prepCal, atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps));
+                prepCal.active ? +applyCal : nullptr, &prepCal, atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps, unrollLuma));
         } else {
             computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps));
+                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps, unrollLuma));
         }
         ++caches.basicToneFieldBuildCount;
         if (cacheBasicField) {

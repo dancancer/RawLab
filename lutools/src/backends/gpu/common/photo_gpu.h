@@ -105,8 +105,9 @@ inline BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantilesForParams(
     auto applyCal = [](const RGB& linear, const void* ctx) -> RGB {
         return applyCameraCalibrationPixel(linear, *static_cast<const PreparedCameraCalibration*>(ctx));
     };
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
     return resolveGpuBasicToneGuideQuantiles(
-        params.processingVersion, active,
+        params.processingVersion, active, unrollLuma,
         params.basicToneField.get(), params.basicToneGuideQuantiles,
         input.pixels, input.width, input.height, toSrgb,
         params.relativeWB, params.exposureEV, params.brightness,
@@ -119,9 +120,9 @@ inline BasicToneV5GainParams resolveGpuBasicToneV5GainParams(
     const RenderParams& params,
     const BasicToneGuideQuantiles& quantiles
 ) noexcept {
-    const auto stats = basicToneV5StatsFromQuantiles(quantiles, !params.displayInput);
+    const auto stats = basicToneV5StatsFromQuantiles(quantiles);
     return basicToneV5GainParams(
-        params.processingVersion, !params.displayInput,
+        params.processingVersion,
         params.basicTone.highlights, params.basicTone.shadows,
         stats.valid ? &stats : nullptr);
 }

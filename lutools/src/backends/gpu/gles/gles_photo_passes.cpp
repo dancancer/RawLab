@@ -278,6 +278,13 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
     allocateWork(1, fieldBytes);
 
     const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const RGB effectiveWb = (hasMatrix && unrollLuma)
+        ? RGB(params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.g * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure)
+        : params.basicToneGpuUnitWB;
+    const uint32_t unrollFlag = unrollLuma ? 1u : 0u;
     uint64_t key = 0u;
     if (revision != 0u && hasMatrix && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
         key = 14695981039346656037ull;
@@ -287,8 +294,9 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
         key = fnvHashVal(key, outGw);
         key = fnvHashVal(key, outGh);
         key = fnvHashVal(key, toSrgb);
-        key = fnvHashVal(key, params.basicToneGpuUnitWB);
+        key = fnvHashVal(key, effectiveWb);
         key = fnvHashVal(key, varianceEps);
+        key = fnvHashVal(key, unrollFlag);
         key = fnvHashVal(key, sony2fuji::fnvHashSpotHeal(params.spotHeal));
     }
     const bool cacheHit = hasMatrix && key != 0u && basicFieldCacheKey == key &&
@@ -296,14 +304,14 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
 
     BasicFieldUbo ubo{};
     ubo.dims[0] = srcW; ubo.dims[1] = srcH; ubo.dims[2] = outGw; ubo.dims[3] = outGh;
-    ubo.flags[0] = radius; ubo.flags[2] = hasMatrix ? 1u : 0u;
+    ubo.flags[0] = radius; ubo.flags[2] = (hasMatrix ? 1u : 0u) | (unrollLuma ? 2u : 0u);
     ubo.row0[0] = toSrgb[0][0]; ubo.row0[1] = toSrgb[0][1]; ubo.row0[2] = toSrgb[0][2]; ubo.row0[3] = varianceEps;
     ubo.row1[0] = toSrgb[1][0]; ubo.row1[1] = toSrgb[1][1]; ubo.row1[2] = toSrgb[1][2];
     ubo.row2[0] = toSrgb[2][0]; ubo.row2[1] = toSrgb[2][1]; ubo.row2[2] = toSrgb[2][2];
-    ubo.wb[0] = params.basicToneGpuUnitWB.r;
-    ubo.wb[1] = params.basicToneGpuUnitWB.g;
-    ubo.wb[2] = params.basicToneGpuUnitWB.b;
-    ubo.wb[3] = hasMatrix ? std::log2(std::max(params.basicToneGpuScalarExposure, 1e-7f)) : 0.0f;
+    ubo.wb[0] = effectiveWb.r;
+    ubo.wb[1] = effectiveWb.g;
+    ubo.wb[2] = effectiveWb.b;
+    ubo.wb[3] = (hasMatrix && !unrollLuma) ? std::log2(std::max(params.basicToneGpuScalarExposure, 1e-7f)) : 0.0f;
 
     glUseProgram(basicFieldProgram);
     const GLuint groups = static_cast<GLuint>((fieldElems + kWorkgroup - 1u) / kWorkgroup);

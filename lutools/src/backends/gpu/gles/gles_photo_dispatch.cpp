@@ -48,7 +48,8 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
         setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
             buildBasicToneV3Field(native.pixels.data(), static_cast<int>(curW), static_cast<int>(curH),
                 idMat, RGB{1.0f, 1.0f, 1.0f}, fieldDiagW, fieldDiagH,
-                basicToneFieldVarianceEps(params.processingVersion)));
+                basicToneFieldVarianceEps(params.processingVersion),
+                basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput)));
         setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
         if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
         setup.bt = !setup.fallbackBasicFieldPtr->empty();
@@ -69,9 +70,9 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
             usesBasicV5Controls(params.processingVersion)) {
             const auto cv5 = basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f);
             const auto btV5 = resolveGpuBasicToneV5GainParams(params, setup.fallbackBasicFieldPtr->guideQuantiles);
-            glUniform4f(context.uniform("contrastV5"), 1.0f, cv5.exponent, cv5.pivotScale, btV5.hTaper);
-            glUniform4f(context.uniform("basicToneV5A"), btV5.sLo, btV5.sSpan, btV5.sCoeff, btV5.hLo);
-            glUniform4f(context.uniform("basicToneV5B"), btV5.hSpan, btV5.hCoeff, btV5.hHi, btV5.hTaperSpan);
+            glUniform3f(context.uniform("contrastV5"), 1.0f, cv5.exponent, cv5.pivotScale);
+            glUniform3f(context.uniform("basicToneV5S"), btV5.sLo, btV5.sSpan, btV5.sCoeff);
+            glUniform3f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff);
         }
     };
 

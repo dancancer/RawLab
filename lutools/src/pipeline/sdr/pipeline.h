@@ -549,6 +549,10 @@ private:
         ImageData& image, ColorSpace* space, bool* isLinear);
     static RenderStatus loadBufferImageDownsampled(const RenderParams& params, uint32_t maxLongEdge,
         ImageData& image, ColorSpace* space, bool* isLinear);
+    RenderStatus buildFullResBasicToneFieldForRoi(
+        const RenderParams& local, ColorSpace rawColorSpace, const ImageData& fullDisplayImage,
+        const RGB& wb, float exposure, bool displayInput, int canvasW, int canvasH,
+        BasicToneV3Field& outField) const;
     static ImageData extractImageSubRect(const ImageData& source, const RoiSubRect& rect);
     static ImageData extractImageSubRect(const RGB* pixels, int width, int height, const RoiSubRect& rect);
     static RenderStatus writeOutputFile(const RenderParams& params, const ImageData& image);

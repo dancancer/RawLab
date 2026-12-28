@@ -80,7 +80,7 @@ struct Params {
     float roiScaleY;
     uint sceneGamutCompress;
     uint targetGamut;
-    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[9];
+    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[6];
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -377,10 +377,9 @@ kernel void matrixExposure(
                           mix(basicField[i01], basicField[i11], tx), ty);
         float intercept = mix(mix(basicField[i00 + 1u], basicField[i10 + 1u], tx),
                               mix(basicField[i01 + 1u], basicField[i11 + 1u], tx), ty);
-        float gain = params.basicV5 != 0u
-            ? tcBasicToneV5Gain(tcLuminance(result), slope, intercept, params.basicToneV5[0], params.basicToneV5[1], params.basicToneV5[2], params.basicToneV5[3], params.basicToneV5[4], params.basicToneV5[5], params.basicToneV5[6], params.basicToneV5[7], params.basicToneV5[8])
-            : tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows);
-        result *= gain;
+        result = params.basicV5 != 0u
+            ? tcApplyBasicToneV5(result, slope, intercept, params.basicToneV5[0], params.basicToneV5[1], params.basicToneV5[2], params.basicToneV5[3], params.basicToneV5[4], params.basicToneV5[5], params.displayInput != 0u)
+            : (result * tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows));
     }
     destination[gid] = packed_float3(result);
 }
@@ -639,7 +638,7 @@ struct BasicFieldGenParams {
     float matrix[9];
     float wbR;
     float wbG;
-    float wbB; float varianceEps;
+    float wbB; float varianceEps; uint unrollLuma;
 };
 
 kernel void basicFieldGuide(
@@ -673,9 +672,7 @@ kernel void basicFieldGuide(
             float g = (p.matrix[3] * raw.x + p.matrix[4] * raw.y + p.matrix[5] * raw.z) * p.wbG;
             float b = (p.matrix[6] * raw.x + p.matrix[7] * raw.y + p.matrix[8] * raw.z) * p.wbB;
             float lum = g + 0.2126f * (r - g) + 0.0722f * (b - g);
-            float safeL = (isfinite(lum) && lum > 0.0f) ? lum : 0.0f;
-            float logV = log2(max(safeL, 1e-7f) / 0.1845f);
-            sum += (wx * wy) * logV;
+            sum += (wx * wy) * tcBasicToneV5LogLuma(lum, p.unrollLuma != 0u);
         }
     }
     float val = sum * invArea;

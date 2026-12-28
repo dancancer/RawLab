@@ -59,73 +59,138 @@ std::vector<float> boxMean(const std::vector<float>& input, int width, int heigh
     return output;
 }
 
+void partitionAtSortedIndices(
+    std::vector<float>& values, size_t vBegin, size_t vEnd,
+    const size_t* targets, size_t tBegin, size_t tEnd
+) noexcept {
+    if (tBegin >= tEnd || vBegin >= vEnd) return;
+    const size_t tMid = tBegin + (tEnd - tBegin) / 2;
+    const size_t idx = targets[tMid];
+    std::nth_element(
+        values.begin() + static_cast<ptrdiff_t>(vBegin),
+        values.begin() + static_cast<ptrdiff_t>(idx),
+        values.begin() + static_cast<ptrdiff_t>(vEnd));
+    partitionAtSortedIndices(values, vBegin, idx, targets, tBegin, tMid);
+    partitionAtSortedIndices(values, idx + 1, vEnd, targets, tMid + 1, tEnd);
+}
+
 BasicToneGuideQuantiles computeGuideQuantilesInPlace(std::vector<float>& values) noexcept {
     BasicToneGuideQuantiles q{};
     const size_t n = values.size();
     if (n == 0) return q;
-    auto pick = [&](double pct, size_t limit, float& outLo, float& outHi, float& outFrac) -> size_t {
+    static constexpr double kHPcts[5] = {0.04, 0.07, 0.10, 0.13, 0.16};
+    static constexpr double kSPcts[5] = {0.44, 0.47, 0.50, 0.53, 0.56};
+    size_t targets[20];
+    size_t tCount = 0;
+    auto pushIdx = [&](size_t idx) {
+        if (tCount == 0 || targets[tCount - 1] != idx) targets[tCount++] = idx;
+    };
+    auto collect = [&](const double pcts[5]) {
+        for (int i = 0; i < 5; ++i) {
+            const double pos = pcts[i] * static_cast<double>(n - 1);
+            const size_t lo = static_cast<size_t>(std::floor(pos));
+            const size_t hi = std::min(n - 1, lo + 1);
+            pushIdx(lo);
+            pushIdx(hi);
+        }
+    };
+    collect(kHPcts);
+    collect(kSPcts);
+    std::sort(targets, targets + tCount);
+    tCount = static_cast<size_t>(std::unique(targets, targets + tCount) - targets);
+    partitionAtSortedIndices(values, 0, n, targets, 0, tCount);
+    auto interp = [&](double pct) -> float {
         const double pos = pct * static_cast<double>(n - 1);
         const size_t lo = static_cast<size_t>(std::floor(pos));
         const size_t hi = std::min(n - 1, lo + 1);
-        outFrac = static_cast<float>(pos - static_cast<double>(lo));
-        std::nth_element(values.begin(), values.begin() + static_cast<ptrdiff_t>(lo),
-            values.begin() + static_cast<ptrdiff_t>(limit));
-        outLo = values[lo];
-        if (hi == lo) {
-            outHi = outLo;
-        } else {
-            outHi = *std::min_element(values.begin() + static_cast<ptrdiff_t>(lo + 1),
-                values.begin() + static_cast<ptrdiff_t>(limit));
-        }
-        return lo;
+        const float frac = static_cast<float>(pos - static_cast<double>(lo));
+        return values[lo] + (values[hi] - values[lo]) * frac;
     };
-    const size_t lo50 = pick(0.50, n, q.g50Lo, q.g50Hi, q.g50Frac);
-    const size_t hi10 = std::min(n - 1, static_cast<size_t>(std::ceil(0.10 * static_cast<double>(n - 1))));
-    const size_t limit10 = (hi10 <= lo50 && lo50 + 1 < n) ? (lo50 + 1) : n;
-    pick(0.10, limit10, q.g10Lo, q.g10Hi, q.g10Frac);
+    for (int i = 0; i < 5; ++i) {
+        q.hGuides[i] = interp(kHPcts[i]);
+        q.sGuides[i] = interp(kSPcts[i]);
+    }
     q.valid = true;
     return q;
 }
 
+struct GuideXSpan {
+    int ix0 = 0;
+    int ix1 = 0;
+    double wxLeft = 0.0;
+    double wxRight = 0.0;
+};
+
 template <typename LumFn>
-float sampleGuideCellLogLuma(
-    const RGB* pixels, int imgW, int imgH, LumFn&& pixelLuminance,
-    int gx, int gy, double sx, double sy, double invArea
-) noexcept {
-    const double left = gx * sx, right = (gx + 1) * sx, top = gy * sy, bottom = (gy + 1) * sy;
-    const int iy0 = int(top), iy1 = std::min(imgH, int(std::ceil(bottom)));
-    const int ix0 = int(left), ix1 = std::min(imgW, int(std::ceil(right)));
-    double sum = 0;
-    for (int iy = iy0; iy < iy1; ++iy) {
-        const double wy = std::min(bottom, double(iy + 1)) - std::max(top, double(iy));
-        const RGB* row = pixels + size_t(iy) * imgW;
-        if (ix1 - ix0 >= 3) {
-            const double wxLeft = std::min(right, double(ix0 + 1)) - std::max(left, double(ix0));
-            const float lLeft = pixelLuminance(row[ix0]);
-            sum += (wxLeft * wy) * std::log2(std::max(std::isfinite(lLeft) ? lLeft : 0.f, 1e-7f) / .1845f);
-            double mid = 0;
-            for (int ix = ix0 + 1; ix < ix1 - 1; ++ix) {
-                const float light = pixelLuminance(row[ix]);
-                mid += std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+std::vector<float> buildBasicToneGuideGrid(
+    const RGB* pixels, int imgW, int imgH, int width, int height,
+    bool unrollLuma, LumFn&& pixelLuminance
+) {
+    const double sx = double(imgW) / width, sy = double(imgH) / height;
+    const double invArea = 1.0 / (sx * sy);
+    std::vector<GuideXSpan> xSpans(static_cast<size_t>(width));
+    for (int gx = 0; gx < width; ++gx) {
+        const double left = gx * sx, right = (gx + 1) * sx;
+        const int ix0 = int(left), ix1 = std::min(imgW, int(std::ceil(right)));
+        GuideXSpan sp;
+        sp.ix0 = ix0;
+        sp.ix1 = ix1;
+        sp.wxLeft = std::min(right, double(ix0 + 1)) - std::max(left, double(ix0));
+        if (ix1 - ix0 >= 2) {
+            sp.wxRight = std::min(right, double(ix1)) - std::max(left, double(ix1 - 1));
+        }
+        xSpans[static_cast<size_t>(gx)] = sp;
+    }
+    std::vector<float> guide(static_cast<size_t>(width) * static_cast<size_t>(height));
+    const int workPerRow = std::max(1, imgW * std::max(1, static_cast<int>(std::ceil(sy))));
+    parallelRowRanges(height, workPerRow, [&](int gyFirst, int gyLast) {
+        const int stripH = gyLast - gyFirst;
+        std::vector<double> accum(static_cast<size_t>(stripH) * static_cast<size_t>(width), 0.0);
+        std::vector<float> rowLog(static_cast<size_t>(imgW));
+        const int iyStart = int(gyFirst * sy);
+        const int iyEnd = std::min(imgH, int(std::ceil(gyLast * sy)));
+        int gyCursor = gyFirst;
+        for (int iy = iyStart; iy < iyEnd; ++iy) {
+            while (gyCursor < gyLast && (gyCursor + 1) * sy <= double(iy)) ++gyCursor;
+            if (gyCursor >= gyLast) break;
+            const RGB* srcRow = pixels + static_cast<size_t>(iy) * static_cast<size_t>(imgW);
+            for (int ix = 0; ix < imgW; ++ix) {
+                rowLog[static_cast<size_t>(ix)] = basicToneV5LogLuma(pixelLuminance(srcRow[ix]), unrollLuma);
             }
-            sum += wy * mid;
-            const double wxRight = std::min(right, double(ix1)) - std::max(left, double(ix1 - 1));
-            const float lRight = pixelLuminance(row[ix1 - 1]);
-            sum += (wxRight * wy) * std::log2(std::max(std::isfinite(lRight) ? lRight : 0.f, 1e-7f) / .1845f);
-        } else {
-            for (int ix = ix0; ix < ix1; ++ix) {
-                const double weight = (std::min(right, double(ix + 1)) - std::max(left, double(ix))) * wy;
-                const float light = pixelLuminance(row[ix]);
-                sum += weight * std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+            const int gy0 = gyCursor;
+            const double wy0 = std::min((gy0 + 1) * sy, double(iy + 1)) - std::max(gy0 * sy, double(iy));
+            double* dst0 = accum.data() + static_cast<size_t>(gy0 - gyFirst) * static_cast<size_t>(width);
+            const bool hasSecond = (gy0 + 1 < gyLast) && ((gy0 + 1) * sy < double(iy + 1));
+            const double wy1 = hasSecond
+                ? (std::min((gy0 + 2) * sy, double(iy + 1)) - std::max((gy0 + 1) * sy, double(iy)))
+                : 0.0;
+            double* dst1 = hasSecond ? (dst0 + width) : nullptr;
+            for (int gx = 0; gx < width; ++gx) {
+                const auto& sp = xSpans[static_cast<size_t>(gx)];
+                double cellX = sp.wxLeft * rowLog[static_cast<size_t>(sp.ix0)];
+                if (sp.ix1 - sp.ix0 >= 3) {
+                    double mid = 0.0;
+                    for (int ix = sp.ix0 + 1; ix < sp.ix1 - 1; ++ix) mid += rowLog[static_cast<size_t>(ix)];
+                    cellX += mid + sp.wxRight * rowLog[static_cast<size_t>(sp.ix1 - 1)];
+                } else if (sp.ix1 - sp.ix0 == 2) {
+                    cellX += sp.wxRight * rowLog[static_cast<size_t>(sp.ix0 + 1)];
+                }
+                dst0[gx] += wy0 * cellX;
+                if (dst1) dst1[gx] += wy1 * cellX;
             }
         }
-    }
-    return static_cast<float>(sum * invArea);
+        for (int gy = gyFirst; gy < gyLast; ++gy) {
+            const double* srcAcc = accum.data() + static_cast<size_t>(gy - gyFirst) * static_cast<size_t>(width);
+            float* outRow = guide.data() + static_cast<size_t>(gy) * static_cast<size_t>(width);
+            for (int gx = 0; gx < width; ++gx) outRow[gx] = static_cast<float>(srcAcc[gx] * invArea);
+        }
+    });
+    return guide;
 }
 
 template <typename LumFn>
 BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH, LumFn&& pixelLuminance,
-    int sourceWidth, int sourceHeight, float varianceEps) {
+    int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
     BasicToneV3Field field;
     if (!pixels || imgW <= 0 || imgH <= 0) {
         return field;
@@ -137,15 +202,8 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH
     const double scale = std::min(1., 768. / std::max(sourceWidth, sourceHeight));
     const int width = std::max(1, std::min(imgW, int(std::lround(sourceWidth * scale))));
     const int height = std::max(1, std::min(imgH, int(std::lround(sourceHeight * scale))));
-    const double sx = double(imgW) / width, sy = double(imgH) / height;
-    const double invArea = 1.0 / (sx * sy);
-    std::vector<float> guide(size_t(width) * height);
-    parallelPixelRanges(guide.size(), [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            const int x = int(i % width), y = int(i / width);
-            guide[i] = sampleGuideCellLogLuma(pixels, imgW, imgH, pixelLuminance, x, y, sx, sy, invArea);
-        }
-    });
+    std::vector<float> guide = buildBasicToneGuideGrid(
+        pixels, imgW, imgH, width, height, unrollLuma, std::forward<LumFn>(pixelLuminance));
 
     const int radius = std::max(1, int(std::lround(std::max(width, height) * .025)));
     const auto mean = boxMean(guide, width, height, radius);
@@ -171,47 +229,43 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH
 
 BasicToneV5GainParams basicToneV5GainParams(
     ProcessingVersion version,
-    bool rawDisplay,
     float highlights,
     float shadows,
     const BasicToneV5AdaptiveStats* stats
 ) noexcept {
     BasicToneV5GainParams out{};
     if (!usesBasicV5Controls(version)) return out;
-    struct CurveConstants {
-        float sLo, sSpan, sGainPos, sGainNeg, sShift, sScale, sRef;
-        float hLo, hSpan, hGainPos, hGainNeg, hHi, hTaperNeg, hTaperPos, hTaperSpan, hShift, hScale, hRef;
-    };
-    // Single source of BasicV5 shadows/highlights constants (fitted from Lightroom Classic
-    // measurements on ordinary images vs RAW neutralDisplay). All GPU backends consume the
-    // precomputed BasicToneV5GainParams struct rather than duplicating constants in shaders.
-    static constexpr CurveConstants kRaster{
-        -7.34f,  9.114f, 2.673f, 2.905f, 0.666f,  0.0f,    0.03f,
-        -4.382f, 15.716f, 1.117f, 1.33f,  2.266f, 0.737f, 0.796f, 2.701f, 0.871f, -0.308f, -2.87f
-    };
-    static constexpr CurveConstants kRaw{
-        -4.959f,  6.708f, 1.935f, 1.952f, 0.781f,  0.034f,  0.28f,
-        -2.607f, 13.107f, 3.291f, 3.188f, 0.456f, 0.004f, 0.011f, 1.879f, 0.479f, -0.073f, -4.12f
-    };
-    const CurveConstants& c = rawDisplay ? kRaw : kRaster;
+    // Single source of BasicV5 shadows/highlights constants shared across ordinary images
+    // (after ProPhoto shoulder unroll) and RAW (before neutralDisplay). All GPU backends
+    // consume this precomputed struct rather than duplicating constants in shaders.
+    constexpr float kSLo = -5.394f;
+    constexpr float kSSpan = 7.078f;
+    constexpr float kSGainPos = 2.076f;
+    constexpr float kSGainNeg = 2.004f;
+    constexpr float kSShift = 0.847f;
+    constexpr float kSRef = 0.1f;
+    constexpr float kHLo = -2.215f;
+    constexpr float kHSpan = 13.419f;
+    constexpr float kHGainPos = 3.578f;
+    constexpr float kHGainNeg = 3.529f;
+    constexpr float kHShift = 0.564f;
+    constexpr float kHRef = -3.39f;
+
     const float s = std::isfinite(shadows) ? std::clamp(shadows, -1.0f, 1.0f) : 0.0f;
     const float h = std::isfinite(highlights) ? std::clamp(highlights, -1.0f, 1.0f) : 0.0f;
     float dS = 0.0f;
     float dH = 0.0f;
     if (stats && stats->valid && std::isfinite(stats->mS) && std::isfinite(stats->mH)) {
-        dS = std::clamp(stats->mS, -4.0f, 1.0f) - c.sRef;
-        dH = std::clamp(stats->mH, -6.0f, 0.0f) - c.hRef;
+        dS = std::clamp(stats->mS, -4.0f, 1.0f) - kSRef;
+        dH = std::clamp(stats->mH, -6.0f, 0.0f) - kHRef;
     }
     out.active = true;
-    out.sLo = c.sLo + c.sShift * dS;
-    out.sSpan = c.sSpan;
-    out.sCoeff = s * (s > 0.0f ? c.sGainPos : c.sGainNeg) * std::exp2(c.sScale * dS);
-    out.hLo = c.hLo + c.hShift * dH;
-    out.hSpan = c.hSpan;
-    out.hCoeff = h * (h > 0.0f ? c.hGainPos : c.hGainNeg) * std::exp2(c.hScale * dH);
-    out.hHi = c.hHi + c.hShift * dH;
-    out.hTaperSpan = c.hTaperSpan;
-    out.hTaper = h > 0.0f ? c.hTaperPos : c.hTaperNeg;
+    out.sLo = kSLo + kSShift * dS;
+    out.sSpan = kSSpan;
+    out.sCoeff = s * (s > 0.0f ? kSGainPos : kSGainNeg);
+    out.hLo = kHLo + kHShift * dH;
+    out.hSpan = kHSpan;
+    out.hCoeff = h * (h > 0.0f ? kHGainPos : kHGainNeg);
     return out;
 }
 
@@ -219,7 +273,7 @@ BasicToneGuideQuantiles estimateBasicToneGuideQuantiles(
     const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
-    int sourceWidth, int sourceHeight
+    int sourceWidth, int sourceHeight, bool unrollLuma
 ) {
     if (!pixels || imgWidth <= 0 || imgHeight <= 0) return {};
     if (sourceWidth <= 0 || sourceHeight <= 0) {
@@ -229,35 +283,37 @@ BasicToneGuideQuantiles estimateBasicToneGuideQuantiles(
     const double scale = std::min(1., 768. / std::max(sourceWidth, sourceHeight));
     const int gw = std::max(1, std::min(imgWidth, int(std::lround(sourceWidth * scale))));
     const int gh = std::max(1, std::min(imgHeight, int(std::lround(sourceHeight * scale))));
-    const double sx = double(imgWidth) / gw, sy = double(imgHeight) / gh;
-    const double invArea = 1.0 / (sx * sy);
-    const int subStep = std::max(gw, gh) > 256 ? 3 : 1;
-    const int sw = subStep == 1 ? gw : std::max(1, (gw + subStep - 1) / subStep);
-    const int sh = subStep == 1 ? gh : std::max(1, (gh + subStep - 1) / subStep);
-    std::vector<float> samples(size_t(sw) * sh);
-    auto pixelLuma = [&](const RGB& raw) noexcept -> float {
-        const RGB linear(
-            (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r,
-            (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g,
-            (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b);
-        return luminance(postTransform ? postTransform(linear, postTransformCtx) : linear);
-    };
-    const int workPerRow = sw * std::max(1, static_cast<int>(std::ceil(sx * sy)));
-    parallelRowRanges(sh, workPerRow, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            const int gy = subStep == 1 ? y : std::min(gh - 1, ((2 * y + 1) * gh) / (2 * sh));
-            float* outRow = samples.data() + static_cast<size_t>(y) * static_cast<size_t>(sw);
-            for (int x = 0; x < sw; ++x) {
-                const int gx = subStep == 1 ? x : std::min(gw - 1, ((2 * x + 1) * gw) / (2 * sw));
-                outRow[x] = sampleGuideCellLogLuma(pixels, imgWidth, imgHeight, pixelLuma, gx, gy, sx, sy, invArea);
-            }
-        }
-    });
-    return computeGuideQuantilesInPlace(samples);
+    std::vector<float> guide;
+    if (!postTransform) {
+        const float lr = static_cast<float>(
+            0.2126 * double(toSrgb[0][0]) * double(exposureWB.r) +
+            0.7152 * double(toSrgb[1][0]) * double(exposureWB.g) +
+            0.0722 * double(toSrgb[2][0]) * double(exposureWB.b));
+        const float lg = static_cast<float>(
+            0.2126 * double(toSrgb[0][1]) * double(exposureWB.r) +
+            0.7152 * double(toSrgb[1][1]) * double(exposureWB.g) +
+            0.0722 * double(toSrgb[2][1]) * double(exposureWB.b));
+        const float lb = static_cast<float>(
+            0.2126 * double(toSrgb[0][2]) * double(exposureWB.r) +
+            0.7152 * double(toSrgb[1][2]) * double(exposureWB.g) +
+            0.0722 * double(toSrgb[2][2]) * double(exposureWB.b));
+        guide = buildBasicToneGuideGrid(pixels, imgWidth, imgHeight, gw, gh, unrollLuma,
+            [=](const RGB& raw) noexcept -> float { return lr * raw.r + lg * raw.g + lb * raw.b; });
+    } else {
+        guide = buildBasicToneGuideGrid(pixels, imgWidth, imgHeight, gw, gh, unrollLuma,
+            [&](const RGB& raw) noexcept -> float {
+                const RGB linear(
+                    (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r,
+                    (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g,
+                    (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b);
+                return luminance(postTransform(linear, postTransformCtx));
+            });
+    }
+    return computeGuideQuantilesInPlace(guide);
 }
 
 BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantiles(
-    ProcessingVersion version, bool active,
+    ProcessingVersion version, bool active, bool unrollLuma,
     const BasicToneV3Field* cpuField,
     const BasicToneGuideQuantiles& precomputedQuantiles,
     const RGB* pixels, int imgWidth, int imgHeight,
@@ -280,7 +336,7 @@ BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantiles(
     const float wbScale = (relativeWB.g > 0.0f && std::isfinite(relativeWB.g)) ? relativeWB.g : 1.0f;
     const RGB unitWB(relativeWB.r / wbScale, relativeWB.g / wbScale, relativeWB.b / wbScale);
     const float scalarExp = expScale * wbScale;
-    const bool scaleable = !postTransform && std::isfinite(scalarExp) && scalarExp > 0.0f;
+    const bool scaleable = !postTransform && !unrollLuma && std::isfinite(scalarExp) && scalarExp > 0.0f;
     const RGB buildWB = scaleable ? unitWB : RGB(expScale * relativeWB.r, expScale * relativeWB.g, expScale * relativeWB.b);
     const float log2Exp = scaleable ? std::log2(std::max(scalarExp, 1e-7f)) : 0.0f;
 
@@ -290,6 +346,7 @@ BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantiles(
             const auto* p = static_cast<const uint8_t*>(data);
             for (size_t i = 0; i < bytes; ++i) { key ^= p[i]; key *= 1099511628211ull; }
         };
+        const uint8_t unrollByte = unrollLuma ? 1u : 0u;
         key = 14695981039346656037ull;
         mix(&sourceRev, sizeof(sourceRev));
         mix(&imgWidth, sizeof(imgWidth));
@@ -299,12 +356,14 @@ BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantiles(
         mix(&toSrgb, sizeof(toSrgb));
         mix(&buildWB, sizeof(buildWB));
         mix(&postTransformKey, sizeof(postTransformKey));
+        mix(&unrollByte, sizeof(unrollByte));
         if (*cacheKey == key && cacheQuantiles->valid) {
             return scaleable ? cacheQuantiles->shifted(log2Exp) : *cacheQuantiles;
         }
     }
     const BasicToneGuideQuantiles baseQ = estimateBasicToneGuideQuantiles(
-        pixels, imgWidth, imgHeight, toSrgb, buildWB, postTransform, postTransformCtx, sourceWidth, sourceHeight);
+        pixels, imgWidth, imgHeight, toSrgb, buildWB, postTransform, postTransformCtx,
+        sourceWidth, sourceHeight, unrollLuma);
     if (key != 0 && cacheKey && cacheQuantiles) {
         *cacheKey = key;
         *cacheQuantiles = baseQ;
@@ -313,30 +372,39 @@ BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantiles(
 }
 
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
-    int sourceWidth, int sourceHeight, float varianceEps) {
+    int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
     return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [](const RGB& pixel) {
         return luminance(pixel);
-    }, sourceWidth, sourceHeight, varianceEps);
+    }, sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
-    int sourceWidth, int sourceHeight, float varianceEps) {
-    return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [&](const RGB& raw) {
-        const float r = (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r;
-        const float g = (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g;
-        const float b = (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b;
-        return g + .2126f * (r - g) + .0722f * (b - g);
-    }, sourceWidth, sourceHeight, varianceEps);
+    int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
+    const float lr = static_cast<float>(
+        0.2126 * double(toSrgb[0][0]) * double(exposureWB.r) +
+        0.7152 * double(toSrgb[1][0]) * double(exposureWB.g) +
+        0.0722 * double(toSrgb[2][0]) * double(exposureWB.b));
+    const float lg = static_cast<float>(
+        0.2126 * double(toSrgb[0][1]) * double(exposureWB.r) +
+        0.7152 * double(toSrgb[1][1]) * double(exposureWB.g) +
+        0.0722 * double(toSrgb[2][1]) * double(exposureWB.b));
+    const float lb = static_cast<float>(
+        0.2126 * double(toSrgb[0][2]) * double(exposureWB.r) +
+        0.7152 * double(toSrgb[1][2]) * double(exposureWB.g) +
+        0.0722 * double(toSrgb[2][2]) * double(exposureWB.b));
+    return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [=](const RGB& raw) noexcept {
+        return lr * raw.r + lg * raw.g + lb * raw.b;
+    }, sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
-    int sourceWidth, int sourceHeight, float varianceEps) {
+    int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
     if (!postTransform) {
         return buildBasicToneV3Field(pixels, imgWidth, imgHeight, toSrgb, exposureWB,
-            sourceWidth, sourceHeight, varianceEps);
+            sourceWidth, sourceHeight, varianceEps, unrollLuma);
     }
     return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [&](const RGB& raw) {
         const RGB linear(
@@ -344,39 +412,40 @@ BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgH
             (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g,
             (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b);
         return luminance(postTransform(linear, postTransformCtx));
-    }, sourceWidth, sourceHeight, varianceEps);
+    }, sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
-BasicToneV3Field buildBasicToneV3Field(const ImageData& image, int sourceWidth, int sourceHeight, float varianceEps) {
+BasicToneV3Field buildBasicToneV3Field(const ImageData& image, int sourceWidth, int sourceHeight,
+    float varianceEps, bool unrollLuma) {
     if (image.width <= 0 || image.height <= 0 ||
         image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
         return {};
     }
     return buildBasicToneV3Field(image.pixels.data(), image.width, image.height,
-        sourceWidth, sourceHeight, varianceEps);
+        sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
-    int sourceWidth, int sourceHeight, float varianceEps) {
+    int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
     if (image.width <= 0 || image.height <= 0 ||
         image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
         return {};
     }
     return buildBasicToneV3Field(image.pixels.data(), image.width, image.height,
-        toSrgb, exposureWB, sourceWidth, sourceHeight, varianceEps);
+        toSrgb, exposureWB, sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
-    int sourceWidth, int sourceHeight, float varianceEps) {
+    int sourceWidth, int sourceHeight, float varianceEps, bool unrollLuma) {
     if (image.width <= 0 || image.height <= 0 ||
         image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
         return {};
     }
     return buildBasicToneV3Field(image.pixels.data(), image.width, image.height,
-        toSrgb, exposureWB, postTransform, postTransformCtx, sourceWidth, sourceHeight, varianceEps);
+        toSrgb, exposureWB, postTransform, postTransformCtx, sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
@@ -401,7 +470,8 @@ void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
 void applyBasicToneV3(ImageData& image, const BasicToneV3& options, int sourceWidth, int sourceHeight,
     ProcessingVersion version, bool rawDisplay) {
     if (!options.active() || image.width <= 0 || image.height <= 0) return;
-    const auto field = buildBasicToneV3Field(image, sourceWidth, sourceHeight, basicToneFieldVarianceEps(version));
+    const auto field = buildBasicToneV3Field(image, sourceWidth, sourceHeight,
+        basicToneFieldVarianceEps(version), basicToneV5UnrollsDisplayShoulder(version, rawDisplay));
     applyBasicToneV3WithField(image, options, field, {}, version, rawDisplay);
 }
 

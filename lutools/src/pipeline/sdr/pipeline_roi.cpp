@@ -362,7 +362,12 @@ RenderStatus Pipeline::processPreviewRoi(
     };
 
     if (needGuides) {
-        const bool otherGuidesNeeded = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
+        const bool exactV5BasicField = basicToneActive && usesBasicV5Controls(local.processingVersion) && !spotHealActive;
+        if (exactV5BasicField) {
+            status = buildFullResBasicToneFieldForRoi(local, rawColorSpace, fullDisplayImage, wb, exposure, displayInput, canvasW, canvasH, *basicField);
+            if (status != RenderStatus::Ok) return status;
+        }
+        const bool otherGuidesNeeded = (basicToneActive && !exactV5BasicField) || state_->atmosphere.dehaze != 0.0f ||
             state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() || spotHealHasAuto;
         bool localMaskGuideHit = false;
         if (localMasksNeedGuide && !otherGuidesNeeded) {
@@ -380,7 +385,7 @@ RenderStatus Pipeline::processPreviewRoi(
                 localMaskGuideHit = true;
             }
         }
-        if (!localMaskGuideHit) {
+        if (!localMaskGuideHit && (otherGuidesNeeded || localMasksNeedGuide)) {
             ImageData guideImage;
             if (local.inputType == RenderInputType::Raw) {
                 uint32_t baselineBits = 0;
@@ -421,8 +426,8 @@ RenderStatus Pipeline::processPreviewRoi(
             RenderParams guideParams = local;
             CpuStagePass guidePass = roiPass;
             guidePass.kind = CpuStagePass::Kind::RoiGuide;
-            guidePass.basicField = nullptr;
-            guidePass.basicFieldOut = basicField.get();
+            guidePass.basicField = exactV5BasicField ? basicField.get() : nullptr;
+            guidePass.basicFieldOut = exactV5BasicField ? nullptr : basicField.get();
             guidePass.resolvedSpotHealOut = spotHealActive ? resolvedSpotHeal.get() : nullptr;
             guidePass.localMaskAnchorsOut = localMasksNeedGuide ? localMaskAnchors.get() : nullptr;
             const int guideW = guideImage.width;

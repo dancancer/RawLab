@@ -337,6 +337,12 @@ bool runGpuBuildBasicField(
             "Failed to allocate Metal GPU BasicToneV3 buffers");
     }
     const float varianceEps = basicToneFieldVarianceEps(state.renderParams.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(
+        state.renderParams.processingVersion, !state.renderParams.displayInput);
+    const RGB effectiveWb = unrollLuma
+        ? RGB(unitWbArg.r * scalarExpArg, unitWbArg.g * scalarExpArg, unitWbArg.b * scalarExpArg)
+        : unitWbArg;
+    const uint32_t unrollFlag = unrollLuma ? 1u : 0u;
     uint64_t bfKey = 0;
     if (allowCache && session && state.sourceFingerprint != 0 && !state.spotHealActive &&
         !state.renderParams.basicToneGpuAfterCalibration) {
@@ -347,8 +353,9 @@ bool runGpuBuildBasicField(
         bfKey = fnvHashVal(bfKey, fieldW);
         bfKey = fnvHashVal(bfKey, fieldH);
         bfKey = fnvHashVal(bfKey, mat);
-        bfKey = fnvHashVal(bfKey, unitWbArg);
+        bfKey = fnvHashVal(bfKey, effectiveWb);
         bfKey = fnvHashVal(bfKey, varianceEps);
+        bfKey = fnvHashVal(bfKey, unrollFlag);
         bfKey = fnvHashVal(bfKey, fnvHashSpotHeal(state.renderParams.spotHeal));
     }
     const bool bfCacheHit = allowCache && session && bfKey != 0 &&
@@ -362,14 +369,15 @@ bool runGpuBuildBasicField(
     bfp.fieldWidth = fieldW;
     bfp.fieldHeight = fieldH;
     bfp.radius = bfRadius;
-    bfp.log2Exposure = std::log2(std::max(scalarExpArg, 1e-7f));
+    bfp.log2Exposure = unrollLuma ? 0.0f : std::log2(std::max(scalarExpArg, 1e-7f));
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) bfp.matrix[r * 3 + c] = mat[r][c];
     }
-    bfp.wbR = unitWbArg.r;
-    bfp.wbG = unitWbArg.g;
-    bfp.wbB = unitWbArg.b;
+    bfp.wbR = effectiveWb.r;
+    bfp.wbG = effectiveWb.g;
+    bfp.wbB = effectiveWb.b;
     bfp.varianceEps = varianceEps;
+    bfp.unrollLuma = unrollFlag;
     if (!bfCacheHit) {
         id<MTLBuffer> tmpBuf = session
             ? acquireMetalBuffer(context.device, session->basicTmpBuf, bfBytes, state.budget)

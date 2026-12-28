@@ -393,7 +393,8 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
         linear[i] = RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
     }
     const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height,
-        0, 0, basicToneFieldVarianceEps(input.processingVersion));
+        0, 0, basicToneFieldVarianceEps(input.processingVersion),
+        basicToneV5UnrollsDisplayShoulder(input.processingVersion, !input.displayReferred));
     std::vector<RGB> encoded(count);
     const auto render = [&](float highlights, float shadows) {
         const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows},
