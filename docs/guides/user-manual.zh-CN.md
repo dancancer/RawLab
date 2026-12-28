@@ -2,7 +2,7 @@
 
 [简体中文](user-manual.zh-CN.md) | [English](user-manual.md) | [在线交互式手册（GitHub Pages）](https://dancancer.github.io/RawLab/zh/) | [官方网站](https://raw-lab.io/zh/)
 
-> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
+> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端，以及 Linux 测试版：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
 
 ---
 

@@ -128,4 +128,4 @@ xcrun devicectl device process launch --device "$DEVICE_ID" "$BUNDLE_ID"
 | Xcode 不支持手机系统 | 更新 Xcode 与设备支持组件，勿降低最低 iOS 版本 |
 | 想用 TestFlight | 当前非 TestFlight 构建，需维护者另行分发 |
 
-核对日期：2026-10-13。RawLab 的开发版只在 iPhone 14 Pro Max 上实际运行过，iPad 和其他 iPhone 没有测过。发布的 IPA 重新签名后安装，以及长时间使用时的发热，都还没有验证（见[发布版限制](../releases/v0.19/v0.19.0.md)）。
+安装步骤核对日期：2026-10-13。截至 0.19.0，RawLab 的开发版只在 iPhone 14 Pro Max 上实际运行过，iPad 和其他 iPhone 没有测过。发布的 IPA 重新签名后安装，以及长时间使用时的发热，都还没有验证（见[发布版限制](../releases/v0.19/v0.19.0.md)）。
