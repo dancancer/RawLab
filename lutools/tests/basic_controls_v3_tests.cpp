@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
+#include <random>
 #include <stdexcept>
 
 using namespace sony2fuji;
@@ -629,6 +631,166 @@ static void endpointsAndVibrance() {
     }
 }
 
+static void legacyBasicFieldBitExactV3V4() {
+    // Independent copy of the de75e712b CPU field algorithm: per-pixel matrix + exposureWB
+    // followed by g + 0.2126f*(r - g) + 0.0722f*(b - g) and per-cell log-luma accumulation.
+    auto legacyBoxMean = [](const std::vector<float>& input, int width, int height, int radius) {
+        std::vector<float> horizontal(input.size()), output(input.size());
+        for (int y = 0; y < height; ++y) {
+            double sum = 0;
+            int left = 0, right = -1;
+            const size_t rowBase = size_t(y) * width;
+            for (int x = 0; x < width; ++x) {
+                const int first = std::max(0, x - radius), last = std::min(width - 1, x + radius);
+                while (right < last) sum += input[rowBase + ++right];
+                while (left < first) sum -= input[rowBase + left++];
+                horizontal[rowBase + x] = static_cast<float>(sum / (last - first + 1));
+            }
+        }
+        for (int x = 0; x < width; ++x) {
+            double sum = 0;
+            int top = 0, bottom = -1;
+            for (int y = 0; y < height; ++y) {
+                const int first = std::max(0, y - radius), last = std::min(height - 1, y + radius);
+                while (bottom < last) sum += horizontal[size_t(++bottom) * width + x];
+                while (top < first) sum -= horizontal[size_t(top++) * width + x];
+                output[size_t(y) * width + x] = static_cast<float>(sum / (last - first + 1));
+            }
+        }
+        return output;
+    };
+    auto legacyBuildRef = [&](const ImageData& image, const ColorConverter::Matrix3x3& toSrgb,
+                              const RGB& exposureWB) {
+        const int imgW = image.width, imgH = image.height;
+        const double scale = std::min(1., 768. / std::max(imgW, imgH));
+        const int width = std::max(1, std::min(imgW, int(std::lround(imgW * scale))));
+        const int height = std::max(1, std::min(imgH, int(std::lround(imgH * scale))));
+        const double sx = double(imgW) / width, sy = double(imgH) / height;
+        const double invArea = 1.0 / (sx * sy);
+        auto pixelLuma = [&](const RGB& raw) {
+            const float r = (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r;
+            const float g = (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g;
+            const float b = (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b;
+            return g + .2126f * (r - g) + .0722f * (b - g);
+        };
+        std::vector<float> guide(size_t(width) * height);
+        for (int y = 0; y < height; ++y) {
+            const double top = y * sy, bottom = (y + 1) * sy;
+            const int iy0 = int(top), iy1 = std::min(imgH, int(std::ceil(bottom)));
+            for (int x = 0; x < width; ++x) {
+                const double left = x * sx, right = (x + 1) * sx;
+                const int ix0 = int(left), ix1 = std::min(imgW, int(std::ceil(right)));
+                double sum = 0;
+                for (int iy = iy0; iy < iy1; ++iy) {
+                    const double wy = std::min(bottom, double(iy + 1)) - std::max(top, double(iy));
+                    const RGB* row = image.pixels.data() + size_t(iy) * imgW;
+                    if (ix1 - ix0 >= 3) {
+                        const double wxLeft = std::min(right, double(ix0 + 1)) - std::max(left, double(ix0));
+                        const float lLeft = pixelLuma(row[ix0]);
+                        sum += (wxLeft * wy) * std::log2(std::max(std::isfinite(lLeft) ? lLeft : 0.f, 1e-7f) / .1845f);
+                        double mid = 0;
+                        for (int ix = ix0 + 1; ix < ix1 - 1; ++ix) {
+                            const float light = pixelLuma(row[ix]);
+                            mid += std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+                        }
+                        sum += wy * mid;
+                        const double wxRight = std::min(right, double(ix1)) - std::max(left, double(ix1 - 1));
+                        const float lRight = pixelLuma(row[ix1 - 1]);
+                        sum += (wxRight * wy) * std::log2(std::max(std::isfinite(lRight) ? lRight : 0.f, 1e-7f) / .1845f);
+                    } else {
+                        for (int ix = ix0; ix < ix1; ++ix) {
+                            const double weight = (std::min(right, double(ix + 1)) - std::max(left, double(ix))) * wy;
+                            const float light = pixelLuma(row[ix]);
+                            sum += weight * std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+                        }
+                    }
+                }
+                guide[size_t(y) * width + x] = static_cast<float>(sum * invArea);
+            }
+        }
+        const int radius = std::max(1, int(std::lround(std::max(width, height) * .025)));
+        const auto mean = legacyBoxMean(guide, width, height, radius);
+        std::vector<float> squared(guide.size()), slope(guide.size()), intercept(guide.size());
+        for (size_t i = 0; i < guide.size(); ++i) squared[i] = guide[i] * guide[i];
+        const auto meanSquared = legacyBoxMean(squared, width, height, radius);
+        for (size_t i = 0; i < guide.size(); ++i) {
+            const float variance = std::max(0.f, meanSquared[i] - mean[i] * mean[i]);
+            slope[i] = variance / (variance + .25f);
+            intercept[i] = mean[i] * (1 - slope[i]);
+        }
+        BasicToneV3Field out;
+        out.width = width;
+        out.height = height;
+        out.slope = legacyBoxMean(slope, width, height, radius);
+        out.intercept = legacyBoxMean(intercept, width, height, radius);
+        return out;
+    };
+
+    const ColorConverter::Matrix3x3 adobeToSrgb{{
+        {1.3983f, -0.3983f, 0.0211f},
+        {-0.0173f, 1.0319f, -0.0146f},
+        {0.0081f, -0.0429f, 1.0348f}
+    }};
+    const RGB exposureWB(1.37f, 0.91f, 1.63f);
+    std::mt19937 rng(0x02D1C5E3u);
+    std::uniform_real_distribution<float> dist(-0.05f, 3.5f);
+
+    for (const auto dims : {std::pair<int, int>{960, 640}, std::pair<int, int>{256, 192}}) {
+        ImageData img(dims.first, dims.second);
+        for (auto& px : img.pixels) {
+            px = RGB(dist(rng), dist(rng), dist(rng));
+        }
+        img.at(0, 0) = RGB(0.0f, 0.0f, 0.0f);
+        img.at(1, 0) = RGB(std::numeric_limits<float>::quiet_NaN(), 0.2f, 0.3f);
+        const auto ref = legacyBuildRef(img, adobeToSrgb, exposureWB);
+        for (ProcessingVersion pv : {ProcessingVersion::BasicV3, ProcessingVersion::FrontEndV4}) {
+            for (bool rawDisplay : {false, true}) {
+                const auto actual = buildBasicToneV3Field(
+                    img, adobeToSrgb, exposureWB, img.width, img.height,
+                    basicToneFieldVarianceEps(pv),
+                    basicToneV5UnrollsDisplayShoulder(pv, rawDisplay));
+                require(actual.width == ref.width && actual.height == ref.height,
+                    "v3/v4 basic field dimensions must match de75e712b reference");
+                require(actual.slope.size() == ref.slope.size() &&
+                        std::memcmp(actual.slope.data(), ref.slope.data(),
+                            ref.slope.size() * sizeof(float)) == 0,
+                    "v3/v4 basic field slope must be bit-identical to de75e712b");
+                require(actual.intercept.size() == ref.intercept.size() &&
+                        std::memcmp(actual.intercept.data(), ref.intercept.data(),
+                            ref.intercept.size() * sizeof(float)) == 0,
+                    "v3/v4 basic field intercept must be bit-identical to de75e712b");
+            }
+        }
+        // Confirm pre-folding weights changes at least 1 bit vs de75e712b on this image
+        // so this test is guaranteed to fail if v3/v4 reverts to pre-folded weights.
+        const float lr = static_cast<float>(
+            0.2126 * double(adobeToSrgb[0][0]) * double(exposureWB.r) +
+            0.7152 * double(adobeToSrgb[1][0]) * double(exposureWB.g) +
+            0.0722 * double(adobeToSrgb[2][0]) * double(exposureWB.b));
+        const float lg = static_cast<float>(
+            0.2126 * double(adobeToSrgb[0][1]) * double(exposureWB.r) +
+            0.7152 * double(adobeToSrgb[1][1]) * double(exposureWB.g) +
+            0.0722 * double(adobeToSrgb[2][1]) * double(exposureWB.b));
+        const float lb = static_cast<float>(
+            0.2126 * double(adobeToSrgb[0][2]) * double(exposureWB.r) +
+            0.7152 * double(adobeToSrgb[1][2]) * double(exposureWB.g) +
+            0.0722 * double(adobeToSrgb[2][2]) * double(exposureWB.b));
+        bool anyBitDiff = false;
+        for (const auto& raw : img.pixels) {
+            const float r = (adobeToSrgb[0][0] * raw.r + adobeToSrgb[0][1] * raw.g + adobeToSrgb[0][2] * raw.b) * exposureWB.r;
+            const float g = (adobeToSrgb[1][0] * raw.r + adobeToSrgb[1][1] * raw.g + adobeToSrgb[1][2] * raw.b) * exposureWB.g;
+            const float b = (adobeToSrgb[2][0] * raw.r + adobeToSrgb[2][1] * raw.g + adobeToSrgb[2][2] * raw.b) * exposureWB.b;
+            const float legacyY = g + .2126f * (r - g) + .0722f * (b - g);
+            const float foldedY = lr * raw.r + lg * raw.g + lb * raw.b;
+            if (std::isfinite(legacyY) && std::memcmp(&legacyY, &foldedY, sizeof(float)) != 0) {
+                anyBitDiff = true;
+                break;
+            }
+        }
+        require(anyBitDiff, "fixed-seed random image must distinguish pre-folded vs de75e712b luminance rounding");
+    }
+}
+
 static void atmosphereSafety() {
     ImageData original(1024, 32);
     for (int y = 0; y < original.height; ++y) for (int x = 0; x < original.width; ++x) {
@@ -668,6 +830,7 @@ int main() {
         contrastV5ColorAndLightroomPatches();
         shadowsHighlightsV5ReferenceAndInvariants();
         shadowsHighlightsV5MonotonicityAndLargeImages();
+        legacyBasicFieldBitExactV3V4();
         endpointsAndVibrance();
         atmosphereSafety();
         std::cout << "Basic controls v3 identity, scene headroom, tonal order, detail and contrast passed\n";
