@@ -229,6 +229,7 @@ void hdrMatchesSdr(const TempDir& dir) {
         requirePass(sameUpToScale(hdr::decodeCameraRaw(mapped.c_str(), spec).pixels.hdr, develop(mapped, options), 4),
                     preview ? "HDR preview and SDR half size carry the same correction" : "HDR and SDR carry the same correction");
     }
+#ifdef SONY2FUJI_ENABLE_LENSFUN
     auto wanted = hdrSpec(ProcessingVersion::BasicV5);
     wanted.hasDevelopment = true;
     wanted.lensFlags = kHdrCameraLensVignetting;
@@ -240,6 +241,7 @@ void hdrMatchesSdr(const TempDir& dir) {
     bool failed = false;
     try { hdr::decodeCameraRaw(mapped.c_str(), wanted); } catch (const std::exception&) { failed = true; }
     requirePass(failed, "version 4 still reports the missing lens calibration");
+#endif
 }
 
 // AI 降噪之后，过亮的方块从原始样本局部重解。结果必须与整图一致，安全边界也要认得大增益。
@@ -298,6 +300,7 @@ void aiResidualIsCorrectedToo(const TempDir& dir) {
                 "the AI denoise residual gets the same gain as the picture");
 }
 
+#ifdef SONY2FUJI_ENABLE_LENSFUN
 void lensDatabaseKeepsGeometry(const TempDir& dir) {
     const auto lens = std::string(TEST_FIXTURE_DIR) + "/linear-lens.dng";
     const auto mapped = dir.file("lens-mapped.dng");
@@ -346,6 +349,7 @@ void lensDatabaseKeepsGeometry(const TempDir& dir) {
     requirePass(identical(render(mapped, true, true, old), render(lens, true, true, old)),
                 "version 4 keeps the lens database result with and without a map");
 }
+#endif
 
 // 相机内嵌的预览图已经校正过四角。按它对齐曝光时，要拿校正后的画面去比。
 void exposureFollowsPreview(const TempDir& dir) {
@@ -639,7 +643,9 @@ int main(int argc, char** argv) {
         hdrMatchesSdr(dir);
         localDecodeMatchesWhole(dir);
         aiResidualIsCorrectedToo(dir);
+#ifdef SONY2FUJI_ENABLE_LENSFUN
         lensDatabaseKeepsGeometry(dir);
+#endif
         exposureFollowsPreview(dir);
 #ifdef SONY2FUJI_ENABLE_DNGSDK
         sdkCorrectsOnce(dir);

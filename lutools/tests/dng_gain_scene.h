@@ -30,7 +30,7 @@ constexpr uint16_t kOpcodeList1 = 51008, kOpcodeList2 = 51009, kOpcodeList3 = 51
 struct TempDir {
     std::filesystem::path path;
     explicit TempDir(const std::string& name)
-        : path(std::filesystem::temp_directory_path() / (name + "-" + std::to_string(uintptr_t(this)))) {
+        : path(std::filesystem::temp_directory_path() / std::filesystem::u8path(name + "-" + std::to_string(uintptr_t(this)))) {
         std::filesystem::create_directories(path);
     }
     ~TempDir() { std::error_code ignored; std::filesystem::remove_all(path, ignored); }
