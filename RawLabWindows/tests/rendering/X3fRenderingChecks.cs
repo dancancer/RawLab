@@ -28,7 +28,7 @@ internal static class X3fRenderingChecks
         engine.Render(raw,edited,null,0,output:gui,longEdge:512);
         var json=engine.AgentRecipe(raw,edited,null,cli,512);File.WriteAllText(recipe,json);
         using(var document=JsonDocument.Parse(json)) {
-            check(document.RootElement.GetProperty("schema_version").GetInt32()==7 && document.RootElement.GetProperty("x3f_mode").GetString()=="normal-v1","Agent recipe v7 carries normal X3F identity");
+            check(document.RootElement.GetProperty("schema_version").GetInt32()==29 && document.RootElement.GetProperty("x3f_mode").GetString()=="normal-v1","Agent recipe v29 carries normal X3F identity");
         }
         var start=new ProcessStartInfo(Path.Combine(repo,"build","RawLab-Windows","sony2fuji.exe")) {UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
         start.ArgumentList.Add("--recipe");start.ArgumentList.Add(recipe);

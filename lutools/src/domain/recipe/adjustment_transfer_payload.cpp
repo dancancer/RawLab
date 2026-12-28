@@ -340,7 +340,8 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
 
 Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
     const char* expMode = recipe.exposureMode == SONY2FUJI_EXPOSURE_SCENE ? "scene"
-        : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor" : "preview";
+        : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor"
+        : recipe.exposureMode == SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY ? "preview_display" : "preview";
     Json lookRef = {{"kind", "neutral"}, {"id", nullptr}};
     if (!recipe.lookPath.empty()) {
         const auto fname = std::filesystem::u8path(recipe.lookPath).filename().u8string();

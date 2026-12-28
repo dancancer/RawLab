@@ -286,6 +286,7 @@
     <string name="exposure">"Exposición"</string>
     <string name="exposure_basis">"Referencia de exposición"</string>
     <string name="exposure_preview">"Coincidir con la vista previa incrustada"</string>
+    <string name="exposure_preview_legacy">"Coincidir con la vista previa incrustada (anterior)"</string>
     <string name="exposure_scene">"Revelado estándar"</string>
     <string name="exposure_sensor">"Referencia del sensor"</string>
     <string name="film">"Película"</string>

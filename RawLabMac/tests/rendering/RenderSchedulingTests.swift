@@ -285,6 +285,7 @@ struct RenderSchedulingTests {
             json.withCString { sony2fuji_apply_params_json(session, $0) }
         }
         var offSettings = Adjustments()
+        offSettings.exposureMode = .preview
         offSettings.rawDetail = false
         var v3Settings = offSettings
         v3Settings.processing = .v3

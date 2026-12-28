@@ -71,9 +71,10 @@ Enabled by default for RAW under `ProcessingVersion::FrontEndV4` (`raw_detail: "
 
 ### Auto Adjust (`photo_auto_adjust.cpp`)
 
-- `estimateAutoAdjust` suggests exposure, white balance, highlights/shadows, black/white points and a little vibrance from a 256 px metering grid of the decoded image. It always starts from the editor defaults for a new photo (`preview` exposure baseline, camera white balance), so the result depends only on the file and the scene hint.
+- `estimateAutoAdjust` suggests exposure, white balance, highlights/shadows, black/white points and a little vibrance from a 256 px metering grid of the decoded image. It always starts from the editor defaults for a new photo (`preview_display` exposure baseline, camera white balance), so the result depends only on the file and the scene hint.
 - Highlights and shadows are evaluated with the rendering operator itself (`BasicToneV3Prepared`), and the white-balance suggestion is converted by the same solver as the picker (`Pipeline::solveRawNeutral`); neither formula is duplicated.
 - The estimator deliberately under-corrects: absolute scene luminance (capture EV100) caps the lift of night and stage scenes, coloured bright areas mark sunset or candlelight and suppress white-balance and shadow changes, and blue daylight scenes are treated as sky rather than as a colour cast.
+- It never lowers exposure when the starting point already is the camera's own brightness (`preview_display` baseline or a raster photo), so the result is not darker than the camera JPEG. Highlights are recovered with the highlights control instead.
 - It is separate from the editor's `estimateAutoExposure`, whose behavior is unchanged.
 
 ---

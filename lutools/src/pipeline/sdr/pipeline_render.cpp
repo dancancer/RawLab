@@ -345,7 +345,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             const bool cachedHalfSize = std::pair{rawCache.rawCache.width, rawCache.rawCache.height} != rawCache.rawNativeSize;
             const std::string fullPreviewExposureKey = previewExposureKey + ":full";
             const std::string halfPreviewExposureKey = previewExposureKey + ":half";
-            const bool exposureOk = state.rawExposureMode != RawExposureMode::Preview ||
+            const bool exposureOk = !matchesEmbeddedPreview(state.rawExposureMode) ||
                 (rawCache.rawCacheAnchoredPreview &&
                  (local_.wbMode == RenderWhiteBalanceMode::Camera || local_.wbMode == RenderWhiteBalanceMode::Temperature) &&
                  (rawCache.previewExposureKey == fullPreviewExposureKey ||

@@ -208,8 +208,8 @@ object AdjustmentFieldSpec {
         val LIGHT_EXPOSURE_MODE = AdjustmentFieldDefinition(
             id = "light.exposure_mode",
             group = "light",
-            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.STRING, wirePrecision = AdjustmentWirePrecision.ENUM_STRING, nullable = false, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = listOf("scene", "preview", "sensor"), allowedIntValues = emptyList(), objectKeys = emptyList(), optionalKeys = emptyList(), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
-            androidModel = AdjustmentFieldModelSpec(supported = true, modes = listOf("sdr"), storageType = "int", nullable = false, min = 0.0, max = 2.0, defaultValue = AdjustmentModelDefault.Text("preview"), scaleFromProtocol = "p", quantization = AdjustmentModelQuantization.DISCRETE, hdrMin = null, hdrMax = null, hdrDefaultNumber = null, hdrScaleFromProtocol = null),
+            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.STRING, wirePrecision = AdjustmentWirePrecision.ENUM_STRING, nullable = false, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = listOf("scene", "preview", "sensor", "preview_display"), allowedIntValues = emptyList(), objectKeys = emptyList(), optionalKeys = emptyList(), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
+            androidModel = AdjustmentFieldModelSpec(supported = true, modes = listOf("sdr"), storageType = "int", nullable = false, min = 0.0, max = 3.0, defaultValue = AdjustmentModelDefault.Text("preview_display"), scaleFromProtocol = "p", quantization = AdjustmentModelQuantization.DISCRETE, hdrMin = null, hdrMax = null, hdrDefaultNumber = null, hdrScaleFromProtocol = null),
         )
         val LIGHT_CONTRAST = AdjustmentFieldDefinition(
             id = "light.contrast",

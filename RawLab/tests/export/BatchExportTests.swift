@@ -128,7 +128,7 @@ struct BatchExportTests {
                                                 settings: rasterSettings)
         let rawTargetSettings = rasterSource.settings(for: .raw)
         check(rawTargetSettings.whiteBalanceMode == .camera && rawTargetSettings.temperature == 6500 &&
-              rawTargetSettings.tint == 0 && rawTargetSettings.exposureMode == .preview &&
+              rawTargetSettings.tint == 0 && rawTargetSettings.exposureMode == .previewDisplay &&
               rawTargetSettings.lensCorrection == nil,
               "mixed batch does not leak raster-only camera WB, exposure, or lens settings into RAW targets")
         check(rawTargetSettings.geometrySettings == rasterSettings.geometrySettings &&

@@ -1007,6 +1007,78 @@ private slots:
         QVERIFY(!coreFilm.contains(QStringLiteral("futureUnknownV99")));
         QVERIFY(analogState.filmEmulsion.toJson(true).contains(QStringLiteral("futureUnknownV99")));
     }
+
+    void previewDisplayAndLegacyPreviewExposureModes() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dataDir = QDir(tempDir.path()).filePath(QStringLiteral("xdg-exp"));
+        const QString photoLegacy = QDir(tempDir.path()).filePath(QStringLiteral("legacy.dng"));
+        const QString photoNew = QDir(tempDir.path()).filePath(QStringLiteral("new.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photoLegacy));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photoNew));
+
+        rawlab::CatalogRepository catalog;
+        rawlab::EditStoreBridge bridge;
+        bridge.setDataDir(dataDir);
+
+        // 1. Legacy preview record reads back as preview (1) and stays preview after re-save.
+        rawlab::DarkroomState legacyIn{};
+        legacyIn.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+        QVERIFY(bridge.savePhotoEdit(photoLegacy, legacyIn, false));
+        rawlab::DarkroomState legacyLoaded{};
+        QVERIFY(bridge.loadPhotoEdit(photoLegacy, catalog, legacyLoaded, nullptr, false));
+        QCOMPARE(legacyLoaded.params.exposureMode, static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+        QVERIFY(bridge.savePhotoEdit(photoLegacy, legacyLoaded, false));
+        rawlab::DarkroomState legacyResaved{};
+        QVERIFY(bridge.loadPhotoEdit(photoLegacy, catalog, legacyResaved, nullptr, false));
+        QCOMPARE(legacyResaved.params.exposureMode, static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+
+        // 2. New preview_display (3) default round-trips through store, RFB1 TLV, and schema_version 29 recipe.
+        rawlab::DarkroomState newIn{};
+        QCOMPARE(newIn.params.exposureMode, static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY));
+        newIn.params.exposureEv = 0.25f;
+        QVERIFY(bridge.savePhotoEdit(photoNew, newIn, false));
+        rawlab::DarkroomState newLoaded{};
+        QVERIFY(bridge.loadPhotoEdit(photoNew, catalog, newLoaded, nullptr, false));
+        QCOMPARE(newLoaded.params.exposureMode, static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY));
+
+        const std::vector<uint8_t> tlv = rawlab::encodeFullSnapshot(newLoaded.params);
+        uint32_t tlvExpMode = 999u;
+        size_t off = 16u;
+        while (off + 8u <= tlv.size()) {
+            uint16_t tag = 0;
+            uint32_t len = 0;
+            std::memcpy(&tag, tlv.data() + off, 2);
+            std::memcpy(&len, tlv.data() + off + 4, 4);
+            off += 8u;
+            if (tag == 0x0201u && len == 4u && off + 4u <= tlv.size()) {
+                std::memcpy(&tlvExpMode, tlv.data() + off, 4);
+                break;
+            }
+            off += len;
+        }
+        QCOMPARE(tlvExpMode, static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY));
+
+        const std::string recipeStr = rawlab::buildCanonicalEditStateJson(newLoaded, catalog, false, photoNew, nullptr);
+        const QJsonObject recipeRoot = QJsonDocument::fromJson(QByteArray::fromStdString(recipeStr)).object();
+        QCOMPARE(recipeRoot.value(QStringLiteral("schema_version")).toInt(), 29);
+        QCOMPARE(recipeRoot.value(QStringLiteral("edits")).toObject().value(QStringLiteral("exposure")).toObject().value(QStringLiteral("mode")).toString(),
+                 QStringLiteral("preview_display"));
+        QJsonObject validateObj = recipeRoot;
+        validateObj.insert(QStringLiteral("output"), QJsonObject{{QStringLiteral("path"), QStringLiteral("/tmp/out.jpg")}, {QStringLiteral("format"), QStringLiteral("jpeg")}});
+        const QByteArray validateBytes = QJsonDocument(validateObj).toJson(QJsonDocument::Compact);
+        sony2fuji_blob errBlob{};
+        const sony2fuji_status vSt = sony2fuji_edit_recipe_validate_json(validateBytes.constData(), &errBlob);
+        sony2fuji_release_blob(&errBlob);
+        QCOMPARE(vSt, SONY2FUJI_STATUS_OK);
+
+        // Raster stays sensor / schema_version 5.
+        const std::string rasterStr = rawlab::buildCanonicalEditStateJson(newLoaded, catalog, true, QStringLiteral("/tmp/in.jpg"), nullptr);
+        const QJsonObject rasterRoot = QJsonDocument::fromJson(QByteArray::fromStdString(rasterStr)).object();
+        QCOMPARE(rasterRoot.value(QStringLiteral("schema_version")).toInt(), 5);
+        QCOMPARE(rasterRoot.value(QStringLiteral("edits")).toObject().value(QStringLiteral("exposure")).toObject().value(QStringLiteral("mode")).toString(),
+                 QStringLiteral("sensor"));
+    }
 };
 
 QTEST_MAIN(DarkroomExportTests)

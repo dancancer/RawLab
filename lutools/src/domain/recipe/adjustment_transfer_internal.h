@@ -403,7 +403,7 @@ inline Json defaultSdrNeutralValues(bool targetIsRaw) {
     v["looks.optical_diffusion"] = nullptr;
     v["looks.film_emulsion"] = nullptr;
     v["light.exposure"] = 0.0;
-    v["light.exposure_mode"] = targetIsRaw ? "preview" : "sensor";
+    v["light.exposure_mode"] = targetIsRaw ? "preview_display" : "sensor";
     v["light.contrast"] = 1.0;
     v["light.highlights"] = 0.0;
     v["light.shadows"] = 0.0;

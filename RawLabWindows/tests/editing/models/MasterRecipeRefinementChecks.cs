@@ -113,7 +113,7 @@ internal static class MasterRecipeRefinementChecks
         var denoise = new DenoiseSettings(Enabled: true, Luma: 20, Chroma: 40, Coarse: 35);
 
         var state = new Adjustments {
-            Effects = vignette, PointColor = pointColor, BwMixer = bwMixer,
+            ExposureMode = 1, Effects = vignette, PointColor = pointColor, BwMixer = bwMixer,
             SharpenV2 = sharpenV2, Lens = lens, Geometry = geometry, Denoise = denoise
         };
         state.Set(Parameter.Temperature, 7400);

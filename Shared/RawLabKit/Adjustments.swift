@@ -152,7 +152,7 @@ public struct Adjustments: Equatable, Codable {
     public var hdr: HDRSettings?
     public var proRAWDecodeVersion: Int?
     public var isHDREditing: Bool { hdr?.mode == .hdr }
-    public var exposureMode = ExposureMode.preview
+    public var exposureMode = ExposureMode.previewDisplay
     public var exposure = 0.0, temperature = 6500.0, tint = 0.0
     public var whiteBalanceMode = WhiteBalanceMode.camera
     public private(set) var asShotWhiteBalance: WhiteBalance?
@@ -567,7 +567,7 @@ public struct Adjustments: Equatable, Codable {
         }
         if group == .film { guard clearMasterRecipe() else { return } }
         for p in group.parameters { set(p, to: p.spec(for: self).defaultValue) }
-        if group == .input { exposureMode = .preview; resetWhiteBalance() }
+        if group == .input { exposureMode = .previewDisplay; resetWhiteBalance() }
         if group == .color {
             hsl = nil; colorGrading = nil
             cameraCalibration = nil; pointColor = nil; selectiveColor = nil; bwMixer = nil
@@ -586,7 +586,7 @@ public struct Adjustments: Equatable, Codable {
                 && (group != .color || (hdr?.colorSettings.isDefault ?? true)) && (group != .detail || (!hdrCameraAIEnabled && aiDenoiseMode == .fast))
         }
         return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
-            && (group != .input || exposureMode == .preview) && (group != .tone || curveSettings.isDefault)
+            && (group != .input || exposureMode == .previewDisplay) && (group != .tone || curveSettings.isDefault)
             && (group != .color || (hslSettings.isIdentity && gradingSettings.isDefault
                 && calibrationSettings.isDefault && pointColorSettings.isDefault
                 && selectiveColorSettings.isDefault && bwMixerSettings.isDefault))

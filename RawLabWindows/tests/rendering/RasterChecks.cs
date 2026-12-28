@@ -221,7 +221,7 @@ internal static class RasterChecks
         check(effectiveRaw!=null,"Raster-source batch reaches the RAW target");
         if(effectiveRaw is {} rawTargetState)
         {
-            check(rawTargetState.ExposureMode==1,"Raster-source batch RAW target uses RAW preview exposure default");
+            check(rawTargetState.ExposureMode==3,"Raster-source batch RAW target uses RAW preview_display exposure default");
             check(rawTargetState.CameraWhiteBalance,"Raster-source batch RAW target uses as-shot white balance");
             check(rawTargetState.Values[(int)Parameter.Temperature]==6500,"Raster-source batch RAW target resets temperature to RAW default");
             check(rawTargetState.Values[(int)Parameter.Tint]==dormantSnapshot.Values[(int)Parameter.Tint] && rawTargetState.Values[(int)Parameter.Tint]!=0,

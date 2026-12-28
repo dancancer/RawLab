@@ -921,14 +921,7 @@ internal static partial class ParamsBinaryTlv
                 effectiveColorSpace != RawLab.Windows.ExportColorSpace.Srgb;
             uint schemaVersion = localMasks.HasRaster ? 28u : csEff.RequiresSchemaV27 ? 27u : hasInputProfile ? 25u : hasV24OutputOptions ? 24u : csEff.IsLegacyV4SimpleOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
-            uint exposureMode = isRaster
-                ? 2u
-                : settings.ExposureMode switch
-                {
-                    0 => 0u,
-                    2 => 2u,
-                    _ => 1u
-                };
+            uint exposureMode = isRaster ? 2u : settings.ExposureMode is >= 0 and <= 3 ? (uint)settings.ExposureMode : 3u;
 
             var scale = settings.MasterRecipeID == null ? 1.0 : settings[Parameter.Strength];
 

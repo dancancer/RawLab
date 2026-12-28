@@ -55,7 +55,7 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
     if (request.inputPath.empty() ||
         !validProcessingVersion(request.processingVersion) ||
         (request.x3fMode != X3fMode::Legacy && request.x3fMode != X3fMode::Normal) ||
-        (request.exposureMode < RawExposureMode::Scene || request.exposureMode > RawExposureMode::Sensor) ||
+        (request.exposureMode < RawExposureMode::Scene || request.exposureMode > RawExposureMode::PreviewDisplay) ||
         !std::isfinite(request.recipeStrength) ||
         !std::isfinite(request.temperature) ||
         !std::isfinite(request.tint)) {

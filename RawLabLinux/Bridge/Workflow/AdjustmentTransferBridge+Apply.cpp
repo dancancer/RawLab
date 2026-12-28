@@ -404,8 +404,10 @@ void applyPreparedStateToDarkroom(
         outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
     } else if (expMode == QStringLiteral("scene")) {
         outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE);
-    } else {
+    } else if (expMode == QStringLiteral("preview")) {
         outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    } else {
+        outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     }
     outState.params.contrast = static_cast<float>(std::clamp(num("light.contrast", 1.0) - 1.0, -1.0, 1.0));
     outState.params.highlights = static_cast<float>(std::clamp(-num("light.highlights", 0.0), -1.0, 1.0));

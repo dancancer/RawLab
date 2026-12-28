@@ -282,7 +282,7 @@ public partial class MainWindow
     private void ExposureModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-        documentController.Settings.ExposureMode = ExposureMode.SelectedIndex;
+        documentController.Settings.ExposureMode = ExposureModeOrder.ModeForDisplayIndex(ExposureMode.SelectedIndex);
         MarkEdited();
         Schedule();
     }

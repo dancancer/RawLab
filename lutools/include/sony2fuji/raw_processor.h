@@ -224,6 +224,7 @@ struct RAWProcessOptions {
     int rawNoiseReduction;      // FBDD: 0 off, 1 light, 2 full; requires Bayer RAW
     BayerDemosaicMethod bayerDemosaic; // 非 Bayer 保留 LibRaw 原有插值路径
     bool matchEmbeddedPreviewExposure; // Optional JPEG-based approximation, not the default
+    bool matchPreviewAfterDisplay = false; // 匹配时把 neutralDisplay 的压暗算进去
     bool applyBaselineExposure; // Scene default + DNG BaselineExposure; ignored by preview match
     std::shared_ptr<const LensCorrectionDatabase> lensDatabase;
     LensCorrectionOptions lensCorrection;

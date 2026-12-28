@@ -147,7 +147,7 @@ struct SdrDevelopParams {
     uint32_t schemaVersion = 7u;
     uint32_t processingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
     uint32_t x3fMode = static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY);
-    uint32_t exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    uint32_t exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     bool rawDetail = true;
     CaptureSharpeningSettings captureSharpening{};
     bool rasterInput = false;

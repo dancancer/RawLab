@@ -234,9 +234,9 @@ class ParamsBinaryTlvTest {
         fun u32Of(rec: ParsedRecord): Long =
             ByteBuffer.wrap(rec.payload).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFF_FFFFL
 
-        val v4On = EditSettings(processing = ProcessingIdentity.V4, rawDetail = true)
-        val v4Off = EditSettings(processing = ProcessingIdentity.V4, rawDetail = false)
-        val v3On = EditSettings(processing = ProcessingIdentity.V3, rawDetail = true)
+        val v4On = EditSettings(processing = ProcessingIdentity.V4, exposureMode = 1, rawDetail = true)
+        val v4Off = EditSettings(processing = ProcessingIdentity.V4, exposureMode = 1, rawDetail = false)
+        val v3On = EditSettings(processing = ProcessingIdentity.V3, exposureMode = 1, rawDetail = true)
 
         val stateV4On = ParamsCanonicalState.fromSdr(v4On, isRaster = false)
         val stateV4Off = ParamsCanonicalState.fromSdr(v4Off, isRaster = false)

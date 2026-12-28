@@ -215,14 +215,14 @@ private func makeMixedSettings() -> Adjustments {
 
 private func runAgentParity(_ context: AgentRecipeContext, engine: RenderEngine, input: URL,
                             settings: Adjustments, lut: URL?, label: String, edge: Int = 257,
-                            previewCheck: Bool = false, expectedSchemaVersion: Int = 5) throws -> URL {
+                            previewCheck: Bool = false, expectedSchemaVersion: Int? = nil) throws -> URL {
     let apiOutput = context.root.appendingPathComponent("\(label)-api.png")
     let cliOutput = context.root.appendingPathComponent("\(label)-cli.png")
     let recipeURL = context.root.appendingPathComponent("\(label).json")
     let data = try engine.agentRecipe(input, settings: settings, lut: lut, output: apiOutput,
                                       exportLongEdge: edge)
     let recipe = try inspectRecipe(data, label: label, processing: settings.processing,
-                                   expectedSchemaVersion: expectedSchemaVersion)
+                                   expectedSchemaVersion: expectedSchemaVersion ?? (settings.exposureMode == .previewDisplay ? 29 : 5))
     do {
         _ = try engine.render(input, settings: settings, lut: lut, edge: nil, output: apiOutput,
                               exportLongEdge: edge)
@@ -311,7 +311,7 @@ private func runLensCase(_ context: AgentRecipeContext) throws {
                                                       autoCrop: true, mode: .manual, profileID: candidate.id)
     let recipeData = try engine.agentRecipe(context.lensRaw, settings: settings, lut: nil,
                                             output: context.root.appendingPathComponent("lens-api.png"))
-    let recipe = try inspectRecipe(recipeData, label: "lens-manual")
+    let recipe = try inspectRecipe(recipeData, label: "lens-manual", expectedSchemaVersion: 29)
     let cliOutput = context.root.appendingPathComponent("lens-cli.png")
     let recipeURL = context.root.appendingPathComponent("lens.json")
     try writeJSON(try rewriteOutput(recipe, output: cliOutput), to: recipeURL)
@@ -417,6 +417,7 @@ struct AgentRecipeRenderTests {
         let recipeLUT = MasterRecipe.hamadaDaylightV2.lutURL()
 
         var clamped = Adjustments()
+        clamped.exposureMode = .preview
         clamped.applyMasterRecipe(.hamadaDaylightV2)
         clamped.strength = 2
         clamped.contrast = 2.5
@@ -450,6 +451,7 @@ struct AgentRecipeRenderTests {
                                lut: nil, label: "legacy-chroma", edge: 257)
 
         var recipeSettings = Adjustments()
+        recipeSettings.exposureMode = .preview
         recipeSettings.applyMasterRecipe(.hamadaDaylightV2)
         var oneOutput: URL?
         for strength in [0.0, 0.5, 1.0, 2.0] {

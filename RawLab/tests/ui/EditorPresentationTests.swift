@@ -116,7 +116,7 @@ struct EditorPresentationTests {
               EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 13),
               "Home tool grid enables scroll indicators only when total rows exceed visible rows")
         check(EditorLayoutPolicy.toolGridHeight(side: true, accessibility: false, itemCount: 3) == nil, "Side dock omits fixed home grid height")
-        check(settings.exposureMode == .preview, "New photos match embedded-preview exposure")
+        check(settings.exposureMode == .previewDisplay, "New photos match embedded-preview exposure")
         check(settings.hslSettings.isIdentity, "HSL defaults to exact identity")
         settings.hslSettings.set(.saturation, channel: 0, value: -60)
         check(AdjustmentKind.hsl.progress(in: settings) != 0, "HSL edits mark the color tool as changed")
@@ -173,7 +173,7 @@ struct EditorPresentationTests {
         settings.effectSettings.grainSize = 60
         AdjustmentKind.grain.reset(in: &settings)
         check(settings.effectSettings == PhotoEffectsSettings(), "Grain group reset restores all defaults")
-        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
+        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, analogAvailable: true)
         var opticsSettings = Adjustments()
         check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
               !EditorAdjustmentRules.isModified(.tool(.halation), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&

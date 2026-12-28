@@ -10,7 +10,7 @@ enum class HDRMode { SDR, HDR }
 
 fun sourceDefaultSettings(isHDRSource: Boolean, cameraRaw: Boolean = false,
     inputKind: com.rawlab.android.format.PhotoInputKind = com.rawlab.android.format.PhotoInputKind.RAW): EditSettings {
-    val defaults = EditSettings(exposureMode = if (inputKind == com.rawlab.android.format.PhotoInputKind.RASTER) 2 else 1)
+    val defaults = EditSettings(exposureMode = if (inputKind == com.rawlab.android.format.PhotoInputKind.RASTER) 2 else 3)
     return if (isHDRSource && !cameraRaw) defaults.withHDRMode(true, true) else defaults
 }
 

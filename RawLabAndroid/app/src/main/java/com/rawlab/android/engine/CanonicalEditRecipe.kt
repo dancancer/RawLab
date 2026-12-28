@@ -141,15 +141,7 @@ private fun EditSettings.encodeSdrCore(
     includeInputProfile: Boolean,
     includeSessionState: Boolean,
 ): String {
-    val exposureString = if (isRaster) {
-        "sensor"
-    } else {
-        when (exposureMode) {
-            0 -> "scene"
-            2 -> "sensor"
-            else -> "preview"
-        }
-    }
+    val exposureString = if (isRaster) "sensor" else when (exposureMode) { 0 -> "scene"; 1 -> "preview"; 2 -> "sensor"; else -> "preview_display" }
 
     val curveObject = curveShapeJson(renderCurve.master)
     if (renderCurve.hasChannelCurves) {
@@ -428,7 +420,7 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (localMasks.hasRaster) 28 else if (csDecision.requiresV27) 27 else if (activeV26) 26 else if (sendsInputProfile) 25 else if (hasV24OutputOptions) 24 else if (csDecision.simpleOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (exposureString == "preview_display") 29 else if (localMasks.hasRaster) 28 else if (csDecision.requiresV27) 27 else if (activeV26) 26 else if (sendsInputProfile) 25 else if (hasV24OutputOptions) 24 else if (csDecision.simpleOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)

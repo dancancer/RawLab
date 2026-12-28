@@ -208,12 +208,7 @@ internal static class CanonicalEditRecipe
         filmOptics.Validate();
 
         var hslValues = hsl.Values;
-        var exposureMode = isRaster ? "sensor" : settings.ExposureMode switch
-        {
-            0 => "scene",
-            2 => "sensor",
-            _ => "preview"
-        };
+        var exposureMode = isRaster ? "sensor" : settings.ExposureMode switch { 0 => "scene", 1 => "preview", 2 => "sensor", _ => "preview_display" };
 
         var channels = curve.Channels.IsDefault
             ? null
@@ -323,7 +318,7 @@ internal static class CanonicalEditRecipe
                 LookTable: activeInputProfile.LookTable,
                 ToneCurve: activeInputProfile.ToneCurve);
         var payload = new Payload(
-            SchemaVersion: localMasks is { HasRaster: true } ? 28 : Math.Max(csSchemaMin, hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7)),
+            SchemaVersion: exposureMode == "preview_display" ? 29 : localMasks is { HasRaster: true } ? 28 : Math.Max(csSchemaMin, hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7)),
             X3fMode: isRaster ? null : (hasInputProfile ? "legacy" : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy")),
             RawDetail: csRawDetail,
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),

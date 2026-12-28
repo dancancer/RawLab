@@ -149,7 +149,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27, 28],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27, 28, 29],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
@@ -158,7 +158,7 @@ class AgentCommands(unittest.TestCase):
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
             "output_formats": ["jpeg", "png", "dng", "tiff"]+(["hdr_jpeg"] if hdr else []),
-            "exposure_modes": ["scene", "preview", "sensor"],
+            "exposure_modes": ["scene", "preview", "sensor", "preview_display"],
             "geometry_operations": ["crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"],
         }
         for arguments in (("--capabilities", "--json"), ("--json", "--capabilities")):

@@ -114,7 +114,7 @@ internal static class AdjustmentTransferValues
             && FilmEmulsionSettings.FromJson(fe).ToNormalizedJsonElement() is { } normFe
             ? normFe
             : Value<object?>(null);
-        Put(F.ExposureMode,context.IsRaw ? new[]{"scene","preview","sensor"}[s.ExposureMode] : "sensor");
+        Put(F.ExposureMode,context.IsRaw ? new[]{"scene","preview","sensor","preview_display"}[s.ExposureMode] : "sensor");
         if (!context.IsRaw) {
             var rasterRelative = s.MasterRecipeID == null && (s.Values[(int)Parameter.Temperature] != 6500 || s.Values[(int)Parameter.Tint] != 0);
             Put(F.WhiteBalanceMode, rasterRelative ? "relative" : "none");

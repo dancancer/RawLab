@@ -529,7 +529,7 @@ void DevelopController::setRawDetail(bool enabled) {
 
 void DevelopController::setExposureMode(int mode) {
     if (agent_ && agent_->takeoverLocked()) return;
-    const uint32_t clamped = static_cast<uint32_t>(std::clamp(mode, 0, 2));
+    const uint32_t clamped = static_cast<uint32_t>(std::clamp(mode, 0, 3));
     if (clamped == state_.params.exposureMode) return;
     recordHistoryBefore(QStringLiteral("曝光基准"), {}, false);
     state_.params.exposureMode = clamped;

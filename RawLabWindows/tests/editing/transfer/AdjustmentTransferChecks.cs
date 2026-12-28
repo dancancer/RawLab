@@ -196,7 +196,7 @@ internal static class AdjustmentTransferChecks
             kind == "sdr_raw",
             AnalogAvailable: true,
             AvailableLookIDs: availableLooks,
-            DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
+            DefaultExposureMode: kind == "sdr_raw" ? 3 : 2,
             ValidateLens: lensValid ? (_ => { }) : null,
             CameraWhiteBalance: kind == "sdr_raw" ? asShot : null);
         var targetState = new SavedEdit(targetIdentity, initialSettings.Capture(), null);

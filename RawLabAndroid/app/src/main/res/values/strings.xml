@@ -286,6 +286,7 @@
     <string name="exposure">"Exposure"</string>
     <string name="exposure_basis">"Exposure reference"</string>
     <string name="exposure_preview">"Match embedded preview"</string>
+    <string name="exposure_preview_legacy">"Match embedded preview (legacy)"</string>
     <string name="exposure_scene">"Standard development"</string>
     <string name="exposure_sensor">"Sensor reference"</string>
     <string name="film">"Film"</string>

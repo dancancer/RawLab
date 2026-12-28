@@ -1163,7 +1163,7 @@ public partial class MainWindow
                 if (toolPaletteBuilder.ImportLookButton != null) toolPaletteBuilder.ImportLookButton.IsEnabled = !exporting;
                 UnreadableLooksPanel.IsEnabled = !exporting && !canvasController.Transform.Active;
                 if (toolPaletteBuilder.PresetLibraryButton != null) toolPaletteBuilder.PresetLibraryButton.IsEnabled = !exporting && !inspectorController.TransferPreparing;
-                ExposureMode.SelectedIndex = settings.ExposureMode;
+                ExposureMode.SelectedIndex = ExposureModeOrder.DisplayIndexForMode(settings.ExposureMode);
                 ProcessingVersion.SelectedIndex = settings.Processing.Version - 1;
                 ProcessingVersion.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && inspectorController.PendingAllReset == null;
                 var isRawSource = file != null && PhotoInput.IsRaw(file);

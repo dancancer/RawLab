@@ -96,7 +96,7 @@ struct ResetScenarioTests {
         }
         let context = MacAdjustmentTransferContext(identifier: "scenario-target", isRaw: kind == "sdr_raw",
             sourceIsHDR: kind == "hdr", availableLookIDs: availableLooks,
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+            defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
             validateLensRequest: lensValid ? { _ in } : nil)
         var seeded = state(initialSettings)
         if let seedObj = targetSpec["seed_payload"], !(seedObj is NSNull) {
@@ -109,7 +109,7 @@ struct ResetScenarioTests {
         let scopeObj = scenario["scope"] as! [String: Any]
         let scope = try resetScope(scopeObj)
         let resetContext = MacEditorAdjustmentContext(isRaw: kind == "sdr_raw",
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor, neutralFilmID: "", analogAvailable: true)
+            defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor, neutralFilmID: "", analogAvailable: true)
         let expect = scenario["expect"] as! [String: Any]
         let expectValuesRaw = expect["values"] as! [String: Any]
         let untouched = expect["untouched"] as! [String]
