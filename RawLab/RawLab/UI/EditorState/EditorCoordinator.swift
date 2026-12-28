@@ -186,6 +186,7 @@ protocol EditorCoordinatorBackend: EditorImageMaskSource {
     func cancelCollectionExportPreparation()
     func cancelQuickPreset()
     func cancelHDRExport()
+    func pauseMemoryWait(_ paused: Bool)
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool
     func consumePersistedEditorSettings(_ settings: RawSettings) -> Bool
     func returnBatchSelectionToCollection()

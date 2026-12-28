@@ -220,6 +220,8 @@ public sealed partial class ObjectSelectWpfTests
 
         eye.Focus();
         pointer.Leave();
+        new CanvasPointer(window.ResultCanvas).Leave();  // 测试机的真实鼠标可能正停在另一张照片上
+        Assert.True(eye.IsKeyboardFocused);
         Assert.False(Space(window, Keyboard.PreviewKeyDownEvent));
     });
 

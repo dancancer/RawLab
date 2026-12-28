@@ -45,7 +45,7 @@ final class ObjectMaskModelPackageTests: XCTestCase {
         let src = root.appendingPathComponent("src-\(label)", isDirectory: true)
         try FileManager.default.createDirectory(at: src.appendingPathComponent("encoder"), withIntermediateDirectories: true)
         var weights = Data(count: weightSize)
-        weights.withUnsafeMutableBytes { buf in
+        weights.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
             var rng: UInt64 = 0x1234_5678_9ABC_DEF0
             for i in 0..<weightSize {
                 rng = rng &* 6364136223846793005 &+ 1442695040888963407

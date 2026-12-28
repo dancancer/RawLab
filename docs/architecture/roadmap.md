@@ -1,6 +1,6 @@
-# RawLab 产品与技术演进路线图（`v0.18.4` → `v1.0.0`）
+# RawLab 产品与技术演进路线图（`v0.19.0` → `v1.0.0`）
 
-> **同步基线**：`origin/development`（**`v0.18.4`，build `39`**，见 [version.json](../../Shared/version.json)、[v0.18.4.md](../releases/v0.18/v0.18.4.md)、[baseline.md](baseline.md)）。
+> **同步基线**：`origin/development`（**`v0.19.0`，build `41`**，见 [version.json](../../Shared/version.json)、[v0.19.0.md](../releases/v0.19/v0.19.0.md)、[baseline.md](baseline.md)）。
 >
 > **动态追踪**：实时任务状态与逐 PR 验收证据统一维护在 GitHub Milestones / Issues（`#776`–`#786` 及后续新增里程碑 Issue）。
 >
@@ -13,12 +13,12 @@
 ```mermaid
 flowchart LR
     V172["v0.15.0 – v0.17.2 已发布\nGPU全驻留 · Mask Stack v1 · FrontEndV4\nDCP输入 · 广色域/16-bit TIFF · 快照 · 对焦点/XMP · AI降噪v2"]
-    V184["v0.18.0 – v0.18.4 已发布\nAnalog O1+A0–A6 & 负片扫描 · 暗房助手/IPC\nCapture Sharpening v2 · 200MP/显存规划 · 10-bit HIF"]
-    V190["v0.19.0 功能已并仓，待发布 · AI 蒙版\n选择主体(Vision+BiRefNet) · 选择物体(SAM 2.1)\n图像蒙版绘制/羽化 · Linux 测试版首发"]
+    V184["v0.18.0 – v0.18.5 已发布\nAnalog O1+A0–A6 & 负片扫描 · 暗房助手/IPC\nCapture Sharpening v2 · 200MP/显存规划 · 10-bit HIF"]
+    V190["v0.19.0 已发布 · AI 蒙版\n选择主体(Vision+BiRefNet) · 选择物体(SAM 2.1)\n图像蒙版绘制/羽化 · Linux 测试版首发"]
     V200["v0.20.0 人像暗房与光学救片\n三频段 OkLab 磨皮 + 白盒 OkLCh 肤色流形\n末尾融合液化 + 2.5 层散景 + NAFNet-TLC 去抖"]
     V100["v1.0.0 旗舰收官\n导出流式 PLKSR 2x 超分 + HDR 齐平\nv5 算子择优 + 多相机定量校准"]
     V172 --> V184 --> V190 --> V200 --> V100
-    LNX["并行轨道 · Linux 桌面端\n测试版随 v0.19.0 首次公开发布\nQt 6.11 + EGL/Vulkan AI + AppImage"]
+    LNX["并行轨道 · Linux 桌面端\n测试版已随 v0.19.0 首次公开发布\nQt 6.11 + EGL/Vulkan AI + AppImage"]
     ANA["并行轨道 · Analog\nO1/A0–A6 已并仓\n深度联动物理散景与扫描仪模拟评估"]
     V184 -.-> LNX
     V184 -.-> ANA
@@ -28,16 +28,16 @@ flowchart LR
 | 里程碑 | 状态 | 追踪 Issue | 核心交付 / 规划摘要 |
 | :--- | :--- | :--- | :--- |
 | **`v0.15.0`–`v0.17.2`** | **已发布** | [#776](https://github.com/dancancer/RawLab/issues/776)–[#783](https://github.com/dancancer/RawLab/issues/783) | 全驻留 GPU + SQLite WAL + `RFB1` TLV；`Mask Stack v1` + `Spot Heal v1`；`FrontEndV4`（AAHD+VNG、捕获锐化、场景端 `OkLCh_LMSReg` 色域压缩）、DCP 输入配置、广色域 & `16-bit` TIFF、命名快照与样片对照、RAW 对焦点 Phase 1、XMP 只读导入 Phase 1、`rawlab-ai-denoise-v2` |
-| **`v0.18.0`–`v0.18.4`** | **已发布** | [#784](https://github.com/dancancer/RawLab/issues/784) | RawLab Analog（`O1` + `A0`–`A6`、`20` 胶片全量程高光单调性守卫 `#1029` / `10` 相纸 / `22` 柔光 / 物理负片扫描 `edit-json-v26` 与 `8` 快捷模式）；Sigma 全系 X3F 扩展线性高光余量（`#1030`）；原生智能暗房助手 v1（BYOK + 本地 VLM、`B→S→H` 技能配置 `#1031`）与 `agent-ipc-v1` 窗口接管；专业示波器与 4 锚点曲线联动；导出隐私开关与 JPEG 质量/体积估算；`200 MP` 上限与分层 GPU 显存预算规划；8 层 DAG 与 `R-GOV-1` / `R-ROT` / `R-PERF` 门禁；`v0.18.1`–`v0.18.4` 交付 **Capture Sharpening v2**（`#1056`、`edit-json-v27`、常量显存 GPU 分条流式 `#1063`）、10-bit SDR HIF/HEIF 与渐进式 RAW 打开/相邻暖预取（`#1057`）及 AI 降噪/解码取消稳定性修复（`#1077`/`#1082`/`#1085`） |
-| **`v0.19.0`** | **功能已并仓，待发布** | [#785](https://github.com/dancancer/RawLab/issues/785) | **已并仓**：五个平台的「选择主体」（苹果用系统 `Vision`，其余用 `BiRefNet_lite`；`#1083`/`#1094`/`#1106`/`#1114`/`#1122`）与「选择物体」（`SAM 2.1 small`；`#1119`/`#1123`/`#1127`–`#1129`/`#1142`）、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`）、只传改动的 Agent 蒙版编辑（`#1131`/`#1136`）、多笔画快速涂抹（`#1130`），以及 Linux 测试版首次公开发布。**移到后续版本**（版本号待定）：天空、背景、植物、建筑、人脸五官和深度蒙版 |
+| **`v0.18.0`–`v0.18.5`** | **已发布** | [#784](https://github.com/dancancer/RawLab/issues/784) | RawLab Analog（`O1` + `A0`–`A6`、`20` 胶片全量程高光单调性守卫 `#1029` / `10` 相纸 / `22` 柔光 / 物理负片扫描 `edit-json-v26` 与 `8` 快捷模式）；Sigma 全系 X3F 扩展线性高光余量（`#1030`）；原生智能暗房助手 v1（BYOK + 本地 VLM、`B→S→H` 技能配置 `#1031`）与 `agent-ipc-v1` 窗口接管；专业示波器与 4 锚点曲线联动；导出隐私开关与 JPEG 质量/体积估算；`200 MP` 上限与分层 GPU 显存预算规划；8 层 DAG 与 `R-GOV-1` / `R-ROT` / `R-PERF` 门禁；`v0.18.1`–`v0.18.4` 交付 **Capture Sharpening v2**（`#1056`、`edit-json-v27`、常量显存 GPU 分条流式 `#1063`）、10-bit SDR HIF/HEIF 与渐进式 RAW 打开/相邻暖预取（`#1057`）及 AI 降噪/解码取消稳定性修复（`#1077`/`#1082`/`#1085`）；`v0.18.5` 修复大图胶片预览、蒙版拖动与 X3F Merrill 打开（`#1104`/`#1105`/`#1107`/`#1108`） |
+| **`v0.19.0`** | **已发布** | [#785](https://github.com/dancancer/RawLab/issues/785) | 五个平台的「选择主体」（苹果用系统 `Vision`，其余用 `BiRefNet_lite`；`#1083`/`#1094`/`#1106`/`#1114`/`#1122`）与「选择物体」（`SAM 2.1 small`；`#1119`/`#1123`/`#1127`–`#1129`/`#1142`）、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`）、只传改动的 Agent 蒙版编辑（`#1131`/`#1136`）、多笔画快速涂抹（`#1130`），以及 Linux 测试版首次公开发布。**移到后续版本**（版本号待定）：天空、背景、植物、建筑、人脸五官和深度蒙版 |
 | **`v0.20.0`** | 规划中 | 待建 Issue | **人像暗房精修、末尾融合液化、语义暗房助手与场景线性光学救片**：`Mask Stack` `Intersect` 紧致包围盒裁剪 + **三频段 `OkLab` 解耦保边磨皮算子**（降采样快速导向中频瑕疵场 + 全尺寸 `r <= 5 px` 毛孔微纹理保留 + 亮度引导 `(a, b)` 色斑匀肤）；**`< 48 B/layer` 白盒 `OkLCh` 局部点色彩与人脸中位数自适应通透肤色算子**（替代局部 3D LUT）及人像智能蒙版配方生成器；**融合进末尾 `photo_geometry` 的单次重采样人脸 2D UV 液化**（MediaPipe 3D 标准人脸 PnP 姿态合成 + 紧支撑 Wendland $\phi_{3,2}$ RBF + 每脸 `64×64` `FP32` SSBO + $\det(J) \ge 0.25$ 雅可比防折叠 + $2\times 2$ 极值钳位 Catmull-Rom）；语义分区 `B→S→H` 遥测与 VLM 暗房助手联动 + CLI/MCP 批处理；桌面硬件 GPU **双射 HDR 有理压缩 `NAFNet-TLC`（`MIT` / `RealBlur-R`）快门微抖动修复**（含散景保护与 Capture Sharpening 互斥联锁）；**Stage 5.5 无界场景线性 2.5 层抗溢色物理散景**（4 级焦平面锚定回退链 + 视差地平线阻尼去雾联动） |
 | **`v1.0.0`** | 规划中 | [#786](https://github.com/dancancer/RawLab/issues/786) | **旗舰收官**：**Stage 9 导出流式分块（+ 1:1 放大镜试看）** 硬件 GPU 专用判别式 AI `2×` 超分（FP16 安全纯卷积 `PLKSR` `MIT` / `SPAN` `Apache-2.0`，基于 `Lanczos3 2×` 仅预测高频残差保证 `ΔE = 0.00`，严禁 GAN 感知损失与扩散重绘）；HDR 管线齐平（目标色域映射 `#821` + `Mask Stack` + `v0.14` 色彩/光学算子 + 统一 HDR Clarity/Dehaze）；择优落地经 200% 对比胜出的 `ProcessingVersion v5` 白盒算子（`2048 px` 代理流式 Fast LLF / 3D 双边网格、Haze-Lines 场景线性解耦去雾等）；多品牌相机同场景定量 `ΔE` 校准门禁 |
-| **并行轨道 · Linux 桌面端** | 测试版随 `v0.19.0` 首发 | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：核心与桌面功能、「选择主体」「选择物体」、AppImage 打包、第三方源码包与发布手册均已合入 `development`；实体显卡上的窗口、AMD/Intel 显卡、双显卡电脑与真实相机尚未实测，与其他桌面端的功能差距见 [用户手册](../guides/user-manual.zh-CN.md) |
+| **并行轨道 · Linux 桌面端** | 测试版已随 `v0.19.0` 首发 | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：核心与桌面功能、「选择主体」「选择物体」、AppImage 打包、第三方源码包与发布手册均已合入 `development`；实体显卡上的窗口、AMD/Intel 显卡、双显卡电脑与真实相机尚未实测，与其他桌面端的功能差距见 [用户手册](../guides/user-manual.zh-CN.md) |
 | **并行轨道 · Analog** | O1/A0–A6 已并仓 | — | `lutools/src/analog/`（`GPL-3.0-only`）、[tools/film-data/](../../tools/film-data/README.md) 自行数字化、`Shared/AnalogAssets/` 洁净资产、A2 逐层空间光扩散、A3 负片扫描（`v26`）与 A4 颗粒物理锚点均已合入；后续与 `v0.20.0` 协同评估 Stage 5.5 深度联动场景线性 2.5 层弥散圆（CoC）物理散景，并按需评估扫描仪/扫描软件风格模拟 |
 
 ---
 
-## 2. 已交付基线回顾（`v0.11` – `v0.18.4` 与 `development` 已并仓底座）
+## 2. 已交付基线回顾（`v0.11` – `v0.19.0`）
 
 以下早期路线图核心能力均已交付并合入 `development`（详见 [CHANGELOG.md](../../CHANGELOG.md) 与 `docs/releases/`）：
 
@@ -51,11 +51,11 @@ flowchart LR
   - **命名快照**（`edits.db` `schema_version = 2`）与**只读参考样片分屏对照**；
   - **RAW 对焦点显示 Phase 1** 与 **Adobe `.xmp` 只读导入 Phase 1**；
   - **AI 降噪 v2**（`rawlab-ai-denoise-v2` 双模式硬件 GPU 推理）。
-- **`v0.18.0`–`v0.18.4` 已发布主线（`O1` / `A0`–`A6` / `#784` / `#933` / `#1029`–`#1031` / `#1056` / `#1057` / `#1063`）**：
+- **`v0.18.0`–`v0.18.5` 已发布主线（`O1` / `A0`–`A6` / `#784` / `#933` / `#1029`–`#1031` / `#1056` / `#1057` / `#1063`）**：
   - `lutools/src/analog/` 静态并入核心并清除历史授权校验（[test_analog_open_source.py](../../scripts/ci/test_analog_open_source.py)）；`tools/film-data/` 完成 23 份厂商手册数字化、`Shared/AnalogAssets/`（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`）通过 [test_a6_license_audit.py](../../scripts/ci/test_a6_license_audit.py) 全量溯源与零商标审计；`A2` 逐层空间 GPU/CPU 光扩散、`A3` 物理负片扫描（`edit-json-v26` 与 `8` 快捷模式）、`A4` 颗粒锚点、20 款胶片全量程高光单调性守卫（`#1029`）、Sigma 全系 X3F 扩展线性高光余量（`#1030`）；
   - `#784` 原生智能暗房助手 v1 与 `B→S→H` 技能配置（`#1031`）、`agent-ipc-v1` 窗口接管、专业示波器、导出隐私开关、`200 MP` 分层显存预算规划与 8 层 DAG 治理门禁；
   - `v0.18.1`–`v0.18.4` 交付 **Capture Sharpening v2**（`#1056`、`edit-json-v27`、EXIF 光圈/像元间距 PSF 与径向角部增强、Highway SIMD + Metal/D3D11/GLES 3.1 常量显存分条流式 `#1063`）、10-bit SDR HIF/HEIF 解码、渐进式冷打开与相邻样片暖缓存 LRU 预取（`#1057`），以及 AI 降噪与 RAW 切图取消稳定性修复（`#1077`/`#1082`/`#1085`）。
-- **已合入 `development`、待随 `v0.19.0` 发布**：
+- **`v0.19.0` 已发布**：
   - 五个平台的「选择主体」与「选择物体」、可绘制、擦除和羽化的图像蒙版（`edit-json-v28`），详见 [v0.19.0.md](../releases/v0.19/v0.19.0.md)；
   - `lutools` / CLI / MCP 自动曝光与白平衡（`auto_adjust`）与无头暗房后端；
   - `RawLabLinux/` 桌面端与 AppImage 打包（以测试版首次公开发布）。

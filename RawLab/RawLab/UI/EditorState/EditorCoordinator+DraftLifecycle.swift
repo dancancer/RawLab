@@ -631,6 +631,7 @@ extension EditorCoordinator {
             cancelSliderInteraction()
             _ = backend?.saveCurrentSettings(settings)
         }
+        backend?.pauseMemoryWait(phase == .background)
         if phase == .background {
             cancelSubjectMask()
             suspendObjectSelectForBackground()

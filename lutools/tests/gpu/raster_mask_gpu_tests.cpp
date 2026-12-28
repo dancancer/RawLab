@@ -319,6 +319,14 @@ int main() {
             std::cout << "SKIP raster_mask_gpu: no usable GPU backend\n";
             return 77;
         }
+        // D3D11 和 GLES 第一次渲染才去找显卡：只有明确没有显卡才跳过，其他失败仍由下面的测试报错。
+        ImageData probe;
+        const GpuBackendFault fault = renderer.renderWithOutcome(
+            makeInput(8, 8), ColorSpace::sRGB, makeParams(singleLayer(makeMask(8, 8, 1u))), 8u, 8u, 0u, probe).fault;
+        if (fault == GpuBackendFault::NoAdapter || fault == GpuBackendFault::GpuDisabled) {
+            std::cout << "SKIP raster_mask_gpu: no hardware adapter\n";
+            return 77;
+        }
         testResidentAndRoi(renderer);
         testMaskSwitchUpdatesDescriptor(renderer);
         testRectMatchesWholeMask(renderer, 128, 64, 0.0f);

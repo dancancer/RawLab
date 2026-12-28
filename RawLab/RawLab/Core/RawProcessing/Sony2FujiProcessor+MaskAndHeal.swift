@@ -11,9 +11,8 @@ extension Sony2FujiProcessor {
     /// 内存不够时先等，等过还是不够才抛 `SubjectMaskFailure.outOfMemory`。
     func maskSpaceImage(url: URL, isRaw: Bool, settings: RawSettings, longEdge: Int, developed: Bool,
                         cancelled: @escaping () -> Bool) throws -> CGImage {
-        // 核心按剩余内存决定解不解码。每像素 42 字节：解码到最后一步时已经用掉约 23，那一步要求剩下的 65% 还放得下 12。
-        if isRaw, !developed, let size = try? loadMetadata(from: url) {
-            makeRoom(for: Int(size.width) * Int(size.height) * 42, cancelled: cancelled)
+        if isRaw, !developed, let bytes = memoryToDevelop(url) {
+            makeRoom(for: bytes, cancelled: cancelled)
         }
         do {
             return try renderMaskSpaceImage(url: url, isRaw: isRaw, settings: settings, longEdge: longEdge, cancelled: cancelled)
@@ -28,16 +27,34 @@ extension Sony2FujiProcessor {
         }
     }
 
-    /// 剩余内存不到 `bytes` 时，放掉会话里的 RAW 并等内存回来。刚释放的大块内存仍算在应用的占用里，系统过 2 到 6 秒才收回，
+    /// 核心按剩余内存决定解不解码。每像素 42 字节：解码到最后一步时已经用掉约 23，那一步要求剩下的 65% 还放得下 12。
+    /// 尺寸问核心：系统不认识的相机，ImageIO 给的是内嵌预览的尺寸。
+    private func memoryToDevelop(_ url: URL) -> Int? {
+        let size = url.path.withCString { rawlab_get_raw_dimensions($0) }
+        return size.width > 0 && size.height > 0 ? Int(size.width) * Int(size.height) * 42 : nil
+    }
+
+    /// 核心说内存不够时，等内存回来再解最后一次；还是不够就照旧抛出核心的错误。
+    /// 最多等 15 秒：在同一代系统的 Mac 上，看完一张大照片接着解 4500 万像素的，40 次里 13 次过了 6 秒内存才够，最久 12.2 秒。
+    func developOnceMemoryIsBack<T>(_ url: URL, cancelled: () -> Bool, _ develop: () throws -> T) throws -> T {
+        do {
+            return try develop()
+        } catch let error as ProcessorError where error.diagnosticStatus == SONY2FUJI_STATUS_OUT_OF_MEMORY {
+            makeRoom(for: memoryToDevelop(url) ?? .max, seconds: 15, cancelled: cancelled)
+            return try develop()
+        }
+    }
+
+    /// 剩余内存不到 `bytes` 时，放掉会话里的 RAW 并等内存回来。刚释放的大块内存仍算在应用的占用里，系统过几秒才收回，
     /// 所以照片刚打开时看起来少了 1 GB 多；`malloc_zone_pressure_relief` 催不动它，只能等。
-    func makeRoom(for bytes: Int, cancelled: () -> Bool) {
+    func makeRoom(for bytes: Int, seconds: Double = 6, cancelled: () -> Bool) {
         func isShort() -> Bool {
             let free = os_proc_available_memory()
             return free > 0 && free < bytes  // 模拟器查不到，是 0
         }
         guard isShort() else { return }
         previewSession.release()
-        let deadline = DispatchTime.now() + 6
+        let deadline = DispatchTime.now() + seconds
         while isShort(), !cancelled(), DispatchTime.now() < deadline { Thread.sleep(forTimeInterval: 0.05) }
     }
 
