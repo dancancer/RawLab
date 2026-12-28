@@ -317,12 +317,6 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
         context.runSpatialResident(cur, dst, curW, curH, spDefringe, nullptr);
         cur = dst;
     }
-    struct PreLookWeightGuard {
-        PhotoRenderSetup& s;
-        ~PreLookWeightGuard() noexcept {
-            if (s.preLookWeightBuf != 0u) { glDeleteBuffers(1, &s.preLookWeightBuf); s.preLookWeightBuf = 0u; }
-        }
-    } weightGuard{setup};
     if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
         LocalMaskBasicV5GpuContext lmBasicCtx{};
         const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
@@ -614,6 +608,35 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
         cur = dst;
         usedFilterProgram = true;
     }
+    uint64_t clarityKey = 0u;
+    const bool needClarityKey = dehazeKey != 0u &&
+        (setup.clarityActive || (setup.textureActive && usesBasicV5Controls(params.processingVersion)));
+    if (needClarityKey) {
+        clarityKey = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
+        clarityKey = fnvHashVal(clarityKey, hashLocalMaskStack(params.localMasks));
+        clarityKey = fnvHashVal(clarityKey, params.chromaDenoise);
+        clarityKey = fnvHashVal(clarityKey, params.noiseReduction);
+        clarityKey = fnvHashVal(clarityKey, params.contrast);
+        clarityKey = fnvHashVal(clarityKey, params.saturation);
+        clarityKey = fnvHashVal(clarityKey, params.highlights);
+        clarityKey = fnvHashVal(clarityKey, params.shadows);
+        clarityKey = fnvHashVal(clarityKey, params.toneCurve);
+        clarityKey = fnvHashVal(clarityKey, params.curveApplyToLuminosity);
+        clarityKey = fnvHashVal(clarityKey, params.toneControls);
+        clarityKey = fnvHashVal(clarityKey, params.hsl);
+        clarityKey = fnvHashVal(clarityKey, params.colorGrading);
+        clarityKey = fnvHashVal(clarityKey, params.calibration);
+        clarityKey = fnvHashVal(clarityKey, params.bw);
+        clarityKey = fnvHashVal(clarityKey, params.pointColor);
+        clarityKey = fnvHashVal(clarityKey, params.selectiveColor);
+        clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
+        const auto customCurveParams = toneCurveGpuParameters(params.customCurve);
+        clarityKey = fnvHashVal(clarityKey, customCurveParams);
+        for (const auto& cc : params.channelCurves) {
+            const auto ccParams = toneCurveGpuParameters(cc);
+            clarityKey = fnvHashVal(clarityKey, ccParams);
+        }
+    }
     if (setup.clarityActive) {
         SpatialGpuParams spClarity{};
         spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
@@ -626,33 +649,6 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
             context.runSpatialResident(cur, dst, curW, curH, spClarity, &clarityData);
             cur = dst;
         } else {
-            uint64_t clarityKey = 0u;
-            if (dehazeKey != 0u) {
-                clarityKey = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
-                clarityKey = fnvHashVal(clarityKey, hashLocalMaskStack(params.localMasks));
-                clarityKey = fnvHashVal(clarityKey, params.chromaDenoise);
-                clarityKey = fnvHashVal(clarityKey, params.noiseReduction);
-                clarityKey = fnvHashVal(clarityKey, params.contrast);
-                clarityKey = fnvHashVal(clarityKey, params.saturation);
-                clarityKey = fnvHashVal(clarityKey, params.highlights);
-                clarityKey = fnvHashVal(clarityKey, params.shadows);
-                clarityKey = fnvHashVal(clarityKey, params.toneCurve);
-                clarityKey = fnvHashVal(clarityKey, params.curveApplyToLuminosity);
-                clarityKey = fnvHashVal(clarityKey, params.toneControls);
-                clarityKey = fnvHashVal(clarityKey, params.hsl);
-                clarityKey = fnvHashVal(clarityKey, params.colorGrading);
-                clarityKey = fnvHashVal(clarityKey, params.calibration);
-                clarityKey = fnvHashVal(clarityKey, params.bw);
-                clarityKey = fnvHashVal(clarityKey, params.pointColor);
-                clarityKey = fnvHashVal(clarityKey, params.selectiveColor);
-                clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
-                const auto customCurveParams = toneCurveGpuParameters(params.customCurve);
-                clarityKey = fnvHashVal(clarityKey, customCurveParams);
-                for (const auto& cc : params.channelCurves) {
-                    const auto ccParams = toneCurveGpuParameters(cc);
-                    clarityKey = fnvHashVal(clarityKey, ccParams);
-                }
-            }
             GLuint clarityFieldBuf = 0u;
             context.runClarityGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params.processingVersion,
                 clarityKey, params.clarityCache, syncHostAtmo, spClarity, clarityFieldBuf);
@@ -662,11 +658,17 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
         }
     }
     if (setup.textureActive) {
-        const auto [texDiagW, texDiagH] = resolveTextureSourceSize(static_cast<int>(curW), static_cast<int>(curH), params.roiMap);
-        const float texSigma = textureBlurSigma(texDiagW, texDiagH);
-        const int dst = nextPingPongSlot(cur);
-        context.runTextureResident(cur, dst, curW, curH, texSigma, params.atmosphere.texture);
-        cur = dst;
+        if (usesBasicV5Controls(params.processingVersion)) {
+            const uint64_t texKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
+            context.runTextureV5Resident(cur, curW, curH, params, setup.targetGamut, texKey,
+                setup.maskTextureV5Active, setup.preLookWeightBuf);
+        } else {
+            const auto [texDiagW, texDiagH] = resolveTextureSourceSize(static_cast<int>(curW), static_cast<int>(curH), params.roiMap);
+            const float texSigma = textureBlurSigma(texDiagW, texDiagH);
+            const int dst = nextPingPongSlot(cur);
+            context.runTextureResident(cur, dst, curW, curH, texSigma, params.atmosphere.texture);
+            cur = dst;
+        }
     }
     const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
     if (params.filmOptics.active()) {
@@ -763,6 +765,10 @@ bool executeResidentPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
     const uint32_t analogPurpose = (setup.params.intent == RenderIntent::Preview)
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
+    struct PreLookWeightGuard {
+        PhotoRenderSetup& s;
+        ~PreLookWeightGuard() noexcept { if (s.preLookWeightBuf != 0u) { glDeleteBuffers(1, &s.preLookWeightBuf); s.preLookWeightBuf = 0u; } }
+    } weightGuard{setup};
     bool ok = false;
     if (setup.hasPreLook) {
         ok = runResidentPreLookPipeline(context, setup, dehazeKey, syncHostAtmo, analogPurpose,

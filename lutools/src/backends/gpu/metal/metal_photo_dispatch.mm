@@ -101,7 +101,8 @@ bool prepareBandRunConfig(
         return state.failWith(GpuFailureKind::ProcessingError,
             GpuBackendFault::DeviceError, "Invalid inplace Metal band configuration");
     }
-    const bool needAux1 = ((stages & kStageTexture) && state.textureActive) ||
+    const bool needAux1 = ((stages & kStageTexture) && state.textureActive &&
+            !usesBasicV5Controls(state.renderParams.processingVersion)) ||
         ((stages & kStagePostOptics) && state.sharpenV2Active);
     const bool needAux2 = (stages & kStagePostOptics) && state.sharpenV2Active;
 #if TARGET_OS_IPHONE
@@ -253,7 +254,7 @@ bool encodeBandAtmosphereAndToneStages(
         }
         if (state.maskDehazeV5Active) {
             if (!encodeMetalPostLookV5Masks(state, encoder, cfg.workWidth, cfg.workHeight,
-                    workRowOffset, bandRows, false, false, current, next)) return false;
+                    workRowOffset, bandRows, false, LocalMaskPostLookV5Kind::Dehaze, current, next)) return false;
         }
     }
     if (cfg.stages & kStageTone) {
@@ -280,18 +281,23 @@ bool encodeBandAtmosphereAndToneStages(
         std::swap(current, next);
     }
     if ((cfg.stages & kStageTexture) && state.textureActive) {
-        SpatialGpuParams sp{};
-        initBandSp(sp);
-        sp.strength = renderParams.atmosphere.texture;
-        fillSpatialGaussianWeights(state.texSigma, 12, sp);
-        if (!dispatchSpatialKernel(encoder, context.textureBlurHPipeline, sp,
-                current, cfg.aux1, current, state.dummyFieldBuffer) ||
-            !dispatchSpatialKernel(encoder, context.textureApplyVPipeline, sp,
-                current, next, cfg.aux1, state.dummyFieldBuffer)) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError, "Failed to encode Metal texture pass");
+        if (usesBasicV5Controls(renderParams.processingVersion)) {
+            if (!encodeMetalTextureV5Stage(state, encoder, cfg.workWidth, cfg.workHeight,
+                    workRowOffset, bandRows, false, current, next)) return false;
+        } else {
+            SpatialGpuParams sp{};
+            initBandSp(sp);
+            sp.strength = renderParams.atmosphere.texture;
+            fillSpatialGaussianWeights(state.texSigma, 12, sp);
+            if (!dispatchSpatialKernel(encoder, context.textureBlurHPipeline, sp,
+                    current, cfg.aux1, current, state.dummyFieldBuffer) ||
+                !dispatchSpatialKernel(encoder, context.textureApplyVPipeline, sp,
+                    current, next, cfg.aux1, state.dummyFieldBuffer)) {
+                return state.failWith(GpuFailureKind::ProcessingError,
+                    GpuBackendFault::DeviceError, "Failed to encode Metal texture pass");
+            }
+            std::swap(current, next);
         }
-        std::swap(current, next);
     }
     if ((cfg.stages & kStageFilmOptics) && renderParams.filmOptics.active() &&
         cfg.filmOpticsGlow != nil && cfg.filmOpticsComp != nullptr) {

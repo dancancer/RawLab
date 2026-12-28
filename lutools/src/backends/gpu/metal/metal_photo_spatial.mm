@@ -218,48 +218,27 @@ bool runResidentGpuClarityAnalysis(PhotoRenderState& state, uint32_t aw, uint32_
     id<MTLBuffer> tmp4ABuf = getBuf(&MetalPhotoSession::atmoTmp4ABuf, atmoCount * sizeof(float) * 4u);
     id<MTLBuffer> tmp4BBuf = getBuf(&MetalPhotoSession::atmoTmp4BBuf, atmoCount * sizeof(float) * 4u);
     state.clarityFieldBuffer = getBuf(&MetalPhotoSession::clarityFieldBuf, clarityBytes);
-    if (!analysisBuf || !darkBuf || !lumaBuf || !tmp1Buf || !tmp4ABuf || !tmp4BBuf || !state.clarityFieldBuffer) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
-            "Failed to allocate Metal GPU clarity buffers");
-    }
-
+    if (!analysisBuf || !darkBuf || !lumaBuf || !tmp1Buf || !tmp4ABuf || !tmp4BBuf || !state.clarityFieldBuffer)
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to allocate Metal GPU clarity buffers");
     AtmoFieldGpuParams ap{};
-    ap.srcWidth = state.processingWidth;
-    ap.srcHeight = state.processingHeight;
-    ap.aw = aw;
-    ap.ah = ah;
-    ap.radius = medRadius;
-    ap.basicV3 = basicV3Atmo ? 1u : 0u;
-    ap.epsilon = basicV3Atmo ? 0.02f : 0.001f;
-    ap.totalPixels = static_cast<uint32_t>(atmoCount);
-
-    if (!dispatch1D(state.activeEnc, context.atmoAnalysisImagePipeline, ap,
-            {state.current, analysisBuf, darkBuf, lumaBuf}, atmoCount)) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
-            "Failed to encode Metal GPU clarity analysis pass");
-    }
+    ap.srcWidth = state.processingWidth; ap.srcHeight = state.processingHeight;
+    ap.aw = aw; ap.ah = ah; ap.radius = medRadius; ap.basicV3 = basicV3Atmo ? 1u : 0u;
+    ap.epsilon = basicV3Atmo ? 0.02f : 0.001f; ap.totalPixels = static_cast<uint32_t>(atmoCount);
+    if (!dispatch1D(state.activeEnc, context.atmoAnalysisImagePipeline, ap, {state.current, analysisBuf, darkBuf, lumaBuf}, atmoCount))
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal GPU clarity analysis pass");
     id<MTLBuffer> mediumBuf = lumaBuf;
     if (!basicV3Atmo) {
         if (!dispatch1D(state.activeEnc, context.atmoBoxMean1HPipeline, ap, {lumaBuf, tmp1Buf}, atmoCount) ||
-            !dispatch1D(state.activeEnc, context.atmoBoxMean1VPipeline, ap, {tmp1Buf, darkBuf}, atmoCount)) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError,
-                "Failed to encode Metal GPU clarity medium pass");
-        }
+            !dispatch1D(state.activeEnc, context.atmoBoxMean1VPipeline, ap, {tmp1Buf, darkBuf}, atmoCount))
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal GPU clarity medium pass");
         mediumBuf = darkBuf;
     }
     ap.radius = cRadius;
     if (!dispatch1D(state.activeEnc, context.atmoSelfGuidedCoeffPipeline, ap, {mediumBuf, tmp4ABuf}, atmoCount) ||
         !dispatch1D(state.activeEnc, context.atmoSelfGuidedVCoeffPipeline, ap, {tmp4ABuf, tmp4BBuf}, atmoCount) ||
         !dispatch1D(state.activeEnc, context.atmoBoxMean4HVecPipeline, ap, {tmp4BBuf, tmp4ABuf}, atmoCount) ||
-        !dispatch1D(state.activeEnc, context.atmoPackClarityFieldPipeline, ap,
-            {mediumBuf, tmp4ABuf, tmp4BBuf, state.clarityFieldBuffer}, atmoCount)) {
-        return state.failWith(GpuFailureKind::ProcessingError,
-            GpuBackendFault::DeviceError,
-            "Failed to encode Metal GPU clarity guided passes");
-    }
+        !dispatch1D(state.activeEnc, context.atmoPackClarityFieldPipeline, ap, {mediumBuf, tmp4ABuf, tmp4BBuf, state.clarityFieldBuffer}, atmoCount))
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal GPU clarity guided passes");
 
     state.clarityParamsTemplate = {};
     state.clarityParamsTemplate.flags[0] = basicV3Atmo ? 1u : 0u;
@@ -471,7 +450,7 @@ bool encodeResidentDehaze(PhotoRenderState& state) {
     if (state.maskDehazeV5Active) {
         return encodeMetalPostLookV5Masks(state, state.activeEnc,
             state.processingWidth, state.processingHeight, 0u, state.processingHeight,
-            true, false, state.current, state.next);
+            true, LocalMaskPostLookV5Kind::Dehaze, state.current, state.next);
     }
     return true;
 }
@@ -539,8 +518,96 @@ bool encodeResidentClarity(PhotoRenderState& state) {
     return true;
 }
 
+static bool encodeMetalBuildTexV5Field(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder, id<MTLBuffer> srcBuf,
+    uint32_t srcW, uint32_t srcH, int32_t originX, int32_t originY, bool allowCache, uint64_t cacheKey,
+    __strong id<MTLBuffer>& outFieldBuf, uint32_t& outGridW, uint32_t& outGridH, int32_t& outGx0, int32_t& outGy0
+) {
+    MetalContext& context = *state.context; MetalPhotoSession* session = state.session;
+    const int s = std::max(1, state.texV5Grid.s), q = std::max(1, state.texV5Grid.q);
+    auto floorDiv = [](int a, int b) noexcept -> int { const int d = a / b, r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? (d - 1) : d; };
+    outGx0 = floorDiv(originX, s); outGy0 = floorDiv(originY, s);
+    outGridW = static_cast<uint32_t>(std::max(1, floorDiv(originX + static_cast<int>(srcW) - 1, s) + 1 - outGx0));
+    outGridH = static_cast<uint32_t>(std::max(1, floorDiv(originY + static_cast<int>(srcH) - 1, s) + 1 - outGy0));
+    const size_t gridCount = static_cast<size_t>(outGridW) * static_cast<size_t>(outGridH), fieldBytes = gridCount * 4u * sizeof(float);
+    if (allowCache && session && cacheKey != 0 && session->texV5GpuKey == cacheKey && session->texV5FieldBuf != nil &&
+        session->texV5FieldBuf.length >= fieldBytes && session->texV5GridW == outGridW && session->texV5GridH == outGridH &&
+        session->texV5Gx0 == outGx0 && session->texV5Gy0 == outGy0) { outFieldBuf = session->texV5FieldBuf; return true; }
+    auto getS = [&](__strong id<MTLBuffer> MetalPhotoSession::* slot, size_t bytes) -> id<MTLBuffer> {
+        return (allowCache && session) ? acquireMetalBuffer(context.device, session->*slot, bytes, state.budget) : makeBuffer(context.device, bytes);
+    };
+    id<MTLBuffer> clA = getS(&MetalPhotoSession::atmoTmp4ABuf, fieldBytes), clB = getS(&MetalPhotoSession::atmoTmp4BBuf, fieldBytes);
+    id<MTLBuffer> l2A = getS(&MetalPhotoSession::atmoDarkBuf, gridCount * sizeof(float)), l2B = getS(&MetalPhotoSession::atmoLumaBuf, gridCount * sizeof(float));
+    outFieldBuf = (allowCache && session) ? acquireMetalBuffer(context.device, session->texV5FieldBuf, fieldBytes, state.budget) : makeBuffer(context.device, fieldBytes);
+    if (!clA || !clB || !l2A || !l2B || !outFieldBuf)
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to allocate Metal BasicV5 texture field buffers");
+    AtmoFieldGpuParams ap{};
+    ap.srcWidth = srcW; ap.srcHeight = srcH; ap.aw = outGridW; ap.ah = outGridH; ap.radius = static_cast<uint32_t>(q);
+    ap.basicV3 = (static_cast<uint32_t>(s) & 0xFFu) | ((state.workParams.targetGamut & 3u) << 8u);
+    ap.pad0 = static_cast<uint32_t>(originX); ap.topCount = static_cast<uint32_t>(originY);
+    ap.numGroups = static_cast<uint32_t>(outGx0); ap.epsilon = static_cast<float>(outGy0); ap.totalPixels = static_cast<uint32_t>(gridCount);
+    if (!dispatch1D(encoder, context.atmoTexV5DownsamplePipeline, ap, {srcBuf, clA, l2A}, gridCount) ||
+        !dispatch1D(encoder, context.atmoTexV5BoxHPipeline, ap, {clA, l2A, clB, l2B}, gridCount) ||
+        !dispatch1D(encoder, context.atmoTexV5VarPrepVPipeline, ap, {clB, l2B, clA}, gridCount) ||
+        !dispatch1D(encoder, context.atmoTexV5FinalHPipeline, ap, {clA, clB}, gridCount) ||
+        !dispatch1D(encoder, context.atmoTexV5FinalVPipeline, ap, {clB, outFieldBuf}, gridCount))
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal BasicV5 texture field passes");
+    if (allowCache && session && cacheKey != 0) {
+        session->texV5GpuKey = cacheKey; session->texV5GridW = outGridW; session->texV5GridH = outGridH; session->texV5Gx0 = outGx0; session->texV5Gy0 = outGy0;
+    }
+    return true;
+}
+
+bool encodeMetalTextureV5Stage(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
+    uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
+    bool allowCache, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+) {
+    if (!state.textureActive || !state.texV5Grid.active) return true;
+    const RenderParams& renderParams = state.renderParams;
+    const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(workWidth), static_cast<int>(workHeight), renderParams.roiMap);
+    const int32_t bandOriginY = roiOy + static_cast<int32_t>(workRowOffset);
+    uint64_t cacheKey = 0;
+    if (allowCache && state.session && renderParams.intent == RenderIntent::Preview && state.clarityKey != 0) {
+        cacheKey = fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(
+            state.clarityKey, renderParams.atmosphere.clarity), state.texV5Grid.s), state.texV5Grid.q),
+            roiOx), bandOriginY), state.workParams.targetGamut);
+    }
+    const bool useCache = (cacheKey != 0);
+    if (renderParams.atmosphere.texture != 0.0f) {
+        id<MTLBuffer> fieldBuf = nil; uint32_t gw = 0, gh = 0; int32_t gx0 = 0, gy0 = 0;
+        if (!encodeMetalBuildTexV5Field(state, encoder, current, workWidth, bandRows, roiOx, bandOriginY, useCache, cacheKey, fieldBuf, gw, gh, gx0, gy0)) return false;
+        SpatialGpuParams sp{};
+        sp.width = workWidth; sp.height = workHeight; sp.rowOffset = workRowOffset; sp.rows = bandRows;
+        sp.srcRowOffset = workRowOffset; sp.auxRowOffset = workRowOffset; sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
+        sp.strength = textureV5Gain(renderParams.atmosphere.texture);
+        sp.flags[0] = (state.workParams.targetGamut & 3u) | ((static_cast<uint32_t>(state.texV5Grid.s) & 0xFFu) << 4u);
+        sp.flags[1] = gw; sp.flags[2] = gh; sp.flags[3] = 0u;
+        sp.airlight[0] = static_cast<float>(roiOx); sp.airlight[1] = static_cast<float>(roiOy);
+        sp.airlight[2] = static_cast<float>(gx0); sp.airlight[3] = static_cast<float>(gy0);
+        if (!dispatchSpatialKernel(encoder, state.context->textureV5ApplyPipeline, sp, current, next, current, fieldBuf))
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal BasicV5 texture apply pass");
+        std::swap(current, next);
+    }
+    if (state.maskTextureV5Active) {
+        id<MTLBuffer> fieldBuf = nil; uint32_t gw = 0, gh = 0; int32_t gx0 = 0, gy0 = 0;
+        if (!encodeMetalBuildTexV5Field(state, encoder, current, workWidth, bandRows, roiOx, bandOriginY,
+                useCache && (renderParams.atmosphere.texture == 0.0f), cacheKey, fieldBuf, gw, gh, gx0, gy0)) return false;
+        const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
+            gw, gh, state.texV5Grid.s, gx0, gy0, roiOx, bandOriginY, static_cast<TargetGamut>(state.workParams.targetGamut), false, false);
+        if (!encodeMetalPostLookV5Masks(state, encoder, workWidth, workHeight, workRowOffset, bandRows,
+                false, LocalMaskPostLookV5Kind::Texture, current, next, fieldBuf, &texCtx)) return false;
+    }
+    return true;
+}
+
 bool encodeResidentTexture(PhotoRenderState& state) {
     if (!state.textureActive) return true;
+    if (usesBasicV5Controls(state.renderParams.processingVersion)) {
+        return encodeMetalTextureV5Stage(state, state.activeEnc,
+            state.processingWidth, state.processingHeight, 0u, state.processingHeight,
+            state.renderParams.intent == RenderIntent::Preview, state.current, state.next);
+    }
     auto sp = makeBaseSpatialParams(state);
     sp.strength = state.renderParams.atmosphere.texture;
     fillSpatialGaussianWeights(state.texSigma, 12, sp);

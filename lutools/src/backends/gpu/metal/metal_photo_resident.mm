@@ -68,6 +68,8 @@ void MetalPhotoSession::releaseWorkspace() noexcept {
     dehazeGpuKey = 0;
     clarityFieldBuf = nil;
     clarityGpuKey = 0;
+    texV5FieldBuf = nil;
+    texV5GpuKey = 0;
     atmoAnalysisBuf = nil;
     atmoDarkBuf = nil;
     atmoLumaBuf = nil;
@@ -118,7 +120,7 @@ size_t MetalPhotoSession::workspaceBytes() const noexcept {
     };
     return len(workA) + len(workB) + len(aux1) + len(aux2) + len(resizeOut) + len(geomOut) + len(uint8Out) +
         len(basicFieldBuf) + len(basicBaseFieldBuf) + len(basicTmpBuf) + len(basicScratchBuf) +
-        len(dehazeFieldBuf) + len(clarityFieldBuf) +
+        len(dehazeFieldBuf) + len(clarityFieldBuf) + len(texV5FieldBuf) +
         len(atmoAnalysisBuf) + len(atmoDarkBuf) + len(atmoLumaBuf) + len(atmoTmp1Buf) +
         len(atmoTmp4ABuf) + len(atmoTmp4BBuf) + len(atmoHistBuf) + len(atmoStateBuf) + len(atmoPartialsBuf) +
         len(chromaLabBuf) + len(chromaAbBuf) + len(chromaDeltaBuf) + len(chromaCandBuf) +
@@ -463,7 +465,7 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
     if (!encodeMetalToneAndContrastMasks(state, state.activeEnc, state.workParams,
             state.processingWidth, state.processingHeight, 0u, state.processingHeight,
             true, state.current, state.next)) return false;
-    state.postLookMaskWeightBuf = nil;
+    if (!state.maskTextureV5Active) state.postLookMaskWeightBuf = nil;
     if (!encodeResidentChromaDenoise(state)) return false;
     if (state.renderParams.noiseReduction > 0.0f) {
         if (!runResidentPhotoStage(state, state.context->noisePipeline, nil)) {
@@ -474,6 +476,7 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
     }
     if (!encodeResidentClarity(state)) return false;
     if (!encodeResidentTexture(state)) return false;
+    state.postLookMaskWeightBuf = nil;
     if (!encodeResidentFilmOptics(state)) return false;
     if (!encodeResidentSharpenAndEffects(state)) return false;
 

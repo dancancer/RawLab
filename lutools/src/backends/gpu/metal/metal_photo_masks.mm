@@ -111,11 +111,12 @@ const char* encodeMetalLocalMaskLayers(
     using Mode = LocalMaskGpuPassMode;
     using Blur = LocalMaskGpuBlurKind;
     constexpr uint32_t kFullChunk = std::numeric_limits<uint32_t>::max();
-    const bool postLookContrast = !pack.words.empty() && ((pack.words[15] & 1024u) != 0u);
-    const bool postLookDehaze = !postLookContrast && !pack.words.empty() && ((pack.words[15] & 2048u) != 0u);
-    const bool isPostLook = postLookContrast || postLookDehaze;
-    const Mode nonSpatialMode = postLookContrast ? Mode::PostLookContrast
-        : (postLookDehaze ? Mode::PostLookDehaze : Mode::NonSpatial);
+    const bool postLookTexture = !pack.words.empty() && ((pack.words[15] & 4096u) != 0u);
+    const bool postLookContrast = !postLookTexture && !pack.words.empty() && ((pack.words[15] & 1024u) != 0u);
+    const bool postLookDehaze = !postLookTexture && !postLookContrast && !pack.words.empty() && ((pack.words[15] & 2048u) != 0u);
+    const bool isPostLook = postLookTexture || postLookContrast || postLookDehaze;
+    const Mode nonSpatialMode = postLookTexture ? Mode::PostLookTexture
+        : (postLookContrast ? Mode::PostLookContrast : (postLookDehaze ? Mode::PostLookDehaze : Mode::NonSpatial));
     for (uint32_t li = layerBegin; li < layerEnd; ++li) {
         const auto& meta = pack.layers[li];
         const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
@@ -351,11 +352,14 @@ bool prepareMetalBrushPrefixPool(
 bool encodeMetalPostLookV5Masks(
     PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
     uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
-    bool allowAnchorSample, bool isContrast, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+    bool allowAnchorSample, LocalMaskPostLookV5Kind kind, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
+    id<MTLBuffer> texFieldBuf, const LocalMaskDehazeV5GpuContext* texCtx
 ) {
     (void)allowAnchorSample;
     const RenderParams& renderParams = state.renderParams;
-    if (isContrast ? !state.maskContrastV5Active : !state.maskDehazeV5Active) return true;
+    const bool active = (kind == LocalMaskPostLookV5Kind::Texture) ? state.maskTextureV5Active
+        : ((kind == LocalMaskPostLookV5Kind::Contrast) ? state.maskContrastV5Active : state.maskDehazeV5Active);
+    if (!active) return true;
     MetalContext& context = *state.context;
     if (!context.localMasksExecutePipeline)
         return state.failWith(GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, "Metal local masks pipeline unavailable");
@@ -363,26 +367,25 @@ bool encodeMetalPostLookV5Masks(
     const float invH = 1.0f / static_cast<float>(std::max(1u, workHeight));
     float bandRoi[4]{fullRoi[0], fullRoi[1] + static_cast<float>(workRowOffset) * invH * fullRoi[3], fullRoi[2], fullRoi[3] * (static_cast<float>(bandRows) * invH)};
     const bool residentWeights = state.postLookMaskWeightBuf != nil && workRowOffset == 0u && bandRows == workHeight;
-    const bool bandedWeights = !residentWeights && !state.savedMaskWeights.empty() &&
-        workRowOffset + bandRows <= static_cast<uint32_t>(state.savedMaskWeights.height);
+    const bool bandedWeights = !residentWeights && !state.savedMaskWeights.empty() && workRowOffset + bandRows <= static_cast<uint32_t>(state.savedMaskWeights.height);
     const TargetGamut tgtGamut = static_cast<TargetGamut>(state.workParams.targetGamut);
-    LocalMaskDehazeV5GpuContext plCtx = isContrast
-        ? LocalMaskDehazeV5GpuContext::makeContrast(tgtGamut, residentWeights || bandedWeights, bandedWeights)
-        : LocalMaskDehazeV5GpuContext{state.dehazeParamsTemplate.flags[1], state.dehazeParamsTemplate.flags[2], tgtGamut,
-            RGB(state.dehazeParamsTemplate.airlight[0], state.dehazeParamsTemplate.airlight[1], state.dehazeParamsTemplate.airlight[2]),
-            state.dehazeParamsTemplate.airlight[3] < 0.0f, LocalMaskPostLookV5Kind::Dehaze, residentWeights || bandedWeights, bandedWeights};
+    LocalMaskDehazeV5GpuContext plCtx = (kind == LocalMaskPostLookV5Kind::Texture && texCtx != nullptr) ? *texCtx
+        : ((kind == LocalMaskPostLookV5Kind::Contrast) ? LocalMaskDehazeV5GpuContext::makeContrast(tgtGamut, residentWeights || bandedWeights, bandedWeights)
+            : LocalMaskDehazeV5GpuContext{state.dehazeParamsTemplate.flags[1], state.dehazeParamsTemplate.flags[2], tgtGamut,
+                RGB(state.dehazeParamsTemplate.airlight[0], state.dehazeParamsTemplate.airlight[1], state.dehazeParamsTemplate.airlight[2]),
+                state.dehazeParamsTemplate.airlight[3] < 0.0f, LocalMaskPostLookV5Kind::Dehaze, residentWeights || bandedWeights, bandedWeights});
+    plCtx.useSavedWeights = residentWeights || bandedWeights; plCtx.bandedWeightSlot0 = bandedWeights;
     LocalMaskGpuPackResult lmPack;
     if (!packLocalMasksGpuDescriptor(renderParams.localMasks, renderParams.precomputedLocalMaskAnchors, static_cast<int>(workWidth), static_cast<int>(bandRows),
             bandRoi, lmPack, usesSceneGamutCompression(renderParams.processingVersion), nullptr, true, nullptr, &plCtx)) return true;
-    const size_t descBytes = lmPack.words.size() * sizeof(uint32_t);
-    id<MTLBuffer> descBuf = makeBuffer(context.device, descBytes);
+    id<MTLBuffer> descBuf = makeBuffer(context.device, lmPack.words.size() * sizeof(uint32_t));
     if (!descBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to allocate Metal post-look mask descriptor");
-    std::memcpy(descBuf.contents, lmPack.words.data(), descBytes);
-    id<MTLBuffer> fieldBuf = isContrast ? state.dummyFieldBuffer : state.dehazeFieldBuffer;
+    std::memcpy(descBuf.contents, lmPack.words.data(), lmPack.words.size() * sizeof(uint32_t));
+    id<MTLBuffer> fieldBuf = (kind == LocalMaskPostLookV5Kind::Texture) ? (texFieldBuf ? texFieldBuf : state.dummyFieldBuffer)
+        : ((kind == LocalMaskPostLookV5Kind::Contrast) ? state.dummyFieldBuffer : state.dehazeFieldBuffer);
     if (!bandedWeights) {
         const char* err = encodeMetalLocalMaskLayers(encoder, context, lmPack, 0u, static_cast<uint32_t>(lmPack.layers.size()),
-            workWidth, bandRows, descBuf, state.dummyFieldBuffer, fieldBuf, current, next, nil, nil, nil,
-            residentWeights ? state.postLookMaskWeightBuf : nil, false);
+            workWidth, bandRows, descBuf, state.dummyFieldBuffer, fieldBuf, current, next, nil, nil, nil, residentWeights ? state.postLookMaskWeightBuf : nil, false);
         return err ? state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, err) : true;
     }
     const size_t bandPixels = static_cast<size_t>(workWidth) * bandRows;
@@ -396,9 +399,7 @@ bool encodeMetalPostLookV5Masks(
             const uint16_t* srcQ = state.savedMaskWeights.plane(wSlot) + static_cast<size_t>(workRowOffset) * workWidth;
             for (size_t i = 0; i < bandPixels; ++i) dstF[i] = static_cast<float>(srcQ[i]) * (1.0f / 65535.0f);
         }
-        const char* err = encodeMetalLocalMaskLayers(encoder, context, lmPack, li, li + 1u,
-            workWidth, bandRows, descBuf, state.dummyFieldBuffer, fieldBuf, current, next, nil, nil, nil,
-            layerWeightBuf, true);
+        const char* err = encodeMetalLocalMaskLayers(encoder, context, lmPack, li, li + 1u, workWidth, bandRows, descBuf, state.dummyFieldBuffer, fieldBuf, current, next, nil, nil, nil, layerWeightBuf, true);
         if (err) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, err);
     }
     return true;
@@ -451,11 +452,7 @@ bool encodeResidentLocalMasks(PhotoRenderState& state) {
     id<MTLBuffer> lmDescBuf = session
         ? acquireMetalBuffer(context.device, session->localMaskDescBuf, descBytes, state.budget)
         : makeBuffer(context.device, descBytes);
-    if (!lmDescBuf) {
-        return state.failWith(GpuFailureKind::Unsupported,
-            GpuBackendFault::UnsupportedCapability,
-            "Failed to allocate Metal local masks descriptor buffer");
-    }
+    if (!lmDescBuf) return state.failWith(GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, "Failed to allocate Metal local masks descriptor buffer");
     const bool canReuseCachedDesc = session && !needAnchorSample &&
         !session->localMaskDescNeedsSample && session->localMaskDescHash == lmPack.descriptorHash &&
         lmDescBuf.length >= descBytes;

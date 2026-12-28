@@ -563,6 +563,7 @@ void main() {
     else if (st == 5u) outCol = spSharpenPrepHPixel(x, y);
     else if (st == 6u) outCol = spSharpenPrepVPixel(x, y);
     else if (st == 7u) outCol = spSharpenMaskHPixel(x, y);
+    else if (st == 9u) outCol = spTextureV5ApplyPixel(x, y);
     else outCol = spSharpenApplyPixel(x, y);
     uint outIdx = i * 3u;
     spDst[outIdx] = outCol.x;
@@ -743,7 +744,7 @@ shared vec4 gsAirEq[128];
 float atSrgbDecode(float c) { float x = clamp(c, 0.0, 1.0); return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 float atLuma(vec3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
 float atSmooth(float x) { float t = clamp(x, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-)glsl") + photoAtmoV5ProPhotoShader("", "vec3", "vec3") + R"glsl(
+)glsl") + photoAtmoV5ProPhotoShader("", "vec3", "vec3") + photoAtmoTexV5HelpersShader("", "vec3", "vec3") + R"glsl(
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
@@ -1195,6 +1196,7 @@ void main() {
         buf3[plane + gid] = floatBitsToUint(res);
         return;
     }
+)glsl" + photoTextureV5GlesAtmoStages() + R"glsl(
 }
 )glsl";
 

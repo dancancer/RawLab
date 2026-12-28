@@ -10,6 +10,7 @@
 #include "base/gpu_memory_budget.h"
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/effects/photo_spot_heal.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/recipe/analog_internal.h"
 
 #if defined(__APPLE__)
@@ -232,18 +233,10 @@ struct MetalContext {
     id<MTLComputePipelineState> filmOpticsBlurVPipeline = nil;
     id<MTLComputePipelineState> filmOpticsCompositePipeline = nil;
     id<MTLBuffer> filmOpticsDummyBuffer = nil;
-    id<MTLComputePipelineState> defringePipeline = nil;
-    id<MTLComputePipelineState> dehazePipeline = nil;
-    id<MTLComputePipelineState> clarityPipeline = nil;
-    id<MTLComputePipelineState> textureBlurHPipeline = nil;
-    id<MTLComputePipelineState> textureApplyVPipeline = nil;
-    id<MTLComputePipelineState> sharpenPrepHPipeline = nil;
-    id<MTLComputePipelineState> sharpenPrepVPipeline = nil;
-    id<MTLComputePipelineState> sharpenMaskHPipeline = nil;
-    id<MTLComputePipelineState> sharpenApplyPipeline = nil;
-    id<MTLComputePipelineState> localMasksExecutePipeline = nil;
-    id<MTLComputePipelineState> localMasksSampleAnchorsPipeline = nil;
-    id<MTLComputePipelineState> localMasksBuildBrushPrefixPipeline = nil;
+    id<MTLComputePipelineState> defringePipeline = nil, dehazePipeline = nil, clarityPipeline = nil;
+    id<MTLComputePipelineState> textureBlurHPipeline = nil, textureApplyVPipeline = nil, textureV5ApplyPipeline = nil;
+    id<MTLComputePipelineState> sharpenPrepHPipeline = nil, sharpenPrepVPipeline = nil, sharpenMaskHPipeline = nil, sharpenApplyPipeline = nil;
+    id<MTLComputePipelineState> localMasksExecutePipeline = nil, localMasksSampleAnchorsPipeline = nil, localMasksBuildBrushPrefixPipeline = nil;
 
     id<MTLComputePipelineState> basicFieldGuidePipeline = nil;
     id<MTLComputePipelineState> boxMean2HPipeline = nil;
@@ -255,24 +248,16 @@ struct MetalContext {
     id<MTLComputePipelineState> quantizeTpdfUint8Pipeline = nil;
     id<MTLComputePipelineState> quantizeTpdfTexturePipeline = nil;
 
-    id<MTLComputePipelineState> atmoAnalysisImagePipeline = nil;
-    id<MTLComputePipelineState> atmoMinHPipeline = nil;
-    id<MTLComputePipelineState> atmoMinVPipeline = nil;
-    id<MTLComputePipelineState> atmoDarkHistogramPipeline = nil;
-    id<MTLComputePipelineState> atmoFindAirlightThresholdPipeline = nil;
-    id<MTLComputePipelineState> atmoSumAirlightPartialsPipeline = nil;
-    id<MTLComputePipelineState> atmoFinalizeAirlightPipeline = nil;
-    id<MTLComputePipelineState> atmoDehazeNormDarkPipeline = nil;
-    id<MTLComputePipelineState> atmoDehazeTransmissionPipeline = nil;
-    id<MTLComputePipelineState> atmoBoxMean4HPipeline = nil;
-    id<MTLComputePipelineState> atmoBoxMean4VCoeffPipeline = nil;
-    id<MTLComputePipelineState> atmoBoxMean4HVecPipeline = nil;
-    id<MTLComputePipelineState> atmoBoxMean4VPackDehazePipeline = nil;
-    id<MTLComputePipelineState> atmoBoxMean1HPipeline = nil;
-    id<MTLComputePipelineState> atmoBoxMean1VPipeline = nil;
-    id<MTLComputePipelineState> atmoSelfGuidedCoeffPipeline = nil;
-    id<MTLComputePipelineState> atmoSelfGuidedVCoeffPipeline = nil;
-    id<MTLComputePipelineState> atmoPackClarityFieldPipeline = nil;
+    id<MTLComputePipelineState> atmoAnalysisImagePipeline = nil, atmoMinHPipeline = nil, atmoMinVPipeline = nil;
+    id<MTLComputePipelineState> atmoDarkHistogramPipeline = nil, atmoFindAirlightThresholdPipeline = nil;
+    id<MTLComputePipelineState> atmoSumAirlightPartialsPipeline = nil, atmoFinalizeAirlightPipeline = nil;
+    id<MTLComputePipelineState> atmoDehazeNormDarkPipeline = nil, atmoDehazeTransmissionPipeline = nil;
+    id<MTLComputePipelineState> atmoBoxMean4HPipeline = nil, atmoBoxMean4VCoeffPipeline = nil;
+    id<MTLComputePipelineState> atmoBoxMean4HVecPipeline = nil, atmoBoxMean4VPackDehazePipeline = nil;
+    id<MTLComputePipelineState> atmoBoxMean1HPipeline = nil, atmoBoxMean1VPipeline = nil;
+    id<MTLComputePipelineState> atmoSelfGuidedCoeffPipeline = nil, atmoSelfGuidedVCoeffPipeline = nil, atmoPackClarityFieldPipeline = nil;
+    id<MTLComputePipelineState> atmoTexV5DownsamplePipeline = nil, atmoTexV5BoxHPipeline = nil, atmoTexV5VarPrepVPipeline = nil;
+    id<MTLComputePipelineState> atmoTexV5FinalHPipeline = nil, atmoTexV5FinalVPipeline = nil;
 
     id<MTLComputePipelineState> chromaRgbToLabPipeline = nil;
     id<MTLComputePipelineState> chromaLabToRgbPipeline = nil;
@@ -361,6 +346,10 @@ struct MetalPhotoSession {
     id<MTLBuffer> clarityFieldBuf = nil;
     uint64_t clarityGpuKey = 0;
     SpatialGpuParams clarityParamsCache{};
+    id<MTLBuffer> texV5FieldBuf = nil;
+    uint64_t texV5GpuKey = 0;
+    uint32_t texV5GridW = 0, texV5GridH = 0;
+    int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     id<MTLBuffer> atmoAnalysisBuf = nil;
     id<MTLBuffer> atmoDarkBuf = nil;
     id<MTLBuffer> atmoLumaBuf = nil;
@@ -489,6 +478,7 @@ struct PhotoRenderState {
     bool dehazeActive = false;
     bool maskDehazeV5Active = false;
     bool maskContrastV5Active = false;
+    bool maskTextureV5Active = false;
     bool postLookMaskReadsColor = false;
     bool clarityActive = false;
     bool textureActive = false;
@@ -504,6 +494,7 @@ struct PhotoRenderState {
 
     float texSigma = 1.0f;
     uint32_t texRadius = 0;
+    TextureV5GridParams texV5Grid{};
     float sharpSigma = 1.0f;
     uint32_t sharpRadius = 0;
     uint32_t sharpMaskRadius = 0;
@@ -731,7 +722,9 @@ bool encodeResidentLocalMasks(PhotoRenderState& state);
 bool encodeMetalPostLookV5Masks(
     PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
     uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
-    bool allowAnchorSample, bool isContrast, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+    bool allowAnchorSample, LocalMaskPostLookV5Kind kind,
+    __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
+    id<MTLBuffer> texFieldBuf = nil, const LocalMaskDehazeV5GpuContext* texCtx = nullptr
 );
 bool encodeMetalToneAndContrastMasks(
     PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
@@ -775,6 +768,11 @@ bool dispatchFilmOpticsKernel(
 bool encodeResidentDehaze(PhotoRenderState& state);
 bool encodeResidentClarity(PhotoRenderState& state);
 bool encodeResidentTexture(PhotoRenderState& state);
+bool encodeMetalTextureV5Stage(
+    PhotoRenderState& state, id<MTLComputeCommandEncoder> encoder,
+    uint32_t workWidth, uint32_t workHeight, uint32_t workRowOffset, uint32_t bandRows,
+    bool allowCache, __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next
+);
 bool encodeResidentFilmOptics(PhotoRenderState& state);
 bool encodeResidentSharpenAndEffects(PhotoRenderState& state);
 

@@ -287,7 +287,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
         }
         if (setup.dehazeActive) applyDehazeBanded(context, setup, native, curW, curH);
         runToneAndContrastMasksBanded(context, setup, native, curW, curH);
-        setup.savedMaskWeights = {};
+        if (!setup.maskTextureV5Active) setup.savedMaskWeights = {};
         return true;
     }
 
@@ -304,7 +304,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
         native = std::move(baseOut);
         if (setup.dehazeActive) applyDehazeBanded(context, setup, native, curW, curH);
         runToneAndContrastMasksBanded(context, setup, native, curW, curH);
-        setup.savedMaskWeights = {};
+        if (!setup.maskTextureV5Active) setup.savedMaskWeights = {};
     } else {
         ImageData postLook(static_cast<int>(curW), static_cast<int>(curH));
         context.bands(native, curW, curH, 2, &postLook, 5);
@@ -437,7 +437,7 @@ bool runBandedStandardLookPipeline(GlesPhotoContext& context, const PhotoRenderS
     return true;
 }
 
-bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, const PhotoRenderSetup& setup,
+bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, PhotoRenderSetup& setup,
                                    ImageData& native, ImageData& output, GpuRenderOutcome& outcome) {
     const auto& params = setup.params;
     if (params.chromaDenoise != 0) {
@@ -472,12 +472,18 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, const PhotoRenderS
         native = std::move(clarified);
     }
     if (setup.textureActive) {
-        const auto [texDiagW, texDiagH] = resolveTextureSourceSize(setup.pw, setup.ph, params.roiMap);
-        const float texSigma = textureBlurSigma(texDiagW, texDiagH);
         ImageData textured(setup.pw, setup.ph);
-        context.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
+        if (usesBasicV5Controls(params.processingVersion)) {
+            const LocalMaskSavedWeights* wHost = setup.savedMaskWeights.empty() ? nullptr : &setup.savedMaskWeights;
+            context.spatialTextureV5Bands(native, textured, params, setup.targetGamut, setup.maskTextureV5Active, wHost);
+        } else {
+            const auto [texDiagW, texDiagH] = resolveTextureSourceSize(setup.pw, setup.ph, params.roiMap);
+            const float texSigma = textureBlurSigma(texDiagW, texDiagH);
+            context.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
+        }
         native = std::move(textured);
     }
+    setup.savedMaskWeights = {};
     const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
     if (params.filmOptics.active()) {
         lastGpuFilterOutcome() = {};

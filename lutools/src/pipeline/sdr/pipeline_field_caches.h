@@ -7,6 +7,7 @@
 #include "domain/effects/photo_spot_heal.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/effects/photo_local_masks.h"
 #include "pipeline/sdr/pipeline.h"
@@ -56,6 +57,7 @@ struct PipelineFieldCaches {
     uint64_t lastPhotoIdentityKey = 0;
     ClarityField clarityField{};
     DehazeAnalysis dehazeAnalysis{};
+    TextureV5Field textureV5Field{};
     WaveletRenderCache waveletCache{};
 
     struct SpotHealResolvedCache {

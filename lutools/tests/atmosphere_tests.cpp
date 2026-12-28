@@ -1,5 +1,6 @@
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/effects/photo_dehaze_v5.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <array>
@@ -530,8 +531,283 @@ static void dehazeV5ReferenceAndInvariants() {
     }
 }
 
+static void textureV5ReferenceAndInvariants() {
+    auto srgbDecD = [](double x) {
+        const double a = std::abs(x);
+        const double l = (a <= 0.04045) ? (a / 12.92) : std::pow((a + 0.055) / 1.055, 2.4);
+        return x < 0.0 ? -l : l;
+    };
+    auto srgbEncD = [](double x) {
+        const double a = std::abs(x);
+        const double e = (a <= 0.0031308) ? (12.92 * a) : (1.055 * std::pow(a, 1.0 / 2.4) - 0.055);
+        return x < 0.0 ? -e : e;
+    };
+    constexpr double kG = 0.1845, kW = 16.0, kD = 1.0 / 512.0, kEps = 0.4;
+    const double kK = (1.0 - kG) / kG, kC = (1.0 - kG) * std::sqrt(kG);
+    const double kT = 64.0 / (64.0 + kC), kOneMinusT = kC / (64.0 + kC), kInvT = (64.0 + kC) / 64.0;
+    auto unrollD = [&](double y) {
+        if (y <= 0.0) return 0.0;
+        if (y >= 1.0) return kW;
+        const double t = y * kT;
+        const double denom = kOneMinusT + kT * (1.0 - y);
+        return std::min(kG * std::pow((kK * t) / denom, 2.0 / 3.0), kW);
+    };
+    auto recompressD = [&](double u) {
+        if (u <= 0.0) return 0.0;
+        if (u >= kW) return 1.0;
+        const double u15 = std::pow(u, 1.5);
+        return std::min((u15 * kInvT) / (u15 + kC), 1.0);
+    };
+    auto runRefDouble = [&](const ImageData& src, float amount, int origW, int origH, TargetGamut tg) -> ImageData {
+        const auto grid = resolveTextureV5GridParams(src.width, src.height, origW, origH);
+        if (!grid.active || amount == 0.0f) return src;
+        const int W = src.width, H = src.height, s = grid.s, q = grid.q;
+        const int gw = (W + s - 1) / s, gh = (H + s - 1) / s;
+        const auto& toPP = targetToProPhotoMatrix(tg);
+        const auto& fromPP = proPhotoToTargetMatrix(tg);
+        std::vector<std::array<double, 3>> cImg(size_t(W) * H);
+        std::vector<double> lImg(size_t(W) * H);
+        for (int i = 0; i < W * H; ++i) {
+            const double lr = srgbDecD(src.pixels[i].r), lg = srgbDecD(src.pixels[i].g), lb = srgbDecD(src.pixels[i].b);
+            double pp[3];
+            for (int ch = 0; ch < 3; ++ch) {
+                pp[ch] = std::max(0.0, double(toPP[ch][0]) * lr + double(toPP[ch][1]) * lg + double(toPP[ch][2]) * lb);
+            }
+            const double u[3]{unrollD(pp[0]), unrollD(pp[1]), unrollD(pp[2])};
+            for (int ch = 0; ch < 3; ++ch) cImg[i][ch] = std::log2((u[ch] + kD) / kG);
+            lImg[i] = std::log2((0.288 * u[0] + 0.712 * u[1] + kD) / kG);
+        }
+        std::vector<std::array<double, 5>> ds(size_t(gw) * gh, {0, 0, 0, 0, 0});
+        for (int gy = 0; gy < gh; ++gy) {
+            for (int gx = 0; gx < gw; ++gx) {
+                std::array<double, 5> acc{0, 0, 0, 0, 0};
+                for (int dy = 0; dy < s; ++dy) {
+                    const int py = std::clamp(gy * s + dy, 0, H - 1);
+                    for (int dx = 0; dx < s; ++dx) {
+                        const int px = std::clamp(gx * s + dx, 0, W - 1);
+                        const size_t idx = size_t(py) * W + px;
+                        for (int ch = 0; ch < 3; ++ch) acc[ch] += cImg[idx][ch];
+                        acc[3] += lImg[idx]; acc[4] += lImg[idx] * lImg[idx];
+                    }
+                }
+                for (double& v : acc) v /= double(s * s);
+                ds[size_t(gy) * gw + gx] = acc;
+            }
+        }
+        auto boxNearest = [&](const std::vector<double>& in) {
+            std::vector<double> tmp(size_t(gw) * gh, 0.0), out(size_t(gw) * gh, 0.0);
+            const double inv = 1.0 / double(2 * q + 1);
+            for (int y = 0; y < gh; ++y)
+                for (int x = 0; x < gw; ++x) {
+                    double sum = 0.0;
+                    for (int k = -q; k <= q; ++k) sum += in[size_t(y) * gw + std::clamp(x + k, 0, gw - 1)];
+                    tmp[size_t(y) * gw + x] = sum * inv;
+                }
+            for (int y = 0; y < gh; ++y)
+                for (int x = 0; x < gw; ++x) {
+                    double sum = 0.0;
+                    for (int k = -q; k <= q; ++k) sum += tmp[size_t(std::clamp(y + k, 0, gh - 1)) * gw + x];
+                    out[size_t(y) * gw + x] = sum * inv;
+                }
+            return out;
+        };
+        std::vector<double> chBuf(size_t(gw) * gh);
+        std::array<std::vector<double>, 5> mDs;
+        for (int k = 0; k < 5; ++k) {
+            for (size_t i = 0; i < chBuf.size(); ++i) chBuf[i] = ds[i][k];
+            mDs[k] = boxNearest(chBuf);
+        }
+        std::vector<double> aGrid(size_t(gw) * gh);
+        std::array<std::vector<double>, 3> bGrid;
+        for (int ch = 0; ch < 3; ++ch) bGrid[ch].resize(size_t(gw) * gh);
+        for (size_t i = 0; i < aGrid.size(); ++i) {
+            const double varL = std::max(0.0, mDs[4][i] - mDs[3][i] * mDs[3][i]);
+            const double a = varL / (varL + kEps);
+            aGrid[i] = a;
+            for (int ch = 0; ch < 3; ++ch) bGrid[ch][i] = (1.0 - a) * mDs[ch][i];
+        }
+        const auto A = boxNearest(aGrid);
+        std::array<std::vector<double>, 3> B{boxNearest(bGrid[0]), boxNearest(bGrid[1]), boxNearest(bGrid[2])};
+        const double gain = double(textureV5Gain(amount));
+        ImageData out(W, H);
+        for (int y = 0; y < H; ++y) {
+            const double fy = std::clamp((y + 0.5) / s - 0.5, 0.0, double(gh - 1));
+            const int y0 = int(std::floor(fy)), y1 = std::min(y0 + 1, gh - 1);
+            const double ty = fy - y0;
+            for (int x = 0; x < W; ++x) {
+                const double fx = std::clamp((x + 0.5) / s - 0.5, 0.0, double(gw - 1));
+                const int x0 = int(std::floor(fx)), x1 = std::min(x0 + 1, gw - 1);
+                const double tx = fx - x0;
+                auto bilerp = [&](const std::vector<double>& f) {
+                    return f[size_t(y0) * gw + x0] * (1 - tx) * (1 - ty) +
+                           f[size_t(y0) * gw + x1] * tx * (1 - ty) +
+                           f[size_t(y1) * gw + x0] * (1 - tx) * ty +
+                           f[size_t(y1) * gw + x1] * tx * ty;
+                };
+                const double av = bilerp(A);
+                double ppOut[3];
+                const size_t idx = size_t(y) * W + x;
+                for (int ch = 0; ch < 3; ++ch) {
+                    const double bv = bilerp(B[ch]);
+                    const double c = cImg[idx][ch];
+                    const double cp = std::min(c + gain * (c - av * c - bv), 7.0);
+                    const double up = std::max(0.0, kG * std::exp2(cp) - kD);
+                    ppOut[ch] = recompressD(up);
+                }
+                const RGB& e = src.pixels[idx];
+                const bool bounded = (e.r >= 0.0f && e.r <= 1.0f && e.g >= 0.0f && e.g <= 1.0f && e.b >= 0.0f && e.b <= 1.0f);
+                double linOut[3];
+                for (int ch = 0; ch < 3; ++ch) {
+                    linOut[ch] = double(fromPP[ch][0]) * ppOut[0] + double(fromPP[ch][1]) * ppOut[1] + double(fromPP[ch][2]) * ppOut[2];
+                    if (bounded) linOut[ch] = std::clamp(linOut[ch], 0.0, 1.0);
+                }
+                RGB px(float(srgbEncD(linOut[0])), float(srgbEncD(linOut[1])), float(srgbEncD(linOut[2])));
+                if (bounded) px = RGB(std::clamp(px.r, 0.0f, 1.0f), std::clamp(px.g, 0.0f, 1.0f), std::clamp(px.b, 0.0f, 1.0f));
+                out.pixels[idx] = px;
+            }
+        }
+        return out;
+    };
+
+    // 1. Synthetic test chart: stripes (2/5/18/50px), sharp step edge, pure black, pure white, flat patch, colored thin bars.
+    const int W = 256, H = 192;
+    ImageData chart(W, H);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            RGB p(0.45f, 0.45f, 0.45f);
+            if (y < 48) {
+                const int period = (x < 64) ? 2 : (x < 128 ? 5 : (x < 192 ? 18 : 50));
+                const float v = ((x % period) < (period / 2)) ? 0.65f : 0.28f;
+                p = RGB(v, v, v);
+            } else if (y < 96) {
+                p = (x < 128) ? RGB(0.12f, 0.12f, 0.12f) : RGB(0.88f, 0.88f, 0.88f); // sharp step edge
+            } else if (y < 144) {
+                if (x < 64) p = RGB(0.0f, 0.0f, 0.0f);       // pure black
+                else if (x < 128) p = RGB(1.0f, 1.0f, 1.0f); // pure white
+                else if (x < 192) p = RGB(0.52f, 0.44f, 0.38f); // flat color patch
+                else {
+                    const int m = x % 6;
+                    p = (m < 2) ? RGB(0.85f, 0.18f, 0.14f) : ((m < 4) ? RGB(0.16f, 0.78f, 0.25f) : RGB(0.15f, 0.30f, 0.88f));
+                }
+            } else {
+                const float u = float(x) / float(W - 1);
+                p = RGB(0.20f + 0.60f * u, 0.35f + 0.30f * std::sin(u * 12.0f), 0.75f - 0.50f * u);
+            }
+            chart.at(x, y) = p;
+        }
+    }
+
+    // Amount == 0 bit-exact + R < 0.5 skip bit-exact.
+    {
+        ImageData z = chart;
+        applyTextureV5(z, 0.0f, W, H, {}, TargetGamut::sRGB, nullptr);
+        require(std::memcmp(z.pixels.data(), chart.pixels.data(), z.pixels.size() * sizeof(RGB)) == 0,
+            "BasicV5 texture amount=0 must be bit-identical");
+        ImageData tiny = chart;
+        applyTextureV5(tiny, 1.0f, 16000, 12000, {}, TargetGamut::sRGB, nullptr); // R ~ 0.256 < 0.5
+        require(std::memcmp(tiny.pixels.data(), chart.pixels.data(), tiny.pixels.size() * sizeof(RGB)) == 0,
+            "BasicV5 texture with R < 0.5 must skip bit-identically");
+    }
+
+    for (TargetGamut tg : {TargetGamut::sRGB, TargetGamut::DisplayP3}) {
+        TextureV5Field cache;
+        double maxErrAll = 0.0;
+        for (float amt : {-1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
+            ImageData got = chart;
+            applyTextureV5(got, amt, W, H, {}, tg, &cache);
+            const ImageData ref = runRefDouble(chart, amt, W, H, tg);
+            double maxErr = 0.0;
+            for (size_t i = 0; i < got.pixels.size(); ++i) {
+                const RGB a = got.pixels[i], b = ref.pixels[i];
+                maxErr = std::max(maxErr, double(std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)})));
+            }
+            maxErrAll = std::max(maxErrAll, maxErr);
+            require(maxErr <= 1e-3, "BasicV5 texture must match double-precision reference <= 1e-3");
+            // Sharp edge overshoot must not exceed reference + 1e-3.
+            if (amt > 0.0f) {
+                double gotOver = 0.0, refOver = 0.0;
+                for (int y = 60; y < 84; ++y) {
+                    for (int x = 100; x < 156; ++x) {
+                        const float baseV = (x < 128) ? 0.12f : 0.88f;
+                        gotOver = std::max(gotOver, double(std::max(0.0f, (x < 128) ? (baseV - got.at(x, y).r) : (got.at(x, y).r - baseV))));
+                        refOver = std::max(refOver, double(std::max(0.0f, (x < 128) ? (baseV - ref.at(x, y).r) : (ref.at(x, y).r - baseV))));
+                    }
+                }
+                require(gotOver <= refOver + 1e-3, "BasicV5 texture step-edge overshoot must not exceed reference");
+            }
+        }
+        std::cout << "BasicV5 texture ref gamut=" << int(tg) << " maxErr=" << maxErrAll << " cacheBuilds=" << cache.builds << '\n';
+        require(cache.builds == 1, "BasicV5 texture slider drag must build field once");
+        // Flat color patch unchanged (<= 0.5 DN) and pure black stays pure black.
+        for (const RGB flatCol : {RGB(0.52f, 0.44f, 0.38f), RGB(0.18f, 0.18f, 0.18f), RGB(0.0f, 0.0f, 0.0f)}) {
+            ImageData flat(128, 128);
+            std::fill(flat.pixels.begin(), flat.pixels.end(), flatCol);
+            for (float amt : {-1.0f, 1.0f}) {
+                ImageData got = flat;
+                applyTextureV5(got, amt, 128, 128, {}, tg, nullptr);
+                double maxDn = 0.0;
+                for (const RGB& p : got.pixels) {
+                    if (flatCol.r == 0.0f && flatCol.g == 0.0f && flatCol.b == 0.0f) {
+                        require(p.r == 0.0f && p.g == 0.0f && p.b == 0.0f, "BasicV5 texture pure black must remain pure black");
+                    }
+                    maxDn = std::max(maxDn, double(std::max({std::abs(p.r - flatCol.r), std::abs(p.g - flatCol.g), std::abs(p.b - flatCol.b)})) * 255.0);
+                }
+                require(maxDn <= 0.5, "BasicV5 texture flat patch must remain unchanged <= 0.5 DN");
+            }
+        }
+    }
+
+    // 2. Non-s-multiple ROI origin tile parity (originX=13, originY=29, s=4) <= 1 DN vs full frame.
+    {
+        ImageData fullOut = chart;
+        applyTextureV5(fullOut, 0.8f, W, H, {}, TargetGamut::sRGB, nullptr);
+        const int ox = 13, oy = 29, tw = 160, th = 120;
+        ImageData tileImg(tw, th);
+        for (int y = 0; y < th; ++y)
+            for (int x = 0; x < tw; ++x) tileImg.at(x, y) = chart.at(ox + x, oy + y);
+        SubRectMap roi;
+        roi.fullWidth = W; roi.fullHeight = H;
+        roi.sourceX0 = ox; roi.sourceY0 = oy;
+        roi.sourceSpanX = tw; roi.sourceSpanY = th;
+        applyTextureV5(tileImg, 0.8f, W, H, roi, TargetGamut::sRGB, nullptr);
+        const auto grid = resolveTextureV5GridParams(W, H, W, H);
+        const int margin = grid.haloPx() + grid.s;
+        double maxTileDn = 0.0;
+        for (int y = margin; y < th - margin; ++y) {
+            for (int x = margin; x < tw - margin; ++x) {
+                const RGB a = tileImg.at(x, y), b = fullOut.at(ox + x, oy + y);
+                maxTileDn = std::max(maxTileDn, double(std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)})) * 255.0);
+            }
+        }
+        std::cout << "BasicV5 texture non-s-multiple tile (13,29) maxDN=" << maxTileDn << '\n';
+        require(maxTileDn <= 1.0, "BasicV5 texture tile with non-s-multiple origin must match full image <= 1 DN");
+    }
+
+    // 3. Banded streaming (cache==nullptr, H=640 > 512) vs full single-field apply <= 1 DN.
+    {
+        ImageData tall(128, 640);
+        for (int y = 0; y < 640; ++y)
+            for (int x = 0; x < 128; ++x) {
+                const float s1 = 0.5f + 0.3f * std::sin(x * 0.45f) * std::cos(y * 0.35f);
+                const float s2 = 0.5f + 0.25f * std::sin((x + y) * 0.17f);
+                tall.at(x, y) = RGB(std::clamp(s1, 0.05f, 0.95f), std::clamp(s2, 0.05f, 0.95f), std::clamp(0.5f * (s1 + s2), 0.05f, 0.95f));
+            }
+        ImageData streamed = tall, fullField = tall;
+        applyTextureV5(streamed, 0.75f, 128, 640, {}, TargetGamut::sRGB, nullptr);
+        TextureV5Field f;
+        applyTextureV5(fullField, 0.75f, 128, 640, {}, TargetGamut::sRGB, &f);
+        double maxStreamDn = 0.0;
+        for (size_t i = 0; i < streamed.pixels.size(); ++i) {
+            const RGB a = streamed.pixels[i], b = fullField.pixels[i];
+            maxStreamDn = std::max(maxStreamDn, double(std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)})) * 255.0);
+        }
+        std::cout << "BasicV5 texture streaming vs full-field maxDN=" << maxStreamDn << '\n';
+        require(maxStreamDn <= 1.0, "BasicV5 texture streaming strips must match full field <= 1 DN");
+    }
+}
+
 int main() {
-    try { identityAndRange(); clarityScaleAndProtection(); hazeDirectionAndCache();smoothSkyNoise();extendedWorkingContinuity();scaleCacheAndGradients();coloredHighlightHeadroom();referenceVectors();viewportScaleAndThreads();dehazeV5ReferenceAndInvariants();
+    try { identityAndRange(); clarityScaleAndProtection(); hazeDirectionAndCache();smoothSkyNoise();extendedWorkingContinuity();scaleCacheAndGradients();coloredHighlightHeadroom();referenceVectors();viewportScaleAndThreads();dehazeV5ReferenceAndInvariants();textureV5ReferenceAndInvariants();
         std::cout << "Atmosphere controls tests passed\n"; return 0;
     } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

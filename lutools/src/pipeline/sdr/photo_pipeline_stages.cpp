@@ -5,6 +5,7 @@
 #include "domain/effects/chroma_denoise.h"
 #include "base/parallel_pixels.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/color/photo_calibration.h"
 #include "backends/cpu_hwy/photo_color_hwy.h"
@@ -252,6 +253,58 @@ ImageData resizeBilinear(
     return resizeBilinear(source.pixels.data(), source.width, source.height, targetWidth, targetHeight);
 }
 
+namespace {
+
+void applyBasicV5TextureTailCpu(
+    ImageData& image, const RenderParams& params, const CpuStagePass& pass,
+    TargetGamut targetGamut, bool guide, bool tile, bool fullPixelGrid,
+    float clarity, const ClarityField* activeClarity, bool maskTextureV5,
+    bool filmOptics, const LocalMaskSavedWeights* savedWeightsPtr,
+    const DetailGuideFields& guideFields
+) {
+    const bool unbounded = usesSceneGamutCompression(params.processingVersion);
+    if (guide || !fullPixelGrid) {
+        if (params.noiseReduction > 0.0f && !guide) pipeline_stages_detail::applyNoiseReduction(image, params.noiseReduction);
+        if (guide) {
+            if (clarity != 0.0f) *pass.clarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+            if (!filmOptics) return;
+            if (clarity != 0.0f) applyClarityWithField(image, clarity, *pass.clarity);
+        } else if (tile && clarity != 0.0f && pass.clarity && !pass.clarity->empty()) {
+            applyClarityWithField(image, clarity, *pass.clarity, pass.roiMap);
+        } else if (clarity != 0.0f) {
+            applyClarity(image, clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+        }
+        if (params.atmosphere.texture != 0.0f) {
+            applyTextureV5(image, params.atmosphere.texture, pass.analysisWidth, pass.analysisHeight, pass.roiMap, targetGamut, nullptr);
+        }
+        if (maskTextureV5) {
+            applyLocalMasksPostLookTextureV5(image, params.localMasks, pass.analysisWidth, pass.analysisHeight, targetGamut,
+                guide ? SubRectMap{} : pass.roiMap, guide ? pass.localMaskAnchorsOut : pass.localMaskAnchors, savedWeightsPtr, nullptr);
+        }
+        applyDetailAdjustments(image, 0.0f, params.sharpening, 0.0f, pass.analysisWidth, pass.analysisHeight, params.processingVersion,
+            nullptr, pass.roiMap, 0.0f, params.sharpenV2, 0, 0, params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr, guide ? &guideFields : nullptr);
+        return;
+    }
+    if (clarity != 0.0f && activeClarity) applyClarityWithField(image, clarity, *activeClarity, pass.roiMap);
+    if (params.atmosphere.texture != 0.0f) {
+        applyTextureV5(image, params.atmosphere.texture, pass.analysisWidth, pass.analysisHeight, pass.roiMap, targetGamut, tile ? nullptr : pass.textureV5);
+    }
+    if (maskTextureV5) {
+        applyLocalMasksPostLookTextureV5(image, params.localMasks, pass.analysisWidth, pass.analysisHeight, targetGamut,
+            pass.roiMap, pass.localMaskAnchors, savedWeightsPtr, (params.atmosphere.texture == 0.0f && !tile) ? pass.textureV5 : nullptr);
+    }
+    if (filmOptics) {
+        if (tile && pass.filmOptics && !pass.filmOptics->empty() && pass.roiMap.active()) {
+            applyFilmOpticsWithField(image, *pass.filmOptics, params.filmOptics, pass.roiMap, unbounded);
+        } else {
+            applyFilmOptics(image, params.filmOptics, unbounded);
+        }
+    }
+    applyFusedSpatialTail(image, 0.0f, nullptr, 0.0f, 0, 0, params.sharpening, params.sharpenV2, params.effects, pass.roiMap, unbounded);
+}
+
+} // namespace
+
 RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuStagePass& pass) {
     using Kind = CpuStagePass::Kind;
     const bool guide = pass.kind == Kind::RoiGuide;
@@ -307,6 +360,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             sceneGamutCompress, targetGamut);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
         !params.analog.active() && !hasPreLook && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
+    LocalMaskSavedWeights savedMaskWeights;
+    const LocalMaskSavedWeights* savedWeightsPtr = nullptr;
 
     if (canFuseLook) {
         if (lookPrepStatus != RenderStatus::Ok) return lookPrepStatus;
@@ -499,7 +554,6 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (params.defringe.active()) {
             applyDefringe(image, params.defringe);
         }
-        LocalMaskSavedWeights savedMaskWeights;
         if (params.localMasks.active()) {
             const LocalMaskPreparedAnchors* anchors = pass.localMaskAnchors;
             if (guide && pass.localMaskAnchorsOut != nullptr) {
@@ -542,7 +596,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         checkProcessingCancellation();
         const PreparedPostLook prepPostLook(params, params.toneControls, params.hsl, params.colorGrading,
             params.channelCurves, pass.basicV3, !pass.stopBeforeHsl);
-        const LocalMaskSavedWeights* savedWeightsPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
+        savedWeightsPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
         const SubRectMap postMaskRoi = tile ? pass.roiMap : SubRectMap{};
         if (anyDehaze && fullPixelGrid) {
             DehazeAnalysis localDehaze;
@@ -606,13 +660,20 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         textureHeight = pass.analysisHeight;
     }
     const DetailGuideFields guideFields{pass.clarity, pass.filmOptics};
+    const bool basicV5Tex = usesBasicV5Controls(params.processingVersion);
+    const bool maskTextureV5 = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
     if (guide || !fullPixelGrid) {
-        applyDetailAdjustments(image, params.noiseReduction, params.sharpening, clarity,
-            pass.analysisWidth, pass.analysisHeight, params.processingVersion,
-            tile && clarity != 0.0f ? pass.clarity : nullptr, pass.roiMap,
-            params.atmosphere.texture, params.sharpenV2, textureWidth, textureHeight,
-            params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr,
-            guide ? &guideFields : nullptr);
+        if (basicV5Tex && (params.atmosphere.texture != 0.0f || maskTextureV5)) {
+            applyBasicV5TextureTailCpu(image, params, pass, targetGamut, guide, tile, fullPixelGrid,
+                clarity, nullptr, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
+        } else {
+            applyDetailAdjustments(image, params.noiseReduction, params.sharpening, clarity,
+                pass.analysisWidth, pass.analysisHeight, params.processingVersion,
+                tile && clarity != 0.0f ? pass.clarity : nullptr, pass.roiMap,
+                params.atmosphere.texture, params.sharpenV2, textureWidth, textureHeight,
+                params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr,
+                guide ? &guideFields : nullptr);
+        }
         if (guide) return RenderStatus::Ok;
         checkProcessingCancellation();
         applyPhotoEffectsROI(image, params.effects, pass.roiMap, usesSceneGamutCompression(params.processingVersion));
@@ -633,7 +694,10 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         }
     }
     const bool unbounded = usesSceneGamutCompression(params.processingVersion);
-    if (filmOptics) {
+    if (basicV5Tex && (params.atmosphere.texture != 0.0f || maskTextureV5)) {
+        applyBasicV5TextureTailCpu(image, params, pass, targetGamut, false, tile, true,
+            clarity, activeClarity, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
+    } else if (filmOptics) {
         applyFusedSpatialTail(image, clarity, activeClarity, params.atmosphere.texture,
             textureWidth, textureHeight, 0.0f, {}, {}, pass.roiMap, unbounded);
         if (tile && pass.filmOptics && !pass.filmOptics->empty() && pass.roiMap.active()) {

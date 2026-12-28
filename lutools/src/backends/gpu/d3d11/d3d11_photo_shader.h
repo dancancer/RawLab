@@ -512,6 +512,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     else if (st == 5u) outCol = spSharpenPrepHPixel(x, y);
     else if (st == 6u) outCol = spSharpenPrepVPixel(x, y);
     else if (st == 7u) outCol = spSharpenMaskHPixel(x, y);
+    else if (st == 9u) outCol = spTextureV5ApplyPixel(x, y);
     else outCol = spSharpenApplyPixel(x, y);
     spDst[id.y * spDims.x + id.x] = outCol;
 }
@@ -1347,7 +1348,7 @@ void atmoPackClarityField(uint3 id : SV_DispatchThreadID) {
     dstF1[gid] = med;
     dstF1[atTotalPixels + gid] = res;
 }
-)hlsl";
+)hlsl" + photoTextureV5D3d11AtmoKernels();
 
 inline const std::string kD3DChromaShader = std::string(R"hlsl(
 struct ChromaTileNoiseGpu {

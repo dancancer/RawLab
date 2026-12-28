@@ -175,7 +175,7 @@ inline constexpr std::array<GpuStageFootprint, kGpuStageCount> kGpuStageFootprin
         {S::Hsl, "hsl", 0, 0, 0, true, true, 0, false},
         {S::ToneControls, "tone controls", 0, 0, 0, true, true, 0, false},
         {S::Atmosphere, "dehaze/clarity", g(G::AtmosphereFields), 0, g(G::AtmosphereFields), true, true, 0, true},
-        {S::Texture, "texture", g(G::SpatialAux1), 0, 0, true, true, 14, false},
+        {S::Texture, "texture", g(G::SpatialAux1), 0, 0, true, true, 44, false},
         {S::BasicTone, "basic tone", g(G::ToneField), g(G::ToneField), g(G::ToneField), true, true, 0, true},
         {S::BasicControls, "basic controls", 0, 0, 0, true, true, 0, false},
         {S::ColorGrading, "color grading", 0, 0, 0, true, true, 0, false},

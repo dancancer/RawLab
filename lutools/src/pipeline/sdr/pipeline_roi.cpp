@@ -157,7 +157,13 @@ RenderStatus Pipeline::processPreviewRoi(
     if (state_->defringe.active()) nonWaveletHalo += 4;
     if (chromaMode != 0) nonWaveletHalo += 32;
     if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) nonWaveletHalo += 16;
-    if (state_->atmosphere.texture != 0.0f) nonWaveletHalo += 14;
+    if (usesBasicV5Controls(state_->processingVersion)) {
+        if (state_->atmosphere.texture != 0.0f || localMasksNeedBasicV5Texture(state_->processingVersion, state_->localMasks)) {
+            nonWaveletHalo += 44;
+        }
+    } else if (state_->atmosphere.texture != 0.0f) {
+        nonWaveletHalo += 14;
+    }
     if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) nonWaveletHalo += 12;
     if (spotHealActive) {
         nonWaveletHalo += computeSpotHealRoiHalo(state_->spotHeal, canvasW, canvasH);

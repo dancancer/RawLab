@@ -427,10 +427,11 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const bool defringeActive = params.defringe.active();
     const bool maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
     const bool maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    const bool maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
     const bool postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
     const bool dehazeActive = (params.atmosphere.dehaze != 0.0f) || maskDehazeV5Active;
     const bool clarityActive = params.atmosphere.clarity != 0.0f;
-    const bool textureActive = params.atmosphere.texture != 0.0f;
+    const bool textureActive = (params.atmosphere.texture != 0.0f) || maskTextureV5Active;
     const bool sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
     const bool doGeom = params.applyGeometryOnGpu && params.geometry.active();
     const bool doOutSharpen = params.applyOutputSharpeningOnGpu && params.outputSharpening != OutputSharpening::Off;
@@ -453,7 +454,7 @@ PhotoRenderSetup buildPhotoRenderSetup(
                 : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB)),
         std::exp2(params.exposureEV) * params.brightness,
         analogActive, suppressBaseLook, useDcp, useLut, defringeActive, dehazeActive, maskDehazeV5Active,
-        maskContrastV5Active, postLookMaskReadsColor,
+        maskContrastV5Active, maskTextureV5Active, postLookMaskReadsColor,
         clarityActive, textureActive, sharpenV2Active, doGeom, doOutSharpen, doSurface, doDirect,
         (doSurface || params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u,
         otherNativeFilters || analogActive, otherNativeFilters, params.hasPreLookLinearStages(),

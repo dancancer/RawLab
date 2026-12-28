@@ -20,6 +20,7 @@
 #include "domain/color/photo_selective_color.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_sharpen_v2.h"
@@ -4075,6 +4076,143 @@ void testBasicV5ContrastGlesParity() {
                     "GLES 04a Preview downscale mask-contrast-only disables earlyResize work=" +
                     std::to_string(rep.workWidth) + "x" + std::to_string(rep.workHeight) +
                     " diffCpuDN=" + std::to_string(diffDn));
+            }
+        }
+
+        // 04-2: BasicV5 texture CPU vs GLES (resident + banded, sRGB + DisplayP3, Ord + RAW,
+        // whole + 100% mask + ColorRange Stage 6 saved weights) + D3D11 static check.
+        {
+            const uint32_t tw = 96, th = 64;
+            sony2fuji::ImageData tImg(static_cast<int>(tw), static_cast<int>(th));
+            for (uint32_t y = 0; y < th; ++y) {
+                for (uint32_t x = 0; x < tw; ++x) {
+                    const float stripe = ((x % 6u) < 3u) ? 0.14f : -0.14f;
+                    const float base = (y < th / 2u) ? 0.35f : 0.25f;
+                    const float r = std::clamp((y < th / 2u ? 0.22f : 0.65f) + stripe, 0.02f, 0.95f);
+                    const float g = std::clamp(base + 0.8f * stripe, 0.02f, 0.95f);
+                    const float b = std::clamp((y < th / 2u ? 0.72f : 0.18f) + 0.5f * stripe, 0.02f, 0.95f);
+                    tImg.at(static_cast<int>(x), static_cast<int>(y)) = {r, g, b};
+                }
+            }
+            auto makeFullTexMask = [](float tv) {
+                sony2fuji::LocalMaskStackOptions ms;
+                sony2fuji::LocalMaskLayer l; l.id = "t"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                l.adjustments.texture = tv;
+                ms.layers = {l};
+                return ms;
+            };
+            auto runCpuTex = [&](const sony2fuji::ImageData& src, bool rawInput, sony2fuji::ExportColorSpace ecs,
+                                 float wholeTex, const sony2fuji::LocalMaskStackOptions& masks) {
+                const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                sony2fuji::ImageData img = src;
+                sony2fuji::LocalMaskSavedWeights sw;
+                if (masks.active()) {
+                    sony2fuji::applyLocalMasks(img, masks, {}, nullptr, true, true, nullptr, !rawInput,
+                        sony2fuji::localMasksPostLookV5ReadsColor(sony2fuji::ProcessingVersion::BasicV5, masks) ? &sw : nullptr);
+                }
+                for (auto& px : img.pixels) {
+                    if (rawInput) {
+                        px = sony2fuji::neutralDisplayFromLinearSrgb(px, true, tg);
+                    } else {
+                        const auto lt = (tg == sony2fuji::TargetGamut::sRGB) ? px
+                            : sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                        px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.r)),
+                              sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.g)),
+                              sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.b))};
+                    }
+                }
+                if (wholeTex != 0.0f) sony2fuji::applyTextureV5(img, wholeTex, src.width, src.height, {}, tg, nullptr);
+                if (sony2fuji::localMasksNeedBasicV5Texture(sony2fuji::ProcessingVersion::BasicV5, masks)) {
+                    sony2fuji::applyLocalMasksPostLookTextureV5(img, masks, src.width, src.height, tg, {}, nullptr,
+                        sw.empty() ? nullptr : &sw, nullptr);
+                }
+                return img;
+            };
+            for (bool rawInput : {false, true}) {
+                for (sony2fuji::ExportColorSpace ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                    for (float tv : {-0.5f, 0.5f, 1.0f}) {
+                        sony2fuji::GlesPhotoRenderer gr;
+                        sony2fuji::RenderParams rpW{};
+                        rpW.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        rpW.basicV3 = true; rpW.displayInput = !rawInput;
+                        rpW.inputType = rawInput ? sony2fuji::RenderInputType::Raw : sony2fuji::RenderInputType::DisplayBuffer;
+                        rpW.exportColorSpace = ecs; rpW.atmosphere.texture = tv;
+                        sony2fuji::ImageData gW, gM;
+                        const bool okW = gr.render(tImg, sony2fuji::ColorSpace::sRGB, rpW, tw, th, 0u, gW);
+                        const auto cW = runCpuTex(tImg, rawInput, ecs, tv, {});
+                        sony2fuji::RenderParams rpM = rpW;
+                        rpM.atmosphere.texture = 0.0f; rpM.localMasks = makeFullTexMask(tv);
+                        const bool okM = gr.render(tImg, sony2fuji::ColorSpace::sRGB, rpM, tw, th, 0u, gM);
+                        const auto cM = runCpuTex(tImg, rawInput, ecs, 0.0f, rpM.localMasks);
+                        const double dW = maxPixelDiff(gW, cW) * 255.0;
+                        const double dM = maxPixelDiff(gM, cM) * 255.0;
+                        const double dMW = maxPixelDiff(gM, gW) * 255.0;
+                        checkPass(okW && okM && dW <= 1.0 && dM <= 1.0 && dMW <= 2.0,
+                            std::string("GLES 04-2 BasicV5 texture ") + (rawInput ? "RAW" : "Ord") +
+                            " ecs=" + std::to_string(int(ecs)) + " t=" + std::to_string(tv) +
+                            " dWholeDN=" + std::to_string(dW) + " dMaskDN=" + std::to_string(dM) +
+                            " dMaskVsWholeDN=" + std::to_string(dMW));
+                    }
+                }
+            }
+            // ColorRange + Stage 6 sat=-1 + Stage 8 texture (03b saved weight preservation) in Resident & Banded.
+            {
+                sony2fuji::LocalMaskStackOptions crMasks;
+                sony2fuji::LocalMaskLayer l; l.id = "cr"; l.enabled = true; l.amount = 100.0f;
+                sony2fuji::MaskComponent c; c.id = "c"; c.kind = sony2fuji::MaskComponentKind::ColorRange;
+                c.colorRange = {215.0f, 0.61f, 0.89f, 60.0f, 50.0f, 60.0f, 60.0f};
+                l.components = {c};
+                l.adjustments.saturation = -1.0f; l.adjustments.texture = 0.9f;
+                crMasks.layers = {l};
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.localMasks = crMasks;
+                const auto cRef = runCpuTex(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, crMasks);
+                sony2fuji::GlesPhotoRenderer gRes;
+                sony2fuji::ImageData oRes;
+                const bool okRes = gRes.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 0u, oRes);
+                const double dRes = maxPixelDiff(oRes, cRef) * 255.0;
+                // Multi-band test (64x160 = 122.9 KB > 100 KB SSBO cap, halo=44 -> forces genuine multi-band split).
+                const uint32_t bw = 64, bh = 160;
+                sony2fuji::ImageData bImg(static_cast<int>(bw), static_cast<int>(bh));
+                for (uint32_t y = 0; y < bh; ++y)
+                    for (uint32_t x = 0; x < bw; ++x)
+                        bImg.at(static_cast<int>(x), static_cast<int>(y)) = tImg.at(static_cast<int>(x % tw), static_cast<int>(y % th));
+                const auto cRefBand = runCpuTex(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, crMasks);
+                const auto cRefBandW = runCpuTex(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.9f, {});
+                sony2fuji::GlesPhotoRenderer gBand;
+                const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                rawlabtest::glesVmConfig().maxSsboBytes = 100u * 1024u;
+                sony2fuji::ImageData oBand, oBandW;
+                const bool okBand = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rp, bw, bh, 0u, oBand);
+                const auto repBandM = gBand.lastExecutionReport();
+                sony2fuji::RenderParams rpW = rp; rpW.localMasks = {}; rpW.atmosphere.texture = 0.9f;
+                const bool okBandW = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rpW, bw, bh, 0u, oBandW);
+                const auto repBandW = gBand.lastExecutionReport();
+                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                const double dBand = maxPixelDiff(oBand, cRefBand) * 255.0;
+                const double dBandW = maxPixelDiff(oBandW, cRefBandW) * 255.0;
+                checkPass(okRes && okBand && okBandW &&
+                          repBandM.tier == sony2fuji::GpuExecutionTier::Banded &&
+                          repBandW.tier == sony2fuji::GpuExecutionTier::Banded &&
+                          dRes <= 1.0 && dBand <= 1.0 && dBandW <= 1.0,
+                    "GLES 04-2 BasicV5 texture ColorRange+Banded dResDN=" + std::to_string(dRes) +
+                    " dBandMaskDN=" + std::to_string(dBand) + " dBandWholeDN=" + std::to_string(dBandW));
+            }
+            // D3D11 static HLSL & struct layout verification for BasicV5 texture.
+            {
+                const bool hasSpatial = sony2fuji::kD3DSpatialShader.find("spTextureV5ApplyPixel") != std::string::npos &&
+                                        sony2fuji::kD3DSpatialShader.find("st == 9u") != std::string::npos;
+                const bool hasAtmo = sony2fuji::kD3DAtmoShader.find("atmoTexV5Downsample") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5BoxH") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5VarPrepV") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5FinalH") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5FinalV") != std::string::npos;
+                const bool hasMask = sony2fuji::kD3DLocalMaskShader.find("lmApplyLayerTextureV5") != std::string::npos &&
+                                     sony2fuji::kD3DLocalMaskShader.find("passMode == 10u") != std::string::npos;
+                checkPass(hasSpatial && hasAtmo && hasMask,
+                    "D3D11 shaders contain BasicV5 texture spatial/atmo/local-mask kernels and passMode 10u");
             }
         }
     }

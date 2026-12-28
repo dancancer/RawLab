@@ -471,7 +471,7 @@ bool encodeMetalToneAndContrastMasks(
         std::swap(current, next);
     }
     if (!encodeMetalPostLookV5Masks(state, encoder, workWidth, workHeight, workRowOffset, bandRows,
-            allowAnchorSample, true, current, next)) return false;
+            allowAnchorSample, LocalMaskPostLookV5Kind::Contrast, current, next)) return false;
     if (hasPost) {
         PhotoParams pPost = params;
         pPost.blackPoint = 0.0f; pPost.whitePoint = 0.0f; pPost.highlights = 0.0f; pPost.shadows = 0.0f;

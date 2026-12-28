@@ -46,7 +46,7 @@ add_library(d3d11_test_backend STATIC
     "${core}/src/pipeline/sdr/chroma_denoise.cpp" "${core}/src/domain/color/color_converter.cpp"
     "${core}/src/domain/color/lut_parser.cpp" "${core}/src/domain/color/lut_compatibility.cpp" "${core}/src/domain/color/photo_color.cpp"
     "${core}/src/domain/effects/photo_effects.cpp" "${core}/src/domain/tone/photo_tone_controls.cpp"
-    "${core}/src/domain/tone/photo_basic_controls_v3.cpp" "${core}/src/domain/effects/photo_atmosphere.cpp" "${core}/src/domain/effects/photo_dehaze_v5.cpp"
+    "${core}/src/domain/tone/photo_basic_controls_v3.cpp" "${core}/src/domain/effects/photo_atmosphere.cpp" "${core}/src/domain/effects/photo_dehaze_v5.cpp" "${core}/src/domain/effects/photo_texture_v5.cpp"
     "${core}/src/domain/color/photo_color_grading.cpp" "${core}/src/domain/tone/photo_tone_curve.cpp"
     "${core}/src/domain/color/photo_calibration.cpp" "${core}/src/domain/color/photo_point_color.cpp"
     "${core}/src/domain/color/photo_selective_color.cpp" "${core}/src/domain/color/photo_bw_mixer.cpp"

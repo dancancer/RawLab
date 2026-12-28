@@ -26,10 +26,11 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.defringeActive = renderParams.defringe.active();
     state.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(renderParams.processingVersion, renderParams.localMasks);
     state.maskContrastV5Active = localMasksNeedBasicV5Contrast(renderParams.processingVersion, renderParams.localMasks);
+    state.maskTextureV5Active = localMasksNeedBasicV5Texture(renderParams.processingVersion, renderParams.localMasks);
     state.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(renderParams.processingVersion, renderParams.localMasks);
     state.dehazeActive = (renderParams.atmosphere.dehaze != 0.0f) || state.maskDehazeV5Active;
     state.clarityActive = renderParams.atmosphere.clarity != 0.0f;
-    state.textureActive = renderParams.atmosphere.texture != 0.0f;
+    state.textureActive = (renderParams.atmosphere.texture != 0.0f) || state.maskTextureV5Active;
     state.sharpenV2Active = renderParams.sharpening > 0.0f && renderParams.sharpenV2.luminanceV2;
     state.filmOpticsActive = renderParams.filmOptics.active();
 
@@ -45,11 +46,21 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
             "Processing pixel count exceeds Metal 32-bit limit");
     }
 
-    const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
-        static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight), renderParams.roiMap);
-    state.texSigma = state.textureActive ? textureBlurSigma(texDiagW, texDiagH) : 1.0f;
-    state.texRadius = state.textureActive
-        ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * state.texSigma)), 2, 12)) : 0u;
+    state.texV5Grid = {};
+    if (state.textureActive && usesBasicV5Controls(renderParams.processingVersion)) {
+        state.texV5Grid = resolveTextureV5GridParamsForImage(
+            static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight),
+            renderParams.atmosphereSourceWidth, renderParams.atmosphereSourceHeight, renderParams.roiMap);
+        state.texSigma = 1.0f;
+        state.texRadius = state.texV5Grid.active
+            ? static_cast<uint32_t>(state.texV5Grid.haloPx() + state.texV5Grid.s) : 0u;
+    } else {
+        const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+            static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight), renderParams.roiMap);
+        state.texSigma = state.textureActive ? textureBlurSigma(texDiagW, texDiagH) : 1.0f;
+        state.texRadius = state.textureActive
+            ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * state.texSigma)), 2, 12)) : 0u;
+    }
     state.sharpSigma = std::clamp(renderParams.sharpenV2.radius, 0.5f, 3.0f);
     state.sharpRadius = state.sharpenV2Active
         ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * state.sharpSigma)), 1, 9)) : 0u;

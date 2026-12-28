@@ -272,6 +272,7 @@ GlesPhotoContext::~GlesPhotoContext() {
                 if (chromaBuffers[0]) glDeleteBuffers(8, chromaBuffers);
                 if (chromaCoarseBufs[0]) glDeleteBuffers(4, chromaCoarseBufs);
                 if (spotHealBuffers[0]) glDeleteBuffers(2, spotHealBuffers);
+                deleteBufferIfSet(texV5FieldBuf);
                 deleteBufferIfSet(filterUbo);
                 deleteBufferIfSet(basicFieldUbo);
                 deleteBufferIfSet(atmoUbo);
@@ -510,6 +511,7 @@ void GlesPhotoContext::releaseSourceCache() {
     basicQuantiles = {};
     dehazeCacheKey = 0;
     clarityCacheKey = 0;
+    texV5CacheKey = 0;
     lmBrushPool.clear();
     if (context != EGL_NO_CONTEXT && ((buffers[1] && capacities[1] > 0) || (lmBuffers[4] && lmCapacities[4] > 0))) {
         Binding binding(display, surface, context);
@@ -535,6 +537,7 @@ void GlesPhotoContext::releaseWorkspace() {
     basicQuantiles = {};
     dehazeCacheKey = 0;
     clarityCacheKey = 0;
+    texV5CacheKey = 0;
     spotHealCacheKey = 0;
     if (context == EGL_NO_CONTEXT) return;
     bool anyLive = anyBufferLive(buffers, capacities, 0, 1) ||
@@ -543,6 +546,7 @@ void GlesPhotoContext::releaseWorkspace() {
                    anyBufferLive(workBuffers, workCapacities, 0, 10) ||
                    anyBufferLive(lmBuffers, lmCapacities, 0, 5) ||
                    (lmBuildDescBuf != 0 && lmBuildDescCap > 0) ||
+                   (texV5FieldBuf != 0 && texV5FieldCap > 0) ||
                    anyBufferLive(chromaBuffers, chromaCapacities, 0, 8) ||
                    anyBufferLive(chromaCoarseBufs, chromaCoarseCapacities, 0, 4) ||
                    anyBufferLive(spotHealBuffers, spotHealCapacities, 0, 2);
@@ -560,6 +564,7 @@ void GlesPhotoContext::releaseWorkspace() {
         shrinkBufferGroup(workBuffers, workCapacities, 0, 10);
         shrinkBufferGroup(lmBuffers, lmCapacities, 0, 5);
         if (lmBuildDescBuf && lmBuildDescCap > 0) shrinkSsbo(lmBuildDescBuf, lmBuildDescCap);
+        if (texV5FieldBuf && texV5FieldCap > 0) shrinkSsbo(texV5FieldBuf, texV5FieldCap);
         lmBrushPool.clear();
         lmDescHash = 0;
         lmDescNeedsSample = false;
@@ -594,6 +599,7 @@ size_t GlesPhotoContext::workspaceBytes() const noexcept {
     for (size_t cap : workCapacities) total += cap;
     for (size_t cap : lmCapacities) total += cap;
     total += lmBuildDescCap;
+    total += texV5FieldCap;
     for (size_t cap : chromaCapacities) total += cap;
     for (size_t cap : chromaCoarseCapacities) total += cap;
     for (size_t cap : spotHealCapacities) total += cap;

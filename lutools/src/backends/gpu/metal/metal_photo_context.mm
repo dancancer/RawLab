@@ -413,6 +413,7 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 context.clarityPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialClarity");
                 context.textureBlurHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialTextureBlurH");
                 context.textureApplyVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialTextureApplyV");
+                context.textureV5ApplyPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialTextureV5Apply");
                 context.sharpenPrepHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialSharpenPrepH");
                 context.sharpenPrepVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialSharpenPrepV");
                 context.sharpenMaskHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialSharpenMaskH");
@@ -435,6 +436,11 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 context.atmoSelfGuidedCoeffPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoSelfGuidedCoeff");
                 context.atmoSelfGuidedVCoeffPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoSelfGuidedVCoeff");
                 context.atmoPackClarityFieldPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoPackClarityField");
+                context.atmoTexV5DownsamplePipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5Downsample");
+                context.atmoTexV5BoxHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5BoxH");
+                context.atmoTexV5VarPrepVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5VarPrepV");
+                context.atmoTexV5FinalHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5FinalH");
+                context.atmoTexV5FinalVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5FinalV");
                 context.chromaRgbToLabPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"chromaRgbToLab");
                 context.chromaLabToRgbPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"chromaLabToRgb");
                 context.chromaEstimatePatchPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"chromaEstimatePatch");
@@ -462,7 +468,10 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 commitMetalBinaryArchive(spatialLoaded);
                 const bool ok = context.defringePipeline && context.dehazePipeline &&
                     context.clarityPipeline && context.textureBlurHPipeline &&
-                    context.textureApplyVPipeline && context.sharpenPrepHPipeline &&
+                    context.textureApplyVPipeline && context.textureV5ApplyPipeline &&
+                    context.atmoTexV5DownsamplePipeline && context.atmoTexV5BoxHPipeline &&
+                    context.atmoTexV5VarPrepVPipeline && context.atmoTexV5FinalHPipeline &&
+                    context.atmoTexV5FinalVPipeline && context.sharpenPrepHPipeline &&
                     context.sharpenPrepVPipeline && context.sharpenMaskHPipeline &&
                     context.sharpenApplyPipeline &&
                     context.spotHealCopyPipeline && context.spotHealApplyPipeline;

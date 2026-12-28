@@ -136,7 +136,7 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME basic_controls_v3
         SOURCES tests/basic_controls_v3_tests.cpp
-            src/domain/tone/photo_basic_controls_v3.cpp src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp
+            src/domain/tone/photo_basic_controls_v3.cpp src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp
         LIBRARIES ${tone_libs}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -160,7 +160,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME atmosphere
-        SOURCES tests/atmosphere_tests.cpp src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp
+        SOURCES tests/atmosphere_tests.cpp src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_ATMOSPHERE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/atmosphere-v1-reference.json"
         LIBRARIES ${tone_libs}

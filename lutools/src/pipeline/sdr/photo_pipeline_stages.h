@@ -24,6 +24,7 @@ struct BasicToneV3Field;
 struct ClarityField;
 struct DehazeAnalysis;
 struct FilmOpticsField;
+struct TextureV5Field;
 
 struct CpuStagePass {
     enum class Kind {
@@ -49,6 +50,7 @@ struct CpuStagePass {
     LocalMaskPreparedAnchors* localMaskAnchorsOut = nullptr;
     DehazeAnalysis* dehaze = nullptr;
     ClarityField* clarity = nullptr;
+    TextureV5Field* textureV5 = nullptr;
     FilmOpticsField* filmOptics = nullptr;
     const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr;
     std::vector<ResolvedSpotHealItem>* resolvedSpotHealOut = nullptr;

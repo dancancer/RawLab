@@ -1,6 +1,7 @@
 #pragma STDC FP_CONTRACT OFF
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_dehaze_v5.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_local_masks_brush_cache.h"
 
 #include "base/cpu_executor.h"
@@ -743,7 +744,7 @@ bool LocalMaskAdjustments::valid() const {
 bool LocalMaskAdjustments::activeIgnoringPostLookV5() const {
     if (exposureEv != 0.0f || highlights != 0.0f || shadows != 0.0f ||
         blackPoint != 0.0f || whitePoint != 0.0f || temperature != 0.0f || tint != 0.0f ||
-        saturation != 0.0f || hueShift != 0.0f || texture != 0.0f || clarity != 0.0f ||
+        saturation != 0.0f || hueShift != 0.0f || clarity != 0.0f ||
         sharpening != 0.0f || denoise != 0.0f) return true;
     if (toneCurve.mode == ToneCurveMode::Custom && validToneCurve(toneCurve, ToneCurveEndpoints::Free))
         return ToneCurve(toneCurve, ToneCurveEndpoints::Free).active();
@@ -751,7 +752,7 @@ bool LocalMaskAdjustments::activeIgnoringPostLookV5() const {
 }
 
 bool LocalMaskAdjustments::activeIgnoringDehaze() const {
-    return contrast != 0.0f || activeIgnoringPostLookV5();
+    return contrast != 0.0f || texture != 0.0f || activeIgnoringPostLookV5();
 }
 
 bool LocalMaskAdjustments::active() const {
@@ -950,7 +951,7 @@ uint64_t hashLocalMaskStackImpl(const LocalMaskStackOptions& options, bool ignor
             fnvCombineF32(h, static_cast<float>(adj.toneCurve.points[i].y));
         }
         fnvCombineF32(h, adj.saturation); fnvCombineF32(h, adj.hueShift);
-        fnvCombineF32(h, adj.texture); fnvCombineF32(h, adj.clarity);
+        fnvCombineF32(h, ignorePostLookV5 ? 0.0f : adj.texture); fnvCombineF32(h, adj.clarity);
         fnvCombineF32(h, ignorePostLookV5 ? 0.0f : adj.dehaze);
         fnvCombineF32(h, adj.sharpening); fnvCombineF32(h, adj.denoise);
     }
@@ -984,7 +985,7 @@ int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, i
             const float sigma = std::clamp(refDim * 0.014f, 3.0f, 32.0f);
             layerR = std::max(layerR, static_cast<int>(std::ceil(3.0f * sigma)));
         }
-        if (adj.texture != 0.0f) {
+        if (!basicV5 && adj.texture != 0.0f) {
             const float sigma = std::clamp(refDim * 0.0022f, 1.0f, 8.0f);
             layerR = std::max(layerR, static_cast<int>(std::ceil(3.0f * sigma)));
         }
@@ -1401,7 +1402,7 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
             });
         }
 
-        if (adj.texture != 0.0f) {
+        if (!basicV5 && adj.texture != 0.0f) {
             const float texture = adj.texture;
             const float sigma = std::clamp(refDim * 0.0022f, 1.0f, 8.0f);
             runGaussianSpatial(sigma, [texture](const RGB& s, const RGB& blurred) noexcept -> RGB {
@@ -1461,10 +1462,12 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
 namespace {
 void applyLocalMasksPostLookV5Impl(ImageData& image, const LocalMaskStackOptions& options,
     const DehazeAnalysis* da, TargetGamut contrastGamut, const SubRectMap& roiMap,
-    const LocalMaskPreparedAnchors* precomputedAnchors, const LocalMaskSavedWeights* savedWeights) {
+    const LocalMaskPreparedAnchors* precomputedAnchors, const LocalMaskSavedWeights* savedWeights,
+    const TextureV5Field* texField = nullptr) {
     if (!options.valid() || image.width <= 0 || image.height <= 0 ||
         image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) return;
     if (da && (da->slope.empty() || da->width <= 0 || da->height <= 0)) return;
+    if (texField && texField->empty()) return;
     const int width = image.width, height = image.height, sw = da ? da->width : 1, sh = da ? da->height : 1;
     float roiOx = 0.0f, roiOy = 0.0f, roiSx = 1.0f, roiSy = 1.0f, fw = 1.0f, fh = 1.0f;
     resolveSubRectParams(width, height, roiMap, roiOx, roiOy, roiSx, roiSy, fw, fh);
@@ -1487,9 +1490,11 @@ void applyLocalMasksPostLookV5Impl(ImageData& image, const LocalMaskStackOptions
         ++activeLayerIdx;
         const size_t ptOff = layerPointOffset; layerPointOffset += layer.brushPointCount();
         const DehazeV5Params dp = da ? dehazeV5Params(layer.adjustments.dehaze) : DehazeV5Params{};
-        const BasicContrastV5Lut cv5Lut(da ? 0.0f : layer.adjustments.contrast);
+        const float texGain = texField ? textureV5Gain(layer.adjustments.texture) : 0.0f;
+        const BasicContrastV5Lut cv5Lut((!da && !texField) ? layer.adjustments.contrast : 0.0f);
         int x0 = 0, y0 = 0, x1 = width, y1 = height;
-        if ((da ? !dp.active : !cv5Lut.active) || !resolveLayerPixelBounds(layer, width, height, fw, fh, roiOx, roiOy, roiSx, roiSy, x0, y0, x1, y1)) continue;
+        if (!(da ? dp.active : (texField ? (texGain != 0.0f) : cv5Lut.active)) ||
+            !resolveLayerPixelBounds(layer, width, height, fw, fh, roiOx, roiOy, roiSx, roiSy, x0, y0, x1, y1)) continue;
         const uint16_t* wPlane = (wSlot >= 0) ? savedWeights->plane(wSlot) : nullptr;
         const auto brushes = wPlane ? std::vector<ResolvedCpuBrushComponent>{} : prepareLayerBrushesCpu(layer, grid, ptOff);
         const bool readsColor = !wPlane && layerReadsPixelColorCpu(layer);
@@ -1513,6 +1518,15 @@ void applyLocalMasksPostLookV5Impl(ImageData& image, const LocalMaskStackOptions
                     const int ix0 = static_cast<int>(ax), ix1 = std::min(ix0 + 1, sw - 1); const float dx = ax - ix0, omdx = 1.0f - dx;
                     dst = applyDehazeV5Pixel(enc, omdy * (omdx * sR0[ix0] + dx * sR0[ix1]) + dy * (omdx * sR1[ix0] + dx * sR1[ix1]),
                                              omdy * (omdx * iR0[ix0] + dx * iR0[ix1]) + dy * (omdx * iR1[ix0] + dx * iR1[ix1]), da->airlight, dp, da->targetGamut);
+                } else if (texField) {
+                    const float fx = std::clamp((float(texField->originX + x) + 0.5f) / float(texField->s) - 0.5f - float(texField->gx0), 0.0f, float(texField->gridW - 1));
+                    const float fy = std::clamp((float(texField->originY + y) + 0.5f) / float(texField->s) - 0.5f - float(texField->gy0), 0.0f, float(texField->gridH - 1));
+                    const int tx0 = static_cast<int>(fx), ty0 = static_cast<int>(fy), tx1 = std::min(tx0 + 1, texField->gridW - 1), ty1 = std::min(ty0 + 1, texField->gridH - 1);
+                    const float dtx = fx - float(tx0), dty = fy - float(ty0), w00 = (1.f - dtx) * (1.f - dty), w10 = dtx * (1.f - dty), w01 = (1.f - dtx) * dty, w11 = dtx * dty;
+                    const size_t st4 = size_t(texField->gridW) * 4u;
+                    const float *p00 = texField->ab.data() + size_t(ty0) * st4 + size_t(tx0) * 4u, *p10 = texField->ab.data() + size_t(ty0) * st4 + size_t(tx1) * 4u;
+                    const float *p01 = texField->ab.data() + size_t(ty1) * st4 + size_t(tx0) * 4u, *p11 = texField->ab.data() + size_t(ty1) * st4 + size_t(tx1) * 4u;
+                    dst = applyTextureV5Pixel(enc, p00[0]*w00+p10[0]*w10+p01[0]*w01+p11[0]*w11, RGB(p00[1]*w00+p10[1]*w10+p01[1]*w01+p11[1]*w11, p00[2]*w00+p10[2]*w10+p01[2]*w01+p11[2]*w11, p00[3]*w00+p10[3]*w10+p01[3]*w01+p11[3]*w11), texGain, texField->targetGamut);
                 } else dst = cv5Lut.applyColor(enc, srgbLut, contrastGamut);
                 row[x] = (w >= 1.0f - 1.0e-6f) ? dst : rgbLerp(enc, dst, w);
             }
@@ -1522,6 +1536,11 @@ void applyLocalMasksPostLookV5Impl(ImageData& image, const LocalMaskStackOptions
 }
 void applyLocalMasksPostLookDehazeV5(ImageData& image, const LocalMaskStackOptions& options, const DehazeAnalysis& da, const SubRectMap& roiMap, const LocalMaskPreparedAnchors* precomputedAnchors, const LocalMaskSavedWeights* savedWeights) { applyLocalMasksPostLookV5Impl(image, options, &da, da.targetGamut, roiMap, precomputedAnchors, savedWeights); }
 void applyLocalMasksPostLookContrastV5(ImageData& image, const LocalMaskStackOptions& options, TargetGamut targetGamut, const SubRectMap& roiMap, const LocalMaskPreparedAnchors* precomputedAnchors, const LocalMaskSavedWeights* savedWeights) { applyLocalMasksPostLookV5Impl(image, options, nullptr, targetGamut, roiMap, precomputedAnchors, savedWeights); }
+void applyLocalMasksPostLookTextureV5(ImageData& image, const LocalMaskStackOptions& options, int origWidth, int origHeight, TargetGamut targetGamut, const SubRectMap& roiMap, const LocalMaskPreparedAnchors* precomputedAnchors, const LocalMaskSavedWeights* savedWeights, TextureV5Field* cache) {
+    TextureV5Field scratch;
+    const auto& field = resolveTextureV5Field(image, cache, origWidth, origHeight, roiMap, targetGamut, scratch);
+    if (!field.empty()) applyLocalMasksPostLookV5Impl(image, options, nullptr, targetGamut, roiMap, precomputedAnchors, savedWeights, &field);
+}
 
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded, bool basicV5,
                      const BasicToneV3Field* basicField, bool displayInput) {

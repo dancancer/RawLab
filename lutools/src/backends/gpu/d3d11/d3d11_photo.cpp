@@ -40,10 +40,11 @@ bool validatePhotoRenderInputs(
     setup.defringeActive = params.defringe.active();
     setup.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
     setup.maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    setup.maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
     setup.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
     setup.dehazeActive = (params.atmosphere.dehaze != 0.0f) || setup.maskDehazeV5Active;
     setup.clarityActive = params.atmosphere.clarity != 0.0f;
-    setup.textureActive = params.atmosphere.texture != 0.0f;
+    setup.textureActive = (params.atmosphere.texture != 0.0f) || setup.maskTextureV5Active;
     setup.sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
     setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() ||
         localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks) || setup.sharpenV2Active ||

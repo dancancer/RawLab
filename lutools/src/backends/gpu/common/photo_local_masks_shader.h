@@ -33,6 +33,7 @@ enum class LocalMaskGpuPassMode : uint32_t {
     PostLookDehaze = 7u,
     PostLookContrast = 8u,
     SaveWeight = 9u,
+    PostLookTexture = 10u,
 };
 
 enum class LocalMaskGpuBlurKind : uint32_t {
@@ -254,7 +255,8 @@ inline bool packLocalMasksGpuDescriptor(
     }
     const bool postLookDehazeMode = (dehazeV5Ctx != nullptr && dehazeV5Ctx->hasField());
     const bool postLookContrastMode = (dehazeV5Ctx != nullptr && dehazeV5Ctx->isPostLookContrast());
-    const bool postLookMode = postLookDehazeMode || postLookContrastMode;
+    const bool postLookTextureMode = (dehazeV5Ctx != nullptr && dehazeV5Ctx->isPostLookTexture());
+    const bool postLookMode = postLookDehazeMode || postLookContrastMode || postLookTextureMode;
 
     const float roiOffsetX = roiRect ? roiRect[0] : 0.0f;
     const float roiOffsetY = roiRect ? roiRect[1] : 0.0f;
@@ -278,11 +280,12 @@ inline bool packLocalMasksGpuDescriptor(
         const GpuBrushLayerPlan* lp = (brushPlan && activeLayerIdx < brushPlan->layers.size()) ? &brushPlan->layers[activeLayerIdx] : nullptr;
         ++activeLayerIdx;
         const auto& adj = layer.adjustments;
-        const int wSlot = (basicV5 && (adj.dehaze != 0.0f || adj.contrast != 0.0f) && localMaskLayerReadsPixelColor(layer))
+        const int wSlot = (basicV5 && (adj.dehaze != 0.0f || adj.contrast != 0.0f || adj.texture != 0.0f) && localMaskLayerReadsPixelColor(layer))
             ? nextWeightSlot++ : -1;
         const bool hasStage6Work = !basicV5 || adj.activeIgnoringPostLookV5();
         if (postLookDehazeMode ? (adj.dehaze == 0.0f)
-            : (postLookContrastMode ? (adj.contrast == 0.0f) : (!hasStage6Work && wSlot < 0))) {
+            : (postLookContrastMode ? (adj.contrast == 0.0f)
+            : (postLookTextureMode ? (adj.texture == 0.0f) : (!hasStage6Work && wSlot < 0)))) {
             anchorCursor += layer.brushPointCount();
             continue;
         }
@@ -301,6 +304,7 @@ inline bool packLocalMasksGpuDescriptor(
         const bool layerBasicV5Tone = !postLookMode && packLocalMaskBasicV5ToneParams(
             adj.highlights, adj.shadows, basicV5, basicV5Ctx, gl.basicToneV5, gl.basicToneFieldDims);
         if (postLookDehazeMode) packLocalMaskDehazeV5LayerParams(adj.dehaze, *dehazeV5Ctx, gl.basicToneV5, gl.basicToneFieldDims);
+        else if (postLookTextureMode) packLocalMaskTextureV5LayerParams(adj.texture, *dehazeV5Ctx, gl.basicToneV5, gl.basicToneFieldDims);
         gl.adjustments[10] = std::max(0.0f,
             (1.0f + (layerBasicV5Tone ? 0.0f : 0.5f * adj.highlights) + 0.35f * adj.whitePoint) *
             (1.0f + (basicV5 ? 0.0f : 0.25f * adj.contrast)));
@@ -335,7 +339,7 @@ inline bool packLocalMasksGpuDescriptor(
         meta.hasDehaze = !postLookMode && hasStage6Work && !basicV5 && adj.dehaze != 0.0f;
         meta.hasDenoise = !postLookMode && hasStage6Work && adj.denoise > 0.0f;
         meta.hasClarity = !postLookMode && hasStage6Work && adj.clarity != 0.0f;
-        meta.hasTexture = !postLookMode && hasStage6Work && adj.texture != 0.0f;
+        meta.hasTexture = !postLookMode && !basicV5 && hasStage6Work && adj.texture != 0.0f;
         meta.hasSharpening = !postLookMode && hasStage6Work && adj.sharpening != 0.0f;
         meta.hasSpatialOps = meta.hasDehaze || meta.hasDenoise || meta.hasClarity || meta.hasTexture || meta.hasSharpening;
         meta.dehazeRadius = static_cast<uint32_t>(dehazeRadius);
@@ -512,7 +516,7 @@ inline bool packLocalMasksGpuDescriptor(
         (unbounded ? 4u : 0u) | (basicV5 ? 8u : 0u) |
         ((hasBasicFieldFlag && basicV5Ctx->displayInput) ? 16u : 0u) | (hasBasicFieldFlag ? 32u : 0u) |
         (postLookMode ? (((static_cast<uint32_t>(dehazeV5Ctx->targetGamut) & 3u) << 7u) |
-                         (postLookContrastMode ? 1024u : 2048u)) : 0u);
+                         (postLookTextureMode ? 4096u : (postLookContrastMode ? 1024u : 2048u))) : 0u);
 
     out.totalPoints = hdr.totalPoints;
     out.savedWeightLayerCount = static_cast<uint32_t>(nextWeightSlot);
@@ -1003,13 +1007,14 @@ LM_FN LM_V3 lmCombinedLayerPixel(
     uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
     float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    uint wSlotP1 = (passMode == 7u || passMode == 8u) ? (LM_DESC_U(layerBase + 287u) >> 8u) : 0u;
+    uint wSlotP1 = (passMode == 7u || passMode == 8u || passMode == 10u) ? (LM_DESC_U(layerBase + 287u) >> 8u) : 0u;
     float finalW = (passMode == 1u) ? 1.0
         : ((wSlotP1 != 0u) ? LM_SAVED_WEIGHT_LOAD((wSlotP1 - 1u) * (width * height) + uint(y) * width + uint(x))
                            : lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG));
     if (passMode == 9u) return LM_V3C(finalW, 0.0, 0.0);
     if (!(finalW > 1.0e-6)) return baseLin;
     if (passMode == 7u) return lmApplyLayerDehazeV5(baseLin, layerBase, u, v, finalW LM_CTX_ARG);
+    if (passMode == 10u) return lmApplyLayerTextureV5(baseLin, layerBase, x, y, finalW LM_CTX_ARG);
     if (passMode == 8u) {
         uint tgtGamut = (LM_DESC_U(15u) >> 7u) & 3u;
         LM_V3 cOut = lmBasicContrastV5Color(baseLin, LM_DESC_F(layerBase + 21u), LM_DESC_F(layerBase + 22u), tgtGamut);

@@ -200,7 +200,8 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
     const size_t workBytes = totalPixels * sizeof(RGB);
     const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
     const bool isPostLook = (postLookMode == LocalMaskGpuPassMode::PostLookDehaze ||
-                             postLookMode == LocalMaskGpuPassMode::PostLookContrast);
+                             postLookMode == LocalMaskGpuPassMode::PostLookContrast ||
+                             postLookMode == LocalMaskGpuPassMode::PostLookTexture);
     GlesLocalMaskUbo ubo{};
     ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = li;
     ubo.dispatch[2] = totalPoints;
@@ -375,7 +376,8 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         weightBuf = *savedWeightBufOut;
     }
     const LocalMaskGpuPassMode postMode = dehazeV5Ctx
-        ? (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)
+        ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
+            : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze))
         : LocalMaskGpuPassMode::NonSpatial;
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
         executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, postMode, weightBuf, false);
@@ -404,7 +406,8 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
         }
     } guard{*this, bandWeightBuf};
     const LocalMaskGpuPassMode postMode = dehazeV5Ctx
-        ? (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)
+        ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
+            : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze))
         : LocalMaskGpuPassMode::NonSpatial;
     std::vector<float> weightStage;
     prelook_bands::BandLimits limits{
@@ -467,6 +470,215 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
                             job.out, static_cast<size_t>(job.outRows) * job.width);
         }
     }, basicV5Ctx, dehazeV5Ctx, savedWeightsOut, savedWeightsIn);
+}
+
+void GlesPhotoContext::buildTextureV5FieldGpu(
+    GLuint srcBuf, uint32_t srcW, uint32_t srcH,
+    const TextureV5GridParams& grid, int32_t originX, int32_t originY,
+    uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
+    uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0
+) {
+    ensureAtmoProgram();
+    const int s = std::max(1, grid.s), q = std::max(1, grid.q);
+    auto floorDiv = [](int a, int b) noexcept -> int { const int d = a / b, r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? (d - 1) : d; };
+    outGx0 = floorDiv(originX, s); outGy0 = floorDiv(originY, s);
+    outGw = static_cast<uint32_t>(std::max(1, floorDiv(originX + static_cast<int>(srcW) - 1, s) + 1 - outGx0));
+    outGh = static_cast<uint32_t>(std::max(1, floorDiv(originY + static_cast<int>(srcH) - 1, s) + 1 - outGy0));
+    const size_t plane = static_cast<size_t>(outGw) * static_cast<size_t>(outGh);
+    const size_t fieldBytes = plane * 4u * sizeof(float);
+    if (allowCache && cacheKey != 0u && texV5CacheKey == cacheKey && texV5FieldBuf != 0u &&
+        texV5FieldCap >= fieldBytes && texV5GridW == outGw && texV5GridH == outGh &&
+        texV5Gx0 == outGx0 && texV5Gy0 == outGy0) return;
+    if (fieldBytes > blockLimit || plane > dispatchLimit) {
+        throw GpuCapabilityLimitError("GLES BasicV5 texture field exceeds device limit");
+    }
+    allocateWork(3, fieldBytes);
+    allocateWork(4, fieldBytes);
+    allocate(5, std::max<size_t>(plane * sizeof(float), 16u));
+    allocateWork(7, plane * sizeof(uint32_t));
+    if (!texV5FieldBuf) glGenBuffers(1, &texV5FieldBuf);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, texV5FieldBuf);
+    if (texV5FieldCap < fieldBytes) {
+        texV5FieldCap = 0u;
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(fieldBytes), nullptr, GL_DYNAMIC_COPY);
+        checkGL();
+        texV5FieldCap = fieldBytes;
+    }
+    AtmoUbo ubo{};
+    ubo.dims[0] = srcW; ubo.dims[1] = srcH; ubo.dims[2] = outGw; ubo.dims[3] = outGh;
+    ubo.cfg[0] = static_cast<uint32_t>(q);
+    ubo.cfg[2] = (static_cast<uint32_t>(s) & 0xFFu) | ((targetGamut & 3u) << 8u);
+    ubo.cfg[3] = static_cast<uint32_t>(originY);
+    ubo.extra[0] = static_cast<uint32_t>(originX);
+    ubo.extra[1] = static_cast<uint32_t>(outGx0);
+    ubo.extra[2] = static_cast<uint32_t>(outGy0);
+    glUseProgram(atmoProgram);
+    const GLuint groups = static_cast<GLuint>((plane + kWorkgroup - 1u) / kWorkgroup);
+    auto runStage = [&](uint32_t stage, GLuint b0, GLuint b1, GLuint b2, GLuint b3) {
+        checkProcessingCancellation();
+        ubo.cfg[1] = stage;
+        glBindBuffer(GL_UNIFORM_BUFFER, atmoUbo);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(AtmoUbo), &ubo);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, atmoUbo);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, b0);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, b1);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, b2);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, b3);
+        glDispatchCompute(groups, 1, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+        checkGL();
+    };
+    runStage(16u, srcBuf, workBuffers[3], buffers[5], workBuffers[7]);
+    runStage(17u, workBuffers[3], workBuffers[4], buffers[5], workBuffers[7]);
+    runStage(18u, workBuffers[4], workBuffers[3], buffers[5], workBuffers[7]);
+    runStage(19u, workBuffers[3], workBuffers[4], buffers[5], workBuffers[7]);
+    runStage(20u, workBuffers[4], texV5FieldBuf, buffers[5], workBuffers[7]);
+    if (allowCache && cacheKey != 0u) {
+        texV5CacheKey = cacheKey; texV5GridW = outGw; texV5GridH = outGh; texV5Gx0 = outGx0; texV5Gy0 = outGy0;
+    } else {
+        texV5CacheKey = 0u;
+    }
+}
+
+void GlesPhotoContext::runTextureV5Resident(
+    int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
+    uint32_t targetGamut, uint64_t cacheKey, bool maskTexActive, GLuint preLookWeightBuf
+) {
+    const auto grid = resolveTextureV5GridParamsForImage(
+        static_cast<int>(w), static_cast<int>(h),
+        params.atmosphereSourceWidth, params.atmosphereSourceHeight, params.roiMap);
+    if (!grid.active) return;
+    const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(w), static_cast<int>(h), params.roiMap);
+    const bool allowCache = (params.intent == RenderIntent::Preview) && (cacheKey != 0u);
+    if (params.atmosphere.texture != 0.0f) {
+        uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
+        buildTextureV5FieldGpu(buffers[curIdx], w, h, grid, roiOx, roiOy, targetGamut, allowCache, cacheKey, gw, gh, gx0, gy0);
+        SpatialGpuParams sp{};
+        sp.stage = static_cast<uint32_t>(SpatialKernel::TextureV5Apply);
+        sp.strength = textureV5Gain(params.atmosphere.texture);
+        sp.flags[0] = (targetGamut & 3u) | ((static_cast<uint32_t>(grid.s) & 0xFFu) << 4u);
+        sp.flags[1] = gw; sp.flags[2] = gh; sp.flags[3] = 0u;
+        sp.airlight[0] = static_cast<float>(roiOx); sp.airlight[1] = static_cast<float>(roiOy);
+        sp.airlight[2] = static_cast<float>(gx0); sp.airlight[3] = static_cast<float>(gy0);
+        const int dst = nextPingPongSlot(curIdx);
+        runSpatialResidentWithBuffer(curIdx, dst, w, h, sp, texV5FieldBuf);
+        curIdx = dst;
+    }
+    if (maskTexActive) {
+        uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
+        const bool allowMaskCache = allowCache && (params.atmosphere.texture == 0.0f);
+        buildTextureV5FieldGpu(buffers[curIdx], w, h, grid, roiOx, roiOy, targetGamut, allowMaskCache, cacheKey, gw, gh, gx0, gy0);
+        const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
+            gw, gh, grid.s, gx0, gy0, roiOx, roiOy, static_cast<TargetGamut>(targetGamut),
+            preLookWeightBuf != 0u, false);
+        runLocalMasksResident(curIdx, w, h, params, nullptr, texV5FieldBuf, &texCtx, nullptr, preLookWeightBuf);
+    }
+}
+
+void GlesPhotoContext::spatialTextureV5Bands(
+    const ImageData& input, ImageData& output, const RenderParams& params,
+    uint32_t targetGamut, bool maskTexActive, const LocalMaskSavedWeights* savedWeightsIn
+) {
+    const uint32_t w = static_cast<uint32_t>(input.width), h = static_cast<uint32_t>(input.height);
+    const auto grid = resolveTextureV5GridParamsForImage(
+        static_cast<int>(w), static_cast<int>(h),
+        params.atmosphereSourceWidth, params.atmosphereSourceHeight, params.roiMap);
+    if (!grid.active) { output = input; return; }
+    const uint32_t halo = static_cast<uint32_t>(grid.haloPx() + grid.s);
+    const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(w), static_cast<int>(h), params.roiMap);
+    const PhotoBands plan(w, h, w, h, std::min(activeBandLimit, blockLimit), dispatchLimit);
+    if (maskTexActive) ensureLocalMaskPrograms();
+    GLuint bandWeightBuf = 0u; size_t bandWeightCap = 0u;
+    struct TexBandGuard {
+        GLuint& wb;
+        ~TexBandGuard() noexcept { if (wb != 0u) { glDeleteBuffers(1, &wb); wb = 0u; } }
+    } guard{bandWeightBuf};
+    std::vector<float> weightStage;
+    float fullRoi[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    fillRoiNormalizedRect(params.roiMap, fullRoi);
+    const float invH = 1.0f / static_cast<float>(std::max(1u, h));
+    for (uint32_t row = 0u; row < h;) {
+        const auto band = plan.at(row, halo);
+        const uint32_t bandRows = band.last - band.first + 1u;
+        const size_t bandPixels = static_cast<size_t>(w) * bandRows;
+        const size_t bandBytes = bandPixels * sizeof(RGB);
+        const int32_t bandOy = roiOy + static_cast<int32_t>(band.first);
+        upload(input.pixels.data() + size_t(band.first) * w, bandBytes);
+        allocate(2, bandBytes);
+        int curIdx = 0;
+        if (params.atmosphere.texture != 0.0f) {
+            uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
+            buildTextureV5FieldGpu(buffers[curIdx], w, bandRows, grid, roiOx, bandOy, targetGamut, false, 0u, gw, gh, gx0, gy0);
+            SpatialGpuParams sp{};
+            sp.width = w; sp.height = h; sp.rowOffset = band.first; sp.rows = bandRows;
+            sp.srcRowOffset = band.first; sp.auxRowOffset = band.first;
+            sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
+            sp.stage = static_cast<uint32_t>(SpatialKernel::TextureV5Apply);
+            sp.strength = textureV5Gain(params.atmosphere.texture);
+            sp.flags[0] = (targetGamut & 3u) | ((static_cast<uint32_t>(grid.s) & 0xFFu) << 4u);
+            sp.flags[1] = gw; sp.flags[2] = gh; sp.flags[3] = 0u;
+            sp.airlight[0] = static_cast<float>(roiOx); sp.airlight[1] = static_cast<float>(roiOy);
+            sp.airlight[2] = static_cast<float>(gx0); sp.airlight[3] = static_cast<float>(gy0);
+            const int dstIdx = nextPingPongSlot(curIdx);
+            glUseProgram(spatialProgram);
+            ensureDummyAux();
+            glBindBuffer(GL_UNIFORM_BUFFER, spatialUbo);
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(SpatialGpuParams), &sp);
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, spatialUbo);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers[curIdx]);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers[dstIdx]);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, buffers[5]);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, texV5FieldBuf);
+            glDispatchCompute(static_cast<GLuint>((bandPixels + kWorkgroup - 1u) / kWorkgroup), 1u, 1u);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            checkGL();
+            curIdx = dstIdx;
+        }
+        if (maskTexActive) {
+            uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
+            buildTextureV5FieldGpu(buffers[curIdx], w, bandRows, grid, roiOx, bandOy, targetGamut, false, 0u, gw, gh, gx0, gy0);
+            float bandRoi[4]{fullRoi[0], fullRoi[1] + static_cast<float>(band.first) * invH * fullRoi[3],
+                fullRoi[2], fullRoi[3] * (static_cast<float>(bandRows) * invH)};
+            const bool hasWeights = savedWeightsIn != nullptr && !savedWeightsIn->empty() &&
+                band.first + bandRows <= static_cast<uint32_t>(savedWeightsIn->height);
+            const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
+                gw, gh, grid.s, gx0, gy0, roiOx, bandOy, static_cast<TargetGamut>(targetGamut), hasWeights, true);
+            LocalMaskGpuPackResult pack;
+            if (packLocalMasksGpuDescriptor(params.localMasks, params.precomputedLocalMaskAnchors,
+                    static_cast<int>(w), static_cast<int>(bandRows), bandRoi, pack,
+                    usesSceneGamutCompression(params.processingVersion), nullptr, true, nullptr, &texCtx)) {
+                const size_t descBytes = pack.words.size() * sizeof(uint32_t);
+                allocateLmBuffer(0, descBytes);
+                glBindBuffer(GL_SHADER_STORAGE_BUFFER, lmBuffers[0]);
+                glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes), pack.words.data());
+                checkGL();
+                lmDescHash = 0u; lmDescNeedsSample = false;
+                for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
+                    GLuint wBuf = 0u;
+                    const int wSlot = pack.layers[li].savedWeightSlot;
+                    if (hasWeights && wSlot >= 0 && wSlot < savedWeightsIn->layerCount) {
+                        const size_t wBytes = bandPixels * sizeof(float);
+                        if (bandWeightBuf == 0u) glGenBuffers(1, &bandWeightBuf);
+                        glBindBuffer(GL_SHADER_STORAGE_BUFFER, bandWeightBuf);
+                        if (bandWeightCap < wBytes) {
+                            glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(wBytes), nullptr, GL_DYNAMIC_DRAW);
+                            checkGL(); bandWeightCap = wBytes;
+                        }
+                        weightStage.resize(bandPixels);
+                        const uint16_t* srcQ = savedWeightsIn->plane(wSlot) + static_cast<size_t>(band.first) * w;
+                        for (size_t i = 0; i < bandPixels; ++i) weightStage[i] = static_cast<float>(srcQ[i]) * (1.0f / 65535.0f);
+                        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(wBytes), weightStage.data());
+                        checkGL(); wBuf = bandWeightBuf;
+                    }
+                    executeLocalMaskLayer(li, pack.layers[li], w, bandRows, pack.totalPoints, curIdx,
+                        0u, texV5FieldBuf, LocalMaskGpuPassMode::PostLookTexture, wBuf, true);
+                }
+            }
+        }
+        readBufferRange(curIdx, static_cast<size_t>(row - band.first) * w,
+                        output.pixels.data() + size_t(row) * w, static_cast<size_t>(band.rows) * w);
+        row += band.rows;
+    }
 }
 
 }

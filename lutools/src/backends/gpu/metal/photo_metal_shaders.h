@@ -1101,6 +1101,7 @@ DEFINE_SPATIAL_KERNEL(spatialDehaze, spDehazePixel)
 DEFINE_SPATIAL_KERNEL(spatialClarity, spClarityPixel)
 DEFINE_SPATIAL_KERNEL(spatialTextureBlurH, spTextureBlurHPixel)
 DEFINE_SPATIAL_KERNEL(spatialTextureApplyV, spTextureApplyVPixel)
+DEFINE_SPATIAL_KERNEL(spatialTextureV5Apply, spTextureV5ApplyPixel)
 DEFINE_SPATIAL_KERNEL(spatialSharpenPrepH, spSharpenPrepHPixel)
 DEFINE_SPATIAL_KERNEL(spatialSharpenPrepV, spSharpenPrepVPixel)
 DEFINE_SPATIAL_KERNEL(spatialSharpenMaskH, spSharpenMaskHPixel)
@@ -1540,7 +1541,7 @@ kernel void atmoPackClarityField(
     clarityField[gid] = med;
     clarityField[p.totalPixels + gid] = res;
 }
-
+)metal" + photoTextureV5MetalAtmoKernels() + R"metal(
 // =========================================================================
 // Wave 3A: Fused Metal Chroma Denoise (mode 1 & mode 2)
 // =========================================================================

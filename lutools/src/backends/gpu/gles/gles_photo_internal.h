@@ -22,6 +22,7 @@
 #include "domain/color/photo_lut.h"
 #include "domain/effects/chroma_denoise.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_sharpen_v2.h"
 #include "domain/effects/photo_spot_heal.h"
@@ -280,6 +281,8 @@ struct GlesPhotoContext {
     GLuint chromaBuffers[8]{};
     GLuint chromaCoarseBufs[4]{};
     GLuint spotHealBuffers[2]{};
+    GLuint texV5FieldBuf = 0;
+    size_t texV5FieldCap = 0;
     GLuint curveUbo = 0, dcpUbo = 0, colorScienceUbo = 0, spatialUbo = 0, filterUbo = 0, texture = 0;
     GLuint basicFieldUbo = 0, atmoUbo = 0, chromaUbo = 0, geometryUbo = 0, outputPostUbo = 0, lmUbo = 0;
 #ifdef SONY2FUJI_GLES_HAS_SURFACE
@@ -314,6 +317,9 @@ struct GlesPhotoContext {
     float dehazeCacheMinTrans = 0.2f;
     uint64_t clarityCacheKey = 0;
     uint32_t clarityCacheAw = 0, clarityCacheAh = 0;
+    uint64_t texV5CacheKey = 0;
+    uint32_t texV5GridW = 0, texV5GridH = 0;
+    int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     uint64_t spotHealCacheKey = 0;
     uint64_t sourceUploads = 0, readbacks = 0;
     bool lastResident = false;
@@ -346,6 +352,15 @@ struct GlesPhotoContext {
     void runSpatialResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, SpatialGpuParams sp,
                             const std::vector<float>* fieldData);
     void runTextureResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, float sigma, float strength);
+    void buildTextureV5FieldGpu(GLuint srcBuf, uint32_t srcW, uint32_t srcH,
+                                const TextureV5GridParams& grid, int32_t originX, int32_t originY,
+                                uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
+                                uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0);
+    void runTextureV5Resident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
+                              uint32_t targetGamut, uint64_t cacheKey, bool maskTexActive, GLuint preLookWeightBuf);
+    void spatialTextureV5Bands(const ImageData& input, ImageData& output, const RenderParams& params,
+                               uint32_t targetGamut, bool maskTexActive,
+                               const LocalMaskSavedWeights* savedWeightsIn);
     void runSharpenV2Resident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, float amount,
                               const SharpenV2Options& opts, bool unbounded = false);
     void ensureLocalMaskPrograms();
@@ -489,6 +504,7 @@ struct PhotoRenderSetup {
     bool dehazeActive;
     bool maskDehazeV5Active;
     bool maskContrastV5Active;
+    bool maskTextureV5Active;
     bool postLookMaskReadsColor;
     bool clarityActive;
     bool textureActive;

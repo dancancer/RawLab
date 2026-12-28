@@ -6,6 +6,7 @@
 #include "pipeline/sdr/pipeline.h"
 #include "domain/recipe/edit_recipe_params.h"
 #include "domain/color/photo_gamut.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "base/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
@@ -2031,6 +2032,233 @@ int main() {
                             " maxDN=" + std::to_string(maxDn));
                     }
                 }
+            }
+        }
+
+        // 04-2: BasicV5 texture CPU vs Metal (sRGB/DisplayP3/AdobeRGB), 100% mask == whole (Ord + RAW),
+        // non-s-multiple ROI parity, 1/2 & 1/4 preview scale invariance (<= 10%), and mask-texture earlyResize.
+        {
+            auto makeTexEdit = [](float wholeTex, const sony2fuji::LocalMaskStackOptions& masks) {
+                sony2fuji::CanonicalEditState st;
+                st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                st.atmosphere.texture = wholeTex;
+                st.localMasks = masks;
+                return st;
+            };
+            auto makeTexMask = [](float maskTex) {
+                sony2fuji::LocalMaskStackOptions ms;
+                sony2fuji::LocalMaskLayer l; l.id = "tmask"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                l.adjustments.texture = maskTex;
+                ms.layers = {l};
+                return ms;
+            };
+            for (float tv : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                sony2fuji::OwnedPixelBuffer gW, cW, gM, cM;
+                checkPass(gpuV5.applyEditState(makeTexEdit(tv, {})) == sony2fuji::RenderStatus::Ok &&
+                          cpuV5.applyEditState(makeTexEdit(tv, {})) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.renderWithOptions(ro, nullptr, &gW) == sony2fuji::RenderStatus::Ok &&
+                          cpuV5.renderWithOptions(ro, nullptr, &cW) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.applyEditState(makeTexEdit(0.0f, makeTexMask(tv))) == sony2fuji::RenderStatus::Ok &&
+                          cpuV5.applyEditState(makeTexEdit(0.0f, makeTexMask(tv))) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.renderWithOptions(ro, nullptr, &gM) == sony2fuji::RenderStatus::Ok &&
+                          cpuV5.renderWithOptions(ro, nullptr, &cM) == sony2fuji::RenderStatus::Ok,
+                          "04-2 BasicV5 Ord texture whole & 100% mask CPU & Metal render");
+                const int dGC = maxBufDn(gW, cW), dMGC = maxBufDn(gM, cM), dMGW = maxBufDn(gM, gW), dMCW = maxBufDn(cM, cW);
+                checkPass(dGC <= 1 && dMGC <= 1 && dMGW <= 2 && dMCW <= 2,
+                    "04-2 BasicV5 Ord texture t=" + std::to_string(tv) + " cpuVsMetal=" + std::to_string(dGC) +
+                    " maskCpuVsMetal=" + std::to_string(dMGC) + " maskVsWholeG=" + std::to_string(dMGW) +
+                    " maskVsWholeC=" + std::to_string(dMCW));
+            }
+            // Wide gamut CPU vs Metal parity on DisplayP3 and AdobeRGB.
+            for (sony2fuji::ExportColorSpace ecs : {sony2fuji::ExportColorSpace::DisplayP3, sony2fuji::ExportColorSpace::AdobeRGB}) {
+                sony2fuji::ImageData linImg(kW, kH);
+                for (int i = 0; i < kW * kH; ++i) {
+                    linImg.pixels[i] = {
+                        sony2fuji::decodeSrgbWorkingTrc(ordBytes[i * 3] / 255.0f),
+                        sony2fuji::decodeSrgbWorkingTrc(ordBytes[i * 3 + 1] / 255.0f),
+                        sony2fuji::decodeSrgbWorkingTrc(ordBytes[i * 3 + 2] / 255.0f)};
+                }
+                sony2fuji::RenderParams mp{};
+                mp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                mp.basicV3 = true; mp.displayInput = true;
+                mp.exportColorSpace = ecs;
+                mp.atmosphere.texture = 0.75f;
+                mp.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData gOut;
+                const bool okG = sony2fuji::renderPhotoMetal(linImg, sony2fuji::ColorSpace::sRGB, mp, kW, kH, gOut);
+                const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                sony2fuji::ImageData cOut = linImg;
+                for (auto& px : cOut.pixels) {
+                    const auto lt = sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                    px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.r)),
+                          sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.g)),
+                          sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.b))};
+                }
+                sony2fuji::applyTextureV5(cOut, 0.75f, kW, kH, {}, tg, nullptr);
+                int maxDn = 0;
+                for (size_t i = 0; okG && i < gOut.pixels.size(); ++i) {
+                    auto q = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                    maxDn = std::max({maxDn, std::abs(q(gOut.pixels[i].r) - q(cOut.pixels[i].r)),
+                                      std::abs(q(gOut.pixels[i].g) - q(cOut.pixels[i].g)),
+                                      std::abs(q(gOut.pixels[i].b) - q(cOut.pixels[i].b))});
+                }
+                checkPass(okG && maxDn <= 1, "04-2 BasicV5 texture wide-gamut CPU vs Metal ecs=" +
+                    std::to_string(int(ecs)) + " maxDN=" + std::to_string(maxDn));
+            }
+            // RAW (bayer-demosaic.dng) whole & 100% mask texture CPU vs Metal.
+            {
+                const auto dngU8 = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+                const std::string dngPath(dngU8.begin(), dngU8.end());
+                if (std::filesystem::exists(dngPath)) {
+                    sony2fuji::Pipeline gpuRaw, cpuRaw;
+                    gpuRaw.setGpuConfig(sony2fuji::GpuMode::Force);
+                    cpuRaw.setGpuConfig(sony2fuji::GpuMode::Off);
+                    sony2fuji::Pipeline::RenderExecutionOptions rawRo;
+                    rawRo.inputType = sony2fuji::RenderInputType::Raw;
+                    rawRo.inputPath = dngPath;
+                    rawRo.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+                    rawRo.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+                    rawRo.sizeMode = sony2fuji::RenderSizeMode::Native;
+                    rawRo.intent = sony2fuji::RenderIntent::Final;
+                    for (float tv : {-0.5f, 0.5f, 1.0f}) {
+                        sony2fuji::OwnedPixelBuffer gW, cW, gM, cM;
+                        checkPass(gpuRaw.applyEditState(makeTexEdit(tv, {})) == sony2fuji::RenderStatus::Ok &&
+                                  cpuRaw.applyEditState(makeTexEdit(tv, {})) == sony2fuji::RenderStatus::Ok &&
+                                  gpuRaw.renderWithOptions(rawRo, nullptr, &gW) == sony2fuji::RenderStatus::Ok &&
+                                  cpuRaw.renderWithOptions(rawRo, nullptr, &cW) == sony2fuji::RenderStatus::Ok &&
+                                  gpuRaw.applyEditState(makeTexEdit(0.0f, makeTexMask(tv))) == sony2fuji::RenderStatus::Ok &&
+                                  cpuRaw.applyEditState(makeTexEdit(0.0f, makeTexMask(tv))) == sony2fuji::RenderStatus::Ok &&
+                                  gpuRaw.renderWithOptions(rawRo, nullptr, &gM) == sony2fuji::RenderStatus::Ok &&
+                                  cpuRaw.renderWithOptions(rawRo, nullptr, &cM) == sony2fuji::RenderStatus::Ok,
+                                  "04-2 BasicV5 RAW texture render");
+                        checkPass(maxBufDn(gW, cW) <= 1 && maxBufDn(gM, cM) <= 1 && maxBufDn(gM, gW) <= 2 && maxBufDn(cM, cW) <= 2,
+                                  "04-2 BasicV5 RAW texture parity t=" + std::to_string(tv));
+                    }
+                }
+            }
+            // Non-s-multiple ROI Metal parity (origin ~ 29/192, 41/192 -> non-multiple of s=4).
+            {
+                sony2fuji::Pipeline::RenderExecutionOptions roFull = ro;
+                roFull.intent = sony2fuji::RenderIntent::Final; roFull.viewportRoi = {};
+                sony2fuji::Pipeline::RenderExecutionOptions roRoi = ro;
+                roRoi.intent = sony2fuji::RenderIntent::Preview;
+                roRoi.viewportRoi = {true, 29.0 / kW, 41.0 / kH, 149.0 / kW, 121.0 / kH, 120};
+                sony2fuji::OwnedPixelBuffer fullRef, roiWhole, roiMask;
+                checkPass(gpuV5.applyEditState(makeTexEdit(0.8f, {})) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.renderWithOptions(roFull, nullptr, &fullRef) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.renderWithOptions(roRoi, nullptr, &roiWhole) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.applyEditState(makeTexEdit(0.0f, makeTexMask(0.8f))) == sony2fuji::RenderStatus::Ok &&
+                          gpuV5.renderWithOptions(roRoi, nullptr, &roiMask) == sony2fuji::RenderStatus::Ok &&
+                          roiWhole.width > 0 && roiWhole.height > 0 && roiMask.width == roiWhole.width && roiMask.height == roiWhole.height,
+                          "04-2 BasicV5 non-s-multiple ROI texture render");
+                int maxRW = 0, maxRM = 0;
+                const auto* fPtr = static_cast<const unsigned char*>(fullRef.data);
+                const auto* wPtr = static_cast<const unsigned char*>(roiWhole.data);
+                const auto* mPtr = static_cast<const unsigned char*>(roiMask.data);
+                for (int y = 0; y < roiWhole.height; ++y) {
+                    const int fy = y + 41;
+                    for (int x = 0; x < roiWhole.width; ++x) {
+                        const int fx = x + 29;
+                        for (int c = 0; c < 3; ++c) {
+                            const int fv = fPtr[(size_t(fy) * kW + fx) * 4 + c];
+                            maxRW = std::max(maxRW, std::abs(fv - int(wPtr[(size_t(y) * roiWhole.width + x) * 4 + c])));
+                            maxRM = std::max(maxRM, std::abs(fv - int(mPtr[(size_t(y) * roiMask.width + x) * 4 + c])));
+                        }
+                    }
+                }
+                checkPass(maxRW <= 1 && maxRM <= 2, "04-2 BasicV5 non-s-multiple ROI whole=" +
+                    std::to_string(maxRW) + " mask=" + std::to_string(maxRM));
+            }
+            // Scale invariance (1/2 & 1/4 Preview vs full-res downscaled) <= 10%.
+            {
+                const int sW = 2400, sH = 256;
+                std::vector<uint8_t> sBytes(size_t(sW) * sH * 3);
+                for (int y = 0; y < sH; ++y)
+                    for (int x = 0; x < sW; ++x) {
+                        const float v = std::clamp(0.45f + 0.16f * std::sin(2.0f * 3.14159265f * float(x) / 48.0f), 0.0f, 1.0f);
+                        const uint8_t u8 = static_cast<uint8_t>(std::lround(v * 255.0f));
+                        const size_t i = (size_t(y) * sW + x) * 3;
+                        sBytes[i] = u8; sBytes[i + 1] = u8; sBytes[i + 2] = u8;
+                    }
+                auto renderScale = [&](int longEdge, float tex) {
+                    sony2fuji::Pipeline pl;
+                    pl.setGpuConfig(sony2fuji::GpuMode::Force);
+                    sony2fuji::CanonicalEditState st;
+                    st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    st.atmosphere.texture = tex;
+                    pl.applyEditState(st);
+                    sony2fuji::Pipeline::RenderExecutionOptions opt;
+                    opt.inputType = sony2fuji::RenderInputType::Buffer;
+                    opt.inputPixels = sBytes.data(); opt.inputWidth = sW; opt.inputHeight = sH;
+                    opt.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+                    opt.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+                    opt.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+                    opt.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+                    opt.intent = (longEdge > 0) ? sony2fuji::RenderIntent::Preview : sony2fuji::RenderIntent::Final;
+                    opt.viewportPreview = (longEdge > 0);
+                    opt.sizeMode = (longEdge > 0) ? sony2fuji::RenderSizeMode::FitLongEdge : sony2fuji::RenderSizeMode::Native;
+                    opt.previewLongEdge = longEdge;
+                    sony2fuji::OwnedPixelBuffer out;
+                    pl.renderWithOptions(opt, nullptr, &out);
+                    return out;
+                };
+                auto rowStd = [](const sony2fuji::OwnedPixelBuffer& b) {
+                    const auto* p = static_cast<const uint8_t*>(b.data);
+                    const int y0 = b.height / 4, y1 = 3 * b.height / 4, x0 = b.width / 8, x1 = 7 * b.width / 8;
+                    double sum = 0, sum2 = 0; size_t n = 0;
+                    for (int y = y0; y < y1; ++y)
+                        for (int x = x0; x < x1; ++x) {
+                            const double v = p[(size_t(y) * b.width + x) * 4] / 255.0;
+                            sum += v; sum2 += v * v; ++n;
+                        }
+                    const double m = sum / n;
+                    return std::sqrt(std::max(0.0, sum2 / n - m * m));
+                };
+                auto dsBuf = [](const sony2fuji::OwnedPixelBuffer& src, int f) {
+                    sony2fuji::OwnedPixelBuffer d;
+                    d.width = src.width / f; d.height = src.height / f;
+                    d.sizeBytes = size_t(d.width) * d.height * 4;
+                    d.data = static_cast<uint8_t*>(std::malloc(d.sizeBytes));
+                    const auto* s = static_cast<const uint8_t*>(src.data);
+                    auto* o = static_cast<uint8_t*>(d.data);
+                    for (int y = 0; y < d.height; ++y)
+                        for (int x = 0; x < d.width; ++x)
+                            for (int c = 0; c < 4; ++c) {
+                                int acc = 0;
+                                for (int dy = 0; dy < f; ++dy)
+                                    for (int dx = 0; dx < f; ++dx)
+                                        acc += s[(size_t(y * f + dy) * src.width + (x * f + dx)) * 4 + c];
+                                o[(size_t(y) * d.width + x) * 4 + c] = static_cast<uint8_t>(acc / (f * f));
+                            }
+                    return d;
+                };
+                const auto fullBase = renderScale(0, 0.0f), fullTex = renderScale(0, 0.8f);
+                for (int factor : {2, 4}) {
+                    const auto refBase = dsBuf(fullBase, factor), refTex = dsBuf(fullTex, factor);
+                    const auto prevBase = renderScale(sW / factor, 0.0f), prevTex = renderScale(sW / factor, 0.8f);
+                    const double gainRef = (rowStd(refTex) - rowStd(refBase)) / std::max(1e-6, rowStd(refBase));
+                    const double gainPrev = (rowStd(prevTex) - rowStd(prevBase)) / std::max(1e-6, rowStd(prevBase));
+                    const double relErr = std::abs(gainPrev - gainRef) / std::max(1e-6, std::abs(gainRef));
+                    checkPass(relErr <= 0.10, "04-2 BasicV5 texture scale invariance 1/" + std::to_string(factor) +
+                        " gainRef=" + std::to_string(gainRef) + " gainPrev=" + std::to_string(gainPrev) +
+                        " relErr=" + std::to_string(relErr * 100.0) + "%");
+                }
+            }
+            // Metal Preview downscale with mask-texture-only disables earlyResize.
+            {
+                sony2fuji::ImageData srcImg(128, 96);
+                std::fill(srcImg.pixels.begin(), srcImg.pixels.end(), sony2fuji::RGB{0.35f, 0.30f, 0.25f});
+                sony2fuji::MetalPhotoRenderer mr;
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                rp.localMasks = makeTexMask(0.5f);
+                sony2fuji::ImageData out;
+                const bool ok = mr.renderWithOutcome(srcImg, sony2fuji::ColorSpace::sRGB, rp, 64, 48, 0, out).succeeded();
+                const auto rep = mr.lastExecutionReport();
+                checkPass(ok && rep.workWidth == 128u && rep.workHeight == 96u,
+                    "04-2 Metal Preview downscale mask-texture-only disables earlyResize");
             }
         }
     }

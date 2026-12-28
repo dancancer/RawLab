@@ -2,9 +2,11 @@
 
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/effects/photo_dehaze_v5.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_sharpen_v2.h"
 #include "backends/gpu/common/local_masks/photo_dehaze_v5_shader.h"
+#include "backends/gpu/common/local_masks/photo_texture_v5_shader.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -23,6 +25,7 @@ enum class SpatialKernel : uint32_t {
     SharpenPrepV = 6,
     SharpenMaskH = 7,
     SharpenApply = 8,
+    TextureV5Apply = 9,
 };
 
 struct alignas(16) SpatialGpuParams {
@@ -461,7 +464,9 @@ SP_FN SP_V3 spSharpenApplyPixel(int x, int y SP_CTX_DECL) {
     return clamp(resVal, SP_V3C(0.0, 0.0, 0.0), SP_V3C(1.0, 1.0, 1.0));
 }
 )shader";
-    return photoDehazeV5ShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") + body;
+    return photoDehazeV5ShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") +
+           photoTextureV5EvalShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") + body +
+           photoTextureV5SpatialApplyShader();
 }
 
 } // namespace sony2fuji

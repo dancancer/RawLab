@@ -87,7 +87,8 @@ void D3D11PhotoRenderer::Impl::applyDehazeBanded(
 bool D3D11PhotoRenderer::Impl::runBandedPostLookTail(
     ImageData& native, const RenderParams& params, const PhotoPreparedSetup& setup,
     uint32_t bpw, uint32_t bph, uint32_t bandOutW, uint32_t bandOutH,
-    int diagSrcW, int diagSrcH, GpuRenderOutcome& outcome) {
+    int diagSrcW, int diagSrcH, GpuRenderOutcome& outcome,
+    const LocalMaskSavedWeights* savedWeightsIn) {
     if (params.chromaDenoise != 0) {
         lastGpuFilterOutcome() = {};
         const bool allowUnboundedChroma =
@@ -120,11 +121,15 @@ bool D3D11PhotoRenderer::Impl::runBandedPostLookTail(
         native = std::move(clarified);
     }
     if (setup.textureActive) {
-        const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
-            static_cast<int>(bpw), static_cast<int>(bph), params.roiMap);
-        const float texSigma = textureBlurSigma(texDiagW, texDiagH);
         ImageData textured(static_cast<int>(bpw), static_cast<int>(bph));
-        spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
+        if (usesBasicV5Controls(params.processingVersion)) {
+            spatialTextureV5Bands(native, textured, params, setup, savedWeightsIn);
+        } else {
+            const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+                static_cast<int>(bpw), static_cast<int>(bph), params.roiMap);
+            const float texSigma = textureBlurSigma(texDiagW, texDiagH);
+            spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
+        }
         native = std::move(textured);
     }
     const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
@@ -315,7 +320,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         }
         if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
         runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
-        savedMaskWeights = {}; weightPtr = nullptr;
+        if (!setup.maskTextureV5Active) { savedMaskWeights = {}; weightPtr = nullptr; }
     } else if (setup.dehazeActive || localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks)) {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 2u);
@@ -327,7 +332,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         }
         if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
         runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
-        savedMaskWeights = {}; weightPtr = nullptr;
+        if (!setup.maskTextureV5Active) { savedMaskWeights = {}; weightPtr = nullptr; }
     } else {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 5u);
@@ -338,7 +343,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
             return false;
         }
     }
-    if (!runBandedPostLookTail(native, params, setup, pw, ph, bandOutW, bandOutH, diagSrcW, diagSrcH, outcome)) {
+    if (!runBandedPostLookTail(native, params, setup, pw, ph, bandOutW, bandOutH, diagSrcW, diagSrcH, outcome, weightPtr)) {
         return false;
     }
     output = std::move(native);
@@ -400,7 +405,8 @@ void D3D11PhotoRenderer::Impl::runBandedPreLookCalibAndTone(
 
 bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
     const GpuSourceSpan& input, const RenderParams& params, const PhotoPreparedSetup& setup,
-    int diagSrcW, int diagSrcH, ImageData& postLook, GpuRenderOutcome& outcome) {
+    int diagSrcW, int diagSrcH, ImageData& postLook, GpuRenderOutcome& outcome,
+    LocalMaskSavedWeights* savedWeightsOut) {
     const uint32_t bpw = setup.pw, bph = setup.ph;
     const uint32_t stageMode = setup.earlyResize ? 0u : 4u;
     const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
@@ -512,6 +518,9 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
             OutputDebugStringA(outcome.message.c_str());
             return false;
         }
+    }
+    if (savedWeightsOut && setup.maskTextureV5Active && !savedMaskWeights.empty()) {
+        *savedWeightsOut = std::move(savedMaskWeights);
     }
     return true;
 }
@@ -662,10 +671,13 @@ bool D3D11PhotoRenderer::Impl::renderBandedPath(
         const uint32_t bandOutW = setup.doGeom ? bpw : width;
         const uint32_t bandOutH = setup.doGeom ? bph : height;
         ImageData postLook;
-        if (!runBandedPreLookStages(input, params, setup, diagSrcW, diagSrcH, postLook, outcome)) {
+        LocalMaskSavedWeights savedMaskWeights;
+        if (!runBandedPreLookStages(input, params, setup, diagSrcW, diagSrcH, postLook, outcome,
+                setup.maskTextureV5Active ? &savedMaskWeights : nullptr)) {
             return false;
         }
-        if (!runBandedPostLookTail(postLook, params, setup, bpw, bph, bandOutW, bandOutH, diagSrcW, diagSrcH, outcome)) {
+        const LocalMaskSavedWeights* weightPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
+        if (!runBandedPostLookTail(postLook, params, setup, bpw, bph, bandOutW, bandOutH, diagSrcW, diagSrcH, outcome, weightPtr)) {
             return false;
         }
         output = std::move(postLook);

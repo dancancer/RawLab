@@ -338,6 +338,7 @@ bool projectMaskPointSourceToOutput(
 
 struct BasicToneV3Field;
 struct DehazeAnalysis;
+struct TextureV5Field;
 
 struct LocalMaskSavedWeights {
     int width = 0;
@@ -384,8 +385,17 @@ inline bool localMasksNeedBasicV5Contrast(ProcessingVersion version, const Local
     return false;
 }
 
+inline bool localMasksNeedBasicV5Texture(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!usesBasicV5Controls(version) || !options.valid()) return false;
+    for (const auto& layer : options.layers) {
+        if (layer.maskActive() && layer.adjustments.texture != 0.0f) return true;
+    }
+    return false;
+}
+
 inline bool localMasksNeedBasicV5PostLook(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
-    return localMasksNeedBasicV5Dehaze(version, options) || localMasksNeedBasicV5Contrast(version, options);
+    return localMasksNeedBasicV5Dehaze(version, options) || localMasksNeedBasicV5Contrast(version, options) ||
+           localMasksNeedBasicV5Texture(version, options);
 }
 
 inline bool localMaskLayerReadsPixelColor(const LocalMaskLayer& layer) noexcept {
@@ -404,7 +414,7 @@ inline bool localMaskLayerReadsPixelColor(const LocalMaskLayer& layer) noexcept 
 
 inline bool localMaskLayerNeedsSavedWeightV5(ProcessingVersion version, const LocalMaskLayer& layer) noexcept {
     return usesBasicV5Controls(version) && layer.maskActive() &&
-        (layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f) &&
+        (layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f || layer.adjustments.texture != 0.0f) &&
         localMaskLayerReadsPixelColor(layer);
 }
 
@@ -447,6 +457,18 @@ void applyLocalMasksPostLookContrastV5(
     const SubRectMap& roiMap = {},
     const LocalMaskPreparedAnchors* precomputedAnchors = nullptr,
     const LocalMaskSavedWeights* savedWeights = nullptr
+);
+
+void applyLocalMasksPostLookTextureV5(
+    ImageData& image,
+    const LocalMaskStackOptions& options,
+    int origWidth = 0,
+    int origHeight = 0,
+    TargetGamut targetGamut = TargetGamut::sRGB,
+    const SubRectMap& roiMap = {},
+    const LocalMaskPreparedAnchors* precomputedAnchors = nullptr,
+    const LocalMaskSavedWeights* savedWeights = nullptr,
+    TextureV5Field* cache = nullptr
 );
 
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false,

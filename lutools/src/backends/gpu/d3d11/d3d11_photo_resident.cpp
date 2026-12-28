@@ -350,7 +350,8 @@ bool D3D11PhotoRenderer::Impl::runResidentAnalogFilmLook(
 bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
     const GpuSourceSpan& input, const RenderParams& params, const PhotoPreparedSetup& setup,
     uint64_t dehazeKey, int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
-    bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey, GpuRenderOutcome& outcome) {
+    bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey,
+    Buffer& preLookWeightBuf, GpuRenderOutcome& outcome) {
     const uint32_t stageMode = setup.earlyResize ? 0u : 4u;
     const uint32_t pw = setup.pw, ph = setup.ph;
     auto checkDcpValid = [&]() -> bool {
@@ -380,7 +381,6 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
             cur = &preDst;
             if (!runResidentDiffusionAndDefringe(params, setup, diagSrcW, diagSrcH, cur, nextSlot, outcome)) return false;
-            Buffer preLookWeightBuf;
             const Buffer* weightPtr = nullptr;
             if (localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
                 LocalMaskBasicV5GpuContext lmBasicCtx{};
@@ -413,6 +413,7 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
                 cur = &lookToneDst;
                 if (!checkDcpValid()) return false;
             }
+            if (!setup.maskTextureV5Active) preLookWeightBuf = {};
         } else if (setup.dehazeActive || setup.maskContrastV5Active) {
             Buffer& preDst = nextSlot();
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 4u);
@@ -488,7 +489,7 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
     const RenderParams& params, const PhotoPreparedSetup& setup, uint32_t width, uint32_t height,
     uint64_t dehazeKey, int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
     bool& usedFilterShader, bool& builtGpuClarity, uint32_t& builtClarityAw, uint32_t& builtClarityAh,
-    uint64_t& builtClarityKey, GpuRenderOutcome& outcome) {
+    uint64_t& builtClarityKey, Buffer& preLookWeightBuf, GpuRenderOutcome& outcome) {
     const uint32_t pw = setup.pw, ph = setup.ph;
     if (params.chromaDenoise != 0) {
         Buffer& scratch = nextSlot();
@@ -560,13 +561,20 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
         cur = &dst;
     }
     if (setup.textureActive) {
-        const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
-            static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
-        const float texSigma = textureBlurSigma(texDiagW, texDiagH);
-        Buffer& dst = nextSlot();
-        runTextureResident(*cur, dst, pw, ph, texSigma, params.atmosphere.texture);
-        cur = &dst;
+        if (usesBasicV5Controls(params.processingVersion)) {
+            const uint64_t texKey = clarityKey != 0 ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0;
+            runTextureV5Resident(cur, nextSlot, pw, ph, params, setup, texKey,
+                preLookWeightBuf.srv ? &preLookWeightBuf : nullptr);
+        } else {
+            const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+                static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
+            const float texSigma = textureBlurSigma(texDiagW, texDiagH);
+            Buffer& dst = nextSlot();
+            runTextureResident(*cur, dst, pw, ph, texSigma, params.atmosphere.texture);
+            cur = &dst;
+        }
     }
+    preLookWeightBuf = {};
     const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
     if (params.filmOptics.active()) {
         Buffer& dst = nextSlot();
@@ -716,8 +724,9 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
     bool builtGpuDehaze = false;
     uint32_t builtDehazeAw = 0, builtDehazeAh = 0;
     uint64_t builtDehazeKey = 0;
+    Buffer preLookWeightBuf;
     if (!runResidentPreLookAndLook(input, params, setup, dehazeKey, diagSrcW, diagSrcH,
-            cur, nextSlot, builtGpuDehaze, builtDehazeAw, builtDehazeAh, builtDehazeKey, outcome)) {
+            cur, nextSlot, builtGpuDehaze, builtDehazeAw, builtDehazeAh, builtDehazeKey, preLookWeightBuf, outcome)) {
         return false;
     }
 
@@ -726,7 +735,8 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
     uint32_t builtClarityAw = 0, builtClarityAh = 0;
     uint64_t builtClarityKey = 0;
     runResidentPostLookAndGeometry(params, setup, width, height, dehazeKey, diagSrcW, diagSrcH,
-        cur, nextSlot, usedFilterShader, builtGpuClarity, builtClarityAw, builtClarityAh, builtClarityKey, outcome);
+        cur, nextSlot, usedFilterShader, builtGpuClarity, builtClarityAw, builtClarityAh, builtClarityKey,
+        preLookWeightBuf, outcome);
 
     if (params.intent != RenderIntent::Preview) {
         if (builtGpuDehaze && params.dehazeCache && builtDehazeKey != 0) {
