@@ -548,7 +548,7 @@ inline bool packLocalMasksGpuDescriptor(
 //   LM_LERP(a,b,t), LM_DESC_U(idx), LM_DESC_F(idx),
 //   LM_CTX_DECL, LM_CTX_ARG,
 //   LM_SRC_LOAD(ix, iy), LM_AUX_LOAD(ix, iy)
-inline std::string photoLocalMasksShaderBody() {
+inline std::string photoLocalMasksShaderBody(ShaderDialect dialect = ShaderDialect::Glsl) {
     std::string out;
     out.reserve(28000);
     out.append(R"lm(
@@ -715,8 +715,36 @@ LM_FN float lmEvalLayerCurveScalar(uint layerBase, uint curveCount, float v LM_C
 }
 )lm");
     out.append(basicContrastV5ColorShader("lm", "LM_FN ", "LM_V3"));
-    out.append(localMaskBasicToneV5Shader());
+    out.append(localMaskBasicToneV5Shader(dialect));
     out.append(R"lm(
+LM_FN LM_V2 lmSampleBasicToneField(float u, float v, uint fw, uint fh LM_CTX_DECL) {
+    float fx = clamp(u * float(fw) - 0.5, 0.0, float(fw - 1u));
+    float fy = clamp(v * float(fh) - 0.5, 0.0, float(fh - 1u));
+    uint x0 = uint(floor(fx));
+    uint y0 = uint(floor(fy));
+    uint x1 = min(x0 + 1u, fw - 1u);
+    uint y1 = min(y0 + 1u, fh - 1u);
+    float tx = fx - float(x0);
+    float ty = fy - float(y0);
+    LM_V2 v00 = LM_BASIC_FIELD_SI(y0 * fw + x0);
+    LM_V2 v10 = LM_BASIC_FIELD_SI(y0 * fw + x1);
+    LM_V2 v01 = LM_BASIC_FIELD_SI(y1 * fw + x0);
+    LM_V2 v11 = LM_BASIC_FIELD_SI(y1 * fw + x1);
+    return LM_LERP(LM_LERP(v00, v10, tx), LM_LERP(v01, v11, tx), ty);
+}
+LM_FN LM_V3 lmApplyLayerBasicToneV5(LM_V3 expLin, uint layerBase, float u, float v LM_CTX_DECL) {
+    uint flags = LM_DESC_U(15u);
+    if ((flags & 32u) == 0u) return expLin;
+    uint dims = LM_DESC_U(layerBase + 299u);
+    if (dims == 0u) return expLin;
+    uint fw = dims & 65535u;
+    uint fh = dims >> 16u;
+    LM_V2 si = lmSampleBasicToneField(u, v, fw, fh LM_CTX_ARG);
+    return lmApplyBasicToneV5(expLin, si.x, si.y,
+        LM_DESC_F(layerBase + 292u), LM_DESC_F(layerBase + 293u), LM_DESC_F(layerBase + 294u),
+        LM_DESC_F(layerBase + 295u), LM_DESC_F(layerBase + 296u), LM_DESC_F(layerBase + 297u),
+        LM_DESC_F(layerBase + 298u), (flags & 16u) != 0u);
+}
 LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     float highlights = LM_DESC_F(layerBase + 5u);
     float shadows = LM_DESC_F(layerBase + 6u);

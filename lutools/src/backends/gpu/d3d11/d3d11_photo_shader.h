@@ -12,7 +12,7 @@
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
 #include <cstdint>
 namespace sony2fuji {
-inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + photoGamutShader(ShaderDialect::Hlsl) + R"hlsl(
+inline const std::string kD3DPhotoShader = toneControlsShader("float3", ShaderDialect::Hlsl) + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + photoGamutShader(ShaderDialect::Hlsl) + R"hlsl(
 cbuffer Params : register(b0) {
     uint4 dimensions; // source width/height, destination width/height
     uint4 control; // stage, HSL active, use LUT/DCP (0=none, 1=LUT, 2=DCP), LUT size
@@ -2445,7 +2445,7 @@ float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uin
 #define LM_AUX_LOAD(ix, iy) lmLoadBufferPixel(lmAux, (ix), (iy), lmWidth, lmHeight)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) lmBasicField[(idx)]
-)hlsl") + photoLocalMasksShaderBody() + R"hlsl(
+)hlsl") + photoLocalMasksShaderBody(ShaderDialect::Hlsl) + R"hlsl(
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2

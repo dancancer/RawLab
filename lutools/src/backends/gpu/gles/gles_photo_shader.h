@@ -19,7 +19,7 @@ namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
 precision highp float;
 precision highp int;
-)glsl") + toneControlsShader("vec3") + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + R"glsl(
+)glsl") + toneControlsShader("vec3", ShaderDialect::Glsl) + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + R"glsl(
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer Source { float src[]; };
 layout(std430, binding = 1) writeonly buffer Destination { float dst[]; };
@@ -2811,7 +2811,7 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) vec2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
-)glsl") + photoLocalMasksShaderBody() + R"glsl(
+)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl) + R"glsl(
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
@@ -2892,7 +2892,7 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_BASIC_FIELD_SI(idx) vec2(0.0, 0.0)
 #define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
 #define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
-)glsl") + photoLocalMasksShaderBody() + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl) + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
 #undef LM_BASIC_FIELD_SI
 #undef LM_PREFIX_STORE_RW
 #undef LM_PREFIX_LOAD_RW

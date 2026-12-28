@@ -507,6 +507,104 @@ BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
         toSrgb, exposureWB, postTransform, postTransformCtx, sourceWidth, sourceHeight, varianceEps, unrollLuma);
 }
 
+void BasicToneV3Prepared::applyRowSpan(RGB* pixels, int count, int x0, const RowState& rs) const noexcept {
+    if (!usesFastRawHighlightSpan()) {
+        for (int i = 0; i < count; ++i) pixels[i] = applyPixel(pixels[i], x0 + i, rs);
+        return;
+    }
+    constexpr int kB = 64;
+    constexpr float kC = 0.3502847952f;
+    float pr[kB], pg[kB], pb[kB], xr[kB], xg[kB], xb[kB], pa[kB], fade[kB], outR[kB], outG[kB], outB[kB];
+    const float oneMinusTy = 1.0f - rs.ty;
+    for (int off = 0; off < count; off += kB) {
+        const int cnt = std::min(kB, count - off);
+        bool anyPull = false, anySlowFade = false, anyExtreme = false;
+        for (int i = 0; i < cnt; ++i) {
+            const RGB pixel = pixels[off + i];
+            const float light = pixel.g + 0.2126f * (pixel.r - pixel.g) + 0.0722f * (pixel.b - pixel.g);
+            if (!std::isfinite(light) || light <= 0.0f) {
+                pr[i] = pg[i] = pb[i] = 0.0f;
+                xr[i] = pixel.r; xg[i] = pixel.g; xb[i] = pixel.b; pa[i] = 0.0f;
+                continue;
+            }
+            const float logLight = basicToneV5LogLuma(light, false);
+            const int px = x0 + off + i;
+            const float rawX = hasRoi
+                ? float(roiMap.sourceX0 + (double(px) + 0.5) * roiMap.sourceSpanX / imageWidth) *
+                    fieldWidth / roiMap.fullWidth - 0.5f
+                : (float(px) + 0.5f) * fieldWidth / imageWidth - 0.5f;
+            const float cx = fminf(fmaxf(rawX, 0.0f), float(fieldWidth - 1));
+            const int ix0 = static_cast<int>(cx), ix1 = std::min(ix0 + 1, fieldWidth - 1);
+            const float tx = cx - static_cast<float>(ix0), omt = 1.0f - tx;
+            const float s = (rs.slope0[ix0] * omt + rs.slope0[ix1] * tx) * oneMinusTy +
+                            (rs.slope1[ix0] * omt + rs.slope1[ix1] * tx) * rs.ty;
+            const float b = (rs.intercept0[ix0] * omt + rs.intercept0[ix1] * tx) * oneMinusTy +
+                            (rs.intercept1[ix0] * omt + rs.intercept1[ix1] * tx) * rs.ty;
+            const float base = s * logLight + b;
+            const float ts = fminf(fmaxf((base - v5Params.sLo) / v5Params.sSpan, 0.0f), 1.0f);
+            const float th = fminf(fmaxf((base - v5Params.hLo) / v5Params.hSpan, 0.0f), 1.0f);
+            const float wS = 1.0f - ts * ts * (3.0f - 2.0f * ts);
+            const float wH = th * th * (3.0f - 2.0f * th);
+            const float gain = std::exp2(v5Params.sCoeff * wS + v5Params.hCoeff * wH);
+            const float pull = fmaxf(0.0f, -v5Params.hCoeff * wH);
+            pr[i] = pixel.r; pg[i] = pixel.g; pb[i] = pixel.b;
+            xr[i] = pixel.r * gain; xg[i] = pixel.g * gain; xb[i] = pixel.b * gain;
+            pa[i] = pull;
+            const float mxIn = fmaxf(pixel.r, fmaxf(pixel.g, pixel.b));
+            if (pull > 0.0f && mxIn > 0.0f && mxIn < 4.1747585f) anyPull = true;
+            if (mxIn > 1.476f) anySlowFade = true;
+            if (!std::isfinite(gain) || fmaxf(xr[i], fmaxf(xg[i], xb[i])) >= 1e6f) anyExtreme = true;
+        }
+        if (anyExtreme) {
+            for (int i = 0; i < cnt; ++i) pixels[off + i] = applyPixel(pixels[off + i], x0 + off + i, rs);
+            continue;
+        }
+        if (!anyPull) {
+            for (int i = 0; i < cnt; ++i) pixels[off + i] = RGB(xr[i], xg[i], xb[i]);
+            continue;
+        }
+        if (!anySlowFade) {
+            for (int i = 0; i < cnt; ++i) fade[i] = 1.0f;
+        } else {
+            for (int i = 0; i < cnt; ++i) {
+                const float mx = fmaxf(pr[i], fmaxf(pg[i], pb[i]));
+                if (mx <= 1.476f) fade[i] = 1.0f;
+                else if (mx >= 4.1747585f) fade[i] = 0.0f;
+                else {
+                    const float L = std::log2(mx * 5.420054201f);
+                    const float ft = fminf(fmaxf((L - 3.0f) * 0.666666667f, 0.0f), 1.0f);
+                    fade[i] = 1.0f - ft * ft * (3.0f - 2.0f * ft);
+                }
+            }
+        }
+        for (int i = 0; i < cnt; ++i) {
+            const float r = xr[i], g = xg[i], b = xb[i], pull = pa[i];
+            const float mxIn = fmaxf(pr[i], fmaxf(pg[i], pb[i]));
+            const float a = (pull > 0.0f && mxIn > 0.0f) ? (0.5f * (1.0f - basicToneV5FastExp2Neg(-2.5f * pull)) * fade[i]) : 0.0f;
+            const float hi = fmaxf(r, fmaxf(g, b)), loRaw = fminf(r, fminf(g, b));
+            const float mdRaw = fminf(fmaxf(r, g), fminf(fmaxf(g, b), fmaxf(b, r)));
+            const float md = fmaxf(mdRaw, 0.0f), lo = fmaxf(loRaw, 0.0f), span = hi - lo;
+            const bool act = (a > 0.0f) && (md > 0.0f) && (mdRaw > loRaw) && (mdRaw < hi) && (span > 1e-6f * fmaxf(1.0f, hi));
+            const float safeSpan = act ? span : 1.0f;
+            const float uLo = lo * std::sqrt(lo), uMd = md * std::sqrt(md), uHi = hi * std::sqrt(hi);
+            const float dLo = uLo + kC, dMd = uMd + kC, dHi = uHi + kC;
+            const float dLM = dLo * dMd, dHS = dHi * safeSpan, invAll = 1.0f / (dLM * dHS);
+            const float t = (md - lo) * ((dLM * dHi) * invAll), omt = 1.0f - t;
+            const float rLo = (dMd * dHS) * invAll, rMd = (dLo * dHS) * invAll, rHi = (dLM * safeSpan) * invAll;
+            const float oma = 1.0f - a;
+            const float tgt = oma * (uMd * rMd) + a * (omt * (uLo * rLo) + t * (uHi * rHi));
+            const float qS = oma * rMd + a * (omt * rLo + t * rHi);
+            const float arg = fmaxf(tgt * (qS * qS), 1e-30f);
+            const float rawMd = (tgt > 0.0f && qS > 0.0f) ? fminf(fmaxf(tgt * basicToneV5InvCbrt(arg), lo), hi) : lo;
+            const float newMd = act ? rawMd : mdRaw;
+            outR[i] = (r == mdRaw) ? newMd : r;
+            outG[i] = (g == mdRaw) ? newMd : g;
+            outB[i] = (b == mdRaw) ? newMd : b;
+        }
+        for (int i = 0; i < cnt; ++i) pixels[off + i] = RGB(outR[i], outG[i], outB[i]);
+    }
+}
+
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
     const BasicToneV3Field& field, const SubRectMap& roiMap,
     ProcessingVersion version, bool rawDisplay) {
@@ -519,9 +617,7 @@ void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
         for (int py = firstRow; py < lastRow; ++py) {
             const auto rowState = prepared.prepareRow(py);
             RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
-            for (int px = 0; px < width; ++px) {
-                row[px] = prepared.applyPixel(row[px], px, rowState);
-            }
+            prepared.applyRowSpan(row, width, 0, rowState);
         }
     });
 }

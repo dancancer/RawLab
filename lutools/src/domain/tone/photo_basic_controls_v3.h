@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace sony2fuji {
@@ -132,55 +134,92 @@ inline RGB basicToneV5ApplyDisplayGain(const RGB& pixel, float k, float displayM
         o.b * oneMinusM + pixel.b * ratio * displayMix);
 }
 
-inline RGB basicToneV5ApplyRawGain(const RGB& pixel, float k, float pull) noexcept {
+// Fast minimax 2^x for x <= 0 (used only for BasicV5 RAW negative-highlight decay); max rel err < 3e-7.
+inline float basicToneV5FastExp2Neg(float x) noexcept {
+    x = fmaxf(x, -126.0f);
+    const float fl = std::floor(x);
+    const int n = static_cast<int>(fl);
+    const float f = x - fl;
+    const float p = ((((1.8775767e-3f * f + 8.9893397e-3f) * f + 5.5826318e-2f) * f
+                      + 2.4015361e-1f) * f + 6.9315308e-1f) * f + 9.9999994e-1f;
+    const uint32_t bits = static_cast<uint32_t>(n + 127) << 23;
+    float scale = 0.0f;
+    std::memcpy(&scale, &bits, sizeof(scale));
+    return scale * p;
+}
+
+// Fast division-free val^(-1/3): 1 cubic Householder step + 1 Newton step (full FP32 precision).
+inline float basicToneV5InvCbrt(float val) noexcept {
+    uint32_t u = 0;
+    std::memcpy(&u, &val, sizeof(u));
+    u = 0x54a2fa8cu - (u / 3u);
+    float r = 0.0f;
+    std::memcpy(&r, &u, sizeof(r));
+    const float e = 1.0f - val * (r * r * r);
+    r = r * (1.0f + e * (0.33333334f + e * 0.22222222f));
+    const float v3 = val * 0.333333343f;
+    r = r * (1.33333337f - v3 * (r * (r * r)));
+    return r;
+}
+
+inline RGB basicToneV5ApplyRawGain(const RGB& pixel, float k, float pull, bool onlyHighlightGain = false) noexcept {
     if (!std::isfinite(k) || k <= 0.0f) return pixel;
     RGB x(pixel.r * k, pixel.g * k, pixel.b * k);
     if (!(pull > 0.0f)) return x;
-    const float maxIn = std::max({pixel.r, pixel.g, pixel.b});
-    if (!(maxIn > 0.0f)) return x;
-    const float L = std::log2(maxIn / 0.1845f);
-    const float ft = std::clamp((L - 3.0f) / 1.5f, 0.0f, 1.0f);
-    const float fade = 1.0f - ft * ft * (3.0f - 2.0f * ft);
-    const float a = 0.5f * (1.0f - std::exp2(-2.5f * pull)) * fade;
+    const float maxIn = fmaxf(pixel.r, fmaxf(pixel.g, pixel.b));
+    // 0.1845 * 2^3.0 = 1.476 (fade == 1 below); 0.1845 * 2^4.5 = 4.1747585 (fade == 0 above).
+    if (!(maxIn > 0.0f) || maxIn >= 4.1747585f) return x;
+    float fade = 1.0f;
+    if (maxIn > 1.476f) {
+        const float L = std::log2(maxIn * 5.420054201f);
+        const float ft = fminf(fmaxf((L - 3.0f) * 0.666666667f, 0.0f), 1.0f);
+        fade = 1.0f - ft * ft * (3.0f - 2.0f * ft);
+    }
+    const float decay = onlyHighlightGain ? (k * k * std::sqrt(k)) : basicToneV5FastExp2Neg(-2.5f * pull);
+    const float a = 0.5f * (1.0f - decay) * fade;
     if (!(a > 0.0f)) return x;
-    int iLo = 0, iMd = 1, iHi = 2;
-    float vLo = x.r, vMd = x.g, vHi = x.b;
-    if (vLo > vMd) { std::swap(vLo, vMd); std::swap(iLo, iMd); }
-    if (vMd > vHi) { std::swap(vMd, vHi); std::swap(iMd, iHi); }
-    if (vLo > vMd) { std::swap(vLo, vMd); std::swap(iLo, iMd); }
-    const float hi = vHi;
-    const float md = std::max(vMd, 0.0f);
-    const float lo = std::max(vLo, 0.0f);
+    const float hi = fmaxf(x.r, fmaxf(x.g, x.b));
+    const float loRaw = fminf(x.r, fminf(x.g, x.b));
+    const float mdRaw = fminf(fmaxf(x.r, x.g), fminf(fmaxf(x.g, x.b), fmaxf(x.b, x.r)));
+    const float md = fmaxf(mdRaw, 0.0f);
+    const float lo = fmaxf(loRaw, 0.0f);
     const float span = hi - lo;
-    if (md <= 0.0f || !(span > 1e-6f * std::max(1.0f, hi))) return x;
-    const float t = (md - lo) / span;
-    const float omt = 1.0f - t;
+    if (md <= 0.0f || !(mdRaw > loRaw && mdRaw < hi) || !(span > 1e-6f * fmaxf(1.0f, hi))) return x;
     constexpr float kC = 0.3502847952f; // (1 - 0.1845) * sqrt(0.1845)
-    auto evalNq = [](float v, float& nOut, float& qOut) noexcept {
-        if (v <= 0.0f) { nOut = 0.0f; qOut = 1.0f; return; }
-        const float u = v * std::sqrt(v);
-        const float d = u + kC;
-        nOut = u / d;
-        qOut = kC / d;
-    };
-    float nLo = 0.0f, qLo = 1.0f, nMd = 0.0f, qMd = 1.0f, nHi = 0.0f, qHi = 1.0f;
-    evalNq(lo, nLo, qLo);
-    evalNq(md, nMd, qMd);
-    evalNq(hi, nHi, qHi);
-    const float p = omt * nLo + t * nHi;
-    const float qP = omt * qLo + t * qHi;
+    const float uLo = lo * std::sqrt(lo);
+    const float uMd = md * std::sqrt(md);
+    const float uHi = hi * std::sqrt(hi);
+    const float dLo = uLo + kC, dMd = uMd + kC, dHi = uHi + kC;
+    float invSpan, rLo, rMd, rHi;
+    if (dHi < 1e9f) {
+        const float dLM = dLo * dMd;
+        const float dHS = dHi * span;
+        const float invAll = 1.0f / (dLM * dHS);
+        invSpan = (dLM * dHi) * invAll;
+        rLo = (dMd * dHS) * invAll;
+        rMd = (dLo * dHS) * invAll;
+        rHi = (dLM * span) * invAll;
+    } else {
+        invSpan = 1.0f / span;
+        rLo = 1.0f / dLo; rMd = 1.0f / dMd; rHi = 1.0f / dHi;
+    }
+    const float t = (md - lo) * invSpan;
+    const float omt = 1.0f - t;
+    const float nLo = uLo * rLo, nMd = uMd * rMd, nHi = uHi * rHi;
     const float oma = 1.0f - a;
-    const float tgt = oma * nMd + a * p;
-    const float qTgt = oma * qMd + a * qP;
-    const float newMd = (tgt > 0.0f && qTgt > 0.0f)
-        ? [&]() noexcept {
-            const float r = std::cbrtf(kC * (tgt / qTgt));
-            return std::clamp(r * r, lo, hi);
-        }()
-        : lo;
-    if (iMd == 0) x.r = newMd;
-    else if (iMd == 1) x.g = newMd;
-    else x.b = newMd;
+    const float tgt = oma * nMd + a * (omt * nLo + t * nHi);
+    const float qS = oma * rMd + a * (omt * rLo + t * rHi);
+    float newMd = lo;
+    if (tgt > 0.0f && qS > 0.0f) {
+        const float arg = tgt * (qS * qS);
+        const float val = (arg > 1e-30f && arg < 1e30f)
+            ? (tgt * basicToneV5InvCbrt(arg))
+            : ((tgt / qS) * basicToneV5InvCbrt(tgt / qS));
+        newMd = fminf(fmaxf(val, lo), hi);
+    }
+    x.r = (x.r == mdRaw) ? newMd : x.r;
+    x.g = (x.g == mdRaw) ? newMd : x.g;
+    x.b = (x.b == mdRaw) ? newMd : x.b;
     return x;
 }
 
@@ -409,7 +448,7 @@ struct BasicToneV3Prepared {
                 return basicToneV5ApplyDisplayGain(pixel, gain, v5Params.displayMix);
             }
             const float pull = std::max(0.0f, -v5Params.hCoeff * wH);
-            return basicToneV5ApplyRawGain(pixel, gain, pull);
+            return basicToneV5ApplyRawGain(pixel, gain, pull, wS == 0.0f || v5Params.sCoeff == 0.0f);
         } else {
             auto sm = [](float v) noexcept {
                 v = std::clamp(v, 0.0f, 1.0f);
@@ -424,6 +463,12 @@ struct BasicToneV3Prepared {
         pixel.b *= gain;
         return pixel;
     }
+
+    inline bool usesFastRawHighlightSpan() const noexcept {
+        return active && v5Params.active && !unrollDisplay && v5Params.hCoeff < 0.0f;
+    }
+
+    void applyRowSpan(RGB* pixels, int count, int x0, const RowState& rs) const noexcept;
 };
 
 float basicContrastV3(float value, float amount);

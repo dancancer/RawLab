@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backends/gpu/common/photo_log_shader.h"
 #include "domain/color/photo_gamut.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/tone/photo_tone_math.h"
@@ -112,6 +113,7 @@ inline std::string basicContrastV5ColorShader(
 
 inline std::string basicToneV5Shader(
     const char* vectorType,
+    ShaderDialect dialect = ShaderDialect::Glsl,
     const char* prefix = "tc",
     const char* fnQual = "",
     const char* smoothFn = "tcSmooth",
@@ -119,6 +121,10 @@ inline std::string basicToneV5Shader(
 ) {
     const auto& fwd = targetToProPhotoMatrix(TargetGamut::sRGB);
     const auto& inv = proPhotoToTargetMatrix(TargetGamut::sRGB);
+    const char* f2u = (dialect == ShaderDialect::Metal) ? "as_type<uint>"
+        : ((dialect == ShaderDialect::Hlsl) ? "asuint" : "floatBitsToUint");
+    const char* u2f = (dialect == ShaderDialect::Metal) ? "as_type<float>"
+        : ((dialect == ShaderDialect::Hlsl) ? "asfloat" : "uintBitsToFloat");
     std::ostringstream ss;
     ss.imbue(std::locale::classic());
     ss << std::fixed << std::setprecision(9);
@@ -129,9 +135,17 @@ inline std::string basicToneV5Shader(
            << "        " << m[1][0] << " * " << inVar << ".x + " << m[1][1] << " * " << inVar << ".y + " << m[1][2] << " * " << inVar << ".z,\n"
            << "        " << m[2][0] << " * " << inVar << ".x + " << m[2][1] << " * " << inVar << ".y + " << m[2][2] << " * " << inVar << ".z);\n";
     };
-    ss << "\n" << q << "float " << p << "BasicToneV5LogLuma(float y, bool unrollLuma) {\n"
+    ss << "\n" << q << "float " << p << "BasicToneV5Pow23(float val) {\n"
+       << "    uint u = 1419967116u - (" << f2u << "(val) / 3u);\n"
+       << "    float r = " << u2f << "(u);\n"
+       << "    float e = 1.0 - val * (r * r * r);\n"
+       << "    r = r * (1.0 + e * (0.33333334 + e * 0.22222222));\n"
+       << "    r = r * (1.33333337 - (val * 0.333333343) * (r * (r * r)));\n"
+       << "    return val * r;\n"
+       << "}\n"
+       << q << "float " << p << "BasicToneV5LogLuma(float y, bool unrollLuma) {\n"
        << "    float safeY = (y > 0.0 && y <= 3.4e38) ? y : 0.0;\n"
-       << "    if (!unrollLuma) return log2(max(safeY, 1e-7) / 0.1845);\n"
+       << "    if (!unrollLuma) return log2(max(safeY, 1e-7) * 5.420054201);\n"
        << "    if (safeY <= 0.0) return -20.81518939;\n"
        << "    if (safeY <= 1.0) {\n"
        << "        float t = safeY * 0.994556582;\n"
@@ -175,41 +189,48 @@ inline std::string basicToneV5Shader(
        << "        float pull = max(0.0, -hCoeff * wH);\n"
        << "        if (!(pull > 0.0)) return x;\n"
        << "        float maxIn = max(pixel.x, max(pixel.y, pixel.z));\n"
-       << "        if (!(maxIn > 0.0)) return x;\n"
-       << "        float fade = 1.0 - " << sm << "((log2(maxIn / 0.1845) - 3.0) / 1.5);\n"
-       << "        float a = 0.5 * (1.0 - exp2(-2.5 * pull)) * fade;\n"
+       << "        if (!(maxIn > 0.0) || maxIn >= 4.1747585) return x;\n"
+       << "        float fade = 1.0;\n"
+       << "        if (maxIn > 1.476) {\n"
+       << "            fade = 1.0 - " << sm << "((log2(maxIn / 0.1845) - 3.0) / 1.5);\n"
+       << "        }\n"
+       << "        float decay = (wS == 0.0 || sCoeff == 0.0) ? (gain * gain * sqrt(gain)) : exp2(-2.5 * pull);\n"
+       << "        float a = 0.5 * (1.0 - decay) * fade;\n"
        << "        if (!(a > 0.0)) return x;\n"
-       << "        int iLo = 0, iMd = 1, iHi = 2;\n"
-       << "        float vLo = x.x, vMd = x.y, vHi = x.z;\n"
-       << "        if (vLo > vMd) { float tv = vLo; vLo = vMd; vMd = tv; int ti = iLo; iLo = iMd; iMd = ti; }\n"
-       << "        if (vMd > vHi) { float tv = vMd; vMd = vHi; vHi = tv; int ti = iMd; iMd = iHi; iHi = ti; }\n"
-       << "        if (vLo > vMd) { float tv = vLo; vLo = vMd; vMd = tv; int ti = iLo; iLo = iMd; iMd = ti; }\n"
-       << "        float hi = vHi;\n"
-       << "        float md = max(vMd, 0.0);\n"
-       << "        float lo = max(vLo, 0.0);\n"
+       << "        float hi = max(x.x, max(x.y, x.z));\n"
+       << "        float loRaw = min(x.x, min(x.y, x.z));\n"
+       << "        float mdRaw = min(max(x.x, x.y), min(max(x.y, x.z), max(x.z, x.x)));\n"
+       << "        float md = max(mdRaw, 0.0);\n"
+       << "        float lo = max(loRaw, 0.0);\n"
        << "        float span = hi - lo;\n"
-       << "        if (md <= 0.0 || !(span > 1e-6 * max(1.0, hi))) return x;\n"
-       << "        float t = (md - lo) / span;\n"
-       << "        float omt = 1.0 - t;\n"
+       << "        if (md <= 0.0 || !(mdRaw > loRaw && mdRaw < hi) || !(span > 1e-6 * max(1.0, hi))) return x;\n"
        << "        float kC = 0.350284795;\n"
-       << "        float uLo = lo > 0.0 ? lo * sqrt(lo) : 0.0;\n"
-       << "        float dLo = uLo + kC;\n"
-       << "        float nLo = uLo / dLo, qLo = kC / dLo;\n"
+       << "        float uLo = lo * sqrt(lo);\n"
        << "        float uMd = md * sqrt(md);\n"
-       << "        float dMd = uMd + kC;\n"
-       << "        float nMd = uMd / dMd, qMd = kC / dMd;\n"
        << "        float uHi = hi * sqrt(hi);\n"
-       << "        float dHi = uHi + kC;\n"
-       << "        float nHi = uHi / dHi, qHi = kC / dHi;\n"
-       << "        float p = omt * nLo + t * nHi;\n"
-       << "        float qP = omt * qLo + t * qHi;\n"
+       << "        float dLo = uLo + kC, dMd = uMd + kC, dHi = uHi + kC;\n"
+       << "        float invSpan, rLo, rMd, rHi;\n"
+       << "        if (dHi < 1e9) {\n"
+       << "            float dLM = dLo * dMd;\n"
+       << "            float dHS = dHi * span;\n"
+       << "            float invAll = 1.0 / (dLM * dHS);\n"
+       << "            invSpan = (dLM * dHi) * invAll;\n"
+       << "            rLo = (dMd * dHS) * invAll;\n"
+       << "            rMd = (dLo * dHS) * invAll;\n"
+       << "            rHi = (dLM * span) * invAll;\n"
+       << "        } else {\n"
+       << "            invSpan = 1.0 / span; rLo = 1.0 / dLo; rMd = 1.0 / dMd; rHi = 1.0 / dHi;\n"
+       << "        }\n"
+       << "        float t = (md - lo) * invSpan;\n"
+       << "        float omt = 1.0 - t;\n"
+       << "        float nLo = uLo * rLo, nMd = uMd * rMd, nHi = uHi * rHi;\n"
        << "        float oma = 1.0 - a;\n"
-       << "        float tgt = oma * nMd + a * p;\n"
-       << "        float qTgt = oma * qMd + a * qP;\n"
-       << "        float newMd = (tgt > 0.0 && qTgt > 0.0)\n"
-       << "            ? clamp(pow(kC * (tgt / qTgt), 0.666666687), lo, hi) : lo;\n"
-       << "        if (iMd == 0) x.x = newMd;\n"
-       << "        else if (iMd == 1) x.y = newMd;\n"
+       << "        float tgt = oma * nMd + a * (omt * nLo + t * nHi);\n"
+       << "        float qS = oma * rMd + a * (omt * rLo + t * rHi);\n"
+       << "        float newMd = (tgt > 0.0 && qS > 0.0)\n"
+       << "            ? clamp(" << p << "BasicToneV5Pow23(tgt / qS), lo, hi) : lo;\n"
+       << "        if (x.x == mdRaw) x.x = newMd;\n"
+       << "        else if (x.y == mdRaw) x.y = newMd;\n"
        << "        else x.z = newMd;\n"
        << "        return x;\n"
        << "    }\n"
@@ -250,37 +271,12 @@ inline bool packLocalMaskBasicV5ToneParams(
     return true;
 }
 
-inline std::string localMaskBasicToneV5Shader() {
-    return basicToneV5Shader("LM_V3", "lm", "LM_FN ", "lmSmoothstep01", "lmRec709Luma") + R"lm(
-LM_FN LM_V2 lmSampleBasicToneField(float u, float v, uint fw, uint fh LM_CTX_DECL) {
-    float fx = clamp(u * float(fw) - 0.5, 0.0, float(fw - 1u));
-    float fy = clamp(v * float(fh) - 0.5, 0.0, float(fh - 1u));
-    uint x0 = uint(floor(fx)), y0 = uint(floor(fy));
-    uint x1 = min(x0 + 1u, fw - 1u), y1 = min(y0 + 1u, fh - 1u);
-    float tx = fx - float(x0), ty = fy - float(y0);
-    LM_V2 v00 = LM_BASIC_FIELD_SI(y0 * fw + x0);
-    LM_V2 v10 = LM_BASIC_FIELD_SI(y0 * fw + x1);
-    LM_V2 v01 = LM_BASIC_FIELD_SI(y1 * fw + x0);
-    LM_V2 v11 = LM_BASIC_FIELD_SI(y1 * fw + x1);
-    return LM_LERP(LM_LERP(v00, v10, tx), LM_LERP(v01, v11, tx), ty);
-}
-LM_FN LM_V3 lmApplyLayerBasicToneV5(LM_V3 expLin, uint layerBase, float u, float v LM_CTX_DECL) {
-    uint flags = LM_DESC_U(15u);
-    if ((flags & 32u) == 0u) return expLin;
-    uint dims = LM_DESC_U(layerBase + 299u);
-    if (dims == 0u) return expLin;
-    uint fw = dims & 65535u, fh = dims >> 16u;
-    LM_V2 si = lmSampleBasicToneField(u, v, fw, fh LM_CTX_ARG);
-    return lmApplyBasicToneV5(expLin, si.x, si.y,
-        LM_DESC_F(layerBase + 292u), LM_DESC_F(layerBase + 293u), LM_DESC_F(layerBase + 294u),
-        LM_DESC_F(layerBase + 295u), LM_DESC_F(layerBase + 296u), LM_DESC_F(layerBase + 297u),
-        LM_DESC_F(layerBase + 298u), (flags & 16u) != 0u);
-}
-)lm";
+inline std::string localMaskBasicToneV5Shader(ShaderDialect dialect = ShaderDialect::Glsl) {
+    return basicToneV5Shader("LM_V3", dialect, "lm", "LM_FN ", "lmSmoothstep01", "lmRec709Luma");
 }
 
 // 三种 shader 共用同一公式和常量；只替换语言的向量类型。
-inline std::string toneControlsShader(const char* vectorType) {
+inline std::string toneControlsShader(const char* vectorType, ShaderDialect dialect = ShaderDialect::Glsl) {
     return std::string("\n#define TC_RGB ") + vectorType + R"shader(
 float tcSmooth(float t) {
     t=clamp(t,0.0,1.0); return t*t*(3.0-2.0*t);
@@ -403,7 +399,7 @@ float tcBasicToneV3Gain(float light, float slope, float intercept, float highlig
     float highlightWeight = tcSmooth((base + 1.0) / 6.0);
     return exp2(3.5 * sh * shadowWeight + 3.0 * hi * highlightWeight);
 }
-)shader" + basicToneV5Shader(vectorType) + R"shader(
+)shader" + basicToneV5Shader(vectorType, dialect) + R"shader(
 #define RAWLAB_HS_FN
 #define RAWLAB_HS_RGB TC_RGB
 #define RAWLAB_HS_RGB3(r, g, b) TC_RGB((r), (g), (b))

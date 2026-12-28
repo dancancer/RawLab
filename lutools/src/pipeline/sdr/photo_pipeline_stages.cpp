@@ -281,19 +281,15 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
                 for (int x0 = 0; x0 < width; x0 += static_cast<int>(kBlock)) {
                     const int count = std::min(static_cast<int>(kBlock), width - x0);
+                    const bool fastToneSpan = prepBasicTone.usesFastRawHighlightSpan();
                     for (int i = 0; i < count; ++i) {
                         RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[x0 + i], pass.toSrgb) : row[x0 + i];
-                        p.r *= pass.exposureWB.r;
-                        p.g *= pass.exposureWB.g;
-                        p.b *= pass.exposureWB.b;
-                        if (prepCal.active) {
-                            p = applyCameraCalibrationPixel(p, prepCal);
-                        }
-                        if (prepBasicTone.active) {
-                            p = prepBasicTone.applyPixel(p, x0 + i, rowState);
-                        }
+                        p.r *= pass.exposureWB.r; p.g *= pass.exposureWB.g; p.b *= pass.exposureWB.b;
+                        if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+                        if (prepBasicTone.active && !fastToneSpan) p = prepBasicTone.applyPixel(p, x0 + i, rowState);
                         chunkBuf[static_cast<size_t>(i)] = p;
                     }
+                    if (fastToneSpan) prepBasicTone.applyRowSpan(chunkBuf.data(), count, x0, rowState);
                     prepLook.applyCpuChunk(
                         chunkBuf.data(),
                         chunkBuf.data(),
@@ -363,16 +359,14 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 for (int py = firstRow; py < lastRow; ++py) {
                     const auto rowState = prepBasicTone.prepareRow(py);
                     RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
+                    const bool fastToneSpan = prepBasicTone.usesFastRawHighlightSpan();
                     for (int px = 0; px < width; ++px) {
                         RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[px], pass.toSrgb) : row[px];
-                        p.r *= pass.exposureWB.r;
-                        p.g *= pass.exposureWB.g;
-                        p.b *= pass.exposureWB.b;
-                        if (prepCal.active) {
-                            p = applyCameraCalibrationPixel(p, prepCal);
-                        }
-                        row[px] = prepBasicTone.applyPixel(p, px, rowState);
+                        p.r *= pass.exposureWB.r; p.g *= pass.exposureWB.g; p.b *= pass.exposureWB.b;
+                        if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+                        row[px] = fastToneSpan ? p : prepBasicTone.applyPixel(p, px, rowState);
                     }
+                    if (fastToneSpan) prepBasicTone.applyRowSpan(row, width, 0, rowState);
                 }
             });
         } else {

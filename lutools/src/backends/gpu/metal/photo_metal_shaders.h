@@ -19,7 +19,7 @@ inline const std::string& photoCoreMetalShaderSource() {
     static const std::string source = std::string(R"metal(
 #include <metal_stdlib>
 using namespace metal;
-)metal") + toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") +
+)metal") + toneControlsShader("float3", ShaderDialect::Metal) + colorGradingShader("float3") + toneCurveShader("float3") +
         photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) +
         photoGamutShader(ShaderDialect::Metal) + R"metal(
 struct Params {
@@ -2644,7 +2644,7 @@ inline float3 lmLoadPixel(device const packed_float3* buf, int x, int y, uint w,
 #define LM_AUX_LOAD(ix, iy) lmLoadPixel(lmAux, (ix), (iy), lmP.width, lmP.height)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) float2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
-)metal" + photoLocalMasksShaderBody() + R"metal(
+)metal" + photoLocalMasksShaderBody(ShaderDialect::Metal) + R"metal(
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
