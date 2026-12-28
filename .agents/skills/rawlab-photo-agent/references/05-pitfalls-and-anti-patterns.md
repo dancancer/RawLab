@@ -1,24 +1,41 @@
-# 05 · Top 20 KB Pitfalls & Anti-Patterns
+# 05 · Traps
 
-Audit every candidate `v25` recipe against these 20 hard-won traps from KB Vol `01`–`08`.
+Seen on real RawLab output, or carried over from general practice where marked *(general)*.
 
-1. **Ignoring `highlights` Sign Inversion**: RawLab UI & `sync_photo_edit` use `-30` to darken/recover highlights; Edit JSON & `presets.json` use `+0.30`. Never hand-flip blindly — compile via `rawlab_agent.py`.
-2. **Grading Before Tone ("Skin Before Bone")**: Pushing saturation, HSL, or Split Toning on an underexposed or midtone-clumped photo produces muddy oiliness. Always lock Exposure, Black/White points, Highlights/Shadows, and Curve first.
-3. **Selective Color `blacks` With `-yellow` (忌黑色减黄)**: Subtracting yellow from `blacks` floods deep shadows with dirty blue-purple ink. Use cool `shadows` grading wheel (low sat `2–6`) or subtle `+cyan` in `blacks` instead.
-4. **Selective Color `+100% black` vs `+30%` Drift**: Extreme `black` shifts in `absolute` mode crush tonal gradations and clip textures immediately. Prefer `method: "relative"` and keep shifts inside `[-25, +25]`.
-5. **Relative `whites` Oil-Shine (相对白色加色泛油)**: Aggressive CMY changes in `whites` (`relative`) leave greasy tint bands around skin specular highlights and clouds. Keep `whites` tweaks subtle (`<= ±6`).
-6. **Non-Proportional Two-Primary Desaturation**: Desaturating only `red` in mixed skin/brick leaves sickly green-cyan residue; desaturating both `orange` and `yellow` without checking `skin_anchor` kills warmth. Adjust primaries proportionally.
-7. **Blue-Sky HSL Trap**: Slamming `hsl.blue` luminance to `-60` creates jagged dark halos along trees, mountains, and hair! Use `blue_hue -10..-20`, mild `lum -8..-18`, or a feathered `linear_gradient` / `color_range` mask with `defringe`.
-8. **Overcast Halo Ban (阴天拉清晰度起白边)**: Heavy `clarity > +25` or `dehaze > +25` on foggy/overcast skies creates ugly dark-light halos around edges. Use 4-corner stretch + `texture` or subtle `luminance_range` local contrast instead.
-9. **Heavy Negative Clarity for "Dreamy" Skin**: Negative `clarity < -25` smears eyes, hair, and eyelashes into blurry mush. Use subtle **`bloom`** (`amount 8..16, threshold 75`) + `clarity -4..-10` max!
-10. **Unprotected RGB Tone Curve Oversaturation**: Steep RGB S-curves boost saturation automatically and turn East Asian skin radioactive orange. Turn on **`curve.apply_to_luminosity: true`** when building high-contrast curves!
-11. **Negative Shadow Grading Luminance Crushing Detail**: Setting `color_grading.shadows.luminance < -15` hides shadow noise at the cost of crushed mud. Anchor toe cleanly first and limit grading wheel luminance tweaks to `[-8, +8]`.
-12. **Fighting Brightening Desaturation**: Lifting exposure `+0.6 EV` makes images look pale. Don't crank global `saturation +40` — use **`vibrance +8..+16`**, modest contrast, or Calibration `blue_saturation`.
-13. **Complementary Afterimage Blindness (补色残像)**: Never trust subjective eye judgment right after extreme cyan/magenta shifts. Re-read `cast_hint`, neutral gray patch RGB equality, and `skin_anchor` HSB numbers!
-14. **Mixing `s_curve` and Custom Curve**: Active `curve.mode == "custom"` forces `s_curve = 0`. Put all tonal bending directly into the custom curve points or `parametric` sliders.
-15. **Sharpness Amplification on Smooth Skin / Mist**: Setting `sharpening > 50` with `masking = 0` grinds pores and sky noise into sandpaper. Always set **`sharpen_v2: {luminance_v2: true, masking: 60..85}`** for portraits, skies, and misty scenes!
-16. **Ignoring Weber-Fechner Grayness (`< 30%`)**: Lifting shadows `+60` with `black_point +20` destroys depth and looks washed-out. Leave a deliberate dark toe anchor (`blacks_0_10_pct >= 1..3%` even for airy Japanese frames!).
-17. **Confusing Raster vs RAW WB Semantics**: Raster inputs (`JPEG/PNG/TIFF`) have no Kelvin WB (`white_balance.mode = "none"` or relative shift). Do not expect `temperature_kelvin` to apply to raster files.
-18. **Chroma Clipping From Extreme `dehaze` in Fog/Mist**: `dehaze > +20` wipes out atmospheric depth and turns blue shadows toxic cyan. In misty scenes, cap global `dehaze <= +6` and place negative dehaze inside a far-field `luminance_range` mask.
-19. **Ignoring Unmanaged Master Recipe LUT References**: Do NOT pass deleted legacy LUT names (`RawLab_camera_contax_nd_*`, `ricoh_gr2_*`, etc.) or assume `master_recipes` still require `.cube` files. All 14 master recipes are pure native v5 parameter presets.
-20. **Single-Shot Blind Persistence**: Never call `sync-edit` or `export` without verifying rendered **after** pixels (`diagnose` / `render --diagnose`) against **before** metrics and confirming `warnings` is clean.
+## Judging
+
+1. **Trusting the camera's brightness.** On a sunny trip most lake, snow and gull frames were 0.5 to 1.8 stops too dark in camera. Matching the camera JPEG reproduces the mistake.
+2. **Trusting the average color.** On frames full of blue sky and water, gray-world correction moved `tint` by 1 where the white birds asked for 20.
+3. **Chasing a target histogram.** Fog, snow, night and silhouettes have no "balanced" histogram.
+4. **Judging a frame alone when it has neighbors.** Ten good-looking frames of one lake with ten different blues is a failed batch.
+5. **Judging from memory after strong colors** *(general)*. Eyes adapt. Use the side-by-side sheet.
+6. **Finishing blind.** Never write, sync or export a recipe whose result you have not looked at.
+
+## White balance
+
+7. **Boxing something that is not neutral.** Gravel, limestone, dry grass, wood and haze look gray and are not. They pull the picture cold. Check `patches_disagree`.
+8. **Neutralizing sunset, dawn, blue hour or stage light.** Correct the purple or green, keep the warmth or the blue.
+9. **Going past neutral on `tint`.** A clear sky that turns teal is the first sign.
+10. **Kelvin on JPEG or other raster files.** They have no Kelvin white balance; RawLab uses a relative shift there.
+
+## Tone
+
+11. **`highlights` pushed like in Lightroom.** RawLab's is strong: -50 takes 31 levels off near-white. Snow and white birds go gray. Stay within -40 unless the sky needs it.
+12. **`shadows` without an anchor.** After +30 or more, the darkest parts turn milky. Add `blacks` -10 to -25.
+13. **More `exposure` when only the foreground is dark.** The sky goes pale and the foreground is still dark. Use `shadows`.
+14. **Waiting for `dehaze` to fix a flat photo.** Up to +25 it changes brightness by 1 to 4 levels. Use `blacks` and `contrast`; keep `dehaze` for real haze.
+15. **`s_curve` and a custom curve together.** The custom curve wins and `s_curve` becomes 0.
+16. **Heavy `clarity` along skylines or `clarity` below -25 on faces** *(general)*. Halos, and smeared eyes and hair.
+
+## Color
+
+17. **`vibrance` above +15 in a correction.** +30 already means a third more color. Water and grass turn neon first.
+18. **`saturation` to fix paleness after brightening.** Pale usually means too bright or no blacks.
+19. **Positive `variance` on skin.** It spreads the colors apart. Negative evens them out.
+20. **Darkening `blue` a lot in HSL to get a richer sky** *(general)*. Jagged dark edges along trees and hair. Use a gradient mask.
+21. **Taking yellow out of `blacks` in selective color** *(general)*. Shadows turn blue-purple.
+
+## Files
+
+22. **`highlights` sign.** UI, spec and `sync_photo_edit` use negative to recover; Edit JSON and `presets.json` use positive. Let the scripts convert.
+23. **Overwriting hand-made edits.** Automatic results are a suggestion. If the user has edited a photo, leave it alone or save a snapshot first and say so.

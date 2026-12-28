@@ -8,7 +8,8 @@ Rooted in a 141-video computational color-grading knowledge base (`B -> S -> H` 
 
 ## Features
 
-- **Zero Third-Party Python Dependencies**: Built strictly on Python 3.9+ standard library (`scripts/rawlab_agent.py`), using native C++ `sony2fuji --analyze` when available with a pure-stdlib 8/16-bit PNG decoder fallback.
+- **Look-first correction** (`scripts/photo_tune.py`): the agent judges by eye on side-by-side sheets, the program solves white balance from real white objects and writes the recipe. Needs an agent that can view images, and Pillow.
+- **Everything else without third-party Python packages**: built strictly on Python 3.9+ standard library (`scripts/rawlab_agent.py`), using native C++ `sony2fuji --analyze` when available with a pure-stdlib 8/16-bit PNG decoder fallback.
 - **Exact RawLab Engine Alignment**: Automatically handles UI-to-Core sign/scale conversions (`highlights` sign inversion, `black_point`/`clarity`/`vibrance`/`dehaze` `-100..100` vs `-1..1` differences, fixed `[0,0]`/`[1,1]` PCHIP tone curves, `camera` WB schema rules, Sigma `.x3f` schema `v7`).
 - **Quantitative `B -> S -> H` Diagnostics**: Computes 5-zone luma percentages, clipping/crush risk, midtone color balance ratios (`R/G`, `B/G`), "Visual Fuse" melting saturation risk, 8-band HSL distribution, and exact pixel-patch HSB probing (`--sample x,y,label` with portrait cheek check).
 - **GUI Interoperability**:
@@ -21,19 +22,20 @@ Rooted in a 141-video computational color-grading knowledge base (`B -> S -> H` 
 
 ```text
 rawlab-photo-agent/
-├── SKILL.md                             # Core Agent skill & 6-step closed-loop SOP
+├── SKILL.md                             # Look-first tuning loop, measured slider table, series and stop rules
 ├── README.md                            # Installation & CLI usage documentation
 ├── .gitignore
 ├── assets/
 │   └── catalog_metadata.json            # Metadata for 14 Master Recipes, 11 Fuji F-Log2, 29 Bundled Looks
 ├── scripts/
+│   ├── photo_tune.py                    # Look, option sheets, white balance from neutrals, compare, recipe (needs Pillow)
 │   └── rawlab_agent.py                  # Main CLI bridge & PNG BSH analyzer (Python >= 3.9)
 ├── references/
 │   ├── 01-rawlab-parameter-mapping.md   # UI <-> Edit JSON v25/v5/v7 <-> presets.json <-> sync_photo_edit
-│   ├── 02-quantitative-diagnosis-bsh.md # B->S->H diagnosis, HSL channels, skin/sky windows
+│   ├── 02-seeing-and-measuring.md       # Judging scene, light, white balance and skin by eye, with numbers as support
 │   ├── 03-genre-grading-playbooks.md    # 7 genre grading recipes & curve blueprints
 │   ├── 04-looks-and-master-recipes.md   # Reference guide for all 54 built-in looks
-│   └── 05-pitfalls-and-anti-patterns.md # Top 15 AI grading pitfalls checklist
+│   └── 05-pitfalls-and-anti-patterns.md # Traps seen on RawLab output
 └── examples/
     ├── japanese-airy-daylight-spec.json
     ├── portrait-clean-film-spec.json

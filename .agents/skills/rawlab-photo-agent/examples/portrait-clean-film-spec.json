@@ -66,7 +66,7 @@
         "hue_shift": -2,
         "saturation_shift": -6,
         "luminance_shift": 6,
-        "variance": 22,
+        "variance": -22,
         "range": 42
       }
     ]

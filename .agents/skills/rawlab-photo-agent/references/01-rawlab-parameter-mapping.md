@@ -10,7 +10,7 @@ Exact unit and sign mapping across **UI / Spec JSON** ↔ **Edit JSON `v25` (`v5
 
 | Parameter | UI / Spec Unit | Edit JSON `v25` Path & Unit | `presets.json` ID & Unit | `sync_photo_edit` Key |
 | :--- | :--- | :--- | :--- | :--- |
-| Exposure Mode | `preview` \| `scene` \| `sensor` | `edits.exposure.mode` | `light.exposure_mode` | `exposure_mode` (raster forces `sensor`) |
+| Exposure Mode | `preview_display` \| `scene` \| `sensor` \| `preview` | `edits.exposure.mode` | `light.exposure_mode` | `exposure_mode` (raster forces `sensor`) |
 | Exposure EV | `-20..+20` EV | `edits.exposure.ev` | `light.exposure` | `exposure` |
 | Contrast | `-100..+100` | `edits.tone.contrast` = `1 + v/100` | `light.contrast` = `1 + v/100` | `contrast` (`-100..100`) |
 | Highlights | `-100..+100` (neg=recover) | `edits.tone.highlights` = `-v/100` | `light.highlights` = `-v/100` | `highlights` (`-100..100`) |
@@ -22,6 +22,8 @@ Exact unit and sign mapping across **UI / Spec JSON** ↔ **Edit JSON `v25` (`v5
 | Vibrance | `-100..+100` | `edits.color.vibrance` = `v/100` | `color.vibrance` (`-100..100`) | `vibrance` (`-100..100`) |
 | WB Mode | `camera` \| `auto` \| `temperature` \| `none` | `edits.white_balance.mode` | `color.white_balance.mode` | `white_balance_mode` (raster: `none`/`relative`) |
 | Temperature / Tint | `2000..50000` K / `-150..+150` | `edits.white_balance.{temperature_kelvin,tint}` | `color.white_balance.{temperature_kelvin,tint}` | `temperature`, `tint` |
+
+`preview_display` makes the finished picture as bright as the camera's own JPEG, so `exposure_ev = 0` means "as the camera showed it". It needs Edit JSON `v29`; check `exposure_modes` in `--capabilities`. The older `preview` matches before the display curve and usually comes out darker in the shadows. How strong each slider is: see the measured table in [SKILL.md](../SKILL.md).
 
 ## 2. Tone Curve v2 (`v17+` / `v25`)
 
@@ -51,7 +53,7 @@ Edit JSON path: `edits.color_grading`. Preset/IPC IDs: `color.grading.{shadows,m
 ## 5. Point Color & Selective Color (`v25`)
 
 - **Point Color** (`edits.color.point_color` / `color.point_color`): up to 8 swatches. Each swatch requires `src_hue` `[0,360)`, `src_saturation` `[0,1]`, `src_luminance` `[0,1]`, plus optional `hue_shift`, `saturation_shift`, `luminance_shift`, `variance` (`-100..100`), `range`, `hue_range`, `sat_range`, `lum_range` (`0..100`, default `50`), `enabled` (`bool`).
-  - KB tip: `variance` > 0 pushes hue/sat/lum dispersion uniformly across uneven skin patches (blends redness/yellow blotches without blurring pores!).
+  - `variance` **below 0** pulls neighboring colors toward the sampled one (evens out red or yellow blotches on skin without blurring pores). **Above 0** pushes them apart (more color separation in foliage). The sign matters: positive on skin makes blotches worse.
 - **Selective Color** (`edits.color.selective_color` / `color.selective_color`):
   - `method`: `"relative"` (default; gentler, proportional to existing ink) or `"absolute"` (linear shift; risky in whites/blacks).
   - `bands`: `reds`, `yellows`, `greens`, `cyans`, `blues`, `magentas`, `whites`, `neutrals`, `blacks`.

@@ -1,5 +1,7 @@
 # 03 · Scene Grading Playbooks (`v25` · 8 Playbooks)
 
+> **Only for a requested style, after the correction in [SKILL.md](../SKILL.md) is done.** Exposure and white balance values below are style offsets on top of a corrected photo, not a replacement for correcting it. The slider ranges come from general grading practice; RawLab's strengths differ (see the measured table), so start at the low end and look.
+
 Choose one primary playbook based on scene intent and baseline B→S→H diagnostics. Always adapt deltas to measured histogram values — never paste numbers blindly.
 
 ## Playbook 1: Portrait Clean Film (清透人像 · 胶片质感)
@@ -7,7 +9,7 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
 - **Bone (Tone)**: `exposure_ev` so cheek `B ≈ 62–72%`; `highlights -25..-45`, `shadows +15..+30`, `black_point -2..+2`, `white_point +4..+10`; gentle master curve (`apply_to_luminosity: true` when protecting lip/cheek chroma).
 - **Skin & Color (`v25`)**:
   - `hsl`: `red` (`h:+4..+8, s:-8..-14, l:+2..+6`), `orange` (`h:-2..+2, s:-4..-10, l:+6..+12`), `yellow` (`h:-6..+4, s:-10..-18`), `green` (`h:-8..-18, s:-16..-28, l:-4`).
-  - `point_color`: sample cheek, `variance +15..+30`, `lum_shift +4..+8` to unify skin tone.
+  - `point_color`: sample cheek, `variance -15..-30` (negative evens out, positive separates), `lum_shift +4..+8` to unify skin tone.
   - `color_grading`: `shadows` (`hue:205, sat:2..4, lum:0`), `highlights` (`hue:42, sat:2..4, lum:2`), `blending: 60`, `balance: +10`.
   - `sharpen_v2`: `luminance_v2: true, radius: 1.0, detail: 20, masking: 65..80` (masks smooth skin & sky!).
   - Optional soft highlight kiss: `bloom: {amount: 6..12, threshold: 76, radius: 42}` instead of heavy negative `clarity`.
