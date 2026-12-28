@@ -423,6 +423,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raw/capture_sharpening.h` | `lutools/src/codecs/raw/capture_sharpening.h` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
 | `lutools/src/codecs/raw/capture_sharpening_psf.cpp` | `lutools/src/codecs/raw/capture_sharpening_psf.cpp` | Layer 3 (`codecs`) | Capture sharpening v2 PSF auto-radius & threshold mapper |
 | `lutools/src/codecs/raw/capture_sharpening_psf.h` | `lutools/src/codecs/raw/capture_sharpening_psf.h` | Layer 3 (`codecs`) | Capture sharpening v2 PSF auto-radius & threshold mapper |
+| `lutools/src/codecs/raw/dng_gain_map.cpp` | `lutools/src/codecs/raw/dng_gain_map.cpp` | Layer 3 (`codecs`) | DNG GainMap opcode parser & per-channel camera gain |
+| `lutools/src/codecs/raw/dng_gain_map.h` | `lutools/src/codecs/raw/dng_gain_map.h` | Layer 3 (`codecs`) | DNG GainMap opcode parser & per-channel camera gain |
 | `lutools/src/codecs/raw/dual_demosaic_weight.cpp` | `lutools/src/codecs/raw/dual_demosaic_weight.cpp` | Layer 3 (`codecs`) | Dual-demosaic SNR blending weight estimator |
 | `lutools/src/codecs/raw/dual_demosaic_weight.h` | `lutools/src/codecs/raw/dual_demosaic_weight.h` | Layer 3 (`codecs`) | Dual-demosaic SNR blending weight estimator |
 | `lutools/src/codecs/raw/file_path.cpp` | `lutools/src/codecs/raw/file_path.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK file open & memo cache |

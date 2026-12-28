@@ -123,6 +123,7 @@ set(CORE_SOURCES
     src/codecs/raw/capture_sharpening.cpp
     src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
+    src/codecs/raw/dng_gain_map.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp
     src/domain/effects/photo_effects.cpp
