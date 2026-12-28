@@ -1,4 +1,5 @@
 #include "domain/recipe/adjustment_transfer_internal.h"
+#include "domain/recipe/local_masks_recipe.h"
 
 #include <algorithm>
 #include <array>
@@ -19,22 +20,10 @@ const char* maskOpName(EditMaskBooleanOp op) {
     throw std::invalid_argument("Invalid local mask boolean op");
 }
 
-const char* maskKindName(EditMaskComponentKind kind) {
-    switch (kind) {
-        case EditMaskComponentKind::LinearGradient: return "linear_gradient";
-        case EditMaskComponentKind::RadialGradient: return "radial_gradient";
-        case EditMaskComponentKind::Brush: return "brush";
-        case EditMaskComponentKind::LuminanceRange: return "luminance_range";
-        case EditMaskComponentKind::ColorRange: return "color_range";
-        case EditMaskComponentKind::LowSatProtect: return "low_sat_protect";
-    }
-    throw std::invalid_argument("Invalid local mask component kind");
-}
-
 Json localMaskComponentToJson(const EditMaskComponentConfig& c) {
     Json cj = Json::object();
     if (!c.id.empty()) cj["id"] = c.id;
-    cj["kind"] = maskKindName(c.kind);
+    cj["kind"] = localMaskKindSpec(c.kind).name;
     cj["op"] = maskOpName(c.op);
     cj["enabled"] = c.enabled;
     cj["inverted"] = c.inverted;
@@ -101,6 +90,7 @@ Json localMaskComponentToJson(const EditMaskComponentConfig& c) {
                 {"strength", c.lowSatProtect.strength},
             };
             break;
+        case EditMaskComponentKind::Raster: cj["raster"] = rasterMaskToJson(c.raster); break;
     }
     return cj;
 }
@@ -186,7 +176,7 @@ Json validateAndCanonicalizeV22Section(const Json& section, bool isLocalMasks) {
             std::string(key) + " contains non-finite number");
     }
     Json wrapper = {
-        {"schema_version", 22},
+        {"schema_version", kRasterMaskSchemaVersion},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
         {"input", {{"path", "transfer.dng"}, {"type", "raw"}}},
         {"edits", {

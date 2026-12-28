@@ -1069,6 +1069,95 @@ void testDiagnostics() {
         assert(tinyBytesStore.breadcrumbCount() == 0);
         assert(tinyBytesStore.droppedBreadcrumbs() == 1);
     }
+
+    {
+        // Point 3 (#785): \\?\UNC\..., //server/share/..., trailing folder with spaces, and >82-byte CJK folder names
+        // must be redacted in both recent-errors.json and breadcrumbs.jsonl while keeping error codes, function names,
+        // sizes, and update feed URLs readable.
+        const std::string longCjkFolder = "虚构测试目录名称超过八十二字节用于验证隐私路径脱敏不泄漏三十六个汉字甲乙";
+        assert(longCjkFolder.size() > 82);
+        const std::string uncExtended = "\\\\?\\UNC\\fakesrv01\\fakeshare01\\priv_dir\\img01.dng";
+        const std::string uncForward = "//fakesrv02/fakeshare02/Quiet Studio/img02.arw";
+        const std::string spacedPosixFolder = kUsersPrefix + "fakeowner/Secret Portfolio 2026";
+        const std::string spacedWinFolder = kWinUsersPrefix + "FakeOwner\\Family Holiday Folder";
+        const std::string longFolderPath = kUsersPrefix + "fakeowner/" + longCjkFolder + "/leaf_sub";
+        const std::string feedAppcast = "https://github.com/dancancer/RawLab/releases/latest/download/appcast.xml";
+        const std::string feedApi = "https://api.github.com/repos/dancancer/RawLab/releases/latest";
+
+        DiagnosticEnvironment env{"macos", "0.19.0", "1900", "15.2", "Mac"};
+        DiagnosticSessionStore diagStore(env);
+        diagStore.setExtraPaths({{kUsersPrefix + "fakeowner/PhotosRoot", "<photos>"}});
+
+        const std::string mixedMsg =
+            "DevelopController::openFile failed in sony2fuji_detect_file_kind errno=13 (EACCES) "
+            "size=4096x2730 bytes=18432000 "
+            "unc1=" + uncExtended + " unc2=" + uncForward + " "
+            "dir1=" + spacedPosixFolder + " feed=" + feedAppcast + " "
+            "dir2='" + spacedWinFolder + "' long=" + longFolderPath;
+        const std::map<std::string, std::string> mixedCtx = {
+            {"uncExtended", "\\\\?\\UNC\\fakesrv01\\fakeshare01\\Vault Folder"},
+            {"uncForward", "//fakesrv02/fakeshare02/Quiet Studio"},
+            {"spacedDir", spacedPosixFolder},
+            {"spacedExtra", kUsersPrefix + "fakeowner/PhotosRoot/Spring Shoot 2026"},
+            {"longDir", kUsersPrefix + "fakeowner/" + longCjkFolder},
+            {"function", "DevelopController::openFile"},
+            {"errorCode", "EACCES(13)"},
+            {"frameSize", "4096x2730 (18432000 bytes)"},
+            {"feedUrl", feedAppcast},
+            {"releaseApi", feedApi},
+        };
+
+        diagStore.addBreadcrumb("error", "import", "openFile", mixedMsg, mixedCtx, "2026-12-27T00:00:01Z");
+        diagStore.recordError(
+            "photoImport",
+            "openFile",
+            "POSIXErrorDomain",
+            13,
+            {
+                {"message", mixedMsg},
+                {"uncExtended", "\\\\?\\UNC\\fakesrv01\\fakeshare01\\Vault Folder"},
+                {"uncForward", "//fakesrv02/fakeshare02/Quiet Studio"},
+                {"spacedDir", spacedPosixFolder},
+                {"longDir", kUsersPrefix + "fakeowner/" + longCjkFolder},
+                {"function", "sony2fuji_detect_file_kind"},
+                {"frameSize", "4096x2730 (18432000 bytes)"},
+                {"feedUrl", feedAppcast},
+                {"releaseApi", feedApi},
+            },
+            3,
+            1042,
+            std::nullopt,
+            {{"RawLabCore", 77}},
+            "2026-12-27T00:00:02Z");
+
+        const DiagnosticReportBundle bundle = diagStore.buildBundle(std::nullopt, "RL-20261227-ABCDEF01", "2026-12-27T00:00:03Z");
+        for (const std::string* surface : {&bundle.breadcrumbsJsonl, &bundle.recentErrorsJson}) {
+            for (const char* forbidden : {
+                     "fakesrv01", "fakeshare01", "priv_dir", "img01", "Vault Folder",
+                     "fakesrv02", "fakeshare02", "Quiet Studio", "img02",
+                     "fakeowner", "FakeOwner", "Secret Portfolio", "Portfolio 2026",
+                     "Family Holiday", "Holiday Folder", "Spring Shoot",
+                     "虚构测试目录", "三十六个汉字", "leaf_sub"
+                 }) {
+                assert(surface->find(forbidden) == std::string::npos);
+            }
+            for (const std::string& readable : {
+                     std::string("sony2fuji_detect_file_kind"),
+                     std::string("4096x2730"),
+                     std::string("18432000"),
+                     feedAppcast,
+                     feedApi,
+                 }) {
+                assert(surface->find(readable) != std::string::npos);
+            }
+        }
+        assert(bundle.breadcrumbsJsonl.find("DevelopController::openFile") != std::string::npos);
+        assert(bundle.breadcrumbsJsonl.find("errno=13") != std::string::npos);
+        assert(bundle.breadcrumbsJsonl.find("EACCES") != std::string::npos);
+        assert(bundle.recentErrorsJson.find("\"POSIXErrorDomain\"") != std::string::npos);
+        assert(bundle.recentErrorsJson.find("1042") != std::string::npos);
+        assert(bundle.recentErrorsJson.find("77") != std::string::npos);
+    }
     std::cout << "  [OK] DiagnosticCenter ID/redactor/store/bundle/SLS\n";
 }
 

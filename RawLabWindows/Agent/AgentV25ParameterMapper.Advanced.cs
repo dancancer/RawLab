@@ -181,9 +181,13 @@ public static partial class AgentV25ParameterMapper
         }
         if (sanitizedChanges.TryGetValue("geometry.quarter_turns", out var qtRaw) && TryGetFiniteDouble(qtRaw, out var qtVal))
         {
-            var rawTurns = (int)Math.Round((isDiff ? turns : 0.0) + qtVal);
-            turns = ((rawTurns % 4) + 4) % 4;
-            applied.Add("geometry.quarter_turns");
+            var summed = (isDiff ? turns : 0.0) + qtVal;
+            if (double.IsFinite(summed))
+            {
+                var rawTurns = (int)(Math.Round(summed) % 4.0);
+                turns = ((rawTurns % 4) + 4) % 4;
+                applied.Add("geometry.quarter_turns");
+            }
         }
         if (sanitizedChanges.TryGetValue("geometry.flip_horizontal", out var fhRaw) && TryGetBool(fhRaw, out var fhVal))
         {
@@ -388,191 +392,6 @@ public static partial class AgentV25ParameterMapper
         }
     }
 
-    private static bool TryParseFlexibleLocalMaskStack(object? raw, out LocalMaskStackSettings stack)
-    {
-        stack = new LocalMaskStackSettings();
-        if (raw == null) return true;
-        try
-        {
-            var json = ToJsonElement(raw);
-            if (json.ValueKind == JsonValueKind.Null) return true;
-            if (json.ValueKind == JsonValueKind.Object && json.TryGetProperty("layers", out _))
-            {
-                try
-                {
-                    var parsed = JsonSerializer.Deserialize<LocalMaskStackSettings>(json.GetRawText());
-                    if (parsed != null && parsed.IsValid)
-                    {
-                        stack = parsed;
-                        return true;
-                    }
-                }
-                catch { /* Fall through to shorthand parser. */ }
-            }
-
-            var layerArray = json.ValueKind == JsonValueKind.Array
-                ? json
-                : json.ValueKind == JsonValueKind.Object && json.TryGetProperty("layers", out var lEl) && lEl.ValueKind == JsonValueKind.Array
-                    ? lEl
-                    : json.ValueKind == JsonValueKind.Object && json.TryGetProperty("masks", out var mEl) && mEl.ValueKind == JsonValueKind.Array
-                        ? mEl
-                        : default;
-            if (layerArray.ValueKind != JsonValueKind.Array) return false;
-
-            var layers = new List<LocalMaskLayer>();
-            var idx = 0;
-            foreach (var item in layerArray.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object || layers.Count >= LocalMaskLimits.MaxLayers) continue;
-                idx++;
-                var layerId = ReadString(item, "id") ?? $"mask-{idx}";
-                var name = ReadString(item, "name") ?? $"Mask {idx}";
-                var enabled = ReadBool(item, "enabled", defaultValue: true);
-                var inverted = ReadBool(item, "inverted", defaultValue: false);
-                var amount = Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0);
-
-                var components = ParseShorthandComponents(item, layerId);
-                var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
-                var adjs = ParseShorthandMaskAdjustments(adjEl);
-                layers.Add(new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs));
-            }
-            stack = new LocalMaskStackSettings(layers);
-            return stack.IsValid;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static List<LocalMaskComponent> ParseShorthandComponents(JsonElement layerEl, string layerId)
-    {
-        var comps = new List<LocalMaskComponent>();
-        if (layerEl.TryGetProperty("components", out var compArr) && compArr.ValueKind == JsonValueKind.Array)
-        {
-            var cIdx = 0;
-            foreach (var cEl in compArr.EnumerateArray())
-            {
-                if (cEl.ValueKind != JsonValueKind.Object || comps.Count >= LocalMaskLimits.MaxComponentsPerLayer) continue;
-                cIdx++;
-                comps.Add(BuildShorthandComponent(cEl, $"{layerId}-c{cIdx}"));
-            }
-            if (comps.Count > 0) return comps;
-        }
-        comps.Add(BuildShorthandComponent(layerEl, $"{layerId}-c1"));
-        return comps;
-    }
-
-    private static LocalMaskComponent BuildShorthandComponent(JsonElement el, string fallbackId)
-    {
-        var id = ReadString(el, "id") ?? fallbackId;
-        var op = ReadString(el, "op") switch
-        {
-            "subtract" => LocalMaskOp.Subtract,
-            "intersect" => LocalMaskOp.Intersect,
-            _ => LocalMaskOp.Add
-        };
-        var enabled = ReadBool(el, "enabled", defaultValue: true);
-        var inverted = ReadBool(el, "inverted", defaultValue: false);
-        var opacity = Math.Clamp(ReadNumber(el, "opacity", 100.0), 0.0, 100.0);
-        var kind = ReadString(el, "kind") ?? InferShorthandKind(el);
-
-        switch (kind)
-        {
-            case "linear":
-            case "linear_gradient":
-            {
-                var lEl = el.TryGetProperty("linear", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
-                var start = ReadPoint(lEl, "start", new LocalMaskPoint(ReadNumber(lEl, "start_x", 0.25), ReadNumber(lEl, "start_y", 0.5)));
-                var end = ReadPoint(lEl, "end", new LocalMaskPoint(ReadNumber(lEl, "end_x", 0.75), ReadNumber(lEl, "end_y", 0.5)));
-                var feather = Math.Clamp(ReadNumber(lEl, "feather", 50.0), 0.0, 100.0);
-                return new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id, op, enabled, inverted, opacity,
-                    linear: new LocalMaskLinearParams(start, end, feather));
-            }
-            case "luminance_range":
-            {
-                var lr = el.TryGetProperty("luminance_range", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
-                var low = Math.Clamp(ReadNumber(lr, "low", 0.0), 0.0, 1.0);
-                var high = Math.Clamp(ReadNumber(lr, "high", 1.0), low, 1.0);
-                var lf = Math.Clamp(ReadNumber(lr, "low_feather", 0.1), 0.0, 1.0);
-                var hf = Math.Clamp(ReadNumber(lr, "high_feather", 0.1), 0.0, 1.0);
-                return new LocalMaskComponent(LocalMaskComponentKind.LuminanceRange, id, op, enabled, inverted, opacity,
-                    luminanceRange: new LocalMaskLuminanceRangeParams(low, high, lf, hf));
-            }
-            case "color_range":
-            {
-                var cr = el.TryGetProperty("color_range", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
-                var hue = WrapHue(ReadNumber(cr, "src_hue", ReadNumber(cr, "srcHue", 0.0)));
-                var sat = Math.Clamp(ReadNumber(cr, "src_saturation", ReadNumber(cr, "srcSaturation", 0.5)), 0.0, 1.0);
-                var lum = Math.Clamp(ReadNumber(cr, "src_luminance", ReadNumber(cr, "srcLuminance", 0.5)), 0.0, 1.0);
-                var range = Math.Clamp(ReadNumber(cr, "range", 50.0), 0.0, 100.0);
-                var hr = Math.Clamp(ReadNumber(cr, "hue_range", ReadNumber(cr, "hueRange", 50.0)), 0.0, 100.0);
-                var sr = Math.Clamp(ReadNumber(cr, "sat_range", ReadNumber(cr, "satRange", 50.0)), 0.0, 100.0);
-                var lr = Math.Clamp(ReadNumber(cr, "lum_range", ReadNumber(cr, "lumRange", 50.0)), 0.0, 100.0);
-                return new LocalMaskComponent(LocalMaskComponentKind.ColorRange, id, op, enabled, inverted, opacity,
-                    colorRange: new LocalMaskColorRangeParams(hue, sat, lum, range, hr, sr, lr));
-            }
-            case "low_sat_protect":
-            {
-                var ls = el.TryGetProperty("low_sat_protect", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
-                var threshold = Math.Clamp(ReadNumber(ls, "threshold", 0.35), 0.0, 1.0);
-                var feather = Math.Clamp(ReadNumber(ls, "feather", 0.25), 0.0, 1.0);
-                var strength = Math.Clamp(ReadNumber(ls, "strength", 100.0), 0.0, 100.0);
-                return new LocalMaskComponent(LocalMaskComponentKind.LowSatProtect, id, op, enabled, inverted, opacity,
-                    lowSatProtect: new LocalMaskLowSatProtectParams(threshold, feather, strength));
-            }
-            default:
-            {
-                var rEl = el.TryGetProperty("radial", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
-                var center = ReadPoint(rEl, "center", new LocalMaskPoint(ReadNumber(rEl, "center_x", 0.5), ReadNumber(rEl, "center_y", 0.5)));
-                var rx = Math.Clamp(ReadNumber(rEl, "radius_x", 0.25), 0.01, 2.0);
-                var ry = Math.Clamp(ReadNumber(rEl, "radius_y", 0.25), 0.01, 2.0);
-                var rot = Math.Clamp(ReadNumber(rEl, "rotation_deg", 0.0), -180.0, 180.0);
-                var feather = Math.Clamp(ReadNumber(rEl, "feather", 50.0), 0.0, 100.0);
-                var mid = Math.Clamp(ReadNumber(rEl, "midpoint", 50.0), 0.0, 100.0);
-                return new LocalMaskComponent(LocalMaskComponentKind.RadialGradient, id, op, enabled, inverted, opacity,
-                    radial: new LocalMaskRadialParams(center, rx, ry, rot, feather, mid));
-            }
-        }
-    }
-
-    private static LocalMaskAdjustments ParseShorthandMaskAdjustments(JsonElement adjEl)
-    {
-        double ReadAdj(string k, double min, double max, string? alt = null)
-        {
-            var raw = ReadNumber(adjEl, k, double.NaN);
-            if (!double.IsFinite(raw) && alt != null) raw = ReadNumber(adjEl, alt, double.NaN);
-            return double.IsFinite(raw) ? Math.Clamp(raw, min, max) : 0.0;
-        }
-        var exp = ReadAdj("exposure_ev", -4, 4, "light.exposure");
-        if (exp == 0) exp = ReadAdj("exposure", -4, 4);
-        return new LocalMaskAdjustments(
-            ExposureEv: exp,
-            Contrast: ReadAdj("contrast", -100, 100, "light.contrast") / 100.0,
-            Highlights: -ReadAdj("highlights", -100, 100, "light.highlights") / 100.0,
-            Shadows: ReadAdj("shadows", -100, 100, "light.shadows") / 100.0,
-            BlackPoint: ReadAdj("black_point", -100, 100, "tone.black_point") / 100.0,
-            WhitePoint: ReadAdj("white_point", -100, 100, "tone.white_point") / 100.0,
-            Temperature: ReadAdj("temperature", -100, 100),
-            Tint: ReadAdj("tint", -100, 100),
-            Saturation: ReadAdj("saturation", -100, 100, "color.saturation") / 100.0,
-            HueShift: ReadAdj("hue_shift", -180, 180),
-            Texture: ReadAdj("texture", -100, 100, "effects.texture") / 100.0,
-            Clarity: ReadAdj("clarity", -100, 100, "effects.clarity") / 100.0,
-            Dehaze: ReadAdj("dehaze", -100, 100, "effects.dehaze") / 100.0,
-            Sharpening: ReadAdj("sharpening", -100, 100, "detail.sharpening") / 100.0,
-            Denoise: ReadAdj("denoise", 0, 100) / 100.0);
-    }
-
-    private static string InferShorthandKind(JsonElement el)
-    {
-        if (el.TryGetProperty("luminance_range", out _)) return "luminance_range";
-        if (el.TryGetProperty("color_range", out _)) return "color_range";
-        if (el.TryGetProperty("low_sat_protect", out _)) return "low_sat_protect";
-        if (el.TryGetProperty("linear", out _)) return "linear_gradient";
-        return "radial_gradient";
-    }
-
     private static bool TryParseGradingWheel(object? raw, out ColorGradingWheel wheel, out bool clamped)
     {
         wheel = new();
@@ -752,14 +571,6 @@ public static partial class AgentV25ParameterMapper
         obj.TryGetProperty(prop, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? el.GetBoolean()
             : defaultValue;
-
-    private static LocalMaskPoint ReadPoint(JsonElement obj, string prop, LocalMaskPoint fallback)
-    {
-        if (!obj.TryGetProperty(prop, out var p) || p.ValueKind != JsonValueKind.Object) return fallback;
-        return new LocalMaskPoint(
-            Math.Clamp(ReadNumber(p, "x", fallback.X), -2.0, 3.0),
-            Math.Clamp(ReadNumber(p, "y", fallback.Y), -2.0, 3.0));
-    }
 
     private static double WrapHue(double raw)
     {

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "description": "Lens records written at the end of the source of an image mask. Every client must produce the same text for the same settings, or a photo opened on another device asks to select the subject again. The marks were computed by SubjectMaskLensMark.swift. distortion: distortion correction is on and works for this photo. profile: null means automatic matching. Android keeps both numbers in single precision, so it cannot reproduce the cases with more than seven digits.",
+  "cases": [
+    {"distortion": false, "autoCrop": true, "profile": null, "focalLength": null, "cropFactor": null, "mark": ";lens=off"},
+    {"distortion": false, "autoCrop": false, "profile": "profile-1", "focalLength": 35, "cropFactor": 1.5, "mark": ";lens=off"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": null, "cropFactor": null, "mark": ";lens=ed07aff9"},
+    {"distortion": true, "autoCrop": false, "profile": null, "focalLength": null, "cropFactor": null, "mark": ";lens=120443e4"},
+    {"distortion": true, "autoCrop": true, "profile": "__rawlab_manual_selection_required__", "focalLength": null, "cropFactor": null, "mark": ";lens=33ad8320"},
+    {"distortion": true, "autoCrop": true, "profile": "profile-1", "focalLength": 35, "cropFactor": 1.5, "mark": ";lens=ba5724f5"},
+    {"distortion": true, "autoCrop": true, "profile": "profile-1", "focalLength": 35, "cropFactor": null, "mark": ";lens=9a3b216d"},
+    {"distortion": true, "autoCrop": true, "profile": "profile-1", "focalLength": null, "cropFactor": 35, "mark": ";lens=cfc8e513"},
+    {"distortion": true, "autoCrop": true, "profile": "Sigma 35mm F1.4 DG DN | Art", "focalLength": 35, "cropFactor": 1, "mark": ";lens=1429b100"},
+    {"distortion": true, "autoCrop": true, "profile": "适马 35mm F1.4", "focalLength": 35, "cropFactor": 1.53, "mark": ";lens=7ba5de1a"},
+    {"distortion": true, "autoCrop": true, "profile": "caf\u00e9", "focalLength": null, "cropFactor": null, "mark": ";lens=ecf4c68b"},
+    {"distortion": true, "autoCrop": true, "profile": "cafe\u0301", "focalLength": null, "cropFactor": null, "mark": ";lens=bd13f20a"},
+    {"distortion": true, "autoCrop": false, "profile": "👩‍👩‍👧 200mm", "focalLength": 200, "cropFactor": null, "mark": ";lens=c0a276f0"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 24.7, "cropFactor": 1.53, "mark": ";lens=c397eb3f"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 10000, "cropFactor": 0.1, "mark": ";lens=f2a1bc5a"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 123.4567, "cropFactor": null, "mark": ";lens=acf7ce37"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 24.700000762939453, "cropFactor": null, "mark": ";lens=88a696fa"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 33.333333333333336, "cropFactor": null, "mark": ";lens=fb7108a6"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 0.30000000000000004, "cropFactor": null, "mark": ";lens=872f32d1"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 0, "cropFactor": -0.0, "mark": ";lens=a8818857"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 0.0001, "cropFactor": 0.00009999999999999999, "mark": ";lens=0f935b2c"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 5e-324, "cropFactor": 2.2250738585072014e-308, "mark": ";lens=43056ca7"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 5.684341886080802e-14, "cropFactor": 9.5367431640625e-7, "mark": ";lens=a71b9374"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 9007199254740991, "cropFactor": 9007199254740992, "mark": ";lens=081015e7"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 9007199254740994, "cropFactor": 1e16, "mark": ";lens=c0a466c6"},
+    {"distortion": true, "autoCrop": true, "profile": null, "focalLength": 1e23, "cropFactor": 1.7976931348623157e308, "mark": ";lens=ddf570f8"}
+  ]
+}

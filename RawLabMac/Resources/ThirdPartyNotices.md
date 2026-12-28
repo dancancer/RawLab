@@ -86,9 +86,16 @@ noncommercial and are not relicensed under RawLab's license.
 Apple Silicon release builds ship ONNX Runtime 1.23.2 (with its notices under
 `DualDn/`) and `ai-model-catalog.json`, and do not distribute the model weights;
 users trigger an explicit in-app download on demand, and the downloaded package
-includes its upstream license texts. Intel release builds include neither the AI
+includes its upstream license texts. ONNX Runtime contains Eigen (MPL-2.0); from
+RawLab 0.19.0 on, its source is in `dependency-sources/onnxruntime-1.23` of
+`RawLab-<version>-source.tar.gz`. Intel release builds include neither the AI
 runtime nor models. Non-release development and CI builds may opt in to bundling
 a local model package.
+
+The Select Object model is not part of the app. Users download it on request. It is a
+Core ML conversion of SAM 2.1 Hiera small by Meta (Apache-2.0,
+https://github.com/facebookresearch/sam2); the download contains the licence and
+`SAM2-NOTICE.txt`, which lists what was changed.
 
 This product includes DNG technology under license by Adobe.
 JPEG XL DNG decoding uses the DNG SDK only for the JPEG XL decoder path.

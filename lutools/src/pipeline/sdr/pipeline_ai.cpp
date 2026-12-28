@@ -9,6 +9,7 @@
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
 #include "backends/ai/ai_session.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
 #include "backends/gpu/common/hdr_gpu.h"
@@ -41,6 +42,12 @@ bool Pipeline::aiHardwareAvailable() {
     } catch (...) {
         return false;
     }
+#elif defined(SONY2FUJI_ENABLE_AI_DENOISE) && defined(__linux__) && !defined(__ANDROID__)
+    try {
+        return ai::linuxAiHardwareAvailable();
+    } catch (...) {
+        return false;
+    }
 #else
     return false;
 #endif
@@ -50,6 +57,12 @@ std::string Pipeline::aiDevicesJson() {
 #if defined(SONY2FUJI_ENABLE_AI_DENOISE) && defined(_WIN32)
     try {
         return ai::directMLDevicesJSON();
+    } catch (...) {
+        return "{\"version\":1,\"devices\":[],\"recommended_id\":\"\",\"error\":\"Device enumeration failed\"}";
+    }
+#elif defined(SONY2FUJI_ENABLE_AI_DENOISE) && defined(__linux__) && !defined(__ANDROID__)
+    try {
+        return ai::linuxAiDevicesJSON();
     } catch (...) {
         return "{\"version\":1,\"devices\":[],\"recommended_id\":\"\",\"error\":\"Device enumeration failed\"}";
     }
@@ -65,7 +78,7 @@ bool Pipeline::hdrCameraAiAvailable() {
     } catch (...) {
         return false;
     }
-#elif defined(SONY2FUJI_ENABLE_AI_DENOISE) && defined(_WIN32)
+#elif defined(SONY2FUJI_ENABLE_AI_DENOISE) && (defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)))
     return aiHardwareAvailable();
 #else
     return false;
@@ -114,7 +127,7 @@ RenderStatus Pipeline::setAiDevice(const char* deviceId) {
     const auto* id = deviceId ? deviceId : "";
     if (std::strlen(id) > 256) return RenderStatus::InvalidArgument;
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
-#ifndef _WIN32
+#if !defined(_WIN32) && !(defined(__linux__) && !defined(__ANDROID__))
     if (*id) return RenderStatus::Unsupported;
 #endif
     try {
@@ -152,6 +165,12 @@ RenderStatus Pipeline::setAiDenoise(const AiDenoiseConfig& config) {
     if (config.enabled && config.backend == AiBackendPreference::Cpu) {
         return RenderStatus::Unsupported;
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (config.enabled &&
+        (config.backend == AiBackendPreference::CoreML || config.backend == AiBackendPreference::DirectML)) {
+        return RenderStatus::Unsupported;
+    }
+#endif
     const bool hadAI = runtime_->ai != nullptr;
     const bool previousEnabled = hadAI ? runtime_->ai->enabled : false;
     auto rollback = [&]() noexcept {

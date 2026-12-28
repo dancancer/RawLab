@@ -90,6 +90,7 @@ public enum LocalMaskComponentKind: String, Codable, CaseIterable, Hashable, Sen
     case luminanceRange = "luminance_range"
     case colorRange = "color_range"
     case lowSatProtect = "low_sat_protect"
+    case raster
 }
 
 public struct LocalMaskPoint: Equatable, Hashable, Codable, Sendable {
@@ -591,6 +592,7 @@ public enum LocalMaskComponentPayload: Equatable, Hashable, Sendable {
     case luminanceRange(LocalMaskLuminanceRange)
     case colorRange(LocalMaskColorRange)
     case lowSatProtect(LocalMaskLowSatProtect)
+    case raster(LocalMaskRaster)
 
     public var kind: LocalMaskComponentKind {
         switch self {
@@ -600,13 +602,14 @@ public enum LocalMaskComponentPayload: Equatable, Hashable, Sendable {
         case .luminanceRange: return .luminanceRange
         case .colorRange: return .colorRange
         case .lowSatProtect: return .lowSatProtect
+        case .raster: return .raster
         }
     }
 
     public var brushPointCount: Int {
         switch self {
         case .brush(let brush): return brush.totalPoints
-        case .linear, .radial, .luminanceRange, .colorRange, .lowSatProtect: return 0
+        case .linear, .radial, .luminanceRange, .colorRange, .lowSatProtect, .raster: return 0
         }
     }
 
@@ -618,6 +621,7 @@ public enum LocalMaskComponentPayload: Equatable, Hashable, Sendable {
         case .luminanceRange(let value): return value.isValid
         case .colorRange(let value): return value.isValid
         case .lowSatProtect(let value): return value.isValid
+        case .raster: return true
         }
     }
 
@@ -629,6 +633,7 @@ public enum LocalMaskComponentPayload: Equatable, Hashable, Sendable {
         case .luminanceRange(let value): return .luminanceRange(value.canonicalClamped())
         case .colorRange(let value): return .colorRange(value.canonicalClamped())
         case .lowSatProtect(let value): return .lowSatProtect(value.canonicalClamped())
+        case .raster: return self
         }
     }
 }
@@ -720,6 +725,7 @@ public struct LocalMaskComponent: Equatable, Hashable, Codable, Sendable {
         case luminanceRange = "luminance_range"
         case colorRange = "color_range"
         case lowSatProtect = "low_sat_protect"
+        case raster
     }
 
     public init(from decoder: Decoder) throws {
@@ -733,6 +739,7 @@ public struct LocalMaskComponent: Equatable, Hashable, Codable, Sendable {
         case .luminanceRange: variantKey = "luminance_range"
         case .colorRange: variantKey = "color_range"
         case .lowSatProtect: variantKey = "low_sat_protect"
+        case .raster: variantKey = "raster"
         }
         try LocalEditLabelValidation.validateKnownKeys(
             in: decoder,
@@ -759,6 +766,8 @@ public struct LocalMaskComponent: Equatable, Hashable, Codable, Sendable {
             payload = .colorRange(try container.decode(LocalMaskColorRange.self, forKey: .colorRange))
         case .lowSatProtect:
             payload = .lowSatProtect(try container.decode(LocalMaskLowSatProtect.self, forKey: .lowSatProtect))
+        case .raster:
+            payload = .raster(try container.decode(LocalMaskRaster.self, forKey: .raster))
         }
 
         guard isValid else {
@@ -789,6 +798,8 @@ public struct LocalMaskComponent: Equatable, Hashable, Codable, Sendable {
             try container.encode(value, forKey: .colorRange)
         case .lowSatProtect(let value):
             try container.encode(value, forKey: .lowSatProtect)
+        case .raster(let value):
+            try container.encode(value, forKey: .raster)
         }
     }
 }
@@ -1092,73 +1103,5 @@ public struct LocalMaskLayer: Equatable, Hashable, Codable {
         try container.encode(amount, forKey: .amount)
         try container.encode(components, forKey: .components)
         try container.encode(adjustments, forKey: .adjustments)
-    }
-}
-
-public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
-    public var layers: [LocalMaskLayer]
-
-    public init(layers: [LocalMaskLayer] = []) {
-        self.layers = layers
-    }
-
-    public var isEmpty: Bool { layers.isEmpty }
-    public var isDefault: Bool { layers.isEmpty }
-
-    public var totalBrushPoints: Int {
-        layers.reduce(0) { $0 + $1.brushPointCount }
-    }
-
-    public var isValid: Bool {
-        guard layers.count <= LocalMaskLimits.maxLayers else { return false }
-        var totalPoints = 0
-        for layer in layers {
-            guard layer.isValid else { return false }
-            let pts = layer.brushPointCount
-            if pts > LocalMaskLimits.maxTotalBrushPoints - totalPoints {
-                return false
-            }
-            totalPoints += pts
-        }
-        return true
-    }
-
-    public func canonicalClamped() -> Self {
-        var remaining = LocalMaskLimits.maxTotalBrushPoints
-        var clampedLayers: [LocalMaskLayer] = []
-        clampedLayers.reserveCapacity(min(layers.count, LocalMaskLimits.maxLayers))
-        for raw in layers.prefix(LocalMaskLimits.maxLayers) {
-            var layer = raw.canonicalClamped()
-            for idx in layer.components.indices {
-                if case .brush(var brush) = layer.components[idx].payload {
-                    var kept: [LocalMaskBrushStroke] = []
-                    for var stroke in brush.strokes {
-                        guard !stroke.points.isEmpty, remaining > 0 else { continue }
-                        if stroke.points.count > remaining {
-                            stroke.points = Array(stroke.points.prefix(remaining))
-                        }
-                        remaining -= stroke.points.count
-                        kept.append(stroke)
-                    }
-                    brush.strokes = kept
-                    layer.components[idx].payload = .brush(brush)
-                }
-            }
-            clampedLayers.append(layer)
-        }
-        return .init(layers: clampedLayers)
-    }
-
-    public enum CodingKeys: String, CodingKey {
-        case layers
-    }
-
-    public init(from decoder: Decoder) throws {
-        try LocalEditLabelValidation.validateKnownKeys(in: decoder, allowed: ["layers"], keyType: CodingKeys.self)
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        layers = try container.decode([LocalMaskLayer].self, forKey: .layers)
-        guard isValid else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid local mask stack"))
-        }
     }
 }

@@ -127,6 +127,9 @@ public sealed partial class MaskPanel : StackPanel
     public event Action<LocalMaskStackSettings, bool>? StackChanged;
     public event Action<bool>? ShowOverlayChanged;
     public event Action? ResetAllRequested;
+    /// <summary>图层或组件即将增减、换位。窗口借此撤回画布上没松手的拖动，免得它的预览跟着保存。</summary>
+    public event Action? SelectionChanging;
+    internal event Action? ObjectSelectDismissRequested;
     public event Action<int, int>? SelectionChanged;
     internal event Action<CanvasProbeMode?>? RangeEyedropperRequested;
     public event Action? BrushToolChanged;
@@ -157,6 +160,7 @@ public sealed partial class MaskPanel : StackPanel
 
         Children.Add(createLabel);
         Children.Add(createGrid);
+        Children.Add(BuildSubjectSection());
         Children.Add(emptyLabel);
         Children.Add(layerList);
         Children.Add(layerDetailHost);
@@ -198,6 +202,7 @@ public sealed partial class MaskPanel : StackPanel
 
     public void Refresh(LocalMaskStackSettings nextStack, object? identity, bool hdrEditing)
     {
+        var selection = (selectedLayerIndex, selectedComponentIndex);
         refreshing = true;
         try
         {
@@ -240,6 +245,9 @@ public sealed partial class MaskPanel : StackPanel
         {
             refreshing = false;
         }
+        // 撤销、重做或外部更新增减图层后，原来的选择可能被改正；画布还拿着旧选择，照片又不一定重新渲染，必须通知。
+        if (selection != (selectedLayerIndex, selectedComponentIndex))
+            SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
     }
 
     public LocalMaskComponentKind? SelectedComponentKind => CurrentComponent?.Kind;
@@ -276,6 +284,7 @@ public sealed partial class MaskPanel : StackPanel
 
     public void SelectLayerAndComponent(int layerIndex, int componentIndex)
     {
+        ObjectSelectDismissRequested?.Invoke();
         if (stack.Layers.Count == 0)
         {
             selectedLayerIndex = -1;
@@ -289,6 +298,17 @@ public sealed partial class MaskPanel : StackPanel
                 ? -1
                 : Math.Clamp(componentIndex, 0, comps.Count - 1);
         }
+        Refresh(stack, sourceIdentity, isHdr);
+        SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
+    }
+
+    /// <summary>供 Undo/Redo 选中恢复回来的图层，不触发关闭「选择物体」工具。</summary>
+    internal void SelectLayerFromHistory(int layerIndex, LocalMaskStackSettings currentStack)
+    {
+        if (layerIndex < 0 || layerIndex >= currentStack.Layers.Count) return;
+        selectedLayerIndex = layerIndex;
+        selectedComponentIndex = currentStack.Layers[layerIndex].Components.Count > 0 ? 0 : -1;
+        if (!stack.Equals(currentStack)) return;
         Refresh(stack, sourceIdentity, isHdr);
         SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
     }
@@ -442,12 +462,14 @@ public sealed partial class MaskPanel : StackPanel
         componentDetailHost.Children.Add(compOpacityRow);
         componentDetailHost.Children.Add(linearSection);
         componentDetailHost.Children.Add(radialSection);
+        componentDetailHost.Children.Add(BuildImageMaskSection());
         componentDetailHost.Children.Add(brushSection);
         componentDetailHost.Children.Add(lumSection);
         componentDetailHost.Children.Add(colorSection);
         componentDetailHost.Children.Add(lowSatSection);
 
         layerDetailHost.Children.Add(adjustmentsLabel);
+        layerDetailHost.Children.Add(BuildLayerOffNotice());
         layerDetailHost.Children.Add(expRow);
         layerDetailHost.Children.Add(contrastRow);
         layerDetailHost.Children.Add(highlightsRow);
@@ -476,7 +498,7 @@ public sealed partial class MaskPanel : StackPanel
         hdrBannerText.Text = Loc.Text("HDR 模式暂不支持局部蒙版与污点修复");
         titleLabel.Text = Loc.Text("局部蒙版");
         showOverlayCheck.Content = Loc.Text("显示蒙版叠加");
-        showOverlayCheck.ToolTip = Loc.Text("切换叠加显示 (O)");
+        showOverlayCheck.ToolTip = Loc.Text("显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)");
         resetAllButton.Content = Loc.Text("重置全部");
         createLabel.Text = Loc.Text("新建蒙版");
         emptyLabel.Text = Loc.Text("暂无蒙版图层");
@@ -487,6 +509,8 @@ public sealed partial class MaskPanel : StackPanel
         lumEyedropperButton.Content = Loc.Text("吸管取样");
         colorEyedropperButton.Content = Loc.Text("吸管取样");
         curveResetButton.Content = Loc.Text("重置");
+        LocalizeImageMask();
+        LocalizeSubject();
 
         if (!refreshing) Refresh(stack, sourceIdentity, isHdr);
     }
@@ -499,6 +523,7 @@ public sealed partial class MaskPanel : StackPanel
         LocalMaskComponentKind.LuminanceRange => "亮度范围",
         LocalMaskComponentKind.ColorRange => "颜色范围",
         LocalMaskComponentKind.LowSatProtect => "低饱和保护",
+        LocalMaskComponentKind.Raster => "图像蒙版",
         _ => "蒙版"
     };
 
@@ -516,6 +541,7 @@ public sealed partial class MaskPanel : StackPanel
         addCompGrid.Children.Clear();
         foreach (var kind in Enum.GetValues<LocalMaskComponentKind>())
         {
+            if (kind == LocalMaskComponentKind.Raster) continue; // 图像蒙版由识别得到，不能凭空新建。
             var createBtn = new Button
             {
                 Content = Loc.Text(KindLabelKey(kind)),
@@ -561,8 +587,9 @@ public sealed partial class MaskPanel : StackPanel
             row.SetResourceReference(Border.BorderBrushProperty, selected ? "FocusAccent" : "OutlineSubtle");
 
             var panel = new DockPanel();
-            var actions = new StackPanel { Orientation = Orientation.Horizontal };
-            DockPanel.SetDock(actions, Dock.Right);
+            // 五个按钮放在名称右边会把名称挤没，英文界面连图层开关也看不到。
+            var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            DockPanel.SetDock(actions, Dock.Bottom);
 
             var upBtn = new Button { Content = Loc.Text("上移"), Padding = new Thickness(4, 1, 4, 1), Margin = new Thickness(2, 0, 0, 0), IsEnabled = !isHdr && index > 0 };
             upBtn.Click += (_, _) => MoveLayer(index, index - 1);
@@ -587,9 +614,10 @@ public sealed partial class MaskPanel : StackPanel
                 IsChecked = layer.Enabled,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0),
-                ToolTip = Loc.Text("显示/隐藏"),
+                ToolTip = Loc.Text(layer.Enabled ? "停用此图层的调整" : "启用此图层的调整"),
                 IsEnabled = !isHdr
             };
+            AutomationProperties.SetName(visCheck, (string)visCheck.ToolTip);
             visCheck.Checked += (_, _) => { if (!refreshing) UpdateLayerAt(index, l => l.With(enabled: true), commit: true); };
             visCheck.Unchecked += (_, _) => { if (!refreshing) UpdateLayerAt(index, l => l.With(enabled: false), commit: true); };
             DockPanel.SetDock(visCheck, Dock.Left);

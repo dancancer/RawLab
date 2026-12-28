@@ -27,6 +27,7 @@ public enum AgentV25AdvancedMapper {
         "selective_color": "color.selective_color",
         "local_masks": "local.masks",
         "masks": "local.masks",
+        "mask_stack": "local.masks",
         "straighten": "geometry.straighten_degrees",
         "crop_x": "geometry.crop.x",
         "crop_y": "geometry.crop.y",
@@ -177,7 +178,8 @@ public enum AgentV25AdvancedMapper {
             g.perspectiveVertical = clamp(v / 100.0, -1.0, 1.0)
         }
         if let raw = normalizedChanges["geometry.quarter_turns"], let v = AgentV25ParameterMapper.numericValue(raw) {
-            g.quarterTurns = ((Int(v.rounded()) % 4) + 4) % 4
+            let turns = Int(v.rounded().truncatingRemainder(dividingBy: 4.0))
+            g.quarterTurns = ((turns % 4) + 4) % 4
         }
         if let raw = normalizedChanges["geometry.flip_horizontal"], let b = AgentV25ParameterMapper.boolValue(raw) {
             g.flipHorizontal = b
@@ -339,133 +341,7 @@ public enum AgentV25AdvancedMapper {
         }
     }
 
-    public static func decodeFlexibleLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        let obj: Any = (rawVal as? [Any]).map { ["layers": $0] } ?? rawVal
-        if JSONSerialization.isValidJSONObject(obj),
-           let data = try? JSONSerialization.data(withJSONObject: obj),
-           let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) {
-            let clamped = decoded.canonicalClamped()
-            return clamped.isValid ? clamped : nil
-        }
-        guard let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] else {
-            return nil
-        }
-        var layers: [LocalMaskLayer] = []
-        for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
-            let id = (layerDict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mask-\(idx + 1)"
-            let name = (layerDict["name"] as? String) ?? "Mask \(idx + 1)"
-            let enabled = (layerDict["enabled"] as? Bool) ?? true
-            let inverted = (layerDict["inverted"] as? Bool) ?? false
-            let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? 100.0, 0, 100)
-            let components = parseShorthandComponents(layerDict, layerID: id)
-            let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any])
-            layers.append(LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj))
-        }
-        let stack = LocalMaskStackSettings(layers: layers).canonicalClamped()
-        return stack.isValid ? stack : nil
-    }
-
-    private static func parseShorthandComponents(_ layerDict: [String: Any], layerID: String) -> [LocalMaskComponent] {
-        if let rawComps = layerDict["components"] as? [[String: Any]], !rawComps.isEmpty {
-            return rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer).enumerated().compactMap { idx, cDict in
-                buildComponent(from: cDict, fallbackID: "\(layerID)-c\(idx + 1)")
-            }
-        }
-        if let comp = buildComponent(from: layerDict, fallbackID: "\(layerID)-c1") {
-            return [comp]
-        }
-        return [LocalMaskComponent(id: "\(layerID)-c1", op: .add, payload: .radial(.init()))]
-    }
-
-    private static func buildComponent(from dict: [String: Any], fallbackID: String) -> LocalMaskComponent? {
-        let id = (dict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackID
-        let op = LocalMaskBooleanOp(rawValue: (dict["op"] as? String) ?? "add") ?? .add
-        let enabled = (dict["enabled"] as? Bool) ?? true
-        let inverted = (dict["inverted"] as? Bool) ?? false
-        let opacity = clamp(AgentV25ParameterMapper.numericValue(dict["opacity"] as Any) ?? 100.0, 0, 100)
-        let kind = (dict["kind"] as? String) ?? inferComponentKind(dict)
-        let payload: LocalMaskComponentPayload
-        switch kind {
-        case "linear", "linear_gradient":
-            let l = (dict["linear"] as? [String: Any]) ?? dict
-            payload = .linear(LocalMaskLinear(
-                start: parsePoint(l["start"], fallback: LocalMaskPoint(x: 0.5, y: 0.0)),
-                end: parsePoint(l["end"], fallback: LocalMaskPoint(x: 0.5, y: 1.0)),
-                feather: clamp(AgentV25ParameterMapper.numericValue(l["feather"] as Any) ?? 100.0, 0, 100)
-            ))
-        case "luminance_range":
-            let lr = (dict["luminance_range"] as? [String: Any]) ?? dict
-            let low = clamp(AgentV25ParameterMapper.numericValue(lr["low"] as Any) ?? 0.0, 0, 1)
-            let high = clamp(AgentV25ParameterMapper.numericValue(lr["high"] as Any) ?? 1.0, low, 1)
-            payload = .luminanceRange(LocalMaskLuminanceRange(
-                low: low,
-                high: high,
-                lowFeather: clamp(AgentV25ParameterMapper.numericValue(lr["low_feather"] as Any) ?? 0.1, 0, 1),
-                highFeather: clamp(AgentV25ParameterMapper.numericValue(lr["high_feather"] as Any) ?? 0.1, 0, 1)
-            ))
-        case "color_range":
-            let cr = (dict["color_range"] as? [String: Any]) ?? dict
-            let hue = wrapHue(AgentV25ParameterMapper.numericValue(cr["src_hue"] ?? cr["srcHue"] as Any) ?? 0.0)
-            payload = .colorRange(LocalMaskColorRange(
-                srcHue: hue,
-                srcSaturation: clamp(AgentV25ParameterMapper.numericValue(cr["src_saturation"] ?? cr["srcSaturation"] as Any) ?? 0.5, 0, 1),
-                srcLuminance: clamp(AgentV25ParameterMapper.numericValue(cr["src_luminance"] ?? cr["srcLuminance"] as Any) ?? 0.5, 0, 1),
-                range: clamp(AgentV25ParameterMapper.numericValue(cr["range"] as Any) ?? 50.0, 0, 100),
-                hueRange: clamp(AgentV25ParameterMapper.numericValue(cr["hue_range"] ?? cr["hueRange"] as Any) ?? 50.0, 0, 100),
-                satRange: clamp(AgentV25ParameterMapper.numericValue(cr["sat_range"] ?? cr["satRange"] as Any) ?? 50.0, 0, 100),
-                lumRange: clamp(AgentV25ParameterMapper.numericValue(cr["lum_range"] ?? cr["lumRange"] as Any) ?? 50.0, 0, 100)
-            ))
-        case "low_sat_protect":
-            let ls = (dict["low_sat_protect"] as? [String: Any]) ?? dict
-            payload = .lowSatProtect(LocalMaskLowSatProtect(
-                threshold: clamp(AgentV25ParameterMapper.numericValue(ls["threshold"] as Any) ?? 0.35, 0, 1),
-                feather: clamp(AgentV25ParameterMapper.numericValue(ls["feather"] as Any) ?? 0.25, 0, 1),
-                strength: clamp(AgentV25ParameterMapper.numericValue(ls["strength"] as Any) ?? 100.0, 0, 100)
-            ))
-        default:
-            let r = (dict["radial"] as? [String: Any]) ?? dict
-            payload = .radial(LocalMaskRadial(
-                center: parsePoint(r["center"], fallback: LocalMaskPoint(x: 0.5, y: 0.5)),
-                radiusX: clamp(AgentV25ParameterMapper.numericValue(r["radius_x"] as Any) ?? 0.25, 0.0001, 4.0),
-                radiusY: clamp(AgentV25ParameterMapper.numericValue(r["radius_y"] as Any) ?? 0.25, 0.0001, 4.0),
-                rotationDeg: clamp(AgentV25ParameterMapper.numericValue(r["rotation_deg"] as Any) ?? 0.0, -180, 180),
-                feather: clamp(AgentV25ParameterMapper.numericValue(r["feather"] as Any) ?? 50.0, 0, 100),
-                midpoint: clamp(AgentV25ParameterMapper.numericValue(r["midpoint"] as Any) ?? 50.0, 0, 100)
-            ))
-        }
-        return LocalMaskComponent(id: id, op: op, enabled: enabled, inverted: inverted, opacity: opacity, payload: payload)
-    }
-
-    private static func inferComponentKind(_ dict: [String: Any]) -> String {
-        if dict["luminance_range"] != nil { return "luminance_range" }
-        if dict["color_range"] != nil { return "color_range" }
-        if dict["low_sat_protect"] != nil { return "low_sat_protect" }
-        if dict["linear"] != nil { return "linear_gradient" }
-        return "radial_gradient"
-    }
-
-    private static func parseShorthandMaskAdjustments(_ adjDict: [String: Any]?) -> LocalMaskAdjustments {
-        var adj = LocalMaskAdjustments()
-        guard let d = adjDict else { return adj }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.exposure"] ?? d["exposure_ev"] as Any) { adj.exposureEv = clamp(v, -4, 4) }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.contrast"] ?? d["contrast"] as Any) { adj.contrast = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.highlights"] ?? d["highlights"] as Any) { adj.highlights = clamp(abs(v) > 1 ? -v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["light.shadows"] ?? d["shadows"] as Any) { adj.shadows = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["tone.black_point"] ?? d["black_point"] as Any) { adj.blackPoint = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["tone.white_point"] ?? d["white_point"] as Any) { adj.whitePoint = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["temperature"] as Any) { adj.temperature = clamp(v, -100, 100) }
-        if let v = AgentV25ParameterMapper.numericValue(d["tint"] as Any) { adj.tint = clamp(v, -100, 100) }
-        if let v = AgentV25ParameterMapper.numericValue(d["color.saturation"] ?? d["saturation"] as Any) { adj.saturation = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["hue_shift"] as Any) { adj.hueShift = clamp(v, -180, 180) }
-        if let v = AgentV25ParameterMapper.numericValue(d["effects.texture"] ?? d["texture"] as Any) { adj.texture = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["effects.clarity"] ?? d["clarity"] as Any) { adj.clarity = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["effects.dehaze"] ?? d["dehaze"] as Any) { adj.dehaze = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["detail.sharpening"] ?? d["sharpening"] as Any) { adj.sharpening = clamp(abs(v) > 1 ? v / 100.0 : v, -1, 1) }
-        if let v = AgentV25ParameterMapper.numericValue(d["denoise"] as Any) { adj.denoise = clamp(v > 1 ? v / 100.0 : v, 0, 1) }
-        return adj
-    }
-
-    private static func parsePoint(_ raw: Any?, fallback: LocalMaskPoint) -> LocalMaskPoint {
+    static func parsePoint(_ raw: Any?, fallback: LocalMaskPoint) -> LocalMaskPoint {
         guard let d = raw as? [String: Any],
               let x = AgentV25ParameterMapper.numericValue(d["x"] as Any),
               let y = AgentV25ParameterMapper.numericValue(d["y"] as Any) else {
@@ -573,12 +449,12 @@ public enum AgentV25AdvancedMapper {
         ), clamped)
     }
 
-    private static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double {
+    static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double {
         guard v.isFinite else { return lo }
         return min(hi, max(lo, v))
     }
 
-    private static func wrapHue(_ raw: Double) -> Double {
+    static func wrapHue(_ raw: Double) -> Double {
         guard raw.isFinite else { return 0 }
         let mod = raw.truncatingRemainder(dividingBy: 360.0)
         let norm = mod < 0 ? mod + 360.0 : mod

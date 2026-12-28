@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/effects/raster_mask.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "sony2fuji/common.h"
@@ -40,7 +41,8 @@ enum class MaskComponentKind : uint32_t {
     Brush = 2,
     LuminanceRange = 3,
     ColorRange = 4,
-    LowSatProtect = 5
+    LowSatProtect = 5,
+    Raster = 6
 };
 
 struct MaskPoint {
@@ -165,6 +167,7 @@ struct MaskComponent {
     LuminanceRangeMask luminanceRange{};
     ColorRangeMask colorRange{};
     LowSatProtectMask lowSatProtect{};
+    RasterMask raster{};
 
     bool valid() const;
     size_t brushPointCount() const noexcept {

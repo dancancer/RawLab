@@ -13,6 +13,8 @@ Rectangle {
     property bool inspectorVisible: true
     property bool infoVisible: false
     property bool compactLayout: false
+    readonly property bool compactToolbar: compactLayout || width < 1360
+    readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     signal openFolderRequested()
     signal toggleLibraryRequested()
@@ -24,6 +26,9 @@ Rectangle {
     signal zoomInRequested()
     signal zoomOutRequested()
     signal toggleMarginRequested()
+    signal toggleCropRequested()
+    signal toggleMasksRequested()
+    signal toggleSpotHealRequested()
     signal exportRequested()
 
     implicitHeight: 48
@@ -50,7 +55,8 @@ Rectangle {
                     objectName: "openFolderButton"
                     iconKind: "Folder"
                     iconSize: 21
-                    tooltipText: root.controller.trKey("打开文件夹") + " (Ctrl+O)"
+                    enabled: !root.takeoverLocked
+                    tooltipText: root.controller.trKey("打开文件夹") + " (Ctrl+Shift+O)"
                     onClicked: root.openFolderRequested()
                 }
 
@@ -75,6 +81,7 @@ Rectangle {
                 objectName: "modeEditingButton"
                 iconKind: "Adjust"
                 text: root.controller.trKey("编辑")
+                tooltipText: text + " (D)"
                 active: root.workspaceMode === "editing"
                 onClicked: root.modeSelected("editing")
             }
@@ -83,6 +90,7 @@ Rectangle {
                 objectName: "modeSelectionButton"
                 iconKind: "ContactSheet"
                 text: root.controller.trKey("选片")
+                tooltipText: text + " (G)"
                 active: root.workspaceMode === "selection"
                 onClicked: root.modeSelected("selection")
             }
@@ -91,6 +99,7 @@ Rectangle {
                 objectName: "modePreviewButton"
                 iconKind: "Preview"
                 text: root.controller.trKey("纯预览")
+                tooltipText: text + " (F)"
                 active: root.workspaceMode === "preview"
                 onClicked: root.modeSelected("preview")
             }
@@ -98,17 +107,81 @@ Rectangle {
 
         // Right zone (equal flex weight)
         Item {
+            id: rightZone
+            objectName: "toolbarRightZone"
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             Layout.fillHeight: true
 
             Row {
+                id: rightActionRow
+                objectName: "toolbarRightRow"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
+                spacing: root.compactToolbar ? 2 : 4
+
+                ToolbarIconButton {
+                    objectName: "undoToolbarButton"
+                    iconKind: "Undo"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && root.controller.localTools.object.canUndoStep && !root.takeoverLocked
+                    tooltipText: root.controller.localTools.object.undoStepText + " (Ctrl+Z)"
+                    onClicked: root.controller.localTools.object.undoStep()
+                }
+
+                ToolbarIconButton {
+                    objectName: "redoToolbarButton"
+                    iconKind: "Redo"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && root.controller.canRedo && !root.takeoverLocked
+                    tooltipText: root.controller.redoActionText + " (Ctrl+Shift+Z)"
+                    onClicked: root.controller.redo()
+                }
+
+                ToolbarIconButton {
+                    objectName: "cropToolbarButton"
+                    iconKind: "Geometry"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && !root.takeoverLocked
+                    active: root.controller.cropToolActive
+                    tooltipText: root.controller.trKey("裁切与几何") + " (R)"
+                    onClicked: root.toggleCropRequested()
+                }
+
+                ToolbarIconButton {
+                    objectName: "masksToolbarButton"
+                    iconKind: "LocalMask"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && !root.takeoverLocked
+                    active: root.controller.localTools && root.controller.localTools.localMasksToolActive
+                    tooltipText: root.controller.trKey("局部蒙版")
+                    onClicked: root.toggleMasksRequested()
+                }
+
+                ToolbarIconButton {
+                    objectName: "spotHealToolbarButton"
+                    iconKind: "SpotHeal"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && !root.takeoverLocked
+                    active: root.controller.localTools && root.controller.localTools.spotHealToolActive
+                    tooltipText: root.controller.trKey("污点修复") + " (Q)"
+                    onClicked: root.toggleSpotHealRequested()
+                }
+
+                ToolbarIconButton {
+                    objectName: "splitCompareButton"
+                    visible: !root.compactToolbar
+                    iconKind: "SplitCompare"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.loupe && root.controller.loupe.splitCompareActive
+                    tooltipText: root.controller.trKey("分屏对比") + " (Y)"
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleSplitCompare()
+                }
 
                 ToolbarIconButton {
                     objectName: "compareButton"
+                    visible: !root.compactToolbar
                     iconKind: "Compare"
                     iconSize: 21
                     enabled: root.controller.hasPhoto
@@ -118,11 +191,33 @@ Rectangle {
                 }
 
                 ToolbarIconButton {
+                    objectName: "clippingButton"
+                    visible: !root.compactToolbar
+                    iconKind: "Clipping"
+                    iconSize: 19
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
+                    tooltipText: root.controller.trKey("溢出警告") + " (J)"
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+                }
+
+                ToolbarIconButton {
+                    objectName: "focusPointButton"
+                    visible: !root.compactToolbar
+                    iconKind: "FocusPoint"
+                    iconSize: 19
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.loupe && root.controller.loupe.focusOverlayEnabled
+                    tooltipText: root.controller.trKey("显示对焦点") + " (Shift+F)"
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
+                }
+
+                ToolbarIconButton {
                     id: zoomButton
                     objectName: "zoomButton"
                     iconKind: "Zoom"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto
+                    enabled: root.controller.hasPhoto && !root.controller.cropToolActive
                     active: !root.controller.fitMode
                     tooltipText: root.controller.trKey("缩放与显示")
                     onClicked: zoomMenu.popup(zoomButton, zoomButton.width - zoomMenu.width, zoomButton.height + 4)
@@ -130,7 +225,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "infoButton"
-                    visible: !root.compactLayout
+                    visible: !root.compactToolbar
                     iconKind: "Info"
                     iconSize: 20
                     enabled: root.controller.hasPhoto
@@ -141,10 +236,10 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "exportButton"
-                    visible: !root.compactLayout
+                    visible: !root.compactToolbar
                     iconKind: "Export"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto && !root.controller.exporting
+                    enabled: root.controller.hasPhoto && !root.controller.exporting && !root.takeoverLocked
                     active: root.controller.exporting
                     tooltipText: root.controller.trKey("导出照片") + " (Ctrl+Shift+E)"
                     onClicked: root.exportRequested()
@@ -153,10 +248,12 @@ Rectangle {
                 ToolbarIconButton {
                     id: overflowButton
                     objectName: "toolbarOverflowButton"
-                    visible: root.compactLayout
+                    visible: root.compactToolbar
                     iconKind: "More"
                     iconSize: 20
-                    active: root.infoVisible || root.controller.exporting
+                    active: root.infoVisible || root.controller.exporting || root.controller.comparingBefore ||
+                            (root.controller.loupe && (root.controller.loupe.splitCompareActive ||
+                             root.controller.loupe.clippingWarningsEnabled || root.controller.loupe.focusOverlayEnabled))
                     tooltipText: root.controller.trKey("更多")
                     onClicked: overflowMenu.popup(overflowButton, overflowButton.width - overflowMenu.width, overflowButton.height + 4)
                 }
@@ -241,12 +338,60 @@ Rectangle {
             radius: 5
         }
         MenuItem {
-            enabled: root.controller.hasPhoto && !root.controller.exporting
+            enabled: root.controller.hasPhoto && !root.controller.exporting && !root.takeoverLocked
             text: root.controller.trKey("导出照片") + "… (Ctrl+Shift+E)"
             onTriggered: root.exportRequested()
             contentItem: Text {
                 text: parent.text
                 color: parent.enabled ? "#eeeef2" : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.loupe && root.controller.loupe.splitCompareActive ? "✓ " : "") + root.controller.trKey("分屏对比") + " (Y)"
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleSplitCompare()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.loupe && root.controller.loupe.splitCompareActive ? "#f2ce48" : "#eeeef2") : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.comparingBefore ? "✓ " : "") + root.controller.trKey("查看调整前") + " (\\)"
+            onTriggered: root.controller.setComparingBefore(!root.controller.comparingBefore)
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.comparingBefore ? "#f2ce48" : "#eeeef2") : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.loupe && root.controller.loupe.clippingWarningsEnabled ? "✓ " : "") + root.controller.trKey("溢出警告") + " (J)"
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.loupe && root.controller.loupe.clippingWarningsEnabled ? "#f2ce48" : "#eeeef2") : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.loupe && root.controller.loupe.focusOverlayEnabled ? "✓ " : "") + root.controller.trKey("显示对焦点") + " (Shift+F)"
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.loupe && root.controller.loupe.focusOverlayEnabled ? "#f2ce48" : "#eeeef2") : "#787882"
                 font.pixelSize: 12
                 verticalAlignment: Text.AlignVCenter
             }

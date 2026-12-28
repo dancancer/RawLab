@@ -51,6 +51,7 @@ struct PipelineFieldCaches {
     uint64_t basicToneFieldBuildCount = 0;
     LocalMaskPreparedCache localMaskCache{};
     uint64_t lastSourceIdentityKey = 0;
+    uint64_t lastPhotoIdentityKey = 0;
     ClarityField clarityField{};
     DehazeAnalysis dehazeAnalysis{};
     WaveletRenderCache waveletCache{};
@@ -85,6 +86,7 @@ struct PipelineFieldCaches {
     GpuFallbackReason gpuFallbackReason = GpuFallbackReason::None;
     GpuExecutionReport gpuExecution{};
     std::string gpuErrorDetail;
+    std::string processingErrorDetail;
     std::string x3fError;
 
     bool lastRenderRendered = false;
@@ -95,6 +97,10 @@ struct PipelineFieldCaches {
     LensCorrectionReport lensReport{};
     LensCorrectionReport rawLensReport{};
 };
+
+inline void setProcessingErrorIfEmpty(PipelineFieldCaches& caches, const std::string& detail) {
+    if (caches.processingErrorDetail.empty() && !detail.empty()) caches.processingErrorDetail = detail;
+}
 
 namespace detail_source_identity {
 
@@ -184,7 +190,6 @@ private:
     RenderStatus prepareWorkingPixelsAndFieldCaches();
     bool computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const;
     bool computeWbShortcutMatrix(bool& hasMatrix, ColorConverter::Matrix3x3& outMatrix) const;
-    bool probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const;
     bool canUseColdInteractiveHalfSizeRaw() const;
     bool canUseViewportHalfSizeRaw() const;
     void ensureCpuBasicToneField();

@@ -196,6 +196,24 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][:4], ["lipo", "$binary", "-verify_arch", "$ARCH"])
 
+    def test_glib_build_is_wiped_when_a_pin_or_option_changed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / "glib"
+            record = Path(temporary) / "glib-setup.json"
+            old = BUILDER.glib_setup_inputs({"libffi": {"sha256": "a"}, "tools": {}}, "cross", "windows")
+            new = BUILDER.glib_setup_inputs({"libffi": {"sha256": "b"}, "tools": {}}, "cross", "windows")
+            self.assertEqual(BUILDER.glib_setup_flags(build, record, old), [])
+            (build / "meson-private").mkdir(parents=True)
+            (build / "meson-private/coredata.dat").write_bytes(b"")
+            # 旧版脚本配置过的目录没有记录，也必须重建。
+            self.assertEqual(BUILDER.glib_setup_flags(build, record, old), ["--wipe"])
+            record.write_text(old, encoding="utf-8")
+            self.assertEqual(BUILDER.glib_setup_flags(build, record, old), ["--reconfigure"])
+            self.assertEqual(BUILDER.glib_setup_flags(build, record, new), ["--wipe"])
+            with mock.patch.object(BUILDER, "glib_options", return_value=["-Dlibffi:other=true"]):
+                changed = BUILDER.glib_setup_inputs({"libffi": {"sha256": "a"}, "tools": {}}, "cross", "windows")
+            self.assertEqual(BUILDER.glib_setup_flags(build, record, changed), ["--wipe"])
+
     def test_prepare_glib_subprojects_patches_libffi_and_updates_wrap(self):
         import tarfile
         with tempfile.TemporaryDirectory() as temporary:

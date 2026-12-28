@@ -14,7 +14,11 @@ class HDRProcessingException(
     val availableBytes: Long?,
     val neededLabel: String?,
     val availableLabel: String?,
-) : IOException(message(status, reason, neededLabel, availableLabel)) {
+) : IOException(describe(status, reason, neededLabel, availableLabel)
+    ?: AppStrings.format(R.string.hdr_processing_failed, reason)) {
+    /** 说得清原因时的文案；为 null 表示 [message] 里只有一个编号。 */
+    val description: String? = describe(status, reason, neededLabel, availableLabel)
+
     constructor(status: Int, reason: Int, field: Int) : this(status, reason, field, null, null, null, null)
 
     constructor(
@@ -45,12 +49,12 @@ class HDRProcessingException(
                 (error is HDRProcessingException &&
                     (error.status == STATUS_OUT_OF_MEMORY || error.reason == REASON_OUT_OF_MEMORY))
 
-        private fun message(
+        private fun describe(
             status: Int,
             reason: Int,
             neededLabel: String?,
             availableLabel: String?,
-        ): String = when (reason) {
+        ): String? = when (reason) {
             2, 3, 4 -> AppStrings.text(R.string.hdr_unsupported)
             10 -> if (!neededLabel.isNullOrEmpty() && !availableLabel.isNullOrEmpty()) {
                 AppStrings.format(R.string.hdr_memory_shortfall, neededLabel, availableLabel)
@@ -63,7 +67,7 @@ class HDRProcessingException(
             18 -> AppStrings.text(R.string.collection_look_unavailable)
             19 -> AppStrings.text(R.string.hdr_camera_development_unavailable)
             21 -> AppStrings.text(if (status == 3) R.string.hdr_camera_profile_missing else R.string.hdr_camera_profile_invalid)
-            else -> AppStrings.format(R.string.hdr_processing_failed, reason)
+            else -> null
         }
     }
 }

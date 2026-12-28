@@ -8,7 +8,8 @@ public sealed record DarkroomStepTrace(
     IReadOnlyDictionary<string, object?> AppliedChanges,
     IReadOnlyList<string> ClampedOrScrubbedFields,
     bool PreservedExistingMasks,
-    AgentScopesMetrics? ScopesAfter);
+    AgentScopesMetrics? ScopesAfter,
+    string? MaskRefusalNotice = null);
 
 public sealed record DarkroomAgentRunResult(
     bool Succeeded,
@@ -21,12 +22,23 @@ public sealed record DarkroomAgentRunResult(
     IReadOnlyList<string> AllClampedOrScrubbedFields,
     bool PreservedExistingMasks,
     Adjustments FinalSettings,
-    string? FinalFilmId);
+    string? FinalFilmId,
+    LocalMaskStackSettings? BaseMasks = null,
+    bool MasksSkippedBecauseChanged = false,
+    string? PhotoPath = null);
+
+/// <param name="MaskRefusal">蒙版部分不能应用的原因；没有蒙版部分或可以应用时为 null。</param>
+internal sealed record ResolvedDarkroomProposal(
+    IReadOnlyDictionary<string, object?> DiffChanges,
+    Adjustments PreviewSettings,
+    string? PreviewFilmId,
+    Native.AgentMaskEditReason? MaskRefusal);
 
 public interface IDarkroomEnvironmentAdapter
 {
     Adjustments CaptureCurrentSettings();
     string? CaptureCurrentFilmId();
+    internal IReadOnlyList<FilmEntry>? CaptureAvailableFilms() => null;
     Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
         Adjustments candidateSettings,
         string? candidateFilmId,
@@ -40,7 +52,7 @@ public interface IDarkroomEnvironmentAdapter
         CancellationToken cancellationToken);
 }
 
-public sealed class DarkroomAgentOrchestrator
+public sealed partial class DarkroomAgentOrchestrator
 {
     public const int MaxReasoningSteps = AgentPolicy.NominalMaxPlanSteps;
     public const int MaxConvergencePasses = AgentPolicy.MaxAutoConvergenceSteps;
@@ -86,6 +98,8 @@ public sealed class DarkroomAgentOrchestrator
 
         var workingSettings = environment.CaptureCurrentSettings().Capture().Restore();
         var workingFilmId = environment.CaptureCurrentFilmId();
+        var availableFilms = environment.CaptureAvailableFilms();
+        var photoMasks = workingSettings.LocalMasks.Copy();
         var initialUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
         var steps = new List<DarkroomStepTrace>();
         var allClampedOrScrubbed = new List<string>();
@@ -111,7 +125,7 @@ public sealed class DarkroomAgentOrchestrator
                 }
 
                 var currentUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
-                var netDiff = ComputeNetDiff(initialUiState, currentUiState);
+                var netDiff = ComputeNetDiff(initialUiState, currentUiState, photoMasks, workingSettings.LocalMasks);
                 var planRequest = new AgentVlmPlanRequest(
                     userGoal, step, boundedMaxSteps, isConvergence, previewJpeg, currentScopes,
                     currentUiState, netDiff, workingSettings.IsHDREditing, effectiveConfig, apiKey,
@@ -120,14 +134,8 @@ public sealed class DarkroomAgentOrchestrator
                 var plan = await vlmClient.PlanNextStepAsync(planRequest, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-                    plan.Changes,
-                    plan.Mode,
-                    currentUiState,
-                    workingSettings.IsHDREditing,
-                    allowLocalMasks: true);
-
-                var clampedThisStep = report.ClampedFields.Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList();
+                // 规则 8：多步计划中每一步看到上一步留下的最新蒙版 workingSettings.LocalMasks。
+                var (report, clampedThisStep, maskRefusalNotice, maskRes) = Sanitize(plan, currentUiState, workingSettings.LocalMasks, workingSettings.IsHDREditing);
                 allClampedOrScrubbed.AddRange(clampedThisStep);
 
                 var hadMasksBefore = !workingSettings.LocalMasks.IsDefault;
@@ -140,41 +148,42 @@ public sealed class DarkroomAgentOrchestrator
                     {
                         var traceDenied = new DarkroomStepTrace(
                             step, isConvergence, plan.Reasoning, plan.Mode,
-                            new Dictionary<string, object?>(), clampedThisStep, hadMasksBefore, currentScopes);
+                            new Dictionary<string, object?>(), clampedThisStep, hadMasksBefore, currentScopes, maskRefusalNotice);
                         steps.Add(traceDenied);
                         onStepCompleted?.Invoke(traceDenied);
+                        var deniedUi = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
                         return new DarkroomAgentRunResult(
-                            Succeeded: false,
-                            ZeroWritePreview: zeroWritePreview,
-                            CancelledByUser: true,
-                            FailureReason: "Large parameter jump rejected by guardrail.",
-                            Steps: steps,
-                            FinalUiState: AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId),
-                            NetDiff: ComputeNetDiff(initialUiState, AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId)),
-                            AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
-                            PreservedExistingMasks: preservedAnyMasks || hadMasksBefore,
-                            FinalSettings: workingSettings,
-                            FinalFilmId: workingFilmId);
+                            false, zeroWritePreview, true, "Large parameter jump rejected by guardrail.", steps,
+                            deniedUi, ComputeNetDiff(initialUiState, deniedUi, photoMasks, workingSettings.LocalMasks),
+                            allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
+                            preservedAnyMasks || hadMasksBefore, workingSettings, workingFilmId, photoMasks);
                     }
                 }
 
+                var hasMaskChanges = !maskRes.IsRefused && maskRes.HasChanges && maskRes.Stack != null;
                 var preserveMasksOnReplace = string.Equals(plan.Mode, "replace", StringComparison.OrdinalIgnoreCase) &&
-                                             hadMasksBefore && !report.HasLocalMaskOverride;
+                                             hadMasksBefore && !hasMaskChanges;
                 if (preserveMasksOnReplace) preservedAnyMasks = true;
+                var masksBeforeStep = workingSettings.LocalMasks;
+                var leftOut = new List<string>();
 
-                if (report.SanitizedChanges.Count > 0)
+                if (report.SanitizedChanges.Count > 0 || hasMaskChanges)
                 {
                     AgentV25ParameterMapper.ApplyChanges(
                         report.SanitizedChanges,
                         workingSettings,
                         ref workingFilmId,
-                        films: null,
+                        films: availableFilms,
                         mode: plan.Mode,
                         units: "ui",
-                        preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
+                        disambiguateDiffTargets: false,
+                        preResolvedMasks: hasMaskChanges ? maskRes.Stack : null,
+                        leftOut: leftOut);
+                    clampedThisStep.AddRange(leftOut);
+                    allClampedOrScrubbed.AddRange(leftOut);
                 }
 
-                if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !report.HasLocalMaskOverride)
+                if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !hasMaskChanges)
                 {
                     preservedAnyMasks = true;
                 }
@@ -182,15 +191,20 @@ public sealed class DarkroomAgentOrchestrator
                 (previewJpeg, currentScopes) = await environment.RenderAndDiagnoseAsync(
                     workingSettings, workingFilmId, activeAnchors, cancellationToken).ConfigureAwait(false);
 
+                var stepApplied = new Dictionary<string, object?>(report.SanitizedChanges, StringComparer.Ordinal);
+                foreach (var field in leftOut) stepApplied.Remove(field);
+                if (hasMaskChanges)
+                    stepApplied["local.masks"] = AgentV25ParameterMapper.SummarizeMaskChanges(masksBeforeStep, workingSettings.LocalMasks);
                 var trace = new DarkroomStepTrace(
                     step,
                     isConvergence,
                     plan.Reasoning,
                     plan.Mode,
-                    report.SanitizedChanges,
+                    stepApplied,
                     clampedThisStep,
                     preservedAnyMasks,
-                    currentScopes);
+                    currentScopes,
+                    maskRefusalNotice);
                 steps.Add(trace);
                 onStepCompleted?.Invoke(trace);
 
@@ -200,8 +214,10 @@ public sealed class DarkroomAgentOrchestrator
                     break;
             }
 
+            // 最后一次渲染期间停下的计划也不能再给出方案。
+            cancellationToken.ThrowIfCancellationRequested();
             var finalUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
-            var finalNetDiff = ComputeNetDiff(initialUiState, finalUiState);
+            var finalNetDiff = ComputeNetDiff(initialUiState, finalUiState, photoMasks, workingSettings.LocalMasks);
 
             if (!zeroWritePreview && finalNetDiff.Count > 0)
             {
@@ -209,7 +225,7 @@ public sealed class DarkroomAgentOrchestrator
                     workingSettings,
                     workingFilmId,
                     finalNetDiff,
-                    string.IsNullOrWhiteSpace(userGoal) ? "Darkroom Assistant" : userGoal,
+                    string.IsNullOrWhiteSpace(userGoal) ? Loc.Text("暗房助手") : userGoal,
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -224,7 +240,8 @@ public sealed class DarkroomAgentOrchestrator
                 AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
                 PreservedExistingMasks: preservedAnyMasks,
                 FinalSettings: workingSettings,
-                FinalFilmId: workingFilmId);
+                FinalFilmId: workingFilmId,
+                BaseMasks: photoMasks);
         }
         catch (OperationCanceledException)
         {
@@ -236,29 +253,56 @@ public sealed class DarkroomAgentOrchestrator
                 FailureReason: "Cancelled by user.",
                 Steps: steps,
                 FinalUiState: finalUi,
-                NetDiff: ComputeNetDiff(initialUiState, finalUi),
+                NetDiff: ComputeNetDiff(initialUiState, finalUi, photoMasks, workingSettings.LocalMasks),
                 AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
                 PreservedExistingMasks: preservedAnyMasks,
                 FinalSettings: workingSettings,
-                FinalFilmId: workingFilmId);
+                FinalFilmId: workingFilmId,
+                BaseMasks: photoMasks);
         }
+    }
+
+    // 统一经 lutools 核心合并蒙版；接受不了时只跳过蒙版部分，并把本地化原因显示给用户。
+    private static (AgentClampSanitizeReport Report, List<string> Refused, string? MaskRefusalNotice, AgentMaskEditResolution MaskResolution) Sanitize(
+        AgentVlmPlannerResponse plan, IReadOnlyDictionary<string, object?> uiState, LocalMaskStackSettings workingMasks, bool isHdr)
+    {
+        var maskRes = AgentV25ParameterMapper.ResolveMaskEdit(plan.Changes, workingMasks, isHdr);
+        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            maskRes.Changes, plan.Mode, uiState, isHdr);
+        string[] masks = maskRes.IsRefused ? ["local.masks"] : [];
+        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList(), maskRes.UiRefusal, maskRes);
     }
 
     public static Dictionary<string, object?> ComputeNetDiff(
         IReadOnlyDictionary<string, object?> initialUi,
-        IReadOnlyDictionary<string, object?> currentUi)
+        IReadOnlyDictionary<string, object?> currentUi) =>
+        ComputeNetDiff(initialUi, currentUi, null, null);
+
+    internal static Dictionary<string, object?> ComputeNetDiff(
+        IReadOnlyDictionary<string, object?> initialUi,
+        IReadOnlyDictionary<string, object?> currentUi,
+        LocalMaskStackSettings? baseMasks,
+        LocalMaskStackSettings? currentMasks)
     {
         var diff = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, currVal) in currentUi)
         {
             if (!key.Contains('.', StringComparison.Ordinal))
                 continue;
+            if (key == "local.masks" && baseMasks != null && currentMasks != null)
+            {
+                if (AgentV25ParameterMapper.DiffMaskEditList(baseMasks, currentMasks) is { } maskEdit)
+                    diff[key] = maskEdit;
+                continue;
+            }
             if (!initialUi.TryGetValue(key, out var initVal))
             {
                 if (currVal != null) diff[key] = currVal;
                 continue;
             }
-            if (AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
+            // 颗粒画幅 "135"、"120" 是名称不是数量，不能相减。
+            if (currVal is not string &&
+                AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
                 AgentV25ParameterMapper.TryGetFiniteDouble(currVal, out var cNum))
             {
                 var delta = Math.Round(cNum - iNum, 4);
@@ -276,6 +320,111 @@ public sealed class DarkroomAgentOrchestrator
         return diff;
     }
 
+    internal static ResolvedDarkroomProposal ResolveProposal(
+        DarkroomAgentRunResult proposal,
+        Adjustments currentSettings,
+        string? currentFilmId,
+        IReadOnlyList<FilmEntry>? films = null,
+        DarkroomProposalResolutionCache? cache = null) =>
+        cache != null
+            ? cache.Resolve(proposal, currentSettings, currentFilmId, films)
+            : DarkroomProposalResolutionCache.ResolveCore(proposal, currentSettings, currentFilmId, films, cachedMasks: null, onMasksMerged: null);
+}
+
+internal sealed class DarkroomProposalResolutionCache
+{
+    private DarkroomAgentRunResult? lastProposal;
+    private AdjustmentSnapshot? lastSettings;
+    private string? lastFilmId;
+    private ResolvedDarkroomProposal? lastResolved;
+
+    private (DarkroomAgentRunResult Proposal, LocalMaskStackSettings Live, bool Hdr) maskKey;
+    private AgentMaskEditResolution? resolvedMasks;
+
+    internal int ResolutionCount { get; private set; }
+    internal int MaskDecodeCount { get; private set; }
+
+    internal void Clear()
+    {
+        lastProposal = null;
+        lastSettings = null;
+        lastFilmId = null;
+        lastResolved = null;
+        maskKey = default;
+        resolvedMasks = null;
+    }
+
+    internal ResolvedDarkroomProposal Resolve(
+        DarkroomAgentRunResult proposal,
+        Adjustments currentSettings,
+        string? currentFilmId,
+        IReadOnlyList<FilmEntry>? films = null)
+    {
+        var snapshot = currentSettings.Capture();
+        if (lastResolved != null &&
+            ReferenceEquals(lastProposal, proposal) &&
+            string.Equals(lastFilmId, currentFilmId, StringComparison.Ordinal) &&
+            lastSettings != null && lastSettings.SameAs(snapshot))
+        {
+            return lastResolved;
+        }
+
+        ResolutionCount++;
+        var live = currentSettings.LocalMasks;
+        var reusable = resolvedMasks != null && ReferenceEquals(maskKey.Proposal, proposal) &&
+            maskKey.Hdr == currentSettings.IsHDREditing && maskKey.Live.Equals(live);
+        var resolved = ResolveCore(proposal, currentSettings, currentFilmId, films, reusable ? resolvedMasks : null, merged =>
+        {
+            if (merged.Stack != null) MaskDecodeCount++;
+            maskKey = (proposal, live, currentSettings.IsHDREditing);
+            resolvedMasks = merged;
+        });
+
+        lastProposal = proposal;
+        lastSettings = snapshot;
+        lastFilmId = currentFilmId;
+        lastResolved = resolved;
+        return resolved;
+    }
+
+    internal static ResolvedDarkroomProposal ResolveCore(
+        DarkroomAgentRunResult proposal,
+        Adjustments currentSettings,
+        string? currentFilmId,
+        IReadOnlyList<FilmEntry>? films,
+        AgentMaskEditResolution? cachedMasks,
+        Action<AgentMaskEditResolution>? onMasksMerged)
+    {
+        // 蒙版部分并到照片现在的蒙版上：用户在方案生成后改过的图层由核心拒绝，没点名的图层原样保留。
+        // 拖滑块不改蒙版，沿用上次的合并结果，不重复解压图像蒙版。
+        var masks = cachedMasks;
+        if (masks == null)
+        {
+            masks = AgentV25ParameterMapper.ResolveMaskEdit(
+                proposal.NetDiff, currentSettings.LocalMasks, currentSettings.IsHDREditing, proposal.BaseMasks ?? new LocalMaskStackSettings());
+            if (masks.HadMaskPart) onMasksMerged?.Invoke(masks);
+        }
+
+        var preview = currentSettings.Capture().Restore();
+        if (currentSettings.AsShot is { } wb)
+            preview.ResolveWhiteBalance(wb);
+        var previewFilmId = currentFilmId;
+        if (masks.Changes.Count > 0)
+        {
+            AgentV25ParameterMapper.ApplyChanges(
+                masks.Changes, preview, ref previewFilmId, films: films,
+                mode: "diff", units: "ui", disambiguateDiffTargets: false, isNetDiff: true);
+        }
+        if (!masks.IsRefused && masks.HasChanges && masks.Stack != null)
+            preview.LocalMasks = masks.Stack.Copy();
+
+        return new ResolvedDarkroomProposal(
+            masks.IsRefused ? masks.Changes : proposal.NetDiff, preview, previewFilmId, masks.IsRefused ? masks.Reason : null);
+    }
+}
+
+public sealed partial class DarkroomAgentOrchestrator
+{
     private static DarkroomAgentRunResult BuildAbortedResult(
         Adjustments settings,
         string? filmId,

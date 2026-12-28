@@ -110,6 +110,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_roi_source_bounds",
         "sony2fuji_hdr_roi_source_bounds_json",
         "sony2fuji_inspect_sdr_jpeg_mpf",
+        "sony2fuji_load_display_sdr_base",
         "sony2fuji_preview_lut_compatibility",
         "sony2fuji_process",
         "sony2fuji_pyramid_level",
@@ -256,6 +257,23 @@ internal static class AbiLayoutChecks
     {
         "rawlab_preview",
         "rawlab_thumbnail",
+        // sony2fuji_subject_mask.h 不在共用的 ABI 清单里，由 SubjectMaskPictureTests 用真实调用检查。
+        "sony2fuji_subject_mask_available",
+        "sony2fuji_subject_mask_catalog_key",
+        "sony2fuji_subject_mask_detect_on",
+        "sony2fuji_subject_mask_release",
+        "sony2fuji_subject_lens_mark",
+        // sony2fuji_object_mask.h 不在共用的 ABI 清单里，由 ObjectMaskModelTests 用真实调用与结构体大小检查。
+        "sony2fuji_object_mask_available",
+        "sony2fuji_object_mask_catalog_key",
+        "sony2fuji_object_session_open",
+        "sony2fuji_object_session_select",
+        "sony2fuji_object_session_refine",
+        "sony2fuji_object_session_idle",
+        "sony2fuji_object_session_close",
+        "sony2fuji_object_result_release",
+        // sony2fuji_agent_mask_edit.h 不在共用的 ABI 清单里，由 AgentRasterMaskTests 用真实调用检查。
+        "sony2fuji_apply_agent_mask_edit",
     };
 
     private sealed record EnumTypeMirror(

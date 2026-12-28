@@ -8,6 +8,8 @@ If GitHub Releases is slow, blocked, or offline on your network, use the **one-c
 
 > **Platform Scope & Licenses**:
 > - Supported on **Apple Silicon (`arm64`) Macs (macOS 14.4+, Core ML GPU)** and **Windows x64 (hardware D3D12 GPU with DirectML)** with no CPU neural fallback. Intel macOS, iOS, and Android do not include AI denoise.
+> - The **Linux beta** (first published with 0.19.0) needs a hardware GPU with a Vulkan driver. Models are installed inside the app, not with the scripts below; see [section 5](#5-linux-beta).
+> - **Select Subject** and **Select Object** use other models. They are downloaded inside the app, not with the scripts below; see [section 6](#6-models-for-select-subject--select-object).
 > - RawLab enforces strict **SHA-256 verification** on every model and license file against `ai-model-catalog.json`; arbitrary third-party weights cannot be substituted.
 > - Models keep their upstream licenses: **Ansel (GPL-3.0)**, **NAFNet (MIT)**, and **DualDn (CC BY-NC 4.0, noncommercial use only)**. See [Licensing & Attribution](../reference/licensing.md).
 
@@ -170,4 +172,45 @@ Quit and **restart RawLab** after placing the files, then confirm **Settings →
 | `Untracked Core ML resource` or SHA-256 error when running AI denoise | Finder wrote `.DS_Store` or xattrs inside `.mlmodelc`, or archive is corrupted | Do not browse `.mlmodelc` in Finder; re-verify archive SHA-256 and extract with `tar --no-xattrs --no-mac-metadata` |
 | Symlinked model folder is ignored | RawLab rejects symlinks and multi-link hard links | Store regular files directly in the destination folder |
 | Model stops working after upgrading RawLab | Newer release updated `ai-model-catalog.json` and `manifestSha256` | Re-run the installer script (auto-reads the new `ai-model-catalog.json`) or inspect the new `manifestSha256` |
-| AI denoise unavailable on this machine | Intel Mac, non-DirectML GPU, or mobile platform | Requires Apple Silicon Mac (macOS 14.4+) or Windows x64 hardware DirectML GPU; see [Installation Guide](installation.md) and [User Manual](user-manual.md) |
+| AI denoise unavailable on this machine | Intel Mac, non-DirectML GPU, or mobile platform | Requires Apple Silicon Mac (macOS 14.4+) or Windows x64 hardware DirectML GPU (for the Linux beta, see [section 5](#5-linux-beta)); see [Installation Guide](installation.md) and [User Manual](user-manual.md) |
+
+---
+
+## 5. Linux Beta
+
+The Linux beta is first published with 0.19.0. Its download can run AI denoise but does not contain the models. It uses the same model package as Windows.
+
+1. Open **View → AI Denoise Model Package…** and click **Download Models** (~249 MB).
+2. If GitHub is slow or the computer is offline, get the **Windows (x64)** archive from [section 1](#1-download-sources--checksums) and choose it with **Import Model Package…**. Do not extract it first.
+
+The models are stored in `~/.local/share/RawLab/AI/`. To delete them, click **Remove Downloaded Models** in the same window. The scripts in section 2 do not support Linux.
+
+Limits:
+
+- AI denoise needs a graphics card with a Vulkan driver. It does not run on the processor instead. The rest of RawLab works without it.
+- It has been tested only on one NVIDIA card (Tesla T10), not on AMD or Intel graphics.
+- When the computer has two graphics cards, AI denoise stays off unless you choose one. Quit RawLab and start it from a terminal with the command below. If you added RawLab to the application menu, use `~/Applications/RawLab.AppImage` as the file name. For another card, replace `*nvidia*` with `*radeon*` (AMD) or `*intel*` (Intel). This has not been tested on a computer with two cards, and it does not help when both cards use the same driver, such as two AMD cards.
+
+```bash
+VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
+```
+
+---
+
+## 6. Models for Select Subject & Select Object
+
+Both features are available from 0.19.0 on; to use them, see [section 8.2 of the User Manual](user-manual.md#82-select-subject--select-object-automatic-masks). The models are not in the installers. They are downloaded in the masks panel on first use, once each.
+
+| Feature | Platforms | Model | Download | On Disk |
+| --- | --- | --- | --- | --- |
+| **Select Subject** | Mac, iPhone, iPad | Vision, built into the system, no download | — | — |
+| **Select Subject** | Windows, Linux beta, Android (ARM64 only) | BiRefNet lite, three levels, each a separate download | ~82 MB per level | ~93–103 MB per level |
+| **Select Object** | Apple Silicon Mac (macOS 14.4+), iPhone, iPad | SAM 2.1 small (Core ML) | ~85 MB | ~92 MB |
+| **Select Object** | Windows, Linux beta, Android (ARM64 only) | SAM 2.1 small (ONNX) | ~73 MB | ~80 MB |
+
+- **Edges**: On Apple platforms, Select Object refines edges with Vision. On Windows, Linux, and Android it uses the Select Subject model if you have downloaded it; otherwise the Select Object model refines the edges itself and no other download is asked for.
+- **Interrupted downloads**: Click download again to continue where it stopped. A file that fails the check is deleted and has to be downloaded again. iPhone, iPad, and Android tell you first when the network may charge for data.
+- **No offline installation**: The scripts in section 2, the archives on the cloud drives, and **Import Model Package…** on Linux are for AI denoise only. These models can only be downloaded inside the app from GitHub.
+- **Graphics card**: The models run on hardware acceleration only, never on the processor. Windows and Linux use the graphics card you chose for AI denoise; on a Linux computer with two graphics cards, choose one as described in [section 5](#5-linux-beta).
+- **Removal**: On Mac and Windows in **Settings → Performance & AI**, on iPhone and iPad in **Settings**, on Android in **Settings → Storage & Cache**, on Linux in **View → AI Denoise Model Package…**. Masks you have already made keep working.
+- **Licenses**: BiRefNet lite is under the MIT license and SAM 2.1 under the Apache License 2.0. See [Licensing & Attribution](../reference/licensing.md#subject-selection-model-and-runtime).

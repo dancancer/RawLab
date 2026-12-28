@@ -546,6 +546,10 @@
     <string name="settings_clear_local_copies">"清理本机副本"</string>
     <string name="settings_edited_thumbnail_cache">"已编辑缩略图缓存"</string>
     <string name="settings_local_imported_copies">"本机导入副本缓存"</string>
+    <string name="settings_subject_models">"选择主体的识别模型"</string>
+    <string name="settings_subject_models_confirm">"将释放约 %1$s。下次选择主体时需要重新下载。"</string>
+    <string name="settings_subject_models_failed">"无法删除已下载的模型文件，请重试。"</string>
+    <string name="settings_subject_models_remove">"删除已下载模型"</string>
     <string name="settings_tab_assistant">"智能助手"</string>
     <string name="settings_tab_general">"通用"</string>
     <string name="settings_tab_performance">"性能与 AI"</string>

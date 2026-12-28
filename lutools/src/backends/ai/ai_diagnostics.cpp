@@ -42,6 +42,7 @@ void AIDiagnostics::field(const std::string& name, uint64_t value) {
 void AIDiagnostics::device(const DirectMLAdapter& value) {
     field("selected_device_id",value.id); field("selected_device_name",value.name);
     field("selected_device_luid",value.luid); field("driver_version",value.driverVersion);
+    if (!value.provider.empty()) field("selected_provider",value.provider);
     field("device_index",static_cast<uint64_t>(value.index));
     field("vendor_id",value.vendor); field("device_id",value.device);
     field("dedicated_memory_bytes",value.dedicatedMemory); field("shared_memory_bytes",value.sharedMemory);

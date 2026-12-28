@@ -359,6 +359,12 @@ internal sealed class DxgiDisplayResource : IDisposable
 
     internal void NotifyFrontBufferLostForTest() => HandleFrontBufferLost(isAvailable: false);
 
+    internal void AttachD3DImageForTest(D3DImage image)
+    {
+        image.IsFrontBufferAvailableChanged += OnFrontBufferAvailableChanged;
+        lock (gate) d3dImage = image;
+    }
+
     private bool TryEnsureD3DImage(out D3DImage? result)
     {
         result = null;
@@ -385,6 +391,7 @@ internal sealed class DxgiDisplayResource : IDisposable
         }
 
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA ||
+            (Application.Current is { } currentApp && !currentApp.Dispatcher.CheckAccess()) ||
             PixelWidth <= 0 || PixelHeight <= 0 ||
             openD3D9Surface == null ||
             (canUseD3DImage != null && !canUseD3DImage()))
@@ -472,8 +479,10 @@ internal sealed class DxgiDisplayResource : IDisposable
         }
         if (existing != null)
         {
-            existing.IsFrontBufferAvailableChanged -= OnFrontBufferAvailableChanged;
-            ClearD3DImageBackBuffer(existing);
+            if (existing.CheckAccess())
+                DetachAndClearD3DImage(existing);
+            else if (!existing.Dispatcher.HasShutdownStarted && !existing.Dispatcher.HasShutdownFinished)
+                existing.Dispatcher.BeginInvoke(new Action(() => DetachAndClearD3DImage(existing)));
         }
         DisplayFallbackRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -491,10 +500,9 @@ internal sealed class DxgiDisplayResource : IDisposable
 
         if (existing != null)
         {
-            existing.IsFrontBufferAvailableChanged -= OnFrontBufferAvailableChanged;
             if (existing.CheckAccess())
             {
-                ClearD3DImageBackBuffer(existing);
+                DetachAndClearD3DImage(existing);
             }
             else if (!existing.Dispatcher.HasShutdownStarted && !existing.Dispatcher.HasShutdownFinished)
             {
@@ -502,12 +510,12 @@ internal sealed class DxgiDisplayResource : IDisposable
                 {
                     existing.Dispatcher.BeginInvoke(new Action(() =>
                     {
-                        ClearD3DImageBackBuffer(existing);
+                        DetachAndClearD3DImage(existing);
                         ReleaseOrRecycleSurface(allowRecycle: true);
                     }));
                     return;
                 }
-                existing.Dispatcher.BeginInvoke(new Action(() => ClearD3DImageBackBuffer(existing)));
+                existing.Dispatcher.BeginInvoke(new Action(() => DetachAndClearD3DImage(existing)));
             }
             else
             {
@@ -516,6 +524,19 @@ internal sealed class DxgiDisplayResource : IDisposable
         }
 
         ReleaseOrRecycleSurface(allowRecycle);
+    }
+
+    private void DetachAndClearD3DImage(D3DImage image)
+    {
+        try
+        {
+            if (!image.CheckAccess()) return;
+            image.IsFrontBufferAvailableChanged -= OnFrontBufferAvailableChanged;
+            ClearD3DImageBackBuffer(image);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException)
+        {
+        }
     }
 
     private void ReleaseOrRecycleSurface(bool allowRecycle)

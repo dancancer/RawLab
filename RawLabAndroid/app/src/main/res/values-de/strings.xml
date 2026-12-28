@@ -546,6 +546,10 @@
     <string name="settings_clear_local_copies">"Lokale Kopien löschen"</string>
     <string name="settings_edited_thumbnail_cache">"Cache für bearbeitete Miniaturen"</string>
     <string name="settings_local_imported_copies">"Lokale Importkopien"</string>
+    <string name="settings_subject_models">"Modelle für „Motiv auswählen“"</string>
+    <string name="settings_subject_models_confirm">"Dadurch werden etwa %1$s frei. Zum Auswählen eines Motivs müssen die Modelle erneut geladen werden."</string>
+    <string name="settings_subject_models_failed">"Die heruntergeladenen Modelldateien konnten nicht entfernt werden. Bitte erneut versuchen."</string>
+    <string name="settings_subject_models_remove">"Geladene Modelle entfernen"</string>
     <string name="settings_tab_assistant">"Intelligenter Assistent"</string>
     <string name="settings_tab_general">"Allgemein"</string>
     <string name="settings_tab_performance">"Leistung &amp; KI"</string>

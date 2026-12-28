@@ -101,10 +101,7 @@ public:
     }
 
     void expect(const Bytes& bytes, int expected, const char* description) const {
-        std::ofstream file(path_, std::ios::binary);
-        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        file.close();
-        if (!file) throw std::runtime_error("could not write JPEG fixture");
+        write(bytes);
         const int actual = sony2fuji::inspectSdrJpegMpf(path_);
         if (actual != expected) {
             throw std::runtime_error(std::string(description) + " expected " +
@@ -117,7 +114,24 @@ public:
         }
     }
 
+    void expectGainMapAllowed(const Bytes& bytes, int expected, bool expectedGainMap, const char* description) const {
+        write(bytes);
+        bool gainMap = !expectedGainMap;
+        const int actual = sony2fuji::inspectSdrJpegMpf(path_, &gainMap);
+        if (actual != expected || (expected >= 0 && gainMap != expectedGainMap)) {
+            throw std::runtime_error(std::string(description) + " (gain map allowed) expected " +
+                std::to_string(expected) + " got " + std::to_string(actual));
+        }
+    }
+
 private:
+    void write(const Bytes& bytes) const {
+        std::ofstream file(path_, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        file.close();
+        if (!file) throw std::runtime_error("could not write JPEG fixture");
+    }
+
     fs::path path_;
 };
 }
@@ -213,6 +227,23 @@ int main(int argc, char** argv) {
             "MPF primary carrying GContainer Item:Semantic=\"GainMap\" XMP with auxiliary JPEG must be rejected");
         test.expect(makeMpf(0xa0030000, {}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, 1,
             "single-entry MPF with orphan primary GainMap XMP and no auxiliary image is allowed");
+        test.expectGainMapAllowed(makeMpf().bytes, 2, false, "ordinary thumbnail");
+        test.expectGainMapAllowed(makeMpf(0xa0030000, {0x050000u}).bytes, 2, true, "gain-map type");
+        test.expectGainMapAllowed(makeMpf(0xa0030000, {0u}, true, false, 480, {}, isoAuxApp2).bytes, 2, true,
+            "gain map declared by the auxiliary image");
+        test.expectGainMapAllowed(makeMpf(0xa0030000, {0u}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, 2, true,
+            "gain map declared by the primary image");
+        for (uint32_t type : {0x020001u, 0x020002u}) {
+            test.expectGainMapAllowed(makeMpf(0xa0030000, {type}).bytes, -1, false, "panorama or stereo auxiliary image");
+        }
+        {
+            auto broken = makeMpf(0xa0030000, {0x050000u}, true, false, 480, gcontainerPrimaryXmp, isoAuxApp2);
+            test.expectGainMapAllowed(Bytes(broken.bytes.begin(), broken.bytes.end() - 3), -1, false, "truncated gain map");
+            put(broken.bytes, 84, UINT32_MAX, 4);
+            test.expectGainMapAllowed(broken.bytes, -1, false, "gain map starts beyond EOF");
+            put(broken.bytes, 48, 31, 4);
+            test.expectGainMapAllowed(broken.bytes, -1, false, "gain-map JPEG with a malformed index");
+        }
         {
             const auto gainMapMpf = makeMpf(0xa0030000, {0x050000u});
             test.expect(Bytes(gainMapMpf.bytes.begin(), gainMapMpf.bytes.begin() + static_cast<std::ptrdiff_t>(gainMapMpf.primaryEnd)), 0,

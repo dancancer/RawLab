@@ -208,6 +208,7 @@ extension ContentView {
                         )
                         ScrollView(.vertical) {
                             adjustmentPanel
+                                .environment(\.editorUsesSidePanel, side)
                                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { parameterContentHeight = $0 }
                         }
                         .id("\(currentWorkspaceTool.stableID).\(coordinator.geometryPerspective).\(coordinator.geometryRotation).\(viewModel.quickPresetsVisible)")
@@ -217,8 +218,10 @@ extension ContentView {
                         }))
                         .accessibilityIdentifier("editor.panel")
                         if toolWorkspaceOpen {
-                            Divider()
-                            editorDraftActions.padding(.horizontal, 8)
+                            if !(localMasksSelected && coordinator.objectSelect.state.isOpen) {
+                                Divider()
+                                editorDraftActions.padding(.horizontal, 8)
+                            }
                         } else {
                             Button(L10n.text("关闭"), action: closeQuickPresets).frame(minHeight: 44)
                         }
@@ -237,7 +240,7 @@ extension ContentView {
         HStack(spacing: 8) {
             HStack(spacing: 0) {
                 Button { if toolWorkspaceOpen { undoEditorDraft() } else { requestAdjustmentAction(.undo) } } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 19)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .disabled((toolWorkspaceOpen ? workspaceDraft?.canUndo != true : !viewModel.canUndoAdjustment) || editorBusy)
+                    .disabled((toolWorkspaceOpen ? !coordinator.canUndoEditorDraft : !viewModel.canUndoAdjustment) || editorBusy)
                     .accessibilityLabel(L10n.text("撤销")).accessibilityIdentifier("editor.draft.undo")
                 Button { if toolWorkspaceOpen { redoEditorDraft() } else { requestAdjustmentAction(.redo) } } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 19)).frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .disabled((toolWorkspaceOpen ? workspaceDraft?.canRedo != true : !viewModel.canRedoAdjustment) || editorBusy)
@@ -250,17 +253,21 @@ extension ContentView {
 
             Spacer(minLength: 0)
 
-            if toolWorkspaceOpen && localMasksSelected && !workingSettings.isHDREditing {
+            if toolWorkspaceOpen && localMasksSelected && !coordinator.objectSelect.state.isOpen && !workingSettings.isHDREditing {
                 Button {
                     coordinator.maskOverlayVisible.toggle()
                     refreshMaskOverlayIfNeeded(interactive: false)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: coordinator.maskOverlayVisible ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                        Image(systemName: coordinator.maskOverlayVisible ? "eye" : "eye.slash")
                             .font(.caption.weight(.semibold))
                         Text(L10n.text("蒙版叠加"))
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
+                    // 这一行浮在照片上，两侧按钮也不随字号变大；再大就会折行挡住照片。
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .foregroundStyle(coordinator.maskOverlayVisible ? Color(red: 1.0, green: 0.25, blue: 0.72) : Color.white)
                     .padding(.horizontal, 10)
                     .frame(minHeight: 32)
@@ -277,6 +284,7 @@ extension ContentView {
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.text("蒙版叠加"))
                 .accessibilityValue(L10n.text(coordinator.maskOverlayVisible ? "已开启" : "已关闭"))
+                .accessibilityHint(L10n.text("显示或隐藏洋红色的蒙版区域，不影响调整效果"))
                 .accessibilityIdentifier("mask.overlay.toggle")
             }
             if toolWorkspaceOpen && coordinator.adjustmentFine {

@@ -560,3 +560,62 @@ Java_com_rawlab_android_engine_DomainNative_nativeDiagStoreBuildSlsPayloadJson(
         &errBlob.value);
     return checkBlobResult(env, st, outBlob, &errBlob, "Failed to build SLS payload");
 }
+
+// 按需下载的 AI 模型包。描述符 JSON 都来自 nativeAiModelDescriptorJson。
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rawlab_android_engine_DomainNative_nativeAiModelDescriptorJson(
+    JNIEnv* env, jclass, jstring catalogJson, jstring platform, jboolean allowLoopbackHttp) {
+    const std::string catalog = rawlab::jni_domain::fromJString(env, catalogJson);
+    const std::string key = rawlab::jni_domain::fromJString(env, platform);
+    if (key.empty()) {
+        throwDomainError(env, SONY2FUJI_STATUS_INVALID_ARGUMENT, nullptr, "platform must not be empty");
+        return nullptr;
+    }
+    rawlab::jni_domain::BlobGuard outBlob, errBlob;
+    const sony2fuji_status status = sony2fuji_ai_model_validate_catalog_json(
+        catalog.c_str(), key.c_str(), allowLoopbackHttp ? 1 : 0, &outBlob.value, &errBlob.value);
+    return checkBlobResult(env, status, outBlob, &errBlob, "Invalid AI model catalog");
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_engine_DomainNative_nativeAiModelVerifyArchive(
+    JNIEnv* env, jclass, jstring archivePath, jstring descriptorJson) {
+    const std::string path = rawlab::jni_domain::fromJString(env, archivePath);
+    const std::string descriptor = rawlab::jni_domain::fromJString(env, descriptorJson);
+    rawlab::jni_domain::BlobGuard errBlob;
+    const sony2fuji_status status = sony2fuji_ai_model_verify_archive(path.c_str(), descriptor.c_str(), &errBlob.value);
+    if (status != SONY2FUJI_STATUS_OK) throwDomainError(env, status, &errBlob, "Invalid AI model archive");
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_engine_DomainNative_nativeAiModelVerifyPackage(
+    JNIEnv* env, jclass, jstring packageDirectory, jstring descriptorJson, jboolean verifyHashes) {
+    const std::string directory = rawlab::jni_domain::fromJString(env, packageDirectory);
+    const std::string descriptor = rawlab::jni_domain::fromJString(env, descriptorJson);
+    rawlab::jni_domain::BlobGuard errBlob;
+    const sony2fuji_status status = sony2fuji_ai_model_verify_package(
+        directory.c_str(), descriptor.c_str(), verifyHashes ? 1 : 0, &errBlob.value);
+    if (status != SONY2FUJI_STATUS_OK) throwDomainError(env, status, &errBlob, "Invalid AI model package");
+}
+
+// 空间够时返回 0，否则返回一共需要多少字节。
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_rawlab_android_engine_DomainNative_nativeAiModelMissingDiskSpace(
+    JNIEnv* env, jclass, jstring storageRoot, jstring descriptorJson, jlong marginBytes) {
+    const std::string root = rawlab::jni_domain::fromJString(env, storageRoot);
+    const std::string descriptor = rawlab::jni_domain::fromJString(env, descriptorJson);
+    int32_t sufficient = 0;
+    uint64_t required = 0u, available = 0u;
+    rawlab::jni_domain::BlobGuard errBlob;
+    const sony2fuji_status status = sony2fuji_ai_model_check_disk_space(
+        root.c_str(), descriptor.c_str(), static_cast<uint64_t>(marginBytes), &sufficient, &required, &available, &errBlob.value);
+    if (status != SONY2FUJI_STATUS_OK) throwDomainError(env, status, &errBlob, "Unable to check disk space");
+    return status != SONY2FUJI_STATUS_OK || sufficient ? 0 : static_cast<jlong>(required);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_engine_DomainNative_nativeAiModelCleanupStaleTemp(JNIEnv* env, jclass, jstring storageRoot) {
+    const std::string root = rawlab::jni_domain::fromJString(env, storageRoot);
+    const sony2fuji_status status = sony2fuji_ai_model_cleanup_stale_temp(root.c_str(), nullptr);
+    if (status != SONY2FUJI_STATUS_OK) throwDomainError(env, status, nullptr, "Unable to remove temporary AI model files");
+}

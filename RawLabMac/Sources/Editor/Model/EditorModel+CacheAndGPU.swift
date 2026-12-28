@@ -71,6 +71,7 @@ extension EditorModel {
         clearScopesCache()
         clearExportSizeEstimate()
         cancelAdjacentPrefetch()
+        releaseObjectSelectMemory()
         queue.async { [weak self] in
             if let self {
                 self.clearWarmSessionCache()
@@ -304,7 +305,7 @@ extension EditorModel {
 struct MacExactPreviewCache {
     struct Scope: Equatable {
         let source: MacReferenceSource
-        let editRevision: UUID
+        let photoRevision: UUID
         let look: OriginalFileIdentity?
     }
 

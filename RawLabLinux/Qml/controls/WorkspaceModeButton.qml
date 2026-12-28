@@ -6,6 +6,7 @@ Button {
     id: control
     property string iconKind: "Adjust"
     property bool active: false
+    property string tooltipText: ""
 
     implicitHeight: 32
     leftPadding: 11
@@ -14,6 +15,10 @@ Button {
     bottomPadding: 0
     hoverEnabled: true
     focusPolicy: Qt.NoFocus
+
+    ToolTip.visible: hovered && tooltipText.length > 0
+    ToolTip.delay: 450
+    ToolTip.text: tooltipText
 
     contentItem: Row {
         spacing: 6

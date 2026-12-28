@@ -110,6 +110,7 @@ public struct DarkroomEnvironmentAdapter: Sendable {
     public let renderZeroWritePreview: @Sendable (_ changes: [String: JSONValue]) async throws -> (scopes: AgentScopesMetrics, jpegBase64: String?)
     public let onStepProgress: @Sendable (_ step: AgentStepRecord) -> Void
     public let isCancelled: @Sendable () -> Bool
+    public let isKnownLook: (@Sendable (_ look: JSONValue) -> Bool)?
 
     public init(
         isHDREditing: @escaping @Sendable () async -> Bool,
@@ -118,7 +119,8 @@ public struct DarkroomEnvironmentAdapter: Sendable {
         currentScopes: @escaping @Sendable () async throws -> AgentScopesMetrics,
         renderZeroWritePreview: @escaping @Sendable (_ changes: [String: JSONValue]) async throws -> (scopes: AgentScopesMetrics, jpegBase64: String?),
         onStepProgress: @escaping @Sendable (_ step: AgentStepRecord) -> Void = { _ in },
-        isCancelled: @escaping @Sendable () -> Bool = { false }
+        isCancelled: @escaping @Sendable () -> Bool = { false },
+        isKnownLook: (@Sendable (_ look: JSONValue) -> Bool)? = nil
     ) {
         self.isHDREditing = isHDREditing
         self.currentSettings = currentSettings
@@ -127,6 +129,7 @@ public struct DarkroomEnvironmentAdapter: Sendable {
         self.renderZeroWritePreview = renderZeroWritePreview
         self.onStepProgress = onStepProgress
         self.isCancelled = isCancelled
+        self.isKnownLook = isKnownLook
     }
 }
 
@@ -191,7 +194,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             "units": .string("ui"),
             "scopes": .object(scopes.toJSONObject()),
             "region_anchors": .array(clampedAnchors.map { .object($0.toJSONObject()) }),
-            "current_parameters": .object(currentParameters),
+            "current_parameters": .object(currentParameters.mapValues(AgentV25AdvancedMapper.withoutRasterData)),
             "constraints": .object([
                 "max_reasoning_steps": .number(Double(maxReasoningSteps)),
                 "max_convergence_steps": .number(Double(maxConvergenceSteps)),
@@ -248,6 +251,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             isConvergence: true
         )
 
+        // HDR 下 localMaskSettings 是空的，差异必须和起点取同一份，否则没改过的 SDR 蒙版会被当成新增。
+        let baseMasks = baseSettings.localMasks ?? .init()
+        var workingMasks = baseMasks
         for idx in 1...maxReasoningSteps {
             try checkCancellation(adapter)
             stepNumber = idx
@@ -276,17 +282,17 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             )
             try checkCancellation(adapter)
             if response.confirmLargeJump { effectiveConfirmJump = true }
-            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-                response.changes.mapValues(\.foundationObject),
-                mode: response.mode,
-                currentUIState: currentParams,
-                isHDREditing: isHDR,
-                allowLocalMasks: true
-            )
+            let (report, nextMasks, refusal) = Self.sanitize(response, currentParams: currentParams, stored: workingMasks, isHDR: isHDR, isKnownLook: adapter.isKnownLook)
+            workingMasks = nextMasks
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
+            if refusal != nil { allClampedFields.insert("local.masks") }
             currentParams = report.nextUIState
+            if !isHDR, let maskJSON = AgentV25ParameterMapper.localMasksJSON(workingMasks) {
+                currentParams["local.masks"] = workingMasks.isEmpty ? nil : AgentV25AdvancedMapper.withoutRasterData(maskJSON)
+            }
             touchedKeys.formUnion(report.sanitizedChanges.keys)
-            let netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
+            var netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
+            netDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseMasks, to: workingMasks)
             let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
@@ -304,8 +310,8 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             adapter.onStepProgress(AgentStepRecord(
                 stepIndex: idx,
                 title: response.stepSummary.isEmpty ? "Step \(idx)" : response.stepSummary,
-                detail: response.reasoning,
-                status: .completed
+                detail: refusal ?? response.reasoning,
+                status: refusal == nil ? .completed : .failed
             ))
 
             if response.done {
@@ -330,11 +336,17 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let response = try await vlmClient.planNextStep(input: AgentVlmTurnInput(systemPrompt: convPrompt, telemetryJSON: telemetry, previewJPEGBase64: previewB64))
             try checkCancellation(adapter)
             if response.confirmLargeJump { effectiveConfirmJump = true }
-            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(response.changes.mapValues(\.foundationObject), mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true)
+            let (report, nextMasks, refusal) = Self.sanitize(response, currentParams: currentParams, stored: workingMasks, isHDR: isHDR, isKnownLook: adapter.isKnownLook)
+            workingMasks = nextMasks
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
+            if refusal != nil { allClampedFields.insert("local.masks") }
             currentParams = report.nextUIState
+            if !isHDR, let maskJSON = AgentV25ParameterMapper.localMasksJSON(workingMasks) {
+                currentParams["local.masks"] = workingMasks.isEmpty ? nil : AgentV25AdvancedMapper.withoutRasterData(maskJSON)
+            }
             touchedKeys.formUnion(report.sanitizedChanges.keys)
-            let netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
+            var netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
+            netDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseMasks, to: workingMasks)
             let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
@@ -352,12 +364,13 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             adapter.onStepProgress(AgentStepRecord(
                 stepIndex: convStep,
                 title: response.stepSummary.isEmpty ? "Auto-convergence" : response.stepSummary,
-                detail: response.reasoning,
-                status: .completed
+                detail: refusal ?? response.reasoning,
+                status: refusal == nil ? .completed : .failed
             ))
         }
 
-        let finalDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
+        var finalDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
+        finalDiff["local.masks"] = AgentV25AdvancedMapper.diffMaskEditList(from: baseMasks, to: workingMasks)
         let jumpCheck = AgentV25ParameterMapper.checkLargeJump(
             changes: finalDiff,
             mode: "diff",
@@ -375,6 +388,44 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             zeroWrite: true,
             previewJPEGBase64: previewB64
         )
+    }
+
+    /// 蒙版修改没被接受时只去掉蒙版这一项，refusal 是本地化原因；接受时返回新蒙版供下一步继续叠加（规则 8）。
+    private static func sanitize(
+        _ response: AgentVlmPlannerResponse,
+        currentParams: [String: JSONValue],
+        stored: LocalMaskStackSettings,
+        isHDR: Bool,
+        isKnownLook: ((JSONValue) -> Bool)? = nil
+    ) -> (report: AgentV25ParameterMapper.ClampReport, nextMasks: LocalMaskStackSettings, refusal: String?) {
+        let rawChanges = response.changes.mapValues(\.foundationObject)
+        let resolved = AgentV25AdvancedMapper.resolveMaskEdit(in: rawChanges, stored: stored, isHDREditing: isHDR)
+        let nextMasks = (!resolved.isRefused ? resolved.stack : nil) ?? stored
+        let baseReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            resolved.changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR
+        )
+        var sanitized = baseReport.sanitizedChanges
+        var nextState = baseReport.nextUIState
+        var clamped = baseReport.clampedOrScrubbedFields
+        if let isKnownLook, let lookVal = sanitized["looks.reference"], !isKnownLook(lookVal) {
+            sanitized.removeValue(forKey: "looks.reference")
+            nextState["looks.reference"] = currentParams["looks.reference"]
+            clamped.append("looks.reference")
+        }
+        if resolved.isRefused {
+            clamped.append("local.masks")
+        } else if resolved.hasChanges, let diff = AgentV25AdvancedMapper.diffMaskEditList(from: stored, to: nextMasks) {
+            sanitized["local.masks"] = diff
+            if let maskJSON = AgentV25ParameterMapper.localMasksJSON(nextMasks) {
+                nextState["local.masks"] = nextMasks.isEmpty ? nil : AgentV25AdvancedMapper.withoutRasterData(maskJSON)
+            }
+        }
+        let report = AgentV25ParameterMapper.ClampReport(
+            sanitizedChanges: sanitized,
+            nextUIState: nextState,
+            clampedOrScrubbedFields: Array(Set(clamped)).sorted()
+        )
+        return (report, nextMasks, resolved.uiRefusal)
     }
 
     private static func computeNetDiff(touchedKeys: Set<String>, initialParams: [String: JSONValue], currentParams: [String: JSONValue]) -> [String: JSONValue] {

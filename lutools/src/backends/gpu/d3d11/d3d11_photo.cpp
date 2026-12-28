@@ -325,12 +325,12 @@ bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, Color
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     lastReport_ = {};
-    deviceOomTierMask_ = simulatedDeviceOomTierMask();
     bool rendered = false;
     bool planned = false;
     std::string lastOomMessage;
     const GpuTierRetryResult result = runWithGpuTierStepDown([&](GpuExecutionTier minTier, GpuExecutionPlan& plan) {
         tierFloor_ = minTier;
+        deviceOomTierMask_ = simulatedDeviceOomTierMask();
         rendered = renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
         const bool attemptPlanned = impl_ && impl_->lastPlanValid;
         planned = planned || attemptPlanned;
@@ -344,8 +344,10 @@ bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, Color
             lastOomMessage = outcome.message;
             return GpuTierAttempt::DeviceOutOfMemory;
         }
-        return minTier == GpuExecutionTier::Resident ? GpuTierAttempt::Done : GpuTierAttempt::NoTier;
-    });
+        if (minTier != GpuExecutionTier::Resident) return GpuTierAttempt::NoTier;
+        // 清空了也放不下，就不请常驻的 AI 模型让路：每一帧预览都会白白放掉它，下次修边又要装几秒。
+        return impl_ && impl_->fitsWithoutOthers ? GpuTierAttempt::DoesNotFit : GpuTierAttempt::Done;
+    }, requestGpuMemoryYield);
     tierFloor_ = GpuExecutionTier::Resident;
     if (result.exhausted) {
         rendered = false;
@@ -500,10 +502,14 @@ bool D3D11PhotoRenderer::Impl::buildAndCheckExecutionPlan(
     planSize.analysisWidth = params.atmosphereSourceWidth > 0 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : setup.inputW;
     planSize.analysisHeight = params.atmosphereSourceHeight > 0 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : setup.inputH;
     budget = currentBudget();
-    lastPlan = planGpuExecution(photoGpuStages(params, setup.geomW != width || setup.geomH != height), planSize, budget, tierFloor);
+    const GpuStageSet stages = photoGpuStages(params, setup.geomW != width || setup.geomH != height);
+    lastPlan = planGpuExecution(stages, planSize, budget, tierFloor);
     lastPlanValid = true;
+    fitsWithoutOthers = false;
 
     if (lastPlan.tier == GpuExecutionTier::Unsupported) {
+        fitsWithoutOthers = planGpuExecution(stages, planSize, withoutOtherUsage(budget), tierFloor).tier !=
+            GpuExecutionTier::Unsupported;
         if (tierFloor != GpuExecutionTier::Resident) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
                 "No Direct3D 11 execution tier fits after a device out-of-memory step-down"};
@@ -589,17 +595,24 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             ok = c.renderBandedPath(input, params, width, height, revision, setup, output, outcome);
         }
         if (ok) {
+            c.localMaskBrushPool.confirmFrame();
             retry_.succeeded();
             initUnavailable_ = false;
             lastInitError_.clear();
+        } else {
+            c.localMaskBrushPool.discardUnconfirmedFrame();
         }
         return ok;
     } catch (const ProcessingCancelled&) {
-        if (impl_ && impl_->lastPlan.tier != GpuExecutionTier::Resident) {
-            impl_->releaseBandScratch();
+        if (impl_) {
+            impl_->localMaskBrushPool.discardUnconfirmedFrame();
+            if (impl_->lastPlan.tier != GpuExecutionTier::Resident) {
+                impl_->releaseBandScratch();
+            }
         }
         throw;
     } catch (const std::bad_alloc&) {
+        if (impl_) impl_->localMaskBrushPool.discardUnconfirmedFrame();
         throw;
     } catch (const GpuUnavailableError& error) {
         OutputDebugStringA(error.what());
@@ -616,8 +629,11 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         return false;
     } catch (const GpuCapabilityLimitError& error) {
         OutputDebugStringA(error.what());
-        if (impl_ && impl_->lastPlan.tier != GpuExecutionTier::Resident) {
-            impl_->releaseBandScratch();
+        if (impl_) {
+            impl_->localMaskBrushPool.discardUnconfirmedFrame();
+            if (impl_->lastPlan.tier != GpuExecutionTier::Resident) {
+                impl_->releaseBandScratch();
+            }
         }
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, error.what()};
         return false;
@@ -641,6 +657,8 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 extCtx->nativeQueue = nullptr;
             }
             impl_.reset();
+        } else if (impl_) {
+            impl_->localMaskBrushPool.discardUnconfirmedFrame();
         }
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
         return false;

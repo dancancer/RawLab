@@ -7,7 +7,7 @@ Cross-platform C++17 RAW/raster processing core, C ABI libraries (`sony2fuji_cor
 - **核心文档 / Specifications**:
   - [`docs/color-contract.md`](docs/color-contract.md) — SDR 去马赛克、捕获锐化、OkLCh 色域映射、Rendered DNG、GPU 降噪契约
   - [`docs/hdr-color-contract.md`](docs/hdr-color-contract.md) — HDR 双平面与 `rawlab_hdr` (`1..10`) 契约
-  - [`docs/edit-json.md`](docs/edit-json.md) — 编辑配方 Schema (`1..26`)、`CanonicalEditState` 与 `RFB1` TLV 线协议
+  - [`docs/edit-json.md`](docs/edit-json.md) — 编辑配方 Schema (`1..28`)、`CanonicalEditState` 与 `RFB1` TLV 线协议
   - [`docs/processing-version.md`](docs/processing-version.md) — SDR 处理版本 (`1..4`) 兼容性参考
   - [`docs/camera-input-profile.md`](docs/camera-input-profile.md) — WP4 场景线性 `.dcp` 与内嵌 DNG 输入配置文件契约
   - [`docs/processing-concurrency.md`](docs/processing-concurrency.md) — 会话锁、CPU 线程池、协作式取消与缓存同步
@@ -90,6 +90,8 @@ sony2fuji --recipe edit.json --json
 sony2fuji --recipe edit.json --preview preview.png --long-edge 1600 --json
 sony2fuji --recipe edit.json --analyze --sample 0.5,0.5,center --json
 sony2fuji --input photo.ARW --analyze --json
+sony2fuji --input photo.ARW --analyze --agent-scopes --json
+sony2fuji --auto-adjust photo.ARW [--scene night] [--preview auto.png --long-edge 1600] --json
 sony2fuji --recipe edit.json --print-transfer --json
 sony2fuji --capabilities --json
 sony2fuji --info photo.ARW --json
@@ -97,6 +99,13 @@ sony2fuji --import-xmp preset.xmp [--output-look out.cube] [--save-preset] --jso
 sony2fuji --probe-input-profile camera.dcp [--input photo.ARW] --json
 sony2fuji --list-dng-profiles photo.dng --json
 ```
+
+`--auto-adjust` 只建议参数，不改照片和编辑记录：
+
+- `result.edits` 可直接作为配方的 `edits`；`result.recipe` 是完整起点配方，补上 `output` 即可渲染或导出（配方里 `highlights` 正值为压暗）。
+- `result.notes` 逐项给出 `field`、`confidence`、`reason_code` 和中文理由；`result.changed` 为 `false` 表示照片保持原样。
+- `--scene` 可选 `auto`、`night`、`sunset`、`silhouette`、`snow`、`stage`、`high_key`、`low_key`、`backlit`；不给提示时自行判断。
+- 普通 X3F 不估白平衡；拿不准有没有偏色时返回 `white_balance_uncertain`，不校正；HDR 图像返回 `unsupported`。
 
 ---
 

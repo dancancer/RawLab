@@ -18,8 +18,10 @@ internal sealed partial class RenderEngine
     private readonly AIDiagnosticStore aiDiagnosticStore;
     private static readonly object aiDevicesGate=new();
     private static AIDeviceInventory? aiDevices;
-    internal static bool AIAvailable=>Native.sony2fuji_ai_available()!=0;
-    internal static bool AIHardwareAvailable=>GetAIDevices().IsAvailable("");
+    internal static Func<bool> AIAvailableProvider { get; set; } = () => Native.sony2fuji_ai_available()!=0;
+    internal static Func<string, bool> AIDeviceAvailableProvider { get; set; } = id => GetAIDevices().IsAvailable(id);
+    internal static bool AIAvailable=>AIAvailableProvider();
+    internal static bool AIHardwareAvailable=>AIDeviceAvailableProvider("");
     internal static AIDeviceInventory GetAIDevices(bool refresh=false)
     {
         lock(aiDevicesGate) {
@@ -91,7 +93,7 @@ internal sealed partial class RenderEngine
             throw new AIDenoiseException(Loc.Text("所选 AI 显卡不可用，请在设置中重新选择。"));
         if(detail.Contains("887A0001",StringComparison.OrdinalIgnoreCase))
             throw new AIDenoiseException(Loc.Text("AI 显卡执行失败，请更换 AI 显卡或导出诊断包。")+" (0x887A0001)");
-        if(detail.Length==0)Native.Check(status, session);
+        if(detail.Length==0){aiNativeDetails=Native.GetProcessingError(session) ?? "";Native.Check(status, session);}
         throw new AIDenoiseException(Loc.Format("AI 降噪失败：{0}",detail));
     }
     internal void PrepareAI(string path,Adjustments settings,AIPreparation progress)

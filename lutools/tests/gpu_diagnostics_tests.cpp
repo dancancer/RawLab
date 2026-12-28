@@ -1,3 +1,4 @@
+#include "sony2fuji/auto_adjust.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <cassert>
@@ -5,9 +6,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -167,6 +176,7 @@ void deviceOomStepDown(sony2fuji_session* session, const sony2fuji_request& req)
 int main() {
     assert(sony2fuji_session_get_gpu_fallback_reason(nullptr) == SONY2FUJI_GPU_FALLBACK_NONE);
     assert(std::strcmp(sony2fuji_session_get_gpu_error(nullptr), "") == 0);
+    assert(std::strcmp(sony2fuji_session_get_processing_error(nullptr), "") == 0);
 
     sony2fuji_session* session = nullptr;
     assert(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK);
@@ -480,6 +490,177 @@ int main() {
 #endif
         }
 #endif
+    }
+
+    {
+        resetAllSessionControls(session);
+        setGpuMode(session, SONY2FUJI_GPU_OFF);
+        const auto fixturePath = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng";
+        assert(std::filesystem::is_regular_file(fixturePath));
+        std::ifstream in(fixturePath, std::ios::binary);
+        std::vector<char> rawBytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        assert(rawBytes.size() > 1024);
+        const auto truncPath = std::filesystem::temp_directory_path() / "rawlab_trunc_diag_test.arw";
+        struct TempFileGuard {
+            std::filesystem::path path;
+            ~TempFileGuard() {
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+            }
+        } guard{truncPath};
+        {
+            std::ofstream out(truncPath, std::ios::binary | std::ios::trunc);
+            out.write(rawBytes.data(), static_cast<std::streamsize>(rawBytes.size() - 128));
+            assert(out.good());
+        }
+        const auto truncPathUtf8 = truncPath.u8string();
+        const std::string truncPathStr(reinterpret_cast<const char*>(truncPathUtf8.data()), truncPathUtf8.size());
+        sony2fuji_request rawReq{};
+        rawReq.version = SONY2FUJI_REQUEST_VERSION;
+        rawReq.struct_size = sizeof(rawReq);
+        rawReq.input_type = SONY2FUJI_INPUT_RAW;
+        rawReq.input_path = truncPathStr.c_str();
+        rawReq.wb_mode = SONY2FUJI_WB_CAMERA;
+        rawReq.temperature = 6500.f;
+        rawReq.brightness = 1.f;
+        rawReq.contrast = 1.f;
+        rawReq.saturation = 1.f;
+        rawReq.output_target = SONY2FUJI_TARGET_BUFFER;
+        rawReq.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        rawReq.size_mode = SONY2FUJI_SIZE_NATIVE;
+        rawReq.intent = SONY2FUJI_INTENT_FINAL;
+        sony2fuji_buffer rawOut{};
+        const auto truncStatus = sony2fuji_process(session, &rawReq, &rawOut);
+        sony2fuji_release_buffer(&rawOut);
+        assert(truncStatus == SONY2FUJI_STATUS_PROCESSING_ERROR || truncStatus == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strcmp(sony2fuji_session_x3f_error(session), "") == 0);
+        const std::string procErr = sony2fuji_session_get_processing_error(session);
+        assert(!procErr.empty());
+        assert(procErr.find("raw_") != std::string::npos);
+        assert(procErr.find("rawlab_trunc_diag_test") == std::string::npos);
+
+        const auto missingWbUtf8 = (std::filesystem::temp_directory_path() / "rawlab_missing_wb_diag_test.arw").u8string();
+        const std::string missingWbStr(reinterpret_cast<const char*>(missingWbUtf8.data()), missingWbUtf8.size());
+        sony2fuji_recipe_wb_request wbReq{};
+        wbReq.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
+        wbReq.struct_size = sizeof(wbReq);
+        wbReq.input_path = missingWbStr.c_str();
+        wbReq.processing_version = SONY2FUJI_PROCESSING_BASIC_V3;
+        wbReq.x3f_mode = SONY2FUJI_X3F_LEGACY;
+        wbReq.exposure_mode = SONY2FUJI_EXPOSURE_PREVIEW;
+        wbReq.recipe_active = 1;
+        wbReq.recipe_strength = 1.0f;
+        wbReq.custom_wb = 0;
+        wbReq.temperature = 6500.0f;
+        wbReq.tint = 10.0f;
+        sony2fuji_recipe_wb_result wbRes{};
+        wbRes.version = SONY2FUJI_RECIPE_WB_RESULT_VERSION;
+        wbRes.struct_size = sizeof(wbRes);
+        assert(sony2fuji_session_resolve_recipe_wb(session, &wbReq, &wbRes) == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+
+        // Re-populate photo A's failure and verify estimateAutoAdjust also clears stale error text.
+        sony2fuji_buffer rawOut2{};
+        const auto truncStatus2 = sony2fuji_process(session, &rawReq, &rawOut2);
+        sony2fuji_release_buffer(&rawOut2);
+        assert(truncStatus2 == SONY2FUJI_STATUS_PROCESSING_ERROR || truncStatus2 == SONY2FUJI_STATUS_IO_ERROR);
+        assert(std::strlen(sony2fuji_session_get_processing_error(session)) > 0);
+        sony2fuji_request unsupportedAutoReq = rawReq;
+        unsupportedAutoReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+        sony2fuji::AutoAdjustReport autoReport{};
+        assert(sony2fuji::sessionEstimateAutoAdjust(
+                   session, &unsupportedAutoReq, sony2fuji::AutoAdjustScene::Auto, autoReport) ==
+               SONY2FUJI_STATUS_UNSUPPORTED);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+
+        sony2fuji_buffer okOut{};
+        assert(sony2fuji_process(session, &bufferReq, &okOut) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&okOut);
+        assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+    }
+
+    {
+        resetAllSessionControls(session);
+        const auto fixturePath = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng";
+        assert(std::filesystem::is_regular_file(fixturePath));
+        // UTF-8 byte sequences that fail MultiByteToWideChar(MB_ERR_INVALID_CHARS) under DBCS
+        // code pages CP936 (E5 B9 + B4 31) and CP932 (E5 90 + 8D 31), and cannot round-trip via
+        // WideCharToMultiByte under CP936, CP932, or CP1252 (non-BMP U+1F4F7 + Hangul).
+        const std::string unicodeDirName =
+            "rawlab_u8_2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xF0\x9F\x93\xB7_test";
+        const std::string unicodeFileName =
+            "2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xED\x95\x9C\xEA\xB8\x80_YVE0004.dng";
+#if defined(_WIN32)
+        for (const std::string& utf8Part : {unicodeDirName, unicodeFileName}) {
+            for (const UINT cp : {936u, 932u}) {
+                if (!::IsValidCodePage(cp)) continue;
+                const int converted = ::MultiByteToWideChar(
+                    cp, MB_ERR_INVALID_CHARS, utf8Part.data(), static_cast<int>(utf8Part.size()), nullptr, 0);
+                assert(converted == 0 && ::GetLastError() == ERROR_NO_UNICODE_TRANSLATION);
+            }
+            const std::wstring wide = std::filesystem::u8path(utf8Part).wstring();
+            for (const UINT cp : {936u, 932u, 1252u}) {
+                if (!::IsValidCodePage(cp)) continue;
+                BOOL usedDefault = FALSE;
+                const int mbLen = ::WideCharToMultiByte(
+                    cp, WC_NO_BEST_FIT_CHARS, wide.data(), static_cast<int>(wide.size()),
+                    nullptr, 0, nullptr, &usedDefault);
+                assert(mbLen > 0 && usedDefault == TRUE);
+            }
+        }
+#endif
+        const auto unicodeDir = std::filesystem::temp_directory_path() /
+            std::filesystem::u8path(unicodeDirName);
+        struct TempDirGuard {
+            std::filesystem::path dir;
+            ~TempDirGuard() {
+                std::error_code ec;
+                std::filesystem::remove_all(dir, ec);
+            }
+        } dirGuard{unicodeDir};
+        std::filesystem::create_directories(unicodeDir);
+        const auto unicodeFile = unicodeDir / std::filesystem::u8path(unicodeFileName);
+        std::filesystem::copy_file(fixturePath, unicodeFile, std::filesystem::copy_options::overwrite_existing);
+        const auto u8 = unicodeFile.u8string();
+        const std::string u8Str(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        sony2fuji_request unicodeReq{};
+        unicodeReq.version = SONY2FUJI_REQUEST_VERSION;
+        unicodeReq.struct_size = sizeof(unicodeReq);
+        unicodeReq.input_type = SONY2FUJI_INPUT_RAW;
+        unicodeReq.input_path = u8Str.c_str();
+        unicodeReq.wb_mode = SONY2FUJI_WB_CAMERA;
+        unicodeReq.temperature = 6500.f;
+        unicodeReq.brightness = 1.f;
+        unicodeReq.contrast = 1.f;
+        unicodeReq.saturation = 1.f;
+        unicodeReq.output_target = SONY2FUJI_TARGET_BUFFER;
+        unicodeReq.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        unicodeReq.size_mode = SONY2FUJI_SIZE_NATIVE;
+        unicodeReq.intent = SONY2FUJI_INTENT_FINAL;
+
+        for (const auto mode : {SONY2FUJI_GPU_OFF, SONY2FUJI_GPU_AUTO}) {
+            setGpuMode(session, mode);
+            sony2fuji_buffer u8Out{};
+            const auto st = sony2fuji_process(session, &unicodeReq, &u8Out);
+            assert(st == SONY2FUJI_STATUS_OK);
+            const auto expectedW = u8Out.width;
+            const auto expectedH = u8Out.height;
+            assert(expectedW > 0 && expectedH > 0);
+            assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+            sony2fuji_release_buffer(&u8Out);
+
+            sony2fuji_buffer switchOut{};
+            assert(sony2fuji_process(session, &bufferReq, &switchOut) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&switchOut);
+
+            sony2fuji_buffer returnOut{};
+            const auto st2 = sony2fuji_process(session, &unicodeReq, &returnOut);
+            assert(st2 == SONY2FUJI_STATUS_OK);
+            assert(returnOut.width == expectedW && returnOut.height == expectedH);
+            assert(std::strcmp(sony2fuji_session_get_processing_error(session), "") == 0);
+            sony2fuji_release_buffer(&returnOut);
+        }
     }
 
     sony2fuji_session_destroy(session);

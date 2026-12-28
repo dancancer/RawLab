@@ -1,7 +1,39 @@
 import RawLabKit
 import AppKit
 import Combine
-import Observation
+import SwiftUI
+
+/// 和侧栏的一格缩略图一样跟着刷新；编辑器的画面由正式界面用的 CompletedEditPreviewObserver 交过来。
+private struct SidebarThumbnail: View {
+    let model: EditorModel
+    @ObservedObject var previews: MacEditedPhotoPreviews
+    /// 不给照片时只转交画面，由测试自己刷新缩略图。
+    var photo: URL?
+    @State private var state = WorkspacePhotoTileState()
+
+    var body: some View {
+        Color.clear
+            .onChange(of: model.films, initial: true) { _, films in
+                guard previews.films != films else { return }
+                previews.films = films
+                previews.refresh()
+            }
+            .onChange(of: model.busy, initial: true) { _, busy in previews.isEditorBusy = busy }
+            .modifier(CompletedEditPreviewObserver(model: model, previews: previews))
+            .task(id: previews.revision, priority: .utility) {
+                guard let photo else { return }
+                await WorkspacePhotoTileState.refresh(url: photo, previews: previews, get: { state }, set: { state = $0 })
+            }
+    }
+
+    @MainActor static func window(_ model: EditorModel, _ previews: MacEditedPhotoPreviews, photo: URL? = nil) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: SidebarThumbnail(model: model, previews: previews, photo: photo))
+        window.contentView?.layoutSubtreeIfNeeded()
+        return window
+    }
+}
 
 @main struct EditedPhotoPreviewTests {
     static func check(_ value: Bool, _ message: String = "", line: UInt = #line) {
@@ -196,6 +228,9 @@ import Observation
 
         try await verifyEditorModelIntegration(in: root, sampleImage: image)
         print("PASS: EditorModel automatic invalidation, single-pass reset/undo idempotency, and look-removal tile cleanup")
+
+        try await verifyIdleMaskEditsReuseTheShownPhoto(in: root, sampleImage: image)
+        print("PASS: painting a mask without adjustments never renders the sidebar thumbnail again")
 
         try await verifyAIThumbnailPreparationProgress(in: root, sampleImage: image)
         print("PASS: AI thumbnail preparation progress indicator updates, clears on exit/cancel, and enforces single-actor memory cap")
@@ -552,33 +587,8 @@ import Observation
         let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: previewCacheDir, thumbnails: thumbnails)
         let model = EditorModel(lookDirectory: looksDir, editDirectory: editsDir, batchDirectory: batchDir)
 
-        var observing = true
-        previews.films = model.films
-        var lastCompletedID: ObjectIdentifier?
-        func observeModel() {
-            withObservationTracking {
-                _ = model.films
-                _ = model.completedEditPreview
-            } onChange: { [weak previews] in
-                DispatchQueue.main.async {
-                    guard observing else { return }
-                    if previews?.films != model.films {
-                        previews?.films = model.films
-                        previews?.refresh()
-                    }
-                    if let preview = model.completedEditPreview {
-                        let id = ObjectIdentifier(preview.image)
-                        if id != lastCompletedID {
-                            lastCompletedID = id
-                            previews?.accept(record: preview.record, image: preview.image)
-                        }
-                    }
-                    observeModel()
-                }
-            }
-        }
-        observeModel()
-        defer { observing = false }
+        let window = SidebarThumbnail.window(model, previews)
+        defer { window.contentView = nil; window.close() }
 
         model.open(photo)
         await waitEditorIdle(model)
@@ -721,6 +731,84 @@ import Observation
               (MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath, analogAvailable: true) != nil) &&
               MacPhotoPreviewPlan.isEditedState(sensorState, atPath: rawPath),
               "RAW .sensor state differs from default .preview on both paths")
+    }
+
+    /// 给还没有调整的蒙版涂抹不改变照片：侧栏缩略图跟上新记录，但不重新显影。
+    @MainActor static func verifyIdleMaskEditsReuseTheShownPhoto(in root: URL, sampleImage: CGImage) async throws {
+        let workDir = root.appendingPathComponent("idle-mask", isDirectory: true)
+        let editsDir = workDir.appendingPathComponent("edits", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        let photo = workDir.appendingPathComponent("photo.png"), other = workDir.appendingPathComponent("other.png")
+        for url in [photo, other] {
+            try NSBitmapImageRep(cgImage: sampleImage).representation(using: .png, properties: [:])!.write(to: url)
+        }
+        let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: workDir.appendingPathComponent("cache"),
+                                              thumbnails: PhotoThumbnails())
+        let model = EditorModel(lookDirectory: workDir.appendingPathComponent("looks"), editDirectory: editsDir,
+                                batchDirectory: workDir.appendingPathComponent("batch"))
+        // 写盘慢一些：记录还没写进磁盘就交过去的画面会被缩略图拒收。
+        model.editStore = try MacEditPersistence(directory: editsDir, writeData: { data, url in
+            Thread.sleep(forTimeInterval: 0.1)
+            try data.write(to: url, options: .atomic)
+        })
+        let window = SidebarThumbnail.window(model, previews, photo: photo)
+        defer { window.contentView = nil; window.close() }
+
+        func rendersThumbnail(_ label: String, _ edit: () -> Void) async throws -> Int {
+            let before = await previews.renderStats().renders
+            edit()
+            for _ in 0..<1000 where model.busy || model.dirty || model.hasPendingEditCommits { try await Task.sleep(nanoseconds: 5_000_000) }
+            let record = try MacEditPersistence(directory: editsDir).readState(for: photo)
+            check(record.state == model.editState(settings: model.settings), "\(label) is saved")
+            var shown: NSImage?
+            for _ in 0..<1000 where shown == nil || previews.pendingImageRequestCount > 0 {
+                try await Task.sleep(nanoseconds: 5_000_000)
+                shown = await previews.cachedImage(for: record)
+            }
+            check(shown != nil, "The sidebar thumbnail follows: \(label)")
+            return await previews.renderStats().renders - before
+        }
+        func paint(erase: Bool = false) {
+            model.maskBrushErase = erase
+            check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.5)), "Stroke starts")
+            model.appendMaskBrushPoint(LocalMaskPoint(x: 0.8, y: 0.5))
+            model.endMaskBrushStroke()
+        }
+
+        model.open(photo)
+        await waitEditorIdle(model)
+        _ = try await rendersThumbnail("exposure") { model.settings.exposure = 1.2 }
+        let developed = model.result!.image
+        model.selectLocalEditMode(.localMasks)
+        var renders = [String: Int]()
+        renders["new mask"] = try await rendersThumbnail("new mask") { model.createMaskLayer(kind: .brush) }
+        renders["stroke"] = try await rendersThumbnail("stroke") { paint() }
+        renders["erasing"] = try await rendersThumbnail("erasing") { paint(erase: true) }
+        renders["two quick strokes"] = try await rendersThumbnail("two quick strokes") { paint(); paint() }
+        renders["name"] = try await rendersThumbnail("name") { model.renameMaskLayer(id: model.settings.localMaskSettings.layers[0].id, name: "sky") }
+        renders["name saved at once"] = try await rendersThumbnail("name saved at once") {
+            model.renameMaskLayer(id: model.settings.localMaskSettings.layers[0].id, name: "sea")
+            check(model.saveEdits(), "Name saves")
+        }
+        renders["dragged opacity"] = try await rendersThumbnail("dragged opacity") {
+            model.setInteracting(true)
+            for value in 1...5 { model.settings.localMaskSettings.layers[0].components[0].opacity = Double(100 - value) }
+            model.setInteracting(false)
+        }
+        for step in 1...4 { renders["undo \(step)"] = try await rendersThumbnail("undo \(step)") { model.undoAdjustment() } }
+        for step in 1...4 { renders["redo \(step)"] = try await rendersThumbnail("redo \(step)") { model.redoAdjustment() } }
+        check(model.result!.image === developed, "Idle mask edits keep the developed photo")
+        check(renders.values.allSatisfy { $0 == 0 }, "Idle mask edits rendered the thumbnail: \(renders.filter { $0.value > 0 })")
+
+        // 刚画完就换照片：旧画面不能记到新照片名下。
+        paint()
+        model.open(other)
+        for _ in 0..<400 where model.file != other || model.busy || model.importing {
+            check(model.completedEditPreview.map { $0.record.identity.path.hasSuffix("photo.png") } != false, "The old frame stays with its own photo")
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        check(model.file == other && model.completedEditPreview?.record.identity.path.hasSuffix("photo.png") == true,
+              "An unedited photo hands over nothing")
     }
 
     @MainActor static func verifyDownloadedAIModelThumbnailAndRefresh(in root: URL, sampleImage: CGImage) async throws {

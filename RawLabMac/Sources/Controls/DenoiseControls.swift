@@ -562,36 +562,3 @@ struct MacAIModelLicenseSheet: View {
         """
     }
 }
-
-extension AIModelPackageError {
-    var macLocalizedMessage: String {
-        switch self {
-        case .networkUnavailable:
-            return L10n.text("无法连接网络，请检查网络后重试。")
-        case .networkTimeout:
-            return L10n.text("下载超时，请检查网络后重试。")
-        case .httpNotFound:
-            return L10n.text("服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。")
-        case .httpStatus(let code):
-            return L10n.format("下载失败（HTTP %@），请稍后重试。", String(code))
-        case .insufficientDiskSpace(let requiredBytes, _):
-            return L10n.format("磁盘可用空间不足，至少需要约 %@ MB。", Self.formatMegabytes(requiredBytes))
-        case .diskFull:
-            return L10n.text("磁盘可用空间不足，请清理空间后重试。")
-        case .archiveSizeMismatch:
-            return L10n.text("下载的模型文件大小与校验信息不符，已清除临时文件，请重试。")
-        case .archiveDigestMismatch:
-            return L10n.text("下载的模型文件校验失败，已清除临时文件，请重试。")
-        case .memberVerificationFailed, .archiveExtractionFailed:
-            return L10n.text("模型压缩包校验失败，已清除临时文件，请重试。")
-        case .insecureURL:
-            return L10n.text("模型下载地址不安全，已阻止下载。")
-        case .cancelled:
-            return L10n.text("已取消下载 AI 降噪模型。")
-        case .removeFailed:
-            return L10n.text("无法删除已下载的模型文件，请重试。")
-        case .invalidCatalog, .networkError, .fileSystemError:
-            return L10n.text("下载或安装模型失败，请重试。")
-        }
-    }
-}

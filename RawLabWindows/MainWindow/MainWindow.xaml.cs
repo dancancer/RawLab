@@ -231,6 +231,7 @@ public partial class MainWindow : Window
         CompareButton.ContextMenuOpening += (_, _) => CancelViewingInput();
         viewport.ResolutionChanged += () => { if (!documentController.Syncing) UpdatePreviewSize(viewport.ActualPixels ? 0 : ResultCanvas.PreviewLongEdge); };
         previewResize.Tick += (_, _) => CommitPreviewSize();
+        renderIndicatorDelay.Tick += (_, _) => RenderIndicatorDelayElapsed();
 
         LoadRecentLooks();
         RefreshLookCategories();

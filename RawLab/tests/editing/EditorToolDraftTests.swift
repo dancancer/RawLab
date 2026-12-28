@@ -42,6 +42,83 @@ import SwiftUI
         try check(try store.load(identity: identity, committed: committed) == nil, "Changed committed settings invalidate recovery")
         try store.clear(identity: identity)
         try check(try store.load(identity: identity, committed: original) == nil, "Cancel removes the matching draft")
+        for lengths in [[45_000], [188_000], [188_000, 188_000, 188_000]] {
+            var masked = RawSettings.default
+            masked.localMaskSettings = LocalMaskStackSettings(layers: try lengths.enumerated().map { index, length in
+                let raster = LocalMaskRaster(width: 1536, height: 1024, data: String(repeating: "\(index)Ab+", count: length / 4),
+                                             source: "apple-vision/subject/1", feather: 12.5,
+                                             rect: try checkPresent(LocalMaskRasterRect(edges: [0.1, 0.2, 0.7, 1]), "Mask rect is valid"))
+                return LocalMaskLayer(id: "l\(index)", name: "Subject", components: [
+                    LocalMaskComponent(id: "c\(index)", op: .add, payload: .raster(try checkPresent(raster, "Raster mask \(index) is valid")))
+                ])
+            })
+            var maskDraft = EditorToolDraft.localMasks(original: masked)
+            for edit in 1...100 {
+                var next = maskDraft.value
+                next.localMaskSettings.layers[0].adjustments.exposureEv = Double(edit) * 0.02
+                maskDraft.update(next)
+            }
+            for _ in 0..<40 { maskDraft.undo() }
+            try store.save(identity: identity, draft: maskDraft)
+            try check(try store.load(identity: identity, committed: masked) == maskDraft,
+                "\(lengths.count) image masks of \(lengths[0]) characters survive 100 undo and redo steps")
+            try check(try store.load(identity: PhotoIdentity(contentIdentifier: "different"), committed: .default) == nil,
+                "A long image mask draft does not block another photo")
+            try store.clear(identity: identity)
+            try check(try store.load(identity: identity, committed: masked) == nil, "A long image mask draft can be cleared")
+        }
+        var painted = RawSettings.default
+        painted.localMaskSettings = LocalMaskStackSettings(layers: [LocalMaskLayer(id: "l", name: "Brush", components: [
+            LocalMaskComponent(id: "c", payload: .brush(LocalMaskBrush(strokes: [])))
+        ])])
+        var paintDraft = EditorToolDraft.localMasks(original: painted)
+        for stroke in 0..<90 {
+            var next = paintDraft.value
+            var brush = next.localMaskSettings.layers[0].components[0].brush
+            brush.strokes.append(LocalMaskBrushStroke(points: (0..<100).map {
+                LocalMaskPoint(x: Double($0) / 101.7, y: Double(stroke) / 91.3)
+            }))
+            next.localMaskSettings.layers[0].components[0].brush = brush
+            paintDraft.update(next)
+        }
+        try store.save(identity: identity, draft: paintDraft)
+        var recovered = try checkPresent(try store.load(identity: identity, committed: painted), "90 long strokes are recovered")
+        try check(recovered.value == paintDraft.value && recovered.canUndo, "Every stroke is kept, with the latest undo steps")
+        let size = try Data(contentsOf: directory.appendingPathComponent("active.json")).count
+        try check(size > 3 * 1024 * 1024, "Trimming keeps as much history as fits")
+        recovered.undo()
+        paintDraft.undo()
+        try check(recovered.value == paintDraft.value, "The kept undo steps are the most recent ones")
+        for _ in 0..<20 { paintDraft.undo() }
+        try store.save(identity: identity, draft: paintDraft)
+        recovered = try checkPresent(try store.load(identity: identity, committed: painted), "A long draft with redo steps is recovered")
+        recovered.redo()
+        paintDraft.redo()
+        try check(recovered.value == paintDraft.value && recovered.canUndo, "The nearest redo step is kept too")
+        try store.clear(identity: identity)
+
+        // 笔画点数用满、每笔又很短时，改动前后两份设置就有好几 MB。
+        var crowded = RawSettings.default
+        crowded.localMaskSettings = LocalMaskStackSettings(layers: (0..<LocalMaskLimits.maxLayers).map { layer in
+            LocalMaskLayer(id: "l\(layer)", name: "Brush", components: (0..<LocalMaskLimits.maxComponentsPerLayer).map { component in
+                LocalMaskComponent(id: "c\(component)", payload: .brush(LocalMaskBrush(strokes: (0..<42).map { stroke in
+                    LocalMaskBrushStroke(points: (0..<3).map {
+                        LocalMaskPoint(x: Double(stroke * 3 + $0) / 131.7, y: Double(layer * 16 + component) / 263.3)
+                    })
+                })))
+            })
+        })
+        try check(crowded.localMaskSettings.isValid, "A photo full of short strokes is valid")
+        var crowdedDraft = EditorToolDraft.localMasks(original: crowded)
+        var renamed = crowded
+        renamed.localMaskSettings.layers[0].name = "Sky"
+        crowdedDraft.update(renamed)
+        try store.save(identity: identity, draft: crowdedDraft)
+        try check(try Data(contentsOf: directory.appendingPathComponent("active.json")).count > 4 * 1024 * 1024, "This draft is larger than the room for undo steps")
+        try check(try store.load(identity: identity, committed: crowded)?.value == renamed, "A photo full of short strokes is recovered")
+        try store.clear(identity: identity)
+        try check(try store.load(identity: identity, committed: crowded) == nil, "A very large draft can be cleared")
+
         let staleLens = EditorToolSourceState(collapsedEditorTool: .lens)
         try check(staleLens.afterSourceChange.collapsedEditorTool == nil,
             "A new photo never inherits the collapsed editor tool of the old one")

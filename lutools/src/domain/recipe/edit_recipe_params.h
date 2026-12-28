@@ -293,6 +293,10 @@ struct CanonicalEditState {
     bool validateHdr(std::string* error = nullptr) const;
 };
 
+// 笔画点和图像蒙版各自用满时约 3 MB，serializeEditRecipe 带缩进写出时超过 5 MB；笔数越多越长，上万笔才会超过。
+// 这个上限更小的话，允许保存的照片会打不开。
+inline constexpr size_t kMaxEditRecipeBytes = 8u * 1024u * 1024u;
+
 enum class RecipeParseMode : uint32_t {
     FileRecipe = 0,
     SessionState = 1

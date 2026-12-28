@@ -116,6 +116,16 @@ const char* sony2fuji_session_get_gpu_error(const sony2fuji_session* handle) {
     } catch (...) { return ""; }
 }
 
+const char* sony2fuji_session_get_processing_error(const sony2fuji_session* handle) {
+    thread_local std::string snapshot;
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease)) return "";
+    try {
+        snapshot = lease.constRaw()->pipeline.processingError();
+        return snapshot.c_str();
+    } catch (...) { return ""; }
+}
+
 uint64_t sony2fuji_session_get_raw_decode_count(const sony2fuji_session* handle) {
     SessionLease lease;
     if (!SessionLease::acquire(handle, lease)) return 0;
@@ -489,6 +499,9 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
     }
     if (caps.glesSupported) {
         out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER);
+    }
+    if (caps.linuxDmabufSupported) {
+        out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_LINUX_DMABUF);
     }
     return SONY2FUJI_STATUS_OK;
 }

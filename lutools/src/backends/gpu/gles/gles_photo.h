@@ -61,5 +61,6 @@ private:
 };
 
 bool glesSupportsHardwareBufferSurface() noexcept;
+bool glesSupportsLinuxDmabufSurface() noexcept;
 
 }

@@ -37,7 +37,7 @@ struct AdjustmentCommands: Commands {
         let canPaste = model.adjustmentClipboard != nil && !model.exporting
         CommandGroup(replacing: .undoRedo) {
             Button(L10n.text("撤销")) { perform(undo: true) }.keyboardShortcut("z")
-                .disabled(textUndo.textEditor == nil ? (!active || !model.canUndoAdjustment) : textUndo.textEditor?.undoManager?.canUndo != true)
+                .disabled(textUndo.textEditor == nil ? (!active || !model.canUndoStep) : textUndo.textEditor?.undoManager?.canUndo != true)
             Button(L10n.text("重做")) { perform(undo: false) }.keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(textUndo.textEditor == nil ? (!active || !model.canRedoAdjustment) : textUndo.textEditor?.undoManager?.canRedo != true)
         }
@@ -82,8 +82,8 @@ struct AdjustmentCommands: Commands {
         if let text = keyWindow?.firstResponder as? NSTextView {
             if undo { text.undoManager?.undo() } else { text.undoManager?.redo() }
         } else {
-            commands.performIfActive(undo ? model.canUndoAdjustment : model.canRedoAdjustment, keyWindow: keyWindow) {
-                if undo { model.undoAdjustment() } else { model.redoAdjustment() }
+            commands.performIfActive(undo ? model.canUndoStep : model.canRedoAdjustment, keyWindow: keyWindow) {
+                if undo { model.undoStep() } else { model.redoAdjustment() }
             }
         }
     }

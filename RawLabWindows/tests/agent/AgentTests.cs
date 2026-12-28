@@ -569,7 +569,8 @@ public sealed class AgentTests
     }
 
     [Fact]
-    [Trait("Category", "Model")]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
     public async Task DarkroomReplayFixture_AllFiveCasesMatchContractAndGuardrails()
     {
         var repoRoot = FindRepoRoot();
@@ -642,7 +643,7 @@ public sealed class AgentTests
 
                     var curUi = AgentV25ParameterMapper.SnapshotUIState(env.CurrentSettings, env.CurrentFilmId);
                     var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-                        changes, mode, curUi, isHdrEditing: false, allowLocalMasks: true);
+                        changes, mode, curUi, isHdrEditing: false);
                     clampedOrScrubbed.AddRange(report.ClampedFields);
                     clampedOrScrubbed.AddRange(report.ScrubbedFields);
 
@@ -795,7 +796,8 @@ public sealed class AgentTests
     }
 
     [Fact]
-    [Trait("Category", "Model")]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
     public void V25AdvancedMapperRoundTripsAndScrubsInvalidEnums()
     {
         var settings = new Adjustments();
@@ -1036,14 +1038,15 @@ public sealed class AgentTests
         Assert.Equal(0.0, settings.Geometry.CropX, 4);
         Assert.Equal(1.0, settings.Geometry.CropWidth, 4);
 
-        // Mode replace resets geometry cleanly.
+        // Mode replace without geometry fields preserves user geometry (crop/straighten/flip/turns).
+        var geoBeforeReplace = settings.Geometry;
         AgentV25ParameterMapper.ApplyChanges(
             new Dictionary<string, object?> { ["light.exposure"] = 0.25 },
             settings,
             ref filmId,
             mode: "replace",
             units: "ui");
-        Assert.True(settings.Geometry.IsIdentity);
+        Assert.Equal(geoBeforeReplace, settings.Geometry);
 
         // Protocol units round-trip.
         AgentV25ParameterMapper.ApplyChanges(
@@ -1137,6 +1140,225 @@ public sealed class AgentTests
             CommittedCount++;
             return Task.FromResult(true);
         }
+    }
+
+    private sealed class FilmCatalogReplayEnvironment : IDarkroomEnvironmentAdapter
+    {
+        private readonly IReadOnlyList<FilmEntry> films;
+        private readonly AgentScopesMetrics scopes = new(
+            100, 100, 0.45, 0.1, 0.45, 0.9, 0.8, 0, 0, 0, 0, 20, 40, 1, 1, "balanced",
+            [10, 20, 40, 20, 10], new AgentSkinAnchorMetrics(false, 0, 0, true), [], 5, 20, 50, 20, 5);
+        public List<string?> RenderedFilmIds { get; } = [];
+        public List<string?> RenderedRecipes { get; } = [];
+
+        private readonly Adjustments start;
+
+        public FilmCatalogReplayEnvironment(IReadOnlyList<FilmEntry> films, Adjustments? start = null) => (this.films, this.start) = (films, start ?? new());
+        public Adjustments CaptureCurrentSettings() => start.Capture().Restore();
+        public string? CaptureCurrentFilmId() => null;
+        IReadOnlyList<FilmEntry>? IDarkroomEnvironmentAdapter.CaptureAvailableFilms() => films;
+
+        public Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
+            Adjustments candidateSettings,
+            string? candidateFilmId,
+            IReadOnlyList<AgentRegionAnchor> anchors,
+            CancellationToken cancellationToken)
+        {
+            RenderedFilmIds.Add(candidateFilmId);
+            RenderedRecipes.Add(candidateSettings.MasterRecipeID);
+            return Task.FromResult((new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, scopes));
+        }
+
+        public Task<bool> CommitSettingsAsync(
+            Adjustments targetSettings,
+            string? targetFilmId,
+            IReadOnlyDictionary<string, object?> netDiffChanges,
+            string summaryLabel,
+            CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public async Task DarkroomAgentOrchestrator_ResolvesCatalogFilmPathsAndMasterRecipesAndIgnoresUnknownLooksDuringLoop()
+    {
+        var dir = CreateTempDir("rawlab-agent-film-catalog");
+        try
+        {
+            var cubePath = Path.Combine(dir, "classic-film.cube");
+            File.WriteAllText(cubePath, "TITLE \"Classic\"\n");
+            var env = new FilmCatalogReplayEnvironment([new FilmEntry("Classic Film", cubePath, null)]);
+            var vlm = new MockScriptedVlmClient([
+                new AgentVlmPlannerResponse(
+                    "Apply catalog film by name",
+                    new Dictionary<string, object?> { ["looks.reference"] = "Classic Film" },
+                    Mode: "diff",
+                    Done: false),
+                new AgentVlmPlannerResponse(
+                    "Attempt unknown look name",
+                    new Dictionary<string, object?> { ["looks.reference"] = "nonexistent_hallucinated_look" },
+                    Mode: "diff",
+                    Done: true)
+            ]);
+            var orchestrator = new DarkroomAgentOrchestrator(vlm, env);
+            var cfg = new AgentVlmProviderConfig
+            {
+                ProviderKind = AgentVlmProviderKind.OfflineLocal,
+                EndpointUrl = "http://127.0.0.1:11434/v1/chat/completions",
+                ModelName = "catalog-mock",
+                OfflineOnly = true
+            };
+
+            var result = await orchestrator.RunAsync("Film look", cfg, apiKey: null, zeroWritePreview: true);
+            Assert.True(result.Succeeded);
+            Assert.Equal(3, env.RenderedFilmIds.Count);
+            Assert.Null(env.RenderedFilmIds[0]);
+            Assert.Equal(cubePath, env.RenderedFilmIds[1]);
+            Assert.Equal(cubePath, env.RenderedFilmIds[2]);
+            Assert.Equal(cubePath, result.FinalFilmId);
+            Assert.Contains("looks.reference", result.Steps[0].AppliedChanges.Keys);
+            Assert.DoesNotContain("looks.reference", result.Steps[1].AppliedChanges.Keys);
+            Assert.Contains("looks.reference", result.Steps[1].ClampedOrScrubbedFields);
+            Assert.Equal(["looks.reference"], result.AllClampedOrScrubbedFields);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("""{"kind":"builtin","id":"Teal_Test.cube"}""")]
+    [InlineData("""{"id":"Teal"}""")]
+    [InlineData("\"Teal\"")]
+    public void LooksNamedLikeTheCatalogAreFoundInARealReply(string look)
+    {
+        var reply = HttpAgentVlmClient.ParsePlannerJson("{\"reasoning\":\"r\",\"mode\":\"diff\",\"done\":true,\"changes\":{\"looks.reference\":" + look + "}}");
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(reply.Changes, new Adjustments(), ref film,
+            films: [new FilmEntry("None", null, null), new FilmEntry("Teal", @"C:\x\LUTs\Teal_Test.cube", null)]);
+        Assert.Equal(@"C:\x\LUTs\Teal_Test.cube", film);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public async Task RecipeProposalShowsWhatTheAssistantChecked()
+    {
+        foreach (var recipe in MasterRecipe.All)
+        foreach (var before in MasterRecipe.All.Except([recipe]).Prepend<MasterRecipe?>(null))
+        {
+            var start = new Adjustments();
+            if (before != null) start.ApplyMasterRecipe(before); // 照片上已有别的配方
+            var env = new FilmCatalogReplayEnvironment([], start);
+            var vlm = new MockScriptedVlmClient([
+                new AgentVlmPlannerResponse("Recipe", new Dictionary<string, object?> { ["looks.reference"] = recipe.Id }, Mode: "diff", Done: false),
+                new AgentVlmPlannerResponse("Brighter", new Dictionary<string, object?> { ["light.exposure"] = 0.3 }, Mode: "diff", Done: true)
+            ]);
+            var cfg = new AgentVlmProviderConfig { ProviderKind = AgentVlmProviderKind.OfflineLocal, EndpointUrl = "http://127.0.0.1:11434/v1/chat/completions", ModelName = "m", OfflineOnly = true };
+            var result = await new DarkroomAgentOrchestrator(vlm, env).RunAsync("Recipe", cfg, apiKey: null, zeroWritePreview: true);
+            var shown = DarkroomAgentOrchestrator.ResolveProposal(result, start, null, []);
+            var (want, got) = (AgentV25ParameterMapper.SnapshotUIState(result.FinalSettings, null), AgentV25ParameterMapper.SnapshotUIState(shown.PreviewSettings, shown.PreviewFilmId));
+            string Text(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
+            Assert.Empty(want.Where(kv => Text(kv.Value) != Text(got[kv.Key])).Select(kv => $"{before?.Id} -> {recipe.Id} {kv.Key}: {Text(kv.Value)} -> {Text(got[kv.Key])}"));
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void RecipeSentBackKeepsTheUsersExposure()
+    {
+        var settings = new Adjustments();
+        settings.ApplyMasterRecipe(MasterRecipe.All[0]);
+        settings.Set(Parameter.Exposure, 1.1);
+        string? film = null;
+        var state = AgentV25ParameterMapper.SnapshotUIState(settings, film).Where(kv => kv.Key is "light.exposure" or "looks.reference").ToDictionary(kv => kv.Key, kv => kv.Value);
+        AgentV25ParameterMapper.ApplyChanges(state, settings, ref film, films: [], mode: "absolute");
+        Assert.Equal(1.1, settings[Parameter.Exposure], 6);
+        Assert.Equal(MasterRecipe.All[0].Id, settings.MasterRecipeID);
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("diff")]
+    [InlineData("absolute")]
+    [InlineData("replace")]
+    public void SliderSentWithARecipeCountsInAnyOrder(string mode)
+    {
+        var recipe = MasterRecipe.All[0];
+        foreach (var keys in new string[][] { ["light.exposure", "looks.reference"], ["looks.reference", "light.exposure"] })
+        {
+            var settings = new Adjustments();
+            string? film = null;
+            AgentV25ParameterMapper.ApplyChanges(keys.ToDictionary(k => k, k => k == "light.exposure" ? (object?)0.5 : recipe.Id), settings, ref film, films: [], mode: mode);
+            Assert.Equal(mode == "diff" ? recipe.ExposureDelta + 0.5 : 0.5, settings[Parameter.Exposure], 6);
+            Assert.Equal(recipe.Id, settings.MasterRecipeID);
+        }
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("diff")]
+    [InlineData("absolute")]
+    [InlineData("replace")]
+    public void LookWhoseFileIsMissingIsKeptWhenSentBack(string mode)
+    {
+        const string look = @"Z:\gone\my look.cube";
+        var settings = new Adjustments();
+        string? film = look;
+        var leftOut = new List<string>();
+        var sentBack = System.Text.Json.JsonSerializer.SerializeToElement(AgentV25ParameterMapper.SnapshotUIState(settings, film)["looks.reference"]);
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["looks.reference"] = sentBack }, settings, ref film, films: [], mode: mode, leftOut: leftOut);
+        Assert.Equal(look, film);
+        Assert.Empty(leftOut);
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("""{"kind":"builtin","name":"Velvia"}""", false)]
+    [InlineData("""{"kind":"builtin","id":5}""", false)]
+    [InlineData("5", false)]
+    [InlineData("null", true)]
+    [InlineData("\"\"", true)]
+    [InlineData("""{"kind":"neutral"}""", true)]
+    [InlineData("""{"kind":"neutral","id":null}""", true)]
+    [InlineData("""{"id":null}""", true)]
+    public void OnlyAClearRequestRemovesTheLook(string look, bool cleared)
+    {
+        const string held = @"C:\x\LUTs\Teal_Test.cube";
+        string[] looks = ["looks.reference"];
+        string? film = held;
+        var leftOut = new List<string>();
+        var changes = new Dictionary<string, object?> { ["looks.reference"] = System.Text.Json.JsonDocument.Parse(look).RootElement };
+        var applied = AgentV25ParameterMapper.ApplyChanges(changes, new Adjustments(), ref film, films: [], leftOut: leftOut);
+        Assert.Equal(cleared ? null : held, film);
+        Assert.Equal(cleared ? looks : [], applied);
+        Assert.Equal(cleared ? [] : looks, leftOut);
+    }
+
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("true", false)]
+    [InlineData("""["Teal"]""", false)]
+    [InlineData("\"Teal\"", true)]
+    [InlineData("""{"kind":"recipe","id":"hamada_daylight_v2"}""", true)]
+    [InlineData("null", true)]
+    public void LookThatCannotBeUsedHereIsLeftOut(string look, bool hdr)
+    {
+        const string held = @"C:\x\LUTs\Other.cube";
+        var settings = new Adjustments();
+        if (hdr) settings.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+        string? film = held;
+        IReadOnlyList<string> Left(string value)
+        {
+            var leftOut = new List<string>();
+            var changes = new Dictionary<string, object?> { ["looks.reference"] = System.Text.Json.JsonDocument.Parse(value).RootElement };
+            Assert.Empty(AgentV25ParameterMapper.ApplyChanges(changes, settings, ref film, films: [new FilmEntry("Teal", @"C:\x\LUTs\Teal.cube", null)], leftOut: leftOut));
+            Assert.Equal(held, film);
+            return leftOut;
+        }
+        Assert.Equal(["looks.reference"], Left(look));
+        // 原样传回读到的外观，不算没应用。
+        if (hdr) Assert.Empty(Left(System.Text.Json.JsonSerializer.Serialize(AgentV25ParameterMapper.SnapshotUIState(settings, film)["looks.reference"])));
     }
 
     private sealed class FakeRpcHandler : IAgentWindowRpcHandler

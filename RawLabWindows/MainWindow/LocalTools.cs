@@ -17,8 +17,12 @@ public partial class MainWindow
     private void InitializeLocalTools()
     {
         MaskEditor.SetOverlayChecked(showMaskOverlay);
+        MaskEditor.BindSubject(SubjectMask);
+        InitializeObjectSelect();
 
-        MaskEditor.StackChanged += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit);
+        MaskEditor.StackChanged += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit && !JoinsLocalDrag);
+        MaskEditor.SelectionChanging += () => ResultCanvas.CancelLocalDrag();
+        MaskEditor.ObjectSelectDismissRequested += CloseObjectSelect;
         MaskEditor.ShowOverlayChanged += show =>
         {
             showMaskOverlay = show;
@@ -41,7 +45,8 @@ public partial class MainWindow
             RefreshMaskEyedropperState();
         };
 
-        SpotHealEditor.SettingsChanged += (nextHeal, commit) => ApplySpotHealEdit(nextHeal, commit);
+        SpotHealEditor.SettingsChanged += (nextHeal, commit) => ApplySpotHealEdit(nextHeal, commit && !JoinsLocalDrag);
+        SpotHealEditor.SelectionChanging += () => ResultCanvas.CancelLocalDrag();
         SpotHealEditor.ResetAllRequested += () => RequestReset(new(EditorResetKind.SpotHeal));
         SpotHealEditor.SelectionChanged += _ => RefreshLocalTools();
         SpotHealEditor.ActiveToolChanged += RefreshLocalTools;
@@ -60,6 +65,9 @@ public partial class MainWindow
         ResultCanvas.MaskRangeEyedropperRejected += CancelMaskRangeEyedropper;
     }
 
+    // 拖动的预览已经在设置里，这时单独保存快捷键或面板的改动会把预览一起存下，再按 Esc 也撤不回；并入拖动，一起保存或撤回。
+    private bool JoinsLocalDrag => ResultCanvas.LocalDragActive && documentController.EditGesture != null;
+
     private LocalCanvasEditMode LocalCanvasMode =>
         documentController.File == null || documentController.Settings.IsHDREditing || canvasController.Transform.Active
             ? LocalCanvasEditMode.None
@@ -70,12 +78,16 @@ public partial class MainWindow
                 _ => LocalCanvasEditMode.None
             };
 
+    // 助手接管期间画布上不能改照片。“选取物体”看的是上面那个：接管不关掉已经打开的会话。
+    private LocalCanvasEditMode EditableLocalCanvasMode => IsAgentTakeoverLocked ? LocalCanvasEditMode.None : LocalCanvasMode;
+
     private bool CanUseMaskRangeEyedropper =>
         documentController.File != null &&
         !documentController.Closing &&
         !documentController.Exporting &&
         !documentController.Settings.IsHDREditing &&
         !canvasController.Transform.Active &&
+        !IsAgentTakeoverLocked &&
         previewController.Result != null;
 
     private void LocalMaskToolClicked(object sender, RoutedEventArgs e) =>
@@ -225,9 +237,11 @@ public partial class MainWindow
 
         documentController.Settings.LocalMasks = nextStack;
         InvalidateMaskOverlayCache();
-        RefreshControls();
+        // 先换编辑版本再刷新：RefreshControls 请求的蒙版区域只认当时的版本，照片不重新渲染时也没有第二次请求。
         MarkEdited();
-        Schedule();
+        RefreshControls();
+        if (assistantSidebarVisible) RefreshAssistantPanel();
+        if (!previewController.CoversMaskChange(PreviewHost)) Schedule();
     }
 
     private void ApplySpotHealEdit(SpotHealSettings nextHeal, bool commit)
@@ -260,6 +274,7 @@ public partial class MainWindow
         var settings = documentController.Settings;
         var hdrEditing = settings.IsHDREditing;
         var toolMode = inspectorController.ToolMode;
+        SyncSubjectMask();
 
         var locked = IsAgentTakeoverLocked;
         LocalMaskToolButton.IsEnabled = file != null && !exporting && !hdrEditing && !locked;
@@ -286,7 +301,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetItemStatus(InspectorExpansionModeButton, modeStatus);
 
         ResultCanvas.SetLocalOverlayState(
-            LocalCanvasMode,
+            EditableLocalCanvasMode,
             showMaskOverlay && !hdrEditing && toolMode == EditorToolMode.LocalMasks,
             settings.LocalMasks,
             MaskEditor.SelectedLayerIndex,
@@ -320,14 +335,14 @@ public partial class MainWindow
 
         if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.LocalMasks))
         {
-            MaskEditor.IsEnabled = file != null && !exporting;
+            MaskEditor.IsEnabled = file != null && !exporting && !IsAgentTakeoverLocked;
             MaskEditor.SetOverlayChecked(showMaskOverlay);
             MaskEditor.Refresh(settings.LocalMasks, (file, openRev, hdrEditing), hdrEditing);
         }
 
         if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.SpotHeal))
         {
-            SpotHealEditor.IsEnabled = file != null && !exporting;
+            SpotHealEditor.IsEnabled = file != null && !exporting && !IsAgentTakeoverLocked;
             SpotHealEditor.Refresh(settings.SpotHeal, (file, openRev, hdrEditing), hdrEditing);
         }
     }
@@ -401,7 +416,7 @@ public partial class MainWindow
 
         CancelMaskRangeEyedropper();
         if (documentController.Closing || documentController.File != file ||
-            documentController.Settings.IsHDREditing ||
+            documentController.Settings.IsHDREditing || IsAgentTakeoverLocked ||
             sample is not { Availability: HslTargetAvailability.Available or HslTargetAvailability.NearGray } s)
             return;
 

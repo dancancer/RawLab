@@ -7,6 +7,7 @@
 #include "backends/ai/model_package.h"
 #include "backends/ai/network_graph.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include "base/cpu_executor.h"
 #include <algorithm>
 #include <cmath>
@@ -37,6 +38,13 @@ int main(int argc, char** argv) {
         std::cout << "PASS public AI hardware probe=" << hardware << '\n';
         gpuAvailable = hardware;
         runtimeIdentityAvailable = hardware;
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(RAWLAB_TEST_AI)
+        bool hardware = true;
+        try { sony2fuji::ai::findLinuxAiAdapter(); } catch (const std::runtime_error&) { hardware = false; }
+        require((sony2fuji_ai_hardware_available() != 0) == hardware, "public Linux GPU probe does not match hardware adapter availability");
+        std::cout << "PASS public Linux AI hardware probe=" << hardware << '\n';
+        gpuAvailable = hardware;
+        runtimeIdentityAvailable = hardware;
 #elif defined(__APPLE__) && defined(RAWLAB_TEST_AI)
         gpuAvailable = sony2fuji::ai::CoreMLGraph::available();
 #endif
@@ -62,6 +70,8 @@ int main(int argc, char** argv) {
                 "CPU AI mode must be unsupported");
 #ifdef _WIN32
         config.backend = SONY2FUJI_AI_DIRECTML;
+#elif defined(__linux__) && !defined(__ANDROID__)
+        config.backend = SONY2FUJI_AI_AUTO;
 #else
         config.backend = SONY2FUJI_AI_COREML;
 #endif
@@ -262,7 +272,8 @@ int main(int argc, char** argv) {
                         anselMulti = denoiseAnsel(synth, package, noise, Backend::Auto, reportMulti);
                     }
                     require((reportMulti.backend.find("CoreML") != std::string::npos ||
-                             reportMulti.backend.find("DirectML") != std::string::npos) &&
+                             reportMulti.backend.find("DirectML") != std::string::npos ||
+                             isLinuxGpuProducerName(reportMulti.backend)) &&
                             reportMulti.fallbackReason.empty(),
                             "heterogeneous v2 GPU runtime fell back to CPU");
                     require(rawSingle.normalizedMosaic.size() == rawMulti.normalizedMosaic.size() &&
@@ -301,7 +312,8 @@ int main(int argc, char** argv) {
                                           RGBOutput::CameraCorrection, reportMulti);
                 }
                 require((reportMulti.backend.find("CoreML") != std::string::npos ||
-                         reportMulti.backend.find("DirectML") != std::string::npos) &&
+                         reportMulti.backend.find("DirectML") != std::string::npos ||
+                         isLinuxGpuProducerName(reportMulti.backend)) &&
                         reportMulti.fallbackReason.empty(),
                         "heterogeneous GPU runtime fell back to CPU");
                 require(rawSingle.normalizedMosaic.size() == rawMulti.normalizedMosaic.size() &&

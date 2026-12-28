@@ -26,7 +26,8 @@ void printUsage(const char* programName) {
     std::cout << "  " << programName << " --info <image> --json\n";
     std::cout << "  " << programName << " --recipe <JSON> --preview <PNG> [--long-edge <pixels>] --json\n";
     std::cout << "  " << programName << " --recipe <JSON> --analyze [--sample x,y[,label]] [--long-edge <pixels>] --json\n";
-    std::cout << "  " << programName << " --input <image> --analyze [--sample x,y[,label]] [--long-edge <pixels>] --json\n";
+    std::cout << "  " << programName << " --input <image> --analyze [--agent-scopes] [--sample x,y[,label]] [--long-edge <pixels>] --json\n";
+    std::cout << "  " << programName << " --auto-adjust <image> [--scene <name>] [--preview <PNG>] [--long-edge <pixels>] --json\n";
     std::cout << "  " << programName << " --recipe <JSON> --print-transfer [--json]\n";
     std::cout << "  " << programName << " --import-xmp <file.xmp> [--output-look <out.cube>] [--save-preset] [--name <name>] [--overwrite] [--json]\n";
     std::cout << "  " << programName << " --probe-input-profile <file.dcp> [--input <raw>] [--json]\n";
@@ -361,7 +362,7 @@ static int runMain(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--json" || arg == "--capabilities" || arg == "--info" || arg == "--preview" ||
-            arg == "--analyze" || arg == "--print-transfer" || arg == "--sample" ||
+            arg == "--analyze" || arg == "--auto-adjust" || arg == "--print-transfer" || arg == "--sample" ||
             arg == "--import-xmp" ||
             arg == "--probe-input-profile" || arg == "--list-dng-profiles" ||
             arg == "--save-preset" || arg == "--sync-photo-edit" ||

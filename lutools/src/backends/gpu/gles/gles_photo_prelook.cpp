@@ -110,9 +110,39 @@ void GlesPhotoContext::ensureLocalMaskPrograms() {
         glBufferData(GL_UNIFORM_BUFFER, sizeof(GlesLocalMaskUbo), nullptr, GL_DYNAMIC_DRAW);
     }
     if (!lmBuffers[0]) {
-        glGenBuffers(4, lmBuffers);
+        glGenBuffers(5, lmBuffers);
+    }
+    if (!lmBuildDescBuf) {
+        glGenBuffers(1, &lmBuildDescBuf);
     }
     checkGL();
+}
+
+bool GlesPhotoContext::ensureLmPrefixBuffer(size_t bytes) {
+    if (bytes == 0u) return true;
+    if (bytes > blockLimit) return false;
+    ensureLocalMaskPrograms();
+    if (lmCapacities[4] >= bytes) return true;
+    GLuint grown = 0;
+    glGenBuffers(1, &grown);
+    glBindBuffer(GL_COPY_WRITE_BUFFER, grown);
+    glBufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_DYNAMIC_COPY);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteBuffers(1, &grown);
+        return false;
+    }
+    if (lmCapacities[4] > 0u && lmBuffers[4] != 0u) {
+        glBindBuffer(GL_COPY_READ_BUFFER, lmBuffers[4]);
+        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0,
+                            static_cast<GLsizeiptr>(lmCapacities[4]));
+        checkGL();
+    }
+    glBindBuffer(GL_COPY_READ_BUFFER, 0);
+    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    if (lmBuffers[4]) glDeleteBuffers(1, &lmBuffers[4]);
+    lmBuffers[4] = grown;
+    lmCapacities[4] = bytes;
+    return true;
 }
 
 void GlesPhotoContext::allocateLmBuffer(int idx, size_t bytes) {
@@ -130,14 +160,20 @@ void GlesPhotoContext::allocateLmBuffer(int idx, size_t bytes) {
 }
 
 void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLuint srcBuf, GLuint dstBuf,
-                                                GLuint descBuf, GLuint auxBuf, size_t totalCount) {
+                                                GLuint descBuf, GLuint auxBuf, size_t totalCount,
+                                                GLuint prefixBuf, size_t maxChunkElems, bool flushPerChunk) {
     if (totalCount == 0u) return;
     glUseProgram(prog);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, srcBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, dstBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, descBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, auxBuf);
-    const size_t kChunk = dispatchLimit * static_cast<size_t>(kWorkgroup);
+    if (prog == lmMasksProgram || prog == lmBlurProgram) {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, prefixBuf ? prefixBuf : descBuf);
+    }
+    size_t kChunk = dispatchLimit * static_cast<size_t>(kWorkgroup);
+    if (maxChunkElems > 0u && maxChunkElems < kChunk) kChunk = maxChunkElems;
+    const bool multiChunk = (kChunk < totalCount) || flushPerChunk;
     for (size_t off = 0u; off < totalCount; off += kChunk) {
         checkProcessingCancellation();
         const size_t chunk = std::min(kChunk, totalCount - off);
@@ -147,14 +183,17 @@ void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLui
         glBindBufferBase(GL_UNIFORM_BUFFER, 0, lmUbo);
         glDispatchCompute(static_cast<GLuint>((chunk + kWorkgroup - 1u) / kWorkgroup), 1u, 1u);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+        if (multiChunk) glFlush();
     }
     checkGL();
 }
 
 void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
-                                                    uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx) {
+                                                    uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx,
+                                                    GLuint prefixBuf) {
     const size_t totalPixels = static_cast<size_t>(w) * h;
     const size_t workBytes = totalPixels * sizeof(RGB);
+    const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
     GlesLocalMaskUbo ubo{};
     ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = li;
     ubo.dispatch[2] = totalPoints;
@@ -162,7 +201,8 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
         const int dstIdx = nextPingPongSlot(curIdx);
         allocate(dstIdx, workBytes);
         ubo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::NonSpatial);
-        dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx], totalPixels);
+        dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx],
+                          totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels);
         curIdx = dstIdx;
         return;
     }
@@ -202,7 +242,8 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
     const int dstIdx = nextPingPongSlot(curIdx);
     allocate(dstIdx, workBytes);
     ubo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::SpatialBlend);
-    dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], curW, totalPixels);
+    dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], curW,
+                      totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels);
     curIdx = dstIdx;
 }
 
@@ -210,11 +251,65 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
     ensureLocalMaskPrograms();
     float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, lmRoiRect);
+    const size_t poolBudget = std::min({kDefaultGpuBrushPrefixPoolBytes, blockLimit,
+                                        std::max<size_t>(16u * 1024u * 1024u, activeResidentLimit / 2u)});
+    lmBrushPool.setBudgetBytes(poolBudget);
+    GpuBrushPrefixFramePlan brushPlan = lmBrushPool.planFrame(
+        params.localMasks, static_cast<int>(w), static_cast<int>(h), lmRoiRect, true);
+    const GpuBrushPrefixFramePlan* brushPlanPtr = &brushPlan;
+    GLuint prefixBuf = 0u;
+    const size_t needPrefixBytes = static_cast<size_t>(brushPlan.requiredPoolFloats) * sizeof(float);
+    if (needPrefixBytes > 0u) {
+        if (!ensureLmPrefixBuffer(needPrefixBytes)) {
+            lmBrushPool.clear();
+            shrinkSsbo(lmBuffers[4], lmCapacities[4]);
+            brushPlanPtr = nullptr;
+        } else {
+            prefixBuf = lmBuffers[4];
+        }
+    }
+    if (brushPlanPtr && !brushPlan.buildDispatches.empty()) {
+        const size_t buildBytes = brushPlan.buildDescWords.size() * sizeof(uint32_t);
+        if (buildBytes > blockLimit) {
+            throw GpuCapabilityLimitError("GLES brush prefix build descriptor exceeds device limit");
+        }
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, lmBuildDescBuf);
+        if (lmBuildDescCap < buildBytes) {
+            glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(buildBytes), nullptr, GL_DYNAMIC_COPY);
+            checkGL();
+            lmBuildDescCap = buildBytes;
+        }
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(buildBytes),
+                        brushPlan.buildDescWords.data());
+        checkGL();
+        glUseProgram(lmBlurProgram);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers[curIdx]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers[curIdx]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, lmBuildDescBuf);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, buffers[curIdx]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, prefixBuf);
+        for (const auto& d : brushPlan.buildDispatches) {
+            checkProcessingCancellation();
+            GlesLocalMaskUbo bp{};
+            bp.dims[0] = w; bp.dims[1] = h;
+            bp.dims[2] = d.jobIndex;
+            bp.dims[3] = 7u;
+            bp.dispatch[2] = d.pixelOffset + d.pixelCount;
+            bp.dispatch[3] = d.pixelOffset;
+            glBindBuffer(GL_UNIFORM_BUFFER, lmUbo);
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(GlesLocalMaskUbo), &bp);
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, lmUbo);
+            glDispatchCompute(static_cast<GLuint>((d.pixelCount + kWorkgroup - 1u) / kWorkgroup), 1u, 1u);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            glFlush();
+        }
+        checkGL();
+    }
     LocalMaskGpuPackResult pack;
     if (!packLocalMasksGpuDescriptor(
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
-            usesSceneGamutCompression(params.processingVersion))) {
+            usesSceneGamutCompression(params.processingVersion), brushPlanPtr)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -247,7 +342,7 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         allocateLmBuffer(3, workBytes);
     }
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx);
+        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf);
     }
 }
 

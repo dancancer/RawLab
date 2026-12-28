@@ -116,8 +116,8 @@ ParsedSnapshotCreateReq parseSnapshotCreateRequest(
     out.canonicalPayload = canonicalizeAndValidateSnapshotPayload(rawPayload, out.rendition, platform == StorePlatform::IOS);
 
     if (req.contains("schema_version") && !req.at("schema_version").is_null()) {
-        if (!isStrictIntJson(req.at("schema_version"), out.schemaVersion) || out.schemaVersion < 1 || out.schemaVersion > 27) {
-            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..27");
+        if (!isStrictIntJson(req.at("schema_version"), out.schemaVersion) || out.schemaVersion < 1 || out.schemaVersion > 28) {
+            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..28");
         }
     } else if (out.canonicalPayload.at("settings").contains("schemaVersion")) {
         out.schemaVersion = out.canonicalPayload.at("settings").at("schemaVersion").get<int64_t>();

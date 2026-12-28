@@ -111,6 +111,9 @@ final class EditorModel {
         var maskRangeEyedropperEnabled = false
         var maskRangeEyedropperSampling = false
         var maskRangeEyedropperNotice: String?
+        var subjectMaskState = SubjectMaskState.idle
+        var subjectMasksMisaligned = false
+        @ObservationIgnored var subjectMaskLensMark: SubjectMaskLensMark?
         var selectedSpotHealID: String?
         var spotHealToolMode: SpotHealMode = .heal
         var spotHealToolSourceMode: SpotHealSourceMode = .auto
@@ -121,6 +124,11 @@ final class EditorModel {
         var dismissProcessingSettingsToken: UInt64 = 0
     }
 
+    struct CompletedEditPreview: Equatable {
+        let record: MacPhotoEditRecord
+        let image: CGImage
+    }
+
     @Observable
     final class DocumentState {
         var sourceRevision = UUID()
@@ -128,7 +136,7 @@ final class EditorModel {
         var sourceIsHDR = false
         var rawHDRSource: HDRSourceInfo?
         var importing = false
-        var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)?
+        var completedEditPreview: CompletedEditPreview?
         var adjustmentHistoryRevision = 0
         var pendingEditCommitRevision: UInt64 = 0
         var adjustmentClipboard: AdjustmentTransferPayload?
@@ -161,6 +169,7 @@ final class EditorModel {
     @Observable
     final class StatusState {
         var busy = false
+        var showsRenderProgress = false
         var autoExposing = false
         var previewThumbnailAIRunning = false
         var aiState = AIDenoiseState.idle
@@ -172,6 +181,7 @@ final class EditorModel {
         var lookImportReport: String?
         var statusState = Status.none
         var saveStatusKey = ""
+        var saveStatusNotice = ""
         var adjustmentPasteNotices: [AdjustmentTransferNotice] = []
         var saveError: String?
     }
@@ -189,6 +199,7 @@ final class EditorModel {
             var erase: Bool
             var points: [LocalMaskPoint]
             var awaitingOverlayEpoch: UInt64?
+            var restoreComponentID: String?
         }
         var stroke: LiveStroke?
     }
@@ -197,6 +208,7 @@ final class EditorModel {
     let settingsState = SettingsState()
     let toolState = ToolState()
     var activeBrushPreview = ActiveBrushPreviewState()
+    var objectSelect = ObjectSelectTool()
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
@@ -264,6 +276,13 @@ final class EditorModel {
         var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
         var sourceIsProRAW: Bool = false
 
+        /// 与 `shown` 相比只动了不起作用的蒙版，画质也不更高，画面可以直接沿用。
+        func rendersSamePhoto(as shown: Self) -> Bool {
+            settings.localMaskSettings != shown.settings.localMaskSettings && settings.rendersSamePixels(as: shown.settings)
+                && file == shown.file && source == shown.source && lut == shown.lut && edge == shown.edge && (pass == shown.pass || shown.pass == .exact)
+                && draftEpoch == shown.draftEpoch && editingGeometry == shown.editingGeometry && includeClipping == shown.includeClipping
+        }
+
         var effectiveNeutralSettings: Adjustments {
             var neutral = settings.neutralSettings
             if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
@@ -282,7 +301,7 @@ final class EditorModel {
     }
 
     enum CanvasProbeKind {
-        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
+        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin, object
     }
 
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }
@@ -316,13 +335,30 @@ final class EditorModel {
     @ObservationIgnored var hslAcceptedSettings: Adjustments?
     @ObservationIgnored var hslSourceRevision: UInt64 = 1
     @ObservationIgnored var pendingOpenID = UUID()
-    @ObservationIgnored var editRevision = UUID() { didSet {
-        cancelProcessingMigration()
+    /// 照片画面的版本。只改不起作用的蒙版时不变，完整画面和清晰图块可以接着用。
+    @ObservationIgnored private(set) var photoRevision = UUID() { didSet {
         exactPreviewCache.useScope(nil)
         clearDetailTiles(evictCache: true)
+    } }
+    @ObservationIgnored private var editKeepsPhoto = false
+    @ObservationIgnored var darkroomProposalCache = DarkroomProposalResolutionCache()
+    @ObservationIgnored var renderProgressWork: DispatchWorkItem?
+    @ObservationIgnored var editRevision = UUID() { didSet {
+        cancelProcessingMigration()
+        if !editKeepsPhoto { photoRevision = UUID() }
+        let previewChanged = syncResolvedAssistantPreviewIfNeeded()
+        if previewChanged && editKeepsPhoto && !scheduler.interacting {
+            schedule(forceExact: true)
+        }
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
+    /// 设置从 `old` 改成了现在的样子。
+    func renewEditRevision(from old: Adjustments, sameLook: Bool = true) {
+        editKeepsPhoto = sameLook && settings != old && settings.rendersSamePixels(as: old)
+        editRevision = UUID()
+        editKeepsPhoto = false
+    }
     let aiModelManager: AIModelPackageManager
     let aiModelAccessTracker: AIModelAccessTracker
     @ObservationIgnored private var aiModelStateCancellable: AnyCancellable?
@@ -349,6 +385,9 @@ final class EditorModel {
     )
     var prepareAIOperation: (URL, Adjustments, AIPreparation) throws -> Void = {
         try RenderEngine().prepareAI($0, settings: $1, progress: $2)
+    }
+    @ObservationIgnored var detectSubjectOperation: (CGImage, SubjectMaskRequest) throws -> LocalMaskRaster = {
+        try SubjectMaskDetector.detect(in: $0, request: $1)
     }
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false
@@ -462,7 +501,9 @@ final class EditorModel {
     @ObservationIgnored var interactionEntry: MacPhotoEditState?
     @ObservationIgnored var interactionWasDirty = false
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
+    @ObservationIgnored var maskOverlayRequestedLayerID: String?
     @ObservationIgnored var maskOverlayLoading = false
+    @ObservationIgnored var pendingMaskOverlayRefresh = false
     @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
     @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
     @ObservationIgnored var activeMaskBrushLastInteractiveRenderTime: CFAbsoluteTime = 0

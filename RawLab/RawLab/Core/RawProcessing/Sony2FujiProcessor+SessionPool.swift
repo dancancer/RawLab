@@ -21,13 +21,23 @@ extension Sony2FujiProcessor {
         private var lastHDRCaptureSharpeningReport: CaptureSharpeningReport?
         private var hdrCaptureSharpeningReports: [HDRCaptureSharpeningReportKey: CaptureSharpeningReport] = [:]
 
-        deinit {
+        deinit { destroy() }
+
+        private func destroy() {
             let old = handleLock.withLock { () -> OpaquePointer? in
                 let s = session
                 session = nil
                 return s
             }
             if let old { sony2fuji_session_destroy(old) }
+        }
+
+        /// 连同解码好的 RAW 一起放掉，下一次渲染重新建立。
+        func release() {
+            lock.lock()
+            defer { lock.unlock() }
+            paramChannel.invalidate()
+            destroy()
         }
 
         func use<T>(reuse: Bool, create: () throws -> OpaquePointer,
@@ -59,12 +69,9 @@ extension Sony2FujiProcessor {
             do { return try body(activeSession, paramChannel) }
             catch {
                 paramChannel.invalidate()
-                let old = handleLock.withLock { () -> OpaquePointer? in
-                    let s = session
-                    session = nil
-                    return s
-                }
-                if let old { sony2fuji_session_destroy(old) }
+                // 取消不是故障，会话还能接着用。销毁它会丢掉已解码的 RAW，下一张画面又要多等几秒。
+                if error is CancellationError { throw error }
+                destroy()
                 throw error
             }
         }

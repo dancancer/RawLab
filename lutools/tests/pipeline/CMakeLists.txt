@@ -203,6 +203,31 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME raster_mask
+        SOURCES tests/pipeline/raster_mask_tests.cpp
+        INCLUDES . src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME agent_mask_edit
+        SOURCES tests/pipeline/agent_mask_edit_tests.cpp
+        DEFINES SHARED_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures"
+        INCLUDES . src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME object_mask_rules
+        SOURCES tests/pipeline/object_mask_rules_tests.cpp
+        INCLUDES . src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME spot_heal_engine
         SOURCES tests/spot_heal_engine_tests.cpp
         INCLUDES src third_party
@@ -213,6 +238,15 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME local_masks_engine
         SOURCES tests/local_masks_engine_tests.cpp
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME local_masks_brush_cache
+        SOURCES tests/pipeline/local_masks_brush_cache_tests.cpp
         DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         INCLUDES src third_party
         LIBRARIES sony2fuji_core

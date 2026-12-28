@@ -109,6 +109,8 @@ internal data class MaskOverlayRenderKey(
     val tint: Float,
     val exposure: Float,
     val exposureMode: Int,
+    /** 拖动中画的小图。 */
+    val interactive: Boolean,
 ) {
     companion object {
         fun from(
@@ -119,6 +121,7 @@ internal data class MaskOverlayRenderKey(
             edge: Int,
             layerId: String?,
             layerIndex: Int,
+            interactive: Boolean = false,
         ): MaskOverlayRenderKey {
             val active = edits.localMasks.layers.getOrNull(layerIndex)
                 ?.copy(adjustments = com.rawlab.android.settings.LocalMaskAdjustments())
@@ -141,6 +144,7 @@ internal data class MaskOverlayRenderKey(
                 tint = edits.tint,
                 exposure = edits.exposure,
                 exposureMode = edits.exposureMode,
+                interactive = interactive,
             )
         }
     }

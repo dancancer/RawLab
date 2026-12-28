@@ -8,6 +8,7 @@ import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -83,9 +84,13 @@ class EditorEditStoreVisibilityTest {
                     }
                 } catch (error: Throwable) { failures.add(error) }
             }
-            repeat(300) { attempt ->
+            // 机器忙时读线程可能很晚才轮到，要重开到它真的读过为止。
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            var attempt = 0
+            while (attempt < 300 || (reads.get() == 0 && reader.isAlive && System.nanoTime() < deadline)) {
                 assertEquals("reopen attempt $attempt failed", EditSaveState.NONE, store.reopen().state)
                 assertTrue("store must stay available across reopen", store.available)
+                attempt++
             }
             stop.set(true)
             reader.join(30_000)

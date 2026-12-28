@@ -23,7 +23,7 @@
   <a href="https://raw-lab.io/blog/rawlab-0-18/"><b>0.18 Deep Dive</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
-  <a href="docs/releases/v0.18/v0.18.5.md">What's new in 0.18.5</a> ·
+  <a href="docs/releases/v0.19/v0.19.0.md">What's new in 0.19.0</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -38,20 +38,21 @@
 - **Four native clients, one bit-consistent C++17 core.** SwiftUI/AppKit (macOS), WPF (Windows), SwiftUI (iOS/iPadOS), and Jetpack Compose (Android) share Metal, Direct3D 11, and OpenGL ES 3.1 compute backends with automatic CPU fallback.
 - **RAW Processing v4, HDR & wide-gamut color science.** Develops Bayer/X-Trans RAW, Sigma Foveon X3F, Apple ProRAW, gain-map HDR, and 16-bit PNG/TIFF with Processing v4 (`rawlab/4/standard`), scene-linear DCP input profiles, Tone Curve v2, Color Grading v2, and ICC-embedded `sRGB` / `Display P3` / `Adobe RGB (1998)` / `ProPhoto RGB` export.
 - **Transparent film aesthetics + RawLab Analog.** Ships **24 clean-room bundled looks** (`GPL-3.0-only`), **14 v5 white-box master recipes** (`0–200%` strength), **RawLab Analog** (`lutools/src/analog/`, `20` stocks, `10` print papers, `22` optical diffusion presets, and `8` Negative Scan quick presets), Halation, Bloom, Negative Asymmetric Grain (`135`/`120`), and `.cube`/`.rlook`/`.dcp`/`.xmp` import ([roadmap](docs/architecture/roadmap.md) · [data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)).
-- **Local retouching, scopes, Darkroom Assistant & AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators), **Spot Heal / Clone v1** (`128` items), Waveform/Parade/Vectorscope Pro Scopes (macOS/Windows), desktop VLM Darkroom Assistant & local IPC takeover, linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
-- **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v26`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
+- **Local retouching, scopes, Darkroom Assistant & AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators) with **Select Subject** and **Select Object**, **Spot Heal / Clone v1** (`128` items), Waveform/Parade/Vectorscope Pro Scopes (macOS/Windows), desktop VLM Darkroom Assistant & local IPC takeover, linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
+- **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v28`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
 
-## What's new in 0.18
+## What's new in 0.19 and 0.18
 
 | Area | Highlights |
 | --- | --- |
+| **Select Subject, Select Object & Linux beta** | On-device selection on macOS, Windows, iOS/iPadOS, Android, and Linux; image masks that can be painted, erased, and feathered (`edit-json-v28`); and the first public Linux AppImage (beta). |
 | **RawLab Analog & Negative Scan** | Static `GPL-3.0-only` spectral film & optical diffusion engine on Metal/D3D11/GLES 3.1/CPU (`<= 2048 px` spatial canvas, `20` datasheet-anchored stocks with full-range monotonic highlight roll-off, `10` print profiles, `22` diffusion presets across `5` families, `8` film format grain scales), physical **Negative Scan** (`edit-json-v26`), and `8` quick presets across all four clients. |
 | **Darkroom Assistant & IPC Takeover** | Built-in VLM Darkroom Assistant (local Ollama/LM Studio default + opt-in BYOK cloud), `agent-ipc-v1` JSON-RPC 2.0 desktop takeover (UDS / Named Pipe), consent modal, zero-write previews, and Stop/Undo (`user_revoked`). |
 | **Pro Scopes & Export Privacy** | Single-source `lutools` Waveform, RGB Parade & Vectorscope with 4-anchor Tone Curve sync (macOS/Windows); default-stripped GPS/serial export toggles (incl. Android `0xA435`), compact Android format picker, JPEG quality (`1–100`) & size estimation. |
 | **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, full Sigma Classic/Merrill/Quattro X3F `normal-v1` extended-linear highlight headroom, and bounded native large-RAW metadata. |
 | **Core DAG & Governance** | 8-layer unidirectional `lutools` DAG, symmetric GPU backend splits, `R-GOV-1` / `R-ROT-1/2/4` ratchets, `R-PERF-1/2` gates, and Windows `8 GB` VRAM / Android GPU release gates. |
 
-Official `0.18.5` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.5](docs/releases/v0.18/v0.18.5.md), [0.18.4](docs/releases/v0.18/v0.18.4.md), [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
+Official `0.19.0` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.19.0](docs/releases/v0.19/v0.19.0.md), [0.18.5](docs/releases/v0.18/v0.18.5.md), [0.18.4](docs/releases/v0.18/v0.18.4.md), [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
 
 ## Screenshots
 
@@ -130,7 +131,7 @@ Official `0.18.5` packages are open-source (OSS) builds bundling clean-room `Sha
 - **RAW v4 & DCP Calibration**: Default `rawlab/4/standard` (AAHD+VNG demosaic, `raw_detail` sharpening, `OkLCh_LMSReg` gamut compression) and scene-linear [DCP Camera Input Profiles](lutools/docs/camera-input-profile.md) (dual-illuminant interpolation, DNG embedded profiles).
 - **Tone & Color**: Exposure (±5 EV SDR), WB Eyedropper & SDR relative WB, highlights/shadows, contrast, black/white points, vibrance, clarity, dehaze; **Tone Curve v2** (RGB/channel, PCHIP, Luminosity, 4-band parametric, free endpoints, canvas drag); **Camera Calibration**, **Point Color** (8 swatches), **Selective Color** (9 CMYK bands), **Classic 8-Channel B&W Mixer**, HSL + photo sampling, and **Color Grading v2**.
 - **Detail & Film Optics**: Texture, Luminance USM v2 (edge masking), purple/green Defringe, vignette, Halation, Bloom, and Negative Asymmetric Grain (`135`/`120`).
-- **Local Retouching (SDR)**: **Mask Stack v1** (`16 × 16` layers/components, gradients, 120 fps edge-aware brush, luma/color range, low-sat protect, boolean ops, 16 operators) and **Spot Heal / Clone v1** (`128` items, Auto texture search, manual anchor).
+- **Local Retouching (SDR)**: **Mask Stack v1** (`16 × 16` layers/components, gradients, 120 fps edge-aware brush, luma/color range, low-sat protect, boolean ops, 16 operators), **Select Subject** and **Select Object** (box or clicks; on-device and hardware-accelerated, brush-editable image masks), and **Spot Heal / Clone v1** (`128` items, Auto texture search, manual anchor).
 - **Noise Reduction**: Linear-light wavelet NR (all clients) plus on-demand **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet, `~124 MB` Apple Silicon Core ML / `~249 MB` Windows DirectML, no CPU neural fallback, excluded on Intel macOS; [noncommercial model licenses](docs/reference/licensing.md)).
 - **Geometry, Lens & X3F**: Distortion/TCA/vignetting lens correction, crop/rotate/straighten/flip/perspective, and normal Sigma X3F development with extended-linear highlight headroom across Classic (`DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`), Merrill (including `SD1`), and Quattro ([scope](lutools/docs/x3f-rendering.md)).
 
@@ -174,7 +175,7 @@ Official `0.18.5` packages are open-source (OSS) builds bundling clean-room `Sha
 <summary><b>For developers</b></summary>
 
 - Shared C++17 core (Metal, D3D11, GLES 3.1, CPU fallback), frozen C ABI (`RFB1` TLV), and SQLite 3.54.1 WAL (`edits.db` / `presets.db`).
-- `sony2fuji` CLI (`--analyze`, `--sample`, `--print-transfer`, `gui_store`), Edit JSON up to **schema `v26`** ([edit-json.md](lutools/docs/edit-json.md)), desktop hot-reload (`rawlab-transfer-v1.json`), and [`rawlab_mcp`](tools/mcp/README.md) (`10` default read/render tools, `8` `--enable-gui-sync` tools, `8` `--enable-takeover` tools).
+- `sony2fuji` CLI (`--analyze`, `--sample`, `--print-transfer`, `gui_store`), Edit JSON up to **schema `v28`** ([edit-json.md](lutools/docs/edit-json.md)), desktop hot-reload (`rawlab-transfer-v1.json`), and [`rawlab_mcp`](tools/mcp/README.md) (`10` default read/render tools, `8` `--enable-gui-sync` tools, `8` `--enable-takeover` tools).
 - Contracts: [color contract](lutools/docs/color-contract.md) and [DCP input calibration](lutools/docs/camera-input-profile.md).
 
 </details>
@@ -187,6 +188,7 @@ Official `0.18.5` packages are open-source (OSS) builds bundling clean-room `Sha
 | Windows | Windows 10/11, x64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) · Setup auto-update |
 | Android | Android 8.0+, ARM64 or x86_64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) (APK) |
 | iPhone / iPad | iOS 18+ | [Releases](https://github.com/dancancer/RawLab/releases/latest) (unsigned IPA, [sign it yourself](docs/guides/ios-installation.md)) |
+| Linux beta | x86_64, glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 43 or later) | [Releases](https://github.com/dancancer/RawLab/releases/latest) (AppImage) · [what is untested](docs/guides/installation.md#linux-beta) |
 
 Mac builds use a self-signed certificate without notarization; first launch may require **System Settings → Privacy & Security → Open Anyway**. See [installation guide](docs/guides/installation.md) and [AI denoise model manual & mirror installation](docs/guides/ai-model-installation.md) ([简体中文](docs/guides/ai-model-installation.zh-CN.md)).
 
@@ -198,15 +200,16 @@ bash RawLabMac/build.sh                    # macOS
 (cd RawLabAndroid && ./gradlew :app:assembleDebug)  # Android
 bash lutools/build.sh ios                  # iOS core framework, then open RawLab/RawLab.xcodeproj
 ./RawLabWindows/build.ps1 -Test            # Windows (PowerShell)
+bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux (beta)
 ```
 
-Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.md) · [Android](RawLabAndroid/README.md) · [iOS](lutools/platform/ios/README.md) · [core & CLI](lutools/README.md).
+Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.md) · [Android](RawLabAndroid/README.md) · [iOS](lutools/platform/ios/README.md) · [Linux](RawLabLinux/README.md) (in Chinese) · [core & CLI](lutools/README.md). The Linux beta is first published with 0.19.0; earlier releases have no Linux download.
 
 ## Documentation
 
-- [User manual (v0.18.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md)) · [RawLab 0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
+- [User manual (v0.19.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md)) · [RawLab 0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Documentation index](docs/README.md) · [Website maintenance guide](docs/process/website-release-guide.md)
-- [Release notes (v0.18.5)](docs/releases/v0.18/v0.18.5.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
+- [Release notes (v0.19.0)](docs/releases/v0.19/v0.19.0.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) · [Film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
 
 ## Contributing
@@ -215,7 +218,7 @@ Branch from `development` and open PRs against `development` (Gitflow). Read [re
 
 ## Privacy
 
-All editing runs locally on-device. Anonymous usage statistics are opt-out and exclude photos, previews, filenames, paths, and EXIF ([RUM contract](docs/reference/rum-analytics.md)). Optional diagnostic logging is off by default, bounded to 30 minutes, redacts local paths and media filenames, and stays offline unless exported ([diagnostic logging contract](docs/reference/diagnostic-logging.md)).
+All editing runs locally on-device. Anonymous usage statistics are opt-out and exclude photos, previews, filenames, paths, and EXIF ([RUM contract](docs/reference/rum-analytics.md)). Optional diagnostic logging is off by default, bounded to 30 minutes, redacts local paths and media filenames, and stays offline unless exported ([diagnostic logging contract](docs/reference/diagnostic-logging.md)). Clients with automatic update checks ask GitHub for the latest release about once a day; this is on by default and can be turned off. GitHub sees your IP address, but no photos, edits, filenames, or paths are sent.
 
 ## License
 

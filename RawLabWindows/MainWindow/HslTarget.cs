@@ -55,7 +55,7 @@ public partial class MainWindow
             inspectorController.IsToolExpanded(EditorAdjustmentTool.ToneCurve) &&
             !inspectorController.IsModalMode &&
             !canvasController.Transform.Active;
-        ResultCanvas.HslTargetEnabled = hslActive || curveActive;
+        ResultCanvas.HslTargetEnabled = (hslActive || curveActive) && !IsAgentTakeoverLocked;
         HslTargetBanner.Visibility = ResultCanvas.HslTargetEnabled && AdjustmentPanel.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         HslTargetBannerCaption.Text = Loc.Text(curveActive ? "拖动照片调整曲线；退出目标模式后可平移。" : "拖动照片调整颜色；退出目标模式后可平移。");
         if (curveActive)

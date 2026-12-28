@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <locale>
 #include <stdexcept>
 
 using namespace sony2fuji::ai;
@@ -61,6 +62,17 @@ int main(int argc, char** argv) {
             { std::ofstream out(sample, std::ios::binary); out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()); }
             require(sha256File(sample.u8string()) == digest, "SHA-256 block boundary");
             require(sha256Bytes(bytes.data(), bytes.size()) == digest, "SHA-256 memory block boundary");
+        }
+        {
+            // 应用可能把全局 locale 设成给数字分组的那种，摘要不能跟着变。
+            struct Grouped : std::numpunct<char> {
+                char do_thousands_sep() const override { return ','; }
+                std::string do_grouping() const override { return "\3"; }
+            };
+            const std::locale previous = std::locale::global(std::locale(std::locale::classic(), new Grouped));
+            const std::string digest = sha256Bytes("abc", 3);
+            std::locale::global(previous);
+            require(digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 under a grouping locale");
         }
         Json manifest = {{"format_version", 1}, {"protocol", "rawlab-dualdn-v1"},
             {"model_id", "dualdn-big-restormer-v1"}, {"source_revision", dualdnSourceRevision},

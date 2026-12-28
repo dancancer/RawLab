@@ -12,7 +12,7 @@ extension RawEditorViewModel {
             HSLTargetSample(revision: revision, availability: reason, rgb: [], weights: [], preview: true)
         }
         guard !isBusy, !previewRendering, !previewResizePending, !previewFailed, !hasAdjustmentDraft,
-              let request = acceptedPreviewRequest, request.settings == settings, hslTargetRevision == revision else {
+              let request = acceptedPreviewRequest, request.settings.rendersSamePixels(as: settings), hslTargetRevision == revision else {
             completion(unavailable(.stale)); return
         }
         let file = sourceFile, raw = sourceKind == .raw, input = draftBuffer ?? draftPreviewBuffer
@@ -58,7 +58,7 @@ extension RawEditorViewModel {
         let displayLongEdge = wbProbeDisplayLongEdge
         wbProbeDisplayLongEdge = nil
         guard !isBusy, !previewRendering, !previewResizePending, !previewFailed, !hasAdjustmentDraft,
-              let request = acceptedPreviewRequest, request.settings == settings else {
+              let request = acceptedPreviewRequest, request.settings.rendersSamePixels(as: settings) else {
             completion((SONY2FUJI_WB_PROBE_UNAVAILABLE, 6500, 0)); return
         }
         let file = sourceFile, raw = sourceKind == .raw, input = draftBuffer ?? draftPreviewBuffer

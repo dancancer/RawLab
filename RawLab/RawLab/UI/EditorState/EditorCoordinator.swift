@@ -136,7 +136,7 @@ protocol EditorToolDraftStoring {
 extension EditorToolDraftStore: EditorToolDraftStoring {}
 
 @MainActor
-protocol EditorCoordinatorBackend: AnyObject {
+protocol EditorCoordinatorBackend: EditorImageMaskSource {
     var hasImage: Bool { get }
     var isBusy: Bool { get }
     var isLoadingLUTs: Bool { get }
@@ -186,6 +186,7 @@ protocol EditorCoordinatorBackend: AnyObject {
     func cancelCollectionExportPreparation()
     func cancelQuickPreset()
     func cancelHDRExport()
+    func pauseMemoryWait(_ paused: Bool)
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool
     func consumePersistedEditorSettings(_ settings: RawSettings) -> Bool
     func returnBatchSelectionToCollection()
@@ -283,7 +284,7 @@ final class EditorCoordinator {
         var selectedMaskLayerID: String? = nil
         var selectedMaskComponentID: String? = nil
         var maskOverlayVisible = false
-        var maskOverlaySelectedLayerOnly = false
+        var maskOverlaySelectedLayerOnly = true
         var maskBrushRadius: Double = 0.03
         var maskBrushFeather: Double = 50.0
         var maskBrushFlow: Double = 100.0
@@ -292,6 +293,8 @@ final class EditorCoordinator {
         var maskBrushErase = false
         var maskRangeEyedropperActive = false
         var maskRangeSampleNotice: String? = nil
+        var subjectMaskState = SubjectMaskState.idle
+        var objectSelect = ObjectSelectTool()
         var selectedSpotHealID: String? = nil
         var spotHealMode: SpotHealMode = .heal
         var spotHealSourceMode: SpotHealSourceMode = .auto
@@ -473,7 +476,7 @@ final class EditorCoordinator {
 
     var settings: RawSettings {
         get { settingsState.settings }
-        set { settingsState.settings = newValue }
+        set { settingsState.settings = newValue; updateObjectSelectPhoto() }
     }
     var settingsRevision: UUID {
         get { settingsState.settingsRevision }
@@ -489,7 +492,7 @@ final class EditorCoordinator {
     }
     var workspaceDraftID: UUID {
         get { toolState.workspaceDraftID }
-        set { toolState.workspaceDraftID = newValue }
+        set { toolState.workspaceDraftID = newValue; cancelSubjectMask(); closeObjectSelect() }
     }
     var lookSearchExpanded: Bool {
         get { settingsState.lookSearchExpanded }
@@ -1052,8 +1055,7 @@ final class EditorCoordinator {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.clearFocusPointCache()
-                self?.clearExportSizeEstimate()
+                self?.clearFocusPointCache(); self?.clearExportSizeEstimate(); self?.handleObjectSelectMemoryWarning()
             }
         }
 #endif

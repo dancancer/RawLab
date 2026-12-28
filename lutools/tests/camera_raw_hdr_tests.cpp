@@ -291,7 +291,8 @@ static void calibratedAI(const char* input, const char* model, const std::string
     Session preparation, renderer;
     auto config = init<sony2fuji_ai_denoise_config>();
     config.enabled = 1;
-    config.backend = producer == "CoreML" ? SONY2FUJI_AI_COREML : SONY2FUJI_AI_DIRECTML;
+    config.backend = producer == "CoreML" ? SONY2FUJI_AI_COREML
+                   : (producer == "DirectML" ? SONY2FUJI_AI_DIRECTML : SONY2FUJI_AI_AUTO);
     config.model_directory = model;
     config.cache_directory = cachePath.c_str();
     require(sony2fuji_hdr_camera_ai_available() == 1, "requested HDR AI GPU is unavailable");
@@ -1165,6 +1166,8 @@ int main(int argc, char** argv) {
             aiConfig.enabled = 1;
 #ifdef _WIN32
             aiConfig.backend = SONY2FUJI_AI_DIRECTML;
+#elif defined(__linux__) && !defined(__ANDROID__)
+            aiConfig.backend = SONY2FUJI_AI_AUTO;
 #else
             aiConfig.backend = SONY2FUJI_AI_COREML;
 #endif

@@ -246,7 +246,7 @@ public partial class MainWindow
             previewController.BeforeKeyDown = true;
         if (e.Key == Key.Escape)
         {
-            if (ResultCanvas.CancelLocalDrag()) { e.Handled = true; return; }
+            if (HandleLocalEscape()) { e.Handled = true; return; }
             if (ProcessingPopup.IsOpen || HistogramPopup.IsOpen) { ProcessingPopup.IsOpen = HistogramPopup.IsOpen = false; e.Handled = true; return; }
             if (workspaceController.WorkspaceLayout.LibraryAt(WorkspaceWidth) == LibraryPresentation.Drawer && DismissWorkspaceTransient()) { e.Handled = true; return; }
             if (inspectorController.QuickPresetsVisible) { CloseQuickPresets(); e.Handled = true; return; }
@@ -324,7 +324,7 @@ public partial class MainWindow
         if (viewingKey == Key.Space && !shift)
         {
             if (previewController.Result != null && !canvasController.Transform.Active &&
-                (spaceKeyDown || CanUseSpaceForCanvas(focused, source)))
+                (spaceKeyDown || CanUseSpaceForCanvas(focused, source) || !e.IsRepeat && ObjectSelectTakesSpace))
             {
                 BeginSpacePanState();
                 e.Handled = true;
@@ -860,7 +860,7 @@ public partial class MainWindow
         documentController.Dispose();
         photoFolderRefresh.Stop();
         workspaceController.Dispose();
-        ResetAITask();
+        StopAIWork();
         previewResize.Stop();
         if (documentController.BatchWindow is { } batch)
         {
@@ -877,7 +877,7 @@ public partial class MainWindow
         workspaceController.VisibleThumbnails.Clear();
         LibraryEntry.SharedThumbnailCache.Clear();
         ClearMasterRecipePreviews();
-        if (previewController.Scheduler.Busy || documentController.Exporting || !workspaceController.AiJob.Completion.IsCompleted)
+        if (previewController.Scheduler.Busy || documentController.Exporting || !AIWorkStopped)
         {
             e.Cancel = true;
             documentController.Closing = true;
@@ -893,7 +893,7 @@ public partial class MainWindow
     {
         if (documentController.CloseFinished || documentController.AnalyticsDisposed ||
             previewController.Scheduler.Active != null || documentController.Exporting ||
-            !workspaceController.AiJob.Completion.IsCompleted) return;
+            !AIWorkStopped) return;
         documentController.AnalyticsDisposed = true;
         IsEnabled = false;
         // 离线时 SDK 关闭可能一直等网络：最多等 ShutdownLimit，之后照常退出

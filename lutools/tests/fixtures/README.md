@@ -39,6 +39,7 @@ Catalog of committed, self-contained synthetic fixtures and externalized/local f
 | [`denoise-synthetic.json`](denoise-synthetic.json), [`denoise-raw-local.json`](denoise-raw-local.json), [`denoise-dark-local.json`](denoise-dark-local.json), [`denoise-holdout-local.json`](denoise-holdout-local.json) | Wavelet / C5 EAW & synthetic noise estimation regression fixtures |
 | [`processing-wavelet-reference.json`](processing-wavelet-reference.json) | Processing-version-pinned wavelet denoise numeric references |
 | [`hdr/apple-legacy-macos26.jpg`](hdr/apple-legacy-macos26.jpg) | Apple legacy HDR JPEG gain-map fixture (see [`hdr/README.md`](hdr/README.md)) |
+| `hdr/chart-*.heic` | Computed HDR charts: ISO and Apple gain maps, PQ, HLG (see [`hdr/README.md`](hdr/README.md)) |
 | [`restormer-v1-LICENSE.txt`](restormer-v1-LICENSE.txt) | Bundled Restormer test license verified by `dualdn_package` / `ai_session_memory` tests |
 
 ---

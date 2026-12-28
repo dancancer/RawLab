@@ -32,6 +32,9 @@ PhotoGpuSurfaceCaps queryPhotoGpuSurfaceCaps() noexcept {
     if (glesSupportsHardwareBufferSurface()) {
         result.glesSupported = true;
     }
+    if (glesSupportsLinuxDmabufSurface()) {
+        result.linuxDmabufSupported = true;
+    }
 #endif
     return result;
 }

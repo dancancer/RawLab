@@ -50,6 +50,26 @@ class SourceExifTest {
         } finally { dir.deleteRecursively() }
     }
 
+    // JVM 上 ExifInterface 一律读不了 HEIF，和 Android 遇到 10 位、4:2:2 HEIF 时一样拿不到任何标签。
+    @Test fun heifThatTheSystemCannotReadKeepsItsCaptureData() {
+        val chart = java.io.File("../../lutools/tests/fixtures/heif/chart-422-10bit.heic")
+        assertNull(ExifInterface(chart).getAttribute(ExifInterface.TAG_MAKE))
+        val large = java.io.File.createTempFile("rawlab-large", ".heic")
+        try {
+            java.io.RandomAccessFile(large, "rw").use { it.write(chart.readBytes()); it.setLength(20L shl 20) }
+            for (file in listOf(chart, large)) {
+                val tags = SourceExif.readTags(file, "test") { error("the container has every tag") }
+                assertFalse(tags.truncated)
+                assertEquals("RawLab", tags.getAttribute(ExifInterface.TAG_MAKE))
+                assertEquals("Chart", tags.getAttribute(ExifInterface.TAG_MODEL))
+                assertEquals("2026:01:02 03:04:05", tags.getAttribute(ExifInterface.TAG_DATETIME))
+                assertEquals(270, tags.rotationDegrees)
+            }
+            val lens = com.rawlab.android.engine.DisplayLensMetadata.read(chart)
+            assertEquals("Chart" to 8, lens.cameraModel to lens.sourceOrientation)
+        } finally { large.delete() }
+    }
+
     @Test fun oversizedReadsTakeTurnsWhileSmallOnesDoNotWait() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-source-queue").toFile()
         val seconds = TimeUnit.SECONDS

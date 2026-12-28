@@ -14,6 +14,8 @@ mkdir -p "$SHOT_DIR"
 rm -f "$SHOT" "$PHOTO_SHOT" "$LOG" "$PHOTO_LOG"
 
 export LIBGL_ALWAYS_SOFTWARE=1
+# 截图检查按 1 倍缩放定位直方图。
+unset QT_SCALE_FACTOR QT_SCREEN_SCALE_FACTORS
 export RAWLAB_DATA_DIR="$SHOT_DIR/xdg-data"
 rm -rf "$RAWLAB_DATA_DIR"
 

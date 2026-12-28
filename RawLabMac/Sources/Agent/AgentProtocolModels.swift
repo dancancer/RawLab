@@ -99,7 +99,10 @@ public enum JSONValue: Equatable, Hashable, Sendable, Codable {
 
     public var boolValue: Bool? { if case .bool(let v) = self { return v }; return nil }
     public var numberValue: Double? { if case .number(let v) = self { return v }; return nil }
-    public var intValue: Int? { if case .number(let v) = self, v.isFinite { return Int(v.rounded()) }; return nil }
+    public var intValue: Int? {
+        guard case .number(let v) = self, v.isFinite else { return nil }
+        let r = v.rounded(); return (r >= Double(Int.min) && r < Double(Int.max)) ? Int(r) : nil
+    }
     public var stringValue: String? { if case .string(let v) = self { return v }; return nil }
     public var arrayValue: [JSONValue]? { if case .array(let v) = self { return v }; return nil }
     public var objectValue: [String: JSONValue]? { if case .object(let v) = self { return v }; return nil }
@@ -135,14 +138,19 @@ public enum AgentIpcErrorCode: Int, Sendable, Equatable {
     }
 }
 
-public struct AgentRpcError: Error, Sendable, Equatable {
+public struct AgentRpcError: LocalizedError, Sendable, Equatable {
     public let code: AgentIpcErrorCode
     public let message: String
     public let data: [String: JSONValue]
+    public let uiMessage: String?
+    public var errorDescription: String? { message }
+    /// 应用内界面显示用的本地化说明；对外 JSON-RPC 协议仍保持英文 `message`。
+    public var userFacingMessage: String { uiMessage ?? message }
 
-    public init(code: AgentIpcErrorCode, message: String, data: [String: JSONValue] = [:]) {
+    public init(code: AgentIpcErrorCode, message: String, data: [String: JSONValue] = [:], uiMessage: String? = nil) {
         self.code = code
         self.message = message
+        self.uiMessage = uiMessage
         var merged = data
         if merged["reason"] == nil {
             merged["reason"] = .string(code.reason)
@@ -225,6 +233,8 @@ public struct AgentStepRecord: Identifiable, Equatable, Codable, Sendable {
     public var detail: String
     public var status: Status
     public var timestampMs: Int64
+    /// 有东西没应用时的原因；接管条用它代替标题。
+    public var notice: String?
 
     public init(
         id: UUID = UUID(),
@@ -232,7 +242,8 @@ public struct AgentStepRecord: Identifiable, Equatable, Codable, Sendable {
         title: String,
         detail: String = "",
         status: Status = .running,
-        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        notice: String? = nil
     ) {
         self.id = id
         self.stepIndex = stepIndex
@@ -240,6 +251,7 @@ public struct AgentStepRecord: Identifiable, Equatable, Codable, Sendable {
         self.detail = detail
         self.status = status
         self.timestampMs = timestampMs
+        self.notice = notice
     }
 }
 
@@ -265,15 +277,13 @@ public enum AgentV25ParameterMapper {
     /// Validates, drops readonly/unknown keys, and clamps numeric values against `AdjustmentFieldSpec.v25ParametersById` (`macosUI` bounds).
     public static func sanitizeAndClampChanges(
         _ rawChanges: [String: Any],
-        isHDREditing: Bool,
-        allowLocalMasks: Bool = true
+        isHDREditing: Bool
     ) -> [String: JSONValue] {
         sanitizeAndClampChangesWithReport(
             rawChanges,
             mode: "absolute",
             currentUIState: [:],
-            isHDREditing: isHDREditing,
-            allowLocalMasks: allowLocalMasks
+            isHDREditing: isHDREditing
         ).sanitizedChanges
     }
 
@@ -302,12 +312,13 @@ public enum AgentV25ParameterMapper {
         return current + input
     }
 
+    /// 只处理蒙版以外的字段；蒙版由 `resolveMaskEdit` 合并。
     public static func sanitizeAndClampChangesWithReport(
         _ rawChanges: [String: Any],
         mode: String = "diff",
         currentUIState: [String: JSONValue],
         isHDREditing: Bool,
-        allowLocalMasks: Bool = true, disambiguateDiffTargets: Bool = true
+        disambiguateDiffTargets: Bool = true
     ) -> ClampReport {
         var sanitized: [String: JSONValue] = [:]
         var nextState = currentUIState
@@ -316,24 +327,16 @@ public enum AgentV25ParameterMapper {
 
         for (rawFieldID, rawVal) in rawChanges {
             let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
-            if fieldID == "local.masks" {
-                guard allowLocalMasks, !isHDREditing else { continue }
-                if let clampedMask = sanitizeLocalMasksJSON(rawVal) {
-                    sanitized[fieldID] = clampedMask
-                    nextState[fieldID] = clampedMask
-                } else {
-                    clampedFields.append(fieldID)
-                }
-                continue
-            }
-
-            guard let desc = AdjustmentFieldSpec.v25ParametersById[fieldID] else {
+            guard fieldID != "local.masks", let desc = AdjustmentFieldSpec.v25ParametersById[fieldID] else {
                 continue
             }
             guard !desc.readonly else {
                 continue
             }
             if !desc.macosUI.modes.isEmpty && !desc.macosUI.modes.contains(activeMode) {
+                if fieldID == "looks.reference", JSONValue.from(foundation: rawVal) != currentUIState[fieldID] {
+                    clampedFields.append(fieldID)
+                }
                 continue
             }
 
@@ -379,28 +382,21 @@ public enum AgentV25ParameterMapper {
                 }
 
             case .integer:
-                guard let num = numericValue(rawVal), num.isFinite else {
-                    clampedFields.append(fieldID)
-                    continue
-                }
+                guard let num = numericValue(rawVal), num.isFinite else { clampedFields.append(fieldID); continue }
                 let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
                 let rawTarget = (mode == "diff") ? (cur + num) : num
-                var intVal = Int(rawTarget.rounded())
-                if !desc.protocolSpec.allowedIntValues.isEmpty && !desc.protocolSpec.allowedIntValues.contains(intVal) {
-                    continue
-                }
-                if let range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange {
-                    let lo = Int(range.lowerBound)
-                    let hi = Int(range.upperBound)
-                    if intVal < lo { intVal = lo; clampedFields.append(fieldID) }
-                    else if intVal > hi { intVal = hi; clampedFields.append(fieldID) }
-                }
+                guard rawTarget.isFinite else { clampedFields.append(fieldID); continue }
+                var roundedTarget = rawTarget.rounded()
+                // 转过一整圈就是没转，所以绕回 0…3，不当作超出范围。
+                if fieldID == "geometry.quarter_turns" { roundedTarget -= 4 * (roundedTarget / 4).rounded(.down) }
+                let range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
+                let lo = range?.lowerBound ?? Double(Int.min), hi = range?.upperBound ?? Double(Int.max).nextDown
+                let clamped = min(max(roundedTarget, lo), hi)
+                if clamped != roundedTarget { clampedFields.append(fieldID) }
+                let intVal = Int(clamped)
+                if !desc.protocolSpec.allowedIntValues.isEmpty && !desc.protocolSpec.allowedIntValues.contains(intVal) { continue }
                 nextState[fieldID] = .number(Double(intVal))
-                if mode == "diff" {
-                    sanitized[fieldID] = .number(Double(intVal) - cur)
-                } else {
-                    sanitized[fieldID] = .number(Double(intVal))
-                }
+                sanitized[fieldID] = .number(mode == "diff" ? (Double(intVal) - cur) : Double(intVal))
 
             case .boolean:
                 if let boolVal = boolValue(rawVal) {
@@ -428,19 +424,24 @@ public enum AgentV25ParameterMapper {
 
             case .object:
                 if rawVal is NSNull {
-                    if desc.protocolSpec.nullable {
-                        sanitized[fieldID] = .null
-                        nextState[fieldID] = .null
+                    if desc.protocolSpec.nullable || fieldID == "looks.reference" { sanitized[fieldID] = .null; nextState[fieldID] = .null }
+                    continue
+                }
+                if fieldID == "looks.reference" {
+                    if !(rawVal is NSNumber), let str = rawVal as? String {
+                        sanitized[fieldID] = .string(str); nextState[fieldID] = .string(str)
+                    } else if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
+                        sanitized[fieldID] = jsonVal; nextState[fieldID] = jsonVal
+                    } else if JSONValue.from(foundation: rawVal) != currentUIState[fieldID] {
+                        clampedFields.append(fieldID)
                     }
                     continue
                 }
                 if let adv = AgentV25AdvancedMapper.sanitizeAdvancedObjectField(fieldID, rawVal: rawVal) {
-                    sanitized[fieldID] = adv.value
-                    nextState[fieldID] = adv.value
+                    sanitized[fieldID] = adv.value; nextState[fieldID] = adv.value
                     if adv.clamped { clampedFields.append(fieldID) }
                 } else if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
-                    sanitized[fieldID] = jsonVal
-                    nextState[fieldID] = jsonVal
+                    sanitized[fieldID] = jsonVal; nextState[fieldID] = jsonVal
                 }
             }
         }
@@ -509,6 +510,30 @@ public enum AgentV25ParameterMapper {
         )
     }
 
+    // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、AI 降噪与处理身份。
+    private static func resetForReplaceMode(from settings: Adjustments, asShotWB: WhiteBalance?) -> Adjustments {
+        var reset = Adjustments()
+        reset.processing = settings.processing
+        reset.captureSharpening = settings.captureSharpening
+        reset.inputProfile = settings.inputProfile
+        reset.proRAWDecodeVersion = settings.proRAWDecodeVersion
+        reset.x3fMode = settings.x3fMode
+        if let hdr = settings.hdr { reset.hdr = hdr }
+        reset.localMasks = settings.localMasks
+        reset.spotHeal = settings.spotHeal
+        reset.geometry = settings.geometry
+        reset.lensCorrection = settings.lensCorrection
+        reset.aiDenoiseEnabled = settings.aiDenoiseEnabled
+        reset.aiDenoiseStrength = settings.aiDenoiseStrength
+        reset.aiDenoiseMode = settings.aiDenoiseMode
+        reset.hdrCameraAIEnabled = settings.hdrCameraAIEnabled
+        reset.opticalDiffusion = settings.opticalDiffusion
+        reset.filmEmulsion = settings.filmEmulsion
+        reset.resolveWhiteBalance(settings.asShotWhiteBalance ?? asShotWB)
+        reset.resolveRawNoiseReductionSupport(settings.supportsRawNoiseReduction)
+        return reset
+    }
+
     public static func snapshotUIState(
         from settings: Adjustments,
         filmID: String?,
@@ -571,11 +596,8 @@ public enum AgentV25ParameterMapper {
             params["looks.reference"] = .object(["kind": .string("neutral"), "id": .null])
         }
 
-        if !settings.localMaskSettings.isEmpty,
-           let maskData = try? JSONEncoder().encode(settings.localMaskSettings),
-           let maskAny = try? JSONSerialization.jsonObject(with: maskData),
-           let maskJSON = JSONValue.from(foundation: maskAny) {
-            params["local.masks"] = maskJSON
+        if !settings.localMaskSettings.isEmpty, let maskJSON = localMasksJSON(settings.localMaskSettings) {
+            params["local.masks"] = AgentV25AdvancedMapper.withoutRasterData(maskJSON)
         }
         AgentV25AdvancedMapper.mergeAdvancedSnapshot(from: settings, into: &params)
 
@@ -612,70 +634,112 @@ public enum AgentV25ParameterMapper {
     /// Returns clamped or scrubbed field IDs.
     @discardableResult
     public static func applyChanges(
-        _ rawChanges: [String: Any],
-        to settings: inout Adjustments,
-        filmID: inout String,
-        films: [Film],
-        mode: String = "diff",
-        units: String = "ui",
-        asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
+        _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
+    ) throws -> [String] {
+        var ignoredLeftOut: [String] = []
+        return try applyChanges(rawChanges, to: &settings, filmID: &filmID, films: films, mode: mode, units: units,
+                                asShotWB: asShotWB, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut)
+    }
+
+    /// 找不到这个外观时返回 false：照片保持原样，由调用方告诉代理这一项没有应用。
+    private static func applyLookReference(
+        _ val: Any, to settings: inout Adjustments, filmID: inout String, films: [Film], heldFilmID: String, heldLutID: String?
+    ) -> Bool {
+        if val is NSNull { settings.masterRecipeID = nil; settings.lutID = nil; filmID = ""; return true }
+        var rawID: String? = nil, rawKind: String? = nil
+        if !(val is NSNumber), let s = val as? String {
+            rawID = s
+        } else if let obj = val as? [String: Any] {
+            if let kVal = obj["kind"] {
+                guard let kStr = kVal as? String else { return false }
+                rawKind = kStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let idVal = obj["id"] {
+                if idVal is NSNull { rawID = "" }
+                else if !(idVal is NSNumber), let idStr = idVal as? String { rawID = idStr }
+            }
+        } else { return false }
+        let kind = rawKind?.lowercased(), isNeutral = (kind == "neutral")
+        if rawID == nil && !isNeutral { return false }
+        let refID = rawID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if isNeutral || refID.isEmpty { settings.masterRecipeID = nil; settings.lutID = nil; filmID = ""; return true }
+        if kind == nil || kind == "recipe" || kind == "master_recipe" {
+            if let recipe = MasterRecipe.recipe(for: refID) {
+                settings.masterRecipeID = recipe.id; settings.lutID = nil; filmID = ""; return true
+            }
+            if kind != nil { return false }
+        }
+        guard kind == nil || kind == "managed" || kind == "builtin" || kind == "recipe_lut" else { return false }
+        if let matched = films.first(where: { f in
+            f.name.caseInsensitiveCompare(refID) == .orderedSame || f.id.caseInsensitiveCompare(refID) == .orderedSame ||
+            (f.managedID?.caseInsensitiveCompare(refID) == .orderedSame) || f.browserID.caseInsensitiveCompare(refID) == .orderedSame ||
+            f.url.lastPathComponent.caseInsensitiveCompare(refID) == .orderedSame ||
+            f.url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(refID) == .orderedSame
+        }) {
+            settings.masterRecipeID = nil; settings.lutID = matched.id; filmID = matched.id; return true
+        }
+        if kind == "recipe_lut" || refID.hasPrefix("recipe-lut:"),
+           let indep = Film.independentRecipe(refID.hasPrefix("recipe-lut:") ? refID : "recipe-lut:\(refID)") {
+            settings.masterRecipeID = nil; settings.lutID = indep.id; filmID = indep.id; return true
+        }
+        if !heldFilmID.isEmpty && heldFilmID.caseInsensitiveCompare(refID) == .orderedSame {
+            settings.masterRecipeID = nil; settings.lutID = heldLutID ?? heldFilmID; filmID = heldFilmID; return true
+        }
+        return false
+    }
+
+    public static func isLookReferenceKnown(_ val: Any, films: [Film], heldFilmID: String) -> Bool {
+        var dummySettings = Adjustments(), dummyFilm = heldFilmID
+        return applyLookReference(val, to: &dummySettings, filmID: &dummyFilm, films: films, heldFilmID: heldFilmID, heldLutID: nil)
+    }
+
+    @discardableResult
+    public static func applyChanges(
+        _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil,
+        disambiguateDiffTargets: Bool = true, leftOut: inout [String]
     ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
         }
+        let storedMasks = settings.localMasks ?? .init()
+        let maskResolution = AgentV25AdvancedMapper.resolveMaskEdit(
+            in: rawChanges, stored: storedMasks, isHDREditing: settings.isHDREditing
+        )
+        let heldFilmID = filmID, heldLutID = settings.lutID
+        let heldLookUI = snapshotUIState(from: settings, filmID: heldFilmID, activePhotoPath: nil, windowID: "", isRaw: true)["state_ui"]?.objectValue?["looks.reference"]
 
         if mode == "replace" {
-            let preservedProcessing = settings.processing
-            let preservedCaptureSharpening = settings.captureSharpening
-            let preservedHDR = settings.hdr
-            let preservedX3f = settings.x3fMode
-            let preservedAsShot = settings.asShotWhiteBalance ?? asShotWB
-            let preservedRawNR = settings.supportsRawNoiseReduction
-            var reset = Adjustments()
-            reset.processing = preservedProcessing
-            reset.captureSharpening = preservedCaptureSharpening
-            reset.x3fMode = preservedX3f
-            if preservedHDR != nil { reset.hdr = preservedHDR }
-            reset.resolveWhiteBalance(preservedAsShot)
-            reset.resolveRawNoiseReductionSupport(preservedRawNR)
-            settings = reset
+            settings = resetForReplaceMode(from: settings, asShotWB: asShotWB)
             filmID = ""
         }
 
         let isUI = (units != "protocol")
-        let uiDeltaOrValueChanges: [String: Any]
-        if isUI {
-            uiDeltaOrValueChanges = rawChanges
-        } else {
-            uiDeltaOrValueChanges = convertProtocolToUI(rawChanges, isDelta: mode == "diff")
-        }
+        let uiDeltaOrValueChanges = isUI ? maskResolution.changes : convertProtocolToUI(maskResolution.changes, isDelta: mode == "diff")
 
-        let currentUI = snapshotUIState(
-            from: settings,
-            filmID: filmID,
-            activePhotoPath: nil,
-            windowID: "",
-            isRaw: true
+        var currentUI = snapshotUIState(
+            from: settings, filmID: filmID, activePhotoPath: nil, windowID: "", isRaw: true
         )["state_ui"]?.objectValue ?? [:]
+        if let heldLookUI { currentUI["looks.reference"] = heldLookUI }
 
         let clampReport = sanitizeAndClampChangesWithReport(
             uiDeltaOrValueChanges,
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
+            disambiguateDiffTargets: disambiguateDiffTargets
         )
+        if clampReport.clampedOrScrubbedFields.contains("looks.reference") { leftOut.append("looks.reference") }
 
         var normalizedChanges: [String: Any] = [:]
         for fieldID in clampReport.sanitizedChanges.keys {
-            if let resolved = clampReport.nextUIState[fieldID] {
-                normalizedChanges[fieldID] = resolved.foundationObject
-            }
+            if let resolved = clampReport.nextUIState[fieldID] { normalizedChanges[fieldID] = resolved.foundationObject }
         }
 
         let hslChannels = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
-
-        for (fieldID, val) in normalizedChanges {
+        for fieldID in normalizedChanges.keys.sorted(by: { ($0 == "looks.reference" ? 0 : 1, $0) < ($1 == "looks.reference" ? 0 : 1, $1) }) {
+            let val = normalizedChanges[fieldID]!
             switch fieldID {
             case "light.exposure":
                 if let v = numericValue(val) {
@@ -766,30 +830,8 @@ public enum AgentV25ParameterMapper {
             case "looks.strength":
                 if let v = numericValue(val) { settings.strength = min(max(v / 100.0, 0.0), 2.0) }
             case "looks.reference":
-                if let obj = val as? [String: Any], let kind = obj["kind"] as? String {
-                    let refID = obj["id"] as? String
-                    switch kind {
-                    case "neutral":
-                        settings.masterRecipeID = nil
-                        settings.lutID = nil
-                        filmID = ""
-                    case "recipe":
-                        if let refID, MasterRecipe.recipe(for: refID) != nil {
-                            settings.masterRecipeID = refID
-                            settings.lutID = nil
-                            filmID = ""
-                        }
-                    case "managed", "builtin", "recipe_lut":
-                        if let refID {
-                            if let matched = films.first(where: { $0.managedID == refID || "builtin:\($0.url.lastPathComponent)" == refID || $0.id == refID }) {
-                                settings.masterRecipeID = nil
-                                settings.lutID = matched.id
-                                filmID = matched.id
-                            }
-                        }
-                    default:
-                        break
-                    }
+                if !applyLookReference(val, to: &settings, filmID: &filmID, films: films, heldFilmID: heldFilmID, heldLutID: heldLutID) {
+                    leftOut.append(fieldID)
                 }
             case "effects.clarity":
                 if let v = numericValue(val) { settings.clarity = min(max(v, -100.0), 100.0) }
@@ -851,8 +893,6 @@ public enum AgentV25ParameterMapper {
                 if let v = numericValue(val) { settings.hdr?.tint = v }
             case "hdr.peak_limit_ev":
                 if let v = numericValue(val) { settings.hdr?.renditionSettings.peakLimitEV = v }
-            case "local.masks":
-                if let decoded = decodeLocalMaskStack(val) { settings.localMaskSettings = decoded }
             default:
                 if AgentV25AdvancedMapper.applyAdvancedField(fieldID, value: val, to: &settings) { break }
                 if fieldID.hasPrefix("color.hsl.") {
@@ -873,7 +913,10 @@ public enum AgentV25ParameterMapper {
             }
         }
         AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
-        return clampReport.clampedOrScrubbedFields
+        if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
+            settings.localMaskSettings = nextMasks
+        }
+        return Array(Set(clampReport.clampedOrScrubbedFields + leftOut + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
     }
 
     private static func convertProtocolToUI(_ raw: [String: Any], isDelta: Bool = false) -> [String: Any] {
@@ -897,17 +940,9 @@ public enum AgentV25ParameterMapper {
         return out
     }
 
-    public static func sanitizeLocalMasksJSON(_ rawVal: Any) -> JSONValue? {
-        guard let decoded = decodeLocalMaskStack(rawVal),
-              let data = try? JSONEncoder().encode(decoded),
-              let obj = try? JSONSerialization.jsonObject(with: data) else {
-            return nil
-        }
+    static func localMasksJSON(_ stack: LocalMaskStackSettings) -> JSONValue? {
+        guard let data = try? JSONEncoder().encode(AgentV25AdvancedMapper.withMaskIDs(stack)), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return JSONValue.from(foundation: obj)
-    }
-
-    public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal)
     }
 
     public static func numericValue(_ value: Any) -> Double? {

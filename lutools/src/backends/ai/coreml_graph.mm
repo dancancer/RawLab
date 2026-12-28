@@ -76,6 +76,7 @@ const char* kindLabel(GraphKind kind) {
         case GraphKind::AnselCoarseXTrans: return "Ansel Coarse X-Trans";
         case GraphKind::AnselFine: return "Ansel Fine";
         case GraphKind::ISP: throw std::invalid_argument("Official ISP must use ONNX CPU");
+        case GraphKind::SubjectMask: throw std::invalid_argument("The subject mask network has no Core ML model");
     }
     throw std::invalid_argument("Invalid Core ML graph kind");
 }

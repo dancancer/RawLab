@@ -3,6 +3,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 struct IDXGIAdapter;
@@ -56,6 +60,9 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
 GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t bandBytes) noexcept;
 
 GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept;
+
+// 同一张卡，本进程别的部分（如常驻的 AI 模型）一点不占时的预算。
+GpuMemoryBudget withoutOtherUsage(GpuMemoryBudget budget) noexcept;
 
 inline constexpr uint64_t kMobileGpuBudgetPercent = 50;
 inline constexpr uint64_t kMobileHostStagingPercent = 35;
@@ -166,5 +173,61 @@ public:
 private:
     std::atomic<uint64_t> liveDevice_{0}, peakDevice_{0}, liveHost_{0}, peakHost_{0}, allocations_{0};
 };
+
+namespace gpu_yield_detail {
+struct GpuMemoryYieldRegistry {
+    std::mutex mutex;
+    uint64_t nextToken = 1;
+    std::vector<std::pair<uint64_t, std::function<bool()>>> callbacks;
+};
+inline GpuMemoryYieldRegistry& gpuMemoryYieldRegistry() noexcept {
+    static auto* const registry = new GpuMemoryYieldRegistry();
+    return *registry;
+}
+}  // namespace gpu_yield_detail
+
+// 注册可礼让的 GPU 驻留缓存回调（返回 true 表示确实释放了空闲模型）。
+inline uint64_t registerGpuMemoryYieldCallback(std::function<bool()> callback) {
+    if (!callback) return 0u;
+    auto& registry = gpu_yield_detail::gpuMemoryYieldRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    const uint64_t token = registry.nextToken++;
+    registry.callbacks.emplace_back(token, std::move(callback));
+    return token;
+}
+
+inline void unregisterGpuMemoryYieldCallback(uint64_t token) noexcept {
+    if (token == 0u) return;
+    auto& registry = gpu_yield_detail::gpuMemoryYieldRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    auto& list = registry.callbacks;
+    for (auto it = list.begin(); it != list.end(); ++it) {
+        if (it->first == token) {
+            list.erase(it);
+            return;
+        }
+    }
+}
+
+// 显存吃紧或大任务（AI 降噪、导出、选择主体）需要显卡时调用，只释放空闲模型。
+inline bool requestGpuMemoryYield() noexcept {
+    std::vector<std::function<bool()>> snapshot;
+    try {
+        auto& registry = gpu_yield_detail::gpuMemoryYieldRegistry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        snapshot.reserve(registry.callbacks.size());
+        for (const auto& entry : registry.callbacks) snapshot.push_back(entry.second);
+    } catch (...) {  // 正是内存不够的时候才来问，抄一份名单也可能失败
+        return false;
+    }
+    bool freed = false;
+    for (const auto& callback : snapshot) {
+        try {
+            if (callback && callback()) freed = true;
+        } catch (...) {
+        }
+    }
+    return freed;
+}
 
 }

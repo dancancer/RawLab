@@ -155,7 +155,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
             : !PhotoInput.IsNormalX3f(file, settings) && PhotoInput.IsRaw(file)) &&
         RenderEngine.AIAvailable && RenderEngine.AIHardwareAvailable &&
         HasAIModel(appPaths) && !aiModelManager.State.IsBusy &&
-        RenderEngine.GetAIDevices().IsAvailable(aiPreference.DeviceID) &&
+        RenderEngine.AIDeviceAvailableProvider(aiPreference.DeviceID) &&
         !exporting && !transformActive && !closing;
 
     internal bool IsAIResultReady(
@@ -280,7 +280,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
             {
                 host.ClearPendingAllReset();
                 aiManuallyRequested = false;
-                if (!host.GetSettings().ActiveAIDenoise) host.Schedule();
+                host.Schedule();
                 return;
             }
             var latestSource = host.GetCurrentViewSource();
@@ -324,6 +324,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
             aiManuallyRequested = false;
             host.ClearPendingAllReset();
             host.RefreshControls();
+            if (host.GetSettings().ActiveAIDenoise) host.Schedule();
             return;
         }
         aiJob.Reset();

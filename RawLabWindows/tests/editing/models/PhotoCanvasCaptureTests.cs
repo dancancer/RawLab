@@ -170,6 +170,22 @@ public sealed class PhotoCanvasCaptureTests
 
     [StaFact]
     [Trait("Category", "Model")]
+    public void PanelEditsAreMadeWithoutThePreviewOfTheCancelledGesture()
+    {
+        static LocalMaskStackSettings Stack(double endX) => new([
+            new LocalMaskLayer(id: "sky", components: [new(LocalMaskComponentKind.LinearGradient, id: "linear", linear: new() { End = new(endX, 0.5) })])]);
+        var panel = new MaskPanel();
+        panel.Refresh(Stack(0.9), "photo", hdrEditing: false);
+        LocalMaskStackSettings? committed = null;
+        panel.SelectionChanging += () => panel.Refresh(Stack(0.75), "photo", hdrEditing: false);
+        panel.StackChanged += (next, commit) => committed = commit ? next : null;
+        panel.ActivateComponentKind(LocalMaskComponentKind.RadialGradient);
+        Assert.Equal(2, committed!.Layers.Count);
+        Assert.Equal(Stack(0.75).Layers[0], committed.Layers[0]);
+    }
+
+    [StaFact]
+    [Trait("Category", "Model")]
     public void ClickingWithoutDraggingLeavesGradientsAndSpotsUnchanged()
     {
         // 空白处的单击，手抖 3 像素也还是单击；按在手柄边上不动，手柄不能跳到鼠标下面。

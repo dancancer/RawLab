@@ -17,10 +17,22 @@ implied warranties of merchantability or fitness for a particular purpose.
 
 Release packages include `RawLab-GPL-3.0.txt`,
 `RawLab-Aliyun-RUM-Exception.txt`, `RawLab-Analog-Exception.txt` and this notice. The release tag identifies
-the corresponding project source; the release source archive also includes
-pinned native dependency sources and the scripts needed to rebuild them,
-subject to the narrow exception below. Signing keys, build-machine
-credentials and personal RAW files are not distributed.
+the corresponding project source; from 0.19.0 on, the release source archive also
+includes pinned native dependency sources in `dependency-sources/`, next to the
+scripts needed to rebuild them, subject to the narrow exception below. It also
+holds the source of GPL, LGPL and MPL parts of ready-made programs. Its README
+links to the Adobe DNG SDK, which is not in the archive.
+`scripts/release/source_archive.py` writes that archive. Signing keys,
+build-machine credentials and personal RAW files are not distributed.
+
+The Linux AppImage is a public download from 0.19.0 on. It carries `LICENSE`,
+`LICENSE-RAWLAB-ANALOG-EXCEPTION`, this notice and the Linux dependency notices
+in `usr/share/doc/rawlab`. The `licenses` folder there holds the texts for Qt and
+its ICU, the libraries built into the core, the Ubuntu libraries and the AppImage
+launcher. `RawLab-Linux-<version>-third-party-sources.tar`, released next to it,
+holds the source of its LGPL, GPL and MPL parts; its README lists them.
+`RawLabLinux/Packaging/collect_sources.py` writes that archive and stops at a part
+it does not know. The notices and `licenses/SOURCES.txt` link to the other sources.
 
 ## Alibaba Cloud RUM Linking Exception
 
@@ -50,6 +62,9 @@ has taken responsibility for confirming each vendor SDK's redistribution terms;
 until written confirmation exists, the packaged notices state that those terms
 are pending. The exception itself still grants no rights in the SDKs.
 
+The Linux client contains no usage-statistics SDK, so this exception does not
+apply to it and the AppImage does not include its text.
+
 ## RawLab Official Modules Linking Exception
 
 The [RawLab Official Modules Linking Exception](../../LICENSE-RAWLAB-ANALOG-EXCEPTION)
@@ -77,6 +92,7 @@ Keep their license texts and attribution with redistributed copies:
 - [Windows dependency notices](../../RawLabWindows/ThirdPartyNotices.md)
 - [Android dependency notices](../../RawLabAndroid/app/src/main/notices/ThirdPartyNotices.txt)
 - [iOS dependency notices](../../lutools/platform/ios/ThirdPartyNotices.md)
+- [Linux dependency notices](../../RawLabLinux/ThirdPartyNotices.md)
 
 LibRaw is used under its LGPL option, with its CDDL alternative and copyright
 notice also retained. Its corresponding patched source is supplied with the
@@ -104,6 +120,7 @@ provenance, attribution and original license retained in
 macOS packages also retain the GLib, proxy-libintl and PCRE2 runtime notices.
 iOS, Android and Windows statically link target-built Lensfun/GLib/PCRE2 and
 proxy-libintl; Android also links GNU libiconv/libcharset, Windows bundled TRE.
+The Linux AppImage carries Ubuntu's Lensfun, GLib and PCRE2 packages.
 Their original license texts accompany the clients. Pinned source URLs, hashes,
 the iOS GLib availability-probe adjustment and complete rebuild commands live in
 `lutools/cmake/lens-dependencies.json`, `build-lens-dependencies.py` and
@@ -134,12 +151,21 @@ provenance and license text are retained in
 and [LICENSE.md](../../lutools/third_party/pugixml/LICENSE.md), and client
 packages include its MIT notice (`pugixml/LICENSE.md` or `pugixml-LICENSE.md`).
 
+The 14 master recipe tables (`RawLabMac/Resources/MasterRecipes/*.cube`) are
+RawLab's existing authored looks, refined with the script in
+[master-recipes-v2](../archive/experiments/master-recipes-v2/README.md) and the
+[CanonCGT](https://github.com/Jinwon-Ko/CanonCGT) model (Apache-2.0). Only the
+tables are shipped, not the model, its weights or reference photographs. They do
+not recover the original recipes of the photographers named in some file names.
+
 ## DualDn Models and Desktop Inference Runtimes
 
 Apple Silicon macOS and Windows release packages include the inference runtimes
 (ONNX Runtime 1.23.2 on macOS; ONNX Runtime DirectML 1.23.0 and DirectML 1.15.4
 on Windows) and `ai-model-catalog.json`, but **do not distribute DualDn or
 Restormer model weights**. Intel macOS packages contain no AI runtime or models.
+A Linux AppImage built with AI denoise carries ONNX Runtime 1.28.3 and its WebGPU
+plugin 0.2.1, and never model weights.
 Users who enable AI denoise trigger an explicit on-demand in-app download
 (including users updating from an earlier version that bundled the models). The
 original DualDn weights and converted ONNX/Core ML resources retain
@@ -164,6 +190,47 @@ and Restormer Academic Public License) and are assembled only alongside the
 verified model archive and its license files. ONNX Runtime, DirectML, Restormer
 source, Sparkle and Velopack keep their separate component licenses in the
 desktop dependency notices.
+
+## Subject Selection Model and Runtime
+
+Subject selection on Android, Linux and Windows uses ONNX conversions of
+[BiRefNet_lite](https://huggingface.co/ZhengPeng7/BiRefNet_lite), revision
+`2ae66b9b0d60c56f52edeb37328a1fa5e425bfcc`. Applications do not include the
+model. The catalog pins one download per platform and quality level, and each
+download contains the MIT licence and `BiRefNet-NOTICE.txt`. The conversion is
+reproducible with `lutools/tools/subject_mask/export.py`.
+
+The author publishes the code and the weights under MIT and has written that, in
+his view, this covers commercial use. The model card names DIS-TR, a part of
+DIS5K, as the training data. The
+[DIS5K terms](https://github.com/xuebinqin/DIS/blob/main/DIS5K-Dataset-Terms-of-Use.pdf)
+allow non-commercial research and education only, the ImageNet weights that the
+backbone starts from have a similar limit, and the author has no commercial
+permission for DIS5K
+([issue 331](https://github.com/ZhengPeng7/BiRefNet/issues/331),
+[issue 306](https://github.com/ZhengPeng7/BiRefNet/issues/306)). Whether data set
+terms bind trained weights is not settled. This section records the facts and is
+not legal advice.
+
+Android builds that support subject selection include ONNX Runtime 1.31.1 (MIT)
+with Dawn (BSD 3-Clause), built from unmodified source by
+`RawLabAndroid/scripts/build-onnxruntime.sh`. Their notices are in the
+application under `licenses/onnxruntime`.
+
+## Object Selection Model
+
+Object selection uses conversions of the SAM 2.1 Hiera small checkpoint from
+[facebookresearch/sam2](https://github.com/facebookresearch/sam2), revision
+`2b90b9f5ceec907a1c18123530e92e794ad901a4`: Core ML for macOS and iOS, ONNX for
+Android, Linux and Windows. The project states that its Apache License 2.0
+covers the checkpoints. Applications do not include the model. The catalog pins
+one download for each form, and each download contains the full licence and
+`SAM2-NOTICE.txt`, which lists what was changed. The conversions come from
+`lutools/tools/object_mask/export.py` and `coreml.py`; the ONNX files are
+reproducible byte for byte, the compiled Core ML files are not.
+
+On Android, Linux and Windows the edges of a selection are refined with the
+BiRefNet_lite models described above, macOS and iOS use the Vision framework.
 
 ## Historical MIT Notice
 

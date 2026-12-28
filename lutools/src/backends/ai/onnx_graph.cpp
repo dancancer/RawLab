@@ -1,15 +1,23 @@
 #include "backends/ai/onnx_graph.h"
 #include "base/cpu_executor.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/dualdn_geometry.h"
+#include "backends/ai/linux/linux_ai_device.h"
+#include "backends/ai/subject/subject_mask_network.h"
 #include "base/simulated_vram.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <list>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #ifdef SONY2FUJI_ENABLE_DIRECTML
@@ -24,17 +32,172 @@
 #endif
 
 namespace sony2fuji::ai {
-namespace {
-Ort::Env& environment() {
-    static Ort::Env value = []() {
+Ort::Env& sharedOrtEnvironment() {
+    const auto create = []() {
         Ort::ThreadingOptions threadingOptions;
         const int threads = CpuExecutor::aiIntraOpThreads();
         threadingOptions.SetGlobalIntraOpNumThreads(threads);
         threadingOptions.SetGlobalInterOpNumThreads(1);
         return Ort::Env{threadingOptions, ORT_LOGGING_LEVEL_WARNING, "rawlab-dualdn"};
-    }();
+    };
+#if defined(__linux__)
+    // Never destroyed: at process exit the Vulkan driver is already unloaded when the environment would release its
+    // GPU plugins, and their cleanup crashes in it.
+    static Ort::Env& value = *new Ort::Env(create());
+#else
+    static Ort::Env value = create();
+#endif
     return value;
 }
+
+namespace {
+struct WebGpuQueue {
+    std::mutex mutex;
+    std::condition_variable moved;
+    std::list<char> waiting;                       // 先来的在前
+    std::vector<std::shared_ptr<void>> leftovers;  // 轮到的人走之前要销毁的网络
+    // 下面三个只有轮到的人才能碰。
+    std::vector<GpuNetwork*> sharing;              // 互相让显存的网络
+    bool savesMemory = false;                      // 共用的上下文是不是省显存的跑法，由最先装进去的网络定，后来的跟着它
+    uint64_t photoBytes = 0;                       // 一个网络都没装时 own 里已经有的：画照片占着的，不归网络
+    bool busy = false;
+
+    void pass() {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (!leftovers.empty()) {  // 会结束：没轮到就建不了新网络，留下的只会越来越少
+            std::vector<std::shared_ptr<void>> networks;
+            networks.swap(leftovers);
+            lock.unlock();
+            networks.clear();
+            lock.lock();
+        }
+        busy = false;
+        moved.notify_all();
+    }
+};
+WebGpuQueue& webGpuQueue() {
+    static WebGpuQueue& queue = *new WebGpuQueue;  // 不销毁：程序退出时，别的线程可能还在用
+    return queue;
+}
+}
+
+WebGpuTurn::WebGpuTurn(std::string_view provider, const std::function<bool()>& stopWaiting) : held_(needed(provider)) {
+    if (!held_) return;
+    auto& queue = webGpuQueue();
+    std::unique_lock<std::mutex> lock(queue.mutex);
+    const auto place = queue.waiting.insert(queue.waiting.end(), 0);
+    const auto leave = [&] {
+        queue.waiting.erase(place);
+        queue.moved.notify_all();
+    };
+    while (!queue.moved.wait_for(lock, std::chrono::milliseconds(20), [&] { return !queue.busy && place == queue.waiting.begin(); })) {
+        if (!stopWaiting) continue;
+        lock.unlock();
+        bool stop = false;
+        try {
+            stop = stopWaiting();
+        } catch (...) {
+            lock.lock();
+            leave();
+            throw;
+        }
+        lock.lock();
+        if (!stop) continue;
+        leave();
+        throw Cancelled();
+    }
+    queue.waiting.erase(place);
+    queue.busy = true;
+}
+
+WebGpuTurn::~WebGpuTurn() {
+    if (held_) webGpuQueue().pass();
+}
+
+void WebGpuTurn::destroy(std::string_view provider, std::shared_ptr<void> network) {
+    if (!needed(provider)) return;
+    auto& queue = webGpuQueue();
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        queue.leftovers.push_back(std::move(network));
+        if (queue.busy) return;
+        queue.busy = true;
+    }
+    queue.pass();
+}
+
+GpuNetwork::GpuNetwork(std::string path, Ort::SessionOptions options, HardwareProvider provider, const GpuNetworkKind& kind,
+                       const std::function<bool()>& stopWaiting, const Use& check)
+    : path_(std::move(path)), provider_(std::move(provider)), options_(std::make_unique<Ort::SessionOptions>(std::move(options))), kind_(kind) {
+    const WebGpuTurn turn(provider_.name, stopWaiting);
+    try {
+        runInTurn(check);
+        if (provider_.sharesMemory) webGpuQueue().sharing.push_back(this);
+        listed_ = provider_.sharesMemory;
+    } catch (...) {
+        session_.reset();  // 趁还轮到自己
+        throw;
+    }
+}
+GpuNetwork::~GpuNetwork() {
+    if (!listed_) return;
+    auto& sharing = webGpuQueue().sharing;
+    sharing.erase(std::find(sharing.begin(), sharing.end(), this));
+}
+void GpuNetwork::run(const std::function<bool()>& stopWaiting, const Use& use) {
+    const WebGpuTurn turn(provider_.name, stopWaiting);
+    runInTurn(use);
+    ran_ = true;
+}
+void GpuNetwork::unloadAll() {
+    for (GpuNetwork* network : webGpuQueue().sharing) network->session_.reset();
+    session_.reset();  // 正在建的还不在名单里
+}
+void GpuNetwork::makeRoom() {
+    auto& queue = webGpuQueue();
+    const auto need = [&](bool savingContext) { return linuxAiNeededBytes(kind_.name, kind_.size, savingContext, ran_); };
+    std::optional<LinuxGpuMemory> memory;
+    uint64_t needed = 0, usable = 0;
+    const auto fits = [&] {
+        const bool others = std::any_of(queue.sharing.begin(), queue.sharing.end(), [](const GpuNetwork* other) { return other->session_ != nullptr; });
+        if (!others) queue.savesMemory = kind_.saveMemory;
+        needed = need(queue.savesMemory);
+        memory = linuxAiGpuMemory();
+        if (!memory) return true;
+        if (!others) queue.photoBytes = memory->own;
+        // 别的网络占着的先当成能接着用：缓存是共用的，一起放得下的就不必卸。猜错了，跑的时候会报错，再全卸。
+        // 画照片的不能算：算进去，驱动会把照片挤出显卡，重画就慢了。
+        usable = memory->free + memory->own - std::min(memory->own, queue.photoBytes);
+        return usable >= needed;
+    };
+    if (fits()) return;
+    // 卸了也不够就谁也不卸。上下文自己占的一点不在 own 里，卸了才还，所以放宽一个余量。
+    if (usable + kLinuxAiReserveBytes >= need(kind_.saveMemory)) {
+        unloadAll();
+        if (fits()) return;
+    }
+    throw Ort::Exception("Not enough memory on the GPU: " + std::to_string(needed >> 20) + " MB needed, " +
+                             std::to_string(memory->free >> 20) + " MB free", ORT_EP_FAIL);
+}
+void GpuNetwork::loadAndUse(const Use& use) {
+    if (!session_) session_ = std::make_unique<Ort::Session>(sharedOrtEnvironment(), std::filesystem::u8path(path_).c_str(), *options_);
+    use(*session_);
+}
+void GpuNetwork::runInTurn(const Use& use) {
+    if (!provider_.sharesMemory) return loadAndUse(use);
+    for (bool again = false;; again = true) {
+        if (!session_) makeRoom();
+        try {
+            return loadAndUse(use);
+        } catch (const Ort::Exception& error) {
+            if (classifySubjectError(error.what()) != SubjectRunStatus::OutOfMemory) throw;
+            unloadAll();
+            if (again) throw Ort::Exception(std::string("Out of memory on the GPU: ") + error.what(), error.GetOrtErrorCode());
+        }
+    }
+}
+
+namespace {
 
 size_t elements(const std::vector<int64_t>& shape) {
     return std::accumulate(shape.begin(), shape.end(), size_t(1), std::multiplies<size_t>());
@@ -50,7 +213,9 @@ bool allFiniteFloats(const float* data, size_t count) noexcept {
 }
 void ORT_API_CALL logRuntime(void* context, OrtLoggingLevel severity, const char* category,
                             const char*, const char*, const char* message) {
-    try { static_cast<AIDiagnostics*>(context)->log(static_cast<int>(severity),category ? category : "ORT",message ? message : ""); }
+    auto* diagnostics = *static_cast<AIDiagnostics**>(context);
+    if (!diagnostics) return;
+    try { diagnostics->log(static_cast<int>(severity),category ? category : "ORT",message ? message : ""); }
     catch (...) {}
 }
 const char* graphName(GraphKind kind) {
@@ -62,6 +227,7 @@ const char* graphName(GraphKind kind) {
     case GraphKind::AnselCoarseBayer: return "ansel_coarse_bayer";
     case GraphKind::AnselCoarseXTrans: return "ansel_coarse_xtrans";
     case GraphKind::AnselFine: return "ansel_fine";
+    case GraphKind::SubjectMask: return "subject_mask";
     default: return "unknown";
     }
 }
@@ -164,6 +330,65 @@ std::shared_ptr<SharedDmlRuntime> acquireSharedDmlRuntime(const std::string& hex
 #endif
 }
 
+void appendHardwareProvider(Ort::SessionOptions& options, Backend requested, const AIExecution& execution, HardwareProvider& provider) {
+    auto* diagnostics = execution.diagnostics;
+    if (requested == Backend::LinuxGpu) {
+        auto adapter = execution.device ? *execution.device : findLinuxAiAdapter();
+        if (execution.device) {
+            const auto current = enumerateLinuxAiAdapters();
+            const auto found = std::find_if(current.begin(), current.end(), [&](const auto& value) {
+                return value.id == adapter.id && value.luid == adapter.luid &&
+                       value.provider == adapter.provider && value.available;
+            });
+            if (found == current.end())
+                throw std::runtime_error("The selected AI GPU changed or became unavailable");
+            adapter = *found;
+        }
+        if (diagnostics) diagnostics->device(adapter);
+        provider.name = adapter.provider.empty() ? "LinuxGPU" : adapter.provider;
+        provider.sharesMemory = WebGpuTurn::needed(provider.name);
+        appendLinuxAiExecutionProvider(sharedOrtEnvironment(), options, adapter, diagnostics, execution.saveMemory);
+    } else if (requested == Backend::WebGpu) {
+        (void)sharedOrtEnvironment();  // 这个提供者在登记时就要写日志，环境必须先建好
+        options.AppendExecutionProvider("WebGPU", std::unordered_map<std::string, std::string>{});
+        options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+    } else if (requested == Backend::DirectML) {
+        auto adapter = execution.device ? *execution.device : findDirectMLAdapter();
+        if (execution.device) {
+            const auto current = enumerateDirectMLAdapters();
+            const auto found = std::find_if(current.begin(),current.end(),[&](const auto& value) {
+                return value.id == adapter.id && value.luid == adapter.luid && value.available;
+            });
+            if (found == current.end()) throw std::runtime_error("The selected AI GPU changed or became unavailable");
+            adapter = *found;
+        }
+        if (diagnostics) diagnostics->device(adapter);
+#ifdef SONY2FUJI_ENABLE_DIRECTML
+        provider.luid = adapter.luid;
+        uint64_t vramBudget = adapter.memoryBudget;
+        uint64_t vramUsage = adapter.memoryUsage;
+        queryAdapterVram(provider.luid, vramBudget, vramUsage);
+        if (diagnostics && vramBudget > 0u) {
+            diagnostics->field("vram_budget_bytes", vramBudget);
+            diagnostics->field("vram_usage_bytes", vramUsage);
+            diagnostics->field("vram_available_bytes", vramBudget > vramUsage ? (vramBudget - vramUsage) : 0ull);
+        }
+        options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+        const OrtDmlApi* dml = nullptr;
+        Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void**>(&dml)));
+        const auto runtime = acquireSharedDmlRuntime(provider.luid);
+        provider.keepAlive = runtime;
+        if (runtime && runtime->dmlDevice && runtime->queue) {
+            Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML1(
+                options, runtime->dmlDevice.Get(), runtime->queue.Get()));
+        } else {
+            Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
+        }
+        options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+#endif
+    }
+}
+
 GraphSignature graphSignature(GraphKind kind, int size) {
     if (size < 16 || size > 2048 || size % 8) throw std::invalid_argument("invalid DualDn tile size");
     const std::vector<int64_t> raw{1, 4, size, size}, rgb{1, 3, size, size};
@@ -177,6 +402,7 @@ GraphSignature graphSignature(GraphKind kind, int size) {
         return {{"coarse_input"}, "coarse_rgb", {{1, 6, size, size}}, rgb};
     case GraphKind::AnselFine:
         return {{"fine_input"}, "denoised_mosaic", {{1, 8, size, size}}, {1, 1, size, size}};
+    case GraphKind::SubjectMask: return {{"image"}, "mask", {rgb}, {1, 1, size, size}};
     default: throw std::invalid_argument("invalid DualDn graph kind");
     }
 }
@@ -188,19 +414,12 @@ struct OnnxGraph::Impl {
         std::vector<float> outputBuffer;
         std::vector<Ort::Value> inputTensors;
         Ort::Value outputTensor{nullptr};
-        Ort::IoBinding ioBinding{nullptr};
     };
 
-    // Declared before session so Ort::Session releases its DML references before SharedDmlRuntime tears down.
-#ifdef SONY2FUJI_ENABLE_DIRECTML
-    std::shared_ptr<SharedDmlRuntime> dmlRuntime;
-    std::string adapterLuid;
-#endif
-    Ort::Session session{nullptr};
+    Ort::RunOptions runOptions;
     Ort::MemoryInfo cpuMemory{nullptr};
     std::vector<std::string> inputNames;
     std::string outputName;
-    std::string backend;
     std::vector<std::vector<int64_t>> inputShapes;
     std::vector<int64_t> outputShape;
     std::vector<size_t> inputCounts;
@@ -208,17 +427,21 @@ struct OnnxGraph::Impl {
     std::array<Slot, OnnxGraph::kRingSlots> slots;
     std::mutex slotMutex;
     std::mutex runMutex;
+    std::atomic<bool> terminated{false};
+    std::function<bool()> stopWaiting;
     AIDiagnostics* diagnostics = nullptr;
     GraphKind kind;
     uint64_t runs = 0;
+    std::optional<GpuNetwork> network;  // 排在 diagnostics 后面，先析构：会话销毁时还会写日志
 
     Impl(const std::string& path, GraphKind graphKind, int size, Backend requested, AIExecution execution)
         : cpuMemory(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
-          diagnostics(execution.diagnostics), kind(graphKind) {
+          stopWaiting(execution.stopWaiting), diagnostics(execution.diagnostics), kind(graphKind) {
         if (requested == Backend::Cpu && kind != GraphKind::ISP)
             throw std::invalid_argument("CPU neural inference is not supported");
-        if (requested != Backend::Cpu && requested != Backend::DirectML)
-            throw std::invalid_argument("ONNX graph requires CPU or DirectML");
+        if (requested != Backend::Cpu && requested != Backend::DirectML && requested != Backend::LinuxGpu &&
+            requested != Backend::WebGpu)
+            throw std::invalid_argument("ONNX graph requires CPU, DirectML, Linux hardware GPU, or WebGPU");
         const auto signature = graphSignature(kind, size);
         inputNames = signature.inputNames; outputName = signature.outputName;
         inputShapes = signature.inputShapes; outputShape = signature.outputShape;
@@ -228,48 +451,23 @@ struct OnnxGraph::Impl {
         if (diagnostics) {
             diagnostics->field("graph_kind",graphName(kind)); diagnostics->field("stage","create_session");
             diagnostics->field("tile_size",static_cast<uint64_t>(size));
-            Ort::ThrowOnError(Ort::GetApi().SetUserLoggingFunction(options,logRuntime,diagnostics));
+            Ort::ThrowOnError(Ort::GetApi().SetUserLoggingFunction(options,logRuntime,&diagnostics));
         }
         options.DisablePerSessionThreads();
         options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        backend = requested == Backend::DirectML ? "DirectML" : "CPU";
+        HardwareProvider provider;
+        provider.name = requested == Backend::DirectML ? "DirectML" :
+                        requested == Backend::LinuxGpu ? "LinuxGPU" :
+                        requested == Backend::WebGpu ? "WebGPU" : "CPU";
         try {
-            if (requested == Backend::DirectML) {
-                auto adapter = execution.device ? *execution.device : findDirectMLAdapter();
-                if (execution.device) {
-                    const auto current = enumerateDirectMLAdapters();
-                    const auto found = std::find_if(current.begin(),current.end(),[&](const auto& value) {
-                        return value.id == adapter.id && value.luid == adapter.luid && value.available;
-                    });
-                    if (found == current.end()) throw std::runtime_error("The selected AI GPU changed or became unavailable");
-                    adapter = *found;
-                }
-                if (diagnostics) diagnostics->device(adapter);
-#ifdef SONY2FUJI_ENABLE_DIRECTML
-                adapterLuid = adapter.luid;
-                uint64_t vramBudget = adapter.memoryBudget;
-                uint64_t vramUsage = adapter.memoryUsage;
-                queryAdapterVram(adapterLuid, vramBudget, vramUsage);
-                if (diagnostics && vramBudget > 0u) {
-                    diagnostics->field("vram_budget_bytes", vramBudget);
-                    diagnostics->field("vram_usage_bytes", vramUsage);
-                    diagnostics->field("vram_available_bytes", vramBudget > vramUsage ? (vramBudget - vramUsage) : 0ull);
-                }
-                options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-                const OrtDmlApi* dml = nullptr;
-                Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void**>(&dml)));
-                dmlRuntime = acquireSharedDmlRuntime(adapterLuid);
-                if (dmlRuntime && dmlRuntime->dmlDevice && dmlRuntime->queue) {
-                    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML1(
-                        options, dmlRuntime->dmlDevice.Get(), dmlRuntime->queue.Get()));
-                } else {
-                    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
-                }
-                options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-#endif
-            }
-            session = Ort::Session(environment(), std::filesystem::u8path(path).c_str(), options);
+            appendHardwareProvider(options, requested, execution, provider);
+            // 不把整张图融合成一个节点：1024 档的显存从 8.8 GB 降到 3.6 GB，每张只多花约 0.1 秒。
+            if (requested == Backend::DirectML && kind == GraphKind::SubjectMask)
+                options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
+            // 上面认显卡可能要试跑一个小网络，那一次自己排队，所以认完了才排。
+            network.emplace(path, std::move(options), provider, GpuNetworkKind{graphName(kind), size, execution.saveMemory},
+                            stopWaiting, [this](Ort::Session& loaded) { checkContract(loaded); });
         } catch (const Ort::Exception& error) {
             auto detail = nativeErrorText(error.what());
             if (diagnostics) diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
@@ -279,21 +477,27 @@ struct OnnxGraph::Impl {
 #ifdef SONY2FUJI_ENABLE_DIRECTML
             if (requested == Backend::DirectML) {
                 uint64_t vramBudget = 0, vramUsage = 0;
-                queryAdapterVram(adapterLuid, vramBudget, vramUsage);
+                queryAdapterVram(provider.luid, vramBudget, vramUsage);
                 detail = enrichDirectMLMemoryError(
                     detail, kind == GraphKind::Raw || kind == GraphKind::RGB, vramBudget, vramUsage);
             }
 #endif
-            throw std::runtime_error(std::string("Cannot initialize ") + backend + " graph: " + detail);
+            if (requested == Backend::LinuxGpu) {
+                detail = enrichLinuxAiMemoryError(detail, kind == GraphKind::Raw || kind == GraphKind::RGB, 0, 0);
+            }
+            throw std::runtime_error(std::string("Cannot initialize ") + provider.name + " graph: " + detail);
         }
-        if (session.GetInputCount() != inputNames.size() || session.GetOutputCount() != 1)
+    }
+
+    void checkContract(Ort::Session& loaded) const {
+        if (loaded.GetInputCount() != inputNames.size() || loaded.GetOutputCount() != 1)
             throw ModelContractError("DualDn graph input/output count mismatch");
         Ort::AllocatorWithDefaultOptions allocator;
         for (size_t i = 0; i <= inputNames.size(); ++i) {
             const bool output = i == inputNames.size();
-            const auto name = output ? session.GetOutputNameAllocated(0, allocator) :
-                session.GetInputNameAllocated(i, allocator);
-            const auto info = output ? session.GetOutputTypeInfo(0) : session.GetInputTypeInfo(i);
+            const auto name = output ? loaded.GetOutputNameAllocated(0, allocator) :
+                loaded.GetInputNameAllocated(i, allocator);
+            const auto info = output ? loaded.GetOutputTypeInfo(0) : loaded.GetInputTypeInfo(i);
             const auto tensor = info.GetTensorTypeAndShapeInfo();
             if (name.get() != (output ? outputName : inputNames[i]) ||
                 tensor.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
@@ -312,7 +516,6 @@ struct OnnxGraph::Impl {
         slot.inputBuffers.resize(inputShapes.size());
         slot.inputTensors.reserve(inputShapes.size());
         slot.outputBuffer.resize(outputCount);
-        slot.ioBinding = Ort::IoBinding(session);
         for (size_t i = 0; i < inputShapes.size(); ++i) {
             slot.inputBuffers[i].resize(inputCounts[i]);
             slot.inputTensors.push_back(Ort::Value::CreateTensor<float>(
@@ -322,7 +525,6 @@ struct OnnxGraph::Impl {
         slot.outputTensor = Ort::Value::CreateTensor<float>(
             cpuMemory, slot.outputBuffer.data(), slot.outputBuffer.size(),
             outputShape.data(), outputShape.size());
-        slot.ioBinding.BindOutput(outputName.c_str(), slot.outputTensor);
         slot.initialized = true;
         return slot;
     }
@@ -330,9 +532,21 @@ struct OnnxGraph::Impl {
 
 OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend backend, AIExecution execution)
     : impl_(std::make_unique<Impl>(path, kind, size, backend, execution)) {}
-OnnxGraph::~OnnxGraph() = default;
-std::string OnnxGraph::backend() const { return impl_->backend; }
+OnnxGraph::~OnnxGraph() {
+    impl_->diagnostics = nullptr;  // 销毁可能要晚一点，那时它已经不在了
+    const std::string provider = backend();
+    WebGpuTurn::destroy(provider, std::move(impl_));
+}
+std::string OnnxGraph::backend() const { return impl_->network->provider().name; }
 std::string OnnxGraph::runtimeVersion() { return OrtGetApiBase()->GetVersionString(); }
+void OnnxGraph::terminate() noexcept {
+    impl_->terminated = true;
+    try { impl_->runOptions.SetTerminate(); } catch (...) {}
+}
+void OnnxGraph::resume() {
+    impl_->runOptions.UnsetTerminate();
+    impl_->terminated = false;
+}
 size_t OnnxGraph::outputElementCount() const noexcept { return impl_->outputCount; }
 
 float* OnnxGraph::inputSlotData(int slotIndex, size_t inputIndex) {
@@ -369,24 +583,33 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
-        // GPU providers copy an input to the GPU when it is bound, not when the graph runs.
-        for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
-            slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
-        }
-        slot.ioBinding.SynchronizeInputs();
-        impl_->session.Run(Ort::RunOptions{nullptr}, slot.ioBinding);
-        slot.ioBinding.SynchronizeOutputs();
+        const auto stop = [&] { return impl_->terminated || (impl_->stopWaiting && impl_->stopWaiting()); };
+        impl_->network->run(stop, [&](Ort::Session& session) {
+            Ort::IoBinding binding(session);
+            binding.BindOutput(impl_->outputName.c_str(), slot.outputTensor);
+            // GPU providers copy an input to the GPU when it is bound, not when the graph runs.
+            for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
+                binding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
+            }
+            binding.SynchronizeInputs();
+            session.Run(impl_->runOptions, binding);
+            binding.SynchronizeOutputs();
+        });
     } catch (const Ort::Exception& error) {
         if (impl_->diagnostics) impl_->diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
         auto detail = nativeErrorText(error.what());
 #ifdef SONY2FUJI_ENABLE_DIRECTML
-        if (impl_->backend == "DirectML") {
+        if (backend() == "DirectML") {
             uint64_t vramBudget = 0, vramUsage = 0;
-            queryAdapterVram(impl_->adapterLuid, vramBudget, vramUsage);
+            queryAdapterVram(impl_->network->provider().luid, vramBudget, vramUsage);
             detail = enrichDirectMLMemoryError(
                 detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, vramBudget, vramUsage);
         }
 #endif
+        if (isLinuxGpuProducerName(backend())) {
+            detail = enrichLinuxAiMemoryError(
+                detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, 0, 0);
+        }
         throw std::runtime_error(std::string("DualDn inference failed: ") + detail);
     }
     if (!allFiniteFloats(slot.outputBuffer.data(), impl_->outputCount))

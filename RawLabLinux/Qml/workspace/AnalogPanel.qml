@@ -17,12 +17,22 @@ ColumnLayout {
 
     function stockNames() {
         const list = (root.catalog && root.catalog.stocks) ? root.catalog.stocks : []
-        if (list.length === 0) return ["Portra 160"]
+        if (list.length === 0) return withCurrent(["Portra 160"], root.filmState.stock)
         const out = []
         for (let i = 0; i < list.length; ++i) {
             out.push(list[i].name || "Portra 160")
         }
-        return out
+        return withCurrent(out, root.filmState.stock)
+    }
+
+    // A photo saved by a newer version may name an entry this build lacks: show it instead of another one.
+    function withCurrent(names, current) {
+        return !current || names.indexOf(current) >= 0 ? names : [current].concat(names)
+    }
+
+    function diffusionPresets(family) {
+        const list = (root.catalog && root.catalog.diffusion) ? root.catalog.diffusion : []
+        return list.filter(item => item.family === family).map(item => item.preset)
     }
 
     function diffusionFamilies() {
@@ -36,7 +46,60 @@ ColumnLayout {
                 out.push(f)
             }
         }
-        return out.length > 0 ? out : ["Shadow-Retaining Mist"]
+        return withCurrent(out.length > 0 ? out : ["Shadow-Retaining Mist"], root.diffState.family)
+    }
+
+    component DarkCombo: ComboBox {
+        id: combo
+        Layout.preferredHeight: 28
+        focusPolicy: Qt.NoFocus
+        contentItem: Text {
+            leftPadding: 8
+            rightPadding: 22
+            text: combo.displayText
+            color: "#eeeef2"
+            font.pixelSize: 12
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 4
+            color: "#212124"
+            border.width: 1
+            border.color: combo.popup.visible ? "#f2ce48" : "#444449"
+        }
+        delegate: ItemDelegate {
+            width: Math.max(0, combo.width - 8)
+            height: 28
+            highlighted: combo.highlightedIndex === index
+            contentItem: Text {
+                text: modelData
+                color: highlighted ? "#f2ce48" : "#eeeef2"
+                font.pixelSize: 12
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                color: highlighted ? "#41454d" : "transparent"
+            }
+        }
+        popup: Popup {
+            y: combo.height + 2
+            width: combo.width
+            padding: 4
+            contentItem: ListView {
+                clip: true
+                implicitHeight: Math.min(contentHeight, 320)
+                model: combo.popup.visible ? combo.delegateModel : null
+                currentIndex: combo.highlightedIndex
+            }
+            background: Rectangle {
+                radius: 5
+                color: "#292c32"
+                border.width: 1
+                border.color: "#444449"
+            }
+        }
     }
 
     Rectangle {
@@ -58,10 +121,9 @@ ColumnLayout {
             font.weight: Font.DemiBold
         }
 
-        Switch {
+        DarkSwitch {
             objectName: "analogDiffusionSwitch"
-            checked: Boolean(root.diffState.enabled)
-            focusPolicy: Qt.NoFocus
+            checkedState: Boolean(root.diffState.enabled)
             onToggled: root.controller.updateAnalogOpticalDiffusion({ "enabled": checked }, false)
         }
     }
@@ -71,11 +133,10 @@ ColumnLayout {
         visible: Boolean(root.diffState.enabled)
         spacing: 8
 
-        ComboBox {
+        DarkCombo {
             id: diffFamilyCombo
+            objectName: "analogDiffusionFamilyCombo"
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            focusPolicy: Qt.NoFocus
             model: root.diffusionFamilies()
             function syncIdx() {
                 const idx = model.indexOf(root.diffState.family || "")
@@ -84,7 +145,12 @@ ColumnLayout {
             Component.onCompleted: syncIdx()
             onModelChanged: syncIdx()
             onActivated: function(index) {
-                root.controller.updateAnalogOpticalDiffusion({ "family": model[index] }, false)
+                if (model[index] === root.diffState.family) return
+                // Presets differ between families, and an unknown pair fails to render.
+                const presets = root.diffusionPresets(model[index])
+                const patch = { "family": model[index] }
+                if (presets.length > 0) patch.preset = presets[0]
+                root.controller.updateAnalogOpticalDiffusion(patch, false)
             }
             Connections {
                 target: root.controller
@@ -93,10 +159,31 @@ ColumnLayout {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Text {
+                text: root.controller.trKey("档位")
+                color: "#b1b1bc"
+                font.pixelSize: 12
+            }
+
+            DarkCombo {
+                objectName: "analogDiffusionPresetCombo"
+                Layout.fillWidth: true
+                model: root.withCurrent(root.diffusionPresets(root.diffState.family), root.diffState.preset)
+                currentIndex: model.indexOf(root.diffState.preset)
+                onActivated: function(index) {
+                    root.controller.updateAnalogOpticalDiffusion({ "preset": model[index] }, false)
+                }
+            }
+        }
+
         ParameterRow {
             Layout.fillWidth: true
             iconKind: "Bloom"
-            label: root.controller.trKey("外观强度")
+            label: root.controller.trKey("柔光强度")
             value: Number(root.diffState.intensity !== undefined ? root.diffState.intensity : 1.0) * 100.0
             from: 0.0
             to: 300.0
@@ -123,10 +210,9 @@ ColumnLayout {
             font.weight: Font.DemiBold
         }
 
-        Switch {
+        DarkSwitch {
             objectName: "analogFilmSwitch"
-            checked: Boolean(root.filmState.enabled)
-            focusPolicy: Qt.NoFocus
+            checkedState: Boolean(root.filmState.enabled)
             onToggled: root.controller.updateAnalogFilmEmulsion({ "enabled": checked }, false)
         }
     }
@@ -136,11 +222,20 @@ ColumnLayout {
         visible: Boolean(root.filmState.enabled)
         spacing: 8
 
-        ComboBox {
-            id: filmStockCombo
+        Text {
+            objectName: "analogFilmTakeoverNote"
+            visible: root.controller.lookKind !== "neutral"
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            focusPolicy: Qt.NoFocus
+            text: root.controller.trKey("已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。")
+            color: "#b1b1bc"
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        DarkCombo {
+            id: filmStockCombo
+            objectName: "analogFilmStockCombo"
+            Layout.fillWidth: true
             model: root.stockNames()
             function syncIdx() {
                 const idx = model.indexOf(root.filmState.stock || "")
@@ -211,7 +306,7 @@ ColumnLayout {
         ParameterRow {
             Layout.fillWidth: true
             iconKind: "Strength"
-            label: root.controller.trKey("外观强度")
+            label: root.controller.trKey("胶片强度")
             value: Number(root.filmState.strength !== undefined ? root.filmState.strength : 1.0) * 100.0
             from: 0.0
             to: 100.0

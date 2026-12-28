@@ -5,8 +5,6 @@ struct DarkroomAssistantView: View {
     @Bindable var model: EditorModel
     @State private var promptText: String = ""
     @State private var isRunning: Bool = false
-    @State private var proposal: DarkroomAssistantProposal? = nil
-    @State private var previewEnabled: Bool = true
     @State private var errorText: String? = nil
     @State private var statusNotice: String? = nil
     @State private var showingSavePresetField: Bool = false
@@ -15,7 +13,7 @@ struct DarkroomAssistantView: View {
     var seededProposalForPreview: DarkroomAssistantProposal? = nil
 
     private var activeProposal: DarkroomAssistantProposal? {
-        proposal ?? seededProposalForPreview
+        model.agentController.assistantProposal ?? seededProposalForPreview
     }
 
     private var providerSummaryText: String {
@@ -53,11 +51,9 @@ struct DarkroomAssistantView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent.assistant.sidebar")
         .onChange(of: model.file) { _, _ in
-            proposal = nil
             errorText = nil
             statusNotice = nil
             showingSavePresetField = false
-            model.agentController.resetForPhotoSwitch()
         }
     }
 
@@ -347,7 +343,7 @@ struct DarkroomAssistantView: View {
                             Text(step.detail)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .lineLimit(step.notice == nil ? 2 : nil)
                         }
                     }
                 }
@@ -360,6 +356,36 @@ struct DarkroomAssistantView: View {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private func proposalChangeRows(_ item: DarkroomAssistantProposal) -> some View {
+        let sortedKeys = item.proposedChanges.keys.sorted()
+        let resolved = model.resolveDarkroomProposal(item)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(sortedKeys, id: \.self) { key in
+                HStack {
+                    Text(key)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Text(formatProposedValue(item.proposedChanges[key], key: key, item: item))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                }
+            }
+        }
+        if !model.isDarkroomProposalApplied(item), let reason = resolved.maskRefusal {
+            Text(resolved.masksSkippedBecauseChanged
+                 ? L10n.text("照片蒙版已更改，应用时将跳过蒙版部分。")
+                 : AgentV25AdvancedMapper.localizedRefusal(for: reason))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+        }
     }
 
     private func proposalCard(_ item: DarkroomAssistantProposal) -> some View {
@@ -387,21 +413,7 @@ struct DarkroomAssistantView: View {
 
             Divider()
 
-            let sortedKeys = item.proposedChanges.keys.sorted()
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(sortedKeys, id: \.self) { key in
-                    HStack {
-                        Text(key)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        Text(formatProposedValue(item.proposedChanges[key]))
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    }
-                }
-            }
+            proposalChangeRows(item)
 
             if item.requiresJumpConfirmation && !item.jumpConfirmed {
                 VStack(alignment: .leading, spacing: 6) {
@@ -412,10 +424,7 @@ struct DarkroomAssistantView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button(L10n.text("确认大幅度调整")) {
-                        if var updated = proposal {
-                            updated.jumpConfirmed = true
-                            proposal = updated
-                        }
+                        model.agentController.assistantProposal?.jumpConfirmed = true
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -426,11 +435,8 @@ struct DarkroomAssistantView: View {
             }
 
             Toggle(isOn: Binding(
-                get: { previewEnabled },
-                set: { next in
-                    previewEnabled = next
-                    model.toggleAssistantZeroWritePreview(activeProposal, enabled: next)
-                }
+                get: { model.agentController.isAssistantPreviewActive },
+                set: { model.toggleAssistantZeroWritePreview(activeProposal, enabled: $0) }
             )) {
                 Text(L10n.text("零写入实时预览"))
                     .font(.caption)
@@ -440,6 +446,7 @@ struct DarkroomAssistantView: View {
             .accessibilityIdentifier("agent.assistant.zeroWritePreviewToggle")
 
             HStack(spacing: 8) {
+                let applyDisabled = item.isEmpty || model.isDarkroomProposalApplied(item) || (item.requiresJumpConfirmation && !item.jumpConfirmed)
                 Button {
                     applyCurrentProposal(item)
                 } label: {
@@ -449,14 +456,14 @@ struct DarkroomAssistantView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .background(
-                            (item.isEmpty || (item.requiresJumpConfirmation && !item.jumpConfirmed))
+                            applyDisabled
                                 ? Color.yellow.opacity(0.4)
                                 : Color.yellow,
                             in: RoundedRectangle(cornerRadius: 6)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(item.isEmpty || (item.requiresJumpConfirmation && !item.jumpConfirmed))
+                .disabled(applyDisabled)
                 .accessibilityIdentifier("agent.assistant.applyButton")
 
                 Button {
@@ -551,8 +558,15 @@ struct DarkroomAssistantView: View {
         }
     }
 
-    private func formatProposedValue(_ val: JSONValue?) -> String {
+    private func formatProposedValue(
+        _ val: JSONValue?,
+        key: String = "",
+        item: DarkroomAssistantProposal? = nil
+    ) -> String {
         guard let val else { return "—" }
+        if AgentV25AdvancedMapper.resolveCanonicalFieldID(key) == "local.masks", let item {
+            return item.maskSummary.isEmpty ? "—" : item.maskSummary
+        }
         switch val {
         case .number(let n):
             return String(format: "%.2f", n)
@@ -560,10 +574,7 @@ struct DarkroomAssistantView: View {
             return b ? "true" : "false"
         case .string(let s):
             return s
-        case .object(let obj):
-            if let layers = obj["layers"]?.arrayValue {
-                return "\(layers.count) mask(s)"
-            }
+        case .object:
             return "{…}"
         case .array(let arr):
             return "[\(arr.count)]"
@@ -580,24 +591,27 @@ struct DarkroomAssistantView: View {
         Task { @MainActor in
             defer { isRunning = false }
             do {
-                let result = try await model.runDarkroomAssistant(
+                _ = try await model.runDarkroomAssistant(
                     prompt: prompt.isEmpty ? L10n.text("均衡明暗与色彩") : prompt
                 )
-                proposal = result
-                previewEnabled = true
+            } catch is CancellationError {
             } catch {
-                errorText = AgentSecretRedactor.redact(error.localizedDescription)
+                errorText = message(for: error)
             }
         }
+    }
+
+    private func message(for error: Error) -> String {
+        AgentSecretRedactor.redact((error as? AgentRpcError)?.userFacingMessage ?? error.localizedDescription)
     }
 
     private func applyCurrentProposal(_ item: DarkroomAssistantProposal) {
         errorText = nil
         do {
             _ = try model.applyDarkroomProposal(item, confirmLargeJump: item.jumpConfirmed)
-            statusNotice = L10n.text("已应用调整并写入版本历史")
+            statusNotice = model.agentController.statusMessage ?? L10n.text("已应用调整并写入版本历史")
         } catch {
-            errorText = AgentSecretRedactor.redact(error.localizedDescription)
+            errorText = message(for: error)
         }
     }
 
@@ -610,7 +624,7 @@ struct DarkroomAssistantView: View {
             showingSavePresetField = false
             statusNotice = L10n.format("已保存预设：%@", preset.name)
         } catch {
-            errorText = error.localizedDescription
+            errorText = message(for: error)
         }
     }
 }

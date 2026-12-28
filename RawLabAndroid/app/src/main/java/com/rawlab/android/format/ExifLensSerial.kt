@@ -169,10 +169,26 @@ internal object ExifLensSerial {
         return null
     }
 
-    private fun readFromIsoBmff(raf: RandomAccessFile, length: Long): String? {
-        val meta = findBox(raf, 0L, length, "meta") ?: return null
+    /** HEIF 里的 EXIF 块，从 TIFF 头开始；其他文件返回 null。 */
+    fun heifExif(file: File): ByteArray? = runCatching {
+        RandomAccessFile(file, "r").use { raf ->
+            val head = ByteArray(12)
+            raf.readFully(head)
+            if (head.asciiAt(4, 4) == "ftyp" && head.asciiAt(8, 4) != "crx ")
+                isoBmffExif(raf, raf.length()).firstOrNull()
+            else null
+        }
+    }.getOrNull()
+
+    private fun readFromIsoBmff(raf: RandomAccessFile, length: Long): String? =
+        isoBmffExif(raf, length).firstNotNullOfOrNull { tiff ->
+            readFromTiff(ByteArraySource(tiff), allowExtendedMagic = false, directExifIfd = false)
+        }
+
+    private fun isoBmffExif(raf: RandomAccessFile, length: Long): Sequence<ByteArray> = sequence {
+        val meta = findBox(raf, 0L, length, "meta") ?: return@sequence
         val bodySize = meta.end - meta.dataStart
-        if (bodySize < 4L || bodySize > MAX_META_BOX_BYTES.toLong()) return null
+        if (bodySize < 4L || bodySize > MAX_META_BOX_BYTES.toLong()) return@sequence
         val body = ByteArray(bodySize.toInt())
         raf.seek(meta.dataStart)
         raf.readFully(body)
@@ -223,12 +239,8 @@ internal object ExifLensSerial {
             }
             val tiffOffset = payload.u32(0, le = false)
             val tiffStart = 4L + tiffOffset
-            if (tiffStart in 4L until payload.size.toLong()) {
-                val tiff = payload.copyOfRange(tiffStart.toInt(), payload.size)
-                readFromTiff(ByteArraySource(tiff), allowExtendedMagic = false, directExifIfd = false)?.let { return it }
-            }
+            if (tiffStart in 4L until payload.size.toLong()) yield(payload.copyOfRange(tiffStart.toInt(), payload.size))
         }
-        return null
     }
 
     private fun parseBmffIinf(buf: ByteArray, start: Int, end: Int, exifItemIds: MutableList<Long>) {

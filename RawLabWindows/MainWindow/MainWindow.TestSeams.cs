@@ -161,6 +161,8 @@ public partial class MainWindow
     internal Task<bool> FlushSaveEditsForTestsAsync() => FlushSaveEditsAsync();
     internal bool HasPendingBackgroundSave => documentController.HasPendingBackgroundSave;
     internal void ScheduleForTests(bool initialPreview = false, bool viewportOnly = false) => Schedule(initialPreview, viewportOnly);
+    internal void ApplyMaskStackEditForTests(LocalMaskStackSettings next, bool commit) => ApplyMaskStackEdit(next, commit);
+    internal void ApplySpotHealEditForTests(SpotHealSettings next, bool commit) => ApplySpotHealEdit(next, commit);
     internal void RefreshControlsForTests() => RefreshControls();
     internal void RefreshWorkspaceForTests() => RefreshWorkspace();
     internal void RefreshCopyLabelsForTests() => RefreshCopyLabels();
@@ -256,6 +258,7 @@ public partial class MainWindow
     internal void KeepManualDraftOnExternalUpdateForTests() => KeepManualDraftOnExternalUpdate();
     internal void HandleExternalPresetsFileChangeForTests() => HandleExternalPresetsFileChange();
     internal void HandleExternalEditsFileChangeForTests() => HandleExternalEditsFileChange();
+    internal void StopExternalStoreWatcherForTests() => documentController.StopExternalStoreWatcher();
     internal EditedPhotoPreviews? PhotoPreviewsForTests() => PhotoPreviews();
     internal bool CanRemoveDownloadedAIModelForTests => CanRemoveDownloadedAIModel;
     internal ScopesPreferenceStore ScopesPreferenceStoreInstance { get => workspaceController.ScopesPreferenceStore; set => workspaceController.ScopesPreferenceStore = value; }

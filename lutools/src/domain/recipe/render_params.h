@@ -73,7 +73,8 @@ enum class GpuSurfaceKind : uint32_t {
     None = 0,
     MetalIOSurface = 1,
     D3D11SharedHandle = 2,
-    AndroidHardwareBuffer = 3
+    AndroidHardwareBuffer = 3,
+    LinuxDmabuf = 4
 };
 
 struct GpuSurfaceDesc {

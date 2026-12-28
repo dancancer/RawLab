@@ -52,7 +52,8 @@ public sealed partial class MaskPanel
                     UpdateComponentAt(cIdx, c => c.With(op: (LocalMaskOp)opCombo.SelectedIndex), commit: true);
             };
 
-            var enBtn = new CheckBox { IsChecked = comp.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0), IsEnabled = !isHdr };
+            var enBtn = new CheckBox { IsChecked = comp.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0), IsEnabled = !isHdr, ToolTip = Loc.Text(comp.Enabled ? "停用此组件" : "启用此组件") };
+            AutomationProperties.SetName(enBtn, (string)enBtn.ToolTip);
             enBtn.Checked += (_, _) => { if (!refreshing) UpdateComponentAt(cIdx, c => c.With(enabled: true), commit: true); };
             enBtn.Unchecked += (_, _) => { if (!refreshing) UpdateComponentAt(cIdx, c => c.With(enabled: false), commit: true); };
 
@@ -106,7 +107,8 @@ public sealed partial class MaskPanel
         componentDetailHost.Visibility = comp != null ? Visibility.Visible : Visibility.Collapsed;
         linearSection.Visibility = comp?.Kind == LocalMaskComponentKind.LinearGradient ? Visibility.Visible : Visibility.Collapsed;
         radialSection.Visibility = comp?.Kind == LocalMaskComponentKind.RadialGradient ? Visibility.Visible : Visibility.Collapsed;
-        brushSection.Visibility = comp?.Kind == LocalMaskComponentKind.Brush ? Visibility.Visible : Visibility.Collapsed;
+        imageMaskSection.Visibility = comp?.Kind == LocalMaskComponentKind.Raster ? Visibility.Visible : Visibility.Collapsed;
+        brushSection.Visibility = comp?.Kind is LocalMaskComponentKind.Brush or LocalMaskComponentKind.Raster ? Visibility.Visible : Visibility.Collapsed;
         lumSection.Visibility = comp?.Kind == LocalMaskComponentKind.LuminanceRange ? Visibility.Visible : Visibility.Collapsed;
         colorSection.Visibility = comp?.Kind == LocalMaskComponentKind.ColorRange ? Visibility.Visible : Visibility.Collapsed;
         lowSatSection.Visibility = comp?.Kind == LocalMaskComponentKind.LowSatProtect ? Visibility.Visible : Visibility.Collapsed;
@@ -132,15 +134,13 @@ public sealed partial class MaskPanel
                 radialMidpointRow.Refresh(Loc.Text("中点"), PercentRange, p.Midpoint, 50.0, "%", enabled: !isHdr, inputScope: scope);
                 break;
             }
+            case LocalMaskComponentKind.Raster:
+                imageMaskFeatherRow.Refresh(Loc.Text("边缘羽化"), PercentRange, comp.Raster!.Feather, 0.0, "%", enabled: !isHdr, inputScope: scope);
+                RefreshBrushTool(scope);
+                break;
             case LocalMaskComponentKind.Brush:
             {
-                brushRadiusRow.Refresh(Loc.Text("半径"), BrushRadiusRange, ActiveBrushRadius, 0.05, "", enabled: !isHdr, inputScope: scope);
-                brushFeatherRow.Refresh(Loc.Text("羽化"), PercentRange, ActiveBrushFeather, 50.0, "%", enabled: !isHdr, inputScope: scope);
-                brushFlowRow.Refresh(Loc.Text("流量"), PercentRange, ActiveBrushFlow, 100.0, "%", enabled: !isHdr, inputScope: scope);
-                brushDensityRow.Refresh(Loc.Text("密度"), PercentRange, ActiveBrushDensity, 100.0, "%", enabled: !isHdr, inputScope: scope);
-                brushEraseCheck.IsChecked = ActiveBrushErase;
-                brushAutoMaskCheck.IsChecked = ActiveBrushAutoMask;
-                brushStrokeList.Children.Clear();
+                RefreshBrushTool(scope);
                 var strokes = comp.Brush!.Strokes;
                 for (var i = 0; i < strokes.Count; i++)
                 {
@@ -192,8 +192,21 @@ public sealed partial class MaskPanel
         }
     }
 
+    private void RefreshBrushTool(object scope)
+    {
+        brushRadiusRow.Refresh(Loc.Text("半径"), BrushRadiusRange, ActiveBrushRadius, 0.05, "", enabled: !isHdr, inputScope: scope);
+        brushFeatherRow.Refresh(Loc.Text("羽化"), PercentRange, ActiveBrushFeather, 50.0, "%", enabled: !isHdr, inputScope: scope);
+        brushFlowRow.Refresh(Loc.Text("流量"), PercentRange, ActiveBrushFlow, 100.0, "%", enabled: !isHdr, inputScope: scope);
+        brushDensityRow.Refresh(Loc.Text("密度"), PercentRange, ActiveBrushDensity, 100.0, "%", enabled: !isHdr, inputScope: scope);
+        brushEraseCheck.IsChecked = ActiveBrushErase;
+        brushAutoMaskCheck.IsChecked = ActiveBrushAutoMask;
+        brushStrokeList.Children.Clear();
+        RefreshBrushNotes();
+    }
+
     private void RefreshLocalAdjustments(LocalMaskLayer layer)
     {
+        layerOffNotice.Visibility = layer.Enabled ? Visibility.Collapsed : Visibility.Visible;
         var a = layer.Adjustments;
         var scope = (sourceIdentity, layer.Id, "adj");
         expRow.Refresh(Loc.Text("曝光"), ExposureRange, a.ExposureEv, 0.0, "EV", enabled: !isHdr, inputScope: scope);
@@ -224,6 +237,8 @@ public sealed partial class MaskPanel
     private void CreateLayerWithComponent(LocalMaskComponentKind kind)
     {
         if (isHdr || stack.Layers.Count >= LocalMaskLimits.MaxLayers) return;
+        ObjectSelectDismissRequested?.Invoke();
+        SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         var comp = LocalMaskComponent.CreateDefault(kind);
         var layer = new LocalMaskLayer(
@@ -240,6 +255,8 @@ public sealed partial class MaskPanel
     private void AddComponentToCurrentLayer(LocalMaskComponentKind kind)
     {
         if (isHdr || CurrentLayer == null || CurrentLayer.Components.Count >= LocalMaskLimits.MaxComponentsPerLayer) return;
+        ObjectSelectDismissRequested?.Invoke();
+        SelectionChanging?.Invoke();
         var comp = LocalMaskComponent.CreateDefault(kind);
         var nextComps = CurrentLayer.Components.Concat([comp]).ToList();
         selectedComponentIndex = nextComps.Count - 1;
@@ -250,6 +267,7 @@ public sealed partial class MaskPanel
     private void MoveLayer(int from, int to)
     {
         if (isHdr || from < 0 || from >= stack.Layers.Count || to < 0 || to >= stack.Layers.Count || from == to) return;
+        SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         var moved = layers[from];
         layers.RemoveAt(from);
@@ -262,6 +280,7 @@ public sealed partial class MaskPanel
     private void DeleteLayer(int index)
     {
         if (isHdr || index < 0 || index >= stack.Layers.Count) return;
+        SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         layers.RemoveAt(index);
         selectedLayerIndex = layers.Count == 0 ? -1 : Math.Clamp(index, 0, layers.Count - 1);
@@ -273,6 +292,7 @@ public sealed partial class MaskPanel
     private void DeleteComponent(int compIndex)
     {
         if (isHdr || CurrentLayer == null || compIndex < 0 || compIndex >= CurrentLayer.Components.Count) return;
+        SelectionChanging?.Invoke();
         var comps = CurrentLayer.Components.ToList();
         comps.RemoveAt(compIndex);
         selectedComponentIndex = comps.Count == 0 ? -1 : Math.Clamp(compIndex, 0, comps.Count - 1);
@@ -342,6 +362,12 @@ public sealed partial class MaskPanel
     {
         if (CurrentComponent is { Kind: LocalMaskComponentKind.RadialGradient, Radial: { } p })
             UpdateComponentAt(selectedComponentIndex, c => c.With(radial: update(p)), commit);
+    }
+
+    private void UpdateImageMaskFeather(double feather, bool commit)
+    {
+        if (CurrentComponent is { Raster: { } mask })
+            UpdateComponentAt(selectedComponentIndex, c => c.With(raster: mask with { Feather = feather }), commit);
     }
 
     private void UpdateLum(Func<LocalMaskLuminanceRangeParams, LocalMaskLuminanceRangeParams> update, bool commit)

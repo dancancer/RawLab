@@ -6,22 +6,6 @@ import ImageIO
 import RawLabNative
 import UniformTypeIdentifiers
 
-public struct DarkroomAssistantProposal: Equatable, Sendable {
-    public var prompt: String
-    public var proposedChanges: [String: JSONValue]
-    public var targetSettings: Adjustments
-    public var targetFilmID: String
-    public var steps: [DarkroomStepTrace]
-    public var finalScopes: AgentScopesMetrics
-    public var convergenceTriggered: Bool
-    public var jumpCheck: AgentJumpCheckResult
-    public var requiresJumpConfirmation: Bool
-    public var jumpConfirmed: Bool
-    public var previewJPEGBase64: String?
-
-    public var isEmpty: Bool { proposedChanges.isEmpty }
-}
-
 extension EditorModel: AgentWindowRpcHandler {
     public var isAgentTakeoverLocked: Bool {
         agentController.isTakeoverLocked
@@ -33,11 +17,17 @@ extension EditorModel: AgentWindowRpcHandler {
 
     public var activeAgentPreviewSettings: Adjustments? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
+        if let proposal = agentController.assistantPreviewProposal {
+            return resolveDarkroomProposal(proposal).targetSettings
+        }
         return agentController.assistantPreviewSettings
     }
 
     public var activeAgentPreviewFilmID: String? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
+        if let proposal = agentController.assistantPreviewProposal {
+            return resolveDarkroomProposal(proposal).targetFilmID
+        }
         return agentController.assistantPreviewFilmID
     }
 
@@ -169,15 +159,28 @@ extension EditorModel: AgentWindowRpcHandler {
         let currentFilms = films
         let asShot = settings.asShotWhiteBalance
 
+        // 预览没有 clamped_fields，蒙版没被接受时只能报错，否则代理会把没改过的画面当成结果。
+        let masks = AgentV25AdvancedMapper.resolveMaskEdit(in: changes, stored: settings.localMasks ?? .init(), isHDREditing: settings.isHDREditing)
+        if masks.isRefused {
+            let msg = masks.detail.isEmpty ? "Mask edit refused: \(masks.reason.rawValue)" : "\(masks.reason.rawValue): \(masks.detail)"
+            throw AgentRpcError(code: .invalidParams, message: msg, uiMessage: masks.uiRefusal)
+        }
+        var leftOut: [String] = []
         try AgentV25ParameterMapper.applyChanges(
-            changes,
+            masks.changes,
             to: &candidateSettings,
             filmID: &candidateFilmID,
             films: currentFilms,
             mode: mode,
             units: units,
-            asShotWB: asShot, disambiguateDiffTargets: disambiguateDiffTargets
+            asShotWB: asShot, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut
         )
+        if !leftOut.isEmpty {
+            throw AgentRpcError(code: .invalidParams, message: "Unknown or unsupported value for \(leftOut.joined(separator: ", "))")
+        }
+        if masks.hasChanges, let nextMasks = masks.stack {
+            candidateSettings.localMaskSettings = nextMasks
+        }
 
         let lutURL: URL? = candidateSettings.masterRecipe?.lutURL(forSettingsVersion: candidateSettings.recipeSettingsVersion)
             ?? resolvedAgentFilm(for: candidateFilmID)?.url
@@ -282,20 +285,14 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceKind: AgentSessionSourceKind,
         sourceNote: String,
         sourceTimestampMs: Int64? = nil,
+        knownMasks: LocalMaskStackSettings?,
         undoGroupLabel: String? = nil, disambiguateDiffTargets: Bool = true
-    ) throws -> (baselineSnapshot: EditSnapshotEntry, appliedFields: [String], clampedFields: [String]) {
+    ) throws -> (baselineSnapshot: EditSnapshotEntry?, appliedFields: [String], clampedFields: [String], maskEdit: [String: Any]?, uiRefusal: String?, heldMasks: LocalMaskStackSettings) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
         }
-        guard !exporting, !importing, !aiState.isRunning, geometryDraft == nil else {
-            throw AgentRpcError(code: .busy, message: "Editor is currently busy or in geometry draft")
-        }
-
-        let noteCodepoints = sourceNote.unicodeScalars.count
-        guard noteCodepoints <= 512,
-              !sourceNote.unicodeScalars.contains(where: { $0.value == 0 }) else {
-            throw AgentRpcError(code: .invalidParams, message: "Invalid provenance source_note")
-        }
+        try ensureAgentCanEdit(sourceNote: sourceNote)
+        try settleBeforeAgentEdit()
 
         let currentUI = AgentV25ParameterMapper.snapshotUIState(
             from: settings,
@@ -305,19 +302,21 @@ extension EditorModel: AgentWindowRpcHandler {
             isRaw: !RenderEngine.isRasterInput(file)
         )["state_ui"]?.objectValue ?? [:]
 
+        let storedMasks = settings.localMasks ?? .init()
+        let maskResolution = AgentV25AdvancedMapper.resolveMaskEdit(
+            in: changes, stored: storedMasks, known: knownMasks, isHDREditing: settings.isHDREditing
+        )
         let clampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-            changes,
+            maskResolution.changes,
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
+            disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         if units != "protocol" {
             let jump = AgentV25ParameterMapper.checkLargeJump(
-                changes: clampReport.sanitizedChanges,
-                mode: mode,
-                currentSettings: settings
+                changes: clampReport.sanitizedChanges, mode: mode, currentSettings: settings
             )
             if jump.requiresConfirmation && !confirmLargeJump {
                 throw AgentRpcError(
@@ -332,8 +331,39 @@ extension EditorModel: AgentWindowRpcHandler {
             }
         }
 
-        if scheduler.interacting { setInteracting(false) }
-        _ = saveEdits()
+        var nextSettings = settings
+        var nextFilmID = selectedFilmID
+        var leftOut: [String] = []
+        let appliedClamped = try AgentV25ParameterMapper.applyChanges(
+            maskResolution.changes,
+            to: &nextSettings,
+            filmID: &nextFilmID,
+            films: films,
+            mode: mode,
+            units: units,
+            asShotWB: settings.asShotWhiteBalance,
+            disambiguateDiffTargets: disambiguateDiffTargets,
+            leftOut: &leftOut
+        )
+        if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
+            nextSettings.localMaskSettings = nextMasks
+        }
+        let finalClamped = Array(Set(appliedClamped + leftOut + (maskResolution.isRefused ? ["local.masks"] : []))).sorted()
+        var appliedFieldList = clampReport.sanitizedChanges.keys.filter { !leftOut.contains($0) }
+        if !maskResolution.isRefused && maskResolution.hasChanges { appliedFieldList.append("local.masks") }
+        appliedFieldList.sort()
+
+        // 零实际改动时不产生撤销步，也不创建接管前基线快照。
+        if nextSettings == settings && nextFilmID == selectedFilmID {
+            return (
+                agentController.baselineSnapshot(forSession: sessionID, photo: canonicalSnapshotPhotoKey(file)),
+                [],
+                finalClamped,
+                maskResolution.replyObject,
+                maskResolution.uiRefusal,
+                storedMasks
+            )
+        }
 
         let session = try requireAdjustmentSession()
         guard let store = editStore else {
@@ -346,49 +376,13 @@ extension EditorModel: AgentWindowRpcHandler {
         guard let expected = committedEdit else {
             throw AgentRpcError(code: .internalError, message: "Failed to read committed edit state")
         }
-
-        var nextSettings = settings
-        var nextFilmID = selectedFilmID
-        let appliedClamped = try AgentV25ParameterMapper.applyChanges(
-            changes,
-            to: &nextSettings,
-            filmID: &nextFilmID,
-            films: films,
-            mode: mode,
-            units: units,
-            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: disambiguateDiffTargets
-        )
         if sourceUsesSDRFallback {
             nextSettings.hdr = expected.state?.settings.hdr
         }
 
-        let baselineSnapshot: EditSnapshotEntry
-        let baselineOptions: PreAgentAutoSnapshotOptions?
-        if let existingBaseline = agentController.baselineSnapshot(forSession: sessionID) {
-            baselineSnapshot = existingBaseline
-            baselineOptions = nil
-        } else {
-            let baseName = L10n.text("接管前基准")
-            let existingNames = Set((try? store.listSnapshots(for: identity.path, rendition: snapshotRendition).snapshots.map(\.name)) ?? [])
-            var candidateName = baseName
-            if existingNames.contains(candidateName) {
-                var counter = 2
-                while existingNames.contains("\(baseName) (\(counter))") {
-                    counter += 1
-                }
-                candidateName = "\(baseName) (\(counter))"
-            }
-            let opts = PreAgentAutoSnapshotOptions(
-                sessionID: sessionID,
-                snapshotName: candidateName
-            )
-            baselineSnapshot = try store.ensurePreAgentBaselineSnapshot(
-                for: identity,
-                options: opts
-            )
-            agentController.recordBaselineSnapshot(baselineSnapshot, forSession: sessionID)
-            baselineOptions = opts
-        }
+        let (baselineSnapshot, baselineOptions) = try ensureAgentBaselineSnapshot(
+            sessionID: sessionID, identity: identity
+        )
 
         let targetState = MacPhotoEditState(
             settings: nextSettings,
@@ -402,10 +396,7 @@ extension EditorModel: AgentWindowRpcHandler {
             displayName: label
         )
         guard outcome.status == .applied || outcome.status == .unchanged else {
-            throw AgentRpcError(
-                code: .internalError,
-                message: outcome.error.map { adjustmentErrorMessage($0) } ?? "Failed to apply agent mutation"
-            )
+            throw agentWriteError(outcome)
         }
 
         let provenance = EditProvenance(
@@ -430,7 +421,40 @@ extension EditorModel: AgentWindowRpcHandler {
         invalidateEditedThumbnail(for: file)
         schedule(forceExact: true)
 
-        return (baselineSnapshot, Array(clampReport.sanitizedChanges.keys).sorted(), appliedClamped)
+        return (
+            baselineSnapshot,
+            appliedFieldList,
+            finalClamped,
+            maskResolution.replyObject,
+            maskResolution.uiRefusal,
+            storedMasks
+        )
+    }
+
+    @MainActor
+    private func ensureAgentBaselineSnapshot(
+        sessionID: String,
+        identity: OriginalFileIdentity
+    ) throws -> (EditSnapshotEntry, PreAgentAutoSnapshotOptions?) {
+        if let existingBaseline = agentController.baselineSnapshot(forSession: sessionID, photo: identity.path) {
+            return (existingBaseline, nil)
+        }
+        guard let store = editStore else {
+            throw AgentRpcError(code: .internalError, message: "Edit store unavailable")
+        }
+        let baseName = L10n.text("接管前基准")
+        let existingNames = Set((try? store.listSnapshots(for: identity.path, rendition: snapshotRendition).snapshots.map(\.name)) ?? [])
+        var candidateName = baseName
+        if existingNames.contains(candidateName) {
+            var counter = 2
+            while existingNames.contains("\(baseName) (\(counter))") { counter += 1 }
+            candidateName = "\(baseName) (\(counter))"
+        }
+        // 存档层按这个编号复用旧快照；同一会话再次接管要重新存，所以每次换一个。
+        let opts = PreAgentAutoSnapshotOptions(sessionID: UUID().uuidString, snapshotName: candidateName)
+        let snapshot = try store.ensurePreAgentBaselineSnapshot(for: identity, options: opts)
+        agentController.recordBaselineSnapshot(snapshot, forSession: sessionID)
+        return (snapshot, opts)
     }
 
     @MainActor
@@ -455,9 +479,11 @@ extension EditorModel: AgentWindowRpcHandler {
         vlmClient: AgentVlmClientProtocol? = nil,
         confirmLargeJump: Bool = false
     ) async throws -> DarkroomAssistantProposal {
-        guard file != nil else {
+        guard let photo = file.map(canonicalSnapshotPhotoKey) else {
             throw AgentRpcError(code: .invalidParams, message: "Open a photo before running Darkroom Assistant")
         }
+        let openedPhoto = sourceRevision
+        let sidebarWasOpen = agentController.assistantSidebarOpen
         let sessionID = "assistant-\(UUID().uuidString.lowercased())"
         try agentController.ensureSessionNotBusyForExternal(sessionID)
         let flag = agentController.cancellationFlag(for: sessionID)
@@ -472,6 +498,7 @@ extension EditorModel: AgentWindowRpcHandler {
             try preflightClient.validatePreconditions(willUploadImage: false)
             if config.providerKind.isCloud && !config.cloudUploadConsentGranted {
                 let consentOK = await agentController.requestCloudUploadConsentIfNeeded()
+                guard sourceRevision == openedPhoto else { throw CancellationError() }
                 if !consentOK {
                     throw AgentRpcError(code: .userRevoked, message: "Cloud VLM upload consent declined")
                 }
@@ -482,6 +509,8 @@ extension EditorModel: AgentWindowRpcHandler {
             resolvedClient = finalClient
         }
 
+        try settleBeforeAgentEdit()
+        let baseMasks = settings.localMasks ?? .init()
         agentController.beginOrContinueTakeover(
             sessionID: sessionID,
             sourceKind: .agentAssistant,
@@ -498,6 +527,8 @@ extension EditorModel: AgentWindowRpcHandler {
 
         let controller = agentController
         let modelRef = self
+        let knownFilms = films
+        let heldFilmID = selectedFilmID
         let adapter = DarkroomEnvironmentAdapter(
             isHDREditing: {
                 await MainActor.run { modelRef.settings.isHDREditing }
@@ -531,112 +562,66 @@ extension EditorModel: AgentWindowRpcHandler {
             },
             onStepProgress: { step in
                 Task { @MainActor in
-                    controller.appendOrUpdateStep(step)
+                    if !flag.isCancelled { controller.appendOrUpdateStep(step) }
                 }
             },
             isCancelled: {
                 flag.isCancelled
+            },
+            isKnownLook: { lookVal in
+                AgentV25ParameterMapper.isLookReferenceKnown(lookVal.foundationObject, films: knownFilms, heldFilmID: heldFilmID)
             }
         )
 
         let orchestrator = DarkroomAgentOrchestrator(vlmClient: resolvedClient)
         let skillProfile = agentController.settingsStore.skillProfile
         let customSkillMD = agentController.settingsStore.loadActiveCustomSkillMarkdown()
-        let runResult = try await orchestrator.run(
-            userPrompt: prompt,
-            anchors: anchors,
-            adapter: adapter,
-            initialPreviewJPEGBase64: initialPreview.encodedBase64,
-            confirmLargeJump: confirmLargeJump,
-            skillProfile: skillProfile,
-            customSkillMarkdown: customSkillMD
-        )
+        let runResult: DarkroomAgentRunResult
+        do {
+            runResult = try await orchestrator.run(
+                userPrompt: prompt,
+                anchors: anchors,
+                adapter: adapter,
+                initialPreviewJPEGBase64: initialPreview.encodedBase64,
+                confirmLargeJump: confirmLargeJump,
+                skillProfile: skillProfile,
+                customSkillMarkdown: customSkillMD
+            )
+        } catch {
+            throw flag.isCancelled ? CancellationError() : error
+        }
+        // 最后一次渲染期间也可能被停止或换照片，算完的建议不能再摆出来。
+        guard !flag.isCancelled, sourceRevision == openedPhoto else { throw CancellationError() }
 
-        var targetSettings = settings
-        var targetFilmID = selectedFilmID
-        try AgentV25ParameterMapper.applyChanges(
-            runResult.proposedChanges.mapValues(\.foundationObject),
-            to: &targetSettings,
-            filmID: &targetFilmID,
-            films: films,
-            mode: "diff",
-            units: "ui",
-            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: false
-        )
-
-        agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID)
-        schedule(forceExact: true)
-
-        return DarkroomAssistantProposal(
+        agentController.appliedProposalID = nil
+        agentController.appliedProposalEdit = nil
+        let rawProposal = DarkroomAssistantProposal(
             prompt: prompt,
             proposedChanges: runResult.proposedChanges,
-            targetSettings: targetSettings,
-            targetFilmID: targetFilmID,
+            targetSettings: settings,
+            targetFilmID: selectedFilmID,
             steps: runResult.steps,
             finalScopes: runResult.finalScopes,
             convergenceTriggered: runResult.convergenceTriggered,
             jumpCheck: runResult.jumpCheck,
             requiresJumpConfirmation: runResult.requiresJumpConfirmation,
             jumpConfirmed: confirmLargeJump || !runResult.requiresJumpConfirmation,
-            previewJPEGBase64: runResult.previewJPEGBase64
+            previewJPEGBase64: runResult.previewJPEGBase64,
+            photoPath: photo,
+            baseMasks: baseMasks
         )
-    }
+        let resolved = resolveDarkroomProposal(rawProposal)
+        var proposal = rawProposal
+        proposal.targetSettings = resolved.targetSettings
+        proposal.targetFilmID = resolved.targetFilmID
 
-    @MainActor
-    public func toggleAssistantZeroWritePreview(_ proposal: DarkroomAssistantProposal?, enabled: Bool) {
-        if enabled, let proposal {
-            agentController.setPreviewOverride(settings: proposal.targetSettings, filmID: proposal.targetFilmID)
-        } else {
-            agentController.clearPreviewOverride()
+        agentController.assistantProposal = proposal
+        // 分析时用户关掉了侧栏：建议留着，试看不自己打开。
+        if agentController.assistantSidebarOpen || !sidebarWasOpen {
+            agentController.setPreviewOverride(settings: resolved.targetSettings, filmID: resolved.targetFilmID, proposal: proposal)
         }
         schedule(forceExact: true)
-    }
-
-    @MainActor
-    @discardableResult
-    public func applyDarkroomProposal(_ proposal: DarkroomAssistantProposal, confirmLargeJump: Bool = false) throws -> EditSnapshotEntry {
-        let sessionID = "assistant-apply-\(UUID().uuidString.lowercased())"
-        let note = proposal.prompt.isEmpty ? "Darkroom Assistant adjustment" : String(proposal.prompt.prefix(240))
-        let res = try applyAgentMutation(
-            sessionID: sessionID,
-            changes: proposal.proposedChanges.mapValues(\.foundationObject),
-            mode: "diff",
-            units: "ui",
-            confirmLargeJump: confirmLargeJump || proposal.jumpConfirmed,
-            sourceKind: .agentAssistant,
-            sourceNote: note,
-            undoGroupLabel: "Assistant: \(note)", disambiguateDiffTargets: false
-        )
-        agentController.showRecentEditBanner(
-            baselineSnapshot: res.baselineSnapshot,
-            photoPath: res.baselineSnapshot.photoKey,
-            sourceKind: .agentAssistant,
-            summary: note
-        )
-        return res.baselineSnapshot
-    }
-
-    @MainActor
-    public func saveDarkroomProposalAsPreset(_ proposal: DarkroomAssistantProposal, name: String) throws -> AdjustmentPreset {
-        guard let file else {
-            throw AgentRpcError(code: .invalidParams, message: "No photo open")
-        }
-        let targetState = MacPhotoEditState(
-            settings: proposal.targetSettings,
-            filmID: proposal.targetSettings.masterRecipeID != nil ? "" : proposal.targetFilmID,
-            updatedAt: Date()
-        )
-        let context = adjustmentTransferContext(for: file)
-        let scope = AdjustmentTransferScope.custom(adjustmentTransferFields)
-        _ = try requireAdjustmentSession()
-        guard let store = editStore else {
-            throw AgentRpcError(code: .internalError, message: "Edit store unavailable")
-        }
-        let scratchSession = AdjustmentTransferSession(store: store)
-        let payload = try scratchSession.copy(scope: scope, snapshot: targetState, context: context)
-        let preset = try presetStore.create(name: name, payload: payload)
-        presetLibraryRevision &+= 1
-        return preset
+        return proposal
     }
 
 
@@ -679,28 +664,21 @@ extension EditorModel: AgentWindowRpcHandler {
                     windowID: agentController.windowID,
                     isRaw: isRaw
                 ).mapValues(\.foundationObject)
+                // HDR 里的回复不列蒙版，不能算读过。
+                agentController.recordAgentRead(
+                    photo: file.map(canonicalSnapshotPhotoKey), masks: settings.isHDREditing ? nil : settings.localMasks ?? .init()
+                )
                 payload["takeover_locked"] = agentController.isTakeoverLocked
                 payload["active_session_id"] = agentController.activeSessionID ?? NSNull()
                 return payload
             }
 
         case "apply_edits":
-            guard var changes = params["changes"] as? [String: Any] else {
+            let (photo, sessionID) = try await beginAgentEditRequest(params)
+            guard let changes = params["changes"] as? [String: Any] else {
                 throw AgentRpcError(code: .invalidParams, message: "apply_edits requires changes object")
             }
-            if let topLevelMaskStack = params["mask_stack"] {
-                changes["local.masks"] = topLevelMaskStack
-            }
-            let explicitSessionID = (params["session_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let sessionID: String = await MainActor.run {
-                if let explicitSessionID, !explicitSessionID.isEmpty {
-                    return explicitSessionID
-                }
-                if agentController.isTakeoverActive, let active = agentController.activeSessionID {
-                    return active
-                }
-                return "ipc-\(UUID().uuidString.lowercased())"
-            }
+            let topLevelMaskStack = params["mask_stack"]
             guard let provDict = params["provenance"] as? [String: Any],
                   let sourceKindRaw = provDict["source_kind"] as? String,
                   let sourceKind = AgentSessionSourceKind(rawValue: sourceKindRaw),
@@ -717,8 +695,10 @@ extension EditorModel: AgentWindowRpcHandler {
             let undoLabel = params["undo_group_label"] as? String
 
             return try await executeApplyEditsRpc(
+                photo: photo,
                 sessionID: sessionID,
                 changes: changes,
+                topLevelMaskStack: topLevelMaskStack,
                 mode: mode,
                 units: units,
                 confirmJump: confirmJump,
@@ -731,6 +711,7 @@ extension EditorModel: AgentWindowRpcHandler {
         case "render_preview":
             try await MainActor.run {
                 try agentController.ensureExternalTakeoverEnabled()
+                try requireAgentPhoto(params)
             }
             let overrideObj = params["adjustments_override"] as? [String: Any]
             var rawChanges: [String: Any]
@@ -739,14 +720,11 @@ extension EditorModel: AgentWindowRpcHandler {
                 rawChanges = nested
                 units = (overrideObj?["units"] as? String) ?? "ui"
                 if let maskStack = overrideObj?["mask_stack"] {
-                    rawChanges["local.masks"] = maskStack
+                    AgentV25AdvancedMapper.addMaskStack(maskStack, to: &rawChanges)
                 }
             } else if let overrideObj {
                 rawChanges = overrideObj
                 units = (params["units"] as? String) ?? "ui"
-                if let maskStack = overrideObj["mask_stack"] {
-                    rawChanges["local.masks"] = maskStack
-                }
             } else {
                 rawChanges = [:]
                 units = "ui"
@@ -781,6 +759,7 @@ extension EditorModel: AgentWindowRpcHandler {
         case "get_scopes":
             try await MainActor.run {
                 try agentController.ensureExternalTakeoverEnabled()
+                try requireAgentPhoto(params)
             }
             let reqAnchors = AgentBshAnalyzer.parseScopeAnchorRequests(from: params)
             let scopes = try await computeCurrentAgentScopes(requestedAnchors: reqAnchors)
@@ -813,8 +792,10 @@ extension EditorModel: AgentWindowRpcHandler {
 
     @MainActor
     private func executeApplyEditsRpc(
+        photo: String,
         sessionID: String,
         changes: [String: Any],
+        topLevelMaskStack: Any? = nil,
         mode: String,
         units: String,
         confirmJump: Bool,
@@ -823,38 +804,51 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceTimestampMs: Int64?,
         undoLabel: String?
     ) async throws -> [String: Any] {
-        try await agentController.requestTakeoverApprovalIfNeeded(
-            sessionID: sessionID,
-            sourceKind: sourceKind,
-            sourceNote: sourceNote
-        )
+        let startedHere = agentController.activeSessionID != sessionID
+        let approved: Bool
+        do {
+            try ensureAgentCanEdit(sourceNote: sourceNote)
+            try settleBeforeAgentEdit()
+            approved = try await agentController.requestTakeoverApprovalIfNeeded(
+                sessionID: sessionID,
+                sourceKind: sourceKind,
+                sourceNote: sourceNote
+            )
+        } catch let error as AgentRpcError {
+            // 问过用户的（没人回答）留一步，还没问就拒绝的只在状态栏说。
+            if let notice = error.uiMessage {
+                if error.code == .userRevoked {
+                    reportAgentEdit(sourceNote: sourceNote, fields: [], notice: notice, failed: true)
+                } else {
+                    showAgentNotice(notice)
+                }
+            }
+            throw error
+        }
 
-        let stepIdx = agentController.steps.count + 1
-        agentController.appendOrUpdateStep(AgentStepRecord(
-            stepIndex: stepIdx,
-            title: sourceNote.isEmpty ? "Apply edits (\(sourceKind.rawValue))" : sourceNote,
-            detail: "\(changes.count) parameter(s)",
-            status: .running
-        ))
+        var effectiveChanges = changes
+        if let topLevelMaskStack {
+            AgentV25AdvancedMapper.addMaskStack(topLevelMaskStack, to: &effectiveChanges)
+        }
 
         do {
+            try confirmAgentPhoto(
+                photo, sessionID: sessionID, approved: approved, startedHere: startedHere, sourceNote: sourceNote
+            )
             let applied = try applyAgentMutation(
                 sessionID: sessionID,
-                changes: changes,
+                changes: effectiveChanges,
                 mode: mode,
                 units: units,
                 confirmLargeJump: confirmJump,
                 sourceKind: sourceKind,
                 sourceNote: sourceNote,
                 sourceTimestampMs: sourceTimestampMs,
+                knownMasks: agentController.agentRead.flatMap { $0.photo == photo ? $0.masks : nil },
                 undoGroupLabel: undoLabel
             )
-            agentController.appendOrUpdateStep(AgentStepRecord(
-                stepIndex: stepIdx,
-                title: sourceNote.isEmpty ? "Applied \(applied.appliedFields.count) edits" : sourceNote,
-                detail: applied.appliedFields.joined(separator: ", "),
-                status: .completed
-            ))
+            agentController.recordAgentEdit(photo: photo, before: applied.heldMasks, after: settings.localMasks ?? .init())
+            reportAgentEdit(sourceNote: sourceNote, fields: applied.appliedFields, notice: applied.uiRefusal)
             let isRaw = file.map { !RenderEngine.isRasterInput($0) } ?? false
             let state = AgentV25ParameterMapper.snapshotUIState(
                 from: settings,
@@ -864,11 +858,11 @@ extension EditorModel: AgentWindowRpcHandler {
                 isRaw: isRaw
             ).mapValues(\.foundationObject)
 
-            return [
+            var response: [String: Any] = [
                 "applied": true,
                 "window_id": agentController.windowID,
                 "session_id": sessionID,
-                "baseline_snapshot_id": applied.baselineSnapshot.snapshotID,
+                "baseline_snapshot_id": applied.baselineSnapshot?.snapshotID ?? NSNull(),
                 "applied_fields": applied.appliedFields,
                 "clamped_fields": applied.clampedFields,
                 "state_ui": (state["state_ui"] as? [String: Any]) ?? [:],
@@ -879,13 +873,13 @@ extension EditorModel: AgentWindowRpcHandler {
                 ],
                 "state": state,
             ]
+            if let maskEdit = applied.maskEdit {
+                response["mask_edit"] = maskEdit
+            }
+            return response
         } catch {
-            agentController.appendOrUpdateStep(AgentStepRecord(
-                stepIndex: stepIdx,
-                title: sourceNote.isEmpty ? "Failed" : sourceNote,
-                detail: error.localizedDescription,
-                status: .failed
-            ))
+            let reason = (error as? AgentRpcError)?.uiMessage ?? L10n.text("AI 助手的修改没有应用。")
+            reportAgentEdit(sourceNote: sourceNote, fields: [], notice: reason, failed: true)
             throw error
         }
     }

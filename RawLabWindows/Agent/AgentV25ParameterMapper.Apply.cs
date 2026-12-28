@@ -289,17 +289,20 @@ public static partial class AgentV25ParameterMapper
         settings.SetEffect(id, Math.Clamp(cur + value, spec.Min, spec.Max));
     }
 
-    private static void ApplyLookReference(
+    /// <returns>找不到这个外观时为 false：照片保持原样，由调用方告诉代理这一项没有应用。</returns>
+    private static bool ApplyLookReference(
         object? rawRef,
         Adjustments settings,
         ref string? filmId,
-        IReadOnlyList<FilmEntry>? films)
+        IReadOnlyList<FilmEntry>? films,
+        string? heldFilmId,
+        bool recipeReferenceOnly)
     {
         if (rawRef == null || rawRef is JsonElement { ValueKind: JsonValueKind.Null })
         {
             filmId = null;
             settings.ClearMasterRecipeReferenceOnly();
-            return;
+            return true;
         }
 
         string? id = rawRef as string;
@@ -309,40 +312,59 @@ public static partial class AgentV25ParameterMapper
             var el = rawRef is JsonElement je ? je : JsonSerializer.SerializeToElement(rawRef);
             if (el.ValueKind == JsonValueKind.Object)
             {
-                if (el.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
-                    id = idEl.GetString();
+                if (el.TryGetProperty("id", out var idEl))
+                    id = idEl.ValueKind switch { JsonValueKind.String => idEl.GetString(), JsonValueKind.Null => "", _ => null };
                 if (el.TryGetProperty("kind", out var kindEl) && kindEl.ValueKind == JsonValueKind.String)
                     kind = kindEl.GetString();
             }
         }
 
-        if (string.IsNullOrWhiteSpace(id))
+        var isNeutral = string.Equals(kind, "neutral", StringComparison.OrdinalIgnoreCase);
+        if (id == null && !isNeutral) return false; // 没有能用的 id（例如只写了 name）：看不出要哪个外观，不能当成清除
+        if (isNeutral || string.IsNullOrWhiteSpace(id))
         {
             filmId = null;
             settings.ClearMasterRecipeReferenceOnly();
-            return;
+            return true;
         }
 
-        if (string.Equals(kind, "master_recipe", StringComparison.OrdinalIgnoreCase) &&
+        if ((string.Equals(kind, "master_recipe", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(kind, "recipe", StringComparison.OrdinalIgnoreCase) ||
+             kind == null) &&
             MasterRecipe.Find(id) is { } recipe)
         {
-            settings.ApplyMasterRecipe(recipe);
+            if (recipeReferenceOnly) settings.SetMasterRecipeReferenceOnly(recipe);
+            else if (settings.MasterRecipeID != recipe.Id) settings.ApplyMasterRecipe(recipe); // 同一配方上用户调过的数值保留
             filmId = null;
-            return;
+            return true;
         }
 
-        settings.ClearMasterRecipeReferenceOnly();
         if (films != null)
         {
             var matched = films.FirstOrDefault(f =>
                 string.Equals(f.Name, id, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(f.Path, id, StringComparison.OrdinalIgnoreCase));
-            filmId = matched?.Path ?? id;
+                string.Equals(f.Path, id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Path.GetFileName(f.Path), id, StringComparison.OrdinalIgnoreCase) || // list_catalog_looks 给的是文件名
+                (!string.IsNullOrEmpty(f.Path) && string.Equals(Path.GetFileNameWithoutExtension(f.Path), id, StringComparison.OrdinalIgnoreCase)));
+            if (matched != null)
+            {
+                settings.ClearMasterRecipeReferenceOnly();
+                filmId = matched.Path;
+                return true;
+            }
+            if (File.Exists(id))
+            {
+                settings.ClearMasterRecipeReferenceOnly();
+                filmId = Path.GetFullPath(id);
+                return true;
+            }
+            // 照片已经在用、只是文件暂时不在的外观照旧保留。
+            if (!string.Equals(id, heldFilmId, StringComparison.OrdinalIgnoreCase)) return false;
         }
-        else
-        {
-            filmId = id;
-        }
+
+        settings.ClearMasterRecipeReferenceOnly();
+        filmId = id;
+        return true;
     }
 
     private static void CopyCoreState(Adjustments source, Adjustments target)

@@ -546,6 +546,10 @@
     <string name="settings_clear_local_copies">"Supprimer les copies locales"</string>
     <string name="settings_edited_thumbnail_cache">"Cache des vignettes modifiées"</string>
     <string name="settings_local_imported_copies">"Copies locales importées"</string>
+    <string name="settings_subject_models">"Modèles pour « Sélectionner le sujet »"</string>
+    <string name="settings_subject_models_confirm">"Environ %1$s seront libérés. Il faudra télécharger à nouveau les modèles pour sélectionner un sujet."</string>
+    <string name="settings_subject_models_failed">"Impossible de supprimer les fichiers de modèles téléchargés. Veuillez réessayer."</string>
+    <string name="settings_subject_models_remove">"Supprimer les modèles téléchargés"</string>
     <string name="settings_tab_assistant">"Assistant intelligent"</string>
     <string name="settings_tab_general">"Général"</string>
     <string name="settings_tab_performance">"Performances et IA"</string>

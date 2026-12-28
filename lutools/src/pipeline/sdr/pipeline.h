@@ -25,6 +25,8 @@
 
 namespace sony2fuji {
 
+enum class AutoAdjustScene : int32_t;
+struct AutoAdjustReport;
 struct CanonicalEditState;
 struct CanonicalSdrRecipe;
 struct PipelineEditState;
@@ -231,6 +233,7 @@ public:
     GpuFallbackReason gpuFallbackReason() const noexcept;
     GpuExecutionReport gpuExecutionReport() const noexcept;
     const std::string& gpuError() const noexcept;
+    const std::string& processingError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
     uint64_t demosaicCount() const noexcept;
     bool hasWarmCaptureSharpeningCache() const noexcept;
@@ -388,6 +391,7 @@ public:
     RenderStatus createHslProbe(const RenderParams& params, uint64_t sourceRevision, uint64_t requestRevision, HslProbeData& outProbe);
     RenderStatus sampleWbProbe(const RenderParams& params, const WbProbeQuery& query, WbProbeResult& outResult);
     RenderStatus estimateAutoExposure(const RenderParams& params, float& outExposureEv);
+    RenderStatus estimateAutoAdjust(const RenderParams& params, AutoAdjustScene scene, AutoAdjustReport& outReport);
     RenderStatus migrateProcessing(const RenderParams& params, ProcessingMigrationResult& outResult) const;
 
     RenderStatus renderWithOptions(
@@ -439,6 +443,7 @@ public:
     void clearViewportRawCache() noexcept;
     void releaseWorkspaces() noexcept;
     void releaseCaches() noexcept;
+    static size_t activeSessionCount() noexcept;
 
     struct MaskOverlayOptions {
         int32_t layerIndex = -1;
@@ -484,8 +489,10 @@ private:
     );
 
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
+    uint64_t computePhotoIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
+    void syncPhotoIdentityKey(uint64_t photoKey);
     void invalidateRawDerivedCaches();
 
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;
@@ -495,6 +502,30 @@ private:
         std::string& outFileKey,
         std::string& outWbBaseKey,
         std::string& outPreviewExposureKey
+    );
+    // 只读文件头得到解码后的尺寸；有些格式要解码才知道，返回 false。
+    bool probeRawNativeSize(
+        const RenderParams& params, const std::string& baseSourceKey, int& knownW, int& knownH);
+    struct MaskOverlaySource;
+    bool useSessionRawForMaskOverlay(const RenderParams& local, MaskOverlaySource& source) const;
+    RenderStatus decodeRawForMaskOverlay(const RenderParams& local, X3fMode x3fMode, MaskOverlaySource& source);
+    // allowReduced：可以返回上次解码后缩小的图，它的像素只够 maskOverlayWorkImage 用。
+    RenderStatus loadMaskOverlaySource(
+        const RenderParams& local,
+        const PipelineEditState& state,
+        const MaskOverlayOptions& overlay,
+        bool allowReduced,
+        MaskOverlaySource& source
+    );
+    RenderStatus maskOverlayWorkImage(
+        const RenderParams& local,
+        const PipelineEditState& state,
+        const MaskOverlayOptions& overlay,
+        bool interactive,
+        uint32_t width,
+        uint32_t height,
+        MaskOverlaySource& source,
+        ImageData& image
     );
     RenderStatus loadRawImage(
         const RenderParams& params,
@@ -508,6 +539,8 @@ private:
         bool allowColdInteractiveHalf = false
     );
     RenderStatus loadRawForWbProbe(const RenderParams& params);
+    static void relativeTemperatureTint(const RGB& neutral, double& temperature, double& tint);
+    bool solveRawNeutral(const RGB& neutralSrgb, double& temperature, double& tint, std::array<float, 3>* wbMul) const;
 
     RenderStatus finishGeometry(const RenderParams& params, ImageData& image, uint32_t nativeWidth, uint32_t nativeHeight);
 

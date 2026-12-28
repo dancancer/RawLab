@@ -618,7 +618,7 @@ bool runResidentOutputReadback(GlesPhotoContext& context, const PhotoRenderSetup
         outcome.appliedOutputSharpening = true;
     }
     if (setup.doSurface) {
-        context.writeSurfaceRgba8FromSsbo(cur, setup.width, setup.height, *params.gpuSurface, params.gpuStats);
+        context.writeSurfaceRgba8FromSsbo(cur, setup.width, setup.height, *params.gpuSurface, params.gpuStats, setup.targetGamut);
         outcome.wroteDirectBuffer = true;
     } else if (setup.doDirect) {
         context.runQuantizeTpdfResident(cur, setup.width, setup.height, setup.directChannels,

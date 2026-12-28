@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -43,19 +44,52 @@ public sealed class AgentRpcException : Exception
 {
     public AgentIpcErrorCode Code { get; }
     public IReadOnlyDictionary<string, object?>? ErrorData { get; }
+    public string? LocalizedUiMessage { get; }
+    /// <summary>应用界面显示的本地化文案；对外 JSON-RPC 协议仍保持英文 Message。</summary>
+    public string UserFacingMessage => LocalizedUiMessage ?? Message;
 
     public AgentRpcException(
         AgentIpcErrorCode code,
         string message,
         IReadOnlyDictionary<string, object?>? data = null,
-        Exception? inner = null)
+        Exception? inner = null,
+        string? localizedUiMessage = null)
         : base(message, inner)
     {
         Code = code;
         ErrorData = data;
+        LocalizedUiMessage = localizedUiMessage;
     }
 
     public int RpcCode => (int)Code;
+
+    /// <summary>这次修改是给另一张照片的：到达时开着的就不是那张，或者等待期间换了照片。</summary>
+    internal static AgentRpcException ForOtherPhoto(bool switchedWhileWaiting) => new(
+        AgentIpcErrorCode.InvalidParams,
+        switchedWhileWaiting
+            ? "The photo was switched before the edit could be applied; call get_state before you edit"
+            : "Another photo is open than the one this edit was made for; call get_state and check photo_path before you edit",
+        new Dictionary<string, object?> { ["reason"] = switchedWhileWaiting ? "photo_changed" : "photo_mismatch" },
+        localizedUiMessage: Loc.Text("AI 助手的修改是给另一张照片的，没有应用。"));
+}
+
+internal static class AgentPhotoPath
+{
+    /// <summary>两个路径是不是同一张照片。写法不同时比文件本身，链接和映射盘符也能认出来。</summary>
+    internal static bool Same(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        try
+        {
+            return StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(a), Path.GetFullPath(b)) ||
+                OriginalIdentity.Read(a).StableKey == OriginalIdentity.Read(b).StableKey;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+            NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
 }
 
 public enum AgentSessionSourceKind

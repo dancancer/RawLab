@@ -115,7 +115,7 @@
     "lutools/src/pipeline/hdr/hdr_pipeline.cpp": 1587,
     "lutools/src/pipeline/hdr/hdr_rendering.cpp": 1127,
     "lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp": 1048,
-    "lutools/src/pipeline/sdr/pipeline_probes.cpp": 1328,
+    "lutools/src/pipeline/sdr/pipeline_probes.cpp": 1151,
     "lutools/src/pipeline/sdr/pipeline_render.cpp": 955,
     "lutools/src/pipeline/sdr/pipeline_roi.cpp": 974,
     "lutools/src/pipeline/sdr/wavelet_denoise.cpp": 1449,
@@ -575,7 +575,7 @@
     },
     "lutools/src/pipeline/sdr/pipeline_probes.cpp": {
       "sampleWbProbe": 199,
-      "renderMaskOverlayWithOptions": 789
+      "renderMaskOverlayWithOptions": 653
     },
     "lutools/src/pipeline/sdr/pipeline_query.cpp": {
       "supportsFastFullResGpu": 260

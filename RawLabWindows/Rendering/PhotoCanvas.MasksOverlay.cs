@@ -11,6 +11,12 @@ public sealed partial class PhotoCanvas
         if (ImageBounds.IsEmpty || GeometryEditing || ComparisonEnabled)
             return;
 
+        if (objectSelectActive)
+        {
+            DrawObjectSelectOverlay(dc);
+            return;
+        }
+
         if (localEditMode == LocalCanvasEditMode.LocalMasks)
             DrawLocalMaskOverlay(dc);
         else if (localEditMode == LocalCanvasEditMode.SpotHeal)
@@ -37,7 +43,7 @@ public sealed partial class PhotoCanvas
         {
             DrawRadialMaskOverlay(dc, primaryPen, shadowPen, rad);
         }
-        else if (comp?.Kind == LocalMaskComponentKind.Brush)
+        else if (comp?.Kind is LocalMaskComponentKind.Brush or LocalMaskComponentKind.Raster)
         {
             DrawBrushMaskOverlay(dc, shadowPen);
         }
@@ -110,7 +116,7 @@ public sealed partial class PhotoCanvas
             dc.Pop();
             dc.Pop();
         }
-        if (!SpacePanActive && localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
+        if (!SpacePanActive && panButton == null && localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
         {
             var hoverSrc = CanvasToSourceNorm(hover);
             var rPx = ProjectRadiusPx(hoverSrc.SrcX, hoverSrc.SrcY, brushToolRadius);
@@ -172,7 +178,7 @@ public sealed partial class PhotoCanvas
             dc.DrawGeometry(null, new Pen(Brushes.Gold, 2.0), geo);
         }
 
-        if (!SpacePanActive && localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
+        if (!SpacePanActive && panButton == null && localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
         {
             var hoverSrc = CanvasToSourceNorm(hover);
             var rPx = ProjectRadiusPx(hoverSrc.SrcX, hoverSrc.SrcY, spotToolRadius);

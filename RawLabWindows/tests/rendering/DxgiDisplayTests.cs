@@ -1,13 +1,17 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Xunit;
 
 namespace RawLab.Windows.Tests;
 
+[Collection("Wpf")]
 [Trait("Category", "Model")]
 public sealed class DxgiDisplayTests
 {
@@ -126,6 +130,101 @@ public sealed class DxgiDisplayTests
         Assert.Equal(1, Volatile.Read(ref fallbackEvents));
         Assert.False(resource.UsingD3DImage);
         Assert.Same(resource.FallbackImage, resource.GetDisplayImage());
+    }
+
+    [Fact]
+    public void DxgiDisplayResource_BackgroundWorkerReleaseAndFrontBufferLoss_MarshalsD3DImageTeardownToDispatcher()
+    {
+        WpfTestHost.Run(() =>
+        {
+            var recycledProbe = new DisposableProbe();
+            IDisposable? recycled = null;
+            var res1 = new DxgiDisplayResource(
+                recycledProbe,
+                pixelWidth: 12,
+                pixelHeight: 9,
+                openD3D9Surface: () => IntPtr.Zero,
+                canUseD3DImage: () => true,
+                fallbackFactory: () => CreateSolidBitmap(12, 9),
+                recycleSurface: s => Volatile.Write(ref recycled, s));
+            res1.AttachD3DImageForTest(new D3DImage());
+
+            Exception? workerError1 = null;
+            var worker1 = new Thread(() =>
+            {
+                try
+                {
+                    res1.NotifyFrontBufferLostForTest();
+                    res1.ReleaseEngine();
+                }
+                catch (Exception ex)
+                {
+                    workerError1 = ex;
+                }
+            }) { IsBackground = true };
+            worker1.Start();
+            Assert.True(worker1.Join(TimeSpan.FromSeconds(5)));
+            Assert.Null(workerError1);
+
+            WpfTestHost.PumpUntil(() => Volatile.Read(ref recycled) != null);
+            Assert.True(res1.IsDisposed);
+            Assert.Same(recycledProbe, Volatile.Read(ref recycled));
+            Assert.False(recycledProbe.IsDisposed);
+
+            var forcedProbe = new DisposableProbe();
+            var res2 = new DxgiDisplayResource(
+                forcedProbe,
+                pixelWidth: 12,
+                pixelHeight: 9,
+                openD3D9Surface: () => IntPtr.Zero,
+                canUseD3DImage: () => true,
+                fallbackFactory: () => CreateSolidBitmap(12, 9));
+            res2.AttachD3DImageForTest(new D3DImage());
+
+            Exception? workerError2 = null;
+            var worker2 = new Thread(() =>
+            {
+                try
+                {
+                    res2.ForceDispose();
+                }
+                catch (Exception ex)
+                {
+                    workerError2 = ex;
+                }
+            }) { IsBackground = true };
+            worker2.Start();
+            Assert.True(worker2.Join(TimeSpan.FromSeconds(5)));
+            Assert.Null(workerError2);
+
+            Assert.True(res2.IsDisposed);
+            Assert.True(forcedProbe.IsDisposed);
+        });
+    }
+
+    [Fact]
+    public void DxgiDisplayResource_OnAnotherStaThread_UsesTheBitmap()
+    {
+        WpfTestHost.Run(() =>
+        {
+            Assert.NotNull(Application.Current);
+            var opened = 0;
+            using var resource = new DxgiDisplayResource(
+                new DisposableProbe(),
+                pixelWidth: 12,
+                pixelHeight: 9,
+                openD3D9Surface: () => { Interlocked.Increment(ref opened); return IntPtr.Zero; },
+                canUseD3DImage: () => true,
+                fallbackFactory: () => CreateSolidBitmap(12, 9));
+            object? shown = null;
+            var other = new Thread(() => shown = resource.GetDisplayImage()) { IsBackground = true };
+            other.SetApartmentState(ApartmentState.STA);
+            other.Start();
+            Assert.True(other.Join(TimeSpan.FromSeconds(5)));
+            Assert.Equal(0, opened);
+            Assert.NotNull(shown);
+            Assert.Same(resource.FallbackImage, shown);
+        });
     }
 
     [Fact]

@@ -1,0 +1,309 @@
+#include "backends/ai/linux/linux_ai_device.h"
+#include "backends/ai/linux/linux_ai_probe.h"
+
+#include "backends/ai/ai_diagnostics.h"
+#include "backends/ai/onnx_graph.h"
+#include "base/gpu_software_filter.h"
+
+#include <onnxruntime_cxx_api.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
+#include <sys/stat.h>
+#endif
+
+namespace sony2fuji::ai {
+
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace {
+
+// Plugins are code: accept only an absolute path to a regular file that not everyone can write.
+// Returns the file's size and time, or an empty string when it is refused.
+std::string pluginLibraryStamp(const std::filesystem::path& path) {
+    struct stat sb{};
+    if (!path.is_absolute() || ::lstat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode) ||
+        (sb.st_mode & S_IWOTH) != 0) {
+        return {};
+    }
+    return std::to_string(sb.st_size) + "@" + std::to_string(sb.st_mtim.tv_sec) + "." +
+           std::to_string(sb.st_mtim.tv_nsec);
+}
+
+std::filesystem::path currentModuleDirectory() {
+    Dl_info info{};
+    if (::dladdr(reinterpret_cast<const void*>(&currentModuleDirectory), &info) != 0 &&
+        info.dli_fname != nullptr && *info.dli_fname != '\0') {
+        std::error_code ec;
+        const auto canon = std::filesystem::canonical(std::filesystem::path(info.dli_fname), ec);
+        if (!ec) return canon.parent_path();
+        return std::filesystem::path(info.dli_fname).parent_path();
+    }
+    return {};
+}
+
+std::string firstMetaValue(
+    const std::unordered_map<std::string, std::string>& meta,
+    std::initializer_list<const char*> keys) {
+    for (const char* k : keys) {
+        auto it = meta.find(k);
+        if (it != meta.end() && !it->second.empty()) return it->second;
+    }
+    return {};
+}
+
+bool isDiscreteFromMeta(const std::unordered_map<std::string, std::string>& meta) {
+    const std::string val = sony2fuji::asciiLowerString(firstMetaValue(meta, {"Discrete", "discrete", "is_discrete", "device_type"}));
+    return val == "1" || val == "true" || val == "discrete";
+}
+
+std::unordered_map<std::string, std::string> epOptionsFor(const std::string& provider, bool saveMemory) {
+    if (provider == "CUDA") return {{"use_tf32", "0"}, {"cudnn_conv_algo_search", "HEURISTIC"}};
+    if (provider != "WebGPU") return {};
+    // Without validation the plugin goes on with a buffer that could not be allocated: that corrupts the heap, hangs
+    // the GPU or returns a wrong picture. With it the run ends with an error. The time and the result stay the same.
+    std::unordered_map<std::string, std::string> options{{"preferredLayout", "NCHW"}, {"validationMode", "basic"}};
+    if (saveMemory) options["storageBufferCacheMode"] = "disabled";
+    return options;
+}
+
+struct PluginRegistry {
+    std::mutex mutex;
+    std::map<std::string, std::string> loadedStamps;  // By library path. ONNX Runtime keeps the first load.
+};
+
+PluginRegistry& pluginRegistry() {
+    static PluginRegistry registry;
+    return registry;
+}
+
+std::vector<std::filesystem::path> pluginCandidates() {
+    std::vector<std::filesystem::path> candidates;
+    if (const char* configured = std::getenv("RAWLAB_ORT_EP_PLUGINS"); configured && *configured) {
+        std::stringstream paths(configured);
+        std::string item;
+        while (std::getline(paths, item, ':')) {
+            if (!item.empty()) candidates.emplace_back(item);
+        }
+    }
+    const auto moduleDirectory = currentModuleDirectory();
+    if (moduleDirectory.empty()) return candidates;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(moduleDirectory / "ort-plugins", ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const auto name = it->path().filename().string();
+        if (name.rfind("libonnxruntime_providers_", 0) == 0 && it->path().extension() == ".so" &&
+            name != "libonnxruntime_providers_shared.so") {
+            candidates.push_back(it->path());
+        }
+    }
+    return candidates;
+}
+
+// Loads plugins that are not loaded yet and returns why any of them could not be used.
+std::string registerPluginLibraries(Ort::Env& env) {
+    auto& registry = pluginRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    std::string problems;
+    for (const auto& path : pluginCandidates()) {
+        const std::string key = path.string();
+        if (registry.loadedStamps.count(key) != 0) continue;
+        std::string problem;
+        const std::string stamp = pluginLibraryStamp(path);
+        if (stamp.empty()) {
+            problem = "must be an absolute path to a regular file that is not world-writable";
+        } else {
+            try {
+                env.RegisterExecutionProviderLibrary(path.stem().string().c_str(), key);
+                registry.loadedStamps.emplace(key, stamp);
+            } catch (const std::exception& e) {
+                problem = e.what();
+            }
+        }
+        if (!problem.empty()) problems += (problems.empty() ? "" : "; ") + path.filename().string() + ": " + problem;
+    }
+    return problems;
+}
+
+LinuxEpDeviceInfo describeEpDevice(const Ort::ConstEpDevice& epDev, const std::vector<LinuxVulkanDeviceInfo>& vulkan) {
+    const auto hw = epDev.Device();
+    const auto hwMeta = hw.Metadata().GetKeyValuePairs();
+    const auto epMeta = epDev.EpMetadata().GetKeyValuePairs();
+    LinuxEpDeviceInfo info;
+    if (const char* name = epDev.EpName()) info.epName = name;
+    if (const char* vendor = epDev.EpVendor()) info.epVendor = vendor;
+    info.epVersion = firstMetaValue(epMeta, {"version"});
+    info.libraryPath = firstMetaValue(epMeta, {"library_path"});
+    {
+        auto& registry = pluginRegistry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto stamp = registry.loadedStamps.find(info.libraryPath);
+        if (stamp != registry.loadedStamps.end()) info.libraryStamp = stamp->second;
+    }
+    info.hardwareType = static_cast<int>(hw.Type());
+    info.vendorId = hw.VendorId();
+    info.deviceId = hw.DeviceId();
+    info.deviceName = firstMetaValue(hwMeta, {"name", "device_name", "description"});
+    info.pciBusId = normalizeLinuxPciSlot(firstMetaValue(hwMeta, {"pci_bus_id", "pci_slot", "bus_id", "luid"}));
+    info.driverVersion = firstMetaValue(hwMeta, {"driver_version"});
+    info.isDiscrete = isDiscreteFromMeta(hwMeta);
+    const auto* provider = findLinuxAiProvider(info.epName);
+    if (provider && provider->vendorId == 0u) addVulkanDetails(info, vulkan);
+    return info;
+}
+
+void configureGpuOnly(Ort::Env& env, Ort::SessionOptions& options, const Ort::ConstEpDevice& epDev,
+                      const std::string& provider, bool saveMemory = false) {
+    options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+    std::vector<Ort::ConstEpDevice> single;
+    single.push_back(epDev);
+    options.AppendExecutionProvider_V2(env, single, epOptionsFor(provider, saveMemory));
+}
+
+std::vector<LinuxEpDeviceInfo> collectRuntimeEpDevices(Ort::Env& env, const std::vector<LinuxPciGpuInfo>& pciGpus) {
+    const auto vulkan = probeVulkanDevices();
+    std::vector<LinuxEpDeviceInfo> result;
+    for (const auto& epDev : env.GetEpDevices()) {
+        auto info = describeEpDevice(epDev, vulkan);
+        const auto* provider = findLinuxAiProvider(info.epName);
+        if (info.hardwareType != 1 || provider == nullptr ||
+            !isHardwareLinuxGpu(info.vendorId, info.deviceId, "", info.deviceName)) {
+            continue;
+        }
+        info.providerDeviceIndex = static_cast<int>(result.size());
+        info.probeError = linuxAiBindingError(*provider, pciGpus, vulkan, info.vendorId, info.deviceId);
+        if (info.probeError.empty()) {
+            try {
+                Ort::SessionOptions options;
+                configureGpuOnly(env, options, epDev, std::string(provider->name));
+                // Only one thread looks for GPUs at a time, so nobody may ask for the adapters while it has a turn.
+                const WebGpuTurn turn(provider->name);
+                runLinuxAiProbe(env, options);
+                info.sessionProbePassed = true;
+            } catch (const std::exception& e) {
+                info.probeError = e.what();
+            }
+        }
+        result.push_back(std::move(info));
+    }
+    return result;
+}
+
+std::string pciSnapshot(const std::vector<LinuxPciGpuInfo>& pciGpus) {
+    std::string snapshot;
+    for (const auto& pci : pciGpus) snapshot += linuxAiDeviceId(pci) + "|" + pci.driverName + "|" + pci.driverVersion + ";";
+    return snapshot;
+}
+
+LinuxAiAdapterList::Answer enumerateAdapters(bool forceRefresh) {
+    static LinuxAiAdapterList list;
+    const auto pciGpus = scanLinuxPciGpus();
+    return list.get(pciSnapshot(pciGpus), forceRefresh, [&] {
+        auto& env = sharedOrtEnvironment();
+        const auto problems = registerPluginLibraries(env);
+        return buildLinuxAiAdapters(pciGpus, collectRuntimeEpDevices(env, pciGpus), problems);
+    });
+}
+
+}  // namespace
+
+std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool forceRefresh) {
+    return enumerateAdapters(forceRefresh).adapters;
+}
+
+DirectMLAdapter findLinuxAiAdapter(const std::string& requestedID, bool forceRefresh) {
+    auto current = enumerateAdapters(forceRefresh);
+    const bool requestedUnavailable = !requestedID.empty() &&
+        std::none_of(current.adapters.begin(), current.adapters.end(),
+            [&](const auto& adapter) { return adapter.id == requestedID && adapter.available; });
+    if (requestedUnavailable && !current.fresh) current = enumerateAdapters(true);
+    return selectLinuxAiAdapter(current.adapters, requestedID);
+}
+
+bool linuxAiHardwareAvailable(bool forceRefresh) {
+    try {
+        (void)findLinuxAiAdapter({}, forceRefresh);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::string linuxAiDevicesJSON(bool forceRefresh) {
+    try {
+        return formatLinuxAiDevicesJSON(enumerateLinuxAiAdapters(forceRefresh));
+    } catch (const std::exception& error) {
+        return formatLinuxAiDevicesJSON({}, error.what());
+    }
+}
+
+std::string linuxAiRuntimeVersion(const DirectMLAdapter* adapter) {
+    // v2: results cached by v1 can come from an empty input.
+    std::string identity = "linux-gpu-v2";
+    if (adapter) return identity + ":" + linuxAiAdapterIdentity(*adapter);
+    try {
+        return identity + ":" + linuxAiAdapterIdentity(findLinuxAiAdapter());
+    } catch (const std::runtime_error&) {
+        return identity + ":unavailable";
+    }
+}
+
+std::optional<LinuxGpuMemory> linuxAiGpuMemory() { return readVulkanMemory(); }
+
+void appendLinuxAiExecutionProvider(
+    Ort::Env& env,
+    Ort::SessionOptions& options,
+    const DirectMLAdapter& adapter,
+    AIDiagnostics* diagnostics,
+    bool saveMemory) {
+    const auto* provider = findLinuxAiProvider(adapter.provider);
+    if (!adapter.available || provider == nullptr) {
+        throw std::runtime_error("Selected Linux AI GPU adapter has no available hardware execution provider");
+    }
+    // The visible GPUs may have changed since enumeration, so the binding is proven again for every session.
+    const auto vulkan = probeVulkanDevices();
+    const auto bindingError =
+        linuxAiBindingError(*provider, scanLinuxPciGpus(), vulkan, adapter.vendor, adapter.device);
+    if (!bindingError.empty()) throw std::runtime_error(bindingError);
+
+    std::vector<Ort::ConstEpDevice> matches;
+    for (const auto& epDev : env.GetEpDevices()) {
+        if (linuxAiEpMatchesAdapter(describeEpDevice(epDev, vulkan), adapter)) matches.push_back(epDev);
+    }
+    if (matches.size() != 1u) {
+        throw std::runtime_error("The " + adapter.provider +
+                                 " provider that was checked for this GPU is no longer the one loaded");
+    }
+    configureGpuOnly(env, options, matches.front(), adapter.provider, saveMemory);
+    if (diagnostics) diagnostics->field("selected_provider_build", adapter.providerBuild);
+}
+
+#else
+
+std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool) { return {}; }
+DirectMLAdapter findLinuxAiAdapter(const std::string&, bool) {
+    throw std::runtime_error("Linux GPU AI backend is unavailable on this platform");
+}
+bool linuxAiHardwareAvailable(bool) { return false; }
+std::string linuxAiDevicesJSON(bool) {
+    return formatLinuxAiDevicesJSON({}, "Linux GPU AI backend is unavailable on this platform");
+}
+std::string linuxAiRuntimeVersion(const DirectMLAdapter*) { return "linux-gpu-v2:unavailable"; }
+std::optional<LinuxGpuMemory> linuxAiGpuMemory() { return std::nullopt; }
+void appendLinuxAiExecutionProvider(Ort::Env&, Ort::SessionOptions&, const DirectMLAdapter&, AIDiagnostics*, bool) {
+    throw std::runtime_error("Linux GPU AI backend is unavailable on this platform");
+}
+
+#endif
+
+}  // namespace sony2fuji::ai

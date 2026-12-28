@@ -1,9 +1,12 @@
 #include "DevelopController.h"
-#include "Generated/Strings.g.h"
+#include "LocalizedText.h"
+#include "../Workspace/ThumbnailCache.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QLocale>
+#include <QMetaObject>
+#include <QPointer>
 
 #include <algorithm>
 #include <array>
@@ -12,71 +15,33 @@
 
 namespace rawlab {
 
-QString DevelopController::trKey(const QString& key) const {
-    const std::string utf8Key = key.toUtf8().toStdString();
-    QString localeName = QLocale().name();
-    if (localeName.isEmpty() || localeName == QStringLiteral("C")) {
-        localeName = QLocale::system().name();
-    }
-    const auto locale = rawlab::generated::localeFromCode(localeName.toStdString());
-    const std::string_view translated = rawlab::generated::translate(utf8Key, locale);
-    if (locale != rawlab::generated::Locale::ZhHans && translated == utf8Key) {
-        struct ChromeEntry {
-            std::string_view zh;
-            std::array<std::string_view, 6> text;
-        };
-        static constexpr std::array<ChromeEntry, 37> kDesktopChromeFallback = {{
-            {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
-            {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
-            {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
-            {"帮助", {"帮助", "Help", "Hilfe", "Aide", "ヘルプ", "Ayuda"}},
-            {"退出", {"退出", "Quit", "Beenden", "Quitter", "終了", "Salir"}},
-            {"就绪", {"就绪", "Ready", "Bereit", "Prêt", "準備完了", "Listo"}},
-            {"色调曲线", {"色调曲线", "Tone Curve", "Tonwertkurve", "Courbe des tonalités", "トーンカーブ", "Curva tonal"}},
-            {"白色色阶", {"白色色阶", "Whites", "Weiß", "Blancs", "白レベル", "Blancos"}},
-            {"黑色色阶", {"黑色色阶", "Blacks", "Schwarz", "Noirs", "黒レベル", "Negros"}},
-            {"自然饱和度", {"自然饱和度", "Vibrance", "Dynamik", "Vibrance", "自然な彩度", "Intensidad"}},
-            {"内置外观", {"内置外观", "Bundled Looks", "Integrierte Looks", "Rendus intégrés", "内蔵ルック", "Aspectos integrados"}},
-            {"拍摄时", {"拍摄时", "As Shot", "Wie Aufnahme", "Tel quel", "撮影時", "Como se tomó"}},
-            {"照片处理", {"照片处理", "Processing", "Verarbeitung", "Traitement", "現像処理", "Procesamiento"}},
-            {"处理版本", {"处理版本", "Process Version", "Prozessversion", "Version de traitement", "処理バージョン", "Versión de proceso"}},
-            {"曝光基准", {"曝光基准", "Exposure Mode", "Belichtungsmodus", "Mode d'exposition", "露出基準", "Modo de exposición"}},
-            {"RAW 细节", {"RAW 细节", "RAW Detail", "RAW-Detail", "Détail RAW", "RAW ディテール", "Detalle RAW"}},
-            {"X3F 模式", {"X3F 模式", "X3F Mode", "X3F-Modus", "Mode X3F", "X3F モード", "Modo X3F"}},
-            {"传统", {"传统", "Legacy", "Klassisch", "Hérité", "従来", "Heredado"}},
-            {"导出照片", {"导出照片", "Export Photo", "Foto exportieren", "Exporter la photo", "写真を書き出す", "Exportar foto"}},
-            {"格式", {"格式", "Format", "Format", "Format", "形式", "Formato"}},
-            {"照片质量", {"照片质量", "Quality", "Qualität", "Qualité", "画質", "Calidad"}},
-            {"预计大小", {"预计大小", "Estimated Size", "Geschätzte Größe", "Taille estimée", "推定サイズ", "Tamaño estimado"}},
-            {"尺寸", {"尺寸", "Dimensions", "Abmessungen", "Dimensions", "サイズ", "Dimensiones"}},
-            {"限制长边", {"限制长边", "Limit Long Edge", "Lange Kante begrenzen", "Limiter le bord long", "長辺を制限", "Limitar lado largo"}},
-            {"位置与隐私", {"位置与隐私", "Metadata Privacy", "Metadaten-Datenschutz", "Confidentialité", "メタデータ保護", "Privacidad de metadatos"}},
-            {"包含拍摄地点", {"包含拍摄地点", "Include Location (GPS)", "Standort (GPS) einschließen", "Inclure la position (GPS)", "位置情報 (GPS) を含める", "Incluir ubicación (GPS)"}},
-            {"包含序列号", {"包含序列号", "Include Serial Numbers", "Seriennummern einschließen", "Inclure les numéros de série", "シリアル番号を含める", "Incluir números de serie"}},
-            {"输出路径", {"输出路径", "Destination", "Zielpfad", "Destination", "出力先", "Destino"}},
-            {"浏览", {"浏览", "Browse", "Durchsuchen", "Parcourir", "参照", "Examinar"}},
-            {"关闭", {"关闭", "Close", "Schließen", "Fermer", "閉じる", "Cerrar"}},
-            {"内置 LUT 资源未就绪", {"内置 LUT 资源未就绪", "Bundled LUT assets unavailable", "LUT-Dateien nicht verfügbar", "Fichiers LUT indisponibles", "内蔵 LUT が未配置です", "Archivos LUT no disponibles"}},
-            {"相纸印相", {"相纸印相", "Optical Print", "Papierabzug", "Tirage papier", "光学プリント", "Copia en papel"}},
-            {"底片扫描", {"底片扫描", "Negative Scan", "Negativscan", "Scan négatif", "ネガスキャン", "Escaneo de negativo"}},
-            {"光晕", {"光晕", "Halation", "Lichthof", "Halo", "ハレーション", "Halación"}},
-            {"胶片颗粒", {"胶片颗粒", "Film Grain", "Filmkorn", "Grain argentique", "フィルム粒子", "Grano de película"}},
-            {"自动白平衡", {"自动白平衡", "Auto WB", "Auto-WB", "Balance auto", "オート WB", "Balance automático"}},
-            {"导出完成", {"导出完成", "Exported", "Exportiert", "Exporté", "書き出し完了", "Exportado"}},
-        }};
-        const size_t idx = static_cast<size_t>(locale);
-        for (const auto& entry : kDesktopChromeFallback) {
-            if (entry.zh == utf8Key && idx < entry.text.size()) {
-                const std::string_view loc = entry.text[idx];
-                return QString::fromUtf8(loc.data(), static_cast<qsizetype>(loc.size()));
-            }
-        }
-    }
-    return QString::fromUtf8(translated.data(), static_cast<qsizetype>(translated.size()));
-}
+QString DevelopController::trKey(const QString& key) const { return localizedText(key); }
 
 void DevelopController::setDataDir(const QString& dirPath) {
+    (void)editStore_.drainPendingSaves(5000);
     editStore_.setDataDir(dirPath);
+    reloadCaptureSharpeningDefaults();
+    workspaceModel_.setDataDir(editStore_.dataDir());
+    workspaceModel_.loadWorkspace();
+    syncFolderViewFieldsFromWorkspace();
+    if (storeWatcher_) {
+        storeWatcher_->setDataDir(editStore_.dataDir());
+    }
+    if (workflow_) {
+        workflow_->setDataDir(editStore_.dataDir());
+        workflow_->onFolderChanged();
+    }
+    if (loupe_) {
+        loupe_->setDataDir(editStore_.dataDir());
+    }
+    if (agent_) {
+        agent_->setDataDir(editStore_.dataDir());
+    }
+    if (ai_) {
+        ai_->setDataDir(editStore_.dataDir());
+    }
+    emit persistenceChanged();
+    emit folderChanged();
 }
 
 void DevelopController::scheduleSave(bool interactive) {
@@ -84,8 +49,96 @@ void DevelopController::scheduleSave(bool interactive) {
         return;
     }
     dirtySave_ = true;
-    if (!interactive) {
+    ++editGeneration_;
+    if (!interactive && autoSaveTimerEnabled_ && !externalReloadBannerVisible_) {
         saveTimer_.start();
+    }
+}
+
+void DevelopController::enqueueAsyncSaveCurrent() {
+    saveTimer_.stop();
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_ || refuseUnreadEditsSave(true)) return;
+    const QString pathSnapshot = currentPath_;
+    const DarkroomState stateSnapshot = state_;
+    const bool rasterSnapshot = isRasterPhoto_;
+    const uint64_t savedPhotoEpoch = photoEpoch_;
+    const uint64_t savedGen = editGeneration_;
+    QPointer<DevelopController> self(this);
+    queuedSaveEpoch_ = editStore_.enqueueSaveAsync(
+        pathSnapshot,
+        stateSnapshot,
+        rasterSnapshot,
+        [self, savedPhotoEpoch, savedGen, stateSnapshot](
+            uint64_t epoch,
+            const QString& savedPath,
+            bool ok,
+            bool skipped,
+            const EditWriteStamp& writeStamp,
+            const QString& err
+        ) {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [self, epoch, savedPath, ok, skipped, writeStamp, err, savedPhotoEpoch, savedGen, stateSnapshot] {
+                        if (self) {
+                            self->handleAsyncSaveCompleted(
+                                epoch, savedPath, ok, skipped, writeStamp, err, savedPhotoEpoch, savedGen, stateSnapshot
+                            );
+                        }
+                    },
+                    Qt::QueuedConnection
+                );
+            }
+        },
+        openBaselineCaptureSharpening_
+    );
+}
+
+void DevelopController::handleAsyncSaveCompleted(
+    uint64_t epoch,
+    const QString& photoPath,
+    bool ok,
+    bool skipped,
+    const EditWriteStamp& writeStamp,
+    const QString& error,
+    uint64_t savedPhotoEpoch,
+    uint64_t savedGeneration,
+    const DarkroomState& stateSnapshot
+) {
+    handledSaveEpoch_ = epoch;
+    if (ok && !skipped && writeStamp.valid && storeWatcher_) {
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+    }
+    if (!skipped &&
+        savedPhotoEpoch == photoEpoch_ &&
+        photoPath == currentPath_ &&
+        savedGeneration >= lastCommittedGeneration_) {
+        if (ok) {
+            lastCommittedState_ = stateSnapshot;
+            lastCommittedGeneration_ = savedGeneration;
+            if (savedGeneration == editGeneration_) {
+                dirtySave_ = false;
+                saveStatusText_ = trKey(QStringLiteral("已保存")); saveError_ = false;
+                if (agent_) agent_->clearStatusNotice();
+            }
+            if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+                exportStatusMessage_.clear();
+                emit exportStateChanged();
+            }
+            ThumbnailCache::shared().invalidatePhoto(photoPath);
+            if (workspaceModel_.bumpPhotoRevision(photoPath)) {
+                syncFolderViewFieldsFromWorkspace();
+                if (workflow_) workflow_->onFolderChanged();
+                emit folderChanged();
+            }
+        } else if (!error.isEmpty()) {
+            saveStatusText_ = error; saveError_ = true;
+            if (agent_) agent_->clearStatusNotice();
+        }
+        emit persistenceChanged();
+    }
+    if (deferredExternalEditsCheck_ && handledSaveEpoch_ == queuedSaveEpoch_) {
+        evaluateExternalEditsChange();
     }
 }
 
@@ -95,32 +148,57 @@ bool DevelopController::flushPendingSave() {
 
 bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
-        return true;
-    }
+    (void)editStore_.drainPendingSaves(5000);
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) return true;
+    if (refuseUnreadEditsSave(emitSignals)) return false;
+    (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
+    const DarkroomState stateSnapshot = state_;
     QString err;
-    const bool ok = editStore_.savePhotoEdit(currentPath_, state_, isRasterPhoto_, &err);
+    EditWriteStamp writeStamp{};
+    const bool ok = editStore_.savePhotoEdit(
+        currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp, openBaselineCaptureSharpening_
+    );
     dirtySave_ = !ok;
+    if (ok && writeStamp.valid && storeWatcher_) {
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+    }
     if (ok) {
-        saveStatusText_ = trKey(QStringLiteral("已保存"));
+        lastCommittedState_ = stateSnapshot;
+        lastCommittedGeneration_ = editGeneration_;
+        saveStatusText_ = trKey(QStringLiteral("已保存")); saveError_ = false;
+        if (agent_) {
+            if (emitSignals) agent_->clearStatusNotice();
+        }
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();
             if (emitSignals) emit exportStateChanged();
         }
+        ThumbnailCache::shared().invalidatePhoto(currentPath_);
+        if (workspaceModel_.bumpPhotoRevision(currentPath_)) {
+            syncFolderViewFieldsFromWorkspace();
+            if (emitSignals) {
+                if (workflow_) workflow_->onFolderChanged();
+                emit folderChanged();
+            }
+        }
     } else if (!err.isEmpty()) {
-        saveStatusText_ = err;
+        saveStatusText_ = err; saveError_ = true;
+        if (emitSignals && agent_) agent_->clearStatusNotice();
     }
     if (emitSignals) {
         emit persistenceChanged();
+    }
+    if (emitSignals && deferredExternalEditsCheck_ && handledSaveEpoch_ == queuedSaveEpoch_) {
+        evaluateExternalEditsChange();
     }
     return ok;
 }
 
 QVariantMap DevelopController::estimateJpegSize(int quality, int colorSpace, int longEdge) const {
     QVariantMap out;
-    const uint32_t nw = nativeWidth_ > 0u ? nativeWidth_ : static_cast<uint32_t>(std::max(0, imageWidth_));
-    const uint32_t nh = nativeHeight_ > 0u ? nativeHeight_ : static_cast<uint32_t>(std::max(0, imageHeight_));
-    if (nw == 0u || nh == 0u) {
+    uint32_t nw = 0u;
+    uint32_t nh = 0u;
+    if (!postGeometryNativeSize(nw, nh)) {
         out.insert(QStringLiteral("valid"), false);
         out.insert(QStringLiteral("formattedText"), QStringLiteral("—"));
         return out;
@@ -139,8 +217,10 @@ QVariantMap DevelopController::estimateJpegSize(int quality, int colorSpace, int
     sony2fuji_buffer previewBuf{};
     const sony2fuji_buffer* previewPtr = nullptr;
     QImage rgba;
-    if (latestEditedFrame_ && !latestEditedFrame_->image.isNull()) {
-        rgba = latestEditedFrame_->image;
+    if (latestEditedFrame_) {
+        rgba = latestEditedFrame_->resolveCpuImage();
+    }
+    if (!rgba.isNull()) {
         if (rgba.format() != QImage::Format_RGBA8888) {
             rgba = rgba.convertToFormat(QImage::Format_RGBA8888);
         }
@@ -204,7 +284,7 @@ void DevelopController::startExport(
     bool includeLocation,
     bool includeSerials
 ) {
-    if (!hasPhoto_ || currentPath_.isEmpty() || !worker_) {
+    if (!hasPhoto_ || currentPath_.isEmpty() || !worker_ || (agent_ && agent_->takeoverLocked())) {
         emit exportFinished(false, outputPath, QStringLiteral("No photo loaded"));
         return;
     }
@@ -213,7 +293,16 @@ void DevelopController::startExport(
         emit exportFinished(false, cleanOut, QStringLiteral("Output path is empty"));
         return;
     }
+    const QString aiPendingText = trKey(QStringLiteral("请先完成此照片的 AI 降噪，再预览或导出。"));
+    if (ai_->blocksOutput()) {
+        if (agent_) agent_->clearStatusNotice();
+        exportStatusMessage_ = aiPendingText;
+        emit exportStateChanged();
+        emit exportFinished(false, cleanOut, aiPendingText);
+        return;
+    }
 
+    exitCropToolInternal(true);
     (void)flushPendingSave();
     QDir().mkpath(QFileInfo(cleanOut).absolutePath());
 
@@ -236,16 +325,20 @@ void DevelopController::startExport(
     ExportJob job{};
     job.exportId = ++nextExportId_;
     job.photoPath = currentPath_.toStdString();
-    job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, &opts);
+    job.editStateJson = buildSessionEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, &opts);
     job.outputPath = cleanOut.toStdString();
     job.outputFormat = (opts.format == ExportOptions::Format::Tiff16) ? SONY2FUJI_OUTPUT_TIFF : SONY2FUJI_OUTPUT_JPEG;
     job.jpegQuality = opts.jpegQuality;
     job.longEdge = opts.longEdge;
     job.metadataPrivacyFlags = opts.metadataPrivacyFlags;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
+    job.ai = ai_->sessionConfig();
+    job.ai.enabled = ai_->active();
+    job.aiPendingText = aiPendingText;
 
     ++pendingExports_;
     exporting_ = true;
+    if (agent_) agent_->clearStatusNotice();
     exportStatusMessage_ = trKey(QStringLiteral("正在导出…"));
     emit exportStateChanged();
     worker_->enqueueExport(std::move(job));
@@ -268,6 +361,7 @@ void DevelopController::handleExportFinished(
             .arg(trKey(QStringLiteral("导出完成")), QFileInfo(outputPath).fileName())
             .arg(mb, 0, 'f', 2);
     } else {
+        if (agent_) agent_->clearStatusNotice();
         exportStatusMessage_ = message;
     }
     emit exportStateChanged();
@@ -275,28 +369,38 @@ void DevelopController::handleExportFinished(
 }
 
 void DevelopController::toggleFitActual() {
+    if (cropToolActive_) return;
     fitMode_ = !fitMode_;
     zoomScale_ = 1.0;
     panX_ = 0.0;
     panY_ = 0.0;
     syncViewportTransform();
+    if (fitMode_) {
+        clearDetailRoiOverlay();
+    } else {
+        scheduleDetailRoiDebounced();
+    }
     emit viewChanged();
 }
 
 void DevelopController::setActualSize() {
+    if (cropToolActive_) return;
     fitMode_ = false;
     zoomScale_ = 1.0;
     panX_ = 0.0;
     panY_ = 0.0;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
 void DevelopController::setZoomScale(double scale) {
+    if (cropToolActive_) return;
     const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     fitMode_ = false;
     zoomScale_ = clamped;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
@@ -307,6 +411,7 @@ void DevelopController::zoomAt(
     double viewportWidth,
     double viewportHeight
 ) {
+    if (cropToolActive_) return;
     const double newScale = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     const double fitScale = (viewport_ && viewport_->effectiveFitScale() > 0.0)
         ? viewport_->effectiveFitScale()
@@ -325,6 +430,7 @@ void DevelopController::zoomAt(
     fitMode_ = false;
     zoomScale_ = newScale;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
@@ -335,32 +441,8 @@ void DevelopController::panBy(double dx, double dy) {
     panX_ += std::isfinite(dx) ? dx : 0.0;
     panY_ += std::isfinite(dy) ? dy : 0.0;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
-}
-
-void DevelopController::setComparingBefore(bool comparing) {
-    if (!hasPhoto_) {
-        comparing = false;
-    }
-    if (comparing == comparingBefore_) {
-        return;
-    }
-    comparingBefore_ = comparing;
-    emit comparingBeforeChanged();
-
-    if (comparingBefore_) {
-        if (neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_) {
-            if (viewport_) viewport_->submitFrame(neutralFrame_, true);
-            syncHistogramFromFrame(neutralFrame_);
-            emit frameInfoChanged();
-        } else {
-            scheduleNeutralCompareRender();
-        }
-    } else if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
-        if (viewport_) viewport_->submitFrame(latestEditedFrame_, true);
-        syncHistogramFromFrame(latestEditedFrame_);
-        emit frameInfoChanged();
-    }
 }
 
 void DevelopController::setCanvasMargin(double margin) {
@@ -385,8 +467,50 @@ void DevelopController::setPreviewLongEdge(int edge) {
     }
 }
 
+void DevelopController::recoverFromDmabufFallback() {
+    if (!hasPhoto_) return;
+    if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_ &&
+        latestEditedFrame_->paramEpoch == paramEpoch_ &&
+        latestEditedFrame_->image.isNull() && latestEditedFrame_->dmabuf) {
+        scheduleRender(false);
+    }
+    if (comparingBefore_ && !neutralComparePending_ && neutralFrame_ &&
+        neutralFrame_->photoEpoch == photoEpoch_ &&
+        neutralFrame_->image.isNull() && neutralFrame_->dmabuf) {
+        scheduleNeutralCompareRender();
+    }
+    if (loupe_ && loupe_->splitCompareActive()) {
+        const auto& before = loupe_->splitBeforeFrame();
+        if (before && before->photoEpoch == photoEpoch_ &&
+            before->compareToken == loupe_->currentSplitCompareToken() &&
+            before->image.isNull() && before->dmabuf) {
+            scheduleSplitBeforeRender();
+        }
+    }
+}
+
 void DevelopController::attachViewport(RawViewportItem* viewport) {
+    disconnect(vpDmabufCapConn_);
+    disconnect(vpDmabufFailConn_);
+    if (viewport_ && viewport_ != viewport) {
+        disconnect(viewport_, &RawViewportItem::effectiveFitScaleChanged, this, &DevelopController::viewChanged);
+    }
     viewport_ = viewport;
+    if (viewport_) {
+        connect(viewport_, &RawViewportItem::effectiveFitScaleChanged,
+                this, &DevelopController::viewChanged, Qt::UniqueConnection);
+        vpDmabufCapConn_ = connect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, [this](bool supported) {
+            if (worker_ && viewport_) worker_->setViewportDmabufCaps(viewport_->dmabufContextCaps());
+            if (!supported) recoverFromDmabufFallback();
+        });
+        vpDmabufFailConn_ = connect(viewport_, &RawViewportItem::dmabufImportFailed, this, [this]() {
+            if (worker_ && viewport_) worker_->setViewportDmabufCaps(viewport_->dmabufContextCaps());
+            recoverFromDmabufFallback();
+        });
+    }
+    if (worker_) {
+        worker_->setViewportDmabufCaps(viewport_ ? viewport_->dmabufContextCaps() : DmabufContextCaps{});
+    }
     syncViewportTransform();
     if (viewport_ && hasPhoto_) {
         const auto& active = (comparingBefore_ && neutralFrame_) ? neutralFrame_ : latestEditedFrame_;
@@ -394,74 +518,126 @@ void DevelopController::attachViewport(RawViewportItem* viewport) {
             viewport_->submitFrame(active, true);
         }
     }
+    if (loupe_) {
+        loupe_->syncViewportState();
+    }
 }
 
-void DevelopController::scheduleRender(bool interactive) {
+void DevelopController::scheduleRender(bool interactive, bool allowProgressiveStage1) {
     if (!hasPhoto_ || !worker_) {
         return;
     }
+    viewportNeedsCroppedRender_ = false;
+    prefetchTimer_.stop();
+    clearDetailRoiOverlay();
     ++paramEpoch_;
-    setBusy(true);
     setErrorMessage({});
+    if (!ai_->syncForRender()) {
+        settleTimer_.stop();
+        neutralComparePending_ = false;
+        setBusy(false);
+        return;
+    }
+    setBusy(true);
 
+    const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
     const bool effectiveInteractive = interactive && (previewLongEdge_ > 0);
     DevelopJob job{};
     job.type = DevelopJob::Type::Render;
     job.photoEpoch = photoEpoch_;
     job.paramEpoch = paramEpoch_;
     job.photoPath = currentPath_.toStdString();
-    job.params = state_.params;
-    if (state_.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, nullptr);
+    DarkroomState renderState = state_;
+    renderState.params.x3fInput = isX3fPhoto_;
+    renderState.params.rasterInput = isRasterPhoto_;
+    renderState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
+    if (cropToolActive_) {
+        renderState.params.geometry = state_.params.geometry.uncroppedForFraming();
     }
+    job.params = renderState.params;
+    job.isUncroppedFramingPreview = cropToolActive_;
+    if (renderState.requiresJsonCommit()) {
+        job.editStateJson = buildSessionEditStateJson(renderState, catalog_, isRasterPhoto_, currentPath_, nullptr);
+    }
+    job.colorPipeline = colorCfg;
+    job.computeClippingMask = loupe_ && loupe_->clippingWarningsEnabled();
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = effectiveInteractive;
+    job.allowProgressiveStage1 = allowProgressiveStage1 && !effectiveInteractive && !ai_->active();
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
+    job.ai = ai_->sessionConfig();
     worker_->enqueueRender(std::move(job));
+    if (localTools_) localTools_->noteRenderScheduled();
 
     if (effectiveInteractive) {
         settleTimer_.start();
     } else {
         settleTimer_.stop();
+        settlingEpoch_ = paramEpoch_;
     }
-}
-
-void DevelopController::scheduleNeutralCompareRender() {
-    if (!hasPhoto_ || !worker_) {
-        return;
-    }
-    settleTimer_.stop();
-    ++paramEpoch_;
-    neutralRequestEpoch_ = paramEpoch_;
-    setBusy(true);
-
-    DevelopJob job{};
-    job.type = DevelopJob::Type::Render;
-    job.photoEpoch = photoEpoch_;
-    job.paramEpoch = paramEpoch_;
-    job.photoPath = currentPath_.toStdString();
-    job.params = SdrDevelopParams{};
-    job.params.processingVersion = state_.params.processingVersion;
-    job.params.x3fMode = state_.params.x3fMode;
-    job.params.exposureMode = state_.params.exposureMode;
-    job.params.rawDetail = state_.params.rawDetail;
-    job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
-    job.interactive = false;
-    job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
-    worker_->enqueueRender(std::move(job));
+    renderIndicatorTimer_.stop();
+    updateRenderIndicator();
 }
 
 void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame) {
-    if (!frame || frame->photoEpoch != photoEpoch_) {
+    if (!frame || frame->photoEpoch != photoEpoch_) return;
+    if (frame->isMaskPreview) {
+        if ((captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
+            frame->paramEpoch == paramEpoch_ && frame->overlayEpoch == overlayEpoch_) {
+            maskPreviewFrame_ = frame;
+            if (!comparingBefore_ && viewport_) {
+                viewport_->clearDetailRoi();
+                viewport_->submitFrame(frame, true);
+            }
+            emit frameReady(frame->photoEpoch, frame->paramEpoch, false);
+        }
         return;
     }
-    if (frame->paramEpoch < frameEpoch_) {
+    if (frame->isSplitBeforeCompare) {
+        if (loupe_) loupe_->onSplitBeforeFrameReady(frame);
         return;
     }
+    if (frame->isNeutralCompare) {
+        if (frame->compareToken != 0u && frame->compareToken != neutralCompareToken_) return;
+        neutralFrame_ = frame;
+        neutralComparePending_ = false;
+        // 编辑后的画面还会来时，由它来结束忙碌状态。
+        if (settlingEpoch_ != paramEpoch_ && !settleTimer_.isActive()) setBusy(false);
+        if (comparingBefore_) {
+            if (viewport_) viewport_->submitFrame(neutralFrame_, true);
+            syncHistogramFromFrame(neutralFrame_);
+            if (loupe_) loupe_->onFrameSettled(neutralFrame_);
+        }
+        emit frameInfoChanged();
+        emit frameReady(frame->photoEpoch, frame->paramEpoch, false);
+        return;
+    }
+    if (frame->isProgressiveStage1) {
+        if (frame->paramEpoch < frameEpoch_) return;
+        if (!comparingBefore_ && viewport_) viewport_->submitFrame(frame, false);
+        emit progressiveStage1Ready(frame->photoEpoch, frame->paramEpoch);
+        return;
+    }
+    if (frame->paramEpoch < frameEpoch_) return;
 
     const bool photoKindChanged = (isRasterPhoto_ != frame->isRaster || isX3fPhoto_ != frame->isX3f);
     isRasterPhoto_ = frame->isRaster;
     isX3fPhoto_ = frame->isX3f;
+    isHdrPhoto_ = frame->isHdrPhoto;
+    state_.params.rasterInput = isRasterPhoto_;
+    state_.params.x3fInput = isX3fPhoto_;
+    rawCapabilities_ = frame->rawCapabilities;
+    hasRawCapabilities_ = frame->hasRawCapabilities;
+    if (!frame->isProgressiveStage1 && frame->captureSharpeningReport.valid) {
+        captureSharpeningReport_ = frame->captureSharpeningReport;
+    }
+    if (!frame->isProgressiveStage1 && frame->lensReport.valid) {
+        lensReport_ = frame->lensReport;
+    }
+    if (frame->orientedSourceWidth > 0u && frame->orientedSourceHeight > 0u) {
+        orientedSourceWidth_ = frame->orientedSourceWidth;
+        orientedSourceHeight_ = frame->orientedSourceHeight;
+    }
     if (frame->hasAsShotWb && !hasAsShotWb_) {
         hasAsShotWb_ = true;
         asShotTempKelvin_ = frame->asShotTempKelvin;
@@ -473,19 +649,16 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         }
     }
 
-    const bool isNeutralFetch = (neutralRequestEpoch_ != 0u && frame->paramEpoch == neutralRequestEpoch_);
-    if (isNeutralFetch) {
+    latestEditedFrame_ = frame;
+    if (!frame->interactive && !frame->isUncroppedFramingPreview &&
+        state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
         neutralFrame_ = frame;
-        neutralRequestEpoch_ = 0u;
-    } else {
-        latestEditedFrame_ = frame;
-        if (!frame->interactive && state_.isNeutral() && frame->paramEpoch == paramEpoch_) {
-            neutralFrame_ = frame;
-        }
     }
 
-    imageWidth_ = frame->image.width();
-    imageHeight_ = frame->image.height();
+    const uint32_t prevNativeW = nativeWidth_;
+    const uint32_t prevNativeH = nativeHeight_;
+    imageWidth_ = frame->frameWidth();
+    imageHeight_ = frame->frameHeight();
     if (frame->nativeWidth > 0u && frame->nativeHeight > 0u) {
         nativeWidth_ = frame->nativeWidth;
         nativeHeight_ = frame->nativeHeight;
@@ -493,45 +666,126 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     backendName_ = backendToString(frame->backend);
     frameEpoch_ = frame->paramEpoch;
     setErrorMessage({});
-    if (!frame->interactive && frame->paramEpoch == paramEpoch_) {
+    const bool justSettled = !frame->interactive && frame->paramEpoch == paramEpoch_;
+    if (justSettled) {
         settledEpoch_ = frame->paramEpoch;
-        setBusy(false);
+        settlingEpoch_ = 0u;
+        if (!neutralComparePending_) setBusy(false);
     }
 
+    const bool showingMask = (captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
+                             !comparingBefore_ && maskPreviewFrame_ &&
+                             maskPreviewFrame_->photoEpoch == photoEpoch_ &&
+                             maskPreviewFrame_->paramEpoch == paramEpoch_;
     const auto& activeFrame = (comparingBefore_ && neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_)
         ? neutralFrame_
-        : (!isNeutralFetch ? frame : latestEditedFrame_);
+        : (showingMask ? maskPreviewFrame_ : frame);
     if (viewport_ && activeFrame) {
-        viewport_->submitFrame(activeFrame, comparingBefore_);
+        viewport_->submitFrame(activeFrame, comparingBefore_ || showingMask);
     }
-    syncHistogramFromFrame(activeFrame);
+    const auto& histFrame = (comparingBefore_ && neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_)
+        ? neutralFrame_
+        : latestEditedFrame_;
+    syncHistogramFromFrame(histFrame);
+    if (loupe_ && histFrame) {
+        loupe_->onFrameSettled(histFrame);
+    }
 
     if (photoKindChanged) {
         emit photoStateChanged();
     }
+    if (prevNativeW != nativeWidth_ || prevNativeH != nativeHeight_) {
+        emit viewChanged();
+        emit adjustmentsChanged();
+    }
     emit frameInfoChanged();
     emit frameReady(frame->photoEpoch, frame->paramEpoch, frame->interactive);
+
+    if (justSettled) {
+        if (captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) {
+            scheduleActiveMaskPreview();
+        } else if (!fitMode_ && !comparingBefore_) {
+            scheduleDetailRoiDebounced();
+        }
+        if (localTools_ && localTools_->localMasksToolActive() && localTools_->showMaskOverlay() &&
+            localTools_->maskOverlayPhotoEpoch() != photoEpoch_ &&
+            localTools_->maskOverlayRequestedPhotoEpoch() != photoEpoch_) {
+            localTools_->requestMaskOverlayRefresh(false);
+        }
+        scheduleAdjacentPrefetch();
+    }
 }
 
 void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message) {
     if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) {
         return;
     }
+    settlingEpoch_ = 0u;
+    neutralComparePending_ = false;
     setBusy(false);
-    setErrorMessage(message);
-    emit loadFailed(message);
+    if (!message.isEmpty()) {
+        setErrorMessage(message);
+        emit loadFailed(message);
+    }
+}
+
+void DevelopController::handleWorkerAiFailure(
+    uint64_t photoEpoch,
+    uint64_t paramEpoch,
+    bool notReady,
+    const QString& message
+) {
+    if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) return;
+    settlingEpoch_ = 0u;
+    neutralComparePending_ = false;
+    setBusy(false);
+    ai_->onRenderFailure(notReady, message);
 }
 
 void DevelopController::setBusy(bool value) {
     if (value == busy_) return;
     busy_ = value;
     emit busyChanged();
+    updateRenderIndicator();
 }
 
-void DevelopController::setErrorMessage(const QString& message) {
+// 状态栏的“正在显影…”。只管提示，真实忙碌状态始终是 busy_：连续操作期间不提示，
+// 普通重渲染满 350 毫秒才提示；打开照片和更换处理版本（atOnce）立即提示。
+void DevelopController::updateRenderIndicator(bool atOnce) {
+    const bool opening = settledEpoch_ == 0u;
+    const bool interacting = history_.gestureActive() || settleTimer_.isActive();
+    const bool allowed = busy_ && (opening || !interacting);
+    const bool visible = allowed && (renderIndicatorVisible_ || opening || atOnce);
+    if (!allowed || visible) {
+        renderIndicatorTimer_.stop();
+    } else if (!renderIndicatorTimer_.isActive()) {
+        renderIndicatorTimer_.start();
+    }
+    if (visible == renderIndicatorVisible_) return;
+    renderIndicatorVisible_ = visible;
+    emit renderIndicatorChanged();
+}
+
+void DevelopController::setErrorMessage(const QString& text) {
+    // 画面恢复了，但保存过的调整还没读到：提示和“重试”要留着，否则之后的修改一直存不上。
+    const QString message = text.isEmpty() && !editsRead_
+        ? trKey(QStringLiteral("无法读取已保存的调整，原有记录未被覆盖。")) : text;
     if (message == errorMessage_) return;
     errorMessage_ = message;
     emit errorMessageChanged();
+}
+
+void DevelopController::retryPreview() {
+    if (!hasPhoto_ || busy_ || (ai_ && ai_->requested() && ai_->working()) || errorMessage_.isEmpty()) return;
+    if (ai_ && ai_->active() && ai_->previewBlocked()) {
+        if (ai_->canRetry()) ai_->retry();
+        return;
+    }
+    if (settledEpoch_ == 0u || !editsRead_) {
+        if (!editsRead_) dirtySave_ = false;  // 打开时文件不在：盲目改的不能盖掉还没读到的保存内容
+        return openFile(currentPath_);
+    }
+    scheduleRender(false);
 }
 
 void DevelopController::syncViewportTransform() {
@@ -541,64 +795,6 @@ void DevelopController::syncViewportTransform() {
     viewport_->setPanX(panX_);
     viewport_->setPanY(panY_);
     viewport_->setCanvasMargin(canvasMargin_);
-}
-
-void DevelopController::scanDirectoryEntries(const QString& dirPath) {
-    static const QStringList kFilters = {
-        QStringLiteral("*.arw"), QStringLiteral("*.dng"), QStringLiteral("*.cr3"),
-        QStringLiteral("*.cr2"), QStringLiteral("*.nef"), QStringLiteral("*.raf"),
-        QStringLiteral("*.orf"), QStringLiteral("*.rw2"), QStringLiteral("*.pef"),
-        QStringLiteral("*.srw"), QStringLiteral("*.3fr"), QStringLiteral("*.iiq"),
-        QStringLiteral("*.fff"), QStringLiteral("*.x3f"), QStringLiteral("*.jpg"),
-        QStringLiteral("*.jpeg"), QStringLiteral("*.png"), QStringLiteral("*.tif"),
-        QStringLiteral("*.tiff"), QStringLiteral("*.heic"), QStringLiteral("*.heif"),
-        QStringLiteral("*.avif"), QStringLiteral("*.webp"),
-    };
-    QDir dir(QDir::cleanPath(dirPath));
-    const QString absDir = QDir::cleanPath(dir.absolutePath());
-    const QFileInfoList entries = dir.entryInfoList(
-        kFilters,
-        QDir::Files | QDir::Readable,
-        QDir::Name | QDir::IgnoreCase
-    );
-    folderPhotoPaths_.clear();
-    folderPhotoNames_.clear();
-    folderPhotoPaths_.reserve(entries.size());
-    folderPhotoNames_.reserve(entries.size());
-    for (const QFileInfo& entry : entries) {
-        folderPhotoPaths_.push_back(QDir::cleanPath(entry.absoluteFilePath()));
-        folderPhotoNames_.push_back(entry.fileName());
-    }
-    currentFolderPath_ = absDir;
-    currentFolderName_ = dir.dirName().isEmpty() ? absDir : dir.dirName();
-    currentFolderIndex_ = folderPhotoPaths_.isEmpty() ? -1 : 0;
-    emit folderChanged();
-}
-
-void DevelopController::syncParentFolderForFile(const QString& filePath) {
-    const QFileInfo info(filePath);
-    if (!info.exists() || !info.isFile()) {
-        if (currentFolderIndex_ != -1) {
-            currentFolderIndex_ = -1;
-            emit folderChanged();
-        }
-        return;
-    }
-    const QString absFile = QDir::cleanPath(info.absoluteFilePath());
-    const QString parentDir = QDir::cleanPath(info.absolutePath());
-    if (parentDir.isEmpty()) return;
-    if (currentFolderPath_ != parentDir || folderPhotoPaths_.isEmpty()) {
-        scanDirectoryEntries(parentDir);
-    }
-    int idx = folderPhotoPaths_.indexOf(absFile);
-    if (idx < 0) {
-        scanDirectoryEntries(parentDir);
-        idx = folderPhotoPaths_.indexOf(absFile);
-    }
-    if (idx != currentFolderIndex_) {
-        currentFolderIndex_ = idx;
-        emit folderChanged();
-    }
 }
 
 }  // namespace rawlab

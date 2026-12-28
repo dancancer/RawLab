@@ -24,6 +24,10 @@
 "3:2" = "3:2";
 "4:3" = "4:3";
 "50% 中性灰" = "Gris neutre 50 %";
+"AI 助手没有看到最新的蒙版，已保留当前蒙版。" = "L’assistant n’avait pas vu la dernière version des masques ; les masques actuels ont été conservés.";
+"AI 助手的修改是给另一张照片的，没有应用。" = "La modification de l’assistant concernait une autre photo et n’a pas été appliquée.";
+"AI 助手的修改没有应用。" = "La modification de l’assistant n’a pas été appliquée.";
+"AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。" = "La modification des masques de l’assistant est invalide ou dépasse la limite ; les masques actuels ont été conservés.";
 "AI 已接管降噪，普通降噪参数会保留。白平衡变化需要重新处理。" = "Le débruitage IA est actif. Les réglages habituels sont conservés. Modifier la balance des blancs nécessite un nouveau traitement.";
 "AI 降噪" = "Débruitage IA";
 "AI 降噪仅支持 RAW 照片。" = "Le débruitage IA prend uniquement en charge les photos RAW.";
@@ -89,6 +93,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "La carte de gain HDR est endommagée. Impossible de reconstruire cette photo.";
 "HDR 处理失败（%@）。" = "Échec du traitement HDR (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "Affichage HDR indisponible. Affichage en SDR.";
+"HDR 模式下无法编辑蒙版，已保留原有蒙版。" = "Les masques ne peuvent pas être modifiés en mode HDR ; les masques actuels ont été conservés.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Les masques locaux et le correcteur localisé ne sont pas pris en charge en mode HDR. Décochez-les et réessayez.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.";
 "HDR 模式暂不支持局部蒙版。" = "Les masques locaux ne sont pas disponibles en mode HDR.";
@@ -160,9 +165,11 @@
 "下载失败（HTTP %@），请稍后重试。" = "Échec du téléchargement (HTTP %@). Veuillez réessayer plus tard.";
 "下载或安装模型失败，请重试。" = "Échec du téléchargement ou de l’installation des modèles. Veuillez réessayer.";
 "下载模型" = "Télécharger les modèles";
+"下载的文件不完整，已删除。请重新下载。" = "Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau.";
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "La taille du fichier modèle téléchargé ne correspond pas. Les fichiers temporaires ont été supprimés ; veuillez réessayer.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "La vérification du fichier modèle téléchargé a échoué. Les fichiers temporaires ont été supprimés ; veuillez réessayer.";
 "下载超时，请检查网络后重试。" = "Le téléchargement a expiré. Vérifiez votre connexion et réessayez.";
+"不再提醒" = "Ne plus afficher";
 "不可读外观" = "Looks illisibles";
 "不支持此 HDR 格式或颜色描述。" = "Ce format HDR ou cette description colorimétrique n’est pas pris en charge.";
 "不支持此 X3F 显影模式。" = "Ce mode de développement X3F n’est pas pris en charge.";
@@ -185,6 +192,8 @@
 "中间调" = "Tons moyens";
 "中间调拆分" = "Séparation des tons moyens";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Pour compter les appareils actifs, l’application enregistre sur cet appareil un identifiant d’installation généré aléatoirement. Il ne contient aucune information personnelle et est supprimé lorsque vous désactivez l’analyse.";
+"主体" = "Sujet";
+"主体轮廓太复杂，蒙版超出大小上限。" = "Le contour du sujet est trop complexe et le masque dépasse la taille maximale.";
 "乡村秋日 · 古典油画" = "Automne rural · peinture à l'huile classique";
 "乳剂物理光晕 (Halation)" = "Halation d'émulsion";
 "云端" = "Cloud";
@@ -239,6 +248,7 @@
 "低饱和度保护" = "Protection faible saturation";
 "作者的小红书主页" = "L’auteur sur Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Utilise le développement neutre de RawLab comme base, sans reproduire le style Standard de l’appareil.";
+"使用「%@」要先下载识别模型，约 %@ MB，只需下载一次。" = "« %@ » nécessite le téléchargement unique d’un modèle d’environ %@ Mo.";
 "使用可调降噪" = "Utiliser une réduction de bruit réglable";
 "使用当前调整批量导出…" = "Exporter par lots avec les réglages actuels…";
 "使用方向键移动，按住 Shift 精细调整。" = "Déplacez avec les flèches ; maintenez Maj pour ajuster précisément.";
@@ -270,12 +280,16 @@
 "修图意图" = "Instruction";
 "修复" = "Corriger";
 "修复模式" = "Mode";
+"修改 %@ 个蒙版" = "%@ masques modifiés";
+"修改 1 个蒙版" = "1 masque modifié";
 "修正直线弯曲" = "Redresser les lignes courbes";
 "候选效果" = "Résultats proposés";
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "Fausses couleurs : bleu pour les ombres, ambre au-dessus du blanc de référence, rose au-delà de la capacité de l’écran.";
 "停止" = "Arrêter";
 "停止接管" = "Arrêter le contrôle";
 "停用" = "Désactivé";
+"停用此图层的调整" = "Désactiver les réglages de ce calque";
+"停用此组件" = "Désactiver ce composant";
 "像素" = "Pixels";
 "允许云端预览" = "Autoriser l'aperçu cloud";
 "允许使用统计" = "Autoriser l’analyse d’utilisation";
@@ -345,6 +359,8 @@
 "切换至处理 v4" = "Passer au traitement v4";
 "初始半径" = "Rayon initial";
 "删除" = "Supprimer";
+"删除 %@ 个蒙版" = "%@ masques supprimés";
+"删除 1 个蒙版" = "1 masque supprimé";
 "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。" = "Cela libérera environ %@ Mo d’espace disque. Vous pourrez les retélécharger à tout moment.";
 "删除图层" = "Supprimer le calque";
 "删除已下载模型" = "Supprimer les modèles téléchargés";
@@ -413,6 +429,7 @@
 "受影响色域：%@" = "Plages affectées : %@";
 "另存" = "Enregistrer sous";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vous pouvez d’abord comparer visuellement. Vérifiez les conditions ci-dessous avant de calculer les écarts ; le résultat décrit seulement la proximité de cet aperçu avec la référence et ne certifie pas le rendu de l’auteur.";
+"可用内存不够。请关掉一些应用后再试。" = "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.";
 "可选颜色" = "Correction sélective";
 "史诗自然 · 雾气冷青" = "Nature épique · cyan froid brumeux";
 "同名快照已存在，请使用其他名称。" = "Un instantané portant ce nom existe déjà. Choisissez un autre nom.";
@@ -427,6 +444,8 @@
 "向左滚动%@" = "Faire défiler %@ vers la gauche";
 "启用" = "Activer";
 "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。" = "Bloque toute requête réseau sortante sauf 127.0.0.1, localhost et ::1.";
+"启用此图层的调整" = "Activer les réglages de ce calque";
+"启用此组件" = "Activer ce composant";
 "启用黑白" = "Activer N&B";
 "吸管取样" = "Échantillon pipette";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.";
@@ -434,11 +453,13 @@
 "噪点保护" = "Protection du bruit";
 "四面体" = "Tétraédrique";
 "回到迁移前" = "Restaurer les réglages d’origine";
+"图像蒙版" = "Masque image";
 "圆度" = "Rondeur";
 "在 Finder 中打开" = "Ouvrir dans le Finder";
 "在参考视图中对比" = "Comparer dans la vue de référence";
 "在照片上取色并上下拖动" = "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas";
 "在照片上拖动起点、终点或中点调整渐变。" = "Faites glisser les poignées de début, de fin ou le point médian sur la photo pour régler le dégradé.";
+"在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Cliquez jusqu'à 4 points de référence sur le canevas (peau, ciel) pour guider l'étalonnage.";
 "在目录树中定位" = "Afficher dans l’arborescence des dossiers";
 "在细节中调整" = "Régler dans Détail";
@@ -692,6 +713,7 @@
 "当前照片或调整记录无效，无法安全重置。" = "La photo actuelle ou ses réglages enregistrés sont invalides et ne peuvent pas être réinitialisés en toute sécurité.";
 "当前照片的设置尚不可用。" = "Les paramètres de la photo actuelle ne sont pas encore disponibles.";
 "当前编辑" = "Édition actuelle";
+"当前网络可能按流量计费。" = "Ce réseau peut facturer les données utilisées.";
 "当前通道 %@，修改仅作用于该颜色。" = "Canal actuel : %@. Les modifications s’appliquent uniquement à cette couleur.";
 "当前配方不可用，无法安全重置外观。" = "La recette actuelle est indisponible ; son rendu ne peut donc pas être réinitialisé en toute sécurité.";
 "当前配方暂时无法导出。" = "La recette actuelle ne peut pas être exportée pour le moment.";
@@ -719,8 +741,10 @@
 "所选调整与目标不兼容，请调整范围或跳过目标。" = "Ces réglages sont incompatibles avec cette photo. Modifiez la sélection ou ignorez-la.";
 "所选镜头不可用" = "Objectif sélectionné indisponible";
 "手动" = "Manuel";
+"手动修改选区" = "Modifier la sélection à la main";
 "手动指定等效焦距" = "Forcer la focale éq. 35 mm";
 "手动源" = "Source manuelle";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.";
 "手动迫冲/降冲 ISO" = "ISO poussé/retenu manuel";
 "手动选择" = "Sélection manuelle";
 "打开 RAW" = "Ouvrir RAW";
@@ -742,6 +766,7 @@
 "批量编辑" = "Retouche par lot";
 "批量编辑…" = "Retouche par lot…";
 "找不到 HDR 相机配置，请重新导入。" = "Le profil de caméra HDR est introuvable. Importez-le à nouveau.";
+"找不到对应的图像蒙版，已保留当前照片中的蒙版。" = "Le masque d’image indiqué est introuvable ; les masques actuels de la photo ont été conservés.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "Le profil d'entrée caméra importé est introuvable. Veuillez le réimporter.";
 "拆分点" = "Points de séparation";
 "拉直" = "Redresser";
@@ -798,6 +823,8 @@
 "改用中性外观" = "Passer au look neutre";
 "改用内嵌矩阵" = "Utiliser la matrice intégrée";
 "放大" = "Zoom avant";
+"放大后想移动照片：按住空格键或鼠标中键拖动。" = "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser.";
+"放大后想移动照片：按住空格键或鼠标中键拖动，触控板用双指滑动。" = "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser, ou faites glisser deux doigts sur le trackpad.";
 "放弃修改" = "Abandonner les modifications";
 "放弃草稿" = "Abandonner le brouillon";
 "放弃输入" = "Abandonner la saisie";
@@ -816,6 +843,8 @@
 "文件已有参数 · 效果未验证" = "Paramètres du fichier · Rendu non vérifié";
 "文件已有完整颜色参数，仅缺少参考依据；这些参数将原样保留。" = "Les paramètres colorimétriques sont complets, mais sans référence. Ils seront conservés.";
 "文件树" = "Arborescence des fichiers";
+"新增 %@ 个蒙版" = "%@ masques ajoutés";
+"新增 1 个蒙版" = "1 masque ajouté";
 "新建任务" = "Créer une nouvelle tâche";
 "新建蒙版" = "Nouveau masque";
 "新预设" = "Nouveau préréglage";
@@ -911,12 +940,12 @@
 "明度：从暗到亮。" = "Luminosité : du sombre au clair.";
 "明暗" = "Tons";
 "显示 %@" = "Affichage de %@";
-"显示/隐藏洋红蒙版叠加 (O)" = "Afficher/Masquer l’incrustation magenta du masque (O)";
 "显示作用蒙版" = "Afficher le masque d'effet";
 "显示图像" = "Image affichée";
 "显示对焦点" = "Afficher le point AF";
 "显示成片" = "Afficher la photo exportée";
 "显示或收起文件树" = "Afficher ou masquer l’arborescence des fichiers";
+"显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)" = "Afficher ou masquer la zone du masque en magenta sans modifier les réglages (O)";
 "显示裁切提示" = "Afficher les alertes d'écrêtage";
 "显示裁剪三分网格" = "Afficher la grille des tiers du recadrage";
 "显示输出高光与黑位裁切" = "Afficher l'écrêtage des hautes lumières et du niveau de noir de la sortie";
@@ -1047,16 +1076,19 @@
 "正在下载 AI 降噪模型…" = "Téléchargement des modèles de débruitage IA…";
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Téléchargement des modèles de débruitage IA… %@ / %@ Mo";
 "正在下载更新…" = "Téléchargement de la mise à jour…";
+"正在下载识别模型… %@ / %@ MB" = "Téléchargement du modèle… %@ / %@ Mo";
 "正在保存" = "Enregistrement";
 "正在保存 AI 结果" = "Enregistrement du résultat IA";
 "正在停止…" = "Arrêt…";
 "正在准备 AI 降噪" = "Préparation du débruitage IA";
 "正在准备导出…" = "Préparation de l’exportation…";
+"正在准备照片…可以先画框。" = "Préparation de la photo… Vous pouvez déjà tracer un cadre.";
 "正在准备编辑画布…" = "Préparation du canevas de retouche…";
 "正在匹配原画面…" = "Correspondance avec le rendu original…";
 "正在取色…" = "Échantillonnage…";
 "正在处理 RAW 噪声" = "Traitement du bruit RAW";
 "正在处理更新，编辑暂不可用。" = "Une mise à jour est en cours. La retouche est temporairement indisponible.";
+"正在处理边缘…" = "Affinage des contours…";
 "正在处理颜色噪声" = "Traitement du bruit chromatique";
 "正在安装 AI 降噪模型…" = "Installation des modèles de débruitage IA…";
 "正在安装更新…" = "Installation de la mise à jour…";
@@ -1069,6 +1101,7 @@
 "正在校验并准备更新…" = "Vérification et préparation de la mise à jour…";
 "正在检查 RAW 照片…" = "Vérification des photos RAW…";
 "正在检查启动状态…" = "Vérification de l’état du démarrage…";
+"正在检查并安装识别模型…" = "Vérification et installation du modèle…";
 "正在检查更新…" = "Vérification des mises à jour…";
 "正在检查照片…" = "Vérification des photos…";
 "正在检查目标…" = "Vérification des photos…";
@@ -1078,6 +1111,8 @@
 "正在等待预览、导出或批量任务结束" = "En attente de la fin de l’aperçu, de l’exportation ou de la tâche par lots";
 "正在编辑另一目录的照片" = "Retouche d’une photo d’un autre dossier";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Enregistrement détaillé actif (désactivation automatique après 30 minutes ou après le prochain redémarrage). Reproduisez le problème puis enregistrez ou envoyez les journaux.";
+"正在识别主体…" = "Détection du sujet…";
+"正在识别物体…" = "Détection de l’objet…";
 "正在读取目录…" = "Chargement du dossier…";
 "正在读取镜头信息…" = "Lecture des informations de l’objectif…";
 "正在预览镜头校正…" = "Aperçu de la correction optique…";
@@ -1091,6 +1126,7 @@
 "此 XMP 文件为参数预设，不含 LUT 查找表" = "Ce fichier XMP est un préréglage paramétrique sans table LUT";
 "此 XMP 文件没有可导入的调整参数。" = "Ce fichier XMP ne contient aucun paramètre de réglage mappable.";
 "此像素不可取样。" = "Ce pixel ne peut pas être échantillonné.";
+"此图层已停用，调整不会生效。" = "Ce calque est désactivé ; ses réglages n’ont aucun effet.";
 "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。" = "Aucun composant dans ce calque. Utilisez +, − ou ∩ pour en ajouter un.";
 "此外观已不在外观库中。" = "Ce look n'est plus dans la bibliothèque de looks.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Ce look ne peut pas être lu. Il est peut-être endommagé ou provient d’une version incompatible.";
@@ -1110,6 +1146,7 @@
 "此照片的调整保留原处理版本。" = "Cette photo conserve sa version de traitement précédente.";
 "此目录没有 RAW 照片。" = "Ce dossier ne contient aucune photo RAW.";
 "此目录没有照片。" = "Ce dossier ne contient aucune photo.";
+"此设备不支持选择物体。" = "La sélection d’objet n’est pas prise en charge sur cet appareil.";
 "此输入不支持镜头校正" = "Correction optique non prise en charge pour cette image";
 "此配置与预览照片类型不匹配，请更换照片或配置。" = "Cette configuration ne correspond pas au type de photo d’aperçu. Choisissez une autre photo ou configuration.";
 "此镜头没有所选校正的标定数据" = "Aucune donnée d’étalonnage pour les corrections choisies";
@@ -1132,6 +1169,7 @@
 "没有可导出的照片。请取消部分跳过，或返回集合重新选择。" = "Aucune photo à exporter. Réincluez certaines photos ou revenez à la collection pour les sélectionner.";
 "没有可映射的调整参数。" = "Aucun paramètre de réglage mappable.";
 "没有批量任务" = "Aucune exportation par lots";
+"没有找到明显的主体。" = "Aucun sujet net n’a été trouvé.";
 "没有被忽略或不支持的项。" = "Aucun élément ignoré ou non pris en charge.";
 "油润复古 · 城市胶片" = "Vintage riche · film urbain";
 "洋红" = "Magenta";
@@ -1175,7 +1213,9 @@
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Cliquez ou touchez pour ajouter un point ; double-cliquez dessus ou glissez-le hors du cadre pour le supprimer.";
 "点击照片中的中性灰区域取样，按 Esc 退出。" = "Cliquez sur une zone gris neutre de la photo pour échantillonner. Échap pour quitter.";
 "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。" = "Cliquez sur la photo pour échantillonner (couleur linéaire Stage 4), Échap pour annuler.";
+"点已经够多了。先按「完成」，再用画笔修改。" = "Vous avez atteint le nombre maximal de points. Choisissez Terminé, puis corrigez le reste au pinceau.";
 "点曲线" = "Courbe à points";
+"点没选上的地方会加上，点多选的地方会去掉。" = "Cliquez sur une zone oubliée pour l’ajouter, ou sur une zone en trop pour la retirer.";
 "点选添加锚点" = "Cliquer pour épingler un repère";
 "点选画布中" = "Sélection active";
 "点选锚点" = "Choisir ancres";
@@ -1191,7 +1231,12 @@
 "照片编辑保存失败，请先重试保存" = "Impossible d’enregistrer les modifications de la photo ; réessayez d’abord";
 "照片编辑尚未保存" = "Les modifications de la photo ne sont pas encore enregistrées";
 "照片缺少有效焦距，未应用校正" = "Distance focale invalide ; correction non appliquée";
+"照片蒙版已更改，应用时将跳过蒙版部分。" = "Les masques de la photo ont changé ; la partie masque sera ignorée lors de l'application.";
+"照片设置已变化，请重新选择主体。" = "Les réglages de la photo ont changé. Sélectionnez à nouveau le sujet.";
+"照片设置已变化，请重新选择物体。" = "Les réglages de la photo ont changé. Sélectionnez à nouveau l’objet.";
 "版本 %@" = "Version %@";
+"物体" = "Objet";
+"物体轮廓太复杂，蒙版超出大小上限。" = "Le contour de l’objet est trop complexe et le masque dépasse la taille maximale.";
 "物理柔光镜" = "Diffusion optique";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Grain couplé (Format × ISO × EV)";
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Les plages de paramètres disponibles ne permettent pas de préserver entièrement le rendu de la recette. Annulez ou confirmez séparément la réinitialisation de tous les réglages.";
@@ -1391,6 +1436,9 @@
 "蒙版" = "Masquage";
 "蒙版 %d" = "Masque %d";
 "蒙版名称" = "Nom du masque";
+"蒙版在生成建议后已被修改，已保留当前蒙版。" = "Les masques ont été modifiés après la création de cette proposition. Vos masques actuels ont été conservés.";
+"蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。" = "Les masques ont été modifiés après la création de cette proposition. Les autres réglages ont été appliqués et vos masques actuels ont été conservés.";
+"蒙版数据已达上限，请先删除不用的蒙版。" = "Les données de masque ont atteint leur limite. Supprimez d’abord les masques inutiles.";
 "蒙版数量" = "Quantité";
 "蒙版组件" = "Composants du masque";
 "蓝" = "Bleu";
@@ -1482,6 +1530,7 @@
 "负片扫描" = "Scan négatif";
 "负片欠曝增强" = "Renforcement ombres négatif";
 "负片非对称" = "Négatif asymétrique";
+"贴着物体拖一个框，把它整个圈进去。也可以直接点物体。" = "Tracez un cadre au plus près de l’objet entier. Ou cliquez sur l’objet.";
 "赛博朋克 · 极致反差" = "Cyberpunk · contraste extrême";
 "跟随系统" = "Suivre le système";
 "跳过" = "Ignorer";
@@ -1509,6 +1558,7 @@
 "输出锐化" = "Netteté de sortie";
 "输出颜色" = "Espace couleur en sortie";
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Les proportions aux limites sont indicatives ; elles ne permettent pas de conclure que la configuration ou le rendu est erroné.";
+"边缘羽化" = "Adoucissement du bord";
 "边缘蒙版预览" = "Aperçu du masque de contour";
 "边缘边界" = "Gestion des bords";
 "边角半径补偿" = "Renforcement rayon coins";
@@ -1517,8 +1567,14 @@
 "近似基础 · 未验证" = "Base approchée · Non vérifié";
 "返回调整后" = "Revenir à après";
 "返回选片集合" = "Revenir à la collection de photos";
+"还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et cliquez sur l’objet.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.";
+"这台 Mac 不支持选择主体。" = "La sélection du sujet n’est pas prise en charge sur ce Mac.";
+"这次的边缘没有修细，可以用画笔修整。" = "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.";
+"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.";
+"这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.";
 "迭代次数" = "Itérations";
+"退一步" = "Revenir d’un pas";
 "退出参考视图" = "Quitter la vue de référence";
 "退出白平衡吸管" = "Quitter la pipette BB";
 "退出目标调整" = "Quitter le réglage ciblé";
@@ -1526,6 +1582,8 @@
 "选择 %@" = "Sélectionner %@";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Choisissez une photo pour comparer les options, ou ouvrez les réglages avancés pour les configurer manuellement.";
 "选择一组照片，再同步调整或逐张微调。" = "Choisissez des photos, puis synchronisez les réglages ou affinez chaque photo.";
+"选择主体" = "Sélectionner le sujet";
+"选择主体失败，请重试。" = "Impossible de sélectionner le sujet. Réessayez.";
 "选择参考图" = "Choisir une image de référence";
 "选择外部参考图像" = "Choisir une image de référence externe";
 "选择大师配方" = "Choisir une recette maître";
@@ -1537,6 +1595,9 @@
 "选择此组" = "Sélectionner ce groupe";
 "选择照片…" = "Sélectionner des photos…";
 "选择照片和方案后显示预览" = "Choisissez une photo et une option pour afficher un aperçu";
+"选择物体" = "Sélectionner l’objet";
+"选择物体失败，请重试。" = "Impossible de sélectionner l’objet. Réessayez.";
+"选择物体的识别模型" = "Modèle pour « Sélectionner l’objet »";
 "选择相机 DCP 配置文件" = "Choisir un profil DCP caméra";
 "选择胶片模拟" = "Choisir une simulation de film";
 "选择要编辑的照片" = "Choisir les photos à retoucher";

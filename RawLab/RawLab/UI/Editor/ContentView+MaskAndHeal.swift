@@ -5,7 +5,7 @@ import RawLabNative
 import SwiftUI
 
 final class MaskCanvasGestureSession {
-    let beforeSettings: RawSettings
+    let beforeDraft: EditorToolDraft?
     let beforeLayerID: String?
     let beforeComponentID: String?
     let beforeSpotID: String?
@@ -18,13 +18,14 @@ final class MaskCanvasGestureSession {
     var brushTargetLayerID: String?
     var brushTargetComponentID: String?
     var brushBaseStrokes: [LocalMaskBrushStroke] = []
+    var imageMaskStroke: ImageMaskStroke?
 
     var createdSpotID: String?
     var rawSpotPoints: [SpotHealPoint] = []
     var spotIsStroke = false
 
     init(
-        beforeSettings: RawSettings,
+        beforeDraft: EditorToolDraft?,
         beforeLayerID: String?,
         beforeComponentID: String?,
         beforeSpotID: String?,
@@ -32,7 +33,7 @@ final class MaskCanvasGestureSession {
         eyedropperMode: Bool,
         startOutputNorm: CGPoint
     ) {
-        self.beforeSettings = beforeSettings
+        self.beforeDraft = beforeDraft
         self.beforeLayerID = beforeLayerID
         self.beforeComponentID = beforeComponentID
         self.beforeSpotID = beforeSpotID
@@ -44,7 +45,11 @@ final class MaskCanvasGestureSession {
 
 extension ContentView {
     var maskRenderState: MaskCanvasRenderOverlayState {
-        MaskCanvasRenderOverlayState(
+        let objectOpen = localMasksSelected && !workingSettings.isHDREditing && coordinator.objectSelect.state.isOpen
+        let objectDrag = coordinator.objectSelect.drag.map {
+            ObjectSelectCanvas.Drag(start: $0.start, end: $0.end, moved: $0.moved)
+        }
+        return MaskCanvasRenderOverlayState(
             localMasks: workingSettings.localMaskSettings,
             spotHeal: workingSettings.spotHealSettings,
             geometry: workingSettings.geometrySettings,
@@ -59,7 +64,37 @@ extension ContentView {
             activeBrushPoint: coordinator.maskActiveBrushPoint,
             activeSpotPoint: coordinator.maskActiveSpotPoint,
             activeSpotRadius: coordinator.spotHealRadius,
-            eyedropperActive: coordinator.maskRangeEyedropperActive
+            eyedropperActive: coordinator.maskRangeEyedropperActive,
+            isObjectSelectOpen: objectOpen,
+            objectPrompt: coordinator.objectSelect.state.prompt,
+            objectDrag: objectDrag
+        )
+    }
+
+    private func makeObjectSelectCanvas(imageRect: CGRect) -> ObjectSelectCanvas {
+        ObjectSelectCanvas(
+            imageRect: imageRect,
+            sourceSize: resolvedMaskSourceSize(),
+            geometry: workingSettings.geometrySettings,
+            prompt: coordinator.objectSelect.state.prompt,
+            getDrag: {
+                coordinator.objectSelect.drag.map {
+                    ObjectSelectCanvas.Drag(start: $0.start, end: $0.end, moved: $0.moved)
+                }
+            },
+            setDrag: { next in
+                coordinator.objectSelect.drag = next.map {
+                    ObjectSelectTool.Drag(start: $0.start, end: $0.end, moved: $0.moved)
+                }
+            },
+            onDrawBox: { area in
+                coordinator.changeObjectSelect { $0.draw(area) }
+            },
+            onTapPoint: { clicked, hit in
+                let before = coordinator.objectSelect.state.prompt
+                coordinator.changeObjectSelect { $0.click(x: clicked.x, y: clicked.y, hit: hit) }
+                return coordinator.objectSelect.state.prompt != before
+            }
         )
     }
 
@@ -75,18 +110,41 @@ extension ContentView {
         let draftID = workspaceDraftID
         let isMasks = localMasksSelected
         let isSpots = spotHealSelected
+        let objectOpen = isMasks && coordinator.objectSelect.state.isOpen
 
         func isCurrent() -> Bool {
             viewModel.sourceRevision == source &&
                 workspaceDraftID == draftID &&
                 localMasksSelected == isMasks &&
                 spotHealSelected == isSpots &&
+                (coordinator.objectSelect.state.isOpen == objectOpen) &&
                 !workingSettings.isHDREditing &&
                 !editorBusy
         }
 
+        // 选择物体期间保持 scope 恒定，避免识别结果异步返回时中断正在拖出的框。
+        if objectOpen {
+            return ObjectSelectCanvas.makeToolInput(
+                scope: "\(source)-\(draftID)-objectSelect",
+                isCurrent: isCurrent,
+                makeCanvas: { [self] imageRect in makeObjectSelectCanvas(imageRect: imageRect) },
+                onTracking: { [self] in coordinator.objectSelect.fingerDown = $0 },
+                onCancel: { [self] in
+                    if coordinator.objectSelect.drag != nil {
+                        coordinator.objectSelect.drag = nil
+                    }
+                    cancelMaskCanvasGesture()
+                }
+            )
+        }
+
+        let scope = "\(source)-\(draftID)-\(isMasks)-\(isSpots)-\(coordinator.selectedMaskLayerID ?? "")-\(coordinator.selectedMaskComponentID ?? "")-\(coordinator.maskRangeEyedropperActive)"
+
         return MaskCanvasToolInput(
-            scope: "\(source)-\(draftID)-\(isMasks)-\(isSpots)-\(coordinator.selectedMaskLayerID ?? "")-\(coordinator.selectedMaskComponentID ?? "")-\(coordinator.maskRangeEyedropperActive)",
+            scope: scope,
+            touchSlop: 5.0,
+            allowsHoldCommit: true,
+            coversCanvas: false,
             canAcceptPoint: { [self] viewPoint, imageRect in
                 guard isCurrent() else { return false }
                 let state = maskRenderState
@@ -97,7 +155,8 @@ extension ContentView {
                     if coordinator.maskRangeEyedropperActive {
                         return selectedLocalMaskComponent()?.kind == .luminanceRange || selectedLocalMaskComponent()?.kind == .colorRange
                     }
-                    return selectedLocalMaskComponent()?.kind == .brush
+                    let kind = selectedLocalMaskComponent()?.kind
+                    return kind == .brush || kind == .raster
                 }
                 return isSpots
             },
@@ -105,11 +164,15 @@ extension ContentView {
                 guard isCurrent() else { return }
                 beginMaskCanvasGesture(viewPoint: viewPoint, outputNorm: outputNorm, imageRect: imageRect)
             },
-            change: { [self] _, outputNorm, _ in
+            change: { [self] viewPoint, outputNorm, imageRect in
                 guard isCurrent() else { return }
                 updateMaskCanvasGesture(outputNorm: outputNorm)
             },
-            end: { [self] _, outputNorm, _ in
+            end: { [self] viewPoint, outputNorm, imageRect in
+                guard isCurrent() else { return }
+                endMaskCanvasGesture(outputNorm: outputNorm)
+            },
+            endWithMovement: { [self] viewPoint, outputNorm, imageRect, _ in
                 guard isCurrent() else { return }
                 endMaskCanvasGesture(outputNorm: outputNorm)
             },
@@ -150,7 +213,7 @@ extension ContentView {
         let hit = MaskCanvasGeometry.hitTestHandle(atViewPoint: viewPoint, state: state, imageRect: imageRect)
         let eyedropper = localMasksSelected && coordinator.maskRangeEyedropperActive && hit == nil
         let session = MaskCanvasGestureSession(
-            beforeSettings: workingSettings,
+            beforeDraft: coordinator.workspaceDraft,
             beforeLayerID: coordinator.selectedMaskLayerID,
             beforeComponentID: coordinator.selectedMaskComponentID,
             beforeSpotID: coordinator.selectedSpotHealID,
@@ -179,13 +242,7 @@ extension ContentView {
            let layer = selectedLocalMaskLayer(),
            let comp = selectedLocalMaskComponent(),
            case .brush(let brush) = comp.payload {
-            let srcSize = resolvedMaskSourceSize()
-            guard let srcPt = GeometryCoordinateMapper.outputNormToSourceNorm(
-                outputNorm,
-                sourceSize: srcSize,
-                geometry: workingSettings.geometrySettings
-            ) else { return }
-            let clamped = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.brushCoordRange)
+            guard let clamped = maskBrushPoint(outputNorm) else { return }
             guard brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush else {
                 coordinator.showToolNotice(L10n.text("当前画笔笔触已达上限。"))
                 return
@@ -201,6 +258,17 @@ extension ContentView {
             session.rawBrushPoints = [clamped]
             coordinator.maskActiveBrushPoint = CGPoint(x: clamped.x, y: clamped.y)
             applyBrushStrokeUpdate(session: session, remainingBudget: remainingBudget)
+            return
+        }
+
+        if localMasksSelected, let layer = selectedLocalMaskLayer(), selectedLocalMaskComponent()?.kind == .raster {
+            guard let point = maskBrushPoint(outputNorm) else { return }
+            guard let stroke = coordinator.beginImageMaskStroke(layerID: layer.id, at: point) else {
+                coordinator.showToolNotice(L10n.text("手动笔画已达上限。请先删除不需要的画笔组件。"))
+                return
+            }
+            session.imageMaskStroke = stroke
+            applyImageMaskStroke(session: session, cursor: point)
             return
         }
 
@@ -259,15 +327,16 @@ extension ContentView {
             return
         }
 
+        if session.imageMaskStroke != nil {
+            guard let point = maskBrushPoint(outputNorm) else { return }
+            session.imageMaskStroke?.extend(to: point)
+            applyImageMaskStroke(session: session, cursor: point)
+            return
+        }
+
         if let layerID = session.brushTargetLayerID,
            let compID = session.brushTargetComponentID {
-            let srcSize = resolvedMaskSourceSize()
-            guard let srcPt = GeometryCoordinateMapper.outputNormToSourceNorm(
-                outputNorm,
-                sourceSize: srcSize,
-                geometry: workingSettings.geometrySettings
-            ) else { return }
-            let pt = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.brushCoordRange)
+            guard let pt = maskBrushPoint(outputNorm) else { return }
             session.rawBrushPoints.append(pt)
             coordinator.maskActiveBrushPoint = CGPoint(x: pt.x, y: pt.y)
             let otherLayerPoints = workingSettings.localMaskSettings.layers
@@ -349,16 +418,12 @@ extension ContentView {
 
         guard let session else { return }
         if session.didMutateDraft {
-            if var draft = coordinator.workspaceDraft {
-                draft.undo()
-                coordinator.workspaceDraft = draft
-            }
+            coordinator.discardCanvasInteraction(restoring: session.beforeDraft)
             coordinator.selectedMaskLayerID = session.beforeLayerID
             coordinator.selectedMaskComponentID = session.beforeComponentID
             coordinator.selectedSpotHealID = session.beforeSpotID
-            coordinator.isAdjustingSlider = false
             coordinator.cancelRulerFocus()
-            coordinator.restoreDraftControls()
+            coordinator.syncLocalWorkspaceSelectionFromSettings()
             coordinator.previewEditorDraft()
             refreshMaskOverlayIfNeeded(interactive: false)
         }
@@ -447,6 +512,22 @@ extension ContentView {
                 workingSettings = next
             }
         }
+    }
+
+    private func maskBrushPoint(_ outputNorm: CGPoint) -> LocalMaskPoint? {
+        GeometryCoordinateMapper.outputNormToSourceNorm(
+            outputNorm,
+            sourceSize: resolvedMaskSourceSize(),
+            geometry: workingSettings.geometrySettings
+        ).map { LocalMaskPoint(x: Double($0.x), y: Double($0.y)).clamped(to: LocalMaskLimits.brushCoordRange) }
+    }
+
+    private func applyImageMaskStroke(session: MaskCanvasGestureSession, cursor: LocalMaskPoint) {
+        guard let stroke = session.imageMaskStroke else { return }
+        coordinator.maskActiveBrushPoint = CGPoint(x: cursor.x, y: cursor.y)
+        beginDraftMutationIfNeeded(session)
+        coordinator.applyImageMaskStroke(stroke)
+        refreshMaskOverlayIfNeeded(interactive: true)
     }
 
     private func applyBrushStrokeUpdate(session: MaskCanvasGestureSession, remainingBudget: Int) {
@@ -555,7 +636,7 @@ extension ContentView {
         }
     }
 
-    func makeDefaultComponent(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp = .add) -> LocalMaskComponent {
+    func makeDefaultComponent(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp = .add) -> LocalMaskComponent? {
         let compID = "comp-\(UUID().uuidString.prefix(12))"
         let payload: LocalMaskComponentPayload
         switch kind {
@@ -571,18 +652,20 @@ extension ContentView {
             payload = .colorRange(.init(srcHue: 0.0, srcSaturation: 0.5, srcLuminance: 0.5, range: 50.0, hueRange: 50.0, satRange: 50.0, lumRange: 50.0))
         case .lowSatProtect:
             payload = .lowSatProtect(.init(threshold: 0.35, feather: 0.25, strength: 100.0))
+        case .raster:
+            return nil
         }
         return LocalMaskComponent(id: compID, op: op, enabled: true, inverted: false, opacity: 100.0, payload: payload)
     }
 
     func addLocalMaskLayer(kind: LocalMaskComponentKind) {
         guard !workingSettings.isHDREditing,
-              workingSettings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers else {
+              workingSettings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers,
+              let comp = makeDefaultComponent(kind: kind, op: .add) else {
             return
         }
         let nextIndex = workingSettings.localMaskSettings.layers.count + 1
         let layerID = "mask-\(UUID().uuidString.prefix(12))"
-        let comp = makeDefaultComponent(kind: kind, op: .add)
         let defaultName = L10n.format("蒙版 %d", nextIndex)
         let layer = LocalMaskLayer(
             id: layerID,
@@ -611,10 +694,10 @@ extension ContentView {
 
     func addComponentToSelectedLayer(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp) {
         guard let layer = selectedLocalMaskLayer(),
-              layer.components.count < LocalMaskLimits.maxComponentsPerLayer else {
+              layer.components.count < LocalMaskLimits.maxComponentsPerLayer,
+              let comp = makeDefaultComponent(kind: kind, op: op)?.canonicalClamped() else {
             return
         }
-        let comp = makeDefaultComponent(kind: kind, op: op).canonicalClamped()
         setSliderEditing(true)
         mutateLocalMaskLayer(layerID: layer.id) { mutableLayer in
             mutableLayer.components.append(comp)
@@ -627,13 +710,42 @@ extension ContentView {
     }
 
     func refreshMaskOverlayIfNeeded(interactive: Bool = false) {
+        if coordinator.objectSelect.state.isOpen {
+            coordinator.refreshObjectOverlay()
+            return
+        }
         let shouldShow = coordinator.maskOverlayVisible && localMasksSelected && !workingSettings.isHDREditing
-        let targetLayerID = coordinator.maskOverlaySelectedLayerOnly ? coordinator.selectedMaskLayerID : nil
         viewModel.updateLocalMaskOverlay(
             visible: shouldShow,
             settings: workingSettings,
-            layerID: targetLayerID,
+            layerID: coordinator.maskOverlayLayerID,
             interactive: interactive
         )
+    }
+}
+
+extension LocalMaskComponentKind {
+    var title: String {
+        switch self {
+        case .linearGradient: return L10n.text("线性渐变")
+        case .radialGradient: return L10n.text("径向渐变")
+        case .brush: return L10n.text("画笔")
+        case .luminanceRange: return L10n.text("亮度范围")
+        case .colorRange: return L10n.text("颜色范围")
+        case .lowSatProtect: return L10n.text("低饱和保护")
+        case .raster: return L10n.text("图像蒙版")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .linearGradient: return "rectangle.tophalf.inset.filled"
+        case .radialGradient: return "circle.dashed.inset.filled"
+        case .brush: return "paintbrush.pointed"
+        case .luminanceRange: return "sun.min"
+        case .colorRange: return "eyedropper"
+        case .lowSatProtect: return "shield.lefthalf.filled"
+        case .raster: return "photo"
+        }
     }
 }

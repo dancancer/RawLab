@@ -4,7 +4,9 @@ import com.rawlab.android.camera.CameraImportScreen
 import com.rawlab.android.camera.CameraImportViewModel
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorProbeActions
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.controls.WbProbeActions
+import com.rawlab.android.editor.controls.reportTouching
 
 import android.os.Build
 import android.os.Bundle
@@ -44,6 +46,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import com.rawlab.android.about.AboutDialog
 import com.rawlab.android.about.SettingsDialog
+import com.rawlab.android.editor.objectmask.AiModelsStorageRow
+import com.rawlab.android.editor.objectmask.rememberSubjectMaskActions
 import com.rawlab.android.about.UpdateViewModel
 import com.rawlab.android.album.AlbumScreen
 import com.rawlab.android.analytics.UsageAnalytics
@@ -326,7 +330,7 @@ private fun RawLabApp(
                 TextButton(onClick = { model.resumeBatch(job) }, enabled = !hasDraft) { Text(AppStrings.text(R.string.message_view_task)) }
             }
         }
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).reportTouching(model.subjectMask::setTouching)) {
         val state by model.state.collectAsStateWithLifecycle()
         val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
         val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
@@ -363,10 +367,10 @@ private fun RawLabApp(
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
             onCaptureSharpeningMaskPreviewChange = model::setCaptureSharpeningMaskPreview,
             localMaskOverlay = localMaskOverlay,
-            maskColorEyedropperEnabled = maskColorEyedropper,
-            onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
+            maskColorEyedropperEnabled = maskColorEyedropper, onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
-            onPickMaskColorRange = model::sampleMaskColorRange,
+            onPickMaskColorRange = model::sampleMaskColorRange, onMaskBrushFull = model::reportMaskBrushFull,
+            subjectMask = rememberSubjectMaskActions(model),
             masterRecipePreviews = masterRecipePreviews,
             onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
             snapshotLibrary = snapshotLibrary,
@@ -402,7 +406,7 @@ private fun RawLabApp(
             onSwitchToNeutralLook = { model.switchToNeutralLook() },
             onPrepareReset = model::prepareReset, onCommitReset = model::commitReset,
             onResetUnusableRecord = model::resetUnusableImportRecord,
-            onDismissUnusableRecord = model::dismissUnusableImportRecovery,
+            onDismissUnusableRecord = model::dismissUnusableImportRecovery, onDismissOpenFailure = model::dismissOpenFailure,
             onSaveRetry = { model.retrySave() },
             onCancelAdjustment = model::cancelAdjustmentInteraction,
             canUndoAdjustment = model.canUndoAdjustment, canRedoAdjustment = model.canRedoAdjustment,
@@ -690,6 +694,7 @@ private fun RawLabApp(
             cameraOriginalsInspect = camera::inspectOriginals,
             cameraOriginalsPending = camera::pendingOriginalsCleanup,
             cameraOriginalsPrune = camera::pruneOriginals,
+            subjectModels = { AiModelsStorageRow(model) },
             usageState = usageState,
             onUsage = usage::setEnabled,
             diagnosticState = diagnosticState,

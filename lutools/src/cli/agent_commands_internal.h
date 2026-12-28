@@ -97,6 +97,7 @@ struct AgentCommandOptions {
     bool info = false;
     bool preview = false;
     bool analyze = false;
+    bool autoAdjust = false;
     bool savePreset = false;
     bool syncPhotoEdit = false;
     bool takeover = false;
@@ -121,6 +122,8 @@ struct AgentCommandOptions {
     std::string recipeFile;
     std::string inputFile;
     std::string infoFile;
+    std::string autoAdjustFile;
+    std::string autoAdjustScene;
     std::string previewFile;
     std::string lensDatabase;
     std::string requestFile;
@@ -140,6 +143,7 @@ struct AgentCommandOptions {
     std::optional<int64_t> cliSourceTimestampMs;
     std::optional<bool> cliAutoSnapshot;
     std::vector<std::string> rawSamples;
+    bool agentScopes = false;
     uint32_t previewEdge = 1280;
     bool hasGpuOverride = false;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
@@ -243,6 +247,7 @@ Json runBshDiagnosticsOnRgba16(
     const sony2fuji_buffer& buf,
     const std::vector<BshSampleQueryItem>& sampleQueries
 );
+Json runAgentScopesOnRgba16(const sony2fuji_buffer& buf, const std::vector<BshSampleQueryItem>& sampleQueries);
 int prepareRenderRecipe(
     const AgentCommandOptions& opts,
     EditRecipe& recipe,
@@ -253,6 +258,16 @@ int prepareRenderRecipe(
 int handleImportXmpCommand(const AgentCommandOptions& opts);
 int handleTakeoverCommand(const AgentCommandOptions& opts);
 int handleStoreCommand(const AgentCommandOptions& opts);
+int handleAutoAdjustCommand(const AgentCommandOptions& opts, WorkerSessionState* workerSession);
+sony2fuji_status executeSdrRender(
+    const AgentCommandOptions& opts,
+    const EditRecipe& recipe,
+    WorkerSessionState* workerSession,
+    OwnedFfiBuffer& sdrDiagRgba16,
+    Json& lensResult,
+    std::string& sourceError
+);
+bool readPngSize(const std::string& path, uint32_t& width, uint32_t& height);
 int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionState* workerSession);
 
 }

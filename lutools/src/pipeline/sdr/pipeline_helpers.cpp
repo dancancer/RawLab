@@ -7,6 +7,8 @@
 #include "domain/color/lut_compatibility.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/tone/photo_tone_curve.h"
+#include "domain/effects/photo_local_masks_brush_cache.h"
+#include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_runtime.h"
@@ -145,6 +147,12 @@ void Pipeline::releaseWorkspaces() noexcept {
     if (fieldCaches_) {
         fieldCaches_->localMaskCache.reset();
     }
+    // 仅有当前单个会话时才顺带清空进程级缓存；照片仍由其他会话打开时，
+    // 导出/缩略图辅助会话结束调用 releaseWorkspaces() 不得清空打开照片的两类缓存。
+    if (activeSessionCount() <= 1u) {
+        clearLocalMaskBrushPrefixCache();
+        clearRasterMaskDecodeCache();
+    }
     if (viewportCache_) {
         viewportCache_->clearRoiCaches();
         clearViewportRawCache();
@@ -164,7 +172,10 @@ void Pipeline::releaseCaches() noexcept {
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         fieldCaches_->lastSourceIdentityKey = 0;
+        fieldCaches_->lastPhotoIdentityKey = 0;
     }
+    clearLocalMaskBrushPrefixCache();
+    clearRasterMaskDecodeCache();
     if (viewportCache_) {
         viewportCache_->clearRoiCaches();
         clearViewportRawCache();
@@ -172,6 +183,7 @@ void Pipeline::releaseCaches() noexcept {
     if (rawCache_) {
         std::lock_guard<std::mutex> lock(stateMutex_);
         rawCache_->resetFocusLensCache();
+        rawCache_->maskOverlayReduced = {};
         if (rawCache_->rawProcessor) {
             rawCache_->rawProcessor->releaseCaptureSharpeningCache();
         }
@@ -180,6 +192,21 @@ void Pipeline::releaseCaches() noexcept {
         runtime_->releaseGpuSourceCaches();
         runtime_->releaseGpuWorkspaces();
     }
+}
+
+namespace {
+template <typename MixU64>
+void mixUtf8FileStamp(const std::string& utf8Path, MixU64&& mixU64) noexcept {
+    if (utf8Path.empty()) return;
+    try {
+        const auto fsPath = std::filesystem::u8path(utf8Path);
+        std::error_code ec;
+        const auto sz = std::filesystem::file_size(fsPath, ec);
+        if (!ec) mixU64(static_cast<uint64_t>(sz));
+        const auto mt = std::filesystem::last_write_time(fsPath, ec);
+        if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
+    } catch (...) {}
+}
 }
 
 uint64_t Pipeline::computeSourceIdentityKey(
@@ -209,13 +236,7 @@ uint64_t Pipeline::computeSourceIdentityKey(
             mixStr(rawCache_->rawKey);
         }
         mixStr(params.inputPath);
-        if (!params.inputPath.empty()) {
-            std::error_code ec;
-            const auto sz = std::filesystem::file_size(params.inputPath, ec);
-            if (!ec) mixU64(static_cast<uint64_t>(sz));
-            const auto mt = std::filesystem::last_write_time(params.inputPath, ec);
-            if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
-        }
+        mixUtf8FileStamp(params.inputPath, mixU64);
     } else if (params.inputPixels && params.inputWidth > 0 && params.inputHeight > 0) {
         size_t bpp = 3u;
         switch (params.inputPixelFormat) {
@@ -241,6 +262,60 @@ uint64_t Pipeline::computeSourceIdentityKey(
     mixU64(static_cast<uint64_t>(params.inputType == RenderInputType::Raw ? cs : params.inputColorSpace));
     mixU64((params.inputType == RenderInputType::Raw ? isLinear : params.inputIsLinear) ? 1u : 0u);
     return h;
+}
+
+uint64_t Pipeline::computePhotoIdentityKey(
+    const RenderParams& params,
+    ColorSpace cs,
+    bool isLinear
+) const {
+    uint64_t h = 14695981039346656037ULL;
+    auto mixU64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) {
+            h ^= (v >> (i * 8)) & 0xFFu;
+            h *= 1099511628211ULL;
+        }
+    };
+    auto mixStr = [&](const std::string& s) {
+        mixU64(s.size());
+        for (unsigned char c : s) {
+            h ^= c;
+            h *= 1099511628211ULL;
+        }
+    };
+
+    mixU64(static_cast<uint64_t>(params.inputType));
+    if (params.inputType == RenderInputType::Raw) {
+        mixStr(params.inputPath);
+        mixUtf8FileStamp(params.inputPath, mixU64);
+    } else if (params.inputPixels && params.inputWidth > 0 && params.inputHeight > 0) {
+        size_t bpp = 3u;
+        switch (params.inputPixelFormat) {
+        case PixelBufferFormat::RGB8: bpp = 3u; break;
+        case PixelBufferFormat::RGBA8:
+        case PixelBufferFormat::BGRA8: bpp = 4u; break;
+        case PixelBufferFormat::RGBA16: bpp = 8u; break;
+        }
+        const size_t total = static_cast<size_t>(params.inputWidth) * static_cast<size_t>(params.inputHeight) * bpp;
+        mixU64(params.inputWidth);
+        mixU64(params.inputHeight);
+        mixU64(static_cast<uint64_t>(params.inputPixelFormat));
+        mixU64(total);
+        const auto* bytes = static_cast<const uint8_t*>(params.inputPixels);
+        const size_t step = std::max<size_t>(1u, total / 64u);
+        for (size_t i = 0; i < total; i += step) {
+            h ^= bytes[i];
+            h *= 1099511628211ULL;
+        }
+        h ^= bytes[total - 1u];
+        h *= 1099511628211ULL;
+        mixU64(static_cast<uint64_t>(params.inputColorSpace));
+        mixU64(params.inputIsLinear ? 1u : 0u);
+    } else {
+        mixU64(static_cast<uint64_t>(cs));
+        mixU64(isLinear ? 1u : 0u);
+    }
+    return h == 0ULL ? 1ULL : h;
 }
 
 uint64_t Pipeline::computeGuideAppearanceKey(
@@ -316,6 +391,27 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
     }
 }
 
+void Pipeline::syncPhotoIdentityKey(uint64_t photoKey) {
+    if (fieldCaches_ && fieldCaches_->lastPhotoIdentityKey != photoKey) {
+        // lastPhotoIdentityKey 不受 invalidateRawDerivedCaches() 归零影响，因此可可靠识别跨照片切换。
+        if (fieldCaches_->lastPhotoIdentityKey != 0ULL) {
+            clearLocalMaskBrushPrefixCache();
+            clearRasterMaskDecodeCache();
+            // 若新照片的编辑状态在切换渲染前已先解码其自身图像蒙版，仅保留新照片当前持有的条目，避免下一帧重复解压。
+            if (state_) {
+                for (const auto& layer : state_->localMasks.layers) {
+                    for (const auto& comp : layer.components) {
+                        if (comp.kind == MaskComponentKind::Raster && comp.raster.image) {
+                            retainRasterMaskInDecodeCache(comp.raster.image);
+                        }
+                    }
+                }
+            }
+        }
+        fieldCaches_->lastPhotoIdentityKey = photoKey;
+    }
+}
+
 bool PipelineRenderEngine::computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const {
     if (nativeW <= 0 || nativeH <= 0) return false;
     const auto& state = *pipeline_.state_;
@@ -388,15 +484,17 @@ bool PipelineRenderEngine::computeWbShortcutMatrix(bool& hasMatrix, ColorConvert
     return true;
 }
 
-bool PipelineRenderEngine::probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const {
-    const auto& state = *pipeline_.state_;
-    auto& rawCache = *pipeline_.rawCache_;
+bool Pipeline::probeRawNativeSize(
+    const RenderParams& params, const std::string& baseSourceKey, int& knownW, int& knownH
+) {
+    const auto& state = *state_;
+    auto& rawCache = *rawCache_;
     const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state.processingVersion);
     const std::string probeKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state.x3fMode));
     if (rawCache.probedHeaderKey != probeKey) {
         uint32_t probedW = 0, probedH = 0;
         const auto probeRes = probeInputHeaderSize(
-            local_.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
+            params.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
         if (probeRes != ProbeSizeResult::OpenFailed) {
             rawCache.probedHeaderKey = probeKey;
             rawCache.probedHeaderResult = probeRes;
@@ -438,7 +536,7 @@ bool PipelineRenderEngine::canUseColdInteractiveHalfSizeRaw() const {
         return false;
     }
     int knownW = 0, knownH = 0;
-    if (!probeKnownRawNativeSize(baseSourceKey, knownW, knownH)) {
+    if (!pipeline_.probeRawNativeSize(local_, baseSourceKey, knownW, knownH)) {
         return false;
     }
     int reqW = 0, reqH = 0;
@@ -468,7 +566,7 @@ bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
         knownW = rawCache.rawNativeSize.first;
         knownH = rawCache.rawNativeSize.second;
     } else if (keysOk) {
-        probeKnownRawNativeSize(baseSourceKey, knownW, knownH);
+        pipeline_.probeRawNativeSize(local_, baseSourceKey, knownW, knownH);
     }
     if (knownW <= 0 || knownH <= 0) {
         return false;

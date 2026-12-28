@@ -139,6 +139,7 @@ set(CORE_SOURCES
     src/domain/color/photo_color.cpp
     src/domain/tone/photo_tone_controls.cpp
     src/domain/tone/photo_basic_controls_v3.cpp
+    src/domain/tone/photo_auto_adjust.cpp
     src/domain/recipe/processing_migration.cpp
     src/domain/effects/photo_atmosphere.cpp
     src/domain/color/photo_color_grading.cpp
@@ -152,6 +153,13 @@ set(CORE_SOURCES
     src/pipeline/sdr/analog_registry.cpp
     src/pipeline/sdr/analog_loader.cpp
     src/domain/effects/photo_local_masks.cpp
+    src/domain/effects/photo_local_masks_brush_cache.cpp
+    src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp
+    src/domain/effects/raster_mask_codec.cpp
+    src/domain/effects/raster_mask_feather.cpp
+    src/domain/effects/subject_mask_plan.cpp
+    src/domain/effects/object/object_prompt.cpp
+    src/domain/effects/object/object_edges.cpp
     src/domain/effects/photo_spot_heal.cpp
     src/domain/tone/photo_tone_curve.cpp
     src/codecs/raw/white_balance.cpp
@@ -164,6 +172,10 @@ set(CORE_SOURCES
     src/base/atomic_output_transaction.cpp
     src/domain/recipe/render_params.cpp
     src/domain/recipe/capture_sharpening_recipe.cpp
+    src/domain/recipe/local_masks_recipe.cpp
+    src/domain/recipe/agent_mask_edit.cpp
+    src/domain/recipe/agent_mask_edit_components.cpp
+    src/domain/recipe/agent_mask_edit_shapes.cpp
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
@@ -207,11 +219,17 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
     src/pipeline/sdr/pipeline_probes.cpp
+    src/backends/ai/object/object_model.cpp
+    src/pipeline/sdr/masks/mask_gpu_queue.cpp
+    src/pipeline/sdr/masks/object_mask_session.cpp
+    src/pipeline/sdr/masks/pipeline_mask_overlay.cpp
+    src/pipeline/sdr/pipeline_auto_adjust.cpp
     src/pipeline/sdr/pipeline_lens.cpp
     src/pipeline/sdr/pipeline_ai.cpp
     src/pipeline/sdr/pipeline_x3f.cpp
     src/pipeline/sdr/pipeline_geometry.cpp
     src/pipeline/sdr/pipeline_io.cpp
+    src/pipeline/sdr/subject_mask_detector.cpp
     src/domain/geometry/viewport_pyramid.cpp
     src/pipeline/tether/sony_ptpip.cpp
     src/pipeline/tether/sony_ptpip_session.cpp
@@ -226,6 +244,7 @@ set(CORE_SOURCES
     src/ffi/capabilities_ffi.cpp
     src/ffi/file_detect_c.cpp
     src/ffi/session_render_ffi.cpp
+    src/ffi/auto_adjust_session.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
     src/ffi/sony_ptpip_session_c.cpp
@@ -246,6 +265,10 @@ set(CORE_SOURCES
     src/ffi/camera_input_profile_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
+    src/ffi/raster_mask_ffi.cpp
+    src/ffi/agent_mask_edit_ffi.cpp
+    src/ffi/object_mask_ffi.cpp
+    src/ffi/subject_mask_ffi.cpp
     src/backends/gpu/common/lut_gpu.cpp
     src/base/image_stats.cpp
     src/backends/gpu/common/denoise.cpp
@@ -272,10 +295,11 @@ else()
         src/codecs/raster/display_image_portable_codecs.cpp)
 endif()
 if(APPLE)
-    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm)
-    set_source_files_properties(src/codecs/hdr/hdr_image_apple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
+    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm src/backends/ai/object/object_networks_apple.mm)
+    set_source_files_properties(src/codecs/hdr/hdr_image_apple.mm src/backends/ai/object/object_networks_apple.mm
+        PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
 else()
-    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
+    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_sdr.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
 endif()
 list(APPEND CORE_SOURCES src/codecs/hdr/jpeg_mpf.cpp src/codecs/hdr/hdr_jpeg.cpp
     src/codecs/raw/proraw_source.cpp src/codecs/hdr/hdr_storage.cpp src/pipeline/hdr/hdr_stream.cpp)
@@ -426,7 +450,8 @@ endif()
 if(APPLE)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES
         "-framework Foundation" "-framework CoreImage"
-        "-framework CoreGraphics" "-framework ImageIO" "-framework CoreFoundation")
+        "-framework CoreGraphics" "-framework ImageIO" "-framework CoreFoundation"
+        "-framework CoreML" "-framework CoreVideo" "-framework Vision")
 endif()
 target_include_directories(sony2fuji_core_objects PRIVATE
     third_party
@@ -550,7 +575,7 @@ if(BUILD_CLI)
     add_executable(rawlab_lut_probe tools/lut_contract_probe.cpp)
     target_include_directories(rawlab_lut_probe PRIVATE third_party)
     target_link_libraries(rawlab_lut_probe sony2fuji_core)
-    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
+    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_auto.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
     if(SONY2FUJI_ENABLE_DNGSDK)
         target_compile_definitions(sony2fuji_cli PRIVATE SONY2FUJI_ENABLE_DNGSDK)
     endif()

@@ -1,11 +1,12 @@
 #include "backends/ai/network_graph.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include <iostream>
 
 namespace sony2fuji::ai {
 struct OnnxGraph::Impl { Backend backend; };
 OnnxGraph::OnnxGraph(const std::string&, GraphKind, int, Backend backend, AIExecution) : impl_(std::make_unique<Impl>()) {
-    if (backend == Backend::DirectML) throw std::runtime_error("GPU unavailable");
+    if (backend == Backend::DirectML || backend == Backend::LinuxGpu) throw std::runtime_error("GPU unavailable");
     impl_->backend = backend;
 }
 OnnxGraph::~OnnxGraph() = default;
@@ -27,6 +28,7 @@ const float* CoreMLGraph::runSlot(int, const std::vector<const float*>&) { retur
 size_t CoreMLGraph::outputElementCount() const noexcept { return 0; }
 bool CoreMLGraph::lastOutputZeroCopy() const noexcept { return false; }
 std::string directMLRuntimeVersion(const DirectMLAdapter*) { return "test-directml"; }
+std::string linuxAiRuntimeVersion(const DirectMLAdapter*) { return "test-linux-gpu"; }
 }
 int main() {
     using namespace sony2fuji::ai;
@@ -44,6 +46,14 @@ int main() {
             try { NetworkGraph graph(package, kind, Backend::Cpu); }
             catch (const std::invalid_argument&) { rejected = true; }
             if (!rejected) throw std::runtime_error("CPU neural inference mode was accepted");
+#if defined(__linux__) && !defined(__ANDROID__)
+            for (auto foreign : {Backend::CoreML, Backend::DirectML}) {
+                bool foreignRejected = false;
+                try { NetworkGraph graph(package, kind, foreign); }
+                catch (const std::invalid_argument&) { foreignRejected = true; }
+                if (!foreignRejected) throw std::runtime_error("Foreign platform AI backend was accepted on Linux");
+            }
+#endif
         }
         std::cout << "PASS GPU-only admission and GPU failure propagation\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

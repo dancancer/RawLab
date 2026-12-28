@@ -63,6 +63,13 @@ extension EditorModel {
             settings = prepared.candidate.settings
             if prepared.candidate.filmID != prepared.original.filmID { selectedFilmID = "" }
             updatingMetadata = false
+            let filmOnlyReset = prepared.scope == .tool(.film)
+                && agentController.appliedProposalEdit.map {
+                    var b = $0.before; var a = $0.after
+                    b.lutID = nil; a.lutID = nil
+                    return b == a && $0.beforeFilm != $0.afterFilm
+                } == true
+            updateAppliedProposal(replacedWholeState: prepared.scope == .all || filmOnlyReset)
             edited()
             pendingAllResetRevision = prepared.scope == .all ? editRevision : nil
         }
@@ -207,8 +214,8 @@ extension EditorModel {
         }
     }
 
-    func edited() {
-        editRevision = UUID()
+    func edited(from old: Adjustments? = nil) {
+        renewEditRevision(from: old ?? settings)
         guard file != nil else { return }
         synchronizeAI()
         dirty = true
@@ -251,9 +258,9 @@ extension EditorModel {
         return true
     }
 
-    func clearSaveStatusLater() {
+    func clearSaveStatusLater(after seconds: Double = 3) {
         let message = saveStatusKey
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.saveStatusKey == message { self?.saveStatusKey = "" }
         }
     }

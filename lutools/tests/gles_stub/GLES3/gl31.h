@@ -132,6 +132,7 @@ void glDeleteBuffers(GLsizei n, const GLuint* buffers);
 
 void glDispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z);
 void glMemoryBarrier(GLbitfield barriers);
+void glFlush(void);
 
 #ifdef __cplusplus
 }

@@ -182,6 +182,8 @@ void decodeStockFlags(uint32_t flags, StockEntry& e) noexcept;
 std::string appleBundleAnalogAssetsDir();
 #elif defined(_WIN32)
 std::vector<std::filesystem::path> windowsAnalogAssetsDirs();
+#elif defined(__linux__) && !defined(__ANDROID__)
+std::vector<std::filesystem::path> linuxAnalogAssetsDirs();
 #endif
 
 struct ParsedDiffusionParams {

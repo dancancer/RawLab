@@ -205,7 +205,7 @@ if(NOT IOS AND NOT ANDROID)
             src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
             src/domain/color/photo_calibration.cpp src/domain/color/photo_point_color.cpp src/domain/color/photo_selective_color.cpp
             src/domain/color/photo_bw_mixer.cpp src/domain/effects/photo_sharpen_v2.cpp src/domain/effects/photo_defringe.cpp
-            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_spot_heal.cpp
+            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_local_masks_brush_cache.cpp src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp src/domain/effects/photo_spot_heal.cpp
             src/domain/geometry/photo_geometry.cpp src/pipeline/sdr/analog_registry.cpp src/pipeline/sdr/analog_loader.cpp
             src/base/gpu_memory_budget.cpp src/domain/gpu_plan/gpu_execution_plan.cpp src/domain/gpu_plan/photo_gpu_stages.cpp)
         rawlab_add_test(
@@ -214,6 +214,16 @@ if(NOT IOS AND NOT ANDROID)
             SOURCES tests/gles_photo_pixel_tests.cpp ${gles_photo_sources}
             INCLUDES tests/gles_stub third_party
             LIBRARIES ${gles_stub_libs}
+            DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
+            COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        rawlab_add_test(
+            NAME gpu_gles_raster_mask
+            TARGET gles_raster_mask_tests
+            SOURCES tests/gpu/raster_mask_gpu_tests.cpp src/domain/effects/raster_mask_codec.cpp src/domain/effects/raster_mask_feather.cpp ${gles_photo_sources}
+            INCLUDES . tests tests/gles_stub third_party
+            LIBRARIES ${gles_stub_libs} ZLIB::ZLIB
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
             COMPILE_OPTIONS ${gles_photo_opts}
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
@@ -438,6 +448,15 @@ if(NOT IOS AND NOT ANDROID)
         INCLUDES src tests third_party
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME raster_mask_gpu
+        SOURCES tests/gpu/raster_mask_gpu_tests.cpp
+        INCLUDES . src tests third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        SKIP_RETURN_CODE 77
         LABELS gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(

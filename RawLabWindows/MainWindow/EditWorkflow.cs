@@ -187,6 +187,7 @@ public partial class MainWindow
                     Schedule();
                     return;
                 }
+                var (settings, lut) = (documentController.Settings, documentController.Lut);
                 documentController.Settings = candidate.Settings.Restore();
                 if (EditorAdjustmentRules.ResetsAI(prepared.Scope)) ResetAITask();
                 if (candidate.Look != current.Look)
@@ -196,7 +197,7 @@ public partial class MainWindow
                 documentController.Interacting = false;
                 MarkEditedCore(EditorAdjustmentRules.ClearsMigrationReceipt(prepared.Scope));
                 RefreshControls();
-                Schedule();
+                if (!documentController.OnlyMasksChangedFrom(settings, lut) || !previewController.CoversMaskChange(PreviewHost)) Schedule();
             });
 
     internal string? CurrentLookIdentity() =>

@@ -234,6 +234,10 @@ struct MacSettingsView: View {
                         aiModelPackageContent
                     }
                 }
+
+                if let manager = ObjectMaskModelPackage.shared?.manager {
+                    settingsCard { ObjectMaskModelCard(manager: manager) }
+                }
             }
             .padding(20)
         }

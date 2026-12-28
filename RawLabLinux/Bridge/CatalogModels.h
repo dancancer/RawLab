@@ -131,7 +131,7 @@ struct DarkroomState {
 
     bool hasLookOrAnalog() const;
     bool requiresJsonCommit() const;
-    bool isNeutral() const;
+    bool isNeutral(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const;
 };
 
 struct ExportOptions {
@@ -187,6 +187,16 @@ private:
 };
 
 std::string buildCanonicalEditStateJson(
+    const DarkroomState& state,
+    const CatalogRepository& catalog,
+    bool isRaster,
+    const QString& inputPath,
+    const ExportOptions* exportOpts = nullptr
+);
+
+// 渲染会话专用：在配方之外带上 AI 强度和模式。核心只在会话里接受这两个字段，
+// 复制、预设和命令行使用的配方里出现它们会被整份拒绝。
+std::string buildSessionEditStateJson(
     const DarkroomState& state,
     const CatalogRepository& catalog,
     bool isRaster,

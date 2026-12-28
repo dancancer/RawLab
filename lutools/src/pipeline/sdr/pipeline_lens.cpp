@@ -84,6 +84,7 @@ RenderStatus Pipeline::inspectLensFile(
     std::vector<LensProfile>* outProfiles
 ) {
     report = {};
+    fieldCaches_->processingErrorDetail.clear();
     if (outProfiles) outProfiles->clear();
     if (inputPath == nullptr || inputPath[0] == '\0') return RenderStatus::InvalidArgument;
     try {
@@ -105,7 +106,10 @@ RenderStatus Pipeline::inspectLensFile(
         }
         LensMetadata metadata;
         const auto status = RAWProcessor::readLensMetadata(inputPath, metadata);
-        if (status != ErrorCode::Success) return mapErrorCode(status);
+        if (status != ErrorCode::Success) {
+            if (status == ErrorCode::ProcessingError) setProcessingErrorIfEmpty(*fieldCaches_, "inspect_lens_read_metadata_failed");
+            return mapErrorCode(status);
+        }
         if (hasKey && rawCache_) {
             std::lock_guard<std::mutex> lock(stateMutex_);
             rawCache_->lensMetadataKey = std::move(fileKey);
@@ -114,7 +118,11 @@ RenderStatus Pipeline::inspectLensFile(
         return inspectLensMetadata(metadata, report, outProfiles);
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
+    } catch (const std::exception& e) {
+        fieldCaches_->processingErrorDetail = std::string("inspect_lens: ") + e.what();
+        return RenderStatus::ProcessingError;
     } catch (...) {
+        fieldCaches_->processingErrorDetail = "inspect_lens: unknown_exception";
         return RenderStatus::ProcessingError;
     }
 }
@@ -151,7 +159,11 @@ RenderStatus Pipeline::inspectLensMetadata(
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
+    } catch (const std::exception& e) {
+        fieldCaches_->processingErrorDetail = std::string("inspect_lens_metadata: ") + e.what();
+        return RenderStatus::ProcessingError;
     } catch (...) {
+        fieldCaches_->processingErrorDetail = "inspect_lens_metadata: unknown_exception";
         return RenderStatus::ProcessingError;
     }
 }

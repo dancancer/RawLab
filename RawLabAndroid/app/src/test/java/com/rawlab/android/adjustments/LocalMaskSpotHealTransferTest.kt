@@ -159,4 +159,32 @@ class LocalMaskSpotHealTransferTest {
         assertEquals(sampleMasks, prepared.localMasks)
         assertEquals(sampleHeal, prepared.spotHeal)
     }
+
+    @Test fun transfersRasterMasksUnchanged() {
+        val masks = LocalMaskStackSettings(
+            listOf(
+                LocalMaskLayer(
+                    id = "l1",
+                    name = "Subject",
+                    components = listOf(
+                        LocalMaskComponent(
+                            id = "c1",
+                            kind = MaskComponentKind.RASTER,
+                            // zlib(b"\x00\x40\x80\xff\x10\x20")，3x2。
+                            raster = RasterMask(3, 2, "eJxjcGj4L6AAAAaDAfA=", "apple-vision/subject/1"),
+                        ),
+                    ),
+                    adjustments = LocalMaskAdjustments(exposureEv = 0.75f),
+                ),
+            ),
+        )
+        val payload = AdjustmentTransfer.capture(
+            AdjustmentScope.Custom(emptySet(), includeMasks = true, includeHeal = false),
+            EditSettings(localMasks = masks),
+            rawCtx,
+        )
+        val reopened = AdjustmentPayload.decode(payload.encode())
+        assertEquals(masks, reopened.localMasks)
+        assertEquals(masks, AdjustmentTransfer.prepare(reopened, EditSettings(), rasterCtx).localMasks)
+    }
 }

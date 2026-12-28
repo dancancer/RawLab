@@ -12,6 +12,7 @@ struct PhotoGpuSurfaceCaps {
     uint32_t d3d11AdapterLuidLow = 0;
     int32_t d3d11AdapterLuidHigh = 0;
     bool glesSupported = false;
+    bool linuxDmabufSupported = false;
 };
 
 PhotoGpuSurfaceCaps queryPhotoGpuSurfaceCaps() noexcept;

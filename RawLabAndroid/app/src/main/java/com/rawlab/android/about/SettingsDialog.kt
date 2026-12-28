@@ -55,8 +55,7 @@ internal fun SettingsDialog(
     onAutomaticUpdate: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onClose: () -> Unit,
-    gpuEnabled: Boolean = true,
-    canChangeGpu: Boolean = true,
+    gpuEnabled: Boolean = true, canChangeGpu: Boolean = true,
     onGpuChange: (Boolean) -> Unit = {},
     hapticsEnabled: Boolean = true,
     onHapticsChange: (Boolean) -> Unit = {},
@@ -69,7 +68,7 @@ internal fun SettingsDialog(
     canManageRetainedStorage: Boolean = true,
     cameraOriginalsInspect: suspend () -> CameraOriginalsSummary? = { null },
     cameraOriginalsPending: suspend () -> CameraOriginalsSummary? = { null },
-    cameraOriginalsPrune: suspend () -> CameraOriginalsSummary? = { null },
+    cameraOriginalsPrune: suspend () -> CameraOriginalsSummary? = { null }, subjectModels: @Composable () -> Unit = {},
     usageState: UsageAnalyticsState = UsageAnalyticsState(available = false, enabled = false),
     onUsage: (Boolean) -> Unit = {},
     diagnosticState: DiagnosticUiState = DiagnosticUiState(),
@@ -171,6 +170,7 @@ internal fun SettingsDialog(
                         )
                         SettingsTab.ASSISTANT -> AssistantSettingsSection()
                     }
+                    if (selectedTab == SettingsTab.STORAGE) subjectModels()
                 }
             }
         },
@@ -385,7 +385,7 @@ private fun StorageSettingsSection(
 }
 
 @Composable
-private fun CacheItemRow(
+internal fun CacheItemRow(
     title: String,
     sizeText: String,
     buttonLabel: String,

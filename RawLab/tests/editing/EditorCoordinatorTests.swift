@@ -41,7 +41,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
 }
 
 @MainActor
-private final class MockCoordinatorBackend: EditorCoordinatorBackend {
+final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var hasImage = true
     var isBusy = false
     var isLoadingLUTs = false
@@ -60,6 +60,15 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var isRawSource = true
     var isRasterSource = false
     var isX3fSource = false
+    var sourceIsHDR = false
+    /// 识别何时返回、返回什么由测试决定。
+    var detections: [(settings: RawSettings, request: SubjectMaskRequest, finish: CheckedContinuation<LocalMaskRaster, Error>)] = []
+    var objectPackage: ObjectMaskModelPackage?
+    var objectCore: ObjectMaskCore?
+    var objectPictureImage: CGImage?
+    var objectOverlayCalls: [(settings: RawSettings?, layerID: String?, fineEdge: Bool)] = []
+    var restoreObjectMaskDetailCount = 0
+    var onPreviewUpdate: ((RawSettings) -> Void)?
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
@@ -94,6 +103,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var cancelCollectionPrepCount = 0
     var cancelQuickPresetCount = 0
     var cancelHDRExportCount = 0
+    var memoryWaitPauses: [Bool] = []
     var closeQuickPresetsCount = 0
     var consumedRestored = false
     var consumedPersisted = false
@@ -102,6 +112,22 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var lookAvailable = true
 
     func isLookAvailable(for settings: RawSettings) -> Bool { lookAvailable }
+
+    func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster {
+        try await withCheckedThrowingContinuation { detections.append((settings, request, $0)) }
+    }
+
+    var objectMaskPackage: ObjectMaskModelPackage? { objectPackage }
+    func makeObjectMaskCore(package: ObjectMaskModelPackage?) -> ObjectMaskCore? { objectCore }
+    func loadObjectMaskPicture(settings: RawSettings, request: SubjectMaskRequest, deliver: @escaping (Result<CGImage, Error>) -> Void) {
+        if let img = objectPictureImage { deliver(.success(img)) } else { deliver(.failure(ObjectMaskFailure.failed)) }
+    }
+    func updateObjectSelectOverlay(settings: RawSettings?, layerID: String?, fineEdge: Bool) {
+        objectOverlayCalls.append((settings, layerID, fineEdge))
+    }
+    func restoreObjectMaskDetailIfNeeded() {
+        restoreObjectMaskDetailCount += 1
+    }
 
     func saveCurrentSettings(_ settings: RawSettings) -> Bool {
         guard saveShouldSucceed else { return false }
@@ -121,10 +147,12 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
 
     func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
         previewUpdates.append((settings, includeHistogram, quality))
+        onPreviewUpdate?(settings)
     }
 
     func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
         scheduledPreviewUpdates.append((settings, delay, quality))
+        onPreviewUpdate?(settings)
     }
 
     func beginAdjustmentInteraction(settings: RawSettings) -> Bool {
@@ -251,6 +279,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     func cancelCollectionExportPreparation() { cancelCollectionPrepCount += 1 }
     func cancelQuickPreset() { cancelQuickPresetCount += 1 }
     func cancelHDRExport() { cancelHDRExportCount += 1 }
+    func pauseMemoryWait(_ paused: Bool) { memoryWaitPauses.append(paused) }
 
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool {
         defer { consumedRestored = false }
@@ -280,7 +309,7 @@ private final class MockBatchHandle: EditorBatchExportHandle {
 }
 
 @MainActor
-private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else {
         fputs("FAIL: \(message)\n", stderr)
         exit(1)
@@ -302,6 +331,8 @@ struct EditorCoordinatorTests {
         testWBProbeAvailability()
         testObservableSliceIsolationAndLifetime()
         testLocalMasksAndSpotHealWorkspaces()
+        ImageMaskChecks.run()
+        ObjectMaskChecks.run()
         testProcessingVersionPickerAndRawDetailToggle()
         testCameraInputProfileControls()
         testInteractiveSliderSchedulingUsesZeroDelay()
@@ -648,6 +679,9 @@ struct EditorCoordinatorTests {
               backend.cancelHDRExportCount == 1 && backend.cancelCollectionPrepCount == 1 &&
               backend.cancelQuickPresetCount == 1 && !coordinator.photoViewing.holdingBefore,
               "handleScenePhaseChange(.background) cancels running batch, HDR export, presets, and temporary viewing")
+        check(backend.memoryWaitPauses == [true], "moving to the background stops waiting for memory")
+        coordinator.handleScenePhaseChange(.active)
+        check(backend.memoryWaitPauses == [true, false], "coming back lets the preview go on")
     }
 
     static func testDraftPersistenceRoundTrip() {
@@ -759,11 +793,14 @@ struct EditorCoordinatorTests {
               "opening second RAW shows immediate importing pill and top bar")
 
         let scrubbing = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: true)
-        check(scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
-              "active slider scrubbing suppresses banner popup while keeping top progress bar")
+        check(!scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
+              "dragging a slider or painting shows neither the banner nor a flickering progress bar")
+        let scrubbingWhileSaving = resolveLoading(hasImage: true, isSaving: true, previewRendering: true, isAdjustingSlider: true)
+        check(scrubbingWhileSaving.showsTopProgressLine && !scrubbingWhileSaving.delaysTopProgressLine,
+              "a longer task still shows its progress bar at once")
 
         let slowRender = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: false)
-        check(slowRender.showsTopProgressLine && slowRender.topBannerMessageKey == "正在显影…" &&
+        check(slowRender.showsTopProgressLine && slowRender.delaysTopProgressLine && slowRender.topBannerMessageKey == "正在显影…" &&
               !slowRender.showsTopBannerImmediately && slowRender.delayedBannerKey == "正在显影…",
               "non-scrubbing preview render schedules delayed rendering banner")
 

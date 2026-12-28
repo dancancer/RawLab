@@ -15,7 +15,7 @@ struct AgentTakeoverStatusBar: View {
 
     private var latestStepText: String {
         if let last = controller.steps.last {
-            return last.title
+            return last.notice ?? last.title
         }
         return controller.activeSessionLabel.isEmpty
             ? L10n.text("Agent 正在调整当前照片")
@@ -80,7 +80,7 @@ struct AgentTakeoverStatusBar: View {
                                         Text(step.detail)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(2)
+                                            .lineLimit(step.notice == nil ? 2 : nil)
                                     }
                                 }
                             }

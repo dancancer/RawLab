@@ -25,6 +25,7 @@ import com.rawlab.android.editor.inspection.ReferenceInspectionTarget
 import com.rawlab.android.editor.inspection.resolveActiveOutputFromReference
 import com.rawlab.android.editor.inspection.resolveReferenceAnchorOutput
 import com.rawlab.android.editor.inspection.resolveReferenceLiveOutput
+import com.rawlab.android.editor.objectmask.gesture
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -352,7 +353,7 @@ internal fun PhotoCanvas(
                         DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
                     }
                     if (!neutralOnly && !before && maskCanvas != null) {
-                        MaskSpotCanvasOverlay(maskCanvas, fullImage, pair)
+                        com.rawlab.android.editor.objectmask.ActiveMaskCanvasOverlay(maskCanvas, area, fullImage, pair, targetDividerRadius)
                     }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {
@@ -885,7 +886,7 @@ internal fun PhotoCanvas(
 }
 
 @Composable
-private fun PhotoInfoOverlay(info: PhotoInfo?, mode: Int, onInfoClick: () -> Unit, availableHeight: Dp, endInset: Dp, showsButton: Boolean = true) {
+internal fun PhotoInfoOverlay(info: PhotoInfo?, mode: Int, onInfoClick: () -> Unit, availableHeight: Dp, endInset: Dp, showsButton: Boolean = true, tagged: Boolean = true) {
     val modeDescription = when (mode) {
         1 -> stringResource(R.string.info_file)
         2 -> stringResource(R.string.info_capture)
@@ -905,7 +906,7 @@ private fun PhotoInfoOverlay(info: PhotoInfo?, mode: Int, onInfoClick: () -> Uni
             Modifier.heightIn(max = availableHeight).padding(start = if (showsButton) 60.dp else 8.dp, top = 12.dp, end = endInset).widthIn(max = 360.dp)
                 .background(Color.Black.copy(alpha = .72f))
                 .padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag("photo-info-panel"),
+                .then(if (tagged) Modifier.testTag("photo-info-panel") else Modifier),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (mode == 1) {
@@ -1074,7 +1075,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         var targetStarted = false; var targetEnded = false
         var inspectionStarted = false
         var probeDownPoint: Offset? = null
-        var maskSession: MaskCanvasGestureSession? = null
+        var maskSession: MaskCanvasGesture? = null
         if (targeting != null) {
             val point = targetHit(down.position)
             if (point != null) {
@@ -1086,7 +1087,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         } else if (!wipeHit && maskCanvas() != null && maskPair != null && !maskBlocked(down.position)) {
             val point = down.position - maskResultOrigin
             val candidate = touchedPhotoRect(area, state.view.project(area), point.x, point.y)
-                ?.let { MaskCanvasGestureSession(maskCanvas()!!, it, maskPair, maskHitRadiusPx) }
+                ?.let { maskCanvas()!!.gesture(it, maskPair, maskHitRadiusPx) }
             if (candidate?.tryBegin(point) == true) {
                 maskSession = candidate
                 if (candidate.blocksDefaultPanOnDrag) down.consume()
@@ -1156,7 +1157,9 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 }
                 if (fingers == 0 && maskSession != null && !transformed) {
                     val releasePos = event.changes.firstOrNull { it.id == down.id }?.position ?: down.position
-                    maskSession.onUp(releasePos - maskResultOrigin, dragging)
+                    // 系统收回的触摸（来电、切换应用、手掌、系统手势、界面重建）补发的抬起已标成用过，必须取消而不是落笔。
+                    if (event.changes.any { it.isConsumed }) maskSession.cancelOnMultiTouchOrAbort()
+                    else maskSession.onUp(releasePos - maskResultOrigin, dragging)
                     maskSession = null
                 }
                 if (fingers == 0 && (activeProbe != null || activePointProbe != null) && !transformed && !dragging) {

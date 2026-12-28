@@ -23,7 +23,8 @@ extension ContentView {
               let record = viewModel.loadedEditRecord, let saved = record.state,
               let request = viewModel.acceptedPreviewRequest, request.quality == .final,
               viewModel.isLookAvailable(for: request.settings),
-              saved.hasSameAdjustments(as: viewModel.currentEditState(settings: request.settings)),
+              request.settings.rendersSamePixels(as: viewModel.currentPreviewSettings),
+              saved.hasSameAdjustments(as: viewModel.currentEditState(settings: viewModel.currentPreviewSettings)),
               let image = viewModel.previewImage, let directory = viewModel.editPersistence?.directory,
               let completed = viewModel.completedPreviewCache.last(where: { $0.previewImage === image && $0.key.settings == request.settings }),
               completed.key.lut == viewModel.previewLUTIdentity(for: viewModel.lutURL(for: request.settings)) else { return }

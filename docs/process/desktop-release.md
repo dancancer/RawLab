@@ -1,6 +1,6 @@
 # Desktop Release Packaging How-to Guide
 
-This guide covers building, signing, verifying, and publishing macOS and Windows desktop packages and update metadata. For the unified four-platform release procedure, provenance, Draft-to-Publish, and local config conventions (`"$HOME/.config/rawlab/release-env.sh"` and `"$HOME/.config/rawlab/release-hosts.md"`), see [release-packaging-guide.md](release-packaging-guide.md). Running these scripts does not authorize a release, upload, tag, or replacement of a user's installed app.
+This guide covers building, signing, verifying, and publishing macOS and Windows desktop packages and update metadata. For the unified release procedure, the Linux AppImage, provenance, Draft-to-Publish, and local config conventions (`"$HOME/.config/rawlab/release-env.sh"` and `"$HOME/.config/rawlab/release-hosts.md"`), see [release-packaging-guide.md](release-packaging-guide.md). Running these scripts does not authorize a release, upload, tag, or replacement of a user's installed app.
 
 ---
 
@@ -134,12 +134,13 @@ This guide covers building, signing, verifying, and publishing macOS and Windows
      `ai_session_memory`, `dualdn_native`, and `dualdn_api` are marked not applicable on hosted macOS VMs; this script fails if run on non-`arm64`, inside a VM, or if hardware Core ML inference is skipped.
    - **Updater & recovery invariants**: Verify with separate test keys against a prerelease source (existing `0.8.2` installations require one manual installation of the trusted seed). Healthy startup removes unreferenced complete backups and `.staging-<UUID>` directories older than 24 h, while preserving `IncompleteBackups/`, `RecoveryArchives/`, and active `Recoveries/` receipts.
 2. **Draft Release upload and completeness**:
-   - After explicit release authorization, create a **draft** GitHub Release and upload all packages, installers, signed appcasts, signed manifest, source archive, and checksums.
+   - After explicit release authorization, create a **draft** GitHub Release and upload all packages, installers, signed appcasts, signed manifest, source archive, Linux third-party source bundle, and checksums.
    - Every stable Release eligible for `latest` (including mobile-only Releases) **must contain all three desktop update metadata assets**:
      - `appcast-arm64.xml`
      - `appcast-x86_64.xml`
      - `windows-stable.json`
    - For a mobile-only Release, carry forward the previous desktop's signed `appcast-*.xml` bytes unchanged, and carry forward `windows-stable.json` only if `>= 30` days remain (otherwise renew it against the existing desktop nupkg first). Keep the referenced versioned desktop archives/nupkg published on their original Release.
+   - Linux has no update metadata. The app announces a new version only when the `latest` Release carries `RawLab-Linux-<version>-x86_64.AppImage` for that version.
 3. **Post-publish live verification** (run immediately after publishing or replacing any metadata asset):
 
    ```bash

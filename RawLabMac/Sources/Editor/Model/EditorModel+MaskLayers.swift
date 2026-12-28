@@ -23,7 +23,7 @@ extension EditorModel {
         return out
     }
 
-    static func defaultComponentPayload(for kind: LocalMaskComponentKind) -> LocalMaskComponentPayload {
+    static func defaultComponentPayload(for kind: LocalMaskComponentKind) -> LocalMaskComponentPayload? {
         switch kind {
         case .linearGradient:
             return .linear(LocalMaskLinear(start: .init(x: 0.5, y: 0.15), end: .init(x: 0.5, y: 0.85), feather: 100.0))
@@ -37,6 +37,8 @@ extension EditorModel {
             return .colorRange(LocalMaskColorRange(srcHue: 210.0, srcSaturation: 0.5, srcLuminance: 0.5, range: 50.0, hueRange: 50.0, satRange: 50.0, lumRange: 50.0))
         case .lowSatProtect:
             return .lowSatProtect(LocalMaskLowSatProtect(threshold: 0.35, feather: 0.25, strength: 100.0))
+        case .raster:
+            return nil
         }
     }
 
@@ -48,11 +50,31 @@ extension EditorModel {
         case .luminanceRange: return L10n.text("亮度范围")
         case .colorRange: return L10n.text("颜色范围")
         case .lowSatProtect: return L10n.text("低饱和度保护")
+        case .raster: return L10n.text("图像蒙版")
+        }
+    }
+
+    static func componentKindSymbol(_ kind: LocalMaskComponentKind) -> String {
+        switch kind {
+        case .linearGradient: return "rectangle.tophalf.inset.filled"
+        case .radialGradient: return "circle.dashed"
+        case .brush: return "paintbrush.pointed"
+        case .luminanceRange: return "sun.min"
+        case .colorRange: return "eyedropper"
+        case .lowSatProtect: return "shield.lefthalf.filled"
+        case .raster: return "photo"
         }
     }
 
     @discardableResult
     func createMaskLayer(kind: LocalMaskComponentKind) -> LocalMaskLayer? {
+        guard let payload = Self.defaultComponentPayload(for: kind) else { return nil }
+        closeObjectSelect()
+        return appendMaskLayer(payload: payload)
+    }
+
+    @discardableResult
+    func appendMaskLayer(payload: LocalMaskComponentPayload, name: String? = nil) -> LocalMaskLayer? {
         guard !settings.isHDREditing else { return nil }
         var stack = settings.localMaskSettings
         guard stack.layers.count < LocalMaskLimits.maxLayers else { return nil }
@@ -62,10 +84,10 @@ extension EditorModel {
             enabled: true,
             inverted: false,
             opacity: 100.0,
-            payload: Self.defaultComponentPayload(for: kind)
+            payload: payload
         )
         let layerNumber = stack.layers.count + 1
-        let layerName = Self.clampedMaskName(L10n.format("蒙版 %d", layerNumber))
+        let layerName = Self.clampedMaskName(name ?? L10n.format("蒙版 %d", layerNumber))
         let layer = LocalMaskLayer(
             id: Self.makeLocalID(),
             name: layerName,
@@ -76,10 +98,10 @@ extension EditorModel {
             adjustments: LocalMaskAdjustments()
         )
         stack.layers.append(layer)
-        settings.localMaskSettings = stack
         selectedMaskLayerID = layer.id
         selectedMaskComponentID = component.id
-        if kind != .luminanceRange && kind != .colorRange {
+        settings.localMaskSettings = stack
+        if payload.kind != .luminanceRange && payload.kind != .colorRange {
             maskRangeEyedropperEnabled = false
         }
         return layer
@@ -87,6 +109,7 @@ extension EditorModel {
 
     func selectMaskLayer(id: String) {
         guard let layer = settings.localMaskSettings.layers.first(where: { $0.id == id }) else { return }
+        closeObjectSelect()
         selectedMaskLayerID = layer.id
         if let cid = selectedMaskComponentID, layer.components.contains(where: { $0.id == cid }) {
         } else {
@@ -191,7 +214,8 @@ extension EditorModel {
             return created.components.first
         }
         var stack = settings.localMaskSettings
-        guard let lIdx = stack.layers.firstIndex(where: { $0.id == targetLayerID }),
+        guard let payload = Self.defaultComponentPayload(for: kind),
+              let lIdx = stack.layers.firstIndex(where: { $0.id == targetLayerID }),
               stack.layers[lIdx].components.count < LocalMaskLimits.maxComponentsPerLayer else { return nil }
         let component = LocalMaskComponent(
             id: Self.makeLocalID(),
@@ -199,12 +223,13 @@ extension EditorModel {
             enabled: true,
             inverted: false,
             opacity: 100.0,
-            payload: Self.defaultComponentPayload(for: kind)
+            payload: payload
         )
+        closeObjectSelect()
         stack.layers[lIdx].components.append(component)
-        settings.localMaskSettings = stack
         selectedMaskLayerID = targetLayerID
         selectedMaskComponentID = component.id
+        settings.localMaskSettings = stack
         cancelMaskRangeEyedropper()
         return component
     }

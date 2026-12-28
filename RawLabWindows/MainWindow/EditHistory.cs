@@ -33,6 +33,7 @@ public partial class MainWindow
             () => editSaveTimer.Stop(),
             ClearTransferNoticesOnUserEdit,
             RefreshControls,
+            () => previewController.CoversMaskChange(PreviewHost),
             () => Schedule(),
             EnqueueSaveEdits);
 
@@ -65,15 +66,17 @@ public partial class MainWindow
         var restored = saved.Edit?.Settings.Restore() ?? documentController.PrepareOpenBaselineDefaultSettings(documentController.File);
         if (calibration != null) restored.ResolveWhiteBalance(calibration);
         var restoredLook = saved.Edit is { } edit ? ResolveLook(edit) : null;
+        var (replaced, replacedLook) = (documentController.Settings, documentController.Lut);
         documentController.Settings = restored;
         documentController.Lut = restoredLook;
         InvalidateMaskOverlayCache();
-        ResetAITask();
+        var covered = documentController.OnlyMasksChangedFrom(replaced, replacedLook) && previewController.CoversMaskChange(PreviewHost);
+        if (!covered) ResetAITask();
         if (inspectorController.EnsureLookEntryForPath(documentController.Lut))
             BuildFilms();
         RecordRecentLook(previousLook, saved.Edit?.Look);
         RefreshControls();
-        Schedule();
+        if (!covered) Schedule();
     }
 
     private bool PrepareAdjustmentCommand()

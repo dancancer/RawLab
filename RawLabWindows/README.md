@@ -1,6 +1,6 @@
 # RawLab Windows
 
-原生 WPF / .NET 8 Windows x64 客户端，复用共享 `lutools` C++17 / LibRaw 显影管线。支持 Windows 10/11 x64，默认启用 Direct3D 11 硬件加速（失败自动回退 CPU）。源码目录划分为 `RawLabWindows/{App,Features,MainWindow,Rendering,Core/*,scripts,tests}`；预编译安装程序与校验和见 [v0.18.5 发布说明](../docs/releases/v0.18/v0.18.5.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 WPF / .NET 8 Windows x64 客户端，复用共享 `lutools` C++17 / LibRaw 显影管线。支持 Windows 10/11 x64，默认启用 Direct3D 11 硬件加速（失败自动回退 CPU）。源码目录划分为 `RawLabWindows/{App,Features,MainWindow,Rendering,Core/*,scripts,tests}`；预编译安装程序与校验和见 [v0.19.0 发布说明](../docs/releases/v0.19/v0.19.0.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ## 1. 发行包、更新与依赖边界
 
@@ -37,6 +37,8 @@ Windows 使用 **float16** `rawlab-ai-denoise-v2`（`Fast` Ansel 480px + `Qualit
 ```
 
 - 缓存目录：`%LOCALAPPDATA%/RawLab/Cache/DualDn`；显卡偏好：`%LOCALAPPDATA%/RawLab/ai-gpu.json`（默认“自动（优先独显）”）；失败诊断（最近 20 份，过滤个人路径与照片内容）：`%LOCALAPPDATA%/RawLab/Diagnostics/AI`。
+
+- 选择主体和选择物体用同一个 DirectML 运行时；构建时没有带上它，这两项会显示为不支持。模型在应用里下载，不随包提供，存放在 `%LOCALAPPDATA%/RawLab/AI/SubjectMask` 与 `ObjectMask`。
 
 ### 从 Mac 远程编译
 

@@ -14,13 +14,13 @@
 
 ## 架构选型与许可证边界
 
-Linux 桌面版复用 `lutools` C++17 核心与非 Apple 便携编解码链路，包括 `hdr_image_portable.cpp`、`libheif`、`libde265`、`libultrahdr`、`rawlab_lcms`、`SQLite 3.54.1`、Google Highway SIMD 与 Rust `x3f-bridge`。宿主壳选用 Qt 6.8 LTS 与纯 C++17 桥接层，避免跨语言编组损耗并保持 `<= 2 DN` 跨端像素一致性。
+Linux 桌面版复用 `lutools` C++17 核心与非 Apple 便携编解码链路，包括 `hdr_image_portable.cpp`、`libheif`、`libde265`、`libultrahdr`、`rawlab_lcms`、`SQLite 3.54.1`、Google Highway SIMD 与 Rust `x3f-bridge`。宿主壳选用 Qt 6.11 与纯 C++17 桥接层，避免跨语言编组损耗并保持 `<= 2 DN` 跨端像素一致性。
 
 下表定义七个模块层的选型与代码复用边界：
 
 | 模块层级 | 技术选型 | 架构边界与复用策略 |
 | :--- | :--- | :--- |
-| UI 表现层 | Qt 6.8 LTS `QtQuick` 与 `QtQuickControls2` 自定义暗色工作台 | 原生支持 Wayland 分数缩放与 `TabletHandler` 数位板压感。曲线、直方图与示波器采用自绘节点，不引入纯 GPLv3 附加模块。 |
+| UI 表现层 | Qt 6.11 `QtQuick` 与 `QtQuickControls2` 自定义暗色工作台 | Qt 6.10 起支持 `wp-color-management-v1`，原生支持 Wayland 分数缩放与 `TabletHandler` 数位板压感。曲线、直方图与示波器采用自绘节点，不引入纯 GPLv3 附加模块。 |
 | 宿主桥接层 | C++17 `QObject` 与 `QAbstractListModel` | 仅调用冻结 C ABI [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 与 [sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)。高频参数经 `RFB1` 二进制 TLV [params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h) 提交。 |
 | 显影与视口渲染 | 后台显影线程运行 `lutools` 离屏 EGL `OpenGL ES 3.1` Compute 管线 | Phase 1 采用双缓冲 `QSGTexture` 上屏。Phase 2 扩展 `DMA-BUF` `EGLImage` 跨上下文零拷贝导入。 |
 | 显示色彩管理 | `lutools` 输出 `Display P3` 视口缓冲，按窗口协议分流 | X11 会话通过无插件 `lcms2` 结合 `colord` 或 `_ICC_PROFILE` 烘焙 `65x65x65` `GL_RGB16F` 3D LUT。Wayland 会话对接 `wp-color-management-v1` 避免二次校色。 |
@@ -96,10 +96,14 @@ RawLabLinux/
 		DarkroomOrchestrator.h
 		DarkroomOrchestrator.cpp
 	Tether/
-		GphotoUsbSession.h
-		GphotoUsbSession.cpp
-		SonyWifiImportBridge.h
-		SonyWifiImportBridge.cpp
+		CameraTetherSession.h
+		CameraTetherSession.cpp
+		CameraImportStore.h
+		CameraImportStore.cpp
+		GphotoUsbTransport.h
+		GphotoUsbTransport.cpp
+		Sony/SonyWifiImportTransport.h
+		Sony/SonyWifiImportTransport.cpp
 	Qml/
 		Main.qml
 		workspace/
@@ -191,12 +195,15 @@ sequenceDiagram
 
 Linux 硬件加速按双层策略推进：
 
-- **基础包跨厂商 GPU 路线。** 优先评估 ONNX Runtime 的 `WebGPU` 执行后端，该后端在 Linux 上通过 Dawn 调用 Vulkan `1.2` 及以上驱动，单份产物可覆盖 Mesa RADV、Mesa ANV 与 NVIDIA 显卡。在启用前必须对照 [DualDn 降噪接入](../architecture/dualdn-inline-denoise.md) 的 `scripts/ci/ai-replay-tensors.json` 验收全部数值误差上限。若 Dawn WebGPU 存在算子缺口或 FP16 数值越界，则在 `NetworkGraph` 抽象下接入纯 Vulkan 推理库 `ncnn` 的 `BSD-3-Clause` 实现。
-- **厂商扩展加速路线。** 保持运行时动态探测 `libonnxruntime_providers_cuda.so` 与 `libonnxruntime_providers_rocm.so` 的能力，允许用户通过系统驱动或 Flatpak 扩展启用 NVIDIA CUDA 与 AMD ROCm，避免基础安装包膨胀至数 GB。
+- **基础包跨厂商 GPU 路线。** 优先评估 ONNX Runtime 的 `WebGPU` 执行后端，该后端在 Linux 上通过 Dawn 调用 Vulkan `1.2` 及以上驱动，单份产物可覆盖 Mesa RADV、Mesa ANV 与 NVIDIA 显卡。在启用前必须在实体显卡上通过 `ai_gpu_parity_tests`（用随应用下载的五个网络，对照 CPU 参考，最大差异 `3e-4`）。若 Dawn WebGPU 存在算子缺口或 FP16 数值越界，则在 `NetworkGraph` 抽象下接入纯 Vulkan 推理库 `ncnn` 的 `BSD-3-Clause` 实现。
+- **厂商扩展加速路线。** 基于 ONNX Runtime `1.23+` 的 Plugin EP 机制（`RegisterExecutionProviderLibrary` / `OrtEpDevice`）在运行时动态加载可选的第三方硬件 GPU 执行后端插件（例如通过 `RAWLAB_ORT_EP_PLUGINS` 或插件目录加载 NVIDIA CUDA / 其他硬件 GPU 插件，同时排除 ORT `1.23.0` 已移除的内置 ROCm EP），避免基础安装包膨胀至数 GB。
+- **运行库版本。** 官方 Linux 版 ONNX Runtime 主包不含 WebGPU，需另装 WebGPU 插件；插件要求 ONNX Runtime `1.24.4` 及以上。Linux 安装包锁定 ONNX Runtime `1.28.3` 与插件 `0.2.1`，版本和校验值写在 [fetch-ai-runtime.sh](../../RawLabLinux/Packaging/fetch-ai-runtime.sh)；其他平台锁定的 `1.23.2` 不用于 Linux 安装包。官方包从 ONNX Runtime `1.29.0`、插件 `0.3.0` 起默认向微软上报处理器型号、设备编号和程序路径等信息，与“编辑全部在本机完成”的承诺冲突，因此打包脚本会拒绝含上报地址的库；以后升级必须改用关闭上报的自编译版本或先确认官方包不再上报。实测 ONNX Runtime `1.27.0` 内置的 WebGPU 在默认 NHWC 布局下对 6、9、18 通道输入的 3×3 卷积会静默算错，而 Ansel 粗网络正好是 6 通道输入；本项目使用 NCHW 布局，设备探测还会实际运行一次这种卷积并核对数值，算错即判为不可用。
+- **显卡实测。** 2026-12-24 在 NVIDIA Tesla T10（驱动 `580.196.07`）上用锁定版本实测，五个网络的最大差异为 `2.41e-6`；AMD 与 Intel 显卡尚未实测。`ai-replay-tensors.json` 是为旧版模型的 640 图块生成的，与现在的 320 和 512 图块不匹配，不用于这项验收。
+- **显卡绑定限制。** ONNX Runtime 无法证明插件实际跑在哪张卡上：WebGPU 后端忽略传入的设备，由 Dawn 自行选卡；CUDA 后端按枚举顺序编号；OpenVINO 后端会把所有 Intel 显卡对应到它唯一能看见的那张。为保证绝不静默换卡或落到软件渲染，只有当选中的显卡是该后端唯一可能的目标时才启用：WebGPU 要求系统 Vulkan 仅暴露这一张硬件设备且没有同型号显卡；CUDA、TensorRT、MIGraphX 与 OpenVINO 要求系统只有一张对应厂商的显卡。未登记的插件一律拒绝，设备列表会给出具体原因。
 
 ### 相机联机与离线 Flatpak 构建闭包
 
-相机接入遵循桌面可靠性优先顺序。第一步通过 `libgphoto2` 的 `LGPL-2.1` 接口实现免配对 USB 有线联机拍摄与存储卡读取，覆盖多品牌相机并避开无线认证碎片化。第二步在 POSIX TCP `15740` 端口与 UDP SSDP `239.255.255.250:1900` 组播上对接 `sony_ptpip_c.cpp`，实现主机连入相机热点或同局域网后的 Sony Wi-Fi 选片导入，遵循 [Sony Wi-Fi 传图设计](camera-transfer/sony-wifi-design.md) 的原件字节校验与不误标缩略图规则。
+相机接入遵循桌面可靠性优先顺序。第一步通过 `libgphoto2` 的 `LGPL-2.1` 接口实现免配对 USB 有线联机拍摄与存储卡读取，覆盖多品牌相机并避开无线认证碎片化。第二步在 POSIX TCP `15740` 端口上对接 `sony_ptpip_c.cpp`，实现主机连入相机热点或同局域网后的 Sony Wi-Fi 选片导入。相机地址默认取当前网络的网关并由用户确认，与其他客户端一样不做 SSDP 组播发现；开启访问验证的相机经系统 OpenSSH 客户端转发。导入遵循 [Sony Wi-Fi 传图设计](camera-transfer/sony-wifi-design.md) 的原件字节校验与不误标缩略图规则。
 
 离线 Flatpak 清单 `RawLabLinux/Packaging/xyz.rawlab.RawLab.yml` 基于 `org.kde.Platform` `6.8` 构建，须满足三项打包要求：
 
@@ -211,7 +218,7 @@ Linux 硬件加速按双层策略推进：
 1. **Phase 0 交付 Linux 无头核心、EGL GLES 3.1 与 CLI 闭环。** 不引入任何 Qt 依赖。在 Ubuntu 24.04 打通 `lutools` 全量构建，显式开启 `SONY2FUJI_ENABLE_X3F=ON`、`SONY2FUJI_ENABLE_GLES=ON` 与仓内锁定源码依赖闭包。完成 `<android/log.h>` 条件隔离与 `EGL_KHR_surfaceless_context` 回退。合入 `GuiStorePlatform::Linux` 与 `verify_arch_dag_map.py` 登记。在 Linux CI 跑通 `ctest` 的 CPU 与 GLES `<= 2 DN` 一致性测试、`sony2fuji` CLI 及 `rawlab_mcp` 单测套件。
 2. **Phase 1 交付 `RawLabLinux/` 宿主骨架、生成器接入与暗房最小闭环。** 完成经授权的 `R-ROT-4`、`R-ROT-2` 与 `affected_platforms.py` 登记，合入五套生成器的 C++17 头文件输出。落地 `DevelopWorker` 异步显影线程、`RFB1` 增量提交通道与双缓冲 `QSGTexture` 视口。打通文件夹浏览与缩略图条、RAW 与 X3F 与 HDR 基础显影、大师配方、内置外观、RawLab Analog `v26` 胶片模拟，以及广色域 `16-bit` TIFF 与 JPEG 导出。
 3. **Phase 2 交付 `v0.18.0` 工作台齐平、`DMA-BUF` 零拷贝与双协议色彩管理。** 合入 `SONY2FUJI_GPU_SURFACE_LINUX_DMABUF` 扩展与 Qt 零拷贝导入。补齐四通道色调曲线、4 锚点专业示波器、`Mask Stack v1` 与 `TabletHandler` 数位板压感、`Spot Heal v1`、命名快照与参考样片分屏对照及 6 类无损检视叠加层。落地 X11 客户端 `lcms2` 3D LUT 与 Wayland `wp-color-management-v1` 色彩管理、`.notify` 热重载、智能暗房助手 v1 及 `agent-ipc-v1` UDS 窗口接管。
-4. **Phase 3 交付硬件 GPU AI 推理、相机联机与离线 Flatpak 发布。** 在 `lutools/src/backends/ai/` 交付通过 `ai-replay-tensors.json` 数值门禁的 Linux 硬件 GPU AI 后端，保持零 CPU 推理回退与模型按需下载。交付 `libgphoto2` USB 联机与 Sony Wi-Fi 选片导入。补齐 `RawLabLinux/ThirdPartyNotices.md` 并通过 `test_a6_license_audit.py` 审计。完成离线 `.flatpak` 打包并在 GNOME 与 KDE Plasma 真机完成启动冒烟。
+4. **Phase 3 交付硬件 GPU AI 推理与相机联机导入（离线 Flatpak/AppImage/deb 打包与许可证审计归入 Phase 4）。** 在 `lutools/src/backends/ai/linux/` 交付 Linux 硬件 GPU AI 后端（默认保持零 CPU 推理回退，发行包须在物理 Linux GPU 上通过 `ai_gpu_parity_tests` 后开启）与 `RawLabLinux` AI 降噪面板及按需模型管理；交付 `libgphoto2` USB 有线联机拍摄/导入与 Sony Wi-Fi 选片原件导入。离线 `.flatpak` 打包、`RawLabLinux/ThirdPartyNotices.md` 全量审计及 GNOME/KDE Plasma 真机启动冒烟在 Phase 4 完成。
 
 ### 分层验证与报告矩阵
 
@@ -244,5 +251,5 @@ uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tes
 | NVIDIA 闭源驱动在 Wayland 下出现多线程 OpenGL 闪烁或黑屏 | 旧版驱动在 Qt OpenGL RHI 跨线程渲染时出现画面撕裂或黑帧 | Phase 2 默认通过 `DMA-BUF` 将纹理导入 Qt Vulkan RHI，彻底移除跨线程 GL 上下文共享。启动器与偏好设置保留 `--platform xcb` 强制 XWayland 回退开关。 |
 | Wayland 合成器色彩协议行为不一致导致偏色或二次映射 | 绑定广色域 ICC 后，相同样张在 KDE Plasma 6、GNOME 与 wlroots 合成器间出现饱和度偏差 | 运行时探测 `wp_color_manager_v1` 协议能力。合成器支持时声明 `Display P3` 表面并关闭客户端 ICC 3D LUT。设置面板提供 **系统合成器托管**、**客户端 ICC 校准** 与 **标准 sRGB** 三档显式切换。 |
 | 核显驱动 `GL_MAX_SHADER_STORAGE_BLOCK_SIZE` 偏小导致 `200 MP` 原图分配失败 | 高像素 RAW 在集成显卡触发 `GpuCapabilityLimitError` 或 `GL_OUT_OF_MEMORY` | 复用 `lutools` 现有的 `GpuMemoryBudget` `T0`、`T1`、`T2` 分条预算与运行时 OOM 降档重试。`GpuMode::Auto` 在显存不足时自动回退 Google Highway SIMD 路径，不伪装 GPU 成功。 |
-| ONNX Runtime Dawn WebGPU 后端在特定算子或 FP16 精度上超差 | `ai-replay-tensors.json` 回归报错或驱动编译着色器失败 | 不放宽数值门禁，也不启用 CPU 推理回退。在 `NetworkGraph` 抽象层切换纯 Vulkan `ncnn` 推理实现，并保留可选动态加载外部 CUDA 或 ROCm 执行后端的路径。 |
+| ONNX Runtime Dawn WebGPU 后端在特定算子或 FP16 精度上超差 | `ai_gpu_parity_tests` 报错或驱动编译着色器失败 | 不放宽数值门禁，也不启用 CPU 推理回退。在 `NetworkGraph` 抽象层切换纯 Vulkan `ncnn` 推理实现，并保留可选动态加载外部 CUDA 或 ROCm 执行后端的路径。 |
 | Flatpak 沙箱阻断同目录 `.xmp` 读取或 `rawlab_mcp` 窗口接管 | 用户经单文件 Portal 打开 RAW 后未加载同目录 `.xmp`，或外部 MCP 客户端连接不到接管套接字 | 界面主流程引导打开文件夹触发目录级 Portal 授权。Flatpak 清单声明 `--filesystem=xdg-run/rawlab:create` 暴露 UDS 接管目录，并在 `/app/bin` 同包安装 `sony2fuji` CLI。 |

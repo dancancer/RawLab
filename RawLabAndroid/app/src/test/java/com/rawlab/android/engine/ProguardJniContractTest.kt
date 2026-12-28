@@ -67,6 +67,7 @@ class ProguardJniContractTest {
             "com.rawlab.android.raster.NativeMpf",
             "com.rawlab.android.raster.NativePng16",
             "com.rawlab.android.raster.NativeTiff",
+            "com.rawlab.android.raster.NativeHeif",
             "com.rawlab.android.format.NativeFileDetect",
             "com.rawlab.android.editor.inspection.InspectionNative",
             "com.rawlab.android.editor.canvas.ViewportNative",

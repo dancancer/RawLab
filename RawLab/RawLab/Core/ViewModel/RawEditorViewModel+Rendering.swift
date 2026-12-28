@@ -119,6 +119,8 @@ extension RawEditorViewModel {
         let request = PreviewRequest(settings: settings, quality: quality,
                                      includeHistogram: includeHistogram, longEdge: maxDimension)
         if request == lastPreviewRequest, !previewRendering, !previewFailed, !comparisonChanged { return }
+        // 正在算的那一帧也算数，算完就是现在要的画面；取消重来会让它一直出不来。
+        if lastPreviewRequest?.covers(request) == true, !previewFailed, !comparisonChanged { return }
         previewWorkItem?.cancel()
         previewWorkItem = nil
         let sourceRevision = self.sourceRevision
@@ -260,17 +262,17 @@ extension RawEditorViewModel {
                             normalizedSettings.tint = RawSettings.default.tint
                         }
                         let matchesNeutral = lutURL == nil && normalizedSettings == Self.neutralComparisonSettings(for: referenceSettings, baseline: sdrBaselineCS)
-                        let comparison = (shouldRenderComparison && !matchesNeutral) ? try self.renderComparisonFrame(
+                        let comparison = (shouldRenderComparison && !matchesNeutral) ? try self.waitingForMemory(sourceURL, renderID, quality) { try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: sdrBaselineCS.enabled, captureSharpening: sdrBaselineCS,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
-                            lens: referenceSettings.lensSettings, longEdge: maxDimension, cancelled: isCancelled) : nil
-                        if let surfaceResult = try self.processor.processRawSurfacePreview(
+                            lens: referenceSettings.lensSettings, longEdge: maxDimension, cancelled: isCancelled) } : nil
+                        if let surfaceResult = try self.waitingForMemory(sourceURL, renderID, quality, { try self.processor.processRawSurfacePreview(
                             url: sourceURL, settings: settings, previewLongEdge: CGFloat(maxDimension), lutURL: lutURL,
                             interactive: quality == .interactive, viewportPreview: true,
                             includeHistogram: includeHistogram || (shouldRenderComparison && matchesNeutral),
                             includeLensInfo: quality != .interactive, cancelled: isCancelled
-                        ) {
+                        ) }) {
                             let resolvedComparison = comparison ?? ((shouldRenderComparison && matchesNeutral)
                                 ? ComparisonFrameResult(image: nil, surface: surfaceResult.surface, histogram: surfaceResult.histogram) : nil)
                             self.resultDelivery {
@@ -297,11 +299,11 @@ extension RawEditorViewModel {
                             }
                             return
                         }
-                        let result = try self.processor.processRaw(
+                        let result = try self.waitingForMemory(sourceURL, renderID, quality) { try self.processor.processRaw(
                             url: sourceURL, settings: settings, previewLongEdge: CGFloat(maxDimension), lutURL: lutURL,
                             interactive: quality == .interactive, viewportPreview: true,
                             includeLensInfo: quality != .interactive, cancelled: isCancelled
-                        )
+                        ) }
                         let previewImage = self.processor.makeUIImage(from: result.buffer, orientation: result.orientation ?? existingOrientation)
                         let comparisonHistogram = (comparison == nil && shouldRenderComparison && matchesNeutral)
                             ? self.processor.computeRGBHistogram(from: result.buffer) : nil
@@ -758,6 +760,7 @@ extension RawEditorViewModel {
     func setLatestRenderID(_ renderID: UUID, quality: PreviewQuality = .final, sourceRevision: UUID? = nil) {
         renderStateLock.lock()
         latestRenderID = renderID; latestRenderQuality = quality; latestRenderSourceRevision = sourceRevision
+        memoryWait.stoppedPreview = false
         renderStateLock.unlock()
     }
 

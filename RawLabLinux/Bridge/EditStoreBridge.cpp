@@ -1,4 +1,6 @@
 #include "EditStoreBridge.h"
+#include "LocalizedText.h"
+#include "../Workspace/PhotoFileIdentity.h"
 #include "sony2fuji_c.h"
 
 #include <QCryptographicHash>
@@ -13,76 +15,35 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <limits.h>
-#include <sys/stat.h>
 
 namespace rawlab {
+
+namespace detail_store {
+void parseDetailEffectsFromSettings(const QJsonObject& settings, bool isCanonicalV2, SdrDevelopParams& outParams);
+void writeDetailEffectsToSettings(const SdrDevelopParams& params, bool isRaster, bool isX3f, QJsonObject& settings);
+}  // namespace detail_store
+
+namespace curve_color_store {
+void parseCurveColorFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams);
+void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings);
+}  // namespace curve_color_store
+
+namespace geometry_optics_store {
+void parseGeometryOpticsFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams);
+void writeGeometryOpticsToSettings(const DarkroomState& state, bool isRaster, QJsonObject& settings);
+}  // namespace geometry_optics_store
+
+namespace local_tools_store {
+void parseLocalToolsFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams);
+void writeLocalToolsToSettings(const DarkroomState& state, QJsonObject& settings);
+}  // namespace local_tools_store
+
 namespace {
 
-inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
 inline constexpr int kJsonMirrorMaxRecords = 128;
-
-struct PosixFileIdentity {
-    QString path;
-    qint64 size = 0;
-    double modifiedCf = 0.0;
-    quint64 fileNumber = 0u;
-    bool valid = false;
-};
-
-PosixFileIdentity readPosixFileIdentity(const QString& rawPath) {
-    PosixFileIdentity out;
-    const QByteArray utf8 = rawPath.toUtf8();
-    char resolved[PATH_MAX];
-    if (::realpath(utf8.constData(), resolved) == nullptr) {
-        return out;
-    }
-    struct stat st {};
-    if (::stat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) {
-        return out;
-    }
-    const int64_t sec = static_cast<int64_t>(st.st_mtim.tv_sec);
-    const int64_t nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
-    out.path = QString::fromUtf8(resolved);
-    out.size = static_cast<qint64>(st.st_size);
-    out.modifiedCf = static_cast<double>(sec - kAppleReferenceEpochOffset) +
-                     (static_cast<double>(nsec) / 1e9);
-    out.fileNumber = static_cast<quint64>(st.st_ino);
-    out.valid = true;
-    return out;
-}
-
-QJsonObject identityToJson(const PosixFileIdentity& id) {
-    QJsonObject obj;
-    obj.insert(QStringLiteral("fileNumber"), static_cast<qint64>(id.fileNumber));
-    obj.insert(QStringLiteral("modified"), id.modifiedCf);
-    obj.insert(QStringLiteral("path"), id.path);
-    obj.insert(QStringLiteral("size"), id.size);
-    return obj;
-}
-
-bool sameFileIdentity(const QJsonObject& stored, const PosixFileIdentity& current) {
-    if (!current.valid || stored.isEmpty()) {
-        return true;
-    }
-    if (stored.contains(QStringLiteral("size")) &&
-        stored.value(QStringLiteral("size")).toVariant().toLongLong() != current.size) {
-        return false;
-    }
-    if (stored.contains(QStringLiteral("fileNumber")) &&
-        stored.value(QStringLiteral("fileNumber")).toVariant().toULongLong() != current.fileNumber) {
-        return false;
-    }
-    if (stored.contains(QStringLiteral("modified"))) {
-        const double m = stored.value(QStringLiteral("modified")).toDouble(current.modifiedCf);
-        if (std::abs(m - current.modifiedCf) > 1.0) {
-            return false;
-        }
-    }
-    return true;
-}
 
 QString exposureModeToCn(uint32_t mode) {
     switch (static_cast<sony2fuji_raw_exposure_mode>(mode)) {
@@ -122,21 +83,78 @@ QByteArray sha256OfFile(const QString& path) {
 
 bool hasOrthogonalSettings(const QJsonObject& settings) {
     static const QSet<QString> kManagedKeys = {
-        QStringLiteral("processing"), QStringLiteral("rawDetail"), QStringLiteral("x3fMode"),
-        QStringLiteral("exposureMode"), QStringLiteral("exposure"), QStringLiteral("temperature"),
-        QStringLiteral("tint"), QStringLiteral("whiteBalanceMode"), QStringLiteral("strength"),
-        QStringLiteral("contrast"), QStringLiteral("highlights"), QStringLiteral("shadows"),
-        QStringLiteral("toneCurve"), QStringLiteral("saturation"), QStringLiteral("toneControls"),
-        QStringLiteral("opticalDiffusion"), QStringLiteral("filmEmulsion"),
+        QStringLiteral("processing"), QStringLiteral("rawDetail"), QStringLiteral("captureSharpening"),
+        QStringLiteral("x3fMode"), QStringLiteral("exposureMode"), QStringLiteral("exposure"),
+        QStringLiteral("temperature"), QStringLiteral("tint"), QStringLiteral("whiteBalanceMode"),
+        QStringLiteral("strength"), QStringLiteral("contrast"), QStringLiteral("highlights"),
+        QStringLiteral("shadows"), QStringLiteral("toneCurve"), QStringLiteral("saturation"),
+        QStringLiteral("toneControls"), QStringLiteral("opticalDiffusion"), QStringLiteral("filmEmulsion"),
         QStringLiteral("masterRecipeID"), QStringLiteral("masterRecipeSettingsVersion"),
-        QStringLiteral("supportsRawNoiseReduction"), QStringLiteral("settingsVersion")
+        QStringLiteral("supportsRawNoiseReduction"), QStringLiteral("settingsVersion"),
+        QStringLiteral("lutID"), QStringLiteral("lutStrength"),
+        QStringLiteral("sharpening"), QStringLiteral("sharpenV2"), QStringLiteral("rawNoiseReduction"),
+        QStringLiteral("chromaNoiseReduction"), QStringLiteral("displayChromaDenoise"),
+        QStringLiteral("waveletNoiseReduction"), QStringLiteral("denoise"), QStringLiteral("aiDenoiseEnabled"),
+        QStringLiteral("aiDenoiseBlend"), QStringLiteral("aiDenoiseMode"),
+        QStringLiteral("atmosphere"), QStringLiteral("photoEffects"), QStringLiteral("filmOptics"),
+        QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl"),
+        QStringLiteral("geometry"), QStringLiteral("lensCorrection"), QStringLiteral("lens_correction"),
+        QStringLiteral("localMasks"), QStringLiteral("local_masks"),
+        QStringLiteral("spotHeal"), QStringLiteral("spot_heal"), QStringLiteral("schemaVersion")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
-        if (!kManagedKeys.contains(it.key())) {
+        if (it.key() == QStringLiteral("schemaVersion")) {
+            // 28 和 27 只因图像蒙版写入；蒙版删掉后它们不代表还有内容要保留。
+            const int version = it.value().toInt(0);
+            if (version > 22 && version != 27 && version != 28) return true;
+        } else if (!kManagedKeys.contains(it.key())) {
             return true;
         }
     }
     return false;
+}
+
+void unwrapPreservedUnknownSlices(
+    DarkroomState& outState,
+    const QSet<QString>& wrapperKnown,
+    const QSet<QString>& stateKnown
+) {
+    if (outState.preservedUnknownSlices.isEmpty()) {
+        return;
+    }
+    if (outState.preservedUnknownSlices.value(QStringLiteral("settings")).isObject()) {
+        const QJsonObject unkSet = outState.preservedUnknownSlices.value(QStringLiteral("settings")).toObject();
+        for (auto it = unkSet.constBegin(); it != unkSet.constEnd(); ++it) {
+            if (!outState.preservedSettings.contains(it.key())) {
+                outState.preservedSettings.insert(it.key(), it.value());
+            }
+        }
+        outState.preservedUnknownSlices.remove(QStringLiteral("settings"));
+    }
+    if (outState.preservedUnknownSlices.value(QStringLiteral("record")).isObject()) {
+        const QJsonObject unkState = outState.preservedUnknownSlices.value(QStringLiteral("record")).toObject();
+        for (auto it = unkState.constBegin(); it != unkState.constEnd(); ++it) {
+            if (!stateKnown.contains(it.key()) && !outState.preservedState.contains(it.key())) {
+                outState.preservedState.insert(it.key(), it.value());
+            }
+        }
+        outState.preservedUnknownSlices.remove(QStringLiteral("record"));
+    }
+    const QStringList keys = outState.preservedUnknownSlices.keys();
+    for (const QString& key : keys) {
+        QString unwrapped;
+        if (key.startsWith(QStringLiteral("record_"))) {
+            unwrapped = key.mid(7);
+        } else if (key.startsWith(QStringLiteral("wrapper_"))) {
+            unwrapped = key.mid(8);
+        }
+        if (!unwrapped.isEmpty() && !wrapperKnown.contains(unwrapped)) {
+            if (!outState.preservedWrapper.contains(unwrapped)) {
+                outState.preservedWrapper.insert(unwrapped, outState.preservedUnknownSlices.value(key));
+            }
+            outState.preservedUnknownSlices.remove(key);
+        }
+    }
 }
 
 void parseRecordIntoDarkroomState(
@@ -174,41 +192,7 @@ void parseRecordIntoDarkroomState(
 
     const QJsonObject settings = stateObj.value(QStringLiteral("settings")).toObject();
     outState.preservedSettings = settings;
-    if (!outState.preservedUnknownSlices.isEmpty()) {
-        if (outState.preservedUnknownSlices.value(QStringLiteral("settings")).isObject()) {
-            const QJsonObject unkSet = outState.preservedUnknownSlices.value(QStringLiteral("settings")).toObject();
-            for (auto it = unkSet.constBegin(); it != unkSet.constEnd(); ++it) {
-                if (!outState.preservedSettings.contains(it.key())) {
-                    outState.preservedSettings.insert(it.key(), it.value());
-                }
-            }
-            outState.preservedUnknownSlices.remove(QStringLiteral("settings"));
-        }
-        if (outState.preservedUnknownSlices.value(QStringLiteral("record")).isObject()) {
-            const QJsonObject unkState = outState.preservedUnknownSlices.value(QStringLiteral("record")).toObject();
-            for (auto it = unkState.constBegin(); it != unkState.constEnd(); ++it) {
-                if (!kStateKnown.contains(it.key()) && !outState.preservedState.contains(it.key())) {
-                    outState.preservedState.insert(it.key(), it.value());
-                }
-            }
-            outState.preservedUnknownSlices.remove(QStringLiteral("record"));
-        }
-        const QStringList keys = outState.preservedUnknownSlices.keys();
-        for (const QString& key : keys) {
-            QString unwrapped;
-            if (key.startsWith(QStringLiteral("record_"))) {
-                unwrapped = key.mid(7);
-            } else if (key.startsWith(QStringLiteral("wrapper_"))) {
-                unwrapped = key.mid(8);
-            }
-            if (!unwrapped.isEmpty() && !kWrapperKnown.contains(unwrapped)) {
-                if (!outState.preservedWrapper.contains(unwrapped)) {
-                    outState.preservedWrapper.insert(unwrapped, outState.preservedUnknownSlices.value(key));
-                }
-                outState.preservedUnknownSlices.remove(key);
-            }
-        }
-    }
+    unwrapPreservedUnknownSlices(outState, kWrapperKnown, kStateKnown);
 
     const QString filmId = stateObj.value(QStringLiteral("filmID")).toString();
     QString recipeId = stateObj.value(QStringLiteral("masterRecipeID")).toString();
@@ -226,6 +210,12 @@ void parseRecordIntoDarkroomState(
         if (const BundledLookInfo* look = catalog.findBundledLook(filmId)) {
             outState.lookId = look->id;
             outState.params.lookPath = look->lutPath.toStdString();
+        } else if (filmId.startsWith(QStringLiteral("recipe-lut:")) && !catalog.assetsRoot().isEmpty()) {
+            if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(filmId.mid(11))) {
+                const QString lf = !mr->lutFileName.isEmpty() ? mr->lutFileName : mr->legacyLutFileName;
+                const QString p = QDir(catalog.assetsRoot()).filePath(QStringLiteral("RawLabMac/Resources/MasterRecipes/%1").arg(lf));
+                if (!lf.isEmpty() && QFileInfo::exists(p)) outState.params.lookPath = QDir::cleanPath(p).toStdString();
+            }
         }
     }
 
@@ -284,6 +274,10 @@ void parseRecordIntoDarkroomState(
     if (settings.value(QStringLiteral("filmEmulsion")).isObject()) {
         outState.filmEmulsion = AnalogFilmState::fromJson(settings.value(QStringLiteral("filmEmulsion")).toObject());
     }
+    detail_store::parseDetailEffectsFromSettings(settings, isCanonicalV2, outState.params);
+    curve_color_store::parseCurveColorFromSettings(settings, outState.params);
+    geometry_optics_store::parseGeometryOpticsFromSettings(settings, outState.params);
+    local_tools_store::parseLocalToolsFromSettings(settings, outState.params);
 }
 
 QJsonObject buildMergedMacRecord(
@@ -292,22 +286,14 @@ QJsonObject buildMergedMacRecord(
     bool isRaster
 ) {
     QJsonObject settings = state.preservedSettings;
-    const bool fromCanonicalV2 = (settings.value(QStringLiteral("settingsVersion")).toInt(0) == 2);
-    if (fromCanonicalV2 && settings.value(QStringLiteral("sharpening")).isDouble()) {
-        // Legacy Mac V1 stores sharpening in 0..200 percentage scale; canonical V2 stores 0..2 wire scale.
-        settings.insert(QStringLiteral("sharpening"), settings.value(QStringLiteral("sharpening")).toDouble() * 100.0);
-    }
     QJsonObject proc;
     proc.insert(QStringLiteral("family"), QStringLiteral("rawlab"));
     proc.insert(QStringLiteral("quality"), QStringLiteral("standard"));
     proc.insert(QStringLiteral("version"), static_cast<int>(state.params.processingVersion));
     settings.insert(QStringLiteral("processing"), proc);
 
-    if (!state.params.rawDetail && !isRaster && state.params.processingVersion == 4u) {
-        settings.insert(QStringLiteral("rawDetail"), false);
-    } else {
-        settings.remove(QStringLiteral("rawDetail"));
-    }
+    const bool isX3f = state.params.x3fInput || identity.path.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
+    detail_store::writeDetailEffectsToSettings(state.params, isRaster, isX3f, settings);
     settings.insert(
         QStringLiteral("x3fMode"),
         state.params.x3fMode == static_cast<uint32_t>(SONY2FUJI_X3F_NORMAL) ? QStringLiteral("normal-v1") : QStringLiteral("legacy")
@@ -325,9 +311,20 @@ QJsonObject buildMergedMacRecord(
     settings.insert(QStringLiteral("shadows"), static_cast<double>(state.params.shadows) * 100.0);
     settings.insert(QStringLiteral("toneCurve"), static_cast<double>(state.params.sCurve) * 100.0);
     settings.insert(QStringLiteral("saturation"), static_cast<double>(state.params.saturation) * 100.0);
+    curve_color_store::writeCurveColorToSettings(state, settings);
+    geometry_optics_store::writeGeometryOpticsToSettings(state, isRaster, settings);
+    local_tools_store::writeLocalToolsToSettings(state, settings);
     settings.insert(QStringLiteral("supportsRawNoiseReduction"), !isRaster);
     settings.insert(QStringLiteral("masterRecipeSettingsVersion"), state.masterRecipeSettingsVersion);
     settings.remove(QStringLiteral("settingsVersion"));
+    settings.remove(QStringLiteral("lutID"));
+    settings.remove(QStringLiteral("lutStrength"));
+    // 这里只编辑 SDR 底图。记录若仍标成 HDR，其他客户端会打开旧的 HDR 调整，看不到这次编辑；HDR 数值保留。
+    QJsonObject hdr = settings.value(QStringLiteral("hdr")).toObject();
+    if (isRaster && hdr.value(QStringLiteral("mode")).toString() == QStringLiteral("hdr")) {
+        hdr.insert(QStringLiteral("mode"), QStringLiteral("sdr"));
+        settings.insert(QStringLiteral("hdr"), hdr);
+    }
 
     if (std::abs(state.params.blackPoint) > 1e-6f ||
         std::abs(state.params.whitePoint) > 1e-6f ||
@@ -385,6 +382,17 @@ QJsonObject buildMergedMacRecord(
 
 EditStoreBridge::EditStoreBridge() : dataDir_(defaultXdgDataDir()) {}
 
+EditStoreBridge::~EditStoreBridge() {
+    {
+        std::lock_guard<std::mutex> lock(saveQueueMutex_);
+        saveThreadShuttingDown_ = true;
+    }
+    saveQueueCv_.notify_all();
+    if (saveThread_.joinable()) {
+        saveThread_.join();
+    }
+}
+
 QString EditStoreBridge::defaultXdgDataDir() {
     if (const char* envDir = std::getenv("RAWLAB_DATA_DIR"); envDir != nullptr && *envDir != '\0') {
         return QDir::cleanPath(QString::fromUtf8(envDir));
@@ -400,6 +408,8 @@ QString EditStoreBridge::defaultXdgDataDir() {
 }
 
 void EditStoreBridge::setDataDir(const QString& dirPath) {
+    (void)drainPendingSaves(5000);
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const QString trimmed = dirPath.trimmed();
     const QString cleaned = trimmed.isEmpty() ? defaultXdgDataDir() : QDir(trimmed).absolutePath();
     if (cleaned != dataDir_) {
@@ -543,8 +553,10 @@ bool EditStoreBridge::loadPhotoEdit(
     const QString& photoPath,
     const CatalogRepository& catalog,
     DarkroomState& outState,
-    QString* errorOut
+    QString* errorOut,
+    bool preferNativeDb
 ) {
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     outState = DarkroomState{};
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
@@ -554,49 +566,55 @@ bool EditStoreBridge::loadPhotoEdit(
         return false;
     }
 
-    const QString jsonPath = editsJsonPath();
-    const QByteArray diskSha = sha256OfFile(jsonPath);
-    const bool externalDiskJson = !diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_;
-
-    QJsonObject diskRecord;
-    bool foundOnDisk = false;
-    if (externalDiskJson) {
-        (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
-    }
-
     QJsonObject nativeRecord;
     bool foundNative = false;
+    bool dbOpened = false;
+    bool nativeTombstone = false;
     sony2fuji_store* store = nullptr;
     const QByteArray dirUtf8 = dataDir_.toUtf8();
     if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK &&
         store != nullptr) {
+        dbOpened = true;
         int32_t found = 0;
         sony2fuji_blob blob{};
         const QByteArray keyUtf8 = id.path.toUtf8();
-        const sony2fuji_status st = sony2fuji_edits_get(store, keyUtf8.constData(), 0, &found, &blob);
+        const sony2fuji_status st = sony2fuji_edits_get(store, keyUtf8.constData(), 1, &found, &blob);
         if (st == SONY2FUJI_STATUS_OK && found != 0 && blob.data != nullptr && blob.size_bytes > 0u) {
             const QJsonDocument doc = QJsonDocument::fromJson(
                 QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
             );
-            if (doc.isObject() &&
-                !doc.object().value(QStringLiteral("is_unusable")).toBool(false) &&
-                !doc.object().value(QStringLiteral("deleted_tombstone")).toBool(false)) {
-                nativeRecord = doc.object();
-                foundNative = true;
+            if (doc.isObject()) {
+                if (doc.object().value(QStringLiteral("deleted_tombstone")).toBool(false)) {
+                    nativeTombstone = true;
+                } else if (!doc.object().value(QStringLiteral("is_unusable")).toBool(false)) {
+                    nativeRecord = doc.object();
+                    foundNative = true;
+                }
             }
         }
         sony2fuji_release_blob(&blob);
         sony2fuji_store_close(store);
     }
 
+    if (nativeTombstone) {
+        return false;
+    }
+
+    // edits.json 只在数据库打不开时才用得上；带图像蒙版后它会很大，不必每次打开照片都读一遍。
+    QJsonObject diskRecord;
+    bool foundOnDisk = false;
+    if (!dbOpened) {
+        const QByteArray diskSha = sha256OfFile(editsJsonPath());
+        if (!diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_) {
+            (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
+        }
+    }
+
     QJsonObject chosenRecord;
-    if (foundOnDisk) {
-        chosenRecord = diskRecord;
-    } else if (foundNative) {
-        // Prefer raw_bridge_slice when present because it retains exact wrapper & unknown keys.
+    if (foundNative) {
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
         const QString rawSlice = unk.value(QStringLiteral("raw_bridge_slice")).toString();
-        if (!rawSlice.isEmpty()) {
+        if (!rawSlice.isEmpty() && !preferNativeDb) {
             const QJsonDocument sliceDoc = QJsonDocument::fromJson(rawSlice.toUtf8());
             if (sliceDoc.isObject()) {
                 chosenRecord = sliceDoc.object();
@@ -605,6 +623,8 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
+    } else if (foundOnDisk) {
+        chosenRecord = diskRecord;
     } else {
         return false;
     }
@@ -622,10 +642,17 @@ bool EditStoreBridge::savePhotoEdit(
     const QString& photoPath,
     const DarkroomState& state,
     bool isRaster,
-    QString* errorOut
+    QString* errorOut,
+    EditWriteStamp* outStamp,
+    const CaptureSharpeningSettings& baselineCs
 ) {
+    if (outStamp != nullptr) {
+        *outStamp = EditWriteStamp{};
+    }
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
+        if (errorOut) *errorOut = localizedText(QStringLiteral("无法识别原始照片，调整尚未保存。"));
         return false;
     }
     if (!ensureNativeMigrated(errorOut)) {
@@ -639,17 +666,41 @@ bool EditStoreBridge::savePhotoEdit(
             break;
         }
     }
+    const bool isX3f = state.params.x3fInput || id.path.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
+    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f &&
+        state.params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+            ? CaptureSharpeningSettings::resolveEffective(state.params.rawDetail, state.params.captureSharpening)
+            : CaptureSharpeningSettings::v4LegacyDefault();
+    const CaptureSharpeningSettings expectedBaseline = (!isRaster && !isX3f &&
+        state.params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+            ? baselineCs.normalized()
+            : CaptureSharpeningSettings::v4LegacyDefault();
     const bool hasCustomProcessing =
         state.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
-        (!isRaster && !state.params.rawDetail) ||
+        (effCs != expectedBaseline) ||
         (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
         (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+    const bool hasPreservedRasterLens = isRaster && [&]() {
+        const QJsonObject origLens = state.preservedSettings.value(QStringLiteral("lensCorrection")).isObject()
+            ? state.preservedSettings.value(QStringLiteral("lensCorrection")).toObject()
+            : state.preservedSettings.value(QStringLiteral("lens_correction")).toObject();
+        if (origLens.isEmpty()) return false;
+        return origLens.value(QStringLiteral("distortion")).toBool(false) ||
+               origLens.value(QStringLiteral("tca")).toBool(false) ||
+               origLens.value(QStringLiteral("vignetting")).toBool(false) ||
+               origLens.contains(QStringLiteral("focalLength")) ||
+               origLens.contains(QStringLiteral("cropFactor")) ||
+               origLens.value(QStringLiteral("mode")).toString() == QStringLiteral("manual");
+    }();
+    DarkroomState neutralEvalState = state;
+    neutralEvalState.params.rasterInput = isRaster;
     const bool keepForOrthogonal =
         !state.preservedWrapper.isEmpty() ||
         !state.preservedState.isEmpty() ||
         hasUnpackedUnknownSlice ||
+        hasPreservedRasterLens ||
         hasOrthogonalSettings(state.preservedSettings);
-    const bool shouldDelete = state.isNeutral() && !hasCustomProcessing && !keepForOrthogonal;
+    const bool shouldDelete = neutralEvalState.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
 
     QJsonObject mergedRecord;
     if (!shouldDelete) {
@@ -666,24 +717,40 @@ bool EditStoreBridge::savePhotoEdit(
 
     const QByteArray keyUtf8 = id.path.toUtf8();
     sony2fuji_status opSt = SONY2FUJI_STATUS_OK;
+    const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
     if (shouldDelete) {
         opSt = sony2fuji_edits_delete(store, keyUtf8.constData(), 0, 1);
     } else {
-        const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
         opSt = sony2fuji_edits_upsert(store, keyUtf8.constData(), payload.constData());
     }
     if (opSt != SONY2FUJI_STATUS_OK && errorOut != nullptr) {
         const char* msg = sony2fuji_store_last_error(store);
-        *errorOut = (msg != nullptr && *msg != '\0')
-            ? QString::fromUtf8(msg)
-            : QStringLiteral("Native edit store write failed");
+        *errorOut = (msg != nullptr && *msg != '\0') ? QString::fromUtf8(msg) : QStringLiteral("Native edit store write failed");
     }
     sony2fuji_store_close(store);
-    if (opSt != SONY2FUJI_STATUS_OK) {
-        return false;
+    if (opSt != SONY2FUJI_STATUS_OK) return false;
+    const uint64_t postSeq = readNotifyFileSequence(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify")));
+    const bool mergedOk = mergeRecordIntoDiskJson(id.path, shouldDelete ? nullptr : &mergedRecord, errorOut);
+    if (mergedOk && outStamp != nullptr) {
+        outStamp->editsNotifySeq = postSeq;
+        outStamp->editsJsonSha256 = lastWrittenJsonSha256_;
+        outStamp->valid = true;
     }
+    return mergedOk;
+}
 
-    return mergeRecordIntoDiskJson(id.path, shouldDelete ? nullptr : &mergedRecord, errorOut);
+bool EditStoreBridge::buildMergedRecordJson(
+    const QString& photoPath, const DarkroomState& state, bool isRaster, QString& outCanonicalPath, QJsonObject& outRecord
+) {
+    const PosixFileIdentity id = readPosixFileIdentity(photoPath);
+    if (!id.valid) return false;
+    outCanonicalPath = id.path;
+    outRecord = buildMergedMacRecord(id, state, isRaster);
+    return true;
+}
+
+void EditStoreBridge::parseRecordJsonIntoState(const QJsonObject& record, const CatalogRepository& catalog, DarkroomState& outState) {
+    parseRecordIntoDarkroomState(record, catalog, outState);
 }
 
 }  // namespace rawlab

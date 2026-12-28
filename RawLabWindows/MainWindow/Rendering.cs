@@ -11,8 +11,8 @@ public partial class MainWindow
     private PreviewRenderCoordinator.Host? previewHost;
     private PreviewRenderCoordinator.Host PreviewHost => previewHost ??= new(
         GetFile: () => documentController.File,
-        GetLut: () => agentController is { IsAssistantPreviewActive: true } ? agentController.AssistantPreviewLut : documentController.Lut,
-        GetSettings: () => agentController is { IsAssistantPreviewActive: true, AssistantPreviewSettings: { } ps } ? ps : documentController.Settings,
+        GetLut: () => agentController is { IsAssistantPreviewActive: true } ? ResolveActiveAssistantPreviewLut() : documentController.Lut,
+        GetSettings: () => ResolveActiveAssistantPreviewSettings() ?? documentController.Settings,
         GetOpenRevision: () => documentController.OpenRevision,
         GetEditRevision: () => documentController.EditRevision,
         IsReady: () => documentController.Ready,
@@ -69,7 +69,8 @@ public partial class MainWindow
         UpdateBusy: UpdateBusy,
         Report: Report,
         SetStatus: SetStatus,
-        DeliverRenderNotices: inspectorController.DeliverRenderNotices,
+        RenderScheduled: () => developingStatusPending = true,
+        DeliverRenderNotices: StatusAfterRender,
         AfterRenderFailure: inspectorController.AfterRenderFailure,
         ClearPendingAllReset: ClearPendingAllReset,
         QueuePendingReset: QueuePendingReset,
@@ -151,8 +152,10 @@ public partial class MainWindow
             ClearMasterRecipePreviews();
             ResetCameraInputProfileUiState();
             previewResize.Stop();
+            var otherPhoto = !StringComparer.OrdinalIgnoreCase.Equals(documentController.File, path);
             documentController.File = path;
-            agentController?.ClearAssistantZeroWritePreview();
+            ForgetAssistantProposal();
+            if (otherPhoto) agentController?.CancelTakeoverConfirmation();
             agentIpcServer?.UpdatePhotoPath(path);
             ReloadEditSnapshots();
             sourceChanged = true;
@@ -313,6 +316,7 @@ public partial class MainWindow
         MarkEdited();
         RefreshControls();
         Schedule();
+        RefreshRenderIndicator(atOnce: true);
     }
 
     private (Adjustments Settings, string? Lut)? ResolvePrefetchStateForPath(string path, OriginalIdentity identity)
@@ -364,15 +368,25 @@ public partial class MainWindow
 
     private Dictionary<string, string> BuildPreviewErrorContext()
     {
+        var s = documentController.Settings;
         var context = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["x3fMode"] = documentController.Settings.X3fMode.ToString(),
+            ["x3fMode"] = s.X3fMode.ToString(),
             ["gpuMode"] = RequestedGpuMode.ToString(),
+            ["processingVer"] = s.Processing.Version.ToString(),
+            ["expMode"] = s.ExposureMode.ToString(),
+            ["aiDenoise"] = s.AIDenoiseEnabled ? s.AIDenoiseMode : "off",
+            ["hdrMode"] = s.IsHDREditing ? "hdr" : "sdr",
+            ["csEnabled"] = s.CaptureSharpening.Enabled ? "true" : "false",
+            ["hasLut"] = string.IsNullOrEmpty(documentController.Lut) ? "false" : "true",
+            ["hasDcp"] = s.InputProfile != null ? "true" : "false",
+            ["hasRecipe"] = s.MasterRecipeID != null ? "true" : "false",
         };
         if (documentController.File is { Length: > 0 } currentPath)
         {
             var ext = Path.GetExtension(currentPath);
             if (!string.IsNullOrEmpty(ext)) context["extension"] = ext;
+            Native.AttachFileDiagnostics(context, currentPath);
         }
         return context;
     }

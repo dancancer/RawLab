@@ -146,14 +146,20 @@ public final class SonyMobileSessionTest {
                 command.getOutputStream().flush();
             }
             waitForClose(command, null);
-        }, 250)) {
+        })) {
             try (SonyMobileSession session = new SonyMobileSession(server.factory(),
                     InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                // 仅在握手完成且测试超时场景时收紧命令通道读超时，避免新启动的测试服务线程在握手阶段超时。
+                if (failure.equals("timeout")) server.setCommandReadTimeout(250);
                 SonyMobileSession.Asset asset = new SonyMobileSession.Asset(session, CONTENT, FILE, "DSC00001.ARW", 100, 123);
                 try {
                     session.preview(asset, false);
                     fail("accepted fatal preview " + failure);
                 } catch (IOException expected) {
+                    if (failure.equals("timeout")) {
+                        assertTrue("expected SocketTimeoutException, got " + expected,
+                                expected instanceof java.net.SocketTimeoutException);
+                    }
                     assertTrue("fatal preview left a reusable socket", server.clients.stream().allMatch(Socket::isClosed));
                 }
             }
@@ -1240,6 +1246,10 @@ public final class SonyMobileSessionTest {
                 @Override public Socket createSocket(InetAddress host, int port) { throw new UnsupportedOperationException(); }
                 @Override public Socket createSocket(InetAddress host, int port, InetAddress local, int localPort) { throw new UnsupportedOperationException(); }
             };
+        }
+
+        void setCommandReadTimeout(int milliseconds) throws SocketException {
+            clients.get(0).setSoTimeout(milliseconds);
         }
 
         private void run() {

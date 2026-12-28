@@ -782,7 +782,7 @@ internal sealed class CanvasInteractionController
         if (file == null || host.IsClosing() || host.IsExporting() || host.IsSchedulerBusy() ||
             host.IsPreviewResizeEnabled() || host.IsRenderFailed() || transform.Active ||
             hslAcceptedWork is not { } acceptedWork || hslAcceptedRevision is not { } acceptedRevision ||
-            hslAcceptedSettings?.SameAs(host.GetSettings().Capture()) != true ||
+            hslAcceptedSettings?.RendersSamePixels(host.GetSettings().Capture()) != true ||
             acceptedWork.OpenRevision != host.GetOpenRevision() || acceptedWork.File != file ||
             acceptedWork.Lut != host.GetLut() || host.GetCurrentViewSource() is not { } source ||
             acceptedWork.Source?.SameFile(source) != true)

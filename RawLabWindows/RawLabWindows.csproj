@@ -10,9 +10,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>RawLab</AssemblyName>
-    <Version>0.18.5</Version>
-    <FileVersion>0.18.5.40</FileVersion>
-    <InformationalVersion>0.18.5+build.40</InformationalVersion>
+    <Version>0.19.0</Version>
+    <FileVersion>0.19.0.41</FileVersion>
+    <InformationalVersion>0.19.0+build.41</InformationalVersion>
     <RawLabUpdateTrustFile Condition="'$(RawLabUpdateTrustFile)' == ''">$(MSBuildThisFileDirectory)Updates/UpdateTrust.json</RawLabUpdateTrustFile>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RawLabPrepareBundledLuts Condition="'$(RawLabPrepareBundledLuts)' == ''">true</RawLabPrepareBundledLuts>
@@ -41,11 +41,23 @@
     <Content Include="../Shared/AnalogAssets/diffusion_catalog.roptics" Link="AnalogAssets\diffusion_catalog.roptics" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="ThirdPartyNotices.md" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="../RawLabMac/Resources/AppIcon.png" Link="AppIcon.png" />
+    <Resource Include="Resources/Cursors/ClosedHand.cur" />
     <Content Include="../Shared/master-recipes.json" Link="master-recipes.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../lutools/third_party/lensfun/version_1/*.xml" Link="Lensfun/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../RawLabMac/Resources/MasterRecipes/*.cube" Link="MasterRecipes/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../RawLabMac/Resources/MasterRecipeIcons/*.png" Link="MasterRecipeIcons/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- 自带 .NET 的安装包要附上运行库的许可与第三方声明；直接取自实际打包的运行库，版本始终一致 -->
+  <Target Name="AddDotNetLicenses" BeforeTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="ResolveFrameworkReferences" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <!-- SDK 还会解析 ASP.NET Core，但应用不带它 -->
+      <_DotNetPack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' != 'Microsoft.AspNetCore.App'" />
+      <_DotNetLicense Include="%(_DotNetPack.PackageDirectory)/LICENSE*;%(_DotNetPack.PackageDirectory)/THIRD-PARTY-NOTICES*" Pack="%(_DotNetPack.NuGetPackageId)" />
+      <ResolvedFileToPublish Include="@(_DotNetLicense)" RelativePath="Licenses/dotnet/%(_DotNetLicense.Pack)/%(_DotNetLicense.Filename)%(_DotNetLicense.Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+    <!-- 每个运行库各有一份许可，.NET 本身另有一份第三方声明 -->
+    <Error Condition="@(_DotNetLicense->Count()) &lt;= @(_DotNetPack->Count())" Text="A .NET runtime package has no license or third-party notices." />
+  </Target>
   <Target Name="EnsureBundledLuts" BeforeTargets="BeforeResolveReferences;AssignTargetPaths">
     <ItemGroup>
       <_InitialFLog2Luts Include="$(MSBuildThisFileDirectory)../lutools/flog-2-new/*.cube"

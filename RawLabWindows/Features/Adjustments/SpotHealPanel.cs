@@ -46,6 +46,8 @@ public sealed class SpotHealPanel : StackPanel
 
     public event Action<SpotHealSettings, bool>? SettingsChanged;
     public event Action? ResetAllRequested;
+    /// <summary>即将删除污点。窗口借此撤回画布上没松手的拖动，免得它的预览跟着保存。</summary>
+    public event Action? SelectionChanging;
     public event Action<int>? SelectionChanged;
     public event Action? ActiveToolChanged;
 
@@ -299,6 +301,7 @@ public sealed class SpotHealPanel : StackPanel
     private void DeleteItem(int index)
     {
         if (isHdr || index < 0 || index >= settings.Items.Count) return;
+        SelectionChanging?.Invoke();
         var items = settings.Items.ToList();
         items.RemoveAt(index);
         selectedIndex = items.Count == 0 ? -1 : Math.Clamp(index, 0, items.Count - 1);

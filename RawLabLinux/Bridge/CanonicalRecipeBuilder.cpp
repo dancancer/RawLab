@@ -92,88 +92,135 @@ QJsonObject buildSelectiveColorPayload(const QJsonObject& src, double scale) {
     return scaled.isObject() ? scaled.toObject() : sc;
 }
 
-QJsonObject buildCurvePayload(const QJsonObject& rawCurve, double scale, bool& outHasCustomCurve) {
-    QJsonObject curveObj;
-    const QString mode = readStr(rawCurve, QStringLiteral("mode"), QStringLiteral("legacy"));
-    if (mode != QStringLiteral("custom")) {
-        outHasCustomCurve = false;
-        curveObj.insert(QStringLiteral("mode"), QStringLiteral("legacy"));
-        curveObj.insert(QStringLiteral("points"), QJsonArray());
-        return curveObj;
+QJsonObject buildCurvePayloadFromState(const ToneCurveState& rawCurve, double scale, bool& outHasCustomCurve) {
+    const ToneCurveState tc = rawCurve.normalized();
+    outHasCustomCurve = (tc.master.mode == ToneCurveMode::Custom);
+
+    QJsonObject input = tc.master.toJson();
+    if (!tc.areChannelsDefault()) {
+        QJsonObject channels;
+        channels.insert(QStringLiteral("red"), tc.red.toJson());
+        channels.insert(QStringLiteral("green"), tc.green.toJson());
+        channels.insert(QStringLiteral("blue"), tc.blue.toJson());
+        input.insert(QStringLiteral("channels"), channels);
     }
 
-    outHasCustomCurve = true;
-    QJsonObject input;
-    input.insert(QStringLiteral("mode"), QStringLiteral("custom"));
-    input.insert(QStringLiteral("points"), rawCurve.value(QStringLiteral("points")).toArray());
-    if (rawCurve.value(QStringLiteral("channels")).isObject()) {
-        input.insert(QStringLiteral("channels"), rawCurve.value(QStringLiteral("channels")).toObject());
+    QJsonObject curveObj = input;
+    if (outHasCustomCurve || !tc.areChannelsDefault()) {
+        const QJsonValue scaledVal = scaleViaCoreRefinement("light.curve", input, scale);
+        if (scaledVal.isObject()) {
+            curveObj = scaledVal.toObject();
+        }
     }
-    const QJsonValue scaledVal = scaleViaCoreRefinement("light.curve", input, scale);
-    curveObj = scaledVal.isObject() ? scaledVal.toObject() : input;
-    if (rawCurve.value(QStringLiteral("apply_to_luminosity")).toBool(false) ||
-        rawCurve.value(QStringLiteral("applyToLuminosity")).toBool(false)) {
+    if (tc.applyToLuminosity) {
         curveObj.insert(QStringLiteral("apply_to_luminosity"), true);
     }
-    if (rawCurve.value(QStringLiteral("parametric")).isObject()) {
+    if (!tc.parametric.isDefault()) {
         const QJsonValue scaledParam = scaleViaCoreRefinement(
             "light.curve.parametric",
-            rawCurve.value(QStringLiteral("parametric")),
+            tc.parametric.toJson(),
             scale
         );
-        if (scaledParam.isObject()) {
-            curveObj.insert(QStringLiteral("parametric"), scaledParam.toObject());
-        }
+        curveObj.insert(
+            QStringLiteral("parametric"),
+            scaledParam.isObject() ? scaledParam.toObject() : tc.parametric.toJson()
+        );
     }
     return curveObj;
 }
 
-QJsonArray scaleHslAxis(const QJsonArray& arr, double scale) {
-    QJsonArray out;
-    for (int i = 0; i < 8; ++i) {
-        const double v = (i < arr.size()) ? arr.at(i).toDouble(0.0) : 0.0;
-        out.append(clampFinite(v * scale, -100.0, 100.0, 0.0));
+QJsonObject buildGradingPayloadFromState(const ColorGradingState& rawGrading, double scale) {
+    const ColorGradingState g = rawGrading.normalized();
+    QJsonObject grading;
+    grading.insert(QStringLiteral("shadows"), buildWheelPayload(g.shadows.toJson(true), "color.grading.shadows", scale));
+    grading.insert(QStringLiteral("midtones"), buildWheelPayload(g.midtones.toJson(true), "color.grading.midtones", scale));
+    grading.insert(QStringLiteral("highlights"), buildWheelPayload(g.highlights.toJson(true), "color.grading.highlights", scale));
+    if (!g.global.isDefault()) {
+        grading.insert(QStringLiteral("global"), buildWheelPayload(g.global.toJson(true), "color.grading.global", scale));
     }
-    return out;
+    if (std::abs(g.blending - ColorGradingState::kDefaultBlending) > 1e-5f) {
+        grading.insert(QStringLiteral("blending"), static_cast<double>(g.blending));
+    }
+    if (std::abs(g.balance - ColorGradingState::kDefaultBalance) > 1e-5f) {
+        grading.insert(QStringLiteral("balance"), static_cast<double>(g.balance));
+    }
+    return grading;
 }
 
-QJsonObject buildRecipeEffectsPayload(const QJsonObject& rawRecipe, double scale) {
-    const QJsonObject atm = rawRecipe.value(QStringLiteral("atmosphere")).toObject();
-    const QJsonObject gr = rawRecipe.value(QStringLiteral("grain")).toObject();
-    const QJsonObject fo = rawRecipe.value(QStringLiteral("filmOptics")).toObject();
+QJsonObject buildHslPayloadFromState(const HslState& rawHsl, double scale) {
+    const HslState h = rawHsl.normalized();
+    auto scaleArr = [scale](const std::array<float, 8>& src) {
+        QJsonArray out;
+        for (float v : src) {
+            out.append(clampFinite(static_cast<double>(v) * scale, -100.0, 100.0, 0.0));
+        }
+        return out;
+    };
+    QJsonObject hsl;
+    hsl.insert(QStringLiteral("hue"), scaleArr(h.hue));
+    hsl.insert(QStringLiteral("saturation"), scaleArr(h.saturation));
+    hsl.insert(QStringLiteral("lightness"), scaleArr(h.lightness));
+    return hsl;
+}
+
+QJsonObject buildEffectsPayload(
+    const EffectsState& userFxRaw,
+    const MasterRecipeInfo* recipe,
+    int effectiveRecipeVer,
+    double scale
+) {
+    const EffectsState u = userFxRaw.normalized();
+    const bool hasRecipe = (recipe != nullptr && !recipe->rawRecipe.isEmpty());
+    const double refScale = (hasRecipe && effectiveRecipeVer >= 4) ? scale : 1.0;
+    const double v5Scale = (hasRecipe && effectiveRecipeVer >= 5) ? scale : 1.0;
+
+    const double clarityPct = static_cast<double>(u.clarity);
+    const double dehazePct = static_cast<double>(u.dehaze);
+    const double texturePct = static_cast<double>(u.texture);
+    const double grainAmt = static_cast<double>(u.grainAmount);
+    const double grainSize = static_cast<double>(u.grainSize);
+    const double grainRough = static_cast<double>(u.grainRoughness);
+    const QString gtc = EffectsState::grainToneCurveWireValue(u.grainToneCurve);
+    const QString gfp = EffectsState::grainFormatPresetWireValue(u.grainFormatPreset);
+    const double halAmt = static_cast<double>(u.halationAmount) * v5Scale;
+    const double halThresh = static_cast<double>(u.halationThreshold);
+    const double halRadius = static_cast<double>(u.halationRadius);
+    const double halHue = static_cast<double>(u.halationHue);
+    const double bloomAmt = static_cast<double>(u.bloomAmount) * v5Scale;
+    const double bloomThresh = static_cast<double>(u.bloomThreshold);
+    const double bloomRadius = static_cast<double>(u.bloomRadius);
+
     QJsonObject fx;
-    fx.insert(QStringLiteral("vignette_amount"), 0.0);
-    fx.insert(QStringLiteral("vignette_midpoint"), 50.0);
-    fx.insert(QStringLiteral("vignette_roundness"), 0.0);
-    fx.insert(QStringLiteral("vignette_feather"), 50.0);
-    fx.insert(QStringLiteral("vignette_highlights"), 0.0);
-    fx.insert(QStringLiteral("grain_amount"), clampFinite(gr.value(QStringLiteral("amount")).toDouble(0.0) * scale, 0.0, 100.0, 0.0));
-    fx.insert(QStringLiteral("grain_size"), gr.value(QStringLiteral("size")).toDouble(25.0));
-    fx.insert(QStringLiteral("grain_roughness"), gr.value(QStringLiteral("roughness")).toDouble(50.0));
-    fx.insert(QStringLiteral("clarity"), clampFinite(atm.value(QStringLiteral("clarity")).toDouble(0.0) * scale / 100.0, -1.0, 1.0, 0.0));
-    fx.insert(QStringLiteral("dehaze"), clampFinite(atm.value(QStringLiteral("dehaze")).toDouble(0.0) * scale / 100.0, -1.0, 1.0, 0.0));
-    const double texture = clampFinite(atm.value(QStringLiteral("texture")).toDouble(0.0) * scale / 100.0, -1.0, 1.0, 0.0);
-    if (std::abs(texture) > 1e-9) fx.insert(QStringLiteral("texture"), texture);
-    const QString gtc = readStr(gr, QStringLiteral("toneCurve"), QStringLiteral("legacy"));
+    fx.insert(QStringLiteral("vignette_amount"), static_cast<double>(u.vignetteAmount));
+    fx.insert(QStringLiteral("vignette_midpoint"), static_cast<double>(u.vignetteMidpoint));
+    fx.insert(QStringLiteral("vignette_roundness"), static_cast<double>(u.vignetteRoundness));
+    fx.insert(QStringLiteral("vignette_feather"), static_cast<double>(u.vignetteFeather));
+    fx.insert(QStringLiteral("vignette_highlights"), static_cast<double>(u.vignetteHighlights));
+    fx.insert(QStringLiteral("grain_amount"), clampFinite(grainAmt * v5Scale, 0.0, 100.0, 0.0));
+    fx.insert(QStringLiteral("grain_size"), clampFinite(grainSize, 0.0, 100.0, 25.0));
+    fx.insert(QStringLiteral("grain_roughness"), clampFinite(grainRough, 0.0, 100.0, 50.0));
+    fx.insert(QStringLiteral("clarity"), clampFinite(clarityPct * refScale / 100.0, -1.0, 1.0, 0.0));
+    fx.insert(QStringLiteral("dehaze"), clampFinite(dehazePct * refScale / 100.0, -1.0, 1.0, 0.0));
+    const double textureWire = clampFinite(texturePct * v5Scale / 100.0, -1.0, 1.0, 0.0);
+    if (std::abs(textureWire) > 1e-9) fx.insert(QStringLiteral("texture"), textureWire);
     if (gtc != QStringLiteral("legacy")) fx.insert(QStringLiteral("grain_tone_curve"), gtc);
-    const QString gfp = readStr(gr, QStringLiteral("formatPreset"), QStringLiteral("custom"));
     if (gfp != QStringLiteral("custom")) fx.insert(QStringLiteral("grain_format_preset"), gfp);
 
-    const double halAmt = clampFinite(fo.value(QStringLiteral("halationAmount")).toDouble(0.0) * scale, 0.0, 100.0, 0.0);
-    if (halAmt > 0.0) {
+    const bool hasHalation = !u.isHalationDefault();
+    if (hasHalation) {
         QJsonObject hal;
-        hal.insert(QStringLiteral("amount"), halAmt);
-        hal.insert(QStringLiteral("threshold"), fo.value(QStringLiteral("halationThreshold")).toDouble(75.0));
-        hal.insert(QStringLiteral("radius"), fo.value(QStringLiteral("halationRadius")).toDouble(35.0));
-        hal.insert(QStringLiteral("hue"), fo.value(QStringLiteral("halationHue")).toDouble(0.0));
+        hal.insert(QStringLiteral("amount"), clampFinite(halAmt, 0.0, 100.0, 0.0));
+        hal.insert(QStringLiteral("threshold"), clampFinite(halThresh, 0.0, 100.0, 75.0));
+        hal.insert(QStringLiteral("radius"), clampFinite(halRadius, 0.0, 100.0, 35.0));
+        hal.insert(QStringLiteral("hue"), clampFinite(halHue, -100.0, 100.0, 0.0));
         fx.insert(QStringLiteral("halation"), hal);
     }
-    const double bloomAmt = clampFinite(fo.value(QStringLiteral("bloomAmount")).toDouble(0.0) * scale, 0.0, 100.0, 0.0);
-    if (bloomAmt > 0.0) {
+    const bool hasBloom = !u.isBloomDefault();
+    if (hasBloom) {
         QJsonObject bl;
-        bl.insert(QStringLiteral("amount"), bloomAmt);
-        bl.insert(QStringLiteral("threshold"), fo.value(QStringLiteral("bloomThreshold")).toDouble(70.0));
-        bl.insert(QStringLiteral("radius"), fo.value(QStringLiteral("bloomRadius")).toDouble(40.0));
+        bl.insert(QStringLiteral("amount"), clampFinite(bloomAmt, 0.0, 100.0, 0.0));
+        bl.insert(QStringLiteral("threshold"), clampFinite(bloomThresh, 0.0, 100.0, 70.0));
+        bl.insert(QStringLiteral("radius"), clampFinite(bloomRadius, 0.0, 100.0, 40.0));
         fx.insert(QStringLiteral("bloom"), bl);
     }
     return fx;
@@ -258,34 +305,7 @@ void populateRecipeRefinements(
             buildSelectiveColorPayload(recipe.rawRecipe.value(QStringLiteral("selectiveColor")).toObject(), scale)
         );
     }
-    if (recipe.rawRecipe.value(QStringLiteral("grading")).isObject()) {
-        const QJsonObject g = recipe.rawRecipe.value(QStringLiteral("grading")).toObject();
-        QJsonObject grading;
-        grading.insert(QStringLiteral("shadows"), buildWheelPayload(g.value(QStringLiteral("shadows")).toObject(), "color.grading.shadows", scale));
-        grading.insert(QStringLiteral("midtones"), buildWheelPayload(g.value(QStringLiteral("midtones")).toObject(), "color.grading.midtones", scale));
-        grading.insert(QStringLiteral("highlights"), buildWheelPayload(g.value(QStringLiteral("highlights")).toObject(), "color.grading.highlights", scale));
-        if (g.value(QStringLiteral("global")).isObject()) {
-            grading.insert(QStringLiteral("global"), buildWheelPayload(g.value(QStringLiteral("global")).toObject(), "color.grading.global", scale));
-        }
-        const double blending = g.value(QStringLiteral("blending")).toDouble(50.0);
-        if (std::abs(blending - 50.0) > 1e-9) grading.insert(QStringLiteral("blending"), blending);
-        const double balance = g.value(QStringLiteral("balance")).toDouble(0.0);
-        if (std::abs(balance) > 1e-9) grading.insert(QStringLiteral("balance"), balance);
-        edits.insert(QStringLiteral("color_grading"), grading);
-    }
-    if (recipe.rawRecipe.value(QStringLiteral("hsl")).isObject()) {
-        const QJsonObject h = recipe.rawRecipe.value(QStringLiteral("hsl")).toObject();
-        QJsonObject hsl;
-        hsl.insert(QStringLiteral("hue"), scaleHslAxis(h.value(QStringLiteral("hue")).toArray(), scale));
-        hsl.insert(QStringLiteral("saturation"), scaleHslAxis(h.value(QStringLiteral("saturation")).toArray(), scale));
-        hsl.insert(QStringLiteral("lightness"), scaleHslAxis(h.value(QStringLiteral("lightness")).toArray(), scale));
-        edits.insert(QStringLiteral("hsl"), hsl);
-    }
-    if (recipe.rawRecipe.value(QStringLiteral("atmosphere")).isObject() ||
-        recipe.rawRecipe.value(QStringLiteral("filmOptics")).isObject() ||
-        recipe.rawRecipe.value(QStringLiteral("grain")).isObject()) {
-        edits.insert(QStringLiteral("effects"), buildRecipeEffectsPayload(recipe.rawRecipe, scale));
-    }
+    (void)edits;
 }
 
 void populateWhiteBalancePayload(
@@ -323,14 +343,111 @@ void populateWhiteBalancePayload(
     }
 }
 
-}  // namespace
+void appendDetailDenoiseAndEffects(
+    const SdrDevelopParams& p,
+    const MasterRecipeInfo* recipe,
+    int effectiveRecipeVer,
+    double scale,
+    bool isRaster,
+    bool hasCsV27,
+    const CaptureSharpeningSettings& effCs,
+    bool forSession,
+    QJsonObject& edits
+) {
+    const SharpenV2State sv2 = p.sharpenV2.normalized();
+    QJsonObject detail;
+    detail.insert(QStringLiteral("sharpening"), clampFinite(p.sharpening, 0.0, 2.0, 0.0));
+    if (!sv2.isDefault()) {
+        detail.insert(QStringLiteral("luminance_v2"), sv2.luminanceV2);
+        detail.insert(QStringLiteral("sharpening_radius"), static_cast<double>(sv2.radius));
+        detail.insert(QStringLiteral("sharpening_detail"), static_cast<double>(sv2.detail));
+        detail.insert(QStringLiteral("sharpening_masking"), static_cast<double>(sv2.masking));
+    }
+    edits.insert(QStringLiteral("detail"), detail);
 
-std::string buildCanonicalEditStateJson(
+    const WaveletDenoiseState wav = p.waveletDenoise.normalized();
+    QJsonObject wavObj;
+    wavObj.insert(QStringLiteral("enabled"), wav.enabled);
+    wavObj.insert(QStringLiteral("luma"), static_cast<double>(wav.luma));
+    wavObj.insert(QStringLiteral("chroma"), static_cast<double>(wav.chroma));
+    wavObj.insert(QStringLiteral("coarse"), static_cast<double>(wav.coarse));
+    QJsonObject denoise;
+    denoise.insert(QStringLiteral("raw_level"), isRaster ? 0 : std::clamp(p.rawNoiseReduction, 0, 2));
+    denoise.insert(QStringLiteral("chroma_mode"), std::clamp(p.chromaDenoise, 0, 2));
+    denoise.insert(QStringLiteral("wavelet"), wavObj);
+    if (forSession) {
+        // 核心对缺省的强度沿用会话里的旧值，所以没启用 AI 时也要写出 1.0。
+        denoise.insert(QStringLiteral("ai_denoise_blend"), isRaster ? 1.0 : static_cast<double>(p.aiDenoiseBlend()));
+        denoise.insert(QStringLiteral("ai_denoise_mode"),
+                       p.aiDenoiseQuality ? QStringLiteral("quality") : QStringLiteral("fast"));
+    }
+    edits.insert(QStringLiteral("denoise"), denoise);
+
+    if (!p.effects.isDefault()) {
+        edits.insert(QStringLiteral("effects"), buildEffectsPayload(p.effects, recipe, effectiveRecipeVer, scale));
+    }
+    if (hasCsV27) {
+        edits.insert(QStringLiteral("capture_sharpening"), effCs.toCanonicalJson());
+    }
+}
+
+void appendToneColorAndGeometry(
+    const SdrDevelopParams& p,
+    const MasterRecipeInfo* recipe,
+    bool isRaster,
+    bool hasCustomCurve,
+    bool hasV5Recipe,
+    double scale,
+    double refScale,
+    double hslScale,
+    const QJsonObject& curveObj,
+    const LensCorrectionState& effLens,
+    QJsonObject& edits
+) {
+    QJsonObject tone;
+    tone.insert(QStringLiteral("contrast"), clampFinite(1.0 + static_cast<double>(p.contrast) * scale, 0.0, 2.0, 1.0));
+    tone.insert(QStringLiteral("saturation"), clampFinite(1.0 + static_cast<double>(p.saturation) * scale, 0.0, 2.0, 1.0));
+    tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * scale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * scale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("curve"), curveObj);
+    edits.insert(QStringLiteral("tone"), tone);
+
+    if (!p.colorGrading.isDefault()) {
+        edits.insert(QStringLiteral("color_grading"), buildGradingPayloadFromState(p.colorGrading, refScale));
+    }
+    if (!p.hsl.isDefault()) {
+        edits.insert(QStringLiteral("hsl"), buildHslPayloadFromState(p.hsl, hslScale));
+    }
+    QJsonObject color;
+    color.insert(QStringLiteral("vibrance"), clampFinite(static_cast<double>(p.vibrance) * refScale, -1.0, 1.0, 0.0));
+    if (recipe != nullptr) {
+        populateRecipeRefinements(*recipe, hasV5Recipe, scale, color, edits);
+    }
+    edits.insert(QStringLiteral("color"), color);
+    if (!p.geometry.isDefault()) {
+        edits.insert(QStringLiteral("geometry"), p.geometry.toCanonicalRecipeJson());
+    }
+    if (!effLens.isDefault()) {
+        edits.insert(QStringLiteral("lens_correction"), effLens.toCanonicalRecipeJson(isRaster));
+    }
+    if (!p.localMasks.isDefault()) {
+        edits.insert(QStringLiteral("local_masks"), p.localMasks.toJson());
+    }
+    if (!p.spotHeal.isDefault()) {
+        edits.insert(QStringLiteral("spot_heal"), p.spotHeal.toJson());
+    }
+}
+
+std::string buildEditStateJson(
     const DarkroomState& state,
     const CatalogRepository& catalog,
     bool isRaster,
     const QString& inputPath,
-    const ExportOptions* exportOpts
+    const ExportOptions* exportOpts,
+    bool forSession
 ) {
     const SdrDevelopParams& p = state.params;
     const uint32_t procVer = std::clamp(
@@ -342,13 +459,21 @@ std::string buildCanonicalEditStateJson(
     const MasterRecipeInfo* recipe = isRecipe ? catalog.findMasterRecipe(state.lookId) : nullptr;
     const double scale = (recipe != nullptr) ? clampFinite(p.lookStrength, 0.0, 2.0, 1.0) : 1.0;
 
+    const bool isX3f = p.x3fInput || inputPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
+    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f && procVer == 4u)
+        ? CaptureSharpeningSettings::resolveEffective(p.rawDetail, p.captureSharpening)
+        : CaptureSharpeningSettings::v4LegacyDefault();
+    const bool hasCsV27 = effCs.requiresSchemaV27();
+    const bool rawDetailOff = effCs.isLegacyV4SimpleOff();
+
     const bool hasAnalogDiffusion = state.opticalDiffusion.enabled;
     const bool hasAnalogFilm = state.filmEmulsion.enabled;
     const bool hasNegativeScan = hasAnalogFilm && state.filmEmulsion.usesNegativeScan();
-    const bool rawDetailOff = !isRaster && procVer == 4u && !p.rawDetail;
-    const bool hasV24Output = exportOpts != nullptr &&
-        (exportOpts->format == ExportOptions::Format::Tiff16 ||
-         exportOpts->colorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB));
+    const bool hasV24Output =
+        (exportOpts != nullptr &&
+         (exportOpts->format == ExportOptions::Format::Tiff16 ||
+          exportOpts->colorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB))) ||
+        (exportOpts == nullptr && p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB));
     const bool hasExportSharpening = exportOpts != nullptr &&
         exportOpts->outputSharpening != static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF);
     const bool rasterRelativeActive = isRaster && recipe == nullptr &&
@@ -356,15 +481,33 @@ std::string buildCanonicalEditStateJson(
     const int effectiveRecipeVer = (state.masterRecipeSettingsVersion > 0)
         ? state.masterRecipeSettingsVersion
         : (recipe != nullptr ? recipe->settingsVersion : 0);
-    const bool hasV5Recipe = recipe != nullptr && effectiveRecipeVer >= 5 && !recipe->rawRecipe.isEmpty();
-    const bool hasV12 = rasterRelativeActive || hasExportSharpening || (recipe != nullptr && recipe->settingsVersion >= 4);
+    const double refScale = (recipe != nullptr && effectiveRecipeVer >= 4) ? scale : 1.0;
+    const double hslScale = (recipe != nullptr && effectiveRecipeVer >= 3) ? scale : 1.0;
 
+    bool hasCustomCurve = false;
+    const QJsonObject curveObj = buildCurvePayloadFromState(p.toneCurve, refScale, hasCustomCurve);
+    const ToneCurveState scaledCurveState = ToneCurveState::fromStoreJson(curveObj);
+    const bool hasCurveFreeEndpointX = p.toneCurve.hasFreeEndpointX() || scaledCurveState.hasFreeEndpointX();
+    const bool hasCurveOrGradingV2 = p.toneCurve.hasV2Extensions() || scaledCurveState.hasV2Extensions() ||
+                                     p.colorGrading.hasV2Extensions();
+
+    const LensCorrectionState effLens = p.lensCorrection.normalized(isRaster);
+    const bool hasV5Recipe = recipe != nullptr && effectiveRecipeVer >= 5 && !recipe->rawRecipe.isEmpty();
+    const bool hasV14DetailOrEffects = !p.sharpenV2.isDefault() || p.effects.hasV14Extensions() || effLens.hasDefringeSettings();
+    const bool hasV12 = rasterRelativeActive || hasExportSharpening || hasCurveOrGradingV2 ||
+                        (recipe != nullptr && effectiveRecipeVer >= 4);
+
+    const bool hasLocalTools = !p.localMasks.isDefault() || !p.spotHeal.isDefault();
     int schemaVersion = isRaster ? 5 : 7;
-    if (hasNegativeScan) schemaVersion = 26;
+    if (p.localMasks.hasRaster()) schemaVersion = 28;
+    else if (hasCsV27) schemaVersion = 27;
+    else if (hasNegativeScan) schemaVersion = 26;
     else if (hasV24Output) schemaVersion = 24;
     else if (rawDetailOff) schemaVersion = 23;
+    else if (hasLocalTools) schemaVersion = 22;
     else if (hasAnalogDiffusion || hasAnalogFilm) schemaVersion = 21;
-    else if (hasV5Recipe) schemaVersion = 20;
+    else if (hasV5Recipe || hasV14DetailOrEffects) schemaVersion = 20;
+    else if (hasCurveFreeEndpointX) schemaVersion = 18;
     else if (hasV12) schemaVersion = 17;
 
     QJsonObject root;
@@ -414,37 +557,14 @@ std::string buildCanonicalEditStateJson(
         look.insert(QStringLiteral("strength"), 1.0);
     }
 
-    bool hasCustomCurve = false;
-    QJsonObject curveObj;
-    if (recipe != nullptr && recipe->rawRecipe.value(QStringLiteral("curve")).isObject()) {
-        curveObj = buildCurvePayload(recipe->rawRecipe.value(QStringLiteral("curve")).toObject(), scale, hasCustomCurve);
-    } else {
-        curveObj.insert(QStringLiteral("mode"), QStringLiteral("legacy"));
-        curveObj.insert(QStringLiteral("points"), QJsonArray());
-    }
-
-    QJsonObject tone;
-    tone.insert(QStringLiteral("contrast"), clampFinite(1.0 + static_cast<double>(p.contrast) * scale, 0.0, 2.0, 1.0));
-    tone.insert(QStringLiteral("saturation"), clampFinite(1.0 + static_cast<double>(p.saturation) * scale, 0.0, 2.0, 1.0));
-    tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("curve"), curveObj);
-
-    QJsonObject color;
-    color.insert(QStringLiteral("vibrance"), clampFinite(static_cast<double>(p.vibrance) * scale, -1.0, 1.0, 0.0));
-
     QJsonObject edits;
     edits.insert(QStringLiteral("exposure"), exposure);
     edits.insert(QStringLiteral("white_balance"), whiteBalance);
     edits.insert(QStringLiteral("look"), look);
-    edits.insert(QStringLiteral("tone"), tone);
-    if (recipe != nullptr) {
-        populateRecipeRefinements(*recipe, hasV5Recipe, scale, color, edits);
-    }
-    edits.insert(QStringLiteral("color"), color);
+    appendToneColorAndGeometry(
+        p, recipe, isRaster, hasCustomCurve, hasV5Recipe, scale, refScale, hslScale, curveObj, effLens, edits
+    );
+    appendDetailDenoiseAndEffects(p, recipe, effectiveRecipeVer, scale, isRaster, hasCsV27, effCs, forSession, edits);
     if (!masterRecipeObj.isEmpty()) edits.insert(QStringLiteral("master_recipe"), masterRecipeObj);
     if (hasAnalogDiffusion) edits.insert(QStringLiteral("optical_diffusion"), state.opticalDiffusion.toJson(false));
     if (hasAnalogFilm) edits.insert(QStringLiteral("film_emulsion"), state.filmEmulsion.toJson(false));
@@ -452,8 +572,39 @@ std::string buildCanonicalEditStateJson(
 
     if (exportOpts != nullptr) {
         root.insert(QStringLiteral("output"), buildExportOutputPayload(*exportOpts));
+    } else if (p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB)) {
+        ExportOptions previewOut{};
+        previewOut.colorSpace = p.exportColorSpace;
+        QJsonObject outObj;
+        const QJsonValue csVal = buildExportOutputPayload(previewOut).value(QStringLiteral("color_space"));
+        if (csVal.isString()) {
+            outObj.insert(QStringLiteral("color_space"), csVal);
+            root.insert(QStringLiteral("output"), outObj);
+        }
     }
     return QJsonDocument(root).toJson(QJsonDocument::Compact).toStdString();
+}
+
+}  // namespace
+
+std::string buildCanonicalEditStateJson(
+    const DarkroomState& state,
+    const CatalogRepository& catalog,
+    bool isRaster,
+    const QString& inputPath,
+    const ExportOptions* exportOpts
+) {
+    return buildEditStateJson(state, catalog, isRaster, inputPath, exportOpts, false);
+}
+
+std::string buildSessionEditStateJson(
+    const DarkroomState& state,
+    const CatalogRepository& catalog,
+    bool isRaster,
+    const QString& inputPath,
+    const ExportOptions* exportOpts
+) {
+    return buildEditStateJson(state, catalog, isRaster, inputPath, exportOpts, true);
 }
 
 }  // namespace rawlab

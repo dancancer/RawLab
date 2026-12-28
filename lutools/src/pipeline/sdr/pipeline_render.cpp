@@ -99,7 +99,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     caches.unsupportedReason = UnsupportedReason::None;
     caches.gpuFallbackReason = GpuFallbackReason::None;
     caches.gpuExecution = {};
-    caches.gpuErrorDetail.clear();
+    caches.gpuErrorDetail.clear(); caches.processingErrorDetail.clear();
     checkProcessingCancellation();
     if (state.hasCommittedEditState && state.committedEditState.isHdr) {
         return RenderStatus::InvalidArgument;
@@ -446,6 +446,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     if (colorSpace_ == ColorSpace::SonyNative) return RenderStatus::Unsupported;
     pipeline_.syncSourceIdentityKey(
         pipeline_.computeSourceIdentityKey(local_, colorSpace_, isLinear_));
+    pipeline_.syncPhotoIdentityKey(
+        pipeline_.computePhotoIdentityKey(local_, colorSpace_, isLinear_));
 
     const auto [canvasWidth, canvasHeight] = viewportPreview_ && local_.inputType == RenderInputType::Raw
         ? rawCache.rawNativeSize : std::pair{image_.width, image_.height};
@@ -618,7 +620,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                 if (result == ErrorCode::Unsupported && mode == GpuMode::Force) {
                     caches.unsupportedReason = UnsupportedReason::ForceGpu;
                 }
-                return mapErrorCode(result);
+                if (result == ErrorCode::ProcessingError) setProcessingErrorIfEmpty(caches, caches.gpuErrorDetail.empty() ? "wavelet_denoise_failed" : caches.gpuErrorDetail); return mapErrorCode(result);
             }
             if (entry && !preserveCachedOutput) {
                 const bool ranCpu = fallback || mode == GpuMode::Off;

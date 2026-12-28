@@ -238,7 +238,7 @@ class SonySshTunnelTest {
     @Test
     fun connectsWithPasswordAndForwardsTcpTraffic() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer(allowKeyboardInteractive = false)
-        val echoServer = ServerSocket(0, 2)
+        val echoServer = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val worker = Thread {
             echoServer.accept().use { client ->
                 val buf = ByteArray(11)
@@ -282,7 +282,7 @@ class SonySshTunnelTest {
             allowPassword = false,
             allowKeyboardInteractive = true,
         )
-        val target = ServerSocket(0, 2)
+        val target = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val worker = Thread {
             target.accept().use { client ->
                 client.getOutputStream().write(byteArrayOf(42))
@@ -322,7 +322,7 @@ class SonySshTunnelTest {
             authAttempts = authAttempts,
             forwardedHosts = forwardedHosts,
         )
-        val target = ServerSocket(0, 2)
+        val target = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val worker = Thread {
             target.accept().use { client ->
                 client.getOutputStream().write(byteArrayOf(77))
@@ -493,7 +493,7 @@ class SonySshTunnelTest {
         val (server, sshPort, expectedFingerprint) = startTestSshServer(configure = {
             CoreModuleProperties.IDLE_TIMEOUT.set(it, Duration.ofMillis(1_500))
         })
-        val backend = ServerSocket(0, 1)
+        val backend = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val worker = Thread {
             runCatching { backend.accept().use { client -> client.getOutputStream().apply { write(42); flush() } } }
         }.apply { start() }
@@ -550,31 +550,56 @@ class SonySshTunnelTest {
     @Test
     fun soTimeoutThrowsWithoutLosingBytesAndIdleChannelSurvivesConnectTimeout() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer()
-        val backend = ServerSocket(0, 2)
+        val backend = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
+        val allowDelayedWrite = CountDownLatch(1)
         val delayedReady = CountDownLatch(1)
+        val allowIdleWrite = CountDownLatch(1)
         val worker = Thread {
             backend.accept().use { client ->
-                Thread.sleep(220)
+                if (!allowDelayedWrite.await(5, TimeUnit.SECONDS)) return@Thread
                 client.getOutputStream().write("AB".toByteArray(StandardCharsets.US_ASCII))
                 client.getOutputStream().flush()
                 delayedReady.countDown()
             }
             backend.accept().use { idleClient ->
-                Thread.sleep(420)
+                if (!allowIdleWrite.await(5, TimeUnit.SECONDS)) return@Thread
                 idleClient.getOutputStream().write(byteArrayOf(79))
                 idleClient.getOutputStream().flush()
             }
         }.apply { start() }
 
+        val recordedTimeouts = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val transportSocket = java.util.concurrent.atomic.AtomicReference<java.net.Socket?>()
+        val observingSocketFactory = object : javax.net.SocketFactory() {
+            override fun createSocket(): java.net.Socket = object : java.net.Socket() {
+                override fun setSoTimeout(timeout: Int) {
+                    recordedTimeouts += timeout
+                    super.setSoTimeout(timeout)
+                }
+            }.also { transportSocket.set(it) }
+            override fun createSocket(host: String?, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: InetAddress?, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+        }
+
         try {
+            val connectTimeoutMs = 3_000
+            val keepAliveMs = 15_000
             SonySshTunnel.connect(
                 address = InetAddress.getLoopbackAddress(),
                 username = "sonyuser",
                 password = "pass1234",
                 expectedFingerprint = expectedFingerprint,
                 port = sshPort,
-                timeoutMs = 250,
+                rawSocketFactory = observingSocketFactory,
+                timeoutMs = connectTimeoutMs,
+                keepAliveMs = keepAliveMs,
             ).use { tunnel ->
+                // 握手时用 connectTimeoutMs，认证后必须在启动空闲读前切到 keepAliveMs，不能沿用连接超时。
+                assertTrue("connect timeout was applied during handshake: $recordedTimeouts", connectTimeoutMs in recordedTimeouts)
+                assertEquals("transport socket switched from connect timeout to keepalive", keepAliveMs, transportSocket.get()?.soTimeout)
+
                 val factory = tunnel.socketFactory(setOf(backend.localPort))
                 factory.createSocket().use { timed ->
                     timed.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), backend.localPort), 2_000)
@@ -585,8 +610,9 @@ class SonySshTunnelTest {
                         fail("Expected SocketTimeoutException")
                     } catch (_: SocketTimeoutException) {
                     }
-                    timed.soTimeout = 2_000
-                    assertTrue(delayedReady.await(3, TimeUnit.SECONDS))
+                    timed.soTimeout = 5_000
+                    allowDelayedWrite.countDown()
+                    assertTrue(delayedReady.await(5, TimeUnit.SECONDS))
                     val read = timed.getInputStream().read(buf)
                     assertEquals(2, read)
                     assertArrayEquals("AB".toByteArray(StandardCharsets.US_ASCII), buf)
@@ -595,11 +621,15 @@ class SonySshTunnelTest {
                 factory.createSocket().use { idle ->
                     idle.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), backend.localPort), 2_000)
                     idle.soTimeout = 0
+                    allowIdleWrite.countDown()
                     assertEquals(79, idle.getInputStream().read())
                 }
             }
-            worker.join(3_000)
+            worker.join(5_000)
+            assertFalse("backend worker thread should finish cleanly", worker.isAlive)
         } finally {
+            allowDelayedWrite.countDown()
+            allowIdleWrite.countDown()
             backend.close()
             server.stop(true)
         }
@@ -608,7 +638,7 @@ class SonySshTunnelTest {
     @Test
     fun openLiveViewStreamReadsPlainAndChunkedHttpFrames() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer()
-        val liveServer = ServerSocket(0, 2)
+        val liveServer = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
 
         fun buildSonyLiveFramePacket(jpegBytes: ByteArray): ByteArray {
             val out = ByteArrayOutputStream()
@@ -683,8 +713,8 @@ class SonySshTunnelTest {
     @Test
     fun openLiveViewStreamRejects3xx4xx5xxWithoutFollowingRedirects() {
         val (server, sshPort, expectedFingerprint) = startTestSshServer()
-        val liveServer = ServerSocket(0, 4)
-        val redirectTrap = ServerSocket(0, 2)
+        val liveServer = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
+        val redirectTrap = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         val redirectHits = AtomicInteger(0)
 
         val trapThread = Thread {

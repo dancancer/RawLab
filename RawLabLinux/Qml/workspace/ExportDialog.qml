@@ -646,6 +646,38 @@ Popup {
             }
         }
 
+        // 照片要求 AI 而结果没就绪时不能导出，否则会静默导出另一种画面。
+        ColumnLayout {
+            objectName: "exportAiBlocked"
+            visible: root.controller.ai.blocksOutput
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                objectName: "exportAiBlockedText"
+                Layout.fillWidth: true
+                text: root.controller.trKey("请先完成此照片的 AI 降噪，再预览或导出。") + "\n" + root.controller.ai.photoStatusText
+                color: "#ffb09b"
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                AiActionButton {
+                    objectName: "exportAiRetryButton"
+                    primary: true
+                    visible: root.controller.ai.canRetry
+                    text: root.controller.trKey("重试")
+                    onClicked: root.controller.ai.retry()
+                }
+                AiActionButton {
+                    objectName: "exportAiTurnOffButton"
+                    text: root.controller.trKey("关闭 AI 降噪")
+                    onClicked: root.controller.ai.setEnabled(false)
+                }
+            }
+        }
+
         // Export status feedback
         Text {
             visible: root.controller.exportStatusMessage.length > 0
@@ -687,7 +719,7 @@ Popup {
                 implicitHeight: 30
                 leftPadding: 18
                 rightPadding: 18
-                enabled: root.controller.hasPhoto && !root.controller.exporting && root.outputPath.trim().length > 0
+                enabled: root.controller.hasPhoto && !root.controller.exporting && !root.controller.ai.blocksOutput && root.outputPath.trim().length > 0
                 focusPolicy: Qt.ClickFocus
                 text: root.controller.exporting ? root.controller.trKey("正在导出…") : root.controller.trKey("导出")
                 onClicked: {

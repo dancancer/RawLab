@@ -17,6 +17,7 @@ Cross-platform RAW/photo editor (`lutools` C++17, `Shared/RawLabKit`, `RawLab`, 
 ## Invariants
 
 - Minimal sufficient change; reuse `lutools` / `Shared/` first; anchor fixes with revert-to-red tests (no private-literal assertions or silent skips).
+- **No heavy patches for rare cases**: a rare edge case gets one overall fallback at a single place (undo, automatic snapshot, CPU fallback, clear message with Retry), never a patch per case and per platform. Before repairing, name how often users meet it and what already catches it. Reviews list such findings as follow-ups; they do not hold a branch back unless ordinary use loses edits, crashes, or cannot open or export.
 - **Single source of math**: geometry transforms, color/WB/curve math, region sampling, image analysis, and per-pixel overlays live in `lutools` only.
 - **Persistence**: cross-process `edits.json` / `presets.json` updates use read-modify-merge preserving unknown/orthogonal fields via native locks (`lutools/src/domain/store/edit_store_sqlite.cpp` / shared client locks).
 - **Rendering**: GPU `Auto` keeps CPU fallback; `Force` fails cleanly; AI denoise runs on hardware GPU only (Core ML / DirectML, no CPU fallback). See [color-contract.md](lutools/docs/color-contract.md).
@@ -43,3 +44,4 @@ Cross-platform RAW/photo editor (`lutools` C++17, `Shared/RawLabKit`, `RawLab`, 
 | Isolate Merrill vs Classic X3F header contracts (`MerrillSavedSettings` vs `SavedSettings`) | Rust type system (`native_settings::merrill`) + `x3f_bridge_contracts` + `test_architecture_boundaries.py` |
 | Preserve native error diagnostics across C++ → C ABI → `errors.json` & short-circuit X3F in `inspectCameraHDR` | `x3f_render` (`librawLoadErrorDiagnostics`) + `DiagnosticSessionStoreTests` + `test_architecture_boundaries.py` |
 | Resolve the X3F white balance name once in `x3f_get_wb`; report replacements | `x3f_bridge_contracts` (`native::wb_tests`) |
+| Convert UTF-8 paths via `u8path` / `pathFromUtf8` & `.u8string()` (never implicit `fs::path(std::string)`, `.string()`, or narrow `fopen` on Windows); test non-ASCII paths with odd-CJK + emoji | `scripts/ci/test_cpp_portability_guards.py` + `gpu_diagnostics` |

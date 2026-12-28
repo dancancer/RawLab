@@ -18,6 +18,7 @@ struct MaskCanvasOverlay: View {
     var contextMenuProvider: ((CGPoint?) -> NSMenu?)? = nil
 
     @State private var hoverViewPoint: CGPoint?
+    private var objectSelect: ObjectSelectCanvas { .init(model: model, imageRect: imageRect, sourceSize: sourceSize, geometry: geometry) }
 
     var body: some View {
         ZStack {
@@ -26,9 +27,11 @@ struct MaskCanvasOverlay: View {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            if objectSelect.isOpen { ObjectSelectOverlay(canvas: objectSelect) }
 
             MaskCanvasInteractionView(
                 model: model,
+                objectSelect: objectSelect,
                 imageRect: imageRect,
                 sourceSize: sourceSize,
                 geometry: geometry,
@@ -46,7 +49,7 @@ struct MaskCanvasOverlay: View {
     }
 
     private func drawOverlay(in context: inout GraphicsContext) {
-        guard imageRect.width > 0, imageRect.height > 0,
+        guard imageRect.width > 0, imageRect.height > 0, !objectSelect.isOpen,
               sourceSize.width >= 1, sourceSize.height >= 1 else { return }
 
         if model.localEditMode == .localMasks {
@@ -59,7 +62,7 @@ struct MaskCanvasOverlay: View {
                     drawLinearHandles(linear, in: &context)
                 case .radial(let radial):
                     drawRadialHandles(radial, in: &context)
-                case .brush:
+                case .brush, .raster:
                     if !spacePanActive { drawBrushCursor(in: &context) }
                 case .luminanceRange, .colorRange, .lowSatProtect:
                     break
@@ -265,21 +268,7 @@ struct MaskCanvasOverlay: View {
 
         let outerR = max(2.0, rPts)
         let innerR = max(1.0, outerR * CGFloat(max(0.0, 1.0 - model.maskBrushFeather / 100.0)))
-        let activeLayer = model.selectedMaskLayer
-        let activeComp: LocalMaskComponent? = {
-            if let comp = model.selectedMaskComponent, comp.kind == .brush { return comp }
-            return activeLayer?.components.first { $0.kind == .brush }
-        }()
-        let enabledComponents = activeLayer?.components.filter { $0.enabled && $0.opacity > 0 } ?? []
-        let isFirstEnabled = activeComp.map { comp in enabledComponents.first?.id == comp.id } ?? true
-        let cursorErases = EditorModel.brushStrokePreviewBehavior(
-            erase: model.maskBrushErase,
-            op: activeComp?.op ?? .add,
-            componentInverted: activeComp?.inverted ?? false,
-            layerInverted: activeLayer?.inverted ?? false,
-            isFirstEnabledComponent: isFirstEnabled
-        ).erases
-        let ringColor: Color = cursorErases ? .orange : .white
+        let ringColor: Color = model.maskBrushCursorErases ? .orange : .white
 
         let outerRect = CGRect(x: hover.x - outerR, y: hover.y - outerR, width: outerR * 2, height: outerR * 2)
         context.stroke(Path(ellipseIn: outerRect), with: .color(.black.opacity(0.6)), lineWidth: 2.2)
@@ -378,6 +367,7 @@ struct MaskCanvasOverlay: View {
 
 private struct MaskCanvasInteractionView: NSViewRepresentable {
     var model: EditorModel
+    var objectSelect: ObjectSelectCanvas
     var imageRect: CGRect
     var sourceSize: CGSize
     var geometry: GeometrySettings
@@ -401,10 +391,9 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         view.cancelAllInteractions()
     }
 
-    final class InteractionNSView: NSView, MacPhotoCanvasResponder {
+    final class InteractionNSView: MacPanCanvasView {
         enum DragMode {
             case none
-            case spacePan(origin: CGPoint)
             case linearStart(layerID: String, compID: String)
             case linearEnd(layerID: String, compID: String)
             case linearMove(layerID: String, compID: String, startOrigin: LocalMaskPoint, endOrigin: LocalMaskPoint, pointerOrigin: CGPoint)
@@ -416,6 +405,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             case spotHealNew
             case spotManualSource(itemID: String)
             case spotTargetMove(itemID: String)
+            case objectSelect
         }
 
         var owner: MaskCanvasInteractionView?
@@ -426,18 +416,27 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         override var isFlipped: Bool { true }
         override var acceptsFirstResponder: Bool { true }
 
-        private var isSpacePanning: Bool {
-            if case .spacePan = dragMode { return true }
-            return false
+        override var photoRect: CGRect { owner?.imageRect ?? .zero }
+        override var isLeftDragging: Bool {
+            if case .none = dragMode { return false }
+            return true
         }
+        override func panMoved(by translation: CGSize, isDrag: Bool) {
+            if isDrag { owner?.onSpacePanActivity() }
+            owner?.onPan(translation)
+        }
+        override func panEnded() { owner?.onPanEnd() }
+        /// 中键拖动时不画笔刷的圈。
+        override func middlePanChanged(at point: CGPoint) { owner?.onHoverViewPoint(isPanning ? nil : point) }
 
         func configure(_ next: MaskCanvasInteractionView) {
             let needsCursorReset = owner?.imageRect != next.imageRect ||
                 owner?.spacePanActive != next.spacePanActive ||
+                owner?.objectSelect.isOpen != next.objectSelect.isOpen ||
                 owner?.model.maskRangeEyedropperActive != next.model.maskRangeEyedropperActive ||
                 owner?.model.localEditMode != next.model.localEditMode
-            if owner?.spacePanActive == true && !next.spacePanActive && isSpacePanning {
-                dragMode = .none
+            if owner?.spacePanActive == true && !next.spacePanActive && isPanning && !isMiddlePanning {
+                cancelPan()
                 next.onPanEnd()
             }
             owner = next
@@ -451,9 +450,9 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             guard let owner, owner.imageRect.width > 0, owner.imageRect.height > 0 else { return }
             let clipped = owner.imageRect.intersection(bounds)
             guard !clipped.isEmpty else { return }
-            if owner.spacePanActive {
-                addCursorRect(clipped, cursor: isSpacePanning ? .closedHand : .openHand)
-            } else if owner.model.maskRangeEyedropperActive {
+            if owner.spacePanActive || isPanning {
+                addCursorRect(clipped, cursor: isPanning ? .closedHand : .openHand)
+            } else if owner.model.maskRangeEyedropperActive || owner.objectSelect.isOpen {
                 addCursorRect(clipped, cursor: .crosshair)
             }
         }
@@ -519,10 +518,12 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
-            case .none, .spacePan:
+            case .none, .objectSelect:
                 break
             }
             dragMode = .none
+            cancelPan()
+            owner?.model.objectSelect.drag = nil
             owner?.onHoverViewPoint(nil)
             owner?.onHover(nil)
             owner?.onPanEnd()
@@ -559,16 +560,13 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            guard let owner else { return }
+            guard let owner, !isPanning else { return }
             let pt = convert(event.locationInWindow, from: nil)
             owner.onHoverViewPoint(pt)
             window?.makeFirstResponder(self)
 
-            if owner.spacePanActive {
-                dragMode = .spacePan(origin: pt)
-                window?.invalidateCursorRects(for: self)
-                return
-            }
+            if owner.spacePanActive { return beginPan(with: event) }
+            if owner.objectSelect.down(at: pt) { return dragMode = .objectSelect }
 
             if owner.model.localEditMode == .localMasks {
                 if owner.model.maskRangeEyedropperActive {
@@ -597,7 +595,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                             dragMode = mode
                             return
                         }
-                    case .brush:
+                    case .brush, .raster:
                         if owner.imageRect.contains(pt),
                            let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
                             if owner.model.beginMaskBrushStroke(at: LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y))) {
@@ -637,21 +635,15 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard let owner else { return }
+            guard let owner, !continuePan(with: event) else { return }
             let pt = convert(event.locationInWindow, from: nil)
             owner.onHoverViewPoint(pt)
-            if case .spacePan(let origin) = dragMode {
-                let delta = CGSize(width: pt.x - origin.x, height: pt.y - origin.y)
-                if hypot(delta.width, delta.height) >= 1.5 {
-                    owner.onSpacePanActivity()
-                }
-                owner.onPan(delta)
-                return
-            }
+            if case .objectSelect = dragMode { return owner.objectSelect.drag(to: pt) }
+            guard owner.model.scheduler.interacting else { return dragMode = .none }  // 按 Esc 取消了
             guard let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) else { return }
 
             switch dragMode {
-            case .none, .spacePan:
+            case .none, .objectSelect:
                 break
             case .linearStart(let lid, let cid):
                 let nextPt = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.coordRange)
@@ -739,6 +731,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
+            if endPan(with: event) { return }
             switch dragMode {
             case .maskBrush:
                 owner?.model.endMaskBrushStroke()
@@ -748,11 +741,8 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
-            case .spacePan:
-                owner?.onPanEnd()
-                dragMode = .none
-                window?.invalidateCursorRects(for: self)
-                return
+            case .objectSelect:
+                owner?.objectSelect.up(at: convert(event.locationInWindow, from: nil))
             case .none:
                 break
             }
@@ -767,24 +757,8 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         }
 
         override func scrollWheel(with event: NSEvent) {
-            let point = convert(event.locationInWindow, from: nil)
-            let zoomModifier = event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command)
-            if !event.hasPreciseScrollingDeltas || zoomModifier {
-                if event.scrollingDeltaY.isFinite, abs(event.scrollingDeltaY) > 0.001 {
-                    let steps = event.hasPreciseScrollingDeltas
-                        ? max(-4.0, min(4.0, event.scrollingDeltaY / 30.0))
-                        : (event.scrollingDeltaY > 0 ? 1.0 : -1.0)
-                    owner?.onMagnify(pow(1.18, steps), point)
-                    return
-                }
-            } else if event.hasPreciseScrollingDeltas {
-                if event.scrollingDeltaX.isFinite, event.scrollingDeltaY.isFinite,
-                   abs(event.scrollingDeltaX) > 0.001 || abs(event.scrollingDeltaY) > 0.001 {
-                    owner?.onScrollPan(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
-                    return
-                }
-            }
-            super.scrollWheel(with: event)
+            if isMiddlePanning { return }  // 按着滚轮拖动时难免带动它
+            if !handleScroll(event, onMagnify: owner?.onMagnify, onScrollPan: owner?.onScrollPan) { super.scrollWheel(with: event) }
         }
 
         private func hitTestLinear(

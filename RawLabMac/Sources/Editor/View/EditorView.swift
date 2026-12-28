@@ -170,10 +170,7 @@ struct EditorView: View {
             model.markAgentWindowActive()
         }
         .modifier(AgentModalsViewModifier(controller: model.agentController))
-        .onChange(of: model.completedEditPreview.map { ObjectIdentifier($0.image) }) { _, _ in
-            guard let preview = model.completedEditPreview else { return }
-            photoPreviews.accept(record: preview.record, image: preview.image)
-        }
+        .modifier(CompletedEditPreviewObserver(model: model, previews: photoPreviews))
         .onChange(of: model.sourceRevision) { _, _ in
             queuedQuickPreset = nil
             viewing.sourceChanged()
@@ -272,6 +269,7 @@ struct EditorView: View {
         .background(MacViewingKeyboard(
             canHold: canHoldBefore,
             canSpacePan: showsPhotoWorkspace && model.hasResult && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram && !showsSnapshots,
+            takesSpaceFromControls: { model.objectSelect.state.isOpen && viewport.isZoomed(fitRatio: actualToFitRatio) },
             onHold: { viewing.hold($0, allowed: canHoldBefore) },
             onSpaceHoldChanged: { held, cancelled in
                 if held {
@@ -311,12 +309,14 @@ struct EditorView: View {
             onCommandKeyDown: handleCommandShortcut,
             onEscape: {
                 if showsSnapshots { showsSnapshots = false; return true }
+                if showsPhotoWorkspace, model.objectSelect.state.isOpen { model.cancelObjectSelect(); return true }
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
                 if model.isMaskBrushStrokeActive {
                     model.cancelMaskBrushStroke()
                     return true
                 }
+                if model.cancelLocalEditDrag() { return true }
                 if model.maskRangeEyedropperActive {
                     model.cancelMaskRangeEyedropper()
                     return true
@@ -721,12 +721,12 @@ struct EditorView: View {
                 } label: { Label(L10n.text("调整未保存 · 重试"), systemImage: "exclamationmark.triangle") }
                     .buttonStyle(.plain).foregroundStyle(.yellow).help(failure)
             } else if !model.saveStatus.isEmpty {
-                Label(model.saveStatus, systemImage: "checkmark").foregroundStyle(.secondary)
+                Label(model.saveStatus, systemImage: model.saveStatusIsNotice ? "info.circle" : "checkmark").foregroundStyle(.secondary)
             }
             if model.batch?.job.interrupted == true {
                 Button(L10n.text("继续上次批量任务")) { openWindow(id: "batch-export") }
             }
-            if model.busy || model.exporting {
+            if model.showsRenderProgress || model.exporting {
                 ProgressView().controlSize(.mini)
                 Text(model.exporting ? L10n.text("正在导出…") : L10n.text("正在显影…"))
             } else {

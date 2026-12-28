@@ -5,7 +5,7 @@ import AppKit
 extension EditorModel {
     var hslTargetActive: Bool {
         hslTargetEnabled && isAdjustmentToolExpanded(.hsl) &&
-        geometryDraft == nil && pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil
+        geometryDraft == nil && pendingGeometryPresentation == nil && !exporting && !isAgentTakeoverLocked && adjustmentSheet == nil
     }
     var hslTargetRevision: HSLTargetRevision? {
         guard let accepted = hslAcceptedRequest, accepted.value.file == file else { return nil }
@@ -77,7 +77,7 @@ extension EditorModel {
 
     var curveTargetActive: Bool {
         curveTargetEnabled && isAdjustmentToolExpanded(.toneCurve) &&
-        geometryDraft == nil && pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil
+        geometryDraft == nil && pendingGeometryPresentation == nil && !exporting && !isAgentTakeoverLocked && adjustmentSheet == nil
     }
 
     func beginCurveTarget(_ point: CGPoint, keyDelta: Double? = nil) {

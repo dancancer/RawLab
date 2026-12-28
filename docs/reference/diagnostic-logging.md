@@ -22,6 +22,8 @@
 | `recent-errors.json` | 最近有界错误记录（最多 64 条），覆盖用户在打开录制开关前已触发的错误码 |
 | `README.txt` | 包内文件用途与隐私排除说明 |
 
+- **Native 显影错误透传**：`breadcrumbs.jsonl` / `recent-errors.json` 在原生渲染失败时通过 `sony2fuji_session_get_processing_error` 附加脱敏后的 `nativeError`（以及 `nativeStatus`、`fileBytes` 与 Windows 占位文件 `fileFlags`），避免跨 FFI 仅落盘裸错误码而丢失根因异常信息。
+
 ## 阿里云 SLS WebTracking 云端配置清单
 
 云端通道使用上海地域 SLS `PutWebtracking` 免 AccessKey 写入接口（默认端点：`https://proj-xtrace-42c95262f4613e908c825603fb2a93e-cn-shanghai.cn-shanghai.log.aliyuncs.com/logstores/logstore-diagnostics/track`；本地验证可通过环境变量 `RAWLAB_DIAGNOSTIC_UPLOAD_URL` 指向同规格 `.log.aliyuncs.com` 测试库）：

@@ -524,3 +524,11 @@ internal fun EditSettings.independentForReset(
     val after = candidate.resetRenderValues(input, asShotTemperature, asShotTint) ?: return null
     return candidate.takeIf { before.core.size == after.core.size && before.core.zip(after.core).all { (a, b) -> a == b } }
 }
+
+/** 两份设置画出来的照片是否一样：停用、强度为 0 或没有调整的蒙版图层，怎么改都不影响照片。 */
+internal fun EditSettings.rendersSamePhotoAs(other: EditSettings): Boolean {
+    fun EditSettings.rendered() = copy(localMasks = LocalMaskStackSettings(
+        localMasks.layers.filter { it.enabled && it.amount > 0f && !it.adjustments.isDefault },
+    ))
+    return this == other || rendered() == other.rendered()
+}

@@ -19,6 +19,7 @@ import com.rawlab.android.editor.ui.mobileEditorGroups
 import com.rawlab.android.editor.ui.mobileEditorTools
 import com.rawlab.android.editor.ui.resolveEditorLoadingPresentation
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.GrainToneCurve
 import com.rawlab.android.settings.PhotoEffectsSettings
 import com.rawlab.android.ui.AppIcons
@@ -175,7 +176,7 @@ class EditorLayoutPolicyTest {
         assertNull(exporting.delayedBannerRes)
 
         val slowRender = resolveEditorLoadingPresentation(EditorState(photo = photo, preview = preview, rendering = true))
-        assertTrue(slowRender.showsTopProgressLine)
+        assertFalse("A photo that renders quickly shows no progress", slowRender.showsTopProgressLine)
         assertFalse(slowRender.showsEmptyCanvasLoading)
         assertNull(slowRender.immediateBannerRes)
         assertEquals(R.string.rendering, slowRender.delayedBannerRes)
@@ -184,22 +185,29 @@ class EditorLayoutPolicyTest {
             EditorState(photo = photo, preview = preview, rendering = true),
             isAdjustingSlider = true,
         )
-        assertTrue(scrubbingRender.showsTopProgressLine)
+        assertFalse(scrubbingRender.showsTopProgressLine)
         assertFalse(scrubbingRender.showsEmptyCanvasLoading)
         assertNull(scrubbingRender.immediateBannerRes)
         assertNull(scrubbingRender.delayedBannerRes)
 
+        val painting = resolveEditorLoadingPresentation(EditorState(
+            photo = photo, preview = preview, rendering = true,
+            draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, EditSettings()).copy(interacting = true),
+        ))
+        assertFalse(painting.showsTopProgressLine)
+        assertNull(painting.delayedBannerRes)
+
         val resizePending = resolveEditorLoadingPresentation(
             EditorState(photo = photo, preview = preview, previewResizePending = true),
         )
-        assertTrue(resizePending.showsTopProgressLine)
+        assertFalse(resizePending.showsTopProgressLine)
         assertEquals(R.string.rendering, resizePending.delayedBannerRes)
 
         val scrubbingResizePending = resolveEditorLoadingPresentation(
             EditorState(photo = photo, preview = preview, previewResizePending = true),
             isAdjustingSlider = true,
         )
-        assertTrue(scrubbingResizePending.showsTopProgressLine)
+        assertFalse(scrubbingResizePending.showsTopProgressLine)
         assertNull(scrubbingResizePending.delayedBannerRes)
     }
 

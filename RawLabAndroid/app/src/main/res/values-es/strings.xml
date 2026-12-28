@@ -546,6 +546,10 @@
     <string name="settings_clear_local_copies">"Borrar copias locales"</string>
     <string name="settings_edited_thumbnail_cache">"Caché de miniaturas editadas"</string>
     <string name="settings_local_imported_copies">"Copias locales importadas"</string>
+    <string name="settings_subject_models">"Modelos para «Seleccionar sujeto»"</string>
+    <string name="settings_subject_models_confirm">"Se liberarán unos %1$s. Tendrás que volver a descargar los modelos para seleccionar un sujeto."</string>
+    <string name="settings_subject_models_failed">"No se pudieron eliminar los archivos de modelos descargados. Inténtalo de nuevo."</string>
+    <string name="settings_subject_models_remove">"Eliminar modelos descargados"</string>
     <string name="settings_tab_assistant">"Asistente inteligente"</string>
     <string name="settings_tab_general">"General"</string>
     <string name="settings_tab_performance">"Rendimiento e IA"</string>

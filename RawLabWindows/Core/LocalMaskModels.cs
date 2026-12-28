@@ -23,7 +23,8 @@ public enum LocalMaskComponentKind
     Brush = 2,
     LuminanceRange = 3,
     ColorRange = 4,
-    LowSatProtect = 5
+    LowSatProtect = 5,
+    Raster = 6
 }
 
 public enum LocalMaskOp
@@ -260,6 +261,7 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
     public LocalMaskLuminanceRangeParams? LuminanceRange { get; }
     public LocalMaskColorRangeParams? ColorRange { get; }
     public LocalMaskLowSatProtectParams? LowSatProtect { get; }
+    public LocalMaskRasterParams? Raster { get; }
 
     public LocalMaskComponent(
         LocalMaskComponentKind kind,
@@ -273,7 +275,8 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
         LocalMaskBrushParams? brush = null,
         LocalMaskLuminanceRangeParams? luminanceRange = null,
         LocalMaskColorRangeParams? colorRange = null,
-        LocalMaskLowSatProtectParams? lowSatProtect = null)
+        LocalMaskLowSatProtectParams? lowSatProtect = null,
+        LocalMaskRasterParams? raster = null)
     {
         Id = string.IsNullOrEmpty(id) ? "" : id;
         Kind = kind;
@@ -287,6 +290,7 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
         LuminanceRange = kind == LocalMaskComponentKind.LuminanceRange ? (luminanceRange ?? new LocalMaskLuminanceRangeParams()) : null;
         ColorRange = kind == LocalMaskComponentKind.ColorRange ? (colorRange ?? new LocalMaskColorRangeParams()) : null;
         LowSatProtect = kind == LocalMaskComponentKind.LowSatProtect ? (lowSatProtect ?? new LocalMaskLowSatProtectParams()) : null;
+        Raster = kind == LocalMaskComponentKind.Raster ? raster : null;
     }
 
     public static LocalMaskComponent CreateDefault(LocalMaskComponentKind kind, string? id = null) =>
@@ -303,7 +307,8 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
         LocalMaskBrushParams? brush = null,
         LocalMaskLuminanceRangeParams? luminanceRange = null,
         LocalMaskColorRangeParams? colorRange = null,
-        LocalMaskLowSatProtectParams? lowSatProtect = null) =>
+        LocalMaskLowSatProtectParams? lowSatProtect = null,
+        LocalMaskRasterParams? raster = null) =>
         new(
             Kind,
             id ?? Id,
@@ -316,7 +321,8 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
             brush ?? Brush,
             luminanceRange ?? LuminanceRange,
             colorRange ?? ColorRange,
-            lowSatProtect ?? LowSatProtect);
+            lowSatProtect ?? LowSatProtect,
+            raster ?? Raster);
 
     public bool IsValid
     {
@@ -333,6 +339,7 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
                 LocalMaskComponentKind.LuminanceRange => LuminanceRange is { IsValid: true },
                 LocalMaskComponentKind.ColorRange => ColorRange is { IsValid: true },
                 LocalMaskComponentKind.LowSatProtect => LowSatProtect is { IsValid: true },
+                LocalMaskComponentKind.Raster => Raster is { IsValid: true },
                 _ => false
             };
         }
@@ -356,13 +363,14 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
         Equals(Brush, other.Brush) &&
         Equals(LuminanceRange, other.LuminanceRange) &&
         Equals(ColorRange, other.ColorRange) &&
-        Equals(LowSatProtect, other.LowSatProtect);
+        Equals(LowSatProtect, other.LowSatProtect) &&
+        Equals(Raster, other.Raster);
 
     public override bool Equals(object? obj) => obj is LocalMaskComponent other && Equals(other);
 
     public override int GetHashCode() => HashCode.Combine(
         Id, Kind, Op, Enabled, Inverted, Opacity,
-        HashCode.Combine(Linear, Radial, Brush, LuminanceRange, ColorRange, LowSatProtect));
+        HashCode.Combine(Linear, Radial, Brush, LuminanceRange, ColorRange, LowSatProtect, Raster));
 }
 
 public sealed record LocalMaskAdjustments(
@@ -402,6 +410,8 @@ public sealed record LocalMaskAdjustments(
         Sharpening == 0.0 &&
         Denoise == 0.0 &&
         ToneCurve.IsDefault;
+
+    internal bool IsActive => !(this with { ToneCurve = new() }).IsDefault || !ToneCurve.IsIdentity;
 
     public bool IsValid =>
         LocalMaskPoint.IsFiniteInRange(ExposureEv, -4.0, 4.0) &&
@@ -471,6 +481,10 @@ public sealed class LocalMaskLayer : IEquatable<LocalMaskLayer>
             components ?? Components,
             adjustments ?? Adjustments);
 
+    /// <summary>与核心 LocalMaskLayer::active() 一致，不活动的图层在渲染时整层跳过。</summary>
+    internal bool IsActive => Enabled && Amount > 0.0 &&
+        (Inverted || Components.Any(c => c.Enabled && c.Opacity > 0.0)) && Adjustments.IsActive;
+
     public int TotalBrushPoints =>
         Components.Where(c => c.Kind == LocalMaskComponentKind.Brush && c.Brush != null)
             .Sum(c => c.Brush!.Strokes.Sum(s => s.Points.Count));
@@ -521,14 +535,25 @@ public sealed class LocalMaskStackSettings : IEquatable<LocalMaskStackSettings>
 
     public bool IsDefault => Layers.Count == 0;
 
+    internal bool HasRaster => Layers.Any(l => l.Components.Any(c => c.Kind == LocalMaskComponentKind.Raster));
+
     public bool IsValid =>
         Layers.Count <= LocalMaskLimits.MaxLayers &&
-        Layers.All(l => l != null && l.IsValid);
+        Layers.All(l => l != null && l.IsValid) &&
+        LocalMaskRasterParams.FitsStackBudget(Layers);
 
     public void Validate()
     {
         if (!IsValid) throw new InvalidDataException("Invalid local_masks payload.");
     }
+
+    /// <summary>两叠蒙版渲染出的照片是否必然相同。任何一层的图像蒙版解不开，核心都会拒绝整张照片，所以不活动图层里的也要比。</summary>
+    internal bool RendersSamePixels(LocalMaskStackSettings other) =>
+        Layers.Where(l => l.IsActive).SequenceEqual(other.Layers.Where(l => l.IsActive)) &&
+        Rasters(this).SequenceEqual(Rasters(other));
+
+    private static IEnumerable<LocalMaskRasterParams> Rasters(LocalMaskStackSettings stack) =>
+        stack.Layers.SelectMany(l => l.Components).Select(c => c.Raster).OfType<LocalMaskRasterParams>();
 
     public LocalMaskStackSettings Copy() => IsDefault ? new LocalMaskStackSettings() : new LocalMaskStackSettings(Layers);
 
@@ -551,7 +576,7 @@ public sealed class LocalMaskStackSettings : IEquatable<LocalMaskStackSettings>
     }
 }
 
-internal static class LocalMaskValidation
+internal static partial class LocalMaskValidation
 {
     internal static bool IsValidUtf8Label(string? text, int maxUtf8Bytes)
     {
@@ -579,44 +604,6 @@ internal static class LocalMaskValidation
         }
         return result;
     }
-
-    internal static string WireKind(LocalMaskComponentKind kind) => kind switch
-    {
-        LocalMaskComponentKind.LinearGradient => "linear_gradient",
-        LocalMaskComponentKind.RadialGradient => "radial_gradient",
-        LocalMaskComponentKind.Brush => "brush",
-        LocalMaskComponentKind.LuminanceRange => "luminance_range",
-        LocalMaskComponentKind.ColorRange => "color_range",
-        LocalMaskComponentKind.LowSatProtect => "low_sat_protect",
-        _ => throw new ArgumentOutOfRangeException(nameof(kind))
-    };
-
-    internal static LocalMaskComponentKind ParseKind(string value) => value switch
-    {
-        "linear_gradient" => LocalMaskComponentKind.LinearGradient,
-        "radial_gradient" => LocalMaskComponentKind.RadialGradient,
-        "brush" => LocalMaskComponentKind.Brush,
-        "luminance_range" => LocalMaskComponentKind.LuminanceRange,
-        "color_range" => LocalMaskComponentKind.ColorRange,
-        "low_sat_protect" => LocalMaskComponentKind.LowSatProtect,
-        _ => throw new InvalidDataException($"Unknown local mask component kind: {value}")
-    };
-
-    internal static string WireOp(LocalMaskOp op) => op switch
-    {
-        LocalMaskOp.Add => "add",
-        LocalMaskOp.Subtract => "subtract",
-        LocalMaskOp.Intersect => "intersect",
-        _ => throw new ArgumentOutOfRangeException(nameof(op))
-    };
-
-    internal static LocalMaskOp ParseOp(string value) => value switch
-    {
-        "add" => LocalMaskOp.Add,
-        "subtract" => LocalMaskOp.Subtract,
-        "intersect" => LocalMaskOp.Intersect,
-        _ => throw new InvalidDataException($"Unknown local mask op: {value}")
-    };
 
     internal static void RejectUnknownKeys(JsonElement obj, params string[] allowed)
     {
@@ -740,12 +727,12 @@ internal static class LocalMaskValidation
         return stack;
     }
 
-    private static LocalMaskComponent ReadComponent(JsonElement el)
+    internal static LocalMaskComponent ReadComponent(JsonElement el)
     {
         if (el.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("local_masks component must be an object.");
         RejectUnknownKeys(el, "id", "kind", "op", "enabled", "inverted", "opacity",
-            "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect");
+            "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect", "raster");
         var id = ReadOptionalString(el, "id");
         var kind = ParseKind(ReadRequiredString(el, "kind"));
         var op = ParseOp(ReadRequiredString(el, "op"));
@@ -759,6 +746,7 @@ internal static class LocalMaskValidation
         LocalMaskLuminanceRangeParams? lum = null;
         LocalMaskColorRangeParams? col = null;
         LocalMaskLowSatProtectParams? lsp = null;
+        LocalMaskRasterParams? raster = null;
 
         switch (kind)
         {
@@ -849,14 +837,17 @@ internal static class LocalMaskValidation
                     ReadDouble(p, "strength", 50.0, required: true));
                 break;
             }
+            case LocalMaskComponentKind.Raster:
+                raster = LocalMaskRasterParams.ReadJson(ReadRequiredObject(el, "raster"));
+                break;
         }
 
-        var comp = new LocalMaskComponent(kind, id, op, enabled, inverted, opacity, linear, radial, brush, lum, col, lsp);
+        var comp = new LocalMaskComponent(kind, id, op, enabled, inverted, opacity, linear, radial, brush, lum, col, lsp, raster);
         comp.Validate();
         return comp;
     }
 
-    private static LocalMaskAdjustments ReadAdjustments(JsonElement el)
+    internal static LocalMaskAdjustments ReadAdjustments(JsonElement el)
     {
         RejectUnknownKeys(el,
             "exposure_ev", "contrast", "highlights", "shadows", "black_point", "white_point",
@@ -994,6 +985,10 @@ internal static class LocalMaskValidation
                         writer.WriteEndObject();
                         break;
                     }
+                    case LocalMaskComponentKind.Raster:
+                        writer.WritePropertyName("raster");
+                        comp.Raster!.WriteJson(writer);
+                        break;
                 }
                 writer.WriteEndObject();
             }

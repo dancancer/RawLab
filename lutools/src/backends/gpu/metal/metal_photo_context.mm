@@ -446,6 +446,7 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 context.spotHealApplyPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spotHealApply");
                 context.localMasksExecutePipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksExecute");
                 context.localMasksSampleAnchorsPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksSampleAnchors");
+                context.localMasksBuildBrushPrefixPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksBuildBrushPrefix");
                 commitMetalBinaryArchive(spatialLoaded);
                 const bool ok = context.defringePipeline && context.dehazePipeline &&
                     context.clarityPipeline && context.textureBlurHPipeline &&

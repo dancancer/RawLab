@@ -102,6 +102,8 @@ data class EditorState(
     val exact: Boolean = false,
     val lookDegraded: Boolean = false,
     val error: String? = null,
+    /** 上一次打开新照片没有成功；与 [error] 分开，原来那张照片仍能正常编辑。 */
+    val openFailure: String? = null,
     val retryLegacyX3f: Boolean = false,
     val recoverUnusableRecord: Boolean = false,
     val saveState: EditSaveState = EditSaveState.NONE,
@@ -132,6 +134,8 @@ data class EditorState(
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
     }
     val hasBlockingError: Boolean get() = error != null && !lookDegraded
+    /** 画面真的没画出来。[error] 也装着导出、外观库等失败，那时画面没有问题；还在显影时也不算。 */
+    val previewOutdated: Boolean get() = photo != null && hasBlockingError && !exact && !rendering
     val canBeginDraft: Boolean get() = photo != null && preview != null && exact && !rendering && !previewResizePending &&
         operation == Operation.NONE && !committingAdjustments && draft == null && saveState != EditSaveState.FAILED
     val canExport: Boolean get() = canBeginDraft && !lookDegraded

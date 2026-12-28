@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rawlab.android.R
 import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import kotlinx.coroutines.Job
 import com.rawlab.android.adjustments.AdjustmentHistoryTransaction
@@ -24,8 +25,9 @@ import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionColorMath
 import com.rawlab.android.editor.inspection.InspectionColorSample
 import com.rawlab.android.editor.inspection.InspectionNative
+import com.rawlab.android.editor.objectmask.DetectedMaskWriter
+import com.rawlab.android.editor.objectmask.EditorObjectMaskStateHolder
 import com.rawlab.android.editor.render.EditorRenderer
-import com.rawlab.android.editor.render.MaskOverlayRenderKey
 import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportColorSpace
@@ -48,10 +50,7 @@ import com.rawlab.android.settings.MaskComponentKind
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.PointColorSwatch
 import com.rawlab.android.settings.ToneCurveChannel
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -111,16 +110,9 @@ class EditorViewModel internal constructor(
     private var focusPointInspectJob: Job? = null
     private var focusPointProjectJob: Job? = null
 
-    private val _localMaskOverlay = MutableStateFlow<Bitmap?>(null)
-    val localMaskOverlay: StateFlow<Bitmap?> = _localMaskOverlay.asStateFlow()
+    val localMaskOverlay: StateFlow<Bitmap?> get() = maskOverlayHolder.overlay
     private val maskColorEyedropperState = MutableStateFlow(false)
     val maskColorEyedropperEnabled: StateFlow<Boolean> = maskColorEyedropperState.asStateFlow()
-    private var maskOverlayEpoch = 0L
-    private var maskOverlayJob: Job? = null
-    private var maskOverlayRendered: Pair<MaskOverlayRenderKey, Boolean>? = null
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val maskWorkerDispatcher = Dispatchers.Default.limitedParallelism(1)
-    private var maskNativeProcessor: NativeProcessor? = null
 
     private val masterRecipePreviewController = MasterRecipePreviewController(
         scope = scope,
@@ -142,7 +134,7 @@ class EditorViewModel internal constructor(
             focusPointOverlayEnabled = false
             clearFocusPointCache()
             clearSharpenMaskPreviewCache()
-            clearLocalMaskOverlayCache(releaseProcessor = true)
+            maskOverlayHolder.clear(releaseProcessor = true)
             masterRecipePreviewController.onPhotoSwitch()
             referenceHolder.clearReferenceView()
             snapshotHolder.onPhotoChanged()
@@ -193,6 +185,24 @@ class EditorViewModel internal constructor(
         onSnapshotDeleted = { snapshotId -> referenceHolder.onSnapshotDeleted(snapshotId) },
     )
     private val captureSharpeningHolder = EditorCaptureSharpeningStateHolder(session, scope) { _sharpenMaskOverlay.value = it }
+    private val maskOverlayHolder: EditorMaskOverlayStateHolder = EditorMaskOverlayStateHolder(session)
+    private val detectedMaskWriter = DetectedMaskWriter(session, ::updateWorkspaceDraft)
+    internal val subjectMask: EditorSubjectMaskStateHolder = EditorSubjectMaskStateHolder(
+        session, maskColorEyedropperState, ::updateWorkspaceDraft, detectedMaskWriter, isObjectOpen = { objectMask.state.value.isOpen },
+    )
+    internal val objectMask: EditorObjectMaskStateHolder = EditorObjectMaskStateHolder(
+        session = session,
+        maskWriter = detectedMaskWriter,
+        colorEyedropper = maskColorEyedropperState,
+        onOverlayChanged = maskOverlayHolder::refresh,
+        dismissSubjectNotice = { subjectMask.dismissNotice() },
+        isSubjectDetecting = { subjectMask.state.value.phase == SubjectMaskPhase.Detecting },
+        subjectEngineProvider = subjectMask::engineOrNull,
+        subjectLevelProvider = { subjectMask.state.value.level },
+    ).also { holder ->
+        maskOverlayHolder.objectSelectionProvider = { holder.activeSelectionRaster }
+        maskOverlayHolder.objectToolShown = { holder.ownsOverlay }
+    }
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
@@ -200,6 +210,8 @@ class EditorViewModel internal constructor(
             viewport.reclaimMemory(level, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
+            objectMask.onMemoryPressure(session.editorActive)
+            if (session.editorActive) maskOverlayHolder.refresh()
         }
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
@@ -208,6 +220,8 @@ class EditorViewModel internal constructor(
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
+            objectMask.onMemoryPressure(session.editorActive)
+            if (session.editorActive) maskOverlayHolder.refresh()
         }
     }
 
@@ -331,7 +345,7 @@ class EditorViewModel internal constructor(
         consumeNavigationMatch = draftHolder::consumeNavigationMatch
         restoreEditorDraft = {
             draftHolder.restoreEditorDraft()
-            refreshLocalMaskOverlayIfNeeded()
+            maskOverlayHolder.refresh()
         }
         resetDraftForImport = draftHolder::resetForImport
         requestedPreviewLongEdge = draftHolder::requestedPreviewLongEdge
@@ -410,7 +424,7 @@ class EditorViewModel internal constructor(
         handleMissingLook = importRecoveryHolder::handleMissingLook
         completePendingImport = importRecoveryHolder::completePendingImport
         releasePreviousPhoto = importRecoveryHolder::releasePreviousPhoto
-        clearPendingImport = importRecoveryHolder::clearPendingImport
+        handleOpenFailure = importRecoveryHolder::handleOpenFailure
         retryX3fIfPresent = importRecoveryHolder::retryX3fIfPresent
         onExportCompleted = exportHolder::onExportCompleted
         onLateExportCompleted = exportHolder::onLateExportCompleted
@@ -450,7 +464,7 @@ class EditorViewModel internal constructor(
     fun clearTransientCaches() {
         clearFocusPointCache()
         clearSharpenMaskPreviewCache()
-        clearLocalMaskOverlayCache(releaseProcessor = true)
+        maskOverlayHolder.clear(releaseProcessor = true)
         clearMasterRecipePreviewCache()
         referenceHolder.releaseMemoryCaches()
     }
@@ -567,64 +581,7 @@ class EditorViewModel internal constructor(
         captureSharpeningHolder.clear(); _sharpenMaskOverlay.value = null
     }
 
-    fun clearLocalMaskOverlayCache(releaseProcessor: Boolean = false) {
-        maskOverlayEpoch += 1L; maskOverlayJob?.cancel(); maskOverlayJob = null
-        maskOverlayRendered = null; maskNativeProcessor?.cancelPreview()
-        _localMaskOverlay.value = null
-        if (releaseProcessor) {
-            val stale = maskNativeProcessor; maskNativeProcessor = null
-            if (stale != null) {
-                CoroutineScope(SupervisorJob() + maskWorkerDispatcher).launch { runCatching { stale.close() } }
-            }
-        }
-    }
-
-    private fun acquireMaskProcessor(): NativeProcessor {
-        maskNativeProcessor?.let { return it }
-        return NativeProcessor(NativeProcessor.CPU, storage.lensDatabase(), storage.cameraInputProfileDirectory).also {
-            maskNativeProcessor = it
-        }
-    }
-
-    private fun refreshLocalMaskOverlayIfNeeded() {
-        val current = state.value; val draft = current.draft; val photo = current.photo
-        if (draft == null || draft.group != AdjustmentGroup.LOCAL_MASKS || !draft.maskOverlayVisible ||
-            photo == null || current.visibleEdits.isHDREditing || draft.value.localMasks.layers.isEmpty()
-        ) { clearLocalMaskOverlayCache(releaseProcessor = false); return }
-        val expectedSource = sourceRevision
-        val editsSnapshot = current.visibleEdits
-        val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.firstOrNull()?.id
-        val layerIdx = layerId?.let { id -> editsSnapshot.localMasks.layers.indexOfFirst { it.id == id } } ?: -1
-        val edge = minOf(1600, maxOf(current.preview?.nativeWidth ?: 1200, current.preview?.nativeHeight ?: 1200)).coerceAtLeast(256)
-        val key = MaskOverlayRenderKey.from(expectedSource, photo.file.absolutePath, photo.inputKind, editsSnapshot, edge, layerId, layerIdx)
-        val interactive = draft.interacting
-        if (maskOverlayRendered?.let { it.first == key && (!it.second || interactive) } == true) return
-        val epoch = ++maskOverlayEpoch
-        maskOverlayJob?.cancel(); maskNativeProcessor?.cancelPreview()
-        maskOverlayJob = scope.launch {
-            val overlay = withContext(maskWorkerDispatcher) {
-                runCatching {
-                    val processor = acquireMaskProcessor()
-                    processor.renderMaskOverlay(
-                        input = photo.file, lut = storage.lookPath(editsSnapshot), settings = editsSnapshot,
-                        edge = edge, interactive = interactive, inputKind = photo.inputKind,
-                        layerIndex = if (layerIdx >= 0) layerIdx else -1, layerId = layerId,
-                        opacity = 0.55f, tintR = 1.0f, tintG = 0.15f, tintB = 0.75f,
-                        applyGeometry = true, reusableBitmap = null,
-                        cancellationGeneration = processor.cancellationGeneration(),
-                    )
-                }.getOrNull()
-            }
-            if (sourceRevision == expectedSource && maskOverlayEpoch == epoch &&
-                state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS &&
-                state.value.draft?.maskOverlayVisible == true
-            ) {
-                if (overlay != null) maskOverlayRendered = key to interactive
-                _localMaskOverlay.value = overlay
-            }
-        }
-    }
-
+    fun reportMaskBrushFull() { mutable.value = mutable.value.copy(message = session.strings.text(R.string.mask_raster_brush_full)) }
     fun setMaskColorEyedropperEnabled(enabled: Boolean) {
         if (enabled) {
             hslHolder.setEnabled(false)
@@ -648,28 +605,26 @@ class EditorViewModel internal constructor(
         val expectedEdits = draft.project(current.visibleEdits)
         val edge = minOf(1600, maxOf(current.preview.nativeWidth, current.preview.nativeHeight)).coerceAtLeast(256)
         scope.launch {
-            val picked = withContext(maskWorkerDispatcher) {
-                runCatching {
-                    val sample = acquireMaskProcessor().sampleStage4Hsl(
-                        input = photo.file,
-                        settings = expectedEdits,
-                        edge = edge,
-                        inputKind = photo.inputKind,
-                        revision = HslTargetRevision(expectedSource, currentRevision),
-                        x = x,
-                        y = y,
+            val picked = maskOverlayHolder.withProcessor { processor ->
+                val sample = processor.sampleStage4Hsl(
+                    input = photo.file,
+                    settings = expectedEdits,
+                    edge = edge,
+                    inputKind = photo.inputKind,
+                    revision = HslTargetRevision(expectedSource, currentRevision),
+                    x = x,
+                    y = y,
+                )
+                if (!isStage4EyedropperAvailabilityAcceptable(sample.availability) || sample.rgb.size < 3) {
+                    null
+                } else {
+                    val arr = InspectionNative.nativeColorFromRgb(
+                        (sample.rgb[0] * 255f).roundToInt().coerceIn(0, 255),
+                        (sample.rgb[1] * 255f).roundToInt().coerceIn(0, 255),
+                        (sample.rgb[2] * 255f).roundToInt().coerceIn(0, 255),
                     )
-                    if (!isStage4EyedropperAvailabilityAcceptable(sample.availability) || sample.rgb.size < 3) {
-                        null
-                    } else {
-                        val arr = InspectionNative.nativeColorFromRgb(
-                            (sample.rgb[0] * 255f).roundToInt().coerceIn(0, 255),
-                            (sample.rgb[1] * 255f).roundToInt().coerceIn(0, 255),
-                            (sample.rgb[2] * 255f).roundToInt().coerceIn(0, 255),
-                        )
-                        arr?.let { InspectionColorMath.fromNativeArray(it) }
-                    }
-                }.getOrNull()
+                    arr?.let { InspectionColorMath.fromNativeArray(it) }
+                }
             }
             val latest = mutable.value
             val latestDraft = latest.draft
@@ -835,6 +790,7 @@ class EditorViewModel internal constructor(
     fun importPhoto(uri: Uri?) = importRecoveryHolder.importPhoto(uri)
     fun importPhoto(uri: Uri?, completed: (Boolean) -> Unit) = importRecoveryHolder.importPhoto(uri, completed)
     fun dismissUnusableImportRecovery() = importRecoveryHolder.dismissUnusableImportRecovery()
+    fun dismissOpenFailure() = importRecoveryHolder.dismissOpenFailure()
     fun resetUnusableImportRecord() = importRecoveryHolder.resetUnusableImportRecord()
 
     fun importLook(uri: Uri?) = lookHolder.importLook(uri)
@@ -889,31 +845,32 @@ class EditorViewModel internal constructor(
         pointColorEyedropperState.value = false
         maskColorEyedropperState.value = false
         draftHolder.beginDraft(group)
-        if (group == AdjustmentGroup.LOCAL_MASKS) {
-            refreshLocalMaskOverlayIfNeeded()
-        } else {
-            clearLocalMaskOverlayCache(releaseProcessor = false)
-        }
+        maskOverlayHolder.refresh()
     }
     fun changeDraft(edits: EditSettings, interactive: Boolean = false) {
         draftHolder.changeDraft(edits, interactive)
         if (state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS) {
-            refreshLocalMaskOverlayIfNeeded()
+            maskOverlayHolder.refresh()
         }
     }
     fun updateWorkspaceDraft(draft: AdjustmentDraft, interactive: Boolean = false) {
+        if (draft.brushAutoMask && state.value.draft?.brushAutoMask == false) maskOverlayHolder.preparePixels()
         draftHolder.updateDraftDirect(draft, interactive)
         if (draft.group == AdjustmentGroup.LOCAL_MASKS) {
-            refreshLocalMaskOverlayIfNeeded()
+            maskOverlayHolder.refresh()
         }
     }
     fun undoDraft() {
+        if (objectMask.canStepBack) {
+            objectMask.stepBack()
+            return
+        }
         draftHolder.undoDraft()
-        if (state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS) refreshLocalMaskOverlayIfNeeded()
+        if (state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS) maskOverlayHolder.refresh()
     }
     fun redoDraft() {
         draftHolder.redoDraft()
-        if (state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS) refreshLocalMaskOverlayIfNeeded()
+        if (state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS) maskOverlayHolder.refresh()
     }
     fun chooseGeometryRatio(ratio: GeometryRatio, portrait: Boolean) = draftHolder.chooseGeometryRatio(ratio, portrait)
     fun toggleGeometryLock() = draftHolder.toggleGeometryLock()
@@ -923,14 +880,14 @@ class EditorViewModel internal constructor(
         pointColorEyedropperState.value = false
         maskColorEyedropperState.value = false
         draftHolder.applyDraft { accepted ->
-            if (accepted) clearLocalMaskOverlayCache(releaseProcessor = true)
+            if (accepted) maskOverlayHolder.clear(releaseProcessor = true)
             completed(accepted)
         }
     }
     fun discardDraft() {
         pointColorEyedropperState.value = false
         maskColorEyedropperState.value = false
-        clearLocalMaskOverlayCache(releaseProcessor = true)
+        maskOverlayHolder.clear(releaseProcessor = true)
         draftHolder.discardDraft()
     }
     fun retry() = previewCoordinator.retry()
@@ -942,12 +899,26 @@ class EditorViewModel internal constructor(
         if (session.editorActive != active) session.activationRevision += 1
         session.editorActive = active
         masterRecipePreviewController.setEditorActive(active)
-        if (!active) processingMigrationHolder.cancel(skipCurrentSource = true)
-        else {
+        if (!active) {
+            processingMigrationHolder.cancel(skipCurrentSource = true)
+            objectMask.onBackground()
+        } else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()
             processingMigrationHolder.startIfNeeded()
             viewport.scheduleDetailIfNeeded()
+            objectMask.onForeground()
+            maskOverlayHolder.refresh()  // 退到后台时清掉了
         }
+    }
+
+    suspend fun aiModelBytes(): Long = subjectMask.modelBytes() + objectMask.modelBytes()
+
+    /** 删除全部主体与物体识别模型：先等物体后台线程结束精修并关闭会话，再同步删除文件。 */
+    suspend fun removeAiModels() {
+        if (subjectMask.state.value.busy || objectMask.state.value.busy) return
+        objectMask.awaitBackendIdle()
+        subjectMask.removeModels()
+        objectMask.removeModel()
     }
     fun rollbackProcessingMigration() = processingMigrationHolder.rollback()
 
@@ -1115,6 +1086,7 @@ class EditorViewModel internal constructor(
 
     override fun onCleared() {
         appContext.unregisterComponentCallbacks(memoryCallbacks)
+        objectMask.onCleared()
         clearTransientCaches()
         draftHolder.preserveEditorDraft()
         previewCache.setForegroundBusy(photoPreviewOwner, false)

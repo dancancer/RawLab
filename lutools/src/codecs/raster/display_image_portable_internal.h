@@ -61,13 +61,14 @@ RenderStatus orientRgba16(const uint16_t* src, uint32_t width, uint32_t height,
 RenderStatus downsampleRgba8(const OwnedPixelBuffer& src, uint32_t dstWidth, uint32_t dstHeight,
                              OwnedPixelBuffer& out) noexcept;
 
+// gainMap 为空时拒绝带增益图的 JPEG/HEIF；非空时解码 SDR 主图，并报告是否带增益图。
 RenderStatus decodeJpegPortable(const char* path, bool isPreview, uint32_t previewEdge,
-                                PortableDecodeResult& out);
+                                PortableDecodeResult& out, bool* gainMap);
 RenderStatus decodePngPortable(const char* path, bool isPreview, uint32_t previewEdge,
                                PortableDecodeResult& out);
 RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previewEdge,
                                 PortableDecodeResult& out);
 RenderStatus decodeHeifPortable(const char* path, bool isPreview, uint32_t previewEdge,
-                                PortableDecodeResult& out);
+                                PortableDecodeResult& out, bool* gainMap);
 
 }

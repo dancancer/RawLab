@@ -125,6 +125,7 @@ public sealed class MainWindowDecompositionTests
                 stopSaveTimer: () => { },
                 clearTransferNotices: () => { },
                 refreshControls: () => refreshed = true,
+                coversMaskChange: () => true,
                 schedule: () => scheduled = true,
                 enqueueSave: () => { });
 
@@ -183,6 +184,53 @@ public sealed class MainWindowDecompositionTests
             controller.IsolatePaths(paths2, analytics2);
             Assert.Equal(paths2.Root, controller.Paths.Root);
             Assert.NotSame(store, controller.EditStore);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    [Trait("Suite", "editing")]
+    public void EditorDocumentController_CancellingAGestureRendersOnlyWhenThePhotoChanged()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var paths = AppPaths.CreateIsolated(Path.Combine(root, "state"));
+            Directory.CreateDirectory(paths.Root);
+            File.WriteAllText(paths.UsageSettingsPath, "{\"Enabled\":false}");
+            var photo = WriteTestPngFile(Path.Combine(root, "photos"));
+            using var controller = new EditorDocumentController(
+                paths,
+                new UsageAnalytics(paths.UsageSettingsPath, new UnavailableUsageAnalyticsTransport()),
+                new EditStore(paths.EditsDirectory),
+                () => new EditStore(paths.EditsDirectory),
+                null) { File = photo, Ready = true };
+            var masks = new LocalMaskStackSettings([new LocalMaskLayer("sky", components: [new(LocalMaskComponentKind.LinearGradient, id: "linear")])]);
+            controller.Settings.LocalMasks = masks;
+
+            bool RendersAfter(Action<Adjustments> change, bool photoStillCurrent)
+            {
+                controller.BeginEditGesture(false, () => { }, () => OriginalIdentity.Read(photo), null, (_, message, _) => Assert.Fail(message));
+                change(controller.Settings);
+                var renders = 0;
+                Assert.True(controller.CancelEditGesture(null, () => { }, () => { }, () => { },
+                    coversMaskChange: () => photoStillCurrent, schedule: () => renders++, enqueueSave: () => { }));
+                Assert.Equal(masks, controller.Settings.LocalMasks);
+                Assert.Equal(0, controller.Settings[Parameter.Exposure]);
+                Assert.True(controller.Settings.SpotHeal.IsDefault);
+                return renders == 1;
+            }
+
+            static void MoveGradient(Adjustments settings) => settings.LocalMasks = new([new LocalMaskLayer("sky",
+                components: [new(LocalMaskComponentKind.LinearGradient, id: "linear", linear: new() { End = new(0.8, 0.8) })])]);
+            Assert.False(RendersAfter(MoveGradient, photoStillCurrent: true));
+            Assert.True(RendersAfter(MoveGradient, photoStillCurrent: false));
+            Assert.True(RendersAfter(settings => settings.Set(Parameter.Exposure, 0.7), photoStillCurrent: true));
+            Assert.True(RendersAfter(settings => settings.SpotHeal = new([new SpotHealItem(id: "spot")]), photoStillCurrent: true));
         }
         finally
         {

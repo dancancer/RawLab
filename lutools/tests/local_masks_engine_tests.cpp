@@ -1399,6 +1399,80 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
 #endif
 }
 
+#ifdef TEST_FIXTURE_DIR
+// 手指每动一下都要重画蒙版区域。不看照片像素的蒙版不能解码 RAW，看像素的只能解码一次。
+void testRawOverlayDecodesOnlyWhenPixelsAreNeeded() {
+    const std::string path = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
+    check(std::filesystem::exists(path), "RAW overlay fixture");
+    const auto document = [](const std::string& component, double temperature) {
+        return R"({"schema_version": 22, "processing": {"family": "rawlab", "version": 4, "quality": "standard"}, "edits": {)"
+            R"("white_balance": {"mode": "temperature", "temperature_kelvin": )" + std::to_string(temperature) + R"(, "tint": 0},)"
+            R"("local_masks": {"layers": [{"id": "a", "components": [)" + component + R"(], "adjustments": {}}]}}})";
+    };
+    const std::string radial = R"({"id": "r", "kind": "radial_gradient", "radial": {"center": {"x": 0.25, "y": 0.5}, "radius_x": 0.2, "radius_y": 0.4, "feather": 0}})";
+    const std::string brush = R"({"id": "b", "kind": "brush", "brush": {"strokes": [{"radius": 0.4, "feather": 20, "auto_mask": true, "points": [{"x": 0.5, "y": 0.5}]}]}})";
+
+    sony2fuji_session* session = nullptr;
+    check(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK, "create RAW overlay session");
+    const auto overlay = [&](uint32_t edge, bool interactive) {
+        sony2fuji_render_options_v1 options{};
+        options.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        options.struct_size = sizeof(options);
+        options.input_type = SONY2FUJI_INPUT_RAW;
+        options.input_path = path.c_str();
+        options.output_target = SONY2FUJI_TARGET_BUFFER;
+        options.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        options.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE;
+        options.long_edge = options.preview_long_edge = edge;
+        options.interactive_preview = interactive ? 1 : 0;
+        options.viewport_preview = 1;
+        options.intent = SONY2FUJI_INTENT_PREVIEW;
+        sony2fuji_mask_overlay_options_v1 mask{};
+        mask.version = SONY2FUJI_MASK_OVERLAY_OPTIONS_VERSION;
+        mask.struct_size = sizeof(mask);
+        mask.layer_index = 0;
+        mask.opacity = 1.0f;
+        mask.apply_geometry = 1u;
+        sony2fuji_buffer buffer{};
+        check(sony2fuji_session_render_mask_overlay(session, &options, &mask, nullptr, &buffer) == SONY2FUJI_STATUS_OK, "RAW overlay renders");
+        check(std::max(buffer.width, buffer.height) == edge, "RAW overlay has the requested size");
+        const auto* data = static_cast<const uint8_t*>(buffer.data);
+        std::vector<uint8_t> pixels(data, data + buffer.size_bytes);
+        const auto alphaAt = [&](double x, double y) {
+            return pixels[size_t(buffer.height * y) * buffer.stride_bytes + size_t(buffer.width * x) * 4u + 3u];
+        };
+        const std::pair<int, int> ends{alphaAt(0.25, 0.5), alphaAt(0.9, 0.5)};
+        sony2fuji_release_buffer(&buffer);
+        return std::make_pair(pixels, ends);
+    };
+    const auto decodes = [&] { return sony2fuji_session_get_raw_decode_count(session); };
+
+    check(sony2fuji_apply_params(session, document(radial, 5500).c_str()) == SONY2FUJI_STATUS_OK, "commit radial mask");
+    const auto shape = overlay(16u, false).second;
+    check(shape.first == 255 && shape.second == 0, "a mask drawn without the photo is where it belongs");
+    check(decodes() == 0u, "a mask that ignores the photo does not decode it");
+
+    check(sony2fuji_apply_params(session, document(brush, 5500).c_str()) == SONY2FUJI_STATUS_OK, "commit auto mask");
+    const auto first = overlay(16u, false).first;
+    overlay(8u, true);
+    check(overlay(16u, false).first == first, "the exact area is the same after dragging");
+    check(decodes() == 1u, "an auto mask decodes the photo once");
+    overlay(12u, false);
+    check(decodes() == 2u, "another exact size is not made from a reduced photo");
+    check(sony2fuji_apply_params(session, document(brush, 3000).c_str()) == SONY2FUJI_STATUS_OK, "commit white balance");
+    overlay(12u, false);
+    check(decodes() == 3u, "a new white balance decodes again");
+
+    check(sony2fuji_apply_params(session, document(radial, 5500).c_str()) == SONY2FUJI_STATUS_OK, "commit radial mask again");
+    overlay(16u, false);
+    check(sony2fuji_apply_params(session, document(brush, 5500).c_str()) == SONY2FUJI_STATUS_OK, "commit auto mask again");
+    overlay(8u, true);
+    check(overlay(16u, false).first == first, "a first stroke ends with the same exact area");
+    check(decodes() == 4u, "the end of a first stroke does not decode the photo again");
+    sony2fuji_session_destroy(session);
+}
+#endif
+
 void testOverflowCapsTlvRollbackAndZeroOverhead() {
     using namespace sony2fuji;
 
@@ -1826,6 +1900,9 @@ int main() {
     testPhotoSwitchAndPipelineOrdering();
     testGeometryStressPreviewRoiAndExport();
     testOverlayEdgeCasesAndExportBitIdentity();
+#ifdef TEST_FIXTURE_DIR
+    testRawOverlayDecodesOnlyWhenPixelsAreNeeded();
+#endif
     testOverflowCapsTlvRollbackAndZeroOverhead();
     testV22TransferPayloadAndGuiStoreSync();
     if (gFailures != 0) {

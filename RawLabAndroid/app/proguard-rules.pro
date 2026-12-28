@@ -13,6 +13,7 @@
 -keep class com.rawlab.android.raster.NativeMpf { *; }
 -keep class com.rawlab.android.raster.NativePng16 { *; }
 -keep class com.rawlab.android.raster.NativeTiff { *; }
+-keep class com.rawlab.android.raster.NativeHeif { *; }
 -keep class com.rawlab.android.format.NativeFileDetect { *; }
 -keep class com.rawlab.android.editor.inspection.InspectionNative { *; }
 -keep class com.rawlab.android.editor.canvas.ViewportNative { *; }
@@ -24,6 +25,10 @@
     <init>(int, java.lang.String);
     <fields>;
 }
+-keep class com.rawlab.android.engine.SubjectMaskNative { *; }
+-keep class com.rawlab.android.engine.SubjectMaskNativeResult { <init>(int, int, int, int, java.lang.String, java.lang.String, java.lang.String); }
+-keep class com.rawlab.android.engine.ObjectMaskNative { *; }
+-keep class com.rawlab.android.engine.ObjectMaskNativeResult { <init>(long, int, int, int, int, float[], java.lang.String, java.lang.String, byte[], java.lang.String); }
 -keep class com.rawlab.android.engine.DomainNativeException {
     <init>(int, java.lang.String);
     <fields>;

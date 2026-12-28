@@ -343,7 +343,7 @@ extension EditorModel {
             }
             if isRecordModified(restoredRecord), restoredRecord.state == editState(settings: settings),
                settings.hdr?.missingResourceMessage == nil {
-                completedEditPreview = (restoredRecord, stagedResult.image)
+                completedEditPreview = .init(record: restoredRecord, image: stagedResult.image)
             }
             statusState = .preview(stagedResult.image.width,stagedResult.image.height,original:false)
             pendingImportEvent=false; onUsage(.photoImported)

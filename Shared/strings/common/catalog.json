@@ -87,6 +87,38 @@
     "ja": "50% ニュートラルグレー",
     "zh-Hans": "50% 中性灰"
   },
+  "AI 助手没有看到最新的蒙版，已保留当前蒙版。": {
+    "de": "Der KI-Assistent hatte den neuesten Stand der Masken nicht gelesen; die aktuellen Masken wurden beibehalten.",
+    "en": "The assistant had not seen the latest masks; the current masks were kept.",
+    "es": "El asistente no había visto las máscaras más recientes; se conservaron las máscaras actuales.",
+    "fr": "L’assistant n’avait pas vu la dernière version des masques ; les masques actuels ont été conservés.",
+    "ja": "AI アシスタントが最新のマスクを確認していなかったため、現在のマスクを保持しました。",
+    "zh-Hans": "AI 助手没有看到最新的蒙版，已保留当前蒙版。"
+  },
+  "AI 助手的修改是给另一张照片的，没有应用。": {
+    "de": "Die Änderung des KI-Assistenten war für ein anderes Foto bestimmt und wurde nicht angewendet.",
+    "en": "The assistant’s edit was made for another photo and was not applied.",
+    "es": "La edición del asistente era para otra foto y no se aplicó.",
+    "fr": "La modification de l’assistant concernait une autre photo et n’a pas été appliquée.",
+    "ja": "AI アシスタントの変更は別の写真用だったため、適用しませんでした。",
+    "zh-Hans": "AI 助手的修改是给另一张照片的，没有应用。"
+  },
+  "AI 助手的修改没有应用。": {
+    "de": "Die Änderung des KI-Assistenten wurde nicht angewendet.",
+    "en": "The assistant’s edit was not applied.",
+    "es": "La edición del asistente no se aplicó.",
+    "fr": "La modification de l’assistant n’a pas été appliquée.",
+    "ja": "AI アシスタントの変更は適用されませんでした。",
+    "zh-Hans": "AI 助手的修改没有应用。"
+  },
+  "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。": {
+    "de": "Die Maskenänderung des KI-Assistenten ist ungültig oder überschreitet das Limit; die bisherigen Masken wurden beibehalten.",
+    "en": "The assistant’s mask edit is invalid or over the limit; the current masks were kept.",
+    "es": "La edición de máscaras del asistente no es válida o supera el límite; se conservaron las máscaras actuales.",
+    "fr": "La modification des masques de l’assistant est invalide ou dépasse la limite ; les masques actuels ont été conservés.",
+    "ja": "AI アシスタントのマスク変更が無効か上限を超えているため、現在のマスクを保持しました。",
+    "zh-Hans": "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"
+  },
   "AI 降噪": {
     "de": "KI-Entrauschen",
     "en": "AI denoise",
@@ -502,6 +534,14 @@
     "fr": "Affichage HDR indisponible. Affichage en SDR.",
     "ja": "HDR 表示を利用できないため、SDR で表示しています。",
     "zh-Hans": "HDR 显示不可用，当前显示 SDR。"
+  },
+  "HDR 模式下无法编辑蒙版，已保留原有蒙版。": {
+    "de": "Masken können im HDR-Modus nicht bearbeitet werden; die bisherigen Masken wurden beibehalten.",
+    "en": "Masks cannot be edited in HDR mode; the current masks were kept.",
+    "es": "Las máscaras no se pueden editar en modo HDR; se conservaron las máscaras actuales.",
+    "fr": "Les masques ne peuvent pas être modifiés en mode HDR ; les masques actuels ont été conservés.",
+    "ja": "HDR モードではマスクを編集できないため、現在のマスクを保持しました。",
+    "zh-Hans": "HDR 模式下无法编辑蒙版，已保留原有蒙版。"
   },
   "HDR 模式暂不支持 16-bit TIFF 导出。": {
     "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
@@ -1183,6 +1223,14 @@
     "ja": "ダウンロードに失敗しました（HTTP {0}）。後で再試行してください。",
     "zh-Hans": "下载失败（HTTP {0}），请稍后重试。"
   },
+  "下载并选择": {
+    "de": "Laden und auswählen",
+    "en": "Download and Select",
+    "es": "Descargar y seleccionar",
+    "fr": "Télécharger et sélectionner",
+    "ja": "ダウンロードして選択",
+    "zh-Hans": "下载并选择"
+  },
   "下载或安装模型失败，请重试。": {
     "de": "Download oder Installation der Modelle fehlgeschlagen. Bitte erneut versuchen.",
     "en": "Failed to download or install the models. Please retry.",
@@ -1198,6 +1246,22 @@
     "fr": "Télécharger les modèles",
     "ja": "モデルをダウンロード",
     "zh-Hans": "下载模型"
+  },
+  "下载没有完成。请检查网络后再试。": {
+    "de": "Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+    "en": "The download didn’t finish. Check your connection and try again.",
+    "es": "La descarga no se completó. Comprueba la conexión e inténtalo de nuevo.",
+    "fr": "Le téléchargement n’a pas abouti. Vérifiez votre connexion et réessayez.",
+    "ja": "ダウンロードが完了しませんでした。接続を確認して、もう一度お試しください。",
+    "zh-Hans": "下载没有完成。请检查网络后再试。"
+  },
+  "下载的文件不完整，已删除。请重新下载。": {
+    "de": "Die geladene Datei war unvollständig und wurde gelöscht. Laden Sie sie erneut.",
+    "en": "The downloaded file was incomplete and has been removed. Download it again.",
+    "es": "El archivo descargado estaba incompleto y se ha eliminado. Descárgalo de nuevo.",
+    "fr": "Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau.",
+    "ja": "ダウンロードしたファイルが不完全だったため、削除しました。もう一度ダウンロードしてください。",
+    "zh-Hans": "下载的文件不完整，已删除。请重新下载。"
   },
   "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。": {
     "de": "Die Größe der heruntergeladenen Modelldatei stimmt nicht überein. Temporäre Dateien wurden entfernt; bitte erneut versuchen.",
@@ -1222,6 +1286,14 @@
     "fr": "Le téléchargement a expiré. Vérifiez votre connexion et réessayez.",
     "ja": "ダウンロードがタイムアウトしました。接続を確認して再試行してください。",
     "zh-Hans": "下载超时，请检查网络后重试。"
+  },
+  "不再提醒": {
+    "de": "Nicht mehr anzeigen",
+    "en": "Don’t Show Again",
+    "es": "No volver a mostrar",
+    "fr": "Ne plus afficher",
+    "ja": "今後表示しない",
+    "zh-Hans": "不再提醒"
   },
   "不可读外观": {
     "de": "Nicht lesbare Looks",
@@ -1382,6 +1454,22 @@
     "fr": "Pour compter les appareils actifs, l’application enregistre sur cet appareil un identifiant d’installation généré aléatoirement. Il ne contient aucune information personnelle et est supprimé lorsque vous désactivez l’analyse.",
     "ja": "アクティブな端末数を数えるため、アプリはランダムに生成したインストール ID をこの端末に保存します。個人情報は含まれず、分析を無効にすると削除されます。",
     "zh-Hans": "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。"
+  },
+  "主体": {
+    "de": "Motiv",
+    "en": "Subject",
+    "es": "Sujeto",
+    "fr": "Sujet",
+    "ja": "被写体",
+    "zh-Hans": "主体"
+  },
+  "主体轮廓太复杂，蒙版超出大小上限。": {
+    "de": "Der Umriss des Motivs ist zu komplex, die Maske überschreitet die maximale Größe.",
+    "en": "The subject outline is too complex and the mask exceeds the size limit.",
+    "es": "El contorno del sujeto es demasiado complejo y la máscara supera el tamaño máximo.",
+    "fr": "Le contour du sujet est trop complexe et le masque dépasse la taille maximale.",
+    "ja": "被写体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。",
+    "zh-Hans": "主体轮廓太复杂，蒙版超出大小上限。"
   },
   "乡村秋日 · 古典油画": {
     "de": "Ländlicher Herbst · klassisches Ölgemälde",
@@ -1807,6 +1895,14 @@
     "ja": "RawLab のニュートラル現像をベースにします。カメラの標準スタイルの再現ではありません。",
     "zh-Hans": "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。"
   },
+  "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。": {
+    "de": "Für „{0}“ muss einmalig ein Modell geladen werden (ca. {1} MB).",
+    "en": "“{0}” needs a one-time model download of about {1} MB.",
+    "es": "«{0}» requiere descargar un modelo una sola vez (unos {1} MB).",
+    "fr": "« {0} » nécessite le téléchargement unique d’un modèle d’environ {1} Mo.",
+    "ja": "「{0}」を使うには、検出モデルのダウンロードが必要です（約 {1} MB、初回のみ）。",
+    "zh-Hans": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。"
+  },
   "使用当前调整批量导出…": {
     "de": "Mit aktuellen Anpassungen stapelweise exportieren…",
     "en": "Batch Export with Current Adjustments…",
@@ -2031,6 +2127,22 @@
     "ja": "修復モード",
     "zh-Hans": "修复模式"
   },
+  "修改 1 个蒙版": {
+    "de": "1 Maske geändert",
+    "en": "1 mask changed",
+    "es": "1 máscara modificada",
+    "fr": "1 masque modifié",
+    "ja": "マスク 1 件を変更",
+    "zh-Hans": "修改 1 个蒙版"
+  },
+  "修改 {0} 个蒙版": {
+    "de": "{0} Masken geändert",
+    "en": "{0} masks changed",
+    "es": "{0} máscaras modificadas",
+    "fr": "{0} masques modifiés",
+    "ja": "マスク {0} 件を変更",
+    "zh-Hans": "修改 {0} 个蒙版"
+  },
   "候选效果": {
     "de": "Kandidatenergebnisse",
     "en": "Candidate results",
@@ -2078,6 +2190,22 @@
     "fr": "Désactivé",
     "ja": "オフ",
     "zh-Hans": "停用"
+  },
+  "停用此图层的调整": {
+    "de": "Anpassungen dieser Ebene deaktivieren",
+    "en": "Turn off this layer's adjustments",
+    "es": "Desactivar los ajustes de esta capa",
+    "fr": "Désactiver les réglages de ce calque",
+    "ja": "このレイヤーの調整を無効にする",
+    "zh-Hans": "停用此图层的调整"
+  },
+  "停用此组件": {
+    "de": "Diese Komponente deaktivieren",
+    "en": "Turn off this component",
+    "es": "Desactivar este componente",
+    "fr": "Désactiver ce composant",
+    "ja": "このコンポーネントを無効にする",
+    "zh-Hans": "停用此组件"
   },
   "允许云端预览": {
     "de": "Cloud-Vorschau erlauben",
@@ -2574,6 +2702,22 @@
     "fr": "Supprimer",
     "ja": "削除",
     "zh-Hans": "删除"
+  },
+  "删除 1 个蒙版": {
+    "de": "1 Maske entfernt",
+    "en": "1 mask removed",
+    "es": "1 máscara eliminada",
+    "fr": "1 masque supprimé",
+    "ja": "マスク 1 件を削除",
+    "zh-Hans": "删除 1 个蒙版"
+  },
+  "删除 {0} 个蒙版": {
+    "de": "{0} Masken entfernt",
+    "en": "{0} masks removed",
+    "es": "{0} máscaras eliminadas",
+    "fr": "{0} masques supprimés",
+    "ja": "マスク {0} 件を削除",
+    "zh-Hans": "删除 {0} 个蒙版"
   },
   "删除后将释放约 {0} MB 磁盘空间，需要时可重新下载。": {
     "de": "Dadurch werden ca. {0} MB Speicherplatz frei. Du kannst sie jederzeit erneut laden.",
@@ -3151,6 +3295,14 @@
     "ja": "まず目視で比較できます。差分を計算する前に以下の条件を確認してください。結果はこのプレビューと参照画像の近さだけを示し、作者のルックを保証するものではありません。",
     "zh-Hans": "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"
   },
+  "可用内存不够。请关掉一些应用后再试。": {
+    "de": "Es ist nicht genügend Arbeitsspeicher frei. Schließen Sie einige Apps und versuchen Sie es erneut.",
+    "en": "There isn’t enough free memory. Close some apps and try again.",
+    "es": "No hay suficiente memoria libre. Cierra algunas aplicaciones e inténtalo de nuevo.",
+    "fr": "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.",
+    "ja": "空きメモリが不足しています。ほかのアプリをいくつか終了してから、もう一度お試しください。",
+    "zh-Hans": "可用内存不够。请关掉一些应用后再试。"
+  },
   "可用功能取决于相机当前的连接方式和拍摄模式。": {
     "de": "Verfügbare Funktionen hängen von der Verbindungsmethode und dem Aufnahmemodus der Kamera ab.",
     "en": "Available features depend on the camera’s current connection method and shooting mode.",
@@ -3231,6 +3383,30 @@
     "ja": "{0}を左へスクロール",
     "zh-Hans": "向左滚动{0}"
   },
+  "启用": {
+    "de": "Aktivieren",
+    "en": "Enable",
+    "es": "Activar",
+    "fr": "Activer",
+    "ja": "有効",
+    "zh-Hans": "启用"
+  },
+  "启用此图层的调整": {
+    "de": "Anpassungen dieser Ebene aktivieren",
+    "en": "Turn on this layer's adjustments",
+    "es": "Activar los ajustes de esta capa",
+    "fr": "Activer les réglages de ce calque",
+    "ja": "このレイヤーの調整を有効にする",
+    "zh-Hans": "启用此图层的调整"
+  },
+  "启用此组件": {
+    "de": "Diese Komponente aktivieren",
+    "en": "Turn on this component",
+    "es": "Activar este componente",
+    "fr": "Activer ce composant",
+    "ja": "このコンポーネントを有効にする",
+    "zh-Hans": "启用此组件"
+  },
   "启用黑白": {
     "de": "Schwarzweiß aktivieren",
     "en": "Enable B&W",
@@ -3295,6 +3471,14 @@
     "ja": "固定半径",
     "zh-Hans": "固定半径"
   },
+  "图像蒙版": {
+    "de": "Bildmaske",
+    "en": "Image Mask",
+    "es": "Máscara de imagen",
+    "fr": "Masque image",
+    "ja": "画像マスク",
+    "zh-Hans": "图像蒙版"
+  },
   "圆度": {
     "de": "Rundheit",
     "en": "Roundness",
@@ -3318,6 +3502,14 @@
     "fr": "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas",
     "ja": "写真の色を選び、上下にドラッグ",
     "zh-Hans": "在照片上取色并上下拖动"
+  },
+  "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。": {
+    "de": "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.",
+    "en": "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.",
+    "es": "Pinta sobre la foto para cambiar la selección: Pintar añade y Borrar quita.",
+    "fr": "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.",
+    "ja": "写真の上をなぞって選択範囲を修正します。描画で追加、消去で削除します。",
+    "zh-Hans": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
   },
   "在目录树中定位": {
     "de": "Im Ordnerbaum anzeigen",
@@ -3718,6 +3910,14 @@
     "fr": "Stockage et cache",
     "ja": "ストレージとキャッシュ",
     "zh-Hans": "存储与缓存"
+  },
+  "存储空间不够，需要约 {0} MB 可用空间。": {
+    "de": "Nicht genügend Speicherplatz. Es müssen etwa {0} MB frei sein.",
+    "en": "Not enough storage. About {0} MB must be free.",
+    "es": "No hay suficiente espacio. Debe haber unos {0} MB libres.",
+    "fr": "Espace de stockage insuffisant. Environ {0} Mo doivent être libres.",
+    "ja": "空き容量が不足しています。約 {0} MB の空きが必要です。",
+    "zh-Hans": "存储空间不够，需要约 {0} MB 可用空间。"
   },
   "安装支持与恢复说明": {
     "de": "Installationshilfe und Wiederherstellungsanleitung",
@@ -4295,6 +4495,14 @@
     "ja": "次の {0} 個の調整を上書きします。その他の調整は対象の値を保持します。",
     "zh-Hans": "将覆盖以下 {0} 项调整；其他调整保留目标原值。"
   },
+  "将释放约 {0}。下次选择主体时需要重新下载。": {
+    "de": "Dadurch werden etwa {0} frei. Zum Auswählen eines Motivs müssen die Modelle erneut geladen werden.",
+    "en": "This frees about {0}. You’ll need to download the models again to select a subject.",
+    "es": "Se liberarán unos {0}. Tendrás que volver a descargar los modelos para seleccionar un sujeto.",
+    "fr": "Environ {0} seront libérés. Il faudra télécharger à nouveau les modèles pour sélectionner un sujet.",
+    "ja": "約 {0} の空き容量が増えます。次に被写体を選択するときは、モデルをもう一度ダウンロードする必要があります。",
+    "zh-Hans": "将释放约 {0}。下次选择主体时需要重新下载。"
+  },
   "尚无已修改的调整。": {
     "de": "Noch keine geänderten Anpassungen.",
     "en": "No modified adjustments yet.",
@@ -4534,6 +4742,14 @@
     "fr": "L’analyse d’utilisation est autorisée. Vous pouvez la désactiver à tout moment.",
     "ja": "利用状況の分析は許可されています。いつでも無効にできます。",
     "zh-Hans": "已允许使用统计；可随时关闭。"
+  },
+  "已关闭": {
+    "de": "Aus",
+    "en": "Off",
+    "es": "Desactivado",
+    "fr": "Désactivé",
+    "ja": "オフ",
+    "zh-Hans": "已关闭"
   },
   "已具备安装条件": {
     "de": "Installationsbereit",
@@ -5303,6 +5519,14 @@
     "ja": "現在の編集",
     "zh-Hans": "当前编辑"
   },
+  "当前网络可能按流量计费。": {
+    "de": "In diesem Netzwerk können Kosten für die Datennutzung anfallen.",
+    "en": "This network may charge for data.",
+    "es": "Es posible que esta red cobre por los datos.",
+    "fr": "Ce réseau peut facturer les données utilisées.",
+    "ja": "このネットワークではデータ通信料がかかる場合があります。",
+    "zh-Hans": "当前网络可能按流量计费。"
+  },
   "当前通道 {0}，修改仅作用于该颜色。": {
     "de": "Aktueller Kanal: {0}. Änderungen gelten nur für diese Farbe.",
     "en": "Current channel: {0}. Changes apply only to this color.",
@@ -5583,6 +5807,14 @@
     "ja": "手動",
     "zh-Hans": "手动"
   },
+  "手动修改选区": {
+    "de": "Auswahl von Hand ändern",
+    "en": "Edit Selection by Hand",
+    "es": "Editar la selección a mano",
+    "fr": "Modifier la sélection à la main",
+    "ja": "選択範囲を手動で修正",
+    "zh-Hans": "手动修改选区"
+  },
   "手动指定等效焦距": {
     "de": "35-mm-Brennweite überschreiben",
     "en": "Override 35mm Focal Length",
@@ -5598,6 +5830,14 @@
     "fr": "Source manuelle",
     "ja": "手動ソース",
     "zh-Hans": "手动源"
+  },
+  "手动笔画已达上限。请先删除不需要的画笔组件。": {
+    "de": "Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten.",
+    "en": "No more brush strokes fit. Delete brush components you don't need first.",
+    "es": "No caben más pinceladas. Elimina primero los componentes de pincel que no necesites.",
+    "fr": "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.",
+    "ja": "ブラシの上限に達しました。先に不要なブラシコンポーネントを削除してください。",
+    "zh-Hans": "手动笔画已达上限。请先删除不需要的画笔组件。"
   },
   "手动连接 Wi-Fi": {
     "de": "Manuell mit Wi-Fi verbinden",
@@ -5774,6 +6014,14 @@
     "fr": "Le profil de caméra HDR est introuvable. Importez-le à nouveau.",
     "ja": "HDR カメラプロファイルが見つかりません。再度読み込んでください。",
     "zh-Hans": "找不到 HDR 相机配置，请重新导入。"
+  },
+  "找不到对应的图像蒙版，已保留当前照片中的蒙版。": {
+    "de": "Die angegebene Bildmaske wurde nicht gefunden; die aktuellen Masken des Fotos wurden beibehalten.",
+    "en": "The referenced image mask could not be found, so the photo’s current masks were kept.",
+    "es": "No se encontró la máscara de imagen indicada, por lo que se conservaron las máscaras actuales de la foto.",
+    "fr": "Le masque d’image indiqué est introuvable ; les masques actuels de la photo ont été conservés.",
+    "ja": "指定された画像マスクが見つからないため、現在の写真のマスクを保持しました。",
+    "zh-Hans": "找不到对应的图像蒙版，已保留当前照片中的蒙版。"
   },
   "找不到已导入的相机输入配置文件，请重新导入。": {
     "de": "Das importierte Kamera-Eingabeprofil wurde nicht gefunden. Bitte erneut importieren.",
@@ -6231,6 +6479,22 @@
     "ja": "拡大中 · タップで全体表示",
     "zh-Hans": "放大 · 点按还原"
   },
+  "放大后想移动照片：按住空格键或鼠标中键拖动。": {
+    "de": "Vergrößertes Foto verschieben: Ziehen Sie mit gedrückter Leertaste oder mittlerer Maustaste.",
+    "en": "To move the photo while zoomed in, hold the space bar or the middle mouse button and drag.",
+    "es": "Para mover la foto ampliada, mantén pulsada la barra espaciadora o el botón central del ratón y arrastra.",
+    "fr": "Pour déplacer la photo agrandie, maintenez la barre d’espace ou le bouton central de la souris et faites glisser.",
+    "ja": "拡大した写真を動かすには、スペースキーかマウスの中ボタンを押しながらドラッグします。",
+    "zh-Hans": "放大后想移动照片：按住空格键或鼠标中键拖动。"
+  },
+  "放大后想移动照片：用两根手指拖动。": {
+    "de": "Vergrößertes Foto verschieben: Ziehen Sie mit zwei Fingern.",
+    "en": "To move the photo while zoomed in, drag with two fingers.",
+    "es": "Para mover la foto ampliada, arrastra con dos dedos.",
+    "fr": "Pour déplacer la photo agrandie, faites glisser avec deux doigts.",
+    "ja": "拡大した写真を動かすには、2本の指でドラッグします。",
+    "zh-Hans": "放大后想移动照片：用两根手指拖动。"
+  },
   "放大预览": {
     "de": "Vergrößerte Vorschau",
     "en": "Zoom preview",
@@ -6374,6 +6638,22 @@
     "fr": "{0} nouveaux fichiers enregistrés, {1} déjà sur l’appareil",
     "ja": "新規保存 {0} 個、保存済み {1} 個",
     "zh-Hans": "新保存 {0} 个文件，{1} 个已在本机"
+  },
+  "新增 1 个蒙版": {
+    "de": "1 Maske hinzugefügt",
+    "en": "1 mask added",
+    "es": "1 máscara añadida",
+    "fr": "1 masque ajouté",
+    "ja": "マスク 1 件を追加",
+    "zh-Hans": "新增 1 个蒙版"
+  },
+  "新增 {0} 个蒙版": {
+    "de": "{0} Masken hinzugefügt",
+    "en": "{0} masks added",
+    "es": "{0} máscaras añadidas",
+    "fr": "{0} masques ajoutés",
+    "ja": "マスク {0} 件を追加",
+    "zh-Hans": "新增 {0} 个蒙版"
   },
   "新建蒙版": {
     "de": "Neue Maske",
@@ -6638,6 +6918,14 @@
     "fr": "Impossible d’enregistrer l’historique d’importation ou les fichiers originaux. Vérifiez l’espace disponible et réessayez.",
     "ja": "読み込み記録または元のファイルを保存できません。空き容量を確認して、もう一度お試しください。",
     "zh-Hans": "无法保存导入记录或原件。请检查可用空间后重试。"
+  },
+  "无法保存识别模型。请检查存储空间后再试。": {
+    "de": "Das Modell konnte nicht gespeichert werden. Prüfen Sie den Speicherplatz und versuchen Sie es erneut.",
+    "en": "The model couldn’t be saved. Check your storage and try again.",
+    "es": "No se pudo guardar el modelo. Comprueba el espacio de almacenamiento e inténtalo de nuevo.",
+    "fr": "Impossible d’enregistrer le modèle. Vérifiez l’espace de stockage et réessayez.",
+    "ja": "検出モデルを保存できませんでした。空き容量を確認して、もう一度お試しください。",
+    "zh-Hans": "无法保存识别模型。请检查存储空间后再试。"
   },
   "无法保存语言设置。": {
     "de": "Die Spracheinstellung konnte nicht gespeichert werden.",
@@ -7095,14 +7383,6 @@
     "ja": "現像強度",
     "zh-Hans": "显影强度"
   },
-  "显示/隐藏": {
-    "de": "Ein- / Ausblenden",
-    "en": "Show / Hide",
-    "es": "Mostrar / Ocultar",
-    "fr": "Afficher / Masquer",
-    "ja": "表示/非表示",
-    "zh-Hans": "显示/隐藏"
-  },
   "显示图像": {
     "de": "Anzeigebild",
     "en": "Display image",
@@ -7142,6 +7422,14 @@
     "fr": "Afficher ou masquer l’arborescence des fichiers",
     "ja": "ファイルツリーの表示/非表示",
     "zh-Hans": "显示或收起文件树"
+  },
+  "显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)": {
+    "de": "Maskenbereich in Magenta ein- oder ausblenden, ohne die Anpassungen zu ändern (O)",
+    "en": "Show or hide the magenta mask area without changing the adjustments (O)",
+    "es": "Mostrar u ocultar la zona de la máscara en magenta sin cambiar los ajustes (O)",
+    "fr": "Afficher ou masquer la zone du masque en magenta sans modifier les réglages (O)",
+    "ja": "調整に影響せずにマゼンタのマスク範囲を表示/非表示 (O)",
+    "zh-Hans": "显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)"
   },
   "显示裁切提示": {
     "de": "Clipping-Warnungen anzeigen",
@@ -7238,6 +7526,14 @@
     "fr": "Aucun historique de modification.",
     "ja": "編集履歴はまだありません。",
     "zh-Hans": "暂无编辑历史。"
+  },
+  "暂时下载不到识别模型。请稍后再试，或更新 RawLab。": {
+    "de": "Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab.",
+    "en": "The model isn’t available right now. Try again later or update RawLab.",
+    "es": "El modelo no está disponible en este momento. Inténtalo más tarde o actualiza RawLab.",
+    "fr": "Le modèle n’est pas disponible pour le moment. Réessayez plus tard ou mettez RawLab à jour.",
+    "ja": "現在、検出モデルをダウンロードできません。しばらくしてからもう一度試すか、RawLab を更新してください。",
+    "zh-Hans": "暂时下载不到识别模型。请稍后再试，或更新 RawLab。"
   },
   "暖调日系 · 漫射金光": {
     "de": "Warmer Japan-Look · diffuses goldenes Licht",
@@ -8231,6 +8527,14 @@
     "ja": "アップデートをダウンロード中…",
     "zh-Hans": "正在下载更新…"
   },
+  "正在下载识别模型… {0} / {1} MB": {
+    "de": "Modell wird geladen … {0} / {1} MB",
+    "en": "Downloading model… {0} / {1} MB",
+    "es": "Descargando el modelo… {0} / {1} MB",
+    "fr": "Téléchargement du modèle… {0} / {1} Mo",
+    "ja": "検出モデルをダウンロード中… {0} / {1} MB",
+    "zh-Hans": "正在下载识别模型… {0} / {1} MB"
+  },
   "正在保存": {
     "de": "Wird gespeichert",
     "en": "Saving",
@@ -8287,6 +8591,14 @@
     "ja": "書き出しを準備中…",
     "zh-Hans": "正在准备导出…"
   },
+  "正在准备照片…可以先画框。": {
+    "de": "Foto wird vorbereitet … Sie können schon einen Rahmen ziehen.",
+    "en": "Preparing the photo… You can draw a box now.",
+    "es": "Preparando la foto… Ya puedes dibujar un recuadro.",
+    "fr": "Préparation de la photo… Vous pouvez déjà tracer un cadre.",
+    "ja": "写真を準備中… 先に枠を描けます。",
+    "zh-Hans": "正在准备照片…可以先画框。"
+  },
   "正在匹配原画面…": {
     "de": "Ursprüngliches Bild wird angeglichen…",
     "en": "Matching the original appearance…",
@@ -8318,6 +8630,14 @@
     "fr": "Une mise à jour est en cours. La retouche est temporairement indisponible.",
     "ja": "更新を処理しています。編集は一時的に利用できません。",
     "zh-Hans": "正在处理更新，编辑暂不可用。"
+  },
+  "正在处理边缘…": {
+    "de": "Kanten werden verfeinert …",
+    "en": "Refining edges…",
+    "es": "Perfeccionando los bordes…",
+    "fr": "Affinage des contours…",
+    "ja": "輪郭を調整中…",
+    "zh-Hans": "正在处理边缘…"
   },
   "正在处理颜色噪声": {
     "de": "Farbrauschen wird verarbeitet",
@@ -8471,6 +8791,14 @@
     "ja": "起動状態を確認中…",
     "zh-Hans": "正在检查启动状态…"
   },
+  "正在检查并安装识别模型…": {
+    "de": "Modell wird geprüft und installiert …",
+    "en": "Checking and installing the model…",
+    "es": "Comprobando e instalando el modelo…",
+    "fr": "Vérification et installation du modèle…",
+    "ja": "検出モデルを確認してインストール中…",
+    "zh-Hans": "正在检查并安装识别模型…"
+  },
   "正在检查更新…": {
     "de": "Suche nach Updates…",
     "en": "Checking for updates…",
@@ -8534,6 +8862,22 @@
     "fr": "Enregistrement détaillé actif (désactivation automatique après 30 minutes ou après le prochain redémarrage). Reproduisez le problème puis enregistrez ou envoyez les journaux.",
     "ja": "詳細な診断ログを記録中です（30 分後または次回再起動後に自動でオフになります）。問題を再現した後に保存またはアップロードしてください。",
     "zh-Hans": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。"
+  },
+  "正在识别主体…": {
+    "de": "Motiv wird erkannt …",
+    "en": "Finding subject…",
+    "es": "Detectando el sujeto…",
+    "fr": "Détection du sujet…",
+    "ja": "被写体を検出中…",
+    "zh-Hans": "正在识别主体…"
+  },
+  "正在识别物体…": {
+    "de": "Objekt wird erkannt …",
+    "en": "Finding object…",
+    "es": "Detectando el objeto…",
+    "fr": "Détection de l’objet…",
+    "ja": "物体を検出中…",
+    "zh-Hans": "正在识别物体…"
   },
   "正在读取目录…": {
     "de": "Ordner wird geladen…",
@@ -8655,6 +8999,14 @@
     "ja": "このピクセルからは色を取得できません。",
     "zh-Hans": "此像素不可取样。"
   },
+  "此图层已停用，调整不会生效。": {
+    "de": "Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung.",
+    "en": "This layer is off, so its adjustments have no effect.",
+    "es": "Esta capa está desactivada; sus ajustes no tienen efecto.",
+    "fr": "Ce calque est désactivé ; ses réglages n’ont aucun effet.",
+    "ja": "このレイヤーは無効のため、調整は反映されません。",
+    "zh-Hans": "此图层已停用，调整不会生效。"
+  },
   "此外观已不在外观库中。": {
     "de": "Dieser Look ist nicht mehr in der Look-Bibliothek enthalten.",
     "en": "This look is no longer in the look library.",
@@ -8750,6 +9102,22 @@
     "fr": "Ce dossier ne contient aucune photo.",
     "ja": "このフォルダに写真はありません。",
     "zh-Hans": "此目录没有照片。"
+  },
+  "此设备不支持选择主体。": {
+    "de": "„Motiv auswählen“ wird auf diesem Gerät nicht unterstützt.",
+    "en": "Select Subject is not supported on this device.",
+    "es": "Este dispositivo no admite la selección de sujeto.",
+    "fr": "La sélection du sujet n’est pas prise en charge sur cet appareil.",
+    "ja": "このデバイスでは被写体の選択を利用できません。",
+    "zh-Hans": "此设备不支持选择主体。"
+  },
+  "此设备不支持选择物体。": {
+    "de": "„Objekt auswählen“ wird auf diesem Gerät nicht unterstützt.",
+    "en": "Select Object is not supported on this device.",
+    "es": "Este dispositivo no admite la selección de objetos.",
+    "fr": "La sélection d’objet n’est pas prise en charge sur cet appareil.",
+    "ja": "このデバイスでは物体の選択を利用できません。",
+    "zh-Hans": "此设备不支持选择物体。"
   },
   "此输入不支持镜头校正": {
     "de": "Objektivkorrektur für diese Eingabe nicht unterstützt",
@@ -8886,6 +9254,14 @@
     "fr": "Aucun paramètre de réglage mappable.",
     "ja": "マッピング可能な調整パラメータはありません。",
     "zh-Hans": "没有可映射的调整参数。"
+  },
+  "没有找到明显的主体。": {
+    "de": "Es wurde kein eindeutiges Motiv gefunden.",
+    "en": "No clear subject was found.",
+    "es": "No se encontró un sujeto claro.",
+    "fr": "Aucun sujet net n’a été trouvé.",
+    "ja": "はっきりした被写体が見つかりませんでした。",
+    "zh-Hans": "没有找到明显的主体。"
   },
   "没有找到相机。请保持相机处于等待连接画面。": {
     "de": "Keine Kamera gefunden. Lassen Sie die Kamera im Bildschirm zum Warten auf eine Verbindung.",
@@ -9223,6 +9599,14 @@
     "ja": "写真内のニュートラルグレー部分をクリックしてサンプルします。Esc で終了します。",
     "zh-Hans": "点击照片中的中性灰区域取样，按 Esc 退出。"
   },
+  "点已经够多了。先按「完成」，再用画笔修改。": {
+    "de": "Mehr Punkte sind nicht möglich. Wählen Sie „Fertig“ und bessern Sie den Rest mit dem Pinsel nach.",
+    "en": "That’s the maximum number of points. Choose Done, then fix the rest with the brush.",
+    "es": "Has llegado al máximo de puntos. Pulsa Listo y corrige el resto con el pincel.",
+    "fr": "Vous avez atteint le nombre maximal de points. Choisissez Terminé, puis corrigez le reste au pinceau.",
+    "ja": "点の数が上限に達しました。「完了」を押してから、ブラシで修正してください。",
+    "zh-Hans": "点已经够多了。先按「完成」，再用画笔修改。"
+  },
   "点曲线": {
     "de": "Punktkurve",
     "en": "Point Curve",
@@ -9230,6 +9614,14 @@
     "fr": "Courbe à points",
     "ja": "ポイントカーブ",
     "zh-Hans": "点曲线"
+  },
+  "点没选上的地方会加上，点多选的地方会去掉。": {
+    "de": "Klicken Sie auf fehlende Bereiche, um sie hinzuzufügen, oder auf überflüssige, um sie zu entfernen.",
+    "en": "Click a missed area to add it, or an extra area to remove it.",
+    "es": "Haz clic en una zona que falte para añadirla o en una que sobre para quitarla.",
+    "fr": "Cliquez sur une zone oubliée pour l’ajouter, ou sur une zone en trop pour la retirer.",
+    "ja": "足りない部分をクリックすると追加、余分な部分をクリックすると除外されます。",
+    "zh-Hans": "点没选上的地方会加上，点多选的地方会去掉。"
   },
   "点选添加锚点": {
     "de": "Klicken zum Anker setzen",
@@ -9359,6 +9751,30 @@
     "ja": "有効な焦点距離がないため補正は未適用です",
     "zh-Hans": "照片缺少有效焦距，未应用校正"
   },
+  "照片蒙版已更改，应用时将跳过蒙版部分。": {
+    "de": "Die Masken des Fotos wurden geändert; der Maskenteil wird beim Anwenden übersprungen.",
+    "en": "The photo's masks have changed; the mask part will be skipped when applying.",
+    "es": "Las máscaras de la foto cambiaron; la parte de máscaras se omitirá al aplicar.",
+    "fr": "Les masques de la photo ont changé ; la partie masque sera ignorée lors de l'application.",
+    "ja": "写真のマスクが変更されたため、適用時にマスク部分はスキップされます。",
+    "zh-Hans": "照片蒙版已更改，应用时将跳过蒙版部分。"
+  },
+  "照片设置已变化，请重新选择主体。": {
+    "de": "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Motiv erneut aus.",
+    "en": "The photo settings changed. Select the subject again.",
+    "es": "Los ajustes de la foto han cambiado. Vuelve a seleccionar el sujeto.",
+    "fr": "Les réglages de la photo ont changé. Sélectionnez à nouveau le sujet.",
+    "ja": "写真の設定が変わりました。もう一度被写体を選択してください。",
+    "zh-Hans": "照片设置已变化，请重新选择主体。"
+  },
+  "照片设置已变化，请重新选择物体。": {
+    "de": "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Objekt erneut aus.",
+    "en": "The photo settings changed. Select the object again.",
+    "es": "Los ajustes de la foto han cambiado. Vuelve a seleccionar el objeto.",
+    "fr": "Les réglages de la photo ont changé. Sélectionnez à nouveau l’objet.",
+    "ja": "写真の設定が変わりました。もう一度物体を選択してください。",
+    "zh-Hans": "照片设置已变化，请重新选择物体。"
+  },
   "照片选择已变化，请重新检查。": {
     "de": "Die Fotoauswahl hat sich geändert. Prüfen Sie sie erneut.",
     "en": "The photo selection changed. Review it again.",
@@ -9390,6 +9806,22 @@
     "fr": "Version {0}",
     "ja": "バージョン {0}",
     "zh-Hans": "版本 {0}"
+  },
+  "物体": {
+    "de": "Objekt",
+    "en": "Object",
+    "es": "Objeto",
+    "fr": "Objet",
+    "ja": "物体",
+    "zh-Hans": "物体"
+  },
+  "物体轮廓太复杂，蒙版超出大小上限。": {
+    "de": "Der Umriss des Objekts ist zu komplex, die Maske überschreitet die maximale Größe.",
+    "en": "The object outline is too complex and the mask exceeds the size limit.",
+    "es": "El contorno del objeto es demasiado complejo y la máscara supera el tamaño máximo.",
+    "fr": "Le contour de l’objet est trop complexe et le masque dépasse la taille maximale.",
+    "ja": "物体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。",
+    "zh-Hans": "物体轮廓太复杂，蒙版超出大小上限。"
   },
   "物理柔光镜": {
     "de": "Optische Diffusion",
@@ -11087,6 +11519,30 @@
     "ja": "マスク名",
     "zh-Hans": "蒙版名称"
   },
+  "蒙版在生成建议后已被修改，已保留当前蒙版。": {
+    "de": "Die Masken wurden nach Erstellung dieses Vorschlags bearbeitet. Ihre aktuellen Masken wurden beibehalten.",
+    "en": "Masks were edited after this proposal was created. Your current masks were kept.",
+    "es": "Las máscaras se editaron después de crear esta propuesta. Se conservaron tus máscaras actuales.",
+    "fr": "Les masques ont été modifiés après la création de cette proposition. Vos masques actuels ont été conservés.",
+    "ja": "提案の作成後にマスクが編集されたため、現在のマスクを保持しました。",
+    "zh-Hans": "蒙版在生成建议后已被修改，已保留当前蒙版。"
+  },
+  "蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。": {
+    "de": "Die Masken wurden nach Erstellung dieses Vorschlags bearbeitet. Andere Anpassungen wurden angewendet und Ihre aktuellen Masken beibehalten.",
+    "en": "Masks were edited after this proposal was created. Other adjustments were applied and your current masks were kept.",
+    "es": "Las máscaras se editaron después de crear esta propuesta. Se aplicaron los demás ajustes y se conservaron tus máscaras actuales.",
+    "fr": "Les masques ont été modifiés après la création de cette proposition. Les autres réglages ont été appliqués et vos masques actuels ont été conservés.",
+    "ja": "提案の作成後にマスクが編集されたため、他の調整のみを適用し、現在のマスクを保持しました。",
+    "zh-Hans": "蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。"
+  },
+  "蒙版数据已达上限，请先删除不用的蒙版。": {
+    "de": "Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken.",
+    "en": "Mask data has reached its limit. Delete masks you no longer need first.",
+    "es": "Los datos de las máscaras han alcanzado el límite. Elimina primero las máscaras que no necesites.",
+    "fr": "Les données de masque ont atteint leur limite. Supprimez d’abord les masques inutiles.",
+    "ja": "マスクのデータが上限に達しました。先に不要なマスクを削除してください。",
+    "zh-Hans": "蒙版数据已达上限，请先删除不用的蒙版。"
+  },
   "蓝": {
     "de": "Blau",
     "en": "Blue",
@@ -11807,6 +12263,14 @@
     "ja": "ネガ非対称",
     "zh-Hans": "负片非对称"
   },
+  "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。": {
+    "de": "Ziehen Sie einen Rahmen eng um das ganze Objekt. Oder klicken Sie auf das Objekt.",
+    "en": "Drag a box closely around the whole object. Or click the object.",
+    "es": "Arrastra un recuadro ajustado alrededor de todo el objeto. O haz clic en el objeto.",
+    "fr": "Tracez un cadre au plus près de l’objet entier. Ou cliquez sur l’objet.",
+    "ja": "物体全体をぴったり囲むようにドラッグします。物体をクリックしてもかまいません。",
+    "zh-Hans": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"
+  },
   "赛博朋克 · 极致反差": {
     "de": "Cyberpunk · extremer Kontrast",
     "en": "Cyberpunk · extreme contrast",
@@ -11991,6 +12455,14 @@
     "ja": "境界比率は観察用であり、設定やルックの誤りを示すものではありません。",
     "zh-Hans": "边界比例仅供观察，不能据此判定配置或风格错误。"
   },
+  "边缘羽化": {
+    "de": "Kantenweichheit",
+    "en": "Edge Feather",
+    "es": "Suavizado del borde",
+    "fr": "Adoucissement du bord",
+    "ja": "エッジのぼかし",
+    "zh-Hans": "边缘羽化"
+  },
   "边缘蒙版预览": {
     "de": "Kantenmasken-Vorschau",
     "en": "Edge Mask Preview",
@@ -12063,6 +12535,14 @@
     "ja": "補正後に戻る",
     "zh-Hans": "返回调整后"
   },
+  "还是不对？可以重新画框，或者退回到开头，直接点物体。": {
+    "de": "Stimmt es noch nicht? Ziehen Sie einen neuen Rahmen, oder gehen Sie ganz zurück und klicken Sie auf das Objekt.",
+    "en": "Still not right? Draw a new box, or step back to the start and click the object.",
+    "es": "¿Sigue sin quedar bien? Dibuja otro recuadro, o vuelve al principio y haz clic en el objeto.",
+    "fr": "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et cliquez sur l’objet.",
+    "ja": "うまくいかないときは、枠を描き直すか、最初まで戻って物体をクリックしてください。",
+    "zh-Hans": "还是不对？可以重新画框，或者退回到开头，直接点物体。"
+  },
   "还没有导入记录": {
     "de": "Noch kein Importverlauf",
     "en": "No import history yet",
@@ -12078,6 +12558,30 @@
     "fr": "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.",
     "ja": "変更はまだ適用されていません。適用して終了、変更を破棄、または編集を続けます。",
     "zh-Hans": "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。"
+  },
+  "这次的边缘没有修细，可以用画笔修整。": {
+    "de": "Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern.",
+    "en": "The edges weren’t refined this time. You can touch them up with the brush.",
+    "es": "Esta vez no se han perfeccionado los bordes. Puedes retocarlos con el pincel.",
+    "fr": "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.",
+    "ja": "今回は輪郭を細かく調整できませんでした。ブラシで修正できます。",
+    "zh-Hans": "这次的边缘没有修细，可以用画笔修整。"
+  },
+  "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。": {
+    "de": "Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske.",
+    "en": "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.",
+    "es": "Aquí solo se borra lo pintado con este pincel. Para borrar la selección automática, elige primero la máscara de imagen.",
+    "fr": "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.",
+    "ja": "ここではこのブラシで塗った範囲だけを消去します。自動選択を消去するには、先に画像マスクを選択してください。",
+    "zh-Hans": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"
+  },
+  "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。": {
+    "de": "Hier ist kein klares Objekt zu erkennen. Klicken Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum.",
+    "en": "No clear object here. Try another spot, or drag a box around it.",
+    "es": "Aquí no se distingue ningún objeto. Prueba en otro punto o arrastra un recuadro a su alrededor.",
+    "fr": "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.",
+    "ja": "ここにははっきりした物体が見つかりません。別の場所をクリックするか、枠で囲んでください。",
+    "zh-Hans": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
   },
   "进入纯预览": {
     "de": "Reine Vorschau öffnen",
@@ -12143,6 +12647,14 @@
     "ja": "反復回数",
     "zh-Hans": "迭代次数"
   },
+  "退一步": {
+    "de": "Schritt zurück",
+    "en": "Step Back",
+    "es": "Paso atrás",
+    "fr": "Revenir d’un pas",
+    "ja": "一つ戻る",
+    "zh-Hans": "退一步"
+  },
   "退出参考视图": {
     "de": "Referenzansicht beenden",
     "en": "Exit Reference View",
@@ -12190,6 +12702,30 @@
     "fr": "Choisissez une photo pour comparer les options, ou ouvrez les réglages avancés pour les configurer manuellement.",
     "ja": "写真を選ぶと案を比較できます。詳細な設定を開いて手動で設定することもできます。",
     "zh-Hans": "选择一张照片即可比较方案；也可以展开高级设置手动配置。"
+  },
+  "选择主体": {
+    "de": "Motiv auswählen",
+    "en": "Select Subject",
+    "es": "Seleccionar sujeto",
+    "fr": "Sélectionner le sujet",
+    "ja": "被写体を選択",
+    "zh-Hans": "选择主体"
+  },
+  "选择主体失败，请重试。": {
+    "de": "Das Motiv konnte nicht ausgewählt werden. Versuchen Sie es erneut.",
+    "en": "Could not select the subject. Try again.",
+    "es": "No se pudo seleccionar el sujeto. Inténtalo de nuevo.",
+    "fr": "Impossible de sélectionner le sujet. Réessayez.",
+    "ja": "被写体を選択できませんでした。もう一度お試しください。",
+    "zh-Hans": "选择主体失败，请重试。"
+  },
+  "选择主体的识别模型": {
+    "de": "Modelle für „Motiv auswählen“",
+    "en": "Select Subject Models",
+    "es": "Modelos para «Seleccionar sujeto»",
+    "fr": "Modèles pour « Sélectionner le sujet »",
+    "ja": "「被写体を選択」のモデル",
+    "zh-Hans": "选择主体的识别模型"
   },
   "选择参考图": {
     "de": "Referenzbild auswählen",
@@ -12278,6 +12814,30 @@
     "fr": "Choisissez une photo et une option pour afficher un aperçu",
     "ja": "写真と案を選ぶとプレビューが表示されます",
     "zh-Hans": "选择照片和方案后显示预览"
+  },
+  "选择物体": {
+    "de": "Objekt auswählen",
+    "en": "Select Object",
+    "es": "Seleccionar objeto",
+    "fr": "Sélectionner l’objet",
+    "ja": "物体を選択",
+    "zh-Hans": "选择物体"
+  },
+  "选择物体失败，请重试。": {
+    "de": "Das Objekt konnte nicht ausgewählt werden. Versuchen Sie es erneut.",
+    "en": "Could not select the object. Try again.",
+    "es": "No se pudo seleccionar el objeto. Inténtalo de nuevo.",
+    "fr": "Impossible de sélectionner l’objet. Réessayez.",
+    "ja": "物体を選択できませんでした。もう一度お試しください。",
+    "zh-Hans": "选择物体失败，请重试。"
+  },
+  "选择物体的识别模型": {
+    "de": "Modell für „Objekt auswählen“",
+    "en": "Select Object Model",
+    "es": "Modelo para «Seleccionar objeto»",
+    "fr": "Modèle pour « Sélectionner l’objet »",
+    "ja": "「物体を選択」のモデル",
+    "zh-Hans": "选择物体的识别模型"
   },
   "选择相机": {
     "de": "Kamera auswählen",

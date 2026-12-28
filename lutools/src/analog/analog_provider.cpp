@@ -1034,6 +1034,8 @@ const AssetStore* loadAssetStore() {
     if (const std::string bundleDir = appleBundleAnalogAssetsDir(); !bundleDir.empty()) {
         candidates.emplace_back(bundleDir);
     }
+#elif defined(__linux__) && !defined(__ANDROID__)
+    for (auto& dir : linuxAnalogAssetsDirs()) candidates.push_back(std::move(dir));
 #endif
 #endif
 

@@ -22,6 +22,8 @@ import com.rawlab.android.R
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.PhotoReadException
+import com.rawlab.android.format.RasterFiles
 import com.rawlab.android.format.RawFiles
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.BundledLooks
@@ -48,6 +50,7 @@ import com.rawlab.android.editor.PendingXmpLook
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.NativeDcpCompiler
 import com.rawlab.android.looks.NativeLookValidator
+import com.rawlab.android.raster.NativeHeif
 import com.rawlab.android.raster.NativeTiff
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.Film
@@ -189,52 +192,29 @@ class PhotoStorage(
         val source = runCatching { knownCameraSource(uri) }.getOrNull() ?: uri
         val localFile = source.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf(File::isFile)
         if (localFile != null) {
-            val header = localFile.inputStream().use { PhotoFiles.readPrefix(it, 16) }
+            val header = localFile.inputStream().use { PhotoFiles.readPrefix(it, 32) }
             val isTiffRaster = PhotoFiles.isTiffHeader(header) &&
                 !RawFiles.hasExtension(localFile.name) &&
                 !PhotoFiles.hasDngVersionTag(localFile)
-            val tiffThumbnail = if (isTiffRaster) NativeTiff.decodeThumbnail(localFile, size) else null
-            tiffThumbnail ?: NativeProcessor.extractEmbeddedThumbnail(localFile, size, orientation)
+            val rasterThumbnail = when {
+                isTiffRaster -> NativeTiff.decodeThumbnail(localFile, size)
+                RasterFiles.isHeifDeclaration(localFile.name) || PhotoFiles.isHeifHeader(header) ->
+                    NativeHeif.decodeThumbnail(localFile, size)
+                else -> null
+            }
+            rasterThumbnail ?: NativeProcessor.extractEmbeddedThumbnail(localFile, size, orientation)
         } else if (isLikelyTiffRasterSource(source)) {
-            directory.mkdirs()
-            val temporary = File.createTempFile("thumb-", ".tif", directory)
-            try {
-                val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
-                resolver.openInputStream(source)?.use { input ->
-                    WorkingCopy.copyTo(
-                        destination = temporary,
-                        input = input,
-                        expectedBytes = expectedBytes,
-                        spaceDirectory = directory,
-                        maxBytes = SystemPhotoStore.MAX_BYTES,
-                    )
-                    if (PhotoFiles.hasDngVersionTag(temporary)) {
-                        NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
-                    } else {
-                        NativeTiff.decodeThumbnail(temporary, size)
-                    }
+            withTemporaryCopy(source, ".tif") { temporary ->
+                if (PhotoFiles.hasDngVersionTag(temporary)) {
+                    NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
+                } else {
+                    NativeTiff.decodeThumbnail(temporary, size)
                 }
-            } finally {
-                temporary.delete()
             }
         } else if (isLikelyX3fSource(source)) {
-            directory.mkdirs()
-            val temporary = File.createTempFile("thumb-", ".x3f", directory)
-            try {
-                val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
-                resolver.openInputStream(source)?.use { input ->
-                    WorkingCopy.copyTo(
-                        destination = temporary,
-                        input = input,
-                        expectedBytes = expectedBytes,
-                        spaceDirectory = directory,
-                        maxBytes = SystemPhotoStore.MAX_BYTES,
-                    )
-                    NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
-                }
-            } finally {
-                temporary.delete()
-            }
+            withTemporaryCopy(source, ".x3f") { NativeProcessor.extractEmbeddedThumbnail(it, size, orientation) }
+        } else if (isLikelyHeifSource(source)) {
+            withTemporaryCopy(source, ".heic") { NativeHeif.decodeThumbnail(it, size) }
         } else {
             null
         }
@@ -242,12 +222,37 @@ class PhotoStorage(
         null
     }
 
-    private fun isLikelyTiffRasterSource(source: Uri): Boolean {
-        val name = runCatching {
-            resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
+    private fun <T> withTemporaryCopy(source: Uri, suffix: String, block: (File) -> T?): T? {
+        directory.mkdirs()
+        val temporary = File.createTempFile("thumb-", suffix, directory)
+        try {
+            val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
+            return resolver.openInputStream(source)?.use { input ->
+                WorkingCopy.copyTo(
+                    destination = temporary,
+                    input = input,
+                    expectedBytes = expectedBytes,
+                    spaceDirectory = directory,
+                    maxBytes = SystemPhotoStore.MAX_BYTES,
+                )
+                block(temporary)
             }
-        }.getOrNull() ?: source.lastPathSegment?.substringAfterLast('/')
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun sourceName(source: Uri): String? = runCatching {
+        resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull() ?: source.lastPathSegment?.substringAfterLast('/')
+
+    private fun isLikelyHeifSource(source: Uri): Boolean =
+        RasterFiles.isHeifDeclaration(sourceName(source).orEmpty(), runCatching { resolver.getType(source) }.getOrNull())
+
+    private fun isLikelyTiffRasterSource(source: Uri): Boolean {
+        val name = sourceName(source)
         if (name != null && RawFiles.hasExtension(name)) return false
         val mime = runCatching { resolver.getType(source) }.getOrNull()
         if (mime != null && RawFiles.hasMime(mime)) return false
@@ -256,11 +261,7 @@ class PhotoStorage(
     }
 
     private fun isLikelyX3fSource(source: Uri): Boolean {
-        val name = runCatching {
-            resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-        }.getOrNull() ?: source.lastPathSegment?.substringAfterLast('/')
+        val name = sourceName(source)
         if (name != null && name.substringAfterLast('.', "").equals("x3f", ignoreCase = true)) return true
         val mime = runCatching { resolver.getType(source) }.getOrNull()
         if (mime != null && mime.contains("x3f", ignoreCase = true)) return true
@@ -300,15 +301,15 @@ class PhotoStorage(
                 descriptor.declaredLength.takeIf { it >= 0L }
             }
         }.getOrNull() ?: -1L
-        val input = resolver.openInputStream(uri) ?: throw IOException(AppStrings.text(R.string.message_unable_to_read_file))
+        val input = resolver.openInputStream(uri) ?: throw PhotoReadException(AppStrings.text(R.string.message_unable_to_read_file))
         val temporary = File(context.cacheDir, "system-photo-imports")
         val file = try { input.use {
             SystemPhotoStore.retain(systemPhotos, it, name, mime, temporaryDirectory = temporary, expectedBytes = expectedSize)
         } }
-        catch (_: UnsupportedSystemPhoto) { throw IOException(AppStrings.text(R.string.system_open_unsupported_photo)) }
-        catch (_: ChangedSystemPhoto) { throw IOException(AppStrings.text(R.string.collection_source_changed)) }
-        catch (_: SystemPhotoTooLarge) { throw IOException(AppStrings.text(R.string.system_open_photo_too_large)) }
-        catch (_: SystemPhotoStorageFull) { throw IOException(AppStrings.text(R.string.system_open_storage_full)) }
+        catch (_: UnsupportedSystemPhoto) { throw PhotoReadException(AppStrings.text(R.string.system_open_unsupported_photo)) }
+        catch (_: ChangedSystemPhoto) { throw PhotoReadException(AppStrings.text(R.string.collection_source_changed)) }
+        catch (_: SystemPhotoTooLarge) { throw PhotoReadException(AppStrings.text(R.string.system_open_photo_too_large)) }
+        catch (_: SystemPhotoStorageFull) { throw PhotoReadException(AppStrings.text(R.string.system_open_storage_full)) }
         return Uri.fromFile(file)
     }
 
@@ -342,7 +343,7 @@ class PhotoStorage(
             it.parentFile?.canonicalFile == systemPhotos.canonicalFile
         }
         try { retained?.let(SystemPhotoStore::validate) }
-        catch (_: ChangedSystemPhoto) { throw IOException(AppStrings.text(R.string.collection_source_changed)) }
+        catch (_: ChangedSystemPhoto) { throw PhotoReadException(AppStrings.text(R.string.collection_source_changed)) }
         val name = retained?.let(SystemPhotoStore::originalName) ?: runCatching { resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null) }.getOrNull()?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: source.lastPathSegment?.substringAfterLast('/') ?: "RAW"
@@ -360,14 +361,14 @@ class PhotoStorage(
             } else {
                 PhotoFiles.sniffNonTiffPrefixKind(prefix)
                     ?: PhotoFiles.kind(candidateName, mime)
-                    ?: throw IOException("Selected item is not a supported photo")
+                    ?: throw PhotoReadException(AppStrings.text(R.string.system_open_unsupported_photo))
             }
             val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
             WorkingCopy.importAndPrepare(directory, replay, candidateName, expectedBytes = expectedBytes) { file ->
                 validate()
                 val inputKind = precheckedKind
                     ?: PhotoFiles.classifyFile(file, candidateName, mime)
-                    ?: throw IOException("Selected item is not a supported photo")
+                    ?: throw PhotoReadException(AppStrings.text(R.string.system_open_unsupported_photo))
                 val hdrSource = when (inputKind) {
                     PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, mime) || HDRSourceInfo.mayContainGainMap(file))
                         NativeHDRBridge.probe(file) else null
@@ -379,7 +380,7 @@ class PhotoStorage(
     }
 
     private fun knownCameraSource(uri: Uri): Uri? = try { mediaLibrary.resolveKnown(uri) }
-        catch (_: MediaPhotoChanged) { throw IOException(AppStrings.text(R.string.collection_source_changed)) }
+        catch (_: MediaPhotoChanged) { throw PhotoReadException(AppStrings.text(R.string.collection_source_changed)) }
 
     fun looks(): List<LookChoice> = films.map { LookChoice(it.id, it.name, managed = false) } + lookLibrary.list().map {
         LookChoice(it.id, it.name, managed = true, available = it.available, appearanceUnverified = it.appearanceUnverified, compatibilityMode = it.compatibilityMode)

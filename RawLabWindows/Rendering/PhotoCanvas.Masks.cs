@@ -18,6 +18,7 @@ public sealed partial class PhotoCanvas
     private readonly DrawingVisual localOverlayVisual = new();
 
     private BitmapSource? maskOverlayBitmap;
+    internal BitmapSource? MaskOverlayBitmapForTests => maskOverlayBitmap;
     private LocalCanvasEditMode localEditMode = LocalCanvasEditMode.None;
     private bool showMaskOverlay;
     private bool maskRangeEyedropperEnabled;
@@ -65,6 +66,7 @@ public sealed partial class PhotoCanvas
     private LocalDragKind localDragKind = LocalDragKind.None;
     private bool localDragMoved;
     private Point localDragStartCanvas;
+    private Point localDragCanvas;
     private (double X, double Y) localDragStartSource;
     private LocalMaskLinearParams? localDragInitialLinear;
     private LocalMaskRadialParams? localDragInitialRadial;
@@ -77,6 +79,7 @@ public sealed partial class PhotoCanvas
     internal event Action<SpotHealSettings, int, bool>? SpotHealChangedFromCanvas;
     internal event Action<int>? SpotSelectionChangedFromCanvas;
     internal event Action? LocalDragCancelled;
+    internal bool LocalDragActive => localDragKind != LocalDragKind.None;
     internal LocalCanvasEditMode LocalEditMode => localEditMode;
     internal event Action<Point>? MaskRangeEyedropperClicked;
     internal event Action? MaskRangeEyedropperCancelled;
@@ -168,6 +171,12 @@ public sealed partial class PhotoCanvas
     private void DrawMaskOverlayVisual()
     {
         using var dc = maskOverlayDrawing.RenderOpen();
+        if (objectSelectActive)
+        {
+            if (objectSelectOverlayBitmap != null)
+                dc.DrawImage(objectSelectOverlayBitmap, new Rect(0, 0, 1, 1));
+            return;
+        }
         if (!showMaskOverlay || maskOverlayBitmap == null || localEditMode == LocalCanvasEditMode.SpotHeal)
             return;
         dc.DrawImage(maskOverlayBitmap, new Rect(0, 0, 1, 1));
@@ -228,6 +237,9 @@ public sealed partial class PhotoCanvas
         if (GeometryEditing || ComparisonEnabled || ImageBounds.IsEmpty)
             return false;
 
+        if (HandleObjectSelectDown(point))
+            return true;
+
         if (maskRangeEyedropperEnabled)
         {
             if (ImageBounds.Contains(point))
@@ -244,7 +256,7 @@ public sealed partial class PhotoCanvas
             return true;
         }
 
-        localDragStartCanvas = point;
+        localDragStartCanvas = localDragCanvas = point;
         if (localEditMode == LocalCanvasEditMode.LocalMasks)
             return BeginLocalMaskDown(point);
 
@@ -311,12 +323,14 @@ public sealed partial class PhotoCanvas
             return true;
         }
 
-        if (comp.Kind == LocalMaskComponentKind.Brush)
+        if (comp.Kind is LocalMaskComponentKind.Brush or LocalMaskComponentKind.Raster)
         {
             if (!ImageBounds.Contains(point)) return false;
             var layer = localMaskStack.Layers[selectedMaskLayerIndex];
-            if ((comp.Brush?.Strokes.Count ?? 0) >= LocalMaskLimits.MaxBrushStrokesPerComponent ||
-                layer.TotalBrushPoints >= LocalMaskLimits.MaxBrushPointsPerLayer)
+            if (comp.Kind == LocalMaskComponentKind.Raster
+                ? LocalMaskBrushTarget.IsFull(localMaskStack, selectedMaskLayerIndex, brushToolErase)
+                : (comp.Brush?.Strokes.Count ?? 0) >= LocalMaskLimits.MaxBrushStrokesPerComponent ||
+                  layer.TotalBrushPoints >= LocalMaskLimits.MaxBrushPointsPerLayer)
                 return false;
 
             localDragKind = LocalDragKind.BrushStroke;
@@ -381,12 +395,16 @@ public sealed partial class PhotoCanvas
     {
         localHoverCanvasPoint = ImageBounds.Contains(point) ? point : null;
 
+        if (HandleObjectSelectMove(point))
+            return true;
+
         if (localDragKind == LocalDragKind.None)
         {
             if (localEditMode != LocalCanvasEditMode.None)
                 DrawLocalOverlay();
             return false;
         }
+        localDragCanvas = point;
         if (!TrackLocalDrag(point))
         {
             DrawLocalOverlay();
@@ -482,6 +500,9 @@ public sealed partial class PhotoCanvas
 
     internal bool HandleLocalUp(Point point)
     {
+        if (HandleObjectSelectUp(point))
+            return true;
+
         if (localDragKind == LocalDragKind.None)
             return false;
 
@@ -547,6 +568,9 @@ public sealed partial class PhotoCanvas
         else if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
+    // 鼠标还没松开就要收尾时，和在当前位置松开一样提交。
+    internal bool FinishLocalDrag() => localDragKind != LocalDragKind.None && HandleLocalUp(localDragCanvas);
+
     // 放弃进行中的拖动。拖动时的预览已经写进设置，由窗口收到通知后还原。
     internal bool CancelLocalDrag()
     {
@@ -571,6 +595,13 @@ public sealed partial class PhotoCanvas
 
     private void CommitBrushStroke()
     {
+        if (ActiveMaskComponent?.Kind == LocalMaskComponentKind.Raster && activeBrushPoints.Count > 0)
+        {
+            if (LocalMaskBrushTarget.Paint(localMaskStack, selectedMaskLayerIndex, NewBrushStroke(activeBrushPoints)) is not { } painted) return;
+            localMaskStack = painted;
+            MaskStackChangedFromCanvas?.Invoke(localMaskStack, true);
+            return;
+        }
         if (ActiveMaskComponent is not { Kind: LocalMaskComponentKind.Brush, Brush: { } brush } comp) return;
         if (activeBrushPoints.Count == 0) return;
 
@@ -580,14 +611,7 @@ public sealed partial class PhotoCanvas
 
         var cap = Math.Min(LocalMaskLimits.MaxBrushPointsPerStroke, remaining);
         var pts = LocalMaskCanvasMath.DecimateMaskStrokePoints(activeBrushPoints, cap);
-        var stroke = new LocalMaskBrushStroke(
-            pts,
-            brushToolRadius,
-            brushToolFeather,
-            brushToolFlow,
-            brushToolDensity,
-            brushToolAutoMask,
-            brushToolErase);
+        var stroke = NewBrushStroke(pts);
         stroke.Validate();
 
         var nextStrokes = brush.Strokes.Concat([stroke]).ToList();
@@ -599,6 +623,9 @@ public sealed partial class PhotoCanvas
         localMaskStack = new LocalMaskStackSettings(layers);
         MaskStackChangedFromCanvas?.Invoke(localMaskStack, true);
     }
+
+    private LocalMaskBrushStroke NewBrushStroke(IEnumerable<LocalMaskPoint> points) => new(
+        points, brushToolRadius, brushToolFeather, brushToolFlow, brushToolDensity, brushToolAutoMask, brushToolErase);
 
     private void CommitNewSpot(Point upPoint)
     {

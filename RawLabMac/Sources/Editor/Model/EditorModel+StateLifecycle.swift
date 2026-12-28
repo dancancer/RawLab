@@ -44,8 +44,9 @@ extension EditorModel {
             if settingsState.recipeSettingsVersion != newValue.recipeSettingsVersion {
                 settingsState.recipeSettingsVersion = newValue.recipeSettingsVersion
             }
+            updateSubjectMaskAlignment()
             if !updatingMetadata && oldValue != newValue {
-                edited()
+                edited(from: oldValue)
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
@@ -85,7 +86,7 @@ extension EditorModel {
                     oldValue.geometrySettings != newValue.geometrySettings {
                     reconcileLocalEditSelections()
                     if maskOverlayEnabled && !scheduler.interacting {
-                        refreshMaskOverlayIfNeeded()
+                        scheduleMaskOverlayAfterPhotoIfNeeded()
                     } else if newValue.localMaskSettings.isEmpty {
                         clearMaskOverlayCache()
                     }
@@ -382,7 +383,22 @@ extension EditorModel {
             let oldValue = statusStateSlice.busy
             guard oldValue != newValue else { return }
             statusStateSlice.busy = newValue
+            updateRenderProgress()
             if oldValue && !newValue { resumeResetToolIfReady() }
+        }
+    }
+    /// “正在显影…”的显示。拖动滑块和涂抹时画面一直在重算，跟着开关只会闪；重算很快就完成时也不用出现。
+    var showsRenderProgress: Bool { statusStateSlice.showsRenderProgress }
+    func updateRenderProgress() {
+        let wanted = busy && !(scheduler.interacting && result != nil)
+        if !wanted || result == nil {
+            renderProgressWork?.cancel()
+            renderProgressWork = nil
+            if statusStateSlice.showsRenderProgress != wanted { statusStateSlice.showsRenderProgress = wanted }
+        } else if !statusStateSlice.showsRenderProgress, renderProgressWork == nil {
+            let work = DispatchWorkItem { [weak self] in self?.statusStateSlice.showsRenderProgress = true }
+            renderProgressWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
         }
     }
     var autoExposing: Bool {
@@ -459,6 +475,8 @@ extension EditorModel {
         set { statusStateSlice.adjustmentPasteNotices = newValue }
     }
     var saveStatus: String { L10n.text(saveStatusKey) }
+    /// 状态栏里是一句提醒，不是“已保存”，所以不带对勾。
+    var saveStatusIsNotice: Bool { !saveStatusKey.isEmpty && saveStatusKey == statusStateSlice.saveStatusNotice }
     var saveError: String? {
         get { statusStateSlice.saveError }
         set { statusStateSlice.saveError = newValue }
@@ -471,7 +489,7 @@ extension EditorModel {
         get { documentState.matchingProcessing }
         set { documentState.matchingProcessing = newValue }
     }
-    var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)? {
+    var completedEditPreview: CompletedEditPreview? {
         get { documentState.completedEditPreview }
         set { documentState.completedEditPreview = newValue }
     }
@@ -569,6 +587,26 @@ extension EditorModel {
         (missingFilm || missingMasterRecipe)
             ? L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
             : nil
+    }
+    /// 正在显影、正在打开另一张或正在跑 AI 降噪：新画面还在路上，不能说成没更新。
+    var previewUpdating: Bool { busy || importing || aiState.isRunning }
+    /// “预览未更新”只在画面真的停住时出现；缺外观时由上面的横幅说明。
+    var showsPreviewNotUpdated: Bool {
+        previewOutdated && !previewUpdating && (lookDegradationNotice == nil || error != nil)
+    }
+    /// 界面收起提示前仍可能点到按钮，不能让它顶掉正在进行的显影。
+    func retryPreview() {
+        guard showsPreviewNotUpdated, canRetryPreview else { return }
+        if aiAwaitsRetry { requestAIDenoise() } else { schedule() }
+    }
+    /// 只差 AI 降噪、而它现在又启动不了时，“重试”什么也做不了，和 AI 面板里的按钮一样不可点。
+    var canRetryPreview: Bool { !aiAwaitsRetry || canStartAI }
+    private var aiAwaitsRetry: Bool {
+        guard settings.activeAIDenoise else { return false }
+        switch aiState {
+        case .failed, .cancelled: return true
+        default: return false
+        }
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&

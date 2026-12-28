@@ -35,15 +35,49 @@ struct MaskCanvasRenderOverlayState: Equatable {
     var activeSpotPoint: CGPoint? = nil
     var activeSpotRadius: Double = 0.015
     var eyedropperActive: Bool = false
+    var isObjectSelectOpen: Bool = false
+    var objectPrompt: ObjectPrompt = .init()
+    var objectDrag: ObjectSelectCanvas.Drag? = nil
 }
 
 struct MaskCanvasToolInput {
     let scope: String
+    let touchSlop: CGFloat
+    let allowsHoldCommit: Bool
+    let coversCanvas: Bool
     let canAcceptPoint: (_ viewPoint: CGPoint, _ imageRect: CGRect) -> Bool
     let begin: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
     let change: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
     let end: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
+    let endWithMovement: ((_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect, _ movedPastSlop: Bool) -> Void)?
+    let tracking: ((Bool) -> Void)?
     let cancel: () -> Void
+
+    init(
+        scope: String,
+        touchSlop: CGFloat = 5.0,
+        allowsHoldCommit: Bool = true,
+        coversCanvas: Bool = false,
+        canAcceptPoint: @escaping (_ viewPoint: CGPoint, _ imageRect: CGRect) -> Bool,
+        begin: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
+        change: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
+        end: @escaping (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void,
+        endWithMovement: ((_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect, _ movedPastSlop: Bool) -> Void)? = nil,
+        tracking: ((Bool) -> Void)? = nil,
+        cancel: @escaping () -> Void
+    ) {
+        self.scope = scope
+        self.touchSlop = touchSlop
+        self.allowsHoldCommit = allowsHoldCommit
+        self.coversCanvas = coversCanvas
+        self.canAcceptPoint = canAcceptPoint
+        self.begin = begin
+        self.change = change
+        self.end = end
+        self.endWithMovement = endWithMovement
+        self.tracking = tracking
+        self.cancel = cancel
+    }
 }
 
 
@@ -79,6 +113,60 @@ enum MaskCanvasGeometry {
         )
     }
 
+    static func sourcePointToView(
+        _ sourcePoint: CGPoint,
+        sourceSize: CGSize,
+        geometry: GeometrySettings,
+        imageRect: CGRect
+    ) -> CGPoint? {
+        guard imageRect.width > 0, imageRect.height > 0,
+              sourceSize.width >= 1, sourceSize.height >= 1 else { return nil }
+        if (0.0...1.0).contains(sourcePoint.x), (0.0...1.0).contains(sourcePoint.y),
+           let outNorm = GeometryCoordinateMapper.sourceNormToOutputNorm(sourcePoint, sourceSize: sourceSize, geometry: geometry) {
+            return outputNormToViewPoint(outNorm, imageRect: imageRect)
+        }
+        let anchor = CGPoint(x: min(0.99, max(0.01, sourcePoint.x)), y: min(0.99, max(0.01, sourcePoint.y)))
+        let eps: CGFloat = 0.01
+        guard let o0 = GeometryCoordinateMapper.sourceNormToOutputNorm(anchor, sourceSize: sourceSize, geometry: geometry),
+              let ox = GeometryCoordinateMapper.sourceNormToOutputNorm(CGPoint(x: anchor.x + eps, y: anchor.y), sourceSize: sourceSize, geometry: geometry),
+              let oy = GeometryCoordinateMapper.sourceNormToOutputNorm(CGPoint(x: anchor.x, y: anchor.y + eps), sourceSize: sourceSize, geometry: geometry) else {
+            return nil
+        }
+        let dx = sourcePoint.x - anchor.x, dy = sourcePoint.y - anchor.y
+        let outNorm = CGPoint(
+            x: o0.x + ((ox.x - o0.x) / eps) * dx + ((oy.x - o0.x) / eps) * dy,
+            y: o0.y + ((ox.y - o0.y) / eps) * dx + ((oy.y - o0.y) / eps) * dy
+        )
+        return outputNormToViewPoint(outNorm, imageRect: imageRect)
+    }
+
+    static func viewPointToSource(
+        _ viewPoint: CGPoint,
+        sourceSize: CGSize,
+        geometry: GeometrySettings,
+        imageRect: CGRect
+    ) -> CGPoint? {
+        guard let outNorm = viewPointToOutputNorm(viewPoint, imageRect: imageRect),
+              sourceSize.width >= 1, sourceSize.height >= 1 else { return nil }
+        if (0.0...1.0).contains(outNorm.x), (0.0...1.0).contains(outNorm.y),
+           let src = GeometryCoordinateMapper.outputNormToSourceNorm(outNorm, sourceSize: sourceSize, geometry: geometry) {
+            return src
+        }
+        let anchor = CGPoint(x: min(0.98, max(0.02, outNorm.x)), y: min(0.98, max(0.02, outNorm.y)))
+        let eps: CGFloat = 0.01
+        guard let s0 = GeometryCoordinateMapper.outputNormToSourceNorm(anchor, sourceSize: sourceSize, geometry: geometry),
+              let sx = GeometryCoordinateMapper.outputNormToSourceNorm(CGPoint(x: anchor.x + eps, y: anchor.y), sourceSize: sourceSize, geometry: geometry),
+              let sy = GeometryCoordinateMapper.outputNormToSourceNorm(CGPoint(x: anchor.x, y: anchor.y + eps), sourceSize: sourceSize, geometry: geometry) else {
+            return nil
+        }
+        let dx = outNorm.x - anchor.x, dy = outNorm.y - anchor.y
+        return CGPoint(
+            x: s0.x + ((sx.x - s0.x) / eps) * dx + ((sy.x - s0.x) / eps) * dy,
+            y: s0.y + ((sx.y - s0.y) / eps) * dx + ((sy.y - s0.y) / eps) * dy
+        )
+    }
+
+    #if !RAWLAB_INSPECTION_NATIVE_ONLY
     static func radialRotationHandleViewPoint(
         radial: LocalMaskRadial,
         sourceSize: CGSize,
@@ -102,13 +190,17 @@ enum MaskCanvasGeometry {
         }
         return CGPoint(x: posXView.x + (dx / len) * 28, y: posXView.y + (dy / len) * 28)
     }
+    #endif
 
     static func hitTestHandle(
         atViewPoint viewPoint: CGPoint,
         state: MaskCanvasRenderOverlayState,
         imageRect: CGRect
     ) -> MaskCanvasHandleHit? {
-        guard imageRect.width > 0, imageRect.height > 0 else { return nil }
+        guard !state.isObjectSelectOpen, imageRect.width > 0, imageRect.height > 0 else { return nil }
+        #if RAWLAB_INSPECTION_NATIVE_ONLY
+        return nil
+        #else
         let srcSize = resolvedSourceSize(
             sourceNativeSize: state.sourceNativeSize,
             outputNativeSize: state.outputNativeSize,
@@ -180,7 +272,7 @@ enum MaskCanvasGeometry {
                     }
                 }
 
-            case .brush, .luminanceRange, .colorRange, .lowSatProtect:
+            case .brush, .luminanceRange, .colorRange, .lowSatProtect, .raster:
                 break
             }
         }
@@ -231,6 +323,7 @@ enum MaskCanvasGeometry {
         }
 
         return nil
+        #endif
     }
 
     static func decimatePoints(
@@ -300,7 +393,7 @@ struct MaskGestureArbitrator {
     }
 
     private(set) var phase: Phase = .idle
-    let touchSlop: CGFloat
+    var touchSlop: CGFloat
 
     init(touchSlop: CGFloat = 5.0) {
         self.touchSlop = touchSlop

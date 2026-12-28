@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "description": "Strokes painted while an image mask is selected, and the brush components that must follow it. The layer always starts with the image mask, which never changes. A brush is a list of [count, points]; negative points mean a stroke that erases inside its own brush. Each step is one stroke; `brushes` is the whole list after the image mask, `full` means nothing may change.",
+  "cases": [
+    {
+      "id": "strokes-share-two-brushes-and-restore-erased-places",
+      "steps": [
+        {"erase": false, "points": 2, "brushes": [{"op": "add", "strokes": [[1, 2]]}]},
+        {"erase": false, "points": 3, "brushes": [{"op": "add", "strokes": [[1, 2], [1, 3]]}]},
+        {"erase": true, "points": 4, "brushes": [{"op": "add", "strokes": [[1, 2], [1, 3]]}, {"op": "subtract", "strokes": [[1, 4]]}]},
+        {"erase": false, "points": 5, "brushes": [{"op": "add", "strokes": [[1, 2], [1, 3], [1, 5]]}, {"op": "subtract", "strokes": [[1, 4], [1, -5]]}]},
+        {"erase": true, "points": 6, "brushes": [{"op": "add", "strokes": [[1, 2], [1, 3], [1, 5]]}, {"op": "subtract", "strokes": [[1, 4], [1, -5], [1, 6]]}]}
+      ]
+    },
+    {
+      "id": "inverted-layer-paints-with-subtract",
+      "inverted": true,
+      "steps": [
+        {"erase": false, "points": 2, "brushes": [{"op": "subtract", "strokes": [[1, 2]]}]},
+        {"erase": true, "points": 3, "brushes": [{"op": "subtract", "strokes": [[1, 2]]}, {"op": "add", "strokes": [[1, 3]]}]},
+        {"erase": false, "points": 4, "brushes": [{"op": "subtract", "strokes": [[1, 2]]}, {"op": "add", "strokes": [[1, 3]]}, {"op": "subtract", "strokes": [[1, 4]]}]},
+        {"erase": true, "points": 5, "brushes": [{"op": "subtract", "strokes": [[1, 2]]}, {"op": "add", "strokes": [[1, 3], [1, 5]]}, {"op": "subtract", "strokes": [[1, 4], [1, -5]]}]}
+      ]
+    },
+    {
+      "id": "single-point",
+      "steps": [
+        {"erase": true, "points": 1, "brushes": [{"op": "subtract", "strokes": [[1, 1]]}]}
+      ]
+    },
+    {
+      "id": "dimmed-brush-is-not-reused",
+      "brushes": [{"op": "add", "opacity": 50, "strokes": [[1, 2]]}],
+      "steps": [
+        {"erase": false, "points": 3, "brushes": [{"op": "add", "opacity": 50, "strokes": [[1, 2]]}, {"op": "add", "strokes": [[1, 3]]}]}
+      ]
+    },
+    {
+      "id": "disabled-brush-is-not-reused",
+      "brushes": [{"op": "subtract", "enabled": false, "strokes": [[1, 2]]}],
+      "steps": [
+        {"erase": true, "points": 3, "brushes": [{"op": "subtract", "enabled": false, "strokes": [[1, 2]]}, {"op": "subtract", "strokes": [[1, 3]]}]}
+      ]
+    },
+    {
+      "id": "inverted-brush-is-not-reused",
+      "brushes": [{"op": "add", "inverted": true, "strokes": [[1, 2]]}],
+      "steps": [
+        {"erase": false, "points": 3, "brushes": [{"op": "add", "inverted": true, "strokes": [[1, 2]]}, {"op": "add", "strokes": [[1, 3]]}]}
+      ]
+    },
+    {
+      "id": "empty-subtract-needs-no-restore",
+      "brushes": [{"op": "add", "strokes": [[1, 2]]}, {"op": "subtract", "strokes": []}],
+      "steps": [
+        {"erase": false, "points": 3, "brushes": [{"op": "add", "strokes": [[1, 2], [1, 3]]}, {"op": "subtract", "strokes": []}]}
+      ]
+    },
+    {
+      "id": "full-add-brush-continues-in-a-new-one",
+      "brushes": [{"op": "add", "strokes": [[128, 1]]}],
+      "steps": [
+        {"erase": false, "points": 3, "brushes": [{"op": "add", "strokes": [[128, 1]]}, {"op": "add", "strokes": [[1, 3]]}]}
+      ]
+    },
+    {
+      "id": "full-subtract-brush-continues-in-a-new-one",
+      "brushes": [{"op": "add", "strokes": [[1, 2]]}, {"op": "subtract", "strokes": [[128, 1]]}],
+      "steps": [
+        {"erase": false, "points": 3, "brushes": [{"op": "add", "strokes": [[1, 2]]}, {"op": "subtract", "strokes": [[128, 1]]}, {"op": "add", "strokes": [[1, 3]]}]},
+        {"erase": true, "points": 4, "brushes": [{"op": "add", "strokes": [[1, 2]]}, {"op": "subtract", "strokes": [[128, 1]]}, {"op": "add", "strokes": [[1, 3]]}, {"op": "subtract", "strokes": [[1, 4]]}]}
+      ]
+    },
+    {
+      "id": "long-stroke-is-thinned",
+      "steps": [
+        {"erase": false, "points": 900, "brushes": [{"op": "add", "strokes": [[1, 512]]}]},
+        {"erase": false, "points": 3000, "brushes": [{"op": "add", "strokes": [[2, 512]]}]}
+      ]
+    },
+    {
+      "id": "stroke-is-thinned-to-the-points-left",
+      "brushes": [{"op": "add", "strokes": [[1, 1]]}, {"op": "subtract", "strokes": [[63, 512], [1, 500]]}],
+      "steps": [
+        {"erase": false, "points": 40, "brushes": [{"op": "add", "strokes": [[1, 1], [1, 5]]}, {"op": "subtract", "strokes": [[63, 512], [1, 500], [1, -5]]}]},
+        {"erase": true, "points": 40, "full": true}
+      ]
+    },
+    {
+      "id": "three-points-left-fit-an-erase-but-not-a-restore",
+      "brushes": [{"op": "add", "strokes": [[1, 1]]}, {"op": "subtract", "strokes": [[63, 512], [1, 508]]}],
+      "steps": [
+        {"erase": false, "points": 40, "full": true},
+        {"erase": true, "points": 40, "brushes": [{"op": "add", "strokes": [[1, 1]]}, {"op": "subtract", "strokes": [[63, 512], [1, 508], [1, 3]]}]},
+        {"erase": true, "points": 40, "full": true}
+      ]
+    },
+    {
+      "id": "no-room-for-another-component",
+      "brushes": [
+        {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]},
+        {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]},
+        {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]},
+        {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]},
+        {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[1, 1]]}, {"op": "add", "strokes": [[128, 1]]}
+      ],
+      "steps": [
+        {"erase": true, "points": 4, "full": true},
+        {"erase": false, "points": 4, "full": true}
+      ]
+    }
+  ]
+}

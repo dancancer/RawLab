@@ -196,6 +196,7 @@ final class PhotoCanvasView: UIView {
         divider.onChange = { [weak self] value in
             guard let self, self.state.enabled, self.state.preferredMode == .wipe else { return }
             self.cancelTargetInput()
+            self.cancelMaskToolInput()
             self.state.setSplit(value)
             self.divider.position = self.state.split
             self.result.wipePosition = self.state.split
@@ -205,6 +206,7 @@ final class PhotoCanvasView: UIView {
         let handleScrollViewport: (PhotoScrollView, PhotoViewport, Bool) -> Void = { [weak self] scroll, value, commitToSwiftUI in
             guard let self, !self.syncingViewport else { return }
             self.cancelTargetInput()
+            self.cancelMaskToolInput()
             self.viewport = value
             self.needsViewportApply = false
             self.syncingViewport = true
@@ -217,7 +219,10 @@ final class PhotoCanvasView: UIView {
             }
         }
         for scroll in [result, reference] {
-            scroll.onGestureCancel = { [weak self] in self?.cancelTargetInput() }
+            scroll.onGestureCancel = { [weak self] in
+                self?.cancelTargetInput()
+                self?.cancelMaskToolInput()
+            }
             scroll.onInteractiveViewportSync = { [weak scroll] value in
                 guard let scroll else { return }
                 handleScrollViewport(scroll, value, false)
@@ -312,6 +317,10 @@ final class PhotoCanvasView: UIView {
         }
         if self.maskToolInput?.scope != maskToolInput?.scope || !interactionEnabled || isDraft || externalViewportChange {
             cancelMaskToolInput()
+            // 要在 maskToolInput 换掉之前关：reset() 靠旧的那份通知手指已离开，否则「完成」一直等。
+            if self.maskToolInput?.scope != maskToolInput?.scope || !interactionEnabled || isDraft {
+                maskToolRecognizer.isEnabled = false
+            }
         }
         let ctx = buildConfigureContext(
             image: image, surface: surface, imageBefore: imageBefore, surfaceBefore: surfaceBefore,
@@ -446,6 +455,9 @@ final class PhotoCanvasView: UIView {
         self.maskToolInput = interactionEnabled && !isDraft ? maskToolInput : nil
         self.maskRenderState = maskRenderState
         self.localMaskOverlayImage = ctx.displayState.holdingBefore ? nil : localMaskOverlayImage
+        maskToolRecognizer.touchSlop = self.maskToolInput?.touchSlop ?? 5.0
+        maskToolRecognizer.allowsHoldCommit = self.maskToolInput?.allowsHoldCommit ?? true
+        maskToolRecognizer.onTracking = { [weak self] in self?.maskToolInput?.tracking?($0) }
         maskToolRecognizer.isEnabled = self.maskToolInput != nil
         self.inspectionOverlay = ctx.activeOverlay
         self.inspectionProbeEnabled = inspectionProbeEnabled && interactionEnabled && !isDraft
@@ -572,6 +584,12 @@ final class PhotoCanvasView: UIView {
         let sideChanged = lastLayoutSide != side
         lastLayoutBounds = bounds.size
         lastLayoutSide = side
+        if boundsChanged || sideChanged, maskToolInput?.coversCanvas == true {
+            cancelMaskToolInput()
+            // 还没移动的手指也作废：它的起点是旧画布上的位置。
+            maskToolRecognizer.isEnabled = false
+            maskToolRecognizer.isEnabled = true
+        }
         let layout = PhotoComparisonLayout(size: bounds.size, enabled: side)
         syncingViewport = true
         let refFrame = CGRect(origin: .zero, size: layout.paneSize)

@@ -1,6 +1,8 @@
 #include "domain/store/gui_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
 
+#include "domain/recipe/local_masks_recipe.h"
+
 #include <array>
 
 namespace sony2fuji {
@@ -307,18 +309,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         syncOptionalBlock("film_emulsion", "FilmEmulsion", adj.filmEmulsion);
         syncOptionalBlock("local_masks", "LocalMasks", adj.localMasks);
         syncOptionalBlock("spot_heal", "SpotHeal", adj.spotHeal);
-        if (mergedSettings.contains("LocalMasks") || mergedSettings.contains("SpotHeal")) {
-            if (!mergedSettings.contains("SchemaVersion") ||
-                (mergedSettings.at("SchemaVersion").is_number_integer() &&
-                 mergedSettings.at("SchemaVersion").get<int>() < 22)) {
-                mergedSettings["SchemaVersion"] = 22;
-            }
-        } else if ((touched("local_masks") || touched("spot_heal")) &&
-                   mergedSettings.contains("SchemaVersion") &&
-                   mergedSettings.at("SchemaVersion").is_number_integer() &&
-                   mergedSettings.at("SchemaVersion").get<int>() == 22) {
-            mergedSettings.erase("SchemaVersion");
-        }
+        syncLocalMaskSchemaVersion(mergedSettings, "SchemaVersion", "LocalMasks", "SpotHeal",
+                                   touched("local_masks") || touched("spot_heal"));
         if (adj.colorGradingCanonical.has_value()) {
             mergedSettings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         } else if (adj.explicitNulls.count("color_grading")) {
@@ -455,9 +447,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         }
         if (adj.localMasks.has_value()) settings["LocalMasks"] = *adj.localMasks;
         if (adj.spotHeal.has_value()) settings["SpotHeal"] = *adj.spotHeal;
-        if (adj.localMasks.has_value() || adj.spotHeal.has_value()) {
-            settings["SchemaVersion"] = 22;
-        }
+        syncLocalMaskSchemaVersion(settings, "SchemaVersion", "LocalMasks", "SpotHeal", false);
 
         finalRecord = {
             {"Identity", identityJson},

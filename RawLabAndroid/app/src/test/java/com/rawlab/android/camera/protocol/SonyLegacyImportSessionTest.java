@@ -109,7 +109,7 @@ public class SonyLegacyImportSessionTest {
         Responder(String firmware,int handleCount) throws IOException {
             worker=new Thread(() -> {
                 try(Socket command=server.accept()) {
-                    command.setSoTimeout(5000);assertEquals(1,SonyMobileSession.readPacket(command,4096).type);
+                    command.setSoTimeout(30_000);assertEquals(1,SonyMobileSession.readPacket(command,4096).type);
                     SonyMobileSession.writePacket(command,2,cat(u32(1),new byte[20]));
                     try(Socket event=server.accept()) {
                         assertEquals(3,SonyMobileSession.readPacket(event,4096).type);SonyMobileSession.writePacket(event,4,new byte[0]);

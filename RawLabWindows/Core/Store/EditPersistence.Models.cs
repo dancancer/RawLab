@@ -152,6 +152,12 @@ public sealed record AdjustmentSnapshot(
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
         AIDenoiseStrength == other.AIDenoiseStrength && AIDenoiseMode == other.AIDenoiseMode;
 
+    internal bool SameExceptLocalMasks(AdjustmentSnapshot other) => (this with { LocalMasks = other.LocalMasks }).SameAs(other);
+
+    /// <summary>除了不影响画面的蒙版图层，其余都相同。</summary>
+    internal bool RendersSamePixels(AdjustmentSnapshot other) =>
+        SameExceptLocalMasks(other) && (LocalMasks ?? new()).RendersSamePixels(other.LocalMasks ?? new());
+
     private static bool JsonElementsEqual(JsonElement? left, JsonElement? right)
     {
         var lNull = !left.HasValue || left.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;

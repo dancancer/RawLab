@@ -152,7 +152,6 @@ class MaskZoomUiTest(@Suppress("unused") private val name: String, private val g
         val along = seen.getValue(green) - from
         val middle = from + along / 2f
         val across = Offset(-along.y, along.x) / along.getDistance()
-        change { it.withMaskSelection(overlayVisible = true) }
         compose.waitUntil(10_000) { screenshot().isPainted(middle) }
         SystemClock.sleep(1500) // 停手后还会补画一张清楚的。
         val shot = screenshot()
@@ -181,10 +180,9 @@ class MaskZoomUiTest(@Suppress("unused") private val name: String, private val g
         assertEquals("$view: the circle of $what is at $centre, the finger at $finger", 0f, (centre - finger).getDistance(), TOLERANCE_PX)
     }
 
-    /** 蒙版显示会把整张照片都染上颜色，认不出色块，所以平时关着。 */
     private fun AdjustmentDraft.withMask(component: LocalMaskComponent) =
         update(value.copy(localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "layer", components = listOf(component))))))
-            .withMaskSelection(layerId = "layer", componentId = "mask", overlayVisible = false)
+            .withMaskSelection(layerId = "layer", componentId = "mask")
 
     private fun AdjustmentDraft.withBrush() = withMask(LocalMaskComponent(id = "mask", kind = MaskComponentKind.BRUSH))
         .withMaskBrushWorkspace(radius = BRUSH_RADIUS, feather = 0f, erase = false)
@@ -250,8 +248,8 @@ class MaskZoomUiTest(@Suppress("unused") private val name: String, private val g
 
     private fun Bitmap.isPainted(point: Offset): Boolean {
         if (point.x < 0f || point.y < 0f || point.x >= width || point.y >= height) return false
-        // 照片的灰是 128，没画到的地方不会更暗。
-        return Color.green(getPixel(point.x.toInt(), point.y.toInt())) < 110
+        val pixel = getPixel(point.x.toInt(), point.y.toInt())
+        return Color.red(pixel) - Color.green(pixel) > 60
     }
 
     private fun line(from: MaskPoint, to: MaskPoint): List<Offset> = line(seen.getValue(from), seen.getValue(to))

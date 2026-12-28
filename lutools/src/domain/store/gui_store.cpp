@@ -1,5 +1,7 @@
 #include "domain/store/gui_store_internal.h"
 
+#include "domain/store/edit_store_internal.h"
+
 #include <filesystem>
 #include <unordered_set>
 
@@ -34,6 +36,30 @@ GuiStoreResult makeError(const StoreError& err) {
         default: status = GuiStoreStatus::InvalidArgument; break;
     }
     return GuiStoreResult{false, status, err.code, err.what(), ""};
+}
+
+store::AutoSnapshotOptions readAutoSnapshotOptions(const Json& req, bool enabledByDefault) {
+    store::AutoSnapshotOptions autoSnap;
+    autoSnap.enabled = enabledByDefault;
+    if (req.contains("auto_snapshot") && !req.at("auto_snapshot").is_null()) {
+        if (!req.at("auto_snapshot").is_boolean()) {
+            throw StoreError(2, "invalid_argument", "auto_snapshot must be a boolean");
+        }
+        autoSnap.enabled = req.at("auto_snapshot").get<bool>();
+    }
+    if (req.contains("snapshot_session_id") && !req.at("snapshot_session_id").is_null()) {
+        if (!req.at("snapshot_session_id").is_string() || req.at("snapshot_session_id").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "snapshot_session_id must be a nonempty string");
+        }
+        autoSnap.sessionId = req.at("snapshot_session_id").get<std::string>();
+    }
+    if (req.contains("snapshot_name") && !req.at("snapshot_name").is_null()) {
+        if (!req.at("snapshot_name").is_string() || req.at("snapshot_name").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "snapshot_name must be a nonempty string");
+        }
+        autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
+    }
+    return autoSnap;
 }
 
 }
@@ -215,32 +241,17 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const store::EditProvenance prov = store::parseAndValidateEditProvenance(
             req, store::EditProvenance{"agent_mcp", "", nowMs});
 
-        store::AutoSnapshotOptions autoSnap;
-        autoSnap.enabled = (prov.sourceKind != "user");
-        if (req.contains("auto_snapshot") && !req.at("auto_snapshot").is_null()) {
-            if (!req.at("auto_snapshot").is_boolean()) {
-                throw StoreError(2, "invalid_argument", "auto_snapshot must be a boolean");
-            }
-            autoSnap.enabled = req.at("auto_snapshot").get<bool>();
-        }
-        if (req.contains("snapshot_session_id") && !req.at("snapshot_session_id").is_null()) {
-            if (!req.at("snapshot_session_id").is_string() || req.at("snapshot_session_id").get<std::string>().empty()) {
-                throw StoreError(2, "invalid_argument", "snapshot_session_id must be a nonempty string");
-            }
-            autoSnap.sessionId = req.at("snapshot_session_id").get<std::string>();
-        }
-        if (req.contains("snapshot_name") && !req.at("snapshot_name").is_null()) {
-            if (!req.at("snapshot_name").is_string() || req.at("snapshot_name").get<std::string>().empty()) {
-                throw StoreError(2, "invalid_argument", "snapshot_name must be a nonempty string");
-            }
-            autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
-        }
+        store::AutoSnapshotOptions autoSnap = readAutoSnapshotOptions(req, prov.sourceKind != "user");
         std::string autoSnapshotId;
         autoSnap.outSnapshotId = &autoSnapshotId;
         autoSnap.createdAtMs = prov.sourceTimestampMs > 0 ? prov.sourceTimestampMs : nowMs;
 
-        const ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
-            req.at("adjustments"), isRaster, filmId, masterRecipeId);
+        Json adjustments = req.at("adjustments");
+        // 代理送回的图像蒙版不带 data，要等锁内读到照片当前的蒙版才能补齐校验；其他字段先校验，不合格就不碰存储。
+        const bool lacksMaskData = store::lacksRasterData(adjustments.value("local_masks", Json()));
+        Json checkable = adjustments;
+        if (lacksMaskData) checkable.erase("local_masks");
+        ParsedAdjustments parsedAdj = parseAndValidateAdjustments(checkable, isRaster, filmId, masterRecipeId);
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();
@@ -266,11 +277,21 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
         const std::filesystem::path editsFile = platform::resolveControlledSubpath(dataDir, "Edits", "edits.json");
         const bool isWindows = (*target == GuiStorePlatform::Windows);
+        std::error_code ignored;
+        if (lacksMaskData && !std::filesystem::exists(editsFile, ignored) &&
+            !std::filesystem::exists(platform::resolveControlledSubpath(dataDir, "Edits", "edits.db"), ignored)) {
+            // 还没有任何编辑记录，补不齐；先拒绝，免得留下一个空的编辑库。
+            (void)store::fillRasterMaskData(adjustments.at("local_masks"), "");
+        }
         auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
 
         bool hadExisting = false;
         Json resultMeta;
         store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+            if (adjustments.contains("local_masks") &&
+                store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""))) {
+                parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
+            }
             if (!isWindows) {
                 Json finalState;
                 auto update = buildMacBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, finalState);
@@ -308,6 +329,40 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         return GuiStoreResult{false, GuiStoreStatus::OutOfMemory, "out_of_memory", "Out of memory", ""};
     } catch (const std::exception& err) {
         return GuiStoreResult{false, GuiStoreStatus::InvalidArgument, "invalid_argument", err.what(), ""};
+    }
+}
+
+GuiStoreResult completeSnapshotImageMasks(const std::string& requestJson, const std::string& currentEditJson) {
+    try {
+        Json request = Json::parse(requestJson, nullptr, false);
+        const bool isText = request.is_object() && request.contains("payload_json");
+        Json payload = request.is_object() ? request.value(isText ? "payload_json" : "payload", Json()) : Json();
+        // 格式不对的请求原样交回，由创建快照的一步报错。
+        if (isText) payload = payload.is_string() ? Json::parse(payload.get<std::string>(), nullptr, false) : Json();
+        Json* settings = store::settingsInEdit(payload);
+        std::vector<Json> lists;
+        for (const char* key : {"localMasks", "LocalMasks", "local_masks"}) {
+            if (!settings || !settings->contains(key)) continue;
+            lists.push_back(std::move(settings->at(key)));
+            settings->erase(key);
+        }
+        const bool strayRaster = store::mentionsRaster(payload);
+        bool hasImageMask = strayRaster;
+        for (Json& masks : lists) hasImageMask = store::fillRasterMaskData(masks, currentEditJson) || hasImageMask;
+        if (!hasImageMask) return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", requestJson};
+        // 恢复快照时只读设置里的一份蒙版列表，写在别处或另有一份的恢复不出来。
+        if (strayRaster || lists.size() != 1) {
+            throw StoreError(2, "invalid_argument", "Snapshot payload must hold its image masks in one list, settings.localMasks");
+        }
+        (void)parseAndValidateAdjustments(Json{{"local_masks", lists.front()}}, false, "", std::nullopt);
+        // 只有这一种写法恢复得出来：Windows 的设置读 LocalMasks，其他的读 localMasks。
+        const bool isWindows = payload.contains("Settings") || settings->contains("SettingsVersion") || settings->contains("Values");
+        (*settings)[isWindows ? "LocalMasks" : "localMasks"] = std::move(lists.front());
+        if (isText) (void)store::parseStrictJsonObject(request.at("payload_json").get<std::string>(), 2, "invalid_argument");
+        request[isText ? "payload_json" : "payload"] = isText ? Json(dumpCompactJson(payload)) : payload;
+        return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(request)};
+    } catch (const StoreError& err) {
+        return makeError(err);
     }
 }
 

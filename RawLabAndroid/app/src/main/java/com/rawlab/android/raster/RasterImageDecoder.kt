@@ -9,9 +9,11 @@ import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.R
 import com.rawlab.android.format.PhotoFiles
+import com.rawlab.android.format.PhotoReadException
 import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.nio.ByteBuffer
 import kotlin.math.min
 
@@ -30,13 +32,16 @@ internal class DecodedRaster private constructor(private val data: Any, val widt
 }
 
 internal object RasterImageDecoder {
+    private fun isHeif(header: ByteArray): Boolean =
+        header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
+
+    private fun readHeader(file: File): ByteArray = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
+
     fun validateMetadata(file: File) {
-        val header = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
-        val heif = header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        if (heif) {
+        val header = readHeader(file)
+        if (isHeif(header)) {
             if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
                 throw IOException("HDR sources require the HDR decoder")
-            if (Build.VERSION.SDK_INT < 28) throw IOException("SDR HEIF requires Android 9 or later")
             return
         }
         if (PhotoFiles.isTiffHeader(header)) {
@@ -44,10 +49,9 @@ internal object RasterImageDecoder {
             return
         }
         val validation = RasterContainerValidator.inspect(file)
-        val info = validation.info ?: throw IOException(
-            if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
-                AppStrings.text(R.string.message_png16_decode_limit)
-            else validation.error ?: "Unsupported raster image")
+        val info = validation.info ?: throw if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
+            PhotoReadException(AppStrings.text(R.string.message_png16_decode_limit))
+        else IOException(validation.error ?: "Unsupported raster image")
         if (info.bitDepth == 16) return
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
@@ -62,16 +66,25 @@ internal object RasterImageDecoder {
             throw IOException("Image color space is not supported")
     }
 
+    /** 只读文件头，返回应用方向后的宽高；读不出时返回 null。 */
+    fun orientedSize(file: File): Pair<Int, Int>? {
+        // HEIF 的方向记在容器里，EXIF 里的方向只是副本，不能再转一次。
+        if (runCatching { isHeif(readHeader(file)) }.getOrDefault(false)) return runCatching { NativeHeif.size(file) }.getOrNull()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val rotation = runCatching { ExifInterface(file).rotationDegrees }.getOrDefault(0)
+        return if (rotation == 90 || rotation == 270) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
+    }
+
     fun decode(file: File): DecodedRaster {
-        val header = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
-        val heif = header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        if (heif) return decodeHEIF(file)
+        val header = readHeader(file)
+        if (isHeif(header)) return decodeHEIF(file)
         if (PhotoFiles.isTiffHeader(header)) return NativeTiff.decode(file)
         val validation = RasterContainerValidator.inspect(file)
-        val info = validation.info ?: throw IOException(
-            if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
-                AppStrings.text(R.string.message_png16_decode_limit)
-            else validation.error ?: "Unsupported raster image")
+        val info = validation.info ?: throw if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
+            PhotoReadException(AppStrings.text(R.string.message_png16_decode_limit))
+        else IOException(validation.error ?: "Unsupported raster image")
         if (info.bitDepth == 16) return NativePng16.decode(file, info)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // decodeFile returns null for a bounds-only request on some API levels; out* is the contract.
@@ -108,17 +121,34 @@ internal object RasterImageDecoder {
         } finally { if (oriented !== bitmap) bitmap.recycle() }
     }
 
+    private class RefusedHeifException(message: String) : IOException(message)
+
     private fun decodeHEIF(file: File): DecodedRaster {
         if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
             throw IOException("HDR sources require the HDR decoder")
-        if (Build.VERSION.SDK_INT < 28) throw IOException("SDR HEIF requires Android 9 or later")
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-            if (info.size.width.toLong() * info.size.height > RasterContainerValidator.MAX_PIXELS)
-                throw IOException("Image is too large")
-            if (!isSupportedSdrColorSpace(info.colorSpace)) throw IOException("Image color space is not supported")
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-            decoder.setOnPartialImageListener { false }
+        if (Build.VERSION.SDK_INT < 28) return NativeHeif.decode(file)
+        val bitmap = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                if (info.size.width.toLong() * info.size.height > RasterContainerValidator.MAX_PIXELS)
+                    throw RefusedHeifException("Image is too large")
+                if (!isSupportedSdrColorSpace(info.colorSpace))
+                    throw RefusedHeifException("Image color space is not supported")
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                decoder.setOnPartialImageListener { false }
+            }
+        } catch (error: RefusedHeifException) {
+            throw error
+        } catch (error: IOException) {
+            if (error is InterruptedIOException || Thread.currentThread().isInterrupted) throw error
+            // 容器品牌（如 heix）会在读文件头时触发 DecodeException，像素格式/位深（如 4:2:2、4:4:4、10 位）
+            // 会在取像素时抛普通 IOException；系统解码失败统一交给核心解码器尝试一次，损坏或超限仍由核心拒绝。
+            return try {
+                NativeHeif.decode(file)
+            } catch (failure: Throwable) {
+                failure.addSuppressed(error)
+                throw failure
+            }
         }
         try {
             if (bitmap.config != Bitmap.Config.ARGB_8888 || bitmap.colorSpace?.isSrgb != true ||

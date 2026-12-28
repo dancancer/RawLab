@@ -19,9 +19,11 @@ public partial class MainWindow
     // 窗口外松键不会清掉 WPF 的 repeat 缓存；激活和焦点恢复时以真实键状态同步。
     private void SyncBeforeKeyState() => previewController.BeforeKeyDown = (GetAsyncKeyState(0xdc) & 0x8000) != 0;
 
+    internal bool? SpaceKeyHeldOverrideForTests { get; set; }
+
     private void SyncSpaceKeyState()
     {
-        if (spaceKeyDown && (GetAsyncKeyState(0x20) & 0x8000) == 0)
+        if (spaceKeyDown && !(SpaceKeyHeldOverrideForTests ?? (GetAsyncKeyState(0x20) & 0x8000) != 0))
             CancelSpacePanState();
     }
 
@@ -200,7 +202,9 @@ public partial class MainWindow
         {
             var didDrag = spacePanDragged;
             CancelSpacePanState();
-            if (!didDrag && ShowsPhotoWorkspace && previewController.Result != null &&
+            // 中键正按着移动照片时，空格也不算单独敲了一下。
+            if (!didDrag && !ResultCanvas.MiddlePanActive && !NeutralCanvas.MiddlePanActive &&
+                ShowsPhotoWorkspace && previewController.Result != null &&
                 !canvasController.Transform.Active && !ViewInputBlocked)
             {
                 ToggleZoomAtHoverOrCenter();
@@ -293,7 +297,7 @@ public partial class MainWindow
 
         menu.Items.Add(new Separator());
 
-        var canUndo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
+        var canUndo = fileReady && (objectSelectState.CanStepBack || documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null);
         var canRedo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
         menu.Items.Add(MakeItem(Loc.Text("撤销"), () => RunPhotoHistory(true), enabled: canUndo));
         menu.Items.Add(MakeItem(Loc.Text("重做"), () => RunPhotoHistory(false), enabled: canRedo));

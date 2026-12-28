@@ -19,14 +19,17 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.editor.AdjustmentGroup
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BrushMask
 import com.rawlab.android.settings.BrushStroke
+import com.rawlab.android.settings.ImageMaskBrush
 import com.rawlab.android.settings.LocalMaskComponent
 import com.rawlab.android.settings.LocalMaskConstants
 import com.rawlab.android.settings.LocalMaskLayer
+import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.MaskBoolOp
 import com.rawlab.android.settings.MaskComponentKind
 import com.rawlab.android.settings.MaskPoint
@@ -34,6 +37,7 @@ import com.rawlab.android.settings.SpotHealItem
 import com.rawlab.android.settings.SpotHealMode
 import com.rawlab.android.settings.SpotHealShape
 import com.rawlab.android.settings.SpotHealSourceMode
+import com.rawlab.android.settings.appendBrushPoint
 import com.rawlab.android.settings.decimateMaskPoints
 import com.rawlab.android.settings.newMaskComponentId
 import com.rawlab.android.settings.newMaskLayerId
@@ -51,7 +55,18 @@ internal data class MaskCanvasState(
     val colorEyedropperActive: Boolean = false,
     val onUpdateDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     val onPickColorRange: (Float, Float) -> Unit = { _, _ -> },
+    /** 图像蒙版的手动笔画已到上限，这一笔没有画上去。 */
+    val onBrushFull: () -> Unit = {},
+    val subject: SubjectMaskActions = SubjectMaskActions(),
 )
+
+internal interface MaskCanvasGesture {
+    val blocksDefaultPanOnDrag: Boolean
+    fun tryBegin(downPosition: Offset): Boolean
+    fun onMove(canvasPoint: Offset, pastSlop: Boolean)
+    fun onUp(canvasPoint: Offset, dragged: Boolean)
+    fun cancelOnMultiTouchOrAbort()
+}
 
 internal object MaskProjection {
     fun sourceToCanvas(
@@ -164,7 +179,7 @@ internal class MaskCanvasGestureSession(
     private val image: PhotoImageRect,
     private val pair: PreviewPair,
     private val hitRadiusPx: Float,
-) {
+) : MaskCanvasGesture {
     private val srcSize = InspectionGeometryMapper.inferSourceSize(
         pair.nativeWidth,
         pair.nativeHeight,
@@ -174,6 +189,9 @@ internal class MaskCanvasGestureSession(
     private var activeHandle: MaskHandleTarget? = null
     private var activeSpotIdForDrag: String? = null
     private var brushStrokeActive = false
+    private var imageMaskStroke = false
+    private var imageMaskBrush: ImageMaskBrush? = null
+    private var brushFullReported = false
     private var spotStrokeActive = false
     private var spotCirclePending = false
     private var eyedropperPending = false
@@ -191,7 +209,7 @@ internal class MaskCanvasGestureSession(
             else -> emptyList()
         }
 
-    fun tryBegin(downPosition: Offset): Boolean {
+    override fun tryBegin(downPosition: Offset): Boolean {
         if (beforeDraft.value.isHDREditing) return false
         lastCanvasPoint = downPosition
         val outNorm = MaskProjection.canvasToOutputNorm(downPosition, image) ?: return false
@@ -203,6 +221,14 @@ internal class MaskCanvasGestureSession(
                 return true
             }
             val activeComp = activeComponent(beforeDraft)
+            if (activeComp?.kind == MaskComponentKind.RASTER) {
+                if (!beginBrushStroke(downPosition, insidePhoto)) return false
+                imageMaskStroke = true
+                imageMaskBrush = activeLayer(beforeDraft)?.let {
+                    ImageMaskBrush.begin(beforeDraft.value.localMasks, it.id, beforeDraft.brushErase)
+                }
+                return true
+            }
             if (activeComp != null && activeComp.enabled) {
                 when (activeComp.kind) {
                     MaskComponentKind.LINEAR_GRADIENT -> {
@@ -242,17 +268,7 @@ internal class MaskCanvasGestureSession(
                             return true
                         }
                     }
-                    MaskComponentKind.BRUSH -> {
-                        if (!insidePhoto) return false
-                        val srcPt = MaskProjection.canvasToSource(
-                            downPosition, image, srcSize.first, srcSize.second, pair.renderedGeometry, clampToUnit = false
-                        ) ?: return false
-                        if (srcPt.x in -1f..2f && srcPt.y in -1f..2f) {
-                            brushStrokeActive = true
-                            pendingBrushPoints.add(srcPt)
-                            return true
-                        }
-                    }
+                    MaskComponentKind.BRUSH -> return beginBrushStroke(downPosition, insidePhoto)
                     else -> Unit
                 }
             }
@@ -297,10 +313,21 @@ internal class MaskCanvasGestureSession(
         return false
     }
 
-    val blocksDefaultPanOnDrag: Boolean
+    private fun beginBrushStroke(downPosition: Offset, insidePhoto: Boolean): Boolean {
+        if (!insidePhoto) return false
+        val srcPt = MaskProjection.canvasToSource(
+            downPosition, image, srcSize.first, srcSize.second, pair.renderedGeometry, clampToUnit = false
+        ) ?: return false
+        if (srcPt.x !in -1f..2f || srcPt.y !in -1f..2f) return false
+        brushStrokeActive = true
+        pendingBrushPoints.add(srcPt)
+        return true
+    }
+
+    override val blocksDefaultPanOnDrag: Boolean
         get() = activeHandle != null || brushStrokeActive || spotStrokeActive
 
-    fun onMove(canvasPoint: Offset, pastSlop: Boolean) {
+    override fun onMove(canvasPoint: Offset, pastSlop: Boolean) {
         if (eyedropperPending || spotCirclePending) return
         val clamp = activeHandle == MaskHandleTarget.SPOT_TARGET || activeHandle == MaskHandleTarget.SPOT_SOURCE || spotStrokeActive
         val srcPt = MaskProjection.canvasToSource(
@@ -308,7 +335,7 @@ internal class MaskCanvasGestureSession(
         ) ?: return
 
         if (activeHandle != null) {
-            val updated = applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt)
+            val updated = applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt, inProgress = true)
             if (updated != null) {
                 mutatedDraft = true
                 state.onUpdateDraft(updated, true)
@@ -318,7 +345,9 @@ internal class MaskCanvasGestureSession(
 
         if (brushStrokeActive && pastSlop) {
             if (srcPt.x in -1f..2f && srcPt.y in -1f..2f) {
-                if ((canvasPoint - lastCanvasPoint).getDistance() >= 2f) {
+                if (imageMaskStroke) {
+                    pendingBrushPoints.appendBrushPoint(srcPt, beforeDraft.brushRadius)
+                } else if ((canvasPoint - lastCanvasPoint).getDistance() >= 2f) {
                     pendingBrushPoints.add(srcPt)
                     lastCanvasPoint = canvasPoint
                 }
@@ -337,7 +366,7 @@ internal class MaskCanvasGestureSession(
                 lastCanvasPoint = canvasPoint
             }
             if (pendingSpotPoints.size >= 2) {
-                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints)
+                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints, inProgress = true)
                 if (updated != null) {
                     mutatedDraft = true
                     state.onUpdateDraft(updated, true)
@@ -346,7 +375,7 @@ internal class MaskCanvasGestureSession(
         }
     }
 
-    fun onUp(canvasPoint: Offset, dragged: Boolean) {
+    override fun onUp(canvasPoint: Offset, dragged: Boolean) {
         if (eyedropperPending) {
             if (!dragged) {
                 val out = MaskProjection.canvasToOutputNorm(lastCanvasPoint, image)
@@ -388,7 +417,7 @@ internal class MaskCanvasGestureSession(
             val srcPt = MaskProjection.canvasToSource(
                 canvasPoint, image, srcSize.first, srcSize.second, pair.renderedGeometry, clampToUnit = clamp
             )
-            val finalDraft = if (srcPt != null) applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt) else null
+            val finalDraft = if (srcPt != null) applyHandleMove(beforeDraft, activeHandle!!, activeSpotIdForDrag, srcPt, inProgress = false) else null
             if (finalDraft != null) {
                 state.onUpdateDraft(finalDraft, false)
             } else if (mutatedDraft) {
@@ -419,7 +448,7 @@ internal class MaskCanvasGestureSession(
                 pendingSpotPoints.add(srcPt)
             }
             if (pendingSpotPoints.size >= 2) {
-                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints)
+                val updated = commitSpotStroke(beforeDraft, pendingSpotPoints, inProgress = false)
                 if (updated != null) state.onUpdateDraft(updated, false)
             } else if (mutatedDraft) {
                 state.onUpdateDraft(beforeDraft, false)
@@ -427,7 +456,7 @@ internal class MaskCanvasGestureSession(
         }
     }
 
-    fun cancelOnMultiTouchOrAbort() {
+    override fun cancelOnMultiTouchOrAbort() {
         activeHandle = null
         brushStrokeActive = false
         spotStrokeActive = false
@@ -441,10 +470,12 @@ internal class MaskCanvasGestureSession(
         }
     }
 
-    private fun activeComponent(draft: AdjustmentDraft): LocalMaskComponent? {
-        val layer = draft.value.localMasks.layers.firstOrNull { it.id == draft.activeMaskLayerId }
+    private fun activeLayer(draft: AdjustmentDraft): LocalMaskLayer? =
+        draft.value.localMasks.layers.firstOrNull { it.id == draft.activeMaskLayerId }
             ?: draft.value.localMasks.layers.firstOrNull()
-            ?: return null
+
+    private fun activeComponent(draft: AdjustmentDraft): LocalMaskComponent? {
+        val layer = activeLayer(draft) ?: return null
         return layer.components.firstOrNull { it.id == draft.activeMaskComponentId }
             ?: layer.components.firstOrNull()
     }
@@ -453,7 +484,7 @@ internal class MaskCanvasGestureSession(
         base: AdjustmentDraft,
         handle: MaskHandleTarget,
         spotId: String?,
-        srcPt: MaskPoint,
+        srcPt: MaskPoint, inProgress: Boolean,
     ): AdjustmentDraft? {
         if (handle == MaskHandleTarget.SPOT_TARGET || handle == MaskHandleTarget.SPOT_SOURCE) {
             val id = spotId ?: return null
@@ -470,7 +501,7 @@ internal class MaskCanvasGestureSession(
                 }
             }
             val nextEdits = base.value.copy(spotHeal = base.value.spotHeal.copy(items = items))
-            return base.update(nextEdits, interactive = true).withSpotHealWorkspace(activeId = id)
+            return base.update(nextEdits, interactive = inProgress).withSpotHealWorkspace(activeId = id)
         }
 
         val layer = base.value.localMasks.layers.firstOrNull { it.id == base.activeMaskLayerId }
@@ -508,7 +539,7 @@ internal class MaskCanvasGestureSession(
             if (l.id != layer.id) l else l.copy(components = l.components.map { if (it.id == comp.id) nextComp else it })
         }
         val nextEdits = base.value.copy(localMasks = base.value.localMasks.copy(layers = nextLayers))
-        return base.update(nextEdits, interactive = true)
+        return base.update(nextEdits, interactive = inProgress)
     }
 
     private fun commitBrushStroke(
@@ -517,21 +548,6 @@ internal class MaskCanvasGestureSession(
         inProgress: Boolean,
     ): AdjustmentDraft? {
         if (rawPoints.isEmpty()) return null
-        val decimated = decimateMaskPoints(rawPoints, LocalMaskConstants.MAX_BRUSH_POINTS_PER_STROKE)
-        val layer = base.value.localMasks.layers.firstOrNull { it.id == base.activeMaskLayerId }
-            ?: base.value.localMasks.layers.firstOrNull()
-            ?: return null
-        val comp = layer.components.firstOrNull { it.id == base.activeMaskComponentId && it.kind == MaskComponentKind.BRUSH }
-            ?: layer.components.firstOrNull { it.kind == MaskComponentKind.BRUSH }
-            ?: return null
-        val existingTotal = base.value.localMasks.layers.sumOf { l ->
-            l.components.sumOf { c -> if (c.kind == MaskComponentKind.BRUSH) c.brush.strokes.sumOf { it.points.size } else 0 }
-        }
-        if (comp.brush.strokes.size >= LocalMaskConstants.MAX_BRUSH_STROKES_PER_COMPONENT ||
-            existingTotal + decimated.size > LocalMaskConstants.MAX_TOTAL_BRUSH_POINTS
-        ) {
-            return null
-        }
         val stroke = BrushStroke(
             radius = base.brushRadius.coerceIn(0.0005f, 0.5f),
             feather = base.brushFeather.coerceIn(0f, 100f),
@@ -539,14 +555,32 @@ internal class MaskCanvasGestureSession(
             density = base.brushDensity.coerceIn(0f, 100f),
             autoMask = base.brushAutoMask,
             erase = base.brushErase,
-            points = decimated,
+            points = decimateMaskPoints(rawPoints, LocalMaskConstants.MAX_BRUSH_POINTS_PER_STROKE),
         )
-        val nextComp = comp.copy(brush = BrushMask(comp.brush.strokes + stroke))
-        val nextLayers = base.value.localMasks.layers.map { l ->
-            if (l.id != layer.id) l else l.copy(components = l.components.map { if (it.id == comp.id) nextComp else it })
+        val masks = if (imageMaskStroke) imageMaskBrush?.paint(rawPoints, stroke) else addingToBrush(base, stroke)
+        if (masks == null) {
+            if (imageMaskStroke && !brushFullReported) state.onBrushFull()
+            brushFullReported = true
+            return null
         }
-        val nextEdits = base.value.copy(localMasks = base.value.localMasks.copy(layers = nextLayers))
-        return base.update(nextEdits, interactive = inProgress)
+        return base.update(base.value.copy(localMasks = masks), interactive = inProgress)
+    }
+
+    private fun addingToBrush(base: AdjustmentDraft, stroke: BrushStroke): LocalMaskStackSettings? {
+        val masks = base.value.localMasks
+        val layer = activeLayer(base) ?: return null
+        val comp = layer.components.firstOrNull { it.id == base.activeMaskComponentId && it.kind == MaskComponentKind.BRUSH }
+            ?: layer.components.firstOrNull { it.kind == MaskComponentKind.BRUSH }
+            ?: return null
+        if (comp.brush.strokes.size >= LocalMaskConstants.MAX_BRUSH_STROKES_PER_COMPONENT ||
+            masks.totalBrushPoints + stroke.points.size > LocalMaskConstants.MAX_TOTAL_BRUSH_POINTS
+        ) {
+            return null
+        }
+        val nextComp = comp.copy(brush = BrushMask(comp.brush.strokes + stroke))
+        return masks.copy(layers = masks.layers.map { l ->
+            if (l.id != layer.id) l else l.copy(components = l.components.map { if (it.id == comp.id) nextComp else it })
+        })
     }
 
     private fun addSpotCircle(base: AdjustmentDraft, pt: MaskPoint): AdjustmentDraft? {
@@ -574,7 +608,7 @@ internal class MaskCanvasGestureSession(
         return base.update(nextEdits, interactive = false).withSpotHealWorkspace(activeId = item.id)
     }
 
-    private fun commitSpotStroke(base: AdjustmentDraft, rawPoints: List<MaskPoint>): AdjustmentDraft? {
+    private fun commitSpotStroke(base: AdjustmentDraft, rawPoints: List<MaskPoint>, inProgress: Boolean): AdjustmentDraft? {
         if (rawPoints.size < 2) return null
         val decimated = decimateMaskPoints(rawPoints, LocalMaskConstants.MAX_SPOT_STROKE_POINTS)
         val currentItems = base.value.spotHeal.items
@@ -604,7 +638,7 @@ internal class MaskCanvasGestureSession(
             points = decimated,
         )
         val nextEdits = base.value.copy(spotHeal = base.value.spotHeal.copy(items = currentItems + item))
-        return base.update(nextEdits, interactive = true).withSpotHealWorkspace(activeId = item.id)
+        return base.update(nextEdits, interactive = inProgress).withSpotHealWorkspace(activeId = item.id)
     }
 }
 

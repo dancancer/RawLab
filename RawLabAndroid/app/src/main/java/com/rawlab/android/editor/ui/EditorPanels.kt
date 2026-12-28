@@ -5,6 +5,7 @@ import com.rawlab.android.ui.AppIcons
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorCanvasControls
 import com.rawlab.android.editor.controls.PointColorProbeActions
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.controls.WbProbeActions
 import com.rawlab.android.editor.controls.WbProbeCanvasControls
 import com.rawlab.android.editor.controls.HslTargetCanvasControls
@@ -49,6 +50,7 @@ import com.rawlab.android.editor.canvas.rememberPhotoHDRPreview
 import com.rawlab.android.editor.geometry.GeometryCropCanvas
 import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.InspectionSessionState
+import com.rawlab.android.editor.objectmask.CanvasTopNotices
 import com.rawlab.android.photo.PhotoInfo
 import com.rawlab.android.settings.EditSettings
 import kotlinx.coroutines.delay
@@ -66,7 +68,9 @@ internal fun resolveEditorLoadingPresentation(
 ): EditorLoadingPresentation {
     val activeOperation = state.operation != Operation.NONE && state.operation != Operation.PICK_EXPORT
     val isRendering = state.rendering || state.previewResizePending
-    val showsTopProgressLine = isRendering || activeOperation || state.matchingProcessing ||
+    // 拖动时每动一下都会重画照片，提示跟着闪；这时不提示，停手后画得久才提示。
+    val interacting = isAdjustingSlider || state.draft?.interacting == true
+    val showsTopProgressLine = (isRendering && state.preview == null) || activeOperation || state.matchingProcessing ||
         state.importingHDRCameraProfile || state.lookImportPreparing || state.committingAdjustments
     val showsEmptyCanvasLoading = state.preview == null &&
         (state.operation == Operation.IMPORT || (state.rendering && state.photo != null))
@@ -85,7 +89,7 @@ internal fun resolveEditorLoadingPresentation(
         state.operation != Operation.EXPORT &&
         !showsEmptyCanvasLoading &&
         isRendering &&
-        !isAdjustingSlider
+        !interacting
     ) {
         R.string.rendering
     } else {
@@ -98,6 +102,20 @@ internal fun resolveEditorLoadingPresentation(
         immediateBannerRes = immediateBannerRes,
         delayedBannerRes = delayedBannerRes,
     )
+}
+
+/** 照片画了一阵还没画完才为真，很快就能画完的不用提示。 */
+@Composable
+private fun rememberSlowRendering(loading: EditorLoadingPresentation): Boolean {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(loading.delayedBannerRes) {
+        slow = false
+        if (loading.delayedBannerRes != null) {
+            delay(350)
+            slow = true
+        }
+    }
+    return slow && loading.delayedBannerRes != null
 }
 
 @Composable
@@ -122,8 +140,9 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     localMaskOverlay: android.graphics.Bitmap? = null,
     maskColorEyedropperEnabled: Boolean = false,
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
-    onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
-    onSwitchToNeutralLook: () -> Unit = {},
+    onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> }, onMaskBrushFull: () -> Unit = {},
+    subjectMask: SubjectMaskActions = SubjectMaskActions(),
+    onSwitchToNeutralLook: () -> Unit = {}, onDismissOpenFailure: () -> Unit = {},
     referenceView: ReferenceViewState? = null,
     onClearReferenceView: () -> Unit = {},
 ) {
@@ -132,14 +151,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
         MaterialTheme.typography.labelSmall.lineHeight.toDp() + controlsBaseInset + if (workspaceControls) 20.dp else 24.dp
     } else controlsBaseInset
     val loading = resolveEditorLoadingPresentation(state, isAdjustingSlider)
-    var delayedBannerVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(loading.delayedBannerRes) {
-        delayedBannerVisible = false
-        if (loading.delayedBannerRes != null) {
-            delay(350)
-            delayedBannerVisible = true
-        }
-    }
+    val slowRendering = rememberSlowRendering(loading)
+    val showsProgressLine = loading.showsTopProgressLine || slowRendering
     val context = LocalContext.current
     val reduceMotion = android.provider.Settings.Global.getFloat(context.contentResolver,
         android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -188,7 +201,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                         overlayBitmap = localMaskOverlay,
                         colorEyedropperActive = maskColorEyedropperEnabled,
                         onUpdateDraft = onUpdateWorkspaceDraft,
-                        onPickColorRange = onPickMaskColorRange,
+                        onPickColorRange = onPickMaskColorRange, onBrushFull = onMaskBrushFull,
+                        subject = subjectMask,
                     )
                 })
         } ?: if (loading.showsEmptyCanvasLoading) {
@@ -203,14 +217,14 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                 R.string.look_importing
             state.operation == Operation.PREPARE_EXPORT || state.operation == Operation.EXPORT -> R.string.exporting
             state.matchingProcessing -> R.string.processing_migration_matching
-            loading.showsTopProgressLine -> R.string.rendering
-            state.hasBlockingError -> R.string.editor_preview_outdated
+            showsProgressLine -> R.string.rendering
+            state.previewOutdated -> R.string.editor_preview_outdated
             else -> R.string.editor_preview_updated
         })
-        if (state.preview != null || loading.showsTopProgressLine) {
+        if (state.preview != null || showsProgressLine) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp)
                 .testTag("preview-progress").semantics { stateDescription = previewStatus; liveRegion = LiveRegionMode.Polite }) {
-                if (loading.showsTopProgressLine) {
+                if (showsProgressLine) {
                     if (reduceMotion) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary))
                     else LinearProgressIndicator(
                         modifier = Modifier.fillMaxSize(),
@@ -266,7 +280,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             } else {
-                val bannerRes = loading.immediateBannerRes ?: loading.delayedBannerRes?.takeIf { delayedBannerVisible }
+                val bannerRes = loading.immediateBannerRes ?: loading.delayedBannerRes?.takeIf { slowRendering }
                 bannerRes?.let {
                     Row(
                         Modifier.align(Alignment.TopStart).padding(12.dp)
@@ -287,12 +301,16 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             }
-            if (state.error != null) RenderError(
-                state = state,
-                onRetry = onRetry,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-                onSwitchToNeutralLook = onSwitchToNeutralLook,
-            )
+            // 打开的直方图会盖住提示，等它关上再显示；HDR 照片不画直方图。
+            val histogramCovers = histogramExpanded == true && state.preview?.hdr == null
+            CanvasTopNotices(subjectMask.objectSelect, state.preview != null && !compare && !histogramCovers, photoInfo, infoMode, Modifier.align(Alignment.TopCenter)) {
+                RenderError(
+                    state = state,
+                    onRetry = onRetry, onDismissOpenFailure = onDismissOpenFailure,
+                    modifier = Modifier.padding(top = 4.dp),
+                    onSwitchToNeutralLook = onSwitchToNeutralLook,
+                )
+            }
         }
         if (state.preview == null || (state.draft?.group == AdjustmentGroup.GEOMETRY && state.saveState == EditSaveState.FAILED)) EditorSaveNotice(state, onSaveRetry, Modifier.align(Alignment.BottomCenter)
             .padding(start = 12.dp, end = 12.dp, bottom = comparisonInset))
@@ -326,14 +344,22 @@ internal fun RenderError(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     onSwitchToNeutralLook: () -> Unit = {},
+    onDismissOpenFailure: () -> Unit = {},
 ) {
-    state.error?.let { error ->
+    (state.openFailure ?: state.error)?.let { error ->
         Row(modifier.fillMaxWidth().heightIn(max = 96.dp).background(MaterialTheme.colorScheme.errorContainer)
             .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val message = if (state.lookDegraded) error else "${stringResource(R.string.editor_preview_outdated)}\n$error"
+            val message = if (state.openFailure == null && state.previewOutdated) "${stringResource(R.string.editor_preview_outdated)}\n$error" else error
             Text(message, Modifier.weight(1f).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer)
-            if (state.lookDegraded && state.photo != null) {
+            if (state.openFailure != null) {
+                // 用旧版显影重试会换掉照片，正在调整时不能点。
+                if (state.retryLegacyX3f) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE && state.draft == null,
+                    modifier = Modifier.testTag("x3f.retryLegacy")) { Text(stringResource(R.string.x3f_retry_legacy)) }
+                TextButton(onClick = onDismissOpenFailure, modifier = Modifier.testTag("open-failure.close")) {
+                    Text(stringResource(R.string.message_close))
+                }
+            } else if (state.lookDegraded && state.photo != null) {
                 TextButton(
                     onClick = onSwitchToNeutralLook,
                     enabled = state.operation == Operation.NONE && !state.committingAdjustments,
@@ -341,9 +367,11 @@ internal fun RenderError(
                 ) {
                     Text(stringResource(R.string.switch_to_neutral_look))
                 }
-            } else if (state.photo != null || state.retryLegacyX3f) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
-                modifier = Modifier.testTag(if (state.retryLegacyX3f) "x3f.retryLegacy" else "preview.retry")) {
-                Text(stringResource(if (state.retryLegacyX3f) R.string.x3f_retry_legacy else R.string.retry))
+            } else if (state.previewOutdated) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
+                modifier = Modifier.testTag("preview.retry")) {
+                Text(stringResource(R.string.retry))
+            } else if (!state.lookDegraded) TextButton(onClick = onDismissOpenFailure, modifier = Modifier.testTag("error-notice.close")) {
+                Text(stringResource(R.string.message_close))
             }
         }
     }

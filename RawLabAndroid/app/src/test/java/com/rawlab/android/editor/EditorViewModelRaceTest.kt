@@ -99,6 +99,54 @@ class EditorViewModelRaceTest {
         }
     }
 
+    @Test fun denoiseResizeSurvivesAdjustmentCommitOutlastingDebounce() {
+        EditorViewModelTestHarness().use { harness ->
+            val (_, uri) = harness.createTempPhoto("resize-commit-race.raw")
+            val holdCommit = AtomicBoolean(false)
+            val commitEntered = CountDownLatch(1)
+            val releaseCommit = CountDownLatch(1)
+            val model = harness.createViewModel(
+                previewResizeDelayMs = 40L,
+                editStoreFactory = { dir ->
+                    EditStore(dir) { from, to ->
+                        if (holdCommit.get()) {
+                            commitEntered.countDown()
+                            check(releaseCommit.await(5, TimeUnit.SECONDS))
+                        }
+                        Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
+                },
+            )
+            try {
+                harness.onMain { model.importPhoto(uri) }
+                harness.awaitState(model) { it.canExport }
+
+                harness.onMain {
+                    model.edit(model.state.value.edits.copy(denoise = DenoiseSettings().withPreset(DenoisePreset.CLEAN)))
+                }
+                harness.awaitState(model) { it.canExport }
+
+                holdCommit.set(true)
+                harness.onMain {
+                    model.updatePreviewSize(768)
+                    model.updatePreviewSize(512)
+                    assertTrue(model.state.value.previewResizePending)
+                    model.edit(model.state.value.edits.copy(exposure = .5f))
+                }
+                assertTrue(commitEntered.await(5, TimeUnit.SECONDS))
+                // 等去抖定时器在保存完成前触发，模拟负载下磁盘写入慢于去抖窗口。
+                harness.awaitState(model) { !it.previewResizePending }
+                releaseCommit.countDown()
+
+                harness.awaitState(model, timeoutMs = 2_000L) { it.canExport && it.preview?.nativeWidth == 512 }
+                assertEquals(.5f, model.state.value.edits.exposure, 0f)
+            } finally {
+                releaseCommit.countDown()
+                harness.onMain { model.clearForTest() }
+            }
+        }
+    }
+
     @Test fun sourceSwitchRejectsPendingOldPixels() {
         EditorViewModelTestHarness().use { harness ->
             val (_, uriA) = harness.createTempPhoto("a.raw")

@@ -218,7 +218,7 @@ class CreateEditSnapshotArguments(Arguments):
     rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
     name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
     payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
-    schema_version: int = Field(default=23, ge=1, le=27, description="Edit/Transfer schema version (1..27)")
+    schema_version: int = Field(default=23, ge=1, le=28, description="Edit/Transfer schema version (1..28)")
     snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
 
@@ -259,7 +259,7 @@ class ImportXmpPresetArguments(Arguments):
 
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v27, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v28, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
     "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),
@@ -303,7 +303,7 @@ GUI_SYNC_TOOL_SPECS = {
     "list_edit_snapshots": (
         ListEditSnapshotsArguments,
         "snapshots_list",
-        "List named edit snapshots (and any quarantined corrupt rows) for a photo inside --data-dir (requires --enable-gui-sync).",
+        "List named edit snapshots (and any quarantined corrupt rows) for a photo inside --data-dir, with image masks described without their data (requires --enable-gui-sync).",
     ),
     "get_edit_snapshot": (
         GetEditSnapshotArguments,
@@ -342,7 +342,14 @@ class TakeoverCapabilitiesArguments(TakeoverWindowArguments):
 
 class TakeoverApplyEditsArguments(TakeoverWindowArguments):
     session_id: str | None = Field(default=None, min_length=1, description="Active window takeover session ID")
-    target_photo_path: str | None = Field(default=None, min_length=1, description="Optional target photo path check")
+    target_photo_path: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Photo the edit was made for (photo_path from takeover_get_state). Another open photo refuses the edit with photo_mismatch, "
+            "a photo switch during the approval with photo_changed. Default: the photo last read"
+        ),
+    )
     mode: Literal["diff", "absolute"] = Field(default="diff", description="Edit application mode: 'diff' or 'absolute'")
     units: Literal["ui", "protocol"] = Field(default="ui", description="Value coordinate space: 'ui' (recommended) or 'protocol'")
     changes: dict[str, Any] = Field(
@@ -350,7 +357,18 @@ class TakeoverApplyEditsArguments(TakeoverWindowArguments):
         description="Map of v25 field_id -> value (validated against agent_spec_v25.json parameter descriptors)",
         json_schema_extra={"x_v25_parameters": sorted(_V25_PARAMETERS.keys())},
     )
-    mask_stack: list[dict[str, Any]] | None = Field(default=None, description="Optional Mask Stack v1 mutations bundled in the same atomic Undo transaction")
+    mask_stack: list[dict[str, Any]] | None = Field(
+        default=None,
+        description=(
+            "Optional differential list of Mask Stack v1 layer changes: unnamed layers, components, sliders, and curves stay untouched, "
+            "unknown or omitted ids add a new layer at the end, and deleting requires {\"id\":\"...\",\"remove\":true}. "
+            "Examples — change: [{\"id\":\"mask-1\",\"adjustments\":{\"light.exposure\":-0.4}}]; "
+            "add: [{\"id\":\"sky\",\"kind\":\"linear_gradient\",\"adjustments\":{\"light.exposure\":-0.5}}]; "
+            "remove: [{\"id\":\"mask-1\",\"remove\":true}]. "
+            "Call takeover_get_state before naming an existing layer: if the user has changed or deleted a named layer since then, the mask part is left out, "
+            "local.masks is in clamped_fields, and mask_edit.reason is changed_since_read. Then read again and base the edit on the masks you get."
+        ),
+    )
     confirm_large_jump: bool = Field(default=False, description="Explicit user confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")
     provenance: dict[str, Any] | None = Field(default=None, description="Provenance metadata {source_kind, source_note, source_timestamp_ms}")
     undo_group_label: str | None = Field(default=None, min_length=1, description="Human-readable label for the single-step atomic Undo group")

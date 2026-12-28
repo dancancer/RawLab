@@ -1130,11 +1130,10 @@ final class ViewportRenderEngine {
                     }
                     return nil
                 }()
+                // 屏幕上还有清晰图块的需求时预先加载总会让位，选中它只会原地空转，一直占住渲染队列。
                 let prewarmSpec: PhotoDetailTileSpec? = {
-                    guard liveVisibleAfter == nil, !beforeBackingPending, liveVisibleBefore == nil,
-                          !(prewarmPending && !backingDone), liveOverscanAfter == nil, liveOverscanBefore == nil else {
-                        return nil
-                    }
+                    guard desiredSpecs.isEmpty, liveVisibleAfter == nil, !beforeBackingPending, liveVisibleBefore == nil,
+                          !(prewarmPending && !backingDone), liveOverscanAfter == nil, liveOverscanBefore == nil else { return nil }
                     return prewarmCenterSpecs.first(where: needsAfter)
                 }()
                 self.renderStateLock.unlock()

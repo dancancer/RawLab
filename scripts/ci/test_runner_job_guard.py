@@ -341,6 +341,8 @@ echo ran > "$OUT/always-step"
                 os.killpg(self.group, 0)
             except ProcessLookupError:
                 return
+            except PermissionError:
+                pass  # macOS: every process of the group is dead, but launchd has not collected them yet.
             time.sleep(0.05)
         self.fail(f"processes of the runner's group survived: {output}")
 

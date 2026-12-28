@@ -29,6 +29,8 @@ struct IOSLocalMasksWorkspaceView: View {
     @Binding var brushErase: Bool
     @Binding var rangeEyedropperActive: Bool
     var rangeSampleNotice: String?
+    let subjectMask: IOSSubjectMaskInput
+    var objectSelect = IOSObjectSelectInput(supported: false, available: false, notice: nil, select: {})
     let onEditingChanged: (Bool) -> Void
     let onAddLayer: (LocalMaskComponentKind) -> Void
     let onAddComponent: (LocalMaskComponentKind, LocalMaskBooleanOp) -> Void
@@ -63,6 +65,8 @@ struct IOSLocalMasksWorkspaceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             layerStripSection
+            IOSSubjectMaskStatus(input: subjectMask)
+            IOSObjectSelectStatus(input: objectSelect)
 
             if let layer = activeLayer {
                 layerHeaderControls(layer)
@@ -96,11 +100,11 @@ struct IOSLocalMasksWorkspaceView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 Menu {
-                    ForEach(LocalMaskComponentKind.allCases, id: \.rawValue) { kind in
+                    ForEach(LocalMaskComponentKind.parametricCases, id: \.rawValue) { kind in
                         Button {
                             onAddLayer(kind)
                         } label: {
-                            Label(componentKindTitle(kind), systemImage: componentKindSymbol(kind))
+                            Label(kind.title, systemImage: kind.symbolName)
                         }
                     }
                 } label: {
@@ -114,24 +118,25 @@ struct IOSLocalMasksWorkspaceView: View {
                 .disabled(layers.count >= LocalMaskLimits.maxLayers)
                 .accessibilityIdentifier("localMask.addLayer")
 
+                IOSSubjectMaskButton(input: subjectMask)
+                IOSObjectSelectButton(input: objectSelect)
+
                 ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
                     let isSelected = layer.id == activeLayer?.id
                     let title = layer.name.isEmpty ? L10n.format("蒙版 %d", index + 1) : layer.name
-                    HStack(spacing: 4) {
+                    HStack(spacing: 0) {
                         Button {
-                            onEditingChanged(true)
-                            updateLayer(id: layer.id) { $0.enabled.toggle() }
-                            onEditingChanged(false)
-                            onOverlayStateChanged()
+                            toggleLayerEnabled(layer.id)
                         } label: {
-                            Image(systemName: layer.enabled ? "eye.fill" : "eye.slash")
-                                .font(.caption2)
-                                .frame(minWidth: 28, minHeight: 32)
+                            Image(systemName: layer.enabled ? "checkmark.circle.fill" : "circle")
+                                .font(.callout)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                                 .foregroundStyle(layer.enabled ? (isSelected ? Color.yellow : Color.primary) : Color.secondary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(L10n.text(layer.enabled ? "隐藏蒙版" : "显示蒙版"))
-                        .accessibilityIdentifier("localMask.layer.eye.\(index)")
+                        .accessibilityLabel(L10n.text(layer.enabled ? "停用此图层的调整" : "启用此图层的调整"))
+                        .accessibilityIdentifier("localMask.layer.enabled.\(index)")
 
                         Button {
                             selectedLayerID = layer.id
@@ -150,14 +155,14 @@ struct IOSLocalMasksWorkspaceView: View {
                                         .accessibilityHidden(true)
                                 }
                             }
-                            .padding(.trailing, 8)
-                            .frame(minHeight: 32)
+                            .padding(.trailing, 12)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityValue(L10n.text(layer.adjustments.isActive ? "已调整" : "未调整"))
                         .accessibilityIdentifier("localMask.layer.\(index)")
                     }
-                    .padding(.leading, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 8)
                             .fill(isSelected ? Color.yellow.opacity(0.16) : Color.secondary.opacity(0.12))
@@ -225,7 +230,8 @@ struct IOSLocalMasksWorkspaceView: View {
                 } label: {
                     Image(systemName: "trash")
                         .foregroundStyle(.red)
-                        .frame(minWidth: 36, minHeight: 36)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.text("删除蒙版"))
@@ -259,11 +265,11 @@ struct IOSLocalMasksWorkspaceView: View {
                 Menu {
                     ForEach(LocalMaskBooleanOp.allCases, id: \.rawValue) { op in
                         Menu(booleanOpTitle(op)) {
-                            ForEach(LocalMaskComponentKind.allCases, id: \.rawValue) { kind in
+                            ForEach(LocalMaskComponentKind.parametricCases, id: \.rawValue) { kind in
                                 Button {
                                     onAddComponent(kind, op)
                                 } label: {
-                                    Label(componentKindTitle(kind), systemImage: componentKindSymbol(kind))
+                                    Label(kind.title, systemImage: kind.symbolName)
                                 }
                             }
                         }
@@ -287,9 +293,9 @@ struct IOSLocalMasksWorkspaceView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: componentKindSymbol(comp.kind))
+                            Image(systemName: comp.kind.symbolName)
                                 .font(.caption2)
-                            Text("\(booleanOpShortSymbol(comp.op)) \(componentKindTitle(comp.kind))")
+                            Text("\(booleanOpShortSymbol(comp.op)) \(comp.kind.title)")
                                 .font(.caption2.weight(selected ? .semibold : .regular))
                         }
                         .padding(.horizontal, 8)
@@ -303,6 +309,8 @@ struct IOSLocalMasksWorkspaceView: View {
                             RoundedRectangle(cornerRadius: 6)
                                 .strokeBorder(selected ? Color.yellow.opacity(0.55) : Color.clear, lineWidth: 1)
                         )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("localMask.component.\(idx)")
@@ -310,6 +318,25 @@ struct IOSLocalMasksWorkspaceView: View {
             }
             .padding(.horizontal, 12)
         }
+    }
+
+    private func componentOpacityControl(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
+        AdjustmentControl(
+            title: L10n.text("选区不透明度"),
+            value: componentBinding(layer.id, component.id, keyPath: \.opacity),
+            range: LocalMaskLimits.percentRange,
+            step: 1,
+            defaultValue: 100,
+            unit: "%",
+            formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
+            identifier: "localMask.component.opacity",
+            compactNumber: true,
+            compactDecimals: 0,
+            onEditingChanged: { editing in
+                onEditingChanged(editing)
+                if !editing { onOverlayStateChanged() }
+            }
+        )
     }
 
     private func componentDetailControls(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
@@ -333,7 +360,7 @@ struct IOSLocalMasksWorkspaceView: View {
                     Image(systemName: component.enabled ? "checkmark.circle.fill" : "circle")
                 }
                 .buttonStyle(EditorCompactActionStyle(selected: component.enabled))
-                .accessibilityLabel(L10n.text(component.enabled ? "禁用选区" : "启用选区"))
+                .accessibilityLabel(L10n.text(component.enabled ? "停用此组件" : "启用此组件"))
                 .accessibilityIdentifier("localMask.component.enabled")
 
                 Button {
@@ -352,7 +379,8 @@ struct IOSLocalMasksWorkspaceView: View {
                 } label: {
                     Image(systemName: "trash")
                         .foregroundStyle(.red)
-                        .frame(minWidth: 32, minHeight: 32)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(layer.components.count <= 1)
@@ -361,22 +389,7 @@ struct IOSLocalMasksWorkspaceView: View {
             }
             .padding(.horizontal, 12)
 
-            AdjustmentControl(
-                title: L10n.text("选区不透明度"),
-                value: componentBinding(layer.id, component.id, keyPath: \.opacity),
-                range: LocalMaskLimits.percentRange,
-                step: 1,
-                defaultValue: 100,
-                unit: "%",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
-                identifier: "localMask.component.opacity",
-                compactNumber: true,
-                compactDecimals: 0,
-                onEditingChanged: { editing in
-                    onEditingChanged(editing)
-                    if !editing { onOverlayStateChanged() }
-                }
-            )
+            componentOpacityControl(layer: layer, component: component)
 
             switch component.payload {
             case .linear(let linear):
@@ -453,7 +466,12 @@ struct IOSLocalMasksWorkspaceView: View {
                 )
 
             case .brush(let brush):
-                brushControls(layer: layer, component: component, brush: brush)
+                if brushErase, layer.components.contains(where: { $0.kind == .raster }) {
+                    IOSBrushEraseHint()
+                }
+                brushControls {
+                    if !brush.strokes.isEmpty { clearStrokesButton(layer: layer, component: component) }
+                }
 
             case .luminanceRange:
                 rangeSamplerBar(hint: L10n.text("点按照片取样亮度范围"))
@@ -649,100 +667,45 @@ struct IOSLocalMasksWorkspaceView: View {
                         if !editing { onOverlayStateChanged() }
                     }
                 )
+
+            case .raster:
+                imageMaskControls(layer: layer, component: component)
+                brushControls { EmptyView() }
             }
         }
     }
 
-    private func brushControls(layer: LocalMaskLayer, component: LocalMaskComponent, brush: LocalMaskBrush) -> some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Picker(L10n.text("画笔模式"), selection: $brushErase) {
-                    Text(L10n.text("绘制")).tag(false)
-                    Text(L10n.text("橡皮")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityIdentifier("localMask.brush.mode")
-
-                Button {
-                    brushAutoMask.toggle()
-                } label: {
-                    Text(L10n.text("自动蒙版"))
-                }
-                .buttonStyle(EditorCompactActionStyle(selected: brushAutoMask))
-                .accessibilityIdentifier("localMask.brush.autoMask")
-
-                if !brush.strokes.isEmpty {
-                    Button {
-                        onEditingChanged(true)
-                        updateComponent(layerID: layer.id, componentID: component.id) {
-                            $0.payload = .brush(.init(strokes: []))
-                        }
-                        onEditingChanged(false)
-                        onOverlayStateChanged()
-                    } label: {
-                        Text(L10n.text("清空笔触"))
-                    }
-                    .buttonStyle(EditorCompactActionStyle())
-                    .accessibilityIdentifier("localMask.brush.clear")
-                }
+    private func imageMaskControls(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
+        IOSImageMaskControls(
+            feather: rasterFeatherBinding(layer.id, component.id),
+            brushIsFull: layers.firstIndex(where: { $0.id == layer.id }).map {
+                stack.imageMaskBrushIsFull(layerIndex: $0, erase: brushErase)
+            } ?? false,
+            onEditingChanged: { editing in
+                onEditingChanged(editing)
+                if !editing { onOverlayStateChanged() }
             }
-            .padding(.horizontal, 12)
+        )
+    }
 
-            AdjustmentControl(
-                title: L10n.text("画笔大小"),
-                value: $brushRadius,
-                range: LocalMaskLimits.brushRadiusRange,
-                step: 0.002,
-                defaultValue: 0.03,
-                unit: "%",
-                formatter: { String(format: "%.1f", locale: L10n.locale, $0 * 100) },
-                displayScale: 100,
-                identifier: "localMask.brush.radius",
-                compactNumber: true,
-                compactDecimals: 1,
-                onEditingChanged: { _ in }
-            )
-            AdjustmentControl(
-                title: L10n.text("羽化"),
-                value: $brushFeather,
-                range: LocalMaskLimits.percentRange,
-                step: 1,
-                defaultValue: 50,
-                unit: "%",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
-                identifier: "localMask.brush.feather",
-                compactNumber: true,
-                compactDecimals: 0,
-                onEditingChanged: { _ in }
-            )
-            AdjustmentControl(
-                title: L10n.text("流量"),
-                value: $brushFlow,
-                range: LocalMaskLimits.percentRange,
-                step: 1,
-                defaultValue: 100,
-                unit: "%",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
-                identifier: "localMask.brush.flow",
-                compactNumber: true,
-                compactDecimals: 0,
-                onEditingChanged: { _ in }
-            )
-            AdjustmentControl(
-                title: L10n.text("浓度"),
-                value: $brushDensity,
-                range: LocalMaskLimits.percentRange,
-                step: 1,
-                defaultValue: 100,
-                unit: "%",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
-                identifier: "localMask.brush.density",
-                compactNumber: true,
-                compactDecimals: 0,
-                onEditingChanged: { _ in }
-            )
+    private func clearStrokesButton(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
+        Button {
+            onEditingChanged(true)
+            updateComponent(layerID: layer.id, componentID: component.id) {
+                $0.payload = .brush(.init(strokes: []))
+            }
+            onEditingChanged(false)
+            onOverlayStateChanged()
+        } label: {
+            Text(L10n.text("清空笔触"))
         }
+        .buttonStyle(EditorCompactActionStyle())
+        .accessibilityIdentifier("localMask.brush.clear")
+    }
+
+    private func brushControls<Accessory: View>(@ViewBuilder accessory: () -> Accessory) -> some View {
+        IOSMaskBrushControls(radius: $brushRadius, feather: $brushFeather, flow: $brushFlow, density: $brushDensity,
+                             autoMask: $brushAutoMask, erase: $brushErase, accessory: accessory)
     }
 
     private func rangeSamplerBar(hint: String) -> some View {
@@ -767,6 +730,9 @@ struct IOSLocalMasksWorkspaceView: View {
 
     private func localAdjustmentsSection(_ layer: LocalMaskLayer) -> some View {
         VStack(spacing: 8) {
+            if !layer.enabled {
+                IOSMaskLayerDisabledNotice { toggleLayerEnabled(layer.id) }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(LocalMaskAdjustmentTab.allCases) { tab in
@@ -792,6 +758,8 @@ struct IOSLocalMasksWorkspaceView: View {
                                 RoundedRectangle(cornerRadius: 8)
                                     .fill(active ? Color.yellow.opacity(0.14) : Color.secondary.opacity(0.1))
                             )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityValue(L10n.text(modified ? "已调整" : "未调整"))
@@ -1093,6 +1061,23 @@ struct IOSLocalMasksWorkspaceView: View {
         )
     }
 
+    private func rasterFeatherBinding(_ layerID: String, _ componentID: String) -> Binding<Double> {
+        Binding(
+            get: {
+                guard case .raster(let raster)? = layers.first(where: { $0.id == layerID })?
+                    .components.first(where: { $0.id == componentID })?.payload else { return 0 }
+                return raster.feather
+            },
+            set: { newValue in
+                guard inputContext.isCurrent(), inputContext.canChange() else { return }
+                updateComponent(layerID: layerID, componentID: componentID) {
+                    guard case .raster(let raster) = $0.payload else { return }
+                    $0.payload = .raster(raster.feathered(newValue))
+                }
+            }
+        )
+    }
+
     private func adjustmentBinding(_ layerID: String, keyPath: WritableKeyPath<LocalMaskAdjustments, Double>) -> Binding<Double> {
         Binding(
             get: {
@@ -1123,6 +1108,13 @@ struct IOSLocalMasksWorkspaceView: View {
             transform(&comp)
             layer.components[idx] = comp.canonicalClamped()
         }
+    }
+
+    private func toggleLayerEnabled(_ id: String) {
+        onEditingChanged(true)
+        updateLayer(id: id) { $0.enabled.toggle() }
+        onEditingChanged(false)
+        onOverlayStateChanged()
     }
 
     private func moveLayer(id: String, delta: Int) {
@@ -1178,28 +1170,6 @@ struct IOSLocalMasksWorkspaceView: View {
             return adjustments.texture != 0 || adjustments.clarity != 0 || adjustments.dehaze != 0
         case .detail:
             return adjustments.sharpening != 0 || adjustments.denoise != 0
-        }
-    }
-
-    private func componentKindTitle(_ kind: LocalMaskComponentKind) -> String {
-        switch kind {
-        case .linearGradient: return L10n.text("线性渐变")
-        case .radialGradient: return L10n.text("径向渐变")
-        case .brush: return L10n.text("画笔")
-        case .luminanceRange: return L10n.text("亮度范围")
-        case .colorRange: return L10n.text("颜色范围")
-        case .lowSatProtect: return L10n.text("低饱和保护")
-        }
-    }
-
-    private func componentKindSymbol(_ kind: LocalMaskComponentKind) -> String {
-        switch kind {
-        case .linearGradient: return "rectangle.tophalf.inset.filled"
-        case .radialGradient: return "circle.dashed.inset.filled"
-        case .brush: return "paintbrush.pointed"
-        case .luminanceRange: return "sun.min"
-        case .colorRange: return "eyedropper"
-        case .lowSatProtect: return "shield.lefthalf.filled"
         }
     }
 

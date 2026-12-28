@@ -123,6 +123,25 @@ struct SnapshotAndReferenceTests {
         try check(fetched?.name == "Warm Look" && fetched?.decodeState(flavor: .mac).settings.exposure == 0.85,
                   "getSnapshot returns exact canonical payload")
 
+        // 带图像蒙版的编辑和快照也要能原样存进 SQLite。data 是 2x2 的 0、64、128、255。
+        var maskedSettings = Adjustments()
+        let raster = try XCTUnwrapLocal(LocalMaskRaster(width: 2, height: 2, data: "eJxjcGj4DwACwwHA", source: "test/1"), "Raster fixture")
+        maskedSettings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "m", components: [LocalMaskComponent(id: "c", inverted: true, opacity: 40, payload: .raster(raster))])
+        ])
+        let maskedState = MacPhotoEditState(settings: maskedSettings, filmID: "")
+        let maskedSnapshot = try persistence.createSnapshot(
+            for: photoKey, rendition: .sdr, name: "Masked", schemaVersion: 23,
+            payloadData: EditSnapshotEntry.encodeCanonicalPayload(maskedState, rendition: .sdr))
+        try check(try persistence.getSnapshot(id: maskedSnapshot.snapshotID)?.decodeState(flavor: .mac).settings.localMaskSettings
+            == maskedSettings.localMaskSettings, "native SQLite snapshot keeps an image mask")
+        try check(try persistence.deleteSnapshot(id: maskedSnapshot.snapshotID), "masked snapshot is removed")
+        let maskedPhoto = root.appendingPathComponent("masked-photo.dng")
+        try Data("raw".utf8).write(to: maskedPhoto)
+        _ = try persistence.saveState(identity: OriginalFileIdentity(maskedPhoto), state: maskedState)
+        try check(try MacEditPersistence(directory: editDir).readState(for: maskedPhoto).state?.settings.localMaskSettings
+            == maskedSettings.localMaskSettings, "native SQLite edit store keeps an image mask")
+
         let renamed = try persistence.renameSnapshot(id: createdSDR.snapshotID, newName: "Warm Look v2")
         try check(renamed.name == "Warm Look v2", "renameSnapshot updates name")
 

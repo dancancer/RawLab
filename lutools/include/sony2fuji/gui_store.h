@@ -62,6 +62,13 @@ GuiStoreResult syncPhotoEditFromRequestJson(
     const std::string& requestJson,
     const GuiStoreOptions& options = {});
 
+// Agents see image masks without raster.data. Completes the masks in a snapshot create request from the photo's
+// current edit (sony2fuji_edits_get JSON, or empty) and returns the request to pass on. Refuses with invalid_argument
+// an image mask the snapshot could not restore. Without an image mask in either, the request comes back unchanged.
+GuiStoreResult completeSnapshotImageMasks(
+    const std::string& requestJson,
+    const std::string& currentEditJson);
+
 // Whether an adjustment transfer field may appear in an HDR preset or photo-edit sync at the
 // given hdr_processing_version: the per-version table the two functions above validate against.
 // Input-type rules (fields that only apply to RAW sources) are not part of this table.

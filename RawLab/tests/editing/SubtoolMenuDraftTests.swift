@@ -374,9 +374,25 @@ enum SubtoolDraftProbe {
         view.coordinator.showingBatchSelection = false
         _ = await waitUntil(5) { noPresentedSheet() }
 
+        // iPhone 主线程的栈只有 1008 KB，模拟器有 8 MB，溢出在这里看不出来，所以直接量最深用到哪里。
+        // 这里是未优化的编译，占用比发布版大得多，连它都放得下才算安全。
+        let stack = mainStackHighWater()
+        print("main thread stack high water: \(stack / 1024) KB")
+        check(stack < 960 * 1024, "the editor fits on the 1008 KB main thread stack of an iPhone: \(stack / 1024) KB")
+
         writeResult(passed: true)
         print("PASS: subtool menu draft suite (\(checks) checks)")
     }
+}
+
+/// 没碰过的栈内存都是 0，从栈底往上第一个非 0 的位置就是用过的最深处。
+@MainActor private func mainStackHighWater() -> Int {
+    let top = UInt(bitPattern: pthread_get_stackaddr_np(pthread_self()))
+    let limit = min(pthread_get_stacksize_np(pthread_self()), 7 << 20)
+    var cursor = UnsafePointer<UInt>(bitPattern: top - UInt(limit))!
+    let end = UnsafePointer<UInt>(bitPattern: top)!
+    while cursor < end, cursor.pointee == 0 { cursor += 1 }
+    return Int(top - UInt(bitPattern: cursor))
 }
 
 @main
