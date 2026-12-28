@@ -580,6 +580,9 @@ bool uploadCpuBasicField(
             fieldMatrix, exposureWb, srcW, srcH, varianceEps);
     state.fallbackBasicFieldW = static_cast<uint32_t>(cpuFallbackField.width);
     state.fallbackBasicFieldH = static_cast<uint32_t>(cpuFallbackField.height);
+    if (cpuFallbackField.guideQuantiles.valid) {
+        state.resolvedBasicQuantiles = cpuFallbackField.guideQuantiles;
+    }
     const size_t fieldCount = cpuFallbackField.slope.size();
     const size_t fieldBytes = fieldCount * 2 * sizeof(float);
     state.basicFieldBuffer = state.session

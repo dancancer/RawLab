@@ -80,7 +80,8 @@ void populatePhotoCurvesAndGrading(PhotoParams& params, const RenderParams& rend
 }
 
 void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_t srcHeight,
-                                 const RenderParams& renderParams) {
+                                 const RenderParams& renderParams,
+                                 const BasicToneGuideQuantiles* basicQuantiles) {
     params.basicV3 = renderParams.basicV3 ? 1u : 0u;
     const bool hasCpuField = renderParams.basicToneField && !renderParams.basicToneField->empty();
     const bool bt = renderParams.basicV3 && renderParams.basicTone.active() &&
@@ -106,9 +107,8 @@ void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_
     params.fullWorkHeight = srcHeight;
     params.basicHighlights = bt ? std::clamp(renderParams.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
     params.basicShadows = bt ? std::clamp(renderParams.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
-    const auto btV5 = basicToneV5GainParams(
-        renderParams.processingVersion, !renderParams.displayInput,
-        renderParams.basicTone.highlights, renderParams.basicTone.shadows);
+    const BasicToneGuideQuantiles q = basicQuantiles ? *basicQuantiles : BasicToneGuideQuantiles{};
+    const auto btV5 = resolveGpuBasicToneV5GainParams(renderParams, q);
     params.basicToneV5[0] = btV5.sLo;
     params.basicToneV5[1] = btV5.sSpan;
     params.basicToneV5[2] = btV5.sCoeff;
@@ -342,6 +342,10 @@ bool setupColorMatricesAndBasicField(PhotoRenderState& state) {
         std::memset(state.basicFieldBuffer.contents, 0, 2 * sizeof(float));
     }
 
+    state.resolvedBasicQuantiles = resolveGpuBasicToneGuideQuantilesForParams(
+        renderParams, state.inputSpan, state.toSRGB, state.sourceRevision,
+        state.session ? &state.session->basicQuantilesKey : nullptr,
+        state.session ? &state.session->basicQuantiles : nullptr);
     static_assert(sizeof(ColorScienceGpuParams) <= 4096,
                   "ColorScienceGpuParams must fit in Metal setBytes limit");
     state.csValues = colorScienceGpuParameters(renderParams);
@@ -648,7 +652,7 @@ PhotoParams makeParams(
     uint32_t srcWidth, uint32_t srcHeight, uint32_t dstWidth, uint32_t dstHeight,
     ColorConverter::Matrix3x3 matrix, ColorConverter::Matrix3x3 lutMatrix,
     const RenderParams& renderParams, const CachedLUT* cachedLUT, float lutStrength,
-    bool includeOptionalCurves
+    bool includeOptionalCurves, const BasicToneGuideQuantiles* basicQuantiles
 ) {
     PhotoParams params{};
     params.srcWidth = srcWidth;
@@ -680,7 +684,7 @@ PhotoParams makeParams(
     params.toneCurve = renderParams.toneCurve;
     populatePhotoCurvesAndGrading(params, renderParams, includeOptionalCurves);
     if (includeOptionalCurves) {
-        populatePhotoBasicToneField(params, srcWidth, srcHeight, renderParams);
+        populatePhotoBasicToneField(params, srcWidth, srcHeight, renderParams, basicQuantiles);
     }
     params.displayInput = renderParams.displayInput ? 1u : 0u;
     params.sceneGamutCompress = usesSceneGamutCompression(renderParams.processingVersion) ? 1u : 0u;

@@ -393,9 +393,9 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     const auto cv5 = isBasicV5
         ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
         : BasicContrastV5Params{};
-    const auto btV5 = basicToneV5GainParams(
-        params.processingVersion, !params.displayInput,
-        params.basicTone.highlights, params.basicTone.shadows);
+    const auto btQ = resolveGpuBasicToneGuideQuantilesForParams(setup.effectiveParams, setup.input, setup.toSrgb,
+        setup.revision, &context.basicQuantilesKey, &context.basicQuantiles);
+    const auto btV5 = resolveGpuBasicToneV5GainParams(params, btQ);
     glUniform4f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale, btV5.hTaper);
     glUniform4f(context.uniform("basicToneV5A"), btV5.sLo, btV5.sSpan, btV5.sCoeff, btV5.hLo);
     glUniform4f(context.uniform("basicToneV5B"), btV5.hSpan, btV5.hCoeff, btV5.hHi, btV5.hTaperSpan);

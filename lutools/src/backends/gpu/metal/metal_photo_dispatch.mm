@@ -482,7 +482,8 @@ bool executeSingleBand(
     }
     const uint32_t bandRows = work.second - work.first;
     auto params = makeParams(cfg.workWidth, bandRows, cfg.dstWidth, cfg.dstHeight,
-        state.toSRGB, state.toFGamut, state.renderParams, state.useLUT ? &state.cachedLUT : nullptr, state.lutStrength, true);
+        state.toSRGB, state.toFGamut, state.renderParams, state.useLUT ? &state.cachedLUT : nullptr, state.lutStrength,
+        true, &state.resolvedBasicQuantiles);
     if (state.buildBasicFieldOnGpu && state.fallbackBasicFieldW > 0 && state.fallbackBasicFieldH > 0) {
         params.basicFieldWidth = state.fallbackBasicFieldW;
         params.basicFieldHeight = state.fallbackBasicFieldH;

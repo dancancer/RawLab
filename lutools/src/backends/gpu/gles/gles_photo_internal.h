@@ -307,6 +307,8 @@ struct GlesPhotoContext {
     uint32_t cachedWidth = 0, cachedHeight = 0;
     uint64_t basicFieldCacheKey = 0;
     uint32_t basicFieldCacheW = 0, basicFieldCacheH = 0;
+    uint64_t basicQuantilesKey = 0;
+    BasicToneGuideQuantiles basicQuantiles{};
     uint64_t dehazeCacheKey = 0;
     uint32_t dehazeCacheAw = 0, dehazeCacheAh = 0;
     float dehazeCacheMinTrans = 0.2f;

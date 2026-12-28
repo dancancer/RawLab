@@ -372,6 +372,8 @@ void D3D11PhotoRenderer::Impl::releaseSourceCache() noexcept {
     localMaskBuildDesc = {};
     localMaskBrushPool.clear();
     basicFieldGpuKey = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
     if (hadSource) {
@@ -468,6 +470,8 @@ void D3D11PhotoRenderer::Impl::releaseWorkspace() noexcept {
     basicScratchField = {};
     cachedBasicField.reset();
     basicFieldGpuKey = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     dcpData = {};
     cachedDcp.reset();
     currentDcpUniforms = {};

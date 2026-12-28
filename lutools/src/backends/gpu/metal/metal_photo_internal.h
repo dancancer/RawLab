@@ -349,6 +349,8 @@ struct MetalPhotoSession {
     id<MTLBuffer> basicTmpBuf = nil;
     id<MTLBuffer> basicScratchBuf = nil;
     uint64_t basicFieldGpuKey = 0;
+    uint64_t basicQuantilesKey = 0;
+    BasicToneGuideQuantiles basicQuantiles{};
     std::weak_ptr<const BasicToneV3Field> basicFieldOwner;
     id<MTLBuffer> dehazeFieldBuf = nil;
     uint64_t dehazeGpuKey = 0;
@@ -473,6 +475,7 @@ struct PhotoRenderState {
     bool buildBasicFieldOnGpu = false;
     uint32_t gpuBasicFieldW = 1u;
     uint32_t gpuBasicFieldH = 1u;
+    BasicToneGuideQuantiles resolvedBasicQuantiles{};
     ColorScienceGpuParams csValues{};
 
     bool analogActive = false;
@@ -655,7 +658,7 @@ PhotoParams makeParams(
     uint32_t srcWidth, uint32_t srcHeight, uint32_t dstWidth, uint32_t dstHeight,
     ColorConverter::Matrix3x3 matrix, ColorConverter::Matrix3x3 lutMatrix,
     const RenderParams& renderParams, const CachedLUT* cachedLUT, float lutStrength,
-    bool includeOptionalCurves = true);
+    bool includeOptionalCurves = true, const BasicToneGuideQuantiles* basicQuantiles = nullptr);
 bool validateAndInitPipelines(PhotoRenderState& state);
 bool setupBudgetAndLookBuffers(PhotoRenderState& state);
 bool setupColorMatricesAndBasicField(PhotoRenderState& state);

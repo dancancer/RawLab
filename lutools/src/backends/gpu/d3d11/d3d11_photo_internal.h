@@ -247,6 +247,8 @@ struct D3D11PhotoRenderer::Impl {
     std::weak_ptr<const BasicToneV3Field> cachedBasicField;
     DcpGpuUniforms currentDcpUniforms{};
     uint64_t basicFieldGpuKey = 0;
+    uint64_t basicQuantilesKey = 0;
+    BasicToneGuideQuantiles basicQuantiles{};
     uint64_t dehazeGpuKey = 0;
     uint64_t clarityGpuKey = 0;
     SpatialGpuParams dehazeParamsCache{};
@@ -456,7 +458,7 @@ struct D3D11PhotoRenderer::Impl {
         uint64_t revision, PhotoPreparedSetup& setup, ImageData& output, GpuRenderOutcome& outcome);
 
     void prepareShaderParams(const GpuSourceSpan& input, ColorSpace inputSpace, const RenderParams& params,
-        uint32_t width, uint32_t height, PhotoPreparedSetup& setup);
+        uint32_t width, uint32_t height, uint64_t revision, PhotoPreparedSetup& setup);
     bool buildAndCheckExecutionPlan(const RenderParams& params, uint32_t width, uint32_t height,
         GpuExecutionTier tierFloor, PhotoPreparedSetup& setup, GpuRenderOutcome& outcome);
 };

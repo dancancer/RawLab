@@ -19,6 +19,8 @@ void MetalPhotoSession::releaseSourceCache() noexcept {
     sourceHostPtr = nullptr;
     lastSourceZeroCopy = false;
     sourceBufferIsZeroCopy = false;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     localMaskPrefixBuf = nil;
     localMaskBuildDescBuf = nil;
     localMaskBrushPool.clear();
@@ -59,6 +61,8 @@ void MetalPhotoSession::releaseWorkspace() noexcept {
     basicTmpBuf = nil;
     basicScratchBuf = nil;
     basicFieldGpuKey = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     basicFieldOwner.reset();
     dehazeFieldBuf = nil;
     dehazeGpuKey = 0;

@@ -42,6 +42,7 @@ struct PipelineFieldCaches {
     struct BasicToneFieldCacheEntry {
         std::string baseKey;
         std::shared_ptr<const BasicToneV3Field> baseField;
+        BasicToneGuideQuantiles baseQuantiles{};
         bool hasDerivedExposure = false;
         uint32_t derivedExposureBits = 0;
         std::shared_ptr<const BasicToneV3Field> derivedField;
@@ -192,7 +193,7 @@ private:
     bool computeWbShortcutMatrix(bool& hasMatrix, ColorConverter::Matrix3x3& outMatrix) const;
     bool canUseColdInteractiveHalfSizeRaw() const;
     bool canUseViewportHalfSizeRaw() const;
-    void ensureCpuBasicToneField();
+    void ensureCpuBasicToneField(bool quantilesOnly = false);
     std::optional<RenderStatus> dispatchGpuOrCpuStages();
     RenderStatus finalizeAndWriteOutput(
         bool gpuAppliedGeometry = false,

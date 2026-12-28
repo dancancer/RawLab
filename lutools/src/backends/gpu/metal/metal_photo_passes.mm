@@ -339,7 +339,8 @@ bool encodeResidentPreLookAndLook(PhotoRenderState& state) {
     }
 
     state.workParams = makeParams(state.processingWidth, state.processingHeight, state.targetWidth, state.targetHeight,
-        state.toSRGB, state.toFGamut, renderParams, state.useLUT ? &state.cachedLUT : nullptr, state.lutStrength, true);
+        state.toSRGB, state.toFGamut, renderParams, state.useLUT ? &state.cachedLUT : nullptr, state.lutStrength,
+        true, &state.resolvedBasicQuantiles);
     if (state.buildBasicFieldOnGpu) {
         state.workParams.basicFieldWidth = std::min(state.processingWidth, state.gpuBasicFieldW);
         state.workParams.basicFieldHeight = std::min(state.processingHeight, state.gpuBasicFieldH);

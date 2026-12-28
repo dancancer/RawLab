@@ -793,15 +793,18 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             }
             local_.basicToneFieldBuildCounter = &caches.basicToneFieldBuildCount;
             local_.basicToneField.reset();
+            if (usesBasicV5Controls(local_.processingVersion)) {
+                ensureCpuBasicToneField(true);
+            }
         } else if (!features_.spotHeal) {
-            ensureCpuBasicToneField();
+            ensureCpuBasicToneField(false);
         }
     }
 
     return RenderStatus::Ok;
 }
 
-void PipelineRenderEngine::ensureCpuBasicToneField() {
+void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
     auto& state = *pipeline_.state_;
     auto& rawCache = *pipeline_.rawCache_;
     auto& viewport = *pipeline_.viewportCache_;
@@ -833,8 +836,10 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
     const RGB exposureWB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
     const bool fieldAfterCalibration = local_.inputType == RenderInputType::DisplayBuffer && state.cameraCalibration.active();
 
-    local_.computeBasicToneFieldOnGpu = false;
-    local_.basicToneFieldBuildCounter = nullptr;
+    if (!quantilesOnly) {
+        local_.computeBasicToneFieldOnGpu = false;
+        local_.basicToneFieldBuildCounter = nullptr;
+    }
 
     const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
     const bool cacheScaleableBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
@@ -872,6 +877,7 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
             caches.basicToneFieldCache.derivedExposureBits == exposureBits) return caches.basicToneFieldCache.derivedField;
         auto derived = std::make_shared<BasicToneV3Field>();
         derived->width = baseField->width; derived->height = baseField->height; derived->slope = baseField->slope;
+        derived->guideQuantiles = baseField->guideQuantiles.shifted(log2Exposure);
         const size_t count = baseField->intercept.size();
         derived->intercept.resize(count);
         const float* baseIntercept = baseField->intercept.data();
@@ -883,6 +889,35 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
         caches.basicToneFieldCache.derivedField = derived;
         return derived;
     };
+    if (quantilesOnly) {
+        if (!cacheBasicField) return;
+        const float log2Exp = cacheScaleableBasicField ? std::log2(std::max(scalarExposure, 1e-7f)) : 0.0f;
+        if (caches.basicToneFieldCache.baseKey == fieldKey && caches.basicToneFieldCache.baseQuantiles.valid) {
+            local_.basicToneGuideQuantiles = cacheScaleableBasicField
+                ? caches.basicToneFieldCache.baseQuantiles.shifted(log2Exp) : caches.basicToneFieldCache.baseQuantiles;
+            return;
+        }
+        const RGB buildWb = cacheScaleableBasicField ? unitWB : exposureWB;
+        const PreparedCameraCalibration prepCal = fieldAfterCalibration
+            ? prepareCameraCalibration(state.cameraCalibration) : PreparedCameraCalibration{};
+        auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+            return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+        };
+        const BasicToneGuideQuantiles q = estimateBasicToneGuideQuantiles(
+            fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
+            (fieldAfterCalibration && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            atmosphereSourceWidth_, atmosphereSourceHeight_);
+        if (caches.basicToneFieldCache.baseKey != fieldKey) {
+            caches.basicToneFieldCache.baseKey = std::move(fieldKey);
+            caches.basicToneFieldCache.baseField.reset();
+            caches.basicToneFieldCache.hasDerivedExposure = false;
+            caches.basicToneFieldCache.derivedExposureBits = 0;
+            caches.basicToneFieldCache.derivedField.reset();
+        }
+        caches.basicToneFieldCache.baseQuantiles = q;
+        local_.basicToneGuideQuantiles = cacheScaleableBasicField ? q.shifted(log2Exp) : q;
+        return;
+    }
     if (cacheBasicField && caches.basicToneFieldCache.baseField && caches.basicToneFieldCache.baseKey == fieldKey) {
         local_.basicToneField = cacheScaleableBasicField
             ? resolveDerivedExposure(caches.basicToneFieldCache.baseField) : caches.basicToneFieldCache.baseField;
@@ -905,6 +940,7 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
         if (cacheBasicField) {
             caches.basicToneFieldCache.baseKey = std::move(fieldKey);
             caches.basicToneFieldCache.baseField = computed;
+            caches.basicToneFieldCache.baseQuantiles = computed->guideQuantiles;
             caches.basicToneFieldCache.hasDerivedExposure = false;
             caches.basicToneFieldCache.derivedExposureBits = 0;
             caches.basicToneFieldCache.derivedField.reset();

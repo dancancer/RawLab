@@ -366,6 +366,14 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     }
     targetParams.basicV3[2] = static_cast<uint32_t>(field.width);
     targetParams.basicV3[3] = static_cast<uint32_t>(field.height);
+    if (field.guideQuantiles.valid && usesBasicV5Controls(params.processingVersion)) {
+        const auto btV5 = resolveGpuBasicToneV5GainParams(params, field.guideQuantiles);
+        targetParams.contrastV5[3] = btV5.hTaper;
+        targetParams.basicToneV5A[0] = btV5.sLo; targetParams.basicToneV5A[1] = btV5.sSpan;
+        targetParams.basicToneV5A[2] = btV5.sCoeff; targetParams.basicToneV5A[3] = btV5.hLo;
+        targetParams.basicToneV5B[0] = btV5.hSpan; targetParams.basicToneV5B[1] = btV5.hCoeff;
+        targetParams.basicToneV5B[2] = btV5.hHi; targetParams.basicToneV5B[3] = btV5.hTaperSpan;
+    }
     cachedBasicField.reset();
     basicFieldGpuKey = 0;
     allocateTyped(basicField, n, sizeof(float) * 2u, false);

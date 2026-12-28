@@ -65,6 +65,14 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
             active ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f,
             active ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f,
             setup.roiRect[0], setup.roiRect[1]);
+        if (active && setup.fallbackBasicFieldPtr && setup.fallbackBasicFieldPtr->guideQuantiles.valid &&
+            usesBasicV5Controls(params.processingVersion)) {
+            const auto cv5 = basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f);
+            const auto btV5 = resolveGpuBasicToneV5GainParams(params, setup.fallbackBasicFieldPtr->guideQuantiles);
+            glUniform4f(context.uniform("contrastV5"), 1.0f, cv5.exponent, cv5.pivotScale, btV5.hTaper);
+            glUniform4f(context.uniform("basicToneV5A"), btV5.sLo, btV5.sSpan, btV5.sCoeff, btV5.hLo);
+            glUniform4f(context.uniform("basicToneV5B"), btV5.hSpan, btV5.hCoeff, btV5.hHi, btV5.hTaperSpan);
+        }
     };
 
     if (params.basicToneGpuAfterCalibration) {

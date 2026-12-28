@@ -130,15 +130,16 @@ bool openSharedPhotoSurface(
     return true;
 }
 
-void fillD3D11BasicV5Params(const RenderParams& params, float contrastOut[4],
-                            float toneAOut[4], float toneBOut[4]) noexcept {
+void fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& input,
+                            const ColorConverter::Matrix3x3& toSrgb, uint64_t revision,
+                            uint64_t* qKey, BasicToneGuideQuantiles* qCache,
+                            float contrastOut[4], float toneAOut[4], float toneBOut[4]) {
     const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
     const auto cv5 = isBasicV5
         ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
         : BasicContrastV5Params{};
-    const auto btV5 = basicToneV5GainParams(
-        params.processingVersion, !params.displayInput,
-        params.basicTone.highlights, params.basicTone.shadows);
+    const auto btQ = resolveGpuBasicToneGuideQuantilesForParams(params, input, toSrgb, revision, qKey, qCache);
+    const auto btV5 = resolveGpuBasicToneV5GainParams(params, btQ);
     contrastOut[0] = isBasicV5 ? 1.0f : 0.0f;
     contrastOut[1] = cv5.exponent;
     contrastOut[2] = cv5.pivotScale;
@@ -157,7 +158,7 @@ void fillD3D11BasicV5Params(const RenderParams& params, float contrastOut[4],
 
 void D3D11PhotoRenderer::Impl::prepareShaderParams(
     const GpuSourceSpan& input, ColorSpace inputSpace, const RenderParams& params,
-    uint32_t width, uint32_t height, PhotoPreparedSetup& setup) {
+    uint32_t width, uint32_t height, uint64_t revision, PhotoPreparedSetup& setup) {
     Parameters& p = setup.p;
     p = {};
     const ColorConverter::Matrix3x3 identity{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
@@ -245,7 +246,7 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     p.basicTone[1] = btActive ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
     p.basicTone[2] = roiRect[0];
     p.basicTone[3] = roiRect[1];
-    fillD3D11BasicV5Params(params, p.contrastV5, p.basicToneV5A, p.basicToneV5B);
+    fillD3D11BasicV5Params(params, input, setup.toSrgb, revision, &basicQuantilesKey, &basicQuantiles, p.contrastV5, p.basicToneV5A, p.basicToneV5B);
 
     setup.csParams = colorScienceGpuParameters(params);
     context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);
@@ -604,7 +605,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             c.ownedFilterCtx.nativeQueue = c.context.Get();
             localFilterScope = std::make_unique<ScopedFilterContext>(&c.ownedFilterCtx);
         }
-        c.prepareShaderParams(input, inputSpace, params, width, height, setup);
+        c.prepareShaderParams(input, inputSpace, params, width, height, revision, setup);
         if (!c.buildAndCheckExecutionPlan(params, width, height, tierFloor_, setup, outcome)) {
             return false;
         }

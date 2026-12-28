@@ -6,6 +6,7 @@
 #include "sony2fuji/dcp_look.h"
 #include "domain/gpu_plan/gpu_execution_report.h"
 #include "domain/recipe/render_params.h"
+#include "domain/color/photo_calibration.h"
 
 #include <cstdint>
 #include <memory>
@@ -77,6 +78,53 @@ struct GpuSourceSpan {
         return span;
     }
 };
+
+// Shared across Metal, GLES, and D3D11: resolves whole-image BasicV5 guide quantiles without
+// GPU readbacks (CPU field / RoiGuide -> precomputed Pipeline cache -> subsampled CPU estimate
+// cached on the GPU session) and precomputes the active BasicToneV5GainParams.
+inline BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantilesForParams(
+    const RenderParams& params,
+    const GpuSourceSpan& input,
+    const ColorConverter::Matrix3x3& toSrgb,
+    uint64_t sourceRev,
+    uint64_t* cacheKey,
+    BasicToneGuideQuantiles* cacheQuantiles
+) {
+    const bool active = params.basicV3 && params.basicTone.active();
+    const bool useCalib = params.basicToneGpuAfterCalibration && params.calibration.active();
+    const PreparedCameraCalibration prepCal = useCalib ? prepareCameraCalibration(params.calibration) : PreparedCameraCalibration{};
+    uint64_t calKey = 0;
+    if (useCalib && prepCal.active) {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&params.calibration);
+        calKey = 14695981039346656037ull;
+        for (size_t i = 0; i < sizeof(params.calibration); ++i) {
+            calKey ^= bytes[i];
+            calKey *= 1099511628211ull;
+        }
+    }
+    auto applyCal = [](const RGB& linear, const void* ctx) -> RGB {
+        return applyCameraCalibrationPixel(linear, *static_cast<const PreparedCameraCalibration*>(ctx));
+    };
+    return resolveGpuBasicToneGuideQuantiles(
+        params.processingVersion, active,
+        params.basicToneField.get(), params.basicToneGuideQuantiles,
+        input.pixels, input.width, input.height, toSrgb,
+        params.relativeWB, params.exposureEV, params.brightness,
+        (useCalib && prepCal.active) ? +applyCal : nullptr, &prepCal, calKey,
+        sourceRev, params.atmosphereSourceWidth, params.atmosphereSourceHeight,
+        cacheKey, cacheQuantiles);
+}
+
+inline BasicToneV5GainParams resolveGpuBasicToneV5GainParams(
+    const RenderParams& params,
+    const BasicToneGuideQuantiles& quantiles
+) noexcept {
+    const auto stats = basicToneV5StatsFromQuantiles(quantiles, !params.displayInput);
+    return basicToneV5GainParams(
+        params.processingVersion, !params.displayInput,
+        params.basicTone.highlights, params.basicTone.shadows,
+        stats.valid ? &stats : nullptr);
+}
 
 class GpuUnavailableError : public std::runtime_error {
 public:

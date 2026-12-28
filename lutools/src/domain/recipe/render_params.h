@@ -198,6 +198,7 @@ struct RenderParams {
     bool basicV3 = false;
     BasicToneV3 basicTone{};
     std::shared_ptr<const BasicToneV3Field> basicToneField;
+    BasicToneGuideQuantiles basicToneGuideQuantiles{};
     bool computeBasicToneFieldOnGpu = false;
     bool basicToneGpuAfterCalibration = false;
     RGB basicToneGpuUnitWB{1.0f, 1.0f, 1.0f};

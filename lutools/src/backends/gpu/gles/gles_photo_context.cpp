@@ -506,6 +506,8 @@ void GlesPhotoContext::releaseSourceCache() {
     basicFieldCacheKey = 0;
     basicFieldCacheW = 0;
     basicFieldCacheH = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     dehazeCacheKey = 0;
     clarityCacheKey = 0;
     lmBrushPool.clear();
@@ -529,6 +531,8 @@ void GlesPhotoContext::releaseWorkspace() {
     basicFieldCacheKey = 0;
     basicFieldCacheW = 0;
     basicFieldCacheH = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     dehazeCacheKey = 0;
     clarityCacheKey = 0;
     spotHealCacheKey = 0;

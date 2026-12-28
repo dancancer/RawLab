@@ -21,11 +21,77 @@ struct BasicToneV3 {
     bool active() const { return highlights != 0 || shadows != 0; }
 };
 
+// Whole-image guide log2-luminance order statistics bracketing the 10th and 50th percentiles.
+// Storing adjacent order statistics + linear interpolation weight allows exact display-space
+// p10/p50 evaluation for both raster and RAW neutralDisplay, and exact shift by log2(exposure)
+// when an exposure-derived field reuses a unit-exposure base cache entry.
+struct BasicToneGuideQuantiles {
+    bool valid = false;
+    float g10Lo = 0.0f;
+    float g10Hi = 0.0f;
+    float g10Frac = 0.0f;
+    float g50Lo = 0.0f;
+    float g50Hi = 0.0f;
+    float g50Frac = 0.0f;
+
+    BasicToneGuideQuantiles shifted(float log2Exposure) const noexcept {
+        BasicToneGuideQuantiles out = *this;
+        if (valid && std::isfinite(log2Exposure)) {
+            out.g10Lo += log2Exposure;
+            out.g10Hi += log2Exposure;
+            out.g50Lo += log2Exposure;
+            out.g50Hi += log2Exposure;
+        }
+        return out;
+    }
+};
+
+struct BasicToneV5AdaptiveStats {
+    bool valid = false;
+    float mS = 0.0f; // clamped p50 of display log-luma D in [-4, 1]
+    float mH = 0.0f; // clamped p10 of display log-luma D in [-6, 0]
+};
+
+inline float basicToneGuideToDisplayLogLuma(float guideLog, bool rawDisplay) noexcept {
+    constexpr float kGray = 0.1845f;
+    constexpr float kFloor = 1.0f / 1024.0f; // 2^-10
+    constexpr float kFloorLog = -7.56169272f; // log2(2^-10 / 0.1845)
+    if (!std::isfinite(guideLog)) return kFloorLog;
+    if (!rawDisplay) return std::max(guideLog, kFloorLog);
+    if (guideLog <= -16.0f) return kFloorLog;
+    constexpr float kShoulderK = (1.0f - kGray) / kGray;
+    const float nd = 1.0f / (1.0f + kShoulderK * std::exp2(-1.5f * guideLog));
+    return std::log2(std::max(nd, kFloor) / kGray);
+}
+
+inline BasicToneV5AdaptiveStats basicToneV5StatsFromQuantiles(
+    const BasicToneGuideQuantiles& q,
+    bool rawDisplay
+) noexcept {
+    BasicToneV5AdaptiveStats out{};
+    if (!q.valid || !std::isfinite(q.g10Lo) || !std::isfinite(q.g10Hi) || !std::isfinite(q.g10Frac) ||
+        !std::isfinite(q.g50Lo) || !std::isfinite(q.g50Hi) || !std::isfinite(q.g50Frac)) {
+        return out;
+    }
+    const float d10Lo = basicToneGuideToDisplayLogLuma(q.g10Lo, rawDisplay);
+    const float d10Hi = basicToneGuideToDisplayLogLuma(q.g10Hi, rawDisplay);
+    const float d50Lo = basicToneGuideToDisplayLogLuma(q.g50Lo, rawDisplay);
+    const float d50Hi = basicToneGuideToDisplayLogLuma(q.g50Hi, rawDisplay);
+    const float p10 = d10Lo + (d10Hi - d10Lo) * q.g10Frac;
+    const float p50 = d50Lo + (d50Hi - d50Lo) * q.g50Frac;
+    if (!std::isfinite(p10) || !std::isfinite(p50)) return out;
+    out.valid = true;
+    out.mS = std::clamp(p50, -4.0f, 1.0f);
+    out.mH = std::clamp(p10, -6.0f, 0.0f);
+    return out;
+}
+
 struct BasicToneV3Field {
     int width = 0;
     int height = 0;
     std::vector<float> slope;
     std::vector<float> intercept;
+    BasicToneGuideQuantiles guideQuantiles{};
     bool empty() const { return width <= 0 || height <= 0 || slope.empty() || intercept.empty(); }
 };
 
@@ -33,17 +99,17 @@ inline float basicToneFieldVarianceEps(ProcessingVersion version) noexcept {
     return usesBasicV5Controls(version) ? 1.0f : 0.25f;
 }
 
-// Provisional BasicV5 shadows/highlights gain parameters precomputed once on CPU and shared
-// across CPU and all GPU backends (Metal, GLES, D3D11). Two parameter sets exist in
+// BasicV5 shadows/highlights gain parameters precomputed once on CPU and shared
+// across CPU and all GPU backends (Metal, GLES, D3D11). Two parameter sets live in
 // photo_basic_controls_v3.cpp and are chosen by whether RAW neutralDisplay runs downstream.
 struct BasicToneV5GainParams {
     bool active = false;
     float sLo = 0.0f;
     float sSpan = 1.0f;
-    float sCoeff = 0.0f;      // s * (s > 0 ? S.gainPos : S.gainNeg)
+    float sCoeff = 0.0f;      // s * gain * 2^(S.scale * dS)
     float hLo = 0.0f;
     float hSpan = 1.0f;
-    float hCoeff = 0.0f;      // h * (h > 0 ? H.gainPos : H.gainNeg)
+    float hCoeff = 0.0f;      // h * gain * 2^(H.scale * dH)
     float hHi = 0.0f;
     float hTaperSpan = 1.0f;
     float hTaper = 0.0f;      // h > 0 ? H.taperPos : H.taperNeg
@@ -53,7 +119,8 @@ BasicToneV5GainParams basicToneV5GainParams(
     ProcessingVersion version,
     bool rawDisplay,
     float highlights,
-    float shadows
+    float shadows,
+    const BasicToneV5AdaptiveStats* stats = nullptr
 ) noexcept;
 
 inline float basicToneV5GainFromBase(float base, const BasicToneV5GainParams& params) noexcept {
@@ -87,6 +154,24 @@ BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
     int sourceWidth = 0, int sourceHeight = 0, float varianceEps = 0.25f);
+BasicToneGuideQuantiles estimateBasicToneGuideQuantiles(
+    const RGB* pixels, int imgWidth, int imgHeight,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    BasicTonePixelTransform postTransform = nullptr, const void* postTransformCtx = nullptr,
+    int sourceWidth = 0, int sourceHeight = 0);
+
+BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantiles(
+    ProcessingVersion version, bool active,
+    const BasicToneV3Field* cpuField,
+    const BasicToneGuideQuantiles& precomputedQuantiles,
+    const RGB* pixels, int imgWidth, int imgHeight,
+    const ColorConverter::Matrix3x3& toSrgb,
+    const RGB& relativeWB, float exposureEV, float brightness,
+    BasicTonePixelTransform postTransform, const void* postTransformCtx,
+    uint64_t postTransformKey, uint64_t sourceRev,
+    int sourceWidth, int sourceHeight,
+    uint64_t* cacheKey, BasicToneGuideQuantiles* cacheQuantiles);
+
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
     const BasicToneV3Field& field, const SubRectMap& roiMap = {},
     ProcessingVersion version = ProcessingVersion::BasicV3, bool rawDisplay = false);
@@ -112,14 +197,21 @@ struct BasicToneV3Prepared {
         int width, int height, const BasicToneV3& options,
         const BasicToneV3Field* field, const SubRectMap& roi = {},
         ProcessingVersion version = ProcessingVersion::BasicV3,
-        bool rawDisplay = false
+        bool rawDisplay = false,
+        const BasicToneV5AdaptiveStats* statsOverride = nullptr
     ) noexcept {
         BasicToneV3Prepared p;
         if (!options.active() || width <= 0 || height <= 0 || !field || field->empty()) return p;
         p.active = true;
         p.shadows = std::clamp(options.shadows, -1.0f, 1.0f);
         p.highlights = std::clamp(options.highlights, -1.0f, 1.0f);
-        p.v5Params = basicToneV5GainParams(version, rawDisplay, p.highlights, p.shadows);
+        BasicToneV5AdaptiveStats fieldStats{};
+        const BasicToneV5AdaptiveStats* activeStats = statsOverride;
+        if (!activeStats && field->guideQuantiles.valid) {
+            fieldStats = basicToneV5StatsFromQuantiles(field->guideQuantiles, rawDisplay);
+            activeStats = &fieldStats;
+        }
+        p.v5Params = basicToneV5GainParams(version, rawDisplay, p.highlights, p.shadows, activeStats);
         p.fieldWidth = field->width;
         p.fieldHeight = field->height;
         p.slope = field->slope.data();
