@@ -21,7 +21,22 @@ Popup {
     property string outputPath: ""
     property string estimatedSizeText: "—"
 
-    width: 468
+    FontMetrics {
+        id: labelMetrics
+        font.pixelSize: 12
+    }
+
+    // 按当前语言最长左侧标签计算列宽，避免长译文压到右侧控件。
+    readonly property real labelWidth: {
+        const keys = ["格式", "色彩空间", "照片质量", "预计大小", "TIFF 压缩", "尺寸", "输出锐化", "位置与隐私", "输出路径"]
+        let w = 88
+        for (let i = 0; i < keys.length; ++i) {
+            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(root.controller.trKey(keys[i]))) + 8)
+        }
+        return w
+    }
+
+    width: Math.max(480, Math.ceil(labelWidth) + 420)
     modal: true
     focus: true
     padding: 18
@@ -112,7 +127,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("格式")
                 color: "#b1b1bc"
                 font.pixelSize: 12
@@ -176,7 +191,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("色彩空间")
                 color: "#b1b1bc"
                 font.pixelSize: 12
@@ -251,7 +266,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 8
                 Text {
-                    Layout.preferredWidth: 88
+                    Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                     text: root.controller.trKey("照片质量")
                     color: "#b1b1bc"
                     font.pixelSize: 12
@@ -308,7 +323,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 8
                 Text {
-                    Layout.preferredWidth: 88
+                    Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                     text: root.controller.trKey("预计大小")
                     color: "#b1b1bc"
                     font.pixelSize: 11
@@ -330,7 +345,7 @@ Popup {
             visible: root.exportFormat === 1
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("TIFF 压缩")
                 color: "#b1b1bc"
                 font.pixelSize: 12
@@ -382,14 +397,17 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("尺寸")
                 color: "#b1b1bc"
                 font.pixelSize: 12
             }
             Button {
                 Layout.fillWidth: true
+                Layout.minimumWidth: implicitWidth
                 implicitHeight: 26
+                leftPadding: 8
+                rightPadding: 8
                 focusPolicy: Qt.ClickFocus
                 readonly property bool selected: !root.limitLongEdge
                 onClicked: {
@@ -412,7 +430,10 @@ Popup {
             }
             Button {
                 Layout.fillWidth: true
+                Layout.minimumWidth: implicitWidth
                 implicitHeight: 26
+                leftPadding: 8
+                rightPadding: 8
                 focusPolicy: Qt.ClickFocus
                 readonly property bool selected: root.limitLongEdge
                 onClicked: {
@@ -456,7 +477,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("输出锐化")
                 color: "#b1b1bc"
                 font.pixelSize: 12
@@ -527,7 +548,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("位置与隐私")
                 color: "#b1b1bc"
                 font.pixelSize: 12
@@ -603,7 +624,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text {
-                Layout.preferredWidth: 88
+                Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
                 text: root.controller.trKey("输出路径")
                 color: "#b1b1bc"
                 font.pixelSize: 12
