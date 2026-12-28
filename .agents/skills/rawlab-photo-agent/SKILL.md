@@ -178,7 +178,7 @@ Measured on RawLab output, change in 0-255 brightness for pixels that started in
 | :--- | :--- |
 | Exposure within 1.5, Temp 4000 to 25000 K, Tint, Blacks, Saturation -100 to +50 | the same number |
 | Whites within 50 | the same or slightly less. Beyond that Lightroom does more, most of all in pictures without bright parts |
-| Contrast | 0.8 of it |
+| Contrast | 0.8 of it. Recipes with processing version 5 or later: the same number (version 5 comes with a release after 0.19.0; `processing.version` in the recipe tells) |
 | Highlights -20 to -50 | 0.8 of it. Stop at -45: Lightroom keeps pure white white, RawLab turns it gray |
 | Shadows | no factor. Lightroom also lifts the midtones, so take a moderate value and add a little `exposure` |
 | Vibrance, positive up to +50 | 0.4 of it, less with red lips or clothes |
