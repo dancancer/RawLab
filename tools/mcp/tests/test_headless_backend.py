@@ -214,16 +214,12 @@ class HeadlessBackendTests(unittest.TestCase):
                     self.assertAlmostEqual(recipe["edits"]["white_balance"][key], expected, places=4)
                     self.assertAlmostEqual(result.final_ui_state[WB + "temperature_kelvin"], expected, places=4)
 
-        # 连续两步（先 5200 -> 9000，触发收敛后再 +300 -> 9300），以及后端直接收目标值 9000（diff 模式）。
-        fake = FakeCli(raw=True, scopes=[
-            {"highlight_clip_pct": 0.0, "oversat_pct": 0.0},
-            {"highlight_clip_pct": 5.0, "oversat_pct": 0.0},
-            {"highlight_clip_pct": 0.0, "oversat_pct": 0.0},
-        ])
+        # 连续两步（第一步高光触发收敛：5200 -> 9000，第二步收敛 +300 -> 9300），以及后端直接收目标值 9000（diff 模式）。
+        fake = FakeCli(raw=True)
         _, result, recipe = self.session(
             fake,
-            {"action": "apply_edits", "changes": {WB + "temperature_kelvin": 9000.0}},
-            {"action": "apply_edits", "changes": {WB + "temperature_kelvin": 300.0}},
+            {"action": "apply_edits", "changes": {"light.exposure": 1.5, WB + "temperature_kelvin": 9000.0}},
+            {"action": "apply_edits", "changes": {"light.exposure": -1.2, WB + "temperature_kelvin": 300.0}},
         )
         self.assertTrue(result.ok, result.error_message)
         self.assertEqual(result.convergence_steps_executed, 1)
