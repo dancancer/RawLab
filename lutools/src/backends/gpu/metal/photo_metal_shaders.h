@@ -672,7 +672,9 @@ kernel void basicFieldGuide(
             float g = (p.matrix[3] * raw.x + p.matrix[4] * raw.y + p.matrix[5] * raw.z) * p.wbG;
             float b = (p.matrix[6] * raw.x + p.matrix[7] * raw.y + p.matrix[8] * raw.z) * p.wbB;
             float lum = g + 0.2126f * (r - g) + 0.0722f * (b - g);
-            sum += (wx * wy) * tcBasicToneV5LogLuma(lum, p.unrollLuma != 0u);
+            float safeL = (lum > 0.0f && lum <= 3.4e38f) ? lum : 0.0f;
+            float logLum = (p.unrollLuma != 0u) ? tcBasicToneV5LogLuma(lum, true) : log2(max(safeL, 1e-7f) / 0.1845f);
+            sum += (wx * wy) * logLum;
         }
     }
     float val = sum * invArea;

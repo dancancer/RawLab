@@ -760,6 +760,60 @@ void verifyBasicV5LocalMaskToneContract(const std::string& rawPath) {
             "BasicV5 local mask highlights drag must build BasicToneV3Field once and reuse cache (builds=" +
             std::to_string(pipe.basicToneFieldBuildCount()) + ")");
     }
+
+    // F2 regression guard: zoomed ROI + auto-source spotHeal + whole H/S == 0 + BasicV5 mask H/S != 0 (no autoMask).
+    // Without the RoiGuide early-return fix, CPU falls back to legacy hsApplyHighlightsShadows (~45-104 DN off)
+    // and Metal rebuilds the field only over the cropped tile (quantile drift).
+    {
+        SpotHealOptions sh;
+        SpotHealItem item;
+        item.id = "auto1";
+        item.mode = SpotHealMode::Heal;
+        item.shape = SpotHealShape::Circle;
+        item.sourceMode = SpotHealSourceMode::Auto;
+        item.enabled = true;
+        item.radius = 0.02f;
+        item.feather = 50.0f;
+        item.opacity = 100.0f;
+        item.target = {0.10f, 0.10f}; // outside the ROI crop so pixels inside ROI compare directly
+        sh.items.push_back(item);
+
+        CanonicalEditState st = makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeFullMask(0.8f, 0.0f));
+        st.spotHeal = sh;
+
+        Pipeline::RenderExecutionOptions roiRo = ordRo;
+        roiRo.intent = RenderIntent::Preview;
+        roiRo.viewportRoi = {true, 0.25, 0.25, 0.75, 0.75, 256};
+
+        for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+            Pipeline fullPipe, roiPipe;
+            fullPipe.setGpuConfig(mode);
+            roiPipe.setGpuConfig(mode);
+            OwnedPixelBuffer fullOut, roiOut;
+            require(fullPipe.applyEditState(st) == RenderStatus::Ok &&
+                    fullPipe.renderWithOptions(ordRo, nullptr, &fullOut) == RenderStatus::Ok,
+                "F2 full reference render");
+            require(roiPipe.applyEditState(st) == RenderStatus::Ok &&
+                    roiPipe.renderWithOptions(roiRo, nullptr, &roiOut) == RenderStatus::Ok,
+                "F2 ROI render");
+            int maxDiff = 0;
+            const auto* fPtr = static_cast<const unsigned char*>(fullOut.data);
+            const auto* rPtr = static_cast<const unsigned char*>(roiOut.data);
+            const int ox = fullOut.width / 4, oy = fullOut.height / 4;
+            for (int y = 0; y < roiOut.height; ++y) {
+                for (int x = 0; x < roiOut.width; ++x) {
+                    const size_t fi = (size_t(oy + y) * fullOut.width + (ox + x)) * 3u;
+                    const size_t ri = (size_t(y) * roiOut.width + x) * 3u;
+                    for (int c = 0; c < 3; ++c) {
+                        maxDiff = std::max(maxDiff, std::abs(int(fPtr[fi + c]) - int(rPtr[ri + c])));
+                    }
+                }
+            }
+            std::cout << "F2 spotHeal+v5Mask ROI diff (gpu=" << int(mode) << ")=" << maxDiff << " DN\n";
+            require(maxDiff <= 2,
+                "F2 spotHeal+v5Mask ROI must match full frame <= 2 DN (got " + std::to_string(maxDiff) + " DN)");
+        }
+    }
 }
 
 }

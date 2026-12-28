@@ -228,7 +228,7 @@ inline std::string basicToneV5Shader(
        << "        float tgt = oma * nMd + a * (omt * nLo + t * nHi);\n"
        << "        float qS = oma * rMd + a * (omt * rLo + t * rHi);\n"
        << "        float newMd = (tgt > 0.0 && qS > 0.0)\n"
-       << "            ? clamp(" << p << "BasicToneV5Pow23(tgt / qS), lo, hi) : lo;\n"
+       << "            ? clamp(" << p << "BasicToneV5Pow23(max(tgt / qS, 1e-30)), lo, hi) : lo;\n"
        << "        if (x.x == mdRaw) x.x = newMd;\n"
        << "        else if (x.y == mdRaw) x.y = newMd;\n"
        << "        else x.z = newMd;\n"

@@ -251,7 +251,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool fieldAfterCalibration = params.inputType == RenderInputType::DisplayBuffer;
     BasicToneV3Field chainField;
     const BasicToneV3Field* basicField = pass.basicField;
-    const bool buildField = needBasicField && (guide || !basicField);
+    const bool buildField = needBasicField && (guide || !basicField || basicField->empty());
     BasicToneV3Field& ownField = (guide && pass.basicFieldOut != nullptr) ? *pass.basicFieldOut : chainField;
     if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
@@ -419,7 +419,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             if (spotHealActive) {
                 if (guide && pass.resolvedSpotHealOut != nullptr) {
                     resolveSpotHealSources(image, params.spotHeal, SubRectMap{}, *pass.resolvedSpotHealOut);
-                    if (!basicToneActive && !guideNeedsLook &&
+                    if (!needBasicField && !guideNeedsLook &&
                         !params.localMasks.needsGuide() && pass.localMaskAnchorsOut == nullptr) {
                         return RenderStatus::Ok;
                     }
