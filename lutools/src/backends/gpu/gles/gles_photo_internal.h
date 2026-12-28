@@ -353,11 +353,15 @@ struct GlesPhotoContext {
     bool ensureLmPrefixBuffer(size_t bytes);
     void dispatchLocalMask(GLuint prog, gles_photo_detail::GlesLocalMaskUbo ubo, GLuint srcBuf, GLuint dstBuf,
                            GLuint descBuf, GLuint auxBuf, size_t totalCount,
-                           GLuint prefixBuf = 0u, size_t maxChunkElems = 0u, bool flushPerChunk = false);
+                           GLuint prefixBuf = 0u, size_t maxChunkElems = 0u, bool flushPerChunk = false,
+                           GLuint basicFieldBuf = 0u);
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
-                               uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u);
-    void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params);
-    void runLocalMasksBanded(ImageData& host, const RenderParams& params);
+                               uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u,
+                               GLuint basicFieldBuf = 0u);
+    void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
+                               const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u);
+    void runLocalMasksBanded(ImageData& host, const RenderParams& params,
+                             const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u);
     void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,
                            bool unbounded = false);
     void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
@@ -507,8 +511,16 @@ struct PhotoRenderSetup {
     ColorScienceGpuParams csUbo{};
     RenderParams effectiveParams;
     std::shared_ptr<const BasicToneV3Field> fallbackBasicFieldPtr;
+    BasicToneGuideQuantiles resolvedBasicQuantiles{};
     uint64_t sourceFingerprint = 0;
 };
+
+inline bool glesDeferGpuBasicField(const PhotoRenderSetup& setup) noexcept {
+    const auto& p = setup.params;
+    const bool resize = p.intent == RenderIntent::Preview && !setup.nativeFilters && !setup.doGeom &&
+        (setup.upw != setup.width || setup.uph != setup.height);
+    return setup.hasPreLook && (p.spotHeal.active() || p.basicToneGpuAfterCalibration || resize);
+}
 
 bool mapAnalogGpuError(RenderStatus st, const char* stageName, GpuRenderOutcome& outcome);
 bool failGpuFilter(const char* fallbackMessage, GpuRenderOutcome& outcome,

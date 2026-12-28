@@ -19,7 +19,8 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     addIf(params.filmOptics.active(), GpuStage::FilmOptics);
     addIf(params.atmosphere.dehaze != 0.0f || params.atmosphere.clarity != 0.0f, GpuStage::Atmosphere);
     addIf(params.atmosphere.texture != 0.0f, GpuStage::Texture);
-    addIf(params.basicV3 && params.basicTone.active(), GpuStage::BasicTone);
+    addIf((params.basicV3 && params.basicTone.active()) ||
+          localMasksNeedBasicV5Field(params.processingVersion, params.localMasks), GpuStage::BasicTone);
     addIf(params.applyGeometryOnGpu && params.geometry.active(), GpuStage::Geometry);
     addIf(params.defringe.active(), GpuStage::Defringe);
     addIf(sharpenV2, GpuStage::SharpenV2Luminance);

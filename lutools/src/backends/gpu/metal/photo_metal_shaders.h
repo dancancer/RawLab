@@ -2638,12 +2638,14 @@ inline float3 lmLoadPixel(device const packed_float3* buf, int x, int y, uint w,
 #define LM_LERP(a, b, t) mix((a), (b), (t))
 #define LM_DESC_U(idx) lmDesc[(idx)]
 #define LM_DESC_F(idx) as_type<float>(lmDesc[(idx)])
-#define LM_CTX_DECL , device const uint* lmDesc, device const packed_float3* lmSrc, device const packed_float3* lmAux, device const float* lmPrefix, constant LocalMaskDispatchParams& lmP
-#define LM_CTX_ARG , lmDesc, lmSrc, lmAux, lmPrefix, lmP
+#define LM_CTX_DECL , device const uint* lmDesc, device const packed_float3* lmSrc, device const packed_float3* lmAux, device const float* lmPrefix, device const float* lmBasicField, constant LocalMaskDispatchParams& lmP
+#define LM_CTX_ARG , lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmP
 #define LM_SRC_LOAD(ix, iy) lmLoadPixel(lmSrc, (ix), (iy), lmP.width, lmP.height)
 #define LM_AUX_LOAD(ix, iy) lmLoadPixel(lmAux, (ix), (iy), lmP.width, lmP.height)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
+#define LM_BASIC_FIELD_SI(idx) float2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
 )metal" + photoLocalMasksShaderBody() + R"metal(
+#undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2666,18 +2668,17 @@ kernel void localMasksExecute(
     device const packed_float3* lmAux [[buffer(3)]],
     device const uint* lmDesc [[buffer(4)]],
     device const float* lmPrefix [[buffer(5)]],
+    device const float* lmBasicField [[buffer(6)]],
     uint tid [[thread_position_in_grid]]) {
     uint count = lmP.width * lmP.height;
     uint gid = lmP.rowOffset + tid;
     if (gid >= count || (lmP.srcRows > 0u && gid >= lmP.srcRows)) return;
     int x = int(gid % lmP.width), y = int(gid / lmP.width);
     float3 out = float3(0.0f);
-    if (lmP.passMode == 0u) out = lmNonSpatialLayerPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 1u) out = lmPrepSrgbPixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 2u) out = lmBlurHPixel(x, y, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 3u) out = lmBlurVApplyPixel(x, y, lmP.layerIndex, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 4u) out = lmDenoise5x5Pixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else out = lmSpatialBlendPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
+    if (lmP.passMode == 2u) out = lmBlurHPixel(x, y, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmP);
+    else if (lmP.passMode == 3u) out = lmBlurVApplyPixel(x, y, lmP.layerIndex, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmP);
+    else if (lmP.passMode == 4u) out = lmDenoise5x5Pixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmP);
+    else out = lmCombinedLayerPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmP.passMode, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmP);
     lmDst[gid] = packed_float3(out);
 }
 kernel void localMasksSampleAnchors(
@@ -2688,7 +2689,7 @@ kernel void localMasksSampleAnchors(
     if (gid >= lmP.totalPoints) return;
     uint pBase = lmDescRW[12u] + gid * 8u;
     device const float* noPrefix = nullptr;
-    float4 anc = lmSampleAnchorColor(as_type<float>(lmDescRW[pBase + 0u]), as_type<float>(lmDescRW[pBase + 1u]), lmP.width, lmP.height, lmDescRW, lmSrc, lmSrc, noPrefix, lmP);
+    float4 anc = lmSampleAnchorColor(as_type<float>(lmDescRW[pBase + 0u]), as_type<float>(lmDescRW[pBase + 1u]), lmP.width, lmP.height, lmDescRW, lmSrc, lmSrc, noPrefix, noPrefix, lmP);
     lmDescRW[pBase + 2u] = as_type<uint>(anc.x); lmDescRW[pBase + 3u] = as_type<uint>(anc.y);
     lmDescRW[pBase + 4u] = as_type<uint>(anc.z); lmDescRW[pBase + 5u] = as_type<uint>(anc.w);
 }

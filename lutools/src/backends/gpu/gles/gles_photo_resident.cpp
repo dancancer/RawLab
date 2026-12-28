@@ -158,6 +158,7 @@ void runResidentCalibrationAndBasicTone(GlesPhotoContext& context, PhotoRenderSe
     context.matrixUniform("toSrgb", idMat);
     glUniform3f(context.uniform("exposureWB"), 1.0f, 1.0f, 1.0f);
 
+    const bool deferGpuBasicField = glesDeferGpuBasicField(setup);
     if (params.basicToneGpuAfterCalibration) {
         if ((setup.csUbo.csFlags[0] & 1u) != 0u) {
             glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
@@ -167,24 +168,24 @@ void runResidentCalibrationAndBasicTone(GlesPhotoContext& context, PhotoRenderSe
             context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 1);
             cur = dst;
         }
-        if (setup.useGpuBasicField) {
+        if (setup.useGpuBasicField && deferGpuBasicField) {
             context.computeBasicToneFieldGpu(params, cur, curW, curH, idMat, 0u,
                                              setup.gpuFieldW, setup.gpuFieldH, false);
             glUseProgram(context.program);
             context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
-            setup.bt = true;
+            setup.bt = params.basicV3 && params.basicTone.active();
         }
         ColorScienceGpuParams csNoCalib = setup.csUbo;
         csNoCalib.csFlags[0] = 0u;
         glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &csNoCalib);
     } else {
-        if (setup.useGpuBasicField) {
+        if (setup.useGpuBasicField && deferGpuBasicField) {
             context.computeBasicToneFieldGpu(params, cur, curW, curH, idMat, 0u,
                                              setup.gpuFieldW, setup.gpuFieldH, false);
             glUseProgram(context.program);
             context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
-            setup.bt = true;
+            setup.bt = params.basicV3 && params.basicTone.active();
         }
         glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &setup.csUbo);
@@ -226,7 +227,25 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
         cur = dst;
     }
     if (params.localMasks.active()) {
-        context.runLocalMasksResident(cur, curW, curH, params);
+        LocalMaskBasicV5GpuContext lmBasicCtx{};
+        const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
+        GLuint lmFieldBuf = 0u;
+        if (localMasksNeedBasicV5Field(params.processingVersion, params.localMasks)) {
+            lmBasicCtx.fieldWidth = setup.gpuFieldW;
+            lmBasicCtx.fieldHeight = setup.gpuFieldH;
+            lmBasicCtx.quantiles = setup.resolvedBasicQuantiles;
+            lmBasicCtx.displayInput = params.displayInput;
+            if (lmBasicCtx.hasField()) {
+                lmBasicCtxPtr = &lmBasicCtx;
+                if (setup.useGpuBasicField) {
+                    lmFieldBuf = context.workBuffers[0];
+                } else {
+                    if (setup.defringeActive) context.setAuxAndDcp(setup.effectiveParams, false);
+                    lmFieldBuf = context.buffers[3];
+                }
+            }
+        }
+        context.runLocalMasksResident(cur, curW, curH, params, lmBasicCtxPtr, lmFieldBuf);
     }
     if (setup.analogActive && params.analog.filmEnabled) {
         {

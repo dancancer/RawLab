@@ -121,6 +121,7 @@ RenderStatus Pipeline::processPreviewRoi(
 
     const BasicToneV3 basicTone{-local.highlights, local.shadows};
     const bool basicToneActive = basicV3 && basicTone.active();
+    const bool needBasicField = basicToneActive || localMasksNeedBasicV5Field(state_->processingVersion, state_->localMasks);
     const bool spotHealActive = state_->spotHeal.active();
     bool spotHealHasAuto = false;
     if (spotHealActive) {
@@ -132,7 +133,7 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
     const bool localMasksNeedGuide = state_->localMasks.needsGuide();
-    const bool needGuides = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
+    const bool needGuides = needBasicField || state_->atmosphere.dehaze != 0.0f ||
         state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
         spotHealHasAuto || localMasksNeedGuide;
 
@@ -316,7 +317,7 @@ RenderStatus Pipeline::processPreviewRoi(
     };
 
     if (needGuides) {
-        const bool exactV5BasicField = basicToneActive &&
+        const bool exactV5BasicField = needBasicField &&
             usesBasicV5Controls(local.processingVersion) && !spotHealActive;
         if (exactV5BasicField) {
             status = buildFullResBasicToneFieldForRoi(
@@ -325,7 +326,7 @@ RenderStatus Pipeline::processPreviewRoi(
             if (status != RenderStatus::Ok) return status;
             roiPass.basicField = cachedBasicField.get();
         }
-        const bool otherGuidesNeeded = (basicToneActive && !exactV5BasicField) ||
+        const bool otherGuidesNeeded = (needBasicField && !exactV5BasicField) ||
             state_->atmosphere.dehaze != 0.0f || state_->atmosphere.clarity != 0.0f ||
             state_->filmOptics.active() || spotHealHasAuto;
         bool localMaskGuideHit = false;
@@ -816,7 +817,7 @@ RenderStatus Pipeline::processPreviewRoi(
         RenderParams gpuLocal = local;
         gpuLocal.preserveSourceResolution = true;
         gpuLocal.roiMap = roiMap;
-        if (basicToneActive) {
+        if (needBasicField) {
             gpuLocal.basicToneField = cachedBasicField
                 ? cachedBasicField
                 : std::static_pointer_cast<const BasicToneV3Field>(basicField);

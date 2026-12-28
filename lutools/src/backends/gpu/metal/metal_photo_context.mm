@@ -84,13 +84,15 @@ void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_
                                  const BasicToneGuideQuantiles* basicQuantiles) {
     params.basicV3 = renderParams.basicV3 ? 1u : 0u;
     const bool hasCpuField = renderParams.basicToneField && !renderParams.basicToneField->empty();
+    const bool needField = renderParamsNeedBasicToneField(renderParams) &&
+        (hasCpuField || renderParams.computeBasicToneFieldOnGpu);
     const bool bt = renderParams.basicV3 && renderParams.basicTone.active() &&
         (hasCpuField || renderParams.computeBasicToneFieldOnGpu);
     params.basicToneActive = bt ? 1u : 0u;
-    if (bt && hasCpuField) {
+    if (needField && hasCpuField) {
         params.basicFieldWidth = static_cast<uint32_t>(renderParams.basicToneField->width);
         params.basicFieldHeight = static_cast<uint32_t>(renderParams.basicToneField->height);
-    } else if (bt) {
+    } else if (needField) {
         const int diagW = renderParams.atmosphereSourceWidth > 0
             ? renderParams.atmosphereSourceWidth : static_cast<int>(srcWidth);
         const int diagH = renderParams.atmosphereSourceHeight > 0
@@ -291,7 +293,7 @@ bool setupColorMatricesAndBasicField(PhotoRenderState& state) {
             error.what());
     }
 
-    if (renderParams.basicV3 && renderParams.basicTone.active()) {
+    if (renderParamsNeedBasicToneField(renderParams)) {
         if (!renderParams.computeBasicToneFieldOnGpu && renderParams.basicToneField && !renderParams.basicToneField->empty()) {
             const size_t fieldCount = renderParams.basicToneField->slope.size();
             const size_t fieldBytes = fieldCount * 2 * sizeof(float);

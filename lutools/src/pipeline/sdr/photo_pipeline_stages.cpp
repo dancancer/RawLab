@@ -210,14 +210,15 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool hasPreLook = params.hasPreLookLinearStages();
     const bool preLookDefersBasicTone = spotHealActive;
     const bool basicToneActive = pass.basicV3 && pass.basicTone.active();
+    const bool needBasicField = basicToneActive || localMasksNeedBasicV5Field(params.processingVersion, params.localMasks);
     const float basicFieldEps = basicToneFieldVarianceEps(params.processingVersion);
     const bool rawDisplayTone = !pass.displayInput;
     const bool unrollBasicField = basicToneV5UnrollsDisplayShoulder(params.processingVersion, rawDisplayTone);
     const bool fieldAfterCalibration = params.inputType == RenderInputType::DisplayBuffer;
     BasicToneV3Field chainField;
     const BasicToneV3Field* basicField = pass.basicField;
-    const bool buildField = basicToneActive && (guide || !basicField);
-    BasicToneV3Field& ownField = guide ? *pass.basicFieldOut : chainField;
+    const bool buildField = needBasicField && (guide || !basicField);
+    BasicToneV3Field& ownField = (guide && pass.basicFieldOut != nullptr) ? *pass.basicFieldOut : chainField;
     if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         ownField = buildBasicToneV3Field(image, pass.applyMatrix ? pass.toSrgb : identity, pass.exposureWB,
@@ -451,13 +452,9 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 anchors = pass.localMaskAnchorsOut;
             }
             if (!guide || guideNeedsLook) {
-                applyLocalMasks(
-                    image,
-                    params.localMasks,
-                    guide ? SubRectMap{} : pass.roiMap,
-                    anchors,
+                applyLocalMasks(image, params.localMasks, guide ? SubRectMap{} : pass.roiMap, anchors,
                     usesSceneGamutCompression(params.processingVersion),
-                    usesBasicV5Controls(params.processingVersion));
+                    usesBasicV5Controls(params.processingVersion), basicField, pass.displayInput);
             }
         }
         if (guide && !guideNeedsLook) return RenderStatus::Ok;

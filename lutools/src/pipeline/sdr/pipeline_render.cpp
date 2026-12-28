@@ -298,6 +298,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     const bool waveletActive = features_.wavelet;
     const bool atmosphereActive = features_.atmosphere;
     const bool basicToneActive = features_.basicTone;
+    const bool needBasicField = basicToneActive || localMasksNeedBasicV5Field(state.processingVersion, state.localMasks);
     const bool neighborhoodActive = features_.neighborhood();
     const bool geometryActive = features_.geometry;
 
@@ -360,7 +361,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             const bool allowViewportHalf = !coldInteractiveHalf && canUseViewportHalfSizeRaw();
             const bool forceFullRes = !coldInteractiveHalf && !allowViewportHalf &&
                 (geometryActive || atmosphereActive ||
-                 (basicToneActive && !(viewport.interactivePreview && viewportPreview_)));
+                 (needBasicField && !(viewport.interactivePreview && viewportPreview_)));
             status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true,
                 forceFullRes, allowViewportHalf, coldInteractiveHalf);
             if (status == RenderStatus::Ok && viewportPreview_ &&
@@ -642,7 +643,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.atmosphere = state.atmosphere;
     local_.chromaDenoise = chromaMode_;
     local_.waveletActive = waveletActive;
-    local_.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview_);
+    local_.preserveSourceResolution = waveletActive || geometryActive || (needBasicField && !viewportPreview_);
     local_.hsl = state.hsl;
     local_.toneControls = state.toneControls;
     local_.colorGrading = state.colorGrading;
@@ -747,7 +748,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         }
     }
 
-    if (basicToneActive && (gpuPipeline_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
+    if (needBasicField && (gpuPipeline_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
         const float wbScale = (wb_.g > 0.0f && std::isfinite(wb_.g)) ? wb_.g : 1.0f;
         const RGB unitWB(wb_.r / wbScale, wb_.g / wbScale, wb_.b / wbScale);
         const float scalarExposure = exposure_ * wbScale;

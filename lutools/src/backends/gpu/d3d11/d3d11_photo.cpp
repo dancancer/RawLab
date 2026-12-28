@@ -130,7 +130,7 @@ bool openSharedPhotoSurface(
     return true;
 }
 
-void fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& input,
+BasicToneGuideQuantiles fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& input,
                             const ColorConverter::Matrix3x3& toSrgb, uint64_t revision,
                             uint64_t* qKey, BasicToneGuideQuantiles* qCache,
                             float contrastOut[4], float toneAOut[4], float toneBOut[4]) {
@@ -152,6 +152,7 @@ void fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& inp
     toneBOut[1] = btV5.hCoeff;
     toneBOut[2] = btV5.displayMix;
     toneBOut[3] = 0.0f;
+    return btQ;
 }
 
 }
@@ -218,9 +219,9 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, roiRect);
 
-    bool btActive = false;
-    if (params.basicV3 && params.basicTone.active()) {
-        btActive = true;
+    const bool needBasicField = renderParamsNeedBasicToneField(params);
+    const bool btActive = params.basicV3 && params.basicTone.active();
+    if (needBasicField) {
         if (!params.computeBasicToneFieldOnGpu && params.basicToneField && !params.basicToneField->empty()) {
             setup.gpuBasicFieldW = static_cast<uint32_t>(params.basicToneField->width);
             setup.gpuBasicFieldH = static_cast<uint32_t>(params.basicToneField->height);
@@ -230,23 +231,21 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
             const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : input.width;
             const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : input.height;
             const double scale = std::min(1.0, 768.0 / std::max(1, std::max(diagW, diagH)));
-            setup.gpuBasicFieldW = static_cast<uint32_t>(
-                std::max(1, std::min(input.width, static_cast<int>(std::lround(diagW * scale)))));
-            setup.gpuBasicFieldH = static_cast<uint32_t>(
-                std::max(1, std::min(input.height, static_cast<int>(std::lround(diagH * scale)))));
+            setup.gpuBasicFieldW = static_cast<uint32_t>(std::max(1, std::min(input.width, static_cast<int>(std::lround(diagW * scale)))));
+            setup.gpuBasicFieldH = static_cast<uint32_t>(std::max(1, std::min(input.height, static_cast<int>(std::lround(diagH * scale)))));
         }
     } else {
         setBasicToneField(params);
     }
     p.basicV3[0] = params.basicV3 ? 1u : 0u;
     p.basicV3[1] = btActive ? 1u : 0u;
-    p.basicV3[2] = btActive ? setup.gpuBasicFieldW : 1u;
-    p.basicV3[3] = btActive ? setup.gpuBasicFieldH : 1u;
+    p.basicV3[2] = needBasicField ? setup.gpuBasicFieldW : 1u;
+    p.basicV3[3] = needBasicField ? setup.gpuBasicFieldH : 1u;
     p.basicTone[0] = btActive ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
     p.basicTone[1] = btActive ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
-    p.basicTone[2] = roiRect[0];
-    p.basicTone[3] = roiRect[1];
-    fillD3D11BasicV5Params(params, input, setup.toSrgb, revision, &basicQuantilesKey, &basicQuantiles, p.contrastV5, p.basicToneV5A, p.basicToneV5B);
+    p.basicTone[2] = roiRect[0]; p.basicTone[3] = roiRect[1];
+    setup.resolvedBasicQuantiles = fillD3D11BasicV5Params(params, input, setup.toSrgb, revision,
+        &basicQuantilesKey, &basicQuantiles, p.contrastV5, p.basicToneV5A, p.basicToneV5B);
 
     setup.csParams = colorScienceGpuParameters(params);
     context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);

@@ -57,7 +57,7 @@ using namespace gles_photo_detail;
 void GlesPhotoContext::setAuxAndDcp(const RenderParams& params, bool useDcp) {
     checkProcessingCancellation();
     std::vector<float> packed;
-    if (params.basicV3 && params.basicTone.active() && params.basicToneField && !params.basicToneField->empty()) {
+    if (renderParamsNeedBasicToneField(params) && params.basicToneField && !params.basicToneField->empty()) {
         const auto& f = *params.basicToneField;
         const size_t n = f.slope.size();
         packed.resize(n * 2u);

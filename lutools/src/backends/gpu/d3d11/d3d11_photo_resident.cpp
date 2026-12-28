@@ -126,7 +126,7 @@ uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& param
 
 void D3D11PhotoRenderer::Impl::runSpotHealAndPrepareBasicTone(
     const GpuSourceSpan& input, const RenderParams& params, const PhotoPreparedSetup& setup,
-    Buffer*& cur, const std::function<Buffer&()>& nextSlot, Parameters& pId) {
+    Buffer*& cur, const std::function<Buffer&()>& nextSlot, Parameters& pId, bool basicFieldAlreadyBuilt) {
     if (params.spotHeal.active()) {
         std::vector<ResolvedSpotHealItem> localResolved;
         const std::vector<ResolvedSpotHealItem>* resolvedPtr =
@@ -190,11 +190,12 @@ void D3D11PhotoRenderer::Impl::runSpotHealAndPrepareBasicTone(
     if (setup.buildBasicFieldOnGpu) {
         const uint32_t postFieldW = std::min(setup.pw, setup.gpuBasicFieldW);
         const uint32_t postFieldH = std::min(setup.ph, setup.gpuBasicFieldH);
-        pId.basicV3[1] = 1u;
+        pId.basicV3[1] = (params.basicV3 && params.basicTone.active()) ? 1u : 0u;
         pId.basicV3[2] = postFieldW;
         pId.basicV3[3] = postFieldH;
     }
 
+    const bool needDeferredField = setup.buildBasicFieldOnGpu && !basicFieldAlreadyBuilt;
     if (params.basicToneGpuAfterCalibration) {
         if ((setup.csParams.csFlags[0] & 1u) != 0u) {
             context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);
@@ -204,14 +205,14 @@ void D3D11PhotoRenderer::Impl::runSpotHealAndPrepareBasicTone(
             dispatch(*cur, calDst, pCal, 4u, setup.pw, setup.ph, setup.pw, setup.ph, 0u, 0u, setup.ph, 1u);
             cur = &calDst;
         }
-        if (setup.buildBasicFieldOnGpu) {
+        if (needDeferredField) {
             buildBasicFieldGpu(*cur, setup.pw, setup.ph, pId.basicV3[2], pId.basicV3[3], idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
         }
         ColorScienceGpuParams csNoCalib = setup.csParams;
         csNoCalib.csFlags[0] = 0u;
         context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &csNoCalib, 0, 0);
     } else {
-        if (setup.buildBasicFieldOnGpu) {
+        if (needDeferredField) {
             buildBasicFieldGpu(*cur, setup.pw, setup.ph, pId.basicV3[2], pId.basicV3[3], idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
         }
         context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);
@@ -357,13 +358,26 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
         dispatch(*cur, stage2Dst, pStage2, stageMode, setup.inputW, setup.inputH, pw, ph, 0u, 0u, ph, 1u);
         cur = &stage2Dst;
         Parameters pId{};
-        runSpotHealAndPrepareBasicTone(input, params, setup, cur, nextSlot, pId);
+        const bool fieldBuiltPreStage2 = setup.buildBasicFieldOnGpu &&
+            !(params.spotHeal.active() || params.basicToneGpuAfterCalibration || setup.earlyResize);
+        runSpotHealAndPrepareBasicTone(input, params, setup, cur, nextSlot, pId, fieldBuiltPreStage2);
         if (setup.analogActive || setup.defringeActive || params.localMasks.active()) {
             Buffer& preDst = nextSlot();
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
             cur = &preDst;
             if (!runResidentDiffusionAndDefringe(params, setup, diagSrcW, diagSrcH, cur, nextSlot, outcome)) return false;
-            if (params.localMasks.active()) runLocalMasksResident(cur, nextSlot, pw, ph, params);
+            if (params.localMasks.active()) {
+                LocalMaskBasicV5GpuContext lmBasicCtx{};
+                const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
+                if (localMasksNeedBasicV5Field(params.processingVersion, params.localMasks)) {
+                    lmBasicCtx.fieldWidth = pId.basicV3[2];
+                    lmBasicCtx.fieldHeight = pId.basicV3[3];
+                    lmBasicCtx.quantiles = setup.resolvedBasicQuantiles;
+                    lmBasicCtx.displayInput = params.displayInput;
+                    if (lmBasicCtx.hasField()) lmBasicCtxPtr = &lmBasicCtx;
+                }
+                runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr);
+            }
             if (setup.analogActive && params.analog.filmEnabled) {
                 if (!runResidentAnalogFilmLook(params, setup, pId, diagSrcW, diagSrcH, cur, nextSlot, outcome)) return false;
                 if (setup.dehazeActive) applyDehazeResident(params, setup, dehazeKey, diagSrcW, diagSrcH, cur, nextSlot, builtGpuDehaze, builtAw, builtAh, builtKey);
@@ -668,7 +682,9 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
     }
     const uint64_t sourceFingerprint = computeSourceFingerprint(
         rev, input, setup.inputCount, setup.buildBasicFieldOnGpu, setup.dehazeActive, setup.clarityActive);
-    if (setup.buildBasicFieldOnGpu && !params.hasPreLookLinearStages()) {
+    const bool deferGpuBasicField = params.hasPreLookLinearStages() &&
+        (params.spotHeal.active() || params.basicToneGpuAfterCalibration || setup.earlyResize);
+    if (setup.buildBasicFieldOnGpu && !deferGpuBasicField) {
         if (params.basicToneGpuAfterCalibration && (setup.csParams.csFlags[0] & 1u) != 0u) {
             buildBasicFieldCpuFallback(input, params, setup.toSrgb, setup.p);
         } else {

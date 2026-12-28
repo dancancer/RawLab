@@ -42,7 +42,7 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
     csNoCalib.csFlags[0] = 0u;
 
     auto buildDeferredBasicField = [&]() {
-        if (!(params.computeBasicToneFieldOnGpu && params.basicV3 && params.basicTone.active())) return;
+        if (!(params.computeBasicToneFieldOnGpu && renderParamsNeedBasicToneField(params))) return;
         const int fieldDiagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(curW);
         const int fieldDiagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(curH);
         setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
@@ -52,9 +52,13 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
                 basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput)));
         setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
         if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
-        setup.bt = !setup.fallbackBasicFieldPtr->empty();
-        setup.gpuFieldW = setup.bt ? static_cast<uint32_t>(setup.fallbackBasicFieldPtr->width) : 1u;
-        setup.gpuFieldH = setup.bt ? static_cast<uint32_t>(setup.fallbackBasicFieldPtr->height) : 1u;
+        const bool hasField = !setup.fallbackBasicFieldPtr->empty();
+        setup.bt = params.basicV3 && params.basicTone.active() && hasField;
+        setup.gpuFieldW = hasField ? static_cast<uint32_t>(setup.fallbackBasicFieldPtr->width) : 1u;
+        setup.gpuFieldH = hasField ? static_cast<uint32_t>(setup.fallbackBasicFieldPtr->height) : 1u;
+        if (setup.fallbackBasicFieldPtr->guideQuantiles.valid) {
+            setup.resolvedBasicQuantiles = setup.fallbackBasicFieldPtr->guideQuantiles;
+        }
         restoreBandedPhotoProgramState(context);
         context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
     };
@@ -159,7 +163,20 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
         native = std::move(defringed);
     }
     if (params.localMasks.active()) {
-        context.runLocalMasksBanded(native, params);
+        LocalMaskBasicV5GpuContext lmBasicCtx{};
+        const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
+        GLuint lmFieldBuf = 0u;
+        if (localMasksNeedBasicV5Field(params.processingVersion, params.localMasks) &&
+            setup.effectiveParams.basicToneField && !setup.effectiveParams.basicToneField->empty()) {
+            lmBasicCtx.fieldWidth = static_cast<uint32_t>(setup.effectiveParams.basicToneField->width);
+            lmBasicCtx.fieldHeight = static_cast<uint32_t>(setup.effectiveParams.basicToneField->height);
+            lmBasicCtx.quantiles = setup.resolvedBasicQuantiles;
+            lmBasicCtx.displayInput = params.displayInput;
+            if (setup.defringeActive) context.setAuxAndDcp(setup.effectiveParams, false);
+            lmBasicCtxPtr = &lmBasicCtx;
+            lmFieldBuf = context.buffers[3];
+        }
+        context.runLocalMasksBanded(native, params, lmBasicCtxPtr, lmFieldBuf);
     }
 
     if (setup.analogActive && params.analog.filmEnabled) {

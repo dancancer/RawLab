@@ -172,6 +172,7 @@ struct PhotoPreparedSetup {
     bool buildBasicFieldOnGpu = false;
     uint32_t gpuBasicFieldW = 1u;
     uint32_t gpuBasicFieldH = 1u;
+    BasicToneGuideQuantiles resolvedBasicQuantiles{};
 };
 
 }
@@ -381,18 +382,21 @@ struct D3D11PhotoRenderer::Impl {
         const FilmOpticsOptions& options, const FilmOpticsField* precomputedField = nullptr,
         const SubRectMap& roiMap = {}, bool unbounded = false);
     void dispatchLocalMask(ID3D11ComputeShader* sh, D3DLocalMaskGpuParams p,
-        const Buffer* srvs[4], const Buffer* uavs[3], uint32_t dispatchCount,
+        const Buffer* srvs[5], const Buffer* uavs[3], uint32_t dispatchCount,
         uint32_t maxChunkElems = 65535u * 128u);
     static uint32_t localMaskLayerBandHalo(const LocalMaskGpuLayerDispatchMeta& meta) noexcept;
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
         uint32_t w, uint32_t h, uint32_t totalPoints, Buffer*& curPtr,
         const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf = nullptr);
     void runLocalMasksResident(Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn,
-        uint32_t w, uint32_t h, const RenderParams& params);
-    void runLocalMasksBanded(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params);
+        uint32_t w, uint32_t h, const RenderParams& params,
+        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr);
+    void runLocalMasksBanded(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
+        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr);
     void runLocalMaskBandedGroup(ImageData& host, uint32_t pw, uint32_t ph, const RenderParams& params,
         const LocalMaskPreparedAnchors* anchorsPtr, bool unbounded, bool basicV5, const LocalMaskGpuPackResult& fullPack,
-        uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd);
+        uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd,
+        const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr);
     void runGeometryResident(Buffer& srcBuf, Buffer& dstBuf, D3DGeometryGpuParams gp);
 
     void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength,
@@ -405,11 +409,13 @@ struct D3D11PhotoRenderer::Impl {
 
     void buildAndUploadBasicField(const RenderParams& params, const RGB* srcPixels, int srcW, int srcH,
         const ColorConverter::Matrix3x3& mat, const RGB& exposureWb,
-        bool applyCalibBeforeField, Parameters& targetParams);
+        bool applyCalibBeforeField, Parameters& targetParams,
+        BasicToneGuideQuantiles* outQuantiles = nullptr);
     void buildBasicFieldCpuFallback(const GpuSourceSpan& input, const RenderParams& params,
         const ColorConverter::Matrix3x3& toSrgb, Parameters& p);
     void runSpotHealAndPrepareBasicTone(const GpuSourceSpan& input, const RenderParams& params,
-        const PhotoPreparedSetup& setup, Buffer*& cur, const std::function<Buffer&()>& nextSlot, Parameters& pId);
+        const PhotoPreparedSetup& setup, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
+        Parameters& pId, bool basicFieldAlreadyBuilt = false);
     void applyDehazeResident(const RenderParams& params, const PhotoPreparedSetup& setup,
         uint64_t dehazeKey, int diagSrcW, int diagSrcH, Buffer*& cur, const std::function<Buffer&()>& nextSlot,
         bool& builtGpuDehaze, uint32_t& builtAw, uint32_t& builtAh, uint64_t& builtKey);
@@ -444,7 +450,7 @@ struct D3D11PhotoRenderer::Impl {
     bool renderPartialResidentPath(const GpuSourceSpan& input, const RenderParams& params, uint32_t width, uint32_t height,
         const PhotoPreparedSetup& setup, ImageData& output, GpuRenderOutcome& outcome);
     void runBandedPreLookCalibAndTone(ImageData& native, const RenderParams& params,
-        const PhotoPreparedSetup& setup, Parameters& pId);
+        const PhotoPreparedSetup& setup, Parameters& pId, BasicToneGuideQuantiles* outQuantiles = nullptr);
     bool runBandedPreLookStages(const GpuSourceSpan& input, const RenderParams& params,
         const PhotoPreparedSetup& setup, int diagSrcW, int diagSrcH,
         ImageData& postLook, GpuRenderOutcome& outcome);

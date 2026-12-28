@@ -487,7 +487,7 @@ bool executeSingleBand(
     if (state.buildBasicFieldOnGpu && state.fallbackBasicFieldW > 0 && state.fallbackBasicFieldH > 0) {
         params.basicFieldWidth = state.fallbackBasicFieldW;
         params.basicFieldHeight = state.fallbackBasicFieldH;
-        params.basicToneActive = 1u;
+        params.basicToneActive = (state.renderParams.basicV3 && state.renderParams.basicTone.active()) ? 1u : 0u;
     }
     params.srcRowOffset = work.first;
     params.fullWorkHeight = cfg.workHeight;

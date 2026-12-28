@@ -2779,6 +2779,7 @@ layout(std430, binding = 1) writeonly buffer LmDst { float lmDst[]; };
 layout(std430, binding = 2) buffer LmDesc { uint lmDesc[]; };
 layout(std430, binding = 3) readonly buffer LmAux { float lmAux[]; };
 layout(std430, binding = 4) buffer LmPrefix { float lmPrefix[]; };
+layout(std430, binding = 5) readonly buffer LmBasicField { float lmBasicField[]; };
 layout(std140, binding = 0) uniform LocalMaskCb {
     uvec4 lmDims;     // width, height, layerIndex, passMode
     uvec4 lmDispatch; // blurKind, blurRadius, totalPoints, baseIndex
@@ -2786,16 +2787,12 @@ layout(std140, binding = 0) uniform LocalMaskCb {
 };
 
 vec3 lmLoadSrc(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
 }
 vec3 lmLoadAux(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
 }
 
 #define LM_FN
@@ -2813,7 +2810,9 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
+#define LM_BASIC_FIELD_SI(idx) vec2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
 )glsl") + photoLocalMasksShaderBody() + R"glsl(
+#undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2844,10 +2843,8 @@ void main() {
     if (gid >= count) return;
     int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
     vec3 outCol = vec3(0.0);
-    if (passMode == 0u) outCol = lmNonSpatialLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
-    else if (passMode == 1u) outCol = lmPrepSrgbPixel(x, y, lmDims.z);
-    else if (passMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
-    else outCol = lmSpatialBlendPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
+    if (passMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
+    else outCol = lmCombinedLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z, passMode);
     uint outOff = gid * 3u;
     lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }
@@ -2869,16 +2866,12 @@ layout(std140, binding = 0) uniform LocalMaskCb {
 };
 
 vec3 lmLoadSrc(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
 }
 vec3 lmLoadAux(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
 }
 
 #define LM_FN
@@ -2896,9 +2889,11 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) 0.0
+#define LM_BASIC_FIELD_SI(idx) vec2(0.0, 0.0)
 #define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
 #define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
 )glsl") + photoLocalMasksShaderBody() + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+#undef LM_BASIC_FIELD_SI
 #undef LM_PREFIX_STORE_RW
 #undef LM_PREFIX_LOAD_RW
 #undef LM_PREFIX_LOAD

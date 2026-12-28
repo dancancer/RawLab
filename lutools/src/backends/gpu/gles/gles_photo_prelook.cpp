@@ -161,7 +161,8 @@ void GlesPhotoContext::allocateLmBuffer(int idx, size_t bytes) {
 
 void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLuint srcBuf, GLuint dstBuf,
                                                 GLuint descBuf, GLuint auxBuf, size_t totalCount,
-                                                GLuint prefixBuf, size_t maxChunkElems, bool flushPerChunk) {
+                                                GLuint prefixBuf, size_t maxChunkElems, bool flushPerChunk,
+                                                GLuint basicFieldBuf) {
     if (totalCount == 0u) return;
     glUseProgram(prog);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, srcBuf);
@@ -170,6 +171,9 @@ void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLui
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, auxBuf);
     if (prog == lmMasksProgram || prog == lmBlurProgram) {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, prefixBuf ? prefixBuf : descBuf);
+    }
+    if (prog == lmMasksProgram) {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, basicFieldBuf ? basicFieldBuf : descBuf);
     }
     size_t kChunk = dispatchLimit * static_cast<size_t>(kWorkgroup);
     if (maxChunkElems > 0u && maxChunkElems < kChunk) kChunk = maxChunkElems;
@@ -190,7 +194,7 @@ void GlesPhotoContext::dispatchLocalMask(GLuint prog, GlesLocalMaskUbo ubo, GLui
 
 void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
                                                     uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx,
-                                                    GLuint prefixBuf) {
+                                                    GLuint prefixBuf, GLuint basicFieldBuf) {
     const size_t totalPixels = static_cast<size_t>(w) * h;
     const size_t workBytes = totalPixels * sizeof(RGB);
     const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
@@ -202,12 +206,13 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
         allocate(dstIdx, workBytes);
         ubo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::NonSpatial);
         dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx],
-                          totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels);
+                          totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, basicFieldBuf);
         curIdx = dstIdx;
         return;
     }
     ubo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::PrepSrgb);
-    dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], lmBuffers[1], lmBuffers[0], buffers[curIdx], totalPixels);
+    dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], lmBuffers[1], lmBuffers[0], buffers[curIdx],
+                      totalPixels, 0u, 0u, false, basicFieldBuf);
     GLuint curW = lmBuffers[1];
     GLuint altW = lmBuffers[2];
     if (meta.hasDehaze) {
@@ -243,11 +248,12 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
     allocate(dstIdx, workBytes);
     ubo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::SpatialBlend);
     dispatchLocalMask(lmMasksProgram, ubo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], curW,
-                      totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels);
+                      totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, basicFieldBuf);
     curIdx = dstIdx;
 }
 
-void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params) {
+void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
+                                             const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf) {
     ensureLocalMaskPrograms();
     float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, lmRoiRect);
@@ -310,7 +316,7 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
             usesSceneGamutCompression(params.processingVersion), brushPlanPtr,
-            usesBasicV5Controls(params.processingVersion))) {
+            usesBasicV5Controls(params.processingVersion), basicV5Ctx)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -343,11 +349,12 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         allocateLmBuffer(3, workBytes);
     }
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf);
+        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf);
     }
 }
 
-void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& params) {
+void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& params,
+                                          const LocalMaskBasicV5GpuContext* basicV5Ctx, GLuint basicFieldBuf) {
     ensureLocalMaskPrograms();
     struct BandGuard {
         GlesPhotoContext& impl;
@@ -384,11 +391,11 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
         int curIdx = 0;
         for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
             executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows,
-                                  job.pack->totalPoints, curIdx);
+                                  job.pack->totalPoints, curIdx, 0u, basicFieldBuf);
         }
         readBufferRange(curIdx, static_cast<size_t>(job.outRowOffset) * job.width,
                         job.out, static_cast<size_t>(job.outRows) * job.width);
-    });
+    }, basicV5Ctx);
 }
 
 }

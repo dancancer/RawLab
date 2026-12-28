@@ -471,7 +471,8 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.clarity = &caches.clarityField;
     pass.resolvedSpotHeal = local_.resolvedSpotHeal.get();
     pass.spotHealAuxPatches = local_.spotHealAuxPatches.get();
-    if (features_.basicTone && local_.computeBasicToneFieldOnGpu && !local_.basicToneField && !features_.spotHeal) {
+    if ((features_.basicTone || localMasksNeedBasicV5Field(local_.processingVersion, local_.localMasks)) &&
+        local_.computeBasicToneFieldOnGpu && !local_.basicToneField && !features_.spotHeal) {
         ensureCpuBasicToneField();
     }
     if (local_.basicToneField && !local_.basicToneField->empty() &&

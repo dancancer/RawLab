@@ -199,6 +199,7 @@ bool encodeResidentPostSpotHealCalibration(PhotoRenderState& state) {
     idParams.wbB = 1.0f;
 
     id<MTLBuffer> bfBuf = state.basicFieldBuffer ? state.basicFieldBuffer : state.dummyFieldBuffer;
+    const bool deferGpuBasicField = state.spotHealActive || renderParams.basicToneGpuAfterCalibration || state.earlyResize;
     if (renderParams.basicToneGpuAfterCalibration) {
         if ((state.csValues.csFlags[0] & 1u) != 0u) {
             PhotoParams calOnly = idParams;
@@ -210,7 +211,7 @@ bool encodeResidentPostSpotHealCalibration(PhotoRenderState& state) {
                     "Failed to encode Metal post-SpotHeal calibration pass");
             }
         }
-        if (state.buildBasicFieldOnGpu) {
+        if (state.buildBasicFieldOnGpu && deferGpuBasicField) {
             if (!runGpuBuildBasicField(state, state.current, state.processingWidth, state.processingHeight,
                     identityMatrix, RGB(1.0f, 1.0f, 1.0f), 1.0f, false)) {
                 return false;
@@ -228,7 +229,7 @@ bool encodeResidentPostSpotHealCalibration(PhotoRenderState& state) {
             }
         }
     } else {
-        if (state.buildBasicFieldOnGpu) {
+        if (state.buildBasicFieldOnGpu && deferGpuBasicField) {
             if (!runGpuBuildBasicField(state, state.current, state.processingWidth, state.processingHeight,
                     identityMatrix, RGB(1.0f, 1.0f, 1.0f), 1.0f, false)) {
                 return false;
@@ -311,7 +312,9 @@ bool mapAnalogGpuError(PhotoRenderState& state, RenderStatus st, const char* sta
 bool encodeResidentPreLookAndLook(PhotoRenderState& state) {
     MetalContext& context = *state.context;
     const RenderParams& renderParams = state.renderParams;
-    if (state.buildBasicFieldOnGpu && !state.hasPreLookLinearStages) {
+    const bool deferGpuBasicField = state.hasPreLookLinearStages &&
+        (state.spotHealActive || renderParams.basicToneGpuAfterCalibration || state.earlyResize);
+    if (state.buildBasicFieldOnGpu && !deferGpuBasicField) {
         const RGB unitWb = renderParams.computeBasicToneFieldOnGpu
             ? renderParams.basicToneGpuUnitWB : RGB(1.0f, 1.0f, 1.0f);
         const float scalarExp = renderParams.computeBasicToneFieldOnGpu
@@ -344,7 +347,7 @@ bool encodeResidentPreLookAndLook(PhotoRenderState& state) {
     if (state.buildBasicFieldOnGpu) {
         state.workParams.basicFieldWidth = std::min(state.processingWidth, state.gpuBasicFieldW);
         state.workParams.basicFieldHeight = std::min(state.processingHeight, state.gpuBasicFieldH);
-        state.workParams.basicToneActive = 1u;
+        state.workParams.basicToneActive = (renderParams.basicV3 && renderParams.basicTone.active()) ? 1u : 0u;
     }
     state.workParams.srcRowOffset = 0;
     state.workParams.fullWorkHeight = state.processingHeight;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/color/photo_gamut.h"
+#include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/tone/photo_tone_math.h"
 
 #include <iomanip>
@@ -109,20 +110,26 @@ inline std::string basicContrastV5ColorShader(
     return ss.str();
 }
 
-inline std::string basicToneV5Shader(const char* vectorType) {
+inline std::string basicToneV5Shader(
+    const char* vectorType,
+    const char* prefix = "tc",
+    const char* fnQual = "",
+    const char* smoothFn = "tcSmooth",
+    const char* lumaFn = "tcLuminance"
+) {
     const auto& fwd = targetToProPhotoMatrix(TargetGamut::sRGB);
     const auto& inv = proPhotoToTargetMatrix(TargetGamut::sRGB);
     std::ostringstream ss;
     ss.imbue(std::locale::classic());
     ss << std::fixed << std::setprecision(9);
-    const std::string v(vectorType);
+    const std::string v(vectorType), p(prefix), q(fnQual), sm(smoothFn), lm(lumaFn);
     auto emitMatMul = [&](const char* outVar, const char* inVar, const GamutMat3& m) {
         ss << "    " << v << " " << outVar << " = " << v << "(\n"
            << "        " << m[0][0] << " * " << inVar << ".x + " << m[0][1] << " * " << inVar << ".y + " << m[0][2] << " * " << inVar << ".z,\n"
            << "        " << m[1][0] << " * " << inVar << ".x + " << m[1][1] << " * " << inVar << ".y + " << m[1][2] << " * " << inVar << ".z,\n"
            << "        " << m[2][0] << " * " << inVar << ".x + " << m[2][1] << " * " << inVar << ".y + " << m[2][2] << " * " << inVar << ".z);\n";
     };
-    ss << "\nfloat tcBasicToneV5LogLuma(float y, bool unrollLuma) {\n"
+    ss << "\n" << q << "float " << p << "BasicToneV5LogLuma(float y, bool unrollLuma) {\n"
        << "    float safeY = (y > 0.0 && y <= 3.4e38) ? y : 0.0;\n"
        << "    if (!unrollLuma) return log2(max(safeY, 1e-7) / 0.1845);\n"
        << "    if (safeY <= 0.0) return -20.81518939;\n"
@@ -133,7 +140,7 @@ inline std::string basicToneV5Shader(const char* vectorType) {
        << "    }\n"
        << "    return log2(safeY) + 6.43830728;\n"
        << "}\n"
-       << "float tcBasicToneV5RecompressChan(float y, float k, float k15) {\n"
+       << q << "float " << p << "BasicToneV5RecompressChan(float y, float k, float k15) {\n"
        << "    if (y == 0.0) return 0.0;\n"
        << "    float a = abs(y);\n"
        << "    float outMag;\n"
@@ -154,14 +161,14 @@ inline std::string basicToneV5Shader(const char* vectorType) {
        << "    }\n"
        << "    return y < 0.0 ? -outMag : outMag;\n"
        << "}\n"
-       << v << " tcApplyBasicToneV5(" << v << " pixel, float slope, float intercept,\n"
+       << q << v << " " << p << "ApplyBasicToneV5(" << v << " pixel, float slope, float intercept,\n"
        << "    float sLo, float sSpan, float sCoeff, float hLo, float hSpan, float hCoeff,\n"
        << "    float displayMix, bool displayInput) {\n"
-       << "    float light = tcLuminance(pixel);\n"
+       << "    float light = " << lm << "(pixel);\n"
        << "    if (!(light > 0.0 && light <= 3.4e38)) return pixel;\n"
-       << "    float base = slope * tcBasicToneV5LogLuma(light, displayInput) + intercept;\n"
-       << "    float wS = 1.0 - tcSmooth((base - sLo) / sSpan);\n"
-       << "    float wH = tcSmooth((base - hLo) / hSpan);\n"
+       << "    float base = slope * " << p << "BasicToneV5LogLuma(light, displayInput) + intercept;\n"
+       << "    float wS = 1.0 - " << sm << "((base - sLo) / sSpan);\n"
+       << "    float wH = " << sm << "((base - hLo) / hSpan);\n"
        << "    float gain = exp2(sCoeff * wS + hCoeff * wH);\n"
        << "    if (!displayInput) {\n"
        << "        " << v << " x = pixel * gain;\n"
@@ -169,7 +176,7 @@ inline std::string basicToneV5Shader(const char* vectorType) {
        << "        if (!(pull > 0.0)) return x;\n"
        << "        float maxIn = max(pixel.x, max(pixel.y, pixel.z));\n"
        << "        if (!(maxIn > 0.0)) return x;\n"
-       << "        float fade = 1.0 - tcSmooth((log2(maxIn / 0.1845) - 3.0) / 1.5);\n"
+       << "        float fade = 1.0 - " << sm << "((log2(maxIn / 0.1845) - 3.0) / 1.5);\n"
        << "        float a = 0.5 * (1.0 - exp2(-2.5 * pull)) * fade;\n"
        << "        if (!(a > 0.0)) return x;\n"
        << "        int iLo = 0, iMd = 1, iHi = 2;\n"
@@ -209,15 +216,67 @@ inline std::string basicToneV5Shader(const char* vectorType) {
        << "    float k15 = gain * sqrt(gain);\n";
     emitMatMul("pp", "pixel", fwd);
     ss << "    " << v << " ppOut = " << v << "(\n"
-       << "        tcBasicToneV5RecompressChan(pp.x, gain, k15),\n"
-       << "        tcBasicToneV5RecompressChan(pp.y, gain, k15),\n"
-       << "        tcBasicToneV5RecompressChan(pp.z, gain, k15));\n";
+       << "        " << p << "BasicToneV5RecompressChan(pp.x, gain, k15),\n"
+       << "        " << p << "BasicToneV5RecompressChan(pp.y, gain, k15),\n"
+       << "        " << p << "BasicToneV5RecompressChan(pp.z, gain, k15));\n";
     emitMatMul("linOut", "ppOut", inv);
     ss << "    if (!(displayMix > 0.0)) return linOut;\n"
-       << "    float ratio = tcLuminance(linOut) / light;\n"
+       << "    float ratio = " << lm << "(linOut) / light;\n"
        << "    return linOut * (1.0 - displayMix) + pixel * (ratio * displayMix);\n"
        << "}\n";
     return ss.str();
+}
+
+struct LocalMaskBasicV5GpuContext {
+    uint32_t fieldWidth = 0u;
+    uint32_t fieldHeight = 0u;
+    BasicToneGuideQuantiles quantiles{};
+    bool displayInput = false;
+    bool hasField() const noexcept { return fieldWidth > 0u && fieldHeight > 0u; }
+};
+
+inline bool packLocalMaskBasicV5ToneParams(
+    float highlights, float shadows, bool basicV5, const LocalMaskBasicV5GpuContext* ctx,
+    float outParams[7], uint32_t& outFieldDims
+) noexcept {
+    if (!basicV5 || !ctx || !ctx->hasField() || (highlights == 0.0f && shadows == 0.0f)) return false;
+    const auto stats = basicToneV5StatsFromQuantiles(ctx->quantiles);
+    const auto btV5 = basicToneV5GainParams(ProcessingVersion::BasicV5, -highlights, shadows,
+                                            stats.valid ? &stats : nullptr);
+    outParams[0] = btV5.sLo; outParams[1] = btV5.sSpan; outParams[2] = btV5.sCoeff;
+    outParams[3] = btV5.hLo; outParams[4] = btV5.hSpan; outParams[5] = btV5.hCoeff;
+    outParams[6] = btV5.displayMix;
+    outFieldDims = (ctx->fieldWidth & 0xFFFFu) | ((ctx->fieldHeight & 0xFFFFu) << 16u);
+    return true;
+}
+
+inline std::string localMaskBasicToneV5Shader() {
+    return basicToneV5Shader("LM_V3", "lm", "LM_FN ", "lmSmoothstep01", "lmRec709Luma") + R"lm(
+LM_FN LM_V2 lmSampleBasicToneField(float u, float v, uint fw, uint fh LM_CTX_DECL) {
+    float fx = clamp(u * float(fw) - 0.5, 0.0, float(fw - 1u));
+    float fy = clamp(v * float(fh) - 0.5, 0.0, float(fh - 1u));
+    uint x0 = uint(floor(fx)), y0 = uint(floor(fy));
+    uint x1 = min(x0 + 1u, fw - 1u), y1 = min(y0 + 1u, fh - 1u);
+    float tx = fx - float(x0), ty = fy - float(y0);
+    LM_V2 v00 = LM_BASIC_FIELD_SI(y0 * fw + x0);
+    LM_V2 v10 = LM_BASIC_FIELD_SI(y0 * fw + x1);
+    LM_V2 v01 = LM_BASIC_FIELD_SI(y1 * fw + x0);
+    LM_V2 v11 = LM_BASIC_FIELD_SI(y1 * fw + x1);
+    return LM_LERP(LM_LERP(v00, v10, tx), LM_LERP(v01, v11, tx), ty);
+}
+LM_FN LM_V3 lmApplyLayerBasicToneV5(LM_V3 expLin, uint layerBase, float u, float v LM_CTX_DECL) {
+    uint flags = LM_DESC_U(15u);
+    if ((flags & 32u) == 0u) return expLin;
+    uint dims = LM_DESC_U(layerBase + 299u);
+    if (dims == 0u) return expLin;
+    uint fw = dims & 65535u, fh = dims >> 16u;
+    LM_V2 si = lmSampleBasicToneField(u, v, fw, fh LM_CTX_ARG);
+    return lmApplyBasicToneV5(expLin, si.x, si.y,
+        LM_DESC_F(layerBase + 292u), LM_DESC_F(layerBase + 293u), LM_DESC_F(layerBase + 294u),
+        LM_DESC_F(layerBase + 295u), LM_DESC_F(layerBase + 296u), LM_DESC_F(layerBase + 297u),
+        LM_DESC_F(layerBase + 298u), (flags & 16u) != 0u);
+}
+)lm";
 }
 
 // 三种 shader 共用同一公式和常量；只替换语言的向量类型。

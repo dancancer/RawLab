@@ -79,6 +79,11 @@ struct GpuSourceSpan {
     }
 };
 
+inline bool renderParamsNeedBasicToneField(const RenderParams& params) noexcept {
+    return (params.basicV3 && params.basicTone.active()) ||
+           localMasksNeedBasicV5Field(params.processingVersion, params.localMasks);
+}
+
 // Shared across Metal, GLES, and D3D11: resolves whole-image BasicV5 guide quantiles without
 // GPU readbacks (CPU field / RoiGuide -> precomputed Pipeline cache -> subsampled CPU estimate
 // cached on the GPU session) and precomputes the active BasicToneV5GainParams.
@@ -90,7 +95,7 @@ inline BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantilesForParams(
     uint64_t* cacheKey,
     BasicToneGuideQuantiles* cacheQuantiles
 ) {
-    const bool active = params.basicV3 && params.basicTone.active();
+    const bool active = renderParamsNeedBasicToneField(params);
     const bool useCalib = params.basicToneGpuAfterCalibration && params.calibration.active();
     const PreparedCameraCalibration prepCal = useCalib ? prepareCameraCalibration(params.calibration) : PreparedCameraCalibration{};
     uint64_t calKey = 0;

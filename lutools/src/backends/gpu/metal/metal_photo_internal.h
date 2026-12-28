@@ -701,6 +701,7 @@ const char* encodeMetalLocalMaskLayers(
     id<MTLComputeCommandEncoder> encoder, const MetalContext& context,
     const LocalMaskGpuPackResult& pack, uint32_t layerBegin, uint32_t layerEnd,
     uint32_t width, uint32_t height, id<MTLBuffer> descBuf, id<MTLBuffer> prefixBuf,
+    id<MTLBuffer> basicFieldBuf,
     __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
     id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux);
 bool encodeResidentSpotHeal(PhotoRenderState& state);

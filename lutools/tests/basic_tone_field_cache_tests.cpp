@@ -1,5 +1,6 @@
 #include "pipeline/sdr/pipeline.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
+#include "domain/recipe/edit_recipe_params.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "sony2fuji/common.h"
 
@@ -585,6 +586,182 @@ void verifyNonZoomedMaskOverlayMatchesFullResField() {
         std::to_string(nonZoomA) + ", zoomA=" + std::to_string(zoomA) + ")");
 }
 
+void verifyBasicV5LocalMaskToneContract(const std::string& rawPath) {
+    auto maxDnDiff = [](const OwnedPixelBuffer& a, const OwnedPixelBuffer& b) -> int {
+        require(a.width == b.width && a.height == b.height && a.sizeBytes == b.sizeBytes && a.data && b.data,
+            "local mask tone test buffer dimensions match");
+        const auto* pa = static_cast<const uint8_t*>(a.data);
+        const auto* pb = static_cast<const uint8_t*>(b.data);
+        int maxD = 0;
+        for (size_t i = 0; i < a.sizeBytes; ++i) {
+            maxD = std::max(maxD, std::abs(int(pa[i]) - int(pb[i])));
+        }
+        return maxD;
+    };
+    auto makeFullMask = [](float hl, float sh, float amount = 100.0f, float clarity = 0.0f) {
+        LocalMaskStackOptions opts;
+        LocalMaskLayer l;
+        l.id = "full";
+        l.enabled = true;
+        l.inverted = true;
+        l.amount = amount;
+        l.adjustments.highlights = hl;
+        l.adjustments.shadows = sh;
+        l.adjustments.clarity = clarity;
+        opts.layers.push_back(l);
+        return opts;
+    };
+    auto makeGradMask = [](float hl, float sh, float exposureEv = 0.0f, float clarity = 0.0f) {
+        LocalMaskStackOptions opts;
+        LocalMaskLayer l;
+        l.id = "grad";
+        l.enabled = true;
+        l.amount = 100.0f;
+        MaskComponent c;
+        c.id = "g0";
+        c.kind = MaskComponentKind::LinearGradient;
+        c.linear = {{0.15f, 0.1f}, {0.85f, 0.9f}, 50.0f};
+        l.components.push_back(c);
+        l.adjustments.highlights = hl;
+        l.adjustments.shadows = sh;
+        l.adjustments.exposureEv = exposureEv;
+        l.adjustments.clarity = clarity;
+        opts.layers.push_back(l);
+        return opts;
+    };
+    auto makeState = [](ProcessingVersion pv, float wHl, float wSh, const LocalMaskStackOptions& masks) {
+        CanonicalEditState st;
+        st.processingVersion = pv;
+        st.highlights = wHl;
+        st.shadows = wSh;
+        st.localMasks = masks;
+        return st;
+    };
+
+    // Synthetic rich ordinary image
+    constexpr uint32_t W = 192, H = 128;
+    std::vector<uint8_t> ordRgb(size_t(W) * H * 3u);
+    for (uint32_t y = 0; y < H; ++y) {
+        const float fy = float(y) / float(H - 1);
+        for (uint32_t x = 0; x < W; ++x) {
+            const float fx = float(x) / float(W - 1);
+            const float base = 0.04f + 0.92f * (0.65f * fx + 0.35f * fy);
+            const size_t i = (size_t(y) * W + x) * 3u;
+            ordRgb[i + 0] = uint8_t(std::lround(std::clamp(base + 0.12f * std::sin(fx * 9.0f), 0.0f, 1.0f) * 255.0f));
+            ordRgb[i + 1] = uint8_t(std::lround(std::clamp(base, 0.0f, 1.0f) * 255.0f));
+            ordRgb[i + 2] = uint8_t(std::lround(std::clamp(base - 0.10f * std::cos(fy * 7.0f), 0.0f, 1.0f) * 255.0f));
+        }
+    }
+
+    auto runPrimarySuite = [&](const std::string& label, const Pipeline::RenderExecutionOptions& ro) {
+        const std::pair<float, float> cases[] = {
+            {0.5f, 0.0f}, {-0.5f, 0.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f},
+            {0.0f, -0.5f}, {0.0f, 0.5f}, {0.0f, -1.0f}, {0.0f, 1.0f},
+        };
+        for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+            Pipeline pWhole, pMask;
+            pWhole.setGpuConfig(mode);
+            pMask.setGpuConfig(mode);
+            pWhole.setRetainCachesAcrossExactRender(true);
+            pMask.setRetainCachesAcrossExactRender(true);
+            for (const auto& hs : cases) {
+                OwnedPixelBuffer bw, bm;
+                require(pWhole.applyEditState(makeState(ProcessingVersion::BasicV5, hs.first, hs.second, {})) == RenderStatus::Ok, "apply whole");
+                require(pWhole.renderWithOptions(ro, nullptr, &bw) == RenderStatus::Ok, "render whole");
+                require(pMask.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeFullMask(hs.first, hs.second))) == RenderStatus::Ok, "apply mask");
+                require(pMask.renderWithOptions(ro, nullptr, &bm) == RenderStatus::Ok, "render mask");
+                const int d = maxDnDiff(bw, bm);
+                require(d <= 2, label + " 100% mask vs whole slider must match <= 2 DN (got " + std::to_string(d) + ")");
+            }
+            // 0% / 50% / 100% monotonic check + zero-slider bit identity
+            OwnedPixelBuffer bZero, bMask0, bMask50, bMask100;
+            require(pWhole.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, {})) == RenderStatus::Ok, "apply neutral");
+            require(pWhole.renderWithOptions(ro, nullptr, &bZero) == RenderStatus::Ok, "render neutral");
+            require(pMask.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeFullMask(0.0f, 0.0f))) == RenderStatus::Ok, "apply zero mask");
+            require(pMask.renderWithOptions(ro, nullptr, &bMask0) == RenderStatus::Ok, "render zero mask");
+            require(std::memcmp(bZero.data, bMask0.data, bZero.sizeBytes) == 0, label + " zero mask sliders must be bit-identical");
+            require(pMask.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeFullMask(0.8f, 0.0f, 50.0f))) == RenderStatus::Ok, "apply 50%");
+            require(pMask.renderWithOptions(ro, nullptr, &bMask50) == RenderStatus::Ok, "render 50%");
+            require(pMask.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeFullMask(0.8f, 0.0f, 100.0f))) == RenderStatus::Ok, "apply 100%");
+            require(pMask.renderWithOptions(ro, nullptr, &bMask100) == RenderStatus::Ok, "render 100%");
+            const auto* p0 = static_cast<const uint8_t*>(bZero.data);
+            const auto* p50 = static_cast<const uint8_t*>(bMask50.data);
+            const auto* p100 = static_cast<const uint8_t*>(bMask100.data);
+            double sum0 = 0.0, sum50 = 0.0, sum100 = 0.0;
+            for (size_t i = 0; i < bZero.sizeBytes; ++i) { sum0 += p0[i]; sum50 += p50[i]; sum100 += p100[i]; }
+            require(sum100 < sum50 && sum50 < sum0, label + " 50% mask amount must lie strictly between 0% and 100%");
+        }
+        // CPU vs Auto parity <= 1 DN for non-spatial and spatial local mask
+        for (float clarity : {0.0f, 0.35f}) {
+            Pipeline pCpu, pGpu;
+            pCpu.setGpuConfig(GpuMode::Off);
+            pGpu.setGpuConfig(GpuMode::Auto);
+            const auto st = makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeGradMask(0.65f, 0.45f, 0.0f, clarity));
+            OwnedPixelBuffer bCpu, bGpu;
+            require(pCpu.applyEditState(st) == RenderStatus::Ok && pCpu.renderWithOptions(ro, nullptr, &bCpu) == RenderStatus::Ok, "cpu grad");
+            require(pGpu.applyEditState(st) == RenderStatus::Ok && pGpu.renderWithOptions(ro, nullptr, &bGpu) == RenderStatus::Ok, "gpu grad");
+            const int d = maxDnDiff(bCpu, bGpu);
+            require(d <= 1, label + " CPU vs GPU local mask parity must be <= 1 DN (got " + std::to_string(d) + ")");
+        }
+    };
+
+    Pipeline::RenderExecutionOptions ordRo{};
+    ordRo.inputType = RenderInputType::DisplayBuffer;
+    ordRo.inputPixels = ordRgb.data();
+    ordRo.inputWidth = W;
+    ordRo.inputHeight = H;
+    ordRo.inputPixelFormat = PixelBufferFormat::RGB8;
+    ordRo.intent = RenderIntent::Final;
+    ordRo.sizeMode = RenderSizeMode::Native;
+    ordRo.outputTarget = RenderOutputTarget::Buffer;
+    ordRo.outputFormat = RenderOutputFormat::RGB8;
+    runPrimarySuite("Ordinary Final", ordRo);
+
+    auto ordRoiRo = ordRo;
+    ordRoiRo.intent = RenderIntent::Preview;
+    ordRoiRo.viewportRoi = {true, 0.2, 0.15, 0.85, 0.85, 256};
+    runPrimarySuite("Ordinary ROI", ordRoiRo);
+
+    Pipeline::RenderExecutionOptions rawRo{};
+    rawRo.inputType = RenderInputType::Raw;
+    rawRo.inputPath = rawPath;
+    rawRo.intent = RenderIntent::Final;
+    rawRo.sizeMode = RenderSizeMode::Native;
+    rawRo.outputTarget = RenderOutputTarget::Buffer;
+    rawRo.outputFormat = RenderOutputFormat::RGB8;
+    runPrimarySuite("RAW Final", rawRo);
+
+    auto rawRoiRo = rawRo;
+    rawRoiRo.intent = RenderIntent::Preview;
+    rawRoiRo.viewportRoi = {true, 0.15, 0.15, 0.85, 0.85, 256};
+    runPrimarySuite("RAW ROI", rawRoiRo);
+
+    // Field build gating & caching: exposure-only mask builds 0 fields; highlights mask builds 1 and caches across drags.
+    for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+        Pipeline pipe;
+        pipe.setGpuConfig(mode);
+        pipe.setRetainCachesAcrossExactRender(true);
+        OwnedPixelBuffer out;
+        require(pipe.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeGradMask(0.0f, 0.0f, 0.4f))) == RenderStatus::Ok, "exp mask");
+        require(pipe.renderWithOptions(rawRo, nullptr, &out) == RenderStatus::Ok, "render exp mask");
+        require(pipe.basicToneFieldBuildCount() == 0, "exposure-only mask must not build BasicToneV3Field");
+        // v3 & v4 local masks with highlights must also NOT build BasicToneV3Field
+        for (ProcessingVersion oldPv : {ProcessingVersion::BasicV3, ProcessingVersion::FrontEndV4}) {
+            require(pipe.applyEditState(makeState(oldPv, 0.0f, 0.0f, makeGradMask(0.6f, 0.4f))) == RenderStatus::Ok, "old pv mask");
+            require(pipe.renderWithOptions(rawRo, nullptr, &out) == RenderStatus::Ok, "render old pv mask");
+            require(pipe.basicToneFieldBuildCount() == 0, "v3/v4 local mask must not build BasicToneV3Field");
+        }
+        // BasicV5 local mask highlights drag: builds once, then 0 rebuilds on subsequent drags
+        for (float hl : {0.4f, 0.6f, 0.8f}) {
+            require(pipe.applyEditState(makeState(ProcessingVersion::BasicV5, 0.0f, 0.0f, makeGradMask(hl, 0.0f))) == RenderStatus::Ok, "v5 drag");
+            require(pipe.renderWithOptions(rawRo, nullptr, &out) == RenderStatus::Ok, "render v5 drag");
+        }
+        require(pipe.basicToneFieldBuildCount() == 1,
+            "BasicV5 local mask highlights drag must build BasicToneV3Field once and reuse cache (builds=" +
+            std::to_string(pipe.basicToneFieldBuildCount()) + ")");
+    }
+}
+
 }
 
 int main() {
@@ -598,6 +775,7 @@ int main() {
         verifyV4V5FieldSwitchIsolation(rawPath, GpuMode::Auto);
         verifyRoiAndMaskOverlayFieldCacheCounts(rawPath);
         verifyNonZoomedMaskOverlayMatchesFullResField();
+        verifyBasicV5LocalMaskToneContract(rawPath);
         std::cout << "PASS: BasicToneV3Field cache decouples scalar exposure, caches ROI/mask overlay, and isolates v4/v5 across CPU/Auto\n";
         return 0;
     } catch (const std::exception& error) {

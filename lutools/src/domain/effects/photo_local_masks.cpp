@@ -552,9 +552,10 @@ inline RGB applyToneAndColorPostDehazeCpu(
     const LocalMaskAdjustments& adj,
     const ToneCurveGpuParameters* tcGpu,
     bool basicV5 = false,
-    const BasicContrastV5Lut* cv5Lut = nullptr
+    const BasicContrastV5Lut* cv5Lut = nullptr,
+    bool skipHighlightsShadows = false
 ) noexcept {
-    if (adj.highlights != 0.0f || adj.shadows != 0.0f) {
+    if (!skipHighlightsShadows && (adj.highlights != 0.0f || adj.shadows != 0.0f)) {
         s = detail::hsApplyHighlightsShadows(s, adj.highlights, adj.shadows);
         s = clamp01Rgb(s);
     }
@@ -1161,13 +1162,37 @@ bool projectMaskPointSourceToOutput(
     return true;
 }
 
+namespace {
+bool resolveLayerPixelBounds(
+    const LocalMaskLayer& layer, int width, int height,
+    float fullWorkW, float fullWorkH, float roiOffsetX, float roiOffsetY,
+    float roiScaleX, float roiScaleY, int& xStart, int& yStart, int& xEnd, int& yEnd
+) noexcept {
+    xStart = 0; yStart = 0; xEnd = width; yEnd = height;
+    float tightBbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    if (!computeLayerTightBbox(layer, fullWorkW, fullWorkH, tightBbox)) return true;
+    if (tightBbox[2] < tightBbox[0] || tightBbox[3] < tightBbox[1]) return false;
+    const float fx0 = ((tightBbox[0] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
+    const float fx1 = ((tightBbox[2] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
+    const float fy0 = ((tightBbox[1] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
+    const float fy1 = ((tightBbox[3] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
+    xStart = std::max(0, static_cast<int>(std::floor(fx0)));
+    xEnd = std::min(width, static_cast<int>(std::ceil(fx1)) + 1);
+    yStart = std::max(0, static_cast<int>(std::floor(fy0)));
+    yEnd = std::min(height, static_cast<int>(std::ceil(fy1)) + 1);
+    return xStart < xEnd && yStart < yEnd;
+}
+}
+
 void applyLocalMasks(
     ImageData& image,
     const LocalMaskStackOptions& options,
     const SubRectMap& roiMap,
     const LocalMaskPreparedAnchors* precomputedAnchors,
     bool unbounded,
-    bool basicV5
+    bool basicV5,
+    const BasicToneV3Field* basicField,
+    bool displayInput
 ) {
     if (!options.valid() || !options.active()) return;
     if (image.width <= 0 || image.height <= 0 ||
@@ -1243,28 +1268,19 @@ void applyLocalMasks(
         const float expMul = std::exp2(adj.exposureEv);
         const BasicContrastV5Lut cv5Lut(basicV5 ? adj.contrast : 0.0f);
         const BasicContrastV5Lut* cv5Ptr = basicV5 ? &cv5Lut : nullptr;
-        const float hrScale = std::max(
-            0.0f,
-            (1.0f + 0.5f * adj.highlights + 0.35f * adj.whitePoint) * (1.0f + 0.25f * adj.contrast));
-
-        float tightBbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
-        const bool tightValid = computeLayerTightBbox(layer, fullWorkW, fullWorkH, tightBbox);
+        const bool useBasicV5Tone = basicV5 && basicField && !basicField->empty() &&
+            (adj.highlights != 0.0f || adj.shadows != 0.0f);
+        const BasicToneV3Prepared btV5Prep = useBasicV5Tone
+            ? BasicToneV3Prepared::make(width, height, BasicToneV3{-adj.highlights, adj.shadows},
+                                        basicField, roiMap, ProcessingVersion::BasicV5, !displayInput)
+            : BasicToneV3Prepared{};
+        const float hrScale = std::max(0.0f,
+            (1.0f + (btV5Prep.active ? 0.0f : 0.5f * adj.highlights) + 0.35f * adj.whitePoint) * (1.0f + 0.25f * adj.contrast));
         int xStart = 0, yStart = 0, xEnd = width, yEnd = height;
-        if (tightValid) {
-            if (tightBbox[2] < tightBbox[0] || tightBbox[3] < tightBbox[1]) {
-                continue;
-            }
-            const float fx0 = ((tightBbox[0] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
-            const float fx1 = ((tightBbox[2] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
-            const float fy0 = ((tightBbox[1] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
-            const float fy1 = ((tightBbox[3] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
-            xStart = std::max(0, static_cast<int>(std::floor(fx0)));
-            xEnd = std::min(width, static_cast<int>(std::ceil(fx1)) + 1);
-            yStart = std::max(0, static_cast<int>(std::floor(fy0)));
-            yEnd = std::min(height, static_cast<int>(std::ceil(fy1)) + 1);
-            if (xStart >= xEnd || yStart >= yEnd) {
-                continue;
-            }
+        if (!resolveLayerPixelBounds(layer, width, height, fullWorkW, fullWorkH,
+                                     roiOffsetX, roiOffsetY, roiScaleX, roiScaleY,
+                                     xStart, yStart, xEnd, yEnd)) {
+            continue;
         }
 
         if (!adj.hasSpatialOps()) {
@@ -1273,6 +1289,7 @@ void applyLocalMasks(
             const bool readsColor = layerReadsPixelColorCpu(layer);
             forEachRowRange(yStart, yEnd, [&](int y) {
                 const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
+                const auto btRow = btV5Prep.active ? btV5Prep.prepareRow(y) : BasicToneV3Prepared::RowState{};
                 RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
                 for (int x = xStart; x < xEnd; ++x) {
                     const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
@@ -1280,14 +1297,15 @@ void applyLocalMasks(
                     const float finalW = evalLayerWeightCpu(
                         layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
                     if (finalW <= 1.0e-6f) continue;
-                    const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
+                    RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
+                    if (btV5Prep.active) expLin = btV5Prep.applyPixel(expLin, x, btRow);
                     const RGB extS = extLinearToSrgb(expLin);
                     const RGB s = clamp01Rgb(extS);
                     const RGB hr(std::max(extS.r - 1.0f, 0.0f), std::max(extS.g - 1.0f, 0.0f), std::max(extS.b - 1.0f, 0.0f));
                     const RGB nr = unbounded
                         ? RGB(std::min(extS.r, 0.0f), std::min(extS.g, 0.0f), std::min(extS.b, 0.0f))
                         : RGB(0.0f, 0.0f, 0.0f);
-                    const RGB sAdj = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr);
+                    const RGB sAdj = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr, btV5Prep.active);
                     const RGB outExt(sAdj.r + hr.r * hrScale + nr.r,
                                      sAdj.g + hr.g * hrScale + nr.g,
                                      sAdj.b + hr.b * hrScale + nr.b);
@@ -1302,14 +1320,16 @@ void applyLocalMasks(
         sWorkNext.resize(totalPixels);
 
         forEachRowRange(0, height, [&](int y) {
+            const auto btRow = btV5Prep.active ? btV5Prep.prepareRow(y) : BasicToneV3Prepared::RowState{};
             const RGB* srcRow = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             RGB* dstRow = sWork.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             for (int x = 0; x < width; ++x) {
                 const RGB baseLin = srcRow[x];
-                const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
+                RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
+                if (btV5Prep.active) expLin = btV5Prep.applyPixel(expLin, x, btRow);
                 RGB s = clamp01Rgb(extLinearToSrgb(expLin));
                 if (adj.dehaze == 0.0f) {
-                    s = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr);
+                    s = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr, btV5Prep.active);
                 }
                 dstRow[x] = s;
             }
@@ -1355,7 +1375,7 @@ void applyLocalMasks(
                             s.g * ik + 0.95f * k,
                             s.b * ik + 0.95f * k));
                     }
-                    dstRow[x] = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr);
+                    dstRow[x] = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr, btV5Prep.active);
                 }
             });
             sWork.swap(sWorkNext);
@@ -1475,6 +1495,7 @@ void applyLocalMasks(
         const bool readsColor = layerReadsPixelColorCpu(layer);
         forEachRowRange(yStart, yEnd, [&](int y) {
             const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
+            const auto btRow = btV5Prep.active ? btV5Prep.prepareRow(y) : BasicToneV3Prepared::RowState{};
             RGB* baseRow = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             const RGB* sRow = sWork.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             for (int x = xStart; x < xEnd; ++x) {
@@ -1483,7 +1504,8 @@ void applyLocalMasks(
                 const float finalW = evalLayerWeightCpu(
                     layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
                 if (finalW <= 1.0e-6f) continue;
-                const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
+                RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
+                if (btV5Prep.active) expLin = btV5Prep.applyPixel(expLin, x, btRow);
                 const RGB extS = extLinearToSrgb(expLin);
                 const RGB hr(std::max(extS.r - 1.0f, 0.0f), std::max(extS.g - 1.0f, 0.0f), std::max(extS.b - 1.0f, 0.0f));
                 const RGB nr = unbounded
@@ -1500,8 +1522,9 @@ void applyLocalMasks(
     }
 }
 
-void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded, bool basicV5) {
-    applyLocalMasks(image, options, SubRectMap{}, nullptr, unbounded, basicV5);
+void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded, bool basicV5,
+                     const BasicToneV3Field* basicField, bool displayInput) {
+    applyLocalMasks(image, options, SubRectMap{}, nullptr, unbounded, basicV5, basicField, displayInput);
 }
 
 bool evaluateLocalMaskOverlayWeights(
@@ -1593,20 +1616,10 @@ bool evaluateLocalMaskOverlayWeights(
         const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, ptOff);
         const bool readsColor = layerReadsPixelColorCpu(layer);
 
-        float tightBbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
         int xStart = 0, yStart = 0, xEnd = width, yEnd = height;
-        if (computeLayerTightBbox(layer, fullWorkW, fullWorkH, tightBbox)) {
-            if (tightBbox[2] < tightBbox[0] || tightBbox[3] < tightBbox[1]) continue;
-            const float fx0 = ((tightBbox[0] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
-            const float fx1 = ((tightBbox[2] - roiOffsetX) / std::max(roiScaleX, 1.0e-6f)) * static_cast<float>(width) - 0.5f;
-            const float fy0 = ((tightBbox[1] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
-            const float fy1 = ((tightBbox[3] - roiOffsetY) / std::max(roiScaleY, 1.0e-6f)) * static_cast<float>(height) - 0.5f;
-            xStart = std::max(0, static_cast<int>(std::floor(fx0)));
-            xEnd = std::min(width, static_cast<int>(std::ceil(fx1)) + 1);
-            yStart = std::max(0, static_cast<int>(std::floor(fy0)));
-            yEnd = std::min(height, static_cast<int>(std::ceil(fy1)) + 1);
-            if (xStart >= xEnd || yStart >= yEnd) continue;
-        }
+        if (!resolveLayerPixelBounds(layer, width, height, fullWorkW, fullWorkH,
+                                     roiOffsetX, roiOffsetY, roiScaleX, roiScaleY,
+                                     xStart, yStart, xEnd, yEnd)) continue;
 
         forEachRowRange(yStart, yEnd, [&](int y) {
             const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;

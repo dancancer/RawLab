@@ -16,7 +16,7 @@
 namespace sony2fuji {
 
 constexpr uint32_t kLocalMaskGpuHeaderWords = 16u;
-constexpr uint32_t kLocalMaskGpuLayerWords = 292u;
+constexpr uint32_t kLocalMaskGpuLayerWords = 300u;
 constexpr uint32_t kLocalMaskGpuComponentWords = 20u;
 constexpr uint32_t kLocalMaskGpuStrokeWords = 16u;
 constexpr uint32_t kLocalMaskGpuPointWords = 8u;
@@ -54,7 +54,7 @@ struct alignas(16) LocalMaskGpuHeader {
     uint32_t pointsWordOffset = 0u;
     uint32_t totalWords = 0u;
     uint32_t totalPoints = 0u;
-    uint32_t flags = 0u; // bit 0 = anyAutoMask, bit 1 = anySpatialOps, bit 2 = unboundedIntermediates (v4), bit 3 = basicV5
+    uint32_t flags = 0u; // bit0=autoMask, bit1=spatial, bit2=unbounded(v4), bit3=basicV5, bit4=displayInput, bit5=hasBasicField
 };
 static_assert(sizeof(LocalMaskGpuHeader) == 64, "LocalMaskGpuHeader layout");
 static_assert(sizeof(LocalMaskGpuHeader) == kLocalMaskGpuHeaderWords * 4u, "LocalMaskGpuHeader words");
@@ -75,8 +75,10 @@ struct alignas(16) LocalMaskGpuLayer {
     uint32_t spatialFlags = 0u; // bit0=dehaze, bit1=denoise, bit2=clarity, bit3=texture, bit4=sharpening
 
     float bbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    float basicToneV5[7]{};          // 292..298: sLo, sSpan, sCoeff, hLo, hSpan, hCoeff, displayMix
+    uint32_t basicToneFieldDims = 0u; // 299: low16=fieldW, high16=fieldH (0 => inactive)
 };
-static_assert(sizeof(LocalMaskGpuLayer) == 1168, "LocalMaskGpuLayer layout");
+static_assert(sizeof(LocalMaskGpuLayer) == 1200, "LocalMaskGpuLayer layout");
 static_assert(sizeof(LocalMaskGpuLayer) == kLocalMaskGpuLayerWords * 4u, "LocalMaskGpuLayer words");
 
 struct alignas(16) LocalMaskGpuComponent {
@@ -235,7 +237,8 @@ inline bool packLocalMasksGpuDescriptor(
     LocalMaskGpuPackResult& out,
     bool unbounded = false,
     const GpuBrushPrefixFramePlan* brushPlan = nullptr,
-    bool basicV5 = false
+    bool basicV5 = false,
+    const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr
 ) {
     out = LocalMaskGpuPackResult{};
     if (workW <= 0 || workH <= 0 || !options.valid() || !options.active()) {
@@ -282,9 +285,11 @@ inline bool packLocalMasksGpuDescriptor(
         gl.adjustments[7] = adj.whitePoint;
         gl.adjustments[8] = adj.blackPoint;
         gl.adjustments[9] = adj.contrast;
-        gl.adjustments[10] = std::max(
-            0.0f,
-            (1.0f + 0.5f * adj.highlights + 0.35f * adj.whitePoint) * (1.0f + 0.25f * adj.contrast));
+        const bool layerBasicV5Tone = packLocalMaskBasicV5ToneParams(
+            adj.highlights, adj.shadows, basicV5, basicV5Ctx, gl.basicToneV5, gl.basicToneFieldDims);
+        gl.adjustments[10] = std::max(0.0f,
+            (1.0f + (layerBasicV5Tone ? 0.0f : 0.5f * adj.highlights) + 0.35f * adj.whitePoint) *
+            (1.0f + 0.25f * adj.contrast));
         gl.adjustments[11] = adj.hueShift;
         gl.adjustments[12] = adj.saturation;
         gl.adjustments[13] = adj.denoise;
@@ -508,8 +513,10 @@ inline bool packLocalMasksGpuDescriptor(
         }
     }
     hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
+    const bool hasBasicFieldFlag = basicV5 && basicV5Ctx != nullptr && basicV5Ctx->hasField();
     hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) |
-        (unbounded ? 4u : 0u) | (basicV5 ? 8u : 0u);
+        (unbounded ? 4u : 0u) | (basicV5 ? 8u : 0u) |
+        ((hasBasicFieldFlag && basicV5Ctx->displayInput) ? 16u : 0u) | (hasBasicFieldFlag ? 32u : 0u);
 
     out.totalPoints = hdr.totalPoints;
     out.words.reserve(hdr.totalWords);
@@ -708,6 +715,7 @@ LM_FN float lmEvalLayerCurveScalar(uint layerBase, uint curveCount, float v LM_C
 }
 )lm");
     out.append(basicContrastV5ColorShader("lm", "LM_FN ", "LM_V3"));
+    out.append(localMaskBasicToneV5Shader());
     out.append(R"lm(
 LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     float highlights = LM_DESC_F(layerBase + 5u);
@@ -719,7 +727,7 @@ LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     float saturation = LM_DESC_F(layerBase + 12u);
     uint curveCount = LM_DESC_U(layerBase + 284u);
 
-    s = lmApplyHighlightsShadows(s, highlights, shadows);
+    if (LM_DESC_U(layerBase + 299u) == 0u) s = lmApplyHighlightsShadows(s, highlights, shadows);
     s = lmClamp01_v3(s);
     s = lmApplyBlackWhite(s, blackPoint, whitePoint);
     if (contrast != 0.0) {
@@ -913,7 +921,7 @@ LM_FN float lmEvalLayerWeight(
     uint strokesWordOffset = LM_DESC_U(11u);
     uint pointsWordOffset = LM_DESC_U(12u);
 
-    uint layerBase = layersWordOffset + layerIndex * 292u;
+    uint layerBase = layersWordOffset + layerIndex * 300u;
     uint tightValid = LM_DESC_U(layerBase + 285u);
     bool inTight = true;
     if (tightValid != 0u) {
@@ -961,78 +969,37 @@ LM_FN float lmEvalLayerWeight(
     }
     return outWeight;
 }
-LM_FN LM_V3 lmNonSpatialLayerPixel(
+LM_FN LM_V3 lmCombinedLayerPixel(
     int x,
     int y,
     uint width,
     uint height,
-    uint layerIndex
+    uint layerIndex,
+    uint passMode
     LM_CTX_DECL
 ) {
     LM_V3 baseLin = LM_SRC_LOAD(x, y);
     float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
     float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    float finalW = lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG);
-    LM_V3 resLin = baseLin;
-    if (finalW > 1.0e-6) {
-        uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
-        float expMul = LM_DESC_F(layerBase + 0u);
-        LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
-        LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
-        LM_V3 extS = lmExtLinearToSrgb(expLin);
-        LM_V3 s = lmClamp01_v3(extS);
-        LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
-        bool keepNeg = (LM_DESC_U(15u) & 4u) != 0u;
-        LM_V3 negRes = keepNeg ? min(extS, LM_V3C(0.0, 0.0, 0.0)) : LM_V3C(0.0, 0.0, 0.0);
-        float hrScale = LM_DESC_F(layerBase + 10u);
-        LM_V3 sAdj = lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
-        LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale + negRes.x, sAdj.y + hr.y * hrScale + negRes.y, sAdj.z + hr.z * hrScale + negRes.z);
-        LM_V3 outLin = lmExtSrgbToLinear(outExt);
-        resLin = LM_LERP(baseLin, outLin, finalW);
-    }
-    return resLin;
-}
-LM_FN LM_V3 lmPrepSrgbPixel(int x, int y, uint layerIndex LM_CTX_DECL) {
-    LM_V3 baseLin = LM_SRC_LOAD(x, y);
-    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    float finalW = (passMode == 1u) ? 1.0 : lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG);
+    if (!(finalW > 1.0e-6)) return baseLin;
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     float expMul = LM_DESC_F(layerBase + 0u);
     LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
     LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
-    LM_V3 s = lmClamp01_v3(lmExtLinearToSrgb(expLin));
-    if (LM_DESC_F(layerBase + 4u) == 0.0) {
-        s = lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
-    }
-    return s;
-}
-LM_FN LM_V3 lmSpatialBlendPixel(
-    int x,
-    int y,
-    uint width,
-    uint height,
-    uint layerIndex
-    LM_CTX_DECL
-) {
-    LM_V3 baseLin = LM_SRC_LOAD(x, y);
-    float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
-    float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    float finalW = lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG);
-    LM_V3 resLin = baseLin;
-    if (finalW > 1.0e-6) {
-        uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
-        float expMul = LM_DESC_F(layerBase + 0u);
-        LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
-        LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
-        LM_V3 extS = lmExtLinearToSrgb(expLin);
-        LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
-        bool keepNeg = (LM_DESC_U(15u) & 4u) != 0u;
-        LM_V3 negRes = keepNeg ? min(extS, LM_V3C(0.0, 0.0, 0.0)) : LM_V3C(0.0, 0.0, 0.0);
-        float hrScale = LM_DESC_F(layerBase + 10u);
-        LM_V3 sAdj = LM_AUX_LOAD(x, y);
-        LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale + negRes.x, sAdj.y + hr.y * hrScale + negRes.y, sAdj.z + hr.z * hrScale + negRes.z);
-        LM_V3 outLin = lmExtSrgbToLinear(outExt);
-        resLin = LM_LERP(baseLin, outLin, finalW);
-    }
-    return resLin;
+    expLin = lmApplyLayerBasicToneV5(expLin, layerBase, u, v LM_CTX_ARG);
+    LM_V3 extS = lmExtLinearToSrgb(expLin);
+    LM_V3 s = lmClamp01_v3(extS);
+    bool runTone = (passMode == 0u) || (passMode == 1u && LM_DESC_F(layerBase + 4u) == 0.0);
+    if (runTone) s = lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
+    if (passMode == 1u) return s;
+    LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
+    bool keepNeg = (LM_DESC_U(15u) & 4u) != 0u;
+    LM_V3 negRes = keepNeg ? min(extS, LM_V3C(0.0, 0.0, 0.0)) : LM_V3C(0.0, 0.0, 0.0);
+    float hrScale = LM_DESC_F(layerBase + 10u);
+    LM_V3 sAdj = (passMode == 0u) ? s : LM_AUX_LOAD(x, y);
+    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale + negRes.x, sAdj.y + hr.y * hrScale + negRes.y, sAdj.z + hr.z * hrScale + negRes.z);
+    return LM_LERP(baseLin, lmExtSrgbToLinear(outExt), finalW);
 }
 )lm");
     out.append(R"lm(
@@ -1057,7 +1024,7 @@ LM_FN LM_V3 lmBlurHPixel(int x, int y, uint blurKind, int radius, float sigma LM
     return accum / max(sumW, 1.0e-6);
 }
 LM_FN LM_V3 lmBlurVApplyPixel(int x, int y, uint layerIndex, uint blurKind, int radius, float sigma LM_CTX_DECL) {
-    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     LM_V3 s = LM_SRC_LOAD(x, y);
     if (blurKind == 0u) {
         float dark = 1.0;
@@ -1109,7 +1076,7 @@ LM_FN LM_V3 lmBlurVApplyPixel(int x, int y, uint layerIndex, uint blurKind, int 
     return lmClamp01_v3(LM_LERP(s, blurred, clamp(-sharpen, 0.0, 1.0)));
 }
 LM_FN LM_V3 lmDenoise5x5Pixel(int x, int y, uint layerIndex LM_CTX_DECL) {
-    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     float denoise = clamp(LM_DESC_F(layerBase + 13u), 0.0, 1.0);
     LM_V3 center = LM_SRC_LOAD(x, y);
     LM_V3 res = center;

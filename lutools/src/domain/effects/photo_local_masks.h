@@ -4,6 +4,7 @@
 #include "domain/geometry/photo_geometry.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "sony2fuji/common.h"
+#include "sony2fuji/processing_version.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -328,14 +329,27 @@ bool projectMaskPointSourceToOutput(
     MaskPoint& outOutputNorm
 );
 
-void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false);
+struct BasicToneV3Field;
+
+inline bool localMasksNeedBasicV5Field(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!usesBasicV5Controls(version) || !options.active()) return false;
+    for (const auto& layer : options.layers) {
+        if (layer.active() && (layer.adjustments.highlights != 0.0f || layer.adjustments.shadows != 0.0f)) return true;
+    }
+    return false;
+}
+
+void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false,
+                     const BasicToneV3Field* basicField = nullptr, bool displayInput = false);
 void applyLocalMasks(
     ImageData& image,
     const LocalMaskStackOptions& options,
     const SubRectMap& roiMap,
     const LocalMaskPreparedAnchors* precomputedAnchors,
     bool unbounded = false,
-    bool basicV5 = false
+    bool basicV5 = false,
+    const BasicToneV3Field* basicField = nullptr,
+    bool displayInput = false
 );
 
 bool evaluateLocalMaskOverlayWeights(

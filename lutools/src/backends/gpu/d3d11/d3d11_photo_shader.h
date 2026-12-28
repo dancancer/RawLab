@@ -2419,13 +2419,13 @@ StructuredBuffer<float3> lmSrc : register(t0);
 StructuredBuffer<uint> lmDesc : register(t1);
 StructuredBuffer<float3> lmAux : register(t2);
 StructuredBuffer<float> lmPrefix : register(t3);
+StructuredBuffer<float2> lmBasicField : register(t4);
 RWStructuredBuffer<float3> lmDst : register(u0);
 RWStructuredBuffer<uint> lmDescRW : register(u1);
 RWStructuredBuffer<float> lmPrefixRW : register(u2);
 
 float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
     return buf[cy * w + cx];
 }
 
@@ -2444,7 +2444,9 @@ float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uin
 #define LM_SRC_LOAD(ix, iy) lmLoadBufferPixel(lmSrc, (ix), (iy), lmWidth, lmHeight)
 #define LM_AUX_LOAD(ix, iy) lmLoadBufferPixel(lmAux, (ix), (iy), lmWidth, lmHeight)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
+#define LM_BASIC_FIELD_SI(idx) lmBasicField[(idx)]
 )hlsl") + photoLocalMasksShaderBody() + R"hlsl(
+#undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2467,12 +2469,10 @@ void localMasksExecute(uint3 id : SV_DispatchThreadID) {
     if (gid >= count) return;
     int x = int(gid % lmWidth), y = int(gid / lmWidth);
     float3 outCol = float3(0.0, 0.0, 0.0);
-    if (lmPassMode == 0u) outCol = lmNonSpatialLayerPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
-    else if (lmPassMode == 1u) outCol = lmPrepSrgbPixel(x, y, lmLayerIndex);
-    else if (lmPassMode == 2u) outCol = lmBlurHPixel(x, y, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
+    if (lmPassMode == 2u) outCol = lmBlurHPixel(x, y, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
     else if (lmPassMode == 3u) outCol = lmBlurVApplyPixel(x, y, lmLayerIndex, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
     else if (lmPassMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmLayerIndex);
-    else outCol = lmSpatialBlendPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
+    else outCol = lmCombinedLayerPixel(x, y, lmWidth, lmHeight, lmLayerIndex, lmPassMode);
     lmDst[gid] = outCol;
 }
 [numthreads(128, 1, 1)]

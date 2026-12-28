@@ -353,7 +353,8 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
 void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     const RenderParams& params, const RGB* srcPixels, int srcW, int srcH,
     const ColorConverter::Matrix3x3& mat, const RGB& exposureWb,
-    bool applyCalibBeforeField, Parameters& targetParams) {
+    bool applyCalibBeforeField, Parameters& targetParams,
+    BasicToneGuideQuantiles* outQuantiles) {
     const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : srcW;
     const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : srcH;
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
@@ -374,6 +375,9 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     }
     targetParams.basicV3[2] = static_cast<uint32_t>(field.width);
     targetParams.basicV3[3] = static_cast<uint32_t>(field.height);
+    if (outQuantiles && field.guideQuantiles.valid) {
+        *outQuantiles = field.guideQuantiles;
+    }
     if (field.guideQuantiles.valid && usesBasicV5Controls(params.processingVersion)) {
         const auto btV5 = resolveGpuBasicToneV5GainParams(params, field.guideQuantiles);
         targetParams.contrastV5[3] = 0.0f;

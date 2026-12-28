@@ -65,7 +65,7 @@ void D3D11PhotoRenderer::Impl::ensureStagingBytes(size_t bytes) {
 }
 
 void D3D11PhotoRenderer::Impl::setBasicToneField(const RenderParams& params) {
-    if (params.basicV3 && params.basicTone.active() && params.basicToneField && !params.basicToneField->empty()) {
+    if (renderParamsNeedBasicToneField(params) && params.basicToneField && !params.basicToneField->empty()) {
         const auto existing = cachedBasicField.lock();
         if (existing == params.basicToneField && basicField.bytes >= params.basicToneField->slope.size() * sizeof(float) * 2u) {
             return;

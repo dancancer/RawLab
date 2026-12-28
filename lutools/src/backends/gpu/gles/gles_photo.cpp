@@ -269,7 +269,7 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
 void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup) {
     const auto& params = setup.params;
     const bool cpuFallbackBasicField = !setup.fullResident && !setup.hasPreLook &&
-        params.computeBasicToneFieldOnGpu && params.basicV3 && params.basicTone.active();
+        params.computeBasicToneFieldOnGpu && renderParamsNeedBasicToneField(params);
     if (cpuFallbackBasicField) {
         const RGB expWB(
             params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
@@ -376,27 +376,27 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     glUniform4fv(context.uniform("hslSaturation[0]"), 2, params.hsl.saturation.data());
     glUniform4fv(context.uniform("hslLightness[0]"), 2, params.hsl.lightness.data());
 
-    if (setup.useGpuBasicField && !setup.hasPreLook) {
+    if (setup.useGpuBasicField && !glesDeferGpuBasicField(setup)) {
         context.computeBasicToneFieldGpu(params, 1, setup.upw, setup.uph, setup.toSrgb, setup.sourceFingerprint,
                                          setup.gpuFieldW, setup.gpuFieldH);
         glUseProgram(context.program);
         context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
-        setup.bt = true;
+        setup.bt = params.basicV3 && params.basicTone.active();
     } else {
-        setup.bt = setup.effectiveParams.basicV3 && setup.effectiveParams.basicTone.active() &&
-            setup.effectiveParams.basicToneField && !setup.effectiveParams.basicToneField->empty();
-        setup.gpuFieldW = setup.bt ? static_cast<uint32_t>(setup.effectiveParams.basicToneField->width) : 1u;
-        setup.gpuFieldH = setup.bt ? static_cast<uint32_t>(setup.effectiveParams.basicToneField->height) : 1u;
+        const auto& bf = setup.effectiveParams.basicToneField;
+        const bool hasCpuField = bf && !bf->empty();
+        const bool needField = renderParamsNeedBasicToneField(setup.effectiveParams) && hasCpuField;
+        setup.bt = setup.effectiveParams.basicV3 && setup.effectiveParams.basicTone.active() && hasCpuField;
+        setup.gpuFieldW = needField ? static_cast<uint32_t>(bf->width) : 1u;
+        setup.gpuFieldH = needField ? static_cast<uint32_t>(bf->height) : 1u;
         context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
     }
     glUniform1i(context.uniform("basicV3"), params.basicV3 ? 1 : 0);
     const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
-    const auto cv5 = isBasicV5
-        ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
-        : BasicContrastV5Params{};
-    const auto btQ = resolveGpuBasicToneGuideQuantilesForParams(setup.effectiveParams, setup.input, setup.toSrgb,
+    const auto cv5 = isBasicV5 ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f) : BasicContrastV5Params{};
+    setup.resolvedBasicQuantiles = resolveGpuBasicToneGuideQuantilesForParams(setup.effectiveParams, setup.input, setup.toSrgb,
         setup.revision, &context.basicQuantilesKey, &context.basicQuantiles);
-    const auto btV5 = resolveGpuBasicToneV5GainParams(params, btQ);
+    const auto btV5 = resolveGpuBasicToneV5GainParams(params, setup.resolvedBasicQuantiles);
     glUniform3f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale);
     glUniform3f(context.uniform("basicToneV5S"), btV5.sLo, btV5.sSpan, btV5.sCoeff);
     glUniform4f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff, btV5.displayMix);
@@ -728,7 +728,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             return false;
         }
         setup.useGpuBasicField = setup.fullResident && params.computeBasicToneFieldOnGpu &&
-            params.basicV3 && params.basicTone.active();
+            renderParamsNeedBasicToneField(params);
         setup.sourceFingerprint = computeSourceFingerprint(
             setup.revision, setup.input, setup.input.pixelCount,
             setup.useGpuBasicField, setup.dehazeActive, setup.clarityActive);

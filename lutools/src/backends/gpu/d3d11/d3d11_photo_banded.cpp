@@ -208,7 +208,16 @@ bool D3D11PhotoRenderer::Impl::runPartialResidentPreLook(
         cur = &defDst;
     }
     if (params.localMasks.active()) {
-        runLocalMasksResident(cur, nextSlot, pw, ph, params);
+        LocalMaskBasicV5GpuContext lmBasicCtx{};
+        const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
+        if (localMasksNeedBasicV5Field(params.processingVersion, params.localMasks)) {
+            lmBasicCtx.fieldWidth = pId.basicV3[2];
+            lmBasicCtx.fieldHeight = pId.basicV3[3];
+            lmBasicCtx.quantiles = setup.resolvedBasicQuantiles;
+            lmBasicCtx.displayInput = params.displayInput;
+            if (lmBasicCtx.hasField()) lmBasicCtxPtr = &lmBasicCtx;
+        }
+        runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr);
     }
     readBanded(*cur, preLookLinear);
     return true;
@@ -311,7 +320,8 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
 }
 
 void D3D11PhotoRenderer::Impl::runBandedPreLookCalibAndTone(
-    ImageData& native, const RenderParams& params, const PhotoPreparedSetup& setup, Parameters& pId) {
+    ImageData& native, const RenderParams& params, const PhotoPreparedSetup& setup, Parameters& pId,
+    BasicToneGuideQuantiles* outQuantiles) {
     const uint32_t bpw = setup.pw, bph = setup.ph;
     pId = setup.p;
     for (int r = 0; r < 3; ++r) {
@@ -338,7 +348,7 @@ void D3D11PhotoRenderer::Impl::runBandedPreLookCalibAndTone(
         }
         if (setup.buildBasicFieldOnGpu) {
             buildAndUploadBasicField(params, native.pixels.data(), static_cast<int>(bpw), static_cast<int>(bph),
-                idMat, RGB{1.0f, 1.0f, 1.0f}, false, pId);
+                idMat, RGB{1.0f, 1.0f, 1.0f}, false, pId, outQuantiles);
         }
         context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &csNoCalib, 0, 0);
         if (pId.basicV3[1] != 0u) {
@@ -349,7 +359,7 @@ void D3D11PhotoRenderer::Impl::runBandedPreLookCalibAndTone(
     } else {
         if (setup.buildBasicFieldOnGpu) {
             buildAndUploadBasicField(params, native.pixels.data(), static_cast<int>(bpw), static_cast<int>(bph),
-                idMat, RGB{1.0f, 1.0f, 1.0f}, false, pId);
+                idMat, RGB{1.0f, 1.0f, 1.0f}, false, pId, outQuantiles);
         }
         context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);
         if (hasCalib || pId.basicV3[1] != 0u) {
@@ -383,7 +393,8 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
     }
 
     Parameters pId{};
-    runBandedPreLookCalibAndTone(native, params, setup, pId);
+    BasicToneGuideQuantiles bandedQuantiles = setup.resolvedBasicQuantiles;
+    runBandedPreLookCalibAndTone(native, params, setup, pId, &bandedQuantiles);
 
     if (setup.analogActive && params.analog.diffusionEnabled) {
         const size_t pixelCount = static_cast<size_t>(bpw) * static_cast<size_t>(bph);
@@ -410,7 +421,16 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
         native = std::move(defringed);
     }
     if (params.localMasks.active()) {
-        runLocalMasksBanded(native, bpw, bph, params);
+        LocalMaskBasicV5GpuContext lmBasicCtx{};
+        const LocalMaskBasicV5GpuContext* lmBasicCtxPtr = nullptr;
+        if (localMasksNeedBasicV5Field(params.processingVersion, params.localMasks)) {
+            lmBasicCtx.fieldWidth = pId.basicV3[2];
+            lmBasicCtx.fieldHeight = pId.basicV3[3];
+            lmBasicCtx.quantiles = bandedQuantiles;
+            lmBasicCtx.displayInput = params.displayInput;
+            if (lmBasicCtx.hasField()) lmBasicCtxPtr = &lmBasicCtx;
+        }
+        runLocalMasksBanded(native, bpw, bph, params, lmBasicCtxPtr);
     }
 
     if (setup.analogActive && params.analog.filmEnabled) {
