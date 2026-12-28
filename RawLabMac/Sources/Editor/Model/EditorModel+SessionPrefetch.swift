@@ -87,6 +87,10 @@ struct MacWarmPhotoSession {
             normalized.tint = savedTint
         } else {
             normalized.resolveWhiteBalance(nil)
+            if !normalized.isHDREditing && normalized.whiteBalanceMode == .asShot {
+                if normalized.masterRecipe != nil { normalized.temperature = 6500 }
+                else { normalized.resetWhiteBalance() }
+            }
         }
         normalized.resolveRawNoiseReductionSupport(true)
         return normalized
