@@ -23,6 +23,7 @@ ERROR_CODES = {
     "invalid_argument", "invalid_recipe", "io_error", "processing_error",
     "unsupported", "out_of_memory", "output_io_error",
     "cancelled", "ai_not_ready", "license_required",
+    "ai_unavailable", "ai_failed",
     "user_revoked", "permission_denied", "window_not_found", "ambiguous_window",
     "jump_confirmation_required", "user_declined_jump", "busy",
     "invalid_params", "method_not_found",
@@ -65,8 +66,8 @@ class AgentCommands(unittest.TestCase):
             self.assertIn("Processing failed", process.stderr)
             self.assertNotIn('"protocol_version"', process.stdout)
 
-    def run_cli(self, *arguments, cwd=None):
-        return subprocess.run([str(CLI), *map(str, arguments)], cwd=cwd,
+    def run_cli(self, *arguments, cwd=None, env=None):
+        return subprocess.run([str(CLI), *map(str, arguments)], cwd=cwd, env=env,
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
 
     def test_raw_failure_without_lut_does_not_blame_the_look(self):
@@ -191,6 +192,14 @@ class AgentCommands(unittest.TestCase):
                 self.assertIs(type(x3f["normal_available"]), bool)
                 self.assertEqual(x3f["recipe_min_version"], 7)
                 self.assertEqual(x3f["modes"], ["legacy", "normal-v1"])
+                ai_caps = result["result"]["ai_denoise"]
+                self.assertEqual(set(ai_caps), {"available", "hardware_available", "modes", "strength_range"})
+                self.assertIs(type(ai_caps["available"]), bool)
+                self.assertIs(type(ai_caps["hardware_available"]), bool)
+                if not ai_caps["available"]:
+                    self.assertFalse(ai_caps["hardware_available"])
+                self.assertEqual(ai_caps["modes"], ["fast", "quality"])
+                self.assertEqual(ai_caps["strength_range"], [0.0, 1.0])
                 self.assertEqual(result["result"]["raw_detail"], {
                     "recipe_min_version": 23, "processing_version": 4, "modes": ["on", "off"], "default": "on"})
                 self.assertEqual(result["result"]["capture_sharpening"], {
@@ -2253,6 +2262,346 @@ class AgentCommands(unittest.TestCase):
             stop_evt.set()
             th.join(timeout=2)
             srv.close()
+
+    def _clean_ai_env(self, model_dir=None):
+        env = dict(os.environ)
+        env.pop("RAWLAB_AI_MODEL_DIR", None)
+        if model_dir is not None:
+            env["RAWLAB_AI_MODEL_DIR"] = str(model_dir)
+        return env
+
+    def _write_v4_bayer_recipe(self, name, output_path, *, raw_detail="on", exposure_ev=0.0):
+        bayer = pathlib.Path(__file__).parent / "fixtures/bayer-demosaic.dng"
+        recipe_path = self.root / name
+        doc = {
+            "schema_version": 27,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "raw_detail": raw_detail,
+            "input": {"path": str(bayer), "type": "raw"},
+            "edits": {"exposure": {"mode": "scene", "ev": exposure_ev}},
+            "output": {"path": str(output_path), "format": "png"},
+        }
+        recipe_path.write_text(json.dumps(doc), encoding="utf-8")
+        return recipe_path
+
+    def test_ai_denoise_argument_validation_and_standalone_flags(self):
+        out_png = self.root / "ai-val-out.png"
+        recipe = self._write_v4_bayer_recipe("ai-val.json", out_png)
+        dummy_dir = self.root / "dummy-dir"
+        dummy_dir.mkdir()
+        env = self._clean_ai_env()
+
+        for extra in (
+            ("--ai-denoise", "bogus"),
+            ("--ai-denoise", "FAST"),
+            ("--ai-denoise", "fast", "--ai-strength", "-0.1"),
+            ("--ai-denoise", "fast", "--ai-strength", "1.1"),
+            ("--ai-denoise", "fast", "--ai-strength", "nan"),
+            ("--ai-denoise", "fast", "--ai-strength", "inf"),
+            ("--ai-denoise", "fast", "--ai-strength", "abc"),
+            ("--ai-denoise", "fast", "--ai-denoise", "quality"),
+            ("--ai-denoise", "fast", "--ai-strength", "0.5", "--ai-strength", "0.6"),
+            ("--ai-strength", "0.5"),
+            ("--ai-model-dir", str(dummy_dir)),
+            ("--ai-cache-dir", str(dummy_dir)),
+            ("--ai-strength", "1.0", "--ai-model-dir", str(dummy_dir)),
+        ):
+            with self.subTest(extra=extra):
+                proc = self.run_cli("--recipe", recipe, *extra, "--json", env=env)
+                self.envelope(proc, "export", error="invalid_argument")
+                self.assertFalse(out_png.exists())
+
+        for bad_cmd in (
+            ("--capabilities", "--ai-denoise", "fast", "--json"),
+            ("--recipe", recipe, "--print-recipe", "--ai-denoise", "fast", "--json"),
+            ("--recipe", recipe, "--print-transfer", "--ai-denoise", "fast", "--json"),
+            ("--info", pathlib.Path(__file__).parent / "fixtures/bayer-demosaic.dng", "--ai-denoise", "fast", "--json"),
+        ):
+            with self.subTest(bad_cmd=bad_cmd):
+                proc = self.run_cli(*bad_cmd, env=env)
+                self.envelope(proc, error="invalid_argument")
+
+    def test_ai_denoise_hdr_raster_missing_and_empty_model_dir(self):
+        env = self._clean_ai_env()
+        caps = self.envelope(self.run_cli("--capabilities", "--json", env=env), "capabilities")["result"]
+        ai_ready = caps["ai_denoise"]["available"] and caps["ai_denoise"]["hardware_available"]
+
+        bayer = pathlib.Path(__file__).parent / "fixtures/bayer-demosaic.dng"
+        empty_model = self.root / "empty-model-dir"
+        empty_model.mkdir()
+        cache_dir = self.root / "ai-cache"
+
+        # Missing model dir (flag omitted and RAWLAB_AI_MODEL_DIR unset) -> ai_unavailable on all builds.
+        out_missing = self.root / "missing-model.png"
+        raw_recipe = self._write_v4_bayer_recipe("ai-missing.json", out_missing)
+        env_missing = self.envelope(
+            self.run_cli("--recipe", raw_recipe, "--ai-denoise", "fast", "--json", env=env),
+            "export",
+            error="ai_unavailable",
+        )
+        self.assertFalse(out_missing.exists())
+        self.assertTrue(env_missing["error"]["message"])
+
+        # Empty model dir -> ai_failed when AI+hardware available, ai_unavailable otherwise.
+        expected_empty_code = "ai_failed" if ai_ready else "ai_unavailable"
+        for label, extra_args, run_env in (
+            ("flag", ("--ai-model-dir", str(empty_model)), env),
+            ("env", (), self._clean_ai_env(empty_model)),
+        ):
+            with self.subTest(empty_model_via=label):
+                out_empty = self.root / f"empty-model-{label}.png"
+                r = self._write_v4_bayer_recipe(f"ai-empty-{label}.json", out_empty)
+                err_env = self.envelope(
+                    self.run_cli(
+                        "--recipe", r, "--ai-denoise", "fast",
+                        "--ai-cache-dir", str(cache_dir), *extra_args, "--json",
+                        env=run_env,
+                    ),
+                    "export",
+                    error=expected_empty_code,
+                )
+                self.assertFalse(out_empty.exists())
+                self.assertTrue(err_env["error"]["message"])
+
+        # HDR recipe -> invalid_argument.
+        if caps.get("hdr") is not None:
+            hdr_out = self.root / "hdr-ai.jpg"
+            hdr_recipe = self.root / "hdr-ai.json"
+            hdr_recipe.write_text(json.dumps({
+                "schema_version": 14,
+                "processing": {"family": "rawlab_hdr", "version": 7, "quality": "standard"},
+                "input": {"path": str(bayer), "type": "raw"},
+                "edits": {"exposure": {"ev": 0.0}, "white_balance": {"mode": "relative"}},
+                "output": {"path": str(hdr_out), "format": "jpeg", "base_color": "srgb"},
+            }), encoding="utf-8")
+            self.envelope(
+                self.run_cli("--recipe", hdr_recipe, "--ai-denoise", "fast", "--json", env=env),
+                "export",
+                error="invalid_argument",
+            )
+            self.assertFalse(hdr_out.exists())
+
+        # Raster input -> invalid_argument (no fallback).
+        if "raster" in caps["input_types"]:
+            raster_src = pathlib.Path(__file__).parent / "fixtures/golden-raster.png"
+            raster_out = self.root / "raster-ai.png"
+            raster_recipe = self.root / "raster-ai.json"
+            raster_recipe.write_text(json.dumps({
+                "schema_version": 4,
+                "input": {"path": str(raster_src), "type": "raster"},
+                "edits": {"exposure": {"mode": "sensor"}, "white_balance": {"mode": "none"}},
+                "output": {"path": str(raster_out), "format": "png"},
+            }), encoding="utf-8")
+            self.envelope(
+                self.run_cli(
+                    "--recipe", raster_recipe, "--ai-denoise", "fast",
+                    "--ai-model-dir", str(empty_model), "--json",
+                    env=env,
+                ),
+                "export",
+                error="invalid_argument",
+            )
+            self.assertFalse(raster_out.exists())
+
+    def test_ai_denoise_omitted_byte_identical_and_capture_sharpening(self):
+        env = self._clean_ai_env()
+        caps = self.envelope(self.run_cli("--capabilities", "--json", env=env), "capabilities")["result"]
+        out_a = self.root / "baseline-a.png"
+        out_b = self.root / "baseline-b.png"
+        out_off = self.root / "cs-off.png"
+        recipe_a = self._write_v4_bayer_recipe("base-a.json", out_a, raw_detail="on")
+        recipe_b = self._write_v4_bayer_recipe("base-b.json", out_b, raw_detail="on")
+        recipe_off = self._write_v4_bayer_recipe("base-off.json", out_off, raw_detail="off")
+
+        res_a = self.envelope(self.run_cli("--recipe", recipe_a, "--json", env=env), "export")["result"]
+        res_b = self.envelope(self.run_cli("--recipe", recipe_b, "--json", env=env), "export")["result"]
+        self.assertEqual(out_a.read_bytes(), out_b.read_bytes())
+        self.assertNotIn("ai_denoise", res_a)
+        self.assertEqual(res_a["capture_sharpening"], {"active": True})
+
+        res_off = self.envelope(self.run_cli("--recipe", recipe_off, "--json", env=env), "export")["result"]
+        self.assertNotIn("ai_denoise", res_off)
+        self.assertEqual(res_off["capture_sharpening"], {"active": False})
+
+        res_analyze = self.envelope(
+            self.run_cli("--recipe", recipe_a, "--analyze", "--json", env=env), "analyze"
+        )["result"]
+        self.assertNotIn("ai_denoise", res_analyze)
+        self.assertEqual(res_analyze["capture_sharpening"], {"active": True})
+
+        if "raster" in caps["input_types"]:
+            raster_src = pathlib.Path(__file__).parent / "fixtures/golden-raster.png"
+            raster_out = self.root / "raster-plain.png"
+            raster_recipe = self.root / "raster-plain.json"
+            raster_recipe.write_text(json.dumps({
+                "schema_version": 4,
+                "input": {"path": str(raster_src), "type": "raster"},
+                "edits": {"exposure": {"mode": "sensor"}, "white_balance": {"mode": "none"}},
+                "output": {"path": str(raster_out), "format": "png"},
+            }), encoding="utf-8")
+            res_raster = self.envelope(
+                self.run_cli("--recipe", raster_recipe, "--json", env=env), "export"
+            )["result"]
+            self.assertNotIn("ai_denoise", res_raster)
+            self.assertNotIn("capture_sharpening", res_raster)
+
+    def test_ai_denoise_worker_isolation_and_optional_real_inference(self):
+        env = self._clean_ai_env()
+        caps = self.envelope(self.run_cli("--capabilities", "--json", env=env), "capabilities")["result"]
+        ai_ready = caps["ai_denoise"]["available"] and caps["ai_denoise"]["hardware_available"]
+        model_dir_str = os.environ.get("RAWLAB_TEST_AI_MODEL_DIR", "")
+        has_real_model = ai_ready and bool(model_dir_str) and pathlib.Path(model_dir_str).is_dir()
+
+        out_plain_1 = self.root / "worker-plain-1.png"
+        out_plain_2 = self.root / "worker-plain-2.png"
+        recipe_plain_1 = self._write_v4_bayer_recipe("wp1.json", out_plain_1)
+        recipe_plain_2 = self._write_v4_bayer_recipe("wp2.json", out_plain_2)
+        cache_dir = self.root / "worker-ai-cache"
+
+        proc = subprocess.Popen(
+            [str(CLI), "--worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        try:
+            def send(args):
+                proc.stdin.write(json.dumps({"protocol_version": 1, "args": [str(a) for a in args]}) + "\n")
+                proc.stdin.flush()
+                line_out = proc.stdout.readline()
+                self.assertTrue(line_out, "worker exited unexpectedly")
+                return json.loads(line_out)
+
+            r1 = send(["--recipe", recipe_plain_1, "--json"])
+            self.assertTrue(r1["ok"], r1)
+            self.assertNotIn("ai_denoise", r1["result"])
+            self.assertEqual(r1["result"]["capture_sharpening"], {"active": True})
+            plain_bytes = out_plain_1.read_bytes()
+
+            if has_real_model:
+                out_ai_1 = self.root / "worker-ai-1.png"
+                out_ai_2 = self.root / "worker-ai-2.png"
+                recipe_ai_1 = self._write_v4_bayer_recipe("wai1.json", out_ai_1, exposure_ev=0.0)
+                recipe_ai_2 = self._write_v4_bayer_recipe("wai2.json", out_ai_2, exposure_ev=0.5)
+
+                rai1 = send([
+                    "--recipe", recipe_ai_1, "--ai-denoise", "fast", "--ai-strength", "0.75",
+                    "--ai-model-dir", model_dir_str, "--ai-cache-dir", cache_dir, "--json",
+                ])
+                self.assertTrue(rai1["ok"], rai1)
+                self.assertEqual(rai1["result"]["ai_denoise"]["mode"], "fast")
+                self.assertAlmostEqual(rai1["result"]["ai_denoise"]["strength"], 0.75, places=5)
+                self.assertTrue(rai1["result"]["ai_denoise"]["backend"])
+                self.assertEqual(rai1["result"]["capture_sharpening"], {"active": False})
+                self.assertNotEqual(out_ai_1.read_bytes(), plain_bytes)
+
+                # Turn AI off in the same worker -> must match plain baseline byte-for-byte.
+                r2 = send(["--recipe", recipe_plain_2, "--json"])
+                self.assertTrue(r2["ok"], r2)
+                self.assertNotIn("ai_denoise", r2["result"])
+                self.assertEqual(r2["result"]["capture_sharpening"], {"active": True})
+                self.assertEqual(out_plain_2.read_bytes(), plain_bytes)
+
+                # Turn AI back on with changed exposure -> reuses disk cache.
+                rai2 = send([
+                    "--recipe", recipe_ai_2, "--ai-denoise", "fast",
+                    "--ai-model-dir", model_dir_str, "--ai-cache-dir", cache_dir, "--json",
+                ])
+                self.assertTrue(rai2["ok"], rai2)
+                self.assertEqual(rai2["result"]["ai_denoise"]["mode"], "fast")
+                self.assertEqual(rai2["result"]["ai_denoise"]["strength"], 1.0)
+                self.assertEqual(rai2["result"]["capture_sharpening"], {"active": False})
+            else:
+                # Even without a real model, a failed AI request must not poison the next plain render.
+                rfail = send(["--recipe", recipe_plain_2, "--ai-denoise", "fast", "--json"])
+                self.assertFalse(rfail["ok"])
+                self.assertEqual(rfail["error"]["code"], "ai_unavailable")
+                r2 = send(["--recipe", recipe_plain_2, "--json"])
+                self.assertTrue(r2["ok"], r2)
+                self.assertNotIn("ai_denoise", r2["result"])
+                self.assertEqual(r2["result"]["capture_sharpening"], {"active": True})
+                self.assertEqual(out_plain_2.read_bytes(), plain_bytes)
+
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=15), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None and not stream.closed:
+                    stream.close()
+
+        if has_real_model:
+            # Verify one-shot stderr progress, cache hit on changed exposure, --preview, and --analyze with quality mode.
+            one_cache = self.root / "oneshot-ai-cache"
+            out_q1 = self.root / "quality-1.png"
+            out_q2 = self.root / "quality-2.png"
+            out_prev = self.root / "quality-prev.png"
+            r_q1 = self._write_v4_bayer_recipe("q1.json", out_q1, exposure_ev=0.0)
+            r_q2 = self._write_v4_bayer_recipe("q2.json", out_q2, exposure_ev=0.5)
+
+            p1 = self.run_cli(
+                "--recipe", r_q1, "--ai-denoise", "quality", "--ai-strength", "0.6",
+                "--ai-model-dir", model_dir_str, "--ai-cache-dir", one_cache, "--json",
+                env=env,
+            )
+            res_q1 = self.envelope(p1, "export")["result"]
+            self.assertEqual(res_q1["ai_denoise"]["mode"], "quality")
+            self.assertEqual(res_q1["ai_denoise"]["strength"], 0.6)
+            self.assertTrue(res_q1["ai_denoise"]["backend"])
+            self.assertEqual(res_q1["capture_sharpening"], {"active": False})
+            self.assertIn("[ai-denoise]", p1.stderr)
+            cache_before = {
+                p.name: (p.stat().st_ino, p.stat().st_size)
+                for p in one_cache.iterdir() if p.is_file()
+            }
+            self.assertTrue(cache_before, "AI cache directory should contain cached files")
+
+            # Re-render same photo with different exposure -> must hit disk cache (no re-inference or cache rewrite).
+            p2 = self.run_cli(
+                "--recipe", r_q2, "--ai-denoise", "quality", "--ai-strength", "0.6",
+                "--ai-model-dir", model_dir_str, "--ai-cache-dir", one_cache, "--json",
+                env=env,
+            )
+            res_q2 = self.envelope(p2, "export")["result"]
+            self.assertEqual(res_q2["ai_denoise"]["mode"], "quality")
+            self.assertEqual(res_q2["capture_sharpening"], {"active": False})
+            self.assertIn("[ai-denoise] loading", p2.stderr)
+            self.assertNotIn("raw_denoise 0/", p2.stderr)
+            self.assertNotIn("rgb_denoise 0/", p2.stderr)
+            self.assertNotIn("saving 0/", p2.stderr)
+            cache_after = {
+                p.name: (p.stat().st_ino, p.stat().st_size)
+                for p in one_cache.iterdir() if p.is_file()
+            }
+            self.assertEqual(cache_after, cache_before)
+
+            # --preview with --ai-denoise (hits cache)
+            p_prev = self.run_cli(
+                "--recipe", r_q1, "--preview", out_prev, "--long-edge", "64",
+                "--ai-denoise", "quality", "--ai-model-dir", model_dir_str,
+                "--ai-cache-dir", one_cache, "--json",
+                env=env,
+            )
+            res_prev = self.envelope(p_prev, "preview")["result"]
+            self.assertEqual(res_prev["ai_denoise"]["mode"], "quality")
+            self.assertEqual(res_prev["ai_denoise"]["strength"], 1.0)
+            self.assertEqual(res_prev["capture_sharpening"], {"active": False})
+            self.assertTrue(out_prev.is_file())
+
+            # --analyze with --ai-denoise (hits cache)
+            p_an = self.run_cli(
+                "--recipe", r_q1, "--analyze", "--ai-denoise", "quality",
+                "--ai-model-dir", model_dir_str, "--ai-cache-dir", one_cache, "--json",
+                env=env,
+            )
+            res_an = self.envelope(p_an, "analyze")["result"]
+            self.assertEqual(res_an["ai_denoise"]["mode"], "quality")
+            self.assertEqual(res_an["capture_sharpening"], {"active": False})
 
 
 if __name__ == "__main__":
