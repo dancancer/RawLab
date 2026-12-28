@@ -552,7 +552,7 @@ inline RGB applyToneAndColorPostDehazeCpu(
     const LocalMaskAdjustments& adj,
     const ToneCurveGpuParameters* tcGpu,
     bool basicV5 = false,
-    const BasicContrastV5Params& cv5 = {}
+    const BasicContrastV5Lut* cv5Lut = nullptr
 ) noexcept {
     if (adj.highlights != 0.0f || adj.shadows != 0.0f) {
         s = detail::hsApplyHighlightsShadows(s, adj.highlights, adj.shadows);
@@ -560,8 +560,8 @@ inline RGB applyToneAndColorPostDehazeCpu(
     }
     s = applyBlackWhite(s, adj.blackPoint, adj.whitePoint);
     if (adj.contrast != 0.0f) {
-        if (basicV5) {
-            s = RGB(basicContrastV5WithParams(s.r, cv5), basicContrastV5WithParams(s.g, cv5), basicContrastV5WithParams(s.b, cv5));
+        if (basicV5 && cv5Lut != nullptr) {
+            s = cv5Lut->applyColor(s);
         } else {
             const float cf = 1.0f + adj.contrast * 0.6f;
             s = clamp01Rgb(RGB((s.r - 0.5f) * cf + 0.5f, (s.g - 0.5f) * cf + 0.5f, (s.b - 0.5f) * cf + 0.5f));
@@ -1241,7 +1241,8 @@ void applyLocalMasks(
         float wbR = 1.0f, wbG = 1.0f, wbB = 1.0f;
         computeLocalMaskWbGains(adj.temperature, adj.tint, wbR, wbG, wbB);
         const float expMul = std::exp2(adj.exposureEv);
-        const BasicContrastV5Params cv5 = basicV5 ? basicContrastV5Params(adj.contrast) : BasicContrastV5Params{};
+        const BasicContrastV5Lut cv5Lut(basicV5 ? adj.contrast : 0.0f);
+        const BasicContrastV5Lut* cv5Ptr = basicV5 ? &cv5Lut : nullptr;
         const float hrScale = std::max(
             0.0f,
             (1.0f + 0.5f * adj.highlights + 0.35f * adj.whitePoint) * (1.0f + 0.25f * adj.contrast));
@@ -1286,7 +1287,7 @@ void applyLocalMasks(
                     const RGB nr = unbounded
                         ? RGB(std::min(extS.r, 0.0f), std::min(extS.g, 0.0f), std::min(extS.b, 0.0f))
                         : RGB(0.0f, 0.0f, 0.0f);
-                    const RGB sAdj = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5);
+                    const RGB sAdj = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr);
                     const RGB outExt(sAdj.r + hr.r * hrScale + nr.r,
                                      sAdj.g + hr.g * hrScale + nr.g,
                                      sAdj.b + hr.b * hrScale + nr.b);
@@ -1308,7 +1309,7 @@ void applyLocalMasks(
                 const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
                 RGB s = clamp01Rgb(extLinearToSrgb(expLin));
                 if (adj.dehaze == 0.0f) {
-                    s = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5);
+                    s = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr);
                 }
                 dstRow[x] = s;
             }
@@ -1354,7 +1355,7 @@ void applyLocalMasks(
                             s.g * ik + 0.95f * k,
                             s.b * ik + 0.95f * k));
                     }
-                    dstRow[x] = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5);
+                    dstRow[x] = applyToneAndColorPostDehazeCpu(s, adj, tcPtr, basicV5, cv5Ptr);
                 }
             });
             sWork.swap(sWorkNext);

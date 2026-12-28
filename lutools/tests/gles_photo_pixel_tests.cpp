@@ -3156,9 +3156,7 @@ void testBasicV5ContrastGlesParity() {
             px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
                   sony2fuji::GammaConverter::applySRGBGamma(px.g),
                   sony2fuji::GammaConverter::applySRGBGamma(px.b)};
-            px.r = sony2fuji::basicContrastV5(px.r, contrast - 1.0f);
-            px.g = sony2fuji::basicContrastV5(px.g, contrast - 1.0f);
-            px.b = sony2fuji::basicContrastV5(px.b, contrast - 1.0f);
+            px = sony2fuji::basicContrastV5Color(px, contrast - 1.0f);
         }
         const double diffV5 = maxPixelDiff(outV5, cpuV5);
         const double diffV4V5 = maxPixelDiff(outV4, outV5);

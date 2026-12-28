@@ -79,7 +79,7 @@ inline const GamutMatrices& gamutMatricesFor(TargetGamut gamut) noexcept {
     }
 }
 
-namespace detail {
+namespace gamut_detail {
 
 inline float gamutCbrtNonNeg(float x) noexcept {
     return x > 0.0f ? std::cbrtf(x) : 0.0f;
@@ -217,17 +217,17 @@ inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRG
         return scale * tr;
     };
 
-    const float lc = detail::gamutCbrtNonNeg(regLms(l));
-    const float mc = detail::gamutCbrtNonNeg(regLms(m));
-    const float sc = detail::gamutCbrtNonNeg(regLms(s));
+    const float lc = gamut_detail::gamutCbrtNonNeg(regLms(l));
+    const float mc = gamut_detail::gamutCbrtNonNeg(regLms(m));
+    const float sc = gamut_detail::gamutCbrtNonNeg(regLms(s));
 
     const float Lreg = 0.2104542553f * lc + 0.7936177850f * mc - 0.0040720468f * sc;
     const float a =    1.9779984951f * lc - 2.4285922050f * mc + 0.4505937099f * sc;
     const float b =    0.0259040371f * lc + 0.7827717662f * mc - 0.8086757660f * sc;
 
-    const float lpc = detail::gamutCbrtNonNeg(lp);
-    const float mpc = detail::gamutCbrtNonNeg(mp);
-    const float spc = detail::gamutCbrtNonNeg(sp);
+    const float lpc = gamut_detail::gamutCbrtNonNeg(lp);
+    const float mpc = gamut_detail::gamutCbrtNonNeg(mp);
+    const float spc = gamut_detail::gamutCbrtNonNeg(sp);
     const float Lpos = 0.2104542553f * lpc + 0.7936177850f * mpc - 0.0040720468f * spc;
 
     constexpr float kUMin = 0.93f;
@@ -241,13 +241,13 @@ inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRG
     const float C = std::sqrt(a * a + b * b);
     if (!(C > 1e-7f * std::max(Leff, 1e-12f))) {
         if (mn >= 0.0f) return p;
-        const RGB neutral = detail::gamutOklabToLinear(Leff, 0.0f, 0.0f, m1Inv);
+        const RGB neutral = gamut_detail::gamutOklabToLinear(Leff, 0.0f, 0.0f, m1Inv);
         return RGB(std::max(neutral.r, 0.0f), std::max(neutral.g, 0.0f), std::max(neutral.b, 0.0f));
     }
 
     const float ca = a / C;
     const float cb = b / C;
-    const float sMax = detail::gamutOkSMax(ca, cb, m1Inv);
+    const float sMax = gamut_detail::gamutOkSMax(ca, cb, m1Inv);
     const float denom = std::max(Leff * sMax, 1e-12f);
     const float r = C / denom;
 
@@ -259,11 +259,11 @@ inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRG
 
     const float rEff = std::max(r, kTh);
     const float uR = std::min((rEff - kTh) / kOneMinusTh, 1e6f);
-    const float q = detail::gamutCbrtNonNeg(1.0f + uR * std::sqrt(uR));
+    const float q = gamut_detail::gamutCbrtNonNeg(1.0f + uR * std::sqrt(uR));
     const float rNew = kTh + kOneMinusTh * (uR / (q * q));
     const float cNew = rNew * Leff * sMax;
 
-    const RGB mapped = detail::gamutOklabToLinear(Leff, cNew * ca, cNew * cb, m1Inv);
+    const RGB mapped = gamut_detail::gamutOklabToLinear(Leff, cNew * ca, cNew * cb, m1Inv);
     return RGB(std::max(mapped.r, 0.0f), std::max(mapped.g, 0.0f), std::max(mapped.b, 0.0f));
 }
 

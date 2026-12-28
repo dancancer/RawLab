@@ -889,12 +889,26 @@ int main() {
                 const auto v5Disp = renderBytes(session, SONY2FUJI_PROCESSING_BASIC_V5, dispReq);
                 bool v3MatchesRef = v3Disp.size() == ramp.size();
                 bool v5MatchesRef = v5Disp.size() == ramp.size();
-                for (size_t i = 0; i < ramp.size() && v3MatchesRef && v5MatchesRef; ++i) {
-                    const float x = ramp[i] / 255.0f;
-                    const int expV3 = static_cast<int>(std::lround(sony2fuji::basicContrastV3(x, contrastVal - 1.0f) * 255.0f));
-                    const int expV5 = static_cast<int>(std::lround(sony2fuji::basicContrastV5(x, contrastVal - 1.0f) * 255.0f));
-                    v3MatchesRef &= std::abs(static_cast<int>(v3Disp[i]) - expV3) <= 1;
-                    v5MatchesRef &= std::abs(static_cast<int>(v5Disp[i]) - expV5) <= 1;
+                for (size_t i = 0; i + 2 < ramp.size() && v3MatchesRef && v5MatchesRef; i += 3) {
+                    const sony2fuji::RGB in(ramp[i] / 255.0f, ramp[i + 1] / 255.0f, ramp[i + 2] / 255.0f);
+                    const float amt = contrastVal - 1.0f;
+                    const sony2fuji::RGB refV3(
+                        sony2fuji::basicContrastV3(in.r, amt),
+                        sony2fuji::basicContrastV3(in.g, amt),
+                        sony2fuji::basicContrastV3(in.b, amt));
+                    const sony2fuji::RGB refV5 = sony2fuji::basicContrastV5Color(in, amt);
+                    const int expV3[3] = {
+                        static_cast<int>(std::lround(std::clamp(refV3.r, 0.0f, 1.0f) * 255.0f)),
+                        static_cast<int>(std::lround(std::clamp(refV3.g, 0.0f, 1.0f) * 255.0f)),
+                        static_cast<int>(std::lround(std::clamp(refV3.b, 0.0f, 1.0f) * 255.0f))};
+                    const int expV5[3] = {
+                        static_cast<int>(std::lround(std::clamp(refV5.r, 0.0f, 1.0f) * 255.0f)),
+                        static_cast<int>(std::lround(std::clamp(refV5.g, 0.0f, 1.0f) * 255.0f)),
+                        static_cast<int>(std::lround(std::clamp(refV5.b, 0.0f, 1.0f) * 255.0f))};
+                    for (int c = 0; c < 3; ++c) {
+                        v3MatchesRef &= std::abs(static_cast<int>(v3Disp[i + c]) - expV3[c]) <= 1;
+                        v5MatchesRef &= std::abs(static_cast<int>(v5Disp[i + c]) - expV5[c]) <= 1;
+                    }
                 }
                 checkPass(v3Disp == v4Disp && v3MatchesRef && v5MatchesRef && v4Disp != v5Disp,
                     "v3 and v4 keep legacy contrast while v5 uses the new contrast curve");

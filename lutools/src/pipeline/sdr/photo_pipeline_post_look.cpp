@@ -292,9 +292,7 @@ void PreparedPostLook::applyChunk(RGB* block, size_t count) const noexcept {
                     if (channelLuts[2].active) pixel.b = channelLuts[2].apply(pixel.b);
                 }
                 if (doContrastV5) {
-                    pixel.r = contrastV5Lut.apply(pixel.r);
-                    pixel.g = contrastV5Lut.apply(pixel.g);
-                    pixel.b = contrastV5Lut.apply(pixel.b);
+                    pixel = contrastV5Lut.applyColor(pixel, srgbLut);
                 } else if (doContrastV3) {
                     pixel.r = contrastLut.apply(pixel.r);
                     pixel.g = contrastLut.apply(pixel.g);

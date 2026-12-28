@@ -1,13 +1,74 @@
 #pragma once
 
+#include "domain/color/photo_gamut.h"
 #include "domain/tone/photo_tone_math.h"
 
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <string>
 
 namespace sony2fuji {
 
 #define RAWLAB_TONE_SHADER_STR(...) #__VA_ARGS__
 #define RAWLAB_TONE_SHADER_TEXT(body) RAWLAB_TONE_SHADER_STR(body)
+
+// Single-source generator for v5 wide-gamut (ProPhoto D50) hue-preserving contrast across
+// Metal, GLES 3.10, D3D11 HLSL, and both main pipeline and local masks. Matrix constants are
+// emitted directly from photo_gamut.h so CPU and all GPU backends share one definition.
+inline std::string basicContrastV5ColorShader(
+    const char* prefix,
+    const char* fnQual,
+    const char* vectorType
+) {
+    const auto& fwd = srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
+    const auto& inv = targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+    std::ostringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << std::fixed << std::setprecision(9);
+    const std::string p(prefix), q(fnQual), v(vectorType);
+    ss << "\n" << q << v << " " << p << "SrgbDecSigned3(" << v << " val) {\n"
+       << "    " << v << " a = abs(val);\n"
+       << "    " << v << " k = " << v << "(0.04045, 0.04045, 0.04045);\n"
+       << "    " << v << " t = max(sign(a - k), " << v << "(0.0, 0.0, 0.0));\n"
+       << "    " << v << " hi = pow(max((a + " << v << "(0.055, 0.055, 0.055)) / 1.055, k), " << v << "(2.4, 2.4, 2.4));\n"
+       << "    return sign(val) * ((a / 12.92) * (" << v << "(1.0, 1.0, 1.0) - t) + hi * t);\n"
+       << "}\n"
+       << q << v << " " << p << "SrgbEncSigned3(" << v << " val) {\n"
+       << "    " << v << " a = abs(val);\n"
+       << "    " << v << " k = " << v << "(0.0031308, 0.0031308, 0.0031308);\n"
+       << "    " << v << " t = max(sign(a - k), " << v << "(0.0, 0.0, 0.0));\n"
+       << "    " << v << " hi = 1.055 * pow(max(a, k), " << v << "(0.416666657, 0.416666657, 0.416666657)) - " << v << "(0.055, 0.055, 0.055);\n"
+       << "    return sign(val) * ((a * 12.92) * (" << v << "(1.0, 1.0, 1.0) - t) + hi * t);\n"
+       << "}\n"
+       << q << v << " " << p << "BasicContrastV5Color(" << v << " pixel, float exponent, float pivotScale) {\n"
+       << "    if (exponent == 1.0) return pixel;\n"
+       << "    " << v << " lin = " << p << "SrgbDecSigned3(pixel);\n"
+       << "    " << v << " pp = " << v << "(\n"
+       << "        " << fwd[0][0] << " * lin.x + " << fwd[0][1] << " * lin.y + " << fwd[0][2] << " * lin.z,\n"
+       << "        " << fwd[1][0] << " * lin.x + " << fwd[1][1] << " * lin.y + " << fwd[1][2] << " * lin.z,\n"
+       << "        " << fwd[2][0] << " * lin.x + " << fwd[2][1] << " * lin.y + " << fwd[2][2] << " * lin.z);\n"
+       << "    " << v << " d = " << p << "SrgbEncSigned3(pp);\n"
+       << "    float mx = max(d.x, max(d.y, d.z));\n"
+       << "    float mn = min(d.x, min(d.y, d.z));\n"
+       << "    " << v << " ev = " << v << "(exponent, exponent, exponent);\n"
+       << "    " << v << " mm = " << v << "(mx, mn, 0.5);\n"
+       << "    " << v << " lo = pow(max(mm, " << v << "(1e-7, 1e-7, 1e-7)), ev);\n"
+       << "    " << v << " hi = pivotScale * pow(max(" << v << "(1.0, 1.0, 1.0) - mm, " << v << "(1e-7, 1e-7, 1e-7)), ev);\n"
+       << "    " << v << " ab = lo / (lo + hi);\n"
+       << "    float a = (mx <= 0.0 || mx >= 1.0) ? mx : ab.x;\n"
+       << "    float b = (mn <= 0.0 || mn >= 1.0) ? mn : ab.y;\n"
+       << "    float span = mx - mn;\n"
+       << "    " << v << " dp = span > 1e-6 ? (" << v << "(b, b, b) + (d - " << v << "(mn, mn, mn)) * ((a - b) / span)) : " << v << "(a, a, a);\n"
+       << "    " << v << " ppOut = " << p << "SrgbDecSigned3(dp);\n"
+       << "    " << v << " linOut = " << v << "(\n"
+       << "        " << inv[0][0] << " * ppOut.x + " << inv[0][1] << " * ppOut.y + " << inv[0][2] << " * ppOut.z,\n"
+       << "        " << inv[1][0] << " * ppOut.x + " << inv[1][1] << " * ppOut.y + " << inv[1][2] << " * ppOut.z,\n"
+       << "        " << inv[2][0] << " * ppOut.x + " << inv[2][1] << " * ppOut.y + " << inv[2][2] << " * ppOut.z);\n"
+       << "    return " << p << "SrgbEncSigned3(linOut);\n"
+       << "}\n";
+    return ss.str();
+}
 
 // 三种 shader 共用同一公式和常量；只替换语言的向量类型。
 inline std::string toneControlsShader(const char* vectorType) {
@@ -67,12 +128,7 @@ float tcBasicContrastV3(float value, float amount) {
     float high = pow(1.0 - value, exponent);
     return low / (low + high);
 }
-float tcBasicContrastV5(float value, float exponent, float pivotScale) {
-    if (exponent == 1.0 || value <= 0.0 || value >= 1.0) return value;
-    float low = pow(value, exponent);
-    float high = pivotScale * pow(1.0 - value, exponent);
-    return low / (low + high);
-}
+)shader" + basicContrastV5ColorShader("tc", "", vectorType) + R"shader(
 TC_RGB tcBasicBlackWhiteV3(TC_RGB pixel, float blackPoint, float whitePoint) {
     if (blackPoint == 0.0 && whitePoint == 0.0) return pixel;
     TC_RGB result = pixel;

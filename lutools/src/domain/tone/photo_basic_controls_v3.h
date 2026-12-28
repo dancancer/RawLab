@@ -2,6 +2,8 @@
 
 #include "sony2fuji/common.h"
 #include "sony2fuji/color_converter.h"
+#include "base/simd_float.h"
+#include "domain/color/photo_gamut.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/tone/photo_tone_controls.h"
 
@@ -155,6 +157,11 @@ struct BasicContrastV5Params {
 BasicContrastV5Params basicContrastV5Params(float amount) noexcept;
 float basicContrastV5WithParams(float value, const BasicContrastV5Params& params) noexcept;
 float basicContrastV5(float value, float amount);
+// Wide-gamut (ProPhoto D50) hue-preserving RGB contrast for v5: applies the scalar curve to
+// max/min channels in sRGB-TRC-encoded ProPhoto RGB and interpolates the middle channel
+// linearly (DNG hue-preserving tone-curve scaling), keeping neutral gray invariant to f(x).
+RGB basicContrastV5ColorWithParams(const RGB& pixel, const BasicContrastV5Params& params) noexcept;
+RGB basicContrastV5Color(const RGB& pixel, float amount);
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options);
 RGB basicVibranceV3(const RGB& pixel, float amount);
 void applyBasicBlackWhiteV3(ImageData& image, const ToneControlsOptions& options);
@@ -232,6 +239,59 @@ struct BasicContrastV5Lut {
             return table[idx] + (table[idx + 1] - table[idx]) * frac;
         }
         return basicContrastV5WithParams(value, params);
+    }
+
+    inline RGB applyColor(
+        const RGB& pixel,
+        const simd::SrgbTransferLut& srgbLut = simd::SrgbTransferLut::instance()
+    ) const noexcept {
+        if (!active) return pixel;
+        if (pixel.r == pixel.g && pixel.g == pixel.b) {
+            const float v = apply(pixel.r);
+            return RGB(v, v, v);
+        }
+        if (!(pixel.r >= 0.0f && pixel.r <= 1.0f &&
+              pixel.g >= 0.0f && pixel.g <= 1.0f &&
+              pixel.b >= 0.0f && pixel.b <= 1.0f)) {
+            return basicContrastV5ColorWithParams(pixel, params);
+        }
+        auto dec01 = [&](float x) noexcept -> float {
+            if (x <= simd::SrgbTransferLut::kDecodeKnee) return x * (1.0f / 12.92f);
+            const float s = (x - simd::SrgbTransferLut::kDecodeKnee) * simd::SrgbTransferLut::kDecodeScale;
+            const int i = std::min(simd::SrgbTransferLut::kSize - 1, static_cast<int>(s));
+            const float lo = srgbLut.decodeTable[static_cast<size_t>(i)];
+            return lo + (srgbLut.decodeTable[static_cast<size_t>(i + 1)] - lo) * (s - static_cast<float>(i));
+        };
+        auto enc01 = [&](float x) noexcept -> float {
+            if (x <= simd::SrgbTransferLut::kEncodeKnee) return x * 12.92f;
+            const float s = (std::sqrt(x) - simd::SrgbTransferLut::kEncodeSqrtMin) * simd::SrgbTransferLut::kEncodeSqrtScale;
+            const int i = std::clamp(static_cast<int>(s), 0, simd::SrgbTransferLut::kSize - 1);
+            const float lo = srgbLut.encodeSqrtTable[static_cast<size_t>(i)];
+            return lo + (srgbLut.encodeSqrtTable[static_cast<size_t>(i + 1)] - lo) * (s - static_cast<float>(i));
+        };
+        auto encSigned = [&](float x) noexcept -> float {
+            const float a = std::abs(x);
+            const float enc = (a <= 1.0f) ? enc01(a) : encodeSrgbWorkingTrc(a);
+            return x < 0.0f ? -enc : enc;
+        };
+        const auto& fwd = srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
+        const auto& inv = targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+        const RGB lin(dec01(pixel.r), dec01(pixel.g), dec01(pixel.b));
+        const RGB ppRaw = applyGamutMat3(lin, fwd);
+        const RGB d(enc01(std::min(1.0f, ppRaw.r)), enc01(std::min(1.0f, ppRaw.g)), enc01(std::min(1.0f, ppRaw.b)));
+        const float mx = std::max({d.r, d.g, d.b});
+        const float mn = std::min({d.r, d.g, d.b});
+        const float a = apply(mx);
+        const float b = apply(mn);
+        RGB dp(a, a, a);
+        const float span = mx - mn;
+        if (span > 0.0f) {
+            const float scale = (a - b) / span;
+            dp = RGB(b + (d.r - mn) * scale, b + (d.g - mn) * scale, b + (d.b - mn) * scale);
+        }
+        const RGB ppOut(dec01(dp.r), dec01(dp.g), dec01(dp.b));
+        const RGB linOut = applyGamutMat3(ppOut, inv);
+        return RGB(encSigned(linOut.r), encSigned(linOut.g), encSigned(linOut.b));
     }
 };
 

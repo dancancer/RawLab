@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backends/gpu/common/photo_tone_shader.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
@@ -705,11 +706,9 @@ LM_FN float lmEvalLayerCurveScalar(uint layerBase, uint curveCount, float v LM_C
     }
     return outY;
 }
-LM_FN float lmContrastV5Scalar(float value, float exponent, float pivotScale) {
-    if (exponent == 1.0 || value <= 0.0 || value >= 1.0) return value;
-    float low = pow(value, exponent);
-    return low / (low + pivotScale * pow(1.0 - value, exponent));
-}
+)lm");
+    out.append(basicContrastV5ColorShader("lm", "LM_FN ", "LM_V3"));
+    out.append(R"lm(
 LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     float highlights = LM_DESC_F(layerBase + 5u);
     float shadows = LM_DESC_F(layerBase + 6u);
@@ -726,7 +725,7 @@ LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
     if (contrast != 0.0) {
         if ((LM_DESC_U(15u) & 8u) != 0u) {
             float e = LM_DESC_F(layerBase + 21u), c = LM_DESC_F(layerBase + 22u);
-            s = LM_V3C(lmContrastV5Scalar(s.x, e, c), lmContrastV5Scalar(s.y, e, c), lmContrastV5Scalar(s.z, e, c));
+            s = lmBasicContrastV5Color(s, e, c);
         } else {
             float cf = 1.0 + contrast * 0.6;
             s = lmClamp01_v3(LM_V3C((s.x - 0.5) * cf + 0.5, (s.y - 0.5) * cf + 0.5, (s.z - 0.5) * cf + 0.5));

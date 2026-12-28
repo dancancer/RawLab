@@ -254,6 +254,49 @@ float basicContrastV5(float value, float amount) {
     return basicContrastV5WithParams(value, basicContrastV5Params(amount));
 }
 
+RGB basicContrastV5ColorWithParams(const RGB& pixel, const BasicContrastV5Params& params) noexcept {
+    if (!params.active) return pixel;
+    if (pixel.r == pixel.g && pixel.g == pixel.b) {
+        const float v = basicContrastV5WithParams(pixel.r, params);
+        return RGB(v, v, v);
+    }
+    const auto& fwd = srgbToTargetMatrix(TargetGamut::ProPhotoRGB);
+    const auto& inv = targetToSrgbMatrix(TargetGamut::ProPhotoRGB);
+    const RGB lin(
+        decodeSrgbWorkingTrc(pixel.r),
+        decodeSrgbWorkingTrc(pixel.g),
+        decodeSrgbWorkingTrc(pixel.b));
+    const RGB pp = applyGamutMat3(lin, fwd);
+    const RGB d(
+        encodeSrgbWorkingTrc(pp.r),
+        encodeSrgbWorkingTrc(pp.g),
+        encodeSrgbWorkingTrc(pp.b));
+    const float mx = std::max({d.r, d.g, d.b});
+    const float mn = std::min({d.r, d.g, d.b});
+    const float a = basicContrastV5WithParams(mx, params);
+    const float b = basicContrastV5WithParams(mn, params);
+    RGB dp(a, a, a);
+    const float span = mx - mn;
+    if (span > 0.0f) {
+        const float scale = (a - b) / span;
+        dp = RGB(b + (d.r - mn) * scale, b + (d.g - mn) * scale, b + (d.b - mn) * scale);
+    }
+    const RGB ppOut(
+        decodeSrgbWorkingTrc(dp.r),
+        decodeSrgbWorkingTrc(dp.g),
+        decodeSrgbWorkingTrc(dp.b));
+    const RGB linOut = applyGamutMat3(ppOut, inv);
+    return RGB(
+        encodeSrgbWorkingTrc(linOut.r),
+        encodeSrgbWorkingTrc(linOut.g),
+        encodeSrgbWorkingTrc(linOut.b));
+}
+
+RGB basicContrastV5Color(const RGB& pixel, float amount) {
+    if (amount == 0.0f) return pixel;
+    return basicContrastV5ColorWithParams(pixel, basicContrastV5Params(amount));
+}
+
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options) {
     return BasicBlackWhiteV3Prepared(options).apply(pixel);
 }
