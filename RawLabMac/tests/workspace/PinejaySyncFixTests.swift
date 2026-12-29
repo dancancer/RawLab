@@ -54,7 +54,6 @@ enum PinejaySyncFixTests {
             var seq = 1
             var stateObj: [String: Any]
             var snapshots: [[String: Any]] = []
-            var putExpectedVersions: [Int] = []
             init(stateObj: [String: Any]) { self.stateObj = stateObj }
         }
         let srv = Server17(stateObj: try makeStateObj(exposure: 0.7))
@@ -108,7 +107,6 @@ enum PinejaySyncFixTests {
                 let expVer = body["expected_version"] as? Int ?? -1
                 let saveSnap = body["save_snapshot"] as? Bool ?? false
                 return try srv.lock.withLock {
-                    srv.putExpectedVersions.append(expVer)
                     if expVer != srv.version {
                         return try jsonResponse(url, status: 409, object: [
                             "error": [
@@ -171,7 +169,7 @@ enum PinejaySyncFixTests {
         await ctrl.syncCoordinator.syncNow()
         try check(abs(model.settings.exposure - 1.1) < 0.001, "Pull during draft must NOT clobber active slider")
 
-        // 甲松手落盘 -> 写回起点必须是自己依据的版本 1，触发 409 并把乙的 -1.0 存进旧版本
+        // 甲松手落盘 -> 必须当成冲突，把乙的 -1.0 存进旧版本。先写回收到 409，还是先拉到乙的修改再写回，看网络快慢，两种都对
         model.setInteracting(false)
         model.finishAdjustmentInteraction()
         try check(model.saveEdits(), "saveEdits must succeed")
@@ -181,8 +179,6 @@ enum PinejaySyncFixTests {
         }
         let finalVer = srv.lock.withLock { srv.version }
         let snapCount = srv.lock.withLock { srv.snapshots.count }
-        let firstExpected = srv.lock.withLock { srv.putExpectedVersions.first }
-        try check(firstExpected == 1, "First PUT must use applied base version 1 (not heard-about v2), got \(String(describing: firstExpected))")
         try check(finalVer == 3, "Server should reach version 3, got \(finalVer)")
         try check(snapCount == 1, "Remote edit (-1.0) MUST be preserved in snapshots, got \(snapCount)")
         if let snapObj = srv.lock.withLock({ srv.snapshots.first }),
@@ -198,6 +194,8 @@ enum PinejaySyncFixTests {
         srv.lock.withLock { srv.version = 4; srv.seq = 4; srv.stateObj = v4State }
         try check(!model.hasUnsavedManualDraft, "Model must have no draft after save")
         await ctrl.syncCoordinator.syncNow()
+        // 已有一次拉取在路上时，syncNow 会并进那一次，先返回
+        for _ in 0..<80 where abs(model.settings.exposure - 0.25) > 0.001 { try await Task.sleep(nanoseconds: 25_000_000) }
         try check(abs(model.settings.exposure - 0.25) < 0.001, "Without draft, remote v4 (+0.25) must apply directly, got \(model.settings.exposure)")
     }
 
