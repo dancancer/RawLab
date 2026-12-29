@@ -254,14 +254,14 @@ struct PinejaySidebarView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text("服务地址")).font(.caption).foregroundStyle(.secondary)
-                    PinejayConnectField(title: L10n.text("服务地址"), hint: PinejayConnectField.addressHint, text: $urlInput)
+                    HintTextField(title: L10n.text("服务地址"), hint: HintTextField.example("http://192.168.1.10:8686"), text: $urlInput)
                         .font(.system(size: 12))
                         .accessibilityIdentifier("pinejay.connect.url")
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text("密码")).font(.caption).foregroundStyle(.secondary)
-                    PinejayConnectField(title: L10n.text("密码"), hint: L10n.text("松鸦访问密码"), text: $passwordInput, isSecure: true)
+                    HintTextField(title: L10n.text("密码"), hint: L10n.text("松鸦访问密码"), text: $passwordInput, isSecure: true)
                         .font(.system(size: 12))
                         .onSubmit { submitConnect() }
                         .accessibilityIdentifier("pinejay.connect.password")
