@@ -167,6 +167,14 @@ BasicToneGuideQuantiles fillD3D11BasicV5Params(const RenderParams& params, const
 
 }
 
+void fillDisplayV5Params(const RenderParams& params, d3d11_detail::Parameters& p) noexcept {
+    const auto& dv5m = params.displayV5ExpWb.proPhotoMatrix;
+    p.displayV5Mat[0][0] = dv5m[0]; p.displayV5Mat[0][1] = dv5m[1]; p.displayV5Mat[0][2] = dv5m[2];
+    p.displayV5Mat[0][3] = params.displayV5ExpWb.active ? 1.0f : 0.0f;
+    p.displayV5Mat[1][0] = dv5m[3]; p.displayV5Mat[1][1] = dv5m[4]; p.displayV5Mat[1][2] = dv5m[5];
+    p.displayV5Mat[2][0] = dv5m[6]; p.displayV5Mat[2][1] = dv5m[7]; p.displayV5Mat[2][2] = dv5m[8];
+}
+
 void D3D11PhotoRenderer::Impl::prepareShaderParams(
     const GpuSourceSpan& input, ColorSpace inputSpace, const RenderParams& params,
     uint32_t width, uint32_t height, uint64_t revision, PhotoPreparedSetup& setup) {
@@ -188,6 +196,7 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     p.exposureStrength[0] = params.relativeWB.r * setup.exposure;
     p.exposureStrength[1] = params.relativeWB.g * setup.exposure;
     p.exposureStrength[2] = params.relativeWB.b * setup.exposure;
+    fillDisplayV5Params(params, p);
     p.exposureStrength[3] = std::clamp(params.lutStrength, 0.f, 2.f);
     p.tone[0] = std::clamp(params.contrast, 0.f, 2.f);
     p.tone[1] = std::clamp(params.saturation, 0.f, 2.f);
@@ -704,93 +713,6 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         }
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
         return false;
-    }
-}
-
-void D3D11PhotoRenderer::Impl::runClarityV5Resident(
-    Buffer*& cur, const std::function<Buffer&()>& nextSlot, uint32_t pw, uint32_t ph,
-    int diagSrcW, int diagSrcH, const RenderParams& params, const PhotoPreparedSetup& setup,
-    uint64_t clarityKey, const Buffer* weightBuf) {
-    ensureAtmoShaders();
-    const TargetGamut gamut = static_cast<TargetGamut>(setup.targetGamut);
-    auto buildOrLoad = [&](Buffer& srcBuf, uint64_t key, bool isMaskSlot,
-                           const ClarityField* pre, SpatialGpuParams& spOut) {
-        Buffer& slotBuf = isMaskSlot ? maskClarityField : clarityField;
-        uint64_t& slotKey = isMaskSlot ? maskClarityGpuKey : clarityGpuKey;
-        SpatialGpuParams& slotParams = isMaskSlot ? maskClarityParamsCache : clarityParamsCache;
-        ClarityField* cpuCache = isMaskSlot ? params.maskClarityCache : params.clarityCache;
-        spOut = {}; spOut.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-        if (pre && !pre->empty()) {
-            std::vector<float> d; packClarityFieldBuffer(*pre, d, spOut);
-            allocateTyped(slotBuf, d.size(), sizeof(float), true);
-            writeBytes(slotBuf, d.data(), d.size() * sizeof(float));
-            slotKey = 0; return;
-        }
-        const auto [awI, ahI] = clarityV5SmallSize(static_cast<int>(pw), static_cast<int>(ph));
-        const uint32_t aw = static_cast<uint32_t>(awI), ah = static_cast<uint32_t>(ahI);
-        const size_t n = static_cast<size_t>(aw) * ah;
-        const size_t fieldBytes = (((n * 3u) + 1u) & ~size_t(1u)) * sizeof(float);
-        if (key != 0 && slotKey == key && slotBuf.bytes >= fieldBytes &&
-            slotParams.flags[1] == aw && slotParams.flags[2] == ah &&
-            ((slotParams.flags[0] & 2u) != 0u) && (((slotParams.flags[0] >> 2u) & 3u) == setup.targetGamut)) {
-            spOut = slotParams; spOut.stage = static_cast<uint32_t>(SpatialKernel::Clarity); return;
-        }
-        if (cpuCache && key != 0 &&
-            cpuCache->version == ProcessingVersion::BasicV5 && cpuCache->targetGamut == gamut &&
-            cpuCache->fingerprint == key && cpuCache->width == awI && cpuCache->height == ahI &&
-            !cpuCache->empty()) {
-            std::vector<float> d; packClarityFieldBuffer(*cpuCache, d, spOut);
-            allocateTyped(slotBuf, d.size(), sizeof(float), true);
-            writeBytes(slotBuf, d.data(), d.size() * sizeof(float));
-            slotKey = key; slotParams = spOut; return;
-        }
-        allocateTyped(atmoAnalysis, 1u, sizeof(RGB), true);
-        allocateTyped(atmoDark, n, sizeof(float), true);
-        allocateTyped(atmoLuma, n, sizeof(float), true);
-        D3DAtmoFieldGpuParams ap{};
-        ap.srcWidth = pw; ap.srcHeight = ph; ap.aw = aw; ap.ah = ah;
-        ap.basicV3 = 4u | ((setup.targetGamut & 3u) << 3u); ap.totalPixels = static_cast<uint32_t>(n);
-        { const Buffer* s[6]{&srcBuf}; const Buffer* u[5]{&atmoDark, &atmoAnalysis, nullptr, nullptr, &atmoLuma};
-          dispatchAtmo(atmoAnalysisShader.Get(), ap, s, u, ap.totalPixels, 128u, false); }
-        std::vector<float> smallL(n), smallE(n);
-        withMappedRead(atmoDark, n * sizeof(float), [&](const void* p) { std::memcpy(smallL.data(), p, n * sizeof(float)); });
-        withMappedRead(atmoLuma, n * sizeof(float), [&](const void* p) { std::memcpy(smallE.data(), p, n * sizeof(float)); });
-        readbacks += 2u;
-        ClarityField built;
-        buildClarityV5FieldFromSmall(smallL.data(), smallE.data(), awI, ahI, gamut, built);
-        std::vector<float> d; packClarityFieldBuffer(built, d, spOut);
-        allocateTyped(slotBuf, d.size(), sizeof(float), true);
-        writeBytes(slotBuf, d.data(), d.size() * sizeof(float));
-        slotKey = key; slotParams = spOut;
-        if (cpuCache) {
-            const uint64_t nextBuilds = cpuCache->builds + 1u;
-            *cpuCache = std::move(built);
-            cpuCache->builds = nextBuilds; cpuCache->fingerprint = key;
-            cpuCache->sourceWidth = diagSrcW; cpuCache->sourceHeight = diagSrcH;
-            cpuCache->workingWidth = static_cast<int>(pw); cpuCache->workingHeight = static_cast<int>(ph);
-        }
-    };
-    SpatialGpuParams spClarity{};
-    buildOrLoad(*cur, clarityKey, false, params.precomputedClarity.get(), spClarity);
-    if (params.atmosphere.clarity != 0.0f) {
-        fillSpatialClarityV5Params(params.atmosphere.clarity, gamut, spClarity);
-        fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
-        Buffer& dst = nextSlot();
-        runSpatialResident(*cur, dst, pw, ph, spClarity, nullptr, &clarityField);
-        cur = &dst;
-    }
-    if (setup.maskClarityV5Active) {
-        SpatialGpuParams spMask = spClarity;
-        Buffer* mBuf = &clarityField;
-        if (params.atmosphere.clarity != 0.0f) {
-            uint64_t mKey = clarityKey != 0 ? d3d11_detail::fnvHashVal(clarityKey, params.atmosphere.clarity) : 0;
-            if (mKey != 0 && !mixPrecomputedClarityKey(mKey, params.precomputedClarity.get())) mKey = 0;
-            buildOrLoad(*cur, mKey, true, params.precomputedMaskClarity.get(), spMask);
-            mBuf = &maskClarityField;
-        }
-        const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
-            spMask.flags[1], spMask.flags[2], gamut, weightBuf != nullptr, false);
-        runLocalMasksResident(cur, nextSlot, pw, ph, params, nullptr, &clCtx, mBuf, nullptr, weightBuf);
     }
 }
 

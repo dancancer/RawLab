@@ -335,6 +335,39 @@ void applyBasicV5TextureTailCpu(
     applyFusedSpatialTail(image, 0.0f, nullptr, 0.0f, 0, 0, params.sharpening, params.sharpenV2, params.effects, pass.roiMap, unbounded);
 }
 
+inline RGB applyStage2ExposureWb(const RGB& px, const CpuStagePass& pass) noexcept {
+    RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(px, pass.toSrgb) : px;
+    if (pass.displayV5ExpWb.active) return applyDisplayV5ExposureWb(p, pass.displayV5ExpWb);
+    return RGB(p.r * pass.exposureWB.r, p.g * pass.exposureWB.g, p.b * pass.exposureWB.b);
+}
+
+inline void applyStage2PreLookChunk(
+    const RGB* src, RGB* dst, int count, int x0, const CpuStagePass& pass,
+    const PreparedCameraCalibration& prepCal, const BasicToneV3Prepared& prepBasicTone,
+    const BasicToneV3Prepared::RowState& rowState, bool fastToneSpan
+) noexcept {
+    if (pass.displayV5ExpWb.active && !pass.applyMatrix) {
+        const auto& c = displayV5CurveData();
+        photo_color_hwy::applyDisplayV5ExposureWb(
+            src, dst, static_cast<size_t>(count), pass.displayV5ExpWb.proPhotoMatrix.data(),
+            c.unESqrtLut.data(), c.reESqrtLut.data(), c.invXiMaxF);
+        if (!prepCal.active && (!prepBasicTone.active || fastToneSpan)) return;
+        for (int i = 0; i < count; ++i) {
+            RGB p = dst[i];
+            if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+            if (prepBasicTone.active && !fastToneSpan) p = prepBasicTone.applyPixel(p, x0 + i, rowState);
+            dst[i] = p;
+        }
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        RGB p = applyStage2ExposureWb(src[i], pass);
+        if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+        if (prepBasicTone.active && !fastToneSpan) p = prepBasicTone.applyPixel(p, x0 + i, rowState);
+        dst[i] = p;
+    }
+}
+
 } // namespace
 
 RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuStagePass& pass) {
@@ -359,11 +392,12 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool rawDisplayTone = !pass.displayInput;
     const bool unrollBasicField = basicToneV5UnrollsDisplayShoulder(params.processingVersion, rawDisplayTone);
     const bool fieldAfterCalibration = params.inputType == RenderInputType::DisplayBuffer;
+    const bool fieldAfterExposure = fieldAfterCalibration || pass.displayV5ExpWb.active;
     BasicToneV3Field chainField;
     const BasicToneV3Field* basicField = pass.basicField;
     const bool buildField = needBasicField && (guide || !basicField || basicField->empty());
     BasicToneV3Field& ownField = (guide && pass.basicFieldOut != nullptr) ? *pass.basicFieldOut : chainField;
-    if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
+    if (buildField && !fieldAfterExposure && !preLookDefersBasicTone) {
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         ownField = buildBasicToneV3Field(image, pass.applyMatrix ? pass.toSrgb : identity, pass.exposureWB,
             pass.analysisWidth, pass.analysisHeight, basicFieldEps, unrollBasicField);
@@ -372,7 +406,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
 
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
     const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook || params.localMasks.active());
-    const bool deferBasicTone = buildField && (fieldAfterCalibration || preLookDefersBasicTone);
+    const bool deferBasicTone = buildField && (fieldAfterExposure || preLookDefersBasicTone);
     const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
         ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
                                     guide ? SubRectMap{} : pass.roiMap, params.processingVersion, rawDisplayTone)
@@ -428,13 +462,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 for (int x0 = 0; x0 < width; x0 += static_cast<int>(kBlock)) {
                     const int count = std::min(static_cast<int>(kBlock), width - x0);
                     const bool fastToneSpan = prepBasicTone.usesFastRawHighlightSpan();
-                    for (int i = 0; i < count; ++i) {
-                        RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[x0 + i], pass.toSrgb) : row[x0 + i];
-                        p.r *= pass.exposureWB.r; p.g *= pass.exposureWB.g; p.b *= pass.exposureWB.b;
-                        if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
-                        if (prepBasicTone.active && !fastToneSpan) p = prepBasicTone.applyPixel(p, x0 + i, rowState);
-                        chunkBuf[static_cast<size_t>(i)] = p;
-                    }
+                    applyStage2PreLookChunk(row + x0, chunkBuf.data(), count, x0, pass, prepCal, prepBasicTone, rowState, fastToneSpan);
                     if (fastToneSpan) prepBasicTone.applyRowSpan(chunkBuf.data(), count, x0, rowState);
                     prepLook.applyCpuChunk(
                         chunkBuf.data(),
@@ -506,27 +534,17 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                     const auto rowState = prepBasicTone.prepareRow(py);
                     RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
                     const bool fastToneSpan = prepBasicTone.usesFastRawHighlightSpan();
-                    for (int px = 0; px < width; ++px) {
-                        RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[px], pass.toSrgb) : row[px];
-                        p.r *= pass.exposureWB.r; p.g *= pass.exposureWB.g; p.b *= pass.exposureWB.b;
-                        if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
-                        row[px] = fastToneSpan ? p : prepBasicTone.applyPixel(p, px, rowState);
-                    }
+                    applyStage2PreLookChunk(row, row, width, 0, pass, prepCal, prepBasicTone, rowState, fastToneSpan);
                     if (fastToneSpan) prepBasicTone.applyRowSpan(row, width, 0, rowState);
                 }
             });
         } else {
+            const BasicToneV3Prepared emptyBasic{};
+            const BasicToneV3Prepared::RowState emptyRow{};
+            const PreparedCameraCalibration preCal = hasPreLook ? PreparedCameraCalibration{} : prepCal;
             parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-                for (size_t i = first; i < last; ++i) {
-                    RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(image.pixels[i], pass.toSrgb) : image.pixels[i];
-                    p.r *= pass.exposureWB.r;
-                    p.g *= pass.exposureWB.g;
-                    p.b *= pass.exposureWB.b;
-                    if (!hasPreLook && prepCal.active) {
-                        p = applyCameraCalibrationPixel(p, prepCal);
-                    }
-                    image.pixels[i] = p;
-                }
+                RGB* ptr = image.pixels.data() + first;
+                applyStage2PreLookChunk(ptr, ptr, static_cast<int>(last - first), 0, pass, preCal, emptyBasic, emptyRow, false);
             });
             if (spotHealActive) {
                 if (guide && pass.resolvedSpotHealOut != nullptr) {
@@ -747,41 +765,21 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     return RenderStatus::Ok;
 }
 
-RenderStatus ensureLinear(
-    ImageData& image,
-    ColorSpace space,
-    bool* isLinear
-) {
-    if (!isLinear || *isLinear) {
-        return RenderStatus::Ok;
-    }
-
-    if (space != ColorSpace::sRGB) {
-        return RenderStatus::Unsupported;
-    }
-
+RenderStatus ensureLinear(ImageData& image, ColorSpace space, bool* isLinear) {
+    if (!isLinear || *isLinear) return RenderStatus::Ok;
+    if (space != ColorSpace::sRGB) return RenderStatus::Unsupported;
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         RGB* ptr = image.pixels.data() + first;
         photo_color_hwy::applySrgbDecode(ptr, ptr, last - first);
     });
-
     *isLinear = true;
     return RenderStatus::Ok;
 }
 
-RenderStatus loadLUT(
-    const char* lutPath,
-    std::shared_ptr<LUT3D>* outLut
-) {
-    if (!outLut || lutPath == nullptr || lutPath[0] == '\0') {
-        return RenderStatus::InvalidArgument;
-    }
-
+RenderStatus loadLUT(const char* lutPath, std::shared_ptr<LUT3D>* outLut) {
+    if (!outLut || lutPath == nullptr || lutPath[0] == '\0') return RenderStatus::InvalidArgument;
     auto lut = LUTParser::loadLUTCached(lutPath);
-    if (!lut) {
-        return RenderStatus::Unsupported;
-    }
-
+    if (!lut) return RenderStatus::Unsupported;
     *outLut = lut;
     return RenderStatus::Ok;
 }

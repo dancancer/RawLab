@@ -97,26 +97,52 @@ inline BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantilesForParams(
 ) {
     const bool active = renderParamsNeedBasicToneField(params);
     const bool useCalib = params.basicToneGpuAfterCalibration && params.calibration.active();
-    const PreparedCameraCalibration prepCal = useCalib ? prepareCameraCalibration(params.calibration) : PreparedCameraCalibration{};
-    uint64_t calKey = 0;
-    if (useCalib && prepCal.active) {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(&params.calibration);
-        calKey = 14695981039346656037ull;
-        for (size_t i = 0; i < sizeof(params.calibration); ++i) {
-            calKey ^= bytes[i];
-            calKey *= 1099511628211ull;
+    const bool useDisplayV5 = params.displayV5ExpWb.active;
+    struct GpuQuantilePostCtx {
+        const DisplayV5ExposureWbParams* dv5 = nullptr;
+        PreparedCameraCalibration cal{};
+        bool applyCal = false;
+    };
+    GpuQuantilePostCtx postCtx{
+        useDisplayV5 ? &params.displayV5ExpWb : nullptr,
+        useCalib ? prepareCameraCalibration(params.calibration) : PreparedCameraCalibration{},
+        false
+    };
+    postCtx.applyCal = useCalib && postCtx.cal.active;
+    uint64_t postKey = 0;
+    if (useDisplayV5 || postCtx.applyCal) {
+        postKey = 14695981039346656037ull;
+        if (useDisplayV5) {
+            const uint64_t h = params.displayV5ExpWb.hash();
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&h);
+            for (size_t i = 0; i < sizeof(h); ++i) {
+                postKey ^= bytes[i];
+                postKey *= 1099511628211ull;
+            }
+        }
+        if (postCtx.applyCal) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&params.calibration);
+            for (size_t i = 0; i < sizeof(params.calibration); ++i) {
+                postKey ^= bytes[i];
+                postKey *= 1099511628211ull;
+            }
         }
     }
-    auto applyCal = [](const RGB& linear, const void* ctx) -> RGB {
-        return applyCameraCalibrationPixel(linear, *static_cast<const PreparedCameraCalibration*>(ctx));
+    auto applyPost = [](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const GpuQuantilePostCtx*>(ctx);
+        RGB r = c.dv5 ? applyDisplayV5ExposureWb(linear, *c.dv5) : linear;
+        if (c.applyCal) r = applyCameraCalibrationPixel(r, c.cal);
+        return r;
     };
     const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
     return resolveGpuBasicToneGuideQuantiles(
         params.processingVersion, active, unrollLuma,
         params.basicToneField.get(), params.basicToneGuideQuantiles,
         input.pixels, input.width, input.height, toSrgb,
-        params.relativeWB, params.exposureEV, params.brightness,
-        (useCalib && prepCal.active) ? +applyCal : nullptr, &prepCal, calKey,
+        useDisplayV5 ? RGB(1.0f, 1.0f, 1.0f) : params.relativeWB,
+        useDisplayV5 ? 0.0f : params.exposureEV,
+        useDisplayV5 ? 1.0f : params.brightness,
+        (useDisplayV5 || postCtx.applyCal) ? +applyPost : nullptr, &postCtx, postKey,
         sourceRev, params.atmosphereSourceWidth, params.atmosphereSourceHeight,
         cacheKey, cacheQuantiles);
 }

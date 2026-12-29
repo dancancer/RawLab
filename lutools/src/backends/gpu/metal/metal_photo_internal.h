@@ -100,8 +100,10 @@ struct PhotoParams {
     float basicToneV5[7];
     float vibranceV5A[4];
     float vibranceV5B[4];
+    uint32_t displayV5ExpActive;
+    float displayV5Mat[9];
 };
-static_assert(sizeof(PhotoParams) == 3648, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3688, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");
@@ -714,7 +716,8 @@ const char* encodeMetalLocalMaskLayers(
     id<MTLBuffer> basicFieldBuf,
     __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
     id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux,
-    id<MTLBuffer> weightBuf = nil, bool bandedWeightSlot0 = false);
+    id<MTLBuffer> weightBuf = nil, bool bandedWeightSlot0 = false,
+    bool displayV5ExpWbOnly = false, bool saveWeightOnly = false);
 bool encodeResidentSpotHeal(PhotoRenderState& state);
 bool encodeResidentLocalMasks(PhotoRenderState& state);
 bool encodeMetalPostLookV5Masks(

@@ -197,6 +197,7 @@ bool encodeResidentPostSpotHealCalibration(PhotoRenderState& state) {
     idParams.wbR = 1.0f;
     idParams.wbG = 1.0f;
     idParams.wbB = 1.0f;
+    idParams.displayV5ExpActive = 0u;
 
     id<MTLBuffer> bfBuf = state.basicFieldBuffer ? state.basicFieldBuffer : state.dummyFieldBuffer;
     const bool deferGpuBasicField = state.spotHealActive || renderParams.basicToneGpuAfterCalibration || state.earlyResize;

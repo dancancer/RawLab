@@ -39,6 +39,7 @@ struct CpuStagePass {
     bool applyMatrix = false;
     ColorConverter::Matrix3x3 toSrgb{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
     RGB exposureWB{1.0f, 1.0f, 1.0f};
+    DisplayV5ExposureWbParams displayV5ExpWb{};
     bool displayInput = false;
     GpuConfig lookConfig{};
     int analysisWidth = 0;

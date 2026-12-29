@@ -2,9 +2,10 @@
 
 #include "backends/gpu/common/photo_color_grading_shader.h"
 #include "backends/gpu/common/photo_color_science_shader.h"
+#include "backends/gpu/common/local_masks/photo_display_v5_shader.h"
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
-#include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
+#include "backends/gpu/metal/metal_local_masks_shader.h"
 #include "backends/gpu/common/local_masks/photo_resize_v5_shader.h"
 #include "backends/gpu/common/photo_log_shader.h"
 #include "backends/gpu/common/photo_spatial_shader.h"
@@ -22,7 +23,7 @@ inline const std::string& photoCoreMetalShaderSource() {
 using namespace metal;
 )metal") + toneControlsShader("float3", ShaderDialect::Metal) + colorGradingShader("float3") + toneCurveShader("float3") +
         photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) +
-        photoGamutShader(ShaderDialect::Metal) + R"metal(
+        photoGamutShader(ShaderDialect::Metal) + displayV5ExposureShader(ShaderDialect::Metal) + R"metal(
 struct Params {
     uint srcWidth;
     uint srcHeight;
@@ -82,6 +83,8 @@ struct Params {
     uint sceneGamutCompress;
     uint targetGamut;
     uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[7]; float vibranceV5A[4]; float vibranceV5B[4];
+    uint displayV5ExpActive;
+    float displayV5Mat[9];
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -345,9 +348,14 @@ kernel void matrixExposure(
         return;
     }
     float3 result = matrixRGB(float3(source[gid]), params);
-    result.r *= params.exposureScale * params.wbR;
-    result.g *= params.exposureScale * params.wbG;
-    result.b *= params.exposureScale * params.wbB;
+    if (params.displayV5ExpActive != 0u) {
+        result = dv5ApplyDisplayV5ExpWb(result,
+            float3(params.displayV5Mat[0], params.displayV5Mat[1], params.displayV5Mat[2]),
+            float3(params.displayV5Mat[3], params.displayV5Mat[4], params.displayV5Mat[5]),
+            float3(params.displayV5Mat[6], params.displayV5Mat[7], params.displayV5Mat[8]));
+    } else {
+        result *= params.exposureScale * float3(params.wbR, params.wbG, params.wbB);
+    }
     result = csApplyCalibration(result, colorScience);
     if (params.basicToneActive != 0u) {
         uint px = gid % params.srcWidth;
@@ -2659,42 +2667,7 @@ inline float3 lmLoadPixel(device const packed_float3* buf, int x, int y, uint w,
 #undef LM_SRC_LOAD
 #undef LM_AUX_LOAD
 #undef LM_PREFIX_LOAD
-kernel void localMasksExecute(
-    constant LocalMaskDispatchParams& lmP [[buffer(0)]],
-    device const packed_float3* lmSrc [[buffer(1)]],
-    device packed_float3* lmDst [[buffer(2)]],
-    device const packed_float3* lmAux [[buffer(3)]],
-    device const uint* lmDesc [[buffer(4)]],
-    device const float* lmPrefix [[buffer(5)]],
-    device const float* lmBasicField [[buffer(6)]],
-    device float* lmWeights [[buffer(7)]],
-    uint tid [[thread_position_in_grid]]) {
-    uint count = lmP.width * lmP.height;
-    uint gid = lmP.rowOffset + tid;
-    if (gid >= count || (lmP.srcRows > 0u && gid >= lmP.srcRows)) return;
-    int x = int(gid % lmP.width), y = int(gid / lmP.width);
-    float3 out = float3(0.0f);
-    if (lmP.passMode == 2u) out = lmBlurHPixel(x, y, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmWeights, lmP);
-    else if (lmP.passMode == 3u) out = lmBlurVApplyPixel(x, y, lmP.layerIndex, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmWeights, lmP);
-    else if (lmP.passMode == 4u) out = lmDenoise5x5Pixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmWeights, lmP);
-    else out = lmCombinedLayerPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmP.passMode, lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmWeights, lmP);
-    if (lmP.passMode == 9u) { lmWeights[lmP.blurRadius + gid] = out.x; return; }
-    lmDst[gid] = packed_float3(out);
-}
-kernel void localMasksSampleAnchors(
-    constant LocalMaskDispatchParams& lmP [[buffer(0)]],
-    device const packed_float3* lmSrc [[buffer(1)]],
-    device uint* lmDescRW [[buffer(2)]],
-    uint gid [[thread_position_in_grid]]) {
-    if (gid >= lmP.totalPoints) return;
-    uint pBase = lmDescRW[12u] + gid * 8u;
-    device const float* noPrefix = nullptr;
-    device float* noWeights = nullptr;
-    float4 anc = lmSampleAnchorColor(as_type<float>(lmDescRW[pBase + 0u]), as_type<float>(lmDescRW[pBase + 1u]), lmP.width, lmP.height, lmDescRW, lmSrc, lmSrc, noPrefix, noPrefix, noWeights, lmP);
-    lmDescRW[pBase + 2u] = as_type<uint>(anc.x); lmDescRW[pBase + 3u] = as_type<uint>(anc.y);
-    lmDescRW[pBase + 4u] = as_type<uint>(anc.z); lmDescRW[pBase + 5u] = as_type<uint>(anc.w);
-}
-)metal" + metalBrushPrefixKernelSource();
+)metal" + metalLocalMasksKernelsSource();
     return source;
 }
 

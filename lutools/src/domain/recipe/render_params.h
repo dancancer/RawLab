@@ -8,6 +8,7 @@
 #include "base/pixel_buffer.h"
 #include "codecs/raster/tiff_encoder.h"
 #include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/color/photo_bw_mixer.h"
 #include "domain/color/photo_calibration.h"
@@ -146,6 +147,7 @@ struct RenderParams {
     float tint = 0.0f;
     std::array<float, 3> wbMul{1.0f, 1.0f, 1.0f};
     RGB relativeWB{1.0f, 1.0f, 1.0f};
+    DisplayV5ExposureWbParams displayV5ExpWb{};
 
     float exposureEV = 0.0f;
     float brightness = 1.0f;

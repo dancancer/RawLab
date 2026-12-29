@@ -311,6 +311,7 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.basicV3 = basicV3;
     roiPass.basicTone = basicTone;
     roiPass.exposureWB = RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    roiPass.displayV5ExpWb = local.displayV5ExpWb;
     roiPass.displayInput = displayInput;
     roiPass.lookConfig = gpuConfig_;
     roiPass.lookConfig.mode = GpuMode::Off;
@@ -627,9 +628,13 @@ RenderStatus Pipeline::processPreviewRoi(
 
             const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
             for (auto& px : outPatch.pixels) {
-                px.r *= expWB.r;
-                px.g *= expWB.g;
-                px.b *= expWB.b;
+                if (local.displayV5ExpWb.active) {
+                    px = applyDisplayV5ExposureWb(px, local.displayV5ExpWb);
+                } else {
+                    px.r *= expWB.r;
+                    px.g *= expWB.g;
+                    px.b *= expWB.b;
+                }
             }
             return RenderStatus::Ok;
         };

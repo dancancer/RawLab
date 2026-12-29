@@ -2761,6 +2761,111 @@ int main() {
                         checkPass(ok && dn <= 1, std::string("08 Metal ") + sc.name + " CPU vs Metal maxDN=" + std::to_string(dn));
                     }
                 }
+                // 10: BasicV5 ordinary display-input exposure, temperature, tint & local masks GPU parity (Metal / D3D11).
+                {
+                    auto roOrd10 = roOrd07;
+                    roOrd10.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+                    struct ExpCase { float ev, u, v, hi, sh; const char* name; };
+                    const ExpCase expCases[] = {
+                        {1.5f, 0.0f, 0.0f, 0.0f, 0.0f, "exp+1.5"},
+                        {-1.25f, 0.0f, 0.0f, 0.0f, 0.0f, "exp-1.25"},
+                        {0.0f, 60.0f, -40.0f, 0.0f, 0.0f, "wb+60/-40"},
+                        {1.2f, -50.0f, 45.0f, 0.0f, 0.0f, "combo"},
+                        {1.2f, 45.0f, -30.0f, -1.0f, 0.5f, "combo+HS"},
+                    };
+                    for (const auto& ec : expCases) {
+                        sony2fuji::CanonicalEditState st{};
+                        st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        st.whiteBalanceMode = sony2fuji::RenderWhiteBalanceMode::Relative;
+                        st.exposureEv = ec.ev;
+                        st.temperatureKelvin = sony2fuji::displayV5KelvinFromTempSlider(ec.u);
+                        st.tint = ec.v;
+                        st.highlights = ec.hi;
+                        st.shadows = ec.sh;
+                        sony2fuji::OwnedPixelBuffer bc, bg;
+                        const bool ok = renderCpuGpu(st, roOrd10, bc, bg);
+                        const int dn = ok ? maxBufDn(bc, bg) : 999;
+                        checkPass(ok && dn <= 1, std::string("10 GPU ") + ec.name + " CPU vs GPU maxDN=" + std::to_string(dn));
+                    }
+                    // Warm GPU session EV drag with highlights=-100/shadows=+50 updates stats & matches fresh GPU/CPU
+                    {
+                        sony2fuji::Pipeline gpuWarm, gpuFresh, cpuFresh;
+                        gpuWarm.setGpuConfig(sony2fuji::GpuMode::Force);
+                        gpuFresh.setGpuConfig(sony2fuji::GpuMode::Force);
+                        cpuFresh.setGpuConfig(sony2fuji::GpuMode::Off);
+                        sony2fuji::CanonicalEditState st{};
+                        st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        st.whiteBalanceMode = sony2fuji::RenderWhiteBalanceMode::Relative;
+                        st.highlights = -1.0f; st.shadows = 0.5f;
+                        sony2fuji::OwnedPixelBuffer o0, oW, oF, oC;
+                        const bool ok0 = gpuWarm.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                         gpuWarm.renderWithOptions(roOrd10, nullptr, &o0) == sony2fuji::RenderStatus::Ok;
+                        st.exposureEv = 1.5f;
+                        st.temperatureKelvin = sony2fuji::displayV5KelvinFromTempSlider(40.0);
+                        st.tint = -25.0f;
+                        const bool ok1 = gpuWarm.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                         gpuWarm.renderWithOptions(roOrd10, nullptr, &oW) == sony2fuji::RenderStatus::Ok &&
+                                         gpuFresh.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                         gpuFresh.renderWithOptions(roOrd10, nullptr, &oF) == sony2fuji::RenderStatus::Ok &&
+                                         cpuFresh.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                         cpuFresh.renderWithOptions(roOrd10, nullptr, &oC) == sony2fuji::RenderStatus::Ok;
+                        const int dWF = (ok0 && ok1) ? maxBufDn(oW, oF) : 999;
+                        const int dWC = (ok0 && ok1) ? maxBufDn(oW, oC) : 999;
+                        checkPass(ok0 && ok1 && gpuWarm.lastBackend() == kPlatformBackend && dWF <= 1 && dWC <= 1,
+                            "10 GPU warm EV drag with HS dWarmVsFresh=" + std::to_string(dWF) + " dWarmVsCpu=" + std::to_string(dWC));
+                    }
+                    // 100% mask == full-image, 2-layer stacked mask resident & banded, plus ROI parity
+                    {
+                        sony2fuji::CanonicalEditState sw{}, sm{}, s2{};
+                        sw.processingVersion = sm.processingVersion = s2.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        sw.whiteBalanceMode = sony2fuji::RenderWhiteBalanceMode::Relative;
+                        sw.exposureEv = 1.1f; sw.temperatureKelvin = sony2fuji::displayV5KelvinFromTempSlider(45.0); sw.tint = -30.0f;
+                        sony2fuji::LocalMaskLayer lmFull{};
+                        lmFull.id = "f10"; lmFull.enabled = true; lmFull.inverted = true; lmFull.amount = 100.0f;
+                        lmFull.adjustments.exposureEv = 1.1f; lmFull.adjustments.temperature = 45.0f; lmFull.adjustments.tint = -30.0f;
+                        sm.localMasks.layers = {lmFull};
+                        sony2fuji::OwnedPixelBuffer wc, wg, mc, mg;
+                        const bool okW = renderCpuGpu(sw, roOrd10, wc, wg);
+                        const bool okM = renderCpuGpu(sm, roOrd10, mc, mg);
+                        const int dWG = (okW && okM) ? maxBufDn(wg, mg) : 999;
+                        const int dMG = (okM) ? maxBufDn(mc, mg) : 999;
+                        checkPass(okW && okM && dWG <= 1 && dMG <= 1,
+                            "10 GPU 100% mask == whole dWG=" + std::to_string(dWG) + " dMG=" + std::to_string(dMG));
+
+                        sony2fuji::LocalMaskLayer l1{}, l2{};
+                        l1.id = "l1"; l1.enabled = true; l1.amount = 100.0f;
+                        sony2fuji::MaskComponent c1{}; c1.id = "c1"; c1.kind = sony2fuji::MaskComponentKind::LinearGradient;
+                        c1.linear = {{0.1f, 0.1f}, {0.9f, 0.9f}, 60.0f};
+                        l1.components = {c1}; l1.adjustments.exposureEv = 1.2f; l1.adjustments.temperature = 50.0f; l1.adjustments.tint = -20.0f;
+                        l2.id = "l2"; l2.enabled = true; l2.amount = 85.0f;
+                        sony2fuji::MaskComponent c2{}; c2.id = "c2"; c2.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                        c2.radial = {{0.5f, 0.5f}, 0.4f, 0.4f, 0.0f, 50.0f, 50.0f};
+                        l2.components = {c2}; l2.adjustments.exposureEv = -0.6f; l2.adjustments.temperature = -30.0f; l2.adjustments.tint = 40.0f;
+                        s2.whiteBalanceMode = sony2fuji::RenderWhiteBalanceMode::Relative;
+                        s2.exposureEv = 0.5f; s2.temperatureKelvin = sony2fuji::displayV5KelvinFromTempSlider(25.0);
+                        s2.highlights = -1.0f; s2.shadows = 0.5f;
+                        s2.localMasks.layers = {l1, l2};
+                        sony2fuji::OwnedPixelBuffer b2c, b2g, b2Band;
+                        const bool ok2 = renderCpuGpu(s2, roOrd10, b2c, b2g);
+                        setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16384", 1);
+                        sony2fuji::Pipeline pBand; pBand.setGpuConfig(sony2fuji::GpuMode::Force);
+                        const bool ok2B = pBand.applyEditState(s2) == sony2fuji::RenderStatus::Ok &&
+                                          pBand.renderWithOptions(roOrd10, nullptr, &b2Band) == sony2fuji::RenderStatus::Ok;
+                        unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+                        const int d2Res = ok2 ? maxBufDn(b2c, b2g) : 999;
+                        const int d2Band = (ok2 && ok2B) ? maxBufDn(b2c, b2Band) : 999;
+                        checkPass(ok2 && ok2B && d2Res <= 1 && d2Band <= 1,
+                            "10 GPU 2-layer mask + HS resident=" + std::to_string(d2Res) + " banded=" + std::to_string(d2Band));
+
+                        auto roRoi10 = roOrd10;
+                        roRoi10.intent = sony2fuji::RenderIntent::Preview;
+                        roRoi10.viewportRoi = {true, 0.25f, 0.25f, 0.75f, 0.75f, 240u};
+                        sony2fuji::OwnedPixelBuffer roiC, roiG;
+                        const bool okRoi = renderCpuGpu(s2, roRoi10, roiC, roiG);
+                        const int dRoi = okRoi ? maxBufDn(roiC, roiG) : 999;
+                        checkPass(okRoi && dRoi <= 1, "10 GPU ROI 2-layer mask + HS CPU vs GPU maxDN=" + std::to_string(dRoi));
+                    }
+                }
             }
         }
     }

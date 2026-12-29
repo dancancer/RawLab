@@ -404,6 +404,7 @@ uint64_t Pipeline::computeGuideAppearanceKey(
     mixF32(wb.g);
     mixF32(wb.b);
     mixF32(exposure);
+    mixU64(params.displayV5ExpWb.hash());
     mixU64(params.hasCustomToSrgb ? 1u : 0u);
     if (params.hasCustomToSrgb) {
         for (const auto& row : params.customToSrgb) {

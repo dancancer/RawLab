@@ -705,4 +705,78 @@ bool GlesPhotoContext::runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w,
     return true;
 }
 
+namespace gles_photo_detail {
+
+uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
+    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive && !setup.textureActive)) {
+        return 0u;
+    }
+    const auto& params = setup.params;
+    uint64_t key = 14695981039346656037ull;
+    key = fnvHashVal(key, setup.sourceFingerprint);
+    key = fnvHashVal(key, setup.upw);
+    key = fnvHashVal(key, setup.uph);
+    key = fnvHashVal(key, setup.diagSrcW);
+    key = fnvHashVal(key, setup.diagSrcH);
+    key = fnvHashVal(key, params.processingVersion);
+    key = fnvHashVal(key, setup.toSrgb);
+    key = fnvHashVal(key, setup.exposure);
+    key = fnvHashVal(key, params.relativeWB);
+    key = fnvHashVal(key, params.displayV5ExpWb.hash());
+    key = fnvHashVal(key, params.displayInput);
+    key = fnvHashVal(key, params.calibration);
+    key = fnvHashVal(key, params.basicV3);
+    key = fnvHashVal(fnvHashVal(key, params.basicTone), params.basicToneGuideQuantiles.hash());
+    key = fnvHashVal(key, params.defringe);
+    key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
+    key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
+    key = fnvHashVal(key, params.roiMap);
+    key = fnvHashVal(key, setup.csUbo);
+    key = fnvHashVal(key, params.lutStrength);
+    const uintptr_t lutPtr = reinterpret_cast<uintptr_t>(params.lut.get());
+    const uintptr_t dcpPtr = reinterpret_cast<uintptr_t>(params.dcp.get());
+    key = fnvHashVal(key, lutPtr);
+    key = fnvHashVal(key, dcpPtr);
+    key = fnvHashVal(key, params.analog.diffusionEnabled);
+    key = fnvHashVal(key, params.analog.filmEnabled);
+    key = fnvHashVal(key, setup.targetGamut);
+    if (setup.analogActive) {
+        key = fnvHashVal(key, params.exifFocal35mm);
+        for (unsigned char ch : params.analog.diffusionJson) key = fnvHashVal(key, ch);
+        for (unsigned char ch : params.analog.filmJson) key = fnvHashVal(key, ch);
+    }
+    return key;
+}
+
+void buildGlesCpuFallbackBasicField(PhotoRenderSetup& setup) {
+    const auto& params = setup.params;
+    const RGB expWB = params.displayV5ExpWb.active
+        ? RGB(1.0f, 1.0f, 1.0f)
+        : RGB(params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.g * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure);
+    const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : setup.pw;
+    const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : setup.ph;
+    const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*> postCtx{
+        params.displayV5ExpWb.active ? &params.displayV5ExpWb : nullptr,
+        (params.basicToneGpuAfterCalibration && prepCal.active) ? &prepCal : nullptr
+    };
+    auto applyPost = +[](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*>*>(ctx);
+        RGB r = c.first ? applyDisplayV5ExposureWb(linear, *c.first) : linear;
+        return c.second ? applyCameraCalibrationPixel(r, *c.second) : r;
+    };
+    setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+        setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
+        (postCtx.first || postCtx.second) ? applyPost : nullptr, &postCtx,
+        diagW, diagH, varianceEps, unrollLuma));
+    setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
+    if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
+}
+
+} // namespace gles_photo_detail
+
 }

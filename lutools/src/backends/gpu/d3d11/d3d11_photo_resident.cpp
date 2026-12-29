@@ -69,6 +69,7 @@ uint64_t computeDehazeFingerprint(
     key = fnvHashVal(key, setup.toFilm);
     key = fnvHashVal(key, setup.exposure);
     key = fnvHashVal(key, params.relativeWB);
+    key = fnvHashVal(key, params.displayV5ExpWb.hash());
     key = fnvHashVal(key, params.displayInput);
     key = fnvHashVal(key, params.calibration);
     key = fnvHashVal(key, params.basicV3);
@@ -187,6 +188,7 @@ void D3D11PhotoRenderer::Impl::runSpotHealAndPrepareBasicTone(
     pId.exposureStrength[0] = 1.0f;
     pId.exposureStrength[1] = 1.0f;
     pId.exposureStrength[2] = 1.0f;
+    pId.displayV5Mat[0][3] = 0.0f;
     static const ColorConverter::Matrix3x3 idMat{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
     if (setup.buildBasicFieldOnGpu) {
         const uint32_t postFieldW = std::min(setup.pw, setup.gpuBasicFieldW);

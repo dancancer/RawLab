@@ -617,6 +617,65 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
     return finalizeResidentOutput(state, finalBuf, u8Buf, statsJob, output);
 }
 
+bool uploadCpuBasicField(
+    PhotoRenderState& state,
+    const RGB* fieldPixels,
+    int fieldW,
+    int fieldH,
+    const ColorConverter::Matrix3x3& fieldMatrix,
+    const RGB& exposureWb,
+    bool calibrateBeforeField
+) {
+    const RenderParams& renderParams = state.renderParams;
+    const int srcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : fieldW;
+    const int srcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : fieldH;
+    const PreparedCameraCalibration prepCal = prepareCameraCalibration(renderParams.calibration);
+    const float varianceEps = basicToneFieldVarianceEps(renderParams.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(renderParams.processingVersion, !renderParams.displayInput);
+    const bool applyDv5 = calibrateBeforeField && renderParams.displayV5ExpWb.active;
+    const RGB buildWb = applyDv5 ? RGB(1.0f, 1.0f, 1.0f) : exposureWb;
+    const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*> postCtx{
+        applyDv5 ? &renderParams.displayV5ExpWb : nullptr,
+        (calibrateBeforeField && prepCal.active) ? &prepCal : nullptr
+    };
+    auto applyPost = +[](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*>*>(ctx);
+        RGB r = c.first ? applyDisplayV5ExposureWb(linear, *c.first) : linear;
+        return c.second ? applyCameraCalibrationPixel(r, *c.second) : r;
+    };
+    const BasicToneV3Field cpuFallbackField = buildBasicToneV3Field(fieldPixels, fieldW, fieldH,
+        fieldMatrix, buildWb, (postCtx.first || postCtx.second) ? applyPost : nullptr, &postCtx,
+        srcW, srcH, varianceEps, unrollLuma);
+    state.fallbackBasicFieldW = static_cast<uint32_t>(cpuFallbackField.width);
+    state.fallbackBasicFieldH = static_cast<uint32_t>(cpuFallbackField.height);
+    if (cpuFallbackField.guideQuantiles.valid) {
+        state.resolvedBasicQuantiles = cpuFallbackField.guideQuantiles;
+    }
+    const size_t fieldCount = cpuFallbackField.slope.size();
+    const size_t fieldBytes = fieldCount * 2 * sizeof(float);
+    state.basicFieldBuffer = state.session
+        ? acquireMetalBuffer(state.context->device, state.session->basicFieldBuf, fieldBytes, state.budget)
+        : makeBuffer(state.context->device, fieldBytes);
+    if (!state.basicFieldBuffer) {
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to allocate Metal BasicToneV3 fallback field buffer");
+    }
+    auto* dstField = static_cast<float*>(state.basicFieldBuffer.contents);
+    for (size_t i = 0; i < fieldCount; ++i) {
+        dstField[i * 2] = cpuFallbackField.slope[i];
+        dstField[i * 2 + 1] = cpuFallbackField.intercept[i];
+    }
+    if (renderParams.basicToneFieldBuildCounter) {
+        ++(*renderParams.basicToneFieldBuildCounter);
+    }
+    if (state.session) {
+        state.session->basicFieldOwner.reset();
+        state.session->basicFieldGpuKey = 0u;
+    }
+    return true;
+}
+
 }
 
 #endif

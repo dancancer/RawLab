@@ -181,6 +181,7 @@ bool encodeBandCoreAndLookStages(
             stageParams.wbR = 1.0f;
             stageParams.wbG = 1.0f;
             stageParams.wbB = 1.0f;
+            stageParams.displayV5ExpActive = 0u;
         }
         if (!state.matrixStageOverride->basicTone) stageParams.basicToneActive = 0u;
         if (!dispatchPhotoKernel(encoder, context.matrixExposurePipeline, stageParams, current, next, nil,

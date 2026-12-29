@@ -684,6 +684,8 @@ PhotoParams makeParams(
     params.wbR = renderParams.relativeWB.r;
     params.wbG = renderParams.relativeWB.g;
     params.wbB = renderParams.relativeWB.b;
+    params.displayV5ExpActive = renderParams.displayV5ExpWb.active ? 1u : 0u;
+    std::memcpy(params.displayV5Mat, renderParams.displayV5ExpWb.proPhotoMatrix.data(), sizeof(params.displayV5Mat));
     params.lutStrength = lutStrength;
     params.contrast = renderParams.contrast;
     params.saturation = renderParams.saturation;

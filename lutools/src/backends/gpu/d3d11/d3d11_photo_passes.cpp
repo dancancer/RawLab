@@ -484,7 +484,8 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
             usesSceneGamutCompression(params.processingVersion), brushPlanPtr,
-            usesBasicV5Controls(params.processingVersion), basicV5Ctx, dehazeV5Ctx)) {
+            usesBasicV5Controls(params.processingVersion), basicV5Ctx, dehazeV5Ctx,
+            params.displayInput)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -522,9 +523,41 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
             : (dehazeV5Ctx->isPostLookClarity() ? LocalMaskGpuPassMode::PostLookClarity
                 : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)))
         : LocalMaskGpuPassMode::NonSpatial;
+    if (dehazeV5Ctx == nullptr && pack.hasDisplayV5ExpWb) {
+        const uint32_t pixelCount = static_cast<uint32_t>(totalPixels);
+        const Buffer* boundPrefix = (prefixPtr && prefixPtr->srv) ? prefixPtr : &filterDummy;
+        const Buffer* boundField = basicField.srv ? &basicField : &filterDummy;
+        const Buffer* boundDehaze = (dehazeFieldBuf && dehazeFieldBuf->srv) ? dehazeFieldBuf : &filterDummy;
+        if (weightBuf && weightBuf->uav) {
+            for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
+                const auto& meta = pack.layers[li];
+                if (!meta.hasDisplayV5ExpWb || meta.savedWeightSlot < 0) continue;
+                D3DLocalMaskGpuParams wp{};
+                wp.width = w; wp.height = h; wp.layerIndex = li; wp.totalPoints = pack.totalPoints;
+                wp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
+                wp.blurRadius = static_cast<uint32_t>(meta.savedWeightSlot) * pixelCount;
+                const Buffer* srvsW[6]{curPtr, &localMaskDesc, curPtr, boundPrefix, boundField, boundDehaze};
+                const Buffer* uavsW[3]{nullptr, nullptr, weightBuf};
+                dispatchLocalMask(localMasksExecuteShader.Get(), wp, srvsW, uavsW, pixelCount,
+                                  gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
+            }
+        }
+        Buffer& dst = nextSlotFn();
+        allocate(dst, totalPixels, true);
+        D3DLocalMaskGpuParams ep{};
+        ep.width = w; ep.height = h; ep.layerIndex = 0u; ep.totalPoints = pack.totalPoints;
+        ep.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::DisplayV5ExpWb);
+        const Buffer* srvsE[6]{curPtr, &localMaskDesc, curPtr, boundPrefix, boundField, boundDehaze};
+        const Buffer* uavsE[3]{&dst, nullptr, nullptr};
+        dispatchLocalMask(localMasksExecuteShader.Get(), ep, srvsE, uavsE, pixelCount,
+                          gpuLocalMaskMaxPixelsPerDispatch(pack.displayV5ExpWbDirectBrushPoints));
+        curPtr = &dst;
+    }
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
+        const Buffer* layerWeightBuf = (dehazeV5Ctx == nullptr && pack.hasDisplayV5ExpWb && pack.layers[li].hasDisplayV5ExpWb)
+            ? nullptr : weightBuf;
         executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curPtr, nextSlotFn, prefixPtr,
-                              dehazeFieldBuf, postPass, weightBuf, false);
+                              dehazeFieldBuf, postPass, layerWeightBuf, false);
     }
 }
 
@@ -578,9 +611,38 @@ void D3D11PhotoRenderer::Impl::runLocalMasksBanded(
         writeBytes(localMaskDesc, job.pack->words.data(), job.pack->words.size() * sizeof(uint32_t));
         Buffer* curPtr = &processing[0];
         auto nextSlot = [&]() -> Buffer& { return curPtr == &processing[0] ? processing[1] : processing[0]; };
-        for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
-            executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows, job.pack->totalPoints,
-                                  curPtr, nextSlot, nullptr, dehazeFieldBuf, postPass, wBufPtr, true);
+        if (job.displayV5ExpWbPass) {
+            const uint32_t pixelCount = static_cast<uint32_t>(bandPixels);
+            const Buffer* boundField = basicField.srv ? &basicField : &filterDummy;
+            const Buffer* boundDehaze = (dehazeFieldBuf && dehazeFieldBuf->srv) ? dehazeFieldBuf : &filterDummy;
+            Buffer& dst = nextSlot();
+            allocate(dst, bandPixels, true);
+            D3DLocalMaskGpuParams ep{};
+            ep.width = job.width; ep.height = job.bandRows; ep.layerIndex = 0u; ep.totalPoints = job.pack->totalPoints;
+            ep.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::DisplayV5ExpWb);
+            const Buffer* srvsE[6]{curPtr, &localMaskDesc, curPtr, &filterDummy, boundField, boundDehaze};
+            const Buffer* uavsE[3]{&dst, nullptr, nullptr};
+            dispatchLocalMask(localMasksExecuteShader.Get(), ep, srvsE, uavsE, pixelCount,
+                              gpuLocalMaskMaxPixelsPerDispatch(job.pack->displayV5ExpWbDirectBrushPoints));
+            curPtr = &dst;
+        } else if (job.saveWeightOnly) {
+            if (wBufPtr && wBufPtr->uav && job.layerBegin < job.layerEnd) {
+                const uint32_t pixelCount = static_cast<uint32_t>(bandPixels);
+                const Buffer* boundField = basicField.srv ? &basicField : &filterDummy;
+                const Buffer* boundDehaze = (dehazeFieldBuf && dehazeFieldBuf->srv) ? dehazeFieldBuf : &filterDummy;
+                D3DLocalMaskGpuParams wp{};
+                wp.width = job.width; wp.height = job.bandRows; wp.layerIndex = job.layerBegin; wp.totalPoints = job.pack->totalPoints;
+                wp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
+                const Buffer* srvsW[6]{curPtr, &localMaskDesc, curPtr, &filterDummy, boundField, boundDehaze};
+                const Buffer* uavsW[3]{nullptr, nullptr, wBufPtr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), wp, srvsW, uavsW, pixelCount,
+                                  gpuLocalMaskMaxPixelsPerDispatch(job.pack->layers[job.layerBegin].directBrushPoints));
+            }
+        } else {
+            for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
+                executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows, job.pack->totalPoints,
+                                      curPtr, nextSlot, nullptr, dehazeFieldBuf, postPass, wBufPtr, true);
+            }
         }
         if (job.savedWeightOut != nullptr) {
             const size_t outCount = static_cast<size_t>(job.outRows) * job.width;
@@ -596,126 +658,6 @@ void D3D11PhotoRenderer::Impl::runLocalMasksBanded(
                       job.out, static_cast<size_t>(job.outRows) * job.width);
         }
     }, basicV5Ctx, dehazeV5Ctx, savedWeightsOut, savedWeightsIn);
-}
-
-void D3D11PhotoRenderer::Impl::runTextureV5Resident(
-    Buffer*& cur, const std::function<Buffer&()>& nextSlot, uint32_t pw, uint32_t ph,
-    const RenderParams& params, const PhotoPreparedSetup& setup, uint64_t cacheKey, const Buffer* weightBuf) {
-    const auto grid = resolveTextureV5GridParamsForImage(
-        static_cast<int>(pw), static_cast<int>(ph), params.atmosphereSourceWidth, params.atmosphereSourceHeight, params.roiMap);
-    if (!grid.active) return;
-    const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
-    const uint64_t fullKey = (cacheKey != 0) ? d3d11_detail::fnvHashVal(d3d11_detail::fnvHashVal(d3d11_detail::fnvHashVal(
-        d3d11_detail::fnvHashVal(d3d11_detail::fnvHashVal(cacheKey, grid.s), grid.q), roiOx), roiOy), setup.targetGamut) : 0;
-    const bool allowCache = (params.intent == RenderIntent::Preview) && (fullKey != 0);
-    if (params.atmosphere.texture != 0.0f) {
-        uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
-        buildTextureV5FieldGpu(*cur, pw, ph, grid, roiOx, roiOy, setup.targetGamut, allowCache, fullKey, gw, gh, gx0, gy0, params.textureV5Cache);
-        SpatialGpuParams sp{};
-        sp.stage = static_cast<uint32_t>(SpatialKernel::TextureV5Apply);
-        sp.strength = textureV5Gain(params.atmosphere.texture);
-        sp.flags[0] = (setup.targetGamut & 3u) | ((static_cast<uint32_t>(grid.s) & 0xFFu) << 4u);
-        sp.flags[1] = gw; sp.flags[2] = gh; sp.flags[3] = 0u;
-        sp.airlight[0] = static_cast<float>(roiOx); sp.airlight[1] = static_cast<float>(roiOy);
-        sp.airlight[2] = static_cast<float>(gx0); sp.airlight[3] = static_cast<float>(gy0);
-        Buffer& dst = nextSlot();
-        runSpatialResident(*cur, dst, pw, ph, sp, nullptr, &texV5Field);
-        cur = &dst;
-    }
-    if (setup.maskTextureV5Active) {
-        uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
-        buildTextureV5FieldGpu(*cur, pw, ph, grid, roiOx, roiOy, setup.targetGamut,
-            allowCache && (params.atmosphere.texture == 0.0f), fullKey, gw, gh, gx0, gy0, params.textureV5Cache);
-        const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
-            gw, gh, grid.s, gx0, gy0, roiOx, roiOy, static_cast<TargetGamut>(setup.targetGamut),
-            weightBuf && weightBuf->srv != nullptr, false);
-        runLocalMasksResident(cur, nextSlot, pw, ph, params, nullptr, &texCtx, &texV5Field, nullptr, weightBuf);
-    }
-}
-
-void D3D11PhotoRenderer::Impl::spatialTextureV5Bands(
-    const ImageData& input, ImageData& output, const RenderParams& params,
-    const PhotoPreparedSetup& setup, const LocalMaskSavedWeights* savedWeightsIn) {
-    const uint32_t w = static_cast<uint32_t>(input.width), h = static_cast<uint32_t>(input.height);
-    const auto grid = resolveTextureV5GridParamsForImage(
-        static_cast<int>(w), static_cast<int>(h), params.atmosphereSourceWidth, params.atmosphereSourceHeight, params.roiMap);
-    if (!grid.active) { output = input; return; }
-    const uint32_t halo = static_cast<uint32_t>(grid.haloPx() + grid.s);
-    const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(w), static_cast<int>(h), params.roiMap);
-    const size_t dispatchLimit = std::min<size_t>(UINT32_MAX, size_t(w) * (65535u * 16u));
-    const PhotoBands plan(w, h, w, h, kPhotoTileBytes, dispatchLimit);
-    size_t bandCap = 0u;
-    for (uint32_t row = 0u; row < h;) {
-        const auto b = plan.at(row, halo);
-        bandCap = std::max(bandCap, size_t(b.last - b.first + 1u) * w);
-        row += b.rows;
-    }
-    allocate(processing[0], bandCap, true);
-    allocate(processing[1], bandCap, true);
-    if (spAux1.bytes == 0) allocate(spAux1, 1, true);
-    if (setup.maskTextureV5Active) ensureLocalMaskShaders();
-    Buffer bandWeightBuf; std::vector<float> weightStage;
-    float fullRoi[4]{0.0f, 0.0f, 1.0f, 1.0f}; fillRoiNormalizedRect(params.roiMap, fullRoi);
-    const float invH = 1.0f / static_cast<float>(std::max(1u, h));
-    for (uint32_t row = 0u; row < h;) {
-        const auto band = plan.at(row, halo);
-        const uint32_t bandRows = band.last - band.first + 1u;
-        const size_t bandPixels = size_t(w) * bandRows;
-        const int32_t bandOy = roiOy + static_cast<int32_t>(band.first);
-        write(processing[0], input.pixels.data() + size_t(band.first) * w, bandPixels);
-        Buffer* curPtr = &processing[0];
-        auto nextSlot = [&]() -> Buffer& { return curPtr == &processing[0] ? processing[1] : processing[0]; };
-        if (params.atmosphere.texture != 0.0f) {
-            uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
-            buildTextureV5FieldGpu(*curPtr, w, bandRows, grid, roiOx, bandOy, setup.targetGamut, false, 0, gw, gh, gx0, gy0);
-            SpatialGpuParams sp{};
-            sp.width = w; sp.height = h; sp.rowOffset = band.first; sp.rows = bandRows;
-            sp.srcRowOffset = band.first; sp.auxRowOffset = band.first;
-            sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
-            sp.stage = static_cast<uint32_t>(SpatialKernel::TextureV5Apply);
-            sp.strength = textureV5Gain(params.atmosphere.texture);
-            sp.flags[0] = (setup.targetGamut & 3u) | ((static_cast<uint32_t>(grid.s) & 0xFFu) << 4u);
-            sp.flags[1] = gw; sp.flags[2] = gh; sp.flags[3] = 0u;
-            sp.airlight[0] = static_cast<float>(roiOx); sp.airlight[1] = static_cast<float>(roiOy);
-            sp.airlight[2] = static_cast<float>(gx0); sp.airlight[3] = static_cast<float>(gy0);
-            Buffer& dst = nextSlot();
-            dispatchSpatial(sp, *curPtr, dst, spAux1, &texV5Field);
-            curPtr = &dst;
-        }
-        if (setup.maskTextureV5Active) {
-            uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
-            buildTextureV5FieldGpu(*curPtr, w, bandRows, grid, roiOx, bandOy, setup.targetGamut, false, 0, gw, gh, gx0, gy0);
-            float bandRoi[4]{fullRoi[0], fullRoi[1] + static_cast<float>(band.first) * invH * fullRoi[3],
-                fullRoi[2], fullRoi[3] * (static_cast<float>(bandRows) * invH)};
-            const bool hasWeights = savedWeightsIn && !savedWeightsIn->empty() && band.first + bandRows <= static_cast<uint32_t>(savedWeightsIn->height);
-            const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
-                gw, gh, grid.s, gx0, gy0, roiOx, bandOy, static_cast<TargetGamut>(setup.targetGamut), hasWeights, true);
-            LocalMaskGpuPackResult pack;
-            if (packLocalMasksGpuDescriptor(params.localMasks, params.precomputedLocalMaskAnchors,
-                    static_cast<int>(w), static_cast<int>(bandRows), bandRoi, pack,
-                    usesSceneGamutCompression(params.processingVersion), nullptr, true, nullptr, &texCtx)) {
-                localMaskDescHash = 0u; localMaskDescNeedsSample = false;
-                allocateTyped(localMaskDesc, pack.words.size(), sizeof(uint32_t), true);
-                writeBytes(localMaskDesc, pack.words.data(), pack.words.size() * sizeof(uint32_t));
-                for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-                    const Buffer* wBufPtr = nullptr;
-                    const int wSlot = pack.layers[li].savedWeightSlot;
-                    if (hasWeights && wSlot >= 0 && wSlot < savedWeightsIn->layerCount) {
-                        allocateTyped(bandWeightBuf, bandCap, sizeof(float), false);
-                        weightStage.resize(bandPixels);
-                        const uint16_t* srcQ = savedWeightsIn->plane(wSlot) + size_t(band.first) * w;
-                        for (size_t i = 0; i < bandPixels; ++i) weightStage[i] = static_cast<float>(srcQ[i]) * (1.0f / 65535.0f);
-                        writeBytes(bandWeightBuf, weightStage.data(), bandPixels * sizeof(float));
-                        wBufPtr = &bandWeightBuf;
-                    }
-                    executeLocalMaskLayer(li, pack.layers[li], w, bandRows, pack.totalPoints, curPtr, nextSlot,
-                        nullptr, &texV5Field, LocalMaskGpuPassMode::PostLookTexture, wBufPtr, true);
-                }
-            }
-        }
-        readRange(*curPtr, size_t(row - band.first) * w, output.pixels.data() + size_t(row) * w, size_t(band.rows) * w);
-        row += band.rows;
-    }
 }
 
 namespace {

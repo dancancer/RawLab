@@ -44,6 +44,7 @@ void computeDehazeCacheKey(PhotoRenderState& state) {
     h = fnvHashVal(h, state.toFGamut);
     h = fnvHashVal(h, state.workParams.exposureScale);
     h = fnvHashVal(h, renderParams.relativeWB);
+    h = fnvHashVal(h, renderParams.displayV5ExpWb.hash());
     h = fnvHashVal(h, renderParams.displayInput);
     h = fnvHashVal(h, renderParams.calibration);
     h = fnvHashVal(h, renderParams.basicV3);

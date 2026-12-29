@@ -26,7 +26,8 @@ struct Pipeline::MaskOverlaySource {
     ImageData region(const RoiSubRect& rect) const;
     BasicToneV3Field buildBasicToneField(
         const RGB& buildWb, const CameraCalibrationOptions& cal, bool fieldAfterCal,
-        ProcessingVersion pv, bool displayInput) const;
+        ProcessingVersion pv, bool displayInput,
+        const DisplayV5ExposureWbParams& displayV5ExpWb = {}) const;
 };
 
 RenderStatus writeMaskOverlayOutput(

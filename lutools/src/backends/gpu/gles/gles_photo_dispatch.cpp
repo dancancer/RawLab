@@ -124,6 +124,7 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
     restoreBandedPhotoProgramState(context);
     context.matrixUniform("toSrgb", idMat);
     glUniform3f(context.uniform("exposureWB"), 1.0f, 1.0f, 1.0f);
+    glUniform1i(context.uniform("displayV5ExpActive"), 0);
     const bool hasCalib = (setup.csUbo.csFlags[0] & 1u) != 0u;
     ColorScienceGpuParams csNoCalib = setup.csUbo;
     csNoCalib.csFlags[0] = 0u;

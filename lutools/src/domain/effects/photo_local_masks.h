@@ -198,8 +198,12 @@ struct LocalMaskAdjustments {
 
     bool valid() const;
     bool active() const;
+    bool hasExposureOrWb() const noexcept {
+        return exposureEv != 0.0f || temperature != 0.0f || tint != 0.0f;
+    }
     bool activeIgnoringDehaze() const;
     bool activeIgnoringPostLookV5() const;
+    bool activeIgnoringPostLookAndExpWbV5() const;
     bool activeBeforeClarityV5() const { return dehaze != 0.0f || contrast != 0.0f || activeIgnoringPostLookV5(); }
     bool activeBeforeTextureV5() const { return clarity != 0.0f || activeBeforeClarityV5(); }
     bool gpuSupported() const;

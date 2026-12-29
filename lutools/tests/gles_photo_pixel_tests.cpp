@@ -4666,6 +4666,90 @@ void testBasicV5ContrastGlesParity() {
                     const bool hasD3dArea = sony2fuji::kD3DPhotoShader.find("resizeAreaV5") != std::string::npos &&
                                             sony2fuji::kD3DPhotoShader.find("contrastV5.x != 0.0") != std::string::npos;
                     checkPass(hasD3dArea, "D3D11 photo shader contains BasicV5 resizeAreaV5 gated by contrastV5.x");
+
+                    // 10: BasicV5 display-input exposure, temperature, tint & local masks GLES VM pixel parity (resident & banded).
+                    {
+                        auto src10 = makeColorfulTestImage(64, 64);
+                        auto srgbEnc10 = [](float v) {
+                            return (v <= 0.0031308f) ? (v * 12.92f) : (1.055f * std::pow(std::max(v, 0.0f), 1.0f / 2.4f) - 0.055f);
+                        };
+                        auto runCpu10 = [&](const sony2fuji::RenderParams& p) {
+                            sony2fuji::ImageData img = src10;
+                            if (p.displayV5ExpWb.active) {
+                                for (auto& px : img.pixels) px = sony2fuji::applyDisplayV5ExposureWb(px, p.displayV5ExpWb);
+                            }
+                            if (p.basicTone.active() && p.basicToneField) {
+                                sony2fuji::applyBasicToneV3WithField(img, p.basicTone, *p.basicToneField, {},
+                                    sony2fuji::ProcessingVersion::BasicV5, false);
+                            }
+                            if (p.localMasks.active()) {
+                                sony2fuji::applyLocalMasks(img, p.localMasks, true, true, p.basicToneField.get(), true);
+                            }
+                            for (auto& px : img.pixels) {
+                                px = {srgbEnc10(px.r), srgbEnc10(px.g), srgbEnc10(px.b)};
+                            }
+                            return img;
+                        };
+                        auto clampDiffDn10 = [](const sony2fuji::ImageData& a, const sony2fuji::ImageData& b) {
+                            if (a.pixels.size() != b.pixels.size() || a.pixels.empty()) return 999.0;
+                            double worst = 0.0;
+                            for (size_t i = 0; i < a.pixels.size(); ++i) {
+                                worst = std::max(worst, double(std::abs(std::clamp(a.pixels[i].r, 0.0f, 1.0f) - std::clamp(b.pixels[i].r, 0.0f, 1.0f))) * 255.0);
+                                worst = std::max(worst, double(std::abs(std::clamp(a.pixels[i].g, 0.0f, 1.0f) - std::clamp(b.pixels[i].g, 0.0f, 1.0f))) * 255.0);
+                                worst = std::max(worst, double(std::abs(std::clamp(a.pixels[i].b, 0.0f, 1.0f) - std::clamp(b.pixels[i].b, 0.0f, 1.0f))) * 255.0);
+                            }
+                            return worst;
+                        };
+                        sony2fuji::RenderParams p10{};
+                        p10.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        p10.displayInput = true;
+                        p10.basicV3 = true;
+                        p10.intent = sony2fuji::RenderIntent::Final;
+                        p10.displayV5ExpWb = sony2fuji::makeDisplayV5ExposureWbParams(
+                            true, sony2fuji::ProcessingVersion::BasicV5, true,
+                            sony2fuji::displayV5KelvinFromTempSlider(55.0), -35.0f, 1.25f, 1.0f, {1, 1, 1});
+                        p10.basicTone = {1.0f, 0.5f}; // highlights=-100 (negated), shadows=+50
+                        auto postFn = +[](const sony2fuji::RGB& px, const void* ctx) -> sony2fuji::RGB {
+                            return sony2fuji::applyDisplayV5ExposureWb(px, *static_cast<const sony2fuji::DisplayV5ExposureWbParams*>(ctx));
+                        };
+                        const sony2fuji::ColorConverter::Matrix3x3 idM{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+                        auto field10 = std::make_shared<sony2fuji::BasicToneV3Field>(sony2fuji::buildBasicToneV3Field(
+                            src10.pixels.data(), src10.width, src10.height, idM, {1, 1, 1}, postFn, &p10.displayV5ExpWb,
+                            src10.width, src10.height, sony2fuji::basicToneFieldVarianceEps(sony2fuji::ProcessingVersion::BasicV5), false));
+                        p10.basicToneField = field10;
+                        p10.basicToneGuideQuantiles = field10->guideQuantiles;
+
+                        sony2fuji::GlesPhotoRenderer g10;
+                        sony2fuji::ImageData gOut, gBandOut;
+                        const bool ok10 = g10.render(src10, sony2fuji::ColorSpace::sRGB, p10, 64u, 64u, 1001u, gOut);
+                        const auto cOut = runCpu10(p10);
+                        checkPass(ok10 && clampDiffDn10(gOut, cOut) <= 1.0,
+                            "GLES 10 display-v5 exp+WB+HS resident maxDN=" + std::to_string(clampDiffDn10(gOut, cOut)));
+
+                        // 2-layer stacked local masks (exposure + WB) resident & banded
+                        sony2fuji::RenderParams pm10 = p10;
+                        pm10.basicTone = {}; pm10.basicToneField.reset(); pm10.basicToneGuideQuantiles = {};
+                        sony2fuji::LocalMaskLayer ml1{}, ml2{};
+                        ml1.id = "gm1"; ml1.enabled = true; ml1.inverted = true; ml1.amount = 70.0f;
+                        ml1.adjustments.exposureEv = 1.0f; ml1.adjustments.temperature = 40.0f; ml1.adjustments.tint = -25.0f;
+                        ml2.id = "gm2"; ml2.enabled = true; ml2.amount = 80.0f;
+                        sony2fuji::MaskComponent mc2{}; mc2.id = "gmc2"; mc2.kind = sony2fuji::MaskComponentKind::LinearGradient;
+                        mc2.linear = {{0.1f, 0.2f}, {0.9f, 0.8f}, 50.0f};
+                        ml2.components = {mc2}; ml2.adjustments.exposureEv = -0.6f; ml2.adjustments.temperature = -30.0f; ml2.adjustments.tint = 35.0f;
+                        pm10.localMasks.layers = {ml1, ml2};
+                        const auto cmOut = runCpu10(pm10);
+                        const bool okM = g10.render(src10, sony2fuji::ColorSpace::sRGB, pm10, 64u, 64u, 1002u, gOut);
+                        const auto savedCfg10 = rawlabtest::glesVmConfig();
+                        rawlabtest::glesVmConfig().maxSsboBytes = 40u * 1024u;
+                        sony2fuji::GlesPhotoRenderer g10Band;
+                        const bool okMB = g10Band.render(src10, sony2fuji::ColorSpace::sRGB, pm10, 64u, 64u, 0u, gBandOut);
+                        const auto rep10Band = g10Band.lastExecutionReport();
+                        rawlabtest::glesVmConfig() = savedCfg10;
+                        checkPass(okM && okMB && rep10Band.tier == sony2fuji::GpuExecutionTier::Banded &&
+                            clampDiffDn10(gOut, cmOut) <= 1.0 && clampDiffDn10(gBandOut, cmOut) <= 1.0,
+                            "GLES 10 2-layer local mask exp+WB resDN=" + std::to_string(clampDiffDn10(gOut, cmOut)) +
+                            " bandDN=" + std::to_string(clampDiffDn10(gBandOut, cmOut)));
+                    }
                 }
             }
         }

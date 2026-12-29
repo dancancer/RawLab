@@ -392,6 +392,7 @@ void D3D11PhotoRenderer::Impl::runBandedPreLookCalibAndTone(
     pId.exposureStrength[0] = 1.0f;
     pId.exposureStrength[1] = 1.0f;
     pId.exposureStrength[2] = 1.0f;
+    pId.displayV5Mat[0][3] = 0.0f;
     static const ColorConverter::Matrix3x3 idMat{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
     const bool hasCalib = (setup.csParams.csFlags[0] & 1u) != 0u;
     ColorScienceGpuParams csNoCalib = setup.csParams;

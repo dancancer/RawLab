@@ -494,16 +494,19 @@ std::string Pipeline::buildFullResBasicToneFieldCacheKey(
     const float wbScale = (wb.g > 0.0f && std::isfinite(wb.g)) ? wb.g : 1.0f;
     const RGB unitWB(wb.r / wbScale, wb.g / wbScale, wb.b / wbScale);
     const float scalarExposure = exposure * wbScale;
-    const bool scaleable = !unrollLuma && !fieldAfterCal &&
+    const bool nonLinearDisplayExp = local.displayV5ExpWb.active;
+    const bool scaleable = !unrollLuma && !fieldAfterCal && !nonLinearDisplayExp &&
         std::isfinite(scalarExposure) && scalarExposure > 0.0f;
     outScaleable = scaleable;
     outScalarExposure = scalarExposure;
-    outBuildWb = scaleable ? unitWB : RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    outBuildWb = nonLinearDisplayExp ? RGB(1.0f, 1.0f, 1.0f)
+        : (scaleable ? unitWB : RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b));
     if (sourceIdentityKey == 0ULL) return {};
 
     std::string key = "full:" + std::to_string(sourceIdentityKey) +
         ":" + std::to_string(canvasW) + "x" + std::to_string(canvasH) +
-        ":u:" + (unrollLuma ? "1" : "0");
+        ":u:" + (unrollLuma ? "1" : "0") +
+        ":dv5e:" + std::to_string(local.displayV5ExpWb.hash());
     auto appendFloatBits = [&](float value) {
         const float canonical = (value == 0.0f) ? 0.0f : value;
         uint32_t bits = 0;
@@ -588,17 +591,30 @@ RenderStatus Pipeline::buildFullResBasicToneFieldForRoi(
         return RenderStatus::Ok;
     }
 
-    const PreparedCameraCalibration prepCal = fieldAfterCal
-        ? prepareCameraCalibration(local.calibration) : PreparedCameraCalibration{};
-    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+    struct RoiBasicFieldPostCtx {
+        const DisplayV5ExposureWbParams* dv5 = nullptr;
+        PreparedCameraCalibration cal{};
+        bool applyCal = false;
+    };
+    RoiBasicFieldPostCtx postCtx{
+        local.displayV5ExpWb.active ? &local.displayV5ExpWb : nullptr,
+        fieldAfterCal ? prepareCameraCalibration(local.calibration) : PreparedCameraCalibration{},
+        false
+    };
+    postCtx.applyCal = fieldAfterCal && postCtx.cal.active;
+    const bool needPost = local.displayV5ExpWb.active || postCtx.applyCal;
+    auto applyPost = [](const RGB& p, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const RoiBasicFieldPostCtx*>(ctx);
+        RGB r = c.dv5 ? applyDisplayV5ExposureWb(p, *c.dv5) : p;
+        if (c.applyCal) r = applyCameraCalibrationPixel(r, c.cal);
+        return r;
     };
 
     std::shared_ptr<BasicToneV3Field> computed;
     if (local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
         computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
             rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
-            toSrgb, buildWb, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            toSrgb, buildWb, needPost ? +applyPost : nullptr, &postCtx,
             canvasW, canvasH, varianceEps, unrollLuma));
     } else {
         ImageData loaded;
@@ -615,7 +631,7 @@ RenderStatus Pipeline::buildFullResBasicToneFieldForRoi(
         }
         computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
             src->pixels.data(), src->width, src->height,
-            toSrgb, buildWb, (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            toSrgb, buildWb, needPost ? +applyPost : nullptr, &postCtx,
             canvasW, canvasH, varianceEps, unrollLuma));
     }
     ++fieldCaches_->basicToneFieldBuildCount;

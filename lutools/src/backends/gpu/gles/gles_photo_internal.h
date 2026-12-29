@@ -570,6 +570,8 @@ inline bool glesDeferGpuBasicField(const PhotoRenderSetup& setup) noexcept {
 bool mapAnalogGpuError(RenderStatus st, const char* stageName, GpuRenderOutcome& outcome);
 bool failGpuFilter(const char* fallbackMessage, GpuRenderOutcome& outcome,
                    ErrorCode err = ErrorCode::ProcessingError);
+uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept;
+void buildGlesCpuFallbackBasicField(PhotoRenderSetup& setup);
 
 bool executeResidentPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
                              ImageData& output, GpuRenderOutcome& outcome,

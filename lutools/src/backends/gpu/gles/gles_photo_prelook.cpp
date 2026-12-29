@@ -332,7 +332,8 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
             usesSceneGamutCompression(params.processingVersion), brushPlanPtr,
-            usesBasicV5Controls(params.processingVersion), basicV5Ctx, dehazeV5Ctx)) {
+            usesBasicV5Controls(params.processingVersion), basicV5Ctx, dehazeV5Ctx,
+            params.displayInput)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -381,8 +382,36 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
             : (dehazeV5Ctx->isPostLookClarity() ? LocalMaskGpuPassMode::PostLookClarity
                 : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)))
         : LocalMaskGpuPassMode::NonSpatial;
+    if (dehazeV5Ctx == nullptr && pack.hasDisplayV5ExpWb) {
+        if (weightBuf != 0u) {
+            for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
+                const auto& meta = pack.layers[li];
+                if (!meta.hasDisplayV5ExpWb || meta.savedWeightSlot < 0) continue;
+                const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
+                GlesLocalMaskUbo wUbo{};
+                wUbo.dims[0] = w; wUbo.dims[1] = h; wUbo.dims[2] = li;
+                wUbo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
+                wUbo.dispatch[1] = static_cast<uint32_t>(meta.savedWeightSlot) * static_cast<uint32_t>(totalPixels);
+                wUbo.dispatch[2] = pack.totalPoints;
+                dispatchLocalMask(lmMasksProgram, wUbo, buffers[curIdx], weightBuf, lmBuffers[0], buffers[curIdx],
+                                  totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, basicFieldBuf);
+            }
+        }
+        const int dstIdx = nextPingPongSlot(curIdx);
+        allocate(dstIdx, workBytes);
+        const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(pack.displayV5ExpWbDirectBrushPoints));
+        GlesLocalMaskUbo eUbo{};
+        eUbo.dims[0] = w; eUbo.dims[1] = h; eUbo.dims[2] = 0u;
+        eUbo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::DisplayV5ExpWb);
+        eUbo.dispatch[2] = pack.totalPoints;
+        dispatchLocalMask(lmBlurProgram, eUbo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx],
+                          totalPixels, prefixBuf, brushChunk, brushChunk < totalPixels, 0u);
+        curIdx = dstIdx;
+    }
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, postMode, weightBuf, false);
+        const GLuint layerWeightBuf = (dehazeV5Ctx == nullptr && pack.hasDisplayV5ExpWb && pack.layers[li].hasDisplayV5ExpWb)
+            ? 0u : weightBuf;
+        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, postMode, layerWeightBuf, false);
     }
 }
 
@@ -494,9 +523,32 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
         checkGL();
         lmDescHash = 0u; lmDescNeedsSample = false;
         int curIdx = 0;
-        for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
-            executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows,
-                                  job.pack->totalPoints, curIdx, 0u, basicFieldBuf, postMode, wBuf, true);
+        if (job.displayV5ExpWbPass) {
+            const int dstIdx = nextPingPongSlot(curIdx);
+            allocate(dstIdx, bandBytes);
+            const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(job.pack->displayV5ExpWbDirectBrushPoints));
+            GlesLocalMaskUbo eUbo{};
+            eUbo.dims[0] = job.width; eUbo.dims[1] = job.bandRows; eUbo.dims[2] = 0u;
+            eUbo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::DisplayV5ExpWb);
+            eUbo.dispatch[2] = job.pack->totalPoints;
+            dispatchLocalMask(lmBlurProgram, eUbo, buffers[curIdx], buffers[dstIdx], lmBuffers[0], buffers[curIdx],
+                              bandPixels, 0u, brushChunk, brushChunk < bandPixels, 0u);
+            curIdx = dstIdx;
+        } else if (job.saveWeightOnly) {
+            if (wBuf != 0u && job.layerBegin < job.layerEnd) {
+                const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(job.pack->layers[job.layerBegin].directBrushPoints));
+                GlesLocalMaskUbo wUbo{};
+                wUbo.dims[0] = job.width; wUbo.dims[1] = job.bandRows; wUbo.dims[2] = job.layerBegin;
+                wUbo.dims[3] = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
+                wUbo.dispatch[2] = job.pack->totalPoints;
+                dispatchLocalMask(lmMasksProgram, wUbo, buffers[curIdx], wBuf, lmBuffers[0], buffers[curIdx],
+                                  bandPixels, 0u, brushChunk, brushChunk < bandPixels, basicFieldBuf);
+            }
+        } else {
+            for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
+                executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows,
+                                      job.pack->totalPoints, curIdx, 0u, basicFieldBuf, postMode, wBuf, true);
+            }
         }
         if (job.savedWeightOut != nullptr && wBuf != 0u) {
             const size_t outCount = static_cast<size_t>(job.outRows) * job.width;

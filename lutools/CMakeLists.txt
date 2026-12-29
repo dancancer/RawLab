@@ -140,6 +140,7 @@ set(CORE_SOURCES
     src/domain/color/photo_color.cpp
     src/domain/tone/photo_tone_controls.cpp
     src/domain/tone/photo_basic_controls_v3.cpp
+    src/domain/tone/photo_display_v5_exposure.cpp
     src/domain/tone/photo_auto_adjust.cpp
     src/domain/recipe/processing_migration.cpp
     src/domain/effects/photo_atmosphere.cpp
@@ -157,6 +158,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/analog_registry.cpp
     src/pipeline/sdr/analog_loader.cpp
     src/domain/effects/photo_local_masks.cpp
+    src/domain/effects/photo_local_masks_models.cpp
     src/domain/effects/photo_local_masks_brush_cache.cpp
     src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp
     src/domain/effects/raster_mask_codec.cpp

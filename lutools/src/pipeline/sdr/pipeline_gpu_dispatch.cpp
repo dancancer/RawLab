@@ -434,6 +434,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.applyMatrix = applyMatrix;
     pass.toSrgb = cpuToSrgb;
     pass.exposureWB = RGB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
+    pass.displayV5ExpWb = local_.displayV5ExpWb;
     pass.displayInput = displayInput_;
     pass.lookConfig = lookConfig;
     pass.analysisWidth = atmosphereSourceWidth_;

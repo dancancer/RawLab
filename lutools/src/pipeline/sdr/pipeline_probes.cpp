@@ -481,11 +481,23 @@ RenderStatus Pipeline::sampleWbProbe(
         outResult.sampledRgb = {mean.r, mean.g, mean.b};
 
         double temp = 6500.0, tint = 0.0;
-        relativeTemperatureTint(mean, temp, tint);
-        const RGB gain = hdrRelativeWhiteBalance(static_cast<float>(temp), static_cast<float>(tint));
-        outResult.temperature = static_cast<float>(temp);
-        outResult.tint = static_cast<float>(tint);
-        outResult.wbMul = {gain.r / gain.g, 1.0f, gain.b / gain.g};
+        if (usesBasicV5Controls(state_->processingVersion)) {
+            solveDisplayV5RelativeWb(mean, temp, tint);
+            const auto v5Params = makeDisplayV5ExposureWbParams(
+                true, state_->processingVersion, true,
+                static_cast<float>(temp), static_cast<float>(tint), 0.0f, 1.0f, RGB(1.0f, 1.0f, 1.0f));
+            const RGB probe = applyDisplayV5ExposureWb(RGB(0.5f, 0.5f, 0.5f), v5Params);
+            const float g = std::max(probe.g, 1e-5f);
+            outResult.temperature = static_cast<float>(temp);
+            outResult.tint = static_cast<float>(tint);
+            outResult.wbMul = {probe.r / g, 1.0f, probe.b / g};
+        } else {
+            relativeTemperatureTint(mean, temp, tint);
+            const RGB gain = hdrRelativeWhiteBalance(static_cast<float>(temp), static_cast<float>(tint));
+            outResult.temperature = static_cast<float>(temp);
+            outResult.tint = static_cast<float>(tint);
+            outResult.wbMul = {gain.r / gain.g, 1.0f, gain.b / gain.g};
+        }
         outResult.availability = WbProbeAvailability::Available;
         return RenderStatus::Ok;
     } catch (const ProcessingCancelled&) {
@@ -641,6 +653,14 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             wb.b /= wb.g;
             wb.g = 1.0f;
         }
+        if ((local.inputType == RenderInputType::Buffer || displayInput) &&
+            local.wbMode == RenderWhiteBalanceMode::Custom) {
+            wb.r *= local.wbMul[0] / local.wbMul[1];
+            wb.b *= local.wbMul[2] / local.wbMul[1];
+        }
+        local.displayV5ExpWb = makeDisplayV5ExposureWbParams(
+            displayInput, stateSnap.processingVersion, local.wbMode == RenderWhiteBalanceMode::Relative,
+            local.temperature, local.tint, local.exposureEV, local.brightness, wb);
 
         const GeometryOptions& geom = stateSnap.geometry;
         const bool geometryActive = overlayOptions.applyGeometry && geom.active();
@@ -717,7 +737,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             BasicToneV3Field ownBasicField;
             const BasicToneV3Field* activeBasic =
                 (preBasicField != nullptr && !preBasicField->empty()) ? preBasicField : nullptr;
-            const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer;
+            const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer || local.displayV5ExpWb.active;
             const bool deferBasicForSpotHeal = spotHealActive;
             const bool unrollBasic = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
             if (basicToneActive && !activeBasic && !fieldAfterCal && !deferBasicForSpotHeal) {
@@ -731,9 +751,13 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             }
             for (size_t i = 0; i < work.pixels.size(); ++i) {
                 RGB p = ColorConverter::applyMatrix(work.pixels[i], rawToSrgb);
-                p.r *= expWB.r;
-                p.g *= expWB.g;
-                p.b *= expWB.b;
+                if (local.displayV5ExpWb.active) {
+                    p = applyDisplayV5ExposureWb(p, local.displayV5ExpWb);
+                } else {
+                    p.r *= expWB.r;
+                    p.g *= expWB.g;
+                    p.b *= expWB.b;
+                }
                 if (!spotHealActive && prepCal.active) {
                     p = applyCameraCalibrationPixel(p, prepCal);
                 }

@@ -8,6 +8,7 @@
 #include "base/cpu_executor.h"
 #include "domain/color/photo_point_color.h"
 #include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 #include "domain/tone/photo_tone_curve_math.h"
 #include "domain/tone/photo_tone_math.h"
 
@@ -588,149 +589,6 @@ bool toneCurveConfigEqual(const ToneCurveConfig& a, const ToneCurveConfig& b) no
 
 }
 
-bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept {
-    if (text.size() > maxBytes) return false;
-    if (text.find('\0') != std::string::npos) return false;
-    size_t i = 0;
-    while (i < text.size()) {
-        const auto c = static_cast<unsigned char>(text[i]);
-        if (c < 0x20u || c == 0x7Fu) return false;
-        if (c <= 0x7Fu) {
-            ++i;
-            continue;
-        }
-        size_t extra = 0;
-        uint32_t cp = 0;
-        if ((c & 0xE0u) == 0xC0u) {
-            if (c < 0xC2u) return false;
-            cp = c & 0x1Fu;
-            extra = 1;
-        } else if ((c & 0xF0u) == 0xE0u) {
-            cp = c & 0x0Fu;
-            extra = 2;
-        } else if ((c & 0xF8u) == 0xF0u) {
-            if (c > 0xF4u) return false;
-            cp = c & 0x07u;
-            extra = 3;
-        } else {
-            return false;
-        }
-        if (i + extra >= text.size()) return false;
-        for (size_t k = 1; k <= extra; ++k) {
-            const auto cc = static_cast<unsigned char>(text[i + k]);
-            if ((cc & 0xC0u) != 0x80u) return false;
-            cp = (cp << 6) | (cc & 0x3Fu);
-        }
-        if ((extra == 2 && cp < 0x800u) ||
-            (extra == 3 && (cp < 0x10000u || cp > 0x10FFFFu)) ||
-            (cp >= 0xD800u && cp <= 0xDFFFu)) {
-            return false;
-        }
-        i += extra + 1;
-    }
-    return true;
-}
-
-bool MaskPoint::validInRange(float lo, float hi) const noexcept {
-    return inRange(x, lo, hi) && inRange(y, lo, hi);
-}
-
-bool LinearGradientMask::valid() const {
-    return start.validInRange(kLocalMaskMinCoord, kLocalMaskMaxCoord) &&
-           end.validInRange(kLocalMaskMinCoord, kLocalMaskMaxCoord) &&
-           inRange(feather, 0.0f, 100.0f);
-}
-
-bool RadialGradientMask::valid() const {
-    return center.validInRange(kLocalMaskMinCoord, kLocalMaskMaxCoord) &&
-           inRange(radiusX, kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius) &&
-           inRange(radiusY, kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius) &&
-           inRange(rotationDeg, -180.0f, 180.0f) &&
-           inRange(feather, 0.0f, 100.0f) &&
-           inRange(midpoint, 0.0f, 100.0f);
-}
-
-bool BrushStroke::valid() const {
-    if (!inRange(radius, kLocalMaskMinBrushRadius, kLocalMaskMaxBrushRadius) ||
-        !inRange(feather, 0.0f, 100.0f) || !inRange(flow, 0.0f, 100.0f) ||
-        !inRange(density, 0.0f, 100.0f) || points.empty() || points.size() > kLocalMaskMaxPointsPerStroke) return false;
-    for (const auto& pt : points) if (!pt.validInRange(kLocalMaskBrushMinCoord, kLocalMaskBrushMaxCoord)) return false;
-    return true;
-}
-
-bool BrushMask::valid() const {
-    if (strokes.size() > kLocalMaskMaxStrokesPerBrush) return false;
-    size_t total = 0;
-    for (const auto& s : strokes) {
-        if (!s.valid() || s.points.size() > kLocalMaskMaxTotalBrushPoints - total) return false;
-        total += s.points.size();
-    }
-    return true;
-}
-
-size_t BrushMask::totalPoints() const noexcept {
-    size_t total = 0;
-    for (const auto& s : strokes) total += s.points.size();
-    return total;
-}
-
-bool LuminanceRangeMask::valid() const {
-    return inRange(low, 0.0f, 1.0f) &&
-           inRange(high, 0.0f, 1.0f) &&
-           low <= high &&
-           inRange(lowFeather, 0.0f, 1.0f) &&
-           inRange(highFeather, 0.0f, 1.0f);
-}
-
-bool ColorRangeMask::valid() const {
-    return std::isfinite(srcHue) && srcHue >= 0.0f && srcHue < 360.0f &&
-           inRange(srcSaturation, 0.0f, 1.0f) &&
-           inRange(srcLuminance, 0.0f, 1.0f) &&
-           inRange(range, 0.0f, 100.0f) &&
-           inRange(hueRange, 0.0f, 100.0f) &&
-           inRange(satRange, 0.0f, 100.0f) &&
-           inRange(lumRange, 0.0f, 100.0f);
-}
-
-bool LowSatProtectMask::valid() const {
-    return inRange(threshold, 0.0f, 1.0f) &&
-           inRange(feather, 0.0f, 1.0f) &&
-           inRange(strength, 0.0f, 100.0f);
-}
-
-bool MaskComponent::valid() const {
-    if (!validLocalEditUtf8(id, kLocalMaskMaxIdBytes)) return false;
-    if (op != MaskBooleanOp::Add && op != MaskBooleanOp::Subtract && op != MaskBooleanOp::Intersect) {
-        return false;
-    }
-    if (!inRange(opacity, 0.0f, 100.0f)) return false;
-    switch (kind) {
-        case MaskComponentKind::LinearGradient: return linear.valid();
-        case MaskComponentKind::RadialGradient: return radial.valid();
-        case MaskComponentKind::Brush:          return brush.valid();
-        case MaskComponentKind::LuminanceRange: return luminanceRange.valid();
-        case MaskComponentKind::ColorRange:     return colorRange.valid();
-        case MaskComponentKind::LowSatProtect:  return lowSatProtect.valid();
-        case MaskComponentKind::Raster:         return raster.valid();
-    }
-    return false;
-}
-
-bool MaskComponent::operator==(const MaskComponent& other) const noexcept {
-    if (id != other.id || kind != other.kind || op != other.op ||
-        enabled != other.enabled || inverted != other.inverted || opacity != other.opacity) return false;
-    switch (kind) {
-        case MaskComponentKind::LinearGradient: return linear == other.linear;
-        case MaskComponentKind::RadialGradient: return radial == other.radial;
-        case MaskComponentKind::Brush:          return brush == other.brush;
-        case MaskComponentKind::LuminanceRange: return luminanceRange == other.luminanceRange;
-        case MaskComponentKind::ColorRange:     return colorRange == other.colorRange;
-        case MaskComponentKind::LowSatProtect:  return lowSatProtect == other.lowSatProtect;
-        case MaskComponentKind::Raster:         return raster == other.raster;
-    }
-    return false;
-}
-
 bool LocalMaskAdjustments::valid() const {
     return inRange(exposureEv, -4.0f, 4.0f) && inRange(contrast, -1.0f, 1.0f) &&
            inRange(highlights, -1.0f, 1.0f) && inRange(shadows, -1.0f, 1.0f) &&
@@ -742,14 +600,18 @@ bool LocalMaskAdjustments::valid() const {
            inRange(dehaze, -1.0f, 1.0f) && inRange(sharpening, -1.0f, 1.0f) && inRange(denoise, 0.0f, 1.0f);
 }
 
-bool LocalMaskAdjustments::activeIgnoringPostLookV5() const {
-    if (exposureEv != 0.0f || highlights != 0.0f || shadows != 0.0f ||
-        blackPoint != 0.0f || whitePoint != 0.0f || temperature != 0.0f || tint != 0.0f ||
+bool LocalMaskAdjustments::activeIgnoringPostLookAndExpWbV5() const {
+    if (highlights != 0.0f || shadows != 0.0f ||
+        blackPoint != 0.0f || whitePoint != 0.0f ||
         saturation != 0.0f || hueShift != 0.0f ||
         sharpening != 0.0f || denoise != 0.0f) return true;
     if (toneCurve.mode == ToneCurveMode::Custom && validToneCurve(toneCurve, ToneCurveEndpoints::Free))
         return ToneCurve(toneCurve, ToneCurveEndpoints::Free).active();
     return false;
+}
+
+bool LocalMaskAdjustments::activeIgnoringPostLookV5() const {
+    return hasExposureOrWb() || activeIgnoringPostLookAndExpWbV5();
 }
 
 bool LocalMaskAdjustments::activeIgnoringDehaze() const {
@@ -1124,6 +986,116 @@ bool resolveLayerPixelBounds(
     yEnd = std::min(height, static_cast<int>(std::ceil(fy1)) + 1);
     return xStart < xEnd && yStart < yEnd;
 }
+
+void applyLocalMasksDisplayV5ExpWbPass(
+    ImageData& image, const LocalMaskStackOptions& options, const SubRectMap& roiMap,
+    float roiOffsetX, float roiOffsetY, float roiScaleX, float roiScaleY,
+    float fullWorkW, float fullWorkH, float scaleX, float scaleY,
+    const PreparedBrushAnchorSlice& anchorSlice,
+    LocalMaskSavedWeights* savedWeightsOut,
+    std::vector<uint8_t>& weightAlreadySaved
+) {
+    struct Entry {
+        const LocalMaskLayer* layer = nullptr;
+        int xStart = 0, yStart = 0, xEnd = 0, yEnd = 0;
+        int wSlot = -1;
+        size_t activeIdx = 0u;
+        float ev = 0.0f;
+        std::array<float, 3> logG{0.0f, 0.0f, 0.0f};
+        bool readsColor = false;
+        std::vector<ResolvedCpuBrushComponent> brushes;
+    };
+    const int width = image.width, height = image.height;
+    const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
+    std::vector<Entry> entries;
+    size_t layerPointOffset = 0u, activeIdx = 0u;
+    int uX0 = width, uY0 = height, uX1 = 0, uY1 = 0;
+    for (const auto& layer : options.layers) {
+        if (!layer.active()) continue;
+        const size_t myActive = activeIdx++;
+        const size_t ptOff = layerPointOffset;
+        layerPointOffset += layer.brushPointCount();
+        if (!layer.adjustments.hasExposureOrWb()) continue;
+        int x0 = 0, y0 = 0, x1 = width, y1 = height;
+        if (!resolveLayerPixelBounds(layer, width, height, fullWorkW, fullWorkH,
+                                     roiOffsetX, roiOffsetY, roiScaleX, roiScaleY, x0, y0, x1, y1)) continue;
+        Entry e;
+        e.layer = &layer;
+        e.xStart = x0; e.yStart = y0; e.xEnd = x1; e.yEnd = y1;
+        e.activeIdx = myActive;
+        e.wSlot = (savedWeightsOut && myActive < savedWeightsOut->layerSlot.size())
+            ? savedWeightsOut->layerSlot[myActive] : -1;
+        e.ev = layer.adjustments.exposureEv;
+        e.logG = displayV5BradfordLog2ConeGains(layer.adjustments.temperature, layer.adjustments.tint);
+        e.readsColor = layerReadsPixelColorCpu(layer);
+        e.brushes = prepareLayerBrushesCpu(layer, grid, ptOff);
+        uX0 = std::min(uX0, x0); uY0 = std::min(uY0, y0);
+        uX1 = std::max(uX1, x1); uY1 = std::max(uY1, y1);
+        entries.push_back(std::move(e));
+    }
+    if (entries.empty() || uX0 >= uX1 || uY0 >= uY1) return;
+    weightAlreadySaved.assign(activeIdx, 0u);
+    for (const auto& e : entries) {
+        if (e.wSlot >= 0) weightAlreadySaved[e.activeIdx] = 1u;
+    }
+    forEachRowRange(uY0, uY1, [&](int y) {
+        const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
+        RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
+        for (int x = uX0; x < uX1; ++x) {
+            const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
+            const RGB baseLin = row[x];
+            float sumEv = 0.0f;
+            std::array<float, 3> sumLogG{0.0f, 0.0f, 0.0f};
+            for (const auto& e : entries) {
+                if (x < e.xStart || x >= e.xEnd || y < e.yStart || y >= e.yEnd) continue;
+                const float w = evalLayerWeightCpu(*e.layer, x, y, u, v, scaleX, scaleY, baseLin,
+                    e.readsColor, &image, &roiMap, anchorSlice, e.brushes);
+                if (e.wSlot >= 0) {
+                    savedWeightsOut->plane(e.wSlot)[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] =
+                        static_cast<uint16_t>(std::lround(std::clamp(w, 0.0f, 1.0f) * 65535.0f));
+                }
+                if (w > 1.0e-6f) {
+                    sumEv += w * e.ev;
+                    sumLogG[0] += w * e.logG[0];
+                    sumLogG[1] += w * e.logG[1];
+                    sumLogG[2] += w * e.logG[2];
+                }
+            }
+            if (sumEv != 0.0f || sumLogG[0] != 0.0f || sumLogG[1] != 0.0f || sumLogG[2] != 0.0f) {
+                row[x] = applyDisplayV5MaskExposureWb(baseLin, sumEv, sumLogG);
+            }
+        }
+    });
+}
+
+PreparedBrushAnchorSlice resolveLocalMaskAnchorSlice(
+    const ImageData& image, const LocalMaskStackOptions& options, const SubRectMap& roiMap,
+    const LocalMaskPreparedAnchors* precomputedAnchors
+) {
+    bool needAnchors = false;
+    for (const auto& layer : options.layers) {
+        if (!layer.active() || needAnchors) continue;
+        for (const auto& comp : layer.components) {
+            if (!comp.enabled || comp.opacity <= 0.0f || comp.kind != MaskComponentKind::Brush) continue;
+            for (const auto& st : comp.brush.strokes) {
+                if (st.autoMask && !st.points.empty()) { needAnchors = true; break; }
+            }
+            if (needAnchors) break;
+        }
+    }
+    PreparedBrushAnchorSlice slice{};
+    if (!needAnchors) return slice;
+    if (precomputedAnchors && precomputedAnchors->valid() && !precomputedAnchors->rgbaLum.empty()) {
+        slice.data = precomputedAnchors->rgbaLum.data();
+        slice.count = precomputedAnchors->rgbaLum.size() / 4u;
+    } else {
+        LocalMaskPreparedAnchors generated = prepareLocalMaskAnchors(image, options, roiMap.active() ? &roiMap : nullptr);
+        slice.localStorage = std::move(generated.rgbaLum);
+        slice.data = slice.localStorage.empty() ? nullptr : slice.localStorage.data();
+        slice.count = slice.localStorage.size() / 4u;
+    }
+    return slice;
+}
 }
 
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, const SubRectMap& roiMap,
@@ -1152,25 +1124,13 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
         }
     }
 
-    bool needAnchors = false;
-    for (const auto& layer : options.layers) {
-        if (!layer.active() || needAnchors) continue;
-        for (const auto& comp : layer.components) {
-            if (!comp.enabled || comp.opacity <= 0.0f || comp.kind != MaskComponentKind::Brush) continue;
-            for (const auto& st : comp.brush.strokes) { if (st.autoMask && !st.points.empty()) { needAnchors = true; break; } }
-            if (needAnchors) break;
-        }
-    }
-    PreparedBrushAnchorSlice anchorSlice{};
-    if (needAnchors) {
-        if (precomputedAnchors && precomputedAnchors->valid() && !precomputedAnchors->rgbaLum.empty()) {
-            anchorSlice.data = precomputedAnchors->rgbaLum.data(); anchorSlice.count = precomputedAnchors->rgbaLum.size() / 4u;
-        } else {
-            LocalMaskPreparedAnchors generated = prepareLocalMaskAnchors(image, options, roiMap.active() ? &roiMap : nullptr);
-            anchorSlice.localStorage = std::move(generated.rgbaLum);
-            anchorSlice.data = anchorSlice.localStorage.empty() ? nullptr : anchorSlice.localStorage.data();
-            anchorSlice.count = anchorSlice.localStorage.size() / 4u;
-        }
+    const PreparedBrushAnchorSlice anchorSlice =
+        resolveLocalMaskAnchorSlice(image, options, roiMap, precomputedAnchors);
+    const bool v5DisplayExpWb = basicV5 && displayInput;
+    std::vector<uint8_t> weightAlreadySaved;
+    if (v5DisplayExpWb) {
+        applyLocalMasksDisplayV5ExpWbPass(image, options, roiMap, roiOffsetX, roiOffsetY, roiScaleX, roiScaleY,
+            fullWorkW, fullWorkH, scaleX, scaleY, anchorSlice, savedWeightsOut, weightAlreadySaved);
     }
 
     std::vector<RGB> sWork, sWorkNext, blurH;
@@ -1178,12 +1138,16 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
     size_t layerPointOffset = 0u, activeLayerIdx = 0u;
     for (const auto& layer : options.layers) {
         if (!layer.active()) continue;
-        const int wSlot = (savedWeightsOut && activeLayerIdx < savedWeightsOut->layerSlot.size())
+        const int rawWSlot = (savedWeightsOut && activeLayerIdx < savedWeightsOut->layerSlot.size())
             ? savedWeightsOut->layerSlot[activeLayerIdx] : -1;
+        const int wSlot = (rawWSlot >= 0 && activeLayerIdx < weightAlreadySaved.size() && weightAlreadySaved[activeLayerIdx])
+            ? -1 : rawWSlot;
         ++activeLayerIdx;
         const size_t thisLayerPointOffset = layerPointOffset;
         layerPointOffset += layer.brushPointCount();
-        const bool hasPreLookAdj = !basicV5 || layer.adjustments.activeIgnoringPostLookV5();
+        const bool hasPreLookAdj = v5DisplayExpWb
+            ? layer.adjustments.activeIgnoringPostLookAndExpWbV5()
+            : (!basicV5 || layer.adjustments.activeIgnoringPostLookV5());
         if (!hasPreLookAdj && wSlot < 0) continue;
 
         int xStart = 0, yStart = 0, xEnd = width, yEnd = height;
@@ -1214,8 +1178,9 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
             const ToneCurve curve(adj.toneCurve, ToneCurveEndpoints::Free);
             if (curve.active()) { tcGpu = toneCurveGpuParameters(curve); tcPtr = &tcGpu; }
         }
-        float wbR = 1.0f, wbG = 1.0f, wbB = 1.0f; computeLocalMaskWbGains(adj.temperature, adj.tint, wbR, wbG, wbB);
-        const float expMul = std::exp2(adj.exposureEv);
+        float wbR = 1.0f, wbG = 1.0f, wbB = 1.0f;
+        if (!v5DisplayExpWb) computeLocalMaskWbGains(adj.temperature, adj.tint, wbR, wbG, wbB);
+        const float expMul = v5DisplayExpWb ? 1.0f : std::exp2(adj.exposureEv);
         const bool useBasicV5Tone = basicV5 && basicField && !basicField->empty() && (adj.highlights != 0.0f || adj.shadows != 0.0f);
         const BasicToneV3Prepared btV5Prep = useBasicV5Tone ? BasicToneV3Prepared::make(width, height, BasicToneV3{-adj.highlights, adj.shadows}, basicField, roiMap, ProcessingVersion::BasicV5, !displayInput) : BasicToneV3Prepared{};
         const float hrScale = std::max(0.0f, (1.0f + (btV5Prep.active ? 0.0f : 0.5f * adj.highlights) + 0.35f * adj.whitePoint) * (1.0f + (basicV5 ? 0.0f : 0.25f * adj.contrast)));

@@ -285,6 +285,9 @@ RenderStatus PipelineRenderEngine::loadLookAndAdmitGpu() {
     checkProcessingCancellation();
 
     computeEffectiveWbAndExposure(local_, displayInput_, wb_, exposure_);
+    local_.displayV5ExpWb = makeDisplayV5ExposureWbParams(
+        displayInput_, pipeline_.state_->processingVersion, local_.wbMode == RenderWhiteBalanceMode::Relative,
+        local_.temperature, local_.tint, local_.exposureEV, local_.brightness, wb_);
     return RenderStatus::Ok;
 }
 
@@ -731,9 +734,13 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                 const RGB expWB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
                 for (auto& px : guide.pixels) {
                     RGB p = applyGuideMatrix ? ColorConverter::applyMatrix(px, guideToSrgb) : px;
-                    p.r *= expWB.r;
-                    p.g *= expWB.g;
-                    p.b *= expWB.b;
+                    if (local_.displayV5ExpWb.active) {
+                        p = applyDisplayV5ExposureWb(p, local_.displayV5ExpWb);
+                    } else {
+                        p.r *= expWB.r;
+                        p.g *= expWB.g;
+                        p.b *= expWB.b;
+                    }
                     px = p;
                 }
                 auto resolved = std::make_shared<std::vector<ResolvedSpotHealItem>>();
@@ -755,9 +762,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         const RGB unitWB(wb_.r / wbScale, wb_.g / wbScale, wb_.b / wbScale);
         const float scalarExposure = exposure_ * wbScale;
         const bool fieldAfterCalibration = local_.inputType == RenderInputType::DisplayBuffer && state.cameraCalibration.active();
-        local_.basicToneGpuAfterCalibration = fieldAfterCalibration;
+        const bool fieldAfterExposure = fieldAfterCalibration || local_.displayV5ExpWb.active;
+        local_.basicToneGpuAfterCalibration = fieldAfterExposure;
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
-        const bool gpuBasicOnGpu = gpuPipeline_ && (!fieldAfterCalibration || local_.hasPreLookLinearStages()) &&
+        const bool gpuBasicOnGpu = gpuPipeline_ && (!fieldAfterExposure || local_.hasPreLookLinearStages()) &&
             std::isfinite(scalarExposure) && scalarExposure > 0.0f;
 #else
         const bool gpuBasicOnGpu = false;
@@ -822,12 +830,13 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
     }
 
     const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(local_.processingVersion, !displayInput_);
-    const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f && !unrollLuma;
+    const bool nonLinearDisplayExp = local_.displayV5ExpWb.active;
+    const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f && !unrollLuma && !nonLinearDisplayExp;
     const bool cacheScaleableBasicField = local_.inputType == RenderInputType::Raw &&
         !waveletActive && !geometryActive && canScaleExposure;
     const bool cacheNonScaleableBasicField = local_.inputType == RenderInputType::Raw &&
         !geometryActive &&
-        ((waveletActive && (!fastWavelet_ || viewportPreview_)) || (!waveletActive && unrollLuma));
+        ((waveletActive && (!fastWavelet_ || viewportPreview_)) || (!waveletActive && (unrollLuma || nonLinearDisplayExp)));
     const bool cacheBasicField = cacheScaleableBasicField || cacheNonScaleableBasicField;
     const float basicFieldEps = basicToneFieldVarianceEps(local_.processingVersion);
     std::string fieldKey;
@@ -842,7 +851,8 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
             ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
             ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_) +
             ":btv5:" + (usesBasicV5Controls(local_.processingVersion) ? "1" : "0") +
-            ":unroll:" + (unrollLuma ? "1" : "0");
+            ":unroll:" + (unrollLuma ? "1" : "0") +
+            ":dv5e:" + std::to_string(local_.displayV5ExpWb.hash());
         for (const auto& row : fieldToSrgb) {
             for (float v : row) appendFloatBits(v);
         }
@@ -867,6 +877,19 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
     auto resolveDerivedExposure = [&]() {
         return resolveBasicToneFieldDerivedExposure(caches.basicToneFieldCache, scalarExposure);
     };
+    const RGB buildWb = nonLinearDisplayExp ? RGB(1.0f, 1.0f, 1.0f) : (cacheScaleableBasicField ? unitWB : exposureWB);
+    const PreparedCameraCalibration prepCal = (nonLinearDisplayExp || fieldAfterCalibration) && fieldAfterCalibration
+        ? prepareCameraCalibration(state.cameraCalibration) : PreparedCameraCalibration{};
+    const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*> postCtx{
+        nonLinearDisplayExp ? &local_.displayV5ExpWb : nullptr,
+        (fieldAfterCalibration && prepCal.active) ? &prepCal : nullptr
+    };
+    auto applyPost = +[](const RGB& p, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*>*>(ctx);
+        RGB r = c.first ? applyDisplayV5ExposureWb(p, *c.first) : p;
+        return c.second ? applyCameraCalibrationPixel(r, *c.second) : r;
+    };
+    const auto postFn = (postCtx.first || postCtx.second) ? applyPost : nullptr;
     if (quantilesOnly) {
         if (!cacheBasicField) return;
         const float log2Exp = cacheScaleableBasicField ? std::log2(std::max(scalarExposure, 1e-7f)) : 0.0f;
@@ -875,15 +898,8 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
                 ? caches.basicToneFieldCache.baseQuantiles.shifted(log2Exp) : caches.basicToneFieldCache.baseQuantiles;
             return;
         }
-        const RGB buildWb = cacheScaleableBasicField ? unitWB : exposureWB;
-        const PreparedCameraCalibration prepCal = fieldAfterCalibration
-            ? prepareCameraCalibration(state.cameraCalibration) : PreparedCameraCalibration{};
-        auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-            return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
-        };
         const BasicToneGuideQuantiles q = estimateBasicToneGuideQuantiles(
-            fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-            (fieldAfterCalibration && prepCal.active) ? +applyCal : nullptr, &prepCal,
+            fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, postFn, &postCtx,
             atmosphereSourceWidth_, atmosphereSourceHeight_, unrollLuma);
         if (caches.basicToneFieldCache.baseKey != fieldKey) {
             caches.basicToneFieldCache.baseKey = std::move(fieldKey);
@@ -901,22 +917,9 @@ void PipelineRenderEngine::ensureCpuBasicToneField(bool quantilesOnly) {
             ? resolveDerivedExposure()
             : caches.basicToneFieldCache.baseField;
     } else {
-        std::shared_ptr<BasicToneV3Field> computed;
-        const RGB buildWb = cacheScaleableBasicField ? unitWB : exposureWB;
-        if (fieldAfterCalibration) {
-            const PreparedCameraCalibration prepCal = prepareCameraCalibration(state.cameraCalibration);
-            auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-                return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
-            };
-            computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                prepCal.active ? +applyCal : nullptr, &prepCal,
-                atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps, unrollLuma));
-        } else {
-            computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps, unrollLuma));
-        }
+        std::shared_ptr<BasicToneV3Field> computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+            fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, postFn, &postCtx,
+            atmosphereSourceWidth_, atmosphereSourceHeight_, basicFieldEps, unrollLuma));
         ++caches.basicToneFieldBuildCount;
         if (cacheBasicField) {
             caches.basicToneFieldCache.baseKey = std::move(fieldKey);

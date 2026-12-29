@@ -70,21 +70,35 @@ ImageData Pipeline::MaskOverlaySource::region(const RoiSubRect& rect) const {
 
 BasicToneV3Field Pipeline::MaskOverlaySource::buildBasicToneField(
     const RGB& buildWb, const CameraCalibrationOptions& cal, bool fieldAfterCal,
-    ProcessingVersion pv, bool displayInput
+    ProcessingVersion pv, bool displayInput,
+    const DisplayV5ExposureWbParams& displayV5ExpWb
 ) const {
     if (pixels == Pixels::None) return {};
     const float eps = basicToneFieldVarianceEps(pv);
     const bool unroll = basicToneV5UnrollsDisplayShoulder(pv, !displayInput);
-    const PreparedCameraCalibration prepCal = fieldAfterCal
-        ? prepareCameraCalibration(cal) : PreparedCameraCalibration{};
-    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+    struct OverlayBasicFieldPostCtx {
+        const DisplayV5ExposureWbParams* dv5 = nullptr;
+        PreparedCameraCalibration cal{};
+        bool applyCal = false;
+    };
+    OverlayBasicFieldPostCtx postCtx{
+        displayV5ExpWb.active ? &displayV5ExpWb : nullptr,
+        fieldAfterCal ? prepareCameraCalibration(cal) : PreparedCameraCalibration{},
+        false
+    };
+    postCtx.applyCal = fieldAfterCal && postCtx.cal.active;
+    const bool needPost = displayV5ExpWb.active || postCtx.applyCal;
+    auto applyPost = [](const RGB& p, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const OverlayBasicFieldPostCtx*>(ctx);
+        RGB r = c.dv5 ? applyDisplayV5ExposureWb(p, *c.dv5) : p;
+        if (c.applyCal) r = applyCameraCalibrationPixel(r, c.cal);
+        return r;
     };
     const RGB* ptr = (pixels == Pixels::SessionRaw) ? sessionRaw->data() : decoded.pixels.data();
     const int w = (pixels == Pixels::SessionRaw) ? sessionRaw->width : decoded.width;
     const int h = (pixels == Pixels::SessionRaw) ? sessionRaw->height : decoded.height;
     return buildBasicToneV3Field(ptr, w, h, toSrgb, buildWb,
-        (fieldAfterCal && prepCal.active) ? +applyCal : nullptr, &prepCal, canvasWidth, canvasHeight, eps, unroll);
+        needPost ? +applyPost : nullptr, &postCtx, canvasWidth, canvasHeight, eps, unroll);
 }
 
 std::shared_ptr<const BasicToneV3Field> Pipeline::resolveCachedMaskOverlayBasicToneField(
@@ -137,7 +151,8 @@ std::shared_ptr<const BasicToneV3Field> Pipeline::resolveCachedMaskOverlayBasicT
     }
 
     auto computed = std::make_shared<BasicToneV3Field>(source.buildBasicToneField(
-        buildWb, stateSnap.cameraCalibration, fieldAfterCal, local.processingVersion, displayInput));
+        buildWb, stateSnap.cameraCalibration, fieldAfterCal, local.processingVersion, displayInput,
+        local.displayV5ExpWb));
     if (computed->empty()) return {};
     ++fieldCaches_->basicToneFieldBuildCount;
 

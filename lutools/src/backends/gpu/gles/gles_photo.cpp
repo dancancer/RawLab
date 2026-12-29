@@ -277,26 +277,7 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     const bool cpuFallbackBasicField = !setup.fullResident && !setup.hasPreLook &&
         params.computeBasicToneFieldOnGpu && renderParamsNeedBasicToneField(params);
     if (cpuFallbackBasicField) {
-        const RGB expWB(
-            params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
-            params.basicToneGpuUnitWB.g * params.basicToneGpuScalarExposure,
-            params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure);
-        const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : setup.pw;
-        const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : setup.ph;
-        const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
-        const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
-        const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
-        setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
-            (params.basicToneGpuAfterCalibration && prepCal.active)
-                ? buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
-                    +[](const RGB& linear, const void* ctx) -> RGB {
-                        return applyCameraCalibrationPixel(
-                            linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-                    }, &prepCal, diagW, diagH, varianceEps, unrollLuma)
-                : buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
-                    diagW, diagH, varianceEps, unrollLuma));
-        setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
-        if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
+        buildGlesCpuFallbackBasicField(setup);
     }
 
     const bool areaFinalShrink = (params.intent != RenderIntent::Preview) &&
@@ -328,6 +309,11 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
         setup.exposure * params.relativeWB.r,
         setup.exposure * params.relativeWB.g,
         setup.exposure * params.relativeWB.b);
+    glUniform1i(context.uniform("displayV5ExpActive"), params.displayV5ExpWb.active ? 1 : 0);
+    const auto& dv5m = params.displayV5ExpWb.proPhotoMatrix;
+    glUniform3f(context.uniform("displayV5MatRow0"), dv5m[0], dv5m[1], dv5m[2]);
+    glUniform3f(context.uniform("displayV5MatRow1"), dv5m[3], dv5m[4], dv5m[5]);
+    glUniform3f(context.uniform("displayV5MatRow2"), dv5m[6], dv5m[7], dv5m[8]);
     glUniform1f(context.uniform("strength"), params.lutStrength);
     glUniform4f(context.uniform("tone"), std::clamp(params.contrast, 0.f, 2.f), std::clamp(params.saturation, 0.f, 2.f),
         std::clamp(params.highlights, -1.f, 1.f), std::clamp(params.shadows, -1.f, 1.f));

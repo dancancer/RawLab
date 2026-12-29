@@ -360,13 +360,20 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
     const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
     const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
-    const BasicToneV3Field field = (applyCalibBeforeField && prepCal.active)
-        ? buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb,
-            +[](const RGB& linear, const void* ctx) -> RGB {
-                return applyCameraCalibrationPixel(
-                    linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-            }, &prepCal, diagW, diagH, varianceEps, unrollLuma)
-        : buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb, diagW, diagH, varianceEps, unrollLuma);
+    const bool applyDv5 = applyCalibBeforeField && params.displayV5ExpWb.active;
+    const RGB buildWb = applyDv5 ? RGB(1.0f, 1.0f, 1.0f) : exposureWb;
+    const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*> postCtx{
+        applyDv5 ? &params.displayV5ExpWb : nullptr,
+        (applyCalibBeforeField && prepCal.active) ? &prepCal : nullptr
+    };
+    auto applyPost = +[](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*>*>(ctx);
+        RGB r = c.first ? applyDisplayV5ExposureWb(linear, *c.first) : linear;
+        return c.second ? applyCameraCalibrationPixel(r, *c.second) : r;
+    };
+    const BasicToneV3Field field = buildBasicToneV3Field(srcPixels, srcW, srcH, mat, buildWb,
+        (postCtx.first || postCtx.second) ? applyPost : nullptr, &postCtx,
+        diagW, diagH, varianceEps, unrollLuma);
     const size_t n = field.slope.size();
     std::vector<float> packed(n * 2u);
     for (size_t i = 0; i < n; ++i) {

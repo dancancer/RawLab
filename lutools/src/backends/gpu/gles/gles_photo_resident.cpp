@@ -3,46 +3,6 @@
 namespace sony2fuji::gles_photo_detail {
 namespace {
 
-uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
-    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive && !setup.textureActive)) {
-        return 0u;
-    }
-    const auto& params = setup.params;
-    uint64_t key = 14695981039346656037ull;
-    key = fnvHashVal(key, setup.sourceFingerprint);
-    key = fnvHashVal(key, setup.upw);
-    key = fnvHashVal(key, setup.uph);
-    key = fnvHashVal(key, setup.diagSrcW);
-    key = fnvHashVal(key, setup.diagSrcH);
-    key = fnvHashVal(key, params.processingVersion);
-    key = fnvHashVal(key, setup.toSrgb);
-    key = fnvHashVal(key, setup.exposure);
-    key = fnvHashVal(key, params.relativeWB);
-    key = fnvHashVal(key, params.displayInput);
-    key = fnvHashVal(key, params.calibration);
-    key = fnvHashVal(key, params.basicV3);
-    key = fnvHashVal(fnvHashVal(key, params.basicTone), params.basicToneGuideQuantiles.hash());
-    key = fnvHashVal(key, params.defringe);
-    key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
-    key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
-    key = fnvHashVal(key, params.roiMap);
-    key = fnvHashVal(key, setup.csUbo);
-    key = fnvHashVal(key, params.lutStrength);
-    const uintptr_t lutPtr = reinterpret_cast<uintptr_t>(params.lut.get());
-    const uintptr_t dcpPtr = reinterpret_cast<uintptr_t>(params.dcp.get());
-    key = fnvHashVal(key, lutPtr);
-    key = fnvHashVal(key, dcpPtr);
-    key = fnvHashVal(key, params.analog.diffusionEnabled);
-    key = fnvHashVal(key, params.analog.filmEnabled);
-    key = fnvHashVal(key, setup.targetGamut);
-    if (setup.analogActive) {
-        key = fnvHashVal(key, params.exifFocal35mm);
-        for (unsigned char ch : params.analog.diffusionJson) key = fnvHashVal(key, ch);
-        for (unsigned char ch : params.analog.filmJson) key = fnvHashVal(key, ch);
-    }
-    return key;
-}
-
 void restorePhotoProgramState(GlesPhotoContext& context) {
     glUseProgram(context.program);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, context.curveUbo);
@@ -187,7 +147,9 @@ void runResidentSpotHeal(GlesPhotoContext& context, const PhotoRenderSetup& setu
                 setup.exposure * params.relativeWB.g, setup.exposure * params.relativeWB.b);
             for (auto& px : linearGuide.pixels) {
                 RGB q = ColorConverter::applyMatrix(px, setup.toSrgb);
-                px = RGB(q.r * expWB.r, q.g * expWB.g, q.b * expWB.b);
+                px = params.displayV5ExpWb.active
+                    ? applyDisplayV5ExposureWb(q, params.displayV5ExpWb)
+                    : RGB(q.r * expWB.r, q.g * expWB.g, q.b * expWB.b);
             }
         }
         resolveSpotHealSources(linearGuide, params.spotHeal, params.roiMap, localResolved);
@@ -248,6 +210,7 @@ void runResidentCalibrationAndBasicTone(GlesPhotoContext& context, PhotoRenderSe
     glUseProgram(context.program);
     context.matrixUniform("toSrgb", idMat);
     glUniform3f(context.uniform("exposureWB"), 1.0f, 1.0f, 1.0f);
+    glUniform1i(context.uniform("displayV5ExpActive"), 0);
 
     const bool deferGpuBasicField = glesDeferGpuBasicField(setup);
     if (params.basicToneGpuAfterCalibration) {

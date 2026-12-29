@@ -10,6 +10,7 @@
 #include "backends/gpu/common/photo_color_grading_shader.h"
 #include "backends/gpu/common/photo_tone_curve_shader.h"
 #include "backends/gpu/common/photo_color_science_shader.h"
+#include "backends/gpu/common/local_masks/photo_display_v5_shader.h"
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
@@ -20,7 +21,7 @@ namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
 precision highp float;
 precision highp int;
-)glsl") + toneControlsShader("vec3", ShaderDialect::Glsl) + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + R"glsl(
+)glsl") + toneControlsShader("vec3", ShaderDialect::Glsl) + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + displayV5ExposureShader(ShaderDialect::Glsl) + R"glsl(
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer Source { float src[]; };
 layout(std430, binding = 1) writeonly buffer Destination { float dst[]; };
@@ -44,6 +45,10 @@ uniform int lutSize;
 uniform mat3 toSrgb;
 uniform mat3 toFGamut;
 uniform vec3 exposureWB;
+uniform int displayV5ExpActive;
+uniform vec3 displayV5MatRow0;
+uniform vec3 displayV5MatRow1;
+uniform vec3 displayV5MatRow2;
 uniform float strength;
 uniform vec3 domainMin;
 uniform vec3 domainMax;
@@ -264,7 +269,10 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         return targetGamut != 0u ? glConvertDisplaySrgbToTarget(inputColor, targetGamut) : inputColor;
     }
     if (evalPhase != 2 && evalPhase != 3 && evalPhase != 5) {
-        vec3 linear = csApplyCalibration((toSrgb * inputColor) * exposureWB);
+        vec3 sceneColor = toSrgb * inputColor;
+        vec3 linear = csApplyCalibration(displayV5ExpActive != 0
+            ? dv5ApplyDisplayV5ExpWb(sceneColor, displayV5MatRow0, displayV5MatRow1, displayV5MatRow2)
+            : (sceneColor * exposureWB));
         if (basicToneActive != 0) {
             vec2 si = sampleBasicToneField(coord, coordSize);
             linear = contrastV5.x != 0.0 ? tcApplyBasicToneV5(linear, si.x, si.y, basicToneV5S.x, basicToneV5S.y, basicToneV5S.z, basicToneV5H.x, basicToneV5H.y, basicToneV5H.z, basicToneV5H.w, curveFlags.z != 0u)
@@ -2802,7 +2810,7 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) vec2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
 #define LM_SAVED_WEIGHT_LOAD(idx) lmAux[(idx)]
-)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl) + R"glsl(
+)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl, false) + R"glsl(
 #undef LM_SAVED_WEIGHT_LOAD
 #undef LM_BASIC_FIELD_SI
 #undef LM_FN
@@ -2881,12 +2889,12 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_CTX_ARG
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
-#define LM_PREFIX_LOAD(idx) 0.0
+#define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) vec2(0.0, 0.0)
 #define LM_SAVED_WEIGHT_LOAD(idx) 0.0
 #define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
 #define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
-)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl) + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl, true) + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
 #undef LM_SAVED_WEIGHT_LOAD
 #undef LM_BASIC_FIELD_SI
 #undef LM_PREFIX_STORE_RW
@@ -2912,7 +2920,7 @@ void main() {
     uint count = lmDims.x * lmDims.y;
     if (gid >= count) return;
     int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
-    vec3 outCol = (lmDims.w == 2u) ? lmBlurHPixel(x, y, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x) : lmBlurVApplyPixel(x, y, lmDims.z, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x);
+    vec3 outCol = (lmDims.w == 2u) ? lmBlurHPixel(x, y, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x) : ((lmDims.w == 12u) ? lmCombinedLayerPixel(x, y, lmDims.x, lmDims.y, 0u, 12u) : lmBlurVApplyPixel(x, y, lmDims.z, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x));
     uint outOff = gid * 3u;
     lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }
