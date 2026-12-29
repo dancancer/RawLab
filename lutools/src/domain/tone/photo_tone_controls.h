@@ -16,14 +16,22 @@ struct BasicVibranceV5Constants {
     static constexpr float kNegR1[3] = { 1.149f, -0.111f, -0.803f };
     static constexpr float kNegR2[3] = { -0.208f, 0.076f,  0.175f };
     static constexpr float kNegG[3]  = { 1.317f, -0.680f, -0.482f };
-    static constexpr float kPosHueCenter = -0.083f;
-    static constexpr float kPosHueNegSpan = 84.064f;
-    static constexpr float kPosHuePosSpan = 63.15f;
-    static constexpr float kPosC[3] = { 0.728f, -0.700f, -0.009f };
-    static constexpr float kPosP0 = 0.824f;
-    static constexpr float kPosP1 = 0.486f;
-    static constexpr float kPosG[3] = { 0.400f, -0.323f, -0.034f };
-    static constexpr float kPosGW = 0.509f;
+    static constexpr float kPosHueStart = -1.0087f;
+    static constexpr float kPosHueLeftWidth = 62.0143f;
+    static constexpr float kPosHueEnd = 31.3613f;
+    static constexpr float kPosHueFlatSpan = kPosHueEnd - kPosHueStart; // 32.3700f
+    static constexpr float kPosHueRightWidth = 13.572f;
+    static constexpr float kPosEOffset = 0.0454f;
+    static constexpr float kPosEScale = 0.151f;
+    static constexpr float kPosECube = 0.5254f;
+    static constexpr float kPosFScale = 0.8238f;
+    static constexpr float kPosS1 = 0.7938f;
+    static constexpr float kPosSExp = 4.6829f;
+    static constexpr float kPosP0 = 1.0369f;
+    static constexpr float kPosP1 = 0.4413f;
+    static constexpr float kPosP2 = 0.4277f;
+    static constexpr float kPosG[3] = { 0.4108f, -0.5304f, 0.2080f };
+    static constexpr float kPosGW = 0.4363f;
 };
 
 struct BasicVibranceV5Params {

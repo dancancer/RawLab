@@ -181,13 +181,19 @@ static void vibranceV5ReferenceAndContracts() {
                      : ((mx == x[1]) ? ((x[2] - x[0]) / span + 2.0) : ((x[0] - x[1]) / span + 4.0));
             if (h < 0.0) h += 6.0;
             const double H = h * 60.0;
-            double d = std::fmod(H - (-0.083) + 180.0, 360.0);
+            double d = std::fmod(H - (-1.0087) + 180.0, 360.0);
             if (d < 0.0) d += 360.0;
             d -= 180.0;
-            const double w = 1.0 - sm64(d < 0.0 ? (-d / 84.064) : (d / 63.15));
-            const double C = std::max(0.0, 0.728 - 0.700 * S - 0.009 * S * S);
-            r = 1.0 / std::max(1.0 - u * C * (1.0 - w * std::clamp(0.824 - 0.486 * u, 0.0, 1.0)), 0.2);
-            g = std::exp(u * S * (0.400 - 0.323 * S - 0.034 * S * S) * (1.0 - 0.509 * w));
+            constexpr double kL = 31.3613 - (-1.0087);
+            const double w = (d < 0.0)
+                ? std::clamp(1.0 + d / 62.0143, 0.0, 1.0)
+                : (d <= kL ? 1.0 : std::clamp(1.0 - (d - kL) / 13.572, 0.0, 1.0));
+            const double e = enc64(std::clamp(mx, 0.0, 1.0));
+            const double f = std::max(0.0, (1.0 - std::exp(-(e - 0.0454) / 0.151)) * (1.0 - 0.5254 * e * e * e) * 0.8238);
+            const double C = f * std::max(0.0, 1.0 - 0.7938 * S - 0.2062 * std::pow(std::clamp(S, 0.0, 1.0), 4.6829));
+            const double P = 1.0 - w * std::clamp(1.0369 - 0.4413 * u - 0.4277 * S, 0.0, 1.0);
+            r = 1.0 / std::max(1.0 - u * C * P, 0.2);
+            g = std::exp(u * S * (0.4108 - 0.5304 * S + 0.2080 * S * S) * (1.0 - 0.4363 * w));
         }
         const double Vp = V * g, Sp = std::clamp(S * r, 0.0, 1.0);
         const double mxp = reS64(Vp), mnp = reS64(Vp * (1.0 - Sp));
@@ -291,7 +297,73 @@ static void vibranceV5ReferenceAndContracts() {
         }
     }
     require(maxDn01Mod <= 1.0, "BasicV5 vibrance +-0.01 within 1 DN on midtone/skin/near-gray/near-white");
+    // Additional dense coverage: e in {0.03, 0.1, 0.3, 0.6, 0.9, 1.0}, S in [0.02, 0.98],
+    // and both sides of the red protection window (290..60 deg + 180/240 deg).
+    auto hsvToRgb = [](double hDeg, double s, double vVal) -> std::array<double, 3> {
+        double h = std::fmod(hDeg, 360.0);
+        if (h < 0.0) h += 360.0;
+        const double c = vVal * s;
+        const double x = c * (1.0 - std::abs(std::fmod(h / 60.0, 2.0) - 1.0));
+        const double m = vVal - c;
+        double r = 0, g = 0, b = 0;
+        if (h < 60.0) { r = c; g = x; }
+        else if (h < 120.0) { r = x; g = c; }
+        else if (h < 180.0) { g = c; b = x; }
+        else if (h < 240.0) { g = x; b = c; }
+        else if (h < 300.0) { r = x; b = c; }
+        else { r = c; b = x; }
+        return {r + m, g + m, b + m};
+    };
+    double gridMaxErr = 0.0;
+    for (double eVal : {0.03, 0.1, 0.3, 0.6, 0.9, 1.0}) {
+        const double mxLin = dec64(eVal);
+        for (double sVal : {0.02, 0.08, 0.25, 0.55, 0.85, 0.98}) {
+            for (double hDeg : {290.0, 310.0, 350.0, 359.0, 15.0, 31.36, 38.0, 46.0, 60.0, 180.0, 240.0}) {
+                const auto ppLin = hsvToRgb(hDeg, sVal, mxLin);
+                const RGB px(float(enc64(ppLin[0])), float(enc64(ppLin[1])), float(enc64(ppLin[2])));
+                for (float v : {0.25f, 0.5f, 1.0f}) {
+                    const RGB got = basicVibranceV5(px, v, TargetGamut::ProPhotoRGB);
+                    const auto exp = refVib(px, v, TargetGamut::ProPhotoRGB);
+                    const double err = std::max({std::abs(got.r - exp[0]), std::abs(got.g - exp[1]), std::abs(got.b - exp[2])});
+                    gridMaxErr = std::max(gridMaxErr, err);
+                }
+            }
+        }
+    }
+    require(gridMaxErr <= 1e-4, "BasicV5 vibrance v2 dense e/S/red-window grid matches float64 reference within 1e-4");
+
+    // Fixed color dark-to-bright luminance monotonicity (vib2_smooth.py check):
+    // for v <= 0.5, ProPhoto luminance (0.288*r + 0.712*g) encoded to 0..255 must not drop > 0.5 DN.
+    double worstLumaDrop = 0.0;
+    for (float v : {0.25f, 0.5f}) {
+        const auto params = basicVibranceV5Params(v);
+        for (int hDeg = 0; hDeg < 360; hDeg += 10) {
+            for (int si = 1; si <= 19; ++si) {
+                const double s = si * 0.05;
+                const auto base = hsvToRgb(double(hDeg), s, 1.0);
+                double prevY255 = -1.0;
+                for (int ei = 0; ei < 500; ++ei) {
+                    const double E = 0.004 + (1.0 - 0.004) * (double(ei) / 499.0);
+                    const double linScale = dec64(E);
+                    const RGB px(
+                        float(enc64(linScale * base[0])),
+                        float(enc64(linScale * base[1])),
+                        float(enc64(linScale * base[2])));
+                    const RGB out = basicVibranceV5WithParams(px, params, TargetGamut::ProPhotoRGB);
+                    const double yLin = 0.288 * dec64(out.r) + 0.712 * dec64(out.g);
+                    const double y255 = enc64(std::clamp(yLin, 0.0, 1.0)) * 255.0;
+                    if (prevY255 >= 0.0) {
+                        worstLumaDrop = std::min(worstLumaDrop, y255 - prevY255);
+                    }
+                    prevY255 = y255;
+                }
+            }
+        }
+    }
+    require(worstLumaDrop >= -0.5, "BasicV5 vibrance v2 dark-to-bright luminance drop <= 0.5 DN for v <= 0.5");
+
     std::cout << "BasicV5 vibrance reference/contracts passed (maxErr=" << maxErr
+              << ", gridMaxErr=" << gridMaxErr << ", worstLumaDrop=" << worstLumaDrop
               << ", maxDn001=" << maxDn001 << ", maxDn01Mod=" << maxDn01Mod << ")\n";
 }
 

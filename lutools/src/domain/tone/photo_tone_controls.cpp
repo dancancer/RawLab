@@ -134,10 +134,10 @@ BasicVibranceV5Params basicVibranceV5Params(float amount) noexcept {
         p.coeffB[3] = 0.0f;
     } else {
         p.positive = true;
-        p.coeffA[0] = u * K::kPosC[0];
-        p.coeffA[1] = u * K::kPosC[1];
-        p.coeffA[2] = u * K::kPosC[2];
-        p.coeffA[3] = std::clamp(K::kPosP0 - K::kPosP1 * u, 0.0f, 1.0f);
+        p.coeffA[0] = u * K::kPosFScale;
+        p.coeffA[1] = K::kPosP0 - K::kPosP1 * u;
+        p.coeffA[2] = K::kPosP2;
+        p.coeffA[3] = K::kPosS1;
         p.coeffB[0] = u * K::kPosG[0];
         p.coeffB[1] = u * K::kPosG[1];
         p.coeffB[2] = u * K::kPosG[2];
@@ -189,11 +189,22 @@ RGB basicVibranceV5WithParams(
             h = (x.r - x.g) / span + 4.0f;
         }
         const float H = h * 60.0f;
-        float d = H - K::kPosHueCenter + 180.0f;
+        float d = H - K::kPosHueStart + 180.0f;
         d = d - 360.0f * std::floor(d / 360.0f) - 180.0f;
-        const float w = 1.0f - smooth(d < 0.0f ? (-d / K::kPosHueNegSpan) : (d / K::kPosHuePosSpan));
-        const float uC = std::max(0.0f, params.coeffA[0] + S * (params.coeffA[1] + S * params.coeffA[2]));
-        r = 1.0f / std::max(1.0f - uC * (1.0f - w * params.coeffA[3]), 0.2f);
+        const float w = (d < 0.0f)
+            ? std::clamp(1.0f + d / K::kPosHueLeftWidth, 0.0f, 1.0f)
+            : (d <= K::kPosHueFlatSpan
+                ? 1.0f
+                : std::clamp(1.0f - (d - K::kPosHueFlatSpan) / K::kPosHueRightWidth, 0.0f, 1.0f));
+        const float e = encodeSrgbWorkingTrc(std::clamp(mx, 0.0f, 1.0f));
+        const float uf = std::max(
+            0.0f,
+            (1.0f - std::exp(-(e - K::kPosEOffset) / K::kPosEScale)) *
+                (1.0f - K::kPosECube * e * e * e) * params.coeffA[0]);
+        const float sPow = S > 0.0f ? std::pow(S, K::kPosSExp) : 0.0f;
+        const float uC = uf * std::max(0.0f, 1.0f - params.coeffA[3] * S - (1.0f - params.coeffA[3]) * sPow);
+        const float P = 1.0f - w * std::clamp(params.coeffA[1] - params.coeffA[2] * S, 0.0f, 1.0f);
+        r = 1.0f / std::max(1.0f - uC * P, 0.2f);
         g = std::exp(S * (params.coeffB[0] + S * (params.coeffB[1] + S * params.coeffB[2])) *
                      (1.0f - w * params.coeffB[3]));
     }
