@@ -380,9 +380,10 @@ QImage ThumbnailCache::decodeThumbnail(const ThumbnailKey& key, void* rawSession
     thread_local CatalogRepository tlCatalog;
     DarkroomState savedEdit{};
     const bool isRaster = (kind == SONY2FUJI_FILE_KIND_RASTER);
+    const bool isX3f = !isRaster && key.canonicalPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
     const bool hasSavedEdit =
         loadSavedEditIfAny(key.canonicalPath, key.dataDir, tlCatalog, savedEdit) &&
-        hasVisualEdit(savedEdit, isRaster);
+        hasVisualEdit(savedEdit, isRaster, isX3f);
 
     if (isRaster) {
         sony2fuji_buffer previewBuf{};
