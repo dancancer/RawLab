@@ -1305,7 +1305,7 @@ static void clarityV5ReferenceAndInvariants() {
                 maxDn = std::max(maxDn, double(std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)})) * 255.0);
             }
             maxErrDnAll = std::max(maxErrDnAll, maxDn);
-            require(maxDn <= 1.0, "BasicV5 clarity must match double-precision reference <= 1 DN");
+            require(maxDn <= 0.01, "BasicV5 clarity must match double-precision reference <= 0.01 DN");
             // Pure black stays pure black (<= 0.5 DN vs reference, and exact 0 on pure-black image).
             double blkGotMax = 0.0, blkRefMax = 0.0;
             for (int y = 200; y < 250; ++y)
@@ -1471,6 +1471,42 @@ static void clarityV5ReferenceAndInvariants() {
             }
         }
     }
+    // 7. Thread-count independence (06b-6): fixed grouping + fixed reduction yields bit-exact field across 1/2/4/default threads.
+#if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+    {
+        const int aw = 384, ah = 256;
+        std::vector<float> sL(size_t(aw) * ah), sE(size_t(aw) * ah);
+        for (int y = 0; y < ah; ++y)
+            for (int x = 0; x < aw; ++x) {
+                const float u = float(x) / float(aw - 1), v = float(y) / float(ah - 1);
+                const float e = std::clamp(0.10f + 0.80f * u + 0.08f * std::sin(v * 24.0f), 0.0f, 1.0f);
+                sE[size_t(y) * aw + x] = e;
+                sL[size_t(y) * aw + x] = -5.5f + 9.5f * e;
+            }
+        const int savedThreads = cv::getNumThreads();
+        ClarityField f1, f2, f4, fDef;
+        cv::setNumThreads(1);
+        buildClarityV5FieldFromSmall(sL.data(), sE.data(), aw, ah, TargetGamut::sRGB, f1);
+        cv::setNumThreads(2);
+        buildClarityV5FieldFromSmall(sL.data(), sE.data(), aw, ah, TargetGamut::sRGB, f2);
+        cv::setNumThreads(4);
+        buildClarityV5FieldFromSmall(sL.data(), sE.data(), aw, ah, TargetGamut::sRGB, f4);
+        cv::setNumThreads(savedThreads);
+        buildClarityV5FieldFromSmall(sL.data(), sE.data(), aw, ah, TargetGamut::sRGB, fDef);
+        auto exactEq = [](const ClarityField& a, const ClarityField& b) {
+            return a.width == b.width && a.height == b.height &&
+                   a.medium.size() == b.medium.size() &&
+                   a.residual.size() == b.residual.size() &&
+                   a.negBlur.size() == b.negBlur.size() &&
+                   std::memcmp(a.medium.data(), b.medium.data(), a.medium.size() * sizeof(float)) == 0 &&
+                   std::memcmp(a.residual.data(), b.residual.data(), a.residual.size() * sizeof(float)) == 0 &&
+                   std::memcmp(a.negBlur.data(), b.negBlur.data(), a.negBlur.size() * sizeof(float)) == 0;
+        };
+        require(exactEq(f1, f2) && exactEq(f1, f4) && exactEq(f1, fDef),
+            "BasicV5 clarity small-grid field must be bit-identical across 1/2/4/default threads");
+        std::cout << "BasicV5 clarity small-grid thread determinism 1/2/4/default: BIT-EXACT\n";
+    }
+#endif
 }
 
 int main() {

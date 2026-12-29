@@ -166,30 +166,54 @@ void clarityV5DownsampleCpu(
     });
 }
 
+// Fast portable auto-vectorizable exp(-x) for x >= 0 (max rel err < 2e-7).
+inline float fastExpNeg(float x) noexcept {
+    if (!(x < 87.3365f)) return 0.0f;
+    const float z = -x * 1.4426950408889634f; // in (-126, 0]
+    const int n = static_cast<int>(z - 0.5f);
+    const float f = z - static_cast<float>(n); // in [-0.5, 0.5]
+    const float p = ((((0.00133335581f * f + 0.00961812911f) * f + 0.05550410866f) * f +
+                      0.24022650696f) * f + 0.69314718056f) * f + 1.0f;
+    const uint32_t bits = static_cast<uint32_t>(n + 127) << 23u;
+    float pow2n = 0.0f;
+    std::memcpy(&pow2n, &bits, sizeof(float));
+    return p * pow2n;
+}
+
 // Separable 5-tap [1,4,6,4,1]/16 Gaussian downsample (mode='nearest', [::2, ::2]).
-void pyrDown5(const float* src, int w, int h, std::vector<float>& dst, std::vector<float>& tmp) {
+// Caller provides pre-sized dst ((w+1)/2 * (h+1)/2) and tmp ((w+1)/2 * h).
+void pyrDown5Raw(const float* src, int w, int h, float* dst, float* tmp) noexcept {
     const int nw = (w + 1) / 2;
     const int nh = (h + 1) / 2;
-    tmp.resize(size_t(nw) * size_t(h));
     for (int y = 0; y < h; ++y) {
         const float* s = src + size_t(y) * size_t(w);
-        float* t = tmp.data() + size_t(y) * size_t(nw);
-        for (int ox = 0; ox < nw; ++ox) {
-            const int x = ox * 2;
-            const int xm2 = std::max(0, x - 2), xm1 = std::max(0, x - 1);
-            const int xp1 = std::min(w - 1, x + 1), xp2 = std::min(w - 1, x + 2);
-            t[ox] = (s[xm2] + 4.0f * s[xm1] + 6.0f * s[x] + 4.0f * s[xp1] + s[xp2]) * 0.0625f;
+        float* t = tmp + size_t(y) * size_t(nw);
+        if (nw <= 2) {
+            for (int ox = 0; ox < nw; ++ox) {
+                const int x = ox * 2;
+                t[ox] = (s[std::max(0, x - 2)] + 4.0f * s[std::max(0, x - 1)] + 6.0f * s[x] +
+                         4.0f * s[std::min(w - 1, x + 1)] + s[std::min(w - 1, x + 2)]) * 0.0625f;
+            }
+        } else {
+            t[0] = (5.0f * s[0] + 6.0f * s[0] + 4.0f * s[1] + s[std::min(w - 1, 2)]) * 0.0625f;
+            const int endOx = nw - 1;
+            for (int ox = 1; ox < endOx; ++ox) {
+                const int x = ox * 2;
+                t[ox] = (s[x - 2] + 4.0f * s[x - 1] + 6.0f * s[x] + 4.0f * s[x + 1] + s[x + 2]) * 0.0625f;
+            }
+            const int xl = endOx * 2;
+            t[endOx] = (s[xl - 2] + 4.0f * s[xl - 1] + 6.0f * s[xl] +
+                        4.0f * s[std::min(w - 1, xl + 1)] + s[std::min(w - 1, xl + 2)]) * 0.0625f;
         }
     }
-    dst.resize(size_t(nw) * size_t(nh));
     for (int oy = 0; oy < nh; ++oy) {
         const int y = oy * 2;
-        const float* r0 = tmp.data() + size_t(std::max(0, y - 2)) * size_t(nw);
-        const float* r1 = tmp.data() + size_t(std::max(0, y - 1)) * size_t(nw);
-        const float* r2 = tmp.data() + size_t(y) * size_t(nw);
-        const float* r3 = tmp.data() + size_t(std::min(h - 1, y + 1)) * size_t(nw);
-        const float* r4 = tmp.data() + size_t(std::min(h - 1, y + 2)) * size_t(nw);
-        float* d = dst.data() + size_t(oy) * size_t(nw);
+        const float* r0 = tmp + size_t(std::max(0, y - 2)) * size_t(nw);
+        const float* r1 = tmp + size_t(std::max(0, y - 1)) * size_t(nw);
+        const float* r2 = tmp + size_t(y) * size_t(nw);
+        const float* r3 = tmp + size_t(std::min(h - 1, y + 1)) * size_t(nw);
+        const float* r4 = tmp + size_t(std::min(h - 1, y + 2)) * size_t(nw);
+        float* d = dst + size_t(oy) * size_t(nw);
         for (int ox = 0; ox < nw; ++ox) {
             d[ox] = (r0[ox] + 4.0f * r1[ox] + 6.0f * r2[ox] + 4.0f * r3[ox] + r4[ox]) * 0.0625f;
         }
@@ -197,46 +221,60 @@ void pyrDown5(const float* src, int w, int h, std::vector<float>& dst, std::vect
 }
 
 // Exact cl_ll.up: zero-insertion [::2, ::2] + 5-tap mode='constant' divided by normalized mask.
-void pyrUp5(const float* src, int sw, int sh, int dw, int dh, std::vector<float>& dst, std::vector<float>& tmp) {
-    tmp.resize(size_t(dw) * size_t(sh));
+// Caller provides pre-sized dst (dw * dh) and tmp (dw * sh).
+void pyrUp5Raw(const float* src, int sw, int sh, int dw, int dh, float* dst, float* tmp) noexcept {
+    constexpr float kInv7 = 1.0f / 7.0f;
     for (int sy = 0; sy < sh; ++sy) {
         const float* s = src + size_t(sy) * size_t(sw);
-        float* t = tmp.data() + size_t(sy) * size_t(dw);
-        for (int dx = 0; dx < dw; ++dx) {
-            if ((dx & 1) == 0) {
-                const int i = dx >> 1;
-                float sum = 6.0f * s[i], wt = 6.0f;
-                if (i > 0) { sum += s[i - 1]; wt += 1.0f; }
-                if (i + 1 < sw) { sum += s[i + 1]; wt += 1.0f; }
-                t[dx] = sum / wt;
-            } else {
-                const int i = dx >> 1;
-                if (i + 1 < sw) t[dx] = 0.5f * (s[i] + s[i + 1]);
-                else t[dx] = s[i];
-            }
-        }
-    }
-    dst.resize(size_t(dw) * size_t(dh));
-    for (int dy = 0; dy < dh; ++dy) {
-        float* d = dst.data() + size_t(dy) * size_t(dw);
-        if ((dy & 1) == 0) {
-            const int i = dy >> 1;
-            const float* rC = tmp.data() + size_t(i) * size_t(dw);
-            const bool hasL = (i > 0), hasR = (i + 1 < sh);
-            const float* rL = hasL ? (tmp.data() + size_t(i - 1) * size_t(dw)) : nullptr;
-            const float* rR = hasR ? (tmp.data() + size_t(i + 1) * size_t(dw)) : nullptr;
-            const float invW = 1.0f / (6.0f + (hasL ? 1.0f : 0.0f) + (hasR ? 1.0f : 0.0f));
+        float* t = tmp + size_t(sy) * size_t(dw);
+        if (sw <= 2 || dw <= 4) {
             for (int dx = 0; dx < dw; ++dx) {
-                float sum = 6.0f * rC[dx];
-                if (hasL) sum += rL[dx];
-                if (hasR) sum += rR[dx];
-                d[dx] = sum * invW;
+                const int i = dx >> 1;
+                if ((dx & 1) == 0) {
+                    float sum = 6.0f * s[i], wt = 6.0f;
+                    if (i > 0) { sum += s[i - 1]; wt += 1.0f; }
+                    if (i + 1 < sw) { sum += s[i + 1]; wt += 1.0f; }
+                    t[dx] = sum / wt;
+                } else {
+                    t[dx] = (i + 1 < sw) ? (0.5f * (s[i] + s[i + 1])) : s[i];
+                }
             }
         } else {
-            const int i = dy >> 1;
-            const float* r0 = tmp.data() + size_t(i) * size_t(dw);
+            t[0] = (6.0f * s[0] + s[1]) * kInv7;
+            t[1] = 0.5f * (s[0] + s[1]);
+            const int endI = sw - 1;
+            for (int i = 1; i < endI; ++i) {
+                t[i * 2] = (s[i - 1] + 6.0f * s[i] + s[i + 1]) * 0.125f;
+                t[i * 2 + 1] = 0.5f * (s[i] + s[i + 1]);
+            }
+            const int lastEven = endI * 2;
+            if (lastEven < dw) t[lastEven] = (s[endI - 1] + 6.0f * s[endI]) * kInv7;
+            if (lastEven + 1 < dw) t[lastEven + 1] = s[endI];
+        }
+    }
+    for (int dy = 0; dy < dh; ++dy) {
+        float* d = dst + size_t(dy) * size_t(dw);
+        const int i = dy >> 1;
+        if ((dy & 1) == 0) {
+            const float* rC = tmp + size_t(i) * size_t(dw);
+            const bool hasL = (i > 0), hasR = (i + 1 < sh);
+            if (hasL && hasR) {
+                const float* rL = tmp + size_t(i - 1) * size_t(dw);
+                const float* rR = tmp + size_t(i + 1) * size_t(dw);
+                for (int dx = 0; dx < dw; ++dx) d[dx] = (rL[dx] + 6.0f * rC[dx] + rR[dx]) * 0.125f;
+            } else if (hasL) {
+                const float* rL = tmp + size_t(i - 1) * size_t(dw);
+                for (int dx = 0; dx < dw; ++dx) d[dx] = (rL[dx] + 6.0f * rC[dx]) * kInv7;
+            } else if (hasR) {
+                const float* rR = tmp + size_t(i + 1) * size_t(dw);
+                for (int dx = 0; dx < dw; ++dx) d[dx] = (6.0f * rC[dx] + rR[dx]) * kInv7;
+            } else {
+                std::memcpy(d, rC, size_t(dw) * sizeof(float));
+            }
+        } else {
+            const float* r0 = tmp + size_t(i) * size_t(dw);
             if (i + 1 < sh) {
-                const float* r1 = tmp.data() + size_t(i + 1) * size_t(dw);
+                const float* r1 = tmp + size_t(i + 1) * size_t(dw);
                 for (int dx = 0; dx < dw; ++dx) d[dx] = 0.5f * (r0[dx] + r1[dx]);
             } else {
                 std::memcpy(d, r0, size_t(dw) * sizeof(float));
@@ -250,9 +288,13 @@ void box3x3Nearest(const float* src, float* tmp, float* dst, int w, int h) noexc
     for (int y = 0; y < h; ++y) {
         const float* s = src + size_t(y) * size_t(w);
         float* t = tmp + size_t(y) * size_t(w);
-        for (int x = 0; x < w; ++x) {
-            const int xm = std::max(0, x - 1), xp = std::min(w - 1, x + 1);
-            t[x] = (s[xm] + s[x] + s[xp]) * kInv3;
+        if (w <= 2) {
+            for (int x = 0; x < w; ++x)
+                t[x] = (s[std::max(0, x - 1)] + s[x] + s[std::min(w - 1, x + 1)]) * kInv3;
+        } else {
+            t[0] = (2.0f * s[0] + s[1]) * kInv3;
+            for (int x = 1; x < w - 1; ++x) t[x] = (s[x - 1] + s[x] + s[x + 1]) * kInv3;
+            t[w - 1] = (s[w - 2] + 2.0f * s[w - 1]) * kInv3;
         }
     }
     for (int y = 0; y < h; ++y) {
@@ -260,9 +302,7 @@ void box3x3Nearest(const float* src, float* tmp, float* dst, int w, int h) noexc
         const float* r1 = tmp + size_t(y) * size_t(w);
         const float* r2 = tmp + size_t(std::min(h - 1, y + 1)) * size_t(w);
         float* d = dst + size_t(y) * size_t(w);
-        for (int x = 0; x < w; ++x) {
-            d[x] = (r0[x] + r1[x] + r2[x]) * kInv3;
-        }
+        for (int x = 0; x < w; ++x) d[x] = (r0[x] + r1[x] + r2[x]) * kInv3;
     }
 }
 
@@ -273,7 +313,8 @@ void gaussianBlurNearest(const float* src, float* dst, int w, int h, float sigma
         std::memcpy(dst, src, n * sizeof(float));
         return;
     }
-    std::vector<float> kernel(size_t(2 * radius + 1));
+    const int taps = 2 * radius + 1;
+    std::vector<float> kernel(static_cast<size_t>(taps));
     const double inv2s2 = 0.5 / (double(sigma) * double(sigma));
     double sumW = 0.0;
     for (int k = -radius; k <= radius; ++k) {
@@ -285,27 +326,21 @@ void gaussianBlurNearest(const float* src, float* dst, int w, int h, float sigma
     for (float& wt : kernel) wt *= invSum;
 
     std::vector<float> tmp(n);
-    for (int y = 0; y < h; ++y) {
-        const float* s = src + size_t(y) * size_t(w);
-        float* t = tmp.data() + size_t(y) * size_t(w);
-        for (int x = 0; x < w; ++x) {
-            float acc = 0.0f;
-            for (int k = -radius; k <= radius; ++k) {
-                acc += s[std::clamp(x + k, 0, w - 1)] * kernel[size_t(k + radius)];
-            }
-            t[x] = acc;
+    const int parCols = std::max(w, 1024);
+    parallelRowRanges(h, parCols, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            simd::convolveRowHorizontal(src + size_t(y) * size_t(w), tmp.data() + size_t(y) * size_t(w), w, kernel.data(), radius);
         }
-    }
-    for (int y = 0; y < h; ++y) {
-        float* d = dst + size_t(y) * size_t(w);
-        for (int x = 0; x < w; ++x) {
-            float acc = 0.0f;
+    });
+    parallelRowRanges(h, parCols, [&](int y0, int y1) {
+        std::vector<const float*> rowPtrs(static_cast<size_t>(taps));
+        for (int y = y0; y < y1; ++y) {
             for (int k = -radius; k <= radius; ++k) {
-                acc += tmp[size_t(std::clamp(y + k, 0, h - 1)) * size_t(w) + size_t(x)] * kernel[size_t(k + radius)];
+                rowPtrs[size_t(k + radius)] = tmp.data() + size_t(std::clamp(y + k, 0, h - 1)) * size_t(w);
             }
-            d[x] = acc;
+            simd::convolveRowVertical(rowPtrs.data(), dst + size_t(y) * size_t(w), w, kernel.data(), taps);
         }
-    }
+    });
 }
 
 void accumulateLocalLaplacianLevels(
@@ -321,16 +356,37 @@ void accumulateLocalLaplacianLevels(
     const int n1 = static_cast<int>(std::ceil(double(maxL) / double(K::kStep)));
     const int numSteps = std::max(1, n1 - n0 + 1);
     const float invStep = 1.0f / K::kStep;
-    const std::array<float, 4> invTwoSigmaSq{{
-        -0.5f / (K::kSigmas[0] * K::kSigmas[0]),
-        -0.5f / (K::kSigmas[1] * K::kSigmas[1]),
-        -0.5f / (K::kSigmas[2] * K::kSigmas[2]),
-        -0.5f / (K::kSigmas[3] * K::kSigmas[3]),
-    }};
-    auto processStepRange = [&](int sBegin, int sEnd, std::array<std::vector<float>, K::kLevels>& localAcc) {
-        std::vector<float> remap0(n), remap1(n);
-        std::array<std::vector<float>, K::kLevels + 1> R1;
-        std::vector<float> R0_1, upBuf, scratchTmp;
+    const float inv2s2_2 = 0.5f / (K::kSigmas[2] * K::kSigmas[2]);
+    const float inv2s2_3 = 0.5f / (K::kSigmas[3] * K::kSigmas[3]);
+
+    // Flat per-level offsets inside one contiguous accumulator & scratch block per fixed group.
+    std::array<size_t, K::kLevels + 2> lvlOff{};
+    for (int l = 0; l <= K::kLevels; ++l) lvlOff[size_t(l + 1)] = lvlOff[size_t(l)] + size_t(lw[size_t(l)]) * size_t(lh[size_t(l)]);
+    const size_t accTotal = lvlOff[K::kLevels];
+    const size_t r1Tail = lvlOff[K::kLevels + 1] - n;
+    const size_t l1Count = size_t(lw[1]) * size_t(lh[1]);
+    const size_t tmpCount = std::max(size_t(lw[0]) * size_t(lh[1]), size_t(lw[1]) * size_t(lh[0]));
+    const size_t scratchStride = n * 3u + l1Count + r1Tail + tmpCount;
+
+    // Fixed group count (independent of CPU thread count) guarantees bit-exact determinism.
+    constexpr int kFixedGroups = 8;
+    const int numGroups = (numSteps >= 4 && n >= 4096u) ? std::min(numSteps, kFixedGroups) : 1;
+    std::vector<float> partials(size_t(numGroups) * accTotal, 0.0f);
+    std::vector<float> scratchAll(size_t(numGroups) * scratchStride);
+
+    auto runGroup = [&](int gi) {
+        const int sBegin = (gi * numSteps) / numGroups;
+        const int sEnd = ((gi + 1) * numSteps) / numGroups;
+        float* const localAccBase = partials.data() + size_t(gi) * accTotal;
+        float* const sb = scratchAll.data() + size_t(gi) * scratchStride;
+        float* const remap0 = sb;
+        float* const remap1 = remap0 + n;
+        float* const upBuf = remap1 + n;
+        float* const r0_1 = upBuf + n;
+        float* const r1Base = r0_1 + l1Count;
+        float* const scratchTmp = r1Base + r1Tail;
+        const float* const g0Data = G[0].data();
+
         for (int si = sBegin; si < sEnd; ++si) {
             checkProcessingCancellation();
             const float g0 = static_cast<float>(double(n0 + si) * double(K::kStep));
@@ -339,54 +395,64 @@ void accumulateLocalLaplacianLevels(
                 k0[s] = interpPiecewise(g0, K::kRefNodes.data(), K::kCoef[0][size_t(s)].data(), 5);
                 k1[s] = interpPiecewise(g0, K::kRefNodes.data(), K::kCoef[1][size_t(s)].data(), 5);
             }
-            const float* g0Data = G[0].data();
+            const float k00 = k0[0], k01 = k0[1], k02 = k0[2], k03 = k0[3];
+            const float k10 = k1[0], k11 = k1[1], k12 = k1[2], k13 = k1[3];
             for (size_t i = 0; i < n; ++i) {
-                const float d = g0Data[i] - g0, d2 = d * d;
-                const float e0 = std::exp(d2 * invTwoSigmaSq[0]), e1 = std::exp(d2 * invTwoSigmaSq[1]);
-                const float e2 = std::exp(d2 * invTwoSigmaSq[2]), e3 = std::exp(d2 * invTwoSigmaSq[3]);
-                remap0[i] = d * (k0[0] * e0 + k0[1] * e1 + k0[2] * e2 + k0[3] * e3);
-                remap1[i] = d * (k1[0] * e0 + k1[1] * e1 + k1[2] * e2 + k1[3] * e3);
+                const float d = g0Data[i] - g0;
+                const float d2 = d * d;
+                const float e2 = fastExpNeg(d2 * inv2s2_2);
+                const float e3 = fastExpNeg(d2 * inv2s2_3);
+                const float e2sq = e2 * e2;
+                const float e1 = e2sq * e2sq;
+                const float e1sq = e1 * e1;
+                const float e0 = e1sq * e1sq;
+                remap0[i] = d * (k00 * e0 + k01 * e1 + k02 * e2 + k03 * e3);
+                remap1[i] = d * (k10 * e0 + k11 * e1 + k12 * e2 + k13 * e3);
             }
-            pyrDown5(remap0.data(), lw[0], lh[0], R0_1, scratchTmp);
-            pyrUp5(R0_1.data(), lw[1], lh[1], lw[0], lh[0], upBuf, scratchTmp);
-            float* dst0 = localAcc[0].data();
+            pyrDown5Raw(remap0, lw[0], lh[0], r0_1, scratchTmp);
+            pyrUp5Raw(r0_1, lw[1], lh[1], lw[0], lh[0], upBuf, scratchTmp);
+            float* const dst0 = localAccBase;
             for (size_t i = 0; i < n; ++i) {
-                const float w = 1.0f - std::abs(g0Data[i] - g0) * invStep;
-                if (w > 0.0f) dst0[i] += w * (remap0[i] - upBuf[i]);
+                const float w = std::max(0.0f, 1.0f - std::abs(g0Data[i] - g0) * invStep);
+                dst0[i] += w * (remap0[i] - upBuf[i]);
             }
-            R1[0].swap(remap1);
+            const float* rPrev = remap1;
             for (int l = 0; l < K::kLevels; ++l) {
-                pyrDown5(R1[size_t(l)].data(), lw[size_t(l)], lh[size_t(l)], R1[size_t(l + 1)], scratchTmp);
+                float* const rNext = r1Base + (lvlOff[size_t(l + 1)] - n);
+                pyrDown5Raw(rPrev, lw[size_t(l)], lh[size_t(l)], rNext, scratchTmp);
+                rPrev = rNext;
             }
-            R1[0].swap(remap1);
             for (int l = 1; l < K::kLevels; ++l) {
                 const int cw = lw[size_t(l)], ch = lh[size_t(l)];
                 const size_t cn = size_t(cw) * size_t(ch);
-                pyrUp5(R1[size_t(l + 1)].data(), lw[size_t(l + 1)], lh[size_t(l + 1)], cw, ch, upBuf, scratchTmp);
-                const float* gl = G[size_t(l)].data(), *rl = R1[size_t(l)].data();
-                float* dstL = localAcc[size_t(l)].data();
+                const float* const rl = r1Base + (lvlOff[size_t(l)] - n);
+                const float* const rl1 = r1Base + (lvlOff[size_t(l + 1)] - n);
+                pyrUp5Raw(rl1, lw[size_t(l + 1)], lh[size_t(l + 1)], cw, ch, upBuf, scratchTmp);
+                const float* const gl = G[size_t(l)].data();
+                float* const dstL = localAccBase + lvlOff[size_t(l)];
                 for (size_t i = 0; i < cn; ++i) {
-                    const float w = 1.0f - std::abs(gl[i] - g0) * invStep;
-                    if (w > 0.0f) dstL[i] += w * (rl[i] - upBuf[i]);
+                    const float w = std::max(0.0f, 1.0f - std::abs(gl[i] - g0) * invStep);
+                    dstL[i] += w * (rl[i] - upBuf[i]);
                 }
             }
         }
     };
-    const int workerCount = (numSteps >= 4 && n >= 4096u) ? std::min(numSteps, 8) : 1;
-    if (workerCount <= 1) { processStepRange(0, numSteps, acc); return; }
-    std::vector<std::array<std::vector<float>, K::kLevels>> partials(static_cast<size_t>(workerCount));
-    parallelRowRanges(workerCount, 1024, [&](int wBegin, int wEnd) {
-        for (int wi = wBegin; wi < wEnd; ++wi) {
-            for (int l = 0; l < K::kLevels; ++l)
-                partials[size_t(wi)][size_t(l)].assign(size_t(lw[size_t(l)]) * size_t(lh[size_t(l)]), 0.0f);
-            processStepRange((wi * numSteps) / workerCount, ((wi + 1) * numSteps) / workerCount, partials[size_t(wi)]);
-        }
-    });
-    for (int wi = 0; wi < workerCount; ++wi) {
+
+    if (numGroups <= 1) {
+        runGroup(0);
+    } else {
+        parallelRowRanges(numGroups, 16384, [&](int gBegin, int gEnd) {
+            for (int gi = gBegin; gi < gEnd; ++gi) runGroup(gi);
+        });
+    }
+    // Fixed-order reduction across groups gi = 0..numGroups-1 -> thread-count-independent output.
+    for (int gi = 0; gi < numGroups; ++gi) {
+        const float* const srcBase = partials.data() + size_t(gi) * accTotal;
         for (int l = 0; l < K::kLevels; ++l) {
-            float* dstL = acc[size_t(l)].data();
-            const float* srcL = partials[size_t(wi)][size_t(l)].data();
-            for (size_t i = 0; i < acc[size_t(l)].size(); ++i) dstL[i] += srcL[i];
+            float* const dstL = acc[size_t(l)].data();
+            const float* const srcL = srcBase + lvlOff[size_t(l)];
+            const size_t cn = acc[size_t(l)].size();
+            for (size_t i = 0; i < cn; ++i) dstL[i] += srcL[i];
         }
     }
 }
@@ -419,23 +485,25 @@ void buildClarityV5FieldFromSmall(
         if (v > maxL) maxL = v;
         sumL += double(v);
     }
-    std::vector<float> downTmp;
+    const size_t pyrTmpCap = std::max(size_t((aw + 1) / 2) * size_t(ah), size_t(aw) * size_t((ah + 1) / 2));
+    std::vector<float> downTmp(pyrTmpCap);
     for (int l = 0; l < K::kLevels; ++l) {
         lw[size_t(l + 1)] = (lw[size_t(l)] + 1) / 2;
         lh[size_t(l + 1)] = (lh[size_t(l)] + 1) / 2;
-        pyrDown5(G[size_t(l)].data(), lw[size_t(l)], lh[size_t(l)], G[size_t(l + 1)], downTmp);
+        G[size_t(l + 1)].resize(size_t(lw[size_t(l + 1)]) * size_t(lh[size_t(l + 1)]));
+        pyrDown5Raw(G[size_t(l)].data(), lw[size_t(l)], lh[size_t(l)], G[size_t(l + 1)].data(), downTmp.data());
     }
     std::array<std::vector<float>, K::kLevels> acc;
     for (int l = 0; l < K::kLevels; ++l) acc[size_t(l)].assign(size_t(lw[size_t(l)]) * size_t(lh[size_t(l)]), 0.0f);
     accumulateLocalLaplacianLevels(G, lw, lh, minL, maxL, acc);
 
     // 3. Reconstruct D0 coarse-to-fine (coarsest residual not added).
-    std::vector<float> o = std::move(acc[K::kLevels - 1]);
-    std::vector<float> upBuf, scratchTmp;
+    std::vector<float> o(n), upBuf(n);
+    std::memcpy(o.data(), acc[K::kLevels - 1].data(), acc[K::kLevels - 1].size() * sizeof(float));
     for (int l = K::kLevels - 2; l >= 0; --l) {
-        pyrUp5(o.data(), lw[size_t(l + 1)], lh[size_t(l + 1)], lw[size_t(l)], lh[size_t(l)], upBuf, scratchTmp);
+        const size_t cn = size_t(lw[size_t(l)]) * size_t(lh[size_t(l)]);
+        pyrUp5Raw(o.data(), lw[size_t(l + 1)], lh[size_t(l + 1)], lw[size_t(l)], lh[size_t(l)], upBuf.data(), downTmp.data());
         const float* al = acc[size_t(l)].data();
-        const size_t cn = upBuf.size();
         for (size_t i = 0; i < cn; ++i) upBuf[i] += al[i];
         o.swap(upBuf);
     }
