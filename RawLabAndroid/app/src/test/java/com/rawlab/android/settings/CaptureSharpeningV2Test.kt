@@ -766,4 +766,46 @@ class CaptureSharpeningV2Test {
         val pastedOff = AdjustmentTransfer.prepare(offPayload, v5RawDefaults, rawTransferCtx)
         assertEquals(legacyOff, pastedOff.denoise)
     }
+
+    @Test
+    fun lightDenoiseDisplayPresetWireCustomAndSummary() {
+        val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+        val light = DenoiseSettings().withDisplayPreset(DenoiseDisplayPreset.LIGHT)
+        assertTrue(light.enabled)
+        assertEquals(spec.newRawDefaultLuma.toFloat(), light.luma, 1e-6f)
+        assertEquals(spec.newRawDefaultChroma.toFloat(), light.chroma, 1e-6f)
+        assertEquals(spec.newRawDefaultCoarse.toFloat(), light.coarse, 1e-6f)
+        assertEquals(DenoiseDisplayPreset.LIGHT, light.displayPreset)
+        assertEquals(DenoisePreset.CUSTOM, light.preset)
+
+        // Serialized record and transfer payload keep wire preset = "custom"; reopened still displays LIGHT.
+        val lightSettings = EditSettings(denoise = light)
+        val encoded = CanonicalStateCodec.encodeRecordJson(lightSettings)
+        val stateObj = org.json.JSONObject(encoded).getJSONObject("state")
+        val reopened = CanonicalStateCodec.decodeStateJson(stateObj)
+        assertEquals(DenoisePreset.CUSTOM, reopened.denoise.preset)
+        assertEquals(DenoiseDisplayPreset.LIGHT, reopened.denoise.displayPreset)
+
+        val ctx = AdjustmentTransferContext("raw-light", isRaw = true, cameraTemperature = 5200f, cameraTint = 0f)
+        val payload = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.WAVELET_DENOISE)), lightSettings, ctx)
+        assertEquals("custom", payload[AdjustmentField.WAVELET_DENOISE]?.objectValue?.get("preset")?.text)
+        val pasted = AdjustmentTransfer.prepare(payload, EditSettings(), ctx)
+        assertEquals(DenoiseDisplayPreset.LIGHT, pasted.denoise.displayPreset)
+
+        val summary = AdjustmentSummary(payload, java.util.Locale.SIMPLIFIED_CHINESE) { it }
+        val wavText = summary.valueText(AdjustmentField.WAVELET_DENOISE)
+        assertTrue("Expected 轻微 in summary, got: $wavText", wavText.endsWith("轻微"))
+
+        // Tweaking any slider turns displayPreset into CUSTOM; DETAIL and CLEAN remain unchanged.
+        assertEquals(DenoiseDisplayPreset.CUSTOM, light.copy(luma = 1f).displayPreset)
+        assertEquals(DenoiseDisplayPreset.CUSTOM, light.copy(chroma = 11f).displayPreset)
+        assertEquals(DenoiseDisplayPreset.CUSTOM, light.copy(coarse = 1f).displayPreset)
+
+        val detail = DenoiseSettings().withDisplayPreset(DenoiseDisplayPreset.DETAIL)
+        assertEquals(DenoiseDisplayPreset.DETAIL, detail.displayPreset)
+        assertEquals(DenoisePreset.DETAIL, detail.preset)
+        val clean = DenoiseSettings().withDisplayPreset(DenoiseDisplayPreset.CLEAN)
+        assertEquals(DenoiseDisplayPreset.CLEAN, clean.displayPreset)
+        assertEquals(DenoisePreset.CLEAN, clean.preset)
+    }
 }

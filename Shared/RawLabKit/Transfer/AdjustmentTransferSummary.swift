@@ -318,11 +318,15 @@ public struct AdjustmentTransferSummary {
             return value == .null ? text("默认降噪设置") : text("无效的降噪参数")
         }
         let presetText: String
-        switch preset {
-        case "detail": presetText = text("细节优先")
-        case "clean": presetText = text("去噪优先")
-        case "custom": presetText = text("自定义")
-        default: presetText = preset
+        if WaveletDenoiseSettings.isLightPreset(luma: luma, chroma: chroma, coarse: coarse) {
+            presetText = text("轻微")
+        } else {
+            switch preset {
+            case "detail": presetText = text("细节优先")
+            case "clean": presetText = text("去噪优先")
+            case "custom": presetText = text("自定义")
+            default: presetText = preset
+            }
         }
         return text(enabled ? "开启" : "停用") + " · " +
             text("亮度降噪") + " " + number(luma) + " · " +

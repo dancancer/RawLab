@@ -813,6 +813,52 @@ private slots:
             wavPayload, x3fTarget, catalog, false, true, QStringLiteral("target.x3f"), std::nullopt, x3fNext, x3fChanged, &err), qPrintable(err));
         QCOMPARE(x3fNext.params.waveletDenoise, legacy);
     }
+
+    void testLightDenoiseDisplayPresetWireCustom() {
+        rawlab::WaveletDenoiseState wav{};
+        wav.applyPreset(QStringLiteral("light"));
+        QVERIFY(wav.enabled);
+        QCOMPARE(wav.luma, 0.0f);
+        QCOMPARE(wav.chroma, 10.0f);
+        QCOMPARE(wav.coarse, 0.0f);
+        QCOMPARE(wav.displayPresetName(), QStringLiteral("light"));
+        // Wire/serialized preset name MUST stay "custom".
+        QCOMPARE(wav.presetName(), QStringLiteral("custom"));
+
+        // Persisted edit store record and transfer payload keep preset="custom"; reload still displays "light".
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFileInfo::exists(dngPath));
+        rawlab::CatalogRepository catalog;
+        rawlab::DarkroomState state{};
+        state.params.processingVersion = 4u;
+        state.params.waveletDenoise = wav;
+        rawlab::EditStoreBridge store(tempDir.path());
+        QString err;
+        QVERIFY2(store.savePhotoEdit(dngPath, state, false, &err), qPrintable(err));
+        rawlab::DarkroomState reloaded{};
+        QVERIFY(store.loadPhotoEdit(dngPath, catalog, reloaded));
+        QCOMPARE(reloaded.params.waveletDenoise.presetName(), QStringLiteral("custom"));
+        QCOMPARE(reloaded.params.waveletDenoise.displayPresetName(), QStringLiteral("light"));
+
+        QJsonObject payload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            state, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), payload, &err), qPrintable(err));
+        QCOMPARE(payload.value(QStringLiteral("values")).toObject().value(QStringLiteral("detail.denoise.wavelet")).toObject().value(QStringLiteral("preset")).toString(),
+                 QStringLiteral("custom"));
+
+        // Tweaking any slider turns displayPresetName into "custom"; detail and clean stay unchanged.
+        auto t1 = wav; t1.luma = 1.0f; QCOMPARE(t1.displayPresetName(), QStringLiteral("custom"));
+        auto t2 = wav; t2.chroma = 11.0f; QCOMPARE(t2.displayPresetName(), QStringLiteral("custom"));
+        auto t3 = wav; t3.coarse = 1.0f; QCOMPARE(t3.displayPresetName(), QStringLiteral("custom"));
+        rawlab::WaveletDenoiseState d{}; d.applyPreset(QStringLiteral("detail"));
+        QCOMPARE(d.displayPresetName(), QStringLiteral("detail"));
+        QCOMPARE(d.presetName(), QStringLiteral("detail"));
+        rawlab::WaveletDenoiseState c{}; c.applyPreset(QStringLiteral("clean"));
+        QCOMPARE(c.displayPresetName(), QStringLiteral("clean"));
+        QCOMPARE(c.presetName(), QStringLiteral("clean"));
+    }
 };
 
 QTEST_MAIN(DetailEffectsPerfTests)

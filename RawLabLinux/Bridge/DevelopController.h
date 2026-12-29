@@ -347,7 +347,7 @@ public:
     int rawNoiseReduction() const noexcept { return state_.params.rawNoiseReduction; }
     int chromaDenoise() const noexcept { return state_.params.chromaDenoise; }
     bool waveletEnabled() const noexcept { return state_.params.waveletDenoise.enabled; }
-    QString waveletPreset() const { return state_.params.waveletDenoise.presetName(); }
+    QString waveletPreset() const { return state_.params.waveletDenoise.displayPresetName(); }
     double waveletLuma() const noexcept { return state_.params.waveletDenoise.luma; }
     double waveletChroma() const noexcept { return state_.params.waveletDenoise.chroma; }
     double waveletCoarse() const noexcept { return state_.params.waveletDenoise.coarse; }

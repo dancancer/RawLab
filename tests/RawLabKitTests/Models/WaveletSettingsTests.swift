@@ -176,4 +176,51 @@ final class WaveletSettingsTests: XCTestCase {
         let pastedOff = try AdjustmentTransfer.prepare(payload: offPayload, target: untouchedV5, context: transferCtx)
         XCTAssertEqual(pastedOff.settings.waveletNoiseReduction, legacyOff)
     }
+
+    func testLightDenoiseDisplayPresetWireCustomAndSummary() throws {
+        // Selecting Light preset enables denoise with spec new_raw_default values, displays Light, and serializes as "custom".
+        var adj = Adjustments()
+        adj.applyDenoiseDisplayPreset(.light)
+        XCTAssertTrue(adj.waveletNoiseReduction.enabled)
+        XCTAssertEqual(adj.waveletNoiseReduction.luma, AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultLuma)
+        XCTAssertEqual(adj.waveletNoiseReduction.chroma, AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultChroma)
+        XCTAssertEqual(adj.waveletNoiseReduction.coarse, AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultCoarse)
+        XCTAssertEqual(adj.waveletNoiseReduction.displayPreset, .light)
+        XCTAssertEqual(adj.waveletNoiseReduction.preset, .custom)
+        XCTAssertEqual(WaveletDenoiseSettings.computedPreset(luma: 0, chroma: 10, coarse: 0), .custom)
+
+        // Encoded JSON and transfer payload keep wire preset = "custom"; reopening still displays Light.
+        let encoded = try JSONEncoder().encode(adj)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let wavObj = try XCTUnwrap(obj["waveletNoiseReduction"] as? [String: Any])
+        XCTAssertEqual(wavObj["preset"] as? String, "custom")
+        let reopened = try JSONDecoder().decode(Adjustments.self, from: encoded)
+        XCTAssertEqual(reopened.waveletNoiseReduction.preset, .custom)
+        XCTAssertEqual(reopened.waveletNoiseReduction.displayPreset, .light)
+
+        // Transfer capture + prepare (including iOS storesLookOnSettings computedPreset check) + summary display.
+        let ctx = AdjustmentTransferContext(identifier: "/tmp/sample.arw", isRaw: true, storesLookOnSettings: true)
+        let payload = try AdjustmentTransfer.capture(scope: .custom([.waveletDenoise]), snapshot: PhotoEditState(settings: adj), context: ctx)
+        XCTAssertEqual(payload[.waveletDenoise]?.object?["preset"]?.string, "custom")
+        let pasted = try AdjustmentTransfer.prepare(payload: payload, target: PhotoEditState(settings: Adjustments()), context: ctx)
+        XCTAssertEqual(pasted.settings.waveletNoiseReduction.displayPreset, .light)
+        let summaryZh = AdjustmentTransferSummary(payload: payload, locale: Locale(identifier: "zh-Hans"), text: { $0 })
+        let waveletLine = summaryZh.valueText(for: .waveletDenoise, lookName: { _, _ in nil })
+        XCTAssertTrue(waveletLine.hasSuffix("轻微"), "Expected Light display label, got: \(waveletLine)")
+
+        // Adjusting any slider turns displayPreset into .custom; detail and clean remain unchanged.
+        var tweakedLuma = adj.waveletNoiseReduction; tweakedLuma.luma = 1
+        XCTAssertEqual(tweakedLuma.displayPreset, .custom)
+        var tweakedChroma = adj.waveletNoiseReduction; tweakedChroma.chroma = 11
+        XCTAssertEqual(tweakedChroma.displayPreset, .custom)
+        var tweakedCoarse = adj.waveletNoiseReduction; tweakedCoarse.coarse = 1
+        XCTAssertEqual(tweakedCoarse.displayPreset, .custom)
+
+        var detail = WaveletDenoiseSettings(); detail.applyDisplayPreset(.detail)
+        XCTAssertEqual(detail.displayPreset, .detail)
+        XCTAssertEqual(detail.preset, .detail)
+        var clean = WaveletDenoiseSettings(); clean.applyDisplayPreset(.clean)
+        XCTAssertEqual(clean.displayPreset, .clean)
+        XCTAssertEqual(clean.preset, .clean)
+    }
 }

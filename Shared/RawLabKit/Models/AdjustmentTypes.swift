@@ -201,6 +201,13 @@ public enum DenoisePreset: String, Codable, CaseIterable, Identifiable, Sendable
 }
 public typealias RawDenoisePreset = DenoisePreset
 
+/// 界面展示与按钮用的降噪预设（含“轻微”）；仅由数值推导，不写入持久化/传输文件。
+public enum DenoiseDisplayPreset: String, CaseIterable, Identifiable, Sendable {
+    case light, detail, clean, custom
+    public var id: String { rawValue }
+    public var title: String { L10n.text(self == .light ? "轻微" : self == .detail ? "细节优先" : self == .clean ? "去噪优先" : "自定义") }
+}
+
 public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
     public var enabled = false, preset = DenoisePreset.detail
     public var luma = 0.0 { didSet { preset = Self.computedPreset(luma: luma, chroma: chroma, coarse: coarse) } }
@@ -241,10 +248,33 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
         if luma == 10 && chroma == 72 && coarse == 100 { return .clean }
         return .custom
     }
+    public static func isLightPreset(luma: Double, chroma: Double, coarse: Double) -> Bool {
+        let s = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+        return luma == s.newRawDefaultLuma && chroma == s.newRawDefaultChroma && coarse == s.newRawDefaultCoarse
+    }
+    public static func displayPreset(luma: Double, chroma: Double, coarse: Double) -> DenoiseDisplayPreset {
+        if isLightPreset(luma: luma, chroma: chroma, coarse: coarse) { return .light }
+        switch computedPreset(luma: luma, chroma: chroma, coarse: coarse) {
+        case .detail: return .detail
+        case .clean: return .clean
+        case .custom: return .custom
+        }
+    }
+    public var displayPreset: DenoiseDisplayPreset { Self.displayPreset(luma: luma, chroma: chroma, coarse: coarse) }
     public mutating func apply(_ preset: DenoisePreset) {
         switch preset {
         case .detail: self = Self(enabled: true, luma: 0, chroma: 46, coarse: 50, preset: .detail)
         case .clean: self = Self(enabled: true, luma: 10, chroma: 72, coarse: 100, preset: .clean)
+        case .custom: break
+        }
+    }
+    public mutating func applyDisplayPreset(_ preset: DenoiseDisplayPreset) {
+        switch preset {
+        case .light:
+            let s = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+            self = Self(enabled: true, luma: s.newRawDefaultLuma, chroma: s.newRawDefaultChroma, coarse: s.newRawDefaultCoarse)
+        case .detail: apply(.detail)
+        case .clean: apply(.clean)
         case .custom: break
         }
     }
@@ -259,6 +289,13 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
     }
 }
 public typealias RawDenoiseSettings = WaveletDenoiseSettings
+
+public extension Adjustments {
+    mutating func applyDenoiseDisplayPreset(_ preset: DenoiseDisplayPreset) {
+        guard preset != .custom else { return }
+        var s = WaveletDenoiseSettings(); s.applyDisplayPreset(preset); waveletNoiseReduction = s; rawNoiseReduction = 0; chromaNoiseReduction = 0
+    }
+}
 
 public enum DenoiseParameter: String, CaseIterable, Identifiable, Sendable {
     case luma, chroma, coarse

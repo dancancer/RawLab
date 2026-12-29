@@ -186,11 +186,17 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
     private fun waveletText(value: AdjustmentValue): String {
         if (value == AdjustmentValue.Null) return text("默认降噪设置")
         val data = value.objectValue!!
-        val preset = text(when (data.getValue("preset").text) { "detail" -> "细节优先"; "clean" -> "去噪优先"; else -> "自定义" })
+        val luma = data.getValue("luma").number!!
+        val chroma = data.getValue("chroma").number!!
+        val coarse = data.getValue("coarse").number!!
+        val preset = text(
+            if (com.rawlab.android.settings.DenoiseSettings.isLightPreset(luma, chroma, coarse)) "轻微"
+            else when (data.getValue("preset").text) { "detail" -> "细节优先"; "clean" -> "去噪优先"; else -> "自定义" },
+        )
         return text(if (data.getValue("enabled").boolean == true) "开启" else "停用") + " · " +
-            text("亮度降噪") + " " + number(data.getValue("luma").number!!) + " · " +
-            text("色彩降噪") + " " + number(data.getValue("chroma").number!!) + " · " +
-            text("粗色斑抑制") + " " + number(data.getValue("coarse").number!!) + " · " + preset
+            text("亮度降噪") + " " + number(luma) + " · " +
+            text("色彩降噪") + " " + number(chroma) + " · " +
+            text("粗色斑抑制") + " " + number(coarse) + " · " + preset
     }
 
     private fun format(key: String, vararg arguments: Any) = String.format(locale, text(key), *arguments)

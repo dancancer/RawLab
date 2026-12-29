@@ -102,6 +102,13 @@ class AdjustmentSummaryTest {
                 AdjustmentSource("raw", true, 4),
                 mapOf(
                     AdjustmentField.EXPOSURE_MODE to AdjustmentValue.Text("preview_display"),
+                    AdjustmentField.WAVELET_DENOISE to AdjustmentValue.Object(mapOf(
+                        "enabled" to AdjustmentValue.Boolean(true),
+                        "luma" to AdjustmentValue.Number(AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultLuma),
+                        "chroma" to AdjustmentValue.Number(AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultChroma),
+                        "coarse" to AdjustmentValue.Number(AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultCoarse),
+                        "preset" to AdjustmentValue.Text("custom"),
+                    )),
                 ),
             ),
             AdjustmentPayload(

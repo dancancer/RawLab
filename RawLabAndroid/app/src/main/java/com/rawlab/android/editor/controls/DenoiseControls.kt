@@ -12,17 +12,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.rawlab.android.R
-import com.rawlab.android.settings.DenoisePreset
+import com.rawlab.android.settings.DenoiseDisplayPreset
 import com.rawlab.android.settings.DenoiseSettings
 
 @Composable
 internal fun DenoiseControls(value: DenoiseSettings, enabled: Boolean,
     onChange: (DenoiseSettings, Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    fun title(preset: DenoisePreset) = when (preset) {
-        DenoisePreset.DETAIL -> R.string.denoise_detail
-        DenoisePreset.CLEAN -> R.string.denoise_clean
-        DenoisePreset.CUSTOM -> R.string.denoise_custom
+    fun title(preset: DenoiseDisplayPreset) = when (preset) {
+        DenoiseDisplayPreset.LIGHT -> R.string.denoise_light
+        DenoiseDisplayPreset.DETAIL -> R.string.denoise_detail
+        DenoiseDisplayPreset.CLEAN -> R.string.denoise_clean
+        DenoiseDisplayPreset.CUSTOM -> R.string.denoise_custom
     }
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -31,11 +32,11 @@ internal fun DenoiseControls(value: DenoiseSettings, enabled: Boolean,
             Switch(value.enabled, { onChange(value.copy(enabled = it), false) }, enabled = enabled)
             Spacer(Modifier.weight(1f))
             Box {
-                TextButton(onClick = { menu = true }, enabled = enabled) { Text(stringResource(title(value.preset))) }
+                TextButton(onClick = { menu = true }, enabled = enabled) { Text(stringResource(title(value.displayPreset))) }
                 DropdownMenu(menu, { menu = false }) {
-                    listOf(DenoisePreset.DETAIL, DenoisePreset.CLEAN).forEach { preset ->
+                    listOf(DenoiseDisplayPreset.LIGHT, DenoiseDisplayPreset.DETAIL, DenoiseDisplayPreset.CLEAN).forEach { preset ->
                         DropdownMenuItem(text = { Text(stringResource(title(preset))) },
-                            onClick = { menu = false; onChange(value.withPreset(preset), false) })
+                            onClick = { menu = false; onChange(value.withDisplayPreset(preset), false) })
                     }
                 }
             }

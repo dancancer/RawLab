@@ -453,6 +453,13 @@ bool WaveletDenoiseState::isDefault() const noexcept {
            std::abs(n.coarse - 50.0f) <= 1e-5f;
 }
 
+bool WaveletDenoiseState::isLightPreset() const noexcept {
+    const WaveletDenoiseState n = normalized();
+    return std::abs(n.luma - static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultLuma)) <= 1e-4f &&
+           std::abs(n.chroma - static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultChroma)) <= 1e-4f &&
+           std::abs(n.coarse - static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultCoarse)) <= 1e-4f;
+}
+
 QString WaveletDenoiseState::presetName() const {
     const WaveletDenoiseState n = normalized();
     if (std::abs(n.luma) <= 1e-4f && std::abs(n.chroma - 46.0f) <= 1e-4f && std::abs(n.coarse - 50.0f) <= 1e-4f) {
@@ -464,8 +471,17 @@ QString WaveletDenoiseState::presetName() const {
     return QStringLiteral("custom");
 }
 
+QString WaveletDenoiseState::displayPresetName() const {
+    return isLightPreset() ? QStringLiteral("light") : presetName();
+}
+
 void WaveletDenoiseState::applyPreset(const QString& preset) {
-    if (preset == QStringLiteral("detail")) {
+    if (preset == QStringLiteral("light")) {
+        enabled = true;
+        luma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultLuma);
+        chroma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultChroma);
+        coarse = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultCoarse);
+    } else if (preset == QStringLiteral("detail")) {
         enabled = true;
         luma = 0.0f;
         chroma = 46.0f;

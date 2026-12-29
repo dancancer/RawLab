@@ -922,4 +922,43 @@ public sealed class ProcessingV4ModelTests
         var pastedOff = AdjustmentTransfer.Prepare(offPayload, untouchedV5, ctx);
         Assert.Equal(legacyOff, pastedOff.Settings.Restore().Denoise);
     }
+
+    [Fact]
+    public void LightDenoiseDisplayPresetWireCustomAndSummary()
+    {
+        var light = DenoiseSettings.Light;
+        Assert.True(light.Enabled);
+        Assert.Equal(AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultLuma, light.Luma);
+        Assert.Equal(AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultChroma, light.Chroma);
+        Assert.Equal(AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultCoarse, light.Coarse);
+        Assert.Equal(0, light.DisplayPresetIndex);
+        Assert.Equal(2, light.Preset); // wire preset stays "custom" (index 2)
+
+        // Serialized edit record and transfer payload keep wire preset = "custom"; reopened still displays Light (0).
+        var id = new OriginalIdentity("light.arw", 1, 2, 3);
+        var adj = new Adjustments { Denoise = light };
+        var saved = new SavedEdit(id, adj.Capture(), null);
+        var reopened = JsonSerializer.Deserialize<SavedEdit>(JsonSerializer.Serialize(saved))!;
+        Assert.Equal(0, reopened.Settings.Restore().Denoise.DisplayPresetIndex);
+        Assert.Equal(2, reopened.Settings.Restore().Denoise.Preset);
+
+        var ctx = new AdjustmentTransferContext("light.arw", IsRaw: true);
+        var payload = AdjustmentTransfer.Capture(AdjustmentScope.Custom([AdjustmentField.WaveletDenoise]), saved, ctx);
+        Assert.Equal("custom", payload.Values[AdjustmentField.WaveletDenoise].GetProperty("preset").GetString());
+        var pasted = AdjustmentTransfer.Prepare(payload, new SavedEdit(id, new Adjustments().Capture(), null), ctx);
+        Assert.Equal(0, pasted.Settings.Restore().Denoise.DisplayPresetIndex);
+
+        var summary = new AdjustmentSummary(payload, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), s => s);
+        var wavText = summary.ValueText(AdjustmentField.WaveletDenoise);
+        Assert.EndsWith("轻微", wavText);
+
+        // Adjusting any slider turns displayPreset into Custom (3); Detail (1) and Clean (2) remain unchanged.
+        Assert.Equal(3, (light with { Luma = 1 }).DisplayPresetIndex);
+        Assert.Equal(3, (light with { Chroma = 11 }).DisplayPresetIndex);
+        Assert.Equal(3, (light with { Coarse = 1 }).DisplayPresetIndex);
+        Assert.Equal(1, DenoiseSettings.Detail.DisplayPresetIndex);
+        Assert.Equal(0, DenoiseSettings.Detail.Preset);
+        Assert.Equal(2, DenoiseSettings.Clean.DisplayPresetIndex);
+        Assert.Equal(1, DenoiseSettings.Clean.Preset);
+    }
 }

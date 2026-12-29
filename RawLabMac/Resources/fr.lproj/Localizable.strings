@@ -1543,6 +1543,7 @@
 "软件更新" = "Mise à jour logicielle";
 "软件更新…" = "Mise à jour logicielle…";
 "轻度" = "Doux";
+"轻微" = "Léger";
 "轻微提亮暗部，温和低饱和清透色调" = "Éclaircir doucement les ombres avec des tons propres et légèrement désaturés";
 "载入照片后可用" = "Disponible après le chargement des photos";
 "输入 API Key（不会写入明文配置或日志）" = "Saisir la clé API (jamais enregistrée en clair)";

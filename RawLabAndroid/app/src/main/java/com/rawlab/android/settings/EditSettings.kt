@@ -331,6 +331,8 @@ class HslSettings(values: List<Float> = List(24) { 0f }) {
     override fun hashCode() = values.hashCode()
 }
 
+enum class DenoiseDisplayPreset { LIGHT, DETAIL, CLEAN, CUSTOM }
+
 data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
     val chroma: Float = 46f, val coarse: Float = 50f) {
     init { require(listOf(luma, chroma, coarse).all { it.isFinite() && it in 0f..100f }) }
@@ -339,13 +341,32 @@ data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
         luma == 10f && chroma == 72f && coarse == 100f -> DenoisePreset.CLEAN
         else -> DenoisePreset.CUSTOM
     }
+    val displayPreset: DenoiseDisplayPreset get() = when {
+        isLightPreset(luma.toDouble(), chroma.toDouble(), coarse.toDouble()) -> DenoiseDisplayPreset.LIGHT
+        preset == DenoisePreset.DETAIL -> DenoiseDisplayPreset.DETAIL
+        preset == DenoisePreset.CLEAN -> DenoiseDisplayPreset.CLEAN
+        else -> DenoiseDisplayPreset.CUSTOM
+    }
     fun withPreset(value: DenoisePreset) = when (value) {
         DenoisePreset.DETAIL -> DenoiseSettings(enabled = true)
         DenoisePreset.CLEAN -> DenoiseSettings(true, 10f, 72f, 100f)
         DenoisePreset.CUSTOM -> this
     }
+    fun withDisplayPreset(value: DenoiseDisplayPreset) = when (value) {
+        DenoiseDisplayPreset.LIGHT -> {
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            DenoiseSettings(true, spec.newRawDefaultLuma.toFloat(), spec.newRawDefaultChroma.toFloat(), spec.newRawDefaultCoarse.toFloat())
+        }
+        DenoiseDisplayPreset.DETAIL -> withPreset(DenoisePreset.DETAIL)
+        DenoiseDisplayPreset.CLEAN -> withPreset(DenoisePreset.CLEAN)
+        DenoiseDisplayPreset.CUSTOM -> this
+    }
 
     companion object {
+        fun isLightPreset(luma: Double, chroma: Double, coarse: Double): Boolean {
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            return luma == spec.newRawDefaultLuma && chroma == spec.newRawDefaultChroma && coarse == spec.newRawDefaultCoarse
+        }
         fun newRawDefault(
             waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
         ): DenoiseSettings {

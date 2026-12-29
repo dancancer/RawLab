@@ -12359,6 +12359,14 @@
     "ja": "マイルド",
     "zh-Hans": "轻度"
   },
+  "轻微": {
+    "de": "Leicht",
+    "en": "Light",
+    "es": "Leve",
+    "fr": "Léger",
+    "ja": "軽め",
+    "zh-Hans": "轻微"
+  },
   "载入照片后可用": {
     "de": "Verfügbar nach dem Laden von Fotos",
     "en": "Available after loading photos",

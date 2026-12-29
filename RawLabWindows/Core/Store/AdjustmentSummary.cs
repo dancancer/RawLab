@@ -174,11 +174,16 @@ internal sealed class AdjustmentSummary
     private string WaveletText(JsonElement value)
     {
         if (Null(value)) return text("默认降噪设置");
-        var preset = text(value.GetProperty("preset").GetString() switch { "detail" => "细节优先", "clean" => "去噪优先", _ => "自定义" });
+        var luma = value.GetProperty("luma").GetDouble();
+        var chroma = value.GetProperty("chroma").GetDouble();
+        var coarse = value.GetProperty("coarse").GetDouble();
+        var preset = text(DenoiseSettings.IsLightPreset(luma, chroma, coarse)
+            ? "轻微"
+            : value.GetProperty("preset").GetString() switch { "detail" => "细节优先", "clean" => "去噪优先", _ => "自定义" });
         return text(value.GetProperty("enabled").GetBoolean() ? "开启" : "停用") + " · " +
-            text("亮度降噪") + " " + NumberText(value.GetProperty("luma").GetDouble()) + " · " +
-            text("色彩降噪") + " " + NumberText(value.GetProperty("chroma").GetDouble()) + " · " +
-            text("粗色斑抑制") + " " + NumberText(value.GetProperty("coarse").GetDouble()) + " · " + preset;
+            text("亮度降噪") + " " + NumberText(luma) + " · " +
+            text("色彩降噪") + " " + NumberText(chroma) + " · " +
+            text("粗色斑抑制") + " " + NumberText(coarse) + " · " + preset;
     }
 
     private string? FormatCaptureSharpeningText(CaptureSharpeningSettings? settings)

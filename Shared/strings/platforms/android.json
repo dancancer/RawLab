@@ -3276,6 +3276,12 @@
       "source": "细节优先",
       "types": []
     },
+    "denoise_light": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "轻微",
+      "types": []
+    },
     "denoise_luma": {
       "file": "strings.xml",
       "formats": [],

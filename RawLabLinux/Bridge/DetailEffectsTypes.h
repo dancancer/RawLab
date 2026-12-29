@@ -161,7 +161,9 @@ struct WaveletDenoiseState {
 
     WaveletDenoiseState normalized() const noexcept;
     bool isDefault() const noexcept;
+    bool isLightPreset() const noexcept;
     QString presetName() const;
+    QString displayPresetName() const;
     void applyPreset(const QString& preset);
     bool operator==(const WaveletDenoiseState& other) const noexcept;
     bool operator!=(const WaveletDenoiseState& other) const noexcept { return !(*this == other); }

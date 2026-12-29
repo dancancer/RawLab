@@ -1543,6 +1543,7 @@
 "软件更新" = "Software Update";
 "软件更新…" = "Software Update…";
 "轻度" = "Mild";
+"轻微" = "Light";
 "轻微提亮暗部，温和低饱和清透色调" = "Gently lift shadows with clean, softly desaturated airy tones";
 "载入照片后可用" = "Available after loading photos";
 "输入 API Key（不会写入明文配置或日志）" = "Enter API Key (never written to plaintext config or logs)";
