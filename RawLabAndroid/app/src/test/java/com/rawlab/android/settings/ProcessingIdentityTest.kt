@@ -97,6 +97,48 @@ class ProcessingIdentityTest {
         assertEquals(customCs, appliedToV5.effectiveCaptureSharpening)
     }
 
+    @Test fun v5InputProfileResolutionMatchesV4() {
+        val dngProfile = CameraInputProfileSettings(
+            source = CameraInputProfileSource.DNG_EMBEDDED,
+            dngProfileIndex = 1,
+            profileName = "Camera Standard",
+        )
+        for (identity in listOf(ProcessingIdentity.V4, ProcessingIdentity.V5)) {
+            val rawSettings = EditSettings(processing = identity, inputProfile = dngProfile)
+            assertEquals(
+                "version ${identity.version} RAW should resolve DNG input profile",
+                null to true,
+                com.rawlab.android.engine.resolveCameraInputProfile(rawSettings, isRaster = false, isExport = false, inputProfileDirectory = null),
+            )
+            assertEquals(
+                "version ${identity.version} raster should ignore camera input profile",
+                null to false,
+                com.rawlab.android.engine.resolveCameraInputProfile(rawSettings, isRaster = true, isExport = false, inputProfileDirectory = null),
+            )
+            assertEquals(
+                "version ${identity.version} HDR should ignore SDR input profile",
+                null to false,
+                com.rawlab.android.engine.resolveCameraInputProfile(rawSettings.withHDRMode(true, true), isRaster = false, isExport = false, inputProfileDirectory = null),
+            )
+        }
+        val v3Settings = EditSettings(processing = ProcessingIdentity.V3)
+        assertEquals(
+            null to false,
+            com.rawlab.android.engine.resolveCameraInputProfile(v3Settings, isRaster = false, isExport = false, inputProfileDirectory = null),
+        )
+    }
+
+    @Test fun v5CameraRawHdrVersionClampMatchesV4() {
+        for (version in listOf(4, 5)) {
+            assertEquals(version, com.rawlab.android.engine.clampCameraRawProcessingVersion(version))
+        }
+        assertEquals(1, com.rawlab.android.engine.clampCameraRawProcessingVersion(0))
+        assertEquals(
+            ProcessingIdentity.MAX_SUPPORTED_VERSION,
+            com.rawlab.android.engine.clampCameraRawProcessingVersion(ProcessingIdentity.MAX_SUPPORTED_VERSION + 1),
+        )
+    }
+
     @Test fun rawDetailIdentitySemanticsAndVisibilityRules() {
         val v4Off = EditSettings(exposure = 0.75f, processing = ProcessingIdentity.V4, rawDetail = false)
         assertFalse(v4Off.reset().rawDetail)

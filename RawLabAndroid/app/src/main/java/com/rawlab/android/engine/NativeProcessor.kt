@@ -190,38 +190,7 @@ class NativeProcessor(
         settings: EditSettings,
         isRaster: Boolean,
         isExport: Boolean,
-    ): Pair<String?, Boolean> {
-        if (isRaster || settings.isHDREditing || settings.processing.version != 4) return null to false
-        val profile = settings.inputProfile ?: return null to false
-        if (!profile.isValid) return null to false
-        return when (profile.source) {
-            com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED -> null to true
-            com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE -> {
-                val dir = inputProfileDirectory
-                if (dir == null) {
-                    if (isExport) {
-                        throw NativeProcessingException(
-                            NativeProcessingException.IO_ERROR,
-                            CameraInputProfileStoreError.MissingProfile().fallbackMessage,
-                        )
-                    }
-                    return null to false
-                }
-                try {
-                    val file = CameraInputProfileStore.verifiedFile(profile, dir)
-                    file.absolutePath to true
-                } catch (e: CameraInputProfileStoreError) {
-                    if (isExport) {
-                        throw NativeProcessingException(
-                            NativeProcessingException.IO_ERROR,
-                            e.fallbackMessage,
-                        )
-                    }
-                    null to false
-                }
-            }
-        }
-    }
+    ): Pair<String?, Boolean> = resolveCameraInputProfile(settings, isRaster, isExport, inputProfileDirectory)
 
     @Synchronized
     internal fun supportsFastFullResGpu(
@@ -1558,4 +1527,42 @@ internal fun stage4ProbeSettings(
         spotHeal = settings.spotHeal,
         filmEmulsionJson = null,
     )
+}
+
+internal fun resolveCameraInputProfile(
+    settings: EditSettings,
+    isRaster: Boolean,
+    isExport: Boolean,
+    inputProfileDirectory: File?,
+): Pair<String?, Boolean> {
+    if (isRaster || settings.isHDREditing || !settings.processing.supportsRawFrontEndV4) return null to false
+    val profile = settings.inputProfile ?: return null to false
+    if (!profile.isValid) return null to false
+    return when (profile.source) {
+        com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED -> null to true
+        com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE -> {
+            val dir = inputProfileDirectory
+            if (dir == null) {
+                if (isExport) {
+                    throw NativeProcessingException(
+                        NativeProcessingException.IO_ERROR,
+                        CameraInputProfileStoreError.MissingProfile().fallbackMessage,
+                    )
+                }
+                return null to false
+            }
+            try {
+                val file = CameraInputProfileStore.verifiedFile(profile, dir)
+                file.absolutePath to true
+            } catch (e: CameraInputProfileStoreError) {
+                if (isExport) {
+                    throw NativeProcessingException(
+                        NativeProcessingException.IO_ERROR,
+                        e.fallbackMessage,
+                    )
+                }
+                null to false
+            }
+        }
+    }
 }

@@ -423,3 +423,335 @@ class SingleSourceVersioningTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import re as _re
+
+_CLIENT_SOURCE_DIRS: tuple[str, ...] = (
+    "Shared/RawLabKit",
+    "Shared/RawLabNativeTypes",
+    "Shared/RawLabAppleUI",
+    "RawLabMac",
+    "RawLab",
+    "RawLabAndroid/app/src/main",
+    "RawLabWindows",
+    "RawLabLinux",
+    "tools/mcp/src",
+)
+_CLIENT_SOURCE_EXTS: frozenset[str] = frozenset({
+    ".swift", ".kt", ".kts", ".cs", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".mm", ".m", ".qml", ".py",
+})
+_CLIENT_SKIP_PARTS: frozenset[str] = frozenset({
+    "tests", "test", ".build", "build", "obj", "bin", ".gradle", "__pycache__", "node_modules",
+})
+
+_VER_EXPR_RE = (
+    r"(?:\b(?:[A-Za-z_]*[Pp]rocessing[A-Za-z_]*|[A-Za-z_]*[Vv]ersion[A-Za-z_]*|pv)\b"
+    r"(?:\s*\.\s*(?:version|Version|rawValue))?)"
+)
+_LITERAL_FOUR_VERSION_RE = _re.compile(
+    rf"(?:"
+    rf"{_VER_EXPR_RE}\s*(?:===|!==|==|!=|<=|>=|<|>|\bin\b|\bis\b)\s*(?:>=\s*|1\s*\.\.\.?\s*)?4\b"
+    rf"|"
+    rf"\b4\b\s*(?:===|!==|==|!=|<=|>=|<|>)\s*{_VER_EXPR_RE}"
+    rf"|"
+    rf"{_VER_EXPR_RE}[^\n;]{{0,60}}(?:\bcoerceIn\s*\(\s*1\s*,\s*4\b|\b(?:std::)?[Cc]lamp\s*\([^;\n]*,\s*1\s*,\s*4\b|\b1\s*\.\.\.?\s*4\b)"
+    rf"|"
+    rf"\b(?:std::)?[Cc]lamp\s*\([^;\n]*{_VER_EXPR_RE}[^;\n]*,\s*1\s*,\s*4\b"
+    rf"|"
+    rf"\bmin\s*\([^;\n]*{_VER_EXPR_RE}[^;\n]*,\s*4\b"
+    rf"|"
+    rf"\b(?:1\s*\.\.\.?\s*4)\b[^\n;]{{0,40}}\.contains\s*\(\s*{_VER_EXPR_RE}"
+    rf")"
+)
+
+# Intentional comparisons against literal 4 across client codebases.
+# Each entry is (repo-relative path, exact code substring): reason.
+_PROCESSING_VERSION_4_ALLOWLIST: dict[tuple[str, str], str] = {
+    # Single-source RAW front-end v4+ helpers (Swift uses 4...maxSupportedVersion, Linux uses SONY2FUJI_PROCESSING_FRONTEND_V4).
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/EditSettings.kt",
+        "fun supportsRawFrontEndV4(version: Int): Boolean = version in 4..MAX_SUPPORTED_VERSION",
+    ): "Single-source Android RAW front-end v4+ capability helper.",
+    (
+        "RawLabWindows/Core/Store/EditPersistence.Models.cs",
+        "public static bool HasRawFrontEndV4(int version) => version is >= 4 and <= MaxSupportedVersion;",
+    ): "Single-source Windows RAW front-end v4+ capability helper.",
+    # Upgrade-to-v4 card visibility for legacy v1..v3 RAWs.
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/EditorAdjustmentRules.kt",
+        "(edits.processing.version < 4 || sourceSupportsRawDetail)",
+    ): "v1..v3 always show the switch-to-v4 capture sharpening card; v4+ require sourceSupportsRawDetail.",
+    # HDR schema / rendition version (>= 4 in hdr_processing_version 1..10, NOT SDR processing version).
+    (
+        "Shared/RawLabKit/CanonicalEditRecipe.swift",
+        "if version >= 4 {",
+    ): "HDR canonical recipe rendition block (hdr_processing_version >= 4, unrelated to SDR processing version).",
+    (
+        "Shared/RawLabKit/Models/HDRRecipe.swift",
+        "if version >= 4 {",
+    ): "HDR recipe rendition fields (hdr_processing_version >= 4, unrelated to SDR processing version).",
+    (
+        "Shared/RawLabKit/Models/HDRSettings.swift",
+        "if version >= 4 { rendition = HDRRenditionSettings() }",
+    ): "HDR settings migration adding rendition at hdr_processing_version >= 4.",
+    (
+        "Shared/RawLabKit/Models/HDRSettings.swift",
+        "values.contains(.rendition) == (processing >= 4)",
+    ): "HDR decoder schema validation for hdr_processing_version >= 4.",
+    (
+        "Shared/RawLabKit/Models/HDRSettings.swift",
+        "if processing >= 4 { rendition = try values.decode(",
+    ): "HDR decoder rendition block for hdr_processing_version >= 4.",
+    (
+        "Shared/RawLabKit/Transfer/AdjustmentTransferModels.swift",
+        "if version == 4 { return hdrV4Supported }",
+    ): "HDR transfer capability table for hdr_processing_version == 4.",
+    (
+        "Shared/RawLabNativeTypes/RFB1ParamEncoder.swift",
+        "version >= 4 ? normalize0(Float(settings.renditionSettings.",
+    ): "RFB1 HDR rendition field encoding for hdr_processing_version >= 4.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/CanonicalEditRecipe.kt",
+        "if (effectiveVersion >= 4) {",
+    ): "HDR canonical recipe rendition block for hdr_processing_version >= 4.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/ParamsBinaryTlv.kt",
+        "if (effectiveVersion >= 4) {",
+    ): "RFB1 HDR rendition TLV block for hdr_processing_version >= 4.",
+    (
+        "RawLabWindows/Core/HDRSettings.cs",
+        "if (effectiveVersion >= 4)",
+    ): "HDR canonical JSON rendition block for hdr_processing_version >= 4.",
+    (
+        "RawLabWindows/Core/ParamsBinaryTlv.cs",
+        "effectiveVersion >= 4 ? (float)",
+    ): "RFB1 HDR rendition TLV fields for hdr_processing_version >= 4.",
+    # Master recipe settingsVersion (2..5, NOT SDR processing version).
+    (
+        "Shared/RawLabKit/Adjustments.swift",
+        "recipeSettingsVersion >= 4",
+    ): "Master recipe settingsVersion >= 4 refinement scaling/fields.",
+    (
+        "Shared/RawLabKit/Adjustments.swift",
+        "if recipe.version >= 4 {",
+    ): "Master recipe settingsVersion >= 4 refinement fields.",
+    (
+        "Shared/RawLabKit/MasterRecipe.swift",
+        "if version == 4 {",
+    ): "Master recipe schema version 4 validation (unrelated to SDR processing version).",
+    (
+        "Shared/RawLabKit/Transfer/AdjustmentTransfer.swift",
+        "(version >= 4 && Field.refinementScalars.contains(field))",
+    ): "Master recipe settingsVersion >= 4 refinement dependency.",
+    (
+        "Shared/RawLabKit/Transfer/AdjustmentTransferModels.swift",
+        "if version >= 4 { deps.formUnion(refinementScalars)",
+    ): "Master recipe settingsVersion >= 4 refinement dependency.",
+    (
+        "Shared/RawLabKit/Transfer/AdjustmentTransferPayload.swift",
+        "settingsVersion >= 4 ? strength : 1",
+    ): "Master recipe settingsVersion >= 4 refinement scale.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentField.kt",
+        "if (version >= 4) {",
+    ): "Master recipe settingsVersion >= 4 refinement dependency.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentPayload.kt",
+        "if (settingsVersion >= 4) strength else 1.0",
+    ): "Master recipe settingsVersion >= 4 refinement scale.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentTransfer.kt",
+        "settings.masterRecipeSettingsVersion >= 4",
+    ): "Master recipe settingsVersion >= 4 refinement check.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/looks/MasterRecipe.kt",
+        "if (version == 4) require(v5Keys.none",
+    ): "Master recipe schema version 4 validation.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/looks/MasterRecipe.kt",
+        "if (version >= 4)",
+    ): "Master recipe schema version >= 4 tone/atmosphere/grading/curve decoding.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/looks/MasterRecipe.kt",
+        "if (recipe.settingsVersion < 4) return applied",
+    ): "Master recipe settingsVersion < 4 early return.",
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/EditSettings.kt",
+        "if (masterRecipeSettingsVersion >= 4) recipeScale else 1f",
+    ): "Master recipe settingsVersion >= 4 refinement scale.",
+    (
+        "RawLabWindows/Core/AdjustmentPayload.cs",
+        "if (version >= 4) { deps.UnionWith(RefinementScalars)",
+    ): "Master recipe settingsVersion >= 4 refinement dependency.",
+    (
+        "RawLabWindows/Core/Adjustments.cs",
+        "MasterRecipeSettingsVersion >= 4 ? this[Parameter.Strength] : 1;",
+    ): "Master recipe settingsVersion >= 4 refinement scale.",
+    (
+        "RawLabWindows/Core/Adjustments.cs",
+        "if (recipe.SettingsVersion >= 4)",
+    ): "Master recipe settingsVersion >= 4 refinement fields.",
+    (
+        "RawLabWindows/Core/Specs/MasterRecipe.cs",
+        "if (SettingsVersion == 4)",
+    ): "Master recipe schema version 4 validation.",
+    (
+        "RawLabWindows/Core/Transfer/AdjustmentTransfer.cs",
+        "SettingsVersion>=4 && AdjustmentFields.RefinementScalars.Contains(field)",
+    ): "Master recipe settingsVersion >= 4 refinement dependency.",
+    (
+        "RawLabWindows/Core/Transfer/AdjustmentTransferRefinement.cs",
+        "SettingsVersion >= 4 ? payload.Source.Recipe.Strength : 1;",
+    ): "Master recipe settingsVersion >= 4 refinement scale.",
+    (
+        "RawLabLinux/Bridge/DevelopController+History.cpp",
+        "if (recipe->settingsVersion >= 4 &&",
+    ): "Master recipe settingsVersion >= 4 grading/curve fields.",
+    # Batch journal format version (NOT SDR processing version).
+    (
+        "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/journal/JournalCodec.kt",
+        "if (mode == BatchSettingsMode.PER_TARGET_FROZEN && version < 4)",
+    ): "Batch journal format version < 4 validation (unrelated to SDR processing version).",
+}
+
+
+def _strip_comments_and_strings(source: str, is_python: bool) -> str:
+    out: list[str] = []
+    i, n = 0, len(source)
+    while i < n:
+        ch = source[i]
+        if is_python:
+            if ch == "#":
+                while i < n and source[i] != "\n":
+                    i += 1
+                continue
+            if source.startswith(('"""', "'''"), i):
+                q = source[i : i + 3]
+                i += 3
+                while i < n and not source.startswith(q, i):
+                    if source[i] == "\\" and i + 1 < n:
+                        i += 2
+                    else:
+                        if source[i] == "\n":
+                            out.append("\n")
+                        i += 1
+                i += 3
+                out.append('""')
+                continue
+            if ch in ('"', "'"):
+                q = ch
+                i += 1
+                while i < n and source[i] != q:
+                    if source[i] == "\\" and i + 1 < n:
+                        i += 2
+                    elif source[i] == "\n":
+                        out.append("\n")
+                        i += 1
+                    else:
+                        i += 1
+                i += 1
+                out.append('""')
+                continue
+        else:
+            if source.startswith("//", i):
+                while i < n and source[i] != "\n":
+                    i += 1
+                continue
+            if source.startswith("/*", i):
+                i += 2
+                while i < n and not source.startswith("*/", i):
+                    if source[i] == "\n":
+                        out.append("\n")
+                    i += 1
+                i += 2
+                continue
+            if ch == '"':
+                i += 1
+                while i < n and source[i] != '"':
+                    if source[i] == "\\" and i + 1 < n:
+                        i += 2
+                    elif source[i] == "\n":
+                        out.append("\n")
+                        i += 1
+                    else:
+                        i += 1
+                i += 1
+                out.append('""')
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _scan_source_for_literal_four_version_checks(
+    rel: str,
+    raw_text: str,
+    allowlist: dict[tuple[str, str], str],
+    matched_allowlist: set[tuple[str, str]],
+) -> list[str]:
+    stripped = _strip_comments_and_strings(raw_text, is_python=rel.endswith(".py"))
+    raw_lines = raw_text.splitlines()
+    violations: list[str] = []
+    for lineno, line in enumerate(stripped.splitlines(), 1):
+        if not _LITERAL_FOUR_VERSION_RE.search(line):
+            continue
+        raw_line = raw_lines[lineno - 1].strip()
+        allowed = False
+        for (al_path, al_sub), reason in allowlist.items():
+            if al_path == rel and al_sub in raw_line:
+                assert reason.strip(), f"Blank allowlist reason for {al_path}"
+                matched_allowlist.add((al_path, al_sub))
+                allowed = True
+                break
+        if not allowed:
+            violations.append(f"{rel}:{lineno}: {raw_line}")
+    return violations
+
+
+class ProcessingVersionLiteralFourGuardTests(unittest.TestCase):
+    def test_clients_do_not_hardcode_processing_version_four(self) -> None:
+        violations: list[str] = []
+        matched_allowlist: set[tuple[str, str]] = set()
+        for base in _CLIENT_SOURCE_DIRS:
+            root = ROOT / base
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or path.suffix not in _CLIENT_SOURCE_EXTS:
+                    continue
+                rel = path.relative_to(ROOT).as_posix()
+                if any(part.lower() in _CLIENT_SKIP_PARTS for part in Path(rel).parts):
+                    continue
+                if rel.endswith(("Tests.swift", "Test.kt", "Tests.cs", "Checks.cs")):
+                    continue
+                violations.extend(
+                    _scan_source_for_literal_four_version_checks(
+                        rel,
+                        path.read_text(encoding="utf-8", errors="ignore"),
+                        _PROCESSING_VERSION_4_ALLOWLIST,
+                        matched_allowlist,
+                    )
+                )
+        self.assertEqual(
+            violations,
+            [],
+            "Found client code comparing or clamping processing version against literal 4 "
+            "(use supportsRawFrontEndV4 / HasRawFrontEndV4 / MAX_SUPPORTED_VERSION instead):\n"
+            + "\n".join(violations),
+        )
+        stale = sorted(set(_PROCESSING_VERSION_4_ALLOWLIST) - matched_allowlist)
+        self.assertEqual(stale, [], f"Stale allowlist entries no longer match: {stale}")
+
+    def test_scanner_catches_literal_four_regressions(self) -> None:
+        samples = (
+            ("NativeProcessor.kt", "if (isRaster || settings.processing.version != 4) return null to false"),
+            ("HDRNative.kt", "val effectiveVersion = processingVersion.coerceIn(1, 4)"),
+            ("HDRSettings.cs", "raw_detail = clampedVersion == 4 && effectiveCs.IsLegacyV4SimpleOff ? \"off\" : null,"),
+            ("EditStoreBridge.cpp", "const int v = std::clamp(pv, 1, 4);"),
+            ("AdjustmentModels.swift", "guard (1...4).contains(processingVersion) else { return }"),
+        )
+        for rel, snippet in samples:
+            with self.subTest(rel=rel):
+                hits = _scan_source_for_literal_four_version_checks(rel, snippet, {}, set())
+                self.assertEqual(len(hits), 1, f"Expected scanner to flag: {snippet}")

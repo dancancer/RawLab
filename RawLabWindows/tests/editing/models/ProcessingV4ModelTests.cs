@@ -108,6 +108,63 @@ public sealed class ProcessingV4ModelTests
     }
 
     [Fact]
+    public void HdrCameraDevelopmentEditStateJsonSupportsV4AndV5Equally()
+    {
+        var customCs = CaptureSharpeningSettings.AutoDefault with
+        {
+            RadiusMode = CaptureSharpeningRadiusMode.Manual,
+            Radius = 1.05,
+            Iterations = 4
+        };
+        foreach (var version in new[] { 4, 5 })
+        {
+            var offJson = HDRSettings.ToCameraDevelopmentEditStateJson(
+                version,
+                new HDRCameraDevelopmentSettings(),
+                useAi: false,
+                rawDetail: false);
+            using (var offDoc = JsonDocument.Parse(offJson))
+            {
+                var camEl = offDoc.RootElement.GetProperty("camera_development");
+                Assert.Equal(version, camEl.GetProperty("processing_version").GetInt32());
+                Assert.Equal("off", camEl.GetProperty("raw_detail").GetString());
+                Assert.False(camEl.TryGetProperty("capture_sharpening", out _));
+            }
+
+            var customJson = HDRSettings.ToCameraDevelopmentEditStateJson(
+                version,
+                new HDRCameraDevelopmentSettings(),
+                useAi: false,
+                rawDetail: true,
+                captureSharpening: customCs);
+            using (var customDoc = JsonDocument.Parse(customJson))
+            {
+                var camEl = customDoc.RootElement.GetProperty("camera_development");
+                Assert.Equal(version, camEl.GetProperty("processing_version").GetInt32());
+                Assert.False(camEl.TryGetProperty("raw_detail", out _));
+                var csEl = camEl.GetProperty("capture_sharpening");
+                Assert.Equal("manual", csEl.GetProperty("radius_mode").GetString());
+                Assert.Equal(1.05, csEl.GetProperty("radius").GetDouble(), 6);
+                Assert.Equal(4, csEl.GetProperty("iterations").GetInt32());
+            }
+        }
+
+        var v3Json = HDRSettings.ToCameraDevelopmentEditStateJson(
+            3,
+            new HDRCameraDevelopmentSettings(),
+            useAi: false,
+            rawDetail: false,
+            captureSharpening: customCs);
+        using (var v3Doc = JsonDocument.Parse(v3Json))
+        {
+            var camEl = v3Doc.RootElement.GetProperty("camera_development");
+            Assert.Equal(3, camEl.GetProperty("processing_version").GetInt32());
+            Assert.False(camEl.TryGetProperty("raw_detail", out _));
+            Assert.False(camEl.TryGetProperty("capture_sharpening", out _));
+        }
+    }
+
+    [Fact]
     public void SnapshotPersistenceRoundTripsRepairsStaleNonV4AndRejectsNonBool()
     {
         var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
