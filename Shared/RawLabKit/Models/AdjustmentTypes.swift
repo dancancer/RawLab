@@ -574,7 +574,7 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
                               decimals: decimals ?? (model.quantization == .discrete ? 0 : 1), reciprocalScale: reciprocalScale,
                               displayValue: displayValue, modelValue: modelValue)
     }
-    public func spec(for settings: Adjustments, isRaw: Bool = true) -> AdjustmentSpec {
+    public func spec(for settings: Adjustments, isRaw: Bool) -> AdjustmentSpec {
         var value = spec
         if settings.isHDREditing {
             if self == .denoiseMode {

@@ -482,7 +482,7 @@ public static class EditorAdjustmentRules
             a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 
-    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null, bool isRaw = true)
+    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, bool isRaw, string? lookSummary = null)
     {
         var inv = CultureInfo.InvariantCulture;
         static string SignedInt(double v, string suffix = "")

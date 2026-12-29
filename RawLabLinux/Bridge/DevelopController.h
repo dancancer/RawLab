@@ -74,8 +74,6 @@ class DevelopController : public QObject {
     Q_PROPERTY(double vibrance READ vibrance NOTIFY adjustmentsChanged)
     Q_PROPERTY(double saturation READ saturation NOTIFY adjustmentsChanged)
     Q_PROPERTY(int wbMode READ wbMode NOTIFY adjustmentsChanged)
-    Q_PROPERTY(double wbTempKelvin READ wbTempKelvin NOTIFY adjustmentsChanged)
-    Q_PROPERTY(double wbTint READ wbTint NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantMap wbDisplayState READ wbDisplayState NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool hasAsShotWb READ hasAsShotWb NOTIFY frameInfoChanged)
     Q_PROPERTY(QString lookKind READ lookKind NOTIFY adjustmentsChanged)
@@ -273,8 +271,10 @@ public:
     double vibrance() const noexcept { return state_.params.vibrance; }
     double saturation() const noexcept { return state_.params.saturation; }
     int wbMode() const noexcept { return static_cast<int>(state_.params.wbMode); }
-    double wbTempKelvin() const noexcept { return state_.params.wbTempKelvin; } double wbTint() const noexcept { return state_.params.wbTint; }
-    QVariantMap wbDisplayState() const; bool hasAsShotWb() const noexcept { return hasAsShotWb_; }
+    double wbTempKelvin() const noexcept { return state_.params.wbTempKelvin; }
+    double wbTint() const noexcept { return state_.params.wbTint; }
+    QVariantMap wbDisplayState() const;
+    bool hasAsShotWb() const noexcept { return hasAsShotWb_; }
     QString lookKind() const { return state_.lookKind; }
     QString lookId() const { return state_.lookId; }
     double lookStrength() const noexcept { return state_.params.lookStrength; }
@@ -447,11 +447,11 @@ public:
     Q_INVOKABLE void setBlackPoint(double value, bool interactive = false);
     Q_INVOKABLE void setVibrance(double value, bool interactive = false);
     Q_INVOKABLE void setSaturation(double value, bool interactive = false);
-    Q_INVOKABLE void setWbMode(int mode); Q_INVOKABLE void setWbTempKelvin(double kelvin, bool interactive = false);
-    Q_INVOKABLE void setWbTint(double tint, bool interactive = false);
+    Q_INVOKABLE void setWbMode(int mode);
+    void setWbTempKelvin(double kelvin, bool interactive = false);
+    void setWbTint(double tint, bool interactive = false);
     Q_INVOKABLE void setWbTempDisplayValue(double value, bool interactive = false);
     Q_INVOKABLE void setWbTintDisplayValue(double value, bool interactive = false);
-
     Q_INVOKABLE void setNeutralLook();
     Q_INVOKABLE void applyBundledLook(const QString& lookId);
     Q_INVOKABLE void applyMasterRecipe(const QString& recipeId);

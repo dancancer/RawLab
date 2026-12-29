@@ -113,8 +113,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
             let restored = try JSONDecoder().decode(Adjustments.self, from: JSONEncoder().encode(settings))
             try check(restored.exposure == endpoint, "ordinary exposure endpoints survive persistence")
             let hdr = try settings.withHDRMode(true, sourceIsHDR: true)
-            try check(AdjustmentParameter.exposure.spec(for: settings).range == -5...5 &&
-                      AdjustmentParameter.exposure.spec(for: hdr).range == -4...4,
+            try check(AdjustmentParameter.exposure.spec(for: settings, isRaw: true).range == -5...5 &&
+                      AdjustmentParameter.exposure.spec(for: hdr, isRaw: false).range == -4...4,
                       "HDR UI retains its separate exposure range")
         }
         try check(try identity(Adjustments()) == current, "new desktop edits explicitly store processing v4")

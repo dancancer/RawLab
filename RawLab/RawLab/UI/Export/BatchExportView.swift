@@ -30,7 +30,7 @@ struct BatchExportView: View {
                             if let frozen = target.frozen {
                                 DisclosureGroup(target.displayName) {
                                     Text(L10n.text(frozen.lookName ?? "中性"))
-                                    IOSBatchSettingsRows(settings: frozen.settings)
+                                    IOSBatchSettingsRows(settings: frozen.settings, isRaw: target.sourceKind == .raw)
                                 }.padding(.horizontal, 20).padding(.vertical, 6)
                             }
                         }
@@ -121,11 +121,12 @@ struct BatchExportView: View {
 
     private var settingsSection: some View {
         let settings = model.job.source.settings
+        let sourceIsRaw = model.job.source.sourceKind == .raw
         return VStack(spacing: 0) {
-            ForEach(BatchSettingsSummary.headline(settings), id: \.title) { settingRow($0.title, value: $0.value) }
+            ForEach(BatchSettingsSummary.headline(settings, isRaw: sourceIsRaw), id: \.title) { settingRow($0.title, value: $0.value) }
             DisclosureGroup(L10n.text("全部调整")) {
                 VStack(spacing: 0) {
-                    ForEach(BatchSettingsSummary.details(settings), id: \.title) { settingRow($0.title, value: $0.value) }
+                    ForEach(BatchSettingsSummary.details(settings, isRaw: sourceIsRaw), id: \.title) { settingRow($0.title, value: $0.value) }
                 }
             }.padding(.vertical, 16).accessibilityIdentifier("batch.settings")
         }.padding(.horizontal, 20)

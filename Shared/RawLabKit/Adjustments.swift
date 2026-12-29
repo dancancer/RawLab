@@ -573,7 +573,7 @@ public struct Adjustments: Equatable, Codable {
 
     public mutating func reset(_ group: AdjustmentGroup) {
         if isHDREditing {
-            for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self).defaultValue) }
+            for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self, isRaw: false).defaultValue) }
             if group == .tone { hdr?.toneSettings.curve = ToneCurveSettings() }
             if group == .color { hdr?.colorSettings = HDRColorSettings() }
             if group == .detail { hdrCameraAIEnabled = false; aiDenoiseMode = .fast }
@@ -581,7 +581,8 @@ public struct Adjustments: Equatable, Codable {
             return
         }
         if group == .film { guard clearMasterRecipe() else { return } }
-        for p in group.parameters { set(p, to: p.spec(for: self).defaultValue) }
+        let assumeRaw = asShotWhiteBalance != nil
+        for p in group.parameters { set(p, to: p.spec(for: self, isRaw: assumeRaw).defaultValue) }
         if group == .input { exposureMode = .previewDisplay; resetWhiteBalance() }
         if group == .color {
             hsl = nil; colorGrading = nil
@@ -596,11 +597,12 @@ public struct Adjustments: Equatable, Codable {
 
     public func isDefault(_ group: AdjustmentGroup) -> Bool {
         if isHDREditing {
-            return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self).defaultValue }
+            return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self, isRaw: false).defaultValue }
                 && (group != .geometry || geometrySettings.isIdentity) && (group != .tone || editingCurveSettings.isDefault)
                 && (group != .color || (hdr?.colorSettings.isDefault ?? true)) && (group != .detail || (!hdrCameraAIEnabled && aiDenoiseMode == .fast))
         }
-        return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
+        let assumeRaw = asShotWhiteBalance != nil
+        return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self, isRaw: assumeRaw).defaultValue }
             && (group != .input || exposureMode == .previewDisplay) && (group != .tone || curveSettings.isDefault)
             && (group != .color || (hslSettings.isIdentity && gradingSettings.isDefault
                 && calibrationSettings.isDefault && pointColorSettings.isDefault
@@ -621,7 +623,8 @@ public struct Adjustments: Equatable, Codable {
     }
     public var isWhiteBalanceDefault: Bool {
         if isHDREditing { return hdr?.temperature == 6500 && hdr?.tint == 0 }
-        return [AdjustmentParameter.temperature, .tint].allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
+        let assumeRaw = asShotWhiteBalance != nil
+        return [AdjustmentParameter.temperature, .tint].allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self, isRaw: assumeRaw).defaultValue }
     }
     public mutating func resolveRawNoiseReductionSupport(_ supported: Bool) {
         supportsRawNoiseReduction = supported; if !supported && !isHDREditing { rawNoiseReduction = 0 }

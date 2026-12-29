@@ -614,7 +614,8 @@ struct AdjustmentDock: View {
         if tool == .toneCurve {
             let source = model.sourceRevision
             let hdr = model.settings.isHDREditing
-            let toneCurveSpec = AdjustmentParameter.toneCurve.spec(for: model.settings)
+            let isRaw = model.file.map { !RenderEngine.isRasterInput($0) } ?? true
+            let toneCurveSpec = AdjustmentParameter.toneCurve.spec(for: model.settings, isRaw: isRaw)
             MacToneCurveControls(settings: Binding(get: { model.settings.editingCurveSettings }, set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.editingCurveSettings = $0 }),
                 legacy: Binding(get: { toneCurveSpec.displayValue(AdjustmentParameter.toneCurve.value(from: model.settings)) },
                                 set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.set(.toneCurve, to: toneCurveSpec.modelValue($0)) }),

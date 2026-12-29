@@ -690,7 +690,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     }
 
     if (photoKindChanged) {
-        emit photoStateChanged(); emit adjustmentsChanged();
+        emit photoStateChanged();
+        emit adjustmentsChanged();
     }
     if (prevNativeW != nativeWidth_ || prevNativeH != nativeHeight_) {
         emit viewChanged();

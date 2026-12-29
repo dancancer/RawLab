@@ -1330,7 +1330,7 @@ public partial class MainWindow
                 }
                 foreach (var (id, controls) in toolPaletteBuilder.ToolButtons)
                     ToolPaletteBuilder.UpdateParameterToolRing(id, controls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings,
-                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(id)) : null);
+                        isRaw: !raster, selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(id)) : null);
                 foreach (var (id, controls) in toolPaletteBuilder.ToneToolButtons)
                     ToolPaletteBuilder.UpdateToneToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings,
                         selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(id)) : null);
@@ -1379,7 +1379,7 @@ public partial class MainWindow
                         selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(toneId)) : null);
                 else if (toolPaletteBuilder.ToolButtons.TryGetValue(selectedParameter, out var toolControls))
                     ToolPaletteBuilder.UpdateParameterToolRing(selectedParameter, toolControls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings,
-                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(selectedParameter)) : null);
+                        isRaw: !raster, selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(selectedParameter)) : null);
             }
             ResetParameterButton.IsEnabled = ResetGroupButton.IsEnabled = canAdjust;
             ResetAllButton.IsEnabled = file != null && !effectiveBlocked;

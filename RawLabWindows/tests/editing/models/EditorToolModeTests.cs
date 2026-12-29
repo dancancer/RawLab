@@ -277,15 +277,15 @@ public sealed class EditorToolModeTests
             [new(0, 0), new(0.3, 0.2), new(1, 1)]);
         adj.FilmOptics = new FilmOpticsSettings(HalationAmount: 35, BloomAmount: 0, BloomRadius: 60);
 
-        Assert.Equal("+0.70 EV", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Exposure, adj));
-        Assert.Equal("+18%", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Highlights, adj));
-        Assert.Equal("5400 K · +6", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.WhiteBalance, adj));
-        Assert.Equal(Loc.Format("{0} 色板", 2), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.PointColor, adj));
-        Assert.Equal(Loc.Format("{0} 通道", 2), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Hsl, adj));
-        Assert.Equal(Loc.Text("已开启"), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.BwMixer, adj));
-        Assert.Equal(Loc.Text("自定义"), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.ToneCurve, adj));
-        Assert.Equal("+35", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Halation, adj));
-        Assert.Equal(Loc.Text("自定义"), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Bloom, adj));
-        Assert.Equal("Velvia", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Film, adj, "Velvia"));
+        Assert.Equal("+0.70 EV", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Exposure, adj, isRaw: true));
+        Assert.Equal("+18%", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Highlights, adj, isRaw: true));
+        Assert.Equal("5400 K · +6", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.WhiteBalance, adj, isRaw: true));
+        Assert.Equal(Loc.Format("{0} 色板", 2), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.PointColor, adj, isRaw: true));
+        Assert.Equal(Loc.Format("{0} 通道", 2), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Hsl, adj, isRaw: true));
+        Assert.Equal(Loc.Text("已开启"), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.BwMixer, adj, isRaw: true));
+        Assert.Equal(Loc.Text("自定义"), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.ToneCurve, adj, isRaw: true));
+        Assert.Equal("+35", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Halation, adj, isRaw: true));
+        Assert.Equal(Loc.Text("自定义"), EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Bloom, adj, isRaw: true));
+        Assert.Equal("Velvia", EditorAdjustmentRules.CollapsedSummary(EditorAdjustmentTool.Film, adj, isRaw: true, lookSummary: "Velvia"));
     }
 }

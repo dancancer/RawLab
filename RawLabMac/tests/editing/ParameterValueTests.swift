@@ -414,8 +414,8 @@ struct ParameterValueTests {
         settings.resolveWhiteBalance(WhiteBalance(temperature: 5274, tint: 3.27))
         settings.set(.temperature, to: 7000)
         settings.set(.tint, to: 12.1)
-        let temperatureDefault = AdjustmentParameter.temperature.spec(for: settings).defaultValue
-        let tintDefault = AdjustmentParameter.tint.spec(for: settings).defaultValue
+        let temperatureDefault = AdjustmentParameter.temperature.spec(for: settings, isRaw: true).defaultValue
+        let tintDefault = AdjustmentParameter.tint.spec(for: settings, isRaw: true).defaultValue
         settings.set(.temperature, to: temperatureDefault)
         settings.set(.tint, to: tintDefault)
         check(settings.temperature == 5274 && settings.tint == 3.27 && settings.whiteBalanceMode == .asShot,

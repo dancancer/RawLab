@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
-import argparse, json, math, sys
+import argparse
+import json
+import math
 from pathlib import Path
+import sys
 from typing import Any
 
 
@@ -182,12 +185,18 @@ def _dv5_attach_mcp(entry: dict[str, Any], target: dict[str, Any]) -> None:
 def _emit_swift_model(m: dict[str, Any]) -> str:
     return (
         "AdjustmentFieldModelSpec("
-        f"supported: {'true' if m['supported'] else 'false'}, modes: {_swift_str_list(m['modes'])}, "
-        f"storageType: {_quote(m['storage_type'])}, nullable: {'true' if m['nullable'] else 'false'}, "
-        f"min: {_swift_opt_double(m['min'])}, max: {_swift_opt_double(m['max'])}, "
-        f"defaultValue: {_swift_default_expr(m['default'])}, scaleFromProtocol: {_quote(m['scale_from_protocol'])}, "
-        f"quantization: .{m['quantization']}, hdrMin: {_swift_opt_double(m.get('hdr_min'))}, "
-        f"hdrMax: {_swift_opt_double(m.get('hdr_max'))}, hdrDefaultNumber: {_swift_opt_double(m.get('hdr_default'))}, "
+        f"supported: {'true' if m['supported'] else 'false'}, "
+        f"modes: {_swift_str_list(m['modes'])}, "
+        f"storageType: {_quote(m['storage_type'])}, "
+        f"nullable: {'true' if m['nullable'] else 'false'}, "
+        f"min: {_swift_opt_double(m['min'])}, "
+        f"max: {_swift_opt_double(m['max'])}, "
+        f"defaultValue: {_swift_default_expr(m['default'])}, "
+        f"scaleFromProtocol: {_quote(m['scale_from_protocol'])}, "
+        f"quantization: .{m['quantization']}, "
+        f"hdrMin: {_swift_opt_double(m.get('hdr_min'))}, "
+        f"hdrMax: {_swift_opt_double(m.get('hdr_max'))}, "
+        f"hdrDefaultNumber: {_swift_opt_double(m.get('hdr_default'))}, "
         f"hdrScaleFromProtocol: {_quote(m['hdr_scale_from_protocol']) if m.get('hdr_scale_from_protocol') is not None else 'nil'})"
     )
 
@@ -786,20 +795,6 @@ def _render_kotlin(doc: dict[str, Any]) -> str:
 
 
 def _emit_csharp_model(m: dict[str, Any]) -> str:
-    default = m["default"]
-    if default is None:
-        d_expr = "AdjustmentModelDefault.None"
-    elif isinstance(default, bool):
-        d_expr = f"AdjustmentModelDefault.FromBoolean({'true' if default else 'false'})"
-    elif isinstance(default, (int, float)):
-        d_expr = f"AdjustmentModelDefault.FromNumber({_fmt_double(default)})"
-    elif isinstance(default, str):
-        d_expr = f"AdjustmentModelDefault.FromString({_quote(default)})"
-    elif isinstance(default, dict):
-        d_expr = "AdjustmentModelDefault.Object"
-    else:
-        raise ValueError(f"Unsupported model default: {default!r}")
-
     q_name = m["quantization"].capitalize()
     return (
         "new AdjustmentFieldModelSpec("
@@ -809,7 +804,7 @@ def _emit_csharp_model(m: dict[str, Any]) -> str:
         f"{'true' if m['nullable'] else 'false'}, "
         f"{_csharp_opt_double(m['min'])}, "
         f"{_csharp_opt_double(m['max'])}, "
-        f"{d_expr}, "
+        f"{_csharp_default_expr(m['default'])}, "
         f"{_quote(m['scale_from_protocol'])}, "
         f"AdjustmentModelQuantization.{q_name}, "
         f"{_csharp_opt_double(m.get('hdr_min'))}, "

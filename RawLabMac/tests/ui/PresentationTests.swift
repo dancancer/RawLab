@@ -58,9 +58,9 @@ struct PresentationTests {
         wb.resetWhiteBalance()
         check(wb.temperature == 5274 && wb.tint == 12 && wb.whiteBalanceMode == .asShot,
               "White balance reset restores as-shot instead of fixed 6500")
-        check(AdjustmentParameter.temperature.spec(for: wb).progress(for: 5274) == 0,
+        check(AdjustmentParameter.temperature.spec(for: wb, isRaw: true).progress(for: 5274) == 0,
               "Temperature change ring is anchored at as-shot")
-        let temperatureSpec = AdjustmentParameter.temperature.spec(for: wb)
+        let temperatureSpec = AdjustmentParameter.temperature.spec(for: wb, isRaw: true)
         check(abs(temperatureSpec.position(for: temperatureSpec.value(at: 0.5)) - 0.5) < 0.001,
               "Kelvin slider uses a reversible reciprocal-temperature scale")
         wb.whiteBalanceMode = .custom

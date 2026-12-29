@@ -205,4 +205,54 @@ final class DisplayV5RelativeWhiteBalanceTests: XCTestCase {
         let summaryRaw5 = AdjustmentTransferSummary(payload: rawV5Payload, locale: Locale(identifier: "en_US_POSIX"))
         XCTAssertEqual(summaryRaw5.valueText(for: .temperature, lookName: { _, _ in nil }), "5200 K")
     }
+
+    func testMacTintSpecPreservesTenthStepAndCollapsedSummaryDecimal() {
+        var s = Adjustments()
+        s.processing = .v5
+        s.whiteBalanceMode = .camera
+        s.temperature = DisplayV5RelativeWhiteBalance.kelvinFromSlider(37)
+        s.tint = 12.4
+
+        let tintSpec = AdjustmentParameter.tint.spec(for: s, isRaw: false)
+        XCTAssertEqual(tintSpec.step, 0.1)
+        XCTAssertEqual(tintSpec.decimals, 1)
+        XCTAssertEqual(tintSpec.display(12.4), "+12.4")
+        XCTAssertEqual(tintSpec.display(130.0), "+100")
+        XCTAssertEqual(tintSpec.display(-25.0), "-25")
+
+        let rasterCtx = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "", analogAvailable: false)
+        XCTAssertEqual(
+            EditorAdjustmentRules.collapsedSummary(for: .whiteBalance, snapshot: PhotoEditState(settings: s), context: rasterCtx),
+            "+37 · +12.4"
+        )
+    }
+
+    func testBatchSettingsSummaryFormatsRasterV5AndV4WithoutPerPhotoPlaceholder() {
+        var rasterV5 = RawSettings.default
+        rasterV5.processing = .v5
+        rasterV5.whiteBalanceMode = .camera
+        rasterV5.temperature = DisplayV5RelativeWhiteBalance.kelvinFromSlider(37)
+        rasterV5.tint = 130.0
+        let headlineV5 = BatchSettingsSummary.headline(rasterV5, isRaw: false)
+        let detailsV5 = BatchSettingsSummary.details(rasterV5, isRaw: false)
+        XCTAssertEqual(headlineV5.first { $0.title == L10n.text("白平衡") }?.value, L10n.text("相对白平衡"))
+        XCTAssertEqual(detailsV5.first { $0.title == L10n.text("色温") }?.value, "+37")
+        XCTAssertEqual(detailsV5.first { $0.title == L10n.text("色调") }?.value, "+100")
+
+        var rasterV4 = RawSettings.default
+        rasterV4.processing = .v4
+        rasterV4.whiteBalanceMode = .camera
+        rasterV4.temperature = 7200.0
+        rasterV4.tint = -12.0
+        let detailsV4 = BatchSettingsSummary.details(rasterV4, isRaw: false)
+        XCTAssertEqual(detailsV4.first { $0.title == L10n.text("色温") }?.value, AdjustmentKind.temperature.displayValue(7200.0))
+        XCTAssertEqual(detailsV4.first { $0.title == L10n.text("色调") }?.value, AdjustmentKind.tint.formatted(-12.0))
+
+        var rawV5 = RawSettings.default
+        rawV5.processing = .v5
+        rawV5.whiteBalanceMode = .camera
+        let detailsRawV5 = BatchSettingsSummary.details(rawV5, isRaw: true)
+        XCTAssertEqual(detailsRawV5.first { $0.title == L10n.text("色温") }?.value, L10n.text("按每张照片"))
+        XCTAssertEqual(detailsRawV5.first { $0.title == L10n.text("色调") }?.value, L10n.text("按每张照片"))
+    }
 }

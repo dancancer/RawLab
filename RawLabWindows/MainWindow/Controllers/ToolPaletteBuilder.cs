@@ -860,8 +860,8 @@ internal sealed partial class ToolPaletteBuilder
         AtmosphereParameter? selectedAtmosphereParameter,
         Parameter selectedParameter,
         Adjustments settings,
-        bool? selectedOverride = null,
-        bool isRaw = true)
+        bool isRaw,
+        bool? selectedOverride = null)
     {
         controls.Button.IsEnabled = hasFile && !exporting && (!hdrEditing || HDRSettings.Supports(id));
         var selected = selectedOverride ?? (toolMode == EditorToolMode.Parameter && selectedHdrRenditionParameter == null &&
@@ -1077,7 +1077,7 @@ internal sealed partial class ToolPaletteBuilder
                     var lookText = tool == EditorAdjustmentTool.Film
                         ? inspector.InspectorLookTitle(summarySource, currentLut)
                         : null;
-                    var summaryText = EditorAdjustmentRules.CollapsedSummary(tool, summarySource, lookText, isRaw: edit != null ? PhotoInput.IsRaw(edit.Identity.Path) : true);
+                    var summaryText = EditorAdjustmentRules.CollapsedSummary(tool, summarySource, isRaw: edit != null ? PhotoInput.IsRaw(edit.Identity.Path) : true, lookSummary: lookText);
                     if (!string.IsNullOrEmpty(summaryText))
                     {
                         summaryBlock.Text = summaryText;

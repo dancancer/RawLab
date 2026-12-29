@@ -554,7 +554,7 @@ public enum EditorAdjustmentRules {
         case .recipe:
             return settings.masterRecipe?.title
         case .strength:
-            let spec = AdjustmentParameter.strength.spec(for: settings)
+            let spec = AdjustmentParameter.strength.spec(for: settings, isRaw: context.isRaw)
             return spec.display(AdjustmentParameter.strength.value(from: settings))
         case .whiteBalance:
             let tSpec = AdjustmentParameter.temperature.spec(for: settings, isRaw: context.isRaw)
@@ -564,7 +564,7 @@ public enum EditorAdjustmentRules {
             return abs(tintVal) >= 0.5 ? "\(temp) · \(nSpec.display(tintVal))" : temp
         case .toneCurve:
             if !settings.editingCurveSettings.isDefault { return L10n.text("自定义") }
-            let spec = AdjustmentParameter.toneCurve.spec(for: settings)
+            let spec = AdjustmentParameter.toneCurve.spec(for: settings, isRaw: context.isRaw)
             return spec.display(AdjustmentParameter.toneCurve.value(from: settings))
         case .hsl:
             let count = (0..<8).filter { ch in HSLAxis.allCases.contains { settings.editingHSLSettings.value($0, channel: ch) != 0 } }.count
@@ -604,7 +604,7 @@ public enum EditorAdjustmentRules {
                 return "AI \(Int(settings.aiDenoiseStrength.rounded()))%"
             }
             if settings.isHDREditing {
-                let spec = AdjustmentParameter.denoiseMode.spec(for: settings)
+                let spec = AdjustmentParameter.denoiseMode.spec(for: settings, isRaw: context.isRaw)
                 return spec.display(AdjustmentParameter.denoiseMode.value(from: settings))
             }
             if settings.waveletNoiseReduction.enabled {
@@ -612,7 +612,7 @@ public enum EditorAdjustmentRules {
             }
             return L10n.text("自定义")
         case .sharpening:
-            let spec = AdjustmentParameter.sharpening.spec(for: settings)
+            let spec = AdjustmentParameter.sharpening.spec(for: settings, isRaw: context.isRaw)
             let val = AdjustmentParameter.sharpening.value(from: settings)
             return val != 0 ? spec.display(val) : L10n.text("自定义")
         case .geometry:
@@ -629,7 +629,7 @@ public enum EditorAdjustmentRules {
             return String(format: "%+.0f%%", locale: posix, v)
         default:
             guard let p = tool.parameter else { return nil }
-            return p.spec(for: settings).display(p.value(from: settings))
+            return p.spec(for: settings, isRaw: context.isRaw).display(p.value(from: settings))
         }
     }
 }
