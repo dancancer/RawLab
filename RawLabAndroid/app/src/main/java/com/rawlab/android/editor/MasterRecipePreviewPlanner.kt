@@ -41,14 +41,14 @@ internal object MasterRecipePreviewPlanner {
     ): MasterRecipePreviewKey? {
         if (sourceKey.isNullOrBlank() || settings.isHDREditing) return null
         return if (inputKind == PhotoInputKind.RAW) {
-            val activeCs = if (settings.processing.version == 4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
+            val activeCs = if (settings.processing.supportsRawFrontEndV4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
             MasterRecipePreviewKey(
                 sourceKey = sourceKey,
                 customTemperature = if (!settings.customWb) null else settings.temperature,
                 exposureMode = settings.exposureMode,
                 processing = settings.processing,
                 rawDetail = activeCs.enabled,
-                inputProfile = if (settings.processing.version == 4) settings.inputProfile else null,
+                inputProfile = if (settings.processing.supportsRawFrontEndV4) settings.inputProfile else null,
                 x3fMode = settings.x3fMode,
                 rawDenoise = 0,
                 geometry = settings.geometry,

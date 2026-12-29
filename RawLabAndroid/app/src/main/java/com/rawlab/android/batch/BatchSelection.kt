@@ -130,7 +130,7 @@ class BatchSelectionExport(private val directory: File,
                 if (settings.isHDREditing && !photo.sourceIsHDR)
                     throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.source")
                 if (settings.isHDREditing) validateHDRSource(photo, settings)
-                else if (settings.processing.version == 4) {
+                else if (settings.processing.supportsRawFrontEndV4) {
                     val ip = settings.inputProfile
                     if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
                         validateInputProfile(ip)
@@ -157,7 +157,7 @@ class BatchSelectionExport(private val directory: File,
                 if (editGeneration(row.target.identity) != row.editGeneration)
                     throw AdjustmentOperationExpiredException()
                 val rowSettings = row.settings
-                if (rowSettings != null && !rowSettings.isHDREditing && rowSettings.processing.version == 4) {
+                if (rowSettings != null && !rowSettings.isHDREditing && rowSettings.processing.supportsRawFrontEndV4) {
                     val ip = rowSettings.inputProfile
                     if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
                         try {

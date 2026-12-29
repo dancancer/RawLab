@@ -92,7 +92,7 @@ internal fun NativeProcessor.renderCaptureSharpeningMaskPreview(
 ): Bitmap? = synchronized(this) {
     val session = sessionHandle()
     check(session != 0L) { "Processor is closed" }
-    if (settings.processing.version != 4) return@synchronized null
+    if (!settings.processing.supportsRawFrontEndV4) return@synchronized null
     val cs = settings.effectiveCaptureSharpening.canonicalZeros()
     if (!cs.enabled) return@synchronized null
     if (settings.isHDREditing) {

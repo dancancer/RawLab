@@ -12,6 +12,7 @@ import com.rawlab.android.settings.LocalMaskSpotHealJson
 import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.PointColorSwatch
+import com.rawlab.android.settings.ProcessingIdentity
 import com.rawlab.android.settings.SelectiveColorBand
 import com.rawlab.android.settings.SelectiveColorBands
 import com.rawlab.android.settings.SelectiveColorMethod
@@ -107,12 +108,12 @@ data class AdjustmentPayload private constructor(
             valid(fields.none { it.isHDROnly }, "hdr context")
         }
         captureSharpening?.let {
-            valid(!source.isHDR && source.isRaw && source.processingVersion == 4 && it.isValid(), "capture_sharpening")
+            valid(!source.isHDR && source.isRaw && ProcessingIdentity.supportsRawFrontEndV4(source.processingVersion) && it.isValid(), "capture_sharpening")
         }
         if (values.isEmpty() && localMasks == null && spotHeal == null && captureSharpening == null) {
             throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         }
-        valid(source.identifier.isNotEmpty() && source.processingVersion in 1..4, "source")
+        valid(source.identifier.isNotEmpty() && ProcessingIdentity.isSupportedVersion(source.processingVersion), "source")
         source.recipe?.let {
             valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..5, "recipe")
             valid(this[AdjustmentField.STRENGTH]?.number?.let { strength -> strength == it.strength } != false, "recipe.strength")

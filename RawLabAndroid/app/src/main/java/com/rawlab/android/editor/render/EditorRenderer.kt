@@ -1010,7 +1010,7 @@ internal class EditorRenderer(
 
     fun renderCaptureSharpeningMaskPreview(photo: ImportedPhoto, edits: EditSettings, maxOutputLongEdge: Int): Bitmap? = synchronized(storage) {
         if (closed || photo.inputKind != PhotoInputKind.RAW || photo.isX3f || photo.hdrSource?.isProRAW == true) return null
-        if (edits.processing.version != 4 || !edits.effectiveCaptureSharpening.enabled) return null
+        if (!edits.processing.supportsRawFrontEndV4 || !edits.effectiveCaptureSharpening.enabled) return null
         if (edits.isHDREditing && photo.hdrSource?.let { it.isCameraRaw && !it.isProRAW } != true) return null
         val lut = if (edits.isHDREditing) null else runCatching { storage.lookPath(edits) }.getOrNull()
         val effectiveEdits = if (!edits.isHDREditing && lut == null && (edits.film != "neutral" || edits.recipeID != null)) {
@@ -1239,7 +1239,7 @@ internal class EditorRenderer(
             !hdr &&
             work.photo.inputKind == PhotoInputKind.RAW &&
             !work.photo.isX3f &&
-            work.edits.processing.version == 4 &&
+            work.edits.processing.supportsRawFrontEndV4 &&
             work.edits.inputProfile?.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE
         ) work.edits.inputProfile else null
         val resolvedInputProfileFile = activeDcpProfile?.let {
@@ -1356,11 +1356,11 @@ internal class EditorRenderer(
     }
 
     private fun effectiveNeutralCaptureSharpening(photo: ImportedPhoto, edits: EditSettings, baseline: com.rawlab.android.settings.CaptureSharpeningSettings) =
-        if (photo.inputKind == PhotoInputKind.RAW && !photo.isX3f && photo.hdrSource?.isProRAW != true && edits.processing.version == 4) baseline.canonicalZeros()
+        if (photo.inputKind == PhotoInputKind.RAW && !photo.isX3f && photo.hdrSource?.isProRAW != true && edits.processing.supportsRawFrontEndV4) baseline.canonicalZeros()
         else com.rawlab.android.settings.CaptureSharpeningSettings()
 
     private fun effectiveHdrCaptureSharpening(info: HDRSourceInfo, captureSharpening: com.rawlab.android.settings.CaptureSharpeningSettings) =
-        if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) captureSharpening.canonicalZeros()
+        if (info.isCameraRaw && !info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) captureSharpening.canonicalZeros()
         else com.rawlab.android.settings.CaptureSharpeningSettings()
 
     private fun effectiveHdrCaptureSharpening(info: HDRSourceInfo, edits: EditSettings) =
@@ -1368,7 +1368,7 @@ internal class EditorRenderer(
 
     private fun hdrSourceInfo(photo: ImportedPhoto, edits: EditSettings): HDRSourceInfo {
         val info = checkNotNull(photo.hdrSource)
-        val version = edits.processing.version.coerceIn(1, 4)
+        val version = edits.processing.version.coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION)
         val cached = hdrSource?.sourceInfo?.takeIf {
             info.isCameraRaw && hdrSourceKey?.first == photo.file.canonicalPath &&
                 it.cameraStamp == info.cameraStamp && it.cameraProcessingVersion == version
@@ -1385,7 +1385,7 @@ internal class EditorRenderer(
         val key = Triple(file.canonicalPath, file.length(), file.lastModified())
         if (info.isCameraRaw) {
             val development = camera.takeUnless { it.isDefault }
-            val effectiveCs = if (!info.isProRAW && info.cameraProcessingVersion == 4) captureSharpening.canonicalZeros() else com.rawlab.android.settings.CaptureSharpeningSettings()
+            val effectiveCs = if (!info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) captureSharpening.canonicalZeros() else com.rawlab.android.settings.CaptureSharpeningSettings()
             val sameSource = hdrSourceKey == key && hdrSource?.sourceInfo?.cameraStamp == info.cameraStamp &&
                 hdrSource?.sourceInfo?.cameraProcessingVersion == info.cameraProcessingVersion
             if (!sameSource || hdrSourceCamera != development || hdrSourceCaptureSharpening != effectiveCs) {
@@ -1432,7 +1432,7 @@ internal class EditorRenderer(
         val originalAspect = if (info.orientation >= 5) info.height.toFloat() / info.width else info.width.toFloat() / info.height
         if (!work.includeNeutral) {
             val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings, cs)
-            val report = if (supportsRawDetail && info.cameraProcessingVersion == 4) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
+            val report = if (supportsRawDetail && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
             native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
                 val resultBitmap = result.sdrBitmap()
                 val dimensions = comparisonDimensions(result.outputNativeWidth, result.outputNativeHeight)
@@ -1449,7 +1449,7 @@ internal class EditorRenderer(
             }
         }
         val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings, cs)
-        val report = if (supportsRawDetail && info.cameraProcessingVersion == 4) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
+        val report = if (supportsRawDetail && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
         native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
             val resultFrame = result.snapshot()
             val resultBitmap = result.sdrBitmap()

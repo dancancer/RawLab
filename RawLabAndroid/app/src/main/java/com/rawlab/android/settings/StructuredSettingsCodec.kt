@@ -47,7 +47,7 @@ internal object StructuredSettingsCodec {
                 .put("perspectiveVertical", perspectiveVertical) })
             .put("processing", JSONObject().put("family", s.processing.family).put("version", s.processing.version)
                 .put("quality", s.processing.quality))
-        if (s.processing.version == 4) {
+        if (s.processing.supportsRawFrontEndV4) {
             val cs = s.effectiveCaptureSharpening
             if (cs.isLegacyV4SimpleOff()) {
                 value.put("rawDetail", false)
@@ -55,7 +55,7 @@ internal object StructuredSettingsCodec {
                 value.put("captureSharpening", CaptureSharpeningJson.encodeStoreJson(cs))
             }
         }
-        if (s.processing.version == 4 && s.inputProfile != null && s.inputProfile.isValid) {
+        if (s.processing.supportsRawFrontEndV4 && s.inputProfile != null && s.inputProfile.isValid) {
             value.put("inputProfile", inputProfileJSON(s.inputProfile))
         }
         s.hdr?.let { value.put("hdr", hdrJSON(it)) }
@@ -142,12 +142,12 @@ internal object StructuredSettingsCodec {
         } else {
             CaptureSharpeningSettings(enabled = decodedRawDetail)
         }
-        val effectiveCaptureSharpening = if (decodedProcessing.version == 4) decodedCaptureSharpening else CaptureSharpeningSettings()
+        val effectiveCaptureSharpening = if (decodedProcessing.supportsRawFrontEndV4) decodedCaptureSharpening else CaptureSharpeningSettings()
         val effectiveRawDetail = effectiveCaptureSharpening.enabled
         val decodedInputProfile = if (s.has("inputProfile") && !s.isNull("inputProfile")) {
             decodeInputProfile(s.getJSONObject("inputProfile"))
         } else null
-        val effectiveInputProfile = if (decodedProcessing.version == 4) decodedInputProfile else null
+        val effectiveInputProfile = if (decodedProcessing.supportsRawFrontEndV4) decodedInputProfile else null
         val hdr = if (s.has("hdr")) decodeHDR(s.getJSONObject("hdr")) else null
         val sdrSnapshot = if (s.has("sdrSnapshot")) s.string("sdrSnapshot") else null
         val hsl = s.getJSONArray("hsl")

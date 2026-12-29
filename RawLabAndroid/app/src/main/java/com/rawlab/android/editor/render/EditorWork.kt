@@ -239,7 +239,7 @@ internal fun resolveOpenBaselineCaptureSharpening(
         return CaptureSharpeningSettings()
     }
     if (savedSettings != null) {
-        if (savedSettings.processing.version != 4) {
+        if (!savedSettings.processing.supportsRawFrontEndV4) {
             return CaptureSharpeningSettings()
         }
         val savedCs = savedSettings.effectiveCaptureSharpening

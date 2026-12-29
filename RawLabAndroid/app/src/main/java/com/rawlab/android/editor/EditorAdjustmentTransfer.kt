@@ -54,7 +54,7 @@ internal fun canTransferCaptureSharpening(
     supportsRawDetail: Boolean,
     processingVersion: Int,
     isProRAW: Boolean = false,
-): Boolean = !isHDREditing && isRaw && !isX3f && !isProRAW && supportsRawDetail && processingVersion == 4
+): Boolean = !isHDREditing && isRaw && !isX3f && !isProRAW && supportsRawDetail && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(processingVersion)
 
 internal val EditorState.canTransferCaptureSharpening: Boolean get() = canTransferCaptureSharpening(
     isHDREditing = edits.isHDREditing,

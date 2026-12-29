@@ -24,7 +24,7 @@ internal object RawOpenPolicy {
         inputKind: PhotoInputKind = PhotoInputKind.RAW,
         isX3f: Boolean = false,
     ): EditSettings {
-        val neutralCs = if (inputKind == PhotoInputKind.RAW && !isX3f && edits.processing.version == 4) {
+        val neutralCs = if (inputKind == PhotoInputKind.RAW && !isX3f && edits.processing.supportsRawFrontEndV4) {
             baselineCaptureSharpening.canonicalZeros()
         } else {
             CaptureSharpeningSettings()
@@ -66,7 +66,7 @@ internal object RawOpenPolicy {
     ): Boolean {
         if (inputKind != PhotoInputKind.RAW || edits.isHDREditing) return false
         val recipeTintOffset = edits.recipeID != null && (edits.tint * edits.strength) != 0f
-        val csDiffers = edits.processing.version == 4 &&
+        val csDiffers = edits.processing.supportsRawFrontEndV4 &&
             edits.effectiveCaptureSharpening.canonicalZeros() != neutral.effectiveCaptureSharpening.canonicalZeros()
         return edits.customWb ||
             recipeTintOffset ||

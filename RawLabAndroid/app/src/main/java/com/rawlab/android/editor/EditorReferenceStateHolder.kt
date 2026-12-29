@@ -181,7 +181,7 @@ internal class DefaultReferenceRenderGateway(
             native.setGpuMode(NativeProcessor.CPU)
             val development = hdr.cameraSettings
             val source = if (info.isCameraRaw) {
-                val cs = if (!info.isProRAW && info.cameraProcessingVersion == 4) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
+                val cs = if (!info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
                 val cameraArg = if (info.isProRAW) HDRCameraDevelopmentSettings() else development
                 native.decodeHDRCamera(
                     photo.file,

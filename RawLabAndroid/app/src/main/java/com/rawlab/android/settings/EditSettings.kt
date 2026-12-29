@@ -7,14 +7,19 @@ import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 
 data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 4, val quality: String = "standard") {
-    init { require(family == "rawlab" && version in 1..4 && quality == "standard") }
+    init { require(family == "rawlab" && isSupportedVersion(version) && quality == "standard") }
+    val supportsRawFrontEndV4: Boolean get() = supportsRawFrontEndV4(version)
     fun encode() = "$family,$version,$quality"
     companion object {
+        const val MAX_SUPPORTED_VERSION = 5
         val LEGACY = ProcessingIdentity(version = 1)
         val C5 = ProcessingIdentity(version = 2)
         val V3 = ProcessingIdentity(version = 3)
         val V4 = ProcessingIdentity(version = 4)
+        val V5 = ProcessingIdentity(version = 5)
         val CURRENT = V4
+        fun isSupportedVersion(version: Int): Boolean = version in 1..MAX_SUPPORTED_VERSION
+        fun supportsRawFrontEndV4(version: Int): Boolean = version in 4..MAX_SUPPORTED_VERSION
         fun decode(value: String?): ProcessingIdentity {
             if (value == null) return LEGACY
             val fields = value.split(',')
@@ -113,7 +118,7 @@ data class EditSettings(
         require(displayChromaDenoise in f.DETAIL_DENOISE_CHROMA_MODE.androidModel.min!!.toInt()..f.DETAIL_DENOISE_CHROMA_MODE.androidModel.max!!.toInt())
         if (hdr == null) require(sdrSnapshot == null)
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
-        require(inputProfile == null || (processing.version == 4 && inputProfile.isValid))
+        require(inputProfile == null || (processing.supportsRawFrontEndV4 && inputProfile.isValid))
         require(captureSharpening.isValid())
     }
     val effectiveCaptureSharpening: CaptureSharpeningSettings
@@ -143,19 +148,19 @@ data class EditSettings(
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
     else {
-        val keepOff = processing.version == 4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
+        val keepOff = processing.supportsRawFrontEndV4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
         val cs = CaptureSharpeningSettings(enabled = !keepOff)
         EditSettings(film = film, processing = processing, rawDetail = cs.enabled, inputProfile = inputProfile,
             x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion, captureSharpening = cs)
     }
 
     fun selectProcessing(identity: ProcessingIdentity): EditSettings {
-        val cs = if (identity.version == 4) effectiveCaptureSharpening else CaptureSharpeningSettings()
+        val cs = if (identity.supportsRawFrontEndV4) effectiveCaptureSharpening else CaptureSharpeningSettings()
         return copy(
             processing = identity,
             rawDetail = cs.enabled,
             captureSharpening = cs,
-            inputProfile = if (identity.version == 4) inputProfile else null,
+            inputProfile = if (identity.supportsRawFrontEndV4) inputProfile else null,
         )
     }
 

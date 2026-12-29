@@ -499,7 +499,7 @@ internal class ParamsCanonicalState private constructor(
             val activeInputProfile = if (
                 includeInputProfile &&
                 !isRaster &&
-                settings.processing.version == 4 &&
+                settings.processing.supportsRawFrontEndV4 &&
                 settings.inputProfile != null &&
                 settings.inputProfile.isValid &&
                 (settings.inputProfile.source != com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE ||
@@ -528,7 +528,7 @@ internal class ParamsCanonicalState private constructor(
                 InputProfileTlvState()
             }
 
-            val csState = if (!isRaster && settings.processing.version == 4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
+            val csState = if (!isRaster && settings.processing.supportsRawFrontEndV4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
             val requiresCsV27 = csState.requiresSchemaV27; val rawDetailOff = csState.isLegacyV4SimpleOff()
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
@@ -868,9 +868,9 @@ internal class ParamsCanonicalState private constructor(
                     rec.nullUtf8(TlvTag.HDR_CAMDEV_CAMERA_PROFILE_SHA256)
                 }
                 rec.bool(TlvTag.HDR_CAMDEV_USE_AI, useCameraAi)
-                val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, 4)
+                val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION)
                 rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, effectiveCamVersion.toLong())
-                hdrCsState = if (effectiveCamVersion == 4) (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros() else CaptureSharpeningSettings()
+                hdrCsState = if (com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(effectiveCamVersion)) (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros() else CaptureSharpeningSettings()
             }
 
             return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent, captureSharpeningState = hdrCsState)

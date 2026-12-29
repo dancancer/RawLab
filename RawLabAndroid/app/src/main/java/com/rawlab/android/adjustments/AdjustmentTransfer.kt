@@ -75,7 +75,7 @@ object AdjustmentTransfer {
         settings: EditSettings,
         context: AdjustmentTransferContext,
     ): CaptureSharpeningSettings? {
-        if (!scope.includeCaptureSharpening || !context.isRaw || !context.supportsCaptureSharpening || settings.processing.version != 4) {
+        if (!scope.includeCaptureSharpening || !context.isRaw || !context.supportsCaptureSharpening || !settings.processing.supportsRawFrontEndV4) {
             return null
         }
         val cs = settings.effectiveCaptureSharpening.canonicalZeros()
@@ -344,7 +344,7 @@ object AdjustmentTransfer {
         targetEligibleRaw: Boolean,
     ): EditSettings {
         val incoming = payload.captureSharpening ?: return current
-        if (!targetEligibleRaw || current.processing.version != 4) return current
+        if (!targetEligibleRaw || !current.processing.supportsRawFrontEndV4) return current
         return current.withCaptureSharpening(incoming)
     }
 

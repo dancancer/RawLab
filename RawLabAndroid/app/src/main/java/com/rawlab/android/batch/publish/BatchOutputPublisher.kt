@@ -99,7 +99,7 @@ internal class BatchOutputPublisher(
                 ) {
                     decodedHdr = if (hdrInfo.isCameraRaw) {
                         val (decProc, decGen) = obtainDecodeProcessor()
-                        val cs = if (!hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
+                        val cs = if (!hdrInfo.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(hdrInfo.cameraProcessingVersion)) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
                         decProc.decodeHDRCamera(
                             target.sourceFile, hdrInfo, 0, decGen,
                             requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory,
@@ -165,7 +165,7 @@ internal class BatchOutputPublisher(
                         includeSerialNumbers = job.includeSerialNumbersFor(target))
                     return temporary
                 }
-                val cs = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
+                val cs = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(hdrInfo.cameraProcessingVersion)) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
                 val canStreamRaster = format == com.rawlab.android.format.ExportFormat.HDR_JPEG && !hdrInfo.isCameraRaw && !hdrInfo.isProRAW
                 try {
                     val source = prepared.hdrSource ?: if (hdrInfo.isCameraRaw) processor.decodeHDRCamera(target.sourceFile, hdrInfo, 0, generation,

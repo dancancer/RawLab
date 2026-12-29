@@ -678,7 +678,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         1 to R.string.processing_version_v1,
                         2 to R.string.processing_version_v2,
                         3 to R.string.processing_version_v3,
-                        4 to R.string.processing_version_v4,
+                        4 to R.string.processing_version_v4, 5 to R.string.processing_version_v5,
                     ).forEach { (version, labelRes) ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)

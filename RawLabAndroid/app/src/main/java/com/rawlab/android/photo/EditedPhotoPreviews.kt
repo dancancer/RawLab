@@ -135,7 +135,7 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
             hdr.cameraDevelopment?.cameraProfile?.let { files += it.asset(storage.hdrCameraProfileDirectory) }
         } else {
             storage.lookPath(settings)?.let(files::add)
-            if (settings.processing.version == 4) {
+            if (settings.processing.supportsRawFrontEndV4) {
                 val ip = settings.inputProfile
                 if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
                     com.rawlab.android.engine.CameraInputProfileStore
