@@ -12,7 +12,6 @@ import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.R
 import com.rawlab.android.settings.CaptureSharpeningSettings
-import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.LookChoice
 import com.rawlab.android.settings.PhotoIdentity
@@ -130,7 +129,6 @@ data class EditorState(
     val importingInputProfile: Boolean = false,
     val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
     val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
-    val defaultWaveletDenoise: DenoiseSettings = DenoiseSettings(),
 ) {
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
@@ -231,7 +229,7 @@ internal object EditorStateReducer {
 
 internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext(
     photo?.inputKind ?: com.rawlab.android.format.PhotoInputKind.RAW,
-    EditSettings().withCaptureSharpening(defaultCaptureSharpening).copy(denoise = defaultWaveletDenoise),
+    EditSettings().withCaptureSharpening(defaultCaptureSharpening),
     preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
         ?.let { AsShotWhiteBalance(it.temperature, it.tint) },
     edits.recipeID?.let(::setOf) ?: emptySet(),

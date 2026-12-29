@@ -193,7 +193,6 @@ internal class EditorPreviewCoordinator(
             processingMigration = processingMigration,
             defaultCaptureSharpening = if (request.importing) request.defaultCaptureSharpening else mutable.value.defaultCaptureSharpening,
             baselineCaptureSharpening = if (request.importing) request.baselineCaptureSharpening else mutable.value.baselineCaptureSharpening,
-            defaultWaveletDenoise = if (request.importing) request.defaultWaveletDenoise else mutable.value.defaultWaveletDenoise,
         )
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
@@ -229,7 +228,6 @@ internal class EditorPreviewCoordinator(
                     refineOnAccept = false,
                     defaultCaptureSharpening = request.defaultCaptureSharpening,
                     baselineCaptureSharpening = request.baselineCaptureSharpening,
-                    defaultWaveletDenoise = request.defaultWaveletDenoise,
                 ),
             )
         }

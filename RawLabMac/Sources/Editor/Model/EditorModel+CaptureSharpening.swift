@@ -63,21 +63,6 @@ extension EditorModel {
         return configuredDefault
     }
 
-    static func resolveOpenBaselineWaveletDenoise(
-        url: URL,
-        restored: MacPhotoEditState?,
-        candidate: Adjustments,
-        waveletAvailable: Bool = RenderEngine.waveletDenoiseAvailable
-    ) -> WaveletDenoiseSettings {
-        WaveletDenoiseSettings.resolveOpenBaseline(
-            isRaw: !RenderEngine.isRasterInput(url),
-            isX3f: RenderEngine.isX3fInput(url),
-            isHDREditing: candidate.isHDREditing,
-            restored: restored?.settings.waveletNoiseReduction,
-            waveletAvailable: waveletAvailable
-        )
-    }
-
     func defaultSettingsForOpenPhoto(_ url: URL) throws -> Adjustments {
         var defaults = try RenderEngine.defaultSettings(
             for: url,
@@ -88,11 +73,6 @@ extension EditorModel {
            !RenderEngine.isX3fInput(url),
            defaults.processing.supportsRawFrontEndV4 {
             defaults.captureSharpening = openBaselineCaptureSharpening
-        }
-        if !RenderEngine.isRasterInput(url),
-           !RenderEngine.isX3fInput(url),
-           !defaults.isHDREditing {
-            defaults.waveletNoiseReduction = openBaselineWaveletDenoise
         }
         return defaults
     }

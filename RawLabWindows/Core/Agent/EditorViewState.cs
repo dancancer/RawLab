@@ -29,22 +29,13 @@ internal static class NeutralReference
             : CaptureSharpeningSettings.AutoDefault;
     }
 
-    internal static DenoiseSettings ResolveNeutralWaveletDenoise(
-        string? path,
-        Adjustments committed,
-        DenoiseSettings? baselineWaveletDenoise = null)
-    {
-        if (path == null || !PhotoInput.IsRaw(path) || PhotoInput.IsX3f(path) || committed.IsHDREditing)
-            return DenoiseSettings.LegacyDefault;
-        if (baselineWaveletDenoise is { } baseline)
-            return baseline;
-        return DenoiseSettings.ResolveOpenBaseline(path, isHdrEditing: false, committed.Denoise);
-    }
+    internal static DenoiseSettings ResolveNeutralWaveletDenoise(string? path, Adjustments committed) =>
+        DenoiseSettings.Baseline(committed.Processing.Version, path, committed.IsHDREditing);
 
-    internal static Adjustments Settings(string path,Adjustments committed,CaptureSharpeningSettings? baselineCaptureSharpening=null,DenoiseSettings? baselineWaveletDenoise=null)
+    internal static Adjustments Settings(string path,Adjustments committed,CaptureSharpeningSettings? baselineCaptureSharpening=null)
     {
         var neutralCs = ResolveNeutralCaptureSharpening(path, committed, baselineCaptureSharpening);
-        var neutralWavelet = ResolveNeutralWaveletDenoise(path, committed, baselineWaveletDenoise);
+        var neutralWavelet = ResolveNeutralWaveletDenoise(path, committed);
         var result = PhotoInput.PrepareInputSettings(path, new Adjustments { ExposureMode = ResolveNeutralExposureMode(path, committed), Denoise = neutralWavelet, Lens = committed.Lens, Processing = committed.Processing, CaptureSharpening = neutralCs, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
         if (committed.HDR is { } hdr)
         {

@@ -32,7 +32,6 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     var pendingSettings: RawSettings?
     var adjustmentAnalogAvailable = true
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
-    var defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()
     var sourceIsX3f = false
     var isCameraRawHDR = false
 
@@ -73,7 +72,6 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
-    var defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()
     var captureSharpeningReport: CaptureSharpeningReport? = nil
     var captureSharpeningMaskPreviewActive = false
     var captureSharpeningMaskSetCalls: [(active: Bool, settings: RawSettings)] = []

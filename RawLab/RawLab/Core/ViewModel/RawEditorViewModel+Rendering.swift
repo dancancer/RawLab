@@ -177,7 +177,8 @@ extension RawEditorViewModel {
         let existingHDRReference = !comparisonChanged && previousHDRSettings?.hdr?.neutralGeometrySettings == settings.hdr?.neutralGeometrySettings &&
             previousHDRSettings?.proRAWDecodeVersion == settings.proRAWDecodeVersion ? hdrReference : nil
         let hdrBaselineCS = baselineCaptureSharpening(for: settings.processing), sdrBaselineCS = baselineCaptureSharpening(for: referenceSettings.processing)
-        let sdrBaselineWavelet = (usesRaw && !sourceIsX3f && !referenceSettings.isHDREditing) ? openBaselineWaveletDenoise : WaveletDenoiseSettings()
+        let sdrBaselineWavelet = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: referenceSettings.processing.version, isRaw: usesRaw, isX3f: sourceIsX3f, isHDREditing: referenceSettings.isHDREditing)
         let diagnosticContext = ["sourceKind": usesRaw ? "raw" : "raster",
                                  "mode": settings.isHDREditing ? "hdr" : "sdr",
                                  "longEdge": String(maxDimension), "quality": String(describing: quality)]

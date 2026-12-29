@@ -627,7 +627,7 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
     QString saveErr;
     if (!owner_->editStore_.savePhotoEditWithProvenance(
             owner_->currentPath_, nextState, owner_->isRasterPhoto_,
-            prov, &saveErr, &stamp, owner_->openBaselineCaptureSharpening_, owner_->openBaselineWaveletDenoise_)) {
+            prov, &saveErr, &stamp, owner_->openBaselineCaptureSharpening_)) {
         throw AgentRpcException(AgentRpcErrorCode::InternalError, saveErr.isEmpty() ? QStringLiteral("Provenance save failed") : saveErr);
     }
 

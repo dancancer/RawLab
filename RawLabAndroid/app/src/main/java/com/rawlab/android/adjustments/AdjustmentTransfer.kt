@@ -17,7 +17,7 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val analogAvailable: Boolean = true,
     val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
     val supportsCaptureSharpening: Boolean = isRaw && !sourceIsProRAW,
-    val defaultWaveletDenoise: DenoiseSettings = DenoiseSettings()) {
+    val isX3f: Boolean = false) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
 
@@ -141,24 +141,35 @@ object AdjustmentTransfer {
         } else {
             req.put("recipe", JSONObject.NULL)
         }
+        val baselineWavelet = DenoiseSettings.baseline(
+            settings.processing.version,
+            if (context.isRaw) com.rawlab.android.format.PhotoInputKind.RAW else com.rawlab.android.format.PhotoInputKind.RASTER,
+            context.isX3f,
+            settings.isHDREditing,
+        )
+        val stripBaselineWavelet = scopeName == "modified" && baselineWavelet != DenoiseSettings() && settings.denoise == baselineWavelet
+        val injectOffWavelet = scopeName == "modified" && baselineWavelet != DenoiseSettings() && settings.denoise == DenoiseSettings()
         val basePayload = try {
             AdjustmentPayload.decode(DomainTransferNative.captureTransferJson(req.toString()))
         } catch (error: AdjustmentTransferException) {
-            if (error.reason == AdjustmentFailure.EMPTY_SCOPE && capturedCs != null) {
+            if (error.reason == AdjustmentFailure.EMPTY_SCOPE && (capturedCs != null || injectOffWavelet)) {
+                val injected = if (injectOffWavelet) {
+                    mapOf(AdjustmentField.WAVELET_DENOISE to original.getValue(AdjustmentField.WAVELET_DENOISE))
+                } else emptyMap()
                 return AdjustmentPayload(
                     source = AdjustmentSource(context.identifier, context.isRaw, settings.processing.version, recipeCtx),
-                    values = emptyMap(),
+                    values = injected,
                     captureSharpening = capturedCs,
                 )
             }
             throw error
         }
-        val adjustedValues = if (scopeName == "modified" &&
-            settings.denoise == context.defaultWaveletDenoise &&
-            context.defaultWaveletDenoise != DenoiseSettings()
-        ) {
-            basePayload.values - AdjustmentField.WAVELET_DENOISE
-        } else basePayload.values
+        val adjustedValues = when {
+            stripBaselineWavelet -> basePayload.values - AdjustmentField.WAVELET_DENOISE
+            injectOffWavelet && AdjustmentField.WAVELET_DENOISE !in basePayload.values ->
+                basePayload.values + (AdjustmentField.WAVELET_DENOISE to original.getValue(AdjustmentField.WAVELET_DENOISE))
+            else -> basePayload.values
+        }
         if (adjustedValues.isEmpty() && basePayload.localMasks == null && basePayload.spotHeal == null && capturedCs == null) {
             throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         }

@@ -233,7 +233,6 @@ final class EditorModel {
     @ObservationIgnored var captureSharpeningDefaultsObserver: NSObjectProtocol?
     @ObservationIgnored var lastObservedCaptureSharpeningDefault: CaptureSharpeningSettings = .v4LegacyDefault
     @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
-    @ObservationIgnored var openBaselineWaveletDenoise = WaveletDenoiseSettings()
     @ObservationIgnored let captureSharpeningMaskEpochLock = NSLock()
     @ObservationIgnored var captureSharpeningMaskRequestEpoch: UInt64 = 0
 
@@ -275,7 +274,6 @@ final class EditorModel {
         let includeClipping: Bool
         let tileRenderID: UUID
         var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
-        var baselineWaveletDenoise = WaveletDenoiseSettings()
         var sourceIsProRAW: Bool = false
 
         /// 与 `shown` 相比只动了不起作用的蒙版，画质也不更高，画面可以直接沿用。
@@ -290,9 +288,10 @@ final class EditorModel {
             if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing.supportsRawFrontEndV4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
-            if !source.raster, !RenderEngine.isX3fInput(file), !neutral.isHDREditing {
-                neutral.waveletNoiseReduction = baselineWaveletDenoise
-            }
+            neutral.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+                forProcessingVersion: neutral.processing.version,
+                isRaw: !source.raster, isX3f: RenderEngine.isX3fInput(file), isHDREditing: neutral.isHDREditing,
+                waveletAvailable: RenderEngine.waveletDenoiseAvailable)
             return neutral
         }
 
@@ -301,9 +300,10 @@ final class EditorModel {
             if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing.supportsRawFrontEndV4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
-            if !source.raster, !RenderEngine.isX3fInput(file), !neutral.isHDREditing {
-                neutral.waveletNoiseReduction = baselineWaveletDenoise
-            }
+            neutral.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+                forProcessingVersion: neutral.processing.version,
+                isRaw: !source.raster, isX3f: RenderEngine.isX3fInput(file), isHDREditing: neutral.isHDREditing,
+                waveletAvailable: RenderEngine.waveletDenoiseAvailable)
             return neutral
         }
     }

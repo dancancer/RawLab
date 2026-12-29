@@ -471,7 +471,6 @@ internal sealed partial class EditorDocumentController : IDisposable
         processingMigrationReceipt = activeStore.ReadProcessingMigration(input);
         editGesture = null;
         openBaselineCaptureSharpening = ResolveOpenBaselineCaptureSharpening(input, saved, nextSettings, captureSharpeningDefaults.ToNewRawSettings());
-        openBaselineWaveletDenoise = ResolveOpenBaselineWaveletDenoise(input, saved, nextSettings);
         settings = nextSettings;
         lut = saved == null ? null : ResolveLook(saved, lookLibrary);
         return (nextRecord, saved != null);

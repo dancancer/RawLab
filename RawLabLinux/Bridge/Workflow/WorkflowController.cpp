@@ -314,7 +314,7 @@ int WorkflowController::applyTransferPayloadToPaths(
             if (!isRaster && !isX3f) {
                 curState.params.captureSharpening = owner_->captureSharpeningDefaults_.toNewRawSettings();
                 curState.params.rawDetail = curState.params.captureSharpening.enabled;
-                curState.params.waveletDenoise = WaveletDenoiseState::initialForNewPhoto(false, false, false);
+                curState.params.waveletDenoise = WaveletDenoiseState::baseline(curState.params.processingVersion, false, false, false);
             }
         }
         std::optional<std::pair<double, double>> targetWb;
@@ -341,10 +341,7 @@ int WorkflowController::applyTransferPayloadToPaths(
             const CaptureSharpeningSettings baseline = (!isRaster && !isX3f)
                 ? owner_->captureSharpeningDefaults_.toNewRawSettings()
                 : CaptureSharpeningSettings::v4LegacyDefault();
-            const WaveletDenoiseState baselineWavelet = WaveletDenoiseState::resolveOpenBaseline(
-                isRaster, isX3f, false, existed ? &curState.params.waveletDenoise : nullptr
-            );
-            if (!owner_->editStore_.savePhotoEdit(path, nextState, isRaster, &err, &writeStamp, baseline, baselineWavelet)) {
+            if (!owner_->editStore_.savePhotoEdit(path, nextState, isRaster, &err, &writeStamp, baseline)) {
                 ++skipped;
                 lastErr = err;
                 continue;

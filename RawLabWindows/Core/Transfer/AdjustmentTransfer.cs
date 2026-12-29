@@ -175,8 +175,7 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=3,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
-    string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null,
-    DenoiseSettings? DefaultWaveletDenoise = null)
+    string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null)
 {
     internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
@@ -246,6 +245,14 @@ public static class AdjustmentTransfer
                 capturedCaptureSharpening = srcCs;
         }
         var values=AdjustmentTransferValues.Values(edit,context);
+        var baselineWavelet = DenoiseSettings.Baseline(
+            edit.Settings.Processing.Version,
+            context.IsRaw,
+            PhotoInput.IsX3f(edit.Identity.Path),
+            edit.Settings.HDR is { Mode: HDRMode.Hdr });
+        var currentWavelet = edit.Settings.Denoise ?? DenoiseSettings.LegacyDefault;
+        var stripBaselineWavelet = scope.Kind == "modified" && baselineWavelet != DenoiseSettings.LegacyDefault && currentWavelet == baselineWavelet;
+        var injectOffWavelet = scope.Kind == "modified" && baselineWavelet != DenoiseSettings.LegacyDefault && currentWavelet == DenoiseSettings.LegacyDefault;
         if (Native.IsNativeLibraryAvailable() && (scope.Kind != "custom" || (scope.Fields?.Count ?? 0) > 0 || scope.IncludeMasks || scope.IncludeHeal))
         {
             if (scope.Kind is not ("all" or "modified" or "custom"))
@@ -275,28 +282,33 @@ public static class AdjustmentTransfer
             {
                 var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
                 var mapped = NativeDomainHelpers.MapTransferException(reason, message);
-                if (mapped.Failure == AdjustmentFailure.EmptyScope && capturedCaptureSharpening != null)
+                if (mapped.Failure == AdjustmentFailure.EmptyScope && (capturedCaptureSharpening != null || injectOffWavelet))
                 {
+                    var injected = injectOffWavelet
+                        ? new Dictionary<AdjustmentField, JsonElement> { [F.WaveletDenoise] = values[F.WaveletDenoise] }
+                        : new Dictionary<AdjustmentField, JsonElement>();
                     return new AdjustmentPayload(
                         new AdjustmentSource(context.Identifier, context.IsRaw, edit.Settings.Processing.Version, recipe),
-                        new Dictionary<AdjustmentField, JsonElement>(),
+                        injected,
                         captureSharpening: capturedCaptureSharpening);
                 }
                 throw mapped;
             }
             _ = Native.ConsumeBlobUtf8(ref errBlob);
             var parsed = AdjustmentPayload.Parse(payloadJson).WithCaptureSharpening(capturedCaptureSharpening);
-            if (scope.Kind == "modified" && context.DefaultWaveletDenoise is { } defaultWavelet &&
-                (edit.Settings.Denoise ?? DenoiseSettings.LegacyDefault) == defaultWavelet &&
-                parsed.Values.ContainsKey(F.WaveletDenoise))
+            if (stripBaselineWavelet && parsed.Values.ContainsKey(F.WaveletDenoise))
             {
                 if (parsed.Values.Count == 1 && parsed.LocalMasks == null && parsed.SpotHeal == null && parsed.CaptureSharpening == null)
                     throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope, "No modified fields");
                 parsed = parsed.WithoutField(F.WaveletDenoise);
             }
+            else if (injectOffWavelet && !parsed.Values.ContainsKey(F.WaveletDenoise))
+            {
+                parsed = parsed.WithField(F.WaveletDenoise, values[F.WaveletDenoise]);
+            }
             return parsed;
         }
-        var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2, Denoise=context.DefaultWaveletDenoise ?? DenoiseSettings.LegacyDefault};
+        var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2, Denoise=baselineWavelet};
         var neutral=AdjustmentTransferValues.Values(new(edit.Identity,defaults.Capture(),null),context);
         var fields=scope.Kind switch {
             "all"=>AdjustmentFields.All.ToHashSet(),

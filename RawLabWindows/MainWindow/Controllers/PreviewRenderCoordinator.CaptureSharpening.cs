@@ -40,12 +40,11 @@ internal sealed partial class PreviewRenderCoordinator
         string file,
         Adjustments settings,
         int edge,
-        CaptureSharpeningSettings? baselineCaptureSharpening = null,
-        DenoiseSettings? baselineWaveletDenoise = null)
+        CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         var isRaster = PhotoInput.IsRaster(file);
         var neutralCs = NeutralReference.ResolveNeutralCaptureSharpening(file, settings, baselineCaptureSharpening);
-        var neutralWavelet = NeutralReference.ResolveNeutralWaveletDenoise(file, settings, baselineWaveletDenoise);
+        var neutralWavelet = NeutralReference.ResolveNeutralWaveletDenoise(file, settings);
         return new(
             source,
             isRaster,

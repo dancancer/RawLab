@@ -58,8 +58,11 @@ QImage copyBufferToImage(const sony2fuji_buffer& buf) {
     ).copy();
 }
 
-bool hasVisualEdit(const DarkroomState& st, bool isRaster) {
-    if (!st.isNeutral()) {
+bool hasVisualEdit(const DarkroomState& st, bool isRaster, bool isX3f) {
+    DarkroomState normalized = st;
+    normalized.params.rasterInput = isRaster;
+    normalized.params.x3fInput = isX3f;
+    if (!normalized.isNeutral()) {
         return true;
     }
     return st.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
@@ -96,13 +99,16 @@ QImage renderThumbnailWithSession(
         return {};
     }
     const bool isRaster = (kind == SONY2FUJI_FILE_KIND_RASTER);
+    const bool isX3f = !isRaster && canonicalPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
     sony2fuji_status commitSt = SONY2FUJI_STATUS_OK;
-    if (savedEdit != nullptr && hasVisualEdit(*savedEdit, isRaster)) {
+    if (savedEdit != nullptr && hasVisualEdit(*savedEdit, isRaster, isX3f)) {
         const std::string json = buildCanonicalEditStateJson(*savedEdit, catalog, isRaster, canonicalPath, nullptr);
         commitSt = sony2fuji_apply_params_json(session, json.c_str());
     } else {
         SdrDevelopParams neutral{};
         neutral.rasterInput = isRaster;
+        neutral.x3fInput = isX3f;
+        neutral.waveletDenoise = WaveletDenoiseState::baseline(neutral.processingVersion, isRaster, isX3f, false);
         if (!isRaster) {
             sony2fuji_x3f_mode x3fMode = SONY2FUJI_X3F_LEGACY;
             if (sony2fuji_x3f_default_mode(canonicalPath.toUtf8().constData(), &x3fMode) == SONY2FUJI_STATUS_OK) {

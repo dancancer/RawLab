@@ -782,63 +782,144 @@ public sealed class ProcessingV4ModelTests
     }
 
     [Fact]
-    public void NewRawDefaultColorNoiseBaselineResetTransferAndLegacyRoundtrip()
+    public void VersionGatedWaveletColorNoiseBaselineResetTransferAndDiskLegacyRoundtrip()
     {
-        var expectedNewRaw = new DenoiseSettings(Enabled: true, Luma: 0, Chroma: 10, Coarse: 0);
+        var legacyOff = DenoiseSettings.LegacyDefault;
+        var expectedV5Raw = new DenoiseSettings(Enabled: true, Luma: 0, Chroma: 10, Coarse: 0);
         // Struct default remains legacy off for backward-compatible decoding.
-        Assert.Equal(new DenoiseSettings(false, 0, 46, 50), DenoiseSettings.LegacyDefault);
-        Assert.Equal(expectedNewRaw, DenoiseSettings.NewRawDefault(waveletAvailable: true));
-        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.NewRawDefault(waveletAvailable: false));
+        Assert.Equal(new DenoiseSettings(false, 0, 46, 50), legacyOff);
+        Assert.Equal(expectedV5Raw, DenoiseSettings.NewRawDefault(waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.NewRawDefault(waveletAvailable: false));
 
-        // Scope: ordinary SDR RAW only (not JPG, X3F, HDR, or unavailable wavelet builds).
-        Assert.Equal(expectedNewRaw, DenoiseSettings.InitialForNewPhoto("photo.arw", isHdrEditing: false, waveletAvailable: true));
-        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.jpg", isHdrEditing: false, waveletAvailable: true));
-        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.x3f", isHdrEditing: false, waveletAvailable: true));
-        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.arw", isHdrEditing: true, waveletAvailable: true));
-        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.arw", isHdrEditing: false, waveletAvailable: false));
+        // Version 1..4 (including current default v4 new RAW) NEVER get default wavelet denoise.
+        foreach (var v in new[] { 1, 2, 3, 4 })
+            Assert.Equal(legacyOff, DenoiseSettings.Baseline(v, "photo.arw", isHdrEditing: false, waveletAvailable: true));
 
+        // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); JPG/TIFF/X3F/HDR/unavailable stay off.
+        Assert.Equal(expectedV5Raw, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.jpg", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.tif", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.x3f", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: true, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: false, waveletAvailable: false));
+
+        // Non-probing input settings stay on current default processing version (v4) with legacyOff.
         var id = new OriginalIdentity("new-raw.arw", 1, 2, 3);
-        var newRawDefaults = PhotoInput.PrepareDefaultSettings(id.Path);
-        Assert.Equal(expectedNewRaw, newRawDefaults.Denoise);
-        Assert.Equal(DenoiseSettings.LegacyDefault, PhotoInput.PrepareDefaultSettings("photo.jpg").Denoise);
+        var v4RawDefaults = PhotoInput.PrepareInputSettings(id.Path, new Adjustments());
+        Assert.Equal(ProcessingIdentity.V4, v4RawDefaults.Processing);
+        Assert.Equal(legacyOff, v4RawDefaults.Denoise);
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(v4RawDefaults.Processing.Version, id.Path, v4RawDefaults.IsHDREditing, waveletAvailable: true));
 
-        // Untouched new RAW is NOT marked edited; turning denoise off IS edited; reset returns to newRawDefault.
-        var untouched = new SavedEdit(id, newRawDefaults.Capture(), null);
+        // Disk-JSON deserialization of v3 and v4 saved records omitting the Denoise key (Must-Fix-1 regression):
+        // must decode Denoise == null -> Restore().Denoise == legacyOff, not marked edited, and reset to legacyOff.
         var denoiseTool = new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Denoise);
         var detailGroup = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Detail);
         var allScope = new EditorResetScope(EditorResetKind.All);
-        Assert.False(EditorAdjustmentRules.IsModified(allScope, untouched, baselineWaveletDenoise: expectedNewRaw));
-        Assert.False(EditorAdjustmentRules.IsModified(detailGroup, untouched, baselineWaveletDenoise: expectedNewRaw));
-        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, untouched, baselineWaveletDenoise: expectedNewRaw));
-        Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, untouched)));
-        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(allScope, untouched, baselineWaveletDenoise: expectedNewRaw).Status);
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-win-09c-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            foreach (var ver in new[] { ProcessingIdentity.V3, ProcessingIdentity.V4 })
+            {
+                var rawPath = Path.Combine(tempDir, $"legacy-v{ver.Version}.arw");
+                File.WriteAllBytes(rawPath, Array.Empty<byte>());
+                var rawId = OriginalIdentity.Read(rawPath);
+                var legacyAdj = PhotoInput.PrepareInputSettings(rawPath, new Adjustments { Processing = ver });
+                var savedNode = JsonNode.Parse(JsonSerializer.Serialize(new SavedEdit(rawId, legacyAdj.Capture(), null)))!.AsObject();
+                savedNode["Settings"]!.AsObject().Remove("Denoise");
+                var jsonPath = Path.Combine(tempDir, $"record-v{ver.Version}.json");
+                File.WriteAllText(jsonPath, savedNode.ToJsonString());
 
-        var turnedOffAdj = newRawDefaults.Clone();
-        turnedOffAdj.Denoise = expectedNewRaw with { Enabled = false };
-        var turnedOff = new SavedEdit(id, turnedOffAdj.Capture(), null);
-        Assert.True(EditorAdjustmentRules.IsModified(denoiseTool, turnedOff, baselineWaveletDenoise: expectedNewRaw));
-        Assert.True(EditorAdjustmentRules.IsModified(allScope, turnedOff, baselineWaveletDenoise: expectedNewRaw));
-        var resetDenoise = EditorAdjustmentRules.PrepareReset(denoiseTool, turnedOff, baselineWaveletDenoise: expectedNewRaw);
+                var restoredFromDisk = JsonSerializer.Deserialize<SavedEdit>(File.ReadAllText(jsonPath))!;
+                Assert.Null(restoredFromDisk.Settings.Denoise);
+                Assert.Equal(legacyOff, restoredFromDisk.Settings.Restore().Denoise);
+                Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, restoredFromDisk));
+                Assert.False(EditorAdjustmentRules.IsModified(allScope, restoredFromDisk));
+                Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(rawId, restoredFromDisk)));
+                Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(denoiseTool, restoredFromDisk).Status);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+
+        // Untouched v5 RAW is NOT marked edited (no edit badge, no record written on open).
+        var v5RawDefaults = v4RawDefaults.Clone();
+        v5RawDefaults.Processing = ProcessingIdentity.V5;
+        v5RawDefaults.Denoise = expectedV5Raw;
+        var untouchedV5 = new SavedEdit(id, v5RawDefaults.Capture(), null);
+        Assert.False(EditorAdjustmentRules.IsModified(allScope, untouchedV5));
+        Assert.False(EditorAdjustmentRules.IsModified(detailGroup, untouchedV5));
+        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, untouchedV5));
+        Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, untouchedV5)));
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(allScope, untouchedV5).Status);
+
+        // Select "detail" preset then turn OFF -> exact struct default (false, 0, 46, 50) on v5:
+        // marked edited, writes all 4 fields, survives exposure->0, resets to (true, 0, 10, 0), and copies OFF in modified transfer.
+        var v5DetailOffAdj = v5RawDefaults.Clone();
+        v5DetailOffAdj.Denoise = DenoiseSettings.Detail with { Enabled = false };
+        Assert.Equal(legacyOff, v5DetailOffAdj.Denoise);
+        var v5DetailOff = new SavedEdit(id, v5DetailOffAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(denoiseTool, v5DetailOff));
+        Assert.True(EditorAdjustmentRules.IsModified(allScope, v5DetailOff));
+        Assert.True(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, v5DetailOff)));
+
+        var expZeroAdj = v5DetailOffAdj.Clone();
+        expZeroAdj.Set(Parameter.Exposure, 0.5);
+        expZeroAdj.Set(Parameter.Exposure, 0.0);
+        var expZeroEdit = new SavedEdit(id, expZeroAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(allScope, expZeroEdit));
+        Assert.True(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, expZeroEdit)));
+
+        // v5 serialization writes all 4 wavelet fields even when OFF; missing key on v5 still decodes OFF.
+        var v5Json = JsonNode.Parse(JsonSerializer.Serialize(v5DetailOff))!.AsObject();
+        var v5DenoiseObj = v5Json["Settings"]!["Denoise"]!.AsObject();
+        Assert.False(v5DenoiseObj["Enabled"]!.GetValue<bool>());
+        Assert.Equal(0.0, v5DenoiseObj["Luma"]!.GetValue<double>());
+        Assert.Equal(46.0, v5DenoiseObj["Chroma"]!.GetValue<double>());
+        Assert.Equal(50.0, v5DenoiseObj["Coarse"]!.GetValue<double>());
+        Assert.Equal(legacyOff, JsonSerializer.Deserialize<SavedEdit>(v5Json.ToJsonString())!.Settings.Restore().Denoise);
+        v5Json["Settings"]!.AsObject().Remove("Denoise");
+        Assert.Equal(legacyOff, JsonSerializer.Deserialize<SavedEdit>(v5Json.ToJsonString())!.Settings.Restore().Denoise);
+
+        // Reset (tool, detail group, all) on v5 restores (true, 0, 10, 0).
+        var resetDenoise = EditorAdjustmentRules.PrepareReset(denoiseTool, v5DetailOff);
         Assert.Equal(EditorResetStatus.Ready, resetDenoise.Status);
-        Assert.Equal(expectedNewRaw, resetDenoise.Candidate!.Settings.Restore().Denoise);
-        var resetAll = EditorAdjustmentRules.PrepareReset(allScope, turnedOff, baselineWaveletDenoise: expectedNewRaw);
+        Assert.Equal(expectedV5Raw, resetDenoise.Candidate!.Settings.Restore().Denoise);
+        var resetGroup = EditorAdjustmentRules.PrepareReset(detailGroup, v5DetailOff);
+        Assert.Equal(EditorResetStatus.Ready, resetGroup.Status);
+        Assert.Equal(expectedV5Raw, resetGroup.Candidate!.Settings.Restore().Denoise);
+        var resetAll = EditorAdjustmentRules.PrepareReset(allScope, v5DetailOff);
         Assert.Equal(EditorResetStatus.Ready, resetAll.Status);
-        Assert.Equal(expectedNewRaw, resetAll.Candidate!.Settings.Restore().Denoise);
+        Assert.Equal(expectedV5Raw, resetAll.Candidate!.Settings.Restore().Denoise);
+        Assert.False(EditorAdjustmentRules.IsModified(allScope, resetAll.Candidate!));
 
-        // Legacy saved record without denoise stays off, resolves legacy baseline, and stays untouched.
-        var legacySaved = new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V4 }.Capture(), null);
-        Assert.Equal(DenoiseSettings.LegacyDefault, legacySaved.Settings.Restore().Denoise);
-        Assert.Equal(DenoiseSettings.LegacyDefault, EditorDocumentController.ResolveOpenBaselineWaveletDenoise(id.Path, legacySaved, legacySaved.Settings.Restore(), waveletAvailable: true));
-        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, legacySaved, baselineWaveletDenoise: DenoiseSettings.LegacyDefault));
-        Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, legacySaved)));
+        // v4 -> v5 upgrade keeps existing OFF value; subsequent reset goes to v5 baseline; switching back to v4 uses legacyOff.
+        var upgradedAdj = v4RawDefaults.Clone();
+        upgradedAdj.Processing = ProcessingIdentity.V5;
+        Assert.Equal(legacyOff, upgradedAdj.Denoise);
+        var upgradedEdit = new SavedEdit(id, upgradedAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(denoiseTool, upgradedEdit));
+        var afterUpgradeReset = EditorAdjustmentRules.PrepareReset(denoiseTool, upgradedEdit);
+        Assert.Equal(EditorResetStatus.Ready, afterUpgradeReset.Status);
+        Assert.Equal(expectedV5Raw, afterUpgradeReset.Candidate!.Settings.Restore().Denoise);
+        var backToV4Adj = upgradedAdj.Clone();
+        backToV4Adj.Processing = ProcessingIdentity.V4;
+        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, new SavedEdit(id, backToV4Adj.Capture(), null)));
 
-        // Transfer: modified capture omits baseline denoise; preset omitting denoise preserves target's default denoise.
-        var ctx = new AdjustmentTransferContext("new-raw", IsRaw: true, DefaultWaveletDenoise: expectedNewRaw);
-        var expOnlyAdj = newRawDefaults.Clone();
+        // Transfer: modified capture from v5 exposure-only RAW omits baseline wavelet; modified capture from v5 OFF RAW includes OFF.
+        var ctx = new AdjustmentTransferContext("new-raw", IsRaw: true);
+        var expOnlyAdj = v5RawDefaults.Clone();
         expOnlyAdj.Set(Parameter.Exposure, 0.5);
-        var captured = AdjustmentTransfer.Capture(AdjustmentScope.Modified, new SavedEdit(id, expOnlyAdj.Capture(), null), ctx);
-        Assert.False(captured.Values.ContainsKey(AdjustmentField.WaveletDenoise));
-        var afterPreset = AdjustmentTransfer.Prepare(captured, untouched, ctx);
-        Assert.Equal(expectedNewRaw, afterPreset.Settings.Restore().Denoise);
+        var expPayload = AdjustmentTransfer.Capture(AdjustmentScope.Modified, new SavedEdit(id, expOnlyAdj.Capture(), null), ctx);
+        Assert.False(expPayload.Values.ContainsKey(AdjustmentField.WaveletDenoise));
+        var pastedExp = AdjustmentTransfer.Prepare(expPayload, untouchedV5, ctx);
+        Assert.Equal(expectedV5Raw, pastedExp.Settings.Restore().Denoise);
+
+        var offPayload = AdjustmentTransfer.Capture(AdjustmentScope.Modified, v5DetailOff, ctx);
+        Assert.True(offPayload.Values.ContainsKey(AdjustmentField.WaveletDenoise));
+        var pastedOff = AdjustmentTransfer.Prepare(offPayload, untouchedV5, ctx);
+        Assert.Equal(legacyOff, pastedOff.Settings.Restore().Denoise);
     }
 }

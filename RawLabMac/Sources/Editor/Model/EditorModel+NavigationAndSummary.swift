@@ -13,8 +13,7 @@ extension EditorModel {
             analogAvailable: adjustmentAnalogAvailable,
             defaultCaptureSharpening: openBaselineCaptureSharpening,
             isX3f: RenderEngine.isX3fInput(file),
-            isCameraRawHDR: sourceIsBayerHDR,
-            defaultWaveletDenoise: openBaselineWaveletDenoise)
+            isCameraRawHDR: sourceIsBayerHDR)
     }
 
     func isAdjustmentModified(_ scope: EditorResetScope) -> Bool {
@@ -54,17 +53,13 @@ extension EditorModel {
                 candidate: state.settings,
                 configuredDefault: configuredCaptureSharpeningDefault
             )
-        let baselineWavelet = isCurrentFile
-            ? openBaselineWaveletDenoise
-            : Self.resolveOpenBaselineWaveletDenoise(url: recordURL, restored: state, candidate: state.settings)
         let cameraRawHDR = isCurrentFile ? sourceIsBayerHDR : (raw && !x3f && state.settings.proRAWDecodeVersion == nil)
         let context = MacEditorAdjustmentContext(isRaw: raw,
             defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
             analogAvailable: adjustmentAnalogAvailable,
             defaultCaptureSharpening: baselineCS,
             isX3f: x3f,
-            isCameraRawHDR: cameraRawHDR,
-            defaultWaveletDenoise: baselineWavelet)
+            isCameraRawHDR: cameraRawHDR)
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: state, context: context)
     }
 

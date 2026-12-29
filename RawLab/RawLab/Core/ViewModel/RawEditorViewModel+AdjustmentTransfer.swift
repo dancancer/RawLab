@@ -60,8 +60,7 @@ extension RawEditorViewModel {
             cameraTemperature: whiteBalance?.isCalibrated == true ? whiteBalance?.temperature : nil,
             cameraTint: whiteBalance?.isCalibrated == true ? whiteBalance?.tint : nil,
             analogAvailable: adjustmentAnalogAvailable,
-            defaultCaptureSharpening: defaultCaptureSharpening,
-            defaultWaveletDenoise: identifier == sourceIdentity?.key ? defaultWaveletDenoise : WaveletDenoiseSettings.initialForNewPhoto(isRaw: isRaw, isX3f: false, isHDREditing: false))
+            defaultCaptureSharpening: defaultCaptureSharpening)
     }
 
     func missingLookTransferIdentifier(for settings: RawSettings) -> String {
@@ -153,12 +152,6 @@ extension RawEditorViewModel {
                             hasSavedEdit: storedTargetState != nil,
                             settings: defaults,
                             defaults: openCaptureSharpeningDefaults
-                        )
-                        context.defaultWaveletDenoise = Self.openedWaveletDenoiseDefault(
-                            isRaw: photo.isRaw,
-                            isX3f: isX3fTarget,
-                            hasSavedEdit: storedTargetState != nil,
-                            settings: defaults
                         )
                         if photo.isRaw {
                             let saved = defaults

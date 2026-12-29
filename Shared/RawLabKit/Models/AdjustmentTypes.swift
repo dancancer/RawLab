@@ -210,8 +210,6 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
         self.enabled = enabled; self.luma = luma; self.chroma = chroma; self.coarse = coarse
         self.preset = preset ?? Self.computedPreset(luma: luma, chroma: chroma, coarse: coarse)
     }
-    /// 新建普通 SDR RAW 照片的默认轻微彩色降噪（数值唯一来源：`Shared/specs/adjustment-fields-v1.json`）。
-    /// 不改动 `WaveletDenoiseSettings()` 结构体默认值，以免改变历史已保存记录的缺省语义。
     public static func newRawDefault(waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable) -> WaveletDenoiseSettings {
         guard waveletAvailable else { return WaveletDenoiseSettings() }
         let spec = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
@@ -222,24 +220,17 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
             coarse: spec.newRawDefaultCoarse
         )
     }
-    public static func initialForNewPhoto(
+    /// 按处理版本与照片类型确定小波降噪基线（不看已保存数值、不猜旧记录）：
+    /// 仅处理版本 >= 规格起始版本（5）的普通 SDR RAW（非 X3F、非 HDR 编辑、核心支持小波降噪）为轻微彩色降噪；其余一律为关闭态默认值。
+    public static func baseline(
+        forProcessingVersion version: Int,
         isRaw: Bool,
         isX3f: Bool,
         isHDREditing: Bool,
         waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable
     ) -> WaveletDenoiseSettings {
-        guard isRaw, !isX3f, !isHDREditing else { return WaveletDenoiseSettings() }
-        return newRawDefault(waveletAvailable: waveletAvailable)
-    }
-    public static func resolveOpenBaseline(
-        isRaw: Bool,
-        isX3f: Bool,
-        isHDREditing: Bool,
-        restored: WaveletDenoiseSettings?,
-        waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable
-    ) -> WaveletDenoiseSettings {
-        guard isRaw, !isX3f, !isHDREditing, waveletAvailable else { return WaveletDenoiseSettings() }
-        if let restored, restored == WaveletDenoiseSettings() {
+        guard isRaw, !isX3f, !isHDREditing,
+              version >= AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion else {
             return WaveletDenoiseSettings()
         }
         return newRawDefault(waveletAvailable: waveletAvailable)

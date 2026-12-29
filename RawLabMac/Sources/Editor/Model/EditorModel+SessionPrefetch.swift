@@ -4,8 +4,8 @@ import Foundation
 
 struct MacWarmPhotoSession {
     struct CachedFrame {
-        let normalizedSettings: Adjustments; let baselineCaptureSharpening: CaptureSharpeningSettings
-        let baselineWaveletDenoise: WaveletDenoiseSettings
+        let normalizedSettings: Adjustments
+        let baselineCaptureSharpening: CaptureSharpeningSettings
         let lut: URL?
         let lutIdentity: OriginalFileIdentity?
         let inputProfileIdentity: OriginalFileIdentity?
@@ -27,7 +27,7 @@ struct MacWarmPhotoSession {
                   !work.settings.activeAIDenoise,
                   edge == work.edge,
                   (!work.includeClipping || (includeClipping && result.clipping != nil)),
-                  baselineCaptureSharpening == work.baselineCaptureSharpening && baselineWaveletDenoise == work.baselineWaveletDenoise,
+                  baselineCaptureSharpening == work.baselineCaptureSharpening,
                   lut == work.lut else {
                 return false
             }
@@ -389,7 +389,7 @@ extension EditorModel {
         )
         activeManagedLastFrame = MacWarmPhotoSession.CachedFrame(
             normalizedSettings: MacWarmPhotoSession.normalizedSettings(work.settings, isRaster: work.source.raster),
-            baselineCaptureSharpening: work.baselineCaptureSharpening, baselineWaveletDenoise: work.baselineWaveletDenoise,
+            baselineCaptureSharpening: work.baselineCaptureSharpening,
             lut: work.lut,
             lutIdentity: lutIdentity,
             inputProfileIdentity: inputProfileIdentity,
@@ -624,8 +624,6 @@ extension EditorModel {
             configuredDefault: openConfiguredDefault
         )
 
-        let openBaselineWavelet = Self.resolveOpenBaselineWaveletDenoise(url: candidateURL, restored: savedState, candidate: candidateSettings)
-
         var prefetchEngine: RenderEngine?
         do {
             let engine = try RenderEngine(gpuMode: gpuMode)
@@ -648,7 +646,7 @@ extension EditorModel {
                 candidateURL: candidateURL,
                 candidateSource: candidateSource,
                 candidateSettings: candidateSettings,
-                baselineCaptureSharpening: openBaselineCS, baselineWaveletDenoise: openBaselineWavelet,
+                baselineCaptureSharpening: openBaselineCS,
                 raster: raster,
                 isX3f: isX3f,
                 gpuMode: gpuMode,
@@ -673,7 +671,7 @@ extension EditorModel {
             )
             let frame = MacWarmPhotoSession.CachedFrame(
                 normalizedSettings: MacWarmPhotoSession.normalizedSettings(candidateSettings, isRaster: raster),
-                baselineCaptureSharpening: openBaselineCS, baselineWaveletDenoise: openBaselineWavelet,
+                baselineCaptureSharpening: openBaselineCS,
                 lut: resolvedLook.url,
                 lutIdentity: resolvedLook.identity,
                 inputProfileIdentity: inputProfileIdentity,
@@ -724,7 +722,7 @@ extension EditorModel {
         candidateURL: URL,
         candidateSource: MacReferenceSource,
         candidateSettings: Adjustments,
-        baselineCaptureSharpening: CaptureSharpeningSettings, baselineWaveletDenoise: WaveletDenoiseSettings,
+        baselineCaptureSharpening: CaptureSharpeningSettings,
         raster: Bool,
         isX3f: Bool,
         gpuMode: sony2fuji_gpu_mode,
@@ -741,9 +739,12 @@ extension EditorModel {
             baselineNeutralSettings.captureSharpening = baselineCaptureSharpening
             baselineNeutralGeometrySettings.captureSharpening = baselineCaptureSharpening
         }
-        if !raster, !isX3f, !baselineNeutralSettings.isHDREditing {
-            baselineNeutralSettings.waveletNoiseReduction = baselineWaveletDenoise; baselineNeutralGeometrySettings.waveletNoiseReduction = baselineWaveletDenoise
-        }
+        let baselineWavelet = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: baselineNeutralSettings.processing.version,
+            isRaw: !raster, isX3f: isX3f, isHDREditing: baselineNeutralSettings.isHDREditing,
+            waveletAvailable: RenderEngine.waveletDenoiseAvailable)
+        baselineNeutralSettings.waveletNoiseReduction = baselineWavelet
+        baselineNeutralGeometrySettings.waveletNoiseReduction = baselineWavelet
         let originalKey = MacNeutralReferenceKey(source: candidateSource, settings: baselineNeutralSettings, edge: nil)
         let key = MacNeutralReferenceKey(source: candidateSource, settings: baselineNeutralGeometrySettings, edge: nil)
         let requiresOriginal = key.usesOriginal || !candidateSettings.lensSettings.isEnabled

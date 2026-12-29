@@ -197,7 +197,7 @@ internal static class PhotoInput
         var prepared = ApplyDefaultCaptureSharpening(path, PrepareInputSettings(path, new Adjustments()), captureSharpeningDefaults);
         if (IsX3f(path)) prepared.X3fMode = X3fDefaultMode(path);
         prepared = PrepareHDRInputSettings(path, prepared);
-        prepared.Denoise = DenoiseSettings.InitialForNewPhoto(path, prepared.IsHDREditing);
+        prepared.Denoise = DenoiseSettings.Baseline(prepared.Processing.Version, path, prepared.IsHDREditing);
         return prepared;
     }
 

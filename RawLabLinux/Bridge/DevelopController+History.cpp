@@ -572,9 +572,7 @@ void DevelopController::resetAdjustments() {
         reset.captureSharpening = openBaselineCaptureSharpening_;
         reset.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
-    if (!isRasterPhoto_ && !isX3fPhoto_) {
-        reset.waveletDenoise = openBaselineWaveletDenoise_;
-    }
+    reset.waveletDenoise = WaveletDenoiseState::baseline(reset.processingVersion, isRasterPhoto_, isX3fPhoto_, false);
     const bool alreadyReset = (reset == state_.params) &&
                               state_.lookKind == QStringLiteral("neutral") &&
                               state_.lookId.isEmpty() &&

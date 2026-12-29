@@ -272,8 +272,8 @@ void DevelopController::evaluateExternalEditsChange() {
         if (!isRasterPhoto_ && !isX3fPhoto_) {
             diskState.params.captureSharpening = openBaselineCaptureSharpening_;
             diskState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
-            diskState.params.waveletDenoise = openBaselineWaveletDenoise_;
         }
+        diskState.params.waveletDenoise = WaveletDenoiseState::baseline(diskState.params.processingVersion, isRasterPhoto_, isX3fPhoto_, false);
         if (!isRasterPhoto_ && hasAsShotWb_) {
             diskState.params.wbTempKelvin = asShotTempKelvin_;
             diskState.params.wbTint = asShotTint_;

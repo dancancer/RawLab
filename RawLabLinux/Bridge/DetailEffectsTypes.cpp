@@ -422,29 +422,15 @@ WaveletDenoiseState WaveletDenoiseState::newRawDefault(std::optional<bool> avail
     return out.normalized();
 }
 
-WaveletDenoiseState WaveletDenoiseState::initialForNewPhoto(
+WaveletDenoiseState WaveletDenoiseState::baseline(
+    uint32_t processingVersion,
     bool isRaster,
     bool isX3f,
     bool isHdr,
     std::optional<bool> available
 ) noexcept {
-    if (isRaster || isX3f || isHdr) {
-        return legacyDefault();
-    }
-    return newRawDefault(available);
-}
-
-WaveletDenoiseState WaveletDenoiseState::resolveOpenBaseline(
-    bool isRaster,
-    bool isX3f,
-    bool isHdr,
-    const WaveletDenoiseState* restored,
-    std::optional<bool> available
-) noexcept {
-    if (isRaster || isX3f || isHdr) {
-        return legacyDefault();
-    }
-    if (restored != nullptr && restored->isDefault()) {
+    if (processingVersion < static_cast<uint32_t>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultMinProcessingVersion) ||
+        isRaster || isX3f || isHdr) {
         return legacyDefault();
     }
     return newRawDefault(available);

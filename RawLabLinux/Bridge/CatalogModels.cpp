@@ -388,11 +388,8 @@ bool DarkroomState::requiresJsonCommit() const {
            filmEmulsion.enabled;
 }
 
-bool DarkroomState::isNeutral(
-    const CaptureSharpeningSettings& baselineCs,
-    const WaveletDenoiseState& baselineWavelet
-) const {
-    return params.hasNeutralAdjustments(baselineCs, baselineWavelet) &&
+bool DarkroomState::isNeutral(const CaptureSharpeningSettings& baselineCs) const {
+    return params.hasNeutralAdjustments(baselineCs) &&
            lookKind == QStringLiteral("neutral") &&
            lookId.isEmpty() &&
            opticalDiffusion.isDefault() &&

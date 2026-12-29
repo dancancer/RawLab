@@ -226,7 +226,6 @@ extension RawEditorViewModel {
                     if let x3fModeOverride { restoredSettings.x3fMode = x3fModeOverride }
                     let openedCSDefault = Self.openedCaptureSharpeningDefault(isRaw: source.isRaw, isX3f: isX3f, hasSavedEdit: state != nil, settings: restoredSettings, defaults: openCSDefaults)
                     let openBaselineCS = Self.resolvedOpenBaselineCaptureSharpening(isRaw: source.isRaw, isX3f: isX3f, savedState: state, openedDefault: openedCSDefault, settings: restoredSettings)
-                    let openBaselineWavelet = Self.openedWaveletDenoiseDefault(isRaw: source.isRaw, isX3f: isX3f, hasSavedEdit: state != nil, settings: restoredSettings)
                     attemptedX3fMode = restoredSettings.x3fMode
                     context["restoredEdits"] = String(state != nil)
                     context["mode"] = restoredSettings.isHDREditing ? "hdr" : "sdr"
@@ -290,7 +289,7 @@ extension RawEditorViewModel {
                                 self.histogram=nil; self.baseHistogram=nil
                                 self.basePreviewGeometry=hdr.geometry; self.basePreviewProcessing=restoredSettings.processing
                                 self.rawWhiteBalance=nil
-                                self.rawSourceSupportsDetail = cameraHDR && (hdrInfo?.isCameraRAW == true && hdrInfo?.supportsRawDetail == true); self.captureSharpeningReport = hdrCaptureSharpeningReport; self.settingsState.openedCaptureSharpeningDefault = openedCSDefault; self.openBaselineCaptureSharpening = openBaselineCS; self.settingsState.openedWaveletDenoiseDefault = openBaselineWavelet; self.openBaselineWaveletDenoise = openBaselineWavelet
+                                self.rawSourceSupportsDetail = cameraHDR && (hdrInfo?.isCameraRAW == true && hdrInfo?.supportsRawDetail == true); self.captureSharpeningReport = hdrCaptureSharpeningReport; self.settingsState.openedCaptureSharpeningDefault = openedCSDefault; self.openBaselineCaptureSharpening = openBaselineCS
                                 self.lensInfo=nil
                                 self.nativeImageSize=CGSize(width:edited.outputNativeWidth,height:edited.outputNativeHeight)
                                 self.hasImage=true; self.isBusy=false; self.sourceRevision=UUID()
@@ -308,11 +307,13 @@ extension RawEditorViewModel {
                                 try self.importProgressiveSDRRaw(
                                     localURL: localURL, sourceFile: sourceFile, source: source, resolvedIdentity: resolvedIdentity,
                                     record: record, restoredSettings: restoredSettings, hadSavedState: state != nil,
-                                    openedCSDefault: openedCSDefault, openBaselineCS: openBaselineCS, openBaselineWavelet: openBaselineWavelet,
+                                    openedCSDefault: openedCSDefault, openBaselineCS: openBaselineCS,
                                     repairedOnOpen: repairedOnOpen, missingLook: missingLook, rasterHDR: rasterHDR, cameraHDR: cameraHDR,
                                     hdrInfo: hdrInfo, importRevision: importRevision, cancellation: cancellation, importContext: importContext,
                                     x3fModeOverride: x3fModeOverride, onImported: onImported, onSettingsRestored: onSettingsRestored)
                             } else {
+                                let openBaselineWavelet = WaveletDenoiseSettings.baseline(
+                                    forProcessingVersion: restoredSettings.processing.version, isRaw: source.isRaw, isX3f: isX3f, isHDREditing: restoredSettings.isHDREditing)
                                 let comparisonNeutral = Self.neutralComparisonSettings(for: restoredSettings, baseline: openBaselineCS, baselineWavelet: openBaselineWavelet)
                                 let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: openBaselineCS.enabled, captureSharpening: openBaselineCS, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, exposureMode: comparisonNeutral.exposureMode, lens: restoredSettings.lensSettings, waveletDenoise: openBaselineWavelet, cancelled: { cancellation.isCancelled })
                                 if cancellation.isCancelled { throw CancellationError() }
@@ -357,8 +358,6 @@ extension RawEditorViewModel {
                                     self.captureSharpeningReport = previewResult.captureSharpeningReport ?? rawBase.captureSharpeningReport
                                     self.settingsState.openedCaptureSharpeningDefault = openedCSDefault
                                     self.openBaselineCaptureSharpening = openBaselineCS
-                                    self.settingsState.openedWaveletDenoiseDefault = openBaselineWavelet
-                                    self.openBaselineWaveletDenoise = openBaselineWavelet
                                     self.lensInfo = previewResult.lensInfo
                                     self.previewImage = adjustedImage; self.nativeImageSize = previewResult.buffer.nativeSize; self.histogram = adjustedHistogram
                                     self.hasImage = rawBase.basePreviewImage != nil || adjustedImage != nil
@@ -425,7 +424,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = nil
-                                self.rawSourceSupportsDetail = false; self.captureSharpeningReport = nil; self.settingsState.openedCaptureSharpeningDefault = .v4LegacyDefault; self.openBaselineCaptureSharpening = .v4LegacyDefault; self.settingsState.openedWaveletDenoiseDefault = WaveletDenoiseSettings(); self.openBaselineWaveletDenoise = WaveletDenoiseSettings()
+                                self.rawSourceSupportsDetail = false; self.captureSharpeningReport = nil; self.settingsState.openedCaptureSharpeningDefault = .v4LegacyDefault; self.openBaselineCaptureSharpening = .v4LegacyDefault
                                 self.lensInfo = adjustedBuffer.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = adjustedBuffer.nativeSize
@@ -546,7 +545,6 @@ extension RawEditorViewModel {
         hadSavedState: Bool,
         openedCSDefault: CaptureSharpeningSettings,
         openBaselineCS: CaptureSharpeningSettings,
-        openBaselineWavelet: WaveletDenoiseSettings,
         repairedOnOpen: Bool,
         missingLook: Bool,
         rasterHDR: Bool,
@@ -604,8 +602,6 @@ extension RawEditorViewModel {
             self.captureSharpeningReport = nil
             self.settingsState.openedCaptureSharpeningDefault = openedCSDefault
             self.openBaselineCaptureSharpening = openBaselineCS
-            self.settingsState.openedWaveletDenoiseDefault = openBaselineWavelet
-            self.openBaselineWaveletDenoise = openBaselineWavelet
             self.lensInfo = nil
             self.previewImage = stage1Image
             self.nativeImageSize = stage1.buffer.nativeSize

@@ -40,7 +40,8 @@ extension RenderEngine {
             settings.captureSharpening = CaptureSharpeningDefaults.load(from: defaults).initialSettings
         }
         if sourceIsHDR { settings.hdr = HDRSettings() }
-        settings.waveletNoiseReduction = WaveletDenoiseSettings.initialForNewPhoto(
+        settings.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: settings.processing.version,
             isRaw: !raster,
             isX3f: x3f,
             isHDREditing: sourceIsHDR,

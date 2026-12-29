@@ -18,7 +18,7 @@ public enum AdjustmentTransfer {
         }
         var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
         if context.isRaw && !context.sourceIsX3f && defaults.processing.supportsRawFrontEndV4 { defaults.captureSharpening = context.defaultCaptureSharpening }
-        if context.isRaw && !context.sourceIsX3f && !context.sourceIsHDR { defaults.waveletNoiseReduction = context.defaultWaveletDenoise }
+        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(forProcessingVersion: defaults.processing.version, isRaw: context.isRaw, isX3f: context.sourceIsX3f, isHDREditing: context.sourceIsHDR)
         if context.sourceIsHDR { defaults.hdr = HDRSettings() }
         let saved = committed ?? PhotoEditState(settings: defaults, filmID: context.neutralFilmID)
         guard snapshot.settings.hdr == saved.settings.hdr, snapshot.settings.processing == saved.settings.processing,
@@ -50,7 +50,7 @@ public enum AdjustmentTransfer {
             guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw AdjustmentTransferError.invalidPayload("recipe identity") }
         }
         var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
-        if context.isRaw && !context.sourceIsX3f && !context.sourceIsHDR { defaults.waveletNoiseReduction = context.defaultWaveletDenoise }
+        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(forProcessingVersion: snapshot.settings.processing.version, isRaw: context.isRaw, isX3f: context.sourceIsX3f, isHDREditing: snapshot.settings.isHDREditing)
         let original = values(snapshot, context: context), neutral = values(PhotoEditState(settings: defaults, filmID: context.neutralFilmID), context: context)
         let selected: Set<Field>
         switch scope.kind {

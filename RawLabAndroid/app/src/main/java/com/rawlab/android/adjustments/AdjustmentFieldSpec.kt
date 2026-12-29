@@ -136,7 +136,7 @@ object AdjustmentFieldSpec {
             const val lumaMin = 0.0; const val lumaMax = 100.0
             const val chromaMin = 0.0; const val chromaMax = 100.0
             const val coarseMin = 0.0; const val coarseMax = 100.0
-            const val newRawDefaultEnabled = true; const val newRawDefaultLuma = 0.0; const val newRawDefaultChroma = 10.0; const val newRawDefaultCoarse = 0.0
+            const val newRawDefaultMinProcessingVersion = 5; const val newRawDefaultEnabled = true; const val newRawDefaultLuma = 0.0; const val newRawDefaultChroma = 10.0; const val newRawDefaultCoarse = 0.0
         }
         object PointColor {
             const val maxSwatches = 8

@@ -77,88 +77,103 @@ final class WaveletSettingsTests: XCTestCase {
         XCTAssertEqual(legacyOff.chroma, 46)
         XCTAssertEqual(legacyOff.coarse, 50)
         XCTAssertEqual(legacyOff.preset, .detail)
+        let expectedV5Raw = WaveletDenoiseSettings(enabled: true, luma: 0, chroma: 10, coarse: 0)
 
-        // New ordinary SDR RAW gets (true, 0, 10, 0).
-        let rawDefaults = try Adjustments.sourceDefaults(
-            for: URL(fileURLWithPath: "/tmp/sample.arw"),
-            isRaw: true,
-            sourceIsHDR: false,
-            x3fDefaultMode: { _ in .normal }
-        )
-        let expectedNewRaw = WaveletDenoiseSettings(enabled: true, luma: 0, chroma: 10, coarse: 0)
-        XCTAssertEqual(rawDefaults.waveletNoiseReduction, expectedNewRaw)
-        XCTAssertEqual(rawDefaults.waveletNoiseReduction.preset, .custom)
-
-        // Raster (JPG/TIFF), X3F, and HDR do NOT get default wavelet denoise.
-        let jpgDefaults = try Adjustments.sourceDefaults(
-            for: URL(fileURLWithPath: "/tmp/sample.jpg"), isRaw: false, sourceIsHDR: false, x3fDefaultMode: { _ in .normal }
-        )
-        let x3fDefaults = try Adjustments.sourceDefaults(
-            for: URL(fileURLWithPath: "/tmp/sample.x3f"), isRaw: true, sourceIsHDR: false, x3fDefaultMode: { _ in .normal }
-        )
-        let hdrDefaults = try Adjustments.sourceDefaults(
-            for: URL(fileURLWithPath: "/tmp/sample.dng"), isRaw: true, sourceIsHDR: true, x3fDefaultMode: { _ in .normal }
-        )
-        XCTAssertEqual(jpgDefaults.waveletNoiseReduction, legacyOff)
-        XCTAssertEqual(x3fDefaults.waveletNoiseReduction, legacyOff)
-        XCTAssertEqual(hdrDefaults.waveletNoiseReduction, legacyOff)
-
-        // Build without wavelet denoise silently disables default without error.
-        XCTAssertEqual(
-            WaveletDenoiseSettings.initialForNewPhoto(isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: false),
-            legacyOff
-        )
-
-        // Untouched new RAW is NOT marked modified; editing or turning off IS modified; reset returns to new default.
-        let newRawCtx = EditorAdjustmentContext(
-            isRaw: true, defaultExposureMode: rawDefaults.exposureMode, neutralFilmID: "",
-            analogAvailable: true, defaultWaveletDenoise: expectedNewRaw
-        )
-        let untouched = PhotoEditState(settings: rawDefaults, filmID: "")
-        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.denoise), snapshot: untouched, context: newRawCtx))
-        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .all, snapshot: untouched, context: newRawCtx))
-        XCTAssertNil(MacEditPersistence.editedRevision(for: untouched, atPath: "/tmp/sample.arw", analogAvailable: true))
-
-        var turnedOff = untouched
-        turnedOff.settings.setDenoiseEnabled(false)
-        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .tool(.denoise), snapshot: turnedOff, context: newRawCtx))
-        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .all, snapshot: turnedOff, context: newRawCtx))
-        if case .candidate(let resetState) = EditorAdjustmentRules.prepareReset(scope: .tool(.denoise), snapshot: turnedOff, context: newRawCtx) {
-            XCTAssertEqual(resetState.settings.waveletNoiseReduction, expectedNewRaw)
-        } else {
-            XCTFail("Resetting denoise on new RAW must restore default color noise (0, 10, 0)")
+        // Version 1..4 photos (including new v4 RAW) NEVER get default wavelet denoise.
+        for v in [1, 2, 3, 4] {
+            XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: v, isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: true), legacyOff)
         }
-
-        var editedExposure = untouched
-        editedExposure.settings.exposure = 0.75
-        if case .candidate(let resetAll) = EditorAdjustmentRules.prepareReset(scope: .all, snapshot: editedExposure, context: newRawCtx) {
-            XCTAssertEqual(resetAll.settings.exposure, 0)
-            XCTAssertEqual(resetAll.settings.waveletNoiseReduction, expectedNewRaw)
-            XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .all, snapshot: resetAll, context: newRawCtx))
-        } else {
-            XCTFail("Reset all on new RAW must restore default color noise (0, 10, 0)")
-        }
-
-        // Legacy saved record without wavelet field stays off and is not marked denoise-modified.
-        var oldJson: [String: Any] = ["exposure": 0.5]
-        let oldDecoded = try JSONDecoder().decode(Adjustments.self, from: JSONSerialization.data(withJSONObject: oldJson))
-        XCTAssertEqual(oldDecoded.waveletNoiseReduction, legacyOff)
-        let oldBaseline = WaveletDenoiseSettings.resolveOpenBaseline(
-            isRaw: true, isX3f: false, isHDREditing: false, restored: oldDecoded.waveletNoiseReduction
+        let v4RawDefaults = try Adjustments.sourceDefaults(
+            for: URL(fileURLWithPath: "/tmp/sample.arw"), isRaw: true, sourceIsHDR: false, x3fDefaultMode: { _ in .normal }
         )
-        XCTAssertEqual(oldBaseline, legacyOff)
-        oldJson["exposure"] = 0.0
-        let oldZero = try JSONDecoder().decode(Adjustments.self, from: JSONSerialization.data(withJSONObject: oldJson))
-        XCTAssertEqual(oldZero.waveletNoiseReduction, legacyOff)
+        XCTAssertEqual(v4RawDefaults.processing.version, 4)
+        XCTAssertEqual(v4RawDefaults.waveletNoiseReduction, legacyOff)
 
-        // Transfer: copying modified from exposure-only new RAW omits wavelet; preset without wavelet preserves target's default.
-        let transferCtx = MacAdjustmentTransferContext(
-            identifier: "/tmp/sample.arw", isRaw: true, analogAvailable: true, defaultWaveletDenoise: expectedNewRaw
-        )
-        let payload = try AdjustmentTransfer.capture(scope: .modified, snapshot: editedExposure, context: transferCtx)
-        XCTAssertNil(payload[.waveletDenoise])
-        let pasted = try AdjustmentTransfer.prepare(payload: payload, target: untouched, context: transferCtx)
+        // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); JPG/TIFF/X3F/HDR/unavailable get legacyOff.
+        XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: true), expectedV5Raw)
+        XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: false, isX3f: false, isHDREditing: false, waveletAvailable: true), legacyOff)
+        XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: true, isHDREditing: false, waveletAvailable: true), legacyOff)
+        XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: true, waveletAvailable: true), legacyOff)
+        XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: false), legacyOff)
+
+        var v5RawDefaults = v4RawDefaults
+        v5RawDefaults.processing = .v5
+        v5RawDefaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: false)
+        XCTAssertEqual(v5RawDefaults.waveletNoiseReduction, expectedV5Raw)
+
+        // Untouched v5 RAW is NOT modified (does not write record).
+        let rawCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: v5RawDefaults.exposureMode, neutralFilmID: "", analogAvailable: true)
+        let untouchedV5 = PhotoEditState(settings: v5RawDefaults, filmID: "")
+        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.denoise), snapshot: untouchedV5, context: rawCtx))
+        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .all, snapshot: untouchedV5, context: rawCtx))
+        XCTAssertNil(MacEditPersistence.editedRevision(for: untouchedV5, atPath: "/tmp/sample.arw", analogAvailable: true))
+
+        // Select "detail" preset then turn OFF -> exact struct default (false, 0, 46, 50) on v5:
+        // must be marked edited, serialize all 4 fields, reopen OFF, survive exposure->0 roundtrip, reset to (true, 0, 10, 0), and copy in modified transfer.
+        var v5DetailThenOff = untouchedV5
+        v5DetailThenOff.settings.applyDenoisePreset(.detail)
+        v5DetailThenOff.settings.setDenoiseEnabled(false)
+        XCTAssertEqual(v5DetailThenOff.settings.waveletNoiseReduction, legacyOff)
+        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .tool(.denoise), snapshot: v5DetailThenOff, context: rawCtx))
+        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .all, snapshot: v5DetailThenOff, context: rawCtx))
+        XCTAssertNotNil(MacEditPersistence.editedRevision(for: v5DetailThenOff, atPath: "/tmp/sample.arw", analogAvailable: true))
+
+        // Adjust exposure and drag back to 0: must still stay modified (record not deleted).
+        v5DetailThenOff.settings.exposure = 0.5
+        v5DetailThenOff.settings.exposure = 0.0
+        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .all, snapshot: v5DetailThenOff, context: rawCtx))
+        XCTAssertNotNil(MacEditPersistence.editedRevision(for: v5DetailThenOff, atPath: "/tmp/sample.arw", analogAvailable: true))
+
+        // v5 serialization writes all 4 wavelet fields even when equal to struct default OFF; reopens OFF.
+        let encodedV5 = try JSONEncoder().encode(v5DetailThenOff.settings)
+        let encodedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedV5) as? [String: Any])
+        let wavObj = try XCTUnwrap(encodedObj["waveletNoiseReduction"] as? [String: Any])
+        XCTAssertEqual(wavObj["enabled"] as? Bool, false)
+        XCTAssertEqual(wavObj["luma"] as? Double, 0)
+        XCTAssertEqual(wavObj["chroma"] as? Double, 46)
+        XCTAssertEqual(wavObj["coarse"] as? Double, 50)
+        let reopenedV5 = try JSONDecoder().decode(Adjustments.self, from: encodedV5)
+        XCTAssertEqual(reopenedV5.waveletNoiseReduction, legacyOff)
+
+        // v5 record missing waveletNoiseReduction key still reads as OFF.
+        let v5MissingKeyJson: [String: Any] = ["processing": ["family": "rawlab", "version": 5, "quality": "standard"]]
+        let v5MissingDecoded = try JSONDecoder().decode(Adjustments.self, from: JSONSerialization.data(withJSONObject: v5MissingKeyJson))
+        XCTAssertEqual(v5MissingDecoded.waveletNoiseReduction, legacyOff)
+
+        // Reset (tool, detail group, all) on v5 returns to (true, 0, 10, 0).
+        if case .candidate(let resetTool) = EditorAdjustmentRules.prepareReset(scope: .tool(.denoise), snapshot: v5DetailThenOff, context: rawCtx) {
+            XCTAssertEqual(resetTool.settings.waveletNoiseReduction, expectedV5Raw)
+        } else { XCTFail("Tool reset on v5 must restore (true, 0, 10, 0)") }
+        if case .candidate(let resetGroup) = EditorAdjustmentRules.prepareReset(scope: .group(.detail), snapshot: v5DetailThenOff, context: rawCtx) {
+            XCTAssertEqual(resetGroup.settings.waveletNoiseReduction, expectedV5Raw)
+        } else { XCTFail("Detail group reset on v5 must restore (true, 0, 10, 0)") }
+        if case .candidate(let resetAll) = EditorAdjustmentRules.prepareReset(scope: .all, snapshot: v5DetailThenOff, context: rawCtx) {
+            XCTAssertEqual(resetAll.settings.waveletNoiseReduction, expectedV5Raw)
+            XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .all, snapshot: resetAll, context: rawCtx))
+        } else { XCTFail("Reset all on v5 must restore (true, 0, 10, 0)") }
+
+        // v4 -> v5 upgrade keeps existing OFF value (no visual jump), subsequent reset goes to v5 baseline; switching back to v4 uses legacyOff.
+        var upgraded = PhotoEditState(settings: v4RawDefaults, filmID: "")
+        upgraded.settings.processing = .v5
+        XCTAssertEqual(upgraded.settings.waveletNoiseReduction, legacyOff)
+        if case .candidate(let afterUpgradeReset) = EditorAdjustmentRules.prepareReset(scope: .tool(.denoise), snapshot: upgraded, context: rawCtx) {
+            XCTAssertEqual(afterUpgradeReset.settings.waveletNoiseReduction, expectedV5Raw)
+        } else { XCTFail("Reset after v4->v5 upgrade must use v5 baseline") }
+        upgraded.settings.processing = .v4
+        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.denoise), snapshot: upgraded, context: rawCtx))
+
+        // Transfer: modified capture from v5 exposure-only RAW omits baseline wavelet; modified capture from v5 OFF RAW includes OFF.
+        let transferCtx = MacAdjustmentTransferContext(identifier: "/tmp/sample.arw", isRaw: true, analogAvailable: true)
+        var editedExposure = untouchedV5; editedExposure.settings.exposure = 0.75
+        let expPayload = try AdjustmentTransfer.capture(scope: .modified, snapshot: editedExposure, context: transferCtx)
+        XCTAssertNil(expPayload[.waveletDenoise])
+        let pasted = try AdjustmentTransfer.prepare(payload: expPayload, target: untouchedV5, context: transferCtx)
         XCTAssertEqual(pasted.settings.exposure, 0.75)
-        XCTAssertEqual(pasted.settings.waveletNoiseReduction, expectedNewRaw)
+        XCTAssertEqual(pasted.settings.waveletNoiseReduction, expectedV5Raw)
+
+        let offPayload = try AdjustmentTransfer.capture(scope: .modified, snapshot: v5DetailThenOff, context: transferCtx)
+        XCTAssertNotNil(offPayload[.waveletDenoise])
+        let pastedOff = try AdjustmentTransfer.prepare(payload: offPayload, target: untouchedV5, context: transferCtx)
+        XCTAssertEqual(pastedOff.settings.waveletNoiseReduction, legacyOff)
     }
 }

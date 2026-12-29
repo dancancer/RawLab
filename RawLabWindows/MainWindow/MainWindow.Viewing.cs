@@ -131,8 +131,7 @@ public partial class MainWindow
             documentController.OpenRevision,
             documentController.Settings,
             documentController.Interacting,
-            documentController.OpenBaselineCaptureSharpening,
-            documentController.OpenBaselineWaveletDenoise);
+            documentController.OpenBaselineCaptureSharpening);
 
     private bool ViewInputBlocked =>
         IsInteractivePopupOrTextFocus(Keyboard.FocusedElement as DependencyObject) ||

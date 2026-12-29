@@ -151,17 +151,11 @@ struct WaveletDenoiseState {
     static bool waveletAvailable() noexcept;
     static WaveletDenoiseState legacyDefault() noexcept { return {}; }
     static WaveletDenoiseState newRawDefault(std::optional<bool> available = std::nullopt) noexcept;
-    static WaveletDenoiseState initialForNewPhoto(
+    static WaveletDenoiseState baseline(
+        uint32_t processingVersion,
         bool isRaster,
         bool isX3f,
         bool isHdr = false,
-        std::optional<bool> available = std::nullopt
-    ) noexcept;
-    static WaveletDenoiseState resolveOpenBaseline(
-        bool isRaster,
-        bool isX3f,
-        bool isHdr,
-        const WaveletDenoiseState* restored,
         std::optional<bool> available = std::nullopt
     ) noexcept;
 

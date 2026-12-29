@@ -14583,6 +14583,7 @@
         }
       },
       "new_raw_default": {
+        "min_processing_version": 5,
         "enabled": true,
         "luma": 0.0,
         "chroma": 10.0,

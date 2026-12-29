@@ -283,11 +283,13 @@ extension EditorModel {
                 url: url, restored: restored, candidate: candidate, isProRAW: false
             )
         }
-        if !RenderEngine.isRasterInput(url), !RenderEngine.isX3fInput(url), !neutral.isHDREditing {
-            neutral.waveletNoiseReduction = Self.resolveOpenBaselineWaveletDenoise(
-                url: url, restored: restored, candidate: candidate
-            )
-        }
+        neutral.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: neutral.processing.version,
+            isRaw: !RenderEngine.isRasterInput(url),
+            isX3f: RenderEngine.isX3fInput(url),
+            isHDREditing: neutral.isHDREditing,
+            waveletAvailable: RenderEngine.waveletDenoiseAvailable
+        )
         return neutral
     }
 
@@ -302,9 +304,6 @@ extension EditorModel {
         let restored = restoredRecord.state
         openBaselineCaptureSharpening = resolvedOpenBaselineCaptureSharpening(
             url: url, restored: restored, candidate: candidate, isProRAW: cameraHDR?.isProRAW == true
-        )
-        openBaselineWaveletDenoise = Self.resolveOpenBaselineWaveletDenoise(
-            url: url, restored: restored, candidate: candidate
         )
         editRevision = UUID()
         scheduler.setInteracting(false)

@@ -118,8 +118,7 @@ public partial class MainWindow
         AcceptWbProbeResult: AcceptWbProbe,
         MarkEdited: MarkEdited,
         PrepareAdjustmentCommand: PrepareAdjustmentCommand,
-        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening,
-        GetBaselineWaveletDenoise: () => documentController.OpenBaselineWaveletDenoise);
+        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening);
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {

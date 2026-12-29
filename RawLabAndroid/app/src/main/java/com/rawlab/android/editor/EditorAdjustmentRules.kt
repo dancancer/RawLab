@@ -222,6 +222,9 @@ object EditorAdjustmentRules {
             processing = snapshot.processing,
             rawDetail = defaultCs.enabled,
             captureSharpening = defaultCs,
+            denoise = com.rawlab.android.settings.DenoiseSettings.baseline(
+                snapshot.processing.version, context.input, context.isX3f, false,
+            ),
             inputProfile = if (context.input == PhotoInputKind.RASTER) null else snapshot.inputProfile,
             x3fMode = snapshot.x3fMode,
         )

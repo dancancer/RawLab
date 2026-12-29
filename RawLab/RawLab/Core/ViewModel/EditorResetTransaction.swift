@@ -51,8 +51,7 @@ struct EditorEditSnapshot: Equatable {
         lhs.context.cameraTemperature == rhs.context.cameraTemperature &&
         lhs.context.cameraTint == rhs.context.cameraTint &&
         lhs.context.analogAvailable == rhs.context.analogAvailable &&
-        lhs.context.defaultCaptureSharpening == rhs.context.defaultCaptureSharpening &&
-        lhs.context.defaultWaveletDenoise == rhs.context.defaultWaveletDenoise
+        lhs.context.defaultCaptureSharpening == rhs.context.defaultCaptureSharpening
     }
 }
 
@@ -179,8 +178,7 @@ extension RawEditorViewModel {
                                              analogAvailable: adjustmentAnalogAvailable,
                                              defaultCaptureSharpening: defaultCaptureSharpening,
                                              isX3f: caps?.sourceIsX3f ?? false,
-                                             isCameraRawHDR: caps?.isCameraRawHDR ?? false,
-                                             defaultWaveletDenoise: defaultWaveletDenoise)
+                                             isCameraRawHDR: caps?.isCameraRawHDR ?? false)
         return EditorEditSnapshot(source: source, editRevision: revision,
                                   committed: currentEditState(settings: settings), draft: draft,
                                   context: context, whiteBalance: rawWhiteBalance)

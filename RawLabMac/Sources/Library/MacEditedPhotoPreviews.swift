@@ -36,11 +36,8 @@ struct MacPhotoPreviewPlan {
         let isX3f = RenderEngine.isX3fInput(url)
         let repaired = state.repairingLegacyNormalX3f(isX3f: isX3f).state
         let raw = !RenderEngine.isRasterInput(url)
-        let baselineWavelet = WaveletDenoiseSettings.resolveOpenBaseline(
-            isRaw: raw, isX3f: isX3f, isHDREditing: repaired.settings.isHDREditing, restored: repaired.settings.waveletNoiseReduction
-        )
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: repaired,
-            context: .init(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "", analogAvailable: analogAvailable, isX3f: isX3f, defaultWaveletDenoise: baselineWavelet))
+            context: .init(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "", analogAvailable: analogAvailable, isX3f: isX3f))
     }
 
     static func isEdited(_ record: MacPhotoEditRecord) -> Bool {

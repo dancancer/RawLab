@@ -3,6 +3,7 @@
 #include "../Bridge/DevelopController.h"
 #include "../Bridge/EditStoreBridge.h"
 #include "../Bridge/Rfb1Encoder.h"
+#include "../Bridge/Workflow/AdjustmentTransferBridge.h"
 #include "../Viewport/RawViewportItem.h"
 #include "../Workspace/WorkspaceFolderModel.h"
 #include "sony2fuji_c.h"
@@ -724,27 +725,93 @@ private slots:
         QCOMPARE(newRaw.coarse, 0.0f);
         QCOMPARE(rawlab::WaveletDenoiseState::newRawDefault(false), legacy);
 
-        // Only ordinary SDR RAW gets the default; raster, X3F, HDR, and unavailable builds stay off.
-        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, false, false, true), newRaw);
-        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(true, false, false, true), legacy);
-        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, true, false, true), legacy);
-        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, false, true, true), legacy);
-        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, false, false, false), legacy);
+        // Version 1..4 (including current default v4) NEVER get default wavelet denoise.
+        for (uint32_t v = 1u; v <= 4u; ++v) {
+            QCOMPARE(rawlab::WaveletDenoiseState::baseline(v, false, false, false, true), legacy);
+        }
 
-        // Baseline resolution preserves legacy off for saved records without denoise.
-        QCOMPARE(rawlab::WaveletDenoiseState::resolveOpenBaseline(false, false, false, nullptr, true), newRaw);
-        QCOMPARE(rawlab::WaveletDenoiseState::resolveOpenBaseline(false, false, false, &legacy, true), legacy);
-        auto turnedOffNew = newRaw;
-        turnedOffNew.enabled = false;
-        QCOMPARE(rawlab::WaveletDenoiseState::resolveOpenBaseline(false, false, false, &turnedOffNew, true), newRaw);
+        // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); raster, X3F, HDR, and unavailable builds stay off.
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, false, false, true), newRaw);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, true, false, false, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, true, false, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, false, true, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, false, false, false), legacy);
 
-        // Neutrality and edit store deletion honor baselineWavelet without writing untouched RAWs.
-        rawlab::DarkroomState untouched{};
-        untouched.params.waveletDenoise = newRaw;
-        QVERIFY(untouched.isNeutral(rawlab::CaptureSharpeningSettings::v4LegacyDefault(), newRaw));
-        rawlab::DarkroomState turnedOff = untouched;
-        turnedOff.params.waveletDenoise.enabled = false;
-        QVERIFY(!turnedOff.isNeutral(rawlab::CaptureSharpeningSettings::v4LegacyDefault(), newRaw));
+        // Neutrality follows processingVersion: untouched v5 RAW is neutral; v5 detail->OFF (false,0,46,50) is NOT neutral.
+        rawlab::DarkroomState untouchedV5{};
+        untouchedV5.params.processingVersion = 5u;
+        untouchedV5.params.waveletDenoise = newRaw;
+        QVERIFY(untouchedV5.isNeutral());
+
+        rawlab::DarkroomState v5DetailOff = untouchedV5;
+        v5DetailOff.params.waveletDenoise = legacy;
+        QVERIFY(!v5DetailOff.isNeutral());
+        v5DetailOff.params.exposureEv = 0.5f;
+        v5DetailOff.params.exposureEv = 0.0f;
+        QVERIFY(!v5DetailOff.isNeutral());
+
+        // v4 -> v5 upgrade keeps existing OFF value; switching back to v4 treats OFF as neutral.
+        rawlab::DarkroomState v4Off{};
+        v4Off.params.processingVersion = 4u;
+        v4Off.params.waveletDenoise = legacy;
+        QVERIFY(v4Off.isNeutral());
+        v4Off.params.processingVersion = 5u;
+        QCOMPARE(v4Off.params.waveletDenoise, legacy);
+        QVERIFY(!v4Off.isNeutral());
+        v4Off.params.processingVersion = 4u;
+        QVERIFY(v4Off.isNeutral());
+
+        // v5 edit store persistence writes all 4 wavelet fields even when OFF (false,0,46,50) and reopens OFF.
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFileInfo::exists(dngPath));
+        rawlab::CatalogRepository catalog;
+        rawlab::EditStoreBridge store(tempDir.path());
+        QString err;
+        QVERIFY2(store.savePhotoEdit(dngPath, v5DetailOff, false, &err), qPrintable(err));
+        rawlab::DarkroomState reloaded{};
+        QVERIFY(store.loadPhotoEdit(dngPath, catalog, reloaded));
+        QCOMPARE(reloaded.params.processingVersion, 5u);
+        QCOMPARE(reloaded.params.waveletDenoise, legacy);
+
+        // Transfer capture omits baseline wavelet on untouched v5 RAW, includes OFF on v5 detail->OFF,
+        // and apply skips writing wavelet onto JPG/TIFF/X3F targets.
+        rawlab::DarkroomState v5ExpOnly = untouchedV5;
+        v5ExpOnly.params.exposureEv = 0.5f;
+        QJsonObject expPayload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            v5ExpOnly, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), expPayload, &err), qPrintable(err));
+        QVERIFY(!expPayload.value(QStringLiteral("values")).toObject().contains(QStringLiteral("detail.denoise.wavelet")));
+
+        QJsonObject offPayload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            v5DetailOff, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), offPayload, &err), qPrintable(err));
+        QVERIFY(offPayload.value(QStringLiteral("values")).toObject().contains(QStringLiteral("detail.denoise.wavelet")));
+        QCOMPARE(offPayload.value(QStringLiteral("values")).toObject().value(QStringLiteral("detail.denoise.wavelet")).toObject().value(QStringLiteral("enabled")).toBool(true), false);
+
+        rawlab::DarkroomState customWaveletSrc = untouchedV5;
+        customWaveletSrc.params.waveletDenoise = rawlab::WaveletDenoiseState{true, 10.0f, 72.0f, 100.0f};
+        QJsonObject wavPayload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            customWaveletSrc, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), wavPayload, &err), qPrintable(err));
+        QVERIFY(wavPayload.value(QStringLiteral("values")).toObject().contains(QStringLiteral("detail.denoise.wavelet")));
+
+        rawlab::DarkroomState jpgTarget{};
+        jpgTarget.params.rasterInput = true;
+        rawlab::DarkroomState jpgNext{};
+        bool jpgChanged = false;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+            wavPayload, jpgTarget, catalog, true, false, QStringLiteral("target.jpg"), std::nullopt, jpgNext, jpgChanged, &err), qPrintable(err));
+        QCOMPARE(jpgNext.params.waveletDenoise, legacy);
+
+        rawlab::DarkroomState x3fTarget{};
+        x3fTarget.params.x3fInput = true;
+        rawlab::DarkroomState x3fNext{};
+        bool x3fChanged = false;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+            wavPayload, x3fTarget, catalog, false, true, QStringLiteral("target.x3f"), std::nullopt, x3fNext, x3fChanged, &err), qPrintable(err));
+        QCOMPARE(x3fNext.params.waveletDenoise, legacy);
     }
 };
 

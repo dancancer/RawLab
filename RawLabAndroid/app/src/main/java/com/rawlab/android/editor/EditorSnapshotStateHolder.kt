@@ -391,7 +391,6 @@ internal class EditorSnapshotStateHolder(
                             gpuMode = session.gpuMode(),
                             edge = session.actions.requestedPreviewLongEdge(),
                             baselineCaptureSharpening = latest.baselineCaptureSharpening,
-                            defaultWaveletDenoise = latest.defaultWaveletDenoise,
                         ),
                     )
                     if (applied.status == AdjustmentStatus.APPLIED) {

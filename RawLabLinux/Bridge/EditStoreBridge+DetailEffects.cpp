@@ -1,4 +1,5 @@
 #include "EditStoreBridge.h"
+#include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QJsonObject>
 
@@ -154,7 +155,10 @@ void writeDetailEffectsToSettings(
     settings.remove(QStringLiteral("displayChromaDenoise"));
     settings.remove(QStringLiteral("denoise"));
     const WaveletDenoiseState wav = params.waveletDenoise.normalized();
-    if (!wav.isDefault()) {
+    const bool writeWavelet =
+        params.processingVersion >= static_cast<uint32_t>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultMinProcessingVersion) ||
+        !wav.isDefault();
+    if (writeWavelet) {
         QJsonObject w;
         w.insert(QStringLiteral("enabled"), wav.enabled);
         w.insert(QStringLiteral("preset"), wav.presetName());

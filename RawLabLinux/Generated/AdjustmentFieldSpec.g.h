@@ -83,7 +83,7 @@ namespace HDRCameraDevelopment {
 namespace WaveletDenoise {
     inline constexpr auto kAllowedPresets = std::array<std::string_view, 3>{{"detail", "clean", "custom"}};
     inline constexpr double kLumaMin = 0.0, kLumaMax = 100.0, kChromaMin = 0.0, kChromaMax = 100.0, kCoarseMin = 0.0, kCoarseMax = 100.0;
-    inline constexpr bool kNewRawDefaultEnabled = true;
+    inline constexpr int kNewRawDefaultMinProcessingVersion = 5; inline constexpr bool kNewRawDefaultEnabled = true;
     inline constexpr double kNewRawDefaultLuma = 0.0, kNewRawDefaultChroma = 10.0, kNewRawDefaultCoarse = 0.0;
 }
 namespace PointColor {

@@ -341,6 +341,12 @@ public sealed partial class AdjustmentPayload
     internal AdjustmentPayload WithoutField(AdjustmentField field) => !Values.ContainsKey(field) ? this :
         new(Source, Values.Where(p => p.Key != field).ToDictionary(p => p.Key, p => p.Value),
             PayloadVersion, ScopeVersion, LocalMasks, SpotHeal, CaptureSharpening);
+    internal AdjustmentPayload WithField(AdjustmentField field, JsonElement value)
+    {
+        var next = Values.ToDictionary(p => p.Key, p => p.Value);
+        next[field] = value;
+        return new(Source, next, PayloadVersion, ScopeVersion, LocalMasks, SpotHeal, CaptureSharpening);
+    }
     public static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value);
     public static double? Number(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out var number) ? number : null;
     public static string? Text(JsonElement? value) => value is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;

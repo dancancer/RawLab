@@ -45,8 +45,7 @@ public partial class MainWindow
             canvasController.Transform.Active || documentController.EditGesture != null,
             previewController.HdrSource) with
         {
-            BaselineCaptureSharpening = documentController.OpenBaselineCaptureSharpening,
-            DefaultWaveletDenoise = documentController.OpenBaselineWaveletDenoise
+            BaselineCaptureSharpening = documentController.OpenBaselineCaptureSharpening
         };
 
     private void CopyAdjustmentsClicked(object sender, RoutedEventArgs e)

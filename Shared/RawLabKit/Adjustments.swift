@@ -218,7 +218,8 @@ public struct Adjustments: Equatable, Codable {
         var settings = Adjustments(); if !isRaw { settings.exposureMode = .sensor }
         let isX3f = isRaw && url.pathExtension.lowercased() == "x3f"; if isX3f { settings.x3fMode = try x3fDefaultMode(url) }
         if sourceIsHDR { settings.hdr = HDRSettings() }
-        settings.waveletNoiseReduction = WaveletDenoiseSettings.initialForNewPhoto(isRaw: isRaw, isX3f: isX3f, isHDREditing: sourceIsHDR)
+        settings.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: settings.processing.version, isRaw: isRaw, isX3f: isX3f, isHDREditing: sourceIsHDR)
         return settings
     }
 
@@ -780,7 +781,7 @@ public struct Adjustments: Equatable, Codable {
             try c.encode((saturation - 1) * 100, forKey: .saturation); try c.encode(sharpening * 100, forKey: .sharpening)
             try c.encode(rawNoiseReduction, forKey: .rawNoiseReduction)
             if chromaNoiseReduction != 0 { try c.encode(Double(chromaNoiseReduction), forKey: .chromaNoiseReduction) }
-            if waveletNoiseReduction != WaveletDenoiseSettings() { try c.encode(waveletNoiseReduction, forKey: .waveletNoiseReduction) }
+            if processing.version >= AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion || waveletNoiseReduction != WaveletDenoiseSettings() { try c.encode(waveletNoiseReduction, forKey: .waveletNoiseReduction) }
         } else {
             try c.encode(2, forKey: .settingsVersion); try c.encode(contrast, forKey: .contrast); try c.encode(highlights, forKey: .highlights)
             try c.encode(shadows, forKey: .shadows); try c.encode(toneCurve, forKey: .toneCurve); try c.encode(saturation, forKey: .saturation)
@@ -794,14 +795,10 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(hsl, forKey: .hsl); try c.encodeIfPresent(lensCorrection, forKey: .lensCorrection)
         try c.encodeIfPresent(geometry, forKey: .geometry); try c.encode(supportsRawNoiseReduction, forKey: .supportsRawNoiseReduction)
         try c.encodeIfPresent(masterRecipeID, forKey: .masterRecipeID); try c.encodeIfPresent(masterRecipeSettingsVersion, forKey: .masterRecipeSettingsVersion)
-        try c.encodeIfPresent(cameraCalibration, forKey: .cameraCalibration)
-        try c.encodeIfPresent(pointColor, forKey: .pointColor)
-        try c.encodeIfPresent(selectiveColor, forKey: .selectiveColor)
-        try c.encodeIfPresent(bwMixer, forKey: .bwMixer)
-        try c.encodeIfPresent(sharpenV2, forKey: .sharpenV2)
-        try c.encodeIfPresent(filmOptics, forKey: .filmOptics)
-        try c.encodeIfPresent(opticalDiffusion, forKey: .opticalDiffusion)
-        try c.encodeIfPresent(filmEmulsion, forKey: .filmEmulsion)
+        try c.encodeIfPresent(cameraCalibration, forKey: .cameraCalibration); try c.encodeIfPresent(pointColor, forKey: .pointColor)
+        try c.encodeIfPresent(selectiveColor, forKey: .selectiveColor); try c.encodeIfPresent(bwMixer, forKey: .bwMixer)
+        try c.encodeIfPresent(sharpenV2, forKey: .sharpenV2); try c.encodeIfPresent(filmOptics, forKey: .filmOptics)
+        try c.encodeIfPresent(opticalDiffusion, forKey: .opticalDiffusion); try c.encodeIfPresent(filmEmulsion, forKey: .filmEmulsion)
         if !isHDREditing {
             if let masks = localMasks, !masks.isEmpty { try c.encode(masks, forKey: .localMasks) }
             if let heal = spotHeal, !heal.isEmpty { try c.encode(heal, forKey: .spotHeal) }

@@ -203,9 +203,6 @@ internal class EditorImportRecoveryStateHolder(
             baselineCaptureSharpening = com.rawlab.android.editor.render.resolveOpenBaselineCaptureSharpening(
                 value.photo, value.importedRecord?.settings, mutable.value.defaultCaptureSharpening,
             ),
-            defaultWaveletDenoise = com.rawlab.android.settings.DenoiseSettings.resolveOpenBaseline(
-                value.photo.inputKind, value.photo.isX3f, value.edits.isHDREditing, value.importedRecord?.settings?.denoise,
-            ),
         )
         session.actions.includeIndependentRecipeLook(value.edits)
         if (value.persistOnImport) session.actions.persist(value.photo, value.edits, false) { saved ->

@@ -504,7 +504,6 @@ internal class ViewportRenderEngine(
                     includeNeutral = detailNeedsBefore,
                     tileKey = tileSpec?.key,
                     baselineCaptureSharpening = current.baselineCaptureSharpening,
-                    baselineWaveletDenoise = current.defaultWaveletDenoise,
                 ),
             )
         }

@@ -13,9 +13,9 @@ fun sourceDefaultSettings(isHDRSource: Boolean, cameraRaw: Boolean = false,
     isX3f: Boolean = false,
     waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable()): EditSettings {
     val isHdr = isHDRSource && !cameraRaw
-    val defaults = EditSettings(
-        exposureMode = if (inputKind == com.rawlab.android.format.PhotoInputKind.RASTER) 2 else 3,
-        denoise = DenoiseSettings.initialForNewPhoto(inputKind, isX3f, isHdr, waveletAvailable),
+    val base = EditSettings(exposureMode = if (inputKind == com.rawlab.android.format.PhotoInputKind.RASTER) 2 else 3)
+    val defaults = base.copy(
+        denoise = DenoiseSettings.baseline(base.processing.version, inputKind, isX3f, isHdr, waveletAvailable),
     )
     return if (isHdr) defaults.withHDRMode(true, true) else defaults
 }

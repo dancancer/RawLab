@@ -18,7 +18,6 @@ final class RawEditorViewModel {
     enum SourceKind: Equatable { case raw, raster }
     var adjustmentAnalogAvailable = true
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
-    var defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()
     enum EditSaveState: Equatable { case idle, failed(String) }
 
     var sourceFile: PhotoSourceFile?

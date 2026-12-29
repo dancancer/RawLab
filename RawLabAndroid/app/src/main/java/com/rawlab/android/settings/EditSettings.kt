@@ -359,33 +359,21 @@ data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
             )
         }
 
-        fun initialForNewPhoto(
+        fun baseline(
+            processingVersion: Int,
             inputKind: com.rawlab.android.format.PhotoInputKind,
             isX3f: Boolean,
             isHDREditing: Boolean,
             waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
         ): DenoiseSettings =
-            if (inputKind == com.rawlab.android.format.PhotoInputKind.RAW && !isX3f && !isHDREditing) {
+            if (processingVersion >= com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion &&
+                inputKind == com.rawlab.android.format.PhotoInputKind.RAW &&
+                !isX3f && !isHDREditing
+            ) {
                 newRawDefault(waveletAvailable)
             } else {
                 DenoiseSettings()
             }
-
-        fun resolveOpenBaseline(
-            inputKind: com.rawlab.android.format.PhotoInputKind,
-            isX3f: Boolean,
-            isHDREditing: Boolean,
-            restored: DenoiseSettings?,
-            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
-        ): DenoiseSettings {
-            if (inputKind != com.rawlab.android.format.PhotoInputKind.RAW || isX3f || isHDREditing || !waveletAvailable) {
-                return DenoiseSettings()
-            }
-            if (restored != null && restored == DenoiseSettings()) {
-                return DenoiseSettings()
-            }
-            return newRawDefault(waveletAvailable)
-        }
     }
 }
 

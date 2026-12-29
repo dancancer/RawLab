@@ -189,7 +189,7 @@ public static class AdjustmentFieldSpec
             public const double ChromaMax = 100.0;
             public const double CoarseMin = 0.0;
             public const double CoarseMax = 100.0;
-            public const bool NewRawDefaultEnabled = true; public const double NewRawDefaultLuma = 0.0; public const double NewRawDefaultChroma = 10.0; public const double NewRawDefaultCoarse = 0.0;
+            public const int NewRawDefaultMinProcessingVersion = 5; public const bool NewRawDefaultEnabled = true; public const double NewRawDefaultLuma = 0.0; public const double NewRawDefaultChroma = 10.0; public const double NewRawDefaultCoarse = 0.0;
         }
         public static class PointColor
         {
