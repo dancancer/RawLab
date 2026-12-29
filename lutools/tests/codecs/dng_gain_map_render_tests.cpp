@@ -532,7 +532,7 @@ void toneAndMasksSeeCorrection(const TempDir& dir) {
     // 曝光用 scene：未渲染过照片时，蒙版区域自己解码只按场景曝光，另外两种模式下它与照片本来就有曝光差，和文件自带的校正无关。
     const auto edits = [](int version) {
         return R"({"schema_version": 24, "processing": {"family": "rawlab", "version": )" + std::to_string(version) +
-            R"(, "quality": "standard"}, "edits": {"exposure": {"mode": "scene", "ev": -1}, "tone": {"highlights": -0.5, "shadows": 0.6},)"
+            R"(, "quality": "standard"}, "edits": {"exposure": {"mode": "scene", "ev": -1}, "tone": {"highlights": -0.5, "shadows": 0.6}, "effects": {"clarity": 0.6},)"
             R"("local_masks": {"layers": [{"id": "a", "enabled": true, "amount": 100, "components": [{"id": "l", "kind": "luminance_range",)"
             R"("luminance_range": {"low": 0.45, "high": 0.95, "low_feather": 0.1, "high_feather": 0.05}}], "adjustments": {"exposure_ev": 0.4}}]}}})";
     };
