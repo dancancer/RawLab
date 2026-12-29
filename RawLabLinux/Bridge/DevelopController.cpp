@@ -239,7 +239,7 @@ void DevelopController::openFile(const QString& path) {
         loadedState.params.rasterInput = isRasterPhoto_;
         loadedState.params.x3fInput = isX3fPhoto_;
         loadedState.params.dropAiForNormalX3f();
-        openBaselineCaptureSharpening_ = (isV4RawForCs && supportsRawFrontEndV4(loadedState.params.processingVersion) &&
+        openBaselineCaptureSharpening_ = (isV4RawForCs && rawlab::supportsRawFrontEndV4(loadedState.params.processingVersion) &&
             !loadedState.params.captureSharpening.isLegacyV4Default() && !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
                 ? captureSharpeningDefaults_.toNewRawSettings() : CaptureSharpeningSettings::v4LegacyDefault();
         state_ = std::move(loadedState); lastCommittedState_ = state_; emit adjustmentsChanged();

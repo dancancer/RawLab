@@ -76,7 +76,7 @@ void DevelopController::undo() {
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
-        (!supportsCaptureSharpening() || !supportsRawFrontEndV4(state_.params.processingVersion) ||
+        (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion) ||
          !state_.params.captureSharpening.enabled)) {
         clearMaskPreviews(false);
     }
@@ -121,7 +121,7 @@ void DevelopController::redo() {
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
-        (!supportsCaptureSharpening() || !supportsRawFrontEndV4(state_.params.processingVersion) ||
+        (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion) ||
          !state_.params.captureSharpening.enabled)) {
         clearMaskPreviews(false);
     }
@@ -504,9 +504,9 @@ void DevelopController::setProcessingVersion(int version) {
     const uint32_t clamped = static_cast<uint32_t>(std::clamp(version, 1, static_cast<int>(kMaxProcessingVersion)));
     if (clamped == state_.params.processingVersion) return;
     recordHistoryBefore(QStringLiteral("处理版本"), {}, false);
-    const bool prevFrontEndV4 = supportsRawFrontEndV4(state_.params.processingVersion);
+    const bool prevFrontEndV4 = rawlab::supportsRawFrontEndV4(state_.params.processingVersion);
     state_.params.processingVersion = clamped;
-    if (!supportsRawFrontEndV4(clamped)) {
+    if (!rawlab::supportsRawFrontEndV4(clamped)) {
         state_.params.captureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
         state_.params.rawDetail = true;
         clearMaskPreviews(true);
@@ -568,7 +568,7 @@ void DevelopController::resetAdjustments() {
     reset.exposureMode = state_.params.exposureMode;
     reset.rasterInput = isRasterPhoto_;
     reset.x3fInput = isX3fPhoto_;
-    if (!isRasterPhoto_ && !isX3fPhoto_ && supportsRawFrontEndV4(reset.processingVersion)) {
+    if (!isRasterPhoto_ && !isX3fPhoto_ && rawlab::supportsRawFrontEndV4(reset.processingVersion)) {
         reset.captureSharpening = openBaselineCaptureSharpening_;
         reset.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
