@@ -112,6 +112,7 @@ std::string noticeFixtureId(TransferNotice notice) {
         case TransferNotice::IgnoredRawDenoise: return "ignored_raw_denoise";
         case TransferNotice::IgnoredPostRgbDenoise: return "ignored_post_rgb_denoise";
         case TransferNotice::IgnoredTargetDenoise: return "ignored_target_denoise";
+        case TransferNotice::IgnoredRelativeWhiteBalance: return "ignored_relative_white_balance";
         case TransferNotice::RetainedTargetProcessingVersion: return "retained_target_processing_version";
     }
     return "";
@@ -122,6 +123,7 @@ std::string noticePromptKey(TransferNotice notice) {
         case TransferNotice::IgnoredRawDenoise: return "已忽略旧版 RAW 降噪（FBDD）";
         case TransferNotice::IgnoredPostRgbDenoise: return "已忽略渲染后 RGB 降噪";
         case TransferNotice::IgnoredTargetDenoise: return "已忽略目标不支持的普通降噪设置";
+        case TransferNotice::IgnoredRelativeWhiteBalance: return "已忽略非 RAW 相对白平衡";
         case TransferNotice::RetainedTargetProcessingVersion: return "处理版本与来源不同，已沿用当前照片的处理版本";
     }
     return "";

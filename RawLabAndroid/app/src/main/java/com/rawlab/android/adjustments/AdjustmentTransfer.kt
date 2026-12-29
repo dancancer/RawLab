@@ -327,7 +327,7 @@ object AdjustmentTransfer {
             result = assignEffective(result, field, expected(field))
             solvedEffective[field] = effectiveNumbers(result)[field]!!
         }
-        result = AdjustmentTransferWB.apply(payload, target, result, context, fullRecipe, contextChanged)
+        result = AdjustmentTransferWB.apply(payload, target, result, context.copy(onTransferNotice = null), fullRecipe, contextChanged)
         payload[AdjustmentField.EXPOSURE_MODE]?.text?.let { mode ->
             if (payload.source.isRaw || !context.isRaw) {
                 result = result.copy(exposureMode = resolveTransferredExposureMode(mode, result.exposureMode, context.isRaw))

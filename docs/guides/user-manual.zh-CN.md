@@ -255,7 +255,7 @@ RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理�
 ### 导入 `.cube`、`.rlook`、`.dcp` 与只读 `.xmp`
 
 1. 通过 **文件 → 导入外观…**（或移动端导入按钮）加载 `.cube`、`.rlook`（[通用 LUT 契约](../reference/formats/universal-lut.md)、[原生 DCP 外观](../reference/formats/native-dcp-look.md)）或场景线性 **`.dcp` 相机输入配置**（[DCP 契约](../../lutools/docs/camera-input-profile.md)，适用于 RAW 处理 v4+）。
-2. 支持 **Adobe `.xmp` 预设与 Enhanced Profile 单向只读导入**至 `presets.db` / 外观库，透明列明近似映射与跳过字段，零 sidecar 回写。
+2. 支持 **Adobe `.xmp` 预设与 Enhanced Profile 单向只读导入**至 `presets.db` / 外观库：参数预设按处理版本 5 导入，映射基础滑块（曝光、对比度、高光、阴影、白场、黑场、清晰度、去雾、纹理、鲜艳度、饱和度）、RAW 色温/色调、普通图相对白平衡 `IncrementalTemperature`/`IncrementalTint`（套用到 RAW 时仅略过白平衡并提示，其余照常生效；同一文件同时含 `Temperature` 与 `Incremental*` 时保留 `Temperature` 并跳过后者）、HSL、色调曲线、颜色分级、相机校准、暗角、颗粒、锐化与去紫边；跳过 Adobe 相机配置文件、Adobe 降噪（`LuminanceSmoothing`/`ColorNoiseReduction`）、镜头配置/几何裁切、蒙版与点颜色，透明列明近似映射与跳过字段，零 sidecar 回写。
 
 > **提示（外部外观缺失保护）**：若引用的外部 `.cube`、`.rlook` 或 `.dcp` 被移动或删除，RawLab 会提示并进入降级保护模式而不清空已有调色，并暂停可能引发覆盖偏差的预设保存或复制。
 

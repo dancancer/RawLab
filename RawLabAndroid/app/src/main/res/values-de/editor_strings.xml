@@ -912,6 +912,7 @@
     <string name="transfer_no_history">"Noch kein Bearbeitungsverlauf."</string>
     <string name="transfer_notice_ignored_post_rgb">"RGB-Rauschunterdrückung nach dem Rendern ignoriert"</string>
     <string name="transfer_notice_ignored_raw_denoise">"Frühere RAW-Rauschunterdrückung (FBDD) ignoriert"</string>
+    <string name="transfer_notice_ignored_relative_wb">"Relativer Weißabgleich für Nicht-RAW ignoriert"</string>
     <string name="transfer_notice_processing_version">"Verarbeitungsversion unterscheidet sich von der Quelle; die Verarbeitungsversion des aktuellen Fotos wird beibehalten"</string>
     <string name="transfer_paste">"Anpassungen einfügen"</string>
     <string name="transfer_preflight">"Fotos prüfen"</string>
@@ -972,6 +973,7 @@
     <string name="xmp_route_to_presets_button">"In Meine Presets importieren…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"Adaptive oder proprietäre Adobe-Parameter können nicht abgebildet werden und wurden übersprungen."</string>
     <string name="xmp_skipped_camera_profile">"Adobe-Kameraprofile verwenden eine proprietäre Entwicklung und werden von RawLab nicht abgebildet."</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"Relative Weißabgleich-Versätze wurden übersprungen, da bereits ein RAW-Farbtemperatur-Weißabgleich vorhanden ist."</string>
     <string name="xmp_skipped_geometry_or_denoise">"Geometrieeinstellungen wie Zuschnitt und Perspektive werden mit XMP-Presets nicht übertragen."</string>
     <string name="xmp_skipped_incomplete_wb">"Unvollständige Weißabgleichdaten; benutzerdefinierter Kelvin-Weißabgleich konnte nicht erstellt werden."</string>
     <string name="xmp_skipped_invalid_value">"Ungültiger oder außerhalb des Bereichs liegender Wert; übersprungen."</string>

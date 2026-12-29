@@ -85,4 +85,7 @@ inline BayerDemosaicMethod bayerDemosaicFor(ProcessingVersion version) {
     return BayerDemosaicMethod::VNG;
 }
 
+float displayV5RelativeWbKelvinFromSlider(double sliderU) noexcept;
+float displayV5RelativeWbTintFromSlider(double tint) noexcept;
+
 } // namespace sony2fuji

@@ -912,6 +912,7 @@
     <string name="transfer_no_history">"Aucun historique de modification."</string>
     <string name="transfer_notice_ignored_post_rgb">"Réduction du bruit RVB post-rendu ignorée"</string>
     <string name="transfer_notice_ignored_raw_denoise">"Réduction du bruit RAW héritée (FBDD) ignorée"</string>
+    <string name="transfer_notice_ignored_relative_wb">"Balance des blancs relative (non-RAW) ignorée"</string>
     <string name="transfer_notice_processing_version">"Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée"</string>
     <string name="transfer_paste">"Coller les réglages"</string>
     <string name="transfer_preflight">"Vérifier les photos"</string>
@@ -972,6 +973,7 @@
     <string name="xmp_route_to_presets_button">"Importer dans Mes préréglages…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés."</string>
     <string name="xmp_skipped_camera_profile">"Les profils d\'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab."</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente."</string>
     <string name="xmp_skipped_geometry_or_denoise">"Les réglages géométriques tels que le recadrage et la perspective ne sont pas transférés avec les préréglages XMP."</string>
     <string name="xmp_skipped_incomplete_wb">"Métadonnées de balance des blancs incomplètes ; impossible d\'établir une balance en Kelvin."</string>
     <string name="xmp_skipped_invalid_value">"Valeur invalide ou hors limites ; ignorée."</string>

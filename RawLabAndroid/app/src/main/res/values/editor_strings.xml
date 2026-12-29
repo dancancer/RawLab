@@ -912,6 +912,7 @@
     <string name="transfer_no_history">"No edit history yet."</string>
     <string name="transfer_notice_ignored_post_rgb">"Post-render RGB denoise ignored"</string>
     <string name="transfer_notice_ignored_raw_denoise">"Legacy RAW denoise (FBDD) ignored"</string>
+    <string name="transfer_notice_ignored_relative_wb">"Non-RAW relative white balance ignored"</string>
     <string name="transfer_notice_processing_version">"Processing version differs from the source; the current photo\'s processing version is kept"</string>
     <string name="transfer_paste">"Paste Adjustments"</string>
     <string name="transfer_preflight">"Check Photos"</string>
@@ -972,6 +973,7 @@
     <string name="xmp_route_to_presets_button">"Import to My Presets…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"Adaptive or proprietary Adobe parameters cannot be mapped and were skipped."</string>
     <string name="xmp_skipped_camera_profile">"Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab."</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"Skipped relative white balance offsets because RAW Temperature white balance is also present."</string>
     <string name="xmp_skipped_geometry_or_denoise">"Geometry settings such as crop and perspective are not transferred with XMP presets."</string>
     <string name="xmp_skipped_incomplete_wb">"Incomplete white balance metadata; custom Kelvin white balance could not be established."</string>
     <string name="xmp_skipped_invalid_value">"Invalid or out-of-range value; skipped."</string>

@@ -14374,5 +14374,21 @@
     "fr": "Réglages de réduction du bruit par défaut",
     "ja": "デフォルトのノイズ低減設定",
     "zh-Hans": "默认降噪设置"
+  },
+  "已忽略非 RAW 相对白平衡": {
+    "zh-Hans": "已忽略非 RAW 相对白平衡",
+    "en": "Non-RAW relative white balance ignored",
+    "de": "Relativer Weißabgleich für Nicht-RAW ignoriert",
+    "fr": "Balance des blancs relative (non-RAW) ignorée",
+    "ja": "非RAWの相対ホワイトバランスを無視しました",
+    "es": "Balance de blancos relativo (no RAW) ignorado"
+  },
+  "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。": {
+    "zh-Hans": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
+    "en": "Skipped relative white balance offsets because RAW Temperature white balance is also present.",
+    "de": "Relative Weißabgleich-Versätze wurden übersprungen, da bereits ein RAW-Farbtemperatur-Weißabgleich vorhanden ist.",
+    "fr": "Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente.",
+    "ja": "RAW色温度ホワイトバランスも含まれているため、相対ホワイトバランス増分をスキップしました。",
+    "es": "Se omitieron los ajustes relativos de balance de blancos porque también existe un balance de blancos RAW por temperatura."
   }
 }

@@ -381,6 +381,7 @@
 "史诗自然 · 雾气冷青" = "Epic nature · misty cool cyan";
 "同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
 "同名预设已存在，请使用其他名称。" = "A preset with this name already exists. Use another name.";
+"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。" = "Skipped relative white balance offsets because RAW Temperature white balance is also present.";
 "同步范围" = "Sync scope";
 "同步调整" = "Sync adjustments";
 "向右旋转 90°" = "Rotate right 90°";
@@ -569,6 +570,7 @@
 "已忽略旧版 RAW 降噪（FBDD）" = "Legacy RAW denoise (FBDD) ignored";
 "已忽略渲染后 RGB 降噪" = "Post-render RGB denoise ignored";
 "已忽略目标不支持的普通降噪设置" = "Standard denoise settings unsupported by the target were ignored";
+"已忽略非 RAW 相对白平衡" = "Non-RAW relative white balance ignored";
 "已恢复上次调整" = "Previous Adjustments Restored";
 "已恢复已登记的接收任务。断线期间拍摄的照片请从相机手动导入。" = "Registered transfers have been restored. Import photos taken while disconnected manually from the camera.";
 "已接管传统外观渲染，关闭后将自动恢复原外观。" = "Replaces legacy Look rendering while active; disabling restores your previous Look.";

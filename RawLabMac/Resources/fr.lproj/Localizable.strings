@@ -435,6 +435,7 @@
 "史诗自然 · 雾气冷青" = "Nature épique · cyan froid brumeux";
 "同名快照已存在，请使用其他名称。" = "Un instantané portant ce nom existe déjà. Choisissez un autre nom.";
 "同名预设已存在，请使用其他名称。" = "Un préréglage porte déjà ce nom. Utilisez un autre nom.";
+"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。" = "Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente.";
 "同步历史…" = "Historique de synchronisation…";
 "同步所选照片" = "Synchroniser les photos sélectionnées";
 "同步调整范围" = "Réglages à synchroniser";
@@ -640,6 +641,7 @@
 "已忽略旧版 RAW 降噪（FBDD）" = "Réduction du bruit RAW héritée (FBDD) ignorée";
 "已忽略渲染后 RGB 降噪" = "Réduction du bruit RVB post-rendu ignorée";
 "已忽略目标不支持的普通降噪设置" = "Les réglages de réduction du bruit standard non pris en charge par la cible ont été ignorés";
+"已忽略非 RAW 相对白平衡" = "Balance des blancs relative (non-RAW) ignorée";
 "已恢复上次调整" = "Réglages précédents restaurés";
 "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。" = "Remplace le rendu couleur du Look classique ; la désactivation restaure votre Look précédent.";
 "已撤销" = "Annulé";

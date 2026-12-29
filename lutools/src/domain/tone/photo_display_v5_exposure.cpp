@@ -6,6 +6,14 @@
 
 namespace sony2fuji {
 
+float displayV5RelativeWbKelvinFromSlider(double sliderU) noexcept {
+    return displayV5KelvinFromTempSlider(sliderU);
+}
+
+float displayV5RelativeWbTintFromSlider(double tint) noexcept {
+    return displayV5TintSlider(tint);
+}
+
 void solveDisplayV5RelativeWb(
     const RGB& linearSrgbMean,
     double& outTemperatureKelvin,

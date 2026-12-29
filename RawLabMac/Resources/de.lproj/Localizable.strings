@@ -435,6 +435,7 @@
 "史诗自然 · 雾气冷青" = "Epische Natur · kühles Nebelcyan";
 "同名快照已存在，请使用其他名称。" = "Ein Schnappschuss mit diesem Namen existiert bereits. Bitte einen anderen Namen wählen.";
 "同名预设已存在，请使用其他名称。" = "Eine Vorgabe mit diesem Namen ist bereits vorhanden. Verwenden Sie einen anderen Namen.";
+"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。" = "Relative Weißabgleich-Versätze wurden übersprungen, da bereits ein RAW-Farbtemperatur-Weißabgleich vorhanden ist.";
 "同步历史…" = "Synchronisierungsverlauf…";
 "同步所选照片" = "Ausgewählte Fotos synchronisieren";
 "同步调整范围" = "Zu synchronisierende Anpassungen";
@@ -640,6 +641,7 @@
 "已忽略旧版 RAW 降噪（FBDD）" = "Frühere RAW-Rauschunterdrückung (FBDD) ignoriert";
 "已忽略渲染后 RGB 降噪" = "RGB-Rauschunterdrückung nach dem Rendern ignoriert";
 "已忽略目标不支持的普通降噪设置" = "Vom Ziel nicht unterstützte Standard-Rauschunterdrückung wurde ignoriert";
+"已忽略非 RAW 相对白平衡" = "Relativer Weißabgleich für Nicht-RAW ignoriert";
 "已恢复上次调整" = "Vorherige Anpassungen wiederhergestellt";
 "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。" = "Übernimmt die klassische Look-Farbwiedergabe; beim Deaktivieren wird der vorherige Look wiederhergestellt.";
 "已撤销" = "Rückgängig gemacht";

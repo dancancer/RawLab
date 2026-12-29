@@ -14,7 +14,13 @@ PLATFORMS = {"macos", "ios", "android", "windows"}
 TARGET_KINDS = {"sdr_raw", "sdr_raster", "hdr"}
 STATUSES = {"applied", "unchanged", "rejected"}
 REASONS = {"incompatible", "unrepresentable", "missing_look"}
-NOTICES = {"ignored_target_denoise", "ignored_raw_denoise", "ignored_post_rgb_denoise", "retained_target_processing_version"}
+NOTICES = {
+    "ignored_target_denoise",
+    "ignored_raw_denoise",
+    "ignored_post_rgb_denoise",
+    "ignored_relative_white_balance",
+    "retained_target_processing_version",
+}
 
 
 class TransferScenarioContracts(unittest.TestCase):
@@ -172,6 +178,28 @@ class TransferScenarioContracts(unittest.TestCase):
         self.assertEqual(hdr_applied["target"]["kind"], "hdr")
         self.assertEqual(hdr_applied["expect"]["status"], "applied")
         self.assertEqual(hdr_applied["expect"]["values"], {"detail.denoise.post_rgb": 0.25})
+
+    def test_relative_white_balance_skips_with_notice_on_raw(self):
+        by_id = {scenario["id"]: scenario for scenario in self.scenarios}
+        mixed = by_id["raster-relative-wb-with-exposure-skips-wb-on-raw"]
+        self.assertEqual(set(mixed.get("platforms", PLATFORMS)), PLATFORMS)
+        self.assertEqual(mixed["target"]["kind"], "sdr_raw")
+        self.assertEqual(mixed["payload"]["values"]["color.white_balance.mode"], "relative")
+        self.assertEqual(mixed["expect"]["status"], "applied")
+        self.assertIn("ignored_relative_white_balance", mixed["expect"]["notices"])
+
+        only_wb = by_id["raster-relative-wb-only-unchanged-with-notice-on-raw"]
+        self.assertEqual(set(only_wb.get("platforms", PLATFORMS)), PLATFORMS)
+        self.assertEqual(only_wb["expect"]["status"], "unchanged")
+        self.assertIn("ignored_relative_white_balance", only_wb["expect"]["notices"])
+
+        recipe_rel = by_id["raster-recipe-relative-wb-skips-wb-on-raw"]
+        self.assertEqual(set(recipe_rel.get("platforms", PLATFORMS)), PLATFORMS)
+        self.assertEqual(recipe_rel["expect"]["status"], "applied")
+        self.assertEqual(
+            set(recipe_rel["expect"]["notices"]),
+            {"retained_target_processing_version", "ignored_relative_white_balance"},
+        )
 
     def test_seed_payloads_are_full_payloads(self):
         for scenario in self.scenarios:

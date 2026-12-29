@@ -1120,7 +1120,7 @@ class CliAdapter:
             source_meta = payload.get("source") if isinstance(payload.get("source"), dict) else {}
             resolved_is_raw = bool(source_meta.get("is_raw", False)) if is_raw is None else is_raw
             resolved_processing_version = (
-                int(source_meta.get("processing_version", 3))
+                int(source_meta.get("processing_version", 5))
                 if processing_version is None
                 else processing_version
             )

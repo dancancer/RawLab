@@ -521,7 +521,7 @@ void testAdjustmentTransferAndFixtures() {
             }
             ++checked;
         }
-        assert(checked == 96);
+        assert(checked == 99);
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
     }
 

@@ -36,6 +36,7 @@ enum class TransferNotice {
     IgnoredRawDenoise,
     IgnoredPostRgbDenoise,
     IgnoredTargetDenoise,
+    IgnoredRelativeWhiteBalance,
     RetainedTargetProcessingVersion,
 };
 

@@ -912,6 +912,7 @@
     <string name="transfer_no_history">"編集履歴はまだありません。"</string>
     <string name="transfer_notice_ignored_post_rgb">"レンダリング後のRGBノイズリダクションを無視しました"</string>
     <string name="transfer_notice_ignored_raw_denoise">"旧RAWノイズリダクション（FBDD）を無視しました"</string>
+    <string name="transfer_notice_ignored_relative_wb">"非RAWの相対ホワイトバランスを無視しました"</string>
     <string name="transfer_notice_processing_version">"処理バージョンがソースと異なるため、現在の写真の処理バージョンを維持しました"</string>
     <string name="transfer_paste">"調整を貼り付け"</string>
     <string name="transfer_preflight">"対象を確認"</string>
@@ -972,6 +973,7 @@
     <string name="xmp_route_to_presets_button">"マイプリセットに読み込む…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"適応機能や Adobe 独自パラメータはマッピングできないためスキップされました。"</string>
     <string name="xmp_skipped_camera_profile">"Adobe カメラプロファイルは独自現像に依存するため RawLab ではマッピングされません。"</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"RAW色温度ホワイトバランスも含まれているため、相対ホワイトバランス増分をスキップしました。"</string>
     <string name="xmp_skipped_geometry_or_denoise">"切り抜きや遠近補正などのジオメトリ設定は XMP プリセットでは移行されません。"</string>
     <string name="xmp_skipped_incomplete_wb">"色温度情報が不完全なため、カスタムホワイトバランスを設定できませんでした。"</string>
     <string name="xmp_skipped_invalid_value">"値または形式が無効か範囲外のためスキップされました。"</string>

@@ -10329,6 +10329,18 @@
       "formats": [],
       "source": "放大 · 点按还原",
       "types": []
+    },
+    "transfer_notice_ignored_relative_wb": {
+      "source": "已忽略非 RAW 相对白平衡",
+      "formats": [],
+      "file": "editor_strings.xml",
+      "types": []
+    },
+    "xmp_skipped_conflicting_relative_wb": {
+      "source": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
+      "formats": [],
+      "file": "editor_strings.xml",
+      "types": []
     }
   },
   "overrides": {

@@ -624,7 +624,19 @@ public enum AdjustmentTransfer {
     public static func applyWhiteBalance(_ payload: AdjustmentTransferPayload, target: Adjustments, to result: inout Adjustments,
                                          context: AdjustmentTransferContext, fullRecipe: Bool, contextChanged: Bool) throws {
         var selected = payload.fields.intersection(Field.whiteBalanceFields)
-        if !payload.source.isRaw && context.isRaw && (payload.source.recipe == nil || !selected.contains(.tint)) { selected.removeAll() }
+        if !payload.source.isRaw && context.isRaw {
+            let wbMode = payload[.whiteBalanceMode]?.string
+            let relTemp = payload[.temperature]?.number
+            let relTint = payload[.tint]?.number
+            if wbMode == "relative" || relTemp != nil {
+                if abs((relTemp ?? 6500) - 6500) > 1e-6 || abs(relTint ?? 0) > 1e-6 {
+                    context.transferNotices?(.ignoredRelativeWhiteBalance)
+                }
+                selected.removeAll()
+            } else if payload.source.recipe == nil || !selected.contains(.tint) {
+                selected.removeAll()
+            }
+        }
         if selected.isEmpty {
             if context.isRaw && contextChanged && renderWB(result, context: context) != renderWB(target, context: context) {
                 try requireTargetCalibration(target, context: context)

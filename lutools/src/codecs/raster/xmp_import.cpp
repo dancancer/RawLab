@@ -3,6 +3,7 @@
 #include "base/pinned_source_file.h"
 #include "base/sha256.h"
 #include "sony2fuji/lut_parser.h"
+#include "sony2fuji/processing_version.h"
 #include "../../../third_party/nlohmann/json.hpp"
 #include "pugixml.hpp"
 
@@ -1860,12 +1861,10 @@ XmpOutcome runImportPipeline(
         values["color.saturation"] = 1.0 + std::clamp(num, -100.0, 100.0) / 100.0;
     }
 
-    if (hasNonZeroNumber("IncrementalTemperature", num) && num != 0.0) {
-        addSkipped("IncrementalTemperature", "unsupported_relative_wb", "Non-zero relative IncrementalTemperature is not mapped");
-    }
-    if (hasNonZeroNumber("IncrementalTint", num) && num != 0.0) {
-        addSkipped("IncrementalTint", "unsupported_relative_wb", "Non-zero relative IncrementalTint is not mapped");
-    }
+    double incTemp = 0.0, incTint = 0.0;
+    const bool hasIncTemp = hasNonZeroNumber("IncrementalTemperature", incTemp);
+    const bool hasIncTint = hasNonZeroNumber("IncrementalTint", incTint);
+    const bool hasNonZeroInc = (hasIncTemp && incTemp != 0.0) || (hasIncTint && incTint != 0.0);
     {
         const auto wbIt = scalarMap.find("WhiteBalance");
         const bool hasTemp = scalarMap.count("Temperature") > 0;
@@ -1874,11 +1873,10 @@ XmpOutcome runImportPipeline(
         if (wbStr == "as shot") {
         } else if (!wbStr.empty() && wbStr != "custom") {
             addSkipped("WhiteBalance", "unsupported_named_white_balance", "Named WhiteBalance '" + wbIt->second + "' is not mapped into Kelvin/Tint");
-        } else if (wbStr == "custom" && !hasTemp) {
+        } else if (wbStr == "custom" && !hasTemp && !hasNonZeroInc) {
             addSkipped("WhiteBalance", "incomplete_xmp_white_balance", "WhiteBalance='Custom' requires Temperature");
         } else if (hasTemp) {
-            double temp = 6500.0;
-            double tint = 0.0;
+            double temp = 6500.0, tint = 0.0;
             bool ok = hasNonZeroNumber("Temperature", temp);
             if (hasTint && !hasNonZeroNumber("Tint", tint)) ok = false;
             if (ok) {
@@ -1888,6 +1886,17 @@ XmpOutcome runImportPipeline(
             }
         } else if (hasTint) {
             addSkipped("Tint", "incomplete_xmp_white_balance", "Tint without Temperature cannot establish Kelvin white balance");
+        }
+        if (hasNonZeroInc) {
+            if (!hasTemp && (wbStr.empty() || wbStr == "custom")) {
+                values["color.white_balance.mode"] = "relative";
+                values["color.white_balance.temperature_kelvin"] = static_cast<double>(displayV5RelativeWbKelvinFromSlider(hasIncTemp ? incTemp : 0.0));
+                values["color.white_balance.tint"] = static_cast<double>(displayV5RelativeWbTintFromSlider(hasIncTint ? incTint : 0.0));
+            } else {
+                const std::string msg = "Skipped because XMP also specifies conflicting white balance";
+                if (hasIncTemp && incTemp != 0.0) addSkipped("IncrementalTemperature", "conflicting_relative_wb", msg);
+                if (hasIncTint && incTint != 0.0) addSkipped("IncrementalTint", "conflicting_relative_wb", msg);
+            }
         }
     }
 
@@ -2322,7 +2331,7 @@ XmpOutcome runImportPipeline(
             {"source", {
                 {"identifier", ident},
                 {"is_raw", payloadIsRaw},
-                {"processing_version", 3},
+                {"processing_version", static_cast<int>(ProcessingVersion::BasicV5)},
             }},
             {"values", values},
         };

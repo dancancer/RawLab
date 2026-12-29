@@ -25,6 +25,7 @@ internal sealed record XmpSkippedItem(string Key, string Reason, string Detail)
         "unsupported_named_white_balance" => Loc.Text("命名白平衡预设无法直接换算为色温/色调，已忽略。"),
         "incomplete_xmp_white_balance" => Loc.Text("缺少完整色温信息，无法建立自定义白平衡。"),
         "unsupported_relative_wb" => Loc.Text("相对白平衡增量不参与 XMP 预设导入。"),
+        "conflicting_relative_wb" => Loc.Text("同时包含 RAW 色温白平衡，已忽略相对白平衡增量。"),
         "unsupported_vignette_style" => Loc.Text("仅支持标准暗角样式（Style 1），已忽略此样式设置。"),
         "unsupported_value" => Loc.Text("参数值格式无效或超出支持范围，已忽略。"),
         "unsupported_xmp_tag" => Loc.Text("此 Adobe Camera Raw XMP 标签暂不支持映射。"),
