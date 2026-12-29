@@ -4,22 +4,26 @@ public enum AdjustmentTransfer {
     public typealias Field = AdjustmentTransferField
     public typealias Value = AdjustmentTransferValue
 
-    public struct ResolvedWB: Equatable {
-        public let camera: Bool; public let temperature: Double; public let tint: Double
-        public init(camera: Bool, temperature: Double, tint: Double) { self.camera = camera; self.temperature = temperature; self.tint = tint }
-        public static func == (l: Self, r: Self) -> Bool { l.camera == r.camera && Float(l.temperature) == Float(r.temperature) && Float(l.tint) == Float(r.tint) }
-    }
-
     public static func previewCapture(scope: AdjustmentTransferScope, snapshot: PhotoEditState,
                                       committed: PhotoEditState?, context: AdjustmentTransferContext) throws -> AdjustmentTransferPayload {
         if context.storesLookOnSettings {
             guard let committed, snapshot.hasSameAdjustments(as: committed) else { throw AdjustmentTransferError.draftRequiresPreflight }
             return try capture(scope: scope, snapshot: committed, context: context)
         }
-        var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
-        if context.isRaw && !context.sourceIsX3f && defaults.processing.supportsRawFrontEndV4 { defaults.captureSharpening = context.defaultCaptureSharpening }
-        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(forProcessingVersion: defaults.processing.version, isRaw: context.isRaw, isX3f: context.sourceIsX3f, isHDREditing: context.sourceIsHDR)
-        if context.sourceIsHDR { defaults.hdr = HDRSettings() }
+        var defaults = Adjustments()
+        defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
+        if context.isRaw && !context.sourceIsX3f && defaults.processing.supportsRawFrontEndV4 {
+            defaults.captureSharpening = context.defaultCaptureSharpening
+        }
+        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: defaults.processing.version,
+            isRaw: context.isRaw,
+            isX3f: context.sourceIsX3f,
+            isHDREditing: context.sourceIsHDR
+        )
+        if context.sourceIsHDR {
+            defaults.hdr = HDRSettings()
+        }
         let saved = committed ?? PhotoEditState(settings: defaults, filmID: context.neutralFilmID)
         guard snapshot.settings.hdr == saved.settings.hdr, snapshot.settings.processing == saved.settings.processing,
               snapshot.settings.aiDenoiseEnabled == saved.settings.aiDenoiseEnabled,
@@ -49,8 +53,14 @@ public enum AdjustmentTransfer {
         if !context.storesLookOnSettings {
             guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw AdjustmentTransferError.invalidPayload("recipe identity") }
         }
-        var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
-        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(forProcessingVersion: snapshot.settings.processing.version, isRaw: context.isRaw, isX3f: context.sourceIsX3f, isHDREditing: snapshot.settings.isHDREditing)
+        var defaults = Adjustments()
+        defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
+        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: snapshot.settings.processing.version,
+            isRaw: context.isRaw,
+            isX3f: context.sourceIsX3f,
+            isHDREditing: snapshot.settings.isHDREditing
+        )
         let original = values(snapshot, context: context), neutral = values(PhotoEditState(settings: defaults, filmID: context.neutralFilmID), context: context)
         let selected: Set<Field>
         switch scope.kind {
@@ -606,28 +616,6 @@ public enum AdjustmentTransfer {
         }
     }
 
-    public static func renderWB(_ settings: Adjustments, context: AdjustmentTransferContext) -> ResolvedWB {
-        if context.usesAsShotWhiteBalanceFromSettings {
-            let r = settings.resolvedRenderValues()
-            return ResolvedWB(camera: !r.usesTemperatureWB, temperature: Double(r.temperature), tint: Double(r.tint))
-        }
-        let r = settings.renderedRecipe(cameraTemperature: context.cameraTemperature ?? 6500, cameraTint: context.cameraTint ?? 0)
-        let camera = r.whiteBalanceMode == .camera
-        return ResolvedWB(camera: camera, temperature: camera ? 6500 : Double(Float(r.temperature)), tint: camera ? 0 : Double(Float(r.tint)))
-    }
-
-    private static func targetCamera(_ target: Adjustments, context: AdjustmentTransferContext) throws -> WhiteBalance {
-        if context.usesAsShotWhiteBalanceFromSettings {
-            guard let camera = target.asShotWhiteBalance else { throw AdjustmentTransferError.incompatible("target camera white balance unavailable") }
-            return camera
-        }
-        guard let t = context.cameraTemperature, let n = context.cameraTint, t.isFinite, n.isFinite,
-              Adjustments.temperatureRange.contains(t), Adjustments.tintRange.contains(n) else {
-            throw AdjustmentTransferError.incompatible("target camera white balance unavailable")
-        }
-        return WhiteBalance(temperature: t, tint: n)
-    }
-
     private static func requireTargetCalibration(_ target: Adjustments, context: AdjustmentTransferContext) throws {
         let usesAsShot = context.usesAsShotWhiteBalanceFromSettings ? target.usesAsShotWhiteBalance : (target.whiteBalanceMode == .camera)
         if target.masterRecipeID != nil && (target.tint * target.recipeScale != 0 || !usesAsShot) { _ = try targetCamera(target, context: context) }
@@ -741,59 +729,5 @@ public enum AdjustmentTransfer {
             if selectedMode == nil { result.whiteBalanceMode = target.whiteBalanceMode }
         }
         guard renderWB(result, context: context) == desired else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-    }
-
-    public static func resolvedWB(_ value: [String: Value], recipe: AdjustmentRecipeContext?,
-                                  target: Adjustments, context: AdjustmentTransferContext) throws -> ResolvedWB {
-        guard context.isRaw else { return ResolvedWB(camera: true, temperature: 6500, tint: 0) }
-        let camera = value["mode"]!.string == "camera", offset = value["tint_mode"]!.string == "camera_offset"
-        let tint = value["tint"]!.number! * (offset ? recipe?.strength ?? 1 : 1)
-        if camera && tint == 0 { return ResolvedWB(camera: true, temperature: 6500, tint: 0) }
-        let calibration = (camera || offset) ? try targetCamera(target, context: context) : nil
-        let resolvedTint = offset ? calibration!.tint + tint : tint
-        guard resolvedTint.isFinite, Adjustments.tintRange.contains(resolvedTint) else { throw AdjustmentTransferError.unrepresentable(Field.tint.rawValue) }
-        return ResolvedWB(camera: false, temperature: camera ? calibration!.temperature : value["temperature"]!.number!, tint: resolvedTint)
-    }
-
-    public static func applyResolvedWB(_ desired: ResolvedWB, to settings: inout Adjustments, target: Adjustments? = nil, context: AdjustmentTransferContext) throws {
-        if desired.camera {
-            if context.usesAsShotWhiteBalanceFromSettings { settings.resetWhiteBalance() }
-            else { settings.whiteBalanceMode = .camera; settings.temperature = 6500; settings.tint = 0 }
-            return
-        }
-        settings.whiteBalanceMode = .custom; settings.temperature = desired.temperature
-        if settings.masterRecipeID != nil {
-            let camTint = (try targetCamera(target ?? settings, context: context)).tint
-            let delta = desired.tint - camTint, scale = settings.recipeScale
-            guard scale != 0 || delta == 0 else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-            let raw = scale == 0 ? 0 : delta / scale
-            settings.tint = raw
-            if raw.isFinite {
-                if !Adjustments.tintRange.contains(raw) {
-                    var clamped = settings
-                    clamped.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, raw))
-                    if renderWB(clamped, context: context) == desired { settings = clamped }
-                } else if scale != 0, renderWB(settings, context: context) != desired {
-                    let rawFloat = (Double(Float(desired.tint)) - camTint) / scale
-                    if rawFloat.isFinite {
-                        var fallback = settings
-                        fallback.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, rawFloat))
-                        if renderWB(fallback, context: context) == desired { settings = fallback }
-                    }
-                }
-            }
-        } else { settings.tint = desired.tint }
-        guard renderWB(settings, context: context) == desired else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-    }
-
-    private static func applyLogicalWB(_ value: [String: Value], to settings: inout Adjustments, context: AdjustmentTransferContext) {
-        if context.usesAsShotWhiteBalanceFromSettings {
-            if value["mode"]!.string == "temperature" { settings.whiteBalanceMode = .custom; settings.temperature = value["temperature"]!.number! }
-            else { settings.resetWhiteBalance() }
-            settings.tint = value["tint"]!.number!
-        } else {
-            settings.whiteBalanceMode = value["mode"]!.string == "temperature" ? .custom : .camera
-            settings.temperature = value["temperature"]!.number ?? 6500; settings.tint = value["tint"]!.number!
-        }
     }
 }

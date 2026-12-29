@@ -64,10 +64,20 @@ void DevelopController::initWorkspaceAndWatcher() {
     workspaceModel_.loadWorkspace();
     storeWatcher_ = std::make_unique<ExternalStoreWatcher>(this);
     storeWatcher_->setDataDir(editStore_.dataDir());
-    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalEditsChanged,
-            this, &DevelopController::handleExternalEditsSignal);
-    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalPresetsChanged,
-            this, &DevelopController::handleExternalPresetsSignal);
+    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalEditsChanged, this, [this]() {
+        if (handledSaveEpoch_ != queuedSaveEpoch_) {
+            // 等自己的保存在界面线程登记完再看磁盘。只等保存线程写完不够：结果还排在事件队列里时，
+            // lastCommittedState_ 仍是上一次的内容，自己刚写的会被当成别的程序改的。
+            deferredExternalEditsCheck_ = true;
+            return;
+        }
+        evaluateExternalEditsChange();
+    });
+    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalPresetsChanged, this, [this]() {
+        catalog_.reload();
+        if (workflow_) workflow_->reloadPresets();
+        emit catalogChanged();
+    });
     syncFolderViewFieldsFromWorkspace();
 }
 
@@ -189,12 +199,6 @@ void DevelopController::toggleWorkspaceFolderExpanded(const QString& dirPath) {
     emit folderChanged();
 }
 
-void DevelopController::scanDirectoryEntries(const QString& dirPath) {
-    (void)workspaceModel_.selectFolder(dirPath);
-    syncFolderViewFieldsFromWorkspace();
-    emit folderChanged();
-}
-
 void DevelopController::syncParentFolderForFile(const QString& filePath) {
     const QFileInfo info(filePath);
     if (!info.exists() || !info.isFile()) {
@@ -235,22 +239,6 @@ void DevelopController::setAutoSaveTimerEnabled(bool enabled) {
     if (!enabled) {
         saveTimer_.stop();
     }
-}
-
-void DevelopController::handleExternalEditsSignal() {
-    if (handledSaveEpoch_ != queuedSaveEpoch_) {
-        // 等自己的保存在界面线程登记完再看磁盘。只等保存线程写完不够：结果还排在事件队列里时，
-        // lastCommittedState_ 仍是上一次的内容，自己刚写的会被当成别的程序改的。
-        deferredExternalEditsCheck_ = true;
-        return;
-    }
-    evaluateExternalEditsChange();
-}
-
-void DevelopController::handleExternalPresetsSignal() {
-    catalog_.reload();
-    if (workflow_) workflow_->reloadPresets();
-    emit catalogChanged();
 }
 
 void DevelopController::evaluateExternalEditsChange() {

@@ -111,6 +111,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(QVariantMap captureSharpeningDefaults READ captureSharpeningDefaults NOTIFY captureSharpeningDefaultsChanged)
     Q_PROPERTY(bool captureSharpeningMaskPreviewActive READ captureSharpeningMaskPreviewActive NOTIFY maskPreviewChanged)
     Q_PROPERTY(bool sharpenMaskPreviewActive READ sharpenMaskPreviewActive NOTIFY maskPreviewChanged)
+
     Q_PROPERTY(double sharpening READ sharpening NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool sharpenV2Luminance READ sharpenV2Luminance NOTIFY adjustmentsChanged)
     Q_PROPERTY(double sharpenV2Radius READ sharpenV2Radius NOTIFY adjustmentsChanged)
@@ -287,7 +288,8 @@ public:
     QVariantMap analogFilm() const { return state_.filmEmulsion.toVariantMap(); }
     int processingVersion() const noexcept { return static_cast<int>(state_.params.processingVersion); }
     bool supportsRawFrontEndV4() const noexcept { return rawlab::supportsRawFrontEndV4(state_.params.processingVersion); }
-    bool rawDetail() const noexcept { return state_.params.rawDetail; } int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
+    bool rawDetail() const noexcept { return state_.params.rawDetail; }
+    int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
     int x3fMode() const noexcept { return static_cast<int>(state_.params.x3fMode); }
     QString processingSummaryText() const;
     bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(openBaselineCaptureSharpening_); }
@@ -667,8 +669,6 @@ private:
     bool flushPendingSaveInternal(bool emitSignals); bool refuseUnreadEditsSave(bool emitSignals);
     void initWorkspaceAndWatcher();
     void syncFolderViewFieldsFromWorkspace();
-    void handleExternalEditsSignal();
-    void handleExternalPresetsSignal();
     void evaluateExternalEditsChange();
     void applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced);
     void handleAsyncSaveCompleted(uint64_t epoch, const QString& photoPath, bool ok, bool skipped,
@@ -683,7 +683,6 @@ private:
     void syncViewportTransform();
     void recoverFromDmabufFallback();
     void syncHistogramFromFrame(const std::shared_ptr<const RenderedFrame>& frame);
-    void scanDirectoryEntries(const QString& dirPath);
     void syncParentFolderForFile(const QString& filePath);
     void clearRecipeAdjustmentsIfNeeded();
     void applyUnitSlider(float& field, double value, bool interactive, const QString& labelKey, const QString& gestureKey);
