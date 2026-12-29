@@ -28,6 +28,7 @@ std::string makeRoiWaveletTileKey(
     ColorSpace rawColorSpace,
     bool rawIsLinear,
     const RoiSubRect& srcRect,
+    const RoiSubRect& stageRect,
     uint32_t tileW,
     uint32_t tileH,
     bool gpuPipeline

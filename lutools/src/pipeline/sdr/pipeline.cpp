@@ -39,6 +39,40 @@ void PipelineRuntimeState::releaseGpuWorkspaces() noexcept {
 #endif
 }
 
+void PipelineRuntimeState::syncFilterContextToRenderer() noexcept {
+    if (!filterContext) return;
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (glesRenderer) {
+        void* dpy = glesRenderer->glesDisplayHandle();
+        void* ctx = glesRenderer->glesContextHandle();
+        void* surf = glesRenderer->glesSurfaceHandle();
+        if (dpy && ctx &&
+            (filterContext->nativeDevice != dpy ||
+             filterContext->nativeQueue != ctx ||
+             filterContext->nativeSurface != surf)) {
+            filterContext->device.reset();
+            filterContext->eawDevice.reset();
+            filterContext->nativeDevice = dpy;
+            filterContext->nativeQueue = ctx;
+            filterContext->nativeSurface = surf;
+        }
+    }
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (d3dRenderer) {
+        void* dev = d3dRenderer->d3d11DeviceHandle();
+        void* ctx = d3dRenderer->d3d11ContextHandle();
+        if (dev && ctx &&
+            (filterContext->nativeDevice != dev ||
+             filterContext->nativeQueue != ctx)) {
+            filterContext->device.reset();
+            filterContext->eawDevice.reset();
+            filterContext->nativeDevice = dev;
+            filterContext->nativeQueue = ctx;
+        }
+    }
+#endif
+}
+
 Pipeline::Pipeline()
     : gpuConfig_(defaultGpuConfig()),
       runtime_(std::make_unique<PipelineRuntimeState>()),

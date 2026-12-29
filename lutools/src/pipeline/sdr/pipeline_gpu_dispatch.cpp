@@ -142,36 +142,7 @@ RenderStatus PipelineRenderEngine::run() {
     if (runtime && !runtime->filterContext) {
         runtime->filterContext = std::make_unique<FilterExecutionContext>();
     }
-#if defined(SONY2FUJI_ENABLE_GLES)
-    if (runtime && runtime->filterContext && runtime->glesRenderer) {
-        void* dpy = runtime->glesRenderer->glesDisplayHandle();
-        void* ctx = runtime->glesRenderer->glesContextHandle();
-        void* surf = runtime->glesRenderer->glesSurfaceHandle();
-        if (dpy && ctx &&
-            (runtime->filterContext->nativeDevice != dpy ||
-             runtime->filterContext->nativeQueue != ctx ||
-             runtime->filterContext->nativeSurface != surf)) {
-            runtime->filterContext->device.reset();
-            runtime->filterContext->eawDevice.reset();
-            runtime->filterContext->nativeDevice = dpy;
-            runtime->filterContext->nativeQueue = ctx;
-            runtime->filterContext->nativeSurface = surf;
-        }
-    }
-#elif defined(SONY2FUJI_ENABLE_D3D11)
-    if (runtime && runtime->filterContext && runtime->d3dRenderer) {
-        void* dev = runtime->d3dRenderer->d3d11DeviceHandle();
-        void* ctx = runtime->d3dRenderer->d3d11ContextHandle();
-        if (dev && ctx &&
-            (runtime->filterContext->nativeDevice != dev ||
-             runtime->filterContext->nativeQueue != ctx)) {
-            runtime->filterContext->device.reset();
-            runtime->filterContext->eawDevice.reset();
-            runtime->filterContext->nativeDevice = dev;
-            runtime->filterContext->nativeQueue = ctx;
-        }
-    }
-#endif
+    if (runtime) runtime->syncFilterContextToRenderer();
     ScopedFilterContext filterScope(runtime ? runtime->filterContext.get() : nullptr);
     const FilterRenderScope filterRender(runtime ? runtime->filterContext.get() : nullptr);
 

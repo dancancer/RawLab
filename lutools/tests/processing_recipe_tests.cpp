@@ -136,6 +136,35 @@ int main() {
         bool rejected = false;
         try { serializeEditRecipe(recipe); } catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "serializer rejects unsupported processing");
+
+        // Wavelet transfer payload preset naming depends only on (luma, chroma, coarse),
+        // never on enabled: (0,46,50)->detail, (10,72,100)->clean, everything else -> custom.
+        {
+            struct WaveletCase { bool enabled; float luma; float chroma; float coarse; const char* expected; };
+            const std::vector<WaveletCase> cases{
+                {true,  0.0f, 46.0f,  50.0f, "detail"},
+                {true, 10.0f, 72.0f, 100.0f, "clean"},
+                {true,  0.0f, 10.0f,   0.0f, "custom"},
+                {true, 20.0f, 30.0f,  40.0f, "custom"},
+                {false, 0.0f, 46.0f,  50.0f, "detail"},
+                {false,10.0f, 72.0f, 100.0f, "clean"},
+                {false, 0.0f, 10.0f,   0.0f, "custom"},
+            };
+            for (const auto& c : cases) {
+                EditRecipe wRecipe{};
+                wRecipe.schemaVersion = 27;
+                wRecipe.inputPath = "photo.arw";
+                wRecipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V5;
+                wRecipe.wavelet.enabled = c.enabled;
+                wRecipe.wavelet.luma = c.luma;
+                wRecipe.wavelet.chroma = c.chroma;
+                wRecipe.wavelet.coarse = c.coarse;
+                const Json payload = recipeToTransferPayload(wRecipe);
+                const std::string got = payload.at("values").at("detail.denoise.wavelet").at("preset").get<std::string>();
+                require(got == c.expected,
+                        std::string("wavelet transfer preset mismatch: expected ") + c.expected + ", got " + got);
+            }
+        }
         std::cout << "Processing recipe checks passed\n";
         return 0;
     } catch (const std::exception& error) {

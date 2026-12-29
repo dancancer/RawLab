@@ -338,6 +338,12 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
     };
 }
 
+const char* waveletTransferPresetName(float luma, float chroma, float coarse) noexcept {
+    if (luma == 0.0f && chroma == 46.0f && coarse == 50.0f) return "detail";
+    if (luma == 10.0f && chroma == 72.0f && coarse == 100.0f) return "clean";
+    return "custom";
+}
+
 Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
     const char* expMode = recipe.exposureMode == SONY2FUJI_EXPOSURE_SCENE ? "scene"
         : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor"
@@ -349,10 +355,8 @@ Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
             lookRef = {{"kind", "builtin"}, {"id", fname}};
         }
     }
-    const char* waveletPreset = "detail";
-    if (recipe.wavelet.enabled && recipe.wavelet.chroma == 72.0f && recipe.wavelet.coarse == 100.0f) {
-        waveletPreset = "clean";
-    }
+    const char* waveletPreset = waveletTransferPresetName(
+        recipe.wavelet.luma, recipe.wavelet.chroma, recipe.wavelet.coarse);
     Json values = {
         {"looks.reference", std::move(lookRef)},
         {"looks.strength", recipe.lookStrength},

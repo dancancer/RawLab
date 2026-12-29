@@ -524,6 +524,7 @@ std::string makeRoiWaveletTileKey(
     ColorSpace rawColorSpace,
     bool rawIsLinear,
     const RoiSubRect& srcRect,
+    const RoiSubRect& stageRect,
     uint32_t tileW,
     uint32_t tileH,
     bool gpuPipeline
@@ -533,6 +534,8 @@ std::string makeRoiWaveletTileKey(
         ":lin:" + (rawIsLinear ? "1" : "0") +
         ":roi:" + std::to_string(srcRect.x0) + "," + std::to_string(srcRect.y0) + "," +
         std::to_string(srcRect.x1) + "," + std::to_string(srcRect.y1) +
+        ":stage:" + std::to_string(stageRect.x0) + "," + std::to_string(stageRect.y0) + "," +
+        std::to_string(stageRect.x1) + "," + std::to_string(stageRect.y1) +
         ":tile:" + std::to_string(tileW) + "x" + std::to_string(tileH) +
         ":gpu:" + (gpuPipeline ? "1" : "0");
 }

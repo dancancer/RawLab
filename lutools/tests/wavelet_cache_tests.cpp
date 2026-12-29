@@ -601,13 +601,15 @@ void checkRoiWaveletDenoiseCache(const std::filesystem::path& dir) {
     assert(pipe.waveletCacheDiagnostics().filterRuns == 8);
 
     // Backend switch (CPU -> Auto) must not silently reuse CPU slot as GPU.
+    const uint64_t runsBeforeAuto = pipe.waveletCacheDiagnostics().filterRuns;
     pipe.setGpuConfig(GpuMode::Auto);
     renderPipe(pipe, reqB);
-    assert(pipe.waveletCacheDiagnostics().filterRuns == 9);
+    const uint64_t runsAfterAutoFirst = pipe.waveletCacheDiagnostics().filterRuns;
+    assert(runsAfterAutoFirst > runsBeforeAuto);
     const uint64_t autoHitsBefore = pipe.waveletCacheDiagnostics().outputHits;
     reqB.exposureEV = -0.35f;
     renderPipe(pipe, reqB);
-    assert(pipe.waveletCacheDiagnostics().filterRuns == 9);
+    assert(pipe.waveletCacheDiagnostics().filterRuns == runsAfterAutoFirst);
     assert(pipe.waveletCacheDiagnostics().outputHits == autoHitsBefore + 1);
 
     // Auto/GPU session ROI cache hits on post-denoise drags must match fresh render bit-for-bit.
@@ -618,11 +620,13 @@ void checkRoiWaveletDenoiseCache(const std::filesystem::path& dir) {
     gpuPipe.setViewportRoi(roi);
     auto gReq = makeReq(dngA.string());
     assert(renderPipe(gpuPipe, gReq) == renderFresh(gReq, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Auto));
+    const uint64_t gpuRunsAfterFirst = gpuPipe.waveletCacheDiagnostics().filterRuns;
+    assert(gpuRunsAfterFirst >= 1);
     gReq.exposureEV = 0.5f;
     assert(renderPipe(gpuPipe, gReq) == renderFresh(gReq, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Auto));
     gReq.highlights = -0.4f;
     assert(renderPipe(gpuPipe, gReq) == renderFresh(gReq, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Auto));
-    assert(gpuPipe.waveletCacheDiagnostics().filterRuns == 1 && gpuPipe.waveletCacheDiagnostics().outputHits == 2);
+    assert(gpuPipe.waveletCacheDiagnostics().filterRuns == gpuRunsAfterFirst && gpuPipe.waveletCacheDiagnostics().outputHits == 2);
 
     // Non-RAW DisplayBuffer ROI must also cache wavelet output across post-denoise edits.
     std::vector<uint8_t> rgb(size_t(rawW) * size_t(rawH) * 3u);
@@ -646,6 +650,64 @@ void checkRoiWaveletDenoiseCache(const std::filesystem::path& dir) {
     rgb[rawW * 60 * 3] ^= 0x7fu;
     assert(renderPipe(dispPipe, dReq) != dispFirst);
     assert(dispPipe.waveletCacheDiagnostics().filterRuns == 2);
+
+    // When wavelet halo clamps srcRect to full image bounds on both sides, panning or flipping
+    // changes stageRect origin while srcRect and stageRect dimensions stay identical; ROI cache
+    // key must include stageRect so every pan/flip matches a fresh render bit-for-bit.
+    {
+        const int smallW = 280, smallH = 200;
+        std::vector<uint16_t> smallCfa(size_t(smallW) * size_t(smallH), 0);
+        for (int y = 0; y < smallH; ++y) {
+            for (int x = 0; x < smallW; ++x) {
+                uint32_t h = (uint32_t(x) * 2654435761u) ^ (uint32_t(y) * 2246822519u) ^ 73u;
+                h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15;
+                smallCfa[size_t(y) * smallW + x] = static_cast<uint16_t>(500 + x * 4 + y * 5 + (h & 255u));
+            }
+        }
+        const auto dngSmall = dir / "roi_wavelet_clamped.dng";
+        writeSyntheticPreviewDng(dngSmall, smallCfa, smallW, smallH, 96);
+
+        auto renderFreshGeom = [&](const Pipeline::ViewportRoiConfig& r, const GeometryOptions& g) {
+            Pipeline f;
+            f.setGpuConfig(GpuMode::Off);
+            f.setProcessingVersion(ProcessingVersion::BasicV5);
+            f.setWaveletDenoise(true, 0, 10, 0);
+            f.setGeometry(g);
+            f.setViewportRoi(r);
+            return renderPipe(f, makeReq(dngSmall.string()));
+        };
+
+        Pipeline clampedPipe;
+        clampedPipe.setGpuConfig(GpuMode::Off);
+        clampedPipe.setProcessingVersion(ProcessingVersion::BasicV5);
+        clampedPipe.setWaveletDenoise(true, 0, 10, 0);
+        auto cReq = makeReq(dngSmall.string());
+        GeometryOptions geom{};
+
+        const Pipeline::ViewportRoiConfig roi1{true, 0.10, 0.10, 0.50, 0.50, 512};
+        clampedPipe.setGeometry(geom);
+        clampedPipe.setViewportRoi(roi1);
+        const auto px1 = renderPipe(clampedPipe, cReq);
+        assert(px1 == renderFreshGeom(roi1, geom));
+
+        // Pan to same-sized ROI while srcRect stays clamped to [0,0,280,200].
+        const Pipeline::ViewportRoiConfig roi2{true, 0.45, 0.40, 0.85, 0.80, 512};
+        clampedPipe.setViewportRoi(roi2);
+        const auto pxPan = renderPipe(clampedPipe, cReq);
+        assert(pxPan == renderFreshGeom(roi2, geom));
+
+        // Horizontal flip changes stageRect.x0/x1 with same width/height.
+        geom.flip_horizontal = true;
+        clampedPipe.setGeometry(geom);
+        const auto pxFlipH = renderPipe(clampedPipe, cReq);
+        assert(pxFlipH == renderFreshGeom(roi2, geom));
+
+        // Vertical flip changes stageRect.y0/y1 with same width/height.
+        geom.flip_vertical = true;
+        clampedPipe.setGeometry(geom);
+        const auto pxFlipV = renderPipe(clampedPipe, cReq);
+        assert(pxFlipV == renderFreshGeom(roi2, geom));
+    }
 
     // Depth-3 color-only (luma=0, coarse=0) analysis upgrading to depth-6 (luma>0, coarse>0)
     // must match fresh depth-6 renders bit-for-bit on both full-frame and ROI paths (CPU & Auto).

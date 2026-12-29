@@ -718,10 +718,9 @@ RenderStatus Pipeline::processPreviewRoi(
     if (waveletActive) {
         const std::string roiTileKey = makeRoiWaveletTileKey(
             roiWaveletBaseKey, local.processingVersion, rawColorSpace, rawIsLinear,
-            srcRect, expectedTileW, expectedTileH, gpuPipeline);
+            srcRect, stageRect, expectedTileW, expectedTileH, gpuPipeline);
         roiWaveletEntry = &fieldCaches_->waveletCache.selectRoi(roiTileKey);
-        roiWaveletHit = roiWaveletEntry->matches(state_->waveletDenoise, gpuConfig_.mode) &&
-            (tileWorkScale < 0.999 || (roiWaveletEntry->image.width == stageRect.width() && roiWaveletEntry->image.height == stageRect.height()));
+        roiWaveletHit = roiWaveletEntry->matches(state_->waveletDenoise, gpuConfig_.mode);
     }
 
     if (roiWaveletHit) {
@@ -768,6 +767,7 @@ RenderStatus Pipeline::processPreviewRoi(
 
         if (waveletActive) {
             (void)c5Wavelet;
+            if (runtime_) runtime_->syncFilterContextToRenderer();
             ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
             checkProcessingCancellation();
             ColorConverter().convertImage(image, colorSpace, ColorSpace::sRGB);
@@ -815,7 +815,7 @@ RenderStatus Pipeline::processPreviewRoi(
             }
             if (roiWaveletEntry) {
                 const bool ranCpu = fallback || mode == GpuMode::Off;
-                const auto storeMode = fallback ? GpuMode::Off : gpuConfig_.mode;
+                const auto storeMode = gpuConfig_.mode;
                 const uint64_t rev = runtime_ ? ++runtime_->gpuRevision : 0ULL;
                 fieldCaches_->waveletCache.store(*roiWaveletEntry, image, state_->waveletDenoise, storeMode, ranCpu, rev);
                 if (roiWaveletEntry->completed) roiGpuRevision = roiWaveletEntry->gpuRevision;
@@ -864,31 +864,17 @@ RenderStatus Pipeline::processPreviewRoi(
 #elif defined(SONY2FUJI_ENABLE_GLES)
         candidateBackend = RenderBackend::Gles;
         if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
-        auto syncGlesFilterCtx = [&]() {
-            if (!runtime_->filterContext) return;
-            void* dpy = runtime_->glesRenderer->glesDisplayHandle();
-            void* ctx = runtime_->glesRenderer->glesContextHandle();
-            void* surf = runtime_->glesRenderer->glesSurfaceHandle();
-            if (dpy && ctx &&
-                (runtime_->filterContext->nativeDevice != dpy ||
-                 runtime_->filterContext->nativeQueue != ctx ||
-                 runtime_->filterContext->nativeSurface != surf)) {
-                runtime_->filterContext->device.reset();
-                runtime_->filterContext->eawDevice.reset();
-                runtime_->filterContext->nativeDevice = dpy;
-                runtime_->filterContext->nativeQueue = ctx;
-                runtime_->filterContext->nativeSurface = surf;
-            }
-        };
-        syncGlesFilterCtx();
+        runtime_->syncFilterContextToRenderer();
         outcome = runtime_->glesRenderer->renderWithOutcome(*roiTileImage, colorSpace, gpuLocal, tileW, tileH, roiGpuRevision, rendered);
         fieldCaches_->gpuExecution = runtime_->glesRenderer->lastExecutionReport();
-        syncGlesFilterCtx();
+        runtime_->syncFilterContextToRenderer();
 #elif defined(SONY2FUJI_ENABLE_D3D11)
         candidateBackend = RenderBackend::D3d11;
         if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
+        runtime_->syncFilterContextToRenderer();
         outcome = runtime_->d3dRenderer->renderWithOutcome(*roiTileImage, colorSpace, gpuLocal, tileW, tileH, roiGpuRevision, rendered);
         fieldCaches_->gpuExecution = runtime_->d3dRenderer->lastExecutionReport();
+        runtime_->syncFilterContextToRenderer();
 #endif
         if (outcome.succeeded()) {
             image = std::move(rendered);
