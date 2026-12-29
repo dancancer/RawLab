@@ -1,10 +1,12 @@
 #pragma once
 
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_dehaze_v5.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_sharpen_v2.h"
+#include "backends/gpu/common/local_masks/photo_clarity_v5_shader.h"
 #include "backends/gpu/common/local_masks/photo_dehaze_v5_shader.h"
 #include "backends/gpu/common/local_masks/photo_texture_v5_shader.h"
 #include <algorithm>
@@ -136,16 +138,34 @@ inline void packDehazeAnalysisBuffer(
     outParams.flags[3] = 0u;
 }
 
+inline void fillSpatialClarityV5Params(float amount, TargetGamut gamut, SpatialGpuParams& out) noexcept {
+    out.strength = amount;
+    if ((out.flags[0] & 2u) != 0u) {
+        out.sharpenCoring = clarityV5Amount(amount);
+        out.flags[0] = (out.flags[0] & ~12u) | ((static_cast<uint32_t>(gamut) & 3u) << 2u);
+    }
+}
+
 inline void packClarityFieldBuffer(
     const ClarityField& field,
     std::vector<float>& outData,
     SpatialGpuParams& outParams
 ) {
     const size_t n = static_cast<size_t>(field.width) * static_cast<size_t>(field.height);
-    outData.resize(n * 2u);
-    std::copy(field.medium.begin(), field.medium.end(), outData.begin());
-    std::copy(field.residual.begin(), field.residual.end(), outData.begin() + static_cast<ptrdiff_t>(n));
-    outParams.flags[0] = usesBasicV3Controls(field.version) ? 1u : 0u;
+    const bool v5 = usesBasicV5Controls(field.version);
+    if (v5) {
+        const size_t totalFloats = ((n * 3u) + 1u) & ~size_t(1u);
+        outData.assign(totalFloats, 0.0f);
+        if (field.medium.size() == n) std::copy(field.medium.begin(), field.medium.end(), outData.begin());
+        if (field.residual.size() == n) std::copy(field.residual.begin(), field.residual.end(), outData.begin() + static_cast<ptrdiff_t>(n));
+        if (field.negBlur.size() == n) std::copy(field.negBlur.begin(), field.negBlur.end(), outData.begin() + static_cast<ptrdiff_t>(n * 2u));
+        outParams.flags[0] = 1u | 2u | ((static_cast<uint32_t>(field.targetGamut) & 3u) << 2u);
+    } else {
+        outData.resize(n * 2u);
+        std::copy(field.medium.begin(), field.medium.end(), outData.begin());
+        std::copy(field.residual.begin(), field.residual.end(), outData.begin() + static_cast<ptrdiff_t>(n));
+        outParams.flags[0] = usesBasicV3Controls(field.version) ? 1u : 0u;
+    }
     outParams.flags[1] = static_cast<uint32_t>(field.width);
     outParams.flags[2] = static_cast<uint32_t>(field.height);
     outParams.flags[3] = 0u;
@@ -170,24 +190,12 @@ SP_FN float spDecode(float val) {
 SP_FN float spEncode(float val) {
     return val <= 0.0031308 ? 12.92 * val : 1.055 * pow(val, 1.0 / 2.4) - 0.055;
 }
-SP_FN float spEncode01(float val) {
-    return spEncode(clamp(val, 0.0, 1.0));
-}
-SP_FN float spLuma(SP_V3 p) {
-    return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
-}
-SP_FN SP_V3 spDecodeV3(SP_V3 p) {
-    return SP_V3C(spDecode(p.x), spDecode(p.y), spDecode(p.z));
-}
-SP_FN SP_V3 spEncodeV3(SP_V3 p) {
-    return SP_V3C(spEncode(clamp(p.x, 0.0, 1.0)), spEncode(clamp(p.y, 0.0, 1.0)), spEncode(clamp(p.z, 0.0, 1.0)));
-}
-SP_FN SP_V3 spEncodeExtV3(SP_V3 p) {
-    return SP_V3C(spEncode(p.x), spEncode(p.y), spEncode(p.z));
-}
-SP_FN bool spInGamut(SP_V3 p) {
-    return p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0 && p.z >= 0.0 && p.z <= 1.0;
-}
+SP_FN float spEncode01(float val) { return spEncode(clamp(val, 0.0, 1.0)); }
+SP_FN float spLuma(SP_V3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
+SP_FN SP_V3 spDecodeV3(SP_V3 p) { return SP_V3C(spDecode(p.x), spDecode(p.y), spDecode(p.z)); }
+SP_FN SP_V3 spEncodeV3(SP_V3 p) { return SP_V3C(spEncode(clamp(p.x, 0.0, 1.0)), spEncode(clamp(p.y, 0.0, 1.0)), spEncode(clamp(p.z, 0.0, 1.0))); }
+SP_FN SP_V3 spEncodeExtV3(SP_V3 p) { return SP_V3C(spEncode(p.x), spEncode(p.y), spEncode(p.z)); }
+SP_FN bool spInGamut(SP_V3 p) { return p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0 && p.z >= 0.0 && p.z <= 1.0; }
 SP_FN SP_V3 spBoundedMove(SP_V3 p, SP_V3 delta) {
     float scale = 1.0;
     if (delta.x > 0.0) scale = min(scale, (1.0 - p.x) / delta.x);
@@ -281,7 +289,9 @@ SP_FN SP_V3 spDehazePixel(int x, int y SP_CTX_DECL) {
     SP_V3 air = SP_AIRLIGHT.w < 0.0
         ? SP_V3C(SP_FIELD(baseOff + planeSize * 3u), SP_FIELD(baseOff + planeSize * 3u + 1u), SP_FIELD(baseOff + planeSize * 3u + 2u))
         : SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
+#ifndef SP_V5_UNIFIED
     if ((SP_FLAGS.x & 2u) != 0u) return spDehazeV5Eval(enc, slopeVal, interVal, air, SP_SHARPEN_CORING, SP_SHARPEN_MASK_LOW, SP_STRENGTH < 0.0, (SP_FLAGS.x >> 2u) & 3u);
+#endif
     bool bounded = spInGamut(enc);
     if (SP_STRENGTH > 0.0 && !bounded) return enc;
     SP_V3 linP = spDecodeV3(enc);
@@ -311,20 +321,22 @@ SP_FN SP_V3 spDehazePixel(int x, int y SP_CTX_DECL) {
 SP_FN SP_V3 spClarityPixel(int x, int y SP_CTX_DECL) {
     SP_V3 enc = SP_SRC(x, y);
     if (!SP_FINITE(enc) || SP_STRENGTH == 0.0) return enc;
-    bool bounded = spInGamut(enc);
-    SP_V3 linP = spDecodeV3(enc);
-    float luma = spLuma(linP);
-    if (luma <= 0.0) return enc;
-    uint fw = SP_FLAGS.y;
-    uint fh = SP_FLAGS.z;
-    uint planeSize = fw * fh;
-    uint baseOff = SP_FLAGS.w;
+    uint fw = SP_FLAGS.y, fh = SP_FLAGS.z, planeSize = fw * fh, baseOff = SP_FLAGS.w;
     float u = SP_ROI_RECT.x + ((float(x) + 0.5) / float(SP_WIDTH)) * SP_ROI_RECT.z;
     float v = SP_ROI_RECT.y + ((float(y) + 0.5) / float(SP_HEIGHT)) * SP_ROI_RECT.w;
-    float ax = u * float(fw) - 0.5;
-    float ay = v * float(fh) - 0.5;
-    float medVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG);
-    float resVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
+    float ax = u * float(fw) - 0.5, ay = v * float(fh) - 0.5;
+#ifndef SP_V5_UNIFIED
+    if ((SP_FLAGS.x & 2u) != 0u) {
+        bool isNeg = SP_STRENGTH < 0.0;
+        return spClarityV5Eval(enc, isNeg ? 0.0 : spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG),
+            isNeg ? 0.0 : spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG),
+            isNeg ? spSampleField(baseOff + planeSize * 2u, fw, fh, ax, ay SP_CTX_ARG) : 0.0,
+            SP_SHARPEN_CORING, isNeg, (SP_FLAGS.x >> 2u) & 3u);
+    }
+#endif
+    bool bounded = spInGamut(enc); SP_V3 linP = spDecodeV3(enc); float luma = spLuma(linP);
+    if (luma <= 0.0) return enc;
+    float medVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG), resVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
     if (SP_FLAGS.x != 0u) {
         float root = sqrt(luma);
         float weight = spSmooth(root / 0.1) * (1.0 - 0.6 * spSmooth((root - 0.85) / 0.15));
@@ -465,6 +477,7 @@ SP_FN SP_V3 spSharpenApplyPixel(int x, int y SP_CTX_DECL) {
 }
 )shader";
     return photoDehazeV5ShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") +
+           photoClarityV5EvalShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") +
            photoTextureV5EvalShaderBody("sp", "SP_FN ", "SP_V3", "SP_V3C") + body +
            photoTextureV5SpatialApplyShader();
 }

@@ -1367,6 +1367,22 @@ int main(int argc, char** argv) {
             RAWLAB_CHECK(planWithW.residentDeviceBytes > planNoW.residentDeviceBytes &&
                          planWithW.bandedDeviceBytes > planNoW.bandedDeviceBytes,
                 "LocalMaskWeights increases Resident and Banded peak budget");
+            // 07: BasicV5 clarity-only mask uses Stage 8 Atmosphere (0 halo, no LocalMaskSpatial); v4 keeps LocalMaskSpatial.
+            RenderParams rpClV5{}, rpClV4{};
+            rpClV5.processingVersion = ProcessingVersion::BasicV5;
+            rpClV4.processingVersion = ProcessingVersion::FrontEndV4;
+            LocalMaskLayer clLayer; clLayer.id = "cl"; clLayer.enabled = true; clLayer.inverted = true; clLayer.amount = 100.0f;
+            clLayer.adjustments.clarity = 0.7f;
+            rpClV5.localMasks.layers = {clLayer};
+            rpClV4.localMasks.layers = {clLayer};
+            const GpuStageSet stClV5 = photoGpuStages(rpClV5, false);
+            const GpuStageSet stClV4 = photoGpuStages(rpClV4, false);
+            RAWLAB_CHECK(stClV5.has(GpuStage::Atmosphere) && !stClV5.has(GpuStage::LocalMaskSpatial),
+                "07 BasicV5 clarity-only mask uses Atmosphere and omits LocalMaskSpatial (0 halo)");
+            RAWLAB_CHECK(stClV4.has(GpuStage::LocalMaskSpatial),
+                "07 FrontEndV4 clarity-only mask keeps LocalMaskSpatial");
+            const auto planClV5 = planGpuExecution(stClV5, sz0, kSim8);
+            RAWLAB_CHECK(planClV5.haloRows == 0, "07 BasicV5 clarity-only mask has 0 banded halo rows");
         }
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {

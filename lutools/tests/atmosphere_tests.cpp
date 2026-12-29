@@ -1,4 +1,5 @@
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_dehaze_v5.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "nlohmann/json.hpp"
@@ -917,8 +918,547 @@ static void textureV5ReferenceAndInvariants() {
     }
 }
 
+static void clarityV5ReferenceAndInvariants() {
+    constexpr double kG = 0.1845;
+    constexpr double kD = 1.0 / 512.0;
+    constexpr double kWhite = 16.0;
+    constexpr double kK = (1.0 - kG) / kG;
+    const double kC = (1.0 - kG) * std::sqrt(kG);
+    const double kT = 64.0 / (64.0 + kC);
+    const double kOneMinusT = 1.0 - kT;
+    const double kInvT = 1.0 / kT;
+    constexpr double kSigmas[4] = {0.35, 0.7, 1.4, 3.0};
+    constexpr double kRefNodes[5] = {-5.184594, -2.244852, -0.665312, 0.834511, 6.438483};
+    constexpr double kCoefFine[4][5] = {
+        {-0.00023, -0.03787, -0.02924, -0.07300, -0.00479},
+        { 0.01379,  0.07585,  0.03662, -0.06887,  0.01763},
+        { 0.08382,  0.28215,  0.27046,  0.19794,  0.10354},
+        { 0.12533,  0.16672,  0.28493,  0.31507,  0.21403},
+    };
+    constexpr double kCoefCoarse[4][5] = {
+        {-0.00450, -0.01222,  0.14067, -0.02287,  0.00154},
+        {-0.00097,  0.13831,  0.28420,  0.08815,  0.00145},
+        { 0.00544,  0.58300,  0.35537,  0.49791,  0.02978},
+        {-0.16871, -0.16920,  0.01690, -0.05574,  0.02090},
+    };
+    constexpr double kCurveX[8] = {-7.0, -5.0, -3.5, -2.0, -0.5, 1.0, 2.5, 4.5};
+    constexpr double kCurveY[8] = {0.0, -0.31207, -0.21331, -0.15870, -0.03595, -0.06133, -0.28257, -0.10195};
+    constexpr double kNegX[7] = {0.0, 1.0 / 6.0, 2.0 / 6.0, 3.0 / 6.0, 4.0 / 6.0, 5.0 / 6.0, 1.0};
+    constexpr double kNegY[7] = {0.03539, -0.06873, -0.29292, -0.44827, -0.28872, -0.26613, -0.07828};
+
+    auto srgbDecD = [](double v) {
+        const double a = std::abs(v);
+        const double lin = (a <= 0.04045) ? (a / 12.92) : std::pow((a + 0.055) / 1.055, 2.4);
+        return v < 0.0 ? -lin : lin;
+    };
+    auto srgbEncD = [](double v) {
+        const double a = std::abs(v);
+        const double enc = (a <= 0.0031308) ? (12.92 * a) : (1.055 * std::pow(a, 1.0 / 2.4) - 0.055);
+        return v < 0.0 ? -enc : enc;
+    };
+    auto unrollD = [=](double y) {
+        const double yc = std::clamp(y, 0.0, 1.0);
+        const double arg = std::max((kK * kT * yc) / (kOneMinusT + kT * (1.0 - yc)), 1e-30);
+        return std::min(kG * std::pow(arg, 2.0 / 3.0), kWhite);
+    };
+    auto recompressD = [=](double u) {
+        const double uc = std::max(u, 0.0);
+        const double u15 = uc * std::sqrt(uc);
+        return std::min((u15 * kInvT) / (u15 + kC), 1.0);
+    };
+    auto interpD = [](double x, const double* xs, const double* ys, int n) {
+        if (x <= xs[0]) return ys[0];
+        if (x >= xs[n - 1]) return ys[n - 1];
+        for (int i = 0; i + 1 < n; ++i) {
+            if (x <= xs[i + 1]) {
+                const double t = (x - xs[i]) / (xs[i + 1] - xs[i]);
+                return ys[i] + (ys[i + 1] - ys[i]) * t;
+            }
+        }
+        return ys[n - 1];
+    };
+    auto areaDownD = [](const std::vector<double>& src, int sw, int sh, int dw, int dh) {
+        std::vector<double> tmp(size_t(sh) * dw, 0.0), out(size_t(dh) * dw, 0.0);
+        const double sx = double(sw) / double(dw), sy = double(sh) / double(dh);
+        for (int y = 0; y < sh; ++y) {
+            for (int dx = 0; dx < dw; ++dx) {
+                const double x0 = dx * sx, x1 = (dx + 1) * sx;
+                const int ix0 = int(std::floor(x0)), ix1 = std::min(sw - 1, int(std::ceil(x1)) - 1);
+                double sum = 0.0;
+                for (int ix = ix0; ix <= ix1; ++ix) {
+                    const double w = std::min(double(ix + 1), x1) - std::max(double(ix), x0);
+                    if (w > 0.0) sum += src[size_t(y) * sw + ix] * w;
+                }
+                tmp[size_t(y) * dw + dx] = sum / sx;
+            }
+        }
+        for (int dy = 0; dy < dh; ++dy) {
+            const double y0 = dy * sy, y1 = (dy + 1) * sy;
+            const int iy0 = int(std::floor(y0)), iy1 = std::min(sh - 1, int(std::ceil(y1)) - 1);
+            for (int dx = 0; dx < dw; ++dx) {
+                double sum = 0.0;
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    const double w = std::min(double(iy + 1), y1) - std::max(double(iy), y0);
+                    if (w > 0.0) sum += tmp[size_t(iy) * dw + dx] * w;
+                }
+                out[size_t(dy) * dw + dx] = sum / sy;
+            }
+        }
+        return out;
+    };
+    auto conv5NearestD = [](const std::vector<double>& a, int w, int h) {
+        constexpr double k[5] = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0};
+        std::vector<double> t(size_t(w) * h, 0.0), o(size_t(w) * h, 0.0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                double s = 0.0;
+                for (int d = -2; d <= 2; ++d) s += a[size_t(y) * w + std::clamp(x + d, 0, w - 1)] * k[d + 2];
+                t[size_t(y) * w + x] = s;
+            }
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                double s = 0.0;
+                for (int d = -2; d <= 2; ++d) s += t[size_t(std::clamp(y + d, 0, h - 1)) * w + x] * k[d + 2];
+                o[size_t(y) * w + x] = s;
+            }
+        return o;
+    };
+    auto pyrDownD = [&](const std::vector<double>& a, int w, int h, int& nw, int& nh) {
+        const auto bl = conv5NearestD(a, w, h);
+        nw = (w + 1) / 2; nh = (h + 1) / 2;
+        std::vector<double> o(size_t(nw) * nh);
+        for (int y = 0; y < nh; ++y)
+            for (int x = 0; x < nw; ++x) o[size_t(y) * nw + x] = bl[size_t(y * 2) * w + (x * 2)];
+        return o;
+    };
+    auto pyrUpD = [](const std::vector<double>& a, int sw, int sh, int tw, int th) {
+        constexpr double k[5] = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0};
+        auto convConst = [&](const std::vector<double>& in) {
+            std::vector<double> t(size_t(tw) * th, 0.0), o(size_t(tw) * th, 0.0);
+            for (int y = 0; y < th; ++y)
+                for (int x = 0; x < tw; ++x) {
+                    double s = 0.0;
+                    for (int d = -2; d <= 2; ++d) {
+                        const int xx = x + d;
+                        if (xx >= 0 && xx < tw) s += in[size_t(y) * tw + xx] * k[d + 2];
+                    }
+                    t[size_t(y) * tw + x] = s;
+                }
+            for (int y = 0; y < th; ++y)
+                for (int x = 0; x < tw; ++x) {
+                    double s = 0.0;
+                    for (int d = -2; d <= 2; ++d) {
+                        const int yy = y + d;
+                        if (yy >= 0 && yy < th) s += t[size_t(yy) * tw + x] * k[d + 2];
+                    }
+                    o[size_t(y) * tw + x] = s;
+                }
+            return o;
+        };
+        std::vector<double> z(size_t(tw) * th, 0.0), m(size_t(tw) * th, 0.0);
+        for (int y = 0; y < sh && y * 2 < th; ++y)
+            for (int x = 0; x < sw && x * 2 < tw; ++x) {
+                z[size_t(y * 2) * tw + (x * 2)] = a[size_t(y) * sw + x];
+                m[size_t(y * 2) * tw + (x * 2)] = 1.0;
+            }
+        auto cz = convConst(z), cm = convConst(m);
+        for (size_t i = 0; i < cz.size(); ++i) cz[i] /= std::max(cm[i], 1e-12);
+        return cz;
+    };
+    auto box3NearestD = [](const std::vector<double>& a, int w, int h) {
+        std::vector<double> t(size_t(w) * h, 0.0), o(size_t(w) * h, 0.0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                t[size_t(y) * w + x] = (a[size_t(y) * w + std::clamp(x - 1, 0, w - 1)] + a[size_t(y) * w + x] + a[size_t(y) * w + std::clamp(x + 1, 0, w - 1)]) / 3.0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                o[size_t(y) * w + x] = (t[size_t(std::clamp(y - 1, 0, h - 1)) * w + x] + t[size_t(y) * w + x] + t[size_t(std::clamp(y + 1, 0, h - 1)) * w + x]) / 3.0;
+        return o;
+    };
+    auto gaussNearestD = [](const std::vector<double>& a, int w, int h, double sigma) {
+        const int rad = int(4.0 * sigma + 0.5);
+        if (rad <= 0 || sigma <= 0.0) return a;
+        std::vector<double> kern(size_t(2 * rad + 1));
+        double sum = 0.0;
+        for (int k = -rad; k <= rad; ++k) {
+            kern[size_t(k + rad)] = std::exp(-0.5 * (double(k) * k) / (sigma * sigma));
+            sum += kern[size_t(k + rad)];
+        }
+        for (double& v : kern) v /= sum;
+        std::vector<double> t(size_t(w) * h, 0.0), o(size_t(w) * h, 0.0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                double s = 0.0;
+                for (int k = -rad; k <= rad; ++k) s += a[size_t(y) * w + std::clamp(x + k, 0, w - 1)] * kern[size_t(k + rad)];
+                t[size_t(y) * w + x] = s;
+            }
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                double s = 0.0;
+                for (int k = -rad; k <= rad; ++k) s += t[size_t(std::clamp(y + k, 0, h - 1)) * w + x] * kern[size_t(k + rad)];
+                o[size_t(y) * w + x] = s;
+            }
+        return o;
+    };
+
+    auto runRefDouble = [&](const ImageData& src, float amount, TargetGamut tg) {
+        const int W = src.width, H = src.height;
+        const auto& toPP = targetToProPhotoMatrix(tg);
+        const auto& fromPP = proPhotoToTargetMatrix(tg);
+        std::vector<double> fullL(size_t(W) * H), fullE(size_t(W) * H);
+        for (size_t i = 0; i < src.pixels.size(); ++i) {
+            const RGB& p = src.pixels[i];
+            const double lr = srgbDecD(p.r), lg = srgbDecD(p.g), lb = srgbDecD(p.b);
+            const double ppr = std::max(0.0, double(toPP[0][0]) * lr + double(toPP[0][1]) * lg + double(toPP[0][2]) * lb);
+            const double ppg = std::max(0.0, double(toPP[1][0]) * lr + double(toPP[1][1]) * lg + double(toPP[1][2]) * lb);
+            const double y = 0.288 * ppr + 0.712 * ppg;
+            fullL[i] = std::log2((unrollD(y) + kD) / kG);
+            fullE[i] = srgbEncD(std::clamp(y, 0.0, 1.0));
+        }
+        const auto smallDims = clarityV5SmallSize(W, H);
+        const int aw = smallDims.first, ah = smallDims.second;
+        const auto L = areaDownD(fullL, W, H, aw, ah);
+        const auto E = areaDownD(fullE, W, H, aw, ah);
+        std::vector<std::vector<double>> G(7);
+        std::vector<int> gw(7), gh(7);
+        G[0] = L; gw[0] = aw; gh[0] = ah;
+        for (int l = 0; l < 6; ++l) G[l + 1] = pyrDownD(G[l], gw[l], gh[l], gw[l + 1], gh[l + 1]);
+        double lo = L[0], hi = L[0], meanL = 0.0;
+        for (double v : L) { lo = std::min(lo, v); hi = std::max(hi, v); meanL += v; }
+        meanL /= double(L.size());
+        const int k0 = int(std::floor(lo / 0.35)), k1 = int(std::ceil(hi / 0.35));
+        std::vector<std::vector<double>> outL(6);
+        for (int l = 0; l < 6; ++l) outL[l].assign(size_t(gw[l]) * gh[l], 0.0);
+        for (int k = k0; k <= k1; ++k) {
+            const double g0 = k * 0.35;
+            double kf[4], kc[4];
+            for (int s = 0; s < 4; ++s) {
+                kf[s] = interpD(g0, kRefNodes, kCoefFine[s], 5);
+                kc[s] = interpD(g0, kRefNodes, kCoefCoarse[s], 5);
+            }
+            std::vector<double> dFine(L.size()), dCoarse(L.size());
+            for (size_t i = 0; i < L.size(); ++i) {
+                const double d = L[i] - g0;
+                double sf = 0.0, sc = 0.0;
+                for (int s = 0; s < 4; ++s) {
+                    const double ex = std::exp(-0.5 * (d * d) / (kSigmas[s] * kSigmas[s]));
+                    sf += kf[s] * ex; sc += kc[s] * ex;
+                }
+                dFine[i] = d * sf; dCoarse[i] = d * sc;
+            }
+            int nw1 = 0, nh1 = 0;
+            auto rf1 = pyrDownD(dFine, aw, ah, nw1, nh1);
+            auto uf0 = pyrUpD(rf1, nw1, nh1, aw, ah);
+            for (size_t i = 0; i < L.size(); ++i) {
+                const double w = std::max(0.0, 1.0 - std::abs(G[0][i] - g0) / 0.35);
+                if (w > 0.0) outL[0][i] += w * (dFine[i] - uf0[i]);
+            }
+            std::vector<std::vector<double>> rc(7);
+            rc[0] = dCoarse;
+            for (int l = 0; l < 6; ++l) { int tw = 0, th = 0; rc[l + 1] = pyrDownD(rc[l], gw[l], gh[l], tw, th); }
+            for (int l = 1; l < 6; ++l) {
+                auto ul = pyrUpD(rc[l + 1], gw[l + 1], gh[l + 1], gw[l], gh[l]);
+                for (size_t i = 0; i < G[l].size(); ++i) {
+                    const double w = std::max(0.0, 1.0 - std::abs(G[l][i] - g0) / 0.35);
+                    if (w > 0.0) outL[l][i] += w * (rc[l][i] - ul[i]);
+                }
+            }
+        }
+        std::vector<double> D = outL[5];
+        for (int l = 4; l >= 0; --l) {
+            auto u = pyrUpD(D, gw[l + 1], gh[l + 1], gw[l], gh[l]);
+            D.resize(outL[l].size());
+            for (size_t i = 0; i < D.size(); ++i) D[i] = outL[l][i] + u[i];
+        }
+        for (size_t i = 0; i < D.size(); ++i) D[i] += interpD(L[i] - meanL, kCurveX, kCurveY, 8);
+        const auto mL = box3NearestD(L, aw, ah), mD = box3NearestD(D, aw, ah);
+        std::vector<double> LL(L.size()), LD(L.size());
+        for (size_t i = 0; i < L.size(); ++i) { LL[i] = L[i] * L[i]; LD[i] = L[i] * D[i]; }
+        const auto mLL = box3NearestD(LL, aw, ah), mLD = box3NearestD(LD, aw, ah);
+        std::vector<double> a0(L.size()), b0(L.size());
+        for (size_t i = 0; i < L.size(); ++i) {
+            a0[i] = (mLD[i] - mL[i] * mD[i]) / (mLL[i] - mL[i] * mL[i] + 0.003);
+            b0[i] = mD[i] - a0[i] * mL[i];
+        }
+        const auto fa = box3NearestD(a0, aw, ah), fb = box3NearestD(b0, aw, ah);
+        const auto fm = gaussNearestD(E, aw, ah, 0.012 * double(std::max(aw, ah)));
+        const double tAbs = std::abs(double(amount));
+        const double A = amount > 0.0f ? (2.045 * tAbs - 0.090 * tAbs * tAbs) : (2.389 * tAbs - 0.777 * tAbs * tAbs);
+        ImageData out(W, H);
+        for (int y = 0; y < H; ++y) {
+            const double fy = std::clamp((y + 0.5) / double(H) * double(ah) - 0.5, 0.0, double(ah - 1));
+            const int y0 = int(std::floor(fy)), y1 = std::min(y0 + 1, ah - 1);
+            const double ty = fy - y0;
+            for (int x = 0; x < W; ++x) {
+                const double fx = std::clamp((x + 0.5) / double(W) * double(aw) - 0.5, 0.0, double(aw - 1));
+                const int x0 = int(std::floor(fx)), x1 = std::min(x0 + 1, aw - 1);
+                const double tx = fx - x0;
+                auto bilerp = [&](const std::vector<double>& f) {
+                    return f[size_t(y0) * aw + x0] * (1 - tx) * (1 - ty) + f[size_t(y0) * aw + x1] * tx * (1 - ty) +
+                           f[size_t(y1) * aw + x0] * (1 - tx) * ty + f[size_t(y1) * aw + x1] * tx * ty;
+                };
+                const size_t idx = size_t(y) * W + x;
+                const RGB& px = src.pixels[idx];
+                const bool bounded = (px.r >= 0.0f && px.r <= 1.0f && px.g >= 0.0f && px.g <= 1.0f && px.b >= 0.0f && px.b <= 1.0f);
+                const double lr = srgbDecD(px.r), lg = srgbDecD(px.g), lb = srgbDecD(px.b);
+                double pp[3]{};
+                for (int c = 0; c < 3; ++c)
+                    pp[c] = std::max(0.0, double(toPP[c][0]) * lr + double(toPP[c][1]) * lg + double(toPP[c][2]) * lb);
+                const double Ly = fullL[idx], eVal = fullE[idx];
+                double dL = 0.0;
+                if (amount > 0.0f) {
+                    dL = A * (bilerp(fa) * Ly + bilerp(fb));
+                } else {
+                    const double mVal = bilerp(fm);
+                    const double e2 = std::clamp(eVal + A * (eVal - mVal) * interpD(eVal, kNegX, kNegY, 7), 0.0, 1.0);
+                    dL = std::log2((unrollD(srgbDecD(e2)) + kD) / kG) - Ly;
+                }
+                const double scale = std::exp2(std::clamp(dL, -20.0, 20.0));
+                double ppOut[3]{};
+                for (int c = 0; c < 3; ++c) ppOut[c] = recompressD(std::clamp((unrollD(pp[c]) + kD) * scale - kD, 0.0, kWhite));
+                double linOut[3]{};
+                for (int c = 0; c < 3; ++c) {
+                    linOut[c] = double(fromPP[c][0]) * ppOut[0] + double(fromPP[c][1]) * ppOut[1] + double(fromPP[c][2]) * ppOut[2];
+                    if (bounded) linOut[c] = std::clamp(linOut[c], 0.0, 1.0);
+                }
+                RGB res(float(srgbEncD(linOut[0])), float(srgbEncD(linOut[1])), float(srgbEncD(linOut[2])));
+                if (bounded) res = RGB(std::clamp(res.r, 0.0f, 1.0f), std::clamp(res.g, 0.0f, 1.0f), std::clamp(res.b, 0.0f, 1.0f));
+                out.pixels[idx] = res;
+            }
+        }
+        return out;
+    };
+
+    // 1. Synthetic chart (>384 long edge so downsampling exercises non-1 continuous area average):
+    //    gradients, hard-edge blocks, stripes, pure black, pure white, colored patches.
+    const int W = 480, H = 360;
+    ImageData chart(W, H);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            RGB p(0.45f, 0.45f, 0.45f);
+            if (y < 90) {
+                const int period = (x < 120) ? 4 : (x < 240 ? 12 : (x < 360 ? 28 : 64));
+                const float v = ((x % period) < (period / 2)) ? 0.72f : 0.24f;
+                p = RGB(v, v, v);
+            } else if (y < 180) {
+                p = (x < 240) ? RGB(0.10f, 0.10f, 0.10f) : RGB(0.90f, 0.90f, 0.90f); // hard-edge step
+            } else if (y < 270) {
+                if (x < 120) p = RGB(0.0f, 0.0f, 0.0f);       // pure black
+                else if (x < 240) p = RGB(1.0f, 1.0f, 1.0f);  // pure white
+                else if (x < 360) p = RGB(0.82f, 0.28f, 0.18f);
+                else p = RGB(0.16f, 0.62f, 0.86f);
+            } else {
+                const float u = float(x) / float(W - 1);
+                p = RGB(0.08f + 0.84f * u, 0.15f + 0.65f * u, 0.85f - 0.72f * u);
+            }
+            chart.at(x, y) = p;
+        }
+    }
+
+    // Amount == 0 bit-exact + slider continuity ±0.01 vs 0 <= 1 DN.
+    {
+        ImageData z = chart;
+        applyClarity(z, 0.0f, W, H, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+        require(std::memcmp(z.pixels.data(), chart.pixels.data(), z.pixels.size() * sizeof(RGB)) == 0,
+            "BasicV5 clarity amount=0 must be bit-identical");
+        for (float eps : {-0.01f, 0.01f}) {
+            ImageData got = chart;
+            applyClarity(got, eps, W, H, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+            double maxDn = 0.0;
+            for (size_t i = 0; i < got.pixels.size(); ++i) {
+                const RGB a = got.pixels[i], b = chart.pixels[i];
+                maxDn = std::max(maxDn, double(std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)})) * 255.0);
+            }
+            std::cout << "BasicV5 clarity continuity s=" << eps << " maxDN=" << maxDn << '\n';
+            require(maxDn <= 1.0, "BasicV5 clarity ±0.01 vs 0 must stay <= 1 DN");
+        }
+    }
+
+    // 2. Double-precision reference parity (<= 1 DN), hard-edge overshoot, pure black, cache reuse/invalidation.
+    for (TargetGamut tg : {TargetGamut::sRGB, TargetGamut::DisplayP3}) {
+        ClarityField cache, scratch;
+        double maxErrDnAll = 0.0;
+        for (float amt : {-1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
+            ImageData got = chart;
+            const auto& f = resolveClarityField(got, &cache, W, H, ProcessingVersion::BasicV5, scratch, tg);
+            applyClarityWithField(got, amt, f);
+            const ImageData ref = runRefDouble(chart, amt, tg);
+            double maxDn = 0.0;
+            for (size_t i = 0; i < got.pixels.size(); ++i) {
+                const RGB a = got.pixels[i], b = ref.pixels[i];
+                maxDn = std::max(maxDn, double(std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)})) * 255.0);
+            }
+            maxErrDnAll = std::max(maxErrDnAll, maxDn);
+            require(maxDn <= 1.0, "BasicV5 clarity must match double-precision reference <= 1 DN");
+            // Pure black stays pure black (<= 0.5 DN vs reference, and exact 0 on pure-black image).
+            double blkGotMax = 0.0, blkRefMax = 0.0;
+            for (int y = 200; y < 250; ++y)
+                for (int x = 20; x < 100; ++x) {
+                    const RGB p = got.at(x, y), r = ref.at(x, y);
+                    blkGotMax = std::max(blkGotMax, double(std::max({p.r, p.g, p.b})) * 255.0);
+                    blkRefMax = std::max(blkRefMax, double(std::max({r.r, r.g, r.b})) * 255.0);
+                }
+            if (blkGotMax > 0.0 || blkRefMax > 0.0) {
+                std::cout << "BasicV5 clarity chart black block tg=" << int(tg) << " amt=" << amt
+                          << " gotMaxDN=" << blkGotMax << " refMaxDN=" << blkRefMax << '\n';
+            }
+            require(blkGotMax <= std::max(0.5, blkRefMax + 0.5), "BasicV5 clarity black block must not lift beyond reference");
+            // Hard-edge overshoot must not exceed reference + 0.5 DN.
+            if (amt > 0.0f) {
+                double gotOver = 0.0, refOver = 0.0;
+                for (int y = 110; y < 160; ++y) {
+                    for (int x = 180; x < 300; ++x) {
+                        const float baseV = (x < 240) ? 0.10f : 0.90f;
+                        gotOver = std::max(gotOver, double(std::max(0.0f, (x < 240) ? (baseV - got.at(x, y).r) : (got.at(x, y).r - baseV))) * 255.0);
+                        refOver = std::max(refOver, double(std::max(0.0f, (x < 240) ? (baseV - ref.at(x, y).r) : (ref.at(x, y).r - baseV))) * 255.0);
+                    }
+                }
+                require(gotOver <= refOver + 0.5, "BasicV5 clarity hard-edge overshoot must not exceed reference");
+            }
+        }
+        // Pure-black image stays exact (0, 0, 0) for both positive and negative clarity.
+        {
+            ImageData blk(64, 64);
+            std::fill(blk.pixels.begin(), blk.pixels.end(), RGB(0.0f, 0.0f, 0.0f));
+            for (float amt : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                ImageData got = blk;
+                applyClarity(got, amt, 64, 64, ProcessingVersion::BasicV5, tg);
+                for (const RGB& p : got.pixels) {
+                    require(p.r == 0.0f && p.g == 0.0f && p.b == 0.0f, "BasicV5 clarity pure-black image must stay exact (0,0,0)");
+                }
+            }
+        }
+        std::cout << "BasicV5 clarity ref gamut=" << int(tg) << " maxDN=" << maxErrDnAll << " cacheBuilds=" << cache.builds << '\n';
+        require(cache.builds == 1, "BasicV5 clarity slider drag must build field once");
+    }
+
+    // 3. Cache invalidation on input change, gamut change, and processing version change.
+    {
+        ClarityField cache, scratch;
+        ImageData a = chart;
+        applyClarityWithField(a, 0.5f, resolveClarityField(a, &cache, W, H, ProcessingVersion::BasicV5, scratch, TargetGamut::sRGB));
+        require(cache.builds == 1, "Clarity cache initial build");
+        ImageData a2 = chart;
+        applyClarityWithField(a2, -0.8f, resolveClarityField(a2, &cache, W, H, ProcessingVersion::BasicV5, scratch, TargetGamut::sRGB));
+        require(cache.builds == 1, "Clarity cache slider change must reuse field");
+        ImageData exposed = chart;
+        for (auto& px : exposed.pixels) px = RGB(std::min(1.0f, px.r * 1.25f), std::min(1.0f, px.g * 1.25f), std::min(1.0f, px.b * 1.25f));
+        ImageData expCached = exposed, expFresh = exposed;
+        applyClarityWithField(expCached, 0.5f, resolveClarityField(expCached, &cache, W, H, ProcessingVersion::BasicV5, scratch, TargetGamut::sRGB));
+        applyClarity(expFresh, 0.5f, W, H, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+        require(cache.builds == 2 && std::memcmp(expCached.pixels.data(), expFresh.pixels.data(), expFresh.pixels.size() * sizeof(RGB)) == 0,
+            "Clarity cache exposure change must rebuild and match fresh");
+        ImageData p3Cached = exposed, p3Fresh = exposed;
+        applyClarityWithField(p3Cached, 0.5f, resolveClarityField(p3Cached, &cache, W, H, ProcessingVersion::BasicV5, scratch, TargetGamut::DisplayP3));
+        applyClarity(p3Fresh, 0.5f, W, H, ProcessingVersion::BasicV5, TargetGamut::DisplayP3);
+        require(cache.builds == 3 && std::memcmp(p3Cached.pixels.data(), p3Fresh.pixels.data(), p3Fresh.pixels.size() * sizeof(RGB)) == 0,
+            "Clarity cache gamut change must rebuild and match fresh");
+        ImageData v4Cached = exposed, v4Fresh = exposed;
+        applyClarityWithField(v4Cached, 0.5f, resolveClarityField(v4Cached, &cache, W, H, ProcessingVersion::FrontEndV4, scratch, TargetGamut::sRGB));
+        applyClarity(v4Fresh, 0.5f, W, H, ProcessingVersion::FrontEndV4, TargetGamut::sRGB);
+        require(cache.builds == 4 && std::memcmp(v4Cached.pixels.data(), v4Fresh.pixels.data(), v4Fresh.pixels.size() * sizeof(RGB)) == 0,
+            "Clarity cache version change must rebuild and never mix v4/v5");
+    }
+
+    // 4. Grayscale ramp monotonicity (±1.0 drop <= 0.5 DN) and gray stays gray (maxSpread <= 0.5 DN).
+    {
+        ImageData ramp(256, 128);
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const float v = float(x) / 255.0f;
+                ramp.at(x, y) = RGB(v, v, v);
+            }
+        double maxDropDn = 0.0, maxSpreadDn = 0.0;
+        for (float amt : {-1.0f, 1.0f}) {
+            ImageData got = ramp;
+            applyClarity(got, amt, 256, 128, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+            for (int y = 0; y < 128; ++y) {
+                for (int x = 0; x < 256; ++x) {
+                    const RGB p = got.at(x, y);
+                    maxSpreadDn = std::max(maxSpreadDn, double(std::max({p.r, p.g, p.b}) - std::min({p.r, p.g, p.b})) * 255.0);
+                    if (x > 0) {
+                        const double drop = double(got.at(x - 1, y).g - p.g) * 255.0;
+                        maxDropDn = std::max(maxDropDn, drop);
+                    }
+                }
+            }
+        }
+        std::cout << "BasicV5 clarity ramp maxDropDN=" << maxDropDn << " grayMaxSpreadDN=" << maxSpreadDn << '\n';
+        require(maxDropDn <= 0.5 && maxSpreadDn <= 0.5, "BasicV5 clarity grayscale ramp must be monotonic and stay gray");
+    }
+
+    // 5. Scale invariance: render at 1/2 (800x600) and 1/4 (400x300) vs full (1600x1200) rendered then area-downscaled -> mean <= 0.5 DN.
+    {
+        auto makeScene = [](int sw, int sh) {
+            ImageData img(sw, sh);
+            for (int y = 0; y < sh; ++y) {
+                const float v = (float(y) + 0.5f) / float(sh);
+                for (int x = 0; x < sw; ++x) {
+                    const float u = (float(x) + 0.5f) / float(sw);
+                    const float s1 = 0.5f + 0.25f * std::sin(u * 18.0f) * std::cos(v * 14.0f);
+                    const float s2 = 0.45f + 0.25f * std::cos((u + v) * 9.0f);
+                    const float s3 = 0.35f + 0.35f * u * (1.0f - 0.4f * v);
+                    img.at(x, y) = RGB(std::clamp(s1, 0.05f, 0.95f), std::clamp(s2, 0.05f, 0.95f), std::clamp(s3, 0.05f, 0.95f));
+                }
+            }
+            return img;
+        };
+        auto boxDown = [](const ImageData& src, int factor) {
+            const int dw = src.width / factor, dh = src.height / factor;
+            ImageData out(dw, dh);
+            const float inv = 1.0f / float(factor * factor);
+            for (int y = 0; y < dh; ++y)
+                for (int x = 0; x < dw; ++x) {
+                    float r = 0, g = 0, b = 0;
+                    for (int dy = 0; dy < factor; ++dy)
+                        for (int dx = 0; dx < factor; ++dx) {
+                            const RGB p = src.at(x * factor + dx, y * factor + dy);
+                            r += p.r; g += p.g; b += p.b;
+                        }
+                    out.at(x, y) = RGB(r * inv, g * inv, b * inv);
+                }
+            return out;
+        };
+        const ImageData fullSrc = makeScene(1600, 1200);
+        for (float amt : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+            ImageData fullOut = fullSrc;
+            applyClarity(fullOut, amt, 1600, 1200, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+            for (int factor : {2, 4}) {
+                ImageData smallSrc = boxDown(fullSrc, factor);
+                applyClarity(smallSrc, amt, smallSrc.width, smallSrc.height, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+                const ImageData refDown = boxDown(fullOut, factor);
+                double sumDn = 0.0;
+                for (size_t i = 0; i < smallSrc.pixels.size(); ++i) {
+                    const RGB a = smallSrc.pixels[i], b = refDown.pixels[i];
+                    sumDn += (std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b)) * (255.0 / 3.0);
+                }
+                const double meanDn = sumDn / double(smallSrc.pixels.size());
+                std::cout << "BasicV5 clarity scale 1/" << factor << " amt=" << amt << " meanDN=" << meanDn << '\n';
+                require(meanDn <= 0.5, "BasicV5 clarity 1/2 and 1/4 scale mean diff must stay <= 0.5 DN");
+            }
+        }
+    }
+
+    // 6. Extreme sizes: 1x1, 3x2, <384 (120x90), and extreme narrow 4000x8 -> no crash, all finite.
+    for (const std::pair<int, int>& dim : std::vector<std::pair<int, int>>{{1, 1}, {3, 2}, {120, 90}, {4000, 8}}) {
+        ImageData ex(dim.first, dim.second);
+        for (int y = 0; y < dim.second; ++y)
+            for (int x = 0; x < dim.first; ++x)
+                ex.at(x, y) = RGB(0.1f + 0.8f * float(x) / float(std::max(1, dim.first - 1)),
+                                  0.2f + 0.6f * float(y) / float(std::max(1, dim.second - 1)), 0.5f);
+        for (float amt : {-1.0f, 1.0f}) {
+            ImageData got = ex;
+            applyClarity(got, amt, dim.first, dim.second, ProcessingVersion::BasicV5, TargetGamut::sRGB);
+            for (const RGB& p : got.pixels) {
+                require(std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b),
+                    "BasicV5 clarity extreme size must output finite pixels");
+            }
+        }
+    }
+}
+
 int main() {
-    try { identityAndRange(); clarityScaleAndProtection(); hazeDirectionAndCache();smoothSkyNoise();extendedWorkingContinuity();scaleCacheAndGradients();coloredHighlightHeadroom();referenceVectors();viewportScaleAndThreads();dehazeV5ReferenceAndInvariants();textureV5ReferenceAndInvariants();
+    try { identityAndRange(); clarityScaleAndProtection(); hazeDirectionAndCache();smoothSkyNoise();extendedWorkingContinuity();scaleCacheAndGradients();coloredHighlightHeadroom();referenceVectors();viewportScaleAndThreads();dehazeV5ReferenceAndInvariants();textureV5ReferenceAndInvariants();clarityV5ReferenceAndInvariants();
         std::cout << "Atmosphere controls tests passed\n"; return 0;
     } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

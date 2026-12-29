@@ -13,6 +13,7 @@
 #include "base/processing_cancellation.h"
 #include "domain/color/photo_lut.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_sharpen_v2.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "domain/geometry/photo_geometry.h"
@@ -167,6 +168,7 @@ struct PhotoPreparedSetup {
     bool dehazeActive = false;
     bool maskDehazeV5Active = false;
     bool maskContrastV5Active = false;
+    bool maskClarityV5Active = false;
     bool maskTextureV5Active = false;
     bool postLookMaskReadsColor = false;
     bool clarityActive = false;
@@ -376,6 +378,9 @@ struct D3D11PhotoRenderer::Impl {
         ProcessingVersion version, uint32_t targetGamut, SpatialGpuParams& outTemplate);
     void buildClarityFieldGpu(Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
         bool basicV3Atmo, SpatialGpuParams& outTemplate);
+    void runClarityV5Resident(Buffer*& cur, const std::function<Buffer&()>& nextSlot,
+        uint32_t pw, uint32_t ph, int diagSrcW, int diagSrcH, const RenderParams& params,
+        const PhotoPreparedSetup& setup, uint64_t clarityKey, const Buffer* weightBuf);
     void buildTextureV5FieldGpu(Buffer& srcRgb, uint32_t srcW, uint32_t srcH,
         const TextureV5GridParams& grid, int32_t originX, int32_t originY,
         uint32_t targetGamut, bool allowCache, uint64_t cacheKey,

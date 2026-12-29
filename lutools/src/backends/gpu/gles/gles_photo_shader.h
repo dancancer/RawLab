@@ -497,6 +497,7 @@ float spReadWeight(uint idx) {
     return lane == 0u ? wv.x : (lane == 1u ? wv.y : (lane == 2u ? wv.z : wv.w));
 }
 
+#define SP_V5_UNIFIED 1
 #define SP_FN
 #define SP_V3 vec3
 #define SP_V3C(x, y, z) vec3((x), (y), (z))
@@ -556,6 +557,7 @@ void main() {
     vec3 outCol;
     uint st = bandInfo.w;
     if (st == 0u) outCol = spDefringePixel(x, y);
+    else if (st == 9u || ((st == 1u || st == 2u) && (spFlags.x & 2u) != 0u)) outCol = spBasicV5PostPixel(x, y, st);
     else if (st == 1u) outCol = spDehazePixel(x, y);
     else if (st == 2u) outCol = spClarityPixel(x, y);
     else if (st == 3u) outCol = spTextureBlurHPixel(x, y);
@@ -563,7 +565,6 @@ void main() {
     else if (st == 5u) outCol = spSharpenPrepHPixel(x, y);
     else if (st == 6u) outCol = spSharpenPrepVPixel(x, y);
     else if (st == 7u) outCol = spSharpenMaskHPixel(x, y);
-    else if (st == 9u) outCol = spTextureV5ApplyPixel(x, y);
     else outCol = spSharpenApplyPixel(x, y);
     uint outIdx = i * 3u;
     spDst[outIdx] = outCol.x;
@@ -744,7 +745,7 @@ shared vec4 gsAirEq[128];
 float atSrgbDecode(float c) { float x = clamp(c, 0.0, 1.0); return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 float atLuma(vec3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
 float atSmooth(float x) { float t = clamp(x, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-)glsl") + photoAtmoV5ProPhotoShader("", "vec3", "vec3") + photoAtmoTexV5HelpersShader("", "vec3", "vec3") + R"glsl(
+)glsl") + photoAtmoV5ProPhotoShader("", "vec3", "vec3") + photoAtmoClarityV5HelpersShader("", "vec3", "vec3") + photoAtmoTexV5HelpersShader("", "vec3", "vec3") + R"glsl(
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
@@ -756,34 +757,23 @@ void main() {
     // Stage 0: downsample src (buf0) -> Analysis vec4(r,g,b,luma) (buf1) + minRGB (buf2)
     if (stage == 0u) {
         if (gid >= plane) return;
-        uint srcW = atDims.x;
-        uint srcH = atDims.y;
-        uint x = gid % aw;
-        uint y = gid / aw;
-        float sx = float(srcW) / float(aw);
-        float sy = float(srcH) / float(ah);
-        float invArea = 1.0 / (sx * sy);
-        float left = float(x) * sx;
-        float right = float(x + 1u) * sx;
-        float top = float(y) * sy;
-        float bottom = float(y + 1u) * sy;
-        int iy0 = int(floor(top));
-        int iy1 = min(int(srcH), int(ceil(bottom)));
-        int ix0 = int(floor(left));
-        int ix1 = min(int(srcW), int(ceil(right)));
-        vec3 sum = vec3(0.0);
+        uint srcW = atDims.x, srcH = atDims.y, x = gid % aw, y = gid / aw;
+        float sx = float(srcW) / float(aw), sy = float(srcH) / float(ah), invArea = 1.0 / (sx * sy);
+        float left = float(x) * sx, right = float(x + 1u) * sx, top = float(y) * sy, bottom = float(y + 1u) * sy;
+        int iy0 = int(floor(top)), iy1 = min(int(srcH), int(ceil(bottom))), ix0 = int(floor(left)), ix1 = min(int(srcW), int(ceil(right)));
+        bool isClV5 = (atCfg.z & 4u) != 0u;
+        vec3 sum = vec3(0.0); float accL = 0.0, accE = 0.0;
         for (int iy = iy0; iy < iy1; ++iy) {
-            float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
-            uint rowBase = uint(iy) * srcW;
+            float wy = min(bottom, float(iy + 1)) - max(top, float(iy)); uint rowBase = uint(iy) * srcW;
             for (int ix = ix0; ix < ix1; ++ix) {
-                float wx = min(right, float(ix + 1)) - max(left, float(ix));
-                uint off = (rowBase + uint(ix)) * 3u;
-                vec3 p = vec3(atSrgbDecode(buf0[off]), atSrgbDecode(buf0[off + 1u]), atSrgbDecode(buf0[off + 2u]));
-                sum += p * (wx * wy);
+                float w = (min(right, float(ix + 1)) - max(left, float(ix))) * wy; uint off = (rowBase + uint(ix)) * 3u;
+                vec3 px = vec3(buf0[off], buf0[off + 1u], buf0[off + 2u]);
+                if (isClV5) { float yv = atmoClarityV5Luma(vec3(atmoTexV5Decode(px.x), atmoTexV5Decode(px.y), atmoTexV5Decode(px.z)), atExtra.z); accL += w * atmoClarityV5LogL(yv); accE += w * atmoEncodeSrgb(clamp(yv, 0.0, 1.0)); }
+                else sum += vec3(atSrgbDecode(px.x), atSrgbDecode(px.y), atSrgbDecode(px.z)) * w;
             }
         }
-        vec3 lin = sum * invArea;
-        uint outOff = gid * 4u;
+        if (isClV5) { buf1[gid * 4u] = accL * invArea; buf2[gid] = accE * invArea; return; }
+        vec3 lin = sum * invArea; uint outOff = gid * 4u;
         if ((atCfg.z & 2u) != 0u) {
             vec3 pp = atmoToEncodedProPhoto(lin, atExtra.z);
             buf1[outOff] = pp.x; buf1[outOff + 1u] = pp.y; buf1[outOff + 2u] = pp.z;

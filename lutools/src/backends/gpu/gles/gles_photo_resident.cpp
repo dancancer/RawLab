@@ -614,20 +614,12 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
         if (!mixPrecomputedDehazeKey(clarityKey, params.precomputedDehaze.get())) clarityKey = 0u;
     }
     if (clarityKey != 0u) {
-        clarityKey = fnvHashVal(clarityKey, hashLocalMaskStackBeforeTextureV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
+        clarityKey = fnvHashVal(clarityKey, hashLocalMaskStackBeforeClarityV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
         clarityKey = fnvHashVal(fnvHashVal(fnvHashVal(clarityKey, params.chromaDenoise), params.noiseReduction), params.contrast);
-        clarityKey = fnvHashVal(clarityKey, params.saturation);
-        clarityKey = fnvHashVal(clarityKey, params.highlights);
-        clarityKey = fnvHashVal(clarityKey, params.shadows);
-        clarityKey = fnvHashVal(clarityKey, params.toneCurve);
-        clarityKey = fnvHashVal(clarityKey, params.curveApplyToLuminosity);
-        clarityKey = fnvHashVal(clarityKey, params.toneControls);
-        clarityKey = fnvHashVal(clarityKey, params.hsl);
-        clarityKey = fnvHashVal(clarityKey, params.colorGrading);
-        clarityKey = fnvHashVal(clarityKey, params.calibration);
-        clarityKey = fnvHashVal(clarityKey, params.bw.hash());
-        clarityKey = fnvHashVal(clarityKey, params.pointColor.hash());
-        clarityKey = fnvHashVal(clarityKey, params.selectiveColor.hash());
+        clarityKey = fnvHashVal(fnvHashVal(fnvHashVal(clarityKey, params.saturation), params.highlights), params.shadows);
+        clarityKey = fnvHashVal(fnvHashVal(fnvHashVal(clarityKey, params.toneCurve), params.curveApplyToLuminosity), params.toneControls);
+        clarityKey = fnvHashVal(fnvHashVal(fnvHashVal(clarityKey, params.hsl), params.colorGrading), params.calibration);
+        clarityKey = fnvHashVal(fnvHashVal(fnvHashVal(clarityKey, params.bw.hash()), params.pointColor.hash()), params.selectiveColor.hash());
         clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
         const auto customCurveParams = toneCurveGpuParameters(params.customCurve);
         clarityKey = fnvHashVal(clarityKey, customCurveParams);
@@ -637,29 +629,36 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
         }
     }
     if (setup.clarityActive) {
-        SpatialGpuParams spClarity{};
-        spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-        spClarity.strength = params.atmosphere.clarity;
-        fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
-        if (params.precomputedClarity && !params.precomputedClarity->empty()) {
-            std::vector<float> clarityData;
-            packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
-            const int dst = nextPingPongSlot(cur);
-            context.runSpatialResident(cur, dst, curW, curH, spClarity, &clarityData);
-            cur = dst;
+        if (usesBasicV5Controls(params.processingVersion)) {
+            context.runClarityV5Resident(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params,
+                setup.targetGamut, clarityKey, setup.maskClarityV5Active, syncHostAtmo, setup.preLookWeightBuf);
         } else {
-            GLuint clarityFieldBuf = 0u;
-            context.runClarityGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params.processingVersion,
-                clarityKey, params.clarityCache, syncHostAtmo, spClarity, clarityFieldBuf);
-            const int dst = nextPingPongSlot(cur);
-            context.runSpatialResidentWithBuffer(cur, dst, curW, curH, spClarity, clarityFieldBuf);
-            cur = dst;
+            SpatialGpuParams spClarity{};
+            spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+            spClarity.strength = params.atmosphere.clarity;
+            fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
+            if (params.precomputedClarity && !params.precomputedClarity->empty()) {
+                std::vector<float> clarityData;
+                packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
+                const int dst = nextPingPongSlot(cur);
+                context.runSpatialResident(cur, dst, curW, curH, spClarity, &clarityData);
+                cur = dst;
+            } else {
+                GLuint clarityFieldBuf = 0u;
+                context.runClarityGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params.processingVersion,
+                    setup.targetGamut, clarityKey, params.clarityCache, syncHostAtmo, spClarity, clarityFieldBuf);
+                const int dst = nextPingPongSlot(cur);
+                context.runSpatialResidentWithBuffer(cur, dst, curW, curH, spClarity, clarityFieldBuf);
+                cur = dst;
+            }
         }
     }
     if (setup.textureActive) {
         if (usesBasicV5Controls(params.processingVersion)) {
-            uint64_t texKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
-            if (texKey != 0u && !mixPrecomputedClarityKey(texKey, params.precomputedClarity.get())) texKey = 0u;
+            uint64_t texKey = clarityKey != 0u ? fnvHashVal(fnvHashVal(clarityKey, params.atmosphere.clarity),
+                hashLocalMaskStackBeforeTextureV5(params.localMasks, true)) : 0u;
+            if (texKey != 0u && (!mixPrecomputedClarityKey(texKey, params.precomputedClarity.get()) ||
+                !mixPrecomputedClarityKey(texKey, params.precomputedMaskClarity.get()))) texKey = 0u;
             context.runTextureV5Resident(cur, curW, curH, params, setup.targetGamut, texKey,
                 setup.maskTextureV5Active, setup.preLookWeightBuf);
         } else {

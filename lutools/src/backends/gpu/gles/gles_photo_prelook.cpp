@@ -201,6 +201,7 @@ void GlesPhotoContext::executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLaye
     const size_t brushChunk = static_cast<size_t>(gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints));
     const bool isPostLook = (postLookMode == LocalMaskGpuPassMode::PostLookDehaze ||
                              postLookMode == LocalMaskGpuPassMode::PostLookContrast ||
+                             postLookMode == LocalMaskGpuPassMode::PostLookClarity ||
                              postLookMode == LocalMaskGpuPassMode::PostLookTexture);
     GlesLocalMaskUbo ubo{};
     ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = li;
@@ -377,10 +378,54 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
     }
     const LocalMaskGpuPassMode postMode = dehazeV5Ctx
         ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
-            : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze))
+            : (dehazeV5Ctx->isPostLookClarity() ? LocalMaskGpuPassMode::PostLookClarity
+                : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)))
         : LocalMaskGpuPassMode::NonSpatial;
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
         executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curIdx, prefixBuf, basicFieldBuf, postMode, weightBuf, false);
+    }
+}
+
+void GlesPhotoContext::runClarityV5Resident(int& curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
+                                            const RenderParams& params, uint32_t targetGamut, uint64_t clarityKey,
+                                            bool maskClarityV5Active, bool syncCache, GLuint weightBuf) {
+    SpatialGpuParams spClarity{};
+    spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+    fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
+    GLuint fieldBuf = 0u;
+    if (params.precomputedClarity && !params.precomputedClarity->empty()) {
+        std::vector<float> clarityData;
+        packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
+        uploadField(&clarityData);
+        fieldBuf = buffers[3];
+    } else {
+        runClarityGpu(curIdx, w, h, diagSrcW, diagSrcH, params.processingVersion, targetGamut,
+            clarityKey, params.clarityCache, syncCache, spClarity, fieldBuf);
+    }
+    if (params.atmosphere.clarity != 0.0f) {
+        fillSpatialClarityV5Params(params.atmosphere.clarity, static_cast<TargetGamut>(targetGamut), spClarity);
+        const int dst = nextPingPongSlot(curIdx);
+        runSpatialResidentWithBuffer(curIdx, dst, w, h, spClarity, fieldBuf);
+        curIdx = dst;
+    }
+    if (maskClarityV5Active) {
+        GLuint mFieldBuf = fieldBuf;
+        SpatialGpuParams mSp = spClarity;
+        if (params.atmosphere.clarity != 0.0f) {
+            if (params.precomputedMaskClarity && !params.precomputedMaskClarity->empty()) {
+                std::vector<float> mData;
+                packClarityFieldBuffer(*params.precomputedMaskClarity, mData, mSp);
+                uploadField(&mData);
+                mFieldBuf = buffers[3];
+            } else {
+                const uint64_t mKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
+                runClarityGpu(curIdx, w, h, diagSrcW, diagSrcH, params.processingVersion, targetGamut,
+                    mKey, nullptr, false, mSp, mFieldBuf);
+            }
+        }
+        const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
+            mSp.flags[1], mSp.flags[2], static_cast<TargetGamut>(targetGamut), weightBuf != 0u, false);
+        runLocalMasksResident(curIdx, w, h, params, nullptr, mFieldBuf, &clCtx, nullptr, weightBuf);
     }
 }
 
@@ -407,7 +452,8 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
     } guard{*this, bandWeightBuf};
     const LocalMaskGpuPassMode postMode = dehazeV5Ctx
         ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
-            : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze))
+            : (dehazeV5Ctx->isPostLookClarity() ? LocalMaskGpuPassMode::PostLookClarity
+                : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)))
         : LocalMaskGpuPassMode::NonSpatial;
     std::vector<float> weightStage;
     prelook_bands::BandLimits limits{

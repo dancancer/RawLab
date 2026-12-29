@@ -2,9 +2,11 @@
 
 #include "domain/color/photo_gamut.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_dehaze_v5.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_local_masks.h"
+#include "backends/gpu/common/local_masks/photo_clarity_v5_shader.h"
 #include "backends/gpu/common/local_masks/photo_texture_v5_shader.h"
 
 #include <iomanip>
@@ -104,7 +106,8 @@ inline std::string photoAtmoV5ProPhotoShader(
 enum class LocalMaskPostLookV5Kind : uint8_t {
     Dehaze = 0,
     Contrast = 1,
-    Texture = 2
+    Texture = 2,
+    Clarity = 3
 };
 
 struct LocalMaskDehazeV5GpuContext {
@@ -124,7 +127,8 @@ struct LocalMaskDehazeV5GpuContext {
     bool hasField() const noexcept { return kind == LocalMaskPostLookV5Kind::Dehaze && fieldWidth > 0u && fieldHeight > 0u; }
     bool isPostLookContrast() const noexcept { return kind == LocalMaskPostLookV5Kind::Contrast; }
     bool isPostLookTexture() const noexcept { return kind == LocalMaskPostLookV5Kind::Texture && fieldWidth > 0u && fieldHeight > 0u; }
-    bool isPostLook() const noexcept { return hasField() || isPostLookContrast() || isPostLookTexture(); }
+    bool isPostLookClarity() const noexcept { return kind == LocalMaskPostLookV5Kind::Clarity && fieldWidth > 0u && fieldHeight > 0u; }
+    bool isPostLook() const noexcept { return hasField() || isPostLookContrast() || isPostLookTexture() || isPostLookClarity(); }
     static LocalMaskDehazeV5GpuContext makeContrast(TargetGamut gamut, bool useSavedWeights = false, bool bandedSlot0 = false) noexcept {
         return LocalMaskDehazeV5GpuContext{0u, 0u, gamut, RGB(0.5f, 0.5f, 0.5f), false,
             LocalMaskPostLookV5Kind::Contrast, useSavedWeights, bandedSlot0};
@@ -136,7 +140,25 @@ struct LocalMaskDehazeV5GpuContext {
         return LocalMaskDehazeV5GpuContext{gridW, gridH, gamut, RGB(0.5f, 0.5f, 0.5f), false,
             LocalMaskPostLookV5Kind::Texture, useSavedWeights, bandedSlot0, s, gx0, gy0, originX, originY};
     }
+    static LocalMaskDehazeV5GpuContext makeClarity(
+        uint32_t fw, uint32_t fh, TargetGamut gamut, bool useSavedWeights = false, bool bandedSlot0 = false
+    ) noexcept {
+        return LocalMaskDehazeV5GpuContext{fw, fh, gamut, RGB(0.5f, 0.5f, 0.5f), false,
+            LocalMaskPostLookV5Kind::Clarity, useSavedWeights, bandedSlot0};
+    }
 };
+
+inline void packLocalMaskClarityV5LayerParams(
+    float clarityAmount,
+    const LocalMaskDehazeV5GpuContext& ctx,
+    float outParams[7],
+    uint32_t& outFieldDims
+) noexcept {
+    outParams[0] = clarityV5Amount(clarityAmount);
+    outParams[1] = clarityAmount < 0.0f ? 1.0f : 0.0f;
+    outParams[2] = outParams[3] = outParams[4] = outParams[5] = outParams[6] = 0.0f;
+    outFieldDims = (ctx.fieldWidth & 0xFFFFu) | ((ctx.fieldHeight & 0xFFFFu) << 16u);
+}
 
 inline void packLocalMaskTextureV5LayerParams(
     float textureAmount,
@@ -173,6 +195,7 @@ inline void packLocalMaskDehazeV5LayerParams(
 
 inline std::string localMaskDehazeV5ShaderSnippet() {
     return photoDehazeV5ShaderBody("lm", "LM_FN ", "LM_V3", "LM_V3C") +
+           photoClarityV5EvalShaderBody("lm", "LM_FN ", "LM_V3", "LM_V3C") +
            photoTextureV5EvalShaderBody("lm", "LM_FN ", "LM_V3", "LM_V3C") + R"lm(
 #ifndef LM_DEHAZE_FIELD_F
 LM_FN float lmSampleDehazeFieldF(uint fIdx LM_CTX_DECL) {
@@ -193,42 +216,58 @@ LM_FN float lmSampleDehazeField(uint baseOff, uint fw, uint fh, float u, float v
                         LM_DEHAZE_FIELD_F(baseOff + y1 * fw + x1), tx);
     return LM_LERP(top, bot, ty);
 }
-LM_FN LM_V3 lmApplyLayerDehazeV5(LM_V3 baseLin, uint layerBase, float u, float v, float finalW LM_CTX_DECL) {
+LM_FN LM_V3 lmApplyLayerV5Post(LM_V3 baseLin, uint layerBase, int x, int y, float u, float v, float finalW, uint passMode LM_CTX_DECL) {
     uint dims = LM_DESC_U(layerBase + 299u);
     if (dims == 0u) return baseLin;
     uint fw = dims & 65535u, fh = dims >> 16u, plane = fw * fh;
-    float sl = lmSampleDehazeField(0u, fw, fh, u, v LM_CTX_ARG);
-    float ic = lmSampleDehazeField(plane, fw, fh, u, v LM_CTX_ARG);
-    LM_V3 air = (LM_DESC_F(layerBase + 298u) > 0.5)
-        ? LM_V3C(LM_DEHAZE_FIELD_F(plane * 3u),
-                 LM_DEHAZE_FIELD_F(plane * 3u + 1u),
-                 LM_DEHAZE_FIELD_F(plane * 3u + 2u))
-        : LM_V3C(LM_DESC_F(layerBase + 295u), LM_DESC_F(layerBase + 296u), LM_DESC_F(layerBase + 297u));
-    LM_V3 dz = lmDehazeV5Eval(baseLin, sl, ic, air, LM_DESC_F(layerBase + 292u), LM_DESC_F(layerBase + 293u),
-        LM_DESC_F(layerBase + 294u) > 0.5, (LM_DESC_U(15u) >> 7u) & 3u);
-    return (finalW >= 0.999999) ? dz : LM_LERP(baseLin, dz, finalW);
+    uint mode = 0u;
+    float p0 = 0.0, p1 = 0.0, p2 = 0.0, p3 = 0.0, p4 = 0.0, p5 = 0.0;
+    LM_V3 air = LM_V3C(0.0, 0.0, 0.0);
+    bool isNeg = false;
+    if (passMode == 7u) {
+        mode = 0u;
+        p0 = lmSampleDehazeField(0u, fw, fh, u, v LM_CTX_ARG);
+        p1 = lmSampleDehazeField(plane, fw, fh, u, v LM_CTX_ARG);
+        p2 = LM_DESC_F(layerBase + 292u); p3 = LM_DESC_F(layerBase + 293u);
+        isNeg = LM_DESC_F(layerBase + 294u) > 0.5;
+        air = (LM_DESC_F(layerBase + 298u) > 0.5)
+            ? LM_V3C(LM_DEHAZE_FIELD_F(plane * 3u), LM_DEHAZE_FIELD_F(plane * 3u + 1u), LM_DEHAZE_FIELD_F(plane * 3u + 2u))
+            : LM_V3C(LM_DESC_F(layerBase + 295u), LM_DESC_F(layerBase + 296u), LM_DESC_F(layerBase + 297u));
+    } else if (passMode == 11u) {
+        mode = 1u; p3 = LM_DESC_F(layerBase + 292u); isNeg = LM_DESC_F(layerBase + 293u) > 0.5;
+        if (!isNeg) {
+            p0 = lmSampleDehazeField(0u, fw, fh, u, v LM_CTX_ARG);
+            p1 = lmSampleDehazeField(plane, fw, fh, u, v LM_CTX_ARG);
+        } else {
+            p2 = lmSampleDehazeField(plane * 2u, fw, fh, u, v LM_CTX_ARG);
+        }
+    } else {
+        mode = 2u; p5 = LM_DESC_F(layerBase + 292u);
+        float s = LM_DESC_F(layerBase + 293u), gx0 = LM_DESC_F(layerBase + 294u), gy0 = LM_DESC_F(layerBase + 295u);
+        float ox = LM_DESC_F(layerBase + 296u), oy = LM_DESC_F(layerBase + 297u);
+        float fx = clamp((ox + float(x) + 0.5) / s - 0.5 - gx0, 0.0, float(fw - 1u));
+        float fy = clamp((oy + float(y) + 0.5) / s - 0.5 - gy0, 0.0, float(fh - 1u));
+        uint x0 = uint(floor(fx)), y0 = uint(floor(fy)), x1 = min(x0 + 1u, fw - 1u), y1 = min(y0 + 1u, fh - 1u);
+        float tx = fx - float(x0), ty = fy - float(y0);
+        float w00 = (1.0 - tx) * (1.0 - ty), w10 = tx * (1.0 - ty), w01 = (1.0 - tx) * ty, w11 = tx * ty;
+        uint i00 = (y0 * fw + x0) * 5u, i10 = (y0 * fw + x1) * 5u, i01 = (y1 * fw + x0) * 5u, i11 = (y1 * fw + x1) * 5u;
+        float fv[5];
+        for (uint c = 0u; c < 5u; ++c)
+            fv[c] = LM_DEHAZE_FIELD_F(i00 + c) * w00 + LM_DEHAZE_FIELD_F(i10 + c) * w10 +
+                    LM_DEHAZE_FIELD_F(i01 + c) * w01 + LM_DEHAZE_FIELD_F(i11 + c) * w11;
+        p0 = fv[0]; p1 = fv[1]; p2 = fv[2]; p3 = fv[3]; p4 = fv[4];
+    }
+    LM_V3 outPx = lmV5ProPhotoEffect(baseLin, mode, (LM_DESC_U(15u) >> 7u) & 3u, p0, p1, p2, p3, p4, p5, air, isNeg);
+    return (finalW >= 0.999999) ? outPx : LM_LERP(baseLin, outPx, finalW);
+}
+LM_FN LM_V3 lmApplyLayerDehazeV5(LM_V3 baseLin, uint layerBase, float u, float v, float finalW LM_CTX_DECL) {
+    return lmApplyLayerV5Post(baseLin, layerBase, 0, 0, u, v, finalW, 7u LM_CTX_ARG);
 }
 LM_FN LM_V3 lmApplyLayerTextureV5(LM_V3 baseLin, uint layerBase, int x, int y, float finalW LM_CTX_DECL) {
-    uint dims = LM_DESC_U(layerBase + 299u);
-    if (dims == 0u) return baseLin;
-    uint gw = dims & 65535u, gh = dims >> 16u;
-    float gain = LM_DESC_F(layerBase + 292u), s = LM_DESC_F(layerBase + 293u);
-    float gx0 = LM_DESC_F(layerBase + 294u), gy0 = LM_DESC_F(layerBase + 295u);
-    float ox = LM_DESC_F(layerBase + 296u), oy = LM_DESC_F(layerBase + 297u);
-    float fx = clamp((ox + float(x) + 0.5) / s - 0.5 - gx0, 0.0, float(gw - 1u));
-    float fy = clamp((oy + float(y) + 0.5) / s - 0.5 - gy0, 0.0, float(gh - 1u));
-    uint x0 = uint(floor(fx)), y0 = uint(floor(fy));
-    uint x1 = min(x0 + 1u, gw - 1u), y1 = min(y0 + 1u, gh - 1u);
-    float tx = fx - float(x0), ty = fy - float(y0);
-    float w00 = (1.0 - tx) * (1.0 - ty), w10 = tx * (1.0 - ty), w01 = (1.0 - tx) * ty, w11 = tx * ty;
-    uint i00 = (y0 * gw + x0) * 5u, i10 = (y0 * gw + x1) * 5u, i01 = (y1 * gw + x0) * 5u, i11 = (y1 * gw + x1) * 5u;
-    float fv[5];
-    for (uint c = 0u; c < 5u; ++c) {
-        fv[c] = LM_DEHAZE_FIELD_F(i00 + c) * w00 + LM_DEHAZE_FIELD_F(i10 + c) * w10 +
-                LM_DEHAZE_FIELD_F(i01 + c) * w01 + LM_DEHAZE_FIELD_F(i11 + c) * w11;
-    }
-    LM_V3 outPx = lmTexV5Eval(baseLin, fv[0], fv[1], fv[2], fv[3], fv[4], gain, (LM_DESC_U(15u) >> 7u) & 3u);
-    return (finalW >= 0.999999) ? outPx : LM_LERP(baseLin, outPx, finalW);
+    return lmApplyLayerV5Post(baseLin, layerBase, x, y, 0.0, 0.0, finalW, 10u LM_CTX_ARG);
+}
+LM_FN LM_V3 lmApplyLayerClarityV5(LM_V3 baseLin, uint layerBase, float u, float v, float finalW LM_CTX_DECL) {
+    return lmApplyLayerV5Post(baseLin, layerBase, 0, 0, u, v, finalW, 11u LM_CTX_ARG);
 }
 )lm";
 }

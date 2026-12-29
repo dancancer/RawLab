@@ -287,7 +287,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
         }
         if (setup.dehazeActive) applyDehazeBanded(context, setup, native, curW, curH);
         runToneAndContrastMasksBanded(context, setup, native, curW, curH);
-        if (!setup.maskTextureV5Active) setup.savedMaskWeights = {};
+        if (!setup.maskClarityV5Active && !setup.maskTextureV5Active) setup.savedMaskWeights = {};
         return true;
     }
 
@@ -304,7 +304,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
         native = std::move(baseOut);
         if (setup.dehazeActive) applyDehazeBanded(context, setup, native, curW, curH);
         runToneAndContrastMasksBanded(context, setup, native, curW, curH);
-        if (!setup.maskTextureV5Active) setup.savedMaskWeights = {};
+        if (!setup.maskClarityV5Active && !setup.maskTextureV5Active) setup.savedMaskWeights = {};
     } else {
         ImageData postLook(static_cast<int>(curW), static_cast<int>(curH));
         context.bands(native, curW, curH, 2, &postLook, 5);
@@ -457,19 +457,38 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, PhotoRenderSetup& 
         }
     }
     if (setup.clarityActive) {
+        const TargetGamut gamut = static_cast<TargetGamut>(setup.targetGamut);
         const bool hasPre = params.precomputedClarity && !params.precomputedClarity->empty();
         const ClarityField localClarity = hasPre ? ClarityField{}
-            : buildClarityField(native, setup.diagSrcW, setup.diagSrcH, params.processingVersion);
+            : buildClarityField(native, setup.diagSrcW, setup.diagSrcH, params.processingVersion, gamut);
         const ClarityField& clarityState = hasPre ? *params.precomputedClarity : localClarity;
         std::vector<float> clarityData;
         SpatialGpuParams spClarity{};
         spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-        spClarity.strength = params.atmosphere.clarity;
         packClarityFieldBuffer(clarityState, clarityData, spClarity);
+        fillSpatialClarityV5Params(params.atmosphere.clarity, gamut, spClarity);
         fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
-        ImageData clarified(setup.pw, setup.ph);
-        context.spatialBands(native, clarified, spClarity, 0u, &clarityData);
-        native = std::move(clarified);
+        if (params.atmosphere.clarity != 0.0f) {
+            ImageData clarified(setup.pw, setup.ph);
+            context.spatialBands(native, clarified, spClarity, 0u, &clarityData);
+            native = std::move(clarified);
+        }
+        if (setup.maskClarityV5Active) {
+            std::vector<float> maskData;
+            SpatialGpuParams spMask = spClarity;
+            if (params.atmosphere.clarity != 0.0f) {
+                const bool hasPreM = params.precomputedMaskClarity && !params.precomputedMaskClarity->empty();
+                const ClarityField localM = hasPreM ? ClarityField{}
+                    : buildClarityField(native, setup.diagSrcW, setup.diagSrcH, params.processingVersion, gamut);
+                packClarityFieldBuffer(hasPreM ? *params.precomputedMaskClarity : localM, maskData, spMask);
+            }
+            const auto& activeData = maskData.empty() ? clarityData : maskData;
+            context.uploadField(&activeData);
+            const LocalMaskSavedWeights* wHost = setup.savedMaskWeights.empty() ? nullptr : &setup.savedMaskWeights;
+            const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
+                spMask.flags[1], spMask.flags[2], gamut, wHost != nullptr, wHost != nullptr);
+            context.runLocalMasksBanded(native, params, nullptr, context.buffers[3], &clCtx, nullptr, wHost);
+        }
     }
     if (setup.textureActive) {
         ImageData textured(setup.pw, setup.ph);

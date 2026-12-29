@@ -112,11 +112,12 @@ const char* encodeMetalLocalMaskLayers(
     using Blur = LocalMaskGpuBlurKind;
     constexpr uint32_t kFullChunk = std::numeric_limits<uint32_t>::max();
     const bool postLookTexture = !pack.words.empty() && ((pack.words[15] & 4096u) != 0u);
-    const bool postLookContrast = !postLookTexture && !pack.words.empty() && ((pack.words[15] & 1024u) != 0u);
-    const bool postLookDehaze = !postLookTexture && !postLookContrast && !pack.words.empty() && ((pack.words[15] & 2048u) != 0u);
-    const bool isPostLook = postLookTexture || postLookContrast || postLookDehaze;
+    const bool postLookClarity = !postLookTexture && !pack.words.empty() && ((pack.words[15] & 8192u) != 0u);
+    const bool postLookContrast = !postLookTexture && !postLookClarity && !pack.words.empty() && ((pack.words[15] & 1024u) != 0u);
+    const bool postLookDehaze = !postLookTexture && !postLookClarity && !postLookContrast && !pack.words.empty() && ((pack.words[15] & 2048u) != 0u);
+    const bool isPostLook = postLookTexture || postLookClarity || postLookContrast || postLookDehaze;
     const Mode nonSpatialMode = postLookTexture ? Mode::PostLookTexture
-        : (postLookContrast ? Mode::PostLookContrast : (postLookDehaze ? Mode::PostLookDehaze : Mode::NonSpatial));
+        : (postLookClarity ? Mode::PostLookClarity : (postLookContrast ? Mode::PostLookContrast : (postLookDehaze ? Mode::PostLookDehaze : Mode::NonSpatial)));
     for (uint32_t li = layerBegin; li < layerEnd; ++li) {
         const auto& meta = pack.layers[li];
         const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
@@ -358,7 +359,8 @@ bool encodeMetalPostLookV5Masks(
     (void)allowAnchorSample;
     const RenderParams& renderParams = state.renderParams;
     const bool active = (kind == LocalMaskPostLookV5Kind::Texture) ? state.maskTextureV5Active
-        : ((kind == LocalMaskPostLookV5Kind::Contrast) ? state.maskContrastV5Active : state.maskDehazeV5Active);
+        : ((kind == LocalMaskPostLookV5Kind::Clarity) ? state.maskClarityV5Active
+            : ((kind == LocalMaskPostLookV5Kind::Contrast) ? state.maskContrastV5Active : state.maskDehazeV5Active));
     if (!active) return true;
     MetalContext& context = *state.context;
     if (!context.localMasksExecutePipeline)
@@ -369,7 +371,7 @@ bool encodeMetalPostLookV5Masks(
     const bool residentWeights = state.postLookMaskWeightBuf != nil && workRowOffset == 0u && bandRows == workHeight;
     const bool bandedWeights = !residentWeights && !state.savedMaskWeights.empty() && workRowOffset + bandRows <= static_cast<uint32_t>(state.savedMaskWeights.height);
     const TargetGamut tgtGamut = static_cast<TargetGamut>(state.workParams.targetGamut);
-    LocalMaskDehazeV5GpuContext plCtx = (kind == LocalMaskPostLookV5Kind::Texture && texCtx != nullptr) ? *texCtx
+    LocalMaskDehazeV5GpuContext plCtx = ((kind == LocalMaskPostLookV5Kind::Texture || kind == LocalMaskPostLookV5Kind::Clarity) && texCtx != nullptr) ? *texCtx
         : ((kind == LocalMaskPostLookV5Kind::Contrast) ? LocalMaskDehazeV5GpuContext::makeContrast(tgtGamut, residentWeights || bandedWeights, bandedWeights)
             : LocalMaskDehazeV5GpuContext{state.dehazeParamsTemplate.flags[1], state.dehazeParamsTemplate.flags[2], tgtGamut,
                 RGB(state.dehazeParamsTemplate.airlight[0], state.dehazeParamsTemplate.airlight[1], state.dehazeParamsTemplate.airlight[2]),
@@ -381,7 +383,7 @@ bool encodeMetalPostLookV5Masks(
     id<MTLBuffer> descBuf = makeBuffer(context.device, lmPack.words.size() * sizeof(uint32_t));
     if (!descBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to allocate Metal post-look mask descriptor");
     std::memcpy(descBuf.contents, lmPack.words.data(), lmPack.words.size() * sizeof(uint32_t));
-    id<MTLBuffer> fieldBuf = (kind == LocalMaskPostLookV5Kind::Texture) ? (texFieldBuf ? texFieldBuf : state.dummyFieldBuffer)
+    id<MTLBuffer> fieldBuf = (kind == LocalMaskPostLookV5Kind::Texture || kind == LocalMaskPostLookV5Kind::Clarity) ? (texFieldBuf ? texFieldBuf : state.dummyFieldBuffer)
         : ((kind == LocalMaskPostLookV5Kind::Contrast) ? state.dummyFieldBuffer : state.dehazeFieldBuffer);
     if (!bandedWeights) {
         const char* err = encodeMetalLocalMaskLayers(encoder, context, lmPack, 0u, static_cast<uint32_t>(lmPack.layers.size()),

@@ -387,40 +387,99 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
     }
 }
 
+void GlesPhotoContext::runClarityV5Gpu(int curIdx, uint32_t w, uint32_t h, int sw, int sh,
+                                       uint32_t targetGamut, uint64_t cacheKey, ClarityField* cachePtr,
+                                       SpatialGpuParams& spClarity, GLuint& outFieldBuf) {
+    const auto [aW, aH] = clarityV5SmallSize(static_cast<int>(w), static_cast<int>(h));
+    const uint32_t aw = static_cast<uint32_t>(aW), ah = static_cast<uint32_t>(aH);
+    const size_t plane = static_cast<size_t>(aw) * ah;
+    const size_t outBytes = (((plane * 3u) + 1u) & ~size_t(1u)) * sizeof(float);
+    if (cacheKey != 0u && clarityCacheKey == cacheKey && clarityCacheAw == aw && clarityCacheAh == ah &&
+        clarityCacheVersion == ProcessingVersion::BasicV5 && clarityCacheGamut == targetGamut && workCapacities[6] >= outBytes) {
+        spClarity.flags[0] = 3u | ((targetGamut & 3u) << 2u);
+        spClarity.flags[1] = aw; spClarity.flags[2] = ah; spClarity.flags[3] = 0u;
+        outFieldBuf = workBuffers[6]; return;
+    }
+    if (cachePtr && cacheKey != 0u && cachePtr->fingerprint == cacheKey &&
+        cachePtr->version == ProcessingVersion::BasicV5 && cachePtr->targetGamut == static_cast<TargetGamut>(targetGamut) &&
+        cachePtr->width == aW && cachePtr->height == aH && !cachePtr->empty()) {
+        std::vector<float> clarityData; packClarityFieldBuffer(*cachePtr, clarityData, spClarity);
+        allocateWork(6, clarityData.size() * sizeof(float));
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(clarityData.size() * sizeof(float)), clarityData.data());
+        checkGL();
+        clarityCacheKey = cacheKey; clarityCacheAw = aw; clarityCacheAh = ah;
+        clarityCacheVersion = ProcessingVersion::BasicV5; clarityCacheGamut = targetGamut; outFieldBuf = workBuffers[6]; return;
+    }
+    allocateWork(3, plane * 4u * sizeof(float)); allocateWork(6, std::max(outBytes, plane * sizeof(float))); allocateWork(7, sizeof(uint32_t) * 4u);
+    AtmoUbo ubo{}; ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = aw; ubo.dims[3] = ah;
+    ubo.cfg[1] = 0u; ubo.cfg[2] = 4u; ubo.extra[2] = targetGamut;
+    glUseProgram(atmoProgram); glBindBuffer(GL_UNIFORM_BUFFER, atmoUbo);
+    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(AtmoUbo), &ubo);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, atmoUbo);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers[curIdx]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, workBuffers[3]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, workBuffers[6]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, workBuffers[7]);
+    glDispatchCompute(static_cast<GLuint>((plane + kWorkgroup - 1u) / kWorkgroup), 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT); checkGL();
+    std::vector<float> smallL(plane), smallE(plane);
+    {
+        ScopedSsboReadMap mapL(workBuffers[3], plane * 4u * sizeof(float));
+        const auto* pL = static_cast<const float*>(mapL.ptr);
+        for (size_t i = 0; i < plane; ++i) smallL[i] = pL[i * 4u];
+        mapL.finish();
+        ScopedSsboReadMap mapE(workBuffers[6], plane * sizeof(float));
+        std::memcpy(smallE.data(), mapE.ptr, plane * sizeof(float));
+        mapE.finish();
+        readbacks += 2u;
+    }
+    ClarityField built;
+    buildClarityV5FieldFromSmall(smallL.data(), smallE.data(), aW, aH, static_cast<TargetGamut>(targetGamut), built);
+    std::vector<float> clarityData; packClarityFieldBuffer(built, clarityData, spClarity);
+    allocateWork(6, clarityData.size() * sizeof(float));
+    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(clarityData.size() * sizeof(float)), clarityData.data());
+    checkGL();
+    clarityCacheKey = cacheKey; clarityCacheAw = aw; clarityCacheAh = ah;
+    clarityCacheVersion = ProcessingVersion::BasicV5; clarityCacheGamut = targetGamut; outFieldBuf = workBuffers[6];
+    if (cachePtr) {
+        const uint64_t nextBuilds = cachePtr->builds + 1u;
+        *cachePtr = std::move(built); cachePtr->builds = nextBuilds; cachePtr->fingerprint = cacheKey;
+        cachePtr->sourceWidth = sw; cachePtr->sourceHeight = sh;
+        cachePtr->workingWidth = static_cast<int>(w); cachePtr->workingHeight = static_cast<int>(h);
+    }
+}
+
 void GlesPhotoContext::runClarityGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
-                                            ProcessingVersion version, uint64_t cacheKey,
+                                            ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                                             ClarityField* cachePtr, bool syncCache,
                                             SpatialGpuParams& spClarity, GLuint& outFieldBuf) {
     ensureAtmoProgram();
     const int sw = diagSrcW > 0 ? diagSrcW : static_cast<int>(w);
     const int sh = diagSrcH > 0 ? diagSrcH : static_cast<int>(h);
+    if (usesBasicV5Controls(version)) {
+        runClarityV5Gpu(curIdx, w, h, sw, sh, targetGamut, cacheKey, cachePtr, spClarity, outFieldBuf);
+        return;
+    }
     const double scale = std::min(1.0, 1024.0 / std::max(sw, sh));
     const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(sw * scale))));
     const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(sh * scale))));
     const size_t plane = static_cast<size_t>(aw) * ah;
     const size_t outBytes = plane * 2u * sizeof(float);
-
     if (cacheKey != 0u && clarityCacheKey == cacheKey && clarityCacheAw == aw && clarityCacheAh == ah &&
-        workCapacities[6] >= outBytes) {
+        clarityCacheVersion == version && workCapacities[6] >= outBytes) {
         spClarity.flags[0] = usesBasicV3Controls(version) ? 1u : 0u;
-        spClarity.flags[1] = aw;
-        spClarity.flags[2] = ah;
-        spClarity.flags[3] = 0u;
-        outFieldBuf = workBuffers[6];
-        return;
+        spClarity.flags[1] = aw; spClarity.flags[2] = ah; spClarity.flags[3] = 0u;
+        outFieldBuf = workBuffers[6]; return;
     }
-    if (cachePtr && cacheKey != 0u && cachePtr->fingerprint == cacheKey &&
-        cachePtr->version == version &&
-        cachePtr->width == static_cast<int>(aw) && cachePtr->height == static_cast<int>(ah) &&
-        cachePtr->medium.size() == plane && cachePtr->residual.size() == plane) {
-        std::vector<float> clarityData;
-        packClarityFieldBuffer(*cachePtr, clarityData, spClarity);
+    if (cachePtr && cacheKey != 0u && cachePtr->fingerprint == cacheKey && cachePtr->version == version &&
+        cachePtr->width == static_cast<int>(aw) && cachePtr->height == static_cast<int>(ah) && !cachePtr->empty()) {
+        std::vector<float> clarityData; packClarityFieldBuffer(*cachePtr, clarityData, spClarity);
         allocateWork(6, clarityData.size() * sizeof(float));
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(clarityData.size() * sizeof(float)), clarityData.data());
         checkGL();
         clarityCacheKey = cacheKey; clarityCacheAw = aw; clarityCacheAh = ah;
-        outFieldBuf = workBuffers[6];
-        return;
+        clarityCacheVersion = version; clarityCacheGamut = targetGamut;
+        outFieldBuf = workBuffers[6]; return;
     }
 
     const bool basicV3 = usesBasicV3Controls(version);
@@ -471,9 +530,8 @@ void GlesPhotoContext::runClarityGpu(int curIdx, uint32_t w, uint32_t h, int dia
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
     checkGL();
 
-    clarityCacheKey = cacheKey;
-    clarityCacheAw = aw;
-    clarityCacheAh = ah;
+    clarityCacheKey = cacheKey; clarityCacheAw = aw; clarityCacheAh = ah;
+    clarityCacheVersion = version; clarityCacheGamut = targetGamut;
     spClarity.flags[0] = basicV3 ? 1u : 0u;
     spClarity.flags[1] = aw;
     spClarity.flags[2] = ah;

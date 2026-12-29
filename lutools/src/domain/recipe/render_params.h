@@ -217,6 +217,7 @@ struct RenderParams {
     GpuRenderStatsRequest* gpuStats = nullptr;
     std::shared_ptr<const DehazeAnalysis> precomputedDehaze;
     std::shared_ptr<const ClarityField> precomputedClarity;
+    std::shared_ptr<const ClarityField> precomputedMaskClarity;
     std::shared_ptr<const FilmOpticsField> precomputedFilmOptics;
     bool hasCustomToSrgb = false;
     ColorConverter::Matrix3x3 customToSrgb{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};

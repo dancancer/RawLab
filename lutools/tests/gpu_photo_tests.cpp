@@ -2419,6 +2419,198 @@ int main() {
                           r.textureV5FieldBuilds() == 4,
                     "05/0.5 Metal zero precomputedClarity fingerprint must disable cache (builds=" + std::to_string(r.textureV5FieldBuilds()) + ")");
             }
+            // 07 BasicV5 clarity: Ordinary (>384) & RAW, sRGB & DisplayP3, ±0.5/±1.0,
+            // Resident/Banded/ROI, 100% mask == whole, whole+mask, 2-layer stacked masks (incl. ColorRange Stage 6 weight),
+            // cache hit/invalidation, and v3/v4 halo & bit-exact parity.
+            {
+                const auto dngU8 = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+                const std::string dngPath(dngU8.begin(), dngU8.end());
+                const int cw = 480, ch = 360;
+                std::vector<uint8_t> ordRgb(size_t(cw) * ch * 3u);
+                for (int y = 0; y < ch; ++y) {
+                    for (int x = 0; x < cw; ++x) {
+                        float r = 0.45f, g = 0.45f, b = 0.45f;
+                        if (y < 120) {
+                            const int per = (x < 240) ? 10 : 28;
+                            r = g = b = ((x % per) < (per / 2)) ? 0.75f : 0.22f;
+                        } else if (y < 240) {
+                            r = (x < 240) ? 0.12f : 0.88f;
+                            g = (x < 240) ? 0.18f : 0.78f;
+                            b = (x < 240) ? 0.25f : 0.30f;
+                        } else {
+                            const float u = float(x) / float(cw - 1);
+                            r = (x < 80) ? 0.0f : (x > 400 ? 1.0f : (0.15f + 0.75f * u));
+                            g = (x < 80) ? 0.0f : (x > 400 ? 1.0f : (0.30f + 0.50f * u));
+                            b = (x < 80) ? 0.0f : (x > 400 ? 1.0f : (0.85f - 0.65f * u));
+                        }
+                        const size_t i = (size_t(y) * cw + x) * 3u;
+                        ordRgb[i] = uint8_t(std::lround(r * 255.0f));
+                        ordRgb[i + 1u] = uint8_t(std::lround(g * 255.0f));
+                        ordRgb[i + 2u] = uint8_t(std::lround(b * 255.0f));
+                    }
+                }
+                sony2fuji::Pipeline::RenderExecutionOptions roOrd07{};
+                roOrd07.inputType = sony2fuji::RenderInputType::Buffer;
+                roOrd07.inputPixels = ordRgb.data();
+                roOrd07.inputWidth = cw;
+                roOrd07.inputHeight = ch;
+                roOrd07.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+                roOrd07.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+                roOrd07.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+                roOrd07.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+                roOrd07.sizeMode = sony2fuji::RenderSizeMode::Native;
+                roOrd07.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::Pipeline::RenderExecutionOptions roRaw07{};
+                roRaw07.inputType = sony2fuji::RenderInputType::Raw;
+                roRaw07.inputPath = dngPath;
+                roRaw07.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+                roRaw07.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+                roRaw07.sizeMode = sony2fuji::RenderSizeMode::Native;
+                roRaw07.intent = sony2fuji::RenderIntent::Final;
+
+                auto makeClarityMask = [](float cl) {
+                    sony2fuji::LocalMaskStackOptions lm;
+                    sony2fuji::LocalMaskLayer l; l.id = "fullCl"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                    l.adjustments.clarity = cl;
+                    lm.layers.push_back(l);
+                    return lm;
+                };
+                // Halo check: BasicV5 clarity-only mask has 0 halo, FrontEndV4 has >0 halo.
+                {
+                    const auto clM = makeClarityMask(0.8f);
+                    const int hV5 = sony2fuji::computeLocalMaskRoiHalo(clM, 1000, 1000, true);
+                    const int hV4 = sony2fuji::computeLocalMaskRoiHalo(clM, 1000, 1000, false);
+                    checkPass(hV5 == 0 && hV4 > 0, "07 BasicV5 clarity mask halo=0 vs v4 halo=" + std::to_string(hV4));
+                }
+                auto renderCpuGpu = [&](const sony2fuji::CanonicalEditState& st, const sony2fuji::Pipeline::RenderExecutionOptions& opt,
+                                        sony2fuji::OwnedPixelBuffer& outC, sony2fuji::OwnedPixelBuffer& outG) {
+                    sony2fuji::Pipeline pc, pg;
+                    pc.setGpuConfig(sony2fuji::GpuMode::Off);
+                    pg.setGpuConfig(sony2fuji::GpuMode::Force);
+                    return pc.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                           pc.renderWithOptions(opt, nullptr, &outC) == sony2fuji::RenderStatus::Ok &&
+                           pg.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                           pg.renderWithOptions(opt, nullptr, &outG) == sony2fuji::RenderStatus::Ok;
+                };
+                // Whole & 100% mask parity (Ordinary & RAW × sRGB & DisplayP3 × ±0.5, ±1.0)
+                for (bool isRaw : {false, true}) {
+                    const auto& opt = isRaw ? roRaw07 : roOrd07;
+                    for (auto ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                        for (float amt : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                            sony2fuji::CanonicalEditState sw{}, sm{};
+                            sw.processingVersion = sm.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            sw.exportColorSpace = sm.exportColorSpace = ecs;
+                            sw.atmosphere.clarity = amt;
+                            sm.localMasks = makeClarityMask(amt);
+                            sony2fuji::OwnedPixelBuffer wc, wg, mc, mg;
+                            const bool okW = renderCpuGpu(sw, opt, wc, wg);
+                            const bool okM = renderCpuGpu(sm, opt, mc, mg);
+                            const int dW = okW ? maxBufDn(wc, wg) : 999;
+                            const int dM = okM ? maxBufDn(mc, mg) : 999;
+                            const int dMWC = (okW && okM) ? maxBufDn(wc, mc) : 999;
+                            const int dMWG = (okW && okM) ? maxBufDn(wg, mg) : 999;
+                            checkPass(okW && okM && dW <= 1 && dM <= 1 && dMWC <= 1 && dMWG <= 1,
+                                std::string("07 Metal ") + (isRaw ? "RAW" : "Ord") + " ecs=" + std::to_string(int(ecs)) +
+                                " cl=" + std::to_string(amt) + " dW=" + std::to_string(dW) + " dM=" + std::to_string(dM) +
+                                " mVsWC=" + std::to_string(dMWC) + " mVsWG=" + std::to_string(dMWG));
+                        }
+                    }
+                }
+                // Whole + mask simultaneously, 2 stacked masks (ColorRange Stage 6 sat=-1 + Stage 8 clarity=+0.8 + Radial clarity=-0.6),
+                // across Resident, Banded (simulated small VRAM), and ROI Preview tile.
+                {
+                    sony2fuji::CanonicalEditState st{};
+                    st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    st.atmosphere.clarity = 0.5f;
+                    sony2fuji::LocalMaskLayer l1; l1.id = "cr"; l1.enabled = true; l1.amount = 100.0f;
+                    sony2fuji::MaskComponent c1; c1.id = "c1"; c1.kind = sony2fuji::MaskComponentKind::ColorRange;
+                    c1.colorRange = {205.0f, 0.55f, 0.50f, 65.0f, 50.0f, 50.0f, 50.0f};
+                    l1.components = {c1}; l1.adjustments.saturation = -1.0f; l1.adjustments.clarity = 0.8f;
+                    sony2fuji::LocalMaskLayer l2; l2.id = "rad"; l2.enabled = true; l2.amount = 100.0f;
+                    sony2fuji::MaskComponent c2; c2.id = "c2"; c2.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                    c2.radial = {{0.5f, 0.5f}, 0.35f, 0.35f, 0.0f, 30.0f, 50.0f};
+                    l2.components = {c2}; l2.adjustments.clarity = -0.6f;
+                    st.localMasks.layers = {l1, l2};
+                    sony2fuji::OwnedPixelBuffer bc, bg, bgBand;
+                    const bool okRes = renderCpuGpu(st, roOrd07, bc, bg);
+                    const int dRes = okRes ? maxBufDn(bc, bg) : 999;
+                    setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16384", 1);
+                    sony2fuji::Pipeline pBand; pBand.setGpuConfig(sony2fuji::GpuMode::Force);
+                    const bool okBand = pBand.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                        pBand.renderWithOptions(roOrd07, nullptr, &bgBand) == sony2fuji::RenderStatus::Ok;
+                    unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+                    const int dBand = okBand ? maxBufDn(bc, bgBand) : 999;
+                    auto roRoi = roOrd07;
+                    roRoi.intent = sony2fuji::RenderIntent::Preview;
+                    roRoi.viewportRoi = {true, 0.15, 0.20, 0.70, 0.65, 256};
+                    sony2fuji::OwnedPixelBuffer rc, rg;
+                    const bool okRoi = renderCpuGpu(st, roRoi, rc, rg);
+                    const int dRoi = okRoi ? maxBufDn(rc, rg) : 999;
+                    checkPass(okRes && okBand && okRoi && dRes <= 1 && dBand <= 1 && dRoi <= 1,
+                        "07 Metal whole+2-layer masks dRes=" + std::to_string(dRes) +
+                        " dBand=" + std::to_string(dBand) + " dRoi=" + std::to_string(dRoi));
+                }
+                // Metal cache hit on clarity drag (builds == 1) and rebuild on exposure / gamut / version change.
+                {
+                    sony2fuji::Pipeline p; p.setGpuConfig(sony2fuji::GpuMode::Force);
+                    auto optPrev = roOrd07; optPrev.intent = sony2fuji::RenderIntent::Preview;
+                    sony2fuji::CanonicalEditState st{};
+                    st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    st.atmosphere.clarity = 0.4f;
+                    sony2fuji::OwnedPixelBuffer b1, b2, b3, b4, b5, bRef;
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b1) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1,
+                        "07 Metal clarity cache initial build=1");
+                    st.atmosphere.clarity = 0.85f;
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b2) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && maxBufDn(b1, b2) > 0,
+                        "07 Metal clarity drag hits cache (builds=" + std::to_string(p.clarityFieldBuilds()) + ")");
+                    st.atmosphere.clarity = -0.6f;
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b3) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && maxBufDn(b2, b3) > 0,
+                        "07 Metal clarity neg drag hits cache (builds=" + std::to_string(p.clarityFieldBuilds()) + ")");
+                    st.exposureEv = 0.6f;
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b4) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 2,
+                        "07 Metal exposure change rebuilds clarity field (builds=" + std::to_string(p.clarityFieldBuilds()) + ")");
+                    // Final DisplayP3 gamut change rebuilds and matches fresh.
+                    st.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3;
+                    sony2fuji::Pipeline pFresh; pFresh.setGpuConfig(sony2fuji::GpuMode::Force);
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(roOrd07, nullptr, &b5) == sony2fuji::RenderStatus::Ok &&
+                              pFresh.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              pFresh.renderWithOptions(roOrd07, nullptr, &bRef) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 3 && maxBufDn(b5, bRef) == 0,
+                        "07 Metal gamut change rebuilds clarity field and matches fresh (builds=" +
+                        std::to_string(p.clarityFieldBuilds()) + ")");
+                    // Version change v5 -> v4 resets/rebuilds and matches fresh v4 bit-exact.
+                    st.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+                    sony2fuji::Pipeline pFreshV4; pFreshV4.setGpuConfig(sony2fuji::GpuMode::Force);
+                    sony2fuji::OwnedPixelBuffer bV4, bV4Ref;
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(roOrd07, nullptr, &bV4) == sony2fuji::RenderStatus::Ok &&
+                              pFreshV4.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              pFreshV4.renderWithOptions(roOrd07, nullptr, &bV4Ref) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && maxBufDn(bV4, bV4Ref) == 0 && maxBufDn(bV4, b5) > 0,
+                        "07 Metal version change v5->v4 rebuilds (builds=" + std::to_string(p.clarityFieldBuilds()) +
+                        ") and matches fresh bit-exact (dn=" + std::to_string(maxBufDn(bV4, bV4Ref)) + ")");
+                }
+                // Version 3 & 4 whole + mask clarity CPU vs Metal parity unchanged.
+                for (auto pv : {sony2fuji::ProcessingVersion::BasicV3, sony2fuji::ProcessingVersion::FrontEndV4}) {
+                    sony2fuji::CanonicalEditState st{};
+                    st.processingVersion = pv;
+                    st.atmosphere.clarity = 0.65f;
+                    st.localMasks = makeClarityMask(-0.45f);
+                    sony2fuji::OwnedPixelBuffer bc, bg;
+                    const bool ok = renderCpuGpu(st, roOrd07, bc, bg);
+                    const int dn = ok ? maxBufDn(bc, bg) : 999;
+                    checkPass(ok && dn <= 1, "07 v" + std::to_string(int(pv)) + " whole+mask clarity CPU vs Metal maxDN=" + std::to_string(dn));
+                }
+            }
         }
     }
 

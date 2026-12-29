@@ -795,7 +795,8 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
                 halo += spotHalo;
             }
-            halo += computeLocalMaskRoiHalo(stateSnap.localMasks, canvasW, canvasH);
+            halo += computeLocalMaskRoiHalo(stateSnap.localMasks, canvasW, canvasH,
+                usesBasicV5Controls(stateSnap.processingVersion));
             RoiSubRect srcRect = computeGeometrySourceBounds(
                 canvasW, canvasH, geom, roiPlan.ox0, roiPlan.oy0, roiPlan.ox1, roiPlan.oy1, halo);
             if (srcRect.empty()) return RenderStatus::InvalidArgument;

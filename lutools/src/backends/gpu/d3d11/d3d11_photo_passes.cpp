@@ -349,6 +349,7 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
     const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
     const bool isPostLook = (postLookPassMode == LocalMaskGpuPassMode::PostLookDehaze ||
                              postLookPassMode == LocalMaskGpuPassMode::PostLookContrast ||
+                             postLookPassMode == LocalMaskGpuPassMode::PostLookClarity ||
                              postLookPassMode == LocalMaskGpuPassMode::PostLookTexture);
     const Buffer* boundPrefix = (prefixBuf && prefixBuf->srv) ? prefixBuf : &filterDummy;
     const Buffer* boundField = basicField.srv ? &basicField : &filterDummy;
@@ -518,7 +519,8 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
     }
     const auto postPass = dehazeV5Ctx
         ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
-            : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze))
+            : (dehazeV5Ctx->isPostLookClarity() ? LocalMaskGpuPassMode::PostLookClarity
+                : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)))
         : LocalMaskGpuPassMode::NonSpatial;
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
         executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curPtr, nextSlotFn, prefixPtr,
@@ -544,7 +546,8 @@ void D3D11PhotoRenderer::Impl::runLocalMasksBanded(
     } guard{*this};
     const auto postPass = dehazeV5Ctx
         ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
-            : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze))
+            : (dehazeV5Ctx->isPostLookClarity() ? LocalMaskGpuPassMode::PostLookClarity
+                : (dehazeV5Ctx->isPostLookContrast() ? LocalMaskGpuPassMode::PostLookContrast : LocalMaskGpuPassMode::PostLookDehaze)))
         : LocalMaskGpuPassMode::NonSpatial;
     const size_t dispatchLimit = std::min<size_t>(UINT32_MAX, static_cast<size_t>(pw) * (65535u * 16u));
     prelook_bands::BandLimits limits{kPhotoTileBytes, budget.maxBufferBytes, dispatchLimit, "Direct3D 11"};
@@ -776,24 +779,18 @@ void D3D11PhotoRenderer::Impl::runGeometryResident(Buffer& srcBuf, Buffer& dstBu
     const uint32_t outCount = gp.outWidth * gp.outHeight;
     allocate(dstBuf, outCount, true);
     context->CSSetShader(geometryShader.Get(), nullptr, 0);
-    auto cb = geometryConstants.Get();
-    context->CSSetConstantBuffers(0, 1, &cb);
-    auto srv = srcBuf.srv.Get();
-    auto uav = dstBuf.uav.Get();
-    context->CSSetShaderResources(0, 1, &srv);
-    context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+    auto cb = geometryConstants.Get(); context->CSSetConstantBuffers(0, 1, &cb);
+    auto srv = srcBuf.srv.Get(); auto uav = dstBuf.uav.Get();
+    context->CSSetShaderResources(0, 1, &srv); context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
     constexpr uint32_t kChunk = 65535u * 128u;
     for (uint32_t off = 0; off < outCount; off += kChunk) {
         checkProcessingCancellation();
         const uint32_t chunk = std::min(kChunk, outCount - off);
-        gp.baseIndex = off;
-        context->UpdateSubresource(cb, 0, nullptr, &gp, 0, 0);
+        gp.baseIndex = off; context->UpdateSubresource(cb, 0, nullptr, &gp, 0, 0);
         context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
     }
-    ID3D11ShaderResourceView* emptyS = nullptr;
-    ID3D11UnorderedAccessView* emptyU = nullptr;
-    context->CSSetShaderResources(0, 1, &emptyS);
-    context->CSSetUnorderedAccessViews(0, 1, &emptyU, nullptr);
+    ID3D11ShaderResourceView* emptyS = nullptr; ID3D11UnorderedAccessView* emptyU = nullptr;
+    context->CSSetShaderResources(0, 1, &emptyS); context->CSSetUnorderedAccessViews(0, 1, &emptyU, nullptr);
     checked(d3d11DeviceStatus(*device.Get()));
 }
 

@@ -22,6 +22,7 @@
 #include "domain/color/photo_lut.h"
 #include "domain/effects/chroma_denoise.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_sharpen_v2.h"
@@ -316,7 +317,8 @@ struct GlesPhotoContext {
     uint32_t dehazeCacheAw = 0, dehazeCacheAh = 0;
     float dehazeCacheMinTrans = 0.2f;
     uint64_t clarityCacheKey = 0;
-    uint32_t clarityCacheAw = 0, clarityCacheAh = 0;
+    uint32_t clarityCacheAw = 0, clarityCacheAh = 0, clarityCacheGamut = 0;
+    ProcessingVersion clarityCacheVersion = ProcessingVersion::Legacy;
     uint64_t texV5CacheKey = 0;
     uint64_t texV5FieldBuilds = 0;
     uint32_t texV5GridW = 0, texV5GridH = 0;
@@ -426,10 +428,16 @@ struct GlesPhotoContext {
                       ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                       DehazeAnalysis* cachePtr, bool syncCache,
                       SpatialGpuParams& spDehaze, GLuint& outFieldBuf);
+    void runClarityV5Gpu(int curIdx, uint32_t w, uint32_t h, int sw, int sh,
+                         uint32_t targetGamut, uint64_t cacheKey, ClarityField* cachePtr,
+                         SpatialGpuParams& spClarity, GLuint& outFieldBuf);
     void runClarityGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
-                       ProcessingVersion version, uint64_t cacheKey,
+                       ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                        ClarityField* cachePtr, bool syncCache,
                        SpatialGpuParams& spClarity, GLuint& outFieldBuf);
+    void runClarityV5Resident(int& curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
+                              const RenderParams& params, uint32_t targetGamut, uint64_t clarityKey,
+                              bool maskClarityV5Active, bool syncCache, GLuint weightBuf);
     void runChromaDenoiseGpu(int srcIdx, int dstIdx, uint32_t w, uint32_t h, int mode,
                              uint32_t targetGamut = 0u, bool allowUnbounded = false);
     void runGeometryResident(int srcIdx, int dstIdx, uint32_t srcW, uint32_t srcH,
@@ -506,6 +514,7 @@ struct PhotoRenderSetup {
     bool dehazeActive;
     bool maskDehazeV5Active;
     bool maskContrastV5Active;
+    bool maskClarityV5Active;
     bool maskTextureV5Active;
     bool postLookMaskReadsColor;
     bool clarityActive;

@@ -1144,30 +1144,26 @@ kernel void atmoAnalysisImage(
     uint gid [[thread_position_in_grid]]) {
     uint count = p.aw * p.ah;
     if (gid >= count) return;
-    uint x = gid % p.aw;
-    uint y = gid / p.aw;
-    float sx = float(p.srcWidth) / float(p.aw);
-    float sy = float(p.srcHeight) / float(p.ah);
-    float invArea = 1.0f / (sx * sy);
-    float left = float(x) * sx;
-    float right = float(x + 1u) * sx;
-    float top = float(y) * sy;
-    float bottom = float(y + 1u) * sy;
-    int iy0 = int(top);
-    int iy1 = min(int(p.srcHeight), int(ceil(bottom)));
-    int ix0 = int(left);
-    int ix1 = min(int(p.srcWidth), int(ceil(right)));
-    float3 acc = float3(0.0f);
+    uint x = gid % p.aw, y = gid / p.aw;
+    float sx = float(p.srcWidth) / float(p.aw), sy = float(p.srcHeight) / float(p.ah), invArea = 1.0f / (sx * sy);
+    float left = float(x) * sx, right = float(x + 1u) * sx, top = float(y) * sy, bottom = float(y + 1u) * sy;
+    int iy0 = int(top), iy1 = min(int(p.srcHeight), int(ceil(bottom))), ix0 = int(left), ix1 = min(int(p.srcWidth), int(ceil(right)));
+    bool isClV5 = (p.basicV3 & 4u) != 0u;
+    float3 acc = float3(0.0f); float accL = 0.0f, accE = 0.0f;
     for (int iy = iy0; iy < iy1; ++iy) {
-        float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
-        uint rowBase = uint(iy) * p.srcWidth;
+        float wy = min(bottom, float(iy + 1)) - max(top, float(iy)); uint rowBase = uint(iy) * p.srcWidth;
         for (int ix = ix0; ix < ix1; ++ix) {
-            float wx = min(right, float(ix + 1)) - max(left, float(ix));
+            float w = (min(right, float(ix + 1)) - max(left, float(ix))) * wy;
             float3 px = float3(src[rowBase + uint(ix)]);
-            float3 lin = float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
-            acc += (wx * wy) * lin;
+            if (isClV5) {
+                float yv = (isfinite(px.x) && isfinite(px.y) && isfinite(px.z)) ? dot(max(spDehazeV5ToPP(spDehazeV5Decode3(px), p.pad0), float3(0.0f)).xy, float2(0.288f, 0.712f)) : 0.0f;
+                float yc = clamp(yv, 0.0f, 1.0f);
+                accL += w * log2((spClarityV5Unroll1(yv) + 0.001953125f) * 5.4200542005f);
+                accE += w * ((yc <= 0.0031308f) ? (12.92f * yc) : (1.055f * pow(max(yc, 0.0031308f), 0.416666657f) - 0.055f));
+            } else acc += w * float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
         }
     }
+    if (isClV5) { darkOut[gid] = accL * invArea; lumaOut[gid] = accE * invArea; return; }
     float3 rgb = acc * invArea;
     if ((p.basicV3 & 2u) != 0u) {
         float3 ppLin = max(spDehazeV5ToPP(rgb, p.pad0), float3(0.0f));

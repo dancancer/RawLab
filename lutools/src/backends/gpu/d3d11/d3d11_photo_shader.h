@@ -1015,7 +1015,7 @@ RWStructuredBuffer<float> dstF1B : register(u4);
 float atmoDecodeSrgb(float x) { float c = clamp(x, 0.0, 1.0); return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
 float atmoLuma(float3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
 float atmoSmooth(float x) { float c = clamp(x, 0.0, 1.0); return c * c * (3.0 - 2.0 * c); }
-)hlsl") + photoAtmoV5ProPhotoShader("", "float3", "float3") + R"hlsl(
+)hlsl") + photoAtmoV5ProPhotoShader("", "float3", "float3") + photoAtmoClarityV5HelpersShader("", "float3", "float3") + R"hlsl(
 [numthreads(128, 1, 1)]
 void atmoAnalysisImage(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
@@ -1024,26 +1024,26 @@ void atmoAnalysisImage(uint3 id : SV_DispatchThreadID) {
     float sx = float(atDims.x) / float(atDims.z), sy = float(atDims.y) / float(atDims.w), invArea = 1.0 / (sx * sy);
     float left = float(x) * sx, right = float(x + 1u) * sx, top = float(y) * sy, bottom = float(y + 1u) * sy;
     int iy0 = int(top), iy1 = min(int(atDims.y), int(ceil(bottom))), ix0 = int(left), ix1 = min(int(atDims.x), int(ceil(right)));
-    float3 acc = float3(0.0, 0.0, 0.0);
+    bool isClV5 = (atBasicV3 & 4u) != 0u; uint gamut = (atBasicV3 >> 3u) & 3u;
+    float3 acc = float3(0.0, 0.0, 0.0); float accL = 0.0, accE = 0.0;
     for (int iy = iy0; iy < iy1; ++iy) {
         float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
         uint rowBase = uint(iy) * atDims.x;
         for (int ix = ix0; ix < ix1; ++ix) {
-            float wx = min(right, float(ix + 1)) - max(left, float(ix));
+            float w = (min(right, float(ix + 1)) - max(left, float(ix))) * wy;
             float3 px = srcRgb[rowBase + uint(ix)];
-            acc += (wx * wy) * float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
+            if (isClV5) { float yv = atmoClarityV5Luma(float3(atmoClarityV5Decode(px.x), atmoClarityV5Decode(px.y), atmoClarityV5Decode(px.z)), gamut); accL += w * atmoClarityV5LogL(yv); accE += w * atmoEncodeSrgb(clamp(yv, 0.0, 1.0)); }
+            else acc += w * float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
         }
     }
+    if (isClV5) { dstF1[gid] = accL * invArea; dstF1B[gid] = accE * invArea; return; }
     float3 rgb = acc * invArea;
     if ((atBasicV3 & 2u) != 0u) {
-        float3 pp = atmoToEncodedProPhoto(rgb, (atBasicV3 >> 3u) & 3u);
-        dstRgb[gid] = pp; dstF1[gid] = min(pp.x, min(pp.y, pp.z)); dstF1B[gid] = 0.288 * pp.x + 0.712 * pp.y;
-        return;
+        float3 pp = atmoToEncodedProPhoto(rgb, gamut);
+        dstRgb[gid] = pp; dstF1[gid] = min(pp.x, min(pp.y, pp.z)); dstF1B[gid] = 0.288 * pp.x + 0.712 * pp.y; return;
     }
-    dstRgb[gid] = rgb;
-    dstF1[gid] = min(rgb.x, min(rgb.y, rgb.z));
-    float lum = atmoLuma(rgb);
-    dstF1B[gid] = (atBasicV3 & 1u) != 0u ? sqrt(max(lum, 0.0)) : lum;
+    dstRgb[gid] = rgb; dstF1[gid] = min(rgb.x, min(rgb.y, rgb.z));
+    float lum = atmoLuma(rgb); dstF1B[gid] = (atBasicV3 & 1u) != 0u ? sqrt(max(lum, 0.0)) : lum;
 }
 
 [numthreads(128, 1, 1)]

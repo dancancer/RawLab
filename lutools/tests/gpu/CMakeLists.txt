@@ -202,7 +202,7 @@ if(NOT IOS AND NOT ANDROID)
             src/domain/color/color_converter.cpp src/domain/color/photo_color.cpp src/domain/effects/photo_effects.cpp
             src/domain/tone/photo_tone_controls.cpp src/domain/tone/photo_basic_controls_v3.cpp
             src/domain/color/dcp_look.cpp src/base/pinned_source_file.cpp
-            src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
+            src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_clarity_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
             src/domain/color/photo_calibration.cpp src/domain/color/photo_point_color.cpp src/domain/color/photo_selective_color.cpp
             src/domain/color/photo_bw_mixer.cpp src/domain/effects/photo_sharpen_v2.cpp src/domain/effects/photo_defringe.cpp
             src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_local_masks_brush_cache.cpp src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp src/domain/effects/photo_spot_heal.cpp

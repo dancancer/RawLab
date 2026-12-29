@@ -50,6 +50,7 @@ struct CpuStagePass {
     LocalMaskPreparedAnchors* localMaskAnchorsOut = nullptr;
     DehazeAnalysis* dehaze = nullptr;
     ClarityField* clarity = nullptr;
+    ClarityField* maskClarity = nullptr;
     TextureV5Field* textureV5 = nullptr;
     FilmOpticsField* filmOptics = nullptr;
     const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr;

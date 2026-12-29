@@ -258,40 +258,72 @@ namespace {
 void applyBasicV5TextureTailCpu(
     ImageData& image, const RenderParams& params, const CpuStagePass& pass,
     TargetGamut targetGamut, bool guide, bool tile, bool fullPixelGrid,
-    float clarity, const ClarityField* activeClarity, bool maskTextureV5,
+    float clarity, const ClarityField* activeClarity, bool maskClarityV5, bool maskTextureV5,
     bool filmOptics, const LocalMaskSavedWeights* savedWeightsPtr,
     const DetailGuideFields& guideFields
 ) {
     const bool unbounded = usesSceneGamutCompression(params.processingVersion);
+    const LocalMaskPreparedAnchors* anchors = guide ? pass.localMaskAnchorsOut : pass.localMaskAnchors;
+    const SubRectMap maskRoi = guide ? SubRectMap{} : pass.roiMap;
     if (guide || !fullPixelGrid) {
         if (params.noiseReduction > 0.0f && !guide) pipeline_stages_detail::applyNoiseReduction(image, params.noiseReduction);
         if (guide) {
-            if (clarity != 0.0f) *pass.clarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+            if (clarity != 0.0f) {
+                *pass.clarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                if (maskClarityV5 || filmOptics) applyClarityWithField(image, clarity, *pass.clarity);
+                if (maskClarityV5 && pass.maskClarity) {
+                    *pass.maskClarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                    if (filmOptics) applyLocalMasksPostLookClarityV5(image, params.localMasks, *pass.maskClarity, {}, anchors, savedWeightsPtr);
+                }
+            } else if (maskClarityV5) {
+                *pass.clarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                if (filmOptics) applyLocalMasksPostLookClarityV5(image, params.localMasks, *pass.clarity, {}, anchors, savedWeightsPtr);
+            }
             if (!filmOptics) return;
-            if (clarity != 0.0f) applyClarityWithField(image, clarity, *pass.clarity);
-        } else if (tile && clarity != 0.0f && pass.clarity && !pass.clarity->empty()) {
-            applyClarityWithField(image, clarity, *pass.clarity, pass.roiMap);
-        } else if (clarity != 0.0f) {
-            applyClarity(image, clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+        } else if (tile) {
+            if (clarity != 0.0f && pass.clarity && !pass.clarity->empty()) applyClarityWithField(image, clarity, *pass.clarity, pass.roiMap);
+            if (maskClarityV5) {
+                const ClarityField* mc = (clarity != 0.0f) ? pass.maskClarity : pass.clarity;
+                if (mc && !mc->empty()) applyLocalMasksPostLookClarityV5(image, params.localMasks, *mc, pass.roiMap, anchors, savedWeightsPtr);
+            }
+        } else {
+            if (clarity != 0.0f) applyClarity(image, clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+            if (maskClarityV5) {
+                const auto mc = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                applyLocalMasksPostLookClarityV5(image, params.localMasks, mc, pass.roiMap, anchors, savedWeightsPtr);
+            }
         }
         if (params.atmosphere.texture != 0.0f) {
             applyTextureV5(image, params.atmosphere.texture, pass.analysisWidth, pass.analysisHeight, pass.roiMap, targetGamut, nullptr);
         }
         if (maskTextureV5) {
             applyLocalMasksPostLookTextureV5(image, params.localMasks, pass.analysisWidth, pass.analysisHeight, targetGamut,
-                guide ? SubRectMap{} : pass.roiMap, guide ? pass.localMaskAnchorsOut : pass.localMaskAnchors, savedWeightsPtr, nullptr);
+                maskRoi, anchors, savedWeightsPtr, nullptr);
         }
         applyDetailAdjustments(image, 0.0f, params.sharpening, 0.0f, pass.analysisWidth, pass.analysisHeight, params.processingVersion,
             nullptr, pass.roiMap, 0.0f, params.sharpenV2, 0, 0, params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr, guide ? &guideFields : nullptr);
         return;
     }
     if (clarity != 0.0f && activeClarity) applyClarityWithField(image, clarity, *activeClarity, pass.roiMap);
+    if (maskClarityV5) {
+        ClarityField localMaskClarity;
+        const ClarityField* mc = nullptr;
+        if (tile) {
+            mc = (clarity != 0.0f) ? pass.maskClarity : pass.clarity;
+        } else if (clarity == 0.0f && activeClarity) {
+            mc = activeClarity;
+        } else {
+            mc = &resolveClarityField(image, (clarity == 0.0f) ? pass.clarity : nullptr,
+                pass.analysisWidth, pass.analysisHeight, params.processingVersion, localMaskClarity, targetGamut);
+        }
+        if (mc && !mc->empty()) applyLocalMasksPostLookClarityV5(image, params.localMasks, *mc, pass.roiMap, anchors, savedWeightsPtr);
+    }
     if (params.atmosphere.texture != 0.0f) {
         applyTextureV5(image, params.atmosphere.texture, pass.analysisWidth, pass.analysisHeight, pass.roiMap, targetGamut, tile ? nullptr : pass.textureV5);
     }
     if (maskTextureV5) {
         applyLocalMasksPostLookTextureV5(image, params.localMasks, pass.analysisWidth, pass.analysisHeight, targetGamut,
-            pass.roiMap, pass.localMaskAnchors, savedWeightsPtr, (params.atmosphere.texture == 0.0f && !tile) ? pass.textureV5 : nullptr);
+            pass.roiMap, anchors, savedWeightsPtr, (params.atmosphere.texture == 0.0f && !tile) ? pass.textureV5 : nullptr);
     }
     if (filmOptics) {
         if (tile && pass.filmOptics && !pass.filmOptics->empty() && pass.roiMap.active()) {
@@ -313,11 +345,10 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const float clarity = params.atmosphere.clarity;
     const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
     const bool maskContrastV5 = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    const bool maskClarityV5 = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
     const bool savePreLookWeights = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
-    const bool anyDehaze = (dehaze != 0.0f) || maskDehazeV5;
-    const bool filmOptics = params.filmOptics.active();
-    const bool guideNeedsLook = anyDehaze || clarity != 0.0f || filmOptics;
-    const bool guideNeedsPostLook = clarity != 0.0f || filmOptics;
+    const bool anyDehaze = (dehaze != 0.0f) || maskDehazeV5, anyClarity = (clarity != 0.0f) || maskClarityV5, filmOptics = params.filmOptics.active();
+    const bool guideNeedsLook = anyDehaze || anyClarity || filmOptics, guideNeedsPostLook = anyClarity || filmOptics;
 
     const bool spotHealActive = params.spotHeal.active();
     const bool hasPreLook = params.hasPreLookLinearStages();
@@ -662,10 +693,11 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const DetailGuideFields guideFields{pass.clarity, pass.filmOptics};
     const bool basicV5Tex = usesBasicV5Controls(params.processingVersion);
     const bool maskTextureV5 = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
+    const bool useBasicV5Tail = basicV5Tex && (anyClarity || params.atmosphere.texture != 0.0f || maskTextureV5);
     if (guide || !fullPixelGrid) {
-        if (basicV5Tex && (params.atmosphere.texture != 0.0f || maskTextureV5)) {
+        if (useBasicV5Tail) {
             applyBasicV5TextureTailCpu(image, params, pass, targetGamut, guide, tile, fullPixelGrid,
-                clarity, nullptr, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
+                clarity, nullptr, maskClarityV5, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
         } else {
             applyDetailAdjustments(image, params.noiseReduction, params.sharpening, clarity,
                 pass.analysisWidth, pass.analysisHeight, params.processingVersion,
@@ -685,18 +717,18 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     }
     ClarityField localClarity;
     const ClarityField* activeClarity = nullptr;
-    if (clarity != 0.0f) {
+    if (anyClarity) {
         if (tile && pass.clarity && !pass.clarity->empty() && pass.roiMap.active()) {
             activeClarity = pass.clarity;
         } else {
             activeClarity = &resolveClarityField(
-                image, pass.clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localClarity);
+                image, pass.clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localClarity, targetGamut);
         }
     }
     const bool unbounded = usesSceneGamutCompression(params.processingVersion);
-    if (basicV5Tex && (params.atmosphere.texture != 0.0f || maskTextureV5)) {
+    if (useBasicV5Tail) {
         applyBasicV5TextureTailCpu(image, params, pass, targetGamut, false, tile, true,
-            clarity, activeClarity, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
+            clarity, activeClarity, maskClarityV5, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
     } else if (filmOptics) {
         applyFusedSpatialTail(image, clarity, activeClarity, params.atmosphere.texture,
             textureWidth, textureHeight, 0.0f, {}, {}, pass.roiMap, unbounded);

@@ -19,65 +19,66 @@ inline std::string photoTextureV5EvalShaderBody(
     const char* vec3Type,
     const char* vec3Ctor
 ) {
-    using K = TextureV5Constants;
     std::ostringstream ss;
     ss.imbue(std::locale::classic());
     ss << std::fixed << std::setprecision(9);
     const std::string p(prefix), q(fnQual), v(vec3Type), vc(vec3Ctor);
     ss << "\n" << q << v << " " << p << "TexV5Eval(" << v << " enc, float aL, float bL, float aC, float b1, float b2, float gain, uint gamut) {\n"
        << "    if (gain == 0.0) return enc;\n"
-       << "    " << v << " z3 = " << vc << "(0.0, 0.0, 0.0), o3 = " << vc << "(1.0, 1.0, 1.0), w3 = " << vc << "(" << K::kWhite << ", " << K::kWhite << ", " << K::kWhite << ");\n"
-       << "    bool bounded = (enc.x >= 0.0 && enc.x <= 1.0 && enc.y >= 0.0 && enc.y <= 1.0 && enc.z >= 0.0 && enc.z <= 1.0);\n"
-       << "    " << v << " lin = " << p << "DehazeV5Decode3(enc);\n"
-       << "    " << v << " pp = clamp(" << p << "DehazeV5ToPP(lin, gamut), z3, o3);\n"
-       << "    " << v << " arg = max((" << (K::kK * K::kT) << " * pp) / (" << vc << "(" << K::kOneMinusT << ", " << K::kOneMinusT << ", " << K::kOneMinusT << ") + " << K::kT << " * (o3 - pp)), " << vc << "(1e-30, 1e-30, 1e-30));\n"
-       << "    " << v << " u = min(" << K::kGray << " * exp2(0.666666667 * log2(arg)), w3);\n"
-       << "    " << v << " d3 = " << vc << "(" << K::kOffsetD << ", " << K::kOffsetD << ", " << K::kOffsetD << ");\n"
-       << "    float L = log2((0.288 * u.x + 0.712 * u.y + " << K::kOffsetD << ") * " << (1.0f / K::kGray) << ");\n"
-       << "    " << v << " lgU = log2(u + d3);\n"
-       << "    float c1 = lgU.x - lgU.y, c2 = lgU.z - lgU.y;\n"
-       << "    float Lp = min(L + (L - aL * L - bL) * gain, 10.0);\n"
-       << "    float c1p = clamp(c1 + (c1 - aC * c1 - b1) * gain, -20.0, 20.0);\n"
-       << "    float c2p = clamp(c2 + (c2 - aC * c2 - b2) * gain, -20.0, 20.0);\n"
-       << "    float k1 = exp2(c1p), k2 = exp2(c2p);\n"
-       << "    float yp = max(0.0, " << K::kGray << " * exp2(Lp) - " << K::kOffsetD << ");\n"
-       << "    float k = (yp + " << K::kOffsetD << ") / (0.288 * k1 + 0.712);\n"
-       << "    " << v << " up = clamp(" << vc << "(k * k1, k, k * k2) - d3, z3, w3);\n"
-       << "    " << v << " u15 = up * sqrt(up);\n"
-       << "    " << v << " ppOut = min((u15 * " << K::kInvT << ") / (u15 + " << vc << "(" << K::kC << ", " << K::kC << ", " << K::kC << ")), o3);\n"
-       << "    " << v << " linOut = " << p << "DehazeV5FromPP(ppOut, gamut);\n"
-       << "    if (bounded) linOut = clamp(linOut, z3, o3);\n"
-       << "    " << v << " outPx = " << p << "DehazeV5Encode3(linOut);\n"
-       << "    return bounded ? clamp(outPx, z3, o3) : outPx;\n"
+       << "    return " << p << "V5ProPhotoEffect(enc, 2u, gamut, aL, bL, aC, b1, b2, gain, " << vc << "(0.0, 0.0, 0.0), false);\n"
        << "}\n";
     return ss.str();
 }
 
 inline std::string photoTextureV5SpatialApplyShader() {
     return R"shader(
-SP_FN SP_V3 spTextureV5ApplyPixel(int x, int y SP_CTX_DECL) {
+SP_FN SP_V3 spBasicV5PostPixel(int x, int y, uint st SP_CTX_DECL) {
     SP_V3 enc = SP_SRC(x, y);
     if (!SP_FINITE(enc) || SP_STRENGTH == 0.0) return enc;
-    uint gw = SP_FLAGS.y, gh = SP_FLAGS.z;
-    if (gw == 0u || gh == 0u) return enc;
-    float s = float(max(1u, (SP_FLAGS.x >> 4u) & 255u));
-    uint gamut = SP_FLAGS.x & 3u;
-    float fx = clamp((SP_AIRLIGHT.x + float(x) + 0.5) / s - 0.5 - SP_AIRLIGHT.z, 0.0, float(gw - 1u));
-    float fy = clamp((SP_AIRLIGHT.y + float(y) + 0.5) / s - 0.5 - SP_AIRLIGHT.w, 0.0, float(gh - 1u));
-    uint x0 = uint(floor(fx)), y0 = uint(floor(fy));
-    uint x1 = min(x0 + 1u, gw - 1u), y1 = min(y0 + 1u, gh - 1u);
+    uint fw = SP_FLAGS.y, fh = SP_FLAGS.z, bOff = SP_FLAGS.w;
+    if (fw == 0u || fh == 0u) return enc;
+    bool isTex = (st == 9u), isNeg = (!isTex) && (SP_STRENGTH < 0.0);
+    uint planeSize = fw * fh;
+    float fx, fy;
+    if (isTex) {
+        float s = float(max(1u, (SP_FLAGS.x >> 4u) & 255u));
+        fx = (SP_AIRLIGHT.x + float(x) + 0.5) / s - 0.5 - SP_AIRLIGHT.z;
+        fy = (SP_AIRLIGHT.y + float(y) + 0.5) / s - 0.5 - SP_AIRLIGHT.w;
+    } else {
+        float u = SP_ROI_RECT.x + ((float(x) + 0.5) / float(SP_WIDTH)) * SP_ROI_RECT.z;
+        float v = SP_ROI_RECT.y + ((float(y) + 0.5) / float(SP_HEIGHT)) * SP_ROI_RECT.w;
+        fx = u * float(fw) - 0.5;
+        fy = v * float(fh) - 0.5;
+    }
+    fx = clamp(fx, 0.0, float(fw - 1u));
+    fy = clamp(fy, 0.0, float(fh - 1u));
+    uint x0 = uint(floor(fx)), y0 = uint(floor(fy)), x1 = min(x0 + 1u, fw - 1u), y1 = min(y0 + 1u, fh - 1u);
     float tx = fx - float(x0), ty = fy - float(y0);
     float w00 = (1.0 - tx) * (1.0 - ty), w10 = tx * (1.0 - ty), w01 = (1.0 - tx) * ty, w11 = tx * ty;
-    uint bOff = SP_FLAGS.w;
-    uint i00 = bOff + (y0 * gw + x0) * 5u, i10 = bOff + (y0 * gw + x1) * 5u;
-    uint i01 = bOff + (y1 * gw + x0) * 5u, i11 = bOff + (y1 * gw + x1) * 5u;
+    uint stride = isTex ? 5u : 1u;
+    uint compStep = isTex ? 1u : planeSize;
+    uint nComp = isTex ? 5u : ((st == 2u && isNeg) ? 1u : 2u);
+    uint startOff = bOff + ((st == 2u && isNeg) ? (planeSize * 2u) : 0u);
+    uint i00 = startOff + (y0 * fw + x0) * stride, i10 = startOff + (y0 * fw + x1) * stride;
+    uint i01 = startOff + (y1 * fw + x0) * stride, i11 = startOff + (y1 * fw + x1) * stride;
     float fv[5];
-    for (uint c = 0u; c < 5u; ++c) {
-        fv[c] = SP_FIELD(i00 + c) * w00 + SP_FIELD(i10 + c) * w10 +
-                SP_FIELD(i01 + c) * w01 + SP_FIELD(i11 + c) * w11;
+    for (uint c = 0u; c < 5u; ++c) fv[c] = 0.0;
+    for (uint c = 0u; c < nComp; ++c) {
+        uint co = c * compStep;
+        fv[c] = SP_FIELD(i00 + co) * w00 + SP_FIELD(i10 + co) * w10 + SP_FIELD(i01 + co) * w01 + SP_FIELD(i11 + co) * w11;
     }
-    return spTexV5Eval(enc, fv[0], fv[1], fv[2], fv[3], fv[4], SP_STRENGTH, gamut);
+    uint mode = isTex ? 2u : (st == 1u ? 0u : 1u);
+    uint gamut = isTex ? (SP_FLAGS.x & 3u) : ((SP_FLAGS.x >> 2u) & 3u);
+    float p0 = fv[0], p1 = fv[1], p2 = isTex ? fv[2] : (st == 1u ? SP_SHARPEN_CORING : fv[0]);
+    float p3 = isTex ? fv[3] : (st == 1u ? SP_SHARPEN_MASK_LOW : SP_SHARPEN_CORING);
+    SP_V3 air = (st == 1u)
+        ? (SP_AIRLIGHT.w < 0.0
+            ? SP_V3C(SP_FIELD(bOff + planeSize * 3u), SP_FIELD(bOff + planeSize * 3u + 1u), SP_FIELD(bOff + planeSize * 3u + 2u))
+            : SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z))
+        : SP_V3C(0.0, 0.0, 0.0);
+    return spV5ProPhotoEffect(enc, mode, gamut, p0, p1, p2, p3, fv[4], SP_STRENGTH, air, isNeg);
 }
+SP_FN SP_V3 spTextureV5ApplyPixel(int x, int y SP_CTX_DECL) { return spBasicV5PostPixel(x, y, 9u SP_CTX_ARG); }
 )shader";
 }
 

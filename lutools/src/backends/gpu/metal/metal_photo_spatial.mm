@@ -177,15 +177,11 @@ void computeClarityCacheKey(PhotoRenderState& state) {
     if (!(state.session || renderParams.clarityCache || renderParams.textureV5Cache) || state.dehazeKey == 0) return;
     uint64_t h = fnvHashVal(state.dehazeKey, renderParams.atmosphere.dehaze);
     if (!mixPrecomputedDehazeKey(h, renderParams.precomputedDehaze.get())) return;
-    h = fnvHashVal(h, hashLocalMaskStackBeforeTextureV5(renderParams.localMasks, usesBasicV5Controls(renderParams.processingVersion)));
-    h = fnvHashVal(h, renderParams.highlights);
-    h = fnvHashVal(h, renderParams.shadows);
-    h = fnvHashVal(h, renderParams.contrast);
-    h = fnvHashVal(h, renderParams.saturation);
-    h = fnvHashVal(h, renderParams.toneCurve);
-    h = fnvHashVal(h, renderParams.curveApplyToLuminosity);
-    h = fnvHashVal(h, renderParams.toneControls);
-    h = fnvHashVal(h, renderParams.hsl);
+    h = fnvHashVal(h, hashLocalMaskStackBeforeClarityV5(renderParams.localMasks, usesBasicV5Controls(renderParams.processingVersion)));
+    h = fnvHashVal(h, renderParams.highlights); h = fnvHashVal(h, renderParams.shadows);
+    h = fnvHashVal(h, renderParams.contrast); h = fnvHashVal(h, renderParams.saturation);
+    h = fnvHashVal(h, renderParams.toneCurve); h = fnvHashVal(h, renderParams.curveApplyToLuminosity);
+    h = fnvHashVal(h, renderParams.toneControls); h = fnvHashVal(h, renderParams.hsl);
     h = fnvHashVal(h, renderParams.colorGrading);
     h = fnvHashVal(h, renderParams.bw.hash());
     h = fnvHashVal(h, renderParams.pointColor.hash());
@@ -460,6 +456,7 @@ bool encodeResidentClarity(PhotoRenderState& state) {
     computeClarityCacheKey(state);
     if (!state.clarityActive) return true;
     const RenderParams& renderParams = state.renderParams;
+    if (usesBasicV5Controls(renderParams.processingVersion)) return encodeResidentClarityV5(state);
     MetalContext& context = *state.context;
     MetalPhotoSession* session = state.session;
     if (!state.hasPreClarity) {
@@ -574,8 +571,10 @@ bool encodeMetalTextureV5Stage(
     const int32_t bandOriginY = roiOy + static_cast<int32_t>(workRowOffset);
     uint64_t cacheKey = 0;
     if (allowCache && state.session && renderParams.intent == RenderIntent::Preview && state.clarityKey != 0) {
-        uint64_t h = fnvHashVal(state.clarityKey, renderParams.atmosphere.clarity);
-        if (mixPrecomputedClarityKey(h, renderParams.precomputedClarity.get())) {
+        uint64_t h = fnvHashVal(fnvHashVal(state.clarityKey, renderParams.atmosphere.clarity),
+            hashLocalMaskStackBeforeTextureV5(renderParams.localMasks, true));
+        if (mixPrecomputedClarityKey(h, renderParams.precomputedClarity.get()) &&
+            mixPrecomputedClarityKey(h, renderParams.precomputedMaskClarity.get())) {
             cacheKey = fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(
                 h, state.texV5Grid.s), state.texV5Grid.q), roiOx), bandOriginY), state.workParams.targetGamut);
         }

@@ -18,7 +18,8 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     addIf(params.effects.active(), GpuStage::Effects);
     addIf(params.filmOptics.active(), GpuStage::FilmOptics);
     addIf(params.atmosphere.dehaze != 0.0f || params.atmosphere.clarity != 0.0f ||
-          localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks), GpuStage::Atmosphere);
+          localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks) ||
+          localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks), GpuStage::Atmosphere);
     addIf(params.atmosphere.texture != 0.0f ||
           localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks), GpuStage::Texture);
     addIf((params.basicV3 && params.basicTone.active()) ||
@@ -30,8 +31,12 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     addIf(params.spotHeal.active(), GpuStage::SpotHeal);
     if (params.localMasks.active()) {
         stages.add(GpuStage::LocalMasks);
+        const bool basicV5 = usesBasicV5Controls(params.processingVersion);
         addIf(std::any_of(params.localMasks.layers.begin(), params.localMasks.layers.end(),
-            [](const LocalMaskLayer& layer) { return layer.active() && layer.adjustments.hasSpatialOps(); }),
+            [basicV5](const LocalMaskLayer& layer) {
+                return layer.active() && (basicV5 ? layer.adjustments.hasSpatialOpsIgnoringPostLookV5()
+                                                  : layer.adjustments.hasSpatialOps());
+            }),
             GpuStage::LocalMaskSpatial);
         addIf(countSavedWeightLayersV5(params.processingVersion, params.localMasks) > 0u,
             GpuStage::LocalMaskWeights);

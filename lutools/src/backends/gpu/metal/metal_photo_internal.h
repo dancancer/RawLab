@@ -10,6 +10,7 @@
 #include "base/gpu_memory_budget.h"
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/effects/photo_spot_heal.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "domain/recipe/analog_internal.h"
 
@@ -343,9 +344,9 @@ struct MetalPhotoSession {
     id<MTLBuffer> dehazeFieldBuf = nil;
     uint64_t dehazeGpuKey = 0;
     SpatialGpuParams dehazeParamsCache{};
-    id<MTLBuffer> clarityFieldBuf = nil;
-    uint64_t clarityGpuKey = 0;
-    SpatialGpuParams clarityParamsCache{};
+    id<MTLBuffer> clarityFieldBuf = nil, maskClarityFieldBuf = nil;
+    uint64_t clarityGpuKey = 0, maskClarityGpuKey = 0;
+    SpatialGpuParams clarityParamsCache{}, maskClarityParamsCache{};
     id<MTLBuffer> texV5FieldBuf = nil;
     uint64_t texV5GpuKey = 0;
     uint64_t texV5FieldBuilds = 0;
@@ -421,6 +422,7 @@ enum MetalStageMask : uint32_t {
     kStageTone = 1u << 2,
     kStageNoise = 1u << 3,
     kStageClarity = 1u << 4,
+    kStageMaskClarity = 1u << 11,
     kStageTexture = 1u << 5,
     kStageFilmOptics = 1u << 6,
     kStagePostOptics = 1u << 7,
@@ -477,9 +479,7 @@ struct PhotoRenderState {
     bool hasPreLookLinearStages = false;
     bool defringeActive = false;
     bool dehazeActive = false;
-    bool maskDehazeV5Active = false;
-    bool maskContrastV5Active = false;
-    bool maskTextureV5Active = false;
+    bool maskDehazeV5Active = false, maskContrastV5Active = false, maskClarityV5Active = false, maskTextureV5Active = false;
     bool postLookMaskReadsColor = false;
     bool clarityActive = false;
     bool textureActive = false;
@@ -503,17 +503,13 @@ struct PhotoRenderState {
     id<MTLBuffer> dummyFieldBuffer = nil;
     id<MTLBuffer> dehazeFieldBuffer = nil;
     SpatialGpuParams dehazeParamsTemplate{};
-    id<MTLBuffer> clarityFieldBuffer = nil;
-    SpatialGpuParams clarityParamsTemplate{};
+    id<MTLBuffer> clarityFieldBuffer = nil, maskClarityFieldBuffer = nil;
+    SpatialGpuParams clarityParamsTemplate{}, maskClarityParamsTemplate{};
 
     int diagSrcW = 0;
     int diagSrcH = 0;
-    bool hasPreDehaze = false;
-    bool hasPreClarity = false;
-    bool hasPreFilmOptics = false;
-    bool needDehazeAnalysis = false;
-    bool needClarityAnalysis = false;
-    bool needFilmOpticsBuild = false;
+    bool hasPreDehaze = false, hasPreClarity = false, hasPreMaskClarity = false, hasPreFilmOptics = false;
+    bool needDehazeAnalysis = false, needClarityAnalysis = false, needMaskClarityAnalysis = false, needFilmOpticsBuild = false;
     id<MTLBuffer> preFilmOpticsGlow = nil;
     FilmOpticsGpuParams preFilmOpticsComp{};
 
@@ -695,6 +691,7 @@ bool runResidentPhotoStage(PhotoRenderState& state, id<MTLComputePipelineState> 
                            const CachedDcp* stagesDcp = nullptr, id<MTLBuffer> extraBuffer = nil,
                            const void* extraBytes = nullptr, size_t extraBytesLen = 0,
                            const PhotoParams* overrideParams = nullptr);
+bool encodeResidentClarityV5(PhotoRenderState& state);
 bool executeResidentRender(PhotoRenderState& state, ImageData& output);
 
 inline bool metalCanEarlyResize(const RenderParams& renderParams,

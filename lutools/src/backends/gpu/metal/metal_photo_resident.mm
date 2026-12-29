@@ -68,6 +68,8 @@ void MetalPhotoSession::releaseWorkspace() noexcept {
     dehazeGpuKey = 0;
     clarityFieldBuf = nil;
     clarityGpuKey = 0;
+    maskClarityFieldBuf = nil;
+    maskClarityGpuKey = 0;
     texV5FieldBuf = nil;
     texV5GpuKey = 0;
     atmoAnalysisBuf = nil;
@@ -120,7 +122,7 @@ size_t MetalPhotoSession::workspaceBytes() const noexcept {
     };
     return len(workA) + len(workB) + len(aux1) + len(aux2) + len(resizeOut) + len(geomOut) + len(uint8Out) +
         len(basicFieldBuf) + len(basicBaseFieldBuf) + len(basicTmpBuf) + len(basicScratchBuf) +
-        len(dehazeFieldBuf) + len(clarityFieldBuf) + len(texV5FieldBuf) +
+        len(dehazeFieldBuf) + len(clarityFieldBuf) + len(maskClarityFieldBuf) + len(texV5FieldBuf) +
         len(atmoAnalysisBuf) + len(atmoDarkBuf) + len(atmoLumaBuf) + len(atmoTmp1Buf) +
         len(atmoTmp4ABuf) + len(atmoTmp4BBuf) + len(atmoHistBuf) + len(atmoStateBuf) + len(atmoPartialsBuf) +
         len(chromaLabBuf) + len(chromaAbBuf) + len(chromaDeltaBuf) + len(chromaCandBuf) +
@@ -447,6 +449,123 @@ bool runResidentPhotoStage(
     return true;
 }
 
+static bool buildMetalClarityV5Field(
+    PhotoRenderState& state, id<MTLBuffer> srcBuf, uint64_t cacheKey, bool isMaskSlot,
+    __strong id<MTLBuffer>& outFieldBuf, SpatialGpuParams& outParams
+) {
+    MetalContext& context = *state.context;
+    MetalPhotoSession* session = state.session;
+    const RenderParams& renderParams = state.renderParams;
+    const TargetGamut gamut = static_cast<TargetGamut>(state.workParams.targetGamut);
+    const auto [awI, ahI] = clarityV5SmallSize(static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight));
+    const uint32_t aw = static_cast<uint32_t>(awI), ah = static_cast<uint32_t>(ahI);
+    const size_t n = static_cast<size_t>(aw) * static_cast<size_t>(ah);
+    const size_t fieldFloats = ((n * 3u) + 1u) & ~size_t(1u);
+    const size_t fieldBytes = fieldFloats * sizeof(float);
+
+    uint64_t* sessKey = session ? &(isMaskSlot ? session->maskClarityGpuKey : session->clarityGpuKey) : nullptr;
+    __strong id<MTLBuffer>* sessBuf = session ? &(isMaskSlot ? session->maskClarityFieldBuf : session->clarityFieldBuf) : nullptr;
+    SpatialGpuParams* sessParams = session ? &(isMaskSlot ? session->maskClarityParamsCache : session->clarityParamsCache) : nullptr;
+    if (session && cacheKey != 0 && *sessKey == cacheKey && *sessBuf != nil && (*sessBuf).length >= fieldBytes &&
+        sessParams->flags[1] == aw && sessParams->flags[2] == ah &&
+        ((sessParams->flags[0] & 2u) != 0u) && (((sessParams->flags[0] >> 2u) & 3u) == state.workParams.targetGamut)) {
+        outFieldBuf = *sessBuf;
+        outParams = *sessParams;
+        return true;
+    }
+    if (!isMaskSlot && renderParams.clarityCache && cacheKey != 0 &&
+        renderParams.clarityCache->version == ProcessingVersion::BasicV5 &&
+        renderParams.clarityCache->targetGamut == gamut &&
+        renderParams.clarityCache->fingerprint == cacheKey &&
+        renderParams.clarityCache->width == awI && renderParams.clarityCache->height == ahI &&
+        !renderParams.clarityCache->empty()) {
+        std::vector<float> data;
+        packClarityFieldBuffer(*renderParams.clarityCache, data, outParams);
+        outFieldBuf = acquireFloatBuffer(context.device, sessBuf, data, state.budget);
+        if (!outFieldBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to upload cached Metal BasicV5 clarity field");
+        if (session) { *sessKey = cacheKey; *sessParams = outParams; }
+        return true;
+    }
+
+    auto getBuf = [&](__strong id<MTLBuffer> MetalPhotoSession::* slot, size_t bytes) -> id<MTLBuffer> {
+        return session ? acquireMetalBuffer(context.device, session->*slot, bytes, state.budget) : makeBuffer(context.device, bytes);
+    };
+    id<MTLBuffer> dummyAnalysis = getBuf(&MetalPhotoSession::atmoAnalysisBuf, sizeof(RGB));
+    id<MTLBuffer> darkBuf = getBuf(&MetalPhotoSession::atmoDarkBuf, n * sizeof(float));
+    id<MTLBuffer> lumaBuf = getBuf(&MetalPhotoSession::atmoLumaBuf, n * sizeof(float));
+    if (!dummyAnalysis || !darkBuf || !lumaBuf)
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to allocate Metal BasicV5 clarity downsample buffers");
+    AtmoFieldGpuParams ap{};
+    ap.srcWidth = state.processingWidth; ap.srcHeight = state.processingHeight;
+    ap.aw = aw; ap.ah = ah; ap.basicV3 = 4u; ap.pad0 = state.workParams.targetGamut; ap.totalPixels = static_cast<uint32_t>(n);
+    [state.activeEnc setComputePipelineState:context.atmoAnalysisImagePipeline];
+    [state.activeEnc setBytes:&ap length:sizeof(ap) atIndex:0];
+    [state.activeEnc setBuffer:srcBuf offset:0 atIndex:1];
+    [state.activeEnc setBuffer:dummyAnalysis offset:0 atIndex:2];
+    [state.activeEnc setBuffer:darkBuf offset:0 atIndex:3];
+    [state.activeEnc setBuffer:lumaBuf offset:0 atIndex:4];
+    const NSUInteger tg = std::min<NSUInteger>(256, context.atmoAnalysisImagePipeline.maxTotalThreadsPerThreadgroup);
+    [state.activeEnc dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(n), 1, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+    if (!flushResidentCommand(state, true)) return false;
+
+    ClarityField built;
+    buildClarityV5FieldFromSmall(static_cast<const float*>(darkBuf.contents), static_cast<const float*>(lumaBuf.contents), awI, ahI, gamut, built);
+    std::vector<float> data;
+    packClarityFieldBuffer(built, data, outParams);
+    outFieldBuf = acquireFloatBuffer(context.device, sessBuf, data, state.budget);
+    if (!outFieldBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to upload Metal BasicV5 clarity field");
+    if (session && cacheKey != 0) { *sessKey = cacheKey; *sessParams = outParams; }
+    if (!isMaskSlot && renderParams.clarityCache) {
+        auto& cc = *renderParams.clarityCache;
+        const uint64_t nextBuilds = cc.builds + 1u;
+        cc = std::move(built);
+        cc.builds = nextBuilds;
+        cc.fingerprint = cacheKey;
+        cc.sourceWidth = state.diagSrcW; cc.sourceHeight = state.diagSrcH;
+        cc.workingWidth = static_cast<int>(state.processingWidth); cc.workingHeight = static_cast<int>(state.processingHeight);
+    }
+    return ensureResidentEncoder(state);
+}
+
+bool encodeResidentClarityV5(PhotoRenderState& state) {
+    const RenderParams& renderParams = state.renderParams;
+    const TargetGamut gamut = static_cast<TargetGamut>(state.workParams.targetGamut);
+    if (!state.hasPreClarity) {
+        if (!buildMetalClarityV5Field(state, state.current, state.clarityKey, false,
+                state.clarityFieldBuffer, state.clarityParamsTemplate)) return false;
+    }
+    if (renderParams.atmosphere.clarity != 0.0f) {
+        auto sp = state.clarityParamsTemplate;
+        sp.width = state.processingWidth; sp.height = state.processingHeight;
+        sp.rowOffset = 0; sp.rows = state.processingHeight; sp.srcRowOffset = 0; sp.auxRowOffset = 0;
+        sp.bandDims[0] = state.processingHeight; sp.bandDims[1] = state.processingHeight;
+        fillSpatialClarityV5Params(renderParams.atmosphere.clarity, gamut, sp);
+        fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
+        if (!dispatchSpatialKernel(state.activeEnc, state.context->clarityPipeline, sp,
+                state.current, state.next, state.current, state.clarityFieldBuffer))
+            return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal BasicV5 clarity pass");
+        std::swap(state.current, state.next);
+    }
+    if (state.maskClarityV5Active) {
+        id<MTLBuffer> mBuf = state.clarityFieldBuffer;
+        SpatialGpuParams mParams = state.clarityParamsTemplate;
+        if (renderParams.atmosphere.clarity != 0.0f) {
+            if (state.hasPreMaskClarity) {
+                mBuf = state.maskClarityFieldBuffer; mParams = state.maskClarityParamsTemplate;
+            } else {
+                const uint64_t mKey = state.clarityKey != 0 ? fnvHashVal(state.clarityKey, renderParams.atmosphere.clarity) : 0;
+                if (!buildMetalClarityV5Field(state, state.current, mKey, true, mBuf, mParams)) return false;
+            }
+        }
+        const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
+            mParams.flags[1], mParams.flags[2], gamut, false, false);
+        if (!encodeMetalPostLookV5Masks(state, state.activeEnc, state.processingWidth, state.processingHeight,
+                0u, state.processingHeight, false, LocalMaskPostLookV5Kind::Clarity, state.current, state.next, mBuf, &clCtx))
+            return false;
+    }
+    return true;
+}
+
 bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
     checkProcessingCancellation();
     if (!prepareResidentSourceBuffer(state) || !allocateResidentWorkBuffers(state)) {
@@ -465,7 +584,7 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
     if (!encodeMetalToneAndContrastMasks(state, state.activeEnc, state.workParams,
             state.processingWidth, state.processingHeight, 0u, state.processingHeight,
             true, state.current, state.next)) return false;
-    if (!state.maskTextureV5Active) state.postLookMaskWeightBuf = nil;
+    if (!state.maskClarityV5Active && !state.maskTextureV5Active) state.postLookMaskWeightBuf = nil;
     if (!encodeResidentChromaDenoise(state)) return false;
     if (state.renderParams.noiseReduction > 0.0f) {
         if (!runResidentPhotoStage(state, state.context->noisePipeline, nil)) {

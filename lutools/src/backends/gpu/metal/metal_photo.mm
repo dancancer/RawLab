@@ -26,10 +26,11 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.defringeActive = renderParams.defringe.active();
     state.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(renderParams.processingVersion, renderParams.localMasks);
     state.maskContrastV5Active = localMasksNeedBasicV5Contrast(renderParams.processingVersion, renderParams.localMasks);
+    state.maskClarityV5Active = localMasksNeedBasicV5Clarity(renderParams.processingVersion, renderParams.localMasks);
     state.maskTextureV5Active = localMasksNeedBasicV5Texture(renderParams.processingVersion, renderParams.localMasks);
     state.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(renderParams.processingVersion, renderParams.localMasks);
     state.dehazeActive = (renderParams.atmosphere.dehaze != 0.0f) || state.maskDehazeV5Active;
-    state.clarityActive = renderParams.atmosphere.clarity != 0.0f;
+    state.clarityActive = (renderParams.atmosphere.clarity != 0.0f) || state.maskClarityV5Active;
     state.textureActive = (renderParams.atmosphere.texture != 0.0f) || state.maskTextureV5Active;
     state.sharpenV2Active = renderParams.sharpening > 0.0f && renderParams.sharpenV2.luminanceV2;
     state.filmOpticsActive = renderParams.filmOptics.active();
@@ -77,19 +78,24 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     }
     state.dehazeFieldBuffer = state.dummyFieldBuffer;
     state.clarityFieldBuffer = state.dummyFieldBuffer;
+    state.maskClarityFieldBuffer = state.dummyFieldBuffer;
 
     state.diagSrcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : static_cast<int>(state.processingWidth);
     state.diagSrcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : static_cast<int>(state.processingHeight);
     state.hasPreDehaze = state.dehazeActive && renderParams.precomputedDehaze && !renderParams.precomputedDehaze->slope.empty();
     state.hasPreClarity = state.clarityActive && renderParams.precomputedClarity && !renderParams.precomputedClarity->empty();
+    state.hasPreMaskClarity = state.maskClarityV5Active && renderParams.atmosphere.clarity != 0.0f &&
+        renderParams.precomputedMaskClarity && !renderParams.precomputedMaskClarity->empty();
     state.hasPreFilmOptics = state.filmOpticsActive && renderParams.precomputedFilmOptics && !renderParams.precomputedFilmOptics->empty();
     state.needDehazeAnalysis = state.dehazeActive && !state.hasPreDehaze;
     state.needClarityAnalysis = state.clarityActive && !state.hasPreClarity;
+    state.needMaskClarityAnalysis = state.maskClarityV5Active && renderParams.atmosphere.clarity != 0.0f && !state.hasPreMaskClarity;
     state.needFilmOpticsBuild = state.filmOpticsActive && !state.hasPreFilmOptics;
 
     if (state.hasPreDehaze) {
         std::vector<float> dehazeData;
         packDehazeAnalysisBuffer(*renderParams.precomputedDehaze, dehazeData, state.dehazeParamsTemplate);
+        if (state.session) state.session->dehazeGpuKey = 0;
         state.dehazeFieldBuffer = acquireFloatBuffer(
             context.device, state.session ? &state.session->dehazeFieldBuf : nullptr, dehazeData, state.smallBufferBudget);
         if (!state.dehazeFieldBuffer) {
@@ -101,12 +107,25 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     if (state.hasPreClarity) {
         std::vector<float> clarityData;
         packClarityFieldBuffer(*renderParams.precomputedClarity, clarityData, state.clarityParamsTemplate);
+        if (state.session) state.session->clarityGpuKey = 0;
         state.clarityFieldBuffer = acquireFloatBuffer(
             context.device, state.session ? &state.session->clarityFieldBuf : nullptr, clarityData, state.smallBufferBudget);
         if (!state.clarityFieldBuffer) {
             return state.failWith(GpuFailureKind::ProcessingError,
                 GpuBackendFault::DeviceError,
                 "Failed to upload Metal precomputed clarity field buffer");
+        }
+    }
+    if (state.hasPreMaskClarity) {
+        std::vector<float> clarityData;
+        packClarityFieldBuffer(*renderParams.precomputedMaskClarity, clarityData, state.maskClarityParamsTemplate);
+        if (state.session) state.session->maskClarityGpuKey = 0;
+        state.maskClarityFieldBuffer = acquireFloatBuffer(
+            context.device, state.session ? &state.session->maskClarityFieldBuf : nullptr, clarityData, state.smallBufferBudget);
+        if (!state.maskClarityFieldBuffer) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to upload Metal precomputed mask clarity field buffer");
         }
     }
     if (state.hasPreFilmOptics) {

@@ -134,8 +134,9 @@ RenderStatus Pipeline::processPreviewRoi(
     }
     const bool localMasksNeedGuide = state_->localMasks.needsGuide();
     const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(state_->processingVersion, state_->localMasks);
+    const bool maskClarityV5 = localMasksNeedBasicV5Clarity(state_->processingVersion, state_->localMasks);
     const bool needGuides = needBasicField || state_->atmosphere.dehaze != 0.0f || maskDehazeV5 ||
-        state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
+        state_->atmosphere.clarity != 0.0f || maskClarityV5 || state_->filmOptics.active() ||
         spotHealHasAuto || localMasksNeedGuide;
 
     const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
@@ -252,6 +253,7 @@ RenderStatus Pipeline::processPreviewRoi(
     auto localMaskAnchors = std::make_shared<LocalMaskPreparedAnchors>();
     auto dehazeState = std::make_shared<DehazeAnalysis>();
     auto clarityField = std::make_shared<ClarityField>();
+    auto maskClarityField = std::make_shared<ClarityField>();
     auto opticsField = std::make_shared<FilmOpticsField>();
     auto resolvedSpotHeal = std::make_shared<std::vector<ResolvedSpotHealItem>>();
     auto auxPatchSet = std::make_shared<SpotHealAuxPatchSet>();
@@ -314,6 +316,7 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.basicField = basicField.get();
     roiPass.dehaze = dehazeState.get();
     roiPass.clarity = clarityField.get();
+    roiPass.maskClarity = maskClarityField.get();
     roiPass.filmOptics = opticsField.get();
     if (spotHealActive && !spotHealHasAuto) {
         resolveSpotHealSources(ImageData{}, state_->spotHeal, SubRectMap{}, *resolvedSpotHeal);
@@ -831,7 +834,8 @@ RenderStatus Pipeline::processPreviewRoi(
                 : std::static_pointer_cast<const BasicToneV3Field>(basicField);
         }
         if (state_->atmosphere.dehaze != 0.0f || maskDehazeV5) gpuLocal.precomputedDehaze = dehazeState;
-        if (state_->atmosphere.clarity != 0.0f) gpuLocal.precomputedClarity = clarityField;
+        if (state_->atmosphere.clarity != 0.0f || maskClarityV5) gpuLocal.precomputedClarity = clarityField;
+        if (state_->atmosphere.clarity != 0.0f && maskClarityV5) gpuLocal.precomputedMaskClarity = maskClarityField;
         if (state_->filmOptics.active()) gpuLocal.precomputedFilmOptics = opticsField;
         if (spotHealActive) {
             gpuLocal.resolvedSpotHeal = resolvedSpotHeal;

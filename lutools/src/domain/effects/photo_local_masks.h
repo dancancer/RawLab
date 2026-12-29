@@ -200,14 +200,15 @@ struct LocalMaskAdjustments {
     bool active() const;
     bool activeIgnoringDehaze() const;
     bool activeIgnoringPostLookV5() const;
-    bool activeBeforeTextureV5() const { return dehaze != 0.0f || contrast != 0.0f || activeIgnoringPostLookV5(); }
+    bool activeBeforeClarityV5() const { return dehaze != 0.0f || contrast != 0.0f || activeIgnoringPostLookV5(); }
+    bool activeBeforeTextureV5() const { return clarity != 0.0f || activeBeforeClarityV5(); }
     bool gpuSupported() const;
     bool hasSpatialOps() const noexcept {
         return dehaze != 0.0f || denoise > 0.0f || clarity != 0.0f ||
                texture != 0.0f || sharpening != 0.0f;
     }
-    bool hasSpatialOpsIgnoringDehaze() const noexcept {
-        return denoise > 0.0f || clarity != 0.0f || texture != 0.0f || sharpening != 0.0f;
+    bool hasSpatialOpsIgnoringPostLookV5() const noexcept {
+        return denoise > 0.0f || sharpening != 0.0f;
     }
     bool operator==(const LocalMaskAdjustments& other) const noexcept;
 };
@@ -312,6 +313,7 @@ bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept;
 
 uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept;
 uint64_t hashLocalMaskStackPreLook(const LocalMaskStackOptions& options, bool basicV5) noexcept;
+uint64_t hashLocalMaskStackBeforeClarityV5(const LocalMaskStackOptions& options, bool basicV5) noexcept;
 uint64_t hashLocalMaskStackBeforeTextureV5(const LocalMaskStackOptions& options, bool basicV5) noexcept;
 int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, int canvasH, bool basicV5 = false);
 void computeLocalMaskWbGains(float temperature, float tint, float& outR, float& outG, float& outB) noexcept;
@@ -339,6 +341,7 @@ bool projectMaskPointSourceToOutput(
 );
 
 struct BasicToneV3Field;
+struct ClarityField;
 struct DehazeAnalysis;
 struct TextureV5Field;
 
@@ -395,9 +398,17 @@ inline bool localMasksNeedBasicV5Texture(ProcessingVersion version, const LocalM
     return false;
 }
 
+inline bool localMasksNeedBasicV5Clarity(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+    if (!usesBasicV5Controls(version) || !options.valid()) return false;
+    for (const auto& layer : options.layers) {
+        if (layer.maskActive() && layer.adjustments.clarity != 0.0f) return true;
+    }
+    return false;
+}
+
 inline bool localMasksNeedBasicV5PostLook(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
     return localMasksNeedBasicV5Dehaze(version, options) || localMasksNeedBasicV5Contrast(version, options) ||
-           localMasksNeedBasicV5Texture(version, options);
+           localMasksNeedBasicV5Clarity(version, options) || localMasksNeedBasicV5Texture(version, options);
 }
 
 inline bool localMaskLayerReadsPixelColor(const LocalMaskLayer& layer) noexcept {
@@ -416,7 +427,8 @@ inline bool localMaskLayerReadsPixelColor(const LocalMaskLayer& layer) noexcept 
 
 inline bool localMaskLayerNeedsSavedWeightV5(ProcessingVersion version, const LocalMaskLayer& layer) noexcept {
     return usesBasicV5Controls(version) && layer.maskActive() &&
-        (layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f || layer.adjustments.texture != 0.0f) &&
+        (layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f ||
+         layer.adjustments.clarity != 0.0f || layer.adjustments.texture != 0.0f) &&
         localMaskLayerReadsPixelColor(layer);
 }
 
@@ -471,6 +483,15 @@ void applyLocalMasksPostLookTextureV5(
     const LocalMaskPreparedAnchors* precomputedAnchors = nullptr,
     const LocalMaskSavedWeights* savedWeights = nullptr,
     TextureV5Field* cache = nullptr
+);
+
+void applyLocalMasksPostLookClarityV5(
+    ImageData& image,
+    const LocalMaskStackOptions& options,
+    const ClarityField& clarityField,
+    const SubRectMap& roiMap = {},
+    const LocalMaskPreparedAnchors* precomputedAnchors = nullptr,
+    const LocalMaskSavedWeights* savedWeights = nullptr
 );
 
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false, bool basicV5 = false,

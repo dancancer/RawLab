@@ -40,10 +40,11 @@ bool validatePhotoRenderInputs(
     setup.defringeActive = params.defringe.active();
     setup.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
     setup.maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    setup.maskClarityV5Active = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
     setup.maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
     setup.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
     setup.dehazeActive = (params.atmosphere.dehaze != 0.0f) || setup.maskDehazeV5Active;
-    setup.clarityActive = params.atmosphere.clarity != 0.0f;
+    setup.clarityActive = (params.atmosphere.clarity != 0.0f) || setup.maskClarityV5Active;
     setup.textureActive = (params.atmosphere.texture != 0.0f) || setup.maskTextureV5Active;
     setup.sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
     setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() ||
@@ -697,6 +698,85 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         }
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
         return false;
+    }
+}
+
+void D3D11PhotoRenderer::Impl::runClarityV5Resident(
+    Buffer*& cur, const std::function<Buffer&()>& nextSlot, uint32_t pw, uint32_t ph,
+    int diagSrcW, int diagSrcH, const RenderParams& params, const PhotoPreparedSetup& setup,
+    uint64_t clarityKey, const Buffer* weightBuf) {
+    ensureAtmoShaders();
+    const TargetGamut gamut = static_cast<TargetGamut>(setup.targetGamut);
+    auto buildOrLoad = [&](Buffer& srcBuf, uint64_t key, bool allowCpuCache,
+                           const ClarityField* pre, SpatialGpuParams& spOut) {
+        spOut = {}; spOut.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+        if (pre && !pre->empty()) {
+            std::vector<float> d; packClarityFieldBuffer(*pre, d, spOut);
+            allocateTyped(clarityField, d.size(), sizeof(float), true);
+            writeBytes(clarityField, d.data(), d.size() * sizeof(float));
+            clarityGpuKey = 0; return;
+        }
+        const auto [awI, ahI] = clarityV5SmallSize(static_cast<int>(pw), static_cast<int>(ph));
+        const uint32_t aw = static_cast<uint32_t>(awI), ah = static_cast<uint32_t>(ahI);
+        const size_t n = static_cast<size_t>(aw) * ah;
+        const size_t fieldBytes = (((n * 3u) + 1u) & ~size_t(1u)) * sizeof(float);
+        if (key != 0 && clarityGpuKey == key && clarityField.bytes >= fieldBytes &&
+            clarityParamsCache.flags[1] == aw && clarityParamsCache.flags[2] == ah &&
+            ((clarityParamsCache.flags[0] & 2u) != 0u) && (((clarityParamsCache.flags[0] >> 2u) & 3u) == setup.targetGamut)) {
+            spOut = clarityParamsCache; spOut.stage = static_cast<uint32_t>(SpatialKernel::Clarity); return;
+        }
+        if (allowCpuCache && params.clarityCache && key != 0 &&
+            params.clarityCache->version == ProcessingVersion::BasicV5 && params.clarityCache->targetGamut == gamut &&
+            params.clarityCache->fingerprint == key && params.clarityCache->width == awI && params.clarityCache->height == ahI &&
+            !params.clarityCache->empty()) {
+            std::vector<float> d; packClarityFieldBuffer(*params.clarityCache, d, spOut);
+            allocateTyped(clarityField, d.size(), sizeof(float), true);
+            writeBytes(clarityField, d.data(), d.size() * sizeof(float));
+            clarityGpuKey = key; clarityParamsCache = spOut; return;
+        }
+        allocateTyped(atmoAnalysis, 1u, sizeof(RGB), true);
+        allocateTyped(atmoDark, n, sizeof(float), true);
+        allocateTyped(atmoLuma, n, sizeof(float), true);
+        D3DAtmoFieldGpuParams ap{};
+        ap.srcWidth = pw; ap.srcHeight = ph; ap.aw = aw; ap.ah = ah;
+        ap.basicV3 = 4u | ((setup.targetGamut & 3u) << 3u); ap.totalPixels = static_cast<uint32_t>(n);
+        { const Buffer* s[6]{&srcBuf}; const Buffer* u[5]{&atmoDark, &atmoAnalysis, nullptr, nullptr, &atmoLuma};
+          dispatchAtmo(atmoAnalysisShader.Get(), ap, s, u, ap.totalPixels, 128u, false); }
+        std::vector<float> smallL(n), smallE(n);
+        readBytes(atmoDark, smallL.data(), n * sizeof(float));
+        readBytes(atmoLuma, smallE.data(), n * sizeof(float));
+        ClarityField built;
+        buildClarityV5FieldFromSmall(smallL.data(), smallE.data(), awI, ahI, gamut, built);
+        std::vector<float> d; packClarityFieldBuffer(built, d, spOut);
+        allocateTyped(clarityField, d.size(), sizeof(float), true);
+        writeBytes(clarityField, d.data(), d.size() * sizeof(float));
+        clarityGpuKey = key; clarityParamsCache = spOut;
+        if (allowCpuCache && params.clarityCache) {
+            const uint64_t nextBuilds = params.clarityCache->builds + 1u;
+            *params.clarityCache = std::move(built);
+            params.clarityCache->builds = nextBuilds; params.clarityCache->fingerprint = key;
+            params.clarityCache->sourceWidth = diagSrcW; params.clarityCache->sourceHeight = diagSrcH;
+            params.clarityCache->workingWidth = static_cast<int>(pw); params.clarityCache->workingHeight = static_cast<int>(ph);
+        }
+    };
+    SpatialGpuParams spClarity{};
+    buildOrLoad(*cur, clarityKey, true, params.precomputedClarity.get(), spClarity);
+    if (params.atmosphere.clarity != 0.0f) {
+        fillSpatialClarityV5Params(params.atmosphere.clarity, gamut, spClarity);
+        fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
+        Buffer& dst = nextSlot();
+        runSpatialResident(*cur, dst, pw, ph, spClarity, nullptr, &clarityField);
+        cur = &dst;
+    }
+    if (setup.maskClarityV5Active) {
+        SpatialGpuParams spMask = spClarity;
+        if (params.atmosphere.clarity != 0.0f) {
+            const uint64_t mKey = clarityKey != 0 ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0;
+            buildOrLoad(*cur, mKey, false, params.precomputedMaskClarity.get(), spMask);
+        }
+        const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
+            spMask.flags[1], spMask.flags[2], gamut, weightBuf != nullptr, false);
+        runLocalMasksResident(cur, nextSlot, pw, ph, params, nullptr, &clCtx, &clarityField, nullptr, weightBuf);
     }
 }
 

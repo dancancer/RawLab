@@ -245,6 +245,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/common/photo_log_shader.h` | `lutools/src/backends/gpu/common/photo_log_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 dehaze & local-mask dehaze GPU shader helpers |
+| `lutools/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 clarity & local-mask clarity GPU shader helpers |
 | `lutools/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 texture & local-mask texture GPU shader helpers |
 | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
@@ -494,6 +495,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/photo_atmosphere.h` | `lutools/src/domain/effects/photo_atmosphere.h` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
 | `lutools/src/domain/effects/photo_dehaze_v5.cpp` | `lutools/src/domain/effects/photo_dehaze_v5.cpp` | Layer 4 (`domain`) | BasicV5 ProPhoto dark-channel + guided-filter dehaze operator |
 | `lutools/src/domain/effects/photo_dehaze_v5.h` | `lutools/src/domain/effects/photo_dehaze_v5.h` | Layer 4 (`domain`) | BasicV5 ProPhoto dark-channel + guided-filter dehaze operator |
+| `lutools/src/domain/effects/photo_clarity_v5.cpp` | `lutools/src/domain/effects/photo_clarity_v5.cpp` | Layer 4 (`domain`) | BasicV5 ProPhoto small-grid local Laplacian + negative blur clarity operator |
+| `lutools/src/domain/effects/photo_clarity_v5.h` | `lutools/src/domain/effects/photo_clarity_v5.h` | Layer 4 (`domain`) | BasicV5 ProPhoto small-grid local Laplacian + negative blur clarity operator |
 | `lutools/src/domain/effects/photo_texture_v5.cpp` | `lutools/src/domain/effects/photo_texture_v5.cpp` | Layer 4 (`domain`) | BasicV5 ProPhoto shoulder-unrolled guided detail texture operator |
 | `lutools/src/domain/effects/photo_texture_v5.h` | `lutools/src/domain/effects/photo_texture_v5.h` | Layer 4 (`domain`) | BasicV5 ProPhoto shoulder-unrolled guided detail texture operator |
 | `lutools/src/domain/effects/photo_defringe.cpp` | `lutools/src/domain/effects/photo_defringe.cpp` | Layer 4 (`domain`) | Chromatic aberration defringe operator |

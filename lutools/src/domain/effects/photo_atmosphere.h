@@ -47,13 +47,21 @@ struct DehazeAnalysis {
 
 struct ClarityField {
     ProcessingVersion version = ProcessingVersion::Legacy;
+    TargetGamut targetGamut = TargetGamut::sRGB;
     uint64_t fingerprint = 0;
     uint64_t builds = 0;
     int sourceWidth = 0, sourceHeight = 0;
     int workingWidth = 0, workingHeight = 0;
     int width = 0, height = 0;
-    std::vector<float> medium, residual;
-    bool empty() const { return width <= 0 || height <= 0 || residual.empty(); }
+    std::vector<float> medium, residual, negBlur; // v5: medium=a, residual=b, negBlur=m
+    bool empty() const {
+        if (width <= 0 || height <= 0 || residual.empty()) return true;
+        if (usesBasicV5Controls(version)) {
+            const size_t n = static_cast<size_t>(width) * static_cast<size_t>(height);
+            return medium.size() != n || residual.size() != n || negBlur.size() != n;
+        }
+        return false;
+    }
 
     uint64_t cacheIdentityHash() const noexcept {
         if (fingerprint == 0) return 0;
@@ -68,6 +76,7 @@ struct ClarityField {
         mix(static_cast<uint64_t>(workingWidth));
         mix(static_cast<uint64_t>(workingHeight));
         mix(static_cast<uint64_t>(version));
+        mix(static_cast<uint64_t>(targetGamut));
         return h == 0 ? 1ull : h;
     }
 };
@@ -103,13 +112,15 @@ void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysi
 void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imageWidth, int imageHeight,
     float amount, const DehazeAnalysis& state, const SubRectMap& roiMap = {}) noexcept;
 const ClarityField& resolveClarityField(const RGB* pixels, int width, int height, ClarityField* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch);
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch,
+    TargetGamut targetGamut = TargetGamut::sRGB);
 const ClarityField& resolveClarityField(const ImageData& image, ClarityField* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch);
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch,
+    TargetGamut targetGamut = TargetGamut::sRGB);
 ClarityField buildClarityField(const RGB* pixels, int width, int height, int sourceWidth = 0, int sourceHeight = 0,
-    ProcessingVersion version = ProcessingVersion::Legacy);
+    ProcessingVersion version = ProcessingVersion::Legacy, TargetGamut targetGamut = TargetGamut::sRGB);
 ClarityField buildClarityField(const ImageData& image, int sourceWidth = 0, int sourceHeight = 0,
-    ProcessingVersion version = ProcessingVersion::Legacy);
+    ProcessingVersion version = ProcessingVersion::Legacy, TargetGamut targetGamut = TargetGamut::sRGB);
 void applyClarityWithField(ImageData& image, float amount, const ClarityField& field,
     const SubRectMap& roiMap = {});
 void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int width, int y, int imageHeight,
@@ -119,7 +130,7 @@ void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache = nullptr
     int sourceWidth = 0, int sourceHeight = 0, ProcessingVersion version = ProcessingVersion::Legacy,
     TargetGamut targetGamut = TargetGamut::sRGB);
 void applyClarity(ImageData& image, float amount, int sourceWidth = 0, int sourceHeight = 0,
-    ProcessingVersion version = ProcessingVersion::Legacy);
+    ProcessingVersion version = ProcessingVersion::Legacy, TargetGamut targetGamut = TargetGamut::sRGB);
 
 float textureBlurSigma(int width, int height);
 void applyTexture(ImageData& image, float amount, int sourceWidth = 0, int sourceHeight = 0);

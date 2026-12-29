@@ -97,7 +97,7 @@ uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& param
     if (!needClarityOrTexV5 || dehazeKey == 0) return 0;
     uint64_t key = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
     if (!mixPrecomputedDehazeKey(key, params.precomputedDehaze.get())) return 0;
-    key = fnvHashVal(key, hashLocalMaskStackBeforeTextureV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
+    key = fnvHashVal(key, hashLocalMaskStackBeforeClarityV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, params.highlights);
     key = fnvHashVal(key, params.shadows);
     key = fnvHashVal(key, params.contrast);
@@ -413,7 +413,7 @@ bool D3D11PhotoRenderer::Impl::runResidentPreLookAndLook(
                 cur = &lookToneDst;
                 if (!checkDcpValid()) return false;
             }
-            if (!setup.maskTextureV5Active) preLookWeightBuf = {};
+            if (!setup.maskClarityV5Active && !setup.maskTextureV5Active) preLookWeightBuf = {};
         } else if (setup.dehazeActive || setup.maskContrastV5Active) {
             Buffer& preDst = nextSlot();
             dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 4u);
@@ -507,64 +507,60 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
     const bool needClarityOrTexV5 = setup.clarityActive || (setup.textureActive && usesBasicV5Controls(params.processingVersion));
     const uint64_t clarityKey = computeClarityFingerprint(dehazeKey, params, needClarityOrTexV5);
     if (setup.clarityActive) {
-        SpatialGpuParams spClarity{};
-        spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-        spClarity.strength = params.atmosphere.clarity;
-        Buffer* fieldOverride = nullptr;
-        std::vector<float> clarityData;
-        if (params.precomputedClarity && !params.precomputedClarity->empty()) {
-            packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
+        if (usesBasicV5Controls(params.processingVersion)) {
+            runClarityV5Resident(cur, nextSlot, pw, ph, diagSrcW, diagSrcH, params, setup, clarityKey,
+                preLookWeightBuf.srv ? &preLookWeightBuf : nullptr);
         } else {
-            const double scale = std::min(1.0, 1024.0 / std::max(1, std::max(diagSrcW, diagSrcH)));
-            const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcW * scale))));
-            const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
-            const size_t atmoCount = static_cast<size_t>(aw) * ah;
-            const size_t clarityBytes = atmoCount * 2u * sizeof(float);
-            const bool basicV3Atmo = usesBasicV3Controls(params.processingVersion);
-            const bool gpuHit = clarityKey != 0 && clarityGpuKey == clarityKey && clarityField.bytes >= clarityBytes;
-            const bool cpuCacheHit = !gpuHit && params.clarityCache && clarityKey != 0 &&
-                params.clarityCache->fingerprint == clarityKey &&
-                params.clarityCache->width == static_cast<int>(aw) &&
-                params.clarityCache->height == static_cast<int>(ah) &&
-                params.clarityCache->medium.size() == atmoCount &&
-                params.clarityCache->residual.size() == atmoCount;
-            if (gpuHit) {
-                spClarity = clarityParamsCache;
-                spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-                spClarity.strength = params.atmosphere.clarity;
-                fieldOverride = &clarityField;
-            } else if (cpuCacheHit) {
-                packClarityFieldBuffer(*params.clarityCache, clarityData, spClarity);
-                allocateTyped(clarityField, clarityData.size(), sizeof(float), true);
-                writeBytes(clarityField, clarityData.data(), clarityData.size() * sizeof(float));
-                clarityGpuKey = clarityKey;
-                clarityParamsCache = spClarity;
-                fieldOverride = &clarityField;
+            SpatialGpuParams spClarity{};
+            spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+            spClarity.strength = params.atmosphere.clarity;
+            Buffer* fieldOverride = nullptr;
+            std::vector<float> clarityData;
+            if (params.precomputedClarity && !params.precomputedClarity->empty()) {
+                packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
             } else {
-                buildClarityFieldGpu(*cur, pw, ph, aw, ah, basicV3Atmo, spClarity);
-                spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-                spClarity.strength = params.atmosphere.clarity;
-                clarityGpuKey = clarityKey;
-                clarityParamsCache = spClarity;
-                fieldOverride = &clarityField;
-                if (params.clarityCache) {
-                    ++params.clarityCache->builds;
-                    builtGpuClarity = true;
-                    builtClarityAw = aw;
-                    builtClarityAh = ah;
-                    builtClarityKey = clarityKey;
+                const double scale = std::min(1.0, 1024.0 / std::max(1, std::max(diagSrcW, diagSrcH)));
+                const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcW * scale))));
+                const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
+                const size_t atmoCount = static_cast<size_t>(aw) * ah;
+                const size_t clarityBytes = atmoCount * 2u * sizeof(float);
+                const bool basicV3Atmo = usesBasicV3Controls(params.processingVersion);
+                const bool gpuHit = clarityKey != 0 && clarityGpuKey == clarityKey && clarityField.bytes >= clarityBytes;
+                const bool cpuCacheHit = !gpuHit && params.clarityCache && clarityKey != 0 &&
+                    params.clarityCache->fingerprint == clarityKey && params.clarityCache->version == params.processingVersion &&
+                    params.clarityCache->width == static_cast<int>(aw) && params.clarityCache->height == static_cast<int>(ah) &&
+                    params.clarityCache->medium.size() == atmoCount && params.clarityCache->residual.size() == atmoCount;
+                if (gpuHit) {
+                    spClarity = clarityParamsCache; spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+                    spClarity.strength = params.atmosphere.clarity; fieldOverride = &clarityField;
+                } else if (cpuCacheHit) {
+                    packClarityFieldBuffer(*params.clarityCache, clarityData, spClarity);
+                    allocateTyped(clarityField, clarityData.size(), sizeof(float), true);
+                    writeBytes(clarityField, clarityData.data(), clarityData.size() * sizeof(float));
+                    clarityGpuKey = clarityKey; clarityParamsCache = spClarity; fieldOverride = &clarityField;
+                } else {
+                    buildClarityFieldGpu(*cur, pw, ph, aw, ah, basicV3Atmo, spClarity);
+                    spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+                    spClarity.strength = params.atmosphere.clarity;
+                    clarityGpuKey = clarityKey; clarityParamsCache = spClarity; fieldOverride = &clarityField;
+                    if (params.clarityCache) {
+                        ++params.clarityCache->builds; builtGpuClarity = true;
+                        builtClarityAw = aw; builtClarityAh = ah; builtClarityKey = clarityKey;
+                    }
                 }
             }
+            fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
+            Buffer& dst = nextSlot();
+            runSpatialResident(*cur, dst, pw, ph, spClarity, fieldOverride ? nullptr : &clarityData, fieldOverride);
+            cur = &dst;
         }
-        fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
-        Buffer& dst = nextSlot();
-        runSpatialResident(*cur, dst, pw, ph, spClarity, fieldOverride ? nullptr : &clarityData, fieldOverride);
-        cur = &dst;
     }
     if (setup.textureActive) {
         if (usesBasicV5Controls(params.processingVersion)) {
-            uint64_t texKey = clarityKey != 0 ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0;
-            if (texKey != 0 && !mixPrecomputedClarityKey(texKey, params.precomputedClarity.get())) texKey = 0;
+            uint64_t texKey = clarityKey != 0 ? fnvHashVal(fnvHashVal(clarityKey, params.atmosphere.clarity),
+                hashLocalMaskStackBeforeTextureV5(params.localMasks, true)) : 0;
+            if (texKey != 0 && (!mixPrecomputedClarityKey(texKey, params.precomputedClarity.get()) ||
+                !mixPrecomputedClarityKey(texKey, params.precomputedMaskClarity.get()))) texKey = 0;
             runTextureV5Resident(cur, nextSlot, pw, ph, params, setup, texKey,
                 preLookWeightBuf.srv ? &preLookWeightBuf : nullptr);
         } else {

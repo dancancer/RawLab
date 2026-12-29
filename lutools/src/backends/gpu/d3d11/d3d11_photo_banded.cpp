@@ -106,19 +106,39 @@ bool D3D11PhotoRenderer::Impl::runBandedPostLookTail(
         }
     }
     if (setup.clarityActive) {
+        const TargetGamut gamut = static_cast<TargetGamut>(setup.targetGamut);
         const bool hasPre = params.precomputedClarity && !params.precomputedClarity->empty();
         const ClarityField localClarity = hasPre ? ClarityField{}
-            : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion);
+            : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion, gamut);
         const ClarityField& clarityState = hasPre ? *params.precomputedClarity : localClarity;
         std::vector<float> clarityData;
         SpatialGpuParams spClarity{};
         spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
-        spClarity.strength = params.atmosphere.clarity;
         packClarityFieldBuffer(clarityState, clarityData, spClarity);
+        fillSpatialClarityV5Params(params.atmosphere.clarity, gamut, spClarity);
         fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
-        ImageData clarified(static_cast<int>(bpw), static_cast<int>(bph));
-        spatialBands(native, clarified, spClarity, 0u, &clarityData);
-        native = std::move(clarified);
+        if (params.atmosphere.clarity != 0.0f) {
+            ImageData clarified(static_cast<int>(bpw), static_cast<int>(bph));
+            spatialBands(native, clarified, spClarity, 0u, &clarityData);
+            native = std::move(clarified);
+        }
+        if (setup.maskClarityV5Active) {
+            std::vector<float> maskData;
+            SpatialGpuParams spMask = spClarity;
+            if (params.atmosphere.clarity != 0.0f) {
+                const bool hasPreM = params.precomputedMaskClarity && !params.precomputedMaskClarity->empty();
+                const ClarityField localM = hasPreM ? ClarityField{}
+                    : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion, gamut);
+                packClarityFieldBuffer(hasPreM ? *params.precomputedMaskClarity : localM, maskData, spMask);
+            }
+            const auto& activeData = maskData.empty() ? clarityData : maskData;
+            allocateTyped(clarityField, activeData.size(), sizeof(float), true);
+            writeBytes(clarityField, activeData.data(), activeData.size() * sizeof(float));
+            clarityGpuKey = 0;
+            const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
+                spMask.flags[1], spMask.flags[2], gamut, savedWeightsIn != nullptr, savedWeightsIn != nullptr);
+            runLocalMasksBanded(native, bpw, bph, params, nullptr, &clCtx, &clarityField, nullptr, savedWeightsIn);
+        }
     }
     if (setup.textureActive) {
         ImageData textured(static_cast<int>(bpw), static_cast<int>(bph));
@@ -320,7 +340,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         }
         if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
         runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
-        if (!setup.maskTextureV5Active) { savedMaskWeights = {}; weightPtr = nullptr; }
+        if (!setup.maskClarityV5Active && !setup.maskTextureV5Active) { savedMaskWeights = {}; weightPtr = nullptr; }
     } else if (setup.dehazeActive || localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks)) {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 2u);
@@ -332,7 +352,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
         }
         if (setup.dehazeActive) applyDehazeBanded(native, params, setup, pw, ph, diagSrcW, diagSrcH, weightPtr);
         runToneAndContrastMasksBanded(native, params, setup, setup.p, pw, ph, 4u, weightPtr);
-        if (!setup.maskTextureV5Active) { savedMaskWeights = {}; weightPtr = nullptr; }
+        if (!setup.maskClarityV5Active && !setup.maskTextureV5Active) { savedMaskWeights = {}; weightPtr = nullptr; }
     } else {
         native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
         bands(preLookLinear, pw, ph, setup.p, 4u, native, 5u);

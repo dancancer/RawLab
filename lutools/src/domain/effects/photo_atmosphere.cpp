@@ -1,4 +1,5 @@
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_dehaze_v5.h"
 #include "domain/geometry/photo_geometry.h"
 #include "base/parallel_pixels.h"
@@ -370,7 +371,9 @@ bool AtmosphereOptions::valid() const {
 }
 
 const ClarityField& resolveClarityField(const RGB* pixels, int imgWidth, int imgHeight, ClarityField* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch, TargetGamut targetGamut) {
+    if (usesBasicV5Controls(version))
+        return resolveClarityV5Field(pixels, imgWidth, imgHeight, cache, sourceWidth, sourceHeight, targetGamut, scratch);
     auto& state = cache ? *cache : scratch;
     if (!pixels || imgWidth <= 0 || imgHeight <= 0) {
         if (!cache) scratch = {};
@@ -383,42 +386,40 @@ const ClarityField& resolveClarityField(const RGB* pixels, int imgWidth, int img
         state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
         state.workingWidth != imgWidth || state.workingHeight != imgHeight) {
         analyzeClarity(analysis, state, version);
-        state.fingerprint = key;
-        state.version = version;
-        state.sourceWidth = sourceWidth;
-        state.sourceHeight = sourceHeight;
-        state.workingWidth = imgWidth;
-        state.workingHeight = imgHeight;
+        state.fingerprint = key; state.version = version; state.targetGamut = targetGamut;
+        state.sourceWidth = sourceWidth; state.sourceHeight = sourceHeight;
+        state.workingWidth = imgWidth; state.workingHeight = imgHeight;
     }
     return state;
 }
 
 const ClarityField& resolveClarityField(const ImageData& image, ClarityField* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch, TargetGamut targetGamut) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
         scratch = {};
         return scratch;
     }
     return resolveClarityField(image.pixels.data(), image.width, image.height, cache,
-        sourceWidth, sourceHeight, version, scratch);
+        sourceWidth, sourceHeight, version, scratch, targetGamut);
 }
 
-ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight, ProcessingVersion version, TargetGamut targetGamut) {
     ClarityField field;
     if (!pixels || imgWidth <= 0 || imgHeight <= 0) return field;
-    resolveClarityField(pixels, imgWidth, imgHeight, &field, sourceWidth, sourceHeight, version, field);
+    resolveClarityField(pixels, imgWidth, imgHeight, &field, sourceWidth, sourceHeight, version, field, targetGamut);
     return field;
 }
 
-ClarityField buildClarityField(const ImageData& image, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+ClarityField buildClarityField(const ImageData& image, int sourceWidth, int sourceHeight, ProcessingVersion version, TargetGamut targetGamut) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
         return {};
     }
-    return buildClarityField(image.pixels.data(), image.width, image.height, sourceWidth, sourceHeight, version);
+    return buildClarityField(image.pixels.data(), image.width, image.height, sourceWidth, sourceHeight, version, targetGamut);
 }
 
 void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int imgWidth, int y, int imgHeight,
     float amount, const ClarityField& field, const SubRectMap& roiMap) noexcept {
+    if (usesBasicV5Controls(field.version)) { applyClarityV5RowWithField(srcRow, dstRow, imgWidth, y, imgHeight, amount, field, roiMap); return; }
     if (amount == 0 || imgWidth <= 0 || imgHeight <= 0 || field.empty()) {
         if (srcRow != dstRow && imgWidth > 0) std::memcpy(dstRow, srcRow, static_cast<size_t>(imgWidth) * sizeof(RGB));
         return;
@@ -514,9 +515,9 @@ void applyClarityWithField(ImageData& image, float amount, const ClarityField& f
     });
 }
 
-void applyClarity(ImageData& image, float amount, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+void applyClarity(ImageData& image, float amount, int sourceWidth, int sourceHeight, ProcessingVersion version, TargetGamut targetGamut) {
     if (amount == 0 || image.width <= 0 || image.height <= 0) return;
-    const auto field = buildClarityField(image, sourceWidth, sourceHeight, version);
+    const auto field = buildClarityField(image, sourceWidth, sourceHeight, version, targetGamut);
     applyClarityWithField(image, amount, field, {});
 }
 

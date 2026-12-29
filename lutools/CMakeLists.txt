@@ -143,6 +143,7 @@ set(CORE_SOURCES
     src/domain/recipe/processing_migration.cpp
     src/domain/effects/photo_atmosphere.cpp
     src/domain/effects/photo_dehaze_v5.cpp
+    src/domain/effects/photo_clarity_v5.cpp
     src/domain/effects/photo_texture_v5.cpp
     src/domain/color/photo_color_grading.cpp
     src/domain/color/photo_calibration.cpp
@@ -361,6 +362,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spatial_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spot_heal_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_local_masks_shader.h"
@@ -374,6 +376,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_controls.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_local_masks.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_dehaze_v5.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_clarity_v5.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_texture_v5.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/color/photo_log_math.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/color/photo_gamut.h"
