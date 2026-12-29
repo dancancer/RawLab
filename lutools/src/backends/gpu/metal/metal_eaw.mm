@@ -29,6 +29,15 @@ id<MTLBuffer> unwrapEawBuffer(sony2fuji::FilterBuffer& buffer) {
     return static_cast<MtlEawBuffer&>(buffer.underlying()).mtlBuffer;
 }
 
+// -[MTLBuffer contents] 会把缓冲挂进自动回收池；命令行批量导出时外层没有回收池，
+// 整图大小的缓冲会一张张堆积到内存不足，所以访问内容必须自带回收池。
+template <class Access>
+void withEawContents(id<MTLBuffer> __unsafe_unretained buffer, Access access) {
+    @autoreleasepool {
+        access(static_cast<float*>(buffer.contents));
+    }
+}
+
 enum EawKernel {
     EawNormalizeOpponent,
     EawFilterScale,
@@ -144,7 +153,8 @@ public:
     bool checkFiniteBuffer(sony2fuji::FilterBuffer& buffer, size_t count, bool& outFinite) override {
         id<MTLBuffer> mtl = unwrapEawBuffer(buffer);
         if (!mtl) { outFinite = false; return false; }
-        const auto* data = static_cast<const float*>(mtl.contents);
+        const float* data = nullptr;
+        withEawContents(mtl, [&](const float* contents) { data = contents; });
         std::atomic<bool> ok{true};
         auto checkRange = [&](size_t first, size_t last) {
             for (size_t i = first; i < last; ++i) {
@@ -193,7 +203,7 @@ public:
             [&](sony2fuji::FilterBuffer& buffer, size_t floats, const float* src) {
                 auto& mb = static_cast<MtlEawBuffer&>(buffer);
                 if (src && floats > 0 && mb.mtlBuffer) {
-                    std::memcpy(mb.mtlBuffer.contents, src, floats * sizeof(float));
+                    withEawContents(mb.mtlBuffer, [&](float* data) { std::memcpy(data, src, floats * sizeof(float)); });
                 }
             });
     }
@@ -201,13 +211,13 @@ public:
     void write(sony2fuji::FilterBuffer& buffer, size_t count, const float* input) override {
         if (!input || count == 0) return;
         id<MTLBuffer> mtl = unwrapEawBuffer(buffer);
-        if (mtl) std::memcpy(mtl.contents, input, count * sizeof(float));
+        if (mtl) withEawContents(mtl, [&](float* data) { std::memcpy(data, input, count * sizeof(float)); });
     }
 
     void read(sony2fuji::FilterBuffer& buffer, size_t count, float* output) override {
         if (!output || count == 0) return;
         id<MTLBuffer> mtl = unwrapEawBuffer(buffer);
-        if (mtl) std::memcpy(output, mtl.contents, count * sizeof(float));
+        if (mtl) withEawContents(mtl, [&](const float* data) { std::memcpy(output, data, count * sizeof(float)); });
     }
 
     void beginBatch() override {
