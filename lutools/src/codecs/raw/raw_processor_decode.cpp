@@ -377,6 +377,7 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
     const auto matrix = ColorConverter::getConversionMatrix(ColorSpace::sRGB, target);
     outputSpace_ = options.outputLinear ? target : ColorSpace::sRGB;
     const bool useNonLinearInput = resolvedInput.has_value() && resolvedInput->hasNonLinearStages();
+    const bool applyFileGains = correction.hasFileGains();
     std::atomic<uint64_t> outOfProPhotoTotal{0};
     parallelRowRanges(output.height, output.width, [&](int firstRow, int lastRow) {
         std::vector<float> coordinates;
@@ -399,11 +400,11 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
                 RGB rgb{};
                 if (useNonLinearInput) {
                     const RGB balancedCam = sampleBalancedCameraRGB(image, width, height, channels, scale,
-                        correction, replacement, row, col, coordPtr);
+                        correction, replacement, applyFileGains, row, col, coordPtr);
                     rgb = resolvedInput->applyPixel(balancedCam, &localOutOfProPhoto);
                 } else {
                     rgb = sampleProcessedRGB(image, width, height, channels, cameraMatrix, scale,
-                        correction, replacement, row, col, coordPtr);
+                        correction, replacement, applyFileGains, row, col, coordPtr);
                 }
                 rgb = RGB(rgb.r * gain, rgb.g * gain, rgb.b * gain);
                 RGB pixel = ColorConverter::applyMatrix(rgb, matrix);
@@ -581,18 +582,24 @@ RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
     float scale,
     const CameraCorrection& correction,
     const RAWBayerOverride* replacement,
+    bool applyFileGains,
     int row,
     int col,
     const float* coordinates
 ) {
     const auto& raw = image[static_cast<size_t>(row) * width + col];
-    std::array<float, 3> camera{};
+    float camera[3] = {};
+    std::array<float, 3> gains = correction.lensGains(col, row, coordinates);
     const int count = std::min(channels, 3);
-    for (int c = 0; c < count; ++c)
-        camera[c] = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
+    for (int c = 0; c < count; ++c) {
+        const float sample = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
             coordinates[c * 2], coordinates[c * 2 + 1]) : static_cast<float>(raw[c]);
-    const auto lensGains = correction.gains(col, row, coordinates, camera, scale);
-    for (int c = 0; c < count; ++c) camera[c] = camera[c] * lensGains[c] * scale;
+        camera[c] = sample * gains[c] * scale;
+    }
+    if (applyFileGains) {
+        gains = correction.fileGains(col, row, coordinates, {camera[0], camera[1], camera[2]}, 1);
+        for (int c = 0; c < count; ++c) camera[c] *= gains[c];
+    }
     const float bayerBlend = replacement ? std::clamp(replacement->blend, 0.0f, 1.0f) : 0.0f;
     if (replacement && !replacement->cameraCorrection.empty() && bayerBlend > 0.0f) {
         const auto& value = replacement->cameraCorrection[size_t(row) * width + col];
@@ -600,7 +607,7 @@ RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
             float delta = coordinates ? sampleCameraCorrection(replacement->cameraCorrection, width, height, c,
                 coordinates[c * 2], coordinates[c * 2 + 1]) : (c == 0 ? value.r : (c == 1 ? value.g : value.b));
             if (bayerBlend < 1.0f) delta *= bayerBlend;
-            camera[c] += delta * lensGains[c];
+            camera[c] += delta * gains[c];
         }
     }
     return RGB(camera[0], camera[1], camera[2]);
@@ -615,6 +622,7 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
     float scale,
     const CameraCorrection& correction,
     const RAWBayerOverride* replacement,
+    bool applyFileGains,
     int row,
     int col,
     const float* coordinates
@@ -622,19 +630,24 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
     const auto& raw = image[static_cast<size_t>(row) * width + col];
     float rgb[3] = {};
     float camera[4]{};
-    for (int c = 0; c < channels; ++c) {
-        const int mapped = channels == 1 ? 0 : c == 3 ? 1 : c;
+    std::array<float, 3> gains = correction.lensGains(col, row, coordinates);
+    const int count = std::min(channels, 4);
+    for (int c = 0; c < count; ++c) {
+        const int mapped = c == 3 ? 1 : c;
         camera[c] = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
             coordinates[mapped * 2], coordinates[mapped * 2 + 1]) : static_cast<float>(raw[c]);
+        camera[c] *= gains[mapped];
     }
-    const auto lensGains = correction.gains(col, row, coordinates, {camera[0], camera[1], camera[2]}, scale);
+    if (applyFileGains) {
+        gains = correction.fileGains(col, row, coordinates, {camera[0], camera[1], camera[2]}, scale);
+        for (int c = 0; c < count; ++c) camera[c] *= gains[c == 3 ? 1 : c];
+    }
     if (channels == 1) {
-        const float mono = camera[0] * lensGains[0] * scale;
+        const float mono = camera[0] * scale;
         return RGB(mono, mono, mono);
     }
-    for (int c = 0; c < channels; ++c) camera[c] *= lensGains[c == 3 ? 1 : c];
     for (int dst = 0; dst < 3; ++dst)
-        for (int c = 0; c < channels; ++c)
+        for (int c = 0; c < count; ++c)
             rgb[dst] += cameraMatrix[dst][c] * camera[c] * scale;
     const float bayerBlend = replacement ? std::clamp(replacement->blend, 0.0f, 1.0f) : 0.0f;
     if (replacement && !replacement->cameraCorrection.empty() && bayerBlend > 0.0f) {
@@ -645,7 +658,7 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
             if (bayerBlend < 1.0f) delta *= bayerBlend;
             if (delta != 0)
                 for (int dst = 0; dst < 3; ++dst)
-                    rgb[dst] += cameraMatrix[dst][c] * delta * lensGains[c];
+                    rgb[dst] += cameraMatrix[dst][c] * delta * gains[c];
         }
     }
     return RGB(rgb[0], rgb[1], rgb[2]);

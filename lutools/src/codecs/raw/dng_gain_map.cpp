@@ -295,7 +295,7 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
     std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed)
     : lens_(std::move(database), metadata, options, width, height, channels),
       report_(lens_.report()), fileGain_(std::move(fileGain)),
-      lensVignetting_(report_.appliedVignetting), lensTca_(report_.appliedTCA) {
+      lensVignetting_(report_.appliedVignetting && !fileGain_), lensTca_(report_.appliedTCA) {
     if (!fileGain_) return;
     // 半尺寸解码的一个像素是全尺寸的 2x2。
     step_ = width == fileGain_->width() ? 1.f : 2.f;
@@ -304,15 +304,6 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
     // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
     report_.appliedVignetting = true;
     if (!options.distortion && !options.tca) report_.state = LensCorrectionState::Matched;
-}
-
-std::array<float, 3> CameraCorrection::gains(int col, int row, const float* coordinates,
-    const std::array<float, 3>& camera, float scale) const {
-    if (fileGain_) return fileGains(col, row, coordinates, camera, scale);
-    if (!lensVignetting_) return {1, 1, 1};
-    const float first = lens_.gainAt(coordinates ? coordinates[0] : float(col), coordinates ? coordinates[1] : float(row));
-    if (!lensTca_) return {first, first, first};
-    return {first, lens_.gainAt(coordinates[2], coordinates[3]), lens_.gainAt(coordinates[4], coordinates[5])};
 }
 
 std::array<float, 3> CameraCorrection::fileGains(int col, int row, const float* coordinates,

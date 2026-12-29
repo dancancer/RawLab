@@ -72,15 +72,27 @@ public:
         lens_.map(x, y, width, height, coordinates);
     }
     const LensCorrectionReport& report() const { return report_; }
+    // 逐像素循环在外面先问一次有没有增益。两种增益不会同时出现。
+    bool hasGains() const { return fileGain_ != nullptr || lensVignetting_; }
+    bool hasFileGains() const { return fileGain_ != nullptr; }
 
-    // camera 是乘增益之前的相机值，乘 scale 后以绿色归一化。coordinates 为空表示没有几何校正。
-    std::array<float, 3> gains(int col, int row, const float* coordinates,
-        const std::array<float, 3>& camera, float scale) const;
-
-private:
+    // lensfun 暗角只看位置，读像素之前就能算好，和取样放在同一个循环里乘才不拖慢普通照片。
+    // coordinates 为空表示没有几何校正。
+    std::array<float, 3> lensGains(int col, int row, const float* coordinates) const {
+        if (!lensVignetting_) return {1, 1, 1};
+        const float first = lens_.gainAt(coordinates ? coordinates[0] : float(col), coordinates ? coordinates[1] : float(row));
+        if (!lensTca_) return {first, first, first};
+        return {first, lens_.gainAt(coordinates[2], coordinates[3]), lens_.gainAt(coordinates[4], coordinates[5])};
+    }
+    // 文件自带的增益还要看像素是否过曝。camera 是乘增益之前的相机值，乘 scale 后以绿色归一化。
     std::array<float, 3> fileGains(int col, int row, const float* coordinates,
         const std::array<float, 3>& camera, float scale) const;
+    std::array<float, 3> gains(int col, int row, const float* coordinates,
+        const std::array<float, 3>& camera, float scale) const {
+        return fileGain_ ? fileGains(col, row, coordinates, camera, scale) : lensGains(col, row, coordinates);
+    }
 
+private:
     LensCorrectionTransform lens_;
     LensCorrectionReport report_;
     std::shared_ptr<const DngGainMap> fileGain_;

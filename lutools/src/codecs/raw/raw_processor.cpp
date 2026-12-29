@@ -599,7 +599,7 @@ float RAWProcessor::Impl::measureBaselineEV(
                 const int col = (2 * x + 1) * width / 256;
                 if (correction.hasGeometry()) correction.map(col, row, 1, 1, coordinates);
                 const auto p = sampleProcessedRGB(image, width, height, channels, cameraMatrix, scale,
-                    correction, replacement, row, col, correction.hasGeometry() ? coordinates : nullptr);
+                    correction, replacement, correction.hasFileGains(), row, col, correction.hasGeometry() ? coordinates : nullptr);
                 luminance.push_back(std::max(0.0f, .2126f * p.r + .7152f * p.g + .0722f * p.b));
             }
             bool matched = false;

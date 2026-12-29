@@ -219,6 +219,7 @@ void blendHighlightRoiIntoOutput(
     const int coreW = roi.coreRight - roi.coreLeft;
     const int coreH = roi.coreBottom - roi.coreTop;
     const bool hasLensGeom = correction.hasGeometry();
+    const bool applyGains = correction.hasGains();
 
     parallelRowRanges(coreH, coreW, [&](int firstRelRow, int lastRelRow) {
         std::vector<float> coords;
@@ -241,8 +242,10 @@ void blendHighlightRoiIntoOutput(
                     const auto& rawPx = data.image[size_t(sy - roi.roiTop) * size_t(roi.roiW) + size_t(sx - roi.roiLeft)];
                     for (int c = 0; c < 3; ++c) camera[c] = float(rawPx[c]);
                 }
-                const auto lensGains = correction.gains(sx, sy, cPtr, camera, scale);
-                for (int c = 0; c < 3; ++c) camera[c] *= lensGains[c];
+                if (applyGains) {
+                    const auto lensGains = correction.gains(sx, sy, cPtr, camera, scale);
+                    for (int c = 0; c < 3; ++c) camera[c] *= lensGains[c];
+                }
                 float rgb[3]{};
                 for (int dst = 0; dst < 3; ++dst) {
                     for (int c = 0; c < 3; ++c) {

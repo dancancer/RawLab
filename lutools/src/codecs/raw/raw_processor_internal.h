@@ -344,6 +344,7 @@ private:
         float scale,
         const CameraCorrection& correction,
         const RAWBayerOverride* replacement,
+        bool applyFileGains,
         int row,
         int col,
         const float* coordinates
@@ -357,6 +358,7 @@ private:
         float scale,
         const CameraCorrection& correction,
         const RAWBayerOverride* replacement,
+        bool applyFileGains,
         int row,
         int col,
         const float* coordinates
