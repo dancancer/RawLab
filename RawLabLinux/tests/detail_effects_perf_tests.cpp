@@ -697,12 +697,14 @@ private slots:
         rawlab::DarkroomState state{};
         state.params = v5Params;
         rawlab::CatalogRepository catalog;
-        const QByteArray recipeUtf8 = rawlab::buildSessionEditStateJson(state, catalog, false, dngPath, nullptr).toUtf8();
+        const QByteArray recipeUtf8 = QByteArray::fromStdString(
+            rawlab::buildSessionEditStateJson(state, catalog, false, dngPath, nullptr));
         const QJsonObject recipeObj = QJsonDocument::fromJson(recipeUtf8).object();
         QCOMPARE(recipeObj.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(), 5);
         QVERIFY(recipeObj.value(QStringLiteral("edits")).toObject().contains(QStringLiteral("capture_sharpening")));
 
-        rawlab::EditStoreBridge store(tempDir.path());
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tempDir.path());
         QString err;
         QVERIFY2(store.savePhotoEdit(dngPath, state, false, &err), qPrintable(err));
         rawlab::DarkroomState loaded{};
@@ -767,7 +769,8 @@ private slots:
         const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
         QVERIFY(QFileInfo::exists(dngPath));
         rawlab::CatalogRepository catalog;
-        rawlab::EditStoreBridge store(tempDir.path());
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tempDir.path());
         QString err;
         QVERIFY2(store.savePhotoEdit(dngPath, v5DetailOff, false, &err), qPrintable(err));
         rawlab::DarkroomState reloaded{};
@@ -834,7 +837,8 @@ private slots:
         rawlab::DarkroomState state{};
         state.params.processingVersion = 4u;
         state.params.waveletDenoise = wav;
-        rawlab::EditStoreBridge store(tempDir.path());
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tempDir.path());
         QString err;
         QVERIFY2(store.savePhotoEdit(dngPath, state, false, &err), qPrintable(err));
         rawlab::DarkroomState reloaded{};
