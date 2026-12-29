@@ -30,7 +30,7 @@ bool gpuFilmOptics(ImageData&, const FilmOpticsOptions&, const FilmOpticsField*,
 bool gpuCaptureSharpening(const CaptureSharpeningGpuRequest&, CaptureSharpeningGpuResult*, void*) { return false; }
 bool eawGpuAvailable() { return false; }
 bool gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
-                   const float[3], EawPatchSigmaFn, EawGpuAnalysis&) {
+                   const float[3], EawPatchSigmaFn, EawGpuAnalysis&, int) {
     ++failures;
     return false;
 }

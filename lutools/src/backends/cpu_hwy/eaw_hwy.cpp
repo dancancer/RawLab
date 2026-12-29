@@ -161,8 +161,11 @@ void filterScaleRowImpl(
                     hn::Add(hn::Mul(hn::Mul(d0, d0), vIv0), hn::Mul(hn::Mul(d1, d1), vIv1)),
                     hn::Mul(hn::Mul(d2, d2), vIv2));
                 const auto excess = hn::Max(vZero, hn::Sub(hn::Mul(v002, dist), v9));
-                const auto arg = hn::Max(vMinExp, hn::Neg(excess));
-                const auto w = hn::Mul(vTapW, FastAccurateExp2(d, arg));
+                auto w = vTapW;
+                if (!hn::AllTrue(d, hn::Eq(excess, vZero))) {
+                    const auto arg = hn::Max(vMinExp, hn::Neg(excess));
+                    w = hn::Mul(vTapW, FastAccurateExp2(d, arg));
+                }
 
                 sum0 = hn::Add(sum0, hn::Mul(n0, w));
                 sum1 = hn::Add(sum1, hn::Mul(n1, w));
@@ -199,6 +202,16 @@ void accumulateThresholdedImpl(
 
     const hn::ScalableTag<float> d;
     const size_t lanes = hn::Lanes(d);
+    if (t0 == 0.0f && t1 == 0.0f && t2 == 0.0f) {
+        const size_t n = pixelCount * 3;
+        size_t i = 0;
+        for (; i + lanes <= n; i += lanes) {
+            hn::StoreU(hn::Add(hn::LoadU(d, filtered + i), hn::LoadU(d, detail + i)), d, filtered + i);
+        }
+        for (; i < n; ++i) filtered[i] += detail[i];
+        return;
+    }
+
     const auto vt0 = hn::Set(d, t0);
     const auto vt1 = hn::Set(d, t1);
     const auto vt2 = hn::Set(d, t2);
@@ -211,9 +224,9 @@ void accumulateThresholdedImpl(
         hn::LoadInterleaved3(d, detail + i * 3, d0, d1, d2);
         hn::LoadInterleaved3(d, filtered + i * 3, a0, a1, a2);
 
-        const auto s0 = hn::CopySign(hn::Max(vZero, hn::Sub(hn::Abs(d0), vt0)), d0);
-        const auto s1 = hn::CopySign(hn::Max(vZero, hn::Sub(hn::Abs(d1), vt1)), d1);
-        const auto s2 = hn::CopySign(hn::Max(vZero, hn::Sub(hn::Abs(d2), vt2)), d2);
+        const auto s0 = (t0 == 0.0f) ? d0 : hn::CopySign(hn::Max(vZero, hn::Sub(hn::Abs(d0), vt0)), d0);
+        const auto s1 = (t1 == 0.0f) ? d1 : hn::CopySign(hn::Max(vZero, hn::Sub(hn::Abs(d1), vt1)), d1);
+        const auto s2 = (t2 == 0.0f) ? d2 : hn::CopySign(hn::Max(vZero, hn::Sub(hn::Abs(d2), vt2)), d2);
 
         hn::StoreInterleaved3(hn::Add(a0, s0), hn::Add(a1, s1), hn::Add(a2, s2), d, filtered + i * 3);
     }
@@ -221,9 +234,9 @@ void accumulateThresholdedImpl(
     for (; i < pixelCount; ++i) {
         const float* in = detail + i * 3;
         float* out = filtered + i * 3;
-        out[0] += std::copysign(std::max(0.0f, std::abs(in[0]) - t0), in[0]);
-        out[1] += std::copysign(std::max(0.0f, std::abs(in[1]) - t1), in[1]);
-        out[2] += std::copysign(std::max(0.0f, std::abs(in[2]) - t2), in[2]);
+        out[0] += (t0 == 0.0f) ? in[0] : std::copysign(std::max(0.0f, std::abs(in[0]) - t0), in[0]);
+        out[1] += (t1 == 0.0f) ? in[1] : std::copysign(std::max(0.0f, std::abs(in[1]) - t1), in[1]);
+        out[2] += (t2 == 0.0f) ? in[2] : std::copysign(std::max(0.0f, std::abs(in[2]) - t2), in[2]);
     }
 }
 

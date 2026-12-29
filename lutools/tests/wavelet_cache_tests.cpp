@@ -646,6 +646,22 @@ void checkRoiWaveletDenoiseCache(const std::filesystem::path& dir) {
     rgb[rawW * 60 * 3] ^= 0x7fu;
     assert(renderPipe(dispPipe, dReq) != dispFirst);
     assert(dispPipe.waveletCacheDiagnostics().filterRuns == 2);
+
+    // Depth-3 color-only (luma=0, coarse=0) analysis upgrading to depth-6 (luma>0, coarse>0)
+    // must match fresh depth-6 renders bit-for-bit on both full-frame and ROI paths (CPU & Auto).
+    for (GpuMode mode : {GpuMode::Off, GpuMode::Auto}) {
+        Pipeline p; p.setGpuConfig(mode); p.setProcessingVersion(ProcessingVersion::BasicV5);
+        p.setWaveletDenoise(true, 0, 10, 0);
+        auto r = makeReq(dngA.string()); r.previewLongEdge = 0;
+        assert(renderPipe(p, r) == renderFresh(r, ProcessingVersion::BasicV5, 0, 10, 0, {}, mode));
+        p.setWaveletDenoise(true, 15, 46, 50);
+        assert(renderPipe(p, r) == renderFresh(r, ProcessingVersion::BasicV5, 15, 46, 50, {}, mode));
+        p.setViewportRoi(roi);
+        p.setWaveletDenoise(true, 0, 10, 0);
+        assert(renderPipe(p, r) == renderFresh(r, ProcessingVersion::BasicV5, 0, 10, 0, roi, mode));
+        p.setWaveletDenoise(true, 15, 46, 50);
+        assert(renderPipe(p, r) == renderFresh(r, ProcessingVersion::BasicV5, 15, 46, 50, roi, mode));
+    }
 }
 
 }

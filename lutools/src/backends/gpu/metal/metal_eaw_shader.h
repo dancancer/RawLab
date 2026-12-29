@@ -129,14 +129,21 @@ kernel void eawFilterScale(
     float weightSum = 0.0f;
     for (int ky = 0; ky < 5; ++ky) {
         const int ry = clamp(sy + (ky - 2) * step, 0, inH - 1);
+        const float kyTap = kEawTaps[ky] * (1.0f / 256.0f);
         for (int kx = 0; kx < 5; ++kx) {
+            const float tapW = kyTap * kEawTaps[kx];
+            if (ky == 2 && kx == 2) {
+                sum = fma(c, float3(tapW), sum);
+                weightSum += tapW;
+                continue;
+            }
             const int rx = clamp(sx + (kx - 2) * step, 0, inW - 1);
             const uint nIdx = uint(ry * inW + rx) * 3u;
             const float3 n = float3(coarse[nIdx], coarse[nIdx + 1u], coarse[nIdx + 2u]);
             const float3 d = c - n;
             const float dist = (d.x * d.x) * iv.x + (d.y * d.y) * iv.y + (d.z * d.z) * iv.z;
             const float edgeArg = max(0.0f, 0.02f * dist - 9.0f);
-            const float w = kEawTaps[ky] * kEawTaps[kx] * (1.0f / 256.0f) * precise::exp2(-edgeArg);
+            const float w = (edgeArg == 0.0f) ? tapW : (tapW * precise::exp2(-edgeArg));
             sum = fma(n, float3(w), sum);
             weightSum += w;
         }

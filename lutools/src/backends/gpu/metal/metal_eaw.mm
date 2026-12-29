@@ -2,9 +2,12 @@
 #include "backends/gpu/common/filter_buffer_pool.h"
 #include "backends/gpu/metal/metal_eaw_shader.h"
 #include "backends/gpu/common/metal_library_loader.h"
+#include "base/cpu_executor.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -132,6 +135,33 @@ public:
         if (!pipes_.device) return 0;
         const uint64_t cap = std::min<uint64_t>(pipes_.device.maxBufferLength / sizeof(float), UINT32_MAX / 4u);
         return static_cast<size_t>(cap);
+    }
+
+    size_t maxSingleUploadBytes() const override {
+        return 512ULL * 1024 * 1024;
+    }
+
+    bool checkFiniteBuffer(sony2fuji::FilterBuffer& buffer, size_t count, bool& outFinite) override {
+        id<MTLBuffer> mtl = unwrapEawBuffer(buffer);
+        if (!mtl) { outFinite = false; return false; }
+        const auto* data = static_cast<const float*>(mtl.contents);
+        std::atomic<bool> ok{true};
+        auto checkRange = [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                if (!std::isfinite(data[i])) {
+                    ok.store(false, std::memory_order_relaxed);
+                    return;
+                }
+            }
+        };
+        if (count >= 262144u && sony2fuji::CpuExecutor::effectiveThreads(16) > 1 && !sony2fuji::CpuExecutor::inWorker()) {
+            sony2fuji::CpuExecutor::parallelForRangesWithCap(count, 65536u, 16,
+                [&](size_t first, size_t last) { checkRange(first, last); });
+        } else {
+            checkRange(0, count);
+        }
+        outFinite = ok.load(std::memory_order_relaxed);
+        return true;
     }
 
     void releaseIdleBuffers() override {

@@ -698,13 +698,18 @@ RenderStatus Pipeline::processPreviewRoi(
     }
 
     const double tileWorkScale = computeWorkScale(srcRect);
+    const bool cropPostWavelet = waveletActive && !spotHealActive && tileWorkScale >= 0.999;
+    const RoiSubRect postWaveletRect = cropPostWavelet
+        ? computeGeometrySourceBounds(canvasW, canvasH, state_->geometry, plan.ox0, plan.oy0, plan.ox1, plan.oy1, nonWaveletHalo)
+        : srcRect;
+    const RoiSubRect stageRect = (!postWaveletRect.empty() && cropPostWavelet) ? postWaveletRect : srcRect;
     const uint32_t expectedTileW = tileWorkScale < 0.999
         ? std::max(1u, static_cast<uint32_t>(std::lround(srcRect.width() * tileWorkScale)))
         : static_cast<uint32_t>(srcRect.width());
     const uint32_t expectedTileH = tileWorkScale < 0.999
         ? std::max(1u, static_cast<uint32_t>(std::lround(srcRect.height() * tileWorkScale)))
         : static_cast<uint32_t>(srcRect.height());
-    const SubRectMap roiMap{canvasW, canvasH, double(srcRect.x0), double(srcRect.y0), double(srcRect.width()), double(srcRect.height())};
+    const SubRectMap roiMap{canvasW, canvasH, double(stageRect.x0), double(stageRect.y0), double(stageRect.width()), double(stageRect.height())};
 
     const ImageData* roiTileImage = &image;
     uint64_t roiGpuRevision = 0;
@@ -715,7 +720,8 @@ RenderStatus Pipeline::processPreviewRoi(
             roiWaveletBaseKey, local.processingVersion, rawColorSpace, rawIsLinear,
             srcRect, expectedTileW, expectedTileH, gpuPipeline);
         roiWaveletEntry = &fieldCaches_->waveletCache.selectRoi(roiTileKey);
-        roiWaveletHit = roiWaveletEntry->matches(state_->waveletDenoise, gpuConfig_.mode);
+        roiWaveletHit = roiWaveletEntry->matches(state_->waveletDenoise, gpuConfig_.mode) &&
+            (tileWorkScale < 0.999 || (roiWaveletEntry->image.width == stageRect.width() && roiWaveletEntry->image.height == stageRect.height()));
     }
 
     if (roiWaveletHit) {
@@ -802,15 +808,17 @@ RenderStatus Pipeline::processPreviewRoi(
                 return mapErrorCode(wResult);
             }
             colorSpace = ColorSpace::sRGB;
+            if (cropPostWavelet && !postWaveletRect.empty() &&
+                (postWaveletRect.x0 != srcRect.x0 || postWaveletRect.y0 != srcRect.y0 ||
+                 postWaveletRect.x1 != srcRect.x1 || postWaveletRect.y1 != srcRect.y1)) {
+                image = extractImageSubRect(image, RoiSubRect{postWaveletRect.x0 - srcRect.x0, postWaveletRect.y0 - srcRect.y0, postWaveletRect.x1 - srcRect.x0, postWaveletRect.y1 - srcRect.y0});
+            }
             if (roiWaveletEntry) {
                 const bool ranCpu = fallback || mode == GpuMode::Off;
                 const auto storeMode = fallback ? GpuMode::Off : gpuConfig_.mode;
                 const uint64_t rev = runtime_ ? ++runtime_->gpuRevision : 0ULL;
-                fieldCaches_->waveletCache.store(*roiWaveletEntry, image, state_->waveletDenoise,
-                    storeMode, ranCpu, rev);
-                if (roiWaveletEntry->completed) {
-                    roiGpuRevision = roiWaveletEntry->gpuRevision;
-                }
+                fieldCaches_->waveletCache.store(*roiWaveletEntry, image, state_->waveletDenoise, storeMode, ranCpu, rev);
+                if (roiWaveletEntry->completed) roiGpuRevision = roiWaveletEntry->gpuRevision;
             }
         }
     }
@@ -920,7 +928,7 @@ RenderStatus Pipeline::processPreviewRoi(
         if (status != RenderStatus::Ok) return status;
     }
 
-    image = applyGeometryROI(image, srcRect, canvasW, canvasH, state_->geometry, plan);
+    image = applyGeometryROI(image, stageRect, canvasW, canvasH, state_->geometry, plan);
     if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     checkProcessingCancellation();
     fieldCaches_->lastBackend = state_->geometry.active() ? RenderBackend::Cpu : renderedBackend;

@@ -466,12 +466,14 @@ void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2
 }
 
 void restore(cv::Mat& rgb,cv::Mat filtered,const NoiseModel& model,
-             sony2fuji::ProcessingVersion version = sony2fuji::ProcessingVersion::C5V2) {
+             sony2fuji::ProcessingVersion version = sony2fuji::ProcessingVersion::C5V2,
+             const cv::Mat* preNormalized = nullptr) {
     cv::Mat normalized;
     transformOpponent(filtered,normalized,opponent().t());
     filtered.release();
     cv::Mat difference;
-    normalizeInto(rgb, model, difference, !sony2fuji::CpuExecutor::inWorker());
+    if (preNormalized) preNormalized->copyTo(difference);
+    else normalizeInto(rgb, model, difference, !sony2fuji::CpuExecutor::inWorker());
     cv::subtract(difference,normalized,difference);
     cv::multiply(difference,difference,difference);
     cv::GaussianBlur(difference,difference,{},3);
@@ -545,10 +547,31 @@ struct WaveletDenoiseAnalysisCache::Impl {
     NoiseModel model{};
     eaw::Analysis eawAnalysis{};
     bool eawReady = false;
+    int eawAnalyzedDepth = 0;
     int fitSampleCount = 0;
     std::vector<Sample> samples;
 #endif
 };
+
+#if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+static bool checkFiniteRgb(const ImageData& image) {
+    std::atomic<bool> ok{true};
+    const auto* px = image.pixels.data();
+    const int w = image.width;
+    parallelRowRanges(image.height, w, [&](int y0, int y1) {
+        if (!ok.load(std::memory_order_relaxed)) return;
+        const RGB* p = px + size_t(y0) * size_t(w);
+        const RGB* end = px + size_t(y1) * size_t(w);
+        for (; p < end; ++p) {
+            if (!std::isfinite(p->r) || !std::isfinite(p->g) || !std::isfinite(p->b)) {
+                ok.store(false, std::memory_order_relaxed);
+                return;
+            }
+        }
+    });
+    return ok.load(std::memory_order_relaxed);
+}
+#endif
 
 WaveletDenoiseAnalysisCache::WaveletDenoiseAnalysisCache() = default;
 WaveletDenoiseAnalysisCache::~WaveletDenoiseAnalysisCache() = default;
@@ -618,7 +641,7 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
         static_assert(sizeof(RGB)==sizeof(float)*3);
         cv::Mat rgb(image.height,image.width,CV_32FC3,image.pixels.data());
-        if (!cv::checkRange(rgb)) return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
+        if (!checkFiniteRgb(image)) return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
         WaveletDenoiseAnalysisCache::Impl local;
         auto* state = &local;
         bool reused = false;
@@ -676,51 +699,38 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
                 state->ready=true;
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
             }
+            const int needDepth = eaw::neededAnalysisDepth(options);
+            const bool haveEaw = state->eawReady && state->eawAnalyzedDepth >= needDepth;
             if (gpuMode != GpuMode::Off) {
                 const EawStageRelease stageRelease;
                 eaw::Analysis gpuAnalysis;
-                bool analysisOk = state->eawReady;
+                bool analysisOk = haveEaw;
                 if (analysisOk) {
                     gpuAnalysis = state->eawAnalysis;
                 } else {
-                    analysisOk = eaw::analyzeGpu(rgb, model, samples, gpuAnalysis);
+                    analysisOk = eaw::analyzeGpu(rgb, model, samples, gpuAnalysis, needDepth);
                 }
-                if (analysisOk) {
-                    cv::Mat gpuFiltered;
-                    if (eaw::filterGpu(rgb, model, gpuAnalysis, options, strengthScale, gpuFiltered)) {
-                        if (!state->eawReady) {
-                            state->eawAnalysis = gpuAnalysis;
-                            state->eawReady = true;
-                        }
-                        if (diagnostics) diagnostics->coarseAnalysisReused = reused;
-                        state->ready = true;
-                        gpuFiltered.copyTo(rgb);
-                        if (diagnostics) {
-                            diagnostics->applied = true;
-                            diagnostics->gpuUsed = true;
-                        }
-                        return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
-                    }
+                if (analysisOk && eaw::filterGpu(rgb, model, gpuAnalysis, options, strengthScale)) {
+                    if (!haveEaw) { state->eawAnalysis = gpuAnalysis; state->eawReady = true; state->eawAnalyzedDepth = needDepth; }
+                    if (diagnostics) { diagnostics->coarseAnalysisReused = reused; diagnostics->applied = true; diagnostics->gpuUsed = true; }
+                    state->ready = true;
+                    return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
                 }
                 if (gpuMode == GpuMode::Force) {
                     const auto outcome = lastGpuFilterOutcome();
-                    const auto failure = outcome.failure != GpuFailureKind::None
-                        ? outcome.failure
-                        : GpuFailureKind::ProcessingError;
-                    const auto fault = outcome.fault != GpuBackendFault::None
-                        ? outcome.fault
-                        : GpuBackendFault::FilterError;
+                    const auto failure = outcome.failure != GpuFailureKind::None ? outcome.failure : GpuFailureKind::ProcessingError;
+                    const auto fault = outcome.fault != GpuBackendFault::None ? outcome.fault : GpuBackendFault::FilterError;
                     lastGpuFilterOutcome() = {failure, fault, outcome.message};
                     return finish(WaveletDenoiseOutcome::GpuFailure, errorCodeFromGpuFilterFailure(failure, fault));
                 }
             }
             eaw::RetainedPyramid retained;
-            if (!state->eawReady) {
-                if (eaw::RetainedPyramid::fitsBudget(rgb.size())) {
+            if (!haveEaw) {
+                if (needDepth == eaw::depth && eaw::RetainedPyramid::fitsBudget(rgb.size())) {
                     retained.allocate(rgb.size());
                 }
-                state->eawAnalysis=eaw::analyze(rgb,model,samples,eaw::centerSize,retained.active ? &retained : nullptr);
-                state->eawReady=true;
+                state->eawAnalysis=eaw::analyze(rgb,model,samples,eaw::centerSize,retained.active ? &retained : nullptr, needDepth);
+                state->eawReady=true; state->eawAnalyzedDepth=needDepth;
             }
             if (diagnostics) diagnostics->coarseAnalysisReused=reused;
             state->ready=true;
@@ -846,6 +856,7 @@ ErrorCode prepareWaveletRoiAnalysis(
             ? std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasHeight) * workScale)))
             : canvasHeight;
         const bool c5 = usesC5Denoise(options.processingVersion);
+        const int needDepth = c5 ? eaw::neededAnalysisDepth(options) : 0;
         const bool needChromaCoarse = !c5 && options.chroma > 0.0f && options.coarse > 0.0f;
         const bool baseMatches = analysis.state && analysis.state->ready && !analysisKey.empty() &&
             analysis.state->key == analysisKey &&
@@ -853,7 +864,8 @@ ErrorCode prepareWaveletRoiAnalysis(
             analysis.state->width == workWidth && analysis.state->height == workHeight;
         const bool reused = baseMatches &&
             (c5 ? (analysis.state->fitSampleCount < 8 || analysis.state->samples.empty() ||
-                   eaw::noiseScale(analysis.state->model) == 0.0f || analysis.state->eawReady)
+                   eaw::noiseScale(analysis.state->model) == 0.0f ||
+                   (analysis.state->eawReady && analysis.state->eawAnalyzedDepth >= needDepth))
                 : (analysis.state->fitSampleCount < 8 || analysis.state->samples.empty() ||
                    !needChromaCoarse || analysis.state->coarseReady));
         if (reused) {
@@ -985,6 +997,7 @@ ErrorCode prepareWaveletRoiAnalysis(
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
             }
 
+            const int needSupport = eaw::supportForDepth(needDepth);
             const cv::Size workSize(workWidth, workHeight);
             const auto patches = eaw::selectedPatchRects(next->samples);
             const int patchCount = static_cast<int>(patches.size());
@@ -994,17 +1007,13 @@ ErrorCode prepareWaveletRoiAnalysis(
             guides.reserve(patches.size());
             for (int i = 0; i < patchCount; ++i) {
                 checkProcessingCancellation();
-                patchRegions[static_cast<size_t>(i)] = eaw::expanded(patches[static_cast<size_t>(i)], eaw::support, workSize);
+                patchRegions[static_cast<size_t>(i)] = eaw::expanded(patches[static_cast<size_t>(i)], needSupport, workSize);
                 const auto& reg = patchRegions[static_cast<size_t>(i)];
                 auto& win = patchWindows[static_cast<size_t>(i)];
                 const ErrorCode ec = loadWorkLinearSrgbRect(reg.x, reg.y, reg.x + reg.width, reg.y + reg.height, win);
-                if (ec != ErrorCode::Success) {
-                    return finish(WaveletDenoiseOutcome::ProcessingFailure, ec);
-                }
+                if (ec != ErrorCode::Success) return finish(WaveletDenoiseOutcome::ProcessingFailure, ec);
+                if (!checkFiniteRgb(win)) return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
                 cv::Mat winMat(win.height, win.width, CV_32FC3, win.pixels.data());
-                if (!cv::checkRange(winMat)) {
-                    return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
-                }
                 const cv::Rect localPatch = eaw::localRect(patches[static_cast<size_t>(i)], reg);
                 cv::Mat oppPatch, smooth;
                 cv::transform(normalize(winMat(localPatch), next->model), oppPatch, opponent());
@@ -1014,8 +1023,8 @@ ErrorCode prepareWaveletRoiAnalysis(
             next->eawAnalysis.guideSigma = eaw::medianSigma(guides);
 
             std::array<std::vector<cv::Vec3f>, eaw::depth> patchSigmas;
-            for (auto& band : patchSigmas) band.resize(patches.size());
-            runParallelTiles(patchCount, 8, [&](int idx) {
+            for (int scale = 0; scale < needDepth; ++scale) patchSigmas[static_cast<size_t>(scale)].resize(patches.size());
+            runParallelTiles(patchCount, 16, [&](int idx) {
                 const size_t i = static_cast<size_t>(idx);
                 auto& win = patchWindows[i];
                 cv::Mat winMat(win.height, win.width, CV_32FC3, win.pixels.data());
@@ -1024,11 +1033,11 @@ ErrorCode prepareWaveletRoiAnalysis(
                 (void)eaw::stages(winMat, next->model, next->eawAnalysis.guideSigma, localWanted,
                     [&](int scale, const cv::Mat& detail) {
                         patchSigmas[static_cast<size_t>(scale)][i] = eaw::patchSigma(detail);
-                    }, false, &scratch);
+                    }, false, &scratch, needDepth);
             });
             patchWindows.clear();
             patchWindows.shrink_to_fit();
-            for (int scale = 0; scale < eaw::depth; ++scale) {
+            for (int scale = 0; scale < needDepth; ++scale) {
                 next->eawAnalysis.sigma[static_cast<size_t>(scale)] =
                     eaw::medianSigma(patchSigmas[static_cast<size_t>(scale)]);
             }
@@ -1059,20 +1068,15 @@ ErrorCode prepareWaveletRoiAnalysis(
             for (size_t t = 0; t < energyRects.size(); ++t) {
                 checkProcessingCancellation();
                 sampledPixels += static_cast<uint64_t>(energyRects[t].width) * static_cast<uint64_t>(energyRects[t].height);
-                energyRegions[t] = eaw::expanded(energyRects[t], eaw::support, workSize);
+                energyRegions[t] = eaw::expanded(energyRects[t], needSupport, workSize);
                 const auto& reg = energyRegions[t];
                 const ErrorCode ec = loadWorkLinearSrgbRect(reg.x, reg.y, reg.x + reg.width, reg.y + reg.height, energyWindows[t]);
-                if (ec != ErrorCode::Success) {
-                    return finish(WaveletDenoiseOutcome::ProcessingFailure, ec);
-                }
-                cv::Mat winMat(energyWindows[t].height, energyWindows[t].width, CV_32FC3, energyWindows[t].pixels.data());
-                if (!cv::checkRange(winMat)) {
-                    return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
-                }
+                if (ec != ErrorCode::Success) return finish(WaveletDenoiseOutcome::ProcessingFailure, ec);
+                if (!checkFiniteRgb(energyWindows[t])) return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
             }
 
             std::vector<std::array<cv::Vec3d, eaw::depth>> tileEnergies(energyRects.size());
-            runParallelTiles(static_cast<int>(energyRects.size()), 8, [&](int tileIdx) {
+            runParallelTiles(static_cast<int>(energyRects.size()), 16, [&](int tileIdx) {
                 const size_t t = static_cast<size_t>(tileIdx);
                 cv::Mat winMat(energyWindows[t].height, energyWindows[t].width, CV_32FC3, energyWindows[t].pixels.data());
                 const cv::Rect localCenter = eaw::localRect(energyRects[t], energyRegions[t]);
@@ -1090,18 +1094,19 @@ ErrorCode prepareWaveletRoiAnalysis(
                         for (int c = 0; c < 3; ++c) {
                             tileEnergies[t][static_cast<size_t>(scale)][c] = energySum[c];
                         }
-                    }, false, &scratch);
+                    }, false, &scratch, needDepth);
             });
             for (size_t t = 0; t < energyRects.size(); ++t) {
-                for (int scale = 0; scale < eaw::depth; ++scale) {
+                for (int scale = 0; scale < needDepth; ++scale) {
                     next->eawAnalysis.energy[static_cast<size_t>(scale)] += tileEnergies[t][static_cast<size_t>(scale)];
                 }
             }
             const double normDenom = static_cast<double>(std::max<uint64_t>(1, sampledPixels));
-            for (int scale = 0; scale < eaw::depth; ++scale) {
+            for (int scale = 0; scale < needDepth; ++scale) {
                 next->eawAnalysis.energy[static_cast<size_t>(scale)] /= normDenom;
             }
             next->eawReady = true;
+            next->eawAnalyzedDepth = needDepth;
         } else {
             const int fineCount = std::min(24, static_cast<int>(next->samples.size()));
             std::vector<ImageData> finePatches(static_cast<size_t>(fineCount));
@@ -1328,7 +1333,7 @@ ErrorCode applyWaveletDenoiseRoi(
         }
         const auto& state = *analysis.state;
         cv::Mat rgb(image.height, image.width, CV_32FC3, image.pixels.data());
-        if (!cv::checkRange(rgb)) {
+        if (!checkFiniteRgb(image)) {
             return finish(WaveletDenoiseOutcome::InvalidImage, ErrorCode::InvalidFormat);
         }
         if (diagnostics) {
@@ -1356,14 +1361,12 @@ ErrorCode applyWaveletDenoiseRoi(
             if (strengthScale == 0.0f) {
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
             }
-            if (!state.eawReady) {
+            if (!state.eawReady || state.eawAnalyzedDepth < eaw::neededAnalysisDepth(options)) {
                 return finish(WaveletDenoiseOutcome::ProcessingFailure, ErrorCode::ProcessingError);
             }
             if (gpuMode != GpuMode::Off) {
                 const EawStageRelease stageRelease;
-                cv::Mat gpuFiltered;
-                if (eaw::filterGpu(rgb, state.model, state.eawAnalysis, options, strengthScale, gpuFiltered)) {
-                    gpuFiltered.copyTo(rgb);
+                if (eaw::filterGpu(rgb, state.model, state.eawAnalysis, options, strengthScale)) {
                     if (diagnostics) {
                         diagnostics->applied = true;
                         diagnostics->gpuUsed = true;
