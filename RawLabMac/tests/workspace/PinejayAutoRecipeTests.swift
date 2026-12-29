@@ -22,8 +22,8 @@ enum PinejayAutoRecipeTests {
         ].merging(extra) { $1 }
     }
 
-    private static func parse(_ recipe: [String: Any]) -> PinejayAutoRecipe? {
-        PinejayAutoRecipe(json: PinejayEditCodec.parseJSONObjectString(recipe)!, base: Adjustments())
+    private static func parse(_ recipe: [String: Any], canUseAI: Bool = false) -> PinejayAutoRecipe? {
+        PinejayAutoRecipe(json: PinejayEditCodec.parseJSONObjectString(recipe)!, base: Adjustments(), canUseAI: canUseAI)
     }
 
     private static let full: [String: Any] = [
@@ -53,6 +53,8 @@ enum PinejayAutoRecipeTests {
         try check(parsed?.unknownSlicesJSON == nil, "都认得出就没有剩下的，路径和版本号不算")
         try check(parse(recipe(["exposure": ["mode": "preview", "ev": 0.2]]))?.settings.exposureMode == .preview, "旧的自动修图照原来的亮度算法")
 
+        try testFullLookMapping()
+
         let x3f = parse(recipe(["exposure": ["mode": "preview", "ev": 0.2]], version: 3, extra: ["x3f_mode": "normal-v1"]))
         try check(x3f?.settings.x3fMode == .normal && x3f?.settings.exposure == 0.2, "X3F 用正常显影")
 
@@ -68,6 +70,36 @@ enum PinejayAutoRecipeTests {
         try check(parse(recipe(full, extra: ["required_features": ["新效果"]])) == nil, "有必需的新效果，不能套用")
         try check(parse(recipe(["exposure": ["mode": "preview", "ev": 40]])) == nil, "数值越界，不能套用")
         try check(parse(recipe(["clarity_v9": ["amount": 3]])) == nil, "一项都认不出，不能套用")
+    }
+
+    /// 看图调色留下的参数比 `--auto-adjust` 多：少套一项，接着修时画面就和松鸦里不一样。
+    private static func testFullLookMapping() throws {
+        var edits = full
+        edits["tone"] = ["contrast": 1.26, "highlights": 0.2]
+        edits["effects"] = ["dehaze": 0.07]
+        edits["geometry"] = ["straighten_degrees": -1.77]
+        edits["lens_correction"] = ["distortion": true, "tca": true]
+        edits["denoise"] = ["chroma_mode": 1, "wavelet": ["enabled": true, "chroma": 30]]
+        let ai = ["ai_denoise_mode": "quality"]
+
+        let parsed = parse(recipe(edits, extra: ai), canUseAI: true)
+        let settings = parsed?.settings
+        try check(settings?.contrast == 1.26 && settings?.highlights == 0.2 && settings?.dehaze == 7, "对比度原样，去雾换成百分数")
+        try check(settings?.geometry == GeometrySettings(straightenDegrees: -1.77), "只转正，不裁不翻")
+        try check(settings?.lensCorrection?.distortion == true && settings?.lensCorrection?.tca == true
+                  && settings?.lensCorrection?.vignetting == false, "镜头校正只开写了的两项")
+        try check(settings?.chromaNoiseReduction == 1
+                  && settings?.waveletNoiseReduction == WaveletDenoiseSettings(enabled: true, chroma: 30), "降噪没写的项用默认值")
+        try check(settings?.aiDenoiseEnabled == true && settings?.aiDenoiseMode == .quality && settings?.aiDenoiseStrength == 100, "AI 降噪")
+        try check(parsed?.unknownSlicesJSON == nil, "全都认得出，得到 \(String(describing: parsed?.unknownSlicesJSON))")
+
+        let withoutAI = parse(recipe(edits, extra: ai))
+        try check(withoutAI?.settings.aiDenoiseEnabled == false && withoutAI?.settings.waveletNoiseReduction.enabled == true, "跑不了 AI 就只用普通降噪")
+        let kept = PinejayEditCodec.parseJSONObjectDict(withoutAI?.unknownSlicesJSON)?["auto_recipe"] as? NSDictionary
+        try check(kept == ai as NSDictionary, "没套用的 AI 降噪要留着，才会告诉用户画面不完全一样，得到 \(String(describing: kept))")
+
+        try check(parse(recipe(["geometry": ["straighten_degrees": 80]])) == nil, "转正角度越界，不能套用")
+        try check(parse(recipe(["denoise": ["chroma_mode": 9]])) == nil, "降噪档位越界，不能套用")
     }
 
     // MARK: - 夹具

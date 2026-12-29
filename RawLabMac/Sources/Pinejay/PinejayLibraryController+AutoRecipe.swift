@@ -39,7 +39,7 @@ extension PinejayLibraryController {
         autoRecipePrompt = nil
         // 刚才那下存进去了用户自己的修改，以用户的为准
         guard !Self.countsAsEdit(record) else { return }
-        guard let recipe = PinejayAutoRecipe(json: prompt.recipeJSON, base: model.settings) else {
+        guard let recipe = PinejayAutoRecipe(json: prompt.recipeJSON, base: model.settings, canUseAI: model.canStartAI) else {
             noticeBanner = PinejaySyncNoticeBanner(
                 fingerprint: prompt.fingerprint, kind: .autoRecipe,
                 message: L10n.text("这份自动修图里有这个版本的 RawLab 不支持的内容，没法接着修，照片保持原样。")
