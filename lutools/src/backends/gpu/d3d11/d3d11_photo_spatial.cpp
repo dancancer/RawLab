@@ -588,14 +588,15 @@ void D3D11PhotoRenderer::Impl::buildTextureV5FieldGpu(
     outGw = static_cast<uint32_t>(std::max(1, floorDiv(originX + static_cast<int>(srcW) - 1, s) + 1 - outGx0));
     outGh = static_cast<uint32_t>(std::max(1, floorDiv(originY + static_cast<int>(srcH) - 1, s) + 1 - outGy0));
     const size_t gridCount = static_cast<size_t>(outGw) * static_cast<size_t>(outGh);
-    const size_t fieldBytes = gridCount * 4u * sizeof(float);
+    const size_t fieldFloats = ((gridCount * 5u) + 1u) & ~size_t(1u);
+    const size_t fieldBytes = fieldFloats * sizeof(float);
     if (allowCache && cacheKey != 0 && texV5GpuKey == cacheKey && texV5Field.bytes >= fieldBytes &&
         texV5GridW == outGw && texV5GridH == outGh && texV5Gx0 == outGx0 && texV5Gy0 == outGy0) return;
     allocateTyped(atmoTmp4A, gridCount, sizeof(float) * 4u, true);
     allocateTyped(atmoTmp4B, gridCount, sizeof(float) * 4u, true);
     allocateTyped(atmoDark, gridCount, sizeof(float), true);
     allocateTyped(atmoLuma, gridCount, sizeof(float), true);
-    allocateTyped(texV5Field, gridCount * 4u, sizeof(float), true);
+    allocateTyped(texV5Field, fieldFloats, sizeof(float), true);
     D3DAtmoFieldGpuParams ap{};
     ap.srcWidth = srcW; ap.srcHeight = srcH; ap.aw = outGw; ap.ah = outGh; ap.radius = static_cast<uint32_t>(q);
     ap.basicV3 = (static_cast<uint32_t>(s) & 0xFFu) | ((targetGamut & 3u) << 8u);
@@ -607,11 +608,11 @@ void D3D11PhotoRenderer::Impl::buildTextureV5FieldGpu(
       dispatchAtmo(atmoTexV5DownsampleShader.Get(), ap, sv, uv, total, 128u, false); }
     { const Buffer* sv[6]{nullptr, &atmoDark, &atmoTmp4A}; const Buffer* uv[5]{&atmoLuma, nullptr, &atmoTmp4B};
       dispatchAtmo(atmoTexV5BoxHShader.Get(), ap, sv, uv, total, 128u, false); }
-    { const Buffer* sv[6]{nullptr, &atmoLuma, &atmoTmp4B}; const Buffer* uv[5]{nullptr, nullptr, &atmoTmp4A};
+    { const Buffer* sv[6]{nullptr, &atmoLuma, &atmoTmp4B}; const Buffer* uv[5]{&atmoDark, nullptr, &atmoTmp4A};
       dispatchAtmo(atmoTexV5VarPrepVShader.Get(), ap, sv, uv, total, 128u, false); }
-    { const Buffer* sv[6]{nullptr, nullptr, &atmoTmp4A}; const Buffer* uv[5]{nullptr, nullptr, &atmoTmp4B};
+    { const Buffer* sv[6]{nullptr, &atmoDark, &atmoTmp4A}; const Buffer* uv[5]{&atmoLuma, nullptr, &atmoTmp4B};
       dispatchAtmo(atmoTexV5FinalHShader.Get(), ap, sv, uv, total, 128u, false); }
-    { const Buffer* sv[6]{nullptr, nullptr, &atmoTmp4B}; const Buffer* uv[5]{&texV5Field};
+    { const Buffer* sv[6]{nullptr, &atmoLuma, &atmoTmp4B}; const Buffer* uv[5]{&texV5Field};
       dispatchAtmo(atmoTexV5FinalVShader.Get(), ap, sv, uv, total, 128u, false); }
     ++texV5FieldBuilds; if (cachePtr) ++cachePtr->builds;
     if (allowCache && cacheKey != 0) {

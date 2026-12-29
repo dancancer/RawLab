@@ -486,15 +486,16 @@ void GlesPhotoContext::buildTextureV5FieldGpu(
     outGw = static_cast<uint32_t>(std::max(1, floorDiv(originX + static_cast<int>(srcW) - 1, s) + 1 - outGx0));
     outGh = static_cast<uint32_t>(std::max(1, floorDiv(originY + static_cast<int>(srcH) - 1, s) + 1 - outGy0));
     const size_t plane = static_cast<size_t>(outGw) * static_cast<size_t>(outGh);
-    const size_t fieldBytes = plane * 4u * sizeof(float);
+    const size_t vec4Bytes = plane * 4u * sizeof(float);
+    const size_t fieldBytes = (((plane * 5u) + 1u) & ~size_t(1u)) * sizeof(float);
     if (allowCache && cacheKey != 0u && texV5CacheKey == cacheKey && texV5FieldBuf != 0u &&
         texV5FieldCap >= fieldBytes && texV5GridW == outGw && texV5GridH == outGh &&
         texV5Gx0 == outGx0 && texV5Gy0 == outGy0) return;
     if (fieldBytes > blockLimit || plane > dispatchLimit) {
         throw GpuCapabilityLimitError("GLES BasicV5 texture field exceeds device limit");
     }
-    allocateWork(3, fieldBytes);
-    allocateWork(4, fieldBytes);
+    allocateWork(3, vec4Bytes);
+    allocateWork(4, vec4Bytes);
     allocate(5, std::max<size_t>(plane * sizeof(float), 16u));
     allocateWork(7, plane * sizeof(uint32_t));
     if (!texV5FieldBuf) glGenBuffers(1, &texV5FieldBuf);

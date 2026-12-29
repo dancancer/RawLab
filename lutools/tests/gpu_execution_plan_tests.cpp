@@ -279,7 +279,7 @@ void tierTable() {
     const auto banded = planGpuExecution(kHeavy, kG9M2, kSim8);
     RAWLAB_CHECK(banded.plannedPeakBytes == banded.bandedDeviceBytes && banded.bandedDeviceBytes < 1 * kGiB,
         "banded plan peak is the band working set plus fixed fields");
-    RAWLAB_CHECK(banded.haloRows == 44 && banded.globalPrecompute, "halo and global precompute follow the stages");
+    RAWLAB_CHECK(banded.haloRows == 33 && banded.globalPrecompute, "halo and global precompute follow the stages");
 
     const auto t1A7 = planGpuExecution(kMask.with(kHeavy), kA7RM5, kSim8);
     RAWLAB_CHECK(t1A7.tier == GpuExecutionTier::Banded &&

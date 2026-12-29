@@ -16,14 +16,9 @@ namespace {
 using K = TextureV5Constants;
 
 struct TextureV5Luts {
-    static constexpr int kN = 8192;
-    static constexpr int kUnrollN = 4096;
-    static constexpr float kMaxC = 7.0f;
-    float minC = -6.561844f;
-    float invCSpan = 1.0f;
-    float fwdLog[kN + 1];        // sqrt(y) -> log2((U(y) + D) / G)
-    float invPp[kN + 1];         // c in [minC, 7.0] -> U^-1(max(0, G * 2^c - D))
-    float fwdUnroll[kUnrollN + 1]; // sqrt(y) -> U(y)
+    static constexpr int kN = 2048;
+    struct FwdEntry { float logU; float unroll; };
+    FwdEntry fwd[kN + 1]; // sqrt(y) -> { log2(U(y) + D), U(y) } (16 KB, L1d-resident)
 
     TextureV5Luts() noexcept {
         constexpr double g = double(K::kGray), w = double(K::kWhite), d = double(K::kOffsetD);
@@ -31,10 +26,6 @@ struct TextureV5Luts {
         const double cExact = (1.0 - g) * std::sqrt(g);
         const double tVal = 64.0 / (64.0 + cExact);
         const double omt = cExact / (64.0 + cExact);
-        const double invT = (64.0 + cExact) / 64.0;
-        const double minCD = std::log2(d / g);
-        minC = static_cast<float>(minCD);
-        invCSpan = float(kN) / (kMaxC - minC);
         auto unrollD = [&](double y) {
             if (y <= 0.0) return 0.0;
             if (y >= 1.0) return w;
@@ -42,51 +33,50 @@ struct TextureV5Luts {
             const double denom = omt + tVal * (1.0 - y);
             return std::min(g * std::pow((k * t) / denom, 2.0 / 3.0), w);
         };
-        auto recompressD = [&](double u) {
-            if (u <= 0.0) return 0.0;
-            if (u >= w) return 1.0;
-            const double u15 = u * std::sqrt(u);
-            return std::min((u15 * invT) / (u15 + cExact), 1.0);
-        };
         for (int i = 0; i <= kN; ++i) {
             const double s = double(i) / double(kN);
             const double u = unrollD(s * s);
-            fwdLog[i] = static_cast<float>(std::log2((u + d) / g));
-            const double cv = minCD + (double(kMaxC) - minCD) * (double(i) / double(kN));
-            const double uv = (i == 0) ? 0.0 : std::max(0.0, g * std::exp2(cv) - d);
-            invPp[i] = static_cast<float>(recompressD(uv));
-        }
-        for (int i = 0; i <= kUnrollN; ++i) {
-            const double s = double(i) / double(kUnrollN);
-            fwdUnroll[i] = static_cast<float>(unrollD(s * s));
+            fwd[i] = { static_cast<float>(std::log2(u + d)), static_cast<float>(u) };
         }
     }
 
-    inline float lookupLog(float y) const noexcept {
-        if (y <= 0.0f) return fwdLog[0];
-        if (y >= 1.0f) return fwdLog[kN];
+    inline void lookupLogAndUnroll(float y, float& outLogU, float& outUnroll) const noexcept {
+        if (y <= 0.0f) { outLogU = fwd[0].logU; outUnroll = 0.0f; return; }
+        if (y >= 1.0f) { outLogU = fwd[kN].logU; outUnroll = K::kWhite; return; }
         const float pos = std::sqrt(y) * float(kN);
         const int idx = static_cast<int>(pos);
         const float frac = pos - float(idx);
-        return fwdLog[idx] + (fwdLog[idx + 1] - fwdLog[idx]) * frac;
+        const FwdEntry& a = fwd[idx];
+        const FwdEntry& b = fwd[idx + 1];
+        outLogU = a.logU + (b.logU - a.logU) * frac;
+        outUnroll = a.unroll + (b.unroll - a.unroll) * frac;
     }
 
-    inline float lookupUnroll(float y) const noexcept {
-        if (y <= 0.0f) return 0.0f;
-        if (y >= 1.0f) return K::kWhite;
-        const float pos = std::sqrt(y) * float(kUnrollN);
+    inline float lookupLogU(float y) const noexcept {
+        if (y <= 0.0f) return fwd[0].logU;
+        if (y >= 1.0f) return fwd[kN].logU;
+        const float pos = std::sqrt(y) * float(kN);
         const int idx = static_cast<int>(pos);
         const float frac = pos - float(idx);
-        return fwdUnroll[idx] + (fwdUnroll[idx + 1] - fwdUnroll[idx]) * frac;
+        return fwd[idx].logU + (fwd[idx + 1].logU - fwd[idx].logU) * frac;
     }
 
-    inline float lookupInvPp(float c) const noexcept {
-        if (c <= minC + 1e-5f) return 0.0f;
-        if (c >= kMaxC) return 1.0f;
-        const float pos = (c - minC) * invCSpan;
-        const int idx = static_cast<int>(pos);
-        const float frac = pos - float(idx);
-        return invPp[idx] + (invPp[idx + 1] - invPp[idx]) * frac;
+    static inline RGB recompressRgbFast(float ur, float ug, float ub) noexcept {
+        const float r = std::clamp(ur, 0.0f, K::kWhite);
+        const float g = std::clamp(ug, 0.0f, K::kWhite);
+        const float b = std::clamp(ub, 0.0f, K::kWhite);
+        const float r15 = r * std::sqrt(r);
+        const float g15 = g * std::sqrt(g);
+        const float b15 = b * std::sqrt(b);
+        const float dr = r15 + K::kC;
+        const float dg = g15 + K::kC;
+        const float db = b15 + K::kC;
+        const float drg = dr * dg;
+        const float invAll = K::kInvT / (drg * db);
+        return RGB(
+            std::min(r15 * (dg * db * invAll), 1.0f),
+            std::min(g15 * (dr * db * invAll), 1.0f),
+            std::min(b15 * (drg * invAll), 1.0f));
     }
 
     static const TextureV5Luts& instance() noexcept {
@@ -94,6 +84,19 @@ struct TextureV5Luts {
         return luts;
     }
 };
+
+// Fast FP32 exp2(x) for x in [-60, 60] (degree-5 minimax on [0, 1], max rel err < 2e-7).
+inline float texFastExp2(float x) noexcept {
+    x = std::clamp(x, -60.0f, 60.0f);
+    const float fl = std::floor(x);
+    const float f = x - fl;
+    const float poly = 1.0f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f +
+        f * (0.00961813f + f * 0.00133336f))));
+    const int expBits = (static_cast<int>(fl) + 127) << 23;
+    float scale = 0.0f;
+    std::memcpy(&scale, &expBits, sizeof(scale));
+    return poly * scale;
+}
 
 // Fast FP32 log2(x) for x > 0 (degree-5 minimax on [sqrt(0.5), sqrt(2)], max err < 2e-7).
 inline float texFastLog2(float x) noexcept {
@@ -124,19 +127,21 @@ inline float encSrgbFast(float x, const simd::SrgbTransferLut& lut) noexcept {
     return encodeSrgbWorkingTrc(x);
 }
 
-inline void pixelToLogChannels(const RGB& enc, TargetGamut gamut, const simd::SrgbTransferLut& lut,
-                               const TextureV5Luts& texLuts, float& outL, RGB& outC) noexcept {
+inline void pixelToOppLogChannels(const RGB& enc, TargetGamut gamut, const simd::SrgbTransferLut& lut,
+                                  const TextureV5Luts& texLuts,
+                                  float& outL, float& outC1, float& outC2) noexcept {
     const RGB lin(decSrgbFast(enc.r, lut), decSrgbFast(enc.g, lut), decSrgbFast(enc.b, lut));
     const RGB pp = (gamut == TargetGamut::ProPhotoRGB)
         ? lin : applyGamutMat3(lin, targetToProPhotoMatrix(gamut));
     const float pr = std::max(0.0f, pp.r), pg = std::max(0.0f, pp.g), pb = std::max(0.0f, pp.b);
-    outC.r = texLuts.lookupLog(pr);
-    outC.g = texLuts.lookupLog(pg);
-    outC.b = texLuts.lookupLog(pb);
-    const float ur = texLuts.lookupUnroll(pr);
-    const float ug = texLuts.lookupUnroll(pg);
+    float lgR = 0.0f, ur = 0.0f, lgG = 0.0f, ug = 0.0f;
+    texLuts.lookupLogAndUnroll(pr, lgR, ur);
+    texLuts.lookupLogAndUnroll(pg, lgG, ug);
+    const float lgB = texLuts.lookupLogU(pb);
     constexpr float kInvGray = 1.0f / K::kGray;
     outL = texFastLog2((K::kLumaR * ur + K::kLumaG * ug + K::kOffsetD) * kInvGray);
+    outC1 = lgR - lgG;
+    outC2 = lgB - lgG;
 }
 
 // Separable O(1) sliding-window box mean (mode='nearest' edge replication) on C-channel interleaved buffers.
@@ -231,7 +236,7 @@ void buildTextureV5Field(
     const int gridH = std::max(1, gy1 - gy0);
     const size_t cells = size_t(gridW) * size_t(gridH);
 
-    // Pack [L, L^2, Cr, Cg, Cb] (5 floats/cell) and reuse scratch buffers cleanly.
+    // Pack [L, L^2, C1, C2, C1^2 + C2^2] (5 floats/cell) and reuse scratch buffers cleanly.
     std::vector<float> down5(cells * 5u);
     const auto& srgbLut = simd::SrgbTransferLut::instance();
     const auto& texLuts = TextureV5Luts::instance();
@@ -243,20 +248,21 @@ void buildTextureV5Field(
             float* dstRow = down5.data() + size_t(ly) * size_t(gridW) * 5u;
             for (int lx = 0; lx < gridW; ++lx) {
                 const int cxBase = (gx0 + lx) * s - originX;
-                float sL = 0.0f, sL2 = 0.0f, sCr = 0.0f, sCg = 0.0f, sCb = 0.0f;
+                float sL = 0.0f, sL2 = 0.0f, sC1 = 0.0f, sC2 = 0.0f, sCsq = 0.0f;
                 for (int dy = 0; dy < s; ++dy) {
                     const int py = std::clamp(cyBase + dy, 0, height - 1);
                     const RGB* srcRow = pixels + size_t(py) * size_t(width);
                     for (int dx = 0; dx < s; ++dx) {
                         const int px = std::clamp(cxBase + dx, 0, width - 1);
-                        float L = 0.0f; RGB C;
-                        pixelToLogChannels(srcRow[px], targetGamut, srgbLut, texLuts, L, C);
-                        sL += L; sL2 += L * L; sCr += C.r; sCg += C.g; sCb += C.b;
+                        float L = 0.0f, C1 = 0.0f, C2 = 0.0f;
+                        pixelToOppLogChannels(srcRow[px], targetGamut, srgbLut, texLuts, L, C1, C2);
+                        sL += L; sL2 += L * L;
+                        sC1 += C1; sC2 += C2; sCsq += C1 * C1 + C2 * C2;
                     }
                 }
                 float* d = dstRow + size_t(lx) * 5u;
                 d[0] = sL * invArea; d[1] = sL2 * invArea;
-                d[2] = sCr * invArea; d[3] = sCg * invArea; d[4] = sCb * invArea;
+                d[2] = sC1 * invArea; d[3] = sC2 * invArea; d[4] = sCsq * invArea;
             }
         }
     });
@@ -265,28 +271,32 @@ void buildTextureV5Field(
     std::vector<float> mean5(cells * 5u);
     boxMeanSeparable<5>(down5.data(), tmp5.data(), mean5.data(), gridW, gridH, q);
     down5 = {};
-    tmp5 = {};
 
-    std::vector<float> abIn(cells * 4u);
+    std::vector<float> abIn(cells * 5u);
     parallelRowRanges(gridH, gridW, [&](int yBegin, int yEnd) {
         for (int y = yBegin; y < yEnd; ++y) {
             const float* mRow = mean5.data() + size_t(y) * size_t(gridW) * 5u;
-            float* oRow = abIn.data() + size_t(y) * size_t(gridW) * 4u;
+            float* oRow = abIn.data() + size_t(y) * size_t(gridW) * 5u;
             for (int x = 0; x < gridW; ++x) {
                 const float* m = mRow + size_t(x) * 5u;
-                const float v = std::max(0.0f, m[1] - m[0] * m[0]);
-                const float a = v / (v + K::kEps);
-                const float oma = 1.0f - a;
-                float* o = oRow + size_t(x) * 4u;
-                o[0] = a; o[1] = oma * m[2]; o[2] = oma * m[3]; o[3] = oma * m[4];
+                const float vL = std::max(0.0f, m[1] - m[0] * m[0]);
+                const float aL = vL / (vL + K::kEpsL);
+                const float vC = std::max(0.0f, m[4] - m[2] * m[2] - m[3] * m[3]);
+                const float aC = vC / (vC + K::kEpsC);
+                const float omaC = 1.0f - aC;
+                float* o = oRow + size_t(x) * 5u;
+                o[0] = aL;
+                o[1] = (1.0f - aL) * m[0];
+                o[2] = aC;
+                o[3] = omaC * m[2];
+                o[4] = omaC * m[3];
             }
         }
     });
     mean5 = {};
 
-    std::vector<float> tmp4(cells * 4u);
-    outField.ab.resize(cells * 4u);
-    boxMeanSeparable<4>(abIn.data(), tmp4.data(), outField.ab.data(), gridW, gridH, q);
+    outField.ab.resize(cells * 5u);
+    boxMeanSeparable<5>(abIn.data(), tmp5.data(), outField.ab.data(), gridW, gridH, q);
     outField.gridW = gridW;
     outField.gridH = gridH;
     outField.s = s;
@@ -327,7 +337,7 @@ const TextureV5Field& resolveTextureV5Field(
 
 inline RGB applyTextureV5PixelFast(
     const RGB& encodedPixel,
-    float A, const RGB& B,
+    float aL, float bL, float aC, float b1, float b2,
     float gain,
     TargetGamut targetGamut,
     const simd::SrgbTransferLut& srgbLut,
@@ -345,13 +355,24 @@ inline RGB applyTextureV5PixelFast(
                   decSrgbFast(encodedPixel.g, srgbLut),
                   decSrgbFast(encodedPixel.b, srgbLut));
     const RGB pp = (targetGamut == TargetGamut::ProPhotoRGB) ? lin : applyGamutMat3(lin, toPP);
-    const float cr = texLuts.lookupLog(pp.r);
-    const float cg = texLuts.lookupLog(pp.g);
-    const float cb = texLuts.lookupLog(pp.b);
-    const float cpr = cr + gain * (cr - A * cr - B.r);
-    const float cpg = cg + gain * (cg - A * cg - B.g);
-    const float cpb = cb + gain * (cb - A * cb - B.b);
-    const RGB ppOut(texLuts.lookupInvPp(cpr), texLuts.lookupInvPp(cpg), texLuts.lookupInvPp(cpb));
+    const float pr = std::max(0.0f, pp.r), pg = std::max(0.0f, pp.g), pb = std::max(0.0f, pp.b);
+    float lgR = 0.0f, ur = 0.0f, lgG = 0.0f, ug = 0.0f;
+    texLuts.lookupLogAndUnroll(pr, lgR, ur);
+    texLuts.lookupLogAndUnroll(pg, lgG, ug);
+    const float lgB = texLuts.lookupLogU(pb);
+    constexpr float kInvGray = 1.0f / K::kGray;
+    const float L = texFastLog2((K::kLumaR * ur + K::kLumaG * ug + K::kOffsetD) * kInvGray);
+    const float c1 = lgR - lgG;
+    const float c2 = lgB - lgG;
+    const float Lp = std::min(L + gain * (L - aL * L - bL), 10.0f);
+    const float c1p = std::clamp(c1 + gain * (c1 - aC * c1 - b1), -20.0f, 20.0f);
+    const float c2p = std::clamp(c2 + gain * (c2 - aC * c2 - b2), -20.0f, 20.0f);
+    const float k1 = texFastExp2(c1p);
+    const float k2 = texFastExp2(c2p);
+    const float yp = std::max(0.0f, K::kGray * texFastExp2(Lp) - K::kOffsetD);
+    const float k = (yp + K::kOffsetD) / (K::kLumaR * k1 + K::kLumaG);
+    const RGB ppOut = TextureV5Luts::recompressRgbFast(
+        k * k1 - K::kOffsetD, k - K::kOffsetD, k * k2 - K::kOffsetD);
     RGB linOut = (targetGamut == TargetGamut::ProPhotoRGB) ? ppOut : applyGamutMat3(ppOut, fromPP);
     if (in01) {
         linOut.r = std::clamp(linOut.r, 0.0f, 1.0f);
@@ -376,39 +397,113 @@ inline void applyTextureV5RowFast(
     const int y1 = std::min(y0 + 1, field.gridH - 1);
     const float ty = fy - float(y0);
     const float oty = 1.0f - ty;
-    const size_t stride = size_t(field.gridW) * 4u;
+    const size_t stride = size_t(field.gridW) * 5u;
     const float* row0 = field.ab.data() + size_t(y0) * stride;
     const float* row1 = field.ab.data() + size_t(y1) * stride;
     const float fxBase = (float(field.originX) + 0.5f) * invS - 0.5f - float(field.gx0);
     const float maxFx = float(field.gridW - 1);
     const int maxX = field.gridW - 1;
-    for (int x = 0; x < w; ++x) {
-        const float fx = std::clamp(fxBase + float(x) * invS, 0.0f, maxFx);
-        const int x0 = static_cast<int>(fx);
-        const int x1 = (x0 < maxX) ? (x0 + 1) : maxX;
-        const float tx = fx - float(x0);
-        const float otx = 1.0f - tx;
-        const float w00 = otx * oty, w10 = tx * oty, w01 = otx * ty, w11 = tx * ty;
-        const float* p00 = row0 + size_t(x0) * 4u;
-        const float* p10 = row0 + size_t(x1) * 4u;
-        const float* p01 = row1 + size_t(x0) * 4u;
-        const float* p11 = row1 + size_t(x1) * 4u;
-        const float A = p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11;
-        const RGB B(p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11,
-                    p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11,
-                    p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11);
-        dstRow[x] = applyTextureV5PixelFast(srcRow[x], A, B, gain, field.targetGamut, srgbLut, texLuts, toPP, fromPP);
+    const bool isPP = (field.targetGamut == TargetGamut::ProPhotoRGB);
+    constexpr int kChunk = 64;
+    constexpr float kInvGray = 1.0f / K::kGray;
+    alignas(16) float aLA[kChunk], bLA[kChunk], aCA[kChunk], b1A[kChunk], b2A[kChunk];
+    alignas(16) float lrA[kChunk], lgA[kChunk], lbA[kChunk];
+    alignas(16) float prA[kChunk], pgA[kChunk], pbA[kChunk];
+    alignas(16) float urA[kChunk], ugA[kChunk], lgrA[kChunk], lggA[kChunk], lgbA[kChunk];
+    alignas(16) float orA[kChunk], ogA[kChunk], obA[kChunk];
+    for (int xb = 0; xb < w; xb += kChunk) {
+        const int n = std::min(kChunk, w - xb);
+        bool allBounded = true;
+        for (int i = 0; i < n; ++i) {
+            const RGB& px = srcRow[xb + i];
+            const bool ok = (px.r >= 0.0f && px.r <= 1.0f && px.g >= 0.0f && px.g <= 1.0f && px.b >= 0.0f && px.b <= 1.0f);
+            allBounded = allBounded && ok;
+            const float fx = std::clamp(fxBase + float(xb + i) * invS, 0.0f, maxFx);
+            const int x0 = static_cast<int>(fx);
+            const int x1 = (x0 < maxX) ? (x0 + 1) : maxX;
+            const float tx = fx - float(x0);
+            const float otx = 1.0f - tx;
+            const float w00 = otx * oty, w10 = tx * oty, w01 = otx * ty, w11 = tx * ty;
+            const float* p00 = row0 + size_t(x0) * 5u;
+            const float* p10 = row0 + size_t(x1) * 5u;
+            const float* p01 = row1 + size_t(x0) * 5u;
+            const float* p11 = row1 + size_t(x1) * 5u;
+            aLA[i] = p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11;
+            bLA[i] = p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11;
+            aCA[i] = p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11;
+            b1A[i] = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11;
+            b2A[i] = p00[4] * w00 + p10[4] * w10 + p01[4] * w01 + p11[4] * w11;
+        }
+        if (!allBounded) {
+            for (int i = 0; i < n; ++i) {
+                dstRow[xb + i] = applyTextureV5PixelFast(
+                    srcRow[xb + i], aLA[i], bLA[i], aCA[i], b1A[i], b2A[i], gain,
+                    field.targetGamut, srgbLut, texLuts, toPP, fromPP);
+            }
+            continue;
+        }
+        for (int i = 0; i < n; ++i) {
+            const RGB& px = srcRow[xb + i];
+            lrA[i] = srgbLut.decode(px.r);
+            lgA[i] = srgbLut.decode(px.g);
+            lbA[i] = srgbLut.decode(px.b);
+        }
+        if (isPP) {
+            for (int i = 0; i < n; ++i) {
+                prA[i] = std::max(0.0f, lrA[i]);
+                pgA[i] = std::max(0.0f, lgA[i]);
+                pbA[i] = std::max(0.0f, lbA[i]);
+            }
+        } else {
+            for (int i = 0; i < n; ++i) {
+                const float r = lrA[i], g = lgA[i], b = lbA[i];
+                prA[i] = std::max(0.0f, toPP[0][0] * r + toPP[0][1] * g + toPP[0][2] * b);
+                pgA[i] = std::max(0.0f, toPP[1][0] * r + toPP[1][1] * g + toPP[1][2] * b);
+                pbA[i] = std::max(0.0f, toPP[2][0] * r + toPP[2][1] * g + toPP[2][2] * b);
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            texLuts.lookupLogAndUnroll(prA[i], lgrA[i], urA[i]);
+            texLuts.lookupLogAndUnroll(pgA[i], lggA[i], ugA[i]);
+            lgbA[i] = texLuts.lookupLogU(pbA[i]);
+        }
+        for (int i = 0; i < n; ++i) {
+            const float L = texFastLog2((K::kLumaR * urA[i] + K::kLumaG * ugA[i] + K::kOffsetD) * kInvGray);
+            const float c1 = lgrA[i] - lggA[i];
+            const float c2 = lgbA[i] - lggA[i];
+            const float Lp = std::min(L + gain * (L - aLA[i] * L - bLA[i]), 10.0f);
+            const float c1p = std::clamp(c1 + gain * (c1 - aCA[i] * c1 - b1A[i]), -20.0f, 20.0f);
+            const float c2p = std::clamp(c2 + gain * (c2 - aCA[i] * c2 - b2A[i]), -20.0f, 20.0f);
+            const float k1 = texFastExp2(c1p);
+            const float k2 = texFastExp2(c2p);
+            const float yp = std::max(0.0f, K::kGray * texFastExp2(Lp) - K::kOffsetD);
+            const float k = (yp + K::kOffsetD) / (K::kLumaR * k1 + K::kLumaG);
+            const RGB ppOut = TextureV5Luts::recompressRgbFast(
+                k * k1 - K::kOffsetD, k - K::kOffsetD, k * k2 - K::kOffsetD);
+            if (isPP) {
+                orA[i] = std::clamp(ppOut.r, 0.0f, 1.0f);
+                ogA[i] = std::clamp(ppOut.g, 0.0f, 1.0f);
+                obA[i] = std::clamp(ppOut.b, 0.0f, 1.0f);
+            } else {
+                orA[i] = std::clamp(fromPP[0][0] * ppOut.r + fromPP[0][1] * ppOut.g + fromPP[0][2] * ppOut.b, 0.0f, 1.0f);
+                ogA[i] = std::clamp(fromPP[1][0] * ppOut.r + fromPP[1][1] * ppOut.g + fromPP[1][2] * ppOut.b, 0.0f, 1.0f);
+                obA[i] = std::clamp(fromPP[2][0] * ppOut.r + fromPP[2][1] * ppOut.g + fromPP[2][2] * ppOut.b, 0.0f, 1.0f);
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            dstRow[xb + i] = RGB(srgbLut.encode(orA[i]), srgbLut.encode(ogA[i]), srgbLut.encode(obA[i]));
+        }
     }
 }
 
 RGB applyTextureV5Pixel(
     const RGB& encodedPixel,
-    float A, const RGB& B,
+    float aL, float bL, float aC, float b1, float b2,
     float gain,
     TargetGamut targetGamut
 ) noexcept {
     if (gain == 0.0f) return encodedPixel;
-    return applyTextureV5PixelFast(encodedPixel, A, B, gain, targetGamut,
+    return applyTextureV5PixelFast(encodedPixel, aL, bL, aC, b1, b2, gain, targetGamut,
         simd::SrgbTransferLut::instance(), TextureV5Luts::instance(),
         targetToProPhotoMatrix(targetGamut), proPhotoToTargetMatrix(targetGamut));
 }

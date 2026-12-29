@@ -542,7 +542,7 @@ static void textureV5ReferenceAndInvariants() {
         const double e = (a <= 0.0031308) ? (12.92 * a) : (1.055 * std::pow(a, 1.0 / 2.4) - 0.055);
         return x < 0.0 ? -e : e;
     };
-    constexpr double kG = 0.1845, kW = 16.0, kD = 1.0 / 512.0, kEps = 0.4;
+    constexpr double kG = 0.1845, kW = 16.0, kD = 1.0 / 512.0, kEpsL = 0.3, kEpsC = 4.0;
     const double kK = (1.0 - kG) / kG, kC = (1.0 - kG) * std::sqrt(kG);
     const double kT = 64.0 / (64.0 + kC), kOneMinusT = kC / (64.0 + kC), kInvT = (64.0 + kC) / 64.0;
     auto unrollD = [&](double y) {
@@ -565,8 +565,7 @@ static void textureV5ReferenceAndInvariants() {
         const int gw = (W + s - 1) / s, gh = (H + s - 1) / s;
         const auto& toPP = targetToProPhotoMatrix(tg);
         const auto& fromPP = proPhotoToTargetMatrix(tg);
-        std::vector<std::array<double, 3>> cImg(size_t(W) * H);
-        std::vector<double> lImg(size_t(W) * H);
+        std::vector<double> lImg(size_t(W) * H), c1Img(size_t(W) * H), c2Img(size_t(W) * H);
         for (int i = 0; i < W * H; ++i) {
             const double lr = srgbDecD(src.pixels[i].r), lg = srgbDecD(src.pixels[i].g), lb = srgbDecD(src.pixels[i].b);
             double pp[3];
@@ -574,8 +573,11 @@ static void textureV5ReferenceAndInvariants() {
                 pp[ch] = std::max(0.0, double(toPP[ch][0]) * lr + double(toPP[ch][1]) * lg + double(toPP[ch][2]) * lb);
             }
             const double u[3]{unrollD(pp[0]), unrollD(pp[1]), unrollD(pp[2])};
-            for (int ch = 0; ch < 3; ++ch) cImg[i][ch] = std::log2((u[ch] + kD) / kG);
-            lImg[i] = std::log2((0.288 * u[0] + 0.712 * u[1] + kD) / kG);
+            const double yLum = 0.288 * u[0] + 0.712 * u[1];
+            lImg[i] = std::log2((yLum + kD) / kG);
+            const double lgG = std::log2(u[1] + kD);
+            c1Img[i] = std::log2(u[0] + kD) - lgG;
+            c2Img[i] = std::log2(u[2] + kD) - lgG;
         }
         std::vector<std::array<double, 5>> ds(size_t(gw) * gh, {0, 0, 0, 0, 0});
         for (int gy = 0; gy < gh; ++gy) {
@@ -586,8 +588,9 @@ static void textureV5ReferenceAndInvariants() {
                     for (int dx = 0; dx < s; ++dx) {
                         const int px = std::clamp(gx * s + dx, 0, W - 1);
                         const size_t idx = size_t(py) * W + px;
-                        for (int ch = 0; ch < 3; ++ch) acc[ch] += cImg[idx][ch];
-                        acc[3] += lImg[idx]; acc[4] += lImg[idx] * lImg[idx];
+                        const double L = lImg[idx], c1 = c1Img[idx], c2 = c2Img[idx];
+                        acc[0] += L; acc[1] += L * L;
+                        acc[2] += c1; acc[3] += c2; acc[4] += c1 * c1 + c2 * c2;
                     }
                 }
                 for (double& v : acc) v /= double(s * s);
@@ -617,18 +620,24 @@ static void textureV5ReferenceAndInvariants() {
             for (size_t i = 0; i < chBuf.size(); ++i) chBuf[i] = ds[i][k];
             mDs[k] = boxNearest(chBuf);
         }
-        std::vector<double> aGrid(size_t(gw) * gh);
-        std::array<std::vector<double>, 3> bGrid;
-        for (int ch = 0; ch < 3; ++ch) bGrid[ch].resize(size_t(gw) * gh);
-        for (size_t i = 0; i < aGrid.size(); ++i) {
-            const double varL = std::max(0.0, mDs[4][i] - mDs[3][i] * mDs[3][i]);
-            const double a = varL / (varL + kEps);
-            aGrid[i] = a;
-            for (int ch = 0; ch < 3; ++ch) bGrid[ch][i] = (1.0 - a) * mDs[ch][i];
+        std::array<std::vector<double>, 5> abIn;
+        for (int k = 0; k < 5; ++k) abIn[k].resize(size_t(gw) * gh);
+        for (size_t i = 0; i < chBuf.size(); ++i) {
+            const double mL = mDs[0][i], mL2 = mDs[1][i], m1 = mDs[2][i], m2 = mDs[3][i], mSq = mDs[4][i];
+            const double vL = std::max(0.0, mL2 - mL * mL);
+            const double aL = vL / (vL + kEpsL);
+            const double vC = std::max(0.0, mSq - m1 * m1 - m2 * m2);
+            const double aC = vC / (vC + kEpsC);
+            abIn[0][i] = aL;
+            abIn[1][i] = (1.0 - aL) * mL;
+            abIn[2][i] = aC;
+            abIn[3][i] = (1.0 - aC) * m1;
+            abIn[4][i] = (1.0 - aC) * m2;
         }
-        const auto A = boxNearest(aGrid);
-        std::array<std::vector<double>, 3> B{boxNearest(bGrid[0]), boxNearest(bGrid[1]), boxNearest(bGrid[2])};
-        const double gain = double(textureV5Gain(amount));
+        std::array<std::vector<double>, 5> F;
+        for (int k = 0; k < 5; ++k) F[k] = boxNearest(abIn[k]);
+        const double tAbs = std::abs(double(amount));
+        const double gain = amount > 0.0f ? (1.273 * tAbs - 0.501 * tAbs * tAbs) : -(1.026 * tAbs - 0.356 * tAbs * tAbs);
         ImageData out(W, H);
         for (int y = 0; y < H; ++y) {
             const double fy = std::clamp((y + 0.5) / s - 0.5, 0.0, double(gh - 1));
@@ -644,16 +653,19 @@ static void textureV5ReferenceAndInvariants() {
                            f[size_t(y1) * gw + x0] * (1 - tx) * ty +
                            f[size_t(y1) * gw + x1] * tx * ty;
                 };
-                const double av = bilerp(A);
-                double ppOut[3];
                 const size_t idx = size_t(y) * W + x;
-                for (int ch = 0; ch < 3; ++ch) {
-                    const double bv = bilerp(B[ch]);
-                    const double c = cImg[idx][ch];
-                    const double cp = std::min(c + gain * (c - av * c - bv), 7.0);
-                    const double up = std::max(0.0, kG * std::exp2(cp) - kD);
-                    ppOut[ch] = recompressD(up);
-                }
+                const double L = lImg[idx], c1 = c1Img[idx], c2 = c2Img[idx];
+                const double aL = bilerp(F[0]), bL = bilerp(F[1]);
+                const double aC = bilerp(F[2]), b1 = bilerp(F[3]), b2 = bilerp(F[4]);
+                const double Lp = L + gain * (L - aL * L - bL);
+                const double k1 = std::exp2(c1 + gain * (c1 - aC * c1 - b1));
+                const double k2 = std::exp2(c2 + gain * (c2 - aC * c2 - b2));
+                const double yp = std::max(0.0, kG * std::exp2(Lp) - kD);
+                const double kk = (yp + kD) / (0.288 * k1 + 0.712);
+                const double ppOut[3]{
+                    recompressD(std::max(0.0, kk * k1 - kD)),
+                    recompressD(std::max(0.0, kk - kD)),
+                    recompressD(std::max(0.0, kk * k2 - kD))};
                 const RGB& e = src.pixels[idx];
                 const bool bounded = (e.r >= 0.0f && e.r <= 1.0f && e.g >= 0.0f && e.g <= 1.0f && e.b >= 0.0f && e.b <= 1.0f);
                 double linOut[3];
@@ -803,6 +815,105 @@ static void textureV5ReferenceAndInvariants() {
         }
         std::cout << "BasicV5 texture streaming vs full-field maxDN=" << maxStreamDn << '\n';
         require(maxStreamDn <= 1.0, "BasicV5 texture streaming strips must match full field <= 1 DN");
+    }
+
+    // 4. Gray image stays gray (<= 0.5 DN channel spread) across stripes, step edges, and gradients.
+    {
+        ImageData gray(160, 128);
+        for (int y = 0; y < 128; ++y) {
+            for (int x = 0; x < 160; ++x) {
+                float v = 0.5f;
+                if (y < 40) v = ((x % 6) < 3) ? 0.72f : 0.24f;
+                else if (y < 84) v = (x < 80) ? 0.10f : 0.90f;
+                else v = 0.05f + 0.90f * (float(x) / 159.0f);
+                gray.at(x, y) = RGB(v, v, v);
+            }
+        }
+        double maxSpreadDn = 0.0;
+        for (float amt : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+            ImageData got = gray;
+            applyTextureV5(got, amt, 160, 128, {}, TargetGamut::sRGB, nullptr);
+            for (const RGB& p : got.pixels) {
+                const double spread = (std::max({p.r, p.g, p.b}) - std::min({p.r, p.g, p.b})) * 255.0;
+                maxSpreadDn = std::max(maxSpreadDn, spread);
+            }
+        }
+        std::cout << "BasicV5 texture gray invariance maxSpreadDN=" << maxSpreadDn << '\n';
+        require(maxSpreadDn <= 0.5, "BasicV5 texture gray image must stay gray <= 0.5 DN");
+    }
+
+    // 5. Iso-luminance color stripes: flat ProPhoto luminance y=0.25, only C1/C2 oscillating (6px period).
+    // Verify chroma contrast scales by (1 + G) for small-variance chroma stripes.
+    {
+        const int cw = 192, ch = 96;
+        ImageData iso(cw, ch);
+        const auto& fromPP = proPhotoToTargetMatrix(TargetGamut::sRGB);
+        auto makeIsoPixel = [&](double c1, double c2) {
+            const double yLum = 0.25;
+            const double k1 = std::exp2(c1), k2 = std::exp2(c2);
+            const double kk = (yLum + kD) / (0.288 * k1 + 0.712);
+            const double pp[3]{
+                recompressD(std::max(0.0, kk * k1 - kD)),
+                recompressD(std::max(0.0, kk - kD)),
+                recompressD(std::max(0.0, kk * k2 - kD))};
+            double lin[3];
+            for (int i = 0; i < 3; ++i)
+                lin[i] = std::clamp(double(fromPP[i][0]) * pp[0] + double(fromPP[i][1]) * pp[1] + double(fromPP[i][2]) * pp[2], 0.0, 1.0);
+            return RGB(float(srgbEncD(lin[0])), float(srgbEncD(lin[1])), float(srgbEncD(lin[2])));
+        };
+        const RGB pxHi = makeIsoPixel(+0.18, -0.14);
+        const RGB pxLo = makeIsoPixel(-0.18, +0.14);
+        for (int y = 0; y < ch; ++y)
+            for (int x = 0; x < cw; ++x)
+                iso.at(x, y) = ((x % 6) < 3) ? pxHi : pxLo;
+        const auto& toPP = targetToProPhotoMatrix(TargetGamut::sRGB);
+        auto measureC1 = [&](const RGB& p) {
+            const double lr = srgbDecD(p.r), lg = srgbDecD(p.g), lb = srgbDecD(p.b);
+            const double pr = std::max(0.0, double(toPP[0][0]) * lr + double(toPP[0][1]) * lg + double(toPP[0][2]) * lb);
+            const double pg = std::max(0.0, double(toPP[1][0]) * lr + double(toPP[1][1]) * lg + double(toPP[1][2]) * lb);
+            return std::log2(unrollD(pr) + kD) - std::log2(unrollD(pg) + kD);
+        };
+        const double baseDelta = measureC1(pxHi) - measureC1(pxLo);
+        for (float amt : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+            ImageData got = iso;
+            applyTextureV5(got, amt, cw, ch, {}, TargetGamut::sRGB, nullptr);
+            double sumHi = 0.0, sumLo = 0.0; int nHi = 0, nLo = 0;
+            for (int x = 48; x < cw - 48; ++x) {
+                const double c1 = measureC1(got.at(x, ch / 2));
+                if ((x % 6) < 3) { sumHi += c1; ++nHi; } else { sumLo += c1; ++nLo; }
+            }
+            const double ratio = (sumHi / nHi - sumLo / nLo) / baseDelta;
+            const double expected = 1.0 + double(textureV5Gain(amt));
+            const double relErr = std::abs(ratio - expected) / std::max(0.1, std::abs(expected));
+            std::cout << "BasicV5 texture iso-luma chroma amt=" << amt << " ratio=" << ratio
+                      << " expected(1+G)=" << expected << " relErr=" << relErr << '\n';
+            require(relErr <= 0.05, "BasicV5 texture iso-luma color stripe contrast must follow 1+G");
+        }
+    }
+
+    // 6. Strong color edge: no color fringe exceeding double-precision reference.
+    {
+        const int ew = 160, eh = 96;
+        ImageData edge(ew, eh);
+        for (int y = 0; y < eh; ++y)
+            for (int x = 0; x < ew; ++x)
+                edge.at(x, y) = (x < ew / 2) ? RGB(0.85f, 0.22f, 0.20f) : RGB(0.18f, 0.72f, 0.82f);
+        for (float amt : {-1.0f, 0.5f, 1.0f}) {
+            ImageData got = edge;
+            applyTextureV5(got, amt, ew, eh, {}, TargetGamut::sRGB, nullptr);
+            const ImageData ref = runRefDouble(edge, amt, ew, eh, TargetGamut::sRGB);
+            double maxGotDev = 0.0, maxRefDev = 0.0, maxDiff = 0.0;
+            for (int y = 24; y < eh - 24; ++y) {
+                for (int x = 24; x < ew - 24; ++x) {
+                    const RGB base = edge.at(x, y), g = got.at(x, y), r = ref.at(x, y);
+                    maxGotDev = std::max(maxGotDev, double(std::max({std::abs(g.r - base.r), std::abs(g.g - base.g), std::abs(g.b - base.b)})));
+                    maxRefDev = std::max(maxRefDev, double(std::max({std::abs(r.r - base.r), std::abs(r.g - base.g), std::abs(r.b - base.b)})));
+                    maxDiff = std::max(maxDiff, double(std::max({std::abs(g.r - r.r), std::abs(g.g - r.g), std::abs(g.b - r.b)})));
+                }
+            }
+            require(maxDiff <= 1e-3 && maxGotDev <= maxRefDev + 1e-3,
+                "BasicV5 texture strong color edge fringe must not exceed reference");
+        }
     }
 }
 

@@ -11,7 +11,7 @@
 namespace sony2fuji {
 
 // Shared BasicV5 texture pixel-eval & unroll/recompress shader snippet (dialect-agnostic: MSL/GLSL/HLSL).
-// Reuses prefix+"DehazeV5Decode", prefix+"DehazeV5Encode", prefix+"DehazeV5ToPP",
+// Reuses prefix+"DehazeV5Decode3", prefix+"DehazeV5Encode3", prefix+"DehazeV5ToPP",
 // prefix+"DehazeV5FromPP" already emitted by photoDehazeV5ShaderBody().
 inline std::string photoTextureV5EvalShaderBody(
     const char* prefix,
@@ -24,24 +24,30 @@ inline std::string photoTextureV5EvalShaderBody(
     ss.imbue(std::locale::classic());
     ss << std::fixed << std::setprecision(9);
     const std::string p(prefix), q(fnQual), v(vec3Type), vc(vec3Ctor);
-    ss << "\n" << q << v << " " << p << "TexV5Eval(" << v << " enc, float A, " << v
-       << " B, float gain, uint gamut) {\n"
+    ss << "\n" << q << v << " " << p << "TexV5Eval(" << v << " enc, float aL, float bL, float aC, float b1, float b2, float gain, uint gamut) {\n"
        << "    if (gain == 0.0) return enc;\n"
        << "    " << v << " z3 = " << vc << "(0.0, 0.0, 0.0), o3 = " << vc << "(1.0, 1.0, 1.0), w3 = " << vc << "(" << K::kWhite << ", " << K::kWhite << ", " << K::kWhite << ");\n"
        << "    bool bounded = (enc.x >= 0.0 && enc.x <= 1.0 && enc.y >= 0.0 && enc.y <= 1.0 && enc.z >= 0.0 && enc.z <= 1.0);\n"
-       << "    " << v << " lin = " << vc << "(" << p << "DehazeV5Decode(enc.x), " << p << "DehazeV5Decode(enc.y), " << p << "DehazeV5Decode(enc.z));\n"
+       << "    " << v << " lin = " << p << "DehazeV5Decode3(enc);\n"
        << "    " << v << " pp = clamp(" << p << "DehazeV5ToPP(lin, gamut), z3, o3);\n"
        << "    " << v << " arg = max((" << (K::kK * K::kT) << " * pp) / (" << vc << "(" << K::kOneMinusT << ", " << K::kOneMinusT << ", " << K::kOneMinusT << ") + " << K::kT << " * (o3 - pp)), " << vc << "(1e-30, 1e-30, 1e-30));\n"
        << "    " << v << " u = min(" << K::kGray << " * exp2(0.666666667 * log2(arg)), w3);\n"
        << "    " << v << " d3 = " << vc << "(" << K::kOffsetD << ", " << K::kOffsetD << ", " << K::kOffsetD << ");\n"
-       << "    " << v << " c = log2((u + d3) * " << (1.0f / K::kGray) << ");\n"
-       << "    " << v << " cp = min(c + (c - c * A - B) * gain, " << vc << "(7.0, 7.0, 7.0));\n"
-       << "    " << v << " up = clamp(" << K::kGray << " * exp2(cp) - d3, z3, w3);\n"
+       << "    float L = log2((0.288 * u.x + 0.712 * u.y + " << K::kOffsetD << ") * " << (1.0f / K::kGray) << ");\n"
+       << "    " << v << " lgU = log2(u + d3);\n"
+       << "    float c1 = lgU.x - lgU.y, c2 = lgU.z - lgU.y;\n"
+       << "    float Lp = min(L + (L - aL * L - bL) * gain, 10.0);\n"
+       << "    float c1p = clamp(c1 + (c1 - aC * c1 - b1) * gain, -20.0, 20.0);\n"
+       << "    float c2p = clamp(c2 + (c2 - aC * c2 - b2) * gain, -20.0, 20.0);\n"
+       << "    float k1 = exp2(c1p), k2 = exp2(c2p);\n"
+       << "    float yp = max(0.0, " << K::kGray << " * exp2(Lp) - " << K::kOffsetD << ");\n"
+       << "    float k = (yp + " << K::kOffsetD << ") / (0.288 * k1 + 0.712);\n"
+       << "    " << v << " up = clamp(" << vc << "(k * k1, k, k * k2) - d3, z3, w3);\n"
        << "    " << v << " u15 = up * sqrt(up);\n"
        << "    " << v << " ppOut = min((u15 * " << K::kInvT << ") / (u15 + " << vc << "(" << K::kC << ", " << K::kC << ", " << K::kC << ")), o3);\n"
        << "    " << v << " linOut = " << p << "DehazeV5FromPP(ppOut, gamut);\n"
        << "    if (bounded) linOut = clamp(linOut, z3, o3);\n"
-       << "    " << v << " outPx = " << vc << "(" << p << "DehazeV5Encode(linOut.x), " << p << "DehazeV5Encode(linOut.y), " << p << "DehazeV5Encode(linOut.z));\n"
+       << "    " << v << " outPx = " << p << "DehazeV5Encode3(linOut);\n"
        << "    return bounded ? clamp(outPx, z3, o3) : outPx;\n"
        << "}\n";
     return ss.str();
@@ -63,14 +69,14 @@ SP_FN SP_V3 spTextureV5ApplyPixel(int x, int y SP_CTX_DECL) {
     float tx = fx - float(x0), ty = fy - float(y0);
     float w00 = (1.0 - tx) * (1.0 - ty), w10 = tx * (1.0 - ty), w01 = (1.0 - tx) * ty, w11 = tx * ty;
     uint bOff = SP_FLAGS.w;
-    uint i00 = bOff + (y0 * gw + x0) * 4u, i10 = bOff + (y0 * gw + x1) * 4u;
-    uint i01 = bOff + (y1 * gw + x0) * 4u, i11 = bOff + (y1 * gw + x1) * 4u;
-    float A = SP_FIELD(i00) * w00 + SP_FIELD(i10) * w10 + SP_FIELD(i01) * w01 + SP_FIELD(i11) * w11;
-    SP_V3 B = SP_V3C(
-        SP_FIELD(i00 + 1u) * w00 + SP_FIELD(i10 + 1u) * w10 + SP_FIELD(i01 + 1u) * w01 + SP_FIELD(i11 + 1u) * w11,
-        SP_FIELD(i00 + 2u) * w00 + SP_FIELD(i10 + 2u) * w10 + SP_FIELD(i01 + 2u) * w01 + SP_FIELD(i11 + 2u) * w11,
-        SP_FIELD(i00 + 3u) * w00 + SP_FIELD(i10 + 3u) * w10 + SP_FIELD(i01 + 3u) * w01 + SP_FIELD(i11 + 3u) * w11);
-    return spTexV5Eval(enc, A, B, SP_STRENGTH, gamut);
+    uint i00 = bOff + (y0 * gw + x0) * 5u, i10 = bOff + (y0 * gw + x1) * 5u;
+    uint i01 = bOff + (y1 * gw + x0) * 5u, i11 = bOff + (y1 * gw + x1) * 5u;
+    float fv[5];
+    for (uint c = 0u; c < 5u; ++c) {
+        fv[c] = SP_FIELD(i00 + c) * w00 + SP_FIELD(i10 + c) * w10 +
+                SP_FIELD(i01 + c) * w01 + SP_FIELD(i11 + c) * w11;
+    }
+    return spTexV5Eval(enc, fv[0], fv[1], fv[2], fv[3], fv[4], SP_STRENGTH, gamut);
 }
 )shader";
 }
@@ -137,7 +143,7 @@ kernel void atmoTexV5Downsample(
     int cxBase = (int(p.numGroups) + lx) * s - int(p.pad0);
     int cyBase = (int(p.epsilon + 0.5f) + ly) * s - int(p.topCount);
     int sw = int(p.srcWidth), sh = int(p.srcHeight);
-    float4 sumCL = float4(0.0f); float sumL2 = 0.0f;
+    float4 sum4 = float4(0.0f); float sumCsq = 0.0f;
     float invG = 5.420054201f, D = 0.001953125f;
     for (int dy = 0; dy < s; ++dy) {
         int py = clamp(cyBase + dy, 0, sh - 1);
@@ -146,13 +152,14 @@ kernel void atmoTexV5Downsample(
             int px = clamp(cxBase + dx, 0, sw - 1);
             float3 enc = float3(src[rowBase + uint(px)]);
             float3 u = atmoTexV5ToUnrolledPP(enc, gamut);
-            float3 c = float3(log2((u.x + D) * invG), log2((u.y + D) * invG), log2((u.z + D) * invG));
             float L = log2((0.288f * u.x + 0.712f * u.y + D) * invG);
-            sumCL += float4(c, L); sumL2 += L * L;
+            float lgG = log2(u.y + D);
+            float c1 = log2(u.x + D) - lgG, c2 = log2(u.z + D) - lgG;
+            sum4 += float4(L, c1, c2, L * L); sumCsq += c1 * c1 + c2 * c2;
         }
     }
     float invArea = 1.0f / float(s * s);
-    outCL[gid] = sumCL * invArea; outL2[gid] = sumL2 * invArea;
+    outCL[gid] = sum4 * invArea; outL2[gid] = sumCsq * invArea;
 }
 kernel void atmoTexV5BoxH(
     constant AtmoFieldParams& p [[buffer(0)]],
@@ -174,47 +181,61 @@ kernel void atmoTexV5BoxH(
 }
 kernel void atmoTexV5VarPrepV(
     constant AtmoFieldParams& p [[buffer(0)]],
-    device const float4* inCL [[buffer(1)]],
-    device const float* inL2 [[buffer(2)]],
-    device float4* outAB [[buffer(3)]],
+    device const float4* in4 [[buffer(1)]],
+    device const float* in1 [[buffer(2)]],
+    device float4* out4 [[buffer(3)]],
+    device float* out1 [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     if (gid >= p.totalPixels) return;
     int x = int(gid % p.aw), y = int(gid / p.aw), r = int(p.radius), h = int(p.ah);
-    float4 sumCL = float4(0.0f); float sumL2 = 0.0f;
+    float4 sum4 = float4(0.0f); float sum1 = 0.0f;
     for (int k = -r; k <= r; ++k) {
         uint idx = uint(clamp(y + k, 0, h - 1)) * p.aw + uint(x);
-        sumCL += inCL[idx]; sumL2 += inL2[idx];
+        sum4 += in4[idx]; sum1 += in1[idx];
     }
     float invW = 1.0f / float(2 * r + 1);
-    float4 mCL = sumCL * invW; float mL2 = sumL2 * invW;
-    float v = max(0.0f, mL2 - mCL.w * mCL.w);
-    float a = v / (v + 0.4f);
-    outAB[gid] = float4(a, (1.0f - a) * mCL.xyz);
+    float4 m4 = sum4 * invW; float mCsq = sum1 * invW;
+    float vL = max(0.0f, m4.w - m4.x * m4.x); float aL = vL / (vL + 0.3f);
+    float vC = max(0.0f, mCsq - m4.y * m4.y - m4.z * m4.z); float aC = vC / (vC + 4.0f);
+    out4[gid] = float4(aL, (1.0f - aL) * m4.x, aC, (1.0f - aC) * m4.y);
+    out1[gid] = (1.0f - aC) * m4.z;
 }
 kernel void atmoTexV5FinalH(
     constant AtmoFieldParams& p [[buffer(0)]],
-    device const float4* src [[buffer(1)]],
-    device float4* dst [[buffer(2)]],
+    device const float4* src4 [[buffer(1)]],
+    device const float* src1 [[buffer(2)]],
+    device float4* dst4 [[buffer(3)]],
+    device float* dst1 [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     if (gid >= p.totalPixels) return;
     int x = int(gid % p.aw), y = int(gid / p.aw), r = int(p.radius), w = int(p.aw);
     uint rowBase = uint(y) * p.aw;
-    float4 sum = float4(0.0f);
-    for (int k = -r; k <= r; ++k) sum += src[rowBase + uint(clamp(x + k, 0, w - 1))];
-    dst[gid] = sum / float(2 * r + 1);
+    float4 sum4 = float4(0.0f); float sum1 = 0.0f;
+    for (int k = -r; k <= r; ++k) {
+        uint idx = rowBase + uint(clamp(x + k, 0, w - 1));
+        sum4 += src4[idx]; sum1 += src1[idx];
+    }
+    float invW = 1.0f / float(2 * r + 1);
+    dst4[gid] = sum4 * invW; dst1[gid] = sum1 * invW;
 }
 kernel void atmoTexV5FinalV(
     constant AtmoFieldParams& p [[buffer(0)]],
-    device const float4* src [[buffer(1)]],
-    device float* outField [[buffer(2)]],
+    device const float4* src4 [[buffer(1)]],
+    device const float* src1 [[buffer(2)]],
+    device float* outField [[buffer(3)]],
     uint gid [[thread_position_in_grid]]) {
     if (gid >= p.totalPixels) return;
     int x = int(gid % p.aw), y = int(gid / p.aw), r = int(p.radius), h = int(p.ah);
-    float4 sum = float4(0.0f);
-    for (int k = -r; k <= r; ++k) sum += src[uint(clamp(y + k, 0, h - 1)) * p.aw + uint(x)];
-    float4 avg = sum / float(2 * r + 1);
-    uint base = gid * 4u;
-    outField[base] = avg.x; outField[base + 1u] = avg.y; outField[base + 2u] = avg.z; outField[base + 3u] = avg.w;
+    float4 sum4 = float4(0.0f); float sum1 = 0.0f;
+    for (int k = -r; k <= r; ++k) {
+        uint idx = uint(clamp(y + k, 0, h - 1)) * p.aw + uint(x);
+        sum4 += src4[idx]; sum1 += src1[idx];
+    }
+    float invW = 1.0f / float(2 * r + 1);
+    float4 avg4 = sum4 * invW; float avg1 = sum1 * invW;
+    uint base = gid * 5u;
+    outField[base] = avg4.x; outField[base + 1u] = avg4.y; outField[base + 2u] = avg4.z;
+    outField[base + 3u] = avg4.w; outField[base + 4u] = avg1;
 }
 )msl";
 }
@@ -229,67 +250,61 @@ inline std::string photoTextureV5GlesAtmoStages() {
         int cxBase = (int(atExtra.y) + lx) * s - int(atExtra.x);
         int cyBase = (int(atExtra.z) + ly) * s - int(atCfg.w);
         int sw = int(atDims.x), sh = int(atDims.y);
-        vec4 sumCL = vec4(0.0); float sumL2 = 0.0; float invG = 5.420054201, D = 0.001953125;
+        vec4 sum4 = vec4(0.0); float sumCsq = 0.0; float invG = 5.420054201, D = 0.001953125;
         for (int dy = 0; dy < s; ++dy) {
             uint rowBase = uint(clamp(cyBase + dy, 0, sh - 1)) * atDims.x;
             for (int dx = 0; dx < s; ++dx) {
                 uint off = (rowBase + uint(clamp(cxBase + dx, 0, sw - 1))) * 3u;
                 vec3 u = atmoTexV5ToUnrolledPP(vec3(buf0[off], buf0[off + 1u], buf0[off + 2u]), gamut);
-                vec3 c = vec3(log2((u.x + D) * invG), log2((u.y + D) * invG), log2((u.z + D) * invG));
                 float L = log2((0.288 * u.x + 0.712 * u.y + D) * invG);
-                sumCL += vec4(c, L); sumL2 += L * L;
+                float lgG = log2(u.y + D);
+                float c1 = log2(u.x + D) - lgG, c2 = log2(u.z + D) - lgG;
+                sum4 += vec4(L, c1, c2, L * L); sumCsq += c1 * c1 + c2 * c2;
             }
         }
         float invArea = 1.0 / float(s * s);
-        uint o4 = gid * 4u; vec4 avg = sumCL * invArea;
+        uint o4 = gid * 4u; vec4 avg = sum4 * invArea;
         buf1[o4] = avg.x; buf1[o4 + 1u] = avg.y; buf1[o4 + 2u] = avg.z; buf1[o4 + 3u] = avg.w;
-        buf2[gid] = sumL2 * invArea; return;
+        buf2[gid] = sumCsq * invArea; return;
     }
-    if (stage == 17u) {
+    if (stage == 17u || stage == 19u) {
         if (gid >= plane) return;
         int x = int(gid % aw), y = int(gid / aw), r = int(atCfg.x), w = int(aw);
-        uint rowBase = uint(y) * aw; vec4 sumCL = vec4(0.0); float sumL2 = 0.0;
+        uint rowBase = uint(y) * aw; vec4 sum4 = vec4(0.0); float sum1 = 0.0;
         for (int k = -r; k <= r; ++k) {
             uint idx = rowBase + uint(clamp(x + k, 0, w - 1)); uint o4 = idx * 4u;
-            sumCL += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]); sumL2 += buf2[idx];
+            sum4 += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]); sum1 += buf2[idx];
         }
-        float invW = 1.0 / float(2 * r + 1); uint o4 = gid * 4u; vec4 avg = sumCL * invW;
+        float invW = 1.0 / float(2 * r + 1); uint o4 = gid * 4u; vec4 avg = sum4 * invW;
         buf1[o4] = avg.x; buf1[o4 + 1u] = avg.y; buf1[o4 + 2u] = avg.z; buf1[o4 + 3u] = avg.w;
-        buf3[gid] = floatBitsToUint(sumL2 * invW); return;
+        buf3[gid] = floatBitsToUint(sum1 * invW); return;
     }
     if (stage == 18u) {
         if (gid >= plane) return;
         int x = int(gid % aw), y = int(gid / aw), r = int(atCfg.x), h = int(ah);
-        vec4 sumCL = vec4(0.0); float sumL2 = 0.0;
+        vec4 sum4 = vec4(0.0); float sum1 = 0.0;
         for (int k = -r; k <= r; ++k) {
             uint idx = uint(clamp(y + k, 0, h - 1)) * aw + uint(x); uint o4 = idx * 4u;
-            sumCL += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]); sumL2 += uintBitsToFloat(buf3[idx]);
+            sum4 += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]); sum1 += uintBitsToFloat(buf3[idx]);
         }
-        float invW = 1.0 / float(2 * r + 1); vec4 mCL = sumCL * invW; float mL2 = sumL2 * invW;
-        float v = max(0.0, mL2 - mCL.w * mCL.w); float a = v / (v + 0.4); float oma = 1.0 - a;
-        uint o4 = gid * 4u; buf1[o4] = a; buf1[o4 + 1u] = oma * mCL.x; buf1[o4 + 2u] = oma * mCL.y; buf1[o4 + 3u] = oma * mCL.z; return;
-    }
-    if (stage == 19u) {
-        if (gid >= plane) return;
-        int x = int(gid % aw), y = int(gid / aw), r = int(atCfg.x), w = int(aw);
-        uint rowBase = uint(y) * aw; vec4 sum = vec4(0.0);
-        for (int k = -r; k <= r; ++k) {
-            uint o4 = (rowBase + uint(clamp(x + k, 0, w - 1))) * 4u;
-            sum += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]);
-        }
-        vec4 avg = sum / float(2 * r + 1); uint o4 = gid * 4u;
-        buf1[o4] = avg.x; buf1[o4 + 1u] = avg.y; buf1[o4 + 2u] = avg.z; buf1[o4 + 3u] = avg.w; return;
+        float invW = 1.0 / float(2 * r + 1); vec4 m4 = sum4 * invW; float mCsq = sum1 * invW;
+        float vL = max(0.0, m4.w - m4.x * m4.x); float aL = vL / (vL + 0.3);
+        float vC = max(0.0, mCsq - m4.y * m4.y - m4.z * m4.z); float aC = vC / (vC + 4.0);
+        float omaC = 1.0 - aC;
+        uint o4 = gid * 4u;
+        buf1[o4] = aL; buf1[o4 + 1u] = (1.0 - aL) * m4.x; buf1[o4 + 2u] = aC; buf1[o4 + 3u] = omaC * m4.y;
+        buf2[gid] = omaC * m4.z; return;
     }
     if (stage == 20u) {
         if (gid >= plane) return;
         int x = int(gid % aw), y = int(gid / aw), r = int(atCfg.x), h = int(ah);
-        vec4 sum = vec4(0.0);
+        vec4 sum4 = vec4(0.0); float sum1 = 0.0;
         for (int k = -r; k <= r; ++k) {
-            uint o4 = (uint(clamp(y + k, 0, h - 1)) * aw + uint(x)) * 4u;
-            sum += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]);
+            uint idx = uint(clamp(y + k, 0, h - 1)) * aw + uint(x); uint o4 = idx * 4u;
+            sum4 += vec4(buf0[o4], buf0[o4 + 1u], buf0[o4 + 2u], buf0[o4 + 3u]); sum1 += uintBitsToFloat(buf3[idx]);
         }
-        vec4 avg = sum / float(2 * r + 1); uint o4 = gid * 4u;
-        buf1[o4] = avg.x; buf1[o4 + 1u] = avg.y; buf1[o4 + 2u] = avg.z; buf1[o4 + 3u] = avg.w; return;
+        float invW = 1.0 / float(2 * r + 1); vec4 avg4 = sum4 * invW; uint o5 = gid * 5u;
+        buf1[o5] = avg4.x; buf1[o5 + 1u] = avg4.y; buf1[o5 + 2u] = avg4.z; buf1[o5 + 3u] = avg4.w; buf1[o5 + 4u] = sum1 * invW; return;
     }
 )glsl";
 }
@@ -306,59 +321,64 @@ void atmoTexV5Downsample(uint3 id : SV_DispatchThreadID) {
     int cxBase = (int(atNumGroups) + lx) * s - int(round(atEpsilon));
     int cyBase = (int(round(atMinTrans)) + ly) * s - int(atTopCount);
     int sw = int(atDims.x), sh = int(atDims.y);
-    float4 sumCL = 0; float sumL2 = 0; float invG = 5.420054201, D = 0.001953125;
+    float4 sum4 = 0; float sumCsq = 0; float invG = 5.420054201, D = 0.001953125;
     for (int dy = 0; dy < s; ++dy) {
         uint rowBase = uint(clamp(cyBase + dy, 0, sh - 1)) * atDims.x;
         for (int dx = 0; dx < s; ++dx) {
             float3 u = atmoTexV5ToUnrolledPP(srcRgb[rowBase + uint(clamp(cxBase + dx, 0, sw - 1))], gamut);
-            float3 c = float3(log2((u.x + D) * invG), log2((u.y + D) * invG), log2((u.z + D) * invG));
             float L = log2((0.288 * u.x + 0.712 * u.y + D) * invG);
-            sumCL += float4(c, L); sumL2 += L * L;
+            float lgG = log2(u.y + D);
+            float c1 = log2(u.x + D) - lgG, c2 = log2(u.z + D) - lgG;
+            sum4 += float4(L, c1, c2, L * L); sumCsq += c1 * c1 + c2 * c2;
         }
     }
     float invArea = 1.0 / float(s * s);
-    dstF4[gid] = sumCL * invArea; dstF1[gid] = sumL2 * invArea;
+    dstF4[gid] = sum4 * invArea; dstF1[gid] = sumCsq * invArea;
 }
 [numthreads(128, 1, 1)]
 void atmoTexV5BoxH(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
     int x = int(gid % atDims.z), y = int(gid / atDims.z), r = int(atRadius), w = int(atDims.z);
-    uint rowBase = uint(y) * atDims.z; float4 sumCL = 0; float sumL2 = 0;
-    for (int k = -r; k <= r; ++k) { uint idx = rowBase + uint(clamp(x + k, 0, w - 1)); sumCL += srcF4[idx]; sumL2 += srcF1[idx]; }
+    uint rowBase = uint(y) * atDims.z; float4 sum4 = 0; float sum1 = 0;
+    for (int k = -r; k <= r; ++k) { uint idx = rowBase + uint(clamp(x + k, 0, w - 1)); sum4 += srcF4[idx]; sum1 += srcF1[idx]; }
     float invW = 1.0 / float(2 * r + 1);
-    dstF4[gid] = sumCL * invW; dstF1[gid] = sumL2 * invW;
+    dstF4[gid] = sum4 * invW; dstF1[gid] = sum1 * invW;
 }
 [numthreads(128, 1, 1)]
 void atmoTexV5VarPrepV(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
     int x = int(gid % atDims.z), y = int(gid / atDims.z), r = int(atRadius), h = int(atDims.w);
-    float4 sumCL = 0; float sumL2 = 0;
-    for (int k = -r; k <= r; ++k) { uint idx = uint(clamp(y + k, 0, h - 1)) * atDims.z + uint(x); sumCL += srcF4[idx]; sumL2 += srcF1[idx]; }
+    float4 sum4 = 0; float sum1 = 0;
+    for (int k = -r; k <= r; ++k) { uint idx = uint(clamp(y + k, 0, h - 1)) * atDims.z + uint(x); sum4 += srcF4[idx]; sum1 += srcF1[idx]; }
     float invW = 1.0 / float(2 * r + 1);
-    float4 mCL = sumCL * invW; float mL2 = sumL2 * invW;
-    float v = max(0.0, mL2 - mCL.w * mCL.w); float a = v / (v + 0.4);
-    dstF4[gid] = float4(a, (1.0 - a) * mCL.xyz);
+    float4 m4 = sum4 * invW; float mCsq = sum1 * invW;
+    float vL = max(0.0, m4.w - m4.x * m4.x); float aL = vL / (vL + 0.3);
+    float vC = max(0.0, mCsq - m4.y * m4.y - m4.z * m4.z); float aC = vC / (vC + 4.0);
+    dstF4[gid] = float4(aL, (1.0 - aL) * m4.x, aC, (1.0 - aC) * m4.y);
+    dstF1[gid] = (1.0 - aC) * m4.z;
 }
 [numthreads(128, 1, 1)]
 void atmoTexV5FinalH(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
     int x = int(gid % atDims.z), y = int(gid / atDims.z), r = int(atRadius), w = int(atDims.z);
-    uint rowBase = uint(y) * atDims.z; float4 sum = 0;
-    for (int k = -r; k <= r; ++k) sum += srcF4[rowBase + uint(clamp(x + k, 0, w - 1))];
-    dstF4[gid] = sum / float(2 * r + 1);
+    uint rowBase = uint(y) * atDims.z; float4 sum4 = 0; float sum1 = 0;
+    for (int k = -r; k <= r; ++k) { uint idx = rowBase + uint(clamp(x + k, 0, w - 1)); sum4 += srcF4[idx]; sum1 += srcF1[idx]; }
+    float invW = 1.0 / float(2 * r + 1);
+    dstF4[gid] = sum4 * invW; dstF1[gid] = sum1 * invW;
 }
 [numthreads(128, 1, 1)]
 void atmoTexV5FinalV(uint3 id : SV_DispatchThreadID) {
     uint gid = atBaseIndex + id.x;
     if (gid >= atTotalPixels) return;
     int x = int(gid % atDims.z), y = int(gid / atDims.z), r = int(atRadius), h = int(atDims.w);
-    float4 sum = 0;
-    for (int k = -r; k <= r; ++k) sum += srcF4[uint(clamp(y + k, 0, h - 1)) * atDims.z + uint(x)];
-    float4 avg = sum / float(2 * r + 1); uint base = gid * 4u;
-    dstF1[base] = avg.x; dstF1[base + 1u] = avg.y; dstF1[base + 2u] = avg.z; dstF1[base + 3u] = avg.w;
+    float4 sum4 = 0; float sum1 = 0;
+    for (int k = -r; k <= r; ++k) { uint idx = uint(clamp(y + k, 0, h - 1)) * atDims.z + uint(x); sum4 += srcF4[idx]; sum1 += srcF1[idx]; }
+    float invW = 1.0 / float(2 * r + 1);
+    float4 avg4 = sum4 * invW; uint base = gid * 5u;
+    dstF1[base] = avg4.x; dstF1[base + 1u] = avg4.y; dstF1[base + 2u] = avg4.z; dstF1[base + 3u] = avg4.w; dstF1[base + 4u] = sum1 * invW;
 }
 )hlsl";
 }

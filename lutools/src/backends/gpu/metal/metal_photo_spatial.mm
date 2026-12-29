@@ -530,14 +530,16 @@ static bool encodeMetalBuildTexV5Field(
     outGx0 = floorDiv(originX, s); outGy0 = floorDiv(originY, s);
     outGridW = static_cast<uint32_t>(std::max(1, floorDiv(originX + static_cast<int>(srcW) - 1, s) + 1 - outGx0));
     outGridH = static_cast<uint32_t>(std::max(1, floorDiv(originY + static_cast<int>(srcH) - 1, s) + 1 - outGy0));
-    const size_t gridCount = static_cast<size_t>(outGridW) * static_cast<size_t>(outGridH), fieldBytes = gridCount * 4u * sizeof(float);
+    const size_t gridCount = static_cast<size_t>(outGridW) * static_cast<size_t>(outGridH);
+    const size_t vec4Bytes = gridCount * 4u * sizeof(float);
+    const size_t fieldBytes = (((gridCount * 5u) + 1u) & ~size_t(1u)) * sizeof(float);
     if (allowCache && session && cacheKey != 0 && session->texV5GpuKey == cacheKey && session->texV5FieldBuf != nil &&
         session->texV5FieldBuf.length >= fieldBytes && session->texV5GridW == outGridW && session->texV5GridH == outGridH &&
         session->texV5Gx0 == outGx0 && session->texV5Gy0 == outGy0) { outFieldBuf = session->texV5FieldBuf; return true; }
     auto getS = [&](__strong id<MTLBuffer> MetalPhotoSession::* slot, size_t bytes) -> id<MTLBuffer> {
         return (allowCache && session) ? acquireMetalBuffer(context.device, session->*slot, bytes, state.budget) : makeBuffer(context.device, bytes);
     };
-    id<MTLBuffer> clA = getS(&MetalPhotoSession::atmoTmp4ABuf, fieldBytes), clB = getS(&MetalPhotoSession::atmoTmp4BBuf, fieldBytes);
+    id<MTLBuffer> clA = getS(&MetalPhotoSession::atmoTmp4ABuf, vec4Bytes), clB = getS(&MetalPhotoSession::atmoTmp4BBuf, vec4Bytes);
     id<MTLBuffer> l2A = getS(&MetalPhotoSession::atmoDarkBuf, gridCount * sizeof(float)), l2B = getS(&MetalPhotoSession::atmoLumaBuf, gridCount * sizeof(float));
     outFieldBuf = (allowCache && session) ? acquireMetalBuffer(context.device, session->texV5FieldBuf, fieldBytes, state.budget) : makeBuffer(context.device, fieldBytes);
     if (!clA || !clB || !l2A || !l2B || !outFieldBuf)
@@ -549,9 +551,9 @@ static bool encodeMetalBuildTexV5Field(
     ap.numGroups = static_cast<uint32_t>(outGx0); ap.epsilon = static_cast<float>(outGy0); ap.totalPixels = static_cast<uint32_t>(gridCount);
     if (!dispatch1D(encoder, context.atmoTexV5DownsamplePipeline, ap, {srcBuf, clA, l2A}, gridCount) ||
         !dispatch1D(encoder, context.atmoTexV5BoxHPipeline, ap, {clA, l2A, clB, l2B}, gridCount) ||
-        !dispatch1D(encoder, context.atmoTexV5VarPrepVPipeline, ap, {clB, l2B, clA}, gridCount) ||
-        !dispatch1D(encoder, context.atmoTexV5FinalHPipeline, ap, {clA, clB}, gridCount) ||
-        !dispatch1D(encoder, context.atmoTexV5FinalVPipeline, ap, {clB, outFieldBuf}, gridCount))
+        !dispatch1D(encoder, context.atmoTexV5VarPrepVPipeline, ap, {clB, l2B, clA, l2A}, gridCount) ||
+        !dispatch1D(encoder, context.atmoTexV5FinalHPipeline, ap, {clA, l2A, clB, l2B}, gridCount) ||
+        !dispatch1D(encoder, context.atmoTexV5FinalVPipeline, ap, {clB, l2B, outFieldBuf}, gridCount))
         return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal BasicV5 texture field passes");
     if (session) ++session->texV5FieldBuilds;
     if (state.renderParams.textureV5Cache) ++state.renderParams.textureV5Cache->builds;

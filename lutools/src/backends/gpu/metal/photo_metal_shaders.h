@@ -1171,7 +1171,7 @@ kernel void atmoAnalysisImage(
     float3 rgb = acc * invArea;
     if ((p.basicV3 & 2u) != 0u) {
         float3 ppLin = max(spDehazeV5ToPP(rgb, p.pad0), float3(0.0f));
-        rgb = float3(spDehazeV5Encode(ppLin.x), spDehazeV5Encode(ppLin.y), spDehazeV5Encode(ppLin.z));
+        rgb = spDehazeV5Encode3(ppLin);
         analysisOut[gid] = packed_float3(rgb);
         darkOut[gid] = min(rgb.x, min(rgb.y, rgb.z));
         lumaOut[gid] = 0.288f * rgb.x + 0.712f * rgb.y;

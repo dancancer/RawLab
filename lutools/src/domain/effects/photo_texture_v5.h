@@ -21,14 +21,15 @@ struct TextureV5Constants {
     static constexpr float kInvT = (64.0f + kC) / 64.0f;
     static constexpr float kWhite = 16.0f;
     static constexpr float kOffsetD = 1.0f / 512.0f;    // 2^-9 = 0.001953125
-    static constexpr float kEps = 0.4f;
+    static constexpr float kEpsL = 0.3f;
+    static constexpr float kEpsC = 4.0f;
     static constexpr float kLumaR = 0.288f;
     static constexpr float kLumaG = 0.712f;
-    static constexpr float kBaseRadiusPx = 16.0f;
-    static constexpr float kPosA = 1.25f;
-    static constexpr float kPosB = -0.42f;
-    static constexpr float kNegA = 1.08f;
-    static constexpr float kNegB = -0.32f;
+    static constexpr float kBaseRadiusPx = 12.0f;
+    static constexpr float kPosA = 1.273f;
+    static constexpr float kPosB = -0.501f;
+    static constexpr float kNegA = 1.026f;
+    static constexpr float kNegB = -0.356f;
 };
 
 inline float textureV5Gain(float amount) noexcept {
@@ -93,7 +94,7 @@ inline std::pair<int, int> resolveTextureV5OriginPx(
     return {ox, oy};
 }
 
-// Coarse 1/s guided detail field: 4 interleaved floats [A, B.r, B.g, B.b] per cell (16 B/cell).
+// Coarse 1/s guided detail field: 5 interleaved floats [AL, BL, AC, B1, B2] per cell (20 B/cell).
 struct TextureV5Field {
     int gridW = 0;
     int gridH = 0;
@@ -134,7 +135,7 @@ const TextureV5Field& resolveTextureV5Field(
 
 RGB applyTextureV5Pixel(
     const RGB& encodedPixel,
-    float A, const RGB& B,
+    float aL, float bL, float aC, float b1, float b2,
     float gain,
     TargetGamut targetGamut
 ) noexcept;

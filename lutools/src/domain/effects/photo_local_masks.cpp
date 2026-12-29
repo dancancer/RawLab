@@ -1520,10 +1520,10 @@ void applyLocalMasksPostLookV5Impl(ImageData& image, const LocalMaskStackOptions
                     const float fy = std::clamp((float(texField->originY + y) + 0.5f) / float(texField->s) - 0.5f - float(texField->gy0), 0.0f, float(texField->gridH - 1));
                     const int tx0 = static_cast<int>(fx), ty0 = static_cast<int>(fy), tx1 = std::min(tx0 + 1, texField->gridW - 1), ty1 = std::min(ty0 + 1, texField->gridH - 1);
                     const float dtx = fx - float(tx0), dty = fy - float(ty0), w00 = (1.f - dtx) * (1.f - dty), w10 = dtx * (1.f - dty), w01 = (1.f - dtx) * dty, w11 = dtx * dty;
-                    const size_t st4 = size_t(texField->gridW) * 4u;
-                    const float *p00 = texField->ab.data() + size_t(ty0) * st4 + size_t(tx0) * 4u, *p10 = texField->ab.data() + size_t(ty0) * st4 + size_t(tx1) * 4u;
-                    const float *p01 = texField->ab.data() + size_t(ty1) * st4 + size_t(tx0) * 4u, *p11 = texField->ab.data() + size_t(ty1) * st4 + size_t(tx1) * 4u;
-                    dst = applyTextureV5Pixel(enc, p00[0]*w00+p10[0]*w10+p01[0]*w01+p11[0]*w11, RGB(p00[1]*w00+p10[1]*w10+p01[1]*w01+p11[1]*w11, p00[2]*w00+p10[2]*w10+p01[2]*w01+p11[2]*w11, p00[3]*w00+p10[3]*w10+p01[3]*w01+p11[3]*w11), texGain, texField->targetGamut);
+                    const size_t st5 = size_t(texField->gridW) * 5u;
+                    const float *p00 = texField->ab.data() + size_t(ty0) * st5 + size_t(tx0) * 5u, *p10 = texField->ab.data() + size_t(ty0) * st5 + size_t(tx1) * 5u;
+                    const float *p01 = texField->ab.data() + size_t(ty1) * st5 + size_t(tx0) * 5u, *p11 = texField->ab.data() + size_t(ty1) * st5 + size_t(tx1) * 5u;
+                    dst = applyTextureV5Pixel(enc, p00[0]*w00+p10[0]*w10+p01[0]*w01+p11[0]*w11, p00[1]*w00+p10[1]*w10+p01[1]*w01+p11[1]*w11, p00[2]*w00+p10[2]*w10+p01[2]*w01+p11[2]*w11, p00[3]*w00+p10[3]*w10+p01[3]*w01+p11[3]*w11, p00[4]*w00+p10[4]*w10+p01[4]*w01+p11[4]*w11, texGain, texField->targetGamut);
                 } else dst = cv5Lut.applyColor(enc, srgbLut, contrastGamut);
                 row[x] = (w >= 1.0f - 1.0e-6f) ? dst : rgbLerp(enc, dst, w);
             }

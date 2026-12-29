@@ -39,32 +39,33 @@ inline std::string photoDehazeV5ShaderBody(
         }
         ss << "}\n";
     };
-    ss << "\n" << q << "float " << p << "DehazeV5Decode(float x) {\n"
-       << "    float a = abs(x);\n"
-       << "    float lin = (a <= 0.04045) ? (a / 12.92) : pow((a + 0.055) / 1.055, 2.4);\n"
-       << "    return x < 0.0 ? -lin : lin;\n"
+    ss << "\n" << q << v << " " << p << "DehazeV5Decode3(" << v << " val) {\n"
+       << "    " << v << " a = abs(val), k = " << vc << "(0.04045, 0.04045, 0.04045), z = " << vc << "(0.0, 0.0, 0.0), o = " << vc << "(1.0, 1.0, 1.0);\n"
+       << "    " << v << " t = max(sign(a - k), z);\n"
+       << "    " << v << " hi = pow(max((a + " << vc << "(0.055, 0.055, 0.055)) / 1.055, k), " << vc << "(2.4, 2.4, 2.4));\n"
+       << "    return sign(val) * ((a / 12.92) * (o - t) + hi * t);\n"
        << "}\n"
-       << q << "float " << p << "DehazeV5Encode(float x) {\n"
-       << "    float a = abs(x);\n"
-       << "    float enc = (a <= 0.0031308) ? (a * 12.92) : (1.055 * pow(a, 1.0 / 2.4) - 0.055);\n"
-       << "    return x < 0.0 ? -enc : enc;\n"
+       << q << v << " " << p << "DehazeV5Encode3(" << v << " val) {\n"
+       << "    " << v << " a = abs(val), k = " << vc << "(0.0031308, 0.0031308, 0.0031308), z = " << vc << "(0.0, 0.0, 0.0), o = " << vc << "(1.0, 1.0, 1.0);\n"
+       << "    " << v << " t = max(sign(a - k), z);\n"
+       << "    " << v << " hi = 1.055 * pow(max(a, k), " << vc << "(0.416666657, 0.416666657, 0.416666657)) - " << vc << "(0.055, 0.055, 0.055);\n"
+       << "    return sign(val) * ((a * 12.92) * (o - t) + hi * t);\n"
        << "}\n";
     emitMatSwitch("DehazeV5ToPP", true);
     emitMatSwitch("DehazeV5FromPP", false);
     ss << q << v << " " << p << "DehazeV5Eval(" << v << " enc, float sl, float ic, " << v
        << " air, float w, float pExp, bool isNeg, uint gamut) {\n"
        << "    bool bounded = (enc.x >= 0.0 && enc.x <= 1.0 && enc.y >= 0.0 && enc.y <= 1.0 && enc.z >= 0.0 && enc.z <= 1.0);\n"
-       << "    " << v << " lin = " << vc << "(" << p << "DehazeV5Decode(enc.x), " << p << "DehazeV5Decode(enc.y), " << p << "DehazeV5Decode(enc.z));\n"
+       << "    " << v << " lin = " << p << "DehazeV5Decode3(enc);\n"
        << "    " << v << " ppLin = max(" << p << "DehazeV5ToPP(lin, gamut), " << vc << "(0.0, 0.0, 0.0));\n"
-       << "    " << v << " pp = " << vc << "(" << p << "DehazeV5Encode(ppLin.x), " << p << "DehazeV5Encode(ppLin.y), " << p << "DehazeV5Encode(ppLin.z));\n"
+       << "    " << v << " pp = " << p << "DehazeV5Encode3(ppLin);\n"
        << "    float h = clamp(sl * (0.288 * pp.x + 0.712 * pp.y) + ic, 0.0, 1.0);\n"
        << "    float t = max(1.0 - w * pow(max(h, 1e-6), pExp), 0.06);\n"
        << "    float k = isNeg ? t : (1.0 / t);\n"
        << "    " << v << " ppOut = max(air + (pp - air) * k, " << vc << "(0.0, 0.0, 0.0));\n"
-       << "    " << v << " ppOutLin = " << vc << "(" << p << "DehazeV5Decode(ppOut.x), " << p << "DehazeV5Decode(ppOut.y), " << p << "DehazeV5Decode(ppOut.z));\n"
-       << "    " << v << " linOut = " << p << "DehazeV5FromPP(ppOutLin, gamut);\n"
+       << "    " << v << " linOut = " << p << "DehazeV5FromPP(" << p << "DehazeV5Decode3(ppOut), gamut);\n"
        << "    if (bounded) linOut = clamp(linOut, " << vc << "(0.0, 0.0, 0.0), " << vc << "(1.0, 1.0, 1.0));\n"
-       << "    return " << vc << "(" << p << "DehazeV5Encode(linOut.x), " << p << "DehazeV5Encode(linOut.y), " << p << "DehazeV5Encode(linOut.z));\n"
+       << "    return " << p << "DehazeV5Encode3(linOut);\n"
        << "}\n";
     return ss.str();
 }
@@ -220,13 +221,13 @@ LM_FN LM_V3 lmApplyLayerTextureV5(LM_V3 baseLin, uint layerBase, int x, int y, f
     uint x1 = min(x0 + 1u, gw - 1u), y1 = min(y0 + 1u, gh - 1u);
     float tx = fx - float(x0), ty = fy - float(y0);
     float w00 = (1.0 - tx) * (1.0 - ty), w10 = tx * (1.0 - ty), w01 = (1.0 - tx) * ty, w11 = tx * ty;
-    uint i00 = (y0 * gw + x0) * 4u, i10 = (y0 * gw + x1) * 4u, i01 = (y1 * gw + x0) * 4u, i11 = (y1 * gw + x1) * 4u;
-    float A = LM_DEHAZE_FIELD_F(i00) * w00 + LM_DEHAZE_FIELD_F(i10) * w10 + LM_DEHAZE_FIELD_F(i01) * w01 + LM_DEHAZE_FIELD_F(i11) * w11;
-    LM_V3 B = LM_V3C(
-        LM_DEHAZE_FIELD_F(i00 + 1u) * w00 + LM_DEHAZE_FIELD_F(i10 + 1u) * w10 + LM_DEHAZE_FIELD_F(i01 + 1u) * w01 + LM_DEHAZE_FIELD_F(i11 + 1u) * w11,
-        LM_DEHAZE_FIELD_F(i00 + 2u) * w00 + LM_DEHAZE_FIELD_F(i10 + 2u) * w10 + LM_DEHAZE_FIELD_F(i01 + 2u) * w01 + LM_DEHAZE_FIELD_F(i11 + 2u) * w11,
-        LM_DEHAZE_FIELD_F(i00 + 3u) * w00 + LM_DEHAZE_FIELD_F(i10 + 3u) * w10 + LM_DEHAZE_FIELD_F(i01 + 3u) * w01 + LM_DEHAZE_FIELD_F(i11 + 3u) * w11);
-    LM_V3 outPx = lmTexV5Eval(baseLin, A, B, gain, (LM_DESC_U(15u) >> 7u) & 3u);
+    uint i00 = (y0 * gw + x0) * 5u, i10 = (y0 * gw + x1) * 5u, i01 = (y1 * gw + x0) * 5u, i11 = (y1 * gw + x1) * 5u;
+    float fv[5];
+    for (uint c = 0u; c < 5u; ++c) {
+        fv[c] = LM_DEHAZE_FIELD_F(i00 + c) * w00 + LM_DEHAZE_FIELD_F(i10 + c) * w10 +
+                LM_DEHAZE_FIELD_F(i01 + c) * w01 + LM_DEHAZE_FIELD_F(i11 + c) * w11;
+    }
+    LM_V3 outPx = lmTexV5Eval(baseLin, fv[0], fv[1], fv[2], fv[3], fv[4], gain, (LM_DESC_U(15u) >> 7u) & 3u);
     return (finalW >= 0.999999) ? outPx : LM_LERP(baseLin, outPx, finalW);
 }
 )lm";
