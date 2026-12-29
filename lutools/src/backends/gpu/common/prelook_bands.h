@@ -120,7 +120,7 @@ void runLocalMaskBandGroup(
     LocalMaskSavedWeights* savedWeightsOut, const LocalMaskSavedWeights* savedWeightsIn,
     uint32_t yStart, uint32_t yEnd, uint32_t groupHalo, uint32_t li, uint32_t groupEnd,
     bool isSpatial, bool groupModifiesImage, int wSlot,
-    bool isDisplayV5ExpWbPass, bool isSaveWeightOnly
+    bool isDisplayV5ExpWbPass, bool isSaveWeightOnly, bool readPreSavedStage6Weight = false
 ) {
     if (yStart >= yEnd) return;
     const uint32_t pw = static_cast<uint32_t>(host.width);
@@ -147,7 +147,7 @@ void runLocalMaskBandGroup(
         fillRoiNormalizedRect(bandRoi, bandRoiRect);
         if (!packLocalMasksGpuDescriptor(params.localMasks, anchorsPtr, static_cast<int>(pw),
                 static_cast<int>(bandRows), bandRoiRect, bandPack, unbounded, nullptr,
-                basicV5, basicV5Ctx, effectiveDzCtx, params.displayInput)) {
+                basicV5, basicV5Ctx, effectiveDzCtx, params.displayInput, readPreSavedStage6Weight)) {
             throw GpuCapabilityLimitError(
                 std::string("Local masks band descriptor packing failed for ") + limits.backendName);
         }
@@ -156,9 +156,11 @@ void runLocalMaskBandGroup(
         if (effectiveDzCtx != nullptr && wSlot >= 0 && savedWeightsIn && !savedWeightsIn->empty() &&
             wSlot < savedWeightsIn->layerCount) {
             job.savedWeightIn = savedWeightsIn->plane(wSlot) + static_cast<size_t>(band.first) * pw;
-        }
-        if (effectiveDzCtx == nullptr && wSlot >= 0 && savedWeightsOut && !savedWeightsOut->empty() &&
-            wSlot < savedWeightsOut->layerCount) {
+        } else if (effectiveDzCtx == nullptr && readPreSavedStage6Weight && wSlot >= 0 &&
+            savedWeightsOut && !savedWeightsOut->empty() && wSlot < savedWeightsOut->layerCount) {
+            job.savedWeightIn = savedWeightsOut->plane(wSlot) + static_cast<size_t>(band.first) * pw;
+        } else if (effectiveDzCtx == nullptr && !readPreSavedStage6Weight && wSlot >= 0 &&
+            savedWeightsOut && !savedWeightsOut->empty() && wSlot < savedWeightsOut->layerCount) {
             job.savedWeightOut = savedWeightsOut->plane(wSlot) + static_cast<size_t>(row) * pw;
         }
         job.width = pw; job.bandRows = bandRows; job.pack = &bandPack;
@@ -206,10 +208,13 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
             basicV5, basicV5Ctx, effectiveDzCtx, params.displayInput)) {
         throw GpuCapabilityLimitError(std::string("Local masks descriptor packing failed for ") + limits.backendName);
     }
-    if (savedWeightsOut && dehazeV5Ctx == nullptr) {
-        *savedWeightsOut = LocalMaskSavedWeights{};
+    LocalMaskSavedWeights localStage6Weights;
+    LocalMaskSavedWeights* activeWeightsOut = savedWeightsOut
+        ? savedWeightsOut : ((dehazeV5Ctx == nullptr && fullPack.hasDisplayV5ExpWb && fullPack.savedWeightLayerCount > 0u) ? &localStage6Weights : nullptr);
+    if (activeWeightsOut && dehazeV5Ctx == nullptr) {
+        *activeWeightsOut = LocalMaskSavedWeights{};
         if (fullPack.savedWeightLayerCount > 0u) {
-            savedWeightsOut->allocate(static_cast<int>(pw), static_cast<int>(ph), static_cast<int>(fullPack.savedWeightLayerCount));
+            activeWeightsOut->allocate(static_cast<int>(pw), static_cast<int>(ph), static_cast<int>(fullPack.savedWeightLayerCount));
         }
     }
     LocalMaskPreparedAnchors localAnchors;
@@ -240,39 +245,40 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
     const uint32_t layerCount = static_cast<uint32_t>(fullPack.layers.size());
     auto runGroup = [&](uint32_t yStart, uint32_t yEnd, uint32_t groupHalo, uint32_t li, uint32_t groupEnd,
                         bool isSpatial, bool groupModifiesImage, int wSlot,
-                        bool isDisplayV5ExpWbPass, bool isSaveWeightOnly) {
+                        bool isDisplayV5ExpWbPass, bool isSaveWeightOnly, bool readPreSavedStage6 = false) {
         runLocalMaskBandGroup(host, params, limits, runBand, anchorsPtr, unbounded, basicV5,
-            basicV5Ctx, effectiveDzCtx, savedWeightsOut, savedWeightsIn,
+            basicV5Ctx, effectiveDzCtx, activeWeightsOut, savedWeightsIn,
             yStart, yEnd, groupHalo, li, groupEnd, isSpatial, groupModifiesImage, wSlot,
-            isDisplayV5ExpWbPass, isSaveWeightOnly);
+            isDisplayV5ExpWbPass, isSaveWeightOnly, readPreSavedStage6);
     };
 
     std::vector<uint8_t> weightSaved(layerCount, 0u);
     if (effectiveDzCtx == nullptr && fullPack.hasDisplayV5ExpWb) {
         uint32_t uY0 = ph, uY1 = 0u;
         for (uint32_t li = 0u; li < layerCount; ++li) {
-            if (!fullPack.layers[li].hasDisplayV5ExpWb) continue;
             uint32_t ly0 = 0u, ly1 = 0u;
             layerRowRange(li, ly0, ly1);
-            if (ly0 < ly1) {
+            if (ly0 >= ly1) continue;
+            if (fullPack.layers[li].hasDisplayV5ExpWb) {
                 uY0 = std::min(uY0, ly0);
                 uY1 = std::max(uY1, ly1);
-                const int wSlot = fullPack.layers[li].savedWeightSlot;
-                if (wSlot >= 0 && savedWeightsOut && !savedWeightsOut->empty()) {
-                    runGroup(ly0, ly1, 0u, li, li + 1u, false, false, wSlot, false, true);
-                    weightSaved[li] = 1u;
-                }
+            }
+            const int wSlot = fullPack.layers[li].savedWeightSlot;
+            if (wSlot >= 0 && activeWeightsOut && !activeWeightsOut->empty()) {
+                runGroup(ly0, ly1, 0u, li, li + 1u, false, false, wSlot, false, true, false);
+                weightSaved[li] = 1u;
             }
         }
         if (uY0 < uY1) {
-            runGroup(uY0, uY1, 0u, 0u, layerCount, false, true, -1, true, false);
+            runGroup(uY0, uY1, 0u, 0u, layerCount, false, true, -1, true, false, false);
         }
     }
 
     for (uint32_t li = 0u; li < layerCount;) {
         const bool isSpatial = fullPack.layers[li].hasSpatialOps;
-        const int wSlot = weightSaved[li] ? -1 : fullPack.layers[li].savedWeightSlot;
-        if (effectiveDzCtx == nullptr && !fullPack.layers[li].hasStage6Work && wSlot < 0) {
+        const bool readPreSaved = (effectiveDzCtx == nullptr && weightSaved[li] != 0u);
+        const int wSlot = fullPack.layers[li].savedWeightSlot;
+        if (effectiveDzCtx == nullptr && !fullPack.layers[li].hasStage6Work && (readPreSaved || wSlot < 0)) {
             ++li;
             continue;
         }
@@ -282,7 +288,7 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
         layerRowRange(li, yStart, yEnd);
         if (!isolateLayer) {
             while (groupEnd < layerCount && !fullPack.layers[groupEnd].hasSpatialOps &&
-                   (weightSaved[groupEnd] ? -1 : fullPack.layers[groupEnd].savedWeightSlot) < 0) {
+                   fullPack.layers[groupEnd].savedWeightSlot < 0) {
                 if (effectiveDzCtx != nullptr || fullPack.layers[groupEnd].hasStage6Work) {
                     uint32_t ly0 = 0u, ly1 = 0u;
                     layerRowRange(groupEnd, ly0, ly1);
@@ -305,7 +311,7 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
             }
         }
         const uint32_t groupHalo = isSpatial ? localMaskLayerBandHalo(fullPack.layers[li]) : 0u;
-        runGroup(yStart, yEnd, groupHalo, li, groupEnd, isSpatial, groupModifiesImage, wSlot, false, false);
+        runGroup(yStart, yEnd, groupHalo, li, groupEnd, isSpatial, groupModifiesImage, wSlot, false, false, readPreSaved);
         li = groupEnd;
     }
 }

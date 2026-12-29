@@ -42,7 +42,7 @@ bool validatePhotoRenderInputs(
     setup.maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
     setup.maskClarityV5Active = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
     setup.maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
-    setup.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
+    setup.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks, params.displayInput);
     setup.dehazeActive = (params.atmosphere.dehaze != 0.0f) || setup.maskDehazeV5Active;
     setup.clarityActive = (params.atmosphere.clarity != 0.0f) || setup.maskClarityV5Active;
     setup.textureActive = (params.atmosphere.texture != 0.0f) || setup.maskTextureV5Active;
@@ -549,7 +549,7 @@ bool D3D11PhotoRenderer::Impl::buildAndCheckExecutionPlan(
     planSize.outputHeight = height;
     planSize.analysisWidth = params.atmosphereSourceWidth > 0 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : setup.inputW;
     planSize.analysisHeight = params.atmosphereSourceHeight > 0 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : setup.inputH;
-    planSize.maskWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
+    planSize.maskWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks, params.displayInput);
     planSize.areaDownscale = usesBasicV5Controls(params.processingVersion) &&
         (width < setup.geomW || height < setup.geomH || width < setup.inputW || height < setup.inputH);
     budget = currentBudget();

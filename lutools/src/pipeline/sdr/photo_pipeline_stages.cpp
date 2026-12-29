@@ -379,7 +379,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
     const bool maskContrastV5 = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
     const bool maskClarityV5 = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
-    const bool savePreLookWeights = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
+    const bool savePreLookWeights = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks, pass.displayInput);
     const bool anyDehaze = (dehaze != 0.0f) || maskDehazeV5, anyClarity = (clarity != 0.0f) || maskClarityV5, filmOptics = params.filmOptics.active();
     const bool guideNeedsLook = anyDehaze || anyClarity || filmOptics, guideNeedsPostLook = anyClarity || filmOptics;
 

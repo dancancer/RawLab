@@ -255,7 +255,8 @@ inline bool packLocalMasksGpuDescriptor(
     bool basicV5 = false,
     const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,
     const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr,
-    bool displayInput = false
+    bool displayInput = false,
+    bool stage6BandedWeightSlot0 = false
 ) {
     out = LocalMaskGpuPackResult{};
     if (workW <= 0 || workH <= 0 || !options.valid() || !options.active()) {
@@ -268,6 +269,8 @@ inline bool packLocalMasksGpuDescriptor(
     const bool postLookMode = postLookDehazeMode || postLookContrastMode || postLookTextureMode || postLookClarityMode;
     const bool effectiveDisplayInput = displayInput || (basicV5Ctx != nullptr && basicV5Ctx->displayInput);
     const bool v5DisplayExpWbMode = !postLookMode && basicV5 && effectiveDisplayInput;
+    const bool stackHasDisplayV5ExpWb = localMaskStackHasDisplayV5ExpWb(
+        basicV5 ? ProcessingVersion::BasicV5 : ProcessingVersion::FrontEndV4, options, effectiveDisplayInput);
 
     const float roiOffsetX = roiRect ? roiRect[0] : 0.0f;
     const float roiOffsetY = roiRect ? roiRect[1] : 0.0f;
@@ -291,7 +294,8 @@ inline bool packLocalMasksGpuDescriptor(
         const GpuBrushLayerPlan* lp = (brushPlan && activeLayerIdx < brushPlan->layers.size()) ? &brushPlan->layers[activeLayerIdx] : nullptr;
         ++activeLayerIdx;
         const auto& adj = layer.adjustments;
-        const int wSlot = (basicV5 && (adj.dehaze != 0.0f || adj.contrast != 0.0f || adj.clarity != 0.0f || adj.texture != 0.0f) && localMaskLayerReadsPixelColor(layer))
+        const int wSlot = localMaskLayerNeedsSavedWeightV5(
+            basicV5 ? ProcessingVersion::BasicV5 : ProcessingVersion::FrontEndV4, layer, stackHasDisplayV5ExpWb)
             ? nextWeightSlot++ : -1;
         const bool layerExpWb = v5DisplayExpWbMode && adj.hasExposureOrWb();
         const bool hasStage6Work = v5DisplayExpWbMode
@@ -316,8 +320,10 @@ inline bool packLocalMasksGpuDescriptor(
         }
 
         const bool useSavedWeightHere = postLookMode && dehazeV5Ctx->useSavedWeights && wSlot >= 0;
+        const bool stage6ReadsSavedWeight = !postLookMode && stackHasDisplayV5ExpWb && wSlot >= 0;
         const uint32_t encodedSlotP1 = useSavedWeightHere
-            ? (static_cast<uint32_t>(dehazeV5Ctx->bandedWeightSlot0 ? 0 : wSlot) + 1u) : 0u;
+            ? (static_cast<uint32_t>(dehazeV5Ctx->bandedWeightSlot0 ? 0 : wSlot) + 1u)
+            : (stage6ReadsSavedWeight ? (static_cast<uint32_t>(stage6BandedWeightSlot0 ? 0 : wSlot) + 1u) : 0u);
         gl.spatialFlags = (meta.hasDehaze ? 1u : 0u) |
                           (meta.hasDenoise ? 2u : 0u) |
                           (meta.hasClarity ? 4u : 0u) |
@@ -1021,7 +1027,7 @@ LM_FN LM_V3 lmCombinedLayerPixel(
     uint layerBase = LM_DESC_U(9u) + layerIndex * 300u;
     float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
     float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    uint wSlotP1 = (passMode == 7u || passMode == 8u || passMode == 10u || passMode == 11u) ? (LM_DESC_U(layerBase + 287u) >> 8u) : 0u;
+    uint wSlotP1 = (passMode == 0u || passMode == 5u || passMode == 7u || passMode == 8u || passMode == 10u || passMode == 11u) ? (LM_DESC_U(layerBase + 287u) >> 8u) : 0u;
     float finalW = 0.0;
 )lm");
     out.append(lmCombinedLayerWeightSnippet(includeDisplayV5ExpWb));

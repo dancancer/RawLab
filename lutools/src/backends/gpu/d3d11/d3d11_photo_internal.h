@@ -422,7 +422,7 @@ struct D3D11PhotoRenderer::Impl {
         const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf = nullptr,
         const Buffer* dehazeFieldBuf = nullptr,
         LocalMaskGpuPassMode postLookPassMode = LocalMaskGpuPassMode::NonSpatial,
-        const Buffer* weightBuf = nullptr, bool bandedWeightSlot0 = false);
+        const Buffer* weightBuf = nullptr, bool bandedWeightSlot0 = false, bool preSavedWeights = false);
     void runLocalMasksResident(Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn,
         uint32_t w, uint32_t h, const RenderParams& params,
         const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr,

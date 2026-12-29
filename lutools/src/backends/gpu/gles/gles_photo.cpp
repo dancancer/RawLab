@@ -189,7 +189,7 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
         dstBytes <= maxResBytes && dstPixels <= context.dispatchLimit &&
         directWords * sizeof(uint32_t) <= maxResBytes && directWords <= context.dispatchLimit;
 
-    const uint32_t savedWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
+    const uint32_t savedWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks, params.displayInput);
     const size_t savedWeightBytes = savedWeightLayers > 0u
         ? (static_cast<size_t>(savedWeightLayers) * static_cast<size_t>(setup.upw) * setup.uph * sizeof(float)) : 0u;
     bool plannedResidentAllowed = true;
@@ -419,7 +419,7 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const bool maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
     const bool maskClarityV5Active = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
     const bool maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
-    const bool postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks);
+    const bool postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks, params.displayInput);
     const bool dehazeActive = (params.atmosphere.dehaze != 0.0f) || maskDehazeV5Active;
     const bool clarityActive = (params.atmosphere.clarity != 0.0f) || maskClarityV5Active;
     const bool textureActive = (params.atmosphere.texture != 0.0f) || maskTextureV5Active;

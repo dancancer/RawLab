@@ -1007,7 +1007,7 @@ void applyLocalMasksDisplayV5ExpWbPass(
     };
     const int width = image.width, height = image.height;
     const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
-    std::vector<Entry> entries;
+    std::vector<Entry> expEntries, saveOnlyEntries;
     size_t layerPointOffset = 0u, activeIdx = 0u;
     int uX0 = width, uY0 = height, uX1 = 0, uY1 = 0;
     for (const auto& layer : options.layers) {
@@ -1015,7 +1015,10 @@ void applyLocalMasksDisplayV5ExpWbPass(
         const size_t myActive = activeIdx++;
         const size_t ptOff = layerPointOffset;
         layerPointOffset += layer.brushPointCount();
-        if (!layer.adjustments.hasExposureOrWb()) continue;
+        const bool hasExpWb = layer.adjustments.hasExposureOrWb();
+        const int wSlot = (savedWeightsOut && myActive < savedWeightsOut->layerSlot.size())
+            ? savedWeightsOut->layerSlot[myActive] : -1;
+        if (!hasExpWb && wSlot < 0) continue;
         int x0 = 0, y0 = 0, x1 = width, y1 = height;
         if (!resolveLayerPixelBounds(layer, width, height, fullWorkW, fullWorkH,
                                      roiOffsetX, roiOffsetY, roiScaleX, roiScaleY, x0, y0, x1, y1)) continue;
@@ -1023,19 +1026,38 @@ void applyLocalMasksDisplayV5ExpWbPass(
         e.layer = &layer;
         e.xStart = x0; e.yStart = y0; e.xEnd = x1; e.yEnd = y1;
         e.activeIdx = myActive;
-        e.wSlot = (savedWeightsOut && myActive < savedWeightsOut->layerSlot.size())
-            ? savedWeightsOut->layerSlot[myActive] : -1;
-        e.ev = layer.adjustments.exposureEv;
-        e.logG = displayV5BradfordLog2ConeGains(layer.adjustments.temperature, layer.adjustments.tint);
+        e.wSlot = wSlot;
         e.readsColor = layerReadsPixelColorCpu(layer);
         e.brushes = prepareLayerBrushesCpu(layer, grid, ptOff);
-        uX0 = std::min(uX0, x0); uY0 = std::min(uY0, y0);
-        uX1 = std::max(uX1, x1); uY1 = std::max(uY1, y1);
-        entries.push_back(std::move(e));
+        if (hasExpWb) {
+            e.ev = layer.adjustments.exposureEv;
+            e.logG = displayV5BradfordLog2ConeGains(layer.adjustments.temperature, layer.adjustments.tint);
+            uX0 = std::min(uX0, x0); uY0 = std::min(uY0, y0);
+            uX1 = std::max(uX1, x1); uY1 = std::max(uY1, y1);
+            expEntries.push_back(std::move(e));
+        } else {
+            saveOnlyEntries.push_back(std::move(e));
+        }
     }
-    if (entries.empty() || uX0 >= uX1 || uY0 >= uY1) return;
+    if (expEntries.empty() || uX0 >= uX1 || uY0 >= uY1) return;
     weightAlreadySaved.assign(activeIdx, 0u);
-    for (const auto& e : entries) {
+    for (const auto& e : saveOnlyEntries) {
+        if (e.wSlot < 0) continue;
+        weightAlreadySaved[e.activeIdx] = 1u;
+        uint16_t* wPlane = savedWeightsOut->plane(e.wSlot);
+        forEachRowRange(e.yStart, e.yEnd, [&](int y) {
+            const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
+            const RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
+            uint16_t* wRow = wPlane + static_cast<size_t>(y) * static_cast<size_t>(width);
+            for (int x = e.xStart; x < e.xEnd; ++x) {
+                const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
+                const float w = evalLayerWeightCpu(*e.layer, x, y, u, v, scaleX, scaleY, row[x],
+                    e.readsColor, &image, &roiMap, anchorSlice, e.brushes);
+                wRow[x] = static_cast<uint16_t>(std::lround(std::clamp(w, 0.0f, 1.0f) * 65535.0f));
+            }
+        });
+    }
+    for (const auto& e : expEntries) {
         if (e.wSlot >= 0) weightAlreadySaved[e.activeIdx] = 1u;
     }
     forEachRowRange(uY0, uY1, [&](int y) {
@@ -1046,7 +1068,7 @@ void applyLocalMasksDisplayV5ExpWbPass(
             const RGB baseLin = row[x];
             float sumEv = 0.0f;
             std::array<float, 3> sumLogG{0.0f, 0.0f, 0.0f};
-            for (const auto& e : entries) {
+            for (const auto& e : expEntries) {
                 if (x < e.xStart || x >= e.xEnd || y < e.yStart || y >= e.yEnd) continue;
                 const float w = evalLayerWeightCpu(*e.layer, x, y, u, v, scaleX, scaleY, baseLin,
                     e.readsColor, &image, &roiMap, anchorSlice, e.brushes);
@@ -1111,26 +1133,31 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
     const float refDim = std::max(fullWorkW, fullWorkH);
     const float scaleX = fullWorkW / std::max(refDim, 1.0f), scaleY = fullWorkH / std::max(refDim, 1.0f);
 
-    if (savedWeightsOut) {
-        *savedWeightsOut = LocalMaskSavedWeights{};
+    const bool v5DisplayExpWb = basicV5 && displayInput;
+    const bool stackHasExpWb = localMaskStackHasDisplayV5ExpWb(
+        basicV5 ? ProcessingVersion::BasicV5 : ProcessingVersion::FrontEndV4, options, displayInput);
+    LocalMaskSavedWeights localStage6Weights;
+    LocalMaskSavedWeights* activeWeights = savedWeightsOut
+        ? savedWeightsOut : (stackHasExpWb ? &localStage6Weights : nullptr);
+    if (activeWeights) {
+        *activeWeights = LocalMaskSavedWeights{};
         if (basicV5) {
             int nextSlot = 0;
             for (const auto& layer : options.layers) {
                 if (!layer.active()) continue;
-                const bool save = localMaskLayerNeedsSavedWeightV5(ProcessingVersion::BasicV5, layer);
-                savedWeightsOut->layerSlot.push_back(save ? nextSlot++ : -1);
+                const bool save = localMaskLayerNeedsSavedWeightV5(ProcessingVersion::BasicV5, layer, stackHasExpWb);
+                activeWeights->layerSlot.push_back(save ? nextSlot++ : -1);
             }
-            if (nextSlot > 0) savedWeightsOut->allocate(width, height, nextSlot);
+            if (nextSlot > 0) activeWeights->allocate(width, height, nextSlot);
         }
     }
 
     const PreparedBrushAnchorSlice anchorSlice =
         resolveLocalMaskAnchorSlice(image, options, roiMap, precomputedAnchors);
-    const bool v5DisplayExpWb = basicV5 && displayInput;
     std::vector<uint8_t> weightAlreadySaved;
     if (v5DisplayExpWb) {
         applyLocalMasksDisplayV5ExpWbPass(image, options, roiMap, roiOffsetX, roiOffsetY, roiScaleX, roiScaleY,
-            fullWorkW, fullWorkH, scaleX, scaleY, anchorSlice, savedWeightsOut, weightAlreadySaved);
+            fullWorkW, fullWorkH, scaleX, scaleY, anchorSlice, activeWeights, weightAlreadySaved);
     }
 
     std::vector<RGB> sWork, sWorkNext, blurH;
@@ -1138,10 +1165,11 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
     size_t layerPointOffset = 0u, activeLayerIdx = 0u;
     for (const auto& layer : options.layers) {
         if (!layer.active()) continue;
-        const int rawWSlot = (savedWeightsOut && activeLayerIdx < savedWeightsOut->layerSlot.size())
-            ? savedWeightsOut->layerSlot[activeLayerIdx] : -1;
-        const int wSlot = (rawWSlot >= 0 && activeLayerIdx < weightAlreadySaved.size() && weightAlreadySaved[activeLayerIdx])
-            ? -1 : rawWSlot;
+        const int rawWSlot = (activeWeights && activeLayerIdx < activeWeights->layerSlot.size())
+            ? activeWeights->layerSlot[activeLayerIdx] : -1;
+        const bool wasPreSaved = (rawWSlot >= 0 && activeLayerIdx < weightAlreadySaved.size() && weightAlreadySaved[activeLayerIdx]);
+        const int wSlot = wasPreSaved ? -1 : rawWSlot;
+        const uint16_t* readWPlane = wasPreSaved ? activeWeights->plane(rawWSlot) : nullptr;
         ++activeLayerIdx;
         const size_t thisLayerPointOffset = layerPointOffset;
         layerPointOffset += layer.brushPointCount();
@@ -1154,7 +1182,7 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
         if (!resolveLayerPixelBounds(layer, width, height, fullWorkW, fullWorkH,
                                      roiOffsetX, roiOffsetY, roiScaleX, roiScaleY,
                                      xStart, yStart, xEnd, yEnd)) continue;
-        uint16_t* wPlane = (wSlot >= 0) ? savedWeightsOut->plane(wSlot) : nullptr;
+        uint16_t* wPlane = (wSlot >= 0) ? activeWeights->plane(wSlot) : nullptr;
         if (!hasPreLookAdj) {
             const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
             const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
@@ -1188,18 +1216,20 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
         const bool hasSpatial = basicV5 ? adj.hasSpatialOpsIgnoringPostLookV5() : adj.hasSpatialOps();
         if (!hasSpatial) {
             const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
-            const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
-            const bool readsColor = layerReadsPixelColorCpu(layer);
+            const auto resolvedBrushes = readWPlane ? std::vector<ResolvedCpuBrushComponent>{}
+                : prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
+            const bool readsColor = !readWPlane && layerReadsPixelColorCpu(layer);
             forEachRowRange(yStart, yEnd, [&](int y) {
                 const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
                 const auto btRow = btV5Prep.active ? btV5Prep.prepareRow(y) : BasicToneV3Prepared::RowState{};
                 RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
                 uint16_t* wRow = wPlane ? (wPlane + static_cast<size_t>(y) * static_cast<size_t>(width)) : nullptr;
+                const uint16_t* rRow = readWPlane ? (readWPlane + static_cast<size_t>(y) * static_cast<size_t>(width)) : nullptr;
                 for (int x = xStart; x < xEnd; ++x) {
                     const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
                     const RGB baseLin = row[x];
-                    const float finalW = evalLayerWeightCpu(
-                        layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
+                    const float finalW = rRow ? (static_cast<float>(rRow[x]) * (1.0f / 65535.0f))
+                        : evalLayerWeightCpu(layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
                     if (wRow) wRow[x] = static_cast<uint16_t>(std::lround(std::clamp(finalW, 0.0f, 1.0f) * 65535.0f));
                     if (finalW <= 1.0e-6f) continue;
                     RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
@@ -1391,19 +1421,21 @@ void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, con
         }
 
         const BrushGridKey grid = BrushGridKey::make(width, height, roiMap);
-        const auto resolvedBrushes = prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
-        const bool readsColor = layerReadsPixelColorCpu(layer);
+        const auto resolvedBrushes = readWPlane ? std::vector<ResolvedCpuBrushComponent>{}
+            : prepareLayerBrushesCpu(layer, grid, thisLayerPointOffset);
+        const bool readsColor = !readWPlane && layerReadsPixelColorCpu(layer);
         forEachRowRange(yStart, yEnd, [&](int y) {
             const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
             const auto btRow = btV5Prep.active ? btV5Prep.prepareRow(y) : BasicToneV3Prepared::RowState{};
             RGB* baseRow = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             const RGB* sRow = sWork.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
             uint16_t* wRow = wPlane ? (wPlane + static_cast<size_t>(y) * static_cast<size_t>(width)) : nullptr;
+            const uint16_t* rRow = readWPlane ? (readWPlane + static_cast<size_t>(y) * static_cast<size_t>(width)) : nullptr;
             for (int x = xStart; x < xEnd; ++x) {
                 const float u = roiOffsetX + ((static_cast<float>(x) + 0.5f) / static_cast<float>(width)) * roiScaleX;
                 const RGB baseLin = baseRow[x];
-                const float finalW = evalLayerWeightCpu(
-                    layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
+                const float finalW = rRow ? (static_cast<float>(rRow[x]) * (1.0f / 65535.0f))
+                    : evalLayerWeightCpu(layer, x, y, u, v, scaleX, scaleY, baseLin, readsColor, &image, &roiMap, anchorSlice, resolvedBrushes);
                 if (wRow) wRow[x] = static_cast<uint16_t>(std::lround(std::clamp(finalW, 0.0f, 1.0f) * 65535.0f));
                 if (finalW <= 1.0e-6f) continue;
                 RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);

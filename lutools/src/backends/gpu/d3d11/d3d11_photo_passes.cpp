@@ -343,7 +343,7 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
     uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta, uint32_t w, uint32_t h, uint32_t totalPoints,
     Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf,
     const Buffer* dehazeFieldBuf, LocalMaskGpuPassMode postLookPassMode,
-    const Buffer* weightBuf, bool bandedWeightSlot0) {
+    const Buffer* weightBuf, bool bandedWeightSlot0, bool preSavedWeights) {
     const size_t totalPixels = static_cast<size_t>(w) * h;
     const uint32_t pixelCount = static_cast<uint32_t>(totalPixels);
     const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
@@ -358,7 +358,7 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
     lp.width = w; lp.height = h;
     lp.layerIndex = li;
     lp.totalPoints = totalPoints;
-    if (!isPostLook && meta.savedWeightSlot >= 0 && weightBuf && weightBuf->uav) {
+    if (!isPostLook && !preSavedWeights && meta.savedWeightSlot >= 0 && weightBuf && weightBuf->uav) {
         D3DLocalMaskGpuParams wp = lp;
         wp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
         wp.blurRadius = static_cast<uint32_t>(bandedWeightSlot0 ? 0 : meta.savedWeightSlot) * pixelCount;
@@ -367,12 +367,12 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
         dispatchLocalMask(localMasksExecuteShader.Get(), wp, srvsW, uavsW, pixelCount, brushChunk);
     }
     if (!isPostLook && !meta.hasStage6Work) return;
+    const Buffer* boundSlot3 = ((isPostLook || preSavedWeights) && meta.savedWeightSlot >= 0 && weightBuf && weightBuf->srv)
+        ? weightBuf : boundPrefix;
     if (!meta.hasSpatialOps) {
         Buffer& dst = nextSlotFn();
         allocate(dst, totalPixels, true);
         lp.passMode = static_cast<uint32_t>(postLookPassMode);
-        const Buffer* boundSlot3 = (isPostLook && meta.savedWeightSlot >= 0 && weightBuf && weightBuf->srv)
-            ? weightBuf : boundPrefix;
         const Buffer* srvs[6]{curPtr, &localMaskDesc, curPtr, boundSlot3, boundField, boundDehaze};
         const Buffer* uavs[3]{&dst, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvs, uavs, pixelCount, brushChunk);
@@ -428,7 +428,7 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
     Buffer& dst = nextSlotFn();
     allocate(dst, totalPixels, true);
     lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SpatialBlend);
-    const Buffer* srvsB[6]{curPtr, &localMaskDesc, curW, boundPrefix, boundField, boundDehaze};
+    const Buffer* srvsB[6]{curPtr, &localMaskDesc, curW, boundSlot3, boundField, boundDehaze};
     const Buffer* uavsB[3]{&dst, nullptr, nullptr};
     dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsB, uavsB, pixelCount, brushChunk);
     curPtr = &dst;
@@ -514,9 +514,11 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
         allocate(localMaskAux, totalPixels, true);
     }
     const Buffer* weightBuf = savedWeightBufIn;
-    if (dehazeV5Ctx == nullptr && pack.savedWeightLayerCount > 0u && savedWeightBufOut != nullptr) {
-        allocateTyped(*savedWeightBufOut, static_cast<size_t>(pack.savedWeightLayerCount) * totalPixels, sizeof(float), true);
-        weightBuf = savedWeightBufOut;
+    Buffer localWeightBuf;
+    if (dehazeV5Ctx == nullptr && pack.savedWeightLayerCount > 0u) {
+        Buffer* dstW = savedWeightBufOut ? savedWeightBufOut : &localWeightBuf;
+        allocateTyped(*dstW, static_cast<size_t>(pack.savedWeightLayerCount) * totalPixels, sizeof(float), true);
+        weightBuf = dstW;
     }
     const auto postPass = dehazeV5Ctx
         ? (dehazeV5Ctx->isPostLookTexture() ? LocalMaskGpuPassMode::PostLookTexture
@@ -531,7 +533,7 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
         if (weightBuf && weightBuf->uav) {
             for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
                 const auto& meta = pack.layers[li];
-                if (!meta.hasDisplayV5ExpWb || meta.savedWeightSlot < 0) continue;
+                if (meta.savedWeightSlot < 0) continue;
                 D3DLocalMaskGpuParams wp{};
                 wp.width = w; wp.height = h; wp.layerIndex = li; wp.totalPoints = pack.totalPoints;
                 wp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SaveWeight);
@@ -553,11 +555,10 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
                           gpuLocalMaskMaxPixelsPerDispatch(pack.displayV5ExpWbDirectBrushPoints));
         curPtr = &dst;
     }
+    const bool preSavedStage6 = (dehazeV5Ctx == nullptr && pack.hasDisplayV5ExpWb);
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        const Buffer* layerWeightBuf = (dehazeV5Ctx == nullptr && pack.hasDisplayV5ExpWb && pack.layers[li].hasDisplayV5ExpWb)
-            ? nullptr : weightBuf;
         executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curPtr, nextSlotFn, prefixPtr,
-                              dehazeFieldBuf, postPass, layerWeightBuf, false);
+                              dehazeFieldBuf, postPass, weightBuf, false, preSavedStage6);
     }
 }
 
@@ -639,9 +640,10 @@ void D3D11PhotoRenderer::Impl::runLocalMasksBanded(
                                   gpuLocalMaskMaxPixelsPerDispatch(job.pack->layers[job.layerBegin].directBrushPoints));
             }
         } else {
+            const bool preSavedStage6 = (dehazeV5Ctx == nullptr && job.savedWeightIn != nullptr);
             for (uint32_t gi = job.layerBegin; gi < job.layerEnd; ++gi) {
                 executeLocalMaskLayer(gi, job.pack->layers[gi], job.width, job.bandRows, job.pack->totalPoints,
-                                      curPtr, nextSlot, nullptr, dehazeFieldBuf, postPass, wBufPtr, true);
+                                      curPtr, nextSlot, nullptr, dehazeFieldBuf, postPass, wBufPtr, true, preSavedStage6);
             }
         }
         if (job.savedWeightOut != nullptr) {

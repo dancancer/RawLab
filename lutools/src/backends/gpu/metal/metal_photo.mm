@@ -28,7 +28,7 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.maskContrastV5Active = localMasksNeedBasicV5Contrast(renderParams.processingVersion, renderParams.localMasks);
     state.maskClarityV5Active = localMasksNeedBasicV5Clarity(renderParams.processingVersion, renderParams.localMasks);
     state.maskTextureV5Active = localMasksNeedBasicV5Texture(renderParams.processingVersion, renderParams.localMasks);
-    state.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(renderParams.processingVersion, renderParams.localMasks);
+    state.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(renderParams.processingVersion, renderParams.localMasks, renderParams.displayInput);
     state.dehazeActive = (renderParams.atmosphere.dehaze != 0.0f) || state.maskDehazeV5Active;
     state.clarityActive = (renderParams.atmosphere.clarity != 0.0f) || state.maskClarityV5Active;
     state.textureActive = (renderParams.atmosphere.texture != 0.0f) || state.maskTextureV5Active;
@@ -184,7 +184,7 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     state.analogPurpose = (renderParams.intent == RenderIntent::Preview)
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
-    const uint32_t savedWeightLayers = countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks);
+    const uint32_t savedWeightLayers = countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks, renderParams.displayInput);
     state.savedMaskWeightBytes = savedWeightLayers > 0u
         ? (static_cast<size_t>(savedWeightLayers) * state.processingCount * sizeof(float)) : 0u;
 #if TARGET_OS_IPHONE

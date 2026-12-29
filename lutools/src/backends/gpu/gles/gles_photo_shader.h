@@ -2809,7 +2809,7 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
 #define LM_BASIC_FIELD_SI(idx) vec2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
-#define LM_SAVED_WEIGHT_LOAD(idx) lmAux[(idx)]
+#define LM_SAVED_WEIGHT_LOAD(idx) lmPrefix[(idx)]
 )glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl, false) + R"glsl(
 #undef LM_SAVED_WEIGHT_LOAD
 #undef LM_BASIC_FIELD_SI

@@ -47,6 +47,7 @@ void MetalPhotoSession::releasePreLookResidentOverlap() noexcept {
     localMaskWork0Buf = nil;
     localMaskWork1Buf = nil;
     localMaskAuxBuf = nil;
+    localMaskWeightBuf = nil;
     localMaskDescHash = 0;
     localMaskDescNeedsSample = false;
     localMaskBrushPool.clear();
@@ -111,6 +112,7 @@ void MetalPhotoSession::releaseWorkspace() noexcept {
     localMaskWork0Buf = nil;
     localMaskWork1Buf = nil;
     localMaskAuxBuf = nil;
+    localMaskWeightBuf = nil;
     localMaskDescHash = 0;
     localMaskDescNeedsSample = false;
     localMaskBrushPool.clear();
@@ -136,7 +138,7 @@ size_t MetalPhotoSession::workspaceBytes() const noexcept {
         len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf) +
         len(spotHealDescBuf) + len(spotHealAuxBuf) +
         len(localMaskDescBuf) + len(localMaskBuildDescBuf) + len(localMaskPrefixBuf) +
-        len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
+        len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf) + len(localMaskWeightBuf);
 }
 
 namespace {

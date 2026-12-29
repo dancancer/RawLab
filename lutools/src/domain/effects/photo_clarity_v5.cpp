@@ -25,6 +25,14 @@ inline bool inGamutRgb(const RGB& p) noexcept {
     return p.r >= 0.0f && p.r <= 1.0f && p.g >= 0.0f && p.g <= 1.0f && p.b >= 0.0f && p.b <= 1.0f;
 }
 
+inline float decodeClarityFast(const simd::SrgbTransferLut& lut, float v) noexcept {
+    return (v >= 0.0f && v <= 1.0f) ? lut.decode(v) : decodeSrgbWorkingTrc(v);
+}
+
+inline float encodeClarityFast(const simd::SrgbTransferLut& lut, float v) noexcept {
+    return (v >= 0.0f && v <= 1.0f) ? lut.encode(v) : encodeSrgbWorkingTrc(v);
+}
+
 inline float unrollScalarExact(float y) noexcept {
     const float yc = std::clamp(y, 0.0f, 1.0f);
     if (yc <= 0.0f) return 0.0f;
@@ -120,9 +128,9 @@ void clarityV5DownsampleCpu(
                     rowE[size_t(ix)] = 0.0f;
                     continue;
                 }
-                const float lr = srgbLut.decode(enc.r);
-                const float lg = srgbLut.decode(enc.g);
-                const float lb = srgbLut.decode(enc.b);
+                const float lr = decodeClarityFast(srgbLut, enc.r);
+                const float lg = decodeClarityFast(srgbLut, enc.g);
+                const float lb = decodeClarityFast(srgbLut, enc.b);
                 const float ppr = std::max(0.0f, m00 * lr + m01 * lg + m02 * lb);
                 const float ppg = std::max(0.0f, m10 * lr + m11 * lg + m12 * lb);
                 const float y = K::kLumaR * ppr + K::kLumaG * ppg;
@@ -623,9 +631,9 @@ RGB applyClarityV5Pixel(
     const auto& toPP = targetToProPhotoMatrix(targetGamut);
     const auto& fromPP = proPhotoToTargetMatrix(targetGamut);
     const bool bounded = inGamutRgb(enc);
-    const float lr = srgbLut.decode(enc.r);
-    const float lg = srgbLut.decode(enc.g);
-    const float lb = srgbLut.decode(enc.b);
+    const float lr = bounded ? srgbLut.decode(enc.r) : decodeClarityFast(srgbLut, enc.r);
+    const float lg = bounded ? srgbLut.decode(enc.g) : decodeClarityFast(srgbLut, enc.g);
+    const float lb = bounded ? srgbLut.decode(enc.b) : decodeClarityFast(srgbLut, enc.b);
     const float ppr = std::max(0.0f, toPP[0][0] * lr + toPP[0][1] * lg + toPP[0][2] * lb);
     const float ppg = std::max(0.0f, toPP[1][0] * lr + toPP[1][1] * lg + toPP[1][2] * lb);
     const float ppb = std::max(0.0f, toPP[2][0] * lr + toPP[2][1] * lg + toPP[2][2] * lb);
@@ -656,12 +664,13 @@ RGB applyClarityV5Pixel(
         or0 = std::clamp(or0, 0.0f, 1.0f);
         og0 = std::clamp(og0, 0.0f, 1.0f);
         ob0 = std::clamp(ob0, 0.0f, 1.0f);
+        return RGB(std::clamp(srgbLut.encode(or0), 0.0f, 1.0f),
+                   std::clamp(srgbLut.encode(og0), 0.0f, 1.0f),
+                   std::clamp(srgbLut.encode(ob0), 0.0f, 1.0f));
     }
-    const RGB outPx(srgbLut.encode(or0), srgbLut.encode(og0), srgbLut.encode(ob0));
-    return bounded ? RGB(std::clamp(outPx.r, 0.0f, 1.0f),
-                         std::clamp(outPx.g, 0.0f, 1.0f),
-                         std::clamp(outPx.b, 0.0f, 1.0f))
-                   : outPx;
+    return RGB(encodeClarityFast(srgbLut, or0),
+               encodeClarityFast(srgbLut, og0),
+               encodeClarityFast(srgbLut, ob0));
 }
 
 void applyClarityV5RowWithField(

@@ -153,9 +153,20 @@ RenderStatus Pipeline::estimateAutoExposure(const RenderParams& params, float& o
             wb.b *= local.wbMul[2] / local.wbMul[1];
         }
         float ev = 0.0f;
-        const bool ok = raw
-            ? sony2fuji::estimateAutoExposure(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, space, wb, ev)
-            : sony2fuji::estimateAutoExposure(image, space, wb, ev);
+        const bool displayInput = !raw || rawCache_->rawDisplayReferred;
+        bool ok = false;
+        if (displayInput && usesBasicV5Controls(state_->processingVersion)) {
+            const auto wbOnlyParams = makeDisplayV5ExposureWbParams(
+                true, state_->processingVersion, local.wbMode == RenderWhiteBalanceMode::Relative,
+                local.temperature, local.tint, 0.0f, 1.0f, wb);
+            ok = raw
+                ? sony2fuji::estimateAutoExposureDisplayV5(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, space, wbOnlyParams, ev)
+                : sony2fuji::estimateAutoExposureDisplayV5(image, space, wbOnlyParams, ev);
+        } else {
+            ok = raw
+                ? sony2fuji::estimateAutoExposure(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, space, wb, ev)
+                : sony2fuji::estimateAutoExposure(image, space, wb, ev);
+        }
         if (!ok) {
             return RenderStatus::Unsupported;
         }
@@ -725,7 +736,13 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
         const AnalogOptions analog = analogOptionsForRender(stateSnap.analog);
 
-        auto runStages1to4 = [&](ImageData& work, int aW, int aH, const SubRectMap& roiMap,
+        auto applyProbeExpWb = [&](const RGB& px) -> RGB {
+        RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
+        return local.displayV5ExpWb.active
+            ? applyDisplayV5ExposureWb(p, local.displayV5ExpWb)
+            : RGB(p.r * expWB.r, p.g * expWB.g, p.b * expWB.b);
+    };
+    auto runStages1to4 = [&](ImageData& work, int aW, int aH, const SubRectMap& roiMap,
                                  const BasicToneV3Field* preBasicField,
                                  BasicToneV3Field* outBasicField = nullptr,
                                  const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr,
@@ -750,14 +767,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             for (size_t i = 0; i < work.pixels.size(); ++i) {
-                RGB p = ColorConverter::applyMatrix(work.pixels[i], rawToSrgb);
-                if (local.displayV5ExpWb.active) {
-                    p = applyDisplayV5ExposureWb(p, local.displayV5ExpWb);
-                } else {
-                    p.r *= expWB.r;
-                    p.g *= expWB.g;
-                    p.b *= expWB.b;
-                }
+                RGB p = applyProbeExpWb(work.pixels[i]);
                 if (!spotHealActive && prepCal.active) {
                     p = applyCameraCalibrationPixel(p, prepCal);
                 }
@@ -941,13 +951,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 auto extractPreparedPatch = [&](const RoiSubRect& patchRect, ImageData& outPatch) -> RenderStatus {
                     outPatch = source.region(patchRect);
                     if (outPatch.width <= 0 || outPatch.height <= 0) return RenderStatus::ProcessingError;
-                    for (auto& px : outPatch.pixels) {
-                        RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
-                        p.r *= expWB.r;
-                        p.g *= expWB.g;
-                        p.b *= expWB.b;
-                        px = p;
-                    }
+                    for (auto& px : outPatch.pixels) px = applyProbeExpWb(px);
                     return RenderStatus::Ok;
                 };
 
@@ -1081,13 +1085,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workW) * gScale)));
                 const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workH) * gScale)));
                 ImageData spotGuide = resizeForVersion(workImg, gW, gH, local.processingVersion);
-                for (auto& px : spotGuide.pixels) {
-                    RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
-                    p.r *= expWB.r;
-                    p.g *= expWB.g;
-                    p.b *= expWB.b;
-                    px = p;
-                }
+                for (auto& px : spotGuide.pixels) px = applyProbeExpWb(px);
                 resolveSpotHealSources(spotGuide, spotHeal, SubRectMap{}, resolvedSpotHeal);
                 workStatus = runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
             } else if (spotHealActive && spotHealHasAuto) {

@@ -383,7 +383,7 @@ struct GlesPhotoContext {
                                uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u,
                                GLuint basicFieldBuf = 0u,
                                LocalMaskGpuPassMode postLookMode = LocalMaskGpuPassMode::NonSpatial,
-                               GLuint weightBuf = 0u, bool bandedWeightSlot0 = false);
+                               GLuint weightBuf = 0u, bool bandedWeightSlot0 = false, bool preSavedWeights = false);
     void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
                                const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
                                const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr,

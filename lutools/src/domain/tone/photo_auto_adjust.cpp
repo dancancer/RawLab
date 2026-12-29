@@ -2,6 +2,7 @@
 
 #include "domain/color/photo_rendering.h"
 #include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 
 #include <algorithm>
 #include <array>
@@ -385,12 +386,26 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     AutoAdjustReport& r) {
     const size_t count = grid.pixels.size();
     const float scale = std::exp2(r.exposureEv);
+    const bool useDisplayV5 = input.displayReferred && usesBasicV5Controls(input.processingVersion);
+    DisplayV5ExposureWbParams dv5Params{};
+    if (useDisplayV5) {
+        double tempK = kDisplayV5RelativeWbZeroKelvin, tint = 0.0;
+        if (gain.r != 1.f || gain.g != 1.f || gain.b != 1.f) {
+            const RGB rawNeutral(1.f / gain.r, 1.f, 1.f / gain.b);
+            const float nScale = 0.25f / std::max({rawNeutral.r, rawNeutral.g, rawNeutral.b, 1e-6f});
+            solveDisplayV5RelativeWb(RGB(rawNeutral.r * nScale, rawNeutral.g * nScale, rawNeutral.b * nScale), tempK, tint);
+        }
+        dv5Params = makeDisplayV5ExposureWbParams(true, input.processingVersion, true,
+            static_cast<float>(tempK), static_cast<float>(tint), r.exposureEv, 1.0f, RGB(1.f, 1.f, 1.f));
+    }
     std::vector<RGB> linear(count);
     std::vector<uint8_t> recoverable(count);
     for (size_t i = 0; i < count; ++i) {
         const auto& p = grid.pixels[i];
         recoverable[i] = !input.displayReferred || std::max({p.r, p.g, p.b}) < .98f;
-        linear[i] = RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
+        linear[i] = useDisplayV5
+            ? applyDisplayV5ExposureWb(p, dv5Params)
+            : RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
     }
     const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height,
         0, 0, basicToneFieldVarianceEps(input.processingVersion),

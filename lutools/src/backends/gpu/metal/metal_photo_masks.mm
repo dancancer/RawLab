@@ -48,25 +48,13 @@ id<MTLBuffer> makePreLookBandBuffer(id<MTLDevice> device, size_t bytes) {
 }
 
 const char* encodeMetalLocalMaskLayers(
-    id<MTLComputeCommandEncoder> encoder,
-    const MetalContext& context,
-    const LocalMaskGpuPackResult& pack,
-    uint32_t layerBegin,
-    uint32_t layerEnd,
-    uint32_t width,
-    uint32_t height,
-    id<MTLBuffer> descBuf,
-    id<MTLBuffer> prefixBuf,
-    id<MTLBuffer> basicFieldBuf,
-    __strong id<MTLBuffer>& current,
-    __strong id<MTLBuffer>& next,
-    id<MTLBuffer> work0,
-    id<MTLBuffer> work1,
-    id<MTLBuffer> aux,
-    id<MTLBuffer> weightBuf,
-    bool bandedWeightSlot0,
-    bool displayV5ExpWbOnly,
-    bool saveWeightOnly
+    id<MTLComputeCommandEncoder> encoder, const MetalContext& context, const LocalMaskGpuPackResult& pack,
+    uint32_t layerBegin, uint32_t layerEnd, uint32_t width, uint32_t height,
+    id<MTLBuffer> descBuf, id<MTLBuffer> prefixBuf, id<MTLBuffer> basicFieldBuf,
+    __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
+    id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux,
+    id<MTLBuffer> weightBuf, bool bandedWeightSlot0, bool displayV5ExpWbOnly,
+    bool saveWeightOnly, bool skipSaveWeight
 ) {
     const size_t count = static_cast<size_t>(width) * height;
     id<MTLComputePipelineState> pl = context.localMasksExecutePipeline;
@@ -141,7 +129,7 @@ const char* encodeMetalLocalMaskLayers(
     if (!isPostLook && !bandedWeightSlot0 && pack.hasDisplayV5ExpWb) {
         for (uint32_t li = layerBegin; weightBuf != nil && li < layerEnd; ++li) {
             const auto& meta = pack.layers[li];
-            if (!meta.hasDisplayV5ExpWb || meta.savedWeightSlot < 0) continue;
+            if (meta.savedWeightSlot < 0) continue;
             const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
             const uint32_t slotOff = static_cast<uint32_t>(meta.savedWeightSlot) * static_cast<uint32_t>(count);
             if (!dispatchLm(makeLm(li, Mode::SaveWeight, 0u, slotOff), current, next, current, brushChunk)) {
@@ -157,7 +145,7 @@ const char* encodeMetalLocalMaskLayers(
     for (uint32_t li = layerBegin; li < layerEnd; ++li) {
         const auto& meta = pack.layers[li];
         const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
-        const bool alreadySaved = !isPostLook && !bandedWeightSlot0 && pack.hasDisplayV5ExpWb && meta.hasDisplayV5ExpWb;
+        const bool alreadySaved = skipSaveWeight || (!isPostLook && !bandedWeightSlot0 && pack.hasDisplayV5ExpWb);
         if (!isPostLook && !alreadySaved && meta.savedWeightSlot >= 0 && weightBuf != nil) {
             const uint32_t slotOff = static_cast<uint32_t>(bandedWeightSlot0 ? 0 : meta.savedWeightSlot) * static_cast<uint32_t>(count);
             if (!dispatchLm(makeLm(li, Mode::SaveWeight, 0u, slotOff), current, next, current, brushChunk)) {
@@ -418,7 +406,7 @@ bool encodeMetalPostLookV5Masks(
     plCtx.useSavedWeights = residentWeights || bandedWeights; plCtx.bandedWeightSlot0 = bandedWeights;
     LocalMaskGpuPackResult lmPack;
     if (!packLocalMasksGpuDescriptor(renderParams.localMasks, renderParams.precomputedLocalMaskAnchors, static_cast<int>(workWidth), static_cast<int>(bandRows),
-            bandRoi, lmPack, usesSceneGamutCompression(renderParams.processingVersion), nullptr, true, nullptr, &plCtx)) return true;
+            bandRoi, lmPack, usesSceneGamutCompression(renderParams.processingVersion), nullptr, true, nullptr, &plCtx, renderParams.displayInput)) return true;
     id<MTLBuffer> descBuf = makeBuffer(context.device, lmPack.words.size() * sizeof(uint32_t));
     if (!descBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to allocate Metal post-look mask descriptor");
     std::memcpy(descBuf.contents, lmPack.words.data(), lmPack.words.size() * sizeof(uint32_t));
@@ -537,7 +525,9 @@ bool encodeResidentLocalMasks(PhotoRenderState& state) {
     }
     if (lmPack.savedWeightLayerCount > 0u) {
         const size_t weightBytes = static_cast<size_t>(lmPack.savedWeightLayerCount) * state.processingCount * sizeof(float);
-        state.postLookMaskWeightBuf = makeBuffer(context.device, weightBytes);
+        state.postLookMaskWeightBuf = session
+            ? acquireMetalBuffer(context.device, session->localMaskWeightBuf, weightBytes, state.budget)
+            : makeBuffer(context.device, weightBytes);
         if (!state.postLookMaskWeightBuf) {
             return state.failWith(GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                 "Failed to allocate Metal local masks saved weight buffer");
@@ -653,7 +643,11 @@ void runLocalMasksBandedMetal(PhotoRenderState& state, ImageData& work) {
                     work1 = makePreLookBandBuffer(context.device, cap * sizeof(RGB));
                     aux = makePreLookBandBuffer(context.device, cap * sizeof(RGB));
                 } else if (!job.spatial && work0) { work0 = nil; work1 = nil; aux = nil; }
-                if (job.savedWeightOut && !weightBuf) weightBuf = makePreLookBandBuffer(context.device, cap * sizeof(float));
+                if ((job.savedWeightOut || job.savedWeightIn) && !weightBuf) weightBuf = makePreLookBandBuffer(context.device, cap * sizeof(float));
+                if (job.savedWeightIn && weightBuf) {
+                    auto* dstW = static_cast<float*>(weightBuf.contents);
+                    for (size_t i = 0; i < bandPixels; ++i) dstW[i] = static_cast<float>(job.savedWeightIn[i]) * (1.0f / 65535.0f);
+                }
                 std::memcpy(ping.contents, job.source, bandPixels * sizeof(RGB));
                 const auto& words = job.pack->words;
                 id<MTLBuffer> descBuf = makePreLookBandBuffer(context.device, words.size() * sizeof(uint32_t));
@@ -664,8 +658,8 @@ void runLocalMasksBandedMetal(PhotoRenderState& state, ImageData& work) {
                 id<MTLBuffer> current = ping, next = pong;
                 const char* error = encodeMetalLocalMaskLayers(encoder, context, *job.pack, job.layerBegin,
                     job.layerEnd, job.width, job.bandRows, descBuf, state.dummyFieldBuffer, lmBasicFieldBuf,
-                    current, next, work0, work1, aux, job.savedWeightOut ? weightBuf : nil, true,
-                    job.displayV5ExpWbPass, job.saveWeightOnly);
+                    current, next, work0, work1, aux, (job.savedWeightOut || job.savedWeightIn) ? weightBuf : nil, true,
+                    job.displayV5ExpWbPass, job.saveWeightOnly, job.savedWeightOut == nullptr);
                 [encoder endEncoding];
                 if (error) throw std::runtime_error(error);
                 commitPreLookBandCommand(state, command);

@@ -429,24 +429,52 @@ inline bool localMaskLayerReadsPixelColor(const LocalMaskLayer& layer) noexcept 
     return false;
 }
 
-inline bool localMaskLayerNeedsSavedWeightV5(ProcessingVersion version, const LocalMaskLayer& layer) noexcept {
-    return usesBasicV5Controls(version) && layer.maskActive() &&
-        (layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f ||
-         layer.adjustments.clarity != 0.0f || layer.adjustments.texture != 0.0f) &&
-        localMaskLayerReadsPixelColor(layer);
+inline bool localMaskStackHasDisplayV5ExpWb(
+    ProcessingVersion version,
+    const LocalMaskStackOptions& options,
+    bool displayInput
+) noexcept {
+    if (!displayInput || !usesBasicV5Controls(version) || !options.valid()) return false;
+    for (const auto& layer : options.layers) {
+        if (layer.active() && layer.adjustments.hasExposureOrWb()) return true;
+    }
+    return false;
 }
 
-inline uint32_t countSavedWeightLayersV5(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
+inline bool localMaskLayerNeedsSavedWeightV5(
+    ProcessingVersion version,
+    const LocalMaskLayer& layer,
+    bool stackHasDisplayV5ExpWb = false
+) noexcept {
+    if (!usesBasicV5Controls(version) || !layer.maskActive() || !localMaskLayerReadsPixelColor(layer)) {
+        return false;
+    }
+    const bool hasPostLook = layer.adjustments.dehaze != 0.0f || layer.adjustments.contrast != 0.0f ||
+                             layer.adjustments.clarity != 0.0f || layer.adjustments.texture != 0.0f;
+    if (hasPostLook) return true;
+    return stackHasDisplayV5ExpWb && layer.adjustments.activeIgnoringPostLookAndExpWbV5();
+}
+
+inline uint32_t countSavedWeightLayersV5(
+    ProcessingVersion version,
+    const LocalMaskStackOptions& options,
+    bool displayInput = false
+) noexcept {
     if (!usesBasicV5Controls(version) || !options.valid()) return 0u;
+    const bool stackHasExpWb = localMaskStackHasDisplayV5ExpWb(version, options, displayInput);
     uint32_t count = 0u;
     for (const auto& layer : options.layers) {
-        if (localMaskLayerNeedsSavedWeightV5(version, layer)) ++count;
+        if (localMaskLayerNeedsSavedWeightV5(version, layer, stackHasExpWb)) ++count;
     }
     return count;
 }
 
-inline bool localMasksPostLookV5ReadsColor(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {
-    return countSavedWeightLayersV5(version, options) > 0u;
+inline bool localMasksPostLookV5ReadsColor(
+    ProcessingVersion version,
+    const LocalMaskStackOptions& options,
+    bool displayInput = false
+) noexcept {
+    return countSavedWeightLayersV5(version, options, displayInput) > 0u;
 }
 
 inline bool localMasksHavePreLookWork(ProcessingVersion version, const LocalMaskStackOptions& options) noexcept {

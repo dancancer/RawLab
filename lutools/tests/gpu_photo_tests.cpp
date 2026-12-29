@@ -2864,6 +2864,111 @@ int main() {
                         const bool okRoi = renderCpuGpu(s2, roRoi10, roiC, roiG);
                         const int dRoi = okRoi ? maxBufDn(roiC, roiG) : 999;
                         checkPass(okRoi && dRoi <= 1, "10 GPU ROI 2-layer mask + HS CPU vs GPU maxDN=" + std::to_string(dRoi));
+
+                        // 10b-1: Pre-exposure saved weights for color-reading masks (resident & banded).
+                        auto check10bMask = [&](const char* label, const sony2fuji::LocalMaskStackOptions& lm) {
+                            sony2fuji::CanonicalEditState st10b{};
+                            st10b.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            st10b.localMasks = lm;
+                            sony2fuji::OwnedPixelBuffer bc, bg, bb;
+                            const bool okRG = renderCpuGpu(st10b, roOrd10, bc, bg);
+                            setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16384", 1);
+                            sony2fuji::Pipeline pb; pb.setGpuConfig(sony2fuji::GpuMode::Force);
+                            const bool okB = pb.applyEditState(st10b) == sony2fuji::RenderStatus::Ok &&
+                                             pb.renderWithOptions(roOrd10, nullptr, &bb) == sony2fuji::RenderStatus::Ok;
+                            unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+                            const int dRes = okRG ? maxBufDn(bc, bg) : 999;
+                            const int dBand = (okRG && okB) ? maxBufDn(bc, bb) : 999;
+                            checkPass(okRG && okB && dRes <= 1 && dBand <= 1,
+                                std::string("10b GPU ") + label + " res=" + std::to_string(dRes) + " band=" + std::to_string(dBand));
+                        };
+                        {
+                            sony2fuji::MaskComponent lum{};
+                            lum.id = "lum10b"; lum.enabled = true; lum.kind = sony2fuji::MaskComponentKind::LuminanceRange;
+                            lum.luminanceRange = {0.0f, 0.35f, 0.03f, 0.03f};
+                            sony2fuji::LocalMaskLayer la{}; la.id = "la"; la.enabled = true; la.amount = 100.0f;
+                            la.components = {lum}; la.adjustments.exposureEv = 1.5f; la.adjustments.saturation = -1.0f;
+                            sony2fuji::LocalMaskStackOptions stA; stA.layers = {la};
+                            check10bMask("luma+exp+sat", stA);
+
+                            sony2fuji::LocalMaskLayer lb{}; lb.id = "lb"; lb.enabled = true; lb.amount = 100.0f;
+                            sony2fuji::MaskComponent bc{}; bc.id = "bc10b"; bc.enabled = true; bc.kind = sony2fuji::MaskComponentKind::Brush;
+                            sony2fuji::BrushStroke bs{}; bs.radius = 0.25f; bs.feather = 20.0f; bs.autoMask = true; bs.points = {{0.5f, 0.5f}};
+                            bc.brush.strokes = {bs}; lb.components = {bc}; lb.adjustments.exposureEv = 2.0f; lb.adjustments.highlights = -0.8f;
+                            sony2fuji::LocalMaskStackOptions stB; stB.layers = {lb};
+                            check10bMask("autoMask+exp+hl", stB);
+
+                            sony2fuji::LocalMaskLayer lc0{}; lc0.id = "lc0"; lc0.enabled = true; lc0.amount = 100.0f;
+                            lc0.components = {lum}; lc0.adjustments.saturation = -1.0f;
+                            sony2fuji::LocalMaskLayer lc1{}; lc1.id = "lc1"; lc1.enabled = true; lc1.inverted = true; lc1.amount = 100.0f;
+                            lc1.adjustments.exposureEv = -1.5f;
+                            sony2fuji::LocalMaskStackOptions stC; stC.layers = {lc0, lc1};
+                            check10bMask("L0-luma-sat+L1-exp", stC);
+
+                            sony2fuji::LocalMaskLayer ld = la; ld.id = "ld";
+                            ld.adjustments.saturation = 0.0f; ld.adjustments.denoise = 0.8f; ld.adjustments.sharpening = 0.6f;
+                            sony2fuji::LocalMaskStackOptions stD; stD.layers = {ld};
+                            check10bMask("luma+exp+spatial", stD);
+                        }
+
+                        // 10b-5: Saturated yellow + EV=-1, temp=+30, tint=-25 + mask/whole clarity +0.4:
+                        // CPU == Metal (resident & banded) <= 1 DN, and full mask clarity == whole clarity.
+                        {
+                            const int yw = 96, yh = 96;
+                            std::vector<uint8_t> yRgb(size_t(yw) * yh * 3u);
+                            for (int y = 0; y < yh; ++y) {
+                                for (int x = 0; x < yw; ++x) {
+                                    const bool yel = (x >= 20 && x < yw - 20 && y >= 20 && y < yh - 20);
+                                    const size_t idx = (size_t(y) * yw + x) * 3u;
+                                    yRgb[idx + 0] = yel ? 250 : 60;
+                                    yRgb[idx + 1] = yel ? 235 : 55;
+                                    yRgb[idx + 2] = yel ? 5 : 50;
+                                }
+                            }
+                            auto roY = roOrd10;
+                            roY.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+                            roY.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+                            roY.inputPixels = yRgb.data();
+                            roY.inputWidth = static_cast<uint32_t>(yw);
+                            roY.inputHeight = static_cast<uint32_t>(yh);
+                            roY.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+                            roY.inputIsLinear = false;
+
+                            sony2fuji::CanonicalEditState stW{}, stM{};
+                            stW.processingVersion = stM.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            stW.whiteBalanceMode = stM.whiteBalanceMode = sony2fuji::RenderWhiteBalanceMode::Relative;
+                            stW.exposureEv = stM.exposureEv = -1.0f;
+                            stW.temperatureKelvin = stM.temperatureKelvin = sony2fuji::displayV5KelvinFromTempSlider(30.0);
+                            stW.tint = stM.tint = -25.0f;
+                            stW.atmosphere.clarity = 0.4f;
+                            sony2fuji::LocalMaskLayer lm5{};
+                            lm5.id = "cl5"; lm5.enabled = true; lm5.inverted = true; lm5.amount = 100.0f;
+                            lm5.adjustments.clarity = 0.4f;
+                            stM.localMasks.layers = {lm5};
+
+                            sony2fuji::OwnedPixelBuffer wc, wg, wb, mc, mg, mb;
+                            const bool okW = renderCpuGpu(stW, roY, wc, wg);
+                            const bool okM = renderCpuGpu(stM, roY, mc, mg);
+                            setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16384", 1);
+                            sony2fuji::Pipeline pb; pb.setGpuConfig(sony2fuji::GpuMode::Force);
+                            const bool okWB = pb.applyEditState(stW) == sony2fuji::RenderStatus::Ok &&
+                                              pb.renderWithOptions(roY, nullptr, &wb) == sony2fuji::RenderStatus::Ok;
+                            const bool okMB = pb.applyEditState(stM) == sony2fuji::RenderStatus::Ok &&
+                                              pb.renderWithOptions(roY, nullptr, &mb) == sony2fuji::RenderStatus::Ok;
+                            unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+                            const int dW = okW ? maxBufDn(wc, wg) : 999;
+                            const int dWB = (okW && okWB) ? maxBufDn(wc, wb) : 999;
+                            const int dM = okM ? maxBufDn(mc, mg) : 999;
+                            const int dMB = (okM && okMB) ? maxBufDn(mc, mb) : 999;
+                            const int dMWc = (okW && okM) ? maxBufDn(wc, mc) : 999;
+                            const int dMWg = (okW && okM) ? maxBufDn(wg, mg) : 999;
+                            checkPass(okW && okM && okWB && okMB &&
+                                      dW <= 1 && dWB <= 1 && dM <= 1 && dMB <= 1 && dMWc <= 1 && dMWg <= 1,
+                                "10b-5 GPU yellow clarity negative sRGB dW=" + std::to_string(dW) +
+                                " dWB=" + std::to_string(dWB) + " dM=" + std::to_string(dM) +
+                                " dMB=" + std::to_string(dMB) + " dMWc=" + std::to_string(dMWc) +
+                                " dMWg=" + std::to_string(dMWg));
+                        }
                     }
                 }
             }

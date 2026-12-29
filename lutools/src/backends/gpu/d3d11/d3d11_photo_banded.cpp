@@ -268,7 +268,7 @@ bool D3D11PhotoRenderer::Impl::runPartialResidentPreLook(
         runLocalMasksResident(cur, nextSlot, pw, ph, params, lmBasicCtxPtr, nullptr, nullptr,
             (savedWeightsOut && setup.postLookMaskReadsColor) ? &weightBuf : nullptr, nullptr);
         if (savedWeightsOut && weightBuf.data && weightBuf.bytes > 0u) {
-            const uint32_t layers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
+            const uint32_t layers = countSavedWeightLayersV5(params.processingVersion, params.localMasks, params.displayInput);
             savedWeightsOut->allocate(static_cast<int>(pw), static_cast<int>(ph), static_cast<int>(layers));
             const size_t total = static_cast<size_t>(layers) * pw * ph;
             withMappedReadRange(weightBuf, 0u, total * sizeof(float), [&](const void* ptr) {

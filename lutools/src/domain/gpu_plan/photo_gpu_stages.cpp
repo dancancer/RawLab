@@ -40,7 +40,7 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
                                                   : layer.adjustments.hasSpatialOps());
             }),
             GpuStage::LocalMaskSpatial);
-        addIf(countSavedWeightLayersV5(params.processingVersion, params.localMasks) > 0u,
+        addIf(countSavedWeightLayersV5(params.processingVersion, params.localMasks, params.displayInput) > 0u,
             GpuStage::LocalMaskWeights);
     }
     return stages;

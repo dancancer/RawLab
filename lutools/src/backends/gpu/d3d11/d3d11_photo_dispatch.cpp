@@ -612,7 +612,7 @@ void D3D11PhotoRenderer::Impl::spatialTextureV5Bands(
             LocalMaskGpuPackResult pack;
             if (packLocalMasksGpuDescriptor(params.localMasks, params.precomputedLocalMaskAnchors,
                     static_cast<int>(w), static_cast<int>(bandRows), bandRoi, pack,
-                    usesSceneGamutCompression(params.processingVersion), nullptr, true, nullptr, &texCtx)) {
+                    usesSceneGamutCompression(params.processingVersion), nullptr, true, nullptr, &texCtx, params.displayInput)) {
                 localMaskDescHash = 0u; localMaskDescNeedsSample = false;
                 allocateTyped(localMaskDesc, pack.words.size(), sizeof(uint32_t), true);
                 writeBytes(localMaskDesc, pack.words.data(), pack.words.size() * sizeof(uint32_t));

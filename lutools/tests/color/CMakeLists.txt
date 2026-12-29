@@ -156,6 +156,14 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME display_v5_10b
+        SOURCES tests/color/display_v5_10b_tests.cpp
+        INCLUDES src
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME processing_migration
         SOURCES tests/processing_migration_tests.cpp src/domain/recipe/processing_migration.cpp
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows

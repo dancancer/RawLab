@@ -391,6 +391,7 @@ struct MetalPhotoSession {
     id<MTLBuffer> localMaskWork0Buf = nil;
     id<MTLBuffer> localMaskWork1Buf = nil;
     id<MTLBuffer> localMaskAuxBuf = nil;
+    id<MTLBuffer> localMaskWeightBuf = nil;
     uint64_t localMaskDescHash = 0;
     bool localMaskDescNeedsSample = false;
     GpuBrushPrefixPool localMaskBrushPool{};
@@ -717,7 +718,7 @@ const char* encodeMetalLocalMaskLayers(
     __strong id<MTLBuffer>& current, __strong id<MTLBuffer>& next,
     id<MTLBuffer> work0, id<MTLBuffer> work1, id<MTLBuffer> aux,
     id<MTLBuffer> weightBuf = nil, bool bandedWeightSlot0 = false,
-    bool displayV5ExpWbOnly = false, bool saveWeightOnly = false);
+    bool displayV5ExpWbOnly = false, bool saveWeightOnly = false, bool skipSaveWeight = false);
 bool encodeResidentSpotHeal(PhotoRenderState& state);
 bool encodeResidentLocalMasks(PhotoRenderState& state);
 bool encodeMetalPostLookV5Masks(

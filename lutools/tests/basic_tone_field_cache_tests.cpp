@@ -1196,7 +1196,13 @@ void verifyBasicV5LocalMaskContrastContract(const std::string& rawPath) {
             LocalMaskStackOptions oneL, twoL;
             LocalMaskLayer l0, l1;
             l0.id = "l0"; l0.enabled = true; l0.inverted = true; l0.amount = 100.0f;
-            l0.adjustments.exposureEv = 2.6f; l0.adjustments.dehaze = 0.2f;
+            // Stage 6 non-exposure lift (since BasicV5 displayInput exposureEv runs in pre-Stage-6 DisplayV5ExpWb per 10b).
+            l0.adjustments.toneCurve.mode = ToneCurveMode::Custom;
+            l0.adjustments.toneCurve.count = 3;
+            l0.adjustments.toneCurve.points[0] = {0.0, 0.0};
+            l0.adjustments.toneCurve.points[1] = {0.3, 0.75};
+            l0.adjustments.toneCurve.points[2] = {1.0, 1.0};
+            l0.adjustments.dehaze = 0.2f;
             l1.id = "l1"; l1.enabled = true; l1.amount = 100.0f;
             MaskComponent lr; lr.id = "lr"; lr.kind = MaskComponentKind::LuminanceRange;
             lr.luminanceRange = {0.50f, 1.0f, 0.02f, 0.0f};
