@@ -4304,6 +4304,50 @@ void testBasicV5ContrastGlesParity() {
                     }
                 }
             }
+            // 05/0.5 GLES: same heap address with modified precomputedDehaze/precomputedClarity content must invalidate
+            // clarityKey / texKey; zero fingerprint must disable caching for that frame.
+            {
+                sony2fuji::ImageData altImg(static_cast<int>(tw), static_cast<int>(th));
+                for (uint32_t y = 0; y < th; ++y) {
+                    for (uint32_t x = 0; x < tw; ++x) {
+                        const float u = static_cast<float>(x) / static_cast<float>(tw - 1);
+                        const float v = static_cast<float>(y) / static_cast<float>(th - 1);
+                        altImg.pixels[size_t(y) * tw + x] = sony2fuji::RGB(0.8f - 0.5f * u, 0.7f - 0.4f * v, 0.15f + 0.6f * v);
+                    }
+                }
+                sony2fuji::GlesPhotoRenderer g;
+                auto preDehaze = std::make_shared<sony2fuji::DehazeAnalysis>(
+                    sony2fuji::buildDehazeAnalysis(tImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB));
+                auto preClarity = std::make_shared<sony2fuji::ClarityField>(
+                    sony2fuji::buildClarityField(tImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5));
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                rp.atmosphere.dehaze = 0.6f; rp.atmosphere.clarity = 0.5f; rp.atmosphere.texture = 0.6f;
+                rp.precomputedDehaze = preDehaze; rp.precomputedClarity = preClarity;
+                sony2fuji::ImageData o1, o2, oRef;
+                const void* const dAddr = preDehaze.get();
+                const void* const cAddr = preClarity.get();
+                checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o1) && g.textureV5FieldBuilds() == 1,
+                    "05/0.5 GLES precomputed initial build");
+                *preDehaze = sony2fuji::buildDehazeAnalysis(altImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                preDehaze->builds = 2;
+                *preClarity = sony2fuji::buildClarityField(altImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5);
+                preClarity->builds = 2;
+                checkPass(preDehaze.get() == dAddr && preClarity.get() == cAddr, "05/0.5 GLES same heap address");
+                checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o2) && g.textureV5FieldBuilds() == 2,
+                    "05/0.5 GLES same-address content change must rebuild texV5Field");
+                sony2fuji::GlesPhotoRenderer fresh;
+                checkPass(fresh.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, oRef) && maxPixelDiff(o2, oRef) < 1e-4,
+                    "05/0.5 GLES same-address rebuild matches fresh renderer");
+                preClarity->fingerprint = 0;
+                sony2fuji::ImageData o3, o4;
+                checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o3) &&
+                          g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o4) &&
+                          g.textureV5FieldBuilds() == 4,
+                    "05/0.5 GLES zero precomputedClarity fingerprint disables cache");
+            }
         }
     }
 }

@@ -279,7 +279,7 @@ extension EditorModel {
                         return hydrated
                     }, resolveDefaultState: {
                         var defaultSettings = try RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get(), defaults: defaultsStore)
-                        if path == activePath && !raster && !x3f && defaultSettings.processing == .v4 {
+                        if path == activePath && !raster && !x3f && defaultSettings.processing.supportsRawFrontEndV4 {
                             defaultSettings.captureSharpening = activeBaselineCaptureSharpening
                         }
                         return MacPhotoEditState(settings: defaultSettings, filmID: "")

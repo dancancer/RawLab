@@ -10,7 +10,7 @@ struct IOSCaptureSharpeningControls: View {
     private var workingSettings: RawSettings { coordinator.workingSettings }
     private var cs: CaptureSharpeningSettings { workingSettings.captureSharpening }
     private var report: CaptureSharpeningReport? { viewModel.captureSharpeningReport }
-    private var isV4: Bool { workingSettings.processing == .v4 }
+    private var isV4: Bool { workingSettings.processing.supportsRawFrontEndV4 }
     private var aiActive: Bool { workingSettings.activeAIDenoise }
     private var canEdit: Bool { coordinator.canEditCaptureSharpening }
     private var controlsEnabled: Bool { canEdit && cs.enabled }

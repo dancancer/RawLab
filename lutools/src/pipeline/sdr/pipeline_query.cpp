@@ -127,6 +127,10 @@ uint64_t Pipeline::textureV5FieldBuilds() const noexcept {
     return fieldCaches_->textureV5Field.builds;
 }
 
+size_t Pipeline::textureV5FieldCapacityBytes() const noexcept {
+    return fieldCaches_->textureV5Field.ab.capacity() * sizeof(float);
+}
+
 uint64_t Pipeline::basicToneFieldBuildCount() const noexcept {
     return fieldCaches_->basicToneFieldBuildCount;
 }

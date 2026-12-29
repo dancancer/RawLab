@@ -217,7 +217,7 @@ private struct IOSCollectionSyncView: View {
                     Form {
                         if case .success(let sourceSettings) = source {
                         let allowCaptureSharpening = !sourceSettings.isHDREditing && model.sourceKind == .raw &&
-                            !model.sourceIsX3f && model.rawSourceSupportsDetail && sourceSettings.processing == .v4
+                            !model.sourceIsX3f && model.rawSourceSupportsDetail && sourceSettings.processing.supportsRawFrontEndV4
                         let syncScope: AdjustmentTransferScope = {
                             let masks = !sourceSettings.isHDREditing && includeMasks
                             let heal = !sourceSettings.isHDREditing && includeHeal

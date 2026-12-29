@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import RawLabKit
+@testable import RawLabNativeTypes
 
 final class ProcessingV4Tests: XCTestCase {
     private static let preChangeMacV3 = #"{"filmID":"builtin:provia.cube","settings":{"aiDenoiseEnabled":false,"contrast":19.999999999999996,"exposure":0.5,"exposureMode":"匹配内嵌预览","highlights":0,"masterRecipeSettingsVersion":3,"processing":{"family":"rawlab","quality":"standard","version":3},"rawNoiseReduction":0,"saturation":0,"shadows":0,"sharpening":0,"strength":1,"supportsRawNoiseReduction":false,"temperature":6500,"tint":0,"toneCurve":0,"whiteBalanceMode":"拍摄时设置","x3fMode":"normal-v1"}}"#
@@ -39,12 +40,108 @@ final class ProcessingV4Tests: XCTestCase {
         XCTAssertTrue(fresh.rawDetail)
     }
 
-    func testProcessingIdentityDecodesV4AndRejectsV5() throws {
+    func testProcessingIdentityDecodesV5AndRejectsV6() throws {
         let v4 = try JSONDecoder().decode(ProcessingIdentity.self,
             from: Data(#"{"family":"rawlab","quality":"standard","version":4}"#.utf8))
         XCTAssertEqual(v4, .v4)
+        let v5 = try JSONDecoder().decode(ProcessingIdentity.self,
+            from: Data(#"{"family":"rawlab","quality":"standard","version":5}"#.utf8))
+        XCTAssertEqual(v5, .v5)
         XCTAssertThrowsError(try JSONDecoder().decode(ProcessingIdentity.self,
-            from: Data(#"{"family":"rawlab","quality":"standard","version":5}"#.utf8)))
+            from: Data(#"{"family":"rawlab","quality":"standard","version":6}"#.utf8)))
+    }
+
+    func testProcessingV5CoreHeaderConsistencyRoundTripFrontEndAndTransfer() throws {
+        // 1) Core header consistency + default stays v4.
+        XCTAssertEqual(ProcessingIdentity.maxSupportedVersion, Int(SONY2FUJI_PROCESSING_BASIC_V5.rawValue))
+        XCTAssertEqual(ProcessingIdentity.v5.core, SONY2FUJI_PROCESSING_BASIC_V5)
+        XCTAssertEqual(ProcessingIdentity.current, .v4)
+        XCTAssertTrue(ProcessingIdentity.v5.supportsRawFrontEndV4)
+        XCTAssertTrue(ProcessingIdentity.v4.supportsRawFrontEndV4)
+        XCTAssertFalse(ProcessingIdentity.v3.supportsRawFrontEndV4)
+        XCTAssertFalse(ProcessingIdentity.c5.supportsRawFrontEndV4)
+        XCTAssertFalse(ProcessingIdentity.legacy.supportsRawFrontEndV4)
+        XCTAssertTrue(SONY2FUJI_PROCESSING_BASIC_V5.supportsRawFrontEndV4)
+        XCTAssertTrue(SONY2FUJI_PROCESSING_FRONTEND_V4.supportsRawFrontEndV4)
+        XCTAssertFalse(SONY2FUJI_PROCESSING_BASIC_V3.supportsRawFrontEndV4)
+        XCTAssertEqual(BatchJournalVersionKey.processing.maxSupportedVersion, ProcessingIdentity.maxSupportedVersion)
+
+        // 2) v5 round-trip preserves captureSharpening and inputProfile; switching 4<->5 keeps them, 5->3 clears them.
+        var v5 = Adjustments()
+        v5.processing = .v5
+        v5.captureSharpening = CaptureSharpeningSettings(enabled: true, radiusMode: .manual, radius: 1.05, thresholdMode: .manual, threshold: 12, iterations: 4, antiRinging: false, cornerBoost: 0.2)
+        v5.inputProfile = CameraInputProfileSettings(source: .dngEmbedded, dngProfileIndex: 1, profileName: "Camera Standard")
+        for legacyV1 in [true, false] {
+            let encoded = try encode(v5, legacyV1: legacyV1)
+            let decoded = try decode(encoded)
+            XCTAssertEqual(decoded.settings.processing, .v5)
+            XCTAssertEqual(decoded.settings.captureSharpening, v5.captureSharpening)
+            XCTAssertEqual(decoded.settings.inputProfile, v5.inputProfile)
+        }
+        v5.processing = .v4
+        XCTAssertEqual(v5.captureSharpening.radiusMode, .manual)
+        XCTAssertNotNil(v5.inputProfile)
+        v5.processing = .v5
+        XCTAssertEqual(v5.captureSharpening.radiusMode, .manual)
+        XCTAssertNotNil(v5.inputProfile)
+        v5.processing = .v3
+        XCTAssertEqual(v5.captureSharpening, .v4LegacyDefault)
+        XCTAssertNil(v5.inputProfile)
+
+        // 3) UI/editing front-end capability rules hold for v5.
+        v5.processing = .v5
+        XCTAssertTrue(EditorAdjustmentRules.showsRawDetailToggle(isRawSource: true, isX3fSource: false, settings: v5))
+        XCTAssertTrue(EditorAdjustmentRules.showsCaptureSharpeningControls(isRawSource: true, isX3fSource: false, settings: v5))
+        XCTAssertTrue(EditorAdjustmentRules.showsCameraInputProfileControls(isRawSource: true, isX3fSource: false, settings: v5))
+
+        // 4) CanonicalEditRecipe + RFB1 preserve v5 for both SDR and HDR camera development.
+        let sessionJSON = CanonicalEditRecipe.processingSessionStateJSON(processingVersion: 5)
+        XCTAssertTrue(sessionJSON.contains("\"version\":5"), sessionJSON)
+        let hdr = HDRSettings()
+        let hdrSnap = try RFB1Snapshot.hdr(
+            hdr,
+            inputType: "raw",
+            camera: hdr.cameraDevelopmentSettings,
+            cameraProfileURL: nil,
+            cameraProcessingVersion: 5,
+            useCameraAI: false,
+            cameraRawDetail: false,
+            cameraCaptureSharpening: CaptureSharpeningSettings(enabled: false)
+        )
+        XCTAssertEqual(hdrSnap.hdrCamDevProcessingVersion, 5)
+        XCTAssertEqual(hdrSnap.hdrCamDevRawDetail, 0)
+
+        // 5) AdjustmentTransfer supports v5 source & target, keeps captureSharpening, and notifies on v4<->v5 mismatch.
+        var srcV5 = Adjustments()
+        srcV5.processing = .v5
+        srcV5.exposure = 0.4
+        srcV5.captureSharpening = CaptureSharpeningSettings(enabled: true, radiusMode: .auto)
+        var targetV4 = Adjustments()
+        targetV4.processing = .v4
+        var notices: [AdjustmentTransferNotice] = []
+        let srcCtx = AdjustmentTransferContext(identifier: "src-v5.ARW", isRaw: true, defaultExposureMode: .previewDisplay)
+        let dstCtx = AdjustmentTransferContext(identifier: "dst-v4.ARW", isRaw: true, defaultExposureMode: .previewDisplay,
+                                               transferNotices: { notices.append($0) })
+        let payload = try AdjustmentTransfer.capture(
+            scope: .all(includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: srcV5, filmID: ""),
+            context: srcCtx
+        )
+        XCTAssertEqual(payload.source.processingVersion, 5)
+        XCTAssertEqual(payload.captureSharpening, srcV5.captureSharpening)
+        let pastedToV4 = try AdjustmentTransfer.prepare(payload: payload, target: PhotoEditState(settings: targetV4, filmID: ""), context: dstCtx)
+        XCTAssertEqual(pastedToV4.settings.processing, .v4)
+        XCTAssertEqual(pastedToV4.settings.captureSharpening, srcV5.captureSharpening)
+        XCTAssertTrue(notices.contains(.retainedTargetProcessingVersion))
+        var targetV5 = Adjustments()
+        targetV5.processing = .v5
+        let pastedToV5 = try AdjustmentTransfer.prepare(payload: payload, target: PhotoEditState(settings: targetV5, filmID: ""), context: srcCtx)
+        XCTAssertEqual(pastedToV5.settings.processing, .v5)
+        XCTAssertEqual(pastedToV5.settings.captureSharpening, srcV5.captureSharpening)
+        XCTAssertThrowsError(try AdjustmentTransferPayload(
+            source: .init(identifier: "bad.ARW", isRaw: true, processingVersion: 6, recipe: nil),
+            values: ["light.exposure": .number(0.2)]
+        ))
     }
 
     func testRawDetailFalseRoundTripsAndAbsentKeyDecodesOn() throws {

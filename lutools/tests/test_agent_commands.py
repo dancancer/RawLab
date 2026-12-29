@@ -456,7 +456,7 @@ class AgentCommands(unittest.TestCase):
                     saved = self.envelope(self.run_cli("--save-preset", "--request", request, "--json"), "save_preset")
                     self.assertEqual(saved["result"]["action"], "created")
 
-    def test_print_transfer_carries_processing_version_4_and_refuses_5(self):
+    def test_print_transfer_carries_processing_version_4_and_5_and_refuses_6(self):
         self.document = {
             "schema_version": 23,
             "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
@@ -471,12 +471,13 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(transfer["source"]["processing_version"], 4)
         self.assertNotIn("raw_detail", json.dumps(transfer))
         self.document["processing"]["version"] = 5
+        self.write_recipe()
+        transfer_v5 = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                    "print_transfer")["result"]
+        self.assertEqual(transfer_v5["source"]["processing_version"], 5)
+        self.assertNotIn("raw_detail", json.dumps(transfer_v5))
         del self.document["raw_detail"]
         self.document["schema_version"] = 5
-        self.write_recipe()
-        refused_v5 = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
-                                   "print_transfer", "unsupported")
-        self.assertIn("processing", refused_v5["error"]["message"])
         self.document["processing"]["version"] = 6
         self.write_recipe()
         refused_v6 = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
@@ -2482,6 +2483,16 @@ class AgentCommands(unittest.TestCase):
         res_off = self.envelope(self.run_cli("--recipe", recipe_off, "--json", env=env), "export")["result"]
         self.assertNotIn("ai_denoise", res_off)
         self.assertEqual(res_off["capture_sharpening"], {"active": False})
+
+        v5_out = self.root / "baseline-v5.png"
+        v5_doc = json.loads(recipe_a.read_text(encoding="utf-8"))
+        v5_doc["processing"]["version"] = 5
+        v5_doc["output"]["path"] = str(v5_out)
+        recipe_v5 = self.root / "baseline-v5.json"
+        recipe_v5.write_text(json.dumps(v5_doc), encoding="utf-8")
+        res_v5 = self.envelope(self.run_cli("--recipe", recipe_v5, "--json", env=env), "export")["result"]
+        self.assertNotIn("ai_denoise", res_v5)
+        self.assertEqual(res_v5["capture_sharpening"], {"active": True})
 
         res_analyze = self.envelope(
             self.run_cli("--recipe", recipe_a, "--analyze", "--json", env=env), "analyze"

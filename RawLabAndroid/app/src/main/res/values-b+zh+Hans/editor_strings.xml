@@ -694,6 +694,7 @@
     <string name="processing_version_v2">"处理 v2"</string>
     <string name="processing_version_v3">"处理 v3"</string>
     <string name="processing_version_v4">"处理 v4"</string>
+    <string name="processing_version_v5">"处理 v5"</string>
     <string name="raw_detail_optimization">"RAW 细节优化"</string>
     <string name="raw_detail_optimization_description">"恢复镜头和传感器损失的细节，让焦内更清晰。"</string>
     <string name="reference_choose_external_image">"选择外部参考图像"</string>

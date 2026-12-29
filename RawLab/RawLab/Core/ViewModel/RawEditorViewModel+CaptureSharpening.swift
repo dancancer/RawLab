@@ -34,7 +34,7 @@ extension RawEditorViewModel {
         settings: RawSettings,
         defaults: CaptureSharpeningDefaults
     ) -> CaptureSharpeningSettings {
-        guard isRaw, !isX3f, settings.processing == .v4 else {
+        guard isRaw, !isX3f, settings.processing.supportsRawFrontEndV4 else {
             return .v4LegacyDefault
         }
         if hasSavedEdit,
@@ -52,7 +52,7 @@ extension RawEditorViewModel {
         openedDefault: CaptureSharpeningSettings,
         settings: RawSettings
     ) -> CaptureSharpeningSettings {
-        guard isRaw, !isX3f, settings.processing == .v4 else {
+        guard isRaw, !isX3f, settings.processing.supportsRawFrontEndV4 else {
             return .v4LegacyDefault
         }
         if let savedState,
@@ -64,7 +64,7 @@ extension RawEditorViewModel {
     }
 
     func baselineCaptureSharpening(for processing: ProcessingIdentity) -> CaptureSharpeningSettings {
-        guard sourceKind == .raw, !sourceIsX3f, processing == .v4 else {
+        guard sourceKind == .raw, !sourceIsX3f, processing.supportsRawFrontEndV4 else {
             return .v4LegacyDefault
         }
         return openBaselineCaptureSharpening
@@ -97,7 +97,7 @@ extension RawEditorViewModel {
               sourceKind == .raw,
               !sourceIsX3f,
               rawSourceSupportsDetail,
-              settings.processing == .v4,
+              settings.processing.supportsRawFrontEndV4,
               !settings.activeAIDenoise,
               (!settings.isHDREditing || isCameraRawHDR),
               let sourceFile else {

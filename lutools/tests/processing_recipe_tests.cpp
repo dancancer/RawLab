@@ -1,6 +1,7 @@
 #include "domain/recipe/adjustment_transfer.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
+#include "sony2fuji/processing_version.h"
 #include "nlohmann/json.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -43,15 +44,19 @@ int main() {
             require(offPayload.at("source").at("processing_version") == 4 && offPayload.dump().find("raw_detail") ==
                         std::string::npos,
                     "transfer payloads never carry raw_detail");
-            bool refused = false;
             auto v5 = recipe;
-            v5.processingVersion = static_cast<decltype(v5.processingVersion)>(5);
+            v5.processingVersion = SONY2FUJI_PROCESSING_BASIC_V5;
+            require(recipeToTransferPayload(v5).at("source").at("processing_version") == 5,
+                    "a v5 recipe transfers as v5");
+            bool refused = false;
+            auto v6 = recipe;
+            v6.processingVersion = static_cast<decltype(v6.processingVersion)>(6);
             try {
-                recipeToTransferPayload(v5);
+                recipeToTransferPayload(v6);
             } catch (const transfer::TransferError& error) {
                 refused = error.reason == transfer::TransferErrorReason::UnsupportedVersion;
             }
-            require(refused, "transfer payload refuses v5 as an unsupported version instead of downgrading it");
+            require(refused, "transfer payload refuses v6 as an unsupported version instead of downgrading it");
             auto v3 = recipe;
             v3.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
             require(recipeToTransferPayload(v3).at("source").at("processing_version") == 3,
@@ -70,13 +75,18 @@ int main() {
             require(transfer::TransferPayload::parseAndValidate(parsedPayload).source.processingVersion == 4,
                     "a v4 transfer payload validates");
             parsedPayload["source"]["processing_version"] = 5;
+            require(transfer::TransferPayload::parseAndValidate(parsedPayload).source.processingVersion == 5,
+                    "a v5 transfer payload validates");
+            parsedPayload["source"]["processing_version"] = 6;
             bool rejected = false;
             try {
                 (void)transfer::TransferPayload::parseAndValidate(parsedPayload);
             } catch (const transfer::TransferError&) {
                 rejected = true;
             }
-            require(rejected, "a v5 transfer payload is rejected");
+            require(rejected, "a v6 transfer payload is rejected");
+            static_assert(kMaxProcessingVersion == static_cast<int>(SONY2FUJI_PROCESSING_BASIC_V5),
+                          "kMaxProcessingVersion must match C ABI max processing version");
         }
         document["processing"]["version"] = 5;
         require(parseEditRecipe(document.dump(), recipe, error) &&

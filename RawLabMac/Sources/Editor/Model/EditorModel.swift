@@ -285,7 +285,7 @@ final class EditorModel {
 
         var effectiveNeutralSettings: Adjustments {
             var neutral = settings.neutralSettings
-            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing.supportsRawFrontEndV4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
             return neutral
@@ -293,7 +293,7 @@ final class EditorModel {
 
         var effectiveNeutralGeometrySettings: Adjustments {
             var neutral = settings.neutralGeometrySettings
-            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing.supportsRawFrontEndV4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
             return neutral

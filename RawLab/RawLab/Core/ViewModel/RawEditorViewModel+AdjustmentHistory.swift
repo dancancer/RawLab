@@ -38,7 +38,7 @@ extension RawEditorViewModel {
                     x3fDefaultMode: { try processor.x3fDefaultMode(for: $0) }
                 )
             }
-            if sourceKind == .raw && !sourceIsX3f && defaults.processing == .v4 {
+            if sourceKind == .raw && !sourceIsX3f && defaults.processing.supportsRawFrontEndV4 {
                 defaults.captureSharpening = defaultCaptureSharpening
             }
             return defaults

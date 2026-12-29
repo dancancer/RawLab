@@ -228,7 +228,7 @@ extension EditorCoordinator {
     }
 
     func switchProcessingToV4ForCaptureSharpening() {
-        guard showsProcessingVersionPicker, !editorBusy, settings.processing != .v4 else { return }
+        guard showsProcessingVersionPicker, !editorBusy, !settings.processing.supportsRawFrontEndV4 else { return }
         let reopenCaptureSharpening = isEditorDraftActive && currentEditorTool == .captureSharpening
         if reopenCaptureSharpening {
             guard !isEditorDraftChanged else { return }

@@ -16,6 +16,8 @@ enum class ProcessingVersion {
     BasicV5 = 5
 };
 
+inline constexpr int kMaxProcessingVersion = static_cast<int>(ProcessingVersion::BasicV5);
+
 inline bool validProcessingVersion(ProcessingVersion version) {
     return version == ProcessingVersion::Legacy || version == ProcessingVersion::C5V2 ||
         version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4 ||
@@ -24,7 +26,7 @@ inline bool validProcessingVersion(ProcessingVersion version) {
 
 inline bool validProcessingVersion(int64_t version) {
     return version >= static_cast<int64_t>(ProcessingVersion::Legacy) &&
-        version <= static_cast<int64_t>(ProcessingVersion::BasicV5);
+        version <= static_cast<int64_t>(kMaxProcessingVersion);
 }
 
 inline bool usesC5Denoise(ProcessingVersion version) {

@@ -243,7 +243,7 @@ struct EditMemoryTests {
               "scoped legacy reset survives save and reopen")
         check(try reopened.state(for: first)?.settings.processing == .current, "processing identity survives restart")
         check(ProcessingIdentity.current.version == 4, "new edits use processing v4")
-        for version in [1, 2, 3, 4] {
+        for version in [1, 2, 3, 4, 5] {
             var versioned = defaultObject
             versioned["processing"] = ["family": "rawlab", "version": version, "quality": "standard"]
             var settings = try JSONDecoder().decode(RawSettings.self,
@@ -253,7 +253,7 @@ struct EditMemoryTests {
             check(settings.processing.version == version, "reset preserves every supported processing version")
         }
         for identity: Any in [NSNull(), ["family": "other", "version": 2, "quality": "standard"],
-                             ["family": "rawlab", "version": 5, "quality": "standard"],
+                             ["family": "rawlab", "version": 6, "quality": "standard"],
                              ["family": "rawlab", "version": 2, "quality": "fast"],
                              ["family": "rawlab", "version": 2, "quality": "standard", "future": true]] {
             var invalid = defaultObject

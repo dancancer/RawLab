@@ -2361,6 +2361,64 @@ int main() {
                 runF2Suite("Ordinary", roOrd);
                 runF2Suite("RAW", roRaw);
             }
+            // 05/0.5 Metal: same heap address with modified precomputedDehaze/precomputedClarity content must invalidate
+            // clarityKey / texKey; zero fingerprint must disable caching for that frame.
+            {
+                const int w = 128, h = 96;
+                sony2fuji::ImageData src(w, h);
+                sony2fuji::ImageData alt(w, h);
+                for (int y = 0; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        const float u = static_cast<float>(x) / static_cast<float>(w - 1);
+                        const float v = static_cast<float>(y) / static_cast<float>(h - 1);
+                        src.pixels[size_t(y) * w + x] = sony2fuji::RGB(0.25f + 0.5f * u, 0.2f + 0.4f * v, 0.35f + 0.3f * u * v);
+                        alt.pixels[size_t(y) * w + x] = sony2fuji::RGB(0.75f - 0.5f * u, 0.65f - 0.4f * v, 0.15f + 0.6f * v);
+                    }
+                }
+                sony2fuji::MetalPhotoRenderer r;
+                auto preDehaze = std::make_shared<sony2fuji::DehazeAnalysis>(
+                    sony2fuji::buildDehazeAnalysis(src, w, h, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB));
+                auto preClarity = std::make_shared<sony2fuji::ClarityField>(
+                    sony2fuji::buildClarityField(src, w, h, sony2fuji::ProcessingVersion::BasicV5));
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                rp.atmosphere.dehaze = 0.6f;
+                rp.atmosphere.clarity = 0.5f;
+                rp.atmosphere.texture = 0.6f;
+                rp.precomputedDehaze = preDehaze;
+                rp.precomputedClarity = preClarity;
+                sony2fuji::ImageData o1, o2, oRef;
+                const void* const dehazeAddr = preDehaze.get();
+                const void* const clarityAddr = preClarity.get();
+                checkPass(r.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, o1).succeeded() && r.textureV5FieldBuilds() == 1,
+                    "05/0.5 Metal precomputed initial build");
+                // In-place overwrite at the exact same heap addresses with updated content, fingerprint, and builds.
+                *preDehaze = sony2fuji::buildDehazeAnalysis(alt, w, h, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                preDehaze->builds = 2;
+                *preClarity = sony2fuji::buildClarityField(alt, w, h, sony2fuji::ProcessingVersion::BasicV5);
+                preClarity->builds = 2;
+                checkPass(preDehaze.get() == dehazeAddr && preClarity.get() == clarityAddr, "05/0.5 Metal same heap address");
+                checkPass(r.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, o2).succeeded() && r.textureV5FieldBuilds() == 2,
+                    "05/0.5 Metal same-address content change must rebuild texV5Field");
+                sony2fuji::MetalPhotoRenderer fresh;
+                checkPass(fresh.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, oRef).succeeded(), "05/0.5 Metal fresh ref");
+                float maxErr = 0.0f;
+                for (size_t i = 0; i < o2.pixels.size(); ++i) {
+                    maxErr = std::max(maxErr, std::abs(o2.pixels[i].r - oRef.pixels[i].r));
+                    maxErr = std::max(maxErr, std::abs(o2.pixels[i].g - oRef.pixels[i].g));
+                    maxErr = std::max(maxErr, std::abs(o2.pixels[i].b - oRef.pixels[i].b));
+                }
+                checkPass(maxErr < 1e-4f, "05/0.5 Metal same-address rebuild matches fresh renderer (err=" + std::to_string(maxErr) + ")");
+                // Zero fingerprint disables cache for that frame (two identical frames both rebuild).
+                preClarity->fingerprint = 0;
+                sony2fuji::ImageData o3, o4;
+                checkPass(r.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, o3).succeeded() &&
+                          r.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, o4).succeeded() &&
+                          r.textureV5FieldBuilds() == 4,
+                    "05/0.5 Metal zero precomputedClarity fingerprint must disable cache (builds=" + std::to_string(r.textureV5FieldBuilds()) + ")");
+            }
         }
     }
 

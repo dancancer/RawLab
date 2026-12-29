@@ -17,7 +17,7 @@ public enum AdjustmentTransfer {
             return try capture(scope: scope, snapshot: committed, context: context)
         }
         var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
-        if context.isRaw && !context.sourceIsX3f && defaults.processing == .v4 {
+        if context.isRaw && !context.sourceIsX3f && defaults.processing.supportsRawFrontEndV4 {
             defaults.captureSharpening = context.defaultCaptureSharpening
         }
         if context.sourceIsHDR { defaults.hdr = HDRSettings() }
@@ -81,7 +81,7 @@ public enum AdjustmentTransfer {
             capturedHeal = nil
         }
         let capturedCaptureSharpening: CaptureSharpeningSettings?
-        if scope.includeCaptureSharpening && context.isRaw && !context.sourceIsX3f && s.processing == .v4 {
+        if scope.includeCaptureSharpening && context.isRaw && !context.sourceIsX3f && s.processing.supportsRawFrontEndV4 {
             capturedCaptureSharpening = (scope.kind == .modified && s.captureSharpening == context.defaultCaptureSharpening) ? nil : s.captureSharpening
         } else {
             capturedCaptureSharpening = nil
@@ -211,7 +211,7 @@ public enum AdjustmentTransfer {
         if let sc = refinements[.selectiveColor]?.selectiveColorSettings { resultSettings.selectiveColorSettings = sc }
         if let masks = payload.localMasks { resultSettings.localMaskSettings = masks }
         if let heal = payload.spotHeal { resultSettings.spotHealSettings = heal }
-        if let cs = payload.captureSharpening, context.isRaw && !context.sourceIsX3f && resultSettings.processing == .v4 { resultSettings.captureSharpening = cs }
+        if let cs = payload.captureSharpening, context.isRaw && !context.sourceIsX3f && resultSettings.processing.supportsRawFrontEndV4 { resultSettings.captureSharpening = cs }
         try validate(resultSettings)
         let actual = effectiveNumbers(resultSettings, context: context)
         for field in before.keys where field != .strength {
@@ -239,7 +239,7 @@ public enum AdjustmentTransfer {
             throw AdjustmentTransferError.incompatible("HDR mode does not support SDR local masks or spot heal")
         }
         guard supportsHDRTransfer(context) else { throw AdjustmentTransferError.incompatible("hdr.source") }
-        let canApplyCaptureSharpening = context.isRaw && context.sourceIsBayerHDR && !context.sourceIsX3f && target.settings.processing == .v4
+        let canApplyCaptureSharpening = context.isRaw && context.sourceIsBayerHDR && !context.sourceIsX3f && target.settings.processing.supportsRawFrontEndV4
         if payload.captureSharpening != nil && !canApplyCaptureSharpening && payload.values.isEmpty {
             throw AdjustmentTransferError.incompatible("capture_sharpening")
         }

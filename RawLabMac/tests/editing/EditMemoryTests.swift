@@ -126,7 +126,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
         restored.resetAll()
         try check(try identity(restored) == legacy, "reset keeps the restored processing identity")
         try check(try identity(restored.neutralGeometrySettings) == legacy, "neutral geometry keeps processing identity")
-        for version in [1, 2, 3, 4] {
+        for version in [1, 2, 3, 4, 5] {
             let bytes = try JSONSerialization.data(withJSONObject: ["processing":
                 ["family": "rawlab", "version": version, "quality": "standard"]])
             var saved = try JSONDecoder().decode(Adjustments.self, from: bytes)
@@ -138,7 +138,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
         for invalid: Any in [
             NSNull(),
             ["family": "other", "version": 1, "quality": "standard"],
-            ["family": "rawlab", "version": 5, "quality": "standard"],
+            ["family": "rawlab", "version": 6, "quality": "standard"],
             ["family": "rawlab", "version": 0, "quality": "standard"],
             ["family": "rawlab", "version": true, "quality": "standard"],
             ["family": "rawlab", "version": 1, "quality": "fast"],

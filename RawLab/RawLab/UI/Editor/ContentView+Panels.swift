@@ -814,6 +814,7 @@ extension ContentView {
                             Text(L10n.text("处理 v2")).tag(ProcessingIdentity.c5)
                             Text(L10n.text("处理 v3")).tag(ProcessingIdentity.v3)
                             Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
+                            Text(L10n.text("处理 v5")).tag(ProcessingIdentity.v5)
                         }
                         .id(localizationLocale.identifier)
                         .disabled(!coordinator.canChangeProcessingVersion)
@@ -821,7 +822,7 @@ extension ContentView {
                     }
                     if coordinator.showsCaptureSharpeningToolEntry {
                         let cs = settings.captureSharpening
-                        let csSummary = settings.processing != .v4 ? L10n.text("需处理 v4") : (settings.activeAIDenoise ? L10n.text("AI 降噪开启时不生效。") : (!cs.enabled ? L10n.text("停用") : (cs.radiusMode == .auto ? L10n.text("自动") : String(format: "%.2f px", locale: L10n.locale, cs.radius))))
+                        let csSummary = !settings.processing.supportsRawFrontEndV4 ? L10n.text("需处理 v4") : (settings.activeAIDenoise ? L10n.text("AI 降噪开启时不生效。") : (!cs.enabled ? L10n.text("停用") : (cs.radiusMode == .auto ? L10n.text("自动") : String(format: "%.2f px", locale: L10n.locale, cs.radius))))
                         HStack {
                             VStack(alignment: .leading, spacing: 2) { Text(L10n.text("捕获锐化")); Text(csSummary).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("processing.captureSharpening.status") }
                             Spacer()

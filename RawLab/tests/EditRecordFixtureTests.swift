@@ -274,7 +274,7 @@ struct Harness {
         var settings = RawSettings.default
         if let procObj = metadata["processing"] as? [String: Any] {
             let ver = procObj["version"] as? Int ?? 3
-            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
+            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : ver == 4 ? .v4 : .v5
         }
         if let rd = metadata["raw_detail"] as? Bool {
             settings.rawDetail = rd

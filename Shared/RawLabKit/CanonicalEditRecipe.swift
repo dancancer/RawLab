@@ -151,9 +151,9 @@ public enum CanonicalEditRecipe {
             !localMasks.isEmpty || !spotHeal.isEmpty
         }
 
-        public var effectiveCaptureSharpening: CaptureSharpeningSettings { (!isRaster && processing.version == 4) ? captureSharpening : .v4LegacyDefault }
-        public var sendsCaptureSharpeningV27: Bool { !isRaster && processing.version == 4 && !captureSharpening.isLegacyV4Default && !captureSharpening.isLegacyV4SimpleOff }
-        public var sendsRawDetailOff: Bool { !isRaster && processing.version == 4 && captureSharpening.isLegacyV4SimpleOff }
+        public var effectiveCaptureSharpening: CaptureSharpeningSettings { (!isRaster && processing.supportsRawFrontEndV4) ? captureSharpening : .v4LegacyDefault }
+        public var sendsCaptureSharpeningV27: Bool { !isRaster && processing.supportsRawFrontEndV4 && !captureSharpening.isLegacyV4Default && !captureSharpening.isLegacyV4SimpleOff }
+        public var sendsRawDetailOff: Bool { !isRaster && processing.supportsRawFrontEndV4 && captureSharpening.isLegacyV4SimpleOff }
 
         public var hasV24OutputOptions: Bool {
             outputFormat == .tiff || tiffCompression != .deflate || exportColorSpace != .sRGB
@@ -173,7 +173,7 @@ public enum CanonicalEditRecipe {
 
         /// 只有 v4 RAW 且配置有效（dcp_file 需提供路径）时才发送 edits.input_profile（schema 25）。
         public var sendsInputProfile: Bool {
-            guard !isRaster, processing.version == 4, let ip = inputProfile, ip.isValid else {
+            guard !isRaster, processing.supportsRawFrontEndV4, let ip = inputProfile, ip.isValid else {
                 return false
             }
             if ip.source == .dcpFile {
@@ -188,7 +188,7 @@ public enum CanonicalEditRecipe {
     }
 
     public static func processingSessionStateJSON(processingVersion: Int, aiDenoiseMode: AIDenoiseMode? = nil) -> String {
-        let clampedVersion = min(4, max(1, processingVersion))
+        let clampedVersion = min(ProcessingIdentity.maxSupportedVersion, max(1, processingVersion))
         let payload = SessionProcessingPayload(
             processing: .init(family: "rawlab", version: clampedVersion, quality: "standard"),
             aiDenoiseMode: aiDenoiseMode?.rawValue
@@ -1261,7 +1261,7 @@ public enum CanonicalEditRecipe {
         useAI: Bool,
         rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil
     ) -> [String: Any] {
-        let clampedVersion = min(4, max(1, processingVersion))
+        let clampedVersion = min(ProcessingIdentity.maxSupportedVersion, max(1, processingVersion))
         var object: [String: Any] = [
             "version": 1,
             "wb_mode": camera.whiteBalance == .asShot ? "as_shot" : "temperature",

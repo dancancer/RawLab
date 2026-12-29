@@ -80,7 +80,7 @@ struct MacPhotoPreviewPlan {
             ))
         }
         if !state.settings.isHDREditing,
-           state.settings.processing.version == 4,
+           state.settings.processing.supportsRawFrontEndV4,
            let inputProfile = state.settings.inputProfile,
            inputProfile.source == .dcpFile,
            let profileURL = CameraInputProfileLibrary.resolveURLIfValid(for: inputProfile) {
@@ -899,7 +899,7 @@ private struct MacAcceptedPhotoPreview {
             }
         }
         if let state = record.state, !state.settings.isHDREditing,
-           state.settings.processing.version == 4,
+           state.settings.processing.supportsRawFrontEndV4,
            state.settings.inputProfile?.source == .dcpFile {
             candidates.append(CameraInputProfileLibrary.directory)
         }

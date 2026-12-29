@@ -7552,6 +7552,12 @@
       "source": "处理 v4",
       "types": []
     },
+    "processing_version_v5": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理 v5",
+      "types": []
+    },
     "project_author": {
       "file": "strings.xml",
       "formats": [],

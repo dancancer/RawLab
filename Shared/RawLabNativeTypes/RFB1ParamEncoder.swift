@@ -927,7 +927,7 @@ public struct RFB1Snapshot: Equatable {
             hdrCamDevCameraProfilePath: cameraProfileURL?.path,
             hdrCamDevCameraProfileSha256: camera?.cameraProfile?.sha256,
             hdrCamDevUseAi: useCameraAI,
-            hdrCamDevProcessingVersion: camera != nil ? UInt32(min(4, max(1, cameraProcessingVersion ?? 3))) : nil,
+            hdrCamDevProcessingVersion: camera != nil ? UInt32(min(ProcessingIdentity.maxSupportedVersion, max(1, cameraProcessingVersion ?? 3))) : nil,
             hdrCamDevRawDetail: RFB1CaptureSharpening.resolveHdrCamDevRawDetail(cameraPresent: camera != nil, processingVersion: cameraProcessingVersion, rawDetail: cameraRawDetail, captureSharpening: cameraCaptureSharpening), hdrCamDevCaptureSharpening: RFB1CaptureSharpening.resolveHdrCamDev(cameraPresent: camera != nil, processingVersion: cameraProcessingVersion, rawDetail: cameraRawDetail, captureSharpening: cameraCaptureSharpening)
         )
     }

@@ -177,7 +177,7 @@ RenderStatus Pipeline::sampleToneCurveV2(
 void Pipeline::releaseWorkspaces() noexcept {
     if (fieldCaches_) {
         fieldCaches_->basicToneFieldCache = {};
-        fieldCaches_->textureV5Field.ab.clear();
+        std::vector<float>{}.swap(fieldCaches_->textureV5Field.ab);
         fieldCaches_->textureV5Field.sourceKey = 0;
         fieldCaches_->textureV5Field.gridW = 0;
         fieldCaches_->textureV5Field.gridH = 0;
@@ -205,7 +205,7 @@ void Pipeline::releaseWorkspaces() noexcept {
 void Pipeline::releaseCaches() noexcept {
     if (fieldCaches_) {
         fieldCaches_->basicToneFieldCache = {};
-        fieldCaches_->textureV5Field.ab.clear();
+        std::vector<float>{}.swap(fieldCaches_->textureV5Field.ab);
         fieldCaches_->textureV5Field.sourceKey = 0;
         fieldCaches_->textureV5Field.gridW = 0;
         fieldCaches_->textureV5Field.gridH = 0;
@@ -420,7 +420,7 @@ uint64_t Pipeline::computeGuideAppearanceKey(
 void Pipeline::syncSourceIdentityKey(uint64_t key) {
     if (fieldCaches_ && fieldCaches_->lastSourceIdentityKey != key) {
         fieldCaches_->basicToneFieldCache = {};
-        fieldCaches_->textureV5Field.ab.clear();
+        std::vector<float>{}.swap(fieldCaches_->textureV5Field.ab);
         fieldCaches_->textureV5Field.sourceKey = 0;
         fieldCaches_->textureV5Field.gridW = 0;
         fieldCaches_->textureV5Field.gridH = 0;

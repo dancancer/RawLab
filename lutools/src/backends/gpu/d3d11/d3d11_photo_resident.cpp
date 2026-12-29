@@ -95,7 +95,8 @@ uint64_t computeDehazeFingerprint(
 
 uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& params, bool needClarityOrTexV5) {
     if (!needClarityOrTexV5 || dehazeKey == 0) return 0;
-    uint64_t key = fnvHashVal(fnvHashVal(dehazeKey, params.atmosphere.dehaze), reinterpret_cast<uintptr_t>(params.precomputedDehaze.get()));
+    uint64_t key = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
+    if (!mixPrecomputedDehazeKey(key, params.precomputedDehaze.get())) return 0;
     key = fnvHashVal(key, hashLocalMaskStackBeforeTextureV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, params.highlights);
     key = fnvHashVal(key, params.shadows);
@@ -562,8 +563,8 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
     }
     if (setup.textureActive) {
         if (usesBasicV5Controls(params.processingVersion)) {
-            const uint64_t texKey = clarityKey != 0
-                ? fnvHashVal(fnvHashVal(clarityKey, params.atmosphere.clarity), reinterpret_cast<uintptr_t>(params.precomputedClarity.get())) : 0;
+            uint64_t texKey = clarityKey != 0 ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0;
+            if (texKey != 0 && !mixPrecomputedClarityKey(texKey, params.precomputedClarity.get())) texKey = 0;
             runTextureV5Resident(cur, nextSlot, pw, ph, params, setup, texKey,
                 preLookWeightBuf.srv ? &preLookWeightBuf : nullptr);
         } else {

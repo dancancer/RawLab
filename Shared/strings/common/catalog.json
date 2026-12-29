@@ -3679,6 +3679,14 @@
     "ja": "処理 v4",
     "zh-Hans": "处理 v4"
   },
+  "处理 v5": {
+    "de": "Verarbeitung v5",
+    "en": "Processing v5",
+    "es": "Procesamiento v5",
+    "fr": "Traitement v5",
+    "ja": "処理 v5",
+    "zh-Hans": "处理 v5"
+  },
   "处理失败：{0}": {
     "de": "Verarbeitung fehlgeschlagen: {0}",
     "en": "Processing failed: {0}",

@@ -26,6 +26,23 @@ struct DehazeAnalysis {
     int width = 0, height = 0;
     RGB airlight;
     std::vector<float> slope, intercept, variance;
+
+    uint64_t cacheIdentityHash() const noexcept {
+        if (fingerprint == 0) return 0;
+        uint64_t h = 14695981039346656037ull;
+        auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 1099511628211ull; };
+        mix(fingerprint);
+        mix(builds);
+        mix(static_cast<uint64_t>(width));
+        mix(static_cast<uint64_t>(height));
+        mix(static_cast<uint64_t>(sourceWidth));
+        mix(static_cast<uint64_t>(sourceHeight));
+        mix(static_cast<uint64_t>(workingWidth));
+        mix(static_cast<uint64_t>(workingHeight));
+        mix(static_cast<uint64_t>(processingVersion));
+        mix(static_cast<uint64_t>(targetGamut));
+        return h == 0 ? 1ull : h;
+    }
 };
 
 struct ClarityField {
@@ -37,7 +54,39 @@ struct ClarityField {
     int width = 0, height = 0;
     std::vector<float> medium, residual;
     bool empty() const { return width <= 0 || height <= 0 || residual.empty(); }
+
+    uint64_t cacheIdentityHash() const noexcept {
+        if (fingerprint == 0) return 0;
+        uint64_t h = 14695981039346656037ull;
+        auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 1099511628211ull; };
+        mix(fingerprint);
+        mix(builds);
+        mix(static_cast<uint64_t>(width));
+        mix(static_cast<uint64_t>(height));
+        mix(static_cast<uint64_t>(sourceWidth));
+        mix(static_cast<uint64_t>(sourceHeight));
+        mix(static_cast<uint64_t>(workingWidth));
+        mix(static_cast<uint64_t>(workingHeight));
+        mix(static_cast<uint64_t>(version));
+        return h == 0 ? 1ull : h;
+    }
 };
+
+inline bool mixPrecomputedDehazeKey(uint64_t& h, const DehazeAnalysis* pre) noexcept {
+    if (!pre || pre->slope.empty()) { h = (h ^ 0ull) * 1099511628211ull; return true; }
+    const uint64_t id = pre->cacheIdentityHash();
+    if (id == 0) { h = 0; return false; }
+    h = ((h ^ 1ull) * 1099511628211ull ^ id) * 1099511628211ull;
+    return true;
+}
+
+inline bool mixPrecomputedClarityKey(uint64_t& h, const ClarityField* pre) noexcept {
+    if (!pre || pre->empty()) { h = (h ^ 0ull) * 1099511628211ull; return true; }
+    const uint64_t id = pre->cacheIdentityHash();
+    if (id == 0) { h = 0; return false; }
+    h = ((h ^ 1ull) * 1099511628211ull ^ id) * 1099511628211ull;
+    return true;
+}
 
 uint64_t fingerprintRgbPixels(const RGB* pixels, size_t pixelCount) noexcept;
 

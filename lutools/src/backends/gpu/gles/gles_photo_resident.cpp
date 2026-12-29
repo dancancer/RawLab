@@ -609,14 +609,13 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
         usedFilterProgram = true;
     }
     uint64_t clarityKey = 0u;
-    const bool needClarityKey = dehazeKey != 0u &&
-        (setup.clarityActive || (setup.textureActive && usesBasicV5Controls(params.processingVersion)));
-    if (needClarityKey) {
-        clarityKey = fnvHashVal(fnvHashVal(dehazeKey, params.atmosphere.dehaze), reinterpret_cast<uintptr_t>(params.precomputedDehaze.get()));
+    if (dehazeKey != 0u && (setup.clarityActive || (setup.textureActive && usesBasicV5Controls(params.processingVersion)))) {
+        clarityKey = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
+        if (!mixPrecomputedDehazeKey(clarityKey, params.precomputedDehaze.get())) clarityKey = 0u;
+    }
+    if (clarityKey != 0u) {
         clarityKey = fnvHashVal(clarityKey, hashLocalMaskStackBeforeTextureV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
-        clarityKey = fnvHashVal(clarityKey, params.chromaDenoise);
-        clarityKey = fnvHashVal(clarityKey, params.noiseReduction);
-        clarityKey = fnvHashVal(clarityKey, params.contrast);
+        clarityKey = fnvHashVal(fnvHashVal(fnvHashVal(clarityKey, params.chromaDenoise), params.noiseReduction), params.contrast);
         clarityKey = fnvHashVal(clarityKey, params.saturation);
         clarityKey = fnvHashVal(clarityKey, params.highlights);
         clarityKey = fnvHashVal(clarityKey, params.shadows);
@@ -659,8 +658,8 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
     }
     if (setup.textureActive) {
         if (usesBasicV5Controls(params.processingVersion)) {
-            const uint64_t texKey = clarityKey != 0u
-                ? fnvHashVal(fnvHashVal(clarityKey, params.atmosphere.clarity), reinterpret_cast<uintptr_t>(params.precomputedClarity.get())) : 0u;
+            uint64_t texKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
+            if (texKey != 0u && !mixPrecomputedClarityKey(texKey, params.precomputedClarity.get())) texKey = 0u;
             context.runTextureV5Resident(cur, curW, curH, params, setup.targetGamut, texKey,
                 setup.maskTextureV5Active, setup.preLookWeightBuf);
         } else {

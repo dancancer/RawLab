@@ -62,7 +62,7 @@ struct IOSPhotoPreviewPlan {
                 hdr: hdr,
                 profileURLProvider: { try HDRCameraProfileAssetStore.url(for: $0) }
             ))
-        } else if state.settings.processing.version == 4,
+        } else if state.settings.processing.supportsRawFrontEndV4,
                   let inputProfile = state.settings.inputProfile,
                   inputProfile.source == .dcpFile,
                   let profileURL = CameraInputProfileLibrary.resolveURLIfValid(for: inputProfile, in: inputProfileDirectory) {

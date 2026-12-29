@@ -1373,6 +1373,37 @@ void verifyTextureV5CacheAndEarlyResizeContract(const std::string& rawPath) {
             "04b F3 Version 4 CPU Preview downscale must keep early-resize behavior (cpuVsGpu=" +
             std::to_string(maxBufDn(bV4Cpu, bV4Gpu)) + ", prevVsFinal=" + std::to_string(maxBufDn(bV4Cpu, bV4Final)) + ")");
     }
+    // 05/0.5: releaseWorkspaces, releaseCaches, and source switch truly free textureV5Field.ab heap capacity while keeping builds.
+    {
+        constexpr uint32_t W = 256, H = 192;
+        std::vector<uint8_t> imgA(size_t(W) * H * 3u, 110u);
+        std::vector<uint8_t> imgB(size_t(W) * H * 3u, 160u);
+        Pipeline::RenderExecutionOptions roA{};
+        roA.inputType = RenderInputType::DisplayBuffer;
+        roA.inputPixels = imgA.data(); roA.inputWidth = W; roA.inputHeight = H;
+        roA.inputPixelFormat = PixelBufferFormat::RGB8;
+        roA.intent = RenderIntent::Preview; roA.sizeMode = RenderSizeMode::Native;
+        roA.outputTarget = RenderOutputTarget::Buffer; roA.outputFormat = RenderOutputFormat::RGB8;
+        Pipeline::RenderExecutionOptions roB = roA;
+        roB.inputPixels = imgB.data();
+
+        CanonicalEditState stTex{}; stTex.processingVersion = ProcessingVersion::BasicV5; stTex.atmosphere.texture = 0.5f;
+        CanonicalEditState stZero{}; stZero.processingVersion = ProcessingVersion::BasicV5;
+        Pipeline p; p.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer out;
+        require(p.applyEditState(stTex) == RenderStatus::Ok && p.renderWithOptions(roA, nullptr, &out) == RenderStatus::Ok, "05/0.5 render 1");
+        require(p.textureV5FieldBuilds() == 1 && p.textureV5FieldCapacityBytes() > 0, "05/0.5 texture field allocated");
+        p.releaseWorkspaces();
+        require(p.textureV5FieldBuilds() == 1 && p.textureV5FieldCapacityBytes() == 0, "05/0.5 releaseWorkspaces frees capacity keeping builds");
+        require(p.renderWithOptions(roA, nullptr, &out) == RenderStatus::Ok, "05/0.5 render 2");
+        require(p.textureV5FieldBuilds() == 2 && p.textureV5FieldCapacityBytes() > 0, "05/0.5 texture field re-allocated");
+        p.releaseCaches();
+        require(p.textureV5FieldBuilds() == 2 && p.textureV5FieldCapacityBytes() == 0, "05/0.5 releaseCaches frees capacity keeping builds");
+        require(p.renderWithOptions(roA, nullptr, &out) == RenderStatus::Ok, "05/0.5 render 3");
+        require(p.textureV5FieldBuilds() == 3 && p.textureV5FieldCapacityBytes() > 0, "05/0.5 texture field allocated before photo switch");
+        require(p.applyEditState(stZero) == RenderStatus::Ok && p.renderWithOptions(roB, nullptr, &out) == RenderStatus::Ok, "05/0.5 switch image");
+        require(p.textureV5FieldBuilds() == 3 && p.textureV5FieldCapacityBytes() == 0, "05/0.5 source switch frees capacity keeping builds");
+    }
 }
 
 }

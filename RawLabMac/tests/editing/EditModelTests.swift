@@ -204,7 +204,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.settings.aiDenoiseEnabled = false
         editor.settings.processing = .v3
         try check(!editor.showsRawDetailToggle && editor.settings.rawDetail, "v3 hides the toggle and resets detail to on")
+        editor.settings.processing = .v5
+        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail && editor.showsCaptureSharpeningControls && !editor.showsCaptureSharpeningLegacyNotice,
+                  "v5 Bayer/X-Trans RAW keeps RAW detail and capture sharpening enabled")
+        editor.setRawDetail(false)
+        try check(!editor.settings.rawDetail, "v5 allows turning RAW detail off")
         editor.settings.processing = .v4
+        try check(!editor.settings.rawDetail, "switching v5 -> v4 preserves RAW detail off")
+        editor.setRawDetail(true)
         editor.settings.hdr = HDRSettings()
         editor.settings.hdr?.mode = .hdr
         try check(editor.settings.isHDREditing && !editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,

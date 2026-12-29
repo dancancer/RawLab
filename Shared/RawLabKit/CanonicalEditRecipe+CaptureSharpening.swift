@@ -46,7 +46,7 @@ internal extension CanonicalEditRecipe {
         rawDetail: Bool,
         captureSharpening: CaptureSharpeningSettings?
     ) {
-        guard processingVersion == 4 else { return }
+        guard ProcessingIdentity.supportsRawFrontEndV4(processingVersion) else { return }
         let effective = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
         if effective.isLegacyV4SimpleOff {
             object["raw_detail"] = "off"

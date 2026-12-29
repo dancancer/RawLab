@@ -14,7 +14,7 @@ extension Sony2FujiProcessor {
     ) {
         guard isRaw,
               url.pathExtension.lowercased() != "x3f",
-              settings.processing == .v4 else {
+              settings.processing.supportsRawFrontEndV4 else {
             return
         }
         settings.captureSharpening = defaults.initialSettings

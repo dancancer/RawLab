@@ -694,6 +694,7 @@
     <string name="processing_version_v2">"Processing v2"</string>
     <string name="processing_version_v3">"Processing v3"</string>
     <string name="processing_version_v4">"Processing v4"</string>
+    <string name="processing_version_v5">"Processing v5"</string>
     <string name="raw_detail_optimization">"RAW Detail Enhancement"</string>
     <string name="raw_detail_optimization_description">"Restores detail lost to the lens and sensor so in-focus areas look crisper."</string>
     <string name="reference_choose_external_image">"Choose External Reference Image"</string>

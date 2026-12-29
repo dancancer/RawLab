@@ -1207,6 +1207,12 @@ struct EditorCoordinatorTests {
         check(coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
               "v4 RAW shows enabled RAW detail toggle")
 
+        coordinator.selectProcessingVersion(.v5)
+        check(coordinator.settings.processing == .v5 && coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "v5 RAW preserves enabled RAW detail toggle")
+        coordinator.selectProcessingVersion(.v4)
+        check(coordinator.settings.processing == .v4, "v5 -> v4 switch returns cleanly")
+
         backend.savedSettingsHistory.removeAll()
         backend.previewUpdates.removeAll()
         coordinator.setRawDetail(false)

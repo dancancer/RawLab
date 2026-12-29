@@ -563,6 +563,7 @@ struct EditorView: View {
             Text(L10n.text("处理 v2")).tag(ProcessingIdentity.c5)
             Text(L10n.text("处理 v3")).tag(ProcessingIdentity.v3)
             Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
+            Text(L10n.text("处理 v5")).tag(ProcessingIdentity.v5)
         }.id(localizationLocale.identifier).accessibilityIdentifier("processing.version")
             .disabled(model.geometryDraft != nil)
         if model.showsCaptureSharpeningControls { CaptureSharpeningProcessingStatusRow(model: model) }

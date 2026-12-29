@@ -294,7 +294,7 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
-    if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 4) {
+    if (source.identifier.empty() || !validProcessingVersion(source.processingVersion)) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
 

@@ -694,6 +694,7 @@
     <string name="processing_version_v2">"Procesamiento v2"</string>
     <string name="processing_version_v3">"Procesamiento v3"</string>
     <string name="processing_version_v4">"Procesamiento v4"</string>
+    <string name="processing_version_v5">"Procesamiento v5"</string>
     <string name="raw_detail_optimization">"Mejora de detalle RAW"</string>
     <string name="raw_detail_optimization_description">"Recupera el detalle perdido por el objetivo y el sensor para que las zonas enfocadas se vean más nítidas."</string>
     <string name="reference_choose_external_image">"Elegir imagen de referencia externa"</string>

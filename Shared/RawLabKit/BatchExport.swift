@@ -21,7 +21,7 @@ public enum BatchJournalVersionKey: String, CaseIterable, Sendable {
         switch self {
         case .job: return 3
         case .frozen, .frozenSettings, .hdrCameraDevelopment: return 1
-        case .processing: return ProcessingIdentity.current.version
+        case .processing: return ProcessingIdentity.maxSupportedVersion
         case .masterRecipeSettings: return 5
         case .hdrProcessing: return 10
         case .hdrRecord: return 11

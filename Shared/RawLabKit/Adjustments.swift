@@ -137,7 +137,7 @@ public struct Adjustments: Equatable, Codable {
 
     public var processing = ProcessingIdentity.current {
         didSet {
-            if processing.version != 4 {
+            if !processing.supportsRawFrontEndV4 {
                 captureSharpening = .v4LegacyDefault
                 inputProfile = nil
             }
@@ -675,7 +675,7 @@ public struct Adjustments: Equatable, Codable {
                   AdjustmentParameter.tint.spec.range.contains(cam.tint) else { throw EditorResetBlockedReason.invalidSnapshot("asShotWhiteBalance") }
         }
         if let ip = inputProfile {
-            guard processing.version == 4, ip.isValid else {
+            guard processing.supportsRawFrontEndV4, ip.isValid else {
                 throw EditorResetBlockedReason.invalidSnapshot("inputProfile")
             }
         }
@@ -763,10 +763,10 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(toneCurveConfig, forKey: .toneCurveConfig); try c.encodeIfPresent(colorGrading, forKey: .colorGrading)
         try c.encodeIfPresent(atmosphere, forKey: .atmosphere); try c.encodeIfPresent(toneControls, forKey: .toneControls)
         try c.encode(processing, forKey: .processing); try c.encode(x3fMode, forKey: .x3fMode)
-        if processing.version == 4, !captureSharpening.isLegacyV4Default {
+        if processing.supportsRawFrontEndV4, !captureSharpening.isLegacyV4Default {
             if captureSharpening.isLegacyV4SimpleOff { try c.encode(false, forKey: .rawDetail) } else { try c.encode(captureSharpening, forKey: .captureSharpening) }
         }
-        if processing.version == 4, let ip = inputProfile, ip.isValid {
+        if processing.supportsRawFrontEndV4, let ip = inputProfile, ip.isValid {
             try c.encode(ip, forKey: .inputProfile)
         }
         try c.encodeIfPresent(hdr, forKey: .hdr); try c.encodeIfPresent(proRAWDecodeVersion, forKey: .proRAWDecodeVersion)
@@ -836,7 +836,7 @@ public struct Adjustments: Equatable, Codable {
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
         let storedCS = try v.decodeIfPresent(CaptureSharpeningSettings.self, forKey: .captureSharpening)
         captureSharpening = try CaptureSharpeningSettings.resolveDecoded(processingVersion: processing.version, storedRawDetail: storedRawDetail, storedSettings: storedCS, container: v, key: .captureSharpening)
-        if processing.version == 4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
+        if processing.supportsRawFrontEndV4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
             inputProfile = decodedIP
         } else {
             inputProfile = nil

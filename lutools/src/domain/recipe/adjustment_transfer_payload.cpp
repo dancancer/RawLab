@@ -547,9 +547,9 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
     appendSdrV21TransferValues(values, recipe);
 
     const int procVer = static_cast<int>(recipe.processingVersion);
-    if (procVer < 1 || procVer > 4) {
+    if (!validProcessingVersion(procVer)) {
         throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
-            "Transfer payloads support processing versions 1-4");
+            "Transfer payloads support processing versions 1-5");
     }
     Json payload = {
         {"payload_version", 1},

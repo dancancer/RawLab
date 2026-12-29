@@ -125,7 +125,7 @@ extension RawEditorViewModel {
         previewWorkItem = nil
         let sourceRevision = self.sourceRevision
         let sdrMissingLook = !settings.isHDREditing && !isLookAvailable(for: settings)
-        let sdrMissingInputProfile = !settings.isHDREditing && settings.processing == .v4 &&
+        let sdrMissingInputProfile = !settings.isHDREditing && settings.processing.supportsRawFrontEndV4 &&
             settings.inputProfile?.source == .dcpFile && inputProfileMissing
         let lutURL = sdrMissingLook ? nil : self.lutURL(for: settings)
         let cacheKey = PreviewCacheKey(sourceRevision: sourceRevision, settings: settings,

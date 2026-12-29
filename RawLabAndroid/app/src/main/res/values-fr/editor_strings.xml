@@ -694,6 +694,7 @@
     <string name="processing_version_v2">"Traitement v2"</string>
     <string name="processing_version_v3">"Traitement v3"</string>
     <string name="processing_version_v4">"Traitement v4"</string>
+    <string name="processing_version_v5">"Traitement v5"</string>
     <string name="raw_detail_optimization">"Optimisation des détails RAW"</string>
     <string name="raw_detail_optimization_description">"Restaure les détails perdus par l’objectif et le capteur pour rendre les zones nettes plus précises."</string>
     <string name="reference_choose_external_image">"Choisir une image de référence externe"</string>

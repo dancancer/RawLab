@@ -35,7 +35,7 @@ extension RenderEngine {
         let x3f = isX3fInput(url)
         if raster { settings.exposureMode = .sensor }
         if x3f { settings.x3fMode = try x3fDefaultMode(for: url) }
-        if !raster && !x3f && settings.processing == .v4 {
+        if !raster && !x3f && settings.processing.supportsRawFrontEndV4 {
             settings.captureSharpening = CaptureSharpeningDefaults.load(from: defaults).initialSettings
         }
         if sourceIsHDR { settings.hdr = HDRSettings() }
@@ -374,7 +374,7 @@ extension RenderEngine {
     ) throws -> CGImage? {
         guard !Self.isRasterInput(url),
               !Self.isX3fInput(url),
-              settings.processing == .v4,
+              settings.processing.supportsRawFrontEndV4,
               !settings.activeAIDenoise,
               let session else {
             return nil
