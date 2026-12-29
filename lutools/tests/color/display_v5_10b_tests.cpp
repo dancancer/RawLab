@@ -400,14 +400,13 @@ void testItem2AutoExposureAndAutoAdjustV5() {
               " after=" + std::to_string(afterBR));
     }
 
-    // 2b. Dark image with linear median 0.04: v5 auto-exposure brings rendered median back to 0.1845 +/- 5%.
+    // 2b. Dark image with linear median 0.04 and P99.5 ~0.30: v5 auto-exposure brings rendered median back to 0.1845 +/- 5%.
     {
         std::vector<uint8_t> rgb(size_t(w) * h * 3u);
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
                 const size_t idx = (size_t(y) * w + x) * 3u;
-                // Add a small bright specular highlight (0.95) in 1% corner to confirm no RAW 4x cap hurts v5.
-                const double lin = (x < 12 && y < 12) ? 0.95 : 0.04;
+                const double lin = (x < 12 && y < 12) ? 0.30 : 0.04;
                 const uint8_t v = toU8(lin);
                 rgb[idx + 0] = v;
                 rgb[idx + 1] = v;
@@ -441,7 +440,7 @@ void testItem2AutoExposureAndAutoAdjustV5() {
         std::sort(lumas.begin(), lumas.end());
         const double medAfter = lumas[lumas.size() / 2];
         check(ok5 && okR && std::abs(medAfter - 0.1845) <= 0.1845 * 0.05,
-              "10b-2b median=0.04 v5 auto-exposure lands near 0.1845 (+/-5%) ev=" +
+              "10b-2b median=0.04 P99.5=0.30 v5 auto-exposure lands near 0.1845 (+/-5%) ev=" +
               std::to_string(evV5) + " medAfter=" + std::to_string(medAfter));
 
         // Version 4 unchanged (still uses legacy linear log2(0.1845/0.04) with 4x highlight cap).
@@ -451,6 +450,89 @@ void testItem2AutoExposureAndAutoAdjustV5() {
         check(ok4 && std::abs(evV4 - evV5) > 0.3f,
               "10b-2b v4 auto-exposure keeps legacy formula evV4=" + std::to_string(evV4) +
               " evV5=" + std::to_string(evV5));
+    }
+
+    // 12-1a. 70% pure black + 30% bright subject (0.5..0.8 linear): v5 auto-exposure highlight ceiling prevents subject blowout.
+    {
+        std::vector<uint8_t> rgb(size_t(w) * h * 3u, 0);
+        const size_t total = size_t(w) * h;
+        const size_t blackCount = (total * 70u) / 100u;
+        for (size_t i = blackCount; i < total; ++i) {
+            const double frac = double(i - blackCount) / double(total - blackCount - 1u);
+            const double lin = 0.50 + 0.30 * frac;
+            const uint8_t v = toU8(lin);
+            rgb[i * 3 + 0] = v;
+            rgb[i * 3 + 1] = v;
+            rgb[i * 3 + 2] = v;
+        }
+        pipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV5);
+        float evV5 = 0.0f;
+        auto rp = makeDisplayParams(rgb, w, h);
+        const bool ok5 = pipe.estimateAutoExposure(rp, evV5) == sony2fuji::RenderStatus::Ok;
+        sony2fuji::CanonicalEditState st{};
+        st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        st.exposureEv = evV5;
+        sony2fuji::OwnedPixelBuffer out{};
+        const bool okR = pipe.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                         pipe.renderWithOptions(makeDisplayOpt(rgb, w, h), nullptr, &out) == sony2fuji::RenderStatus::Ok;
+        const auto* od = bytesOf(out);
+        size_t pureWhite = 0;
+        for (size_t i = blackCount; i < total; ++i) {
+            if (od[i * 3 + 0] >= 254 && od[i * 3 + 1] >= 254 && od[i * 3 + 2] >= 254) ++pureWhite;
+        }
+        const double subjPureWhitePct = 100.0 * double(pureWhite) / double(total - blackCount);
+        check(ok5 && okR && evV5 >= 0.0f && evV5 < 1.0f && subjPureWhitePct < 1.0,
+              "12-1a 70% black + 30% bright subject avoids blowout ev=" + std::to_string(evV5) +
+              " subjPureWhite%=" + std::to_string(subjPureWhitePct));
+    }
+
+    // 12-1b. Ordinary dark-median photo that already has bright white (P99.5 >= 0.95 sRGB): must not push into blown white.
+    {
+        std::vector<uint8_t> rgb(size_t(w) * h * 3u);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = (size_t(y) * w + x) * 3u;
+                double lin = 0.06;
+                if (y < 2) lin = 0.96;
+                else if (y < 19) lin = 0.75;
+                const uint8_t v = toU8(lin);
+                rgb[idx + 0] = v;
+                rgb[idx + 1] = v;
+                rgb[idx + 2] = v;
+            }
+        }
+        pipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV5);
+        float evV5 = 0.0f;
+        auto rp = makeDisplayParams(rgb, w, h);
+        const bool ok5 = pipe.estimateAutoExposure(rp, evV5) == sony2fuji::RenderStatus::Ok;
+        check(ok5 && evV5 >= 0.0f && evV5 <= 0.05f,
+              "12-1b already-white photo not pushed brighter ev=" + std::to_string(evV5));
+    }
+
+    // 12-2a. Muted-color photo auto-adjust vibrance: v5 uses calibrated 0.25 cap while v4 keeps 0.15 cap unchanged.
+    {
+        std::vector<uint8_t> rgb(size_t(w) * h * 3u);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = (size_t(y) * w + x) * 3u;
+                const double base = 0.08 + 0.35 * (double(x) / double(w - 1));
+                // Low-saturation muted warm/cool tones (HSV sat ~0.075 -> below 0.16, above 0.03..0.07 ramp).
+                rgb[idx + 0] = toU8(base * 1.06);
+                rgb[idx + 1] = toU8(base * 1.02);
+                rgb[idx + 2] = toU8(base * 0.94);
+            }
+        }
+        auto rp = makeDisplayParams(rgb, w, h);
+        pipe.setProcessingVersion(sony2fuji::ProcessingVersion::FrontEndV4);
+        sony2fuji::AutoAdjustReport rep4{};
+        const bool ok4 = pipe.estimateAutoAdjust(rp, sony2fuji::AutoAdjustScene::Auto, rep4) == sony2fuji::RenderStatus::Ok;
+        pipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV5);
+        sony2fuji::AutoAdjustReport rep5{};
+        const bool ok5 = pipe.estimateAutoAdjust(rp, sony2fuji::AutoAdjustScene::Auto, rep5) == sony2fuji::RenderStatus::Ok;
+        check(ok4 && ok5 && rep4.vibrance > 0.0f && rep4.vibrance <= 0.15f &&
+              rep5.vibrance > rep4.vibrance + 0.04f && rep5.vibrance <= 0.25f,
+              "12-2a muted-color auto vibrance scales up for v5 while v4 stays unchanged v4=" +
+              std::to_string(rep4.vibrance) + " v5=" + std::to_string(rep5.vibrance));
     }
 
     // 2c. v4 auto-adjust WB keeps legacy relativeTemperatureTint unchanged.

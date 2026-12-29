@@ -462,7 +462,10 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     }
     // 几乎无色的画面多半本来就没有颜色（雪、雾、黑白），不补。
     const float mean = mid ? float(saturation / mid) : 0.f;
-    r.vibrance = roundTone(std::clamp(1.2f * (.16f - mean), 0.f, .15f) * ramp(mean, .03f, .07f) * mood, .04f);
+    const bool v5 = usesBasicV5Controls(input.processingVersion);
+    const float vibSlope = v5 ? 2.0f : 1.2f;
+    const float vibMax = v5 ? .25f : .15f;
+    r.vibrance = roundTone(std::clamp(vibSlope * (.16f - mean), 0.f, vibMax) * ramp(mean, .03f, .07f) * mood, .04f);
     if (r.vibrance > 0) r.notes.push_back({"vibrance", .6f, "muted_colour", "整体颜色偏淡，补一点自然饱和度"});
 }
 

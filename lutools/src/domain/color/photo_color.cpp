@@ -171,7 +171,16 @@ bool estimateAutoExposureDisplayV5(const RGB* pixels, int imgWidth, int imgHeigh
     if (highlights <= 1e-6f) return false;
     const float unTarget = displayV5UnE(0.1845f);
     const float unMedian = std::max(displayV5UnE(std::max(median, 1e-6f)), 1e-6f);
-    ev = std::clamp(std::log2(unTarget / unMedian), -4.0f, 4.0f);
+    float result = std::log2(unTarget / unMedian);
+    if (result > 0.0f) {
+        // Near-white highlight ceiling: sRGB 0.95 (linear ~0.890, ~242/255), matching photo_auto_adjust's near-white definition.
+        constexpr float kNearWhiteCeilingSrgb = 0.95f;
+        const float unCeiling = displayV5UnE(GammaConverter::removeSRGBGamma(kNearWhiteCeilingSrgb));
+        const float unHighlights = std::max(displayV5UnE(std::max(highlights, 1e-6f)), 1e-6f);
+        const float limit = std::max(0.0f, std::log2(unCeiling / unHighlights));
+        result = std::min(result, limit);
+    }
+    ev = std::clamp(result, -4.0f, 4.0f);
     return true;
 }
 
