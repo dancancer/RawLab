@@ -232,6 +232,8 @@ struct RAWProcessOptions {
     const HDRCameraProfile* hdrCameraProfile = nullptr;
     // WP4: Scene-linear DCP camera input profile (SDR ordinary RAW, processingVersion >= 4 only).
     int processingVersion = 0;
+    // 是否为反复调节保留去马赛克结果。一次性解码（相机 HDR）关闭，不多占内存。
+    bool keepDemosaicCache = true;
     const CameraInputProfile* inputProfile = nullptr;
     InputProfileOptions inputProfileOptions{};
     // 处理版本 4 的捕获锐化（“RAW 细节优化”），CPU 阶段。只作用于整幅 Bayer 与 X-Trans 解码；

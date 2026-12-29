@@ -273,8 +273,10 @@ public sealed class ProcessingV4ModelTests
         var validV4 = """{"payload_version":1,"scope_version":1,"source":{"identifier":"a","is_raw":true,"processing_version":4},"values":{"light.exposure":0.75}}""";
         var parsedV4 = AdjustmentPayload.Parse(validV4);
         Assert.Equal(4, parsedV4.Source.ProcessingVersion);
-        var invalidV5 = validV4.Replace("\"processing_version\":4", "\"processing_version\":5");
-        Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(invalidV5));
+        var validV5 = validV4.Replace("\"processing_version\":4", "\"processing_version\":5");
+        Assert.Equal(5, AdjustmentPayload.Parse(validV5).Source.ProcessingVersion);
+        var unknownVersion = validV4.Replace("\"processing_version\":4", "\"processing_version\":6");
+        Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(unknownVersion));
 
         var ctx = new AdjustmentTransferContext("ref.arw", IsRaw: true);
         Assert.Throws<AdjustmentTransferException>(() =>

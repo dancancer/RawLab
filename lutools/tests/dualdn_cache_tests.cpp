@@ -88,6 +88,14 @@ int main(int argc, char** argv) {
         options.exposure = 2; options.brightness = 1.2f; options.applyBaselineExposure = false;
         require(rgbCacheKey(key, options) == rgbKey, "exposure invalidated AI cache");
         require(sceneRGBCacheKey(key, options) == sceneKey, "exposure invalidated scene RGB cache");
+        for (int version = 1; version <= 4; ++version) {
+            options.processingVersion = version;
+            require(sceneRGBCacheKey(key, options) == sceneKey, "versions 1 to 4 must keep their cached AI scene pictures");
+        }
+        options.processingVersion = 5;
+        require(sceneRGBCacheKey(key, options) != sceneKey && rgbCacheKey(key, options) == rgbKey,
+                "version 5 shares a scene picture without the DNG brightness correction");
+        options.processingVersion = 0;
         options.useTemperatureWhiteBalance = true; options.temperature = 4000;
         require(rgbCacheKey(key, options) != rgbKey, "white balance did not invalidate RGB cache");
         require(rawCacheKey(raw.string(), std::string(64, 'b'), 0) != key, "model change did not invalidate RAW cache");

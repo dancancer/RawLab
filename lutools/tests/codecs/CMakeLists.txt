@@ -13,6 +13,31 @@ if(NOT IOS AND NOT ANDROID)
         DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME dng_gain_map
+        SOURCES tests/codecs/dng_gain_map_tests.cpp
+        INCLUDES tests src
+        LIBRARIES sony2fuji_core
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    set(dng_gain_map_render_defs TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    if(SONY2FUJI_ENABLE_DNGSDK)
+        list(APPEND dng_gain_map_render_defs SONY2FUJI_ENABLE_DNGSDK)
+    endif()
+    rawlab_add_test(
+        NAME dng_gain_map_render
+        SOURCES tests/codecs/dng_gain_map_render_tests.cpp
+        INCLUDES tests src third_party
+        DEFINES ${dng_gain_map_render_defs}
+        LIBRARIES sony2fuji_core
+        LABELS raw hdr ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME dng_gain_map_sample
+        COMMAND dng_gain_map_render_tests --sample "${CMAKE_CURRENT_SOURCE_DIR}/examples/DJI_20250602164503_0444_D.DNG"
+        SKIP_RETURN_CODE 77
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     set(tiff_raster_decoder_libs sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB)
     set(tiff_raster_decoder_before)
     set(tiff_raster_decoder_defs)
