@@ -1361,6 +1361,155 @@ public sealed class AgentTests
         if (hdr) Assert.Empty(Left(System.Text.Json.JsonSerializer.Serialize(AgentV25ParameterMapper.SnapshotUIState(settings, film)["looks.reference"])));
     }
 
+    [Theory]
+    [Trait("Category", "Model")]
+    [InlineData("diff")]
+    [InlineData("absolute")]
+    [InlineData("replace")]
+    public void RasterWhiteBalanceAssistantModesMasterRecipeAndRenderer(string mode)
+    {
+        var s = new Adjustments();
+        string? film = null;
+        var leftOut = new List<string>();
+        var raw = new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 4000.0, ["color.white_balance.tint"] = 18.0 };
+        var sanitized = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(raw, mode: mode, currentUiState: AgentV25ParameterMapper.SnapshotUIState(s, film, isRaw: false), isHdrEditing: false).SanitizedChanges;
+        var applied = AgentV25ParameterMapper.ApplyChanges(sanitized, s, ref film, mode: mode, units: "ui", leftOut: leftOut, isRaster: true);
+        Assert.Contains("color.white_balance.temperature_kelvin", applied);
+        Assert.Contains("color.white_balance.tint", applied);
+        Assert.Empty(leftOut);
+        Assert.True(s.CameraWhiteBalance);
+        var rendered = PhotoInput.PrepareInputSettings("photo.jpg", s);
+        Assert.Equal(4000.0, rendered[Parameter.Temperature], 2);
+        Assert.Equal(18.0, rendered[Parameter.Tint], 2);
+
+        // 只改 tint 不应覆盖已有色温；只改 mode=temperature/relative 不改数字；mode=camera/none 重置为 6500/0。
+        if (mode == "diff")
+        {
+            var tintOnly = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+                new Dictionary<string, object?> { ["color.white_balance.tint"] = 5.0 }, mode: "diff",
+                currentUiState: AgentV25ParameterMapper.SnapshotUIState(s, film, isRaw: false), isHdrEditing: false).SanitizedChanges;
+            AgentV25ParameterMapper.ApplyChanges(tintOnly, s, ref film, mode: "diff", units: "ui", isRaster: true);
+            Assert.True(s.CameraWhiteBalance);
+            Assert.Equal(4000.0, s[Parameter.Temperature], 2);
+            Assert.Equal(23.0, s[Parameter.Tint], 2);
+
+            foreach (var keepMode in new[] { "temperature", "relative" })
+            {
+                AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["color.white_balance.mode"] = keepMode }, s, ref film, mode: "diff", units: "ui", isRaster: true);
+                Assert.True(s.CameraWhiteBalance);
+                Assert.Equal(4000.0, s[Parameter.Temperature], 2);
+                Assert.Equal(23.0, s[Parameter.Tint], 2);
+            }
+            foreach (var resetMode in new[] { "camera", "none" })
+            {
+                s.SetRelativeWhiteBalance(4200.0, 12.0);
+                AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["color.white_balance.mode"] = resetMode }, s, ref film, mode: "diff", units: "ui", isRaster: true);
+                Assert.True(s.CameraWhiteBalance);
+                Assert.Equal(6500.0, s[Parameter.Temperature], 2);
+                Assert.Equal(0.0, s[Parameter.Tint], 2);
+            }
+        }
+
+        // 大师配方锁定普通照片白平衡：进 leftOut，不进 applied，不改动白平衡。
+        var locked = new Adjustments();
+        locked.ApplyMasterRecipe(MasterRecipe.All[0]);
+        locked.SetRelativeWhiteBalance(6500.0, 0.0);
+        var lockedLeftOut = new List<string>();
+        var lockedApplied = AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 4000.0, ["color.white_balance.tint"] = 18.0, ["color.white_balance.mode"] = "camera", ["light.exposure"] = 0.2 },
+            locked, ref film, mode: "diff", units: "ui", leftOut: lockedLeftOut, isRaster: true);
+        Assert.DoesNotContain("color.white_balance.temperature_kelvin", lockedApplied);
+        Assert.DoesNotContain("color.white_balance.tint", lockedApplied);
+        Assert.DoesNotContain("color.white_balance.mode", lockedApplied);
+        Assert.Contains("color.white_balance.temperature_kelvin", lockedLeftOut);
+        Assert.Contains("color.white_balance.tint", lockedLeftOut);
+        Assert.Contains("color.white_balance.mode", lockedLeftOut);
+        Assert.Contains("light.exposure", lockedApplied);
+        Assert.Equal(6500.0, locked[Parameter.Temperature], 2);
+        Assert.Equal(0.0, locked[Parameter.Tint], 2);
+
+        // RAW 与 HDR 保持原行为。
+        var rawPhoto = new Adjustments();
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 4800.0 }, rawPhoto, ref film, mode: "absolute", units: "ui", isRaster: false);
+        Assert.False(rawPhoto.CameraWhiteBalance);
+        Assert.Equal(4800.0, rawPhoto[Parameter.Temperature], 2);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void JsonParsedWhiteBalanceModeOrderAndExposureMode()
+    {
+        static Dictionary<string, object?> ParseJson(string json)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone(), StringComparer.Ordinal);
+        }
+        string? film = null;
+        foreach (var resetMode in new[] { "camera", "none" })
+        {
+            var s = new Adjustments();
+            s.SetRelativeWhiteBalance(4200.0, 14.0);
+            var leftOut = new List<string>();
+            var applied = AgentV25ParameterMapper.ApplyChanges(ParseJson($"{{\"color.white_balance.mode\":\"{resetMode}\"}}"), s, ref film, mode: "diff", units: "ui", leftOut: leftOut, isRaster: true);
+            Assert.Contains("color.white_balance.mode", applied);
+            Assert.Empty(leftOut);
+            Assert.True(s.CameraWhiteBalance);
+            Assert.Equal(6500.0, s[Parameter.Temperature], 2);
+            Assert.Equal(0.0, s[Parameter.Tint], 2);
+        }
+        foreach (var keepMode in new[] { "temperature", "relative" })
+        {
+            var s = new Adjustments();
+            s.SetRelativeWhiteBalance(4200.0, 14.0);
+            var leftOut = new List<string>();
+            var applied = AgentV25ParameterMapper.ApplyChanges(ParseJson($"{{\"color.white_balance.mode\":\"{keepMode}\"}}"), s, ref film, mode: "diff", units: "ui", leftOut: leftOut, isRaster: true);
+            Assert.Contains("color.white_balance.mode", applied);
+            Assert.Empty(leftOut);
+            Assert.True(s.CameraWhiteBalance);
+            Assert.Equal(4200.0, s[Parameter.Temperature], 2);
+            Assert.Equal(14.0, s[Parameter.Tint], 2);
+        }
+        foreach (var editMode in new[] { "diff", "absolute" })
+        foreach (var startK in new[] { 6500.0, 4000.0 })
+        foreach (var json in new[] {
+            "{\"color.white_balance.mode\":\"camera\",\"color.white_balance.temperature_kelvin\":5000}",
+            "{\"color.white_balance.temperature_kelvin\":5000,\"color.white_balance.mode\":\"camera\"}"
+        })
+        {
+            var s = new Adjustments();
+            s.SetRelativeWhiteBalance(startK, 10.0);
+            AgentV25ParameterMapper.ApplyChanges(ParseJson(json), s, ref film, mode: editMode, units: "ui", isRaster: true);
+            Assert.True(s.CameraWhiteBalance);
+            Assert.Equal(5000.0, s[Parameter.Temperature], 2);
+            Assert.Equal(0.0, s[Parameter.Tint], 2);
+        }
+
+        // RAW: JSON mode=temperature 与 mode=camera 及顺序，未知模式进 leftOut；light.exposure_mode 已知生效，未知不静默改 preview_display。
+        var raw = new Adjustments { ExposureMode = 0 };
+        raw.ResolveWhiteBalance((5300.0, 8.0));
+        var rawLeft = new List<string>();
+        var rawTempApp = AgentV25ParameterMapper.ApplyChanges(ParseJson("{\"color.white_balance.mode\":\"temperature\"}"), raw, ref film, mode: "diff", units: "ui", leftOut: rawLeft, isRaster: false);
+        Assert.Contains("color.white_balance.mode", rawTempApp);
+        Assert.Empty(rawLeft);
+        Assert.False(raw.CameraWhiteBalance);
+        Assert.Equal(5300.0, raw[Parameter.Temperature], 2);
+        Assert.Equal(8.0, raw[Parameter.Tint], 2);
+
+        raw.Set(Parameter.Temperature, 4100.0);
+        var rawCamApp = AgentV25ParameterMapper.ApplyChanges(ParseJson("{\"color.white_balance.mode\":\"camera\"}"), raw, ref film, mode: "diff", units: "ui", leftOut: rawLeft, isRaster: false);
+        Assert.Contains("color.white_balance.mode", rawCamApp);
+        Assert.True(raw.CameraWhiteBalance);
+        Assert.Equal(5300.0, raw[Parameter.Temperature], 2);
+
+        var expOk = AgentV25ParameterMapper.ApplyChanges(ParseJson("{\"light.exposure_mode\":\"sensor\"}"), raw, ref film, mode: "diff", units: "ui", leftOut: rawLeft, isRaster: false);
+        Assert.Contains("light.exposure_mode", expOk);
+        Assert.Equal(2, raw.ExposureMode);
+        var expBad = AgentV25ParameterMapper.ApplyChanges(ParseJson("{\"light.exposure_mode\":\"bogus\"}"), raw, ref film, mode: "diff", units: "ui", leftOut: rawLeft, isRaster: false);
+        Assert.DoesNotContain("light.exposure_mode", expBad);
+        Assert.Contains("light.exposure_mode", rawLeft);
+        Assert.Equal(2, raw.ExposureMode);
+    }
+
     private sealed class FakeRpcHandler : IAgentWindowRpcHandler
     {
         private readonly AgentSessionController controller;

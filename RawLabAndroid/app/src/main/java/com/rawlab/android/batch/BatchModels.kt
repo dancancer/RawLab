@@ -108,7 +108,7 @@ data class BatchSourceSnapshot(
 ) {
     fun settingsFor(targetKind: PhotoInputKind): EditSettings {
         if (inputKind == PhotoInputKind.RAW && targetKind == PhotoInputKind.RASTER)
-            return settings.copy(lens = settings.lens.defringeOnly(), inputProfile = null)
+            return settings.copy(customWb = false, temperature = 6500f, tint = 0f, lens = settings.lens.defringeOnly(), inputProfile = null)
         if (inputKind != PhotoInputKind.RASTER || targetKind != PhotoInputKind.RAW) return settings
         return settings.copy(
             exposureMode = EditSettings().exposureMode,

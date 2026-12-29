@@ -23,7 +23,7 @@
   <a href="https://raw-lab.io/blog/rawlab-0-18/"><b>0.18 Deep Dive</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
-  <a href="docs/releases/v0.19/v0.19.0.md">What's new in 0.19.0</a> ·
+  <a href="docs/releases/v0.19/v0.19.1.md">What's new in 0.19.1</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -39,7 +39,7 @@
 - **RAW Processing v4, HDR & wide-gamut color science.** Develops Bayer/X-Trans RAW, Sigma Foveon X3F, Apple ProRAW, gain-map HDR, and 16-bit PNG/TIFF with Processing v4 (`rawlab/4/standard`), scene-linear DCP input profiles, Tone Curve v2, Color Grading v2, and ICC-embedded `sRGB` / `Display P3` / `Adobe RGB (1998)` / `ProPhoto RGB` export.
 - **Transparent film aesthetics + RawLab Analog.** Ships **24 clean-room bundled looks** (`GPL-3.0-only`), **14 v5 white-box master recipes** (`0–200%` strength), **RawLab Analog** (`lutools/src/analog/`, `20` stocks, `10` print papers, `22` optical diffusion presets, and `8` Negative Scan quick presets), Halation, Bloom, Negative Asymmetric Grain (`135`/`120`), and `.cube`/`.rlook`/`.dcp`/`.xmp` import ([roadmap](docs/architecture/roadmap.md) · [data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)).
 - **Local retouching, scopes, Darkroom Assistant & AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators) with **Select Subject** and **Select Object**, **Spot Heal / Clone v1** (`128` items), Waveform/Parade/Vectorscope Pro Scopes (macOS/Windows), desktop VLM Darkroom Assistant & local IPC takeover, linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
-- **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v28`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
+- **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v29`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
 
 ## What's new in 0.19 and 0.18
 
@@ -52,7 +52,7 @@
 | **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, full Sigma Classic/Merrill/Quattro X3F `normal-v1` extended-linear highlight headroom, and bounded native large-RAW metadata. |
 | **Core DAG & Governance** | 8-layer unidirectional `lutools` DAG, symmetric GPU backend splits, `R-GOV-1` / `R-ROT-1/2/4` ratchets, `R-PERF-1/2` gates, and Windows `8 GB` VRAM / Android GPU release gates. |
 
-Official `0.19.0` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.19.0](docs/releases/v0.19/v0.19.0.md), [0.18.5](docs/releases/v0.18/v0.18.5.md), [0.18.4](docs/releases/v0.18/v0.18.4.md), [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
+Official `0.19.1` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.19.1](docs/releases/v0.19/v0.19.1.md), [0.19.0](docs/releases/v0.19/v0.19.0.md), [0.18.5](docs/releases/v0.18/v0.18.5.md), [0.18.4](docs/releases/v0.18/v0.18.4.md), [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
 
 ## Screenshots
 
@@ -175,7 +175,7 @@ Official `0.19.0` packages are open-source (OSS) builds bundling clean-room `Sha
 <summary><b>For developers</b></summary>
 
 - Shared C++17 core (Metal, D3D11, GLES 3.1, CPU fallback), frozen C ABI (`RFB1` TLV), and SQLite 3.54.1 WAL (`edits.db` / `presets.db`).
-- `sony2fuji` CLI (`--analyze`, `--sample`, `--print-transfer`, `gui_store`), Edit JSON up to **schema `v28`** ([edit-json.md](lutools/docs/edit-json.md)), desktop hot-reload (`rawlab-transfer-v1.json`), and [`rawlab_mcp`](tools/mcp/README.md) (`10` default read/render tools, `8` `--enable-gui-sync` tools, `8` `--enable-takeover` tools).
+- `sony2fuji` CLI (`--analyze`, `--sample`, `--print-transfer`, `gui_store`), Edit JSON up to **schema `v29`** ([edit-json.md](lutools/docs/edit-json.md)), desktop hot-reload (`rawlab-transfer-v1.json`), and [`rawlab_mcp`](tools/mcp/README.md) (`10` default read/render tools, `8` `--enable-gui-sync` tools, `8` `--enable-takeover` tools).
 - Contracts: [color contract](lutools/docs/color-contract.md) and [DCP input calibration](lutools/docs/camera-input-profile.md).
 
 </details>
@@ -209,7 +209,7 @@ Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.
 
 - [User manual (v0.19.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md)) · [RawLab 0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Documentation index](docs/README.md) · [Website maintenance guide](docs/process/website-release-guide.md)
-- [Release notes (v0.19.0)](docs/releases/v0.19/v0.19.0.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
+- [Release notes (v0.19.1)](docs/releases/v0.19/v0.19.1.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) · [Film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
 
 ## Contributing

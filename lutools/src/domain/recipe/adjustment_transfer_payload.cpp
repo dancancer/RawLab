@@ -690,7 +690,12 @@ Json captureTransferJson(const Json& requestDoc) {
             if (!isHdr && fieldGroup(fid) == "geometry") continue;
             if (isHdr && (detail::isHdrGeometryField(fid) || !neutral.contains(fid))) continue;
             const Json cur = values.contains(fid) ? values.at(fid) : neutral.at(fid);
-            if (!detail::jsonNumbersEqual(cur, neutral.at(fid))) {
+            const bool samePreviewBaseline =
+                !isHdr && isRaw && fid == "light.exposure_mode" &&
+                cur.is_string() && neutral.at(fid).is_string() &&
+                (cur.get<std::string>() == "preview" || cur.get<std::string>() == "preview_display") &&
+                (neutral.at(fid).get<std::string>() == "preview" || neutral.at(fid).get<std::string>() == "preview_display");
+            if (!samePreviewBaseline && !detail::jsonNumbersEqual(cur, neutral.at(fid))) {
                 selected[fid] = cur;
             }
         }

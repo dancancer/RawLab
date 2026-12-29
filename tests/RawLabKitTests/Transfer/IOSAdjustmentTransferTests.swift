@@ -1035,6 +1035,9 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                 var seedContext = context
                 seedContext.validateLensRequest = { _ in }
                 targetState = try IOSAdjustmentTransfer.prepare(payload: seedPayload, target: targetState, context: seedContext)
+                if kind == "sdr_raw", let rawMode = seedPayload[.exposureMode]?.string, let seededMode = RawExposureMode(rawValue: rawMode) {
+                    targetState.settings.exposureMode = seededMode
+                }
             }
 
             let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONSerialization.data(withJSONObject: scenario["payload"]!))
@@ -1145,6 +1148,6 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let legacyPayload = try IOSAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(legacySource), context: raw)
         XCTAssertEqual(legacyPayload[.exposureMode], .string("preview"))
         let appliedLegacy = try IOSAdjustmentTransfer.prepare(payload: legacyPayload, target: state(source), context: raw)
-        XCTAssertEqual(appliedLegacy.settings.exposureMode, .preview)
+        XCTAssertEqual(appliedLegacy.settings.exposureMode, .previewDisplay)
     }
 }

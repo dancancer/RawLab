@@ -42,6 +42,23 @@ bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool
 
 }  // namespace
 
+// 同步 Linux 不直接编辑、只原样带走的字段（HDR、wrapper/state/unknown_slices 及胶片/柔焦未知项），
+// 避免下次保存把外部程序刚更新的透传字段写回旧值。
+void adoptCarriedFields(DarkroomState& dst, const DarkroomState& src) {
+    dst.preservedWrapper = src.preservedWrapper;
+    dst.preservedState = src.preservedState;
+    dst.preservedSettings = src.preservedSettings;
+    dst.preservedUnknownSlices = src.preservedUnknownSlices;
+    dst.opticalDiffusion.unknownRoot = src.opticalDiffusion.unknownRoot;
+    dst.opticalDiffusion.unknownRecovery = src.opticalDiffusion.unknownRecovery;
+    dst.filmEmulsion.unknownRoot = src.filmEmulsion.unknownRoot;
+    dst.filmEmulsion.unknownHalation = src.filmEmulsion.unknownHalation;
+    dst.filmEmulsion.unknownGrain = src.filmEmulsion.unknownGrain;
+    dst.filmEmulsion.unknownLab = src.filmEmulsion.unknownLab;
+    dst.filmEmulsion.unknownAcutance = src.filmEmulsion.unknownAcutance;
+    dst.filmEmulsion.unknownNegativeScan = src.filmEmulsion.unknownNegativeScan;
+}
+
 void DevelopController::initWorkspaceAndWatcher() {
     workspaceModel_.setDataDir(editStore_.dataDir());
     workspaceModel_.loadWorkspace();
@@ -275,6 +292,7 @@ void DevelopController::evaluateExternalEditsChange() {
         if (!statesEffectivelyEqual(diskState, state_, isRasterPhoto_, isX3fPhoto_)) {
             applyExternalStateToEditor(diskState, true);
         } else {
+            adoptCarriedFields(state_, diskState);
             lastCommittedState_ = diskState;
         }
         return;
@@ -291,12 +309,16 @@ void DevelopController::evaluateExternalEditsChange() {
             externalReloadMessage_ = trKey(QStringLiteral("检测到外部编辑更新"));
             emit externalReloadChanged();
         }
-    } else if (externalReloadBannerVisible_ || hasPendingExternalState_) {
-        hasPendingExternalState_ = false;
-        if (externalReloadBannerVisible_) {
-            externalReloadBannerVisible_ = false;
-            externalReloadMessage_.clear();
-            emit externalReloadChanged();
+    } else {
+        adoptCarriedFields(state_, diskState);
+        adoptCarriedFields(lastCommittedState_, diskState);
+        if (externalReloadBannerVisible_ || hasPendingExternalState_) {
+            hasPendingExternalState_ = false;
+            if (externalReloadBannerVisible_) {
+                externalReloadBannerVisible_ = false;
+                externalReloadMessage_.clear();
+                emit externalReloadChanged();
+            }
         }
     }
 }
@@ -355,11 +377,29 @@ void DevelopController::acceptExternalReload() {
         return;
     }
     const DarkroomState next = pendingExternalState_;
+    DarkroomState onDisk{};
+    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, onDisk, nullptr, true);
+    if (loaded) {
+        onDisk.params.x3fInput = isX3fPhoto_;
+        onDisk.params.dropAiForNormalX3f();
+        if (!isRasterPhoto_ && hasAsShotWb_ && onDisk.params.wbMode == 0u && onDisk.lookKind != QStringLiteral("recipe")) {
+            onDisk.params.wbTempKelvin = asShotTempKelvin_;
+            onDisk.params.wbTint = asShotTint_;
+        }
+    }
+    const bool diskMatches = loaded && statesEffectivelyEqual(onDisk, next, isRasterPhoto_, isX3fPhoto_);
     applyExternalStateToEditor(next, true);
+    if (!diskMatches && hasPhoto_) {
+        dirtySave_ = true;
+        (void)flushPendingSave();
+    }
 }
 
 void DevelopController::keepLocalDraftOverExternal() {
     if (agent_ && agent_->takeoverLocked()) return;
+    if (hasPendingExternalState_) {
+        adoptCarriedFields(state_, pendingExternalState_);
+    }
     hasPendingExternalState_ = false;
     if (externalReloadBannerVisible_) {
         externalReloadBannerVisible_ = false;

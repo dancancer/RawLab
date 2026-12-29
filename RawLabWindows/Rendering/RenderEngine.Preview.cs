@@ -43,7 +43,7 @@ internal sealed partial class RenderEngine
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
 
             var referenceKey = (Reference: new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
-                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), neutralCaptureSharpening.Enabled, effectiveInputProfile, neutralCaptureSharpening), GpuMode: gpuMode, ProRAWDecodeVersion: settings.ProRAWDecodeVersion);
+                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), neutralCaptureSharpening.Enabled, effectiveInputProfile, neutralCaptureSharpening, NeutralReference.ResolveNeutralExposureMode(path, settings)), GpuMode: gpuMode, ProRAWDecodeVersion: settings.ProRAWDecodeVersion);
             var keepInteractiveOriginal = interactive && compare && !fingerprintChanged && original is { } existingOriginal &&
                 existingOriginal.Key.GpuMode == referenceKey.GpuMode &&
                 existingOriginal.Key.ProRAWDecodeVersion == referenceKey.ProRAWDecodeVersion &&

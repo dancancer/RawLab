@@ -617,6 +617,7 @@ public sealed partial class Adjustments
         if (IsHDREditing) { HDR = HDR! with { Temperature = 6500, Tint = 0 }; return; }
         values[2] = Default(Parameter.Temperature); values[3] = Default(Parameter.Tint); CameraWhiteBalance = true;
     }
+    internal void SetCustomWhiteBalance() { if (IsHDREditing) return; if (CameraWhiteBalance) { values[2] = AsShot?.Temperature ?? values[2]; if (MasterRecipeID == null) values[3] = AsShot?.Tint ?? values[3]; } CameraWhiteBalance = false; }
     public void SetAtmosphere(AtmosphereParameter id, double value)
     {
         if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));

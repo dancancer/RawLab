@@ -173,6 +173,7 @@ sony2fuji --recipe edit.json --print-recipe --json
 sony2fuji --recipe edit.json --json
 sony2fuji --recipe edit.json --preview out.png --long-edge 1600 --json
 sony2fuji --recipe edit.json --analyze --sample 0.5,0.5,center --json
+sony2fuji --recipe edit.json --ai-denoise quality --ai-strength 0.8 --ai-model-dir /path/to/models --lens-database /path/to/lensfun --json
 sony2fuji --recipe edit.json --print-transfer --json
 sony2fuji --capabilities --json
 sony2fuji --info photo.arw --json
@@ -180,3 +181,17 @@ sony2fuji --info photo.arw --json
 # Contract tests
 ctest --test-dir lutools/build-macos --output-on-failure -R "edit_recipe|binary_params_api|schema"
 ```
+
+### CLI AI Denoise Options (`--recipe` export / `--preview` / `--analyze` / `--worker`)
+
+| Flag | Default / Fallback | Notes |
+| :--- | :--- | :--- |
+| `--ai-denoise <quality\|fast>` | Off (omitted) | Enables hardware-GPU AI denoising for SDR RAW inputs. Omitting it leaves rendering unchanged. HDR recipes are rejected with `invalid_argument`. |
+| `--ai-strength <0..1>` | `1.0` | Blend strength (`[0, 1]`). Passing it without `--ai-denoise` returns `invalid_argument`. |
+| `--ai-model-dir <dir>` | `RAWLAB_AI_MODEL_DIR` env var | Model directory; if neither flag nor environment variable is set, returns `ai_unavailable`. |
+| `--ai-cache-dir <dir>` | `<system temp>/rawlab-cli-ai-cache` | Disk cache directory reused across re-renders of the same photo with different color/tone/export settings. |
+
+- **Pipeline interaction**: When AI denoise is enabled, traditional denoising (FBDD, wavelet, display chroma) and capture sharpening yield automatically (core disables capture sharpening when AI is active). Pair with `--lens-database <path>` whenever lens correction is needed.
+- **JSON output**: Successful AI renders add `"ai_denoise": {"mode", "strength", "backend"}` to `result`; v4 RAW (and AI RAW) renders also report `"capture_sharpening": {"active": true|false}`. Progress is emitted on `stderr` so `stdout` stays pure JSON.
+- **Errors (no silent fallback)**: Unsupported usage (HDR recipes, raster inputs, normal X3F, invalid values, or standalone auxiliary flags) returns `error.code = "invalid_argument"`; build/hardware/model-dir absence returns `error.code = "ai_unavailable"`; broken/empty models or inference failures return `error.code = "ai_failed"` with core's AI error detail.
+- **Capabilities**: `--capabilities --json` includes `"ai_denoise": {"available", "hardware_available", "modes": ["fast", "quality"], "strength_range": [0.0, 1.0]}`.

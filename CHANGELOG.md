@@ -3,6 +3,24 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [Unreleased]
+
+### Fixed
+
+- **Before Picture on Older RAW Edits**: Viewing the Before picture on a RAW edit saved with the legacy embedded-preview brightness baseline now uses the same baseline instead of showing a brightness jump or decoding the RAW a second time.
+- **Copy Adjustments and Presets Across Brightness Baselines**: Copying adjustments or applying a preset from an older RAW edit no longer pulls the legacy brightness baseline onto newer photos, keeping each preview-matched photo's own baseline while copying exposure, white balance, and other edits as usual.
+
+## [0.19.1]
+
+### Fixed
+
+- **White Balance on Ordinary Photos (`#1164`)**: On Mac, white balance on JPEG, PNG, TIFF and HEIF photos now stays after rendering instead of going back to 6500 K. On iPhone, Before and After differ when only white balance changed. On Android, thumbnails follow the new white balance.
+- **Assistant White Balance on Ordinary Photos (`#1164`)**: On Mac and Windows, white balance changes made by the Darkroom Assistant now show and stay on ordinary photos, and Windows no longer ignores the white balance mode and exposure mode sent by a connected agent. On Linux, when an assistant connected through MCP resets white balance, ordinary photos return to neutral, and an exact Kelvin value sets that temperature instead of being added to the current one. On Mac and Windows, asking for a much warmer picture through the MCP `darkroom_assist` tool no longer turns the photo cooler; update the MCP server together with the app. White balance that a master recipe locks on an ordinary photo is reported as not applied.
+- **Batch Export White Balance From RAW to Ordinary Photos (`#1164`)**: On iPhone and Android, applying the edits of a RAW photo to ordinary photos no longer carries over the white balance numbers of the RAW photo's camera.
+- **Exporting Large RAW Photos on iPhone (`#1164`)**: Single and batch exports of RAW photos as JPEG, TIFF, PNG or rendered DNG wait once, up to `15 s`, for free memory instead of failing right away with "out of memory". Every export can be cancelled and leaves no half-written file; RAW exports stop at once, an ordinary photo is finished first and then discarded. When memory stays too low, the message is in the user's language. HDR export does not wait yet.
+- **Edits From Other Programs on Linux (`#1164`)**: Changes to settings that the Linux app does not show, such as HDR settings, are kept by the next save, also when you switch photos or export without answering the question about the outside change. **Load External Edit** after an export or reset now also writes that edit to disk.
+- **Export Windows on Linux (`#1164`)**: Labels, the "Limit long edge" number and long file names fit in the single and batch export windows in all six languages.
+
 ## [0.19.0]
 
 ### Added

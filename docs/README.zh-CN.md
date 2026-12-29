@@ -23,7 +23,7 @@
   <a href="https://raw-lab.io/zh/blog/rawlab-0-18/"><b>0.18 深度解析</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
-  <a href="releases/v0.19/v0.19.0.md">0.19.0 发布说明</a> ·
+  <a href="releases/v0.19/v0.19.1.md">0.19.1 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -39,7 +39,7 @@
 - **RAW 处理 v4、HDR 与广色域色彩科学。** 非破坏显影相机 RAW、适马 X3F、Apple ProRAW、增益图 HDR 与 16 位 PNG/TIFF，默认处理版本 `v4`（`rawlab/4/standard`），配备场景线性 DCP 校准、色调曲线 v2、色彩分级 v2，及真 ICC 嵌入的 **`sRGB` / `Display P3` / `Adobe RGB (1998)` / `ProPhoto RGB`** 导出。
 - **开源胶片美学与 RawLab Analog 暗房。** 内置 **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）、**14 款 v5 白盒大师配方**（`0–200%` 强度缩放）、**RawLab Analog**（`lutools/src/analog/`，`20` 款胶片、`10` 款相纸、`22` 款光学柔光与 `8` 种负片扫描快捷模式）、光晕（Halation）、柔光（Bloom）、负片非对称颗粒（`135`/`120`），支持 `.cube`/`.rlook`/`.dcp`/`.xmp` 导入（[演进路线图](architecture/roadmap.md) · [数据来源调研](architecture/film-simulation-data-survey-2026-12-16.md)）。
 - **局部精修、示波器、暗房助手与 AI 降噪。** SDR **Mask Stack v1**（`16 × 16` 层/子组件、120fps 边缘感知画笔、16 项局部算子）、**选择主体** 与 **选择物体**、**Spot Heal / Clone v1**（`128` 处）、专业波形/分量/矢量示波器（macOS/Windows）、桌面 VLM 暗房助手与本地 IPC 接管、线性光域小波降噪，以及桌面端硬件 GPU **AI 降噪 v2**（`Fast` Ansel + `Quality` DualDn RAW + NAFNet）。
-- **离线隐私与自动化就绪。** `GPL-3.0-only` 开源无账号无云上传，原片只读，导出默认剥离 GPS 与序列号并支持隐私开关，SQLite 3.54.1 WAL 持久化（`edits.db` v2 / `presets.db`），提供 `sony2fuji` CLI、Schema `v28` Edit JSON 与 `rawlab_mcp`（`10` 个默认 + `8` 个 gui-sync + `8` 个接管工具）。
+- **离线隐私与自动化就绪。** `GPL-3.0-only` 开源无账号无云上传，原片只读，导出默认剥离 GPS 与序列号并支持隐私开关，SQLite 3.54.1 WAL 持久化（`edits.db` v2 / `presets.db`），提供 `sony2fuji` CLI、Schema `v29` Edit JSON 与 `rawlab_mcp`（`10` 个默认 + `8` 个 gui-sync + `8` 个接管工具）。
 
 ## 0.19 与 0.18 新特性
 
@@ -52,7 +52,7 @@
 | **200 MP、显存规划与格式** | 源图上限升至 `200 MP`，分层 GPU 显存预算规划（`T1`/`T2` 分条蒙版与污点修复、运行时 OOM 降档重试），核心内容探测、Android 8/16 位光栅 TIFF、松下 `DC-S1RM2`（`177 MP`）Format-8 解码、Sigma Classic/Merrill/Quattro 全系 X3F `normal-v1` 扩展线性高光余量及超大 RAW 有界原生元数据。 |
 | **核心 DAG 与治理门禁** | `lutools` 8 层单向 DAG 与 GPU 后端对称拆分、`R-GOV-1` / `R-ROT-1/2/4` 棘轮、`R-PERF-1/2` 门禁及 Windows `8 GB` 显存 / Android 实体 GPU 发布门禁。 |
 
-官方 `0.19.0` 为纯开源（OSS）构建并内置洁净室 `Shared/AnalogAssets/`；完整兼容边界与已知限制见 [v0.19.0](releases/v0.19/v0.19.0.md)、[v0.18.5](releases/v0.18/v0.18.5.md)、[v0.18.4](releases/v0.18/v0.18.4.md)、[v0.18.3](releases/v0.18/v0.18.3.md)、[v0.18.1](releases/v0.18/v0.18.1.md) 与 [v0.18.0](releases/v0.18/v0.18.0.md) 发布说明。
+官方 `0.19.1` 为纯开源（OSS）构建并内置洁净室 `Shared/AnalogAssets/`；完整兼容边界与已知限制见 [v0.19.1](releases/v0.19/v0.19.1.md)、[v0.19.0](releases/v0.19/v0.19.0.md)、[v0.18.5](releases/v0.18/v0.18.5.md)、[v0.18.4](releases/v0.18/v0.18.4.md)、[v0.18.3](releases/v0.18/v0.18.3.md)、[v0.18.1](releases/v0.18/v0.18.1.md) 与 [v0.18.0](releases/v0.18/v0.18.0.md) 发布说明。
 
 ## 界面预览
 
@@ -175,7 +175,7 @@
 <summary><b>面向开发者与自动化</b></summary>
 
 - 共享 C++17 核心（Metal / D3D11 / GLES 3.1 + CPU 回退）、冻结 C ABI（`RFB1` TLV）与 SQLite 3.54.1 WAL（`edits.db` / `presets.db`）。
-- `sony2fuji` CLI（`--analyze`、`--sample`、`--print-transfer`、`gui_store`）、最高 **Schema `v28`** Edit JSON（[edit-json.md](../lutools/docs/edit-json.md)）、桌面热重载（`rawlab-transfer-v1.json`）与 [`rawlab_mcp`](../tools/mcp/README.md)（`10` 个默认只读/渲染工具、`8` 个 `--enable-gui-sync` 工具、`8` 个 `--enable-takeover` 工具）。
+- `sony2fuji` CLI（`--analyze`、`--sample`、`--print-transfer`、`gui_store`）、最高 **Schema `v29`** Edit JSON（[edit-json.md](../lutools/docs/edit-json.md)）、桌面热重载（`rawlab-transfer-v1.json`）与 [`rawlab_mcp`](../tools/mcp/README.md)（`10` 个默认只读/渲染工具、`8` 个 `--enable-gui-sync` 工具、`8` 个 `--enable-takeover` 工具）。
 - 契约：[色彩与渲染契约](../lutools/docs/color-contract.md) · [DCP 输入校准契约](../lutools/docs/camera-input-profile.md)。
 
 </details>
@@ -207,7 +207,7 @@ bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # L
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.19.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [RawLab 0.18 深度技术解析](https://raw-lab.io/zh/blog/rawlab-0-18/)（[English](https://raw-lab.io/blog/rawlab-0-18/)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.19.0 发布说明（构建 41）](releases/v0.19/v0.19.0.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.19.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [RawLab 0.18 深度技术解析](https://raw-lab.io/zh/blog/rawlab-0-18/)（[English](https://raw-lab.io/blog/rawlab-0-18/)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.19.1 发布说明（构建 42）](releases/v0.19/v0.19.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md) · [胶片模拟数据调研](architecture/film-simulation-data-survey-2026-12-16.md)（历史路线图与设计原型见 git 历史 `079a60a7b`）
 

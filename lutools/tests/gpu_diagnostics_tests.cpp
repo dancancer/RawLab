@@ -589,7 +589,7 @@ int main() {
         const std::string unicodeDirName =
             "rawlab_u8_2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xF0\x9F\x93\xB7_test";
         const std::string unicodeFileName =
-            "2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xED\x95\x9C\xEA\xB8\x80_YVE0004.dng";
+            "2026\xE5\xB9\xB4" "10\xE6\x9C\x88_\xE5\x90\x8D" "1_\xED\x95\x9C\xEA\xB8\x80_DSC0004.dng";
 #if defined(_WIN32)
         for (const std::string& utf8Part : {unicodeDirName, unicodeFileName}) {
             for (const UINT cp : {936u, 932u}) {
