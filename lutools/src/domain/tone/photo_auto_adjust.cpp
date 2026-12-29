@@ -1,5 +1,6 @@
 #include "domain/tone/photo_auto_adjust.h"
 
+#include "domain/color/photo_color.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/tone/photo_display_v5_exposure.h"
@@ -427,8 +428,8 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     const float pull = smallestSatisfying([&](float amount) {
         render(-amount, shadows);
         size_t white = 0;
-        for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= .95f;
-        return float(double(white) / count) - .02f;
+        for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= kAutoNearWhiteSrgb;
+        return float(double(white) / count) - kAutoNearWhiteMaxFraction;
     }, input.displayReferred ? .25f : .4f);
     const float highlights = -roundTone(pull, .05f);
     render(highlights, shadows);

@@ -486,27 +486,100 @@ void testItem2AutoExposureAndAutoAdjustV5() {
               " subjPureWhite%=" + std::to_string(subjPureWhitePct));
     }
 
-    // 12-1b. Ordinary dark-median photo that already has bright white (P99.5 >= 0.95 sRGB): must not push into blown white.
+    // 12-1b. Ordinary dark-median photo that already has 5% near-white (P98 >= 0.95 sRGB): must not push into blown white.
     {
         std::vector<uint8_t> rgb(size_t(w) * h * 3u);
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const size_t idx = (size_t(y) * w + x) * 3u;
-                double lin = 0.06;
-                if (y < 2) lin = 0.96;
-                else if (y < 19) lin = 0.75;
-                const uint8_t v = toU8(lin);
-                rgb[idx + 0] = v;
-                rgb[idx + 1] = v;
-                rgb[idx + 2] = v;
-            }
+        const size_t total = size_t(w) * h;
+        const size_t nearWhiteCount = (total * 5u) / 100u;
+        for (size_t i = 0; i < total; ++i) {
+            double lin = 0.06;
+            if (i < nearWhiteCount) lin = 0.96;
+            else if (i < (total * 20u) / 100u) lin = 0.75;
+            const uint8_t v = toU8(lin);
+            rgb[i * 3 + 0] = v;
+            rgb[i * 3 + 1] = v;
+            rgb[i * 3 + 2] = v;
         }
         pipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV5);
         float evV5 = 0.0f;
         auto rp = makeDisplayParams(rgb, w, h);
         const bool ok5 = pipe.estimateAutoExposure(rp, evV5) == sony2fuji::RenderStatus::Ok;
         check(ok5 && evV5 >= 0.0f && evV5 <= 0.05f,
-              "12-1b already-white photo not pushed brighter ev=" + std::to_string(evV5));
+              "12-1b 5%-near-white photo not pushed brighter ev=" + std::to_string(evV5));
+    }
+
+    // 12b-1c. Dark night scene (median sRGB 0.18) + 0.6% streetlights (250/255): P98 cap lets median lift to ~0.1845 linear.
+    {
+        const int nw = 100, nh = 100;
+        const size_t total = size_t(nw) * nh;
+        const size_t lampCount = 60u;  // 0.6%
+        std::vector<uint8_t> rgb(total * 3u);
+        const uint8_t base = static_cast<uint8_t>(std::lround(0.18 * 255.0));
+        for (size_t i = 0; i < total; ++i) {
+            const uint8_t v = (i < lampCount) ? 250u : base;
+            rgb[i * 3 + 0] = v;
+            rgb[i * 3 + 1] = v;
+            rgb[i * 3 + 2] = v;
+        }
+        pipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV5);
+        float evV5 = 0.0f;
+        auto rp = makeDisplayParams(rgb, nw, nh);
+        const bool ok5 = pipe.estimateAutoExposure(rp, evV5) == sony2fuji::RenderStatus::Ok;
+        sony2fuji::CanonicalEditState st{};
+        st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        st.exposureEv = evV5;
+        sony2fuji::OwnedPixelBuffer out{};
+        const bool okR = pipe.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                         pipe.renderWithOptions(makeDisplayOpt(rgb, nw, nh), nullptr, &out) == sony2fuji::RenderStatus::Ok;
+        const auto* od = bytesOf(out);
+        std::vector<double> lumas(total);
+        for (size_t i = 0; i < total; ++i) {
+            lumas[i] = 0.2126 * srgbDec(od[i * 3 + 0] / 255.0) +
+                       0.7152 * srgbDec(od[i * 3 + 1] / 255.0) +
+                       0.0722 * srgbDec(od[i * 3 + 2] / 255.0);
+        }
+        std::sort(lumas.begin(), lumas.end());
+        const double medAfter = lumas[total / 2];
+        check(ok5 && okR && evV5 > 1.0f && std::abs(medAfter - 0.1845) <= 0.1845 * 0.05,
+              "12b-1c dark night + 0.6% streetlights lifts median to ~0.1845 ev=" +
+              std::to_string(evV5) + " medAfter=" + std::to_string(medAfter));
+    }
+
+    // 12b-1d. Dark indoor subject (median sRGB 0.25) + 1.5% bright window (245/255): P98 cap lets median lift to ~0.1845 linear.
+    {
+        const int nw = 100, nh = 100;
+        const size_t total = size_t(nw) * nh;
+        const size_t winCount = 150u;  // 1.5%
+        std::vector<uint8_t> rgb(total * 3u);
+        const uint8_t base = static_cast<uint8_t>(std::lround(0.25 * 255.0));
+        for (size_t i = 0; i < total; ++i) {
+            const uint8_t v = (i < winCount) ? 245u : base;
+            rgb[i * 3 + 0] = v;
+            rgb[i * 3 + 1] = v;
+            rgb[i * 3 + 2] = v;
+        }
+        pipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV5);
+        float evV5 = 0.0f;
+        auto rp = makeDisplayParams(rgb, nw, nh);
+        const bool ok5 = pipe.estimateAutoExposure(rp, evV5) == sony2fuji::RenderStatus::Ok;
+        sony2fuji::CanonicalEditState st{};
+        st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        st.exposureEv = evV5;
+        sony2fuji::OwnedPixelBuffer out{};
+        const bool okR = pipe.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                         pipe.renderWithOptions(makeDisplayOpt(rgb, nw, nh), nullptr, &out) == sony2fuji::RenderStatus::Ok;
+        const auto* od = bytesOf(out);
+        std::vector<double> lumas(total);
+        for (size_t i = 0; i < total; ++i) {
+            lumas[i] = 0.2126 * srgbDec(od[i * 3 + 0] / 255.0) +
+                       0.7152 * srgbDec(od[i * 3 + 1] / 255.0) +
+                       0.0722 * srgbDec(od[i * 3 + 2] / 255.0);
+        }
+        std::sort(lumas.begin(), lumas.end());
+        const double medAfter = lumas[total / 2];
+        check(ok5 && okR && evV5 > 0.8f && std::abs(medAfter - 0.1845) <= 0.1845 * 0.05,
+              "12b-1d dark indoor + 1.5% bright window lifts median to ~0.1845 ev=" +
+              std::to_string(evV5) + " medAfter=" + std::to_string(medAfter));
     }
 
     // 12-2a. Muted-color photo auto-adjust vibrance: v5 uses calibrated 0.25 cap while v4 keeps 0.15 cap unchanged.

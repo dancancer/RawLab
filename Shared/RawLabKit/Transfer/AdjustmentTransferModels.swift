@@ -36,6 +36,10 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
         case .retainedTargetProcessingVersion: return "处理版本与来源不同，已沿用当前照片的处理版本"
         }
     }
+
+    public static func localizedStatusSummary(_ notices: [AdjustmentTransferNotice], bundle: Bundle = .main) -> String {
+        notices.map { L10n.text($0.promptKey, bundle: bundle) }.joined(separator: "；")
+    }
 }
 
 public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {

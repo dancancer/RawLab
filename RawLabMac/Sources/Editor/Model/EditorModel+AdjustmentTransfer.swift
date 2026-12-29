@@ -303,9 +303,9 @@ extension EditorModel {
     private func showAdjustmentTransferNotices(_ operation: PreparedAdjustmentTransfer, _ outcomes: [AdjustmentTransferOutcome]) {
         let notices = operation.effectiveNotices(outcomes)
         adjustmentPasteNotices = notices
-        let key = notices.map(\.promptKey).joined(separator: "；")
-        guard !key.isEmpty else { return }
-        saveStatusKey = key
+        let message = AdjustmentTransferNotice.localizedStatusSummary(notices)
+        guard !message.isEmpty else { return }
+        saveStatusKey = message
         clearSaveStatusLater()
     }
 

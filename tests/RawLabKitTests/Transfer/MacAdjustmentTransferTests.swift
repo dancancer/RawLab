@@ -1496,4 +1496,38 @@ final class MacAdjustmentTransferTests: XCTestCase {
         XCTAssertEqual(snapApplied.status, .applied)
         XCTAssertEqual(snapApplied.saved?.state?.settings.exposureMode, .preview)
     }
+
+    func testMultipleTransferNoticesLocalizeIndividuallyForStatusBar() throws {
+        let macResourcesURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("RawLabMac/Resources")
+        let bundle = try XCTUnwrap(Bundle(url: macResourcesURL))
+        let previous = UserDefaults.standard.string(forKey: L10n.preferenceKey)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: L10n.preferenceKey) }
+            else { UserDefaults.standard.removeObject(forKey: L10n.preferenceKey) }
+        }
+
+        let notices: [AdjustmentTransferNotice] = [.retainedTargetProcessingVersion, .ignoredRelativeWhiteBalance]
+        let expected: [(lang: String, parts: [String])] = [
+            ("en", ["Processing version differs from the source; the current photo's processing version is kept", "Non-RAW relative white balance ignored"]),
+            ("de", ["Verarbeitungsversion unterscheidet sich von der Quelle; die Verarbeitungsversion des aktuellen Fotos wird beibehalten", "Relativer Weißabgleich für Nicht-RAW ignoriert"]),
+            ("ja", ["処理バージョンがソースと異なるため、現在の写真の処理バージョンを維持しました", "非RAWの相対ホワイトバランスを無視しました"]),
+            ("zh-Hans", ["处理版本与来源不同，已沿用当前照片的处理版本", "已忽略非 RAW 相对白平衡"]),
+        ]
+        for entry in expected {
+            UserDefaults.standard.set(entry.lang, forKey: L10n.preferenceKey)
+            let summary = AdjustmentTransferNotice.localizedStatusSummary(notices, bundle: bundle)
+            let joined = entry.parts.joined(separator: "；")
+            XCTAssertEqual(summary, joined, "Each notice must translate before joining (\(entry.lang))")
+            XCTAssertEqual(L10n.text(summary, bundle: bundle), joined, "EditorModel.saveStatus L10n.text pass-through preserves localized summary (\(entry.lang))")
+            if entry.lang == "en" || entry.lang == "de" {
+                XCTAssertFalse(summary.contains("处理版本"), "Non-Chinese status bar summary must not leak untranslated Chinese (\(entry.lang))")
+                XCTAssertFalse(summary.contains("已忽略"), "Non-Chinese status bar summary must not leak untranslated Chinese (\(entry.lang))")
+            }
+        }
+    }
 }

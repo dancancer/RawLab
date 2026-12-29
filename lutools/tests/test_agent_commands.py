@@ -1853,7 +1853,7 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(insp["kind"], "parametric_preset")
             self.assertFalse(insp["sidecar_written"])
             self.assertFalse(insp["preset_payload"]["source"]["is_raw"])
-            self.assertEqual(insp["preset_payload"]["source"]["processing_version"], 3)
+            self.assertEqual(insp["preset_payload"]["source"]["processing_version"], 5)
             self.assertAlmostEqual(insp["preset_payload"]["values"]["light.highlights"], 0.4, places=6)
 
             data_dir = root / "appdata"
