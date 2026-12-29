@@ -107,7 +107,7 @@ internal static class PhotoInput
     internal static HDRProbeState ProbeCameraRaw(string path, out HDRSourceInfo? info, int processingVersion = 3)
     {
         if (!IsRaw(path)) { info = null; return HDRProbeState.NotHDR; }
-        var effectiveVersion = Math.Clamp(processingVersion, 1, 4);
+        var effectiveVersion = Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion);
         return PhotoProbeCache.Shared.GetOrProbe(path, cameraRaw: true, effectiveVersion,
             ProbeCameraRawUncached, out info);
     }

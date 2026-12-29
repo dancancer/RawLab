@@ -12,7 +12,7 @@ public sealed partial class Adjustments
     }
 
     private CaptureSharpeningSettings? CaptureSharpeningForSnapshot() =>
-        Processing.Version == 4 && captureSharpening.RequiresSchemaV27
+        Processing.SupportsRawFrontEndV4 && captureSharpening.RequiresSchemaV27
             ? captureSharpening
             : null;
 
@@ -26,7 +26,7 @@ public sealed partial class Adjustments
             if (snapshot.RawDetailStored is { } rd && rd != cs.Enabled)
                 throw new InvalidDataException("RawDetail conflicts with CaptureSharpening.Enabled.");
         }
-        return processing.Version == 4
+        return processing.SupportsRawFrontEndV4
             ? CaptureSharpeningSettings.ResolveEffective(snapshot.RawDetail ?? true, snapshot.CaptureSharpening)
             : CaptureSharpeningSettings.Default;
     }

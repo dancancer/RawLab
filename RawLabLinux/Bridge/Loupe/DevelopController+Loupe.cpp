@@ -80,7 +80,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     neutralState.params.x3fInput = isX3fPhoto_;
     neutralState.params.rasterInput = isRasterPhoto_;
     neutralState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
-    if (!isRasterPhoto_ && !isX3fPhoto_ && neutralState.params.processingVersion == 4u) {
+    if (!isRasterPhoto_ && !isX3fPhoto_ && supportsRawFrontEndV4(neutralState.params.processingVersion)) {
         neutralState.params.captureSharpening = openBaselineCaptureSharpening_;
         neutralState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
@@ -120,7 +120,7 @@ void DevelopController::scheduleSplitBeforeRender() {
     baseState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
     baseState.params.geometry = state_.params.geometry;
     baseState.params.lensCorrection = state_.params.lensCorrection;
-    if (!isRasterPhoto_ && !isX3fPhoto_ && baseState.params.processingVersion == 4u) {
+    if (!isRasterPhoto_ && !isX3fPhoto_ && supportsRawFrontEndV4(baseState.params.processingVersion)) {
         baseState.params.captureSharpening = openBaselineCaptureSharpening_;
         baseState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }

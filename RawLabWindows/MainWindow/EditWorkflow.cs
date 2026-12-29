@@ -333,7 +333,7 @@ public partial class MainWindow
             if (!documentController.Settings.IsHDREditing &&
                 !PhotoInput.IsRaster(documentController.File) &&
                 !PhotoInput.IsX3f(documentController.File) &&
-                documentController.Settings.Processing.Version == 4 &&
+                documentController.Settings.Processing.SupportsRawFrontEndV4 &&
                 documentController.Settings.InputProfile is { IsDcpFile: true } activeIp)
             {
                 CameraInputProfileStore.VerifiedPath(activeIp, documentController.Paths.CameraInputProfilesDirectory);

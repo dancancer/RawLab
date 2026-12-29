@@ -428,8 +428,8 @@ public sealed record HDRSettings
         GeometrySettings? geometry = null)
     {
         var camera = development ?? new();
-        var clampedVersion = Math.Clamp(processingVersion, 1, 4);
-        var effectiveCs = clampedVersion == 4
+        var clampedVersion = Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion);
+        var effectiveCs = ProcessingIdentity.HasRawFrontEndV4(clampedVersion)
             ? CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening)
             : CaptureSharpeningSettings.Default;
         effectiveCs.Validate();

@@ -45,7 +45,7 @@ internal sealed partial class EditorDocumentController
     internal Adjustments PrepareOpenBaselineDefaultSettings(string path)
     {
         var defaults = PrepareNewPhotoDefaultSettings(path);
-        if (!PhotoInput.IsRaster(path) && !PhotoInput.IsX3f(path) && defaults.Processing.Version == 4)
+        if (!PhotoInput.IsRaster(path) && !PhotoInput.IsX3f(path) && defaults.Processing.SupportsRawFrontEndV4)
             defaults.CaptureSharpening = openBaselineCaptureSharpening;
         return defaults;
     }
@@ -56,7 +56,7 @@ internal sealed partial class EditorDocumentController
         Adjustments candidate,
         CaptureSharpeningSettings configuredDefault)
     {
-        if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || candidate.Processing.Version != 4)
+        if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || !candidate.Processing.SupportsRawFrontEndV4)
             return CaptureSharpeningSettings.Default;
         if (restored != null)
         {

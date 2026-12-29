@@ -89,6 +89,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(QVariantMap analogDiffusion READ analogDiffusion NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantMap analogFilm READ analogFilm NOTIFY adjustmentsChanged)
     Q_PROPERTY(int processingVersion READ processingVersion NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool supportsRawFrontEndV4 READ supportsRawFrontEndV4 NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool rawDetail READ rawDetail NOTIFY adjustmentsChanged)
     Q_PROPERTY(int exposureMode READ exposureMode NOTIFY adjustmentsChanged)
     Q_PROPERTY(int x3fMode READ x3fMode NOTIFY adjustmentsChanged)
@@ -110,7 +111,6 @@ class DevelopController : public QObject {
     Q_PROPERTY(QVariantMap captureSharpeningDefaults READ captureSharpeningDefaults NOTIFY captureSharpeningDefaultsChanged)
     Q_PROPERTY(bool captureSharpeningMaskPreviewActive READ captureSharpeningMaskPreviewActive NOTIFY maskPreviewChanged)
     Q_PROPERTY(bool sharpenMaskPreviewActive READ sharpenMaskPreviewActive NOTIFY maskPreviewChanged)
-
     Q_PROPERTY(double sharpening READ sharpening NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool sharpenV2Luminance READ sharpenV2Luminance NOTIFY adjustmentsChanged)
     Q_PROPERTY(double sharpenV2Radius READ sharpenV2Radius NOTIFY adjustmentsChanged)
@@ -286,8 +286,8 @@ public:
     QVariantMap analogDiffusion() const { return state_.opticalDiffusion.toVariantMap(); }
     QVariantMap analogFilm() const { return state_.filmEmulsion.toVariantMap(); }
     int processingVersion() const noexcept { return static_cast<int>(state_.params.processingVersion); }
-    bool rawDetail() const noexcept { return state_.params.rawDetail; }
-    int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
+    bool supportsRawFrontEndV4() const noexcept { return rawlab::supportsRawFrontEndV4(state_.params.processingVersion); }
+    bool rawDetail() const noexcept { return state_.params.rawDetail; } int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
     int x3fMode() const noexcept { return static_cast<int>(state_.params.x3fMode); }
     QString processingSummaryText() const;
     bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(openBaselineCaptureSharpening_); }

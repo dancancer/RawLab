@@ -113,7 +113,7 @@ void writeDetailEffectsToSettings(
     QJsonObject& settings
 ) {
     // Capture Sharpening v2 / rawDetail
-    if (!isRaster && !isX3f && params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)) {
+    if (!isRaster && !isX3f && supportsRawFrontEndV4(params.processingVersion)) {
         const CaptureSharpeningSettings effCs =
             CaptureSharpeningSettings::resolveEffective(params.rawDetail, params.captureSharpening);
         if (effCs.requiresSchemaV27()) {

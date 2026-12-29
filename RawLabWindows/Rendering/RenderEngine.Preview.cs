@@ -22,11 +22,11 @@ internal sealed partial class RenderEngine
             var sourceFingerprint = ProbePreviewSourceFingerprint(path, settings);
             var preparedRecipe = settings.IsHDREditing ? (PreparedRecipeSettings?)null : PrepareRecipe(path, settings);
             var isRaster = PhotoInput.IsRaster(path);
-            var effectiveCaptureSharpening = !isRaster && settings.Processing.Version == 4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default;
+            var effectiveCaptureSharpening = !isRaster && settings.Processing.SupportsRawFrontEndV4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default;
             var effectiveRawDetail = effectiveCaptureSharpening.Enabled;
             var neutralCaptureSharpening = NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening);
             var (previewInputProfilePath, previewIncludeInputProfile) = ResolveInputProfile(path, preparedRecipe?.Settings ?? settings, isExport: false, outputPath: null, out var inputProfileDegraded);
-            var effectiveInputProfile = !isRaster && !PhotoInput.IsX3f(path) && !settings.IsHDREditing && settings.Processing.Version == 4 && !inputProfileDegraded
+            var effectiveInputProfile = !isRaster && !PhotoInput.IsX3f(path) && !settings.IsHDREditing && settings.Processing.SupportsRawFrontEndV4 && !inputProfileDegraded
                 ? settings.InputProfile
                 : null;
             var editState = preparedRecipe is { } resolved
@@ -218,7 +218,7 @@ internal sealed partial class RenderEngine
         var recipeTintOffset = settings.MasterRecipeID != null &&
             settings[Parameter.Tint] * settings[Parameter.Strength] != 0;
         var captureSharpeningDiffers = !PhotoInput.IsX3f(path) &&
-            settings.Processing.Version == 4 &&
+            settings.Processing.SupportsRawFrontEndV4 &&
             settings.CaptureSharpening != neutralSettings.CaptureSharpening;
         return !settings.CameraWhiteBalance ||
             recipeTintOffset ||

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -16,8 +17,11 @@ public sealed class ProcessingV4ModelTests
         Assert.Equal(ProcessingIdentity.V4, ProcessingIdentity.Current);
         Assert.Equal(3, ProcessingIdentity.V3.Version);
         Assert.Equal(4, ProcessingIdentity.V4.Version);
+        Assert.Equal(5, ProcessingIdentity.V5.Version);
+        Assert.Equal(5, ProcessingIdentity.MaxSupportedVersion);
         Assert.Equal(ProcessingIdentity.V4, ProcessingIdentity.Require(ProcessingIdentity.V4));
-        Assert.Throws<InvalidDataException>(() => ProcessingIdentity.Require(new ProcessingIdentity("rawlab", 5, "standard")));
+        Assert.Equal(ProcessingIdentity.V5, ProcessingIdentity.Require(ProcessingIdentity.V5));
+        Assert.Throws<InvalidDataException>(() => ProcessingIdentity.Require(new ProcessingIdentity("rawlab", 6, "standard")));
 
         var settings = new Adjustments();
         Assert.Equal(ProcessingIdentity.V4, settings.Processing);
@@ -27,9 +31,80 @@ public sealed class ProcessingV4ModelTests
         Assert.False(settings.RawDetail);
         settings.Processing = ProcessingIdentity.V4;
         Assert.False(settings.RawDetail);
+        settings.Processing = ProcessingIdentity.V5;
+        Assert.Equal(ProcessingIdentity.V5, settings.Processing);
+        Assert.False(settings.RawDetail);
         settings.Processing = ProcessingIdentity.V3;
         Assert.Equal(ProcessingIdentity.V3, settings.Processing);
         Assert.True(settings.RawDetail);
+    }
+
+    [Fact]
+    public void ProcessingV5CoreHeaderConsistencyRoundTripFrontEndAndTransfer()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? headerPath = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "lutools", "include", "sony2fuji", "ffi", "sony2fuji_c.h");
+            if (File.Exists(candidate)) { headerPath = candidate; break; }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(headerPath);
+        var header = File.ReadAllText(headerPath!);
+        var maxHeaderVersion = System.Text.RegularExpressions.Regex
+            .Matches(header, @"SONY2FUJI_PROCESSING_[A-Z0-9_]+\s*=\s*(\d+)")
+            .Select(m => int.Parse(m.Groups[1].Value))
+            .Max();
+        Assert.Equal(ProcessingIdentity.MaxSupportedVersion, maxHeaderVersion);
+        Assert.Equal(4, ProcessingIdentity.Current.Version);
+
+        var customCs = CaptureSharpeningSettings.AutoDefault with
+        {
+            RadiusMode = CaptureSharpeningRadiusMode.Manual,
+            Radius = 1.05,
+            Iterations = 4
+        };
+        var dngProfile = new CameraInputProfileSettings
+        {
+            Source = CameraInputProfileSources.DngEmbedded,
+            DngProfileIndex = 1,
+            ProfileName = "Camera Standard",
+        };
+        var v5 = new Adjustments { Processing = ProcessingIdentity.V5, CaptureSharpening = customCs, InputProfile = dngProfile };
+        v5.Set(Parameter.Exposure, 0.35);
+
+        var snap = v5.Capture();
+        var json = JsonSerializer.Serialize(snap);
+        var restored = JsonSerializer.Deserialize<AdjustmentSnapshot>(json)!.Restore();
+        Assert.Equal(ProcessingIdentity.V5, restored.Processing);
+        Assert.Equal(customCs, restored.CaptureSharpening);
+        Assert.Equal(dngProfile, restored.InputProfile);
+
+        Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, restored));
+        Assert.True(EditorAdjustmentRules.ShowsCameraInputProfileSection(isRawSource: true, isX3fSource: false, restored));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningSwitchToV4(isRawSource: true, isX3fSource: false, restored));
+
+        var recipeJson = CanonicalEditRecipe.Encode(restored, isRaster: false);
+        using (var doc = JsonDocument.Parse(recipeJson))
+        {
+            Assert.Equal(5, doc.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+        }
+        var tlvSnap = ParamsBinaryTlv.SdrSnapshot.FromSdr(restored, isRaster: false);
+        Assert.Equal(5u, tlvSnap.ProcessingVersion);
+        Assert.Equal(customCs, tlvSnap.EffectiveCaptureSharpening);
+
+        var id = new OriginalIdentity("v5-src.arw", 1, 2, 3);
+        var payload = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom([AdjustmentField.Exposure], includeCaptureSharpening: true),
+            new SavedEdit(id, snap, null),
+            new AdjustmentTransferContext(id.Path, IsRaw: true));
+        Assert.Equal(5, payload.Source.ProcessingVersion);
+        Assert.Equal(customCs, payload.CaptureSharpening);
+        var target = new SavedEdit(new OriginalIdentity("v5-dst.arw", 4, 5, 6), new Adjustments { Processing = ProcessingIdentity.V5 }.Capture(), null);
+        var prepared = AdjustmentTransfer.Prepare(payload, target, new AdjustmentTransferContext(target.Identity.Path, IsRaw: true));
+        Assert.Equal(ProcessingIdentity.V5, prepared.Settings.Processing);
+        Assert.Equal(customCs, prepared.Settings.EffectiveCaptureSharpening);
     }
 
     [Fact]

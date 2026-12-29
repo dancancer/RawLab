@@ -170,7 +170,7 @@ public sealed partial class Adjustments
         set
         {
             var next = value ?? ProcessingIdentity.Current;
-            if (next.Version != 4)
+            if (!next.SupportsRawFrontEndV4)
             {
                 captureSharpening = CaptureSharpeningSettings.Default;
                 InputProfile = null;
@@ -389,9 +389,9 @@ public sealed partial class Adjustments
         Denoise, Effects, DisplayChromaDenoise, Hsl, MasterRecipeID, Lens, geometry) {
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
         Processing = ProcessingIdentity.Require(Processing),
-        RawDetail = Processing.Version == 4 && !RawDetail ? false : null,
+        RawDetail = Processing.SupportsRawFrontEndV4 && !RawDetail ? false : null,
         CaptureSharpening = CaptureSharpeningForSnapshot(),
-        InputProfile = Processing.Version == 4 && InputProfile is { IsValid: true } ip ? ip : null,
+        InputProfile = Processing.SupportsRawFrontEndV4 && InputProfile is { IsValid: true } ip ? ip : null,
         X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
         AIDenoiseMode = AIDenoiseMode == "fast" ? null : AIDenoiseMode,
@@ -515,7 +515,7 @@ public sealed partial class Adjustments
         var result = new Adjustments {
             Processing = processing,
             CaptureSharpening = ResolveSnapshotCaptureSharpening(processing, snapshot),
-            InputProfile = processing.Version == 4 ? snapshot.InputProfile : null,
+            InputProfile = processing.SupportsRawFrontEndV4 ? snapshot.InputProfile : null,
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,
             AIDenoiseEnabled = snapshot.AIDenoiseEnabled,

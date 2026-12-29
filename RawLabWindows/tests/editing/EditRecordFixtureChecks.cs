@@ -797,6 +797,7 @@ internal static class EditRecordFixtureChecks
             2 => ProcessingIdentity.C5,
             3 => ProcessingIdentity.V3,
             4 => ProcessingIdentity.V4,
+            5 => ProcessingIdentity.V5,
             _ => ProcessingIdentity.Current
         };
         bool? rawDetail = metadata.TryGetProperty("raw_detail", out var rdEl) &&

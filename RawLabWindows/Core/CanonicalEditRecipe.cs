@@ -25,7 +25,7 @@ internal static class CanonicalEditRecipe
         }
         var payload = new
         {
-            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 4), "standard"),
+            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion), "standard"),
             edits
         };
         return JsonSerializer.Serialize(payload, SerializerOptions);
@@ -35,7 +35,7 @@ internal static class CanonicalEditRecipe
     {
         var payload = new
         {
-            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 4), "standard"),
+            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion), "standard"),
             edits = new
             {
                 exposure = new ExposurePayload(exposureMode, 0, 1),
@@ -299,7 +299,7 @@ internal static class CanonicalEditRecipe
         var (csRawDetail, csPayload, csSchemaMin) = ResolveCaptureSharpeningRecipe(settings, isRaster, processingVersion);
         var activeInputProfile = includeInputProfile &&
             !isRaster &&
-            processingVersion == 4 &&
+            ProcessingIdentity.HasRawFrontEndV4(processingVersion) &&
             settings.InputProfile is { IsValid: true } ip &&
             (!ip.IsDcpFile || !string.IsNullOrEmpty(inputProfilePath))
             ? ip
@@ -462,7 +462,7 @@ internal static class CanonicalEditRecipe
         bool isRaster,
         int processingVersion)
     {
-        if (isRaster || processingVersion != 4) return (null, null, 0);
+        if (isRaster || !ProcessingIdentity.HasRawFrontEndV4(processingVersion)) return (null, null, 0);
         var effective = CaptureSharpeningSettings.ResolveEffective(settings.RawDetail, settings.CaptureSharpening);
         effective.Validate();
         if (effective.IsLegacyV4Default) return (null, null, 0);

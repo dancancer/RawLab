@@ -49,7 +49,7 @@ Popup {
             color: "#444449"
         }
 
-        // Processing version (v4 .. v1)
+        // Processing version (v5 .. v1)
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 5
@@ -65,7 +65,7 @@ Popup {
                 spacing: 4
 
                 Repeater {
-                    model: [4, 3, 2, 1]
+                    model: [5, 4, 3, 2, 1]
                     delegate: Button {
                         required property int modelData
                         readonly property bool selected: root.controller.processingVersion === modelData
@@ -94,10 +94,10 @@ Popup {
             }
         }
 
-        // Capture Sharpening / RAW Detail (v4 + Capture-Sharpening-capable RAW only)
+        // Capture Sharpening / RAW Detail (v4+ + Capture-Sharpening-capable RAW only)
         ColumnLayout {
             Layout.fillWidth: true
-            visible: root.controller.supportsCaptureSharpening && root.controller.processingVersion === 4
+            visible: root.controller.supportsCaptureSharpening && root.controller.supportsRawFrontEndV4
             spacing: 4
 
             RowLayout {

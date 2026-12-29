@@ -27,15 +27,22 @@ public sealed record ProcessingIdentity(
     [property: JsonPropertyName("version"), JsonRequired] int Version,
     [property: JsonPropertyName("quality"), JsonRequired] string Quality)
 {
+    public const int MaxSupportedVersion = 5;
     public static readonly ProcessingIdentity Legacy = new("rawlab", 1, "standard");
     public static readonly ProcessingIdentity C5 = new("rawlab", 2, "standard");
     public static readonly ProcessingIdentity V3 = new("rawlab", 3, "standard");
     public static readonly ProcessingIdentity V4 = new("rawlab", 4, "standard");
+    public static readonly ProcessingIdentity V5 = new("rawlab", 5, "standard");
     public static readonly ProcessingIdentity Current = V4;
+
+    public static bool IsSupportedVersion(int version) => version is >= 1 and <= MaxSupportedVersion;
+    public static bool HasRawFrontEndV4(int version) => version is >= 4 and <= MaxSupportedVersion;
+    [JsonIgnore]
+    public bool SupportsRawFrontEndV4 => HasRawFrontEndV4(Version);
 
     public static ProcessingIdentity Require(ProcessingIdentity? value)
     {
-        if (value is not { Family: "rawlab", Version: 1 or 2 or 3 or 4, Quality: "standard" })
+        if (value is not { Family: "rawlab", Quality: "standard" } || !IsSupportedVersion(value.Version))
             throw new InvalidDataException(Loc.Text("不支持此处理版本，原有记录未被覆盖。"));
         return value;
     }
@@ -68,7 +75,7 @@ public sealed record AdjustmentSnapshot(
     public CaptureSharpeningSettings? CaptureSharpening { get; init; }
     [JsonIgnore]
     internal CaptureSharpeningSettings EffectiveCaptureSharpening =>
-        Processing.Version == 4
+        Processing.SupportsRawFrontEndV4
             ? CaptureSharpeningSettings.ResolveEffective(RawDetail ?? true, CaptureSharpening)
             : CaptureSharpeningSettings.Default;
     [JsonIgnore]
@@ -76,7 +83,7 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CameraInputProfileSettings? InputProfile { get; init; }
     [JsonIgnore]
-    internal CameraInputProfileSettings? EffectiveInputProfile => Processing.Version == 4 ? InputProfile : null;
+    internal CameraInputProfileSettings? EffectiveInputProfile => Processing.SupportsRawFrontEndV4 ? InputProfile : null;
     public X3fMode X3fMode { get; init; } = X3fMode.Legacy;
     public bool AIDenoiseEnabled { get; init; }
     private readonly double? aiDenoiseBlend;

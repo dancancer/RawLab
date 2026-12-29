@@ -19,7 +19,7 @@ internal static class NeutralReference
         Adjustments committed,
         CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
-        if (path == null || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || committed.Processing.Version != 4)
+        if (path == null || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || !committed.Processing.SupportsRawFrontEndV4)
             return CaptureSharpeningSettings.Default;
         if (baselineCaptureSharpening is { } baseline)
             return baseline;

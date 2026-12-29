@@ -76,7 +76,7 @@ void DevelopController::undo() {
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
-        (!supportsCaptureSharpening() || state_.params.processingVersion != 4u ||
+        (!supportsCaptureSharpening() || !supportsRawFrontEndV4(state_.params.processingVersion) ||
          !state_.params.captureSharpening.enabled)) {
         clearMaskPreviews(false);
     }
@@ -121,7 +121,7 @@ void DevelopController::redo() {
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
-        (!supportsCaptureSharpening() || state_.params.processingVersion != 4u ||
+        (!supportsCaptureSharpening() || !supportsRawFrontEndV4(state_.params.processingVersion) ||
          !state_.params.captureSharpening.enabled)) {
         clearMaskPreviews(false);
     }
@@ -501,15 +501,16 @@ void DevelopController::updateAnalogFilmEmulsion(const QVariantMap& patch, bool 
 
 void DevelopController::setProcessingVersion(int version) {
     if (agent_ && agent_->takeoverLocked()) return;
-    const uint32_t clamped = static_cast<uint32_t>(std::clamp(version, 1, 4));
+    const uint32_t clamped = static_cast<uint32_t>(std::clamp(version, 1, static_cast<int>(kMaxProcessingVersion)));
     if (clamped == state_.params.processingVersion) return;
     recordHistoryBefore(QStringLiteral("处理版本"), {}, false);
+    const bool prevFrontEndV4 = supportsRawFrontEndV4(state_.params.processingVersion);
     state_.params.processingVersion = clamped;
-    if (clamped != 4u) {
+    if (!supportsRawFrontEndV4(clamped)) {
         state_.params.captureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
         state_.params.rawDetail = true;
         clearMaskPreviews(true);
-    } else if (supportsCaptureSharpening()) {
+    } else if (!prevFrontEndV4 && supportsCaptureSharpening()) {
         state_.params.captureSharpening = openBaselineCaptureSharpening_;
         state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
@@ -567,7 +568,7 @@ void DevelopController::resetAdjustments() {
     reset.exposureMode = state_.params.exposureMode;
     reset.rasterInput = isRasterPhoto_;
     reset.x3fInput = isX3fPhoto_;
-    if (!isRasterPhoto_ && !isX3fPhoto_ && reset.processingVersion == 4u) {
+    if (!isRasterPhoto_ && !isX3fPhoto_ && supportsRawFrontEndV4(reset.processingVersion)) {
         reset.captureSharpening = openBaselineCaptureSharpening_;
         reset.rawDetail = openBaselineCaptureSharpening_.enabled;
     }

@@ -31,7 +31,7 @@ internal sealed partial class RenderEngine
         if (string.IsNullOrWhiteSpace(path) ||
             PhotoInput.IsRaster(path) ||
             PhotoInput.IsX3f(path) ||
-            settings.Processing != ProcessingIdentity.V4 ||
+            !settings.Processing.SupportsRawFrontEndV4 ||
             settings.ActiveAIDenoise)
             return null;
 

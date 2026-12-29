@@ -663,6 +663,52 @@ private slots:
         }
         QLocale::setDefault(QLocale::system());
     }
+
+    void testProcessingV5WireRecipeAndPersistence() {
+        static_assert(rawlab::kDefaultProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4));
+        static_assert(rawlab::kMaxProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5));
+        static_assert(rawlab::supportsRawFrontEndV4(4u));
+        static_assert(rawlab::supportsRawFrontEndV4(5u));
+        static_assert(!rawlab::supportsRawFrontEndV4(3u));
+
+        rawlab::SdrDevelopParams defaults{};
+        QCOMPARE(defaults.processingVersion, 4u);
+
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFileInfo::exists(dngPath));
+
+        rawlab::SdrDevelopParams v5Params{};
+        v5Params.processingVersion = 5u;
+        v5Params.captureSharpening = rawlab::CaptureSharpeningSettings::autoDefault();
+        v5Params.captureSharpening.radiusMode = rawlab::CaptureSharpeningRadiusMode::Manual;
+        v5Params.captureSharpening.radius = 0.92;
+        v5Params.rawDetail = true;
+
+        const auto snapV5 = rawlab::encodeFullSnapshot(v5Params);
+        uint32_t pv = 0u, schema = 0u;
+        QVERIFY(rfb1FindTag(snapV5, static_cast<uint16_t>(rawlab::Rfb1Tag::ProcessingVersion), &pv));
+        QCOMPARE(pv, 5u);
+        QVERIFY(rfb1FindTag(snapV5, static_cast<uint16_t>(rawlab::Rfb1Tag::SchemaVersion), &schema));
+        QCOMPARE(schema, 27u);
+
+        rawlab::DarkroomState state{};
+        state.params = v5Params;
+        rawlab::CatalogRepository catalog;
+        const QByteArray recipeUtf8 = rawlab::buildSessionEditStateJson(state, catalog, false, dngPath, nullptr).toUtf8();
+        const QJsonObject recipeObj = QJsonDocument::fromJson(recipeUtf8).object();
+        QCOMPARE(recipeObj.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(), 5);
+        QVERIFY(recipeObj.value(QStringLiteral("edits")).toObject().contains(QStringLiteral("capture_sharpening")));
+
+        rawlab::EditStoreBridge store(tempDir.path());
+        QString err;
+        QVERIFY2(store.savePhotoEdit(dngPath, state, false, &err), qPrintable(err));
+        rawlab::DarkroomState loaded{};
+        QVERIFY(store.loadPhotoEdit(dngPath, catalog, loaded));
+        QCOMPARE(loaded.params.processingVersion, 5u);
+        QCOMPARE(loaded.params.captureSharpening.radiusMode, rawlab::CaptureSharpeningRadiusMode::Manual);
+    }
 };
 
 QTEST_MAIN(DetailEffectsPerfTests)

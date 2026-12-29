@@ -11,7 +11,7 @@ Rectangle {
     property bool fineExpanded: false
 
     readonly property bool showCard: root.controller.supportsCaptureSharpening
-    readonly property bool csIsV4: root.controller.processingVersion === 4
+    readonly property bool csIsV4: root.controller.supportsRawFrontEndV4
     readonly property bool csActive: root.showCard && root.csIsV4 && root.controller.captureSharpeningEnabled
     readonly property bool csRadiusAuto: root.controller.captureSharpeningRadiusMode !== "manual"
     readonly property bool csThresholdAuto: root.controller.captureSharpeningThresholdMode !== "manual"

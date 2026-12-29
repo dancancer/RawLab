@@ -83,7 +83,7 @@ inline bool floatBitsEqual(float a, float b) noexcept {
 }
 
 inline CaptureSharpeningSettings effectiveCs(const SdrDevelopParams& p) noexcept {
-    if (p.rasterInput || p.x3fInput || p.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)) {
+    if (p.rasterInput || p.x3fInput || !supportsRawFrontEndV4(p.processingVersion)) {
         return CaptureSharpeningSettings::v4LegacyDefault();
     }
     return CaptureSharpeningSettings::resolveEffective(p.rawDetail, p.captureSharpening);
@@ -102,7 +102,7 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     out.processingVersion = std::clamp(
         raw.processingVersion,
         static_cast<uint32_t>(SONY2FUJI_PROCESSING_LEGACY),
-        static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)
+        kMaxProcessingVersion
     );
     out.captureSharpening = effectiveCs(out);
     out.rawDetail = out.captureSharpening.enabled;
@@ -249,7 +249,7 @@ CaptureSharpeningSettings SdrDevelopParams::effectiveCaptureSharpening() const n
 bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs) const noexcept {
     const SdrDevelopParams n = normalizeParams(*this);
     const CaptureSharpeningSettings expectedCs =
-        (n.rasterInput || n.x3fInput || n.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+        (n.rasterInput || n.x3fInput || !supportsRawFrontEndV4(n.processingVersion))
             ? CaptureSharpeningSettings::v4LegacyDefault()
             : baselineCs.normalized();
     return n.lookPath.empty() &&

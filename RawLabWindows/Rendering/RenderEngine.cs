@@ -394,7 +394,7 @@ internal sealed partial class RenderEngine : IDisposable
     {
         degraded = false;
         if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || settings.IsHDREditing ||
-            settings.Processing.Version != 4 || settings.InputProfile is not { IsValid: true } ip)
+            !settings.Processing.SupportsRawFrontEndV4 || settings.InputProfile is not { IsValid: true } ip)
         {
             return (null, false);
         }
