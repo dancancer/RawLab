@@ -3,14 +3,9 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-import math
+import argparse, json, math, sys
 from pathlib import Path
-import sys
 from typing import Any
-
-import display_v5_scale as _dv5
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -159,35 +154,40 @@ def _wavelet_new_raw_default(doc: dict[str, Any]) -> dict[str, Any]:
     return next(f for f in doc["fields"] if f["field_id"] == "detail.denoise.wavelet")["new_raw_default"]
 
 
-def _emit_swift_model(m: dict[str, Any]) -> str:
-    default = m["default"]
-    if default is None:
-        d_expr = ".none"
-    elif isinstance(default, bool):
-        d_expr = f".boolean({'true' if default else 'false'})"
-    elif isinstance(default, (int, float)):
-        d_expr = f".number({_fmt_double(default)})"
-    elif isinstance(default, str):
-        d_expr = f".string({_quote(default)})"
-    elif isinstance(default, dict):
-        d_expr = ".object"
-    else:
-        raise ValueError(f"Unsupported model default: {default!r}")
+def _dv5_scale(doc: dict[str, Any]) -> dict[str, Any]:
+    return next(f for f in doc["fields"] if f["field_id"] == "color.white_balance.temperature_kelvin")["display_v5_relative_scale"]
 
+
+def _dv5_block(doc: dict[str, Any], target: str) -> list[str]:
+    ds = _dv5_scale(doc)
+    z, m, lo, hi = (_fmt_double(ds[k]) for k in ("zero_kelvin", "mired_per_unit", "min_slider", "max_slider"))
+    if target == "swift":
+        return ["        public enum DisplayV5RelativeWb {", f"            public static let zeroKelvin: Double = {z}", f"            public static let miredPerUnit: Double = {m}", f"            public static let sliderMin: Double = {lo}", f"            public static let sliderMax: Double = {hi}", f"            public static let sliderRange: ClosedRange<Double> = {lo}...{hi}", "        }"]
+    if target == "kotlin":
+        return [f"        object DisplayV5RelativeWb {{ const val zeroKelvin = {z}; const val miredPerUnit = {m}; const val sliderMin = {lo}; const val sliderMax = {hi} }}"]
+    if target == "csharp":
+        return ["        public static class DisplayV5RelativeWb", "        {", f"            public const double ZeroKelvin = {z};", f"            public const double MiredPerUnit = {m};", f"            public const double SliderMin = {lo};", f"            public const double SliderMax = {hi};", "        }"]
+    if target == "cpp_core":
+        return ["namespace DisplayV5RelativeWb {", f"inline constexpr double kZeroKelvin = {z};", f"inline constexpr double kMiredPerUnit = {m};", f"inline constexpr double kSliderMin = {lo};", f"inline constexpr double kSliderMax = {hi};", "} // namespace DisplayV5RelativeWb", ""]
+    return [f"namespace DisplayV5RelativeWb {{\n    inline constexpr double kZeroKelvin = {z}, kMiredPerUnit = {m}, kSliderMin = {lo}, kSliderMax = {hi};\n}}"]
+
+
+def _dv5_attach_mcp(entry: dict[str, Any], target: dict[str, Any]) -> None:
+    if not (ds := entry.get("display_v5_relative_scale")):
+        return
+    target["display_v5_relative_scale"] = ds
+    target["display_v5_relative_note"] = f"Protocol always uses Kelvin. For non-RAW SDR images at processing version >= 5, the UI slider is {int(ds['min_slider'])}..{int(ds['max_slider'])} mapped via u = (1e6/{int(ds['zero_kelvin'])} - 1e6/K) / {ds['mired_per_unit']} and K = 1e6 / (1e6/{int(ds['zero_kelvin'])} - {ds['mired_per_unit']}*u) (u = 0 -> {int(ds['zero_kelvin'])} K); UI tint range is {int(ds['min_slider'])}..{int(ds['max_slider'])}."
+
+
+def _emit_swift_model(m: dict[str, Any]) -> str:
     return (
         "AdjustmentFieldModelSpec("
-        f"supported: {'true' if m['supported'] else 'false'}, "
-        f"modes: {_swift_str_list(m['modes'])}, "
-        f"storageType: {_quote(m['storage_type'])}, "
-        f"nullable: {'true' if m['nullable'] else 'false'}, "
-        f"min: {_swift_opt_double(m['min'])}, "
-        f"max: {_swift_opt_double(m['max'])}, "
-        f"defaultValue: {d_expr}, "
-        f"scaleFromProtocol: {_quote(m['scale_from_protocol'])}, "
-        f"quantization: .{m['quantization']}, "
-        f"hdrMin: {_swift_opt_double(m.get('hdr_min'))}, "
-        f"hdrMax: {_swift_opt_double(m.get('hdr_max'))}, "
-        f"hdrDefaultNumber: {_swift_opt_double(m.get('hdr_default'))}, "
+        f"supported: {'true' if m['supported'] else 'false'}, modes: {_swift_str_list(m['modes'])}, "
+        f"storageType: {_quote(m['storage_type'])}, nullable: {'true' if m['nullable'] else 'false'}, "
+        f"min: {_swift_opt_double(m['min'])}, max: {_swift_opt_double(m['max'])}, "
+        f"defaultValue: {_swift_default_expr(m['default'])}, scaleFromProtocol: {_quote(m['scale_from_protocol'])}, "
+        f"quantization: .{m['quantization']}, hdrMin: {_swift_opt_double(m.get('hdr_min'))}, "
+        f"hdrMax: {_swift_opt_double(m.get('hdr_max'))}, hdrDefaultNumber: {_swift_opt_double(m.get('hdr_default'))}, "
         f"hdrScaleFromProtocol: {_quote(m['hdr_scale_from_protocol']) if m.get('hdr_scale_from_protocol') is not None else 'nil'})"
     )
 
@@ -437,7 +437,7 @@ def _render_swift(doc: dict[str, Any]) -> str:
         f"            public static let channelRange: ClosedRange<Double> = {_fmt_double(bw_mixer['channels']['min'])}...{_fmt_double(bw_mixer['channels']['max'])}",
         f"            public static let channelDefault = {_fmt_double(bw_mixer['channels']['default'])}",
         "        }",
-        *_dv5.swift_lines(doc, _fmt_double),
+        *_dv5_block(doc, "swift"),
         "    }",
         "",
         "    public enum Fields {",
@@ -709,7 +709,7 @@ def _render_kotlin(doc: dict[str, Any]) -> str:
         f"            const val componentMax = {_fmt_double(selective_color['components']['max'])}",
         f"            const val componentDefault = {_fmt_double(selective_color['components']['default'])}",
         "        }",
-        *_dv5.kotlin_lines(doc, _fmt_double),
+        *_dv5_block(doc, "kotlin"),
         "        object BwMixer {",
         f"            val allowedChannels = {_kotlin_str_list(bw_mixer['channels']['allowed_keys'])}",
         f"            const val channelMin = {_fmt_double(bw_mixer['channels']['min'])}",
@@ -1068,7 +1068,7 @@ def _render_csharp(doc: dict[str, Any]) -> str:
         f"            public const double ChannelMax = {_fmt_double(bw_mixer['channels']['max'])};",
         f"            public const double ChannelDefault = {_fmt_double(bw_mixer['channels']['default'])};",
         "        }",
-        *_dv5.csharp_lines(doc, _fmt_double),
+        *_dv5_block(doc, "csharp"),
         "    }",
         "",
         "    public static class Fields",
@@ -1245,7 +1245,7 @@ def _render_mcp_agent_spec_v25(doc: dict[str, Any]) -> str:
                 "windows": entry["ui"]["windows"],
             },
         }
-        _dv5.attach_mcp_metadata(entry, parameters[fid])
+        _dv5_attach_mcp(entry, parameters[fid])
     payload = {
         "spec_version": doc["spec_version"],
         "recipe_schema_version": 25,
@@ -1363,7 +1363,7 @@ def _render_cpp_core(doc: dict[str, Any]) -> str:
         "inline constexpr int kV25RecipeSchemaVersion = 25;",
         f"inline constexpr std::size_t kTotalParameterCount = {len(doc['fields'])};",
         "",
-        *_dv5.cpp_core_lines(doc, _fmt_double),
+        *_dv5_block(doc, "cpp_core"),
         "} // namespace adjustment_field_spec",
         "} // namespace sony2fuji",
         "",
@@ -1466,7 +1466,7 @@ def _render_linux_cpp(doc: dict[str, Any]) -> str:
         f"namespace PointColor {{\n    inline constexpr int kMaxSwatches = {int(pc['max_swatches'])};\n    inline constexpr double kSrcHueMin = {_fmt_double(pc['src_hue']['min'])}, kSrcHueMax = {_fmt_double(pc['src_hue']['max'])};\n    inline constexpr bool kSrcHueExclusiveMax = {_cpp_bool(pc['src_hue'].get('exclusive_max'))};\n    inline constexpr double kSrcSaturationMin = {_fmt_double(pc['src_saturation']['min'])}, kSrcSaturationMax = {_fmt_double(pc['src_saturation']['max'])}, kSrcLuminanceMin = {_fmt_double(pc['src_luminance']['min'])}, kSrcLuminanceMax = {_fmt_double(pc['src_luminance']['max'])};\n    inline constexpr double kShiftMin = {_fmt_double(pc['hue_shift']['min'])}, kShiftMax = {_fmt_double(pc['hue_shift']['max'])}, kShiftDefault = {_fmt_double(pc['hue_shift']['default'])};\n    inline constexpr double kRangeControlMin = {_fmt_double(pc['range']['min'])}, kRangeControlMax = {_fmt_double(pc['range']['max'])}, kRangeControlDefault = {_fmt_double(pc['range']['default'])};\n    inline constexpr bool kEnabledDefault = {_cpp_bool(pc['enabled']['default'])};\n}}",
         f"namespace SelectiveColor {{\n    inline constexpr auto kAllowedMethods = {sarr(sc['method']['allowed_values'])};\n    inline constexpr std::string_view kDefaultMethod = {_quote(sc['method']['default'])};\n    inline constexpr auto kAllowedBands = {sarr(sc['bands']['allowed_keys'])};\n    inline constexpr auto kAllowedComponents = {sarr(sc['components']['allowed_keys'])};\n    inline constexpr double kComponentMin = {_fmt_double(sc['components']['min'])}, kComponentMax = {_fmt_double(sc['components']['max'])}, kComponentDefault = {_fmt_double(sc['components']['default'])};\n}}",
         f"namespace BwMixer {{\n    inline constexpr auto kAllowedChannels = {sarr(bw['channels']['allowed_keys'])};\n    inline constexpr double kChannelMin = {_fmt_double(bw['channels']['min'])}, kChannelMax = {_fmt_double(bw['channels']['max'])}, kChannelDefault = {_fmt_double(bw['channels']['default'])};\n}}",
-        _dv5.linux_cpp_line(doc, _fmt_double),
+        *_dv5_block(doc, "linux"),
         "} // namespace SubFields\n",
         "namespace detail {", *detail_lines, "} // namespace detail\n",
         f"inline constexpr std::array<FieldDefinition, {len(rows)}> kAllFields = {{{{", *rows, "}};\n",

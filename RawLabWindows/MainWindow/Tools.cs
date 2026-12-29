@@ -1242,15 +1242,7 @@ public partial class MainWindow
                 if (toolMode == EditorToolMode.WhiteBalance || !dragFastPath)
                 {
                     WhiteBalanceCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.WhiteBalance, toolMode == EditorToolMode.WhiteBalance);
-                    var temperatureSpec = ParameterSpec.All[(int)Parameter.Temperature];
-                    var temperatureOrigin = temperatureSpec.Position(settings.Default(Parameter.Temperature));
-                    var temperatureOffset = temperatureSpec.Position(settings[Parameter.Temperature]) - temperatureOrigin;
-                    var temperatureProgress = temperatureOffset == 0 ? 0 : temperatureOffset / (temperatureOffset < 0 ? temperatureOrigin : 1 - temperatureOrigin);
-                    var tintSpec = ParameterSpec.All[(int)Parameter.Tint];
-                    var tintOrigin = tintSpec.Position(settings.Default(Parameter.Tint));
-                    var tintOffset = tintSpec.Position(settings[Parameter.Tint]) - tintOrigin;
-                    var tintProgress = tintOffset == 0 ? 0 : tintOffset / (tintOffset < 0 ? tintOrigin : 1 - tintOrigin);
-                    WhiteBalanceCategoryRing.Progress = Math.Abs(temperatureProgress) >= Math.Abs(tintProgress) ? temperatureProgress : tintProgress;
+                    WhiteBalanceCategoryRing.Progress = DisplayV5RelativeWhiteBalance.RingProgress(settings, isRaw: !raster);
                     WhiteBalanceCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.Denoise || !dragFastPath)

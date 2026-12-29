@@ -568,6 +568,12 @@ target_compile_options(photo_marks_tests PRIVATE -Wall -Wextra)
 target_link_libraries(photo_marks_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME photo_marks_tests COMMAND photo_marks_tests)
 
+add_executable(display_v5_wb_scale_tests tests/color/display_v5_wb_scale_tests.cpp)
+target_compile_options(display_v5_wb_scale_tests PRIVATE -Wall -Wextra)
+target_include_directories(display_v5_wb_scale_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../lutools/third_party")
+target_compile_definitions(display_v5_wb_scale_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_test(NAME display_v5_wb_scale_tests COMMAND display_v5_wb_scale_tests)
+
 qt_add_executable(camera_workspace_tests tests/camera_workspace_tests.cpp)
 target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_workspace_tests PRIVATE rawlab_linux_core Qt6::Test)

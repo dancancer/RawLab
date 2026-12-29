@@ -860,22 +860,20 @@ internal sealed partial class ToolPaletteBuilder
         AtmosphereParameter? selectedAtmosphereParameter,
         Parameter selectedParameter,
         Adjustments settings,
-        bool? selectedOverride = null)
+        bool? selectedOverride = null,
+        bool isRaw = true)
     {
         controls.Button.IsEnabled = hasFile && !exporting && (!hdrEditing || HDRSettings.Supports(id));
         var selected = selectedOverride ?? (toolMode == EditorToolMode.Parameter && selectedHdrRenditionParameter == null &&
             selectedToneParameter == null && selectedAtmosphereParameter == null && id == selectedParameter);
         controls.Button.Tag = selected ? "selected" : null;
         controls.Ring.Selected = selected;
-        var p = ParameterSpec.All[(int)id];
-        var range = NumericRange.For(p);
-        var origin = range.Position(p.ToDisplay(settings.Default(id)));
-        var offset = range.Position(p.ToDisplay(settings[id])) - origin;
+        var progress = DisplayV5RelativeWhiteBalance.ParameterToolRingProgress(id, settings, isRaw);
         controls.Ring.Progress = id == Parameter.ToneCurve && !settings.EditingCurve.IsDefault
             ? settings.EditingCurve.Progress
-            : offset == 0
+            : progress == 0
                 ? (id == Parameter.Sharpening && !hdrEditing && !settings.SharpenV2.IsDefault ? 1 : 0)
-                : offset / (offset < 0 ? origin : 1 - origin);
+                : progress;
         controls.Ring.InvalidateVisual();
     }
 
@@ -1079,7 +1077,7 @@ internal sealed partial class ToolPaletteBuilder
                     var lookText = tool == EditorAdjustmentTool.Film
                         ? inspector.InspectorLookTitle(summarySource, currentLut)
                         : null;
-                    var summaryText = EditorAdjustmentRules.CollapsedSummary(tool, summarySource, lookText);
+                    var summaryText = EditorAdjustmentRules.CollapsedSummary(tool, summarySource, lookText, isRaw: edit != null ? PhotoInput.IsRaw(edit.Identity.Path) : true);
                     if (!string.IsNullOrEmpty(summaryText))
                     {
                         summaryBlock.Text = summaryText;

@@ -61,7 +61,11 @@ internal sealed class AdjustmentSummary
             F.WhiteBalanceMode => text(Text(value) switch { "camera" => "相机白平衡（按目标照片）", "temperature" => "自定义", "relative" => "相对白平衡", _ => "不适用" }),
             F.Temperature or F.Tint => Null(value)
                 ? text(Text(payload[F.WhiteBalanceMode]) == "camera" ? "相机白平衡（按目标照片）" : "不适用")
-                : NumberText(number, signed: field == F.Tint) + (field == F.Temperature ? " K" : ""),
+                : UsesDisplayV5RelativeWb
+                    ? (field == F.Temperature
+                        ? DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(number), culture)
+                        : NumberText(DisplayV5RelativeWhiteBalance.ClampedTint(number), signed: true))
+                    : NumberText(number, signed: field == F.Tint) + (field == F.Temperature ? " K" : ""),
             F.Curve => CurveText(value),
             F.CurveApplyToLuminosity or F.BwEnabled or F.SharpeningLuminanceV2 => text(Boolean(value) == true ? "开启" : "停用"),
             F.CalibrationShadowTint or F.CalibrationRedHue or F.CalibrationRedSaturation or
@@ -98,6 +102,10 @@ internal sealed class AdjustmentSummary
             _ => NumberText(number, signed: true)
         };
     }
+
+    private bool UsesDisplayV5RelativeWb =>
+        payload[F.WhiteBalanceMode] is { } mode && Text(mode) == "relative" &&
+        DisplayV5RelativeWhiteBalance.UsesRelativeSlider(payload.Source.IsRaw, payload.Source.IsHDR, payload.Source.ProcessingVersion);
 
     private string CameraText(HDRCameraDevelopmentSettings camera)
     {

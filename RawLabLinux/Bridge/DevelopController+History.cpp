@@ -1,4 +1,5 @@
 #include "DevelopController.h"
+#include "DisplayV5RelativeWhiteBalance.h"
 
 #include <algorithm>
 #include <cmath>
@@ -308,6 +309,35 @@ void DevelopController::setWbTint(double tint, bool interactive) {
         scheduleRender(interactive);
         scheduleSave(interactive);
     }
+}
+
+QVariantMap DevelopController::wbDisplayState() const {
+    using namespace rawlab::display_v5_wb;
+    const bool relative = usesRelativeSlider(!isRasterPhoto_, false, static_cast<int>(state_.params.processingVersion));
+    QVariantMap m;
+    m.insert(QStringLiteral("relative"), relative);
+    m.insert(QStringLiteral("tempValue"), relative ? sliderFromKelvin(state_.params.wbTempKelvin) : static_cast<double>(state_.params.wbTempKelvin));
+    m.insert(QStringLiteral("tempMin"), relative ? kSliderMin : 2000.0);
+    m.insert(QStringLiteral("tempMax"), relative ? kSliderMax : 15000.0);
+    m.insert(QStringLiteral("tempStep"), relative ? 1.0 : 10.0);
+    m.insert(QStringLiteral("tempDefault"), relative ? 0.0 : 6500.0);
+    m.insert(QStringLiteral("tempUnit"), relative ? QString() : QStringLiteral("K"));
+    m.insert(QStringLiteral("tintValue"), relative ? clampedTint(state_.params.wbTint) : static_cast<double>(state_.params.wbTint));
+    m.insert(QStringLiteral("tintMin"), relative ? kSliderMin : -150.0);
+    m.insert(QStringLiteral("tintMax"), relative ? kSliderMax : 150.0);
+    return m;
+}
+
+void DevelopController::setWbTempDisplayValue(double value, bool interactive) {
+    const bool relative = rawlab::display_v5_wb::usesRelativeSlider(
+        !isRasterPhoto_, false, static_cast<int>(state_.params.processingVersion));
+    setWbTempKelvin(relative ? rawlab::display_v5_wb::kelvinFromSlider(value) : value, interactive);
+}
+
+void DevelopController::setWbTintDisplayValue(double value, bool interactive) {
+    const bool relative = rawlab::display_v5_wb::usesRelativeSlider(
+        !isRasterPhoto_, false, static_cast<int>(state_.params.processingVersion));
+    setWbTint(relative ? rawlab::display_v5_wb::clampedTint(value) : value, interactive);
 }
 
 void DevelopController::clearRecipeAdjustmentsIfNeeded() {

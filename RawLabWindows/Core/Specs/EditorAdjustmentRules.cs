@@ -482,7 +482,7 @@ public static class EditorAdjustmentRules
             a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 
-    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null)
+    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null, bool isRaw = true)
     {
         var inv = CultureInfo.InvariantCulture;
         static string SignedInt(double v, string suffix = "")
@@ -520,6 +520,14 @@ public static class EditorAdjustmentRules
                     : SignedInt(ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), "%");
             case EditorAdjustmentTool.WhiteBalance:
             {
+                if (DisplayV5RelativeWhiteBalance.UsesRelativeSlider(settings, isRaw))
+                {
+                    var tempText = DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(settings[Parameter.Temperature]), inv);
+                    var clampedTint = DisplayV5RelativeWhiteBalance.ClampedTint(settings[Parameter.Tint]);
+                    return Math.Abs(clampedTint) >= 0.5
+                        ? string.Format(inv, "{0} · {1}", tempText, SignedInt(clampedTint))
+                        : tempText;
+                }
                 var temp = (int)Math.Round(settings[Parameter.Temperature], MidpointRounding.AwayFromZero);
                 var tint = settings[Parameter.Tint];
                 return Math.Abs(tint) >= 0.5
