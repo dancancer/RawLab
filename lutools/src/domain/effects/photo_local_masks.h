@@ -200,6 +200,7 @@ struct LocalMaskAdjustments {
     bool active() const;
     bool activeIgnoringDehaze() const;
     bool activeIgnoringPostLookV5() const;
+    bool activeBeforeTextureV5() const { return dehaze != 0.0f || contrast != 0.0f || activeIgnoringPostLookV5(); }
     bool gpuSupported() const;
     bool hasSpatialOps() const noexcept {
         return dehaze != 0.0f || denoise > 0.0f || clarity != 0.0f ||
@@ -311,6 +312,7 @@ bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept;
 
 uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept;
 uint64_t hashLocalMaskStackPreLook(const LocalMaskStackOptions& options, bool basicV5) noexcept;
+uint64_t hashLocalMaskStackBeforeTextureV5(const LocalMaskStackOptions& options, bool basicV5) noexcept;
 int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, int canvasH, bool basicV5 = false);
 void computeLocalMaskWbGains(float temperature, float tint, float& outR, float& outG, float& outB) noexcept;
 

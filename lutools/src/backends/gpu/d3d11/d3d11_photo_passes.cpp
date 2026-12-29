@@ -602,10 +602,12 @@ void D3D11PhotoRenderer::Impl::runTextureV5Resident(
         static_cast<int>(pw), static_cast<int>(ph), params.atmosphereSourceWidth, params.atmosphereSourceHeight, params.roiMap);
     if (!grid.active) return;
     const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
-    const bool allowCache = (params.intent == RenderIntent::Preview) && (cacheKey != 0);
+    const uint64_t fullKey = (cacheKey != 0) ? d3d11_detail::fnvHashVal(d3d11_detail::fnvHashVal(d3d11_detail::fnvHashVal(
+        d3d11_detail::fnvHashVal(d3d11_detail::fnvHashVal(cacheKey, grid.s), grid.q), roiOx), roiOy), setup.targetGamut) : 0;
+    const bool allowCache = (params.intent == RenderIntent::Preview) && (fullKey != 0);
     if (params.atmosphere.texture != 0.0f) {
         uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
-        buildTextureV5FieldGpu(*cur, pw, ph, grid, roiOx, roiOy, setup.targetGamut, allowCache, cacheKey, gw, gh, gx0, gy0);
+        buildTextureV5FieldGpu(*cur, pw, ph, grid, roiOx, roiOy, setup.targetGamut, allowCache, fullKey, gw, gh, gx0, gy0, params.textureV5Cache);
         SpatialGpuParams sp{};
         sp.stage = static_cast<uint32_t>(SpatialKernel::TextureV5Apply);
         sp.strength = textureV5Gain(params.atmosphere.texture);
@@ -620,7 +622,7 @@ void D3D11PhotoRenderer::Impl::runTextureV5Resident(
     if (setup.maskTextureV5Active) {
         uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
         buildTextureV5FieldGpu(*cur, pw, ph, grid, roiOx, roiOy, setup.targetGamut,
-            allowCache && (params.atmosphere.texture == 0.0f), cacheKey, gw, gh, gx0, gy0);
+            allowCache && (params.atmosphere.texture == 0.0f), fullKey, gw, gh, gx0, gy0, params.textureV5Cache);
         const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
             gw, gh, grid.s, gx0, gy0, roiOx, roiOy, static_cast<TargetGamut>(setup.targetGamut),
             weightBuf && weightBuf->srv != nullptr, false);

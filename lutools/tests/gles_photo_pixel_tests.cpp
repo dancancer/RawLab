@@ -4214,6 +4214,96 @@ void testBasicV5ContrastGlesParity() {
                 checkPass(hasSpatial && hasAtmo && hasMask,
                     "D3D11 shaders contain BasicV5 texture spatial/atmo/local-mask kernels and passMode 10u");
             }
+            // 04b F1 GPU (GLES): sequentially vary exposure, contrast, saturation, clarity, dehaze,
+            // mask exposure, mask selection, crop (roiMap + geometry), and exportColorSpace -> each matches fresh <= 1 DN.
+            {
+                sony2fuji::GlesPhotoRenderer persistent;
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                rp.atmosphere.texture = 0.8f;
+
+                auto verifyGlesStep = [&](const char* label, uint32_t outW, uint32_t outH) {
+                    sony2fuji::GlesPhotoRenderer fresh;
+                    sony2fuji::ImageData oPers, oFresh;
+                    const bool ok = persistent.render(tImg, sony2fuji::ColorSpace::sRGB, rp, outW, outH, 0u, oPers) &&
+                                    fresh.render(tImg, sony2fuji::ColorSpace::sRGB, rp, outW, outH, 0u, oFresh);
+                    const double dn = ok ? (maxPixelDiff(oPers, oFresh) * 255.0) : 999.0;
+                    checkPass(ok && dn <= 1.0, std::string("04b F1 GLES ") + label + " maxDn=" + std::to_string(dn));
+                };
+
+                verifyGlesStep("base", tw, th);
+                rp.exposureEV = 0.7f; verifyGlesStep("exposure", tw, th);
+                rp.contrast = 1.35f; verifyGlesStep("contrast", tw, th);
+                rp.saturation = 1.35f; verifyGlesStep("saturation", tw, th);
+                rp.atmosphere.clarity = 0.6f; verifyGlesStep("clarity", tw, th);
+                rp.atmosphere.dehaze = 0.5f; verifyGlesStep("dehaze", tw, th);
+                sony2fuji::LocalMaskLayer ml; ml.id = "m1"; ml.enabled = true; ml.amount = 100.0f;
+                sony2fuji::MaskComponent mc; mc.id = "c1"; mc.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                mc.radial = {{0.30f, 0.40f}, 0.25f, 0.25f, 0.0f, 20.0f, 50.0f};
+                ml.components = {mc}; ml.adjustments.exposureEv = 0.8f;
+                rp.localMasks.layers = {ml}; verifyGlesStep("mask_exposure", tw, th);
+                rp.localMasks.layers[0].components[0].radial.center = {0.70f, 0.60f}; verifyGlesStep("mask_selection", tw, th);
+                rp.roiMap = {96, 72, 12.0, 9.0, 64.0, 48.0}; verifyGlesStep("crop_roi", tw, th);
+                rp.roiMap = {};
+                rp.applyGeometryOnGpu = true;
+                rp.geometry.crop_x = 0.1f; rp.geometry.crop_y = 0.1f; rp.geometry.crop_width = 0.75f; rp.geometry.crop_height = 0.75f;
+                verifyGlesStep("crop_geometry", 48, 36);
+                rp.applyGeometryOnGpu = false; rp.geometry = {};
+                rp.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3; verifyGlesStep("export_p3", tw, th);
+                rp.exportColorSpace = sony2fuji::ExportColorSpace::AdobeRGB; verifyGlesStep("export_adobergb", tw, th);
+            }
+            // 04b F2 GPU (GLES): whole-texture drag alone, mask-texture drag alone, and mask-texture drag with clarity != 0
+            // build texV5Field exactly ONCE across two consecutive Preview frames (Ordinary rev=0 and RAW rev=901).
+            {
+                for (bool rawInput : {false, true}) {
+                    const uint64_t rev = rawInput ? 901u : 0u;
+                    const char* kind = rawInput ? "RAW" : "Ordinary";
+                    auto makeBase = [&]() {
+                        sony2fuji::RenderParams rp{};
+                        rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        rp.basicV3 = true; rp.displayInput = !rawInput;
+                        rp.intent = sony2fuji::RenderIntent::Preview;
+                        return rp;
+                    };
+                    // 1) Whole texture drag alone
+                    {
+                        sony2fuji::GlesPhotoRenderer g;
+                        sony2fuji::ImageData o1, o2;
+                        auto rp1 = makeBase(); rp1.atmosphere.texture = 0.4f;
+                        auto rp2 = makeBase(); rp2.atmosphere.texture = 0.8f;
+                        checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp1, tw, th, rev, o1) &&
+                                  g.render(tImg, sony2fuji::ColorSpace::sRGB, rp2, tw, th, rev, o2) &&
+                                  g.textureV5FieldBuilds() == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                            std::string("04b F2 GLES ") + kind + " whole-texture drag builds=" + std::to_string(g.textureV5FieldBuilds()));
+                    }
+                    // 2) Mask texture drag alone
+                    {
+                        sony2fuji::GlesPhotoRenderer g;
+                        sony2fuji::ImageData o1, o2;
+                        auto rp1 = makeBase(); rp1.localMasks = makeFullTexMask(0.4f);
+                        auto rp2 = makeBase(); rp2.localMasks = makeFullTexMask(0.8f);
+                        checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp1, tw, th, rev, o1) &&
+                                  g.render(tImg, sony2fuji::ColorSpace::sRGB, rp2, tw, th, rev, o2) &&
+                                  g.textureV5FieldBuilds() == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                            std::string("04b F2 GLES ") + kind + " mask-texture drag builds=" + std::to_string(g.textureV5FieldBuilds()));
+                    }
+                    // 3) Mask texture drag with clarity != 0
+                    {
+                        sony2fuji::GlesPhotoRenderer g;
+                        sony2fuji::ClarityField clCache{};
+                        sony2fuji::ImageData o1, o2;
+                        auto rp1 = makeBase(); rp1.atmosphere.clarity = 0.5f; rp1.localMasks = makeFullTexMask(0.4f); rp1.clarityCache = &clCache;
+                        auto rp2 = makeBase(); rp2.atmosphere.clarity = 0.5f; rp2.localMasks = makeFullTexMask(0.8f); rp2.clarityCache = &clCache;
+                        checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp1, tw, th, rev, o1) &&
+                                  g.render(tImg, sony2fuji::ColorSpace::sRGB, rp2, tw, th, rev, o2) &&
+                                  g.textureV5FieldBuilds() == 1 && clCache.builds == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                            std::string("04b F2 GLES ") + kind + " clarity+mask-texture drag texBuilds=" +
+                            std::to_string(g.textureV5FieldBuilds()) + " clarityBuilds=" + std::to_string(clCache.builds));
+                    }
+                }
+            }
         }
     }
 }

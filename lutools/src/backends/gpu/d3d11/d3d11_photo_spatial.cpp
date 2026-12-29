@@ -580,7 +580,7 @@ void D3D11PhotoRenderer::Impl::buildTextureV5FieldGpu(
     Buffer& srcRgb, uint32_t srcW, uint32_t srcH,
     const TextureV5GridParams& grid, int32_t originX, int32_t originY,
     uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
-    uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0) {
+    uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0, TextureV5Field* cachePtr) {
     ensureAtmoShaders();
     const int s = std::max(1, grid.s), q = std::max(1, grid.q);
     auto floorDiv = [](int a, int b) noexcept -> int { const int d = a / b, r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? (d - 1) : d; };
@@ -613,6 +613,7 @@ void D3D11PhotoRenderer::Impl::buildTextureV5FieldGpu(
       dispatchAtmo(atmoTexV5FinalHShader.Get(), ap, sv, uv, total, 128u, false); }
     { const Buffer* sv[6]{nullptr, nullptr, &atmoTmp4B}; const Buffer* uv[5]{&texV5Field};
       dispatchAtmo(atmoTexV5FinalVShader.Get(), ap, sv, uv, total, 128u, false); }
+    ++texV5FieldBuilds; if (cachePtr) ++cachePtr->builds;
     if (allowCache && cacheKey != 0) {
         texV5GpuKey = cacheKey; texV5GridW = outGw; texV5GridH = outGh; texV5Gx0 = outGx0; texV5Gy0 = outGy0;
     } else { texV5GpuKey = 0; }

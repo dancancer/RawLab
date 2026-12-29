@@ -263,6 +263,7 @@ struct D3D11PhotoRenderer::Impl {
     uint64_t dehazeGpuKey = 0;
     uint64_t clarityGpuKey = 0;
     uint64_t texV5GpuKey = 0;
+    uint64_t texV5FieldBuilds = 0;
     uint32_t texV5GridW = 0, texV5GridH = 0;
     int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     SpatialGpuParams dehazeParamsCache{};
@@ -378,7 +379,7 @@ struct D3D11PhotoRenderer::Impl {
     void buildTextureV5FieldGpu(Buffer& srcRgb, uint32_t srcW, uint32_t srcH,
         const TextureV5GridParams& grid, int32_t originX, int32_t originY,
         uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
-        uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0);
+        uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0, TextureV5Field* cachePtr = nullptr);
     void runTextureV5Resident(Buffer*& cur, const std::function<Buffer&()>& nextSlot,
         uint32_t pw, uint32_t ph, const RenderParams& params, const PhotoPreparedSetup& setup,
         uint64_t cacheKey, const Buffer* weightBuf);

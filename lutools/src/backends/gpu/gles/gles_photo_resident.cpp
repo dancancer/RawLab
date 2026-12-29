@@ -4,7 +4,7 @@ namespace sony2fuji::gles_photo_detail {
 namespace {
 
 uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
-    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive)) {
+    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive && !setup.textureActive)) {
         return 0u;
     }
     const auto& params = setup.params;
@@ -21,7 +21,7 @@ uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
     key = fnvHashVal(key, params.displayInput);
     key = fnvHashVal(key, params.calibration);
     key = fnvHashVal(key, params.basicV3);
-    key = fnvHashVal(key, params.basicTone);
+    key = fnvHashVal(fnvHashVal(key, params.basicTone), params.basicToneGuideQuantiles.hash());
     key = fnvHashVal(key, params.defringe);
     key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
@@ -612,8 +612,8 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
     const bool needClarityKey = dehazeKey != 0u &&
         (setup.clarityActive || (setup.textureActive && usesBasicV5Controls(params.processingVersion)));
     if (needClarityKey) {
-        clarityKey = fnvHashVal(dehazeKey, params.atmosphere.dehaze);
-        clarityKey = fnvHashVal(clarityKey, hashLocalMaskStack(params.localMasks));
+        clarityKey = fnvHashVal(fnvHashVal(dehazeKey, params.atmosphere.dehaze), reinterpret_cast<uintptr_t>(params.precomputedDehaze.get()));
+        clarityKey = fnvHashVal(clarityKey, hashLocalMaskStackBeforeTextureV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
         clarityKey = fnvHashVal(clarityKey, params.chromaDenoise);
         clarityKey = fnvHashVal(clarityKey, params.noiseReduction);
         clarityKey = fnvHashVal(clarityKey, params.contrast);
@@ -626,9 +626,9 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
         clarityKey = fnvHashVal(clarityKey, params.hsl);
         clarityKey = fnvHashVal(clarityKey, params.colorGrading);
         clarityKey = fnvHashVal(clarityKey, params.calibration);
-        clarityKey = fnvHashVal(clarityKey, params.bw);
-        clarityKey = fnvHashVal(clarityKey, params.pointColor);
-        clarityKey = fnvHashVal(clarityKey, params.selectiveColor);
+        clarityKey = fnvHashVal(clarityKey, params.bw.hash());
+        clarityKey = fnvHashVal(clarityKey, params.pointColor.hash());
+        clarityKey = fnvHashVal(clarityKey, params.selectiveColor.hash());
         clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
         const auto customCurveParams = toneCurveGpuParameters(params.customCurve);
         clarityKey = fnvHashVal(clarityKey, customCurveParams);
@@ -659,7 +659,8 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
     }
     if (setup.textureActive) {
         if (usesBasicV5Controls(params.processingVersion)) {
-            const uint64_t texKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
+            const uint64_t texKey = clarityKey != 0u
+                ? fnvHashVal(fnvHashVal(clarityKey, params.atmosphere.clarity), reinterpret_cast<uintptr_t>(params.precomputedClarity.get())) : 0u;
             context.runTextureV5Resident(cur, curW, curH, params, setup.targetGamut, texKey,
                 setup.maskTextureV5Active, setup.preLookWeightBuf);
         } else {

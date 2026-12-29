@@ -466,9 +466,9 @@ PhotoRenderSetup buildPhotoRenderSetup(
 
 uint64_t computeSourceFingerprint(
     uint64_t revision, const GpuSourceSpan& input, size_t inputCount,
-    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive) noexcept {
+    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive, bool textureActive) noexcept {
     uint64_t fp = revision;
-    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive)) {
+    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive || textureActive)) {
         fp = 14695981039346656037ull;
         fp = fnvHashVal(fp, input.width);
         fp = fnvHashVal(fp, input.height);
@@ -628,6 +628,10 @@ uint64_t GlesPhotoRenderer::readbackCount() const noexcept {
     return impl_ ? impl_->readbacks : 0u;
 }
 
+uint64_t GlesPhotoRenderer::textureV5FieldBuilds() const noexcept {
+    return impl_ ? impl_->texV5FieldBuilds : 0u;
+}
+
 bool GlesPhotoRenderer::lastRenderResident() const noexcept {
     return impl_ ? impl_->lastResident : false;
 }
@@ -711,7 +715,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             renderParamsNeedBasicToneField(params);
         setup.sourceFingerprint = computeSourceFingerprint(
             setup.revision, setup.input, setup.input.pixelCount,
-            setup.useGpuBasicField, setup.dehazeActive, setup.clarityActive);
+            setup.useGpuBasicField, setup.dehazeActive, setup.clarityActive, setup.textureActive);
         prepareSourceAndUniforms(context, setup);
 
         context.lastResident = false;

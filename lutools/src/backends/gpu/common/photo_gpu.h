@@ -202,6 +202,7 @@ public:
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
     uint64_t commandBufferCount() const noexcept;
+    uint64_t textureV5FieldBuilds() const noexcept;
     bool lastRenderResident() const noexcept;
     GpuExecutionReport lastExecutionReport() const noexcept;
     bool lastSourceZeroCopy() const noexcept;

@@ -1,4 +1,5 @@
 #include "domain/effects/photo_texture_v5.h"
+#include "domain/effects/photo_atmosphere.h"
 
 #include "base/parallel_pixels.h"
 #include "base/processing_cancellation.h"
@@ -208,10 +209,7 @@ uint64_t textureV5Fingerprint(
     const uint32_t g = static_cast<uint32_t>(targetGamut);
     fnvVal(h, g);
     const size_t count = size_t(std::max(0, width)) * size_t(std::max(0, height));
-    if (pixels && count > 0) {
-        const size_t step = count <= 65536u ? 1u : std::max<size_t>(1u, count / 4096u);
-        for (size_t i = 0; i < count; i += step) fnvVal(h, pixels[i]);
-    }
+    fnvVal(h, fingerprintRgbPixels(pixels, count));
     return h;
 }
 

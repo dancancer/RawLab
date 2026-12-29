@@ -1210,6 +1210,171 @@ void verifyBasicV5LocalMaskContrastContract(const std::string& rawPath) {
     }
 }
 
+void verifyTextureV5CacheAndEarlyResizeContract(const std::string& rawPath) {
+    (void)rawPath;
+    auto maxBufDn = [](const OwnedPixelBuffer& a, const OwnedPixelBuffer& b) -> int {
+        require(a.width == b.width && a.height == b.height && a.sizeBytes == b.sizeBytes && a.data && b.data,
+            "04b buffer dimensions match");
+        const auto* pa = static_cast<const uint8_t*>(a.data);
+        const auto* pb = static_cast<const uint8_t*>(b.data);
+        int md = 0;
+        for (size_t i = 0; i < a.sizeBytes; ++i) md = std::max(md, std::abs(int(pa[i]) - int(pb[i])));
+        return md;
+    };
+
+    // F1 CPU: 2048x1536 flat image; preview texture=+1, then local mask / spotHeal / clarity strictly between old 4096-sampled columns.
+    {
+        constexpr uint32_t W = 2048, H = 1536;
+        std::vector<uint8_t> flat(size_t(W) * H * 3u, 128u);
+        Pipeline::RenderExecutionOptions ro{};
+        ro.inputType = RenderInputType::DisplayBuffer;
+        ro.inputPixels = flat.data();
+        ro.inputWidth = W;
+        ro.inputHeight = H;
+        ro.inputPixelFormat = PixelBufferFormat::RGB8;
+        ro.intent = RenderIntent::Preview;
+        ro.sizeMode = RenderSizeMode::Native;
+        ro.outputTarget = RenderOutputTarget::Buffer;
+        ro.outputFormat = RenderOutputFormat::RGB8;
+
+        CanonicalEditState stBase{};
+        stBase.processingVersion = ProcessingVersion::BasicV5;
+        stBase.atmosphere.texture = 1.0f;
+
+        // 1) Small radial mask (exposure=+1) at x in [64, 192] (avoids old x % 256 == 0 sampling stride)
+        {
+            CanonicalEditState stMask = stBase;
+            LocalMaskLayer l; l.id = "small"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent c; c.id = "r"; c.kind = MaskComponentKind::RadialGradient;
+            c.radial = {{128.0f / float(W), 0.5f}, 64.0f / float(W), 128.0f / float(H), 0.0f, 0.0f, 50.0f};
+            l.components = {c};
+            l.adjustments.exposureEv = 1.0f;
+            stMask.localMasks.layers = {l};
+
+            Pipeline cached, fresh;
+            cached.setGpuConfig(GpuMode::Off);
+            fresh.setGpuConfig(GpuMode::Off);
+            OwnedPixelBuffer o1, oC, oF;
+            require(cached.applyEditState(stBase) == RenderStatus::Ok && cached.renderWithOptions(ro, nullptr, &o1) == RenderStatus::Ok, "04b F1 mask base");
+            require(cached.applyEditState(stMask) == RenderStatus::Ok && cached.renderWithOptions(ro, nullptr, &oC) == RenderStatus::Ok, "04b F1 mask cached");
+            require(fresh.applyEditState(stMask) == RenderStatus::Ok && fresh.renderWithOptions(ro, nullptr, &oF) == RenderStatus::Ok, "04b F1 mask fresh");
+            const int dn = maxBufDn(oC, oF);
+            require(dn <= 1 && cached.textureV5FieldBuilds() == 2,
+                "04b F1 CPU small mask between sampled columns must invalidate cache (dn=" + std::to_string(dn) +
+                ", builds=" + std::to_string(cached.textureV5FieldBuilds()) + ")");
+        }
+        // 2) spotHeal clone strictly between sampled columns
+        {
+            std::vector<uint8_t> imgHeal = flat;
+            for (uint32_t y = 700; y < 840; ++y)
+                for (uint32_t x = 960; x < 1090; ++x) {
+                    const size_t i = (size_t(y) * W + x) * 3u;
+                    imgHeal[i] = imgHeal[i + 1] = imgHeal[i + 2] = 230u;
+                }
+            auto roHeal = ro; roHeal.inputPixels = imgHeal.data();
+            CanonicalEditState stHeal = stBase;
+            SpotHealItem hi;
+            hi.id = "h1"; hi.mode = SpotHealMode::Clone; hi.shape = SpotHealShape::Circle;
+            hi.sourceMode = SpotHealSourceMode::Manual; hi.enabled = true;
+            hi.target = {128.0f / float(W), 0.5f}; hi.source = {1024.0f / float(W), 0.5f};
+            hi.radius = 40.0f / float(W); hi.feather = 0.0f; hi.opacity = 100.0f;
+            stHeal.spotHeal.items = {hi};
+
+            Pipeline cached, fresh;
+            cached.setGpuConfig(GpuMode::Off);
+            fresh.setGpuConfig(GpuMode::Off);
+            OwnedPixelBuffer o1, oC, oF;
+            require(cached.applyEditState(stBase) == RenderStatus::Ok && cached.renderWithOptions(roHeal, nullptr, &o1) == RenderStatus::Ok, "04b F1 heal base");
+            require(cached.applyEditState(stHeal) == RenderStatus::Ok && cached.renderWithOptions(roHeal, nullptr, &oC) == RenderStatus::Ok, "04b F1 heal cached");
+            require(fresh.applyEditState(stHeal) == RenderStatus::Ok && fresh.renderWithOptions(roHeal, nullptr, &oF) == RenderStatus::Ok, "04b F1 heal fresh");
+            const int dn = maxBufDn(oC, oF);
+            require(dn <= 1 && cached.textureV5FieldBuilds() == 2,
+                "04b F1 CPU spotHeal between sampled columns must invalidate cache (dn=" + std::to_string(dn) + ")");
+        }
+        // 3) clarity change affecting a local feature strictly between sampled columns
+        {
+            std::vector<uint8_t> imgClarity = flat;
+            for (uint32_t y = 730; y < 806; ++y)
+                for (uint32_t x = 90; x < 166; ++x) {
+                    const size_t i = (size_t(y) * W + x) * 3u;
+                    imgClarity[i] = imgClarity[i + 1] = imgClarity[i + 2] = 225u;
+                }
+            auto roCl = ro; roCl.inputPixels = imgClarity.data();
+            CanonicalEditState stCl = stBase;
+            stCl.atmosphere.clarity = 0.8f;
+
+            Pipeline cached, fresh;
+            cached.setGpuConfig(GpuMode::Off);
+            fresh.setGpuConfig(GpuMode::Off);
+            OwnedPixelBuffer o1, oC, oF;
+            require(cached.applyEditState(stBase) == RenderStatus::Ok && cached.renderWithOptions(roCl, nullptr, &o1) == RenderStatus::Ok, "04b F1 clarity base");
+            require(cached.applyEditState(stCl) == RenderStatus::Ok && cached.renderWithOptions(roCl, nullptr, &oC) == RenderStatus::Ok, "04b F1 clarity cached");
+            require(fresh.applyEditState(stCl) == RenderStatus::Ok && fresh.renderWithOptions(roCl, nullptr, &oF) == RenderStatus::Ok, "04b F1 clarity fresh");
+            const int dn = maxBufDn(oC, oF);
+            require(dn <= 1 && cached.textureV5FieldBuilds() == 2,
+                "04b F1 CPU clarity change must invalidate cache (dn=" + std::to_string(dn) + ")");
+        }
+    }
+
+    // F3: CPU Preview downscale (viewportPreview=false) with ONLY BasicV5 mask contrast matches Metal <= 1 DN;
+    //     Version 4 identical scenario preserves early-resize bit-identically.
+    {
+        constexpr uint32_t W = 1024, H = 768;
+        std::vector<uint8_t> stripes(size_t(W) * H * 3u);
+        for (uint32_t y = 0; y < H; ++y) {
+            for (uint32_t x = 0; x < W; ++x) {
+                const uint8_t v = (((x / 2u) & 1u) == 0u) ? 190u : 0u;
+                const size_t i = (size_t(y) * W + x) * 3u;
+                stripes[i] = stripes[i + 1] = stripes[i + 2] = v;
+            }
+        }
+        Pipeline::RenderExecutionOptions ro{};
+        ro.inputType = RenderInputType::DisplayBuffer;
+        ro.inputPixels = stripes.data();
+        ro.inputWidth = W;
+        ro.inputHeight = H;
+        ro.inputPixelFormat = PixelBufferFormat::RGB8;
+        ro.intent = RenderIntent::Preview;
+        ro.sizeMode = RenderSizeMode::LimitLongEdge;
+        ro.longEdge = 256;
+        ro.outputTarget = RenderOutputTarget::Buffer;
+        ro.outputFormat = RenderOutputFormat::RGB8;
+
+        LocalMaskLayer l; l.id = "mc"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+        l.adjustments.contrast = 1.0f;
+        CanonicalEditState stV5{};
+        stV5.processingVersion = ProcessingVersion::BasicV5;
+        stV5.localMasks.layers = {l};
+
+        Pipeline pCpu, pGpu;
+        pCpu.setGpuConfig(GpuMode::Off);
+        pCpu.setViewportPreview(false);
+        pGpu.setGpuConfig(GpuMode::Auto);
+        pGpu.setViewportPreview(false);
+        OwnedPixelBuffer bCpu, bGpu;
+        require(pCpu.applyEditState(stV5) == RenderStatus::Ok && pCpu.renderWithOptions(ro, nullptr, &bCpu) == RenderStatus::Ok, "04b F3 V5 CPU");
+        require(pGpu.applyEditState(stV5) == RenderStatus::Ok && pGpu.renderWithOptions(ro, nullptr, &bGpu) == RenderStatus::Ok, "04b F3 V5 GPU");
+        const int dn = maxBufDn(bCpu, bGpu);
+        require(dn <= 1, "04b F3 CPU Preview downscale BasicV5 mask-contrast-only must match GPU <= 1 DN (dn=" + std::to_string(dn) + ")");
+
+        // Version 4 must keep early-resize behavior: V4 CPU Preview matches V4 Metal Preview (<= 1 DN) and differs from V4 Final (> 10 DN).
+        CanonicalEditState stV4 = stV5;
+        stV4.processingVersion = ProcessingVersion::FrontEndV4;
+        Pipeline pV4Cpu, pV4Gpu, pV4Final;
+        pV4Cpu.setGpuConfig(GpuMode::Off); pV4Cpu.setViewportPreview(false);
+        pV4Gpu.setGpuConfig(GpuMode::Auto); pV4Gpu.setViewportPreview(false);
+        pV4Final.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer bV4Cpu, bV4Gpu, bV4Final;
+        auto roFinal = ro; roFinal.intent = RenderIntent::Final;
+        require(pV4Cpu.applyEditState(stV4) == RenderStatus::Ok && pV4Cpu.renderWithOptions(ro, nullptr, &bV4Cpu) == RenderStatus::Ok, "04b F3 V4 CPU");
+        require(pV4Gpu.applyEditState(stV4) == RenderStatus::Ok && pV4Gpu.renderWithOptions(ro, nullptr, &bV4Gpu) == RenderStatus::Ok, "04b F3 V4 GPU");
+        require(pV4Final.applyEditState(stV4) == RenderStatus::Ok && pV4Final.renderWithOptions(roFinal, nullptr, &bV4Final) == RenderStatus::Ok, "04b F3 V4 Final");
+        require(maxBufDn(bV4Cpu, bV4Gpu) <= 1 && maxBufDn(bV4Cpu, bV4Final) > 10,
+            "04b F3 Version 4 CPU Preview downscale must keep early-resize behavior (cpuVsGpu=" +
+            std::to_string(maxBufDn(bV4Cpu, bV4Gpu)) + ", prevVsFinal=" + std::to_string(maxBufDn(bV4Cpu, bV4Final)) + ")");
+    }
+}
+
 }
 
 int main() {
@@ -1225,6 +1390,7 @@ int main() {
         verifyNonZoomedMaskOverlayMatchesFullResField();
         verifyBasicV5LocalMaskToneContract(rawPath);
         verifyBasicV5LocalMaskContrastContract(rawPath);
+        verifyTextureV5CacheAndEarlyResizeContract(rawPath);
         std::cout << "PASS: BasicToneV3Field cache decouples scalar exposure, caches ROI/mask overlay, and isolates v4/v5 across CPU/Auto\n";
         return 0;
     } catch (const std::exception& error) {

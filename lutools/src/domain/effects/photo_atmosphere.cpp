@@ -219,41 +219,8 @@ GuidedField guidedSelf(const std::vector<float>& guide, int width, int height, i
     result.intercept = mean(ip, width, height, radius);
     return result;
 }
-uint64_t fingerprint(const ImageData& image) {
-    const auto* bytes = reinterpret_cast<const uint8_t*>(image.pixels.data());
-    const size_t totalBytes = image.pixels.size() * sizeof(RGB);
-    uint64_t h0 = 14695981039346656037ull ^ uint64_t(totalBytes);
-    uint64_t h1 = 0x9e3779b97f4a7c15ull;
-    uint64_t h2 = 0xbf58476d1ce4e5b9ull;
-    uint64_t h3 = 0x94d049bb133111ebull;
-    constexpr uint64_t kPrime = 1099511628211ull;
-    size_t i = 0;
-    for (; i + 32 <= totalBytes; i += 32) {
-        uint64_t w0, w1, w2, w3;
-        std::memcpy(&w0, bytes + i, 8);
-        std::memcpy(&w1, bytes + i + 8, 8);
-        std::memcpy(&w2, bytes + i + 16, 8);
-        std::memcpy(&w3, bytes + i + 24, 8);
-        h0 = (h0 ^ w0) * kPrime;
-        h1 = (h1 ^ w1) * kPrime;
-        h2 = (h2 ^ w2) * kPrime;
-        h3 = (h3 ^ w3) * kPrime;
-    }
-    uint64_t hash = h0 ^ (h1 * 0xbf58476d1ce4e5b9ull) ^ (h2 * 0x94d049bb133111ebull) ^ (h3 * 0x9e3779b97f4a7c15ull);
-    for (; i + 8 <= totalBytes; i += 8) {
-        uint64_t w;
-        std::memcpy(&w, bytes + i, 8);
-        hash = (hash ^ w) * kPrime;
-    }
-    for (; i < totalBytes; ++i) {
-        hash = (hash ^ bytes[i]) * kPrime;
-    }
-    hash ^= hash >> 30;
-    hash *= 0xbf58476d1ce4e5b9ull;
-    hash ^= hash >> 27;
-    hash *= 0x94d049bb133111ebull;
-    hash ^= hash >> 31;
-    return hash;
+uint64_t fingerprint(const ImageData& image) noexcept {
+    return fingerprintRgbPixels(image.pixels.data(), image.pixels.size());
 }
 void analyzeDehaze(const ImageData& image,DehazeAnalysis& result,ProcessingVersion version) {
     const int width=image.width,height=image.height;
@@ -357,6 +324,43 @@ void analyzeClarity(const ImageData& analysis, ClarityField& result, ProcessingV
     result.residual = std::move(residual);
     ++result.builds;
 }
+}
+
+uint64_t fingerprintRgbPixels(const RGB* pixels, size_t pixelCount) noexcept {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(pixels);
+    const size_t totalBytes = pixels ? (pixelCount * sizeof(RGB)) : 0u;
+    uint64_t h0 = 14695981039346656037ull ^ uint64_t(totalBytes);
+    uint64_t h1 = 0x9e3779b97f4a7c15ull;
+    uint64_t h2 = 0xbf58476d1ce4e5b9ull;
+    uint64_t h3 = 0x94d049bb133111ebull;
+    constexpr uint64_t kPrime = 1099511628211ull;
+    size_t i = 0;
+    for (; i + 32 <= totalBytes; i += 32) {
+        uint64_t w0, w1, w2, w3;
+        std::memcpy(&w0, bytes + i, 8);
+        std::memcpy(&w1, bytes + i + 8, 8);
+        std::memcpy(&w2, bytes + i + 16, 8);
+        std::memcpy(&w3, bytes + i + 24, 8);
+        h0 = (h0 ^ w0) * kPrime;
+        h1 = (h1 ^ w1) * kPrime;
+        h2 = (h2 ^ w2) * kPrime;
+        h3 = (h3 ^ w3) * kPrime;
+    }
+    uint64_t hash = h0 ^ (h1 * 0xbf58476d1ce4e5b9ull) ^ (h2 * 0x94d049bb133111ebull) ^ (h3 * 0x9e3779b97f4a7c15ull);
+    for (; i + 8 <= totalBytes; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, bytes + i, 8);
+        hash = (hash ^ w) * kPrime;
+    }
+    for (; i < totalBytes; ++i) {
+        hash = (hash ^ bytes[i]) * kPrime;
+    }
+    hash ^= hash >> 30;
+    hash *= 0xbf58476d1ce4e5b9ull;
+    hash ^= hash >> 27;
+    hash *= 0x94d049bb133111ebull;
+    hash ^= hash >> 31;
+    return hash;
 }
 
 bool AtmosphereOptions::valid() const {

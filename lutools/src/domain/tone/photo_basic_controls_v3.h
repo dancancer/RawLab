@@ -42,6 +42,17 @@ struct BasicToneGuideQuantiles {
         }
         return out;
     }
+    uint64_t hash() const noexcept {
+        uint64_t h = valid ? 14695981039346656037ull : 1099511628211ull;
+        if (!valid) return h;
+        auto mix = [&](float f) noexcept {
+            uint32_t b = 0; std::memcpy(&b, &f, sizeof(b));
+            h = (h ^ b) * 1099511628211ull;
+        };
+        for (float v : sGuides) mix(v);
+        for (float v : hGuides) mix(v);
+        return h;
+    }
 };
 
 struct BasicToneV5AdaptiveStats {

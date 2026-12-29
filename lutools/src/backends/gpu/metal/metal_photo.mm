@@ -256,6 +256,10 @@ uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept {
     return impl_ ? impl_->commandBuffers : 0;
 }
 
+uint64_t MetalPhotoRenderer::textureV5FieldBuilds() const noexcept {
+    return impl_ ? impl_->texV5FieldBuilds : 0;
+}
+
 bool MetalPhotoRenderer::lastRenderResident() const noexcept {
     return impl_ && impl_->lastResident;
 }
@@ -521,6 +525,7 @@ void MetalPhotoRenderer::releaseSourceCache() noexcept {}
 void MetalPhotoRenderer::releaseWorkspace() noexcept {}
 uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept { return 0; }
 uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept { return 0; }
+uint64_t MetalPhotoRenderer::textureV5FieldBuilds() const noexcept { return 0; }
 bool MetalPhotoRenderer::lastRenderResident() const noexcept { return false; }
 GpuExecutionReport MetalPhotoRenderer::lastExecutionReport() const noexcept { return {}; }
 bool MetalPhotoRenderer::lastSourceZeroCopy() const noexcept { return false; }

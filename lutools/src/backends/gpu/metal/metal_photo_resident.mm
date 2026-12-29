@@ -239,7 +239,7 @@ bool allocateResidentWorkBuffers(PhotoRenderState& state) {
 
 void computeSourceFingerprint(PhotoRenderState& state) {
     state.sourceFingerprint = state.sourceRevision;
-    if (state.sourceFingerprint == 0 && (state.buildBasicFieldOnGpu || state.dehazeActive || state.clarityActive)) {
+    if (state.sourceFingerprint == 0 && (state.buildBasicFieldOnGpu || state.dehazeActive || state.clarityActive || state.textureActive)) {
         uint64_t fp = 14695981039346656037ull;
         fp = fnvHashVal(fp, state.inputWidth);
         fp = fnvHashVal(fp, state.inputHeight);

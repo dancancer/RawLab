@@ -439,7 +439,8 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
 
     if (!neighborhoodActive && !geometryActive && local_.intent == RenderIntent::Preview && local_.sharpening <= 0.0f &&
-        local_.noiseReduction <= 0.0f && !state.defringe.active() && chromaMode_ == 0 && !effectsActive && (!waveletActive || fastWavelet_)) {
+        local_.noiseReduction <= 0.0f && !state.defringe.active() && chromaMode_ == 0 && !effectsActive && (!waveletActive || fastWavelet_) &&
+        !localMasksNeedBasicV5PostLook(local_.processingVersion, local_.localMasks)) {
         uint32_t width = 0, height = 0;
         const RenderStatus status = computeTargetSize(local_, static_cast<uint32_t>(image_.width), static_cast<uint32_t>(image_.height), &width, &height);
         if (status != RenderStatus::Ok) return status;

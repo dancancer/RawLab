@@ -318,6 +318,7 @@ struct GlesPhotoContext {
     uint64_t clarityCacheKey = 0;
     uint32_t clarityCacheAw = 0, clarityCacheAh = 0;
     uint64_t texV5CacheKey = 0;
+    uint64_t texV5FieldBuilds = 0;
     uint32_t texV5GridW = 0, texV5GridH = 0;
     int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     uint64_t spotHealCacheKey = 0;
@@ -355,7 +356,8 @@ struct GlesPhotoContext {
     void buildTextureV5FieldGpu(GLuint srcBuf, uint32_t srcW, uint32_t srcH,
                                 const TextureV5GridParams& grid, int32_t originX, int32_t originY,
                                 uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
-                                uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0);
+                                uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0,
+                                TextureV5Field* cachePtr = nullptr);
     void runTextureV5Resident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
                               uint32_t targetGamut, uint64_t cacheKey, bool maskTexActive, GLuint preLookWeightBuf);
     void spatialTextureV5Bands(const ImageData& input, ImageData& output, const RenderParams& params,

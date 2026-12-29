@@ -476,7 +476,8 @@ void GlesPhotoContext::buildTextureV5FieldGpu(
     GLuint srcBuf, uint32_t srcW, uint32_t srcH,
     const TextureV5GridParams& grid, int32_t originX, int32_t originY,
     uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
-    uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0
+    uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0,
+    TextureV5Field* cachePtr
 ) {
     ensureAtmoProgram();
     const int s = std::max(1, grid.s), q = std::max(1, grid.q);
@@ -533,6 +534,8 @@ void GlesPhotoContext::buildTextureV5FieldGpu(
     runStage(18u, workBuffers[4], workBuffers[3], buffers[5], workBuffers[7]);
     runStage(19u, workBuffers[3], workBuffers[4], buffers[5], workBuffers[7]);
     runStage(20u, workBuffers[4], texV5FieldBuf, buffers[5], workBuffers[7]);
+    ++texV5FieldBuilds;
+    if (cachePtr) ++cachePtr->builds;
     if (allowCache && cacheKey != 0u) {
         texV5CacheKey = cacheKey; texV5GridW = outGw; texV5GridH = outGh; texV5Gx0 = outGx0; texV5Gy0 = outGy0;
     } else {
@@ -549,10 +552,12 @@ void GlesPhotoContext::runTextureV5Resident(
         params.atmosphereSourceWidth, params.atmosphereSourceHeight, params.roiMap);
     if (!grid.active) return;
     const auto [roiOx, roiOy] = resolveTextureV5OriginPx(static_cast<int>(w), static_cast<int>(h), params.roiMap);
-    const bool allowCache = (params.intent == RenderIntent::Preview) && (cacheKey != 0u);
+    const uint64_t fullKey = (cacheKey != 0u)
+        ? fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(cacheKey, grid.s), grid.q), roiOx), roiOy), targetGamut) : 0u;
+    const bool allowCache = (params.intent == RenderIntent::Preview) && (fullKey != 0u);
     if (params.atmosphere.texture != 0.0f) {
         uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
-        buildTextureV5FieldGpu(buffers[curIdx], w, h, grid, roiOx, roiOy, targetGamut, allowCache, cacheKey, gw, gh, gx0, gy0);
+        buildTextureV5FieldGpu(buffers[curIdx], w, h, grid, roiOx, roiOy, targetGamut, allowCache, fullKey, gw, gh, gx0, gy0, params.textureV5Cache);
         SpatialGpuParams sp{};
         sp.stage = static_cast<uint32_t>(SpatialKernel::TextureV5Apply);
         sp.strength = textureV5Gain(params.atmosphere.texture);
@@ -567,7 +572,7 @@ void GlesPhotoContext::runTextureV5Resident(
     if (maskTexActive) {
         uint32_t gw = 0u, gh = 0u; int32_t gx0 = 0, gy0 = 0;
         const bool allowMaskCache = allowCache && (params.atmosphere.texture == 0.0f);
-        buildTextureV5FieldGpu(buffers[curIdx], w, h, grid, roiOx, roiOy, targetGamut, allowMaskCache, cacheKey, gw, gh, gx0, gy0);
+        buildTextureV5FieldGpu(buffers[curIdx], w, h, grid, roiOx, roiOy, targetGamut, allowMaskCache, fullKey, gw, gh, gx0, gy0, params.textureV5Cache);
         const LocalMaskDehazeV5GpuContext texCtx = LocalMaskDehazeV5GpuContext::makeTexture(
             gw, gh, grid.s, gx0, gy0, roiOx, roiOy, static_cast<TargetGamut>(targetGamut),
             preLookWeightBuf != 0u, false);

@@ -348,6 +348,7 @@ struct MetalPhotoSession {
     SpatialGpuParams clarityParamsCache{};
     id<MTLBuffer> texV5FieldBuf = nil;
     uint64_t texV5GpuKey = 0;
+    uint64_t texV5FieldBuilds = 0;
     uint32_t texV5GridW = 0, texV5GridH = 0;
     int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     id<MTLBuffer> atmoAnalysisBuf = nil;

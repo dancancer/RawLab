@@ -876,15 +876,16 @@ size_t LocalMaskStackOptions::totalBrushPoints() const noexcept {
 }
 
 namespace {
-uint64_t hashLocalMaskStackImpl(const LocalMaskStackOptions& options, bool ignorePostLookV5) noexcept {
+uint64_t hashLocalMaskStackImpl(const LocalMaskStackOptions& options, int v5Mode) noexcept {
     uint64_t h = 14695981039346656037ULL;
+    auto keepLayer = [v5Mode](const LocalMaskLayer& l) noexcept {
+        return v5Mode == 0 || (l.maskActive() && (v5Mode == 1 ? l.adjustments.activeIgnoringPostLookV5() : l.adjustments.activeBeforeTextureV5()));
+    };
     uint32_t included = 0u;
-    for (const auto& layer : options.layers) {
-        if (!ignorePostLookV5 || (layer.maskActive() && layer.adjustments.activeIgnoringPostLookV5())) ++included;
-    }
+    for (const auto& layer : options.layers) if (keepLayer(layer)) ++included;
     fnvCombineU32(h, included);
     for (const auto& layer : options.layers) {
-        if (ignorePostLookV5 && !(layer.maskActive() && layer.adjustments.activeIgnoringPostLookV5())) continue;
+        if (!keepLayer(layer)) continue;
         fnvCombineBytes(h, layer.id);
         fnvCombineU32(h, layer.enabled ? 1u : 0u);
         fnvCombineU32(h, layer.inverted ? 1u : 0u);
@@ -941,7 +942,7 @@ uint64_t hashLocalMaskStackImpl(const LocalMaskStackOptions& options, bool ignor
             }
         }
         const auto& adj = layer.adjustments;
-        fnvCombineF32(h, adj.exposureEv); fnvCombineF32(h, ignorePostLookV5 ? 0.0f : adj.contrast);
+        fnvCombineF32(h, adj.exposureEv); fnvCombineF32(h, v5Mode == 1 ? 0.0f : adj.contrast);
         fnvCombineF32(h, adj.highlights); fnvCombineF32(h, adj.shadows);
         fnvCombineF32(h, adj.blackPoint); fnvCombineF32(h, adj.whitePoint);
         fnvCombineF32(h, adj.temperature); fnvCombineF32(h, adj.tint);
@@ -951,21 +952,17 @@ uint64_t hashLocalMaskStackImpl(const LocalMaskStackOptions& options, bool ignor
             fnvCombineF32(h, static_cast<float>(adj.toneCurve.points[i].y));
         }
         fnvCombineF32(h, adj.saturation); fnvCombineF32(h, adj.hueShift);
-        fnvCombineF32(h, ignorePostLookV5 ? 0.0f : adj.texture); fnvCombineF32(h, adj.clarity);
-        fnvCombineF32(h, ignorePostLookV5 ? 0.0f : adj.dehaze);
+        fnvCombineF32(h, v5Mode != 0 ? 0.0f : adj.texture); fnvCombineF32(h, adj.clarity);
+        fnvCombineF32(h, v5Mode == 1 ? 0.0f : adj.dehaze);
         fnvCombineF32(h, adj.sharpening); fnvCombineF32(h, adj.denoise);
     }
     return h;
 }
 }
 
-uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept {
-    return hashLocalMaskStackImpl(options, false);
-}
-
-uint64_t hashLocalMaskStackPreLook(const LocalMaskStackOptions& options, bool basicV5) noexcept {
-    return hashLocalMaskStackImpl(options, basicV5);
-}
+uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept { return hashLocalMaskStackImpl(options, 0); }
+uint64_t hashLocalMaskStackPreLook(const LocalMaskStackOptions& options, bool basicV5) noexcept { return hashLocalMaskStackImpl(options, basicV5 ? 1 : 0); }
+uint64_t hashLocalMaskStackBeforeTextureV5(const LocalMaskStackOptions& options, bool basicV5) noexcept { return hashLocalMaskStackImpl(options, basicV5 ? 2 : 0); }
 
 int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, int canvasH, bool basicV5) {
     if (!options.valid() || !options.active() || canvasW <= 0 || canvasH <= 0) return 0;

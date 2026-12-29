@@ -30,7 +30,7 @@ SpatialGpuParams makeBaseSpatialParams(const PhotoRenderState& state) {
 void computeDehazeCacheKey(PhotoRenderState& state) {
     const RenderParams& renderParams = state.renderParams;
     state.dehazeKey = 0;
-    if (!(state.session || renderParams.dehazeCache || renderParams.clarityCache) || state.sourceFingerprint == 0) {
+    if (!(state.session || renderParams.dehazeCache || renderParams.clarityCache || renderParams.textureV5Cache) || state.sourceFingerprint == 0) {
         return;
     }
     uint64_t h = 14695981039346656037ull;
@@ -48,6 +48,7 @@ void computeDehazeCacheKey(PhotoRenderState& state) {
     h = fnvHashVal(h, renderParams.calibration);
     h = fnvHashVal(h, renderParams.basicV3);
     h = fnvHashVal(h, renderParams.basicTone);
+    h = fnvHashVal(h, renderParams.basicToneGuideQuantiles.hash());
     h = fnvHashVal(h, renderParams.defringe);
     h = fnvHashVal(h, hashLocalMaskStackPreLook(renderParams.localMasks, usesBasicV5Controls(renderParams.processingVersion)));
     h = fnvHashVal(h, fnvHashSpotHeal(renderParams.spotHeal));
@@ -173,10 +174,12 @@ bool runResidentGpuDehazeAnalysis(PhotoRenderState& state, uint32_t aw, uint32_t
 void computeClarityCacheKey(PhotoRenderState& state) {
     const RenderParams& renderParams = state.renderParams;
     state.clarityKey = 0;
-    if (!(state.session || renderParams.clarityCache) || state.dehazeKey == 0) return;
+    if (!(state.session || renderParams.clarityCache || renderParams.textureV5Cache) || state.dehazeKey == 0) return;
     uint64_t h = state.dehazeKey;
     h = fnvHashVal(h, renderParams.atmosphere.dehaze);
-    h = fnvHashVal(h, hashLocalMaskStack(renderParams.localMasks));
+    const void* preDehazePtr = renderParams.precomputedDehaze.get();
+    h = fnvHashVal(h, preDehazePtr);
+    h = fnvHashVal(h, hashLocalMaskStackBeforeTextureV5(renderParams.localMasks, usesBasicV5Controls(renderParams.processingVersion)));
     h = fnvHashVal(h, renderParams.highlights);
     h = fnvHashVal(h, renderParams.shadows);
     h = fnvHashVal(h, renderParams.contrast);
@@ -186,9 +189,9 @@ void computeClarityCacheKey(PhotoRenderState& state) {
     h = fnvHashVal(h, renderParams.toneControls);
     h = fnvHashVal(h, renderParams.hsl);
     h = fnvHashVal(h, renderParams.colorGrading);
-    h = fnvHashVal(h, renderParams.bw);
-    h = fnvHashVal(h, renderParams.pointColor);
-    h = fnvHashVal(h, renderParams.selectiveColor);
+    h = fnvHashVal(h, renderParams.bw.hash());
+    h = fnvHashVal(h, renderParams.pointColor.hash());
+    h = fnvHashVal(h, renderParams.selectiveColor.hash());
     h = fnvHashVal(h, renderParams.parametricCurve);
     h = fnvHashVal(h, renderParams.chromaDenoise);
     h = fnvHashVal(h, renderParams.noiseReduction);
@@ -552,6 +555,8 @@ static bool encodeMetalBuildTexV5Field(
         !dispatch1D(encoder, context.atmoTexV5FinalHPipeline, ap, {clA, clB}, gridCount) ||
         !dispatch1D(encoder, context.atmoTexV5FinalVPipeline, ap, {clB, outFieldBuf}, gridCount))
         return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to encode Metal BasicV5 texture field passes");
+    if (session) ++session->texV5FieldBuilds;
+    if (state.renderParams.textureV5Cache) ++state.renderParams.textureV5Cache->builds;
     if (allowCache && session && cacheKey != 0) {
         session->texV5GpuKey = cacheKey; session->texV5GridW = outGridW; session->texV5GridH = outGridH; session->texV5Gx0 = outGx0; session->texV5Gy0 = outGy0;
     }
@@ -569,8 +574,9 @@ bool encodeMetalTextureV5Stage(
     const int32_t bandOriginY = roiOy + static_cast<int32_t>(workRowOffset);
     uint64_t cacheKey = 0;
     if (allowCache && state.session && renderParams.intent == RenderIntent::Preview && state.clarityKey != 0) {
-        cacheKey = fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(
-            state.clarityKey, renderParams.atmosphere.clarity), state.texV5Grid.s), state.texV5Grid.q),
+        const void* preClarityPtr = renderParams.precomputedClarity.get();
+        cacheKey = fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(fnvHashVal(
+            state.clarityKey, renderParams.atmosphere.clarity), preClarityPtr), state.texV5Grid.s), state.texV5Grid.q),
             roiOx), bandOriginY), state.workParams.targetGamut);
     }
     const bool useCache = (cacheKey != 0);

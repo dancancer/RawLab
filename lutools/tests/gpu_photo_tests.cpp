@@ -2260,6 +2260,107 @@ int main() {
                 checkPass(ok && rep.workWidth == 128u && rep.workHeight == 96u,
                     "04-2 Metal Preview downscale mask-texture-only disables earlyResize");
             }
+            // 04b F1 GPU (Metal): sequentially vary exposure, contrast, saturation, clarity, dehaze,
+            // mask exposure, mask selection, crop (geometry + viewportRoi), and exportColorSpace -> each matches fresh <= 1 DN.
+            {
+                sony2fuji::Pipeline persistent;
+                persistent.setGpuConfig(sony2fuji::GpuMode::Force);
+                auto roPrev = ro;
+                roPrev.intent = sony2fuji::RenderIntent::Preview;
+                roPrev.viewportRoi = {};
+
+                sony2fuji::CanonicalEditState st{};
+                st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                st.atmosphere.texture = 0.8f;
+
+                auto verifyStep = [&](const char* label, const sony2fuji::Pipeline::RenderExecutionOptions& opt) {
+                    sony2fuji::Pipeline fresh;
+                    fresh.setGpuConfig(sony2fuji::GpuMode::Force);
+                    sony2fuji::OwnedPixelBuffer bPers, bFresh;
+                    const bool ok = persistent.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                    persistent.renderWithOptions(opt, nullptr, &bPers) == sony2fuji::RenderStatus::Ok &&
+                                    fresh.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                                    fresh.renderWithOptions(opt, nullptr, &bFresh) == sony2fuji::RenderStatus::Ok;
+                    const int dn = ok ? maxBufDn(bPers, bFresh) : 999;
+                    checkPass(ok && dn <= 1, std::string("04b F1 Metal ") + label + " maxDn=" + std::to_string(dn));
+                };
+
+                verifyStep("base", roPrev);
+                st.exposureEv = 0.7f; verifyStep("exposure", roPrev);
+                st.contrast = 1.35f; verifyStep("contrast", roPrev);
+                st.saturation = 1.35f; verifyStep("saturation", roPrev);
+                st.atmosphere.clarity = 0.6f; verifyStep("clarity", roPrev);
+                st.atmosphere.dehaze = 0.5f; verifyStep("dehaze", roPrev);
+                sony2fuji::LocalMaskLayer ml; ml.id = "m1"; ml.enabled = true; ml.amount = 100.0f;
+                sony2fuji::MaskComponent mc; mc.id = "c1"; mc.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                mc.radial = {{0.30f, 0.40f}, 0.20f, 0.25f, 0.0f, 20.0f, 50.0f};
+                ml.components = {mc}; ml.adjustments.exposureEv = 0.8f;
+                st.localMasks.layers = {ml}; verifyStep("mask_exposure", roPrev);
+                st.localMasks.layers[0].components[0].radial.center = {0.70f, 0.60f}; verifyStep("mask_selection", roPrev);
+                st.geometry.crop_x = 0.10f; st.geometry.crop_y = 0.10f;
+                st.geometry.crop_width = 0.75f; st.geometry.crop_height = 0.75f; verifyStep("crop_geometry", roPrev);
+                st.geometry = {};
+                auto roCrop = roPrev; roCrop.viewportRoi = {true, 0.15, 0.15, 0.80, 0.80, 192}; verifyStep("crop_roi", roCrop);
+                st.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3; verifyStep("export_p3", roPrev);
+                st.exportColorSpace = sony2fuji::ExportColorSpace::AdobeRGB; verifyStep("export_adobergb", roPrev);
+            }
+            // 04b F2 GPU (Metal): whole-texture drag alone, mask-texture drag alone, and mask-texture drag with clarity != 0
+            // build texV5Field exactly ONCE across two consecutive Preview frames (both Ordinary and RAW).
+            {
+                const auto dngU8 = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+                const std::string dngPath(dngU8.begin(), dngU8.end());
+                sony2fuji::Pipeline::RenderExecutionOptions roOrd = ro;
+                roOrd.intent = sony2fuji::RenderIntent::Preview;
+                roOrd.viewportRoi = {};
+                sony2fuji::Pipeline::RenderExecutionOptions roRaw{};
+                roRaw.inputType = sony2fuji::RenderInputType::Raw;
+                roRaw.inputPath = dngPath;
+                roRaw.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+                roRaw.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+                roRaw.sizeMode = sony2fuji::RenderSizeMode::Native;
+                roRaw.intent = sony2fuji::RenderIntent::Preview;
+
+                auto runF2Suite = [&](const char* kind, const sony2fuji::Pipeline::RenderExecutionOptions& opt) {
+                    // 1) Whole texture drag alone
+                    {
+                        sony2fuji::Pipeline p; p.setGpuConfig(sony2fuji::GpuMode::Force);
+                        sony2fuji::OwnedPixelBuffer b1, b2;
+                        checkPass(p.applyEditState(makeTexEdit(0.4f, {})) == sony2fuji::RenderStatus::Ok &&
+                                  p.renderWithOptions(opt, nullptr, &b1) == sony2fuji::RenderStatus::Ok &&
+                                  p.applyEditState(makeTexEdit(0.8f, {})) == sony2fuji::RenderStatus::Ok &&
+                                  p.renderWithOptions(opt, nullptr, &b2) == sony2fuji::RenderStatus::Ok &&
+                                  p.textureV5FieldBuilds() == 1 && maxBufDn(b1, b2) > 0,
+                            std::string("04b F2 Metal ") + kind + " whole-texture drag builds=" + std::to_string(p.textureV5FieldBuilds()));
+                    }
+                    // 2) Mask texture drag alone
+                    {
+                        sony2fuji::Pipeline p; p.setGpuConfig(sony2fuji::GpuMode::Force);
+                        sony2fuji::OwnedPixelBuffer b1, b2;
+                        checkPass(p.applyEditState(makeTexEdit(0.0f, makeTexMask(0.4f))) == sony2fuji::RenderStatus::Ok &&
+                                  p.renderWithOptions(opt, nullptr, &b1) == sony2fuji::RenderStatus::Ok &&
+                                  p.applyEditState(makeTexEdit(0.0f, makeTexMask(0.8f))) == sony2fuji::RenderStatus::Ok &&
+                                  p.renderWithOptions(opt, nullptr, &b2) == sony2fuji::RenderStatus::Ok &&
+                                  p.textureV5FieldBuilds() == 1 && maxBufDn(b1, b2) > 0,
+                            std::string("04b F2 Metal ") + kind + " mask-texture drag builds=" + std::to_string(p.textureV5FieldBuilds()));
+                    }
+                    // 3) Mask texture drag with clarity != 0
+                    {
+                        sony2fuji::Pipeline p; p.setGpuConfig(sony2fuji::GpuMode::Force);
+                        auto st1 = makeTexEdit(0.0f, makeTexMask(0.4f)); st1.atmosphere.clarity = 0.5f;
+                        auto st2 = makeTexEdit(0.0f, makeTexMask(0.8f)); st2.atmosphere.clarity = 0.5f;
+                        sony2fuji::OwnedPixelBuffer b1, b2;
+                        checkPass(p.applyEditState(st1) == sony2fuji::RenderStatus::Ok &&
+                                  p.renderWithOptions(opt, nullptr, &b1) == sony2fuji::RenderStatus::Ok &&
+                                  p.applyEditState(st2) == sony2fuji::RenderStatus::Ok &&
+                                  p.renderWithOptions(opt, nullptr, &b2) == sony2fuji::RenderStatus::Ok &&
+                                  p.textureV5FieldBuilds() == 1 && p.clarityFieldBuilds() == 1 && maxBufDn(b1, b2) > 0,
+                            std::string("04b F2 Metal ") + kind + " clarity+mask-texture drag texBuilds=" +
+                            std::to_string(p.textureV5FieldBuilds()) + " clarityBuilds=" + std::to_string(p.clarityFieldBuilds()));
+                    }
+                };
+                runF2Suite("Ordinary", roOrd);
+                runF2Suite("RAW", roRaw);
+            }
         }
     }
 

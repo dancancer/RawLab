@@ -39,6 +39,8 @@ struct ClarityField {
     bool empty() const { return width <= 0 || height <= 0 || residual.empty(); }
 };
 
+uint64_t fingerprintRgbPixels(const RGB* pixels, size_t pixelCount) noexcept;
+
 DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth = 0, int sourceHeight = 0,
     ProcessingVersion version = ProcessingVersion::Legacy, TargetGamut targetGamut = TargetGamut::sRGB);
 const DehazeAnalysis& resolveDehazeAnalysis(const RGB* pixels, int width, int height, DehazeAnalysis* cache,

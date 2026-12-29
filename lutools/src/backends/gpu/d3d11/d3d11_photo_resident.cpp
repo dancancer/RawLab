@@ -36,9 +36,9 @@ bool mapAnalogGpuError(RenderStatus st, const char* stageName, GpuRenderOutcome&
 
 uint64_t computeSourceFingerprint(
     uint64_t revision, const GpuSourceSpan& input, size_t inputCount,
-    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive) {
+    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive, bool textureActive) {
     uint64_t fp = revision;
-    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive)) {
+    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive || textureActive)) {
         fp = 14695981039346656037ull;
         fp = fnvHashVal(fp, input.width);
         fp = fnvHashVal(fp, input.height);
@@ -57,7 +57,7 @@ uint64_t computeSourceFingerprint(
 uint64_t computeDehazeFingerprint(
     uint64_t sourceFingerprint, const RenderParams& params,
     const d3d11_detail::PhotoPreparedSetup& setup, int diagSrcW, int diagSrcH) {
-    if (sourceFingerprint == 0 || (!setup.dehazeActive && !setup.clarityActive)) return 0;
+    if (sourceFingerprint == 0 || (!setup.dehazeActive && !setup.clarityActive && !setup.textureActive)) return 0;
     uint64_t key = 14695981039346656037ull;
     key = fnvHashVal(key, sourceFingerprint);
     key = fnvHashVal(key, setup.pw);
@@ -72,7 +72,7 @@ uint64_t computeDehazeFingerprint(
     key = fnvHashVal(key, params.displayInput);
     key = fnvHashVal(key, params.calibration);
     key = fnvHashVal(key, params.basicV3);
-    key = fnvHashVal(key, params.basicTone);
+    key = fnvHashVal(fnvHashVal(key, params.basicTone), params.basicToneGuideQuantiles.hash());
     key = fnvHashVal(key, params.defringe);
     key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
@@ -93,11 +93,10 @@ uint64_t computeDehazeFingerprint(
     return key;
 }
 
-uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& params) {
-    if (!params.atmosphere.clarity || dehazeKey == 0) return 0;
-    uint64_t key = dehazeKey;
-    key = fnvHashVal(key, params.atmosphere.dehaze);
-    key = fnvHashVal(key, hashLocalMaskStack(params.localMasks));
+uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& params, bool needClarityOrTexV5) {
+    if (!needClarityOrTexV5 || dehazeKey == 0) return 0;
+    uint64_t key = fnvHashVal(fnvHashVal(dehazeKey, params.atmosphere.dehaze), reinterpret_cast<uintptr_t>(params.precomputedDehaze.get()));
+    key = fnvHashVal(key, hashLocalMaskStackBeforeTextureV5(params.localMasks, usesBasicV5Controls(params.processingVersion)));
     key = fnvHashVal(key, params.highlights);
     key = fnvHashVal(key, params.shadows);
     key = fnvHashVal(key, params.contrast);
@@ -108,9 +107,9 @@ uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& param
     key = fnvHashVal(key, params.hsl);
     key = fnvHashVal(key, params.colorGrading);
     key = fnvHashVal(key, params.calibration);
-    key = fnvHashVal(key, params.bw);
-    key = fnvHashVal(key, params.pointColor);
-    key = fnvHashVal(key, params.selectiveColor);
+    key = fnvHashVal(key, params.bw.hash());
+    key = fnvHashVal(key, params.pointColor.hash());
+    key = fnvHashVal(key, params.selectiveColor.hash());
     key = fnvHashVal(key, params.parametricCurve);
     key = fnvHashVal(key, params.chromaDenoise);
     key = fnvHashVal(key, params.noiseReduction);
@@ -504,7 +503,8 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
         usedFilterShader = true;
     }
 
-    const uint64_t clarityKey = computeClarityFingerprint(dehazeKey, params);
+    const bool needClarityOrTexV5 = setup.clarityActive || (setup.textureActive && usesBasicV5Controls(params.processingVersion));
+    const uint64_t clarityKey = computeClarityFingerprint(dehazeKey, params, needClarityOrTexV5);
     if (setup.clarityActive) {
         SpatialGpuParams spClarity{};
         spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
@@ -562,7 +562,8 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
     }
     if (setup.textureActive) {
         if (usesBasicV5Controls(params.processingVersion)) {
-            const uint64_t texKey = clarityKey != 0 ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0;
+            const uint64_t texKey = clarityKey != 0
+                ? fnvHashVal(fnvHashVal(clarityKey, params.atmosphere.clarity), reinterpret_cast<uintptr_t>(params.precomputedClarity.get())) : 0;
             runTextureV5Resident(cur, nextSlot, pw, ph, params, setup, texKey,
                 preLookWeightBuf.srv ? &preLookWeightBuf : nullptr);
         } else {
@@ -692,6 +693,7 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
             basicFieldGpuKey = 0;
             dehazeGpuKey = 0;
             clarityGpuKey = 0;
+            texV5GpuKey = 0;
         }
         allocate(source, setup.inputCount, false);
         write(source, input.pixels, setup.inputCount);
@@ -701,7 +703,7 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
         sourceHeight = input.height;
     }
     const uint64_t sourceFingerprint = computeSourceFingerprint(
-        rev, input, setup.inputCount, setup.buildBasicFieldOnGpu, setup.dehazeActive, setup.clarityActive);
+        rev, input, setup.inputCount, setup.buildBasicFieldOnGpu, setup.dehazeActive, setup.clarityActive, setup.textureActive);
     const bool deferGpuBasicField = params.hasPreLookLinearStages() &&
         (params.spotHeal.active() || params.basicToneGpuAfterCalibration || setup.earlyResize);
     if (setup.buildBasicFieldOnGpu && !deferGpuBasicField) {

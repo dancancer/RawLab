@@ -177,6 +177,10 @@ RenderStatus Pipeline::sampleToneCurveV2(
 void Pipeline::releaseWorkspaces() noexcept {
     if (fieldCaches_) {
         fieldCaches_->basicToneFieldCache = {};
+        fieldCaches_->textureV5Field.ab.clear();
+        fieldCaches_->textureV5Field.sourceKey = 0;
+        fieldCaches_->textureV5Field.gridW = 0;
+        fieldCaches_->textureV5Field.gridH = 0;
         fieldCaches_->localMaskCache.reset();
     }
     // 仅有当前单个会话时才顺带清空进程级缓存；照片仍由其他会话打开时，
@@ -201,6 +205,10 @@ void Pipeline::releaseWorkspaces() noexcept {
 void Pipeline::releaseCaches() noexcept {
     if (fieldCaches_) {
         fieldCaches_->basicToneFieldCache = {};
+        fieldCaches_->textureV5Field.ab.clear();
+        fieldCaches_->textureV5Field.sourceKey = 0;
+        fieldCaches_->textureV5Field.gridW = 0;
+        fieldCaches_->textureV5Field.gridH = 0;
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         fieldCaches_->lastSourceIdentityKey = 0;
@@ -412,6 +420,10 @@ uint64_t Pipeline::computeGuideAppearanceKey(
 void Pipeline::syncSourceIdentityKey(uint64_t key) {
     if (fieldCaches_ && fieldCaches_->lastSourceIdentityKey != key) {
         fieldCaches_->basicToneFieldCache = {};
+        fieldCaches_->textureV5Field.ab.clear();
+        fieldCaches_->textureV5Field.sourceKey = 0;
+        fieldCaches_->textureV5Field.gridW = 0;
+        fieldCaches_->textureV5Field.gridH = 0;
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         if (viewportCache_) {
