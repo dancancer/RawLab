@@ -8,7 +8,7 @@ Official RawLab release packages ship only the inference runtimes and `ai-model-
 - **Select Subject** (`BiRefNet lite` on Windows, Linux beta, and Android; Mac, iPhone, and iPad use Apple's built-in Vision framework with no download)
 - **Select Object** (`SAM 2.1 small`: Core ML on Apple platforms, ONNX on Windows, Linux beta, and Android)
 
-If GitHub Releases is slow, blocked, or offline on your network, desktop users (**Apple Silicon macOS**, **Windows x64**, and **Linux x86_64 beta**) can install all of these models via the **cloud mirrors / GitHub Release proxies** and **offline installation steps** below (AI Denoise on macOS and Windows supports the one-click scripts in [section 2](#2-recommended-one-click-downloader--offline-installer); all models support manual extraction in [section 3](#3-manual-installation-without-scripts)). Mobile apps (iPhone, iPad, and Android) store models inside private app sandboxes and download them inside the app.
+If GitHub Releases is slow, blocked, or offline on your network, desktop users (**Apple Silicon macOS**, **Windows x64**, and **Linux x86_64 beta**) can install all of these models using the **one-click downloader / offline installer scripts** or the **manual placement methods** below. Mobile apps (iPhone, iPad, and Android) store models inside private app sandboxes and download them inside the app.
 
 > **Platform Scope & Licenses**:
 > - **AI Denoise**: Supported on **Apple Silicon (`arm64`) Macs (macOS 14.4+, Core ML GPU)**, **Windows x64 (hardware D3D12 GPU with DirectML)**, and **Linux x86_64 beta (hardware GPU with a Vulkan driver; see [section 5](#5-linux-beta))** with no CPU neural fallback. Intel macOS, iOS, and Android do not include AI denoise.
@@ -69,7 +69,7 @@ Windows and Linux start with the **Detailed (`1024`)** tier by default and step 
 
 RawLab ships pre-converted Core ML (`.mlmodelc`) and ONNX/DirectML/WebGPU (`.onnx`) archives pinned by exact SHA-256 rather than raw upstream `.pth` checkpoints, so generic ModelScope / HF-Mirror checkpoints cannot be dropped in directly.
 
-The verified GitHub Release proxy prefixes below are built into the AI Denoise installer scripts in section 2, and can also be prepended to any GitHub Releases URL above for direct `curl` or browser download (for example `curl -fL "https://gh-proxy.org/<GitHub-Release-URL>" -o <archive>.tar.gz`):
+The one-click installer scripts try verified GitHub Release proxy prefixes in order and fall back to direct GitHub Releases:
 
 1. `https://gh-proxy.org/`
 2. `https://hk.gh-proxy.org/`
@@ -77,63 +77,81 @@ The verified GitHub Release proxy prefixes below are built into the AI Denoise i
 4. `https://ghproxy.net/`
 5. Direct `https://github.com/dancancer/RawLab/releases/download/assets-v1/...`
 
-> **Security**: Mirrors are used strictly as transport. Always verify the exact byte length and `archiveSha256` from the tables above before extracting (the AI Denoise scripts verify both the archive and every unpacked file automatically). If all public mirrors are unreachable, download the `.tar.gz` archives from Baidu Pan / Quark Pan above.
+> **Security**: Mirrors are used strictly as transport. Both scripts verify the exact byte length and `archiveSha256` **before** extracting, and verify every unpacked file's SHA-256 **before** atomically committing the install directory. Any tampered or HTML error response is rejected automatically. If all public mirrors are unreachable, download the `.tar.gz` archives from Baidu Pan / Quark Pan above and pass `--archive` / `-Archive`.
 
 ---
 
 ## 2. Recommended: One-Click Downloader & Offline Installer
 
-> **Scope**: The one-click scripts below currently install the **AI Denoise (`rawlab-ai-denoise-v2`)** package on **macOS (Apple Silicon)** and **Windows (x64)**. For **Select Object**, **Select Subject**, or **Linux**, download the `.tar.gz` archives from section 1 and extract them using the commands in [section 3](#3-manual-installation-without-scripts).
+Zero-dependency scripts (no Python required) supporting **AI Denoise**, **Select Object**, and **Select Subject**:
 
-Zero-dependency scripts (no Python required):
+- macOS (Apple Silicon) & Linux (x86_64): [scripts/assets/install-ai-models.sh](../../scripts/assets/install-ai-models.sh)
+- Windows (x64): [scripts/assets/install-ai-models.ps1](../../scripts/assets/install-ai-models.ps1)
 
-- macOS: [scripts/assets/install-ai-models.sh](../../scripts/assets/install-ai-models.sh)
-- Windows: [scripts/assets/install-ai-models.ps1](../../scripts/assets/install-ai-models.ps1)
+Both scripts automatically detect `ai-model-catalog.json` from an installed RawLab app or repository checkout (falling back to embedded defaults) and skip models that are already installed and intact.
 
-Both scripts automatically detect `ai-model-catalog.json` from an installed RawLab app or repository checkout (falling back to embedded defaults).
+### macOS (Apple Silicon) & Linux (x86_64)
 
-### macOS (Apple Silicon)
+Running without `--model` installs the default set for your OS: **AI Denoise + Select Object** on macOS (~209 MB; Select Subject uses built-in Vision), or **AI Denoise + Select Object + Select Subject 1024** on Linux (~404 MB).
 
 ```bash
-# Auto-download AI Denoise via mirrors (with direct GitHub fallback) and install to the standard folder:
+# Auto-download the default model set via mirrors (with direct GitHub fallback):
 bash scripts/assets/install-ai-models.sh
 
 # Without a repository clone, fetch the script first:
 curl -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/dancancer/RawLab/main/scripts/assets/install-ai-models.sh -o install-ai-models.sh
 bash install-ai-models.sh
 
-# Or install offline from a locally downloaded .tar.gz (Baidu Pan / Quark Pan):
+# Install specific models (comma-separated):
+bash scripts/assets/install-ai-models.sh --model object
+bash scripts/assets/install-ai-models.sh --model denoise,object
+bash scripts/assets/install-ai-models.sh --model subject-all    # Linux: all 3 BiRefNet tiers (1024/768/512)
+bash scripts/assets/install-ai-models.sh --model all-tiers      # All models including low-VRAM fallback tiers
+
+# Install offline from a single .tar.gz (auto-detected) or a folder of downloaded .tar.gz archives:
 bash scripts/assets/install-ai-models.sh \
-  --archive ~/Downloads/rawlab-ai-macos-arm64-03eb83b91343.tar.gz
+  --archive ~/Downloads/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz
+bash scripts/assets/install-ai-models.sh \
+  --archive ~/Downloads/RawLabModels
 
 # Useful options:
-bash scripts/assets/install-ai-models.sh --direct                       # GitHub Releases only
-bash scripts/assets/install-ai-models.sh --mirror https://gh-proxy.org/ # Prefer custom mirror prefix
-bash scripts/assets/install-ai-models.sh --url https://host/archive.tar.gz
-bash scripts/assets/install-ai-models.sh --dest ~/Models/RawLabAI       # Custom folder (Method 2)
-bash scripts/assets/install-ai-models.sh --check                        # Check install status only
-bash scripts/assets/install-ai-models.sh --dry-run                      # Preview URLs and paths without writing
+bash scripts/assets/install-ai-models.sh --direct                                   # GitHub Releases only
+bash scripts/assets/install-ai-models.sh --mirror https://gh-proxy.org/             # Prefer custom mirror prefix
+bash scripts/assets/install-ai-models.sh --model object --url https://host/pkg.tar.gz
+bash scripts/assets/install-ai-models.sh --model denoise --dest ~/Models/RawLabAI   # Custom folder (Method 2, AI Denoise only)
+bash scripts/assets/install-ai-models.sh --check                                    # Check install status only
+bash scripts/assets/install-ai-models.sh --dry-run                                  # Preview URLs and paths without writing
 ```
 
 ### Windows (x64 PowerShell)
 
+Running without `-Model` installs the default Windows set: **AI Denoise + Select Object + Select Subject 1024** (~404 MB).
+
 ```powershell
-# Auto-download AI Denoise via mirrors (with direct GitHub fallback) and install to the standard folder:
+# Auto-download the default model set via mirrors (with direct GitHub fallback):
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1
 
 # Without a repository clone, fetch the script first:
 curl.exe -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/dancancer/RawLab/main/scripts/assets/install-ai-models.ps1 -o install-ai-models.ps1
 powershell -ExecutionPolicy Bypass -File .\install-ai-models.ps1
 
-# Or install offline from a locally downloaded .tar.gz (Baidu Pan / Quark Pan):
+# Install specific models (comma-separated):
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model object
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model subject
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model subject-all
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model all-tiers
+
+# Install offline from a single .tar.gz (auto-detected) or a folder of downloaded .tar.gz archives:
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 `
-  -Archive "$env:USERPROFILE\Downloads\rawlab-ai-windows-x64-1b821f236e91.tar.gz"
+  -Archive "$env:USERPROFILE\Downloads\rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz"
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 `
+  -Archive "$env:USERPROFILE\Downloads\RawLabModels"
 
 # Useful options:
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Direct
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Mirror "https://gh-proxy.org/"
-powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Url "https://host/archive.tar.gz"
-powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Dest "D:\Models\RawLabAI"
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model object -Url "https://host/pkg.tar.gz"
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model denoise -Dest "D:\Models\RawLabAI"
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Check
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -DryRun
 ```
@@ -150,7 +168,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 
 
 ### Method 1: Extract to the Standard Model Directory (Recommended — All Models)
 
-Behaves identically to in-app download and supports viewing disk usage or removing models from Settings. The commands below assume you downloaded the `.tar.gz` archives into your `Downloads` folder (from Baidu Pan / Quark Pan, GitHub Releases, or via `curl -fL "https://gh-proxy.org/<GitHub-Release-URL>" -o ~/Downloads/<archive>.tar.gz`).
+Behaves identically to in-app download and supports viewing disk usage or removing models from Settings.
 
 #### macOS (Apple Silicon)
 
@@ -160,7 +178,7 @@ Behaves identically to in-app download and supports viewing disk usage or removi
 - **Select Object**: `~/Library/Application Support/RawLab/AI/ObjectMask/2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893/`
 
 ```bash
-# 1) AI Denoise (expected SHA-256: 03eb83b9134304f0795d9b6ac5ddf970f0cea20c7dbd4f6378a166574e0516ec)
+# 1) AI Denoise
 DENOISE_ARCHIVE=~/Downloads/rawlab-ai-macos-arm64-03eb83b91343.tar.gz
 shasum -a 256 "$DENOISE_ARCHIVE"
 DENOISE_DST="$HOME/Library/Application Support/RawLab/AI/DualDn/01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4"
@@ -168,9 +186,7 @@ mkdir -p "$DENOISE_DST"
 COPYFILE_DISABLE=1 /usr/bin/tar -xzf "$DENOISE_ARCHIVE" -C "$DENOISE_DST" \
   --no-same-permissions --no-same-owner --no-xattrs --no-acls --no-fflags --no-mac-metadata
 
-# 2) Select Object (optional mirror download:
-#    curl -fL "https://gh-proxy.org/https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz" -o ~/Downloads/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz )
-#    Expected SHA-256: c5877e89e4109b20bbcca459c44879781ca6231c40325f700912345f9f35579e
+# 2) Select Object
 OBJ_ARCHIVE=~/Downloads/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz
 shasum -a 256 "$OBJ_ARCHIVE"
 OBJ_DST="$HOME/Library/Application Support/RawLab/AI/ObjectMask/2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893"
@@ -205,26 +221,20 @@ ObjectMask/2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893/
 - **Select Subject — Fast (`512`, optional)**: `%LOCALAPPDATA%\RawLab\AI\SubjectMask\subject-mask-directml-512\6600411a7068c61e6b77507584023e2c34b1c169ad70c22c17d984cf67f5e3ec\`
 
 ```powershell
-# 1) AI Denoise (expected SHA-256: 1b821f236e91122b6abdbe7e67d860a73735cb36b31789c35b58ab0d7475dbdd)
-$denoiseArchive = "$env:USERPROFILE\Downloads\rawlab-ai-windows-x64-1b821f236e91.tar.gz"
-(Get-FileHash -Algorithm SHA256 $denoiseArchive).Hash.ToLower()
+# 1) AI Denoise
 $denoiseDst = "$env:LOCALAPPDATA\RawLab\AI\DualDn\2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
 New-Item -ItemType Directory -Force -Path $denoiseDst | Out-Null
-tar.exe -xzf $denoiseArchive -C $denoiseDst
+tar.exe -xzf "$env:USERPROFILE\Downloads\rawlab-ai-windows-x64-1b821f236e91.tar.gz" -C $denoiseDst
 
-# 2) Select Object (expected SHA-256: 18eb3d2d600815bf7fa75bf6c0b041d3ef6d7d53e5535a8bc632899094714117)
-$objArchive = "$env:USERPROFILE\Downloads\rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz"
-(Get-FileHash -Algorithm SHA256 $objArchive).Hash.ToLower()
+# 2) Select Object
 $objDst = "$env:LOCALAPPDATA\RawLab\AI\ObjectMask\b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd"
 New-Item -ItemType Directory -Force -Path $objDst | Out-Null
-tar.exe -xzf $objArchive -C $objDst
+tar.exe -xzf "$env:USERPROFILE\Downloads\rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz" -C $objDst
 
-# 3) Select Subject (default 1024 Detailed tier; expected SHA-256: 0ccd8d9c202bfec9e1c272793bb3294c72b314aece3a20adb2a46c412c1d43c4)
-$subjArchive = "$env:USERPROFILE\Downloads\rawlab-ai-subject-mask-directml-1024-0ccd8d9c202b.tar.gz"
-(Get-FileHash -Algorithm SHA256 $subjArchive).Hash.ToLower()
+# 3) Select Subject (default 1024 Detailed tier; repeat with 768/512 keys and manifestSha256 if needed)
 $subjDst = "$env:LOCALAPPDATA\RawLab\AI\SubjectMask\subject-mask-directml-1024\722f009b906004ae076b6cd4a50a8a1a50572afb9648ebae904a734629b33b28"
 New-Item -ItemType Directory -Force -Path $subjDst | Out-Null
-tar.exe -xzf $subjArchive -C $subjDst
+tar.exe -xzf "$env:USERPROFILE\Downloads\rawlab-ai-subject-mask-directml-1024-0ccd8d9c202b.tar.gz" -C $subjDst
 ```
 
 #### Linux (x86_64 Beta)
@@ -240,22 +250,19 @@ tar.exe -xzf $subjArchive -C $subjDst
 ```bash
 AI_ROOT="$HOME/.local/share/RawLab/AI"
 
-# 1) AI Denoise (can also be imported directly via View -> AI Denoise Model Package... -> Import Model Package...)
-sha256sum ~/Downloads/rawlab-ai-windows-x64-1b821f236e91.tar.gz
+# 1) AI Denoise
 mkdir -p "$AI_ROOT/DualDn/2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
 tar -xzf ~/Downloads/rawlab-ai-windows-x64-1b821f236e91.tar.gz \
   -C "$AI_ROOT/DualDn/2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a" \
   --no-same-permissions --no-same-owner
 
 # 2) Select Object
-sha256sum ~/Downloads/rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz
 mkdir -p "$AI_ROOT/ObjectMask/b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd"
 tar -xzf ~/Downloads/rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz \
   -C "$AI_ROOT/ObjectMask/b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd" \
   --no-same-permissions --no-same-owner
 
-# 3) Select Subject (default 1024 Detailed tier; substitute 768/512 keys and manifestSha256 if needed)
-sha256sum ~/Downloads/rawlab-ai-subject-mask-webgpu-1024-eb12ebaa5e8b.tar.gz
+# 3) Select Subject (default 1024 Detailed tier)
 mkdir -p "$AI_ROOT/SubjectMask/subject-mask-webgpu-1024/720355b0bd757f02764c19ec4426bd260f95dca7557a46eb5904b51918d3878a"
 tar -xzf ~/Downloads/rawlab-ai-subject-mask-webgpu-1024-eb12ebaa5e8b.tar.gz \
   -C "$AI_ROOT/SubjectMask/subject-mask-webgpu-1024/720355b0bd757f02764c19ec4426bd260f95dca7557a46eb5904b51918d3878a" \
@@ -306,10 +313,10 @@ Quit and **restart RawLab** after placing the files:
 
 | Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| App still prompts to download a model | Wrong `manifestSha256` folder name, double-nested directory, missing `<catalogKey>` subfolder under `SubjectMask/` (e.g. `SubjectMask/subject-mask-directml-1024/<manifestSha256>/`), or OS junk files (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`) | Verify the standard path in section 3 (note `SubjectMask` has `<catalogKey>` before `<manifestSha256>`), remove hidden OS files, or re-extract (for AI Denoise you can run `--archive` / `-Archive`) |
-| First use of Select Object reports incomplete/corrupted files and deletes the folder, or AI Denoise fails with `Untracked Core ML resource` / SHA-256 error | Select Object performs full SHA-256 verification on first use per launch and removes damaged folders automatically; Finder wrote `.DS_Store` or xattrs inside `.mlmodelc`, or archive is corrupted | Do not browse `.mlmodelc` in Finder; re-verify archive SHA-256 and extract with `COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --no-mac-metadata` |
+| App still prompts to download a model | Wrong `manifestSha256` folder name, double-nested directory, missing `<catalogKey>` subfolder under `SubjectMask/` (e.g. `SubjectMask/subject-mask-directml-1024/<manifestSha256>/`), or OS junk files (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`) | Verify the standard path in section 3 (note `SubjectMask` has `<catalogKey>` before `<manifestSha256>`), remove hidden OS files, or reinstall with `--archive` / `-Archive` |
+| First use of Select Object reports incomplete/corrupted files and deletes the folder, or AI Denoise fails with `Untracked Core ML resource` / SHA-256 error | Select Object performs full SHA-256 verification on first use per launch and removes damaged folders automatically; Finder wrote `.DS_Store` or xattrs inside `.mlmodelc`, or archive is corrupted | Do not browse `.mlmodelc` in Finder; re-verify archive SHA-256 and reinstall using the script or `COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --no-mac-metadata` |
 | Symlinked model folder is ignored | RawLab rejects symlinks and multi-link hard links | Store regular files directly in the destination folder |
-| Models stop working after upgrading RawLab | Newer release updated `ai-model-catalog.json` and `manifestSha256` | Download the updated archives and inspect the new `manifestSha256` in `ai-model-catalog.json` (for AI Denoise you can re-run the installer script) |
+| Models stop working after upgrading RawLab | Newer release updated `ai-model-catalog.json` and `manifestSha256` | Re-run the installer script (auto-reads the new `ai-model-catalog.json`) or inspect the new `manifestSha256` |
 | Feature unavailable on this machine | Intel Mac (no AI Denoise or Select Object), non-DirectML GPU, missing Vulkan driver, or mobile platform limits | Check platform requirements in [section 5](#5-linux-beta), [section 6](#6-models-for-select-subject--select-object), [Installation Guide](installation.md), and [User Manual](user-manual.md) |
 
 ---
@@ -322,7 +329,7 @@ Installation and offline import:
 
 1. **In-app download**: For AI denoise, open **View → AI Denoise Model Package…** and click **Download Models** (~249 MB). For Select Subject and Select Object, click the download button in the **Local Masks** panel on first use.
 2. **In-app offline import (AI denoise only)**: Get the **Windows (x64)** archive from [section 1](#1-download-sources--checksums) and choose it via **View → AI Denoise Model Package… → Import Model Package…**. Do not extract it first.
-3. **Offline manual extraction (all models)**: For **AI denoise**, **Select Object**, and **Select Subject**, download the `.tar.gz` archives from [section 1](#1-download-sources--checksums) (Baidu Pan / Quark Pan, GitHub Release mirrors, or GitHub Releases) and extract them into `~/.local/share/RawLab/AI/` as shown in [section 3](#3-manual-installation-without-scripts). The scripts in section 2 are for macOS and Windows AI denoise only and do not support Linux.
+3. **One-click mirror / offline script (all models)**: Run `bash scripts/assets/install-ai-models.sh` from [section 2](#2-recommended-one-click-downloader--offline-installer) (works for AI denoise, Select Object, and Select Subject via mirrors or `--archive`), or extract manually into `~/.local/share/RawLab/AI/` as shown in [section 3](#3-manual-installation-without-scripts).
 
 Models are stored under `~/.local/share/RawLab/AI/` (`DualDn/`, `ObjectMask/`, and `SubjectMask/<catalogKey>/`). To delete them, click the corresponding **Remove Downloaded Models** button in **View → AI Denoise Model Package…**.
 
@@ -340,7 +347,7 @@ VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
 
 ## 6. Models for Select Subject & Select Object
 
-Both features are available from 0.19.0 on; to use them, see [section 8.2 of the User Manual](user-manual.md#82-select-subject--select-object-automatic-masks). The models are not in the installers. They can be downloaded in the masks panel on first use (once each), or installed offline on desktop platforms using the archives and manual extraction steps in this guide.
+Both features are available from 0.19.0 on; to use them, see [section 8.2 of the User Manual](user-manual.md#82-select-subject--select-object-automatic-masks). The models are not in the installers. They can be downloaded in the masks panel on first use (once each), or installed offline / via mirrors on desktop platforms using the scripts and manual paths in this guide.
 
 | Feature | Platforms | Model | Download | On Disk |
 | --- | --- | --- | --- | --- |
@@ -352,7 +359,7 @@ Both features are available from 0.19.0 on; to use them, see [section 8.2 of the
 - **Edges**: On Apple platforms, Select Object refines edges with Vision. On Windows, Linux, and Android it uses the Select Subject model if you have downloaded it; otherwise the Select Object model refines the edges itself and no other download is asked for.
 - **Interrupted downloads**: Click download again inside the app to continue where it stopped. A file that fails verification is deleted and has to be downloaded again. iPhone, iPad, and Android tell you first when the network may charge for data.
 - **Offline & mirror installation**:
-  - **macOS (Apple Silicon), Windows, and Linux beta**: Download the `.tar.gz` archives from Baidu Pan / Quark Pan, GitHub Release mirrors, or GitHub Releases in [section 1](#1-download-sources--checksums), verify `archiveSha256`, and extract them into the standard directories in [section 3](#3-manual-installation-without-scripts). Note that the scripts in section 2 and Linux's **Import Model Package…** button are for AI denoise only.
+  - **macOS (Apple Silicon), Windows, and Linux beta**: Download the `.tar.gz` archives from Baidu Pan / Quark Pan or GitHub Releases in [section 1](#1-download-sources--checksums), then install via the one-click scripts in [section 2](#2-recommended-one-click-downloader--offline-installer) (`--model object` / `--model subject` / `--archive` / `-Archive`) or manual extraction in [section 3](#3-manual-installation-without-scripts). Note that Linux's in-app **Import Model Package…** button handles only the AI denoise archive; use `install-ai-models.sh` or manual extraction for Select Subject and Select Object.
   - **iPhone, iPad, and Android**: Models live inside private mobile app storage sandboxes and must be downloaded inside the app.
 - **Graphics card**: The models run on hardware acceleration only, never on the processor. Windows and Linux use the graphics card you chose for AI denoise; on a Linux computer with two graphics cards, choose one as described in [section 5](#5-linux-beta).
 - **Removal**: On Mac and Windows in **Settings → Performance & AI**, on iPhone and iPad in **Settings**, on Android in **Settings → Storage & Cache**, on Linux in **View → AI Denoise Model Package…**. Masks you have already made keep working.

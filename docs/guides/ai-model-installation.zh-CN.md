@@ -8,7 +8,7 @@ RawLab 正式发布包仅内置推理运行时与模型清单 `ai-model-catalog.
 - **选择主体**（Windows / Linux 测试版 / Android 使用 `BiRefNet lite`；Mac、iPhone 与 iPad 使用系统自带 Vision，免下载）
 - **选择物体**（`SAM 2.1 small`：Apple 平台使用 Core ML，Windows / Linux 测试版 / Android 使用 ONNX）
 
-如果应用内直连 GitHub 下载较慢、中断或处于离线环境，桌面端（**Apple Silicon macOS**、**Windows x64**、**Linux x86_64 测试版**）均可通过本文档提供的 **国内网盘 / 镜像下载** 与 **安装方法** 完成离线部署（AI 降噪在 macOS / Windows 上支持[第二部分](#二推荐使用一键下载--离线安装工具)一键脚本；全部模型均支持[第三部分](#三手动安装无需脚本)手动解压放置）。移动端（iPhone / iPad / Android）因系统应用沙盒限制，请在应用内下载。
+如果应用内直连 GitHub 下载较慢、中断或处于离线环境，桌面端（**Apple Silicon macOS**、**Windows x64**、**Linux x86_64 测试版**）均可通过本文档提供的 **一键下载 / 离线安装脚本** 或 **手动放置方法** 安装全部上述模型。移动端（iPhone / iPad / Android）因系统应用沙盒限制，请在应用内下载。
 
 > **支持范围与许可提醒**：
 > - **AI 降噪**：支持 **Apple Silicon (`arm64`) Mac（macOS 14.4+，Core ML GPU）**、**Windows x64（支持 DirectML 的 D3D12 硬件显卡）**与 **Linux x86_64 测试版（装有 Vulkan 驱动的硬件显卡，见[第五部分](#五linux-测试版)）**；无 CPU 神经网络回退。Intel Mac、iOS 与 Android 不含 AI 降噪功能。
@@ -69,7 +69,7 @@ Windows 与 Linux 桌面端默认优先使用 **细致（1024）** 档，显存�
 
 RawLab 使用的模型包是针对 Core ML（`.mlmodelc`）与 DirectML / WebGPU ONNX（`.onnx`）预转换并按精确 SHA-256 固化的专用归档，并非上游原始 PyTorch `.pth` 权重，因此无法直接用 ModelScope / HF-Mirror 上的原始权重替代。
 
-以下实测可用的 **GitHub Releases 国内加速代理前缀**既内置在第二部分的 AI 降噪一键安装脚本中，也可以直接拼接在上方任意官方链接前用浏览器或 `curl` 加速下载（例如 `curl -fL "https://gh-proxy.org/<官方GitHub链接>" -o <文件名>.tar.gz`）：
+一键安装脚本内置了实测可用的 **GitHub Releases 国内加速代理**（自动按顺序探测并故障回退，全部校验通过后才原子安装）：
 
 1. `https://gh-proxy.org/`
 2. `https://hk.gh-proxy.org/`
@@ -77,24 +77,25 @@ RawLab 使用的模型包是针对 Core ML（`.mlmodelc`）与 DirectML / WebGPU
 4. `https://ghproxy.net/`
 5. 直连官方 `https://github.com/dancancer/RawLab/releases/download/assets-v1/...`
 
-> **安全说明**：第三方加速代理仅作传输通道；下载完成后务必核对压缩包字节数与上表中的 `archiveSha256`（一键脚本会在解压前后自动校验全部文件 SHA-256）。如全部公共代理波动，请直接使用上方 **百度网盘 / 夸克网盘** 下载 `.tar.gz`。
+> **安全说明**：第三方加速代理仅作传输通道；脚本会在**解压前**严格核对压缩包字节数与 `archiveSha256`，并在**解压后**核对目录结构与全部文件 SHA-256。若任何代理返回错误页面或内容不符，会自动跳过并切换下一个源。如全部公共代理波动，请直接使用上方 **百度网盘 / 夸克网盘** 下载 `.tar.gz` 后配合 `--archive` / `-Archive` 一键离线安装。
 
 ---
 
 ## 二、推荐：使用一键下载 / 离线安装工具
 
-> **适用范围**：下方一键安装脚本目前用于 **macOS (Apple Silicon) 与 Windows (x64) 的 AI 降噪模型（`rawlab-ai-denoise-v2`）**。**选择物体**、**选择主体**以及 **Linux 测试版**请直接使用[第三部分](#三手动安装无需脚本)的一步解压命令（先从第一部分的网盘或镜像代理下载 `.tar.gz`）。
+仓库提供零额外依赖的一键安装脚本（无需安装 Python），已同时支持 **AI 降噪**、**选择物体** 与 **选择主体**：
 
-仓库提供零额外依赖的一键安装脚本（无需安装 Python）：
+- macOS (Apple Silicon) & Linux (x86_64)：[scripts/assets/install-ai-models.sh](../../scripts/assets/install-ai-models.sh)
+- Windows (x64)：[scripts/assets/install-ai-models.ps1](../../scripts/assets/install-ai-models.ps1)
 
-- macOS：[scripts/assets/install-ai-models.sh](../../scripts/assets/install-ai-models.sh)
-- Windows：[scripts/assets/install-ai-models.ps1](../../scripts/assets/install-ai-models.ps1)
+脚本会自动读取本机已安装 RawLab 应用或源码仓库内的 `ai-model-catalog.json`（未找到时使用内置默认值），自动完成下载 / 校验 / 纯净解压 / 原子替换；已安装完整的模型会自动跳过。
 
-脚本会自动读取本机已安装 RawLab 应用或源码仓库内的 `ai-model-catalog.json`（未找到时使用内置默认值），自动完成下载 / 校验 / 纯净解压 / 原子替换。
+### macOS (Apple Silicon) & Linux (x86_64)
 
-### macOS (Apple Silicon)
+**场景 A：自动通过国内镜像一键下载并安装当前平台默认全套模型（推荐）**
 
-**场景 A：自动通过国内镜像一键下载并安装 AI 降噪模型（推荐）**
+- 在 macOS 上默认安装 **AI 降噪 + 选择物体**（约 209 MB；选择主体用系统 Vision，免下载）。
+- 在 Linux 上默认安装 **AI 降噪 + 选择物体 + 选择主体 1024 细致档**（约 404 MB）。
 
 ```bash
 # 若已克隆仓库，直接在仓库根目录运行：
@@ -105,29 +106,44 @@ curl -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/dancancer/RawL
 bash install-ai-models.sh
 ```
 
-**场景 B：已从百度网盘 / 夸克网盘下载 AI 降噪 `.tar.gz`，一键校验并离线安装**
+**场景 B：仅安装指定模型（通过 `--model` 指定）**
 
 ```bash
+bash scripts/assets/install-ai-models.sh --model object          # 仅安装「选择物体」
+bash scripts/assets/install-ai-models.sh --model denoise         # 仅安装「AI 降噪」
+bash scripts/assets/install-ai-models.sh --model subject         # Linux 仅安装「选择主体」默认 1024 档
+bash scripts/assets/install-ai-models.sh --model subject-all     # Linux 安装「选择主体」全部 3 档 (1024/768/512)
+bash scripts/assets/install-ai-models.sh --model all-tiers       # 安装包含全部低显存回退档在内的所有模型
+```
+
+**场景 C：已从百度网盘 / 夸克网盘下载 `.tar.gz`，一键校验并离线安装**
+
+```bash
+# 指向单个 .tar.gz 时会自动识别是 AI 降噪、选择物体还是选择主体：
 bash scripts/assets/install-ai-models.sh \
-  --archive ~/Downloads/rawlab-ai-macos-arm64-03eb83b91343.tar.gz
+  --archive ~/Downloads/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz
+
+# 指向包含多个 .tar.gz 的目录时，一次性安装目录内所有匹配当前系统的模型包：
+bash scripts/assets/install-ai-models.sh \
+  --archive ~/Downloads/RawLabModels
 ```
 
 **常用进阶选项**：
 
 ```bash
-bash scripts/assets/install-ai-models.sh --direct                       # 跳过国内镜像，直连 GitHub
-bash scripts/assets/install-ai-models.sh --mirror https://gh-proxy.org/ # 优先使用指定镜像前缀
-bash scripts/assets/install-ai-models.sh --url https://你的直链/包.tar.gz # 使用自建 OSS / R2 直链
-bash scripts/assets/install-ai-models.sh --dest ~/Models/RawLabAI       # 安装到自定义目录（方法二）
-bash scripts/assets/install-ai-models.sh --check                        # 仅检查当前是否已安装完整
-bash scripts/assets/install-ai-models.sh --dry-run                      # 仅预览路径与下载源，不写入磁盘
+bash scripts/assets/install-ai-models.sh --direct                                   # 跳过国内镜像，直连 GitHub
+bash scripts/assets/install-ai-models.sh --mirror https://gh-proxy.org/             # 优先使用指定镜像前缀
+bash scripts/assets/install-ai-models.sh --model object --url https://你的直链/包.tar.gz
+bash scripts/assets/install-ai-models.sh --model denoise --dest ~/Models/RawLabAI   # 仅 AI 降噪支持自定义目录（方法二）
+bash scripts/assets/install-ai-models.sh --check                                    # 仅检查当前默认全套是否已安装完整
+bash scripts/assets/install-ai-models.sh --dry-run                                  # 仅预览路径与下载源，不写入磁盘
 ```
 
 ### Windows (x64 PowerShell)
 
 打开 **PowerShell**（Windows 10 1803+ / Windows 11 内置 `curl.exe` 与 `tar.exe`）：
 
-**场景 A：自动通过国内镜像一键下载并安装 AI 降噪模型（推荐）**
+**场景 A：自动通过国内镜像一键下载并安装默认全套模型（AI 降噪 + 选择物体 + 选择主体 1024 细致档，约 404 MB）**
 
 ```powershell
 # 若已克隆仓库，直接在仓库根目录运行：
@@ -138,11 +154,26 @@ curl.exe -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/dancancer/
 powershell -ExecutionPolicy Bypass -File .\install-ai-models.ps1
 ```
 
-**场景 B：已从百度网盘 / 夸克网盘下载 AI 降噪 `.tar.gz`，一键校验并离线安装**
+**场景 B：仅安装指定模型（通过 `-Model` 指定）**
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model object
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model subject
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model subject-all
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model denoise,object
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model all-tiers
+```
+
+**场景 C：已从百度网盘 / 夸克网盘下载 `.tar.gz`，一键校验并离线安装**
+
+```powershell
+# 单个 .tar.gz（自动识别模型类型）：
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 `
-  -Archive "$env:USERPROFILE\Downloads\rawlab-ai-windows-x64-1b821f236e91.tar.gz"
+  -Archive "$env:USERPROFILE\Downloads\rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz"
+
+# 整个目录（批量安装目录内所有 Windows 模型包）：
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 `
+  -Archive "$env:USERPROFILE\Downloads\RawLabModels"
 ```
 
 **常用进阶选项**：
@@ -150,8 +181,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Direct
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Mirror "https://gh-proxy.org/"
-powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Url "https://你的直链/包.tar.gz"
-powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Dest "D:\Models\RawLabAI"
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model object -Url "https://你的直链/包.tar.gz"
+powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Model denoise -Dest "D:\Models\RawLabAI"
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -Check
 powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 -DryRun
 ```
@@ -168,7 +199,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\assets\install-ai-models.ps1 
 
 ### 方法一：解压到标准模型目录（推荐，适用于全部模型）
 
-与应用内下载行为完全一致，支持在应用设置中直接查看占用空间或一键删除。下方命令假设已从第一部分的网盘下载了对应 `.tar.gz` 到 `Downloads` 目录；如希望在终端直接走镜像下载，可先执行 `curl -fL "https://gh-proxy.org/<第一部分中的官方链接>" -o ~/Downloads/<文件名>.tar.gz`。
+与应用内下载行为完全一致，支持在应用设置中直接查看占用空间或一键删除。
 
 #### macOS (Apple Silicon)
 
@@ -188,9 +219,7 @@ mkdir -p "$DENOISE_DST"
 COPYFILE_DISABLE=1 /usr/bin/tar -xzf "$DENOISE_ARCHIVE" -C "$DENOISE_DST" \
   --no-same-permissions --no-same-owner --no-xattrs --no-acls --no-fflags --no-mac-metadata
 
-# 2) 选择物体（如需镜像直下可先执行：
-#    curl -fL "https://gh-proxy.org/https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz" -o ~/Downloads/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz ）
-#    SHA-256 应为 c5877e89e4109b20bbcca459c44879781ca6231c40325f700912345f9f35579e
+# 2) 选择物体（SHA-256 应为 c5877e89e4109b20bbcca459c44879781ca6231c40325f700912345f9f35579e）
 OBJ_ARCHIVE=~/Downloads/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz
 shasum -a 256 "$OBJ_ARCHIVE"
 OBJ_DST="$HOME/Library/Application Support/RawLab/AI/ObjectMask/2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893"
@@ -232,27 +261,20 @@ ObjectMask/2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893/
 在 PowerShell 中校验 SHA-256 并解压：
 
 ```powershell
-# 1) AI 降噪（SHA-256 应为 1b821f236e91122b6abdbe7e67d860a73735cb36b31789c35b58ab0d7475dbdd）
-$denoiseArchive = "$env:USERPROFILE\Downloads\rawlab-ai-windows-x64-1b821f236e91.tar.gz"
-(Get-FileHash -Algorithm SHA256 $denoiseArchive).Hash.ToLower()
+# 1) AI 降噪
 $denoiseDst = "$env:LOCALAPPDATA\RawLab\AI\DualDn\2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
 New-Item -ItemType Directory -Force -Path $denoiseDst | Out-Null
-tar.exe -xzf $denoiseArchive -C $denoiseDst
+tar.exe -xzf "$env:USERPROFILE\Downloads\rawlab-ai-windows-x64-1b821f236e91.tar.gz" -C $denoiseDst
 
-# 2) 选择物体（SHA-256 应为 18eb3d2d600815bf7fa75bf6c0b041d3ef6d7d53e5535a8bc632899094714117）
-$objArchive = "$env:USERPROFILE\Downloads\rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz"
-(Get-FileHash -Algorithm SHA256 $objArchive).Hash.ToLower()
+# 2) 选择物体
 $objDst = "$env:LOCALAPPDATA\RawLab\AI\ObjectMask\b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd"
 New-Item -ItemType Directory -Force -Path $objDst | Out-Null
-tar.exe -xzf $objArchive -C $objDst
+tar.exe -xzf "$env:USERPROFILE\Downloads\rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz" -C $objDst
 
-# 3) 选择主体（默认 1024 细致档，SHA-256 应为 0ccd8d9c202bfec9e1c272793bb3294c72b314aece3a20adb2a46c412c1d43c4；
-#    如需 768/512，将目录名与文件名替换为上表对应值）
-$subjArchive = "$env:USERPROFILE\Downloads\rawlab-ai-subject-mask-directml-1024-0ccd8d9c202b.tar.gz"
-(Get-FileHash -Algorithm SHA256 $subjArchive).Hash.ToLower()
+# 3) 选择主体（默认 1024 细致档；如需 768/512，将目录名与文件名替换为上表对应值）
 $subjDst = "$env:LOCALAPPDATA\RawLab\AI\SubjectMask\subject-mask-directml-1024\722f009b906004ae076b6cd4a50a8a1a50572afb9648ebae904a734629b33b28"
 New-Item -ItemType Directory -Force -Path $subjDst | Out-Null
-tar.exe -xzf $subjArchive -C $subjDst
+tar.exe -xzf "$env:USERPROFILE\Downloads\rawlab-ai-subject-mask-directml-1024-0ccd8d9c202b.tar.gz" -C $subjDst
 ```
 
 解压完成后，各目录内应**直接**包含：
@@ -284,22 +306,19 @@ SubjectMask\subject-mask-directml-1024\722f009b906004ae076b6cd4a50a8a1a50572afb9
 ```bash
 AI_ROOT="$HOME/.local/share/RawLab/AI"
 
-# 1) AI 降噪（也可用应用内「导入模型包…」直接导入 .tar.gz）
-sha256sum ~/Downloads/rawlab-ai-windows-x64-1b821f236e91.tar.gz
+# 1) AI 降噪
 mkdir -p "$AI_ROOT/DualDn/2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
 tar -xzf ~/Downloads/rawlab-ai-windows-x64-1b821f236e91.tar.gz \
   -C "$AI_ROOT/DualDn/2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a" \
   --no-same-permissions --no-same-owner
 
 # 2) 选择物体
-sha256sum ~/Downloads/rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz
 mkdir -p "$AI_ROOT/ObjectMask/b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd"
 tar -xzf ~/Downloads/rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz \
   -C "$AI_ROOT/ObjectMask/b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd" \
   --no-same-permissions --no-same-owner
 
-# 3) 选择主体（默认 1024 细致档；如需 768/512，替换为上表对应目录名与文件名）
-sha256sum ~/Downloads/rawlab-ai-subject-mask-webgpu-1024-eb12ebaa5e8b.tar.gz
+# 3) 选择主体（默认 1024 细致档）
 mkdir -p "$AI_ROOT/SubjectMask/subject-mask-webgpu-1024/720355b0bd757f02764c19ec4426bd260f95dca7557a46eb5904b51918d3878a"
 tar -xzf ~/Downloads/rawlab-ai-subject-mask-webgpu-1024-eb12ebaa5e8b.tar.gz \
   -C "$AI_ROOT/SubjectMask/subject-mask-webgpu-1024/720355b0bd757f02764c19ec4426bd260f95dca7557a46eb5904b51918d3878a" \
@@ -355,11 +374,11 @@ $env:RAWLAB_AI_MODEL_OVERRIDE = "$dst"
 
 | 现象 | 常见原因 | 解决方法 |
 | --- | --- | --- |
-| 放好了文件，但界面仍提示需要下载模型 | ① 目录名不是当前版本的 `manifestSha256`；② 多套了一层文件夹；③ **选择主体**漏掉了中间的 `<catalogKey>` 层（如 `SubjectMask/subject-mask-directml-1024/<manifestSha256>/`）；④ 存在 `.DS_Store` / `._*` / `Thumbs.db` / `desktop.ini` | 核对第三部分的标准路径（特别注意 `SubjectMask` 比 `ObjectMask` 多一层 `<catalogKey>`），清理隐藏系统文件，或重新解压（AI 降噪可用一键脚本 `--archive` / `-Archive` 重装） |
-| 首次使用「选择物体」时提示“下载的文件不完整，已删除”或报 SHA-256 校验失败 | 每次启动后首次使用「选择物体」时会全量校验全部文件 SHA-256，若 `.mlmodelc` 内被 Finder 写入 `.DS_Store` / 扩展属性或文件受损，应用会自动删掉坏包 | 切勿用 Finder 浏览 `.mlmodelc` 子目录；重新校验 `.tar.gz` 的 SHA-256 后使用 `COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --no-mac-metadata` 解压 |
+| 放好了文件，但界面仍提示需要下载模型 | ① 目录名不是当前版本的 `manifestSha256`；② 多套了一层文件夹；③ **选择主体**漏掉了中间的 `<catalogKey>` 层（如 `SubjectMask/subject-mask-directml-1024/<manifestSha256>/`）；④ 存在 `.DS_Store` / `._*` / `Thumbs.db` / `desktop.ini` | 核对第三部分的标准路径（特别注意 `SubjectMask` 比 `ObjectMask` 多一层 `<catalogKey>`），清理隐藏系统文件，或直接用一键脚本 `--archive` / `-Archive` 重新安装 |
+| 首次使用「选择物体」时提示“下载的文件不完整，已删除”或报 SHA-256 校验失败 | 每次启动后首次使用「选择物体」时会全量校验全部文件 SHA-256，若 `.mlmodelc` 内被 Finder 写入 `.DS_Store` / 扩展属性或文件受损，应用会自动删掉坏包 | 切勿用 Finder 浏览 `.mlmodelc` 子目录；重新校验 `.tar.gz` 的 SHA-256 后使用一键脚本或 `COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --no-mac-metadata` 解压 |
 | 符号链接 / 硬链接导致不识别 | 将模型目录做成了软链接或硬链接 | RawLab 显式拒绝符号链接与多硬链接文件，请直接放置真实文件副本 |
-| 升级 RawLab 新版本后模型失效 | 新版本更新了 `ai-model-catalog.json` 中的模型包与 `manifestSha256` | 重新下载新版模型包并核对新版 `ai-model-catalog.json` 中的目录名与校验值（AI 降噪可直接重跑一键脚本） |
-| 在线一键脚本或镜像代理超时 | 公共 GitHub 代理线路临时波动 | 从本文第一部分的 **百度网盘 / 夸克网盘** 手动下载 `.tar.gz`，按第二部分（AI 降噪）或第三部分（全部模型）离线安装 |
+| 升级 RawLab 新版本后模型失效 | 新版本更新了 `ai-model-catalog.json` 中的模型包与 `manifestSha256` | 重新运行一键脚本（会自动读取新版 `ai-model-catalog.json`），或核对新版目录名与校验值 |
+| 在线一键脚本所有镜像都超时 | 公共 GitHub 代理线路临时波动 | 从本文第一部分的 **百度网盘 / 夸克网盘** 手动下载 `.tar.gz`，再用 `--archive`（macOS / Linux）或 `-Archive`（Windows）离线安装 |
 | 找不到功能入口或提示不支持硬件 | Intel Mac（不含 AI 降噪与选择物体）、无支持 DirectML 的 D3D12 硬件显卡、无 Vulkan 驱动，或移动端 | 核对各平台要求（Linux 见[第五部分](#五linux-测试版)，选择主体/物体见[第六部分](#六选择主体与选择物体的模型)），详见 [安装说明](installation.md) 与 [用户操作手册](user-manual.zh-CN.md) |
 
 ---
@@ -372,7 +391,7 @@ Linux 测试版从 0.19.0 开始发布。安装包内置推理运行时但不包
 
 1. **应用内下载**：AI 降噪在 **查看 → AI 降噪模型管理…** 中点击 **下载模型**（约 249 MB）；选择主体与选择物体在首次使用蒙版面板对应按钮时下载。
 2. **应用内离线导入（仅 AI 降噪）**：从[第一部分](#一模型包下载地址与校验信息)下载 **Windows (x64)** 的 AI 降噪压缩包，在 **查看 → AI 降噪模型管理…** 中点击 **导入模型包…** 选中它（不要提前解压）。
-3. **离线手动解压（全部模型）**：对 **AI 降噪**、**选择物体** 与 **选择主体** 均可从[第一部分](#一模型包下载地址与校验信息)的网盘或镜像下载 `.tar.gz`，按[第三部分](#三手动安装无需脚本)直接解压到 `~/.local/share/RawLab/AI/` 下对应目录。第二部分的一键安装脚本仅支持 macOS 与 Windows 的 AI 降噪，不支持 Linux。
+3. **命令行一键下载 / 离线安装（全部模型）**：对 **AI 降噪**、**选择主体** 与 **选择物体** 均支持使用[第二部分](#二推荐使用一键下载--离线安装工具)的 `bash scripts/assets/install-ai-models.sh`（自动走国内镜像，或配合 `--archive` 导入网盘下载的 `.tar.gz` / 文件夹），或按[第三部分](#三手动安装无需脚本)直接解压到 `~/.local/share/RawLab/AI/` 下对应目录。
 
 模型存放在 `~/.local/share/RawLab/AI/`（分别为 `DualDn/`、`ObjectMask/`、`SubjectMask/<catalogKey>/`）。想删除时，在 **查看 → AI 降噪模型管理…** 窗口里分别点击对应的 **删除已下载模型**。
 
@@ -390,7 +409,7 @@ VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
 
 ## 六、选择主体与选择物体的模型
 
-这两项功能从 0.19.0 开始提供，用法见 [用户操作手册 8.2](user-manual.zh-CN.md#82-选择主体与选择物体自动生成蒙版)。模型不在安装包里，第一次使用时可在蒙版面板里下载（每个只需下载一次），桌面端也可以通过网盘或镜像下载 `.tar.gz` 后按本文档手动解压离线安装。
+这两项功能从 0.19.0 开始提供，用法见 [用户操作手册 8.2](user-manual.zh-CN.md#82-选择主体与选择物体自动生成蒙版)。模型不在安装包里，第一次使用时可在蒙版面板里下载（每个只需下载一次），桌面端也可以通过本文档的镜像脚本、网盘压缩包或手动解压离线安装。
 
 | 功能 | 平台 | 模型 | 下载大小 | 安装后占用 |
 | --- | --- | --- | --- | --- |
@@ -402,7 +421,7 @@ VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
 - **边缘**：选择物体在 Apple 平台上用 Vision 细化边缘。在 Windows、Linux 和 Android 上，如果已经下载过选择主体的模型，就用它来细化边缘；没有时由选择物体的模型自己细化，不会另外要求下载。
 - **下载中断**：在应用内再点一次下载，会从中断的地方继续。文件校验不通过时会自动删除，需要重新下载。iPhone、iPad 和 Android 在可能按流量计费的网络上会先提示。
 - **离线与镜像安装**：
-  - **macOS (Apple Silicon)、Windows 与 Linux 测试版**：均可从[第一部分](#一模型包下载地址与校验信息)的百度网盘 / 夸克网盘、GitHub Releases 镜像代理或官方地址下载 `.tar.gz`，核对 `archiveSha256` 后按[第三部分](#三手动安装无需脚本)的方法一解压到标准目录。注意第二部分的一键脚本和 Linux 的 **导入模型包…** 仅用于 AI 降噪。
+  - **macOS (Apple Silicon)、Windows 与 Linux 测试版**：均支持通过[第一部分](#一模型包下载地址与校验信息)的百度网盘 / 夸克网盘或 GitHub Releases 下载 `.tar.gz`，并使用[第二部分](#二推荐使用一键下载--离线安装工具)的一键脚本（`--model object` / `--model subject` / `--archive` / `-Archive`）或[第三部分](#三手动安装无需脚本)的方法一手动解压到标准目录。注意 Linux 界面中的 **导入模型包…** 仅支持 AI 降噪包，选择主体和选择物体请使用脚本或手动解压。
   - **iPhone、iPad 与 Android**：模型存放在移动端应用私有沙盒中，只能在应用内下载。
 - **显卡**：只用硬件加速运行，不会改用处理器。Windows 和 Linux 使用你为 AI 降噪选的那块显卡；Linux 电脑有两块显卡时，要按[第五部分](#五linux-测试版)指定一块。
 - **删除**：Mac 和 Windows 在 **设置 → 性能与 AI**，iPhone 和 iPad 在 **设置**，Android 在 **设置 → 存储与缓存**，Linux 在 **查看 → AI 降噪模型管理…**。删除后，已经做好的蒙版仍然有效。
