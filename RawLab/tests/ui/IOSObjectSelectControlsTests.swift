@@ -32,6 +32,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     var pendingSettings: RawSettings?
     var adjustmentAnalogAvailable = true
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()
     var sourceIsX3f = false
     var isCameraRawHDR = false
     func cancelQueuedSettingsSave() { pendingSettings = nil }
@@ -63,6 +64,7 @@ private final class ControlsMockBackend: EditorCoordinatorBackend {
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()
     var captureSharpeningReport: CaptureSharpeningReport?
     var captureSharpeningMaskPreviewActive = false
     var sourceIdentity: PhotoIdentity? = PhotoIdentity(resourceIdentifier: "ui-ctrl")

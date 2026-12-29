@@ -159,7 +159,7 @@ public partial class MainWindow
             var title = Loc.Text(EditorAdjustmentRules.Title(tool));
             resetItem.Header = Loc.Format("重置{0}", title);
             resetItem.IsEnabled = documentController.File != null && !documentController.Exporting &&
-                WorkspaceEdit() is { } saved && EditorAdjustmentRules.IsModified(new(EditorResetKind.Tool, Tool: tool), saved, baselineCaptureSharpening: documentController.OpenBaselineCaptureSharpening);
+                WorkspaceEdit() is { } saved && EditorAdjustmentRules.IsModified(new(EditorResetKind.Tool, Tool: tool), saved, baselineCaptureSharpening: documentController.OpenBaselineCaptureSharpening, baselineWaveletDenoise: documentController.OpenBaselineWaveletDenoise);
         };
         row.ContextMenu = resetMenu;
         inlineScalarRows[tool] = row;
@@ -868,7 +868,7 @@ public partial class MainWindow
             RestoreExclusiveInspectorLayout,
             RestoreUnusedMultiSurfaces,
             documentController.Settings,
-            documentController.Lut, documentController.OpenBaselineCaptureSharpening);
+            documentController.Lut, documentController.OpenBaselineCaptureSharpening, documentController.OpenBaselineWaveletDenoise);
 
     private void BuildFilms() =>
         toolPaletteBuilder.BuildFilms(

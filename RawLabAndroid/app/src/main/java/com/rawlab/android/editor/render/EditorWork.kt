@@ -89,7 +89,8 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
     val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
-    val exposureMode: Int = EditSettings().exposureMode)
+    val exposureMode: Int = EditSettings().exposureMode,
+    val denoise: com.rawlab.android.settings.DenoiseSettings = com.rawlab.android.settings.DenoiseSettings())
 
 internal data class MaskOverlayRenderKey(
     val sourceRevision: Long,
@@ -156,7 +157,8 @@ internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inpu
     val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
     val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
-    val exposureMode: Int = EditSettings().exposureMode)
+    val exposureMode: Int = EditSettings().exposureMode,
+    val denoise: com.rawlab.android.settings.DenoiseSettings = com.rawlab.android.settings.DenoiseSettings())
 
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
     require(width > 0 && height > 0)
@@ -189,12 +191,14 @@ internal sealed interface Work {
         val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true,
         val refineOnAccept: Boolean = false,
         val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
-        val baselineCaptureSharpening: CaptureSharpeningSettings = defaultCaptureSharpening) : Work
+        val baselineCaptureSharpening: CaptureSharpeningSettings = defaultCaptureSharpening,
+        val defaultWaveletDenoise: com.rawlab.android.settings.DenoiseSettings = com.rawlab.android.settings.DenoiseSettings()) : Work
     data class DetailPreview(val photo: ImportedPhoto, val edits: EditSettings, val roi: ViewportRoiRequest,
         val gpuMode: Int, val sourceRevision: Long, val editRevision: Long,
         val baseResultHeadroom: Float = 0f, val baseNeutralHeadroom: Float = 0f,
         val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null,
-        val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings()) : Work
+        val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+        val baselineWaveletDenoise: com.rawlab.android.settings.DenoiseSettings = com.rawlab.android.settings.DenoiseSettings()) : Work
     data class HslProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val axis: Int, val x: Float, val y: Float) : Work
     data class WbProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,

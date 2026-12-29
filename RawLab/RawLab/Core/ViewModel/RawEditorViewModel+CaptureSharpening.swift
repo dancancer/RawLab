@@ -27,6 +27,26 @@ extension RawEditorViewModel {
         settingsState.openedCaptureSharpeningDefault
     }
 
+    var defaultWaveletDenoise: WaveletDenoiseSettings {
+        settingsState.openedWaveletDenoiseDefault
+    }
+
+    static func openedWaveletDenoiseDefault(
+        isRaw: Bool,
+        isX3f: Bool,
+        hasSavedEdit: Bool,
+        settings: RawSettings,
+        waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable
+    ) -> WaveletDenoiseSettings {
+        WaveletDenoiseSettings.resolveOpenBaseline(
+            isRaw: isRaw,
+            isX3f: isX3f,
+            isHDREditing: settings.isHDREditing,
+            restored: hasSavedEdit ? settings.waveletNoiseReduction : nil,
+            waveletAvailable: waveletAvailable
+        )
+    }
+
     static func openedCaptureSharpeningDefault(
         isRaw: Bool,
         isX3f: Bool,

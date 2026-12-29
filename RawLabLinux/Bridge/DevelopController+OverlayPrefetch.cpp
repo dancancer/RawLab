@@ -517,6 +517,7 @@ void DevelopController::triggerAdjacentPrefetchNow() {
         if (!isX3f) {
             candState.params.captureSharpening = captureSharpeningDefaults_.toNewRawSettings();
             candState.params.rawDetail = candState.params.captureSharpening.enabled;
+            candState.params.waveletDenoise = WaveletDenoiseState::initialForNewPhoto(false, false, false);
         }
     } else {
         candState.params.x3fInput = isX3f;

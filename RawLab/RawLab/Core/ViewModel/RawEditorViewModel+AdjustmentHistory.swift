@@ -41,6 +41,9 @@ extension RawEditorViewModel {
             if sourceKind == .raw && !sourceIsX3f && defaults.processing.supportsRawFrontEndV4 {
                 defaults.captureSharpening = defaultCaptureSharpening
             }
+            if sourceKind == .raw && !sourceIsX3f && !defaults.isHDREditing {
+                defaults.waveletNoiseReduction = defaultWaveletDenoise
+            }
             return defaults
         }
     }

@@ -132,6 +132,7 @@ extension EditorModel {
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
                           previewScope: scope, includeClipping: clippingOverlayEnabled,
                           tileRenderID: detailTileRenderID, baselineCaptureSharpening: openBaselineCaptureSharpening,
+                          baselineWaveletDenoise: openBaselineWaveletDenoise,
                           sourceIsProRAW: rawHDRSource?.isProRAW ?? false)
     }
 

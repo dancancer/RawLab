@@ -195,6 +195,7 @@ public enum AdjustmentFieldSpec {
             public static let lumaRange: ClosedRange<Double> = 0.0...100.0
             public static let chromaRange: ClosedRange<Double> = 0.0...100.0
             public static let coarseRange: ClosedRange<Double> = 0.0...100.0
+            public static let newRawDefaultEnabled: Bool = true; public static let newRawDefaultLuma: Double = 0.0; public static let newRawDefaultChroma: Double = 10.0; public static let newRawDefaultCoarse: Double = 0.0
         }
         public enum PointColor {
             public static let maxSwatches = 8

@@ -159,7 +159,8 @@ extension EditorCoordinator {
             analogAvailable: backend?.adjustmentAnalogAvailable ?? true,
             defaultCaptureSharpening: backend?.defaultCaptureSharpening ?? .v4LegacyDefault,
             isX3f: backend?.isX3fSource == true,
-            isCameraRawHDR: backend?.isCameraRawHDR == true
+            isCameraRawHDR: backend?.isCameraRawHDR == true,
+            defaultWaveletDenoise: backend?.defaultWaveletDenoise ?? WaveletDenoiseSettings()
         )
     }
 

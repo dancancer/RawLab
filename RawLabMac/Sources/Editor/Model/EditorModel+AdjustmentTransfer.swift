@@ -70,14 +70,21 @@ extension EditorModel {
 
     func adjustmentTransferContext(for url: URL, sourceIsHDR: Bool? = nil) -> MacAdjustmentTransferContext {
         let raw = file == url ? rawHDRSource : try? HDRSourceInfo.probeRAW(url)
-        return MacAdjustmentTransferContext(identifier: url.resolvingSymlinksInPath().standardizedFileURL.path, isRaw: !RenderEngine.isRasterInput(url),
-            sourceIsHDR: sourceIsHDR ?? (file == url ? self.sourceIsHDR : ((try? probeHDRSource(url, {})) != nil)),
+        let isRaster = RenderEngine.isRasterInput(url)
+        let isX3f = RenderEngine.isX3fInput(url)
+        let resolvedHDR = sourceIsHDR ?? (file == url ? self.sourceIsHDR : ((try? probeHDRSource(url, {})) != nil))
+        let baselineWavelet = file == url
+            ? openBaselineWaveletDenoise
+            : WaveletDenoiseSettings.initialForNewPhoto(isRaw: !isRaster, isX3f: isX3f, isHDREditing: resolvedHDR, waveletAvailable: RenderEngine.waveletDenoiseAvailable)
+        return MacAdjustmentTransferContext(identifier: url.resolvingSymlinksInPath().standardizedFileURL.path, isRaw: !isRaster,
+            sourceIsHDR: resolvedHDR,
             sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
-            sourceIsX3f: RenderEngine.isX3fInput(url),
+            sourceIsX3f: isX3f,
             availableLookIDs: availableAdjustmentLooks,
-            defaultExposureMode: RenderEngine.isRasterInput(url) ? .sensor : .previewDisplay,
+            defaultExposureMode: isRaster ? .sensor : .previewDisplay,
             hasUncommittedDraft: file == url && (geometryDraft != nil || dirty), analogAvailable: adjustmentAnalogAvailable,
-            defaultCaptureSharpening: file == url ? openBaselineCaptureSharpening : configuredCaptureSharpeningDefault)
+            defaultCaptureSharpening: file == url ? openBaselineCaptureSharpening : configuredCaptureSharpeningDefault,
+            defaultWaveletDenoise: baselineWavelet)
     }
 
     var canExportAdjustmentTransfer: Bool {
@@ -206,6 +213,7 @@ extension EditorModel {
         let gpuMode = desiredEngineGPUMode, analogAvailable = adjustmentAnalogAvailable
         let defaultCaptureSharpening = configuredCaptureSharpeningDefault
         let activeBaselineCaptureSharpening = openBaselineCaptureSharpening
+        let activeBaselineWaveletDenoise = openBaselineWaveletDenoise
         let defaultsStore = captureSharpeningDefaultsStore
         return { [weak self] shouldCancel in
             var targets = [AdjustmentTransferTarget]()
@@ -220,13 +228,18 @@ extension EditorModel {
                 let x3f = RenderEngine.isX3fInput(url)
                 let raw = activeFile == url ? activeRaw : try? probeRAW(url)
                 let targetBaselineCS = path == activePath ? activeBaselineCaptureSharpening : defaultCaptureSharpening
+                let resolvedTargetHDR = (try? sourceIsHDR.get()) ?? false
+                let targetBaselineWavelet = path == activePath
+                    ? activeBaselineWaveletDenoise
+                    : WaveletDenoiseSettings.initialForNewPhoto(isRaw: !raster, isX3f: x3f, isHDREditing: resolvedTargetHDR, waveletAvailable: RenderEngine.waveletDenoiseAvailable)
                 var context = MacAdjustmentTransferContext(identifier: path, isRaw: !raster,
-                    sourceIsHDR: (try? sourceIsHDR.get()) ?? false,
+                    sourceIsHDR: resolvedTargetHDR,
                     sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
                     sourceIsX3f: x3f,
                     availableLookIDs: looks, defaultExposureMode: raster ? .sensor : .previewDisplay,
                     hasUncommittedDraft: activeFile == url && activeDraft, analogAvailable: analogAvailable,
-                    defaultCaptureSharpening: targetBaselineCS)
+                    defaultCaptureSharpening: targetBaselineCS,
+                    defaultWaveletDenoise: targetBaselineWavelet)
                 if context.sourceIsBayerHDR {
                     context.validateHDRCameraRequest = { candidate in
                         guard try HDRSourceInfo.probeRAW(url)?.isCameraRAW == true else {

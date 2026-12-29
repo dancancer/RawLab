@@ -78,6 +78,7 @@ internal sealed class InspectorModificationCache
     private SavedEdit? cachedEdit;
     private bool cachedHdrEditing;
     private CaptureSharpeningSettings? cachedBaselineCaptureSharpening;
+    private DenoiseSettings? cachedBaselineWaveletDenoise;
     private bool populated;
     private long fullComputeCount;
     private long dragPartialComputeCount;
@@ -96,9 +97,10 @@ internal sealed class InspectorModificationCache
         out IReadOnlyDictionary<EditorAdjustmentGroup, bool> groups,
         out IReadOnlyDictionary<EditorAdjustmentTool, bool> tools,
         Func<EditorResetScope, SavedEdit, bool>? evaluate = null,
-        CaptureSharpeningSettings? baselineCaptureSharpening = null)
+        CaptureSharpeningSettings? baselineCaptureSharpening = null,
+        DenoiseSettings? baselineWaveletDenoise = null)
     {
-        evaluate ??= (scope, target) => SafeIsModified(scope, target, baselineCaptureSharpening);
+        evaluate ??= (scope, target) => SafeIsModified(scope, target, baselineCaptureSharpening, baselineWaveletDenoise);
         if (edit == null)
         {
             foreach (var group in AllGroups) groupStates[group] = false;
@@ -106,6 +108,7 @@ internal sealed class InspectorModificationCache
             cachedEdit = null;
             cachedHdrEditing = isHdrEditing;
             cachedBaselineCaptureSharpening = baselineCaptureSharpening;
+            cachedBaselineWaveletDenoise = baselineWaveletDenoise;
             populated = true;
             groups = groupStates;
             tools = toolStates;
@@ -114,9 +117,9 @@ internal sealed class InspectorModificationCache
 
         if (interacting)
         {
-            if (!populated || cachedBaselineCaptureSharpening != baselineCaptureSharpening)
+            if (!populated || cachedBaselineCaptureSharpening != baselineCaptureSharpening || cachedBaselineWaveletDenoise != baselineWaveletDenoise)
             {
-                PopulateAll(edit, isHdrEditing, baselineCaptureSharpening, evaluate);
+                PopulateAll(edit, isHdrEditing, baselineCaptureSharpening, baselineWaveletDenoise, evaluate);
                 Interlocked.Increment(ref fullComputeCount);
             }
             else
@@ -133,7 +136,8 @@ internal sealed class InspectorModificationCache
         }
 
         if (populated && cachedEdit != null && cachedHdrEditing == isHdrEditing &&
-            cachedBaselineCaptureSharpening == baselineCaptureSharpening && SavedEdit.Same(cachedEdit, edit))
+            cachedBaselineCaptureSharpening == baselineCaptureSharpening &&
+            cachedBaselineWaveletDenoise == baselineWaveletDenoise && SavedEdit.Same(cachedEdit, edit))
         {
             Interlocked.Increment(ref cacheHitCount);
             groups = groupStates;
@@ -141,7 +145,7 @@ internal sealed class InspectorModificationCache
             return InspectorRefreshScope.Full;
         }
 
-        PopulateAll(edit, isHdrEditing, baselineCaptureSharpening, evaluate);
+        PopulateAll(edit, isHdrEditing, baselineCaptureSharpening, baselineWaveletDenoise, evaluate);
         Interlocked.Increment(ref fullComputeCount);
         groups = groupStates;
         tools = toolStates;
@@ -155,9 +159,10 @@ internal sealed class InspectorModificationCache
         populated = false;
         cachedEdit = null;
         cachedBaselineCaptureSharpening = null;
+        cachedBaselineWaveletDenoise = null;
     }
 
-    private void PopulateAll(SavedEdit edit, bool isHdrEditing, CaptureSharpeningSettings? baselineCaptureSharpening, Func<EditorResetScope, SavedEdit, bool> evaluate)
+    private void PopulateAll(SavedEdit edit, bool isHdrEditing, CaptureSharpeningSettings? baselineCaptureSharpening, DenoiseSettings? baselineWaveletDenoise, Func<EditorResetScope, SavedEdit, bool> evaluate)
     {
         foreach (var group in AllGroups)
             groupStates[group] = evaluate(new(EditorResetKind.Group, Group: group), edit);
@@ -166,12 +171,13 @@ internal sealed class InspectorModificationCache
         cachedEdit = edit.Copy();
         cachedHdrEditing = isHdrEditing;
         cachedBaselineCaptureSharpening = baselineCaptureSharpening;
+        cachedBaselineWaveletDenoise = baselineWaveletDenoise;
         populated = true;
     }
 
-    private static bool SafeIsModified(EditorResetScope scope, SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    private static bool SafeIsModified(EditorResetScope scope, SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null, DenoiseSettings? baselineWaveletDenoise = null)
     {
-        try { return EditorAdjustmentRules.IsModified(scope, edit, baselineCaptureSharpening: baselineCaptureSharpening); }
+        try { return EditorAdjustmentRules.IsModified(scope, edit, baselineCaptureSharpening: baselineCaptureSharpening, baselineWaveletDenoise: baselineWaveletDenoise); }
         catch (ArgumentException) { return false; }
         catch (InvalidDataException) { return false; }
     }

@@ -148,6 +148,23 @@ struct WaveletDenoiseState {
     float chroma = 46.0f;   // [0.0, 100.0]
     float coarse = 50.0f;   // [0.0, 100.0]
 
+    static bool waveletAvailable() noexcept;
+    static WaveletDenoiseState legacyDefault() noexcept { return {}; }
+    static WaveletDenoiseState newRawDefault(std::optional<bool> available = std::nullopt) noexcept;
+    static WaveletDenoiseState initialForNewPhoto(
+        bool isRaster,
+        bool isX3f,
+        bool isHdr = false,
+        std::optional<bool> available = std::nullopt
+    ) noexcept;
+    static WaveletDenoiseState resolveOpenBaseline(
+        bool isRaster,
+        bool isX3f,
+        bool isHdr,
+        const WaveletDenoiseState* restored,
+        std::optional<bool> available = std::nullopt
+    ) noexcept;
+
     WaveletDenoiseState normalized() const noexcept;
     bool isDefault() const noexcept;
     QString presetName() const;

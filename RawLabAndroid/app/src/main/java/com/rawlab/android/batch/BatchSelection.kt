@@ -32,7 +32,8 @@ data class BatchSelectionState(
         return targets.isNotEmpty() && targets.all { photo ->
             photo.sourceIsHDR && runCatching {
                 (readRecord(photo.identity, photo.isX3f).settings ?: sourceDefaultSettings(photo.sourceIsHDR,
-                    cameraRaw = photo.inputKind == com.rawlab.android.format.PhotoInputKind.RAW)).isHDREditing
+                    cameraRaw = photo.inputKind == com.rawlab.android.format.PhotoInputKind.RAW,
+                    inputKind = photo.inputKind, isX3f = photo.isX3f)).isHDREditing
             }.getOrDefault(false)
         }
     }

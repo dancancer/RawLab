@@ -51,7 +51,8 @@ struct EditorEditSnapshot: Equatable {
         lhs.context.cameraTemperature == rhs.context.cameraTemperature &&
         lhs.context.cameraTint == rhs.context.cameraTint &&
         lhs.context.analogAvailable == rhs.context.analogAvailable &&
-        lhs.context.defaultCaptureSharpening == rhs.context.defaultCaptureSharpening
+        lhs.context.defaultCaptureSharpening == rhs.context.defaultCaptureSharpening &&
+        lhs.context.defaultWaveletDenoise == rhs.context.defaultWaveletDenoise
     }
 }
 
@@ -136,11 +137,13 @@ protocol EditorResetSourceCapabilities {
 extension RawEditorViewModel {
     static func neutralComparisonSettings(
         for settings: RawSettings,
-        baseline: CaptureSharpeningSettings = .v4LegacyDefault
+        baseline: CaptureSharpeningSettings = .v4LegacyDefault,
+        baselineWavelet: WaveletDenoiseSettings = WaveletDenoiseSettings()
     ) -> RawSettings {
         var neutral = RawSettings.default
         neutral.processing = settings.processing
         neutral.captureSharpening = baseline
+        neutral.waveletNoiseReduction = baselineWavelet
         neutral.x3fMode = settings.x3fMode
         neutral.inputProfile = settings.inputProfile
         if settings.exposureMode == .preview { neutral.exposureMode = .preview }
@@ -176,7 +179,8 @@ extension RawEditorViewModel {
                                              analogAvailable: adjustmentAnalogAvailable,
                                              defaultCaptureSharpening: defaultCaptureSharpening,
                                              isX3f: caps?.sourceIsX3f ?? false,
-                                             isCameraRawHDR: caps?.isCameraRawHDR ?? false)
+                                             isCameraRawHDR: caps?.isCameraRawHDR ?? false,
+                                             defaultWaveletDenoise: defaultWaveletDenoise)
         return EditorEditSnapshot(source: source, editRevision: revision,
                                   committed: currentEditState(settings: settings), draft: draft,
                                   context: context, whiteBalance: rawWhiteBalance)

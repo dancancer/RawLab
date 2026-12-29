@@ -246,12 +246,19 @@ CaptureSharpeningSettings SdrDevelopParams::effectiveCaptureSharpening() const n
     return effectiveCs(*this);
 }
 
-bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs) const noexcept {
+bool SdrDevelopParams::hasNeutralAdjustments(
+    const CaptureSharpeningSettings& baselineCs,
+    const WaveletDenoiseState& baselineWavelet
+) const noexcept {
     const SdrDevelopParams n = normalizeParams(*this);
     const CaptureSharpeningSettings expectedCs =
         (n.rasterInput || n.x3fInput || !supportsRawFrontEndV4(n.processingVersion))
             ? CaptureSharpeningSettings::v4LegacyDefault()
             : baselineCs.normalized();
+    const WaveletDenoiseState expectedWavelet =
+        (n.rasterInput || n.x3fInput)
+            ? WaveletDenoiseState::legacyDefault()
+            : baselineWavelet.normalized();
     return n.lookPath.empty() &&
            n.exposureEv == 0.0f &&
            n.contrast == 0.0f &&
@@ -273,7 +280,7 @@ bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& ba
            n.sharpenV2.isDefault() &&
            n.rawNoiseReduction == 0 &&
            n.chromaDenoise == 0 &&
-           n.waveletDenoise.isDefault() &&
+           n.waveletDenoise == expectedWavelet &&
            !n.aiDenoiseEnabled &&
            n.aiDenoiseStrength == 100.0f &&
            !n.aiDenoiseQuality &&

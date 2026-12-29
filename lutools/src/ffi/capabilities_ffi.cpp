@@ -3,6 +3,7 @@
 #include "base/cpu_executor.h"
 #include "codecs/hdr/jpeg_mpf.h"
 #include "domain/color/photo_point_color.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "pipeline/sdr/gpu_capabilities.h"
 
 #include <algorithm>
@@ -291,6 +292,10 @@ sony2fuji_status sony2fuji_session_set_chroma_denoise(sony2fuji_session* handle,
     SessionLease lease;
     if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     return toFfiStatus(lease.raw()->pipeline.setChromaDenoise(mode));
+}
+
+int32_t sony2fuji_wavelet_denoise_available(void) {
+    return sony2fuji::waveletDenoiseAvailable() ? 1 : 0;
 }
 
 sony2fuji_status sony2fuji_session_set_wavelet_denoise(sony2fuji_session* handle, const sony2fuji_wavelet_denoise_config* config) {

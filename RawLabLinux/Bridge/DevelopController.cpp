@@ -240,34 +240,21 @@ void DevelopController::openFile(const QString& path) {
         loadedState.params.x3fInput = isX3fPhoto_;
         loadedState.params.dropAiForNormalX3f();
         openBaselineCaptureSharpening_ = (isV4RawForCs && supportsRawFrontEndV4(loadedState.params.processingVersion) &&
-            !loadedState.params.captureSharpening.isLegacyV4Default() &&
-            !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
-                ? captureSharpeningDefaults_.toNewRawSettings()
-                : CaptureSharpeningSettings::v4LegacyDefault();
-        state_ = std::move(loadedState);
-        lastCommittedState_ = state_;
-        emit adjustmentsChanged();
+            !loadedState.params.captureSharpening.isLegacyV4Default() && !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
+                ? captureSharpeningDefaults_.toNewRawSettings() : CaptureSharpeningSettings::v4LegacyDefault();
+        openBaselineWaveletDenoise_ = WaveletDenoiseState::resolveOpenBaseline(isRasterPhoto_, isX3fPhoto_, false, &loadedState.params.waveletDenoise);
+        state_ = std::move(loadedState); lastCommittedState_ = state_; emit adjustmentsChanged();
     } else if (hadPhoto || state_.isNeutral()) {
-        state_ = DarkroomState{};
-        state_.params.rasterInput = isRasterPhoto_;
-        state_.params.x3fInput = isX3fPhoto_;
-        openBaselineCaptureSharpening_ = isV4RawForCs
-            ? captureSharpeningDefaults_.toNewRawSettings()
-            : CaptureSharpeningSettings::v4LegacyDefault();
-        state_.params.captureSharpening = openBaselineCaptureSharpening_;
-        state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
-        lastCommittedState_ = state_;
-        emit adjustmentsChanged();
+        state_ = DarkroomState{}; state_.params.rasterInput = isRasterPhoto_; state_.params.x3fInput = isX3fPhoto_;
+        openBaselineCaptureSharpening_ = isV4RawForCs ? captureSharpeningDefaults_.toNewRawSettings() : CaptureSharpeningSettings::v4LegacyDefault();
+        openBaselineWaveletDenoise_ = WaveletDenoiseState::initialForNewPhoto(isRasterPhoto_, isX3fPhoto_, false);
+        state_.params.captureSharpening = openBaselineCaptureSharpening_; state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
+        state_.params.waveletDenoise = openBaselineWaveletDenoise_; lastCommittedState_ = state_; emit adjustmentsChanged();
     } else {
-        state_.params.rasterInput = isRasterPhoto_;
-        state_.params.x3fInput = isX3fPhoto_;
-        openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault();
-        lastCommittedState_ = DarkroomState{};
-        lastCommittedState_.params.rasterInput = isRasterPhoto_;
-        lastCommittedState_.params.x3fInput = isX3fPhoto_;
-        if (!state_.isNeutral(openBaselineCaptureSharpening_)) {
-            dirtySave_ = true;
-        }
+        state_.params.rasterInput = isRasterPhoto_; state_.params.x3fInput = isX3fPhoto_;
+        openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault(); openBaselineWaveletDenoise_ = WaveletDenoiseState::legacyDefault();
+        lastCommittedState_ = DarkroomState{}; lastCommittedState_.params.rasterInput = isRasterPhoto_; lastCommittedState_.params.x3fInput = isX3fPhoto_;
+        if (!state_.isNeutral(openBaselineCaptureSharpening_, openBaselineWaveletDenoise_)) dirtySave_ = true;
     }
     hasPendingExternalState_ = false;
     if (externalReloadBannerVisible_) {
@@ -388,6 +375,7 @@ void DevelopController::clearPhoto() {
     hasRawCapabilities_ = false;
     captureSharpeningReport_ = {};
     openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault();
+    openBaselineWaveletDenoise_ = WaveletDenoiseState::legacyDefault();
     clearHistory();
 
     if (comparingBefore_) {

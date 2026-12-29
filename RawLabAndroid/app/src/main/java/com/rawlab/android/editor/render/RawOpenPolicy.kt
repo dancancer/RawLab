@@ -4,6 +4,7 @@ import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.CameraInputProfileSettings
 import com.rawlab.android.settings.CaptureSharpeningSettings
+import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
 import java.io.File
 
@@ -23,14 +24,21 @@ internal object RawOpenPolicy {
         baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
         inputKind: PhotoInputKind = PhotoInputKind.RAW,
         isX3f: Boolean = false,
+        baselineWaveletDenoise: DenoiseSettings = DenoiseSettings(),
     ): EditSettings {
         val neutralCs = if (inputKind == PhotoInputKind.RAW && !isX3f && edits.processing.supportsRawFrontEndV4) {
             baselineCaptureSharpening.canonicalZeros()
         } else {
             CaptureSharpeningSettings()
         }
+        val neutralWavelet = if (inputKind == PhotoInputKind.RAW && !isX3f && !edits.isHDREditing) {
+            baselineWaveletDenoise
+        } else {
+            DenoiseSettings()
+        }
         return EditSettings(
             exposureMode = neutralExposureModeFor(inputKind, edits),
+            denoise = neutralWavelet,
             geometry = edits.geometry,
             lens = edits.lens,
             processing = edits.processing,
@@ -46,11 +54,12 @@ internal object RawOpenPolicy {
         effectiveInputProfile: CameraInputProfileSettings?,
         baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
         isX3f: Boolean = false,
+        baselineWaveletDenoise: DenoiseSettings = DenoiseSettings(),
     ): Boolean {
         if (effectiveLut != null || edits.isHDREditing || !edits.geometry.isIdentity || edits.lens.enabled || edits.lens.hasDefringe) {
             return false
         }
-        val neutral = neutralSettingsFor(edits, effectiveInputProfile, baselineCaptureSharpening, inputKind, isX3f)
+        val neutral = neutralSettingsFor(edits, effectiveInputProfile, baselineCaptureSharpening, inputKind, isX3f, baselineWaveletDenoise)
         val normalized = if (inputKind == PhotoInputKind.RAW && !edits.customWb && edits.recipeID == null) {
             edits.copy(temperature = 6500f, tint = 0f, inputProfile = effectiveInputProfile)
         } else {

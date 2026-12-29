@@ -1,4 +1,5 @@
 #include "DetailEffectsTypes.h"
+#include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QDir>
 #include <QFile>
@@ -403,6 +404,50 @@ bool SharpenV2State::operator==(const SharpenV2State& other) const noexcept {
            floatBitsEq(a.radius, b.radius) &&
            floatBitsEq(a.detail, b.detail) &&
            floatBitsEq(a.masking, b.masking);
+}
+
+bool WaveletDenoiseState::waveletAvailable() noexcept {
+    return sony2fuji_wavelet_denoise_available() != 0;
+}
+
+WaveletDenoiseState WaveletDenoiseState::newRawDefault(std::optional<bool> available) noexcept {
+    if (!available.value_or(waveletAvailable())) {
+        return legacyDefault();
+    }
+    WaveletDenoiseState out{};
+    out.enabled = rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultEnabled;
+    out.luma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultLuma);
+    out.chroma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultChroma);
+    out.coarse = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultCoarse);
+    return out.normalized();
+}
+
+WaveletDenoiseState WaveletDenoiseState::initialForNewPhoto(
+    bool isRaster,
+    bool isX3f,
+    bool isHdr,
+    std::optional<bool> available
+) noexcept {
+    if (isRaster || isX3f || isHdr) {
+        return legacyDefault();
+    }
+    return newRawDefault(available);
+}
+
+WaveletDenoiseState WaveletDenoiseState::resolveOpenBaseline(
+    bool isRaster,
+    bool isX3f,
+    bool isHdr,
+    const WaveletDenoiseState* restored,
+    std::optional<bool> available
+) noexcept {
+    if (isRaster || isX3f || isHdr) {
+        return legacyDefault();
+    }
+    if (restored != nullptr && restored->isDefault()) {
+        return legacyDefault();
+    }
+    return newRawDefault(available);
 }
 
 WaveletDenoiseState WaveletDenoiseState::normalized() const noexcept {

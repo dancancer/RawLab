@@ -13,7 +13,8 @@ internal sealed record WarmPhotoSessionKey(
     string? AiModelDirectory,
     string AiDeviceID,
     bool IncludesCompare,
-    CaptureSharpeningSettings? NeutralCaptureSharpening = null)
+    CaptureSharpeningSettings? NeutralCaptureSharpening = null,
+    DenoiseSettings? NeutralWaveletDenoise = null)
 {
     internal static AdjustmentSnapshot NormalizeSettingsForWarmCache(string path, Adjustments settings)
     {
@@ -36,7 +37,8 @@ internal sealed record WarmPhotoSessionKey(
         string? aiModelDirectory,
         string aiDeviceID,
         bool includesCompare,
-        CaptureSharpeningSettings? baselineCaptureSharpening = null) =>
+        CaptureSharpeningSettings? baselineCaptureSharpening = null,
+        DenoiseSettings? baselineWaveletDenoise = null) =>
         new(
             source,
             lutPath == null ? null : Path.GetFullPath(lutPath),
@@ -47,7 +49,8 @@ internal sealed record WarmPhotoSessionKey(
             aiModelDirectory,
             aiDeviceID,
             includesCompare,
-            NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening));
+            NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening),
+            NeutralReference.ResolveNeutralWaveletDenoise(path, settings, baselineWaveletDenoise));
 
     internal bool EngineMatches(OriginalIdentity currentSource, int gpuMode, string? aiModelDirectory) =>
         Source.SameFile(currentSource) &&
@@ -61,7 +64,7 @@ internal sealed record WarmPhotoSessionKey(
          (LutIdentity != null && requested.LutIdentity != null && LutIdentity.SameFile(requested.LutIdentity))) &&
         Edge == requested.Edge &&
         StringComparer.Ordinal.Equals(AiDeviceID, requested.AiDeviceID) &&
-        (!requireCompare || (IncludesCompare && NeutralCaptureSharpening == requested.NeutralCaptureSharpening)) &&
+        (!requireCompare || (IncludesCompare && NeutralCaptureSharpening == requested.NeutralCaptureSharpening && NeutralWaveletDenoise == requested.NeutralWaveletDenoise)) &&
         NormalizedSettings.SameAs(requested.NormalizedSettings);
 }
 
@@ -337,7 +340,7 @@ internal sealed partial class PreviewRenderCoordinator
             var canonicalPath = WarmPhotoSessionLru<RenderEngine, PreviewFrame>.NormalizePath(w.File);
             var lutIdentity = effectiveLut == null ? null : ViewSourceState.TryReadIdentity(effectiveLut);
             var requestedKey = !effectiveDegraded && beforeRenderSource != null && !w.Settings.IsHDREditing && !w.Settings.ActiveAIDenoise
-                ? WarmPhotoSessionKey.Create(w.File, beforeRenderSource, w.Settings, effectiveLut, lutIdentity, w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening)
+                ? WarmPhotoSessionKey.Create(w.File, beforeRenderSource, w.Settings, effectiveLut, lutIdentity, w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening, w.BaselineWaveletDenoise)
                 : null;
 
             long renderEpoch;
@@ -378,7 +381,8 @@ internal sealed partial class PreviewRenderCoordinator
                     w.File, w.Settings, usedLut, w.Edge, renderInteractive, w.Compare,
                     clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel,
                     progressiveStage1: progressiveStage1,
-                    baselineCaptureSharpening: w.BaselineCaptureSharpening);
+                    baselineCaptureSharpening: w.BaselineCaptureSharpening,
+                    baselineWaveletDenoise: w.BaselineWaveletDenoise);
             }
             catch (FileNotFoundException) when (!w.Settings.IsHDREditing && usedLut != null && !File.Exists(usedLut))
             {
@@ -388,7 +392,8 @@ internal sealed partial class PreviewRenderCoordinator
                     w.File, w.Settings, null, w.Edge, renderInteractive, w.Compare,
                     clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel,
                     progressiveStage1: progressiveStage1,
-                    baselineCaptureSharpening: w.BaselineCaptureSharpening);
+                    baselineCaptureSharpening: w.BaselineCaptureSharpening,
+                    baselineWaveletDenoise: w.BaselineWaveletDenoise);
             }
 
             RecordActiveWarmSessionLocked(
@@ -520,7 +525,7 @@ internal sealed partial class PreviewRenderCoordinator
         var lutIdentity = usedLut == null ? null : ViewSourceState.TryReadIdentity(usedLut);
         var exactKey = WarmPhotoSessionKey.Create(
             w.File, postSource!, w.Settings, usedLut, lutIdentity,
-            w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening);
+            w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening, w.BaselineWaveletDenoise);
         lock (warmSessionGate)
         {
             if (warmSessionEpoch == renderEpoch)

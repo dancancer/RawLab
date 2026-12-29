@@ -177,6 +177,7 @@ extension RawEditorViewModel {
         let existingHDRReference = !comparisonChanged && previousHDRSettings?.hdr?.neutralGeometrySettings == settings.hdr?.neutralGeometrySettings &&
             previousHDRSettings?.proRAWDecodeVersion == settings.proRAWDecodeVersion ? hdrReference : nil
         let hdrBaselineCS = baselineCaptureSharpening(for: settings.processing), sdrBaselineCS = baselineCaptureSharpening(for: referenceSettings.processing)
+        let sdrBaselineWavelet = (usesRaw && !sourceIsX3f && !referenceSettings.isHDREditing) ? openBaselineWaveletDenoise : WaveletDenoiseSettings()
         let diagnosticContext = ["sourceKind": usesRaw ? "raw" : "raster",
                                  "mode": settings.isHDREditing ? "hdr" : "sdr",
                                  "longEdge": String(maxDimension), "quality": String(describing: quality)]
@@ -261,13 +262,13 @@ extension RawEditorViewModel {
                             normalizedSettings.temperature = RawSettings.default.temperature
                             normalizedSettings.tint = RawSettings.default.tint
                         }
-                        let comparisonNeutral = Self.neutralComparisonSettings(for: referenceSettings, baseline: sdrBaselineCS)
+                        let comparisonNeutral = Self.neutralComparisonSettings(for: referenceSettings, baseline: sdrBaselineCS, baselineWavelet: sdrBaselineWavelet)
                         let matchesNeutral = lutURL == nil && normalizedSettings == comparisonNeutral
                         let comparison = (shouldRenderComparison && !matchesNeutral) ? try self.waitingForMemory(sourceURL, renderID, quality) { try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: sdrBaselineCS.enabled, captureSharpening: sdrBaselineCS,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile, exposureMode: comparisonNeutral.exposureMode,
-                            lens: referenceSettings.lensSettings, longEdge: maxDimension, cancelled: isCancelled) } : nil
+                            lens: referenceSettings.lensSettings, waveletDenoise: sdrBaselineWavelet, longEdge: maxDimension, cancelled: isCancelled) } : nil
                         if let surfaceResult = try self.waitingForMemory(sourceURL, renderID, quality, { try self.processor.processRawSurfacePreview(
                             url: sourceURL, settings: settings, previewLongEdge: CGFloat(maxDimension), lutURL: lutURL,
                             interactive: quality == .interactive, viewportPreview: true,
@@ -563,10 +564,11 @@ extension RawEditorViewModel {
     func renderComparisonFrame(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
                                geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
                                x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil, exposureMode: RawExposureMode = RawSettings.default.exposureMode,
-                              lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil,
+                              lens: LensCorrectionSettings = LensCorrectionSettings(), waveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings(), longEdge: Int? = nil,
                               cancelled: () -> Bool = { false }) throws -> ComparisonFrameResult {
         var neutral = RawSettings.default; neutral.geometry = geometry; neutral.processing = processing
         neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
+        neutral.waveletNoiseReduction = waveletDenoise
         neutral.x3fMode = x3fMode; neutral.inputProfile = inputProfile; neutral.exposureMode = exposureMode; neutral.lensCorrection = lens
         let edge = CGFloat(longEdge ?? Int(previewMaxDimension))
         if let url, let surf = try processor.processRawSurfacePreview(

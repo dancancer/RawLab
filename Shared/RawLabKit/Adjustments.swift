@@ -215,10 +215,10 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public static func sourceDefaults(for url: URL, isRaw: Bool, sourceIsHDR: Bool, x3fDefaultMode: (URL) throws -> X3fMode) throws -> Adjustments {
-        var settings = Adjustments()
-        if !isRaw { settings.exposureMode = .sensor }
-        if isRaw && url.pathExtension.lowercased() == "x3f" { settings.x3fMode = try x3fDefaultMode(url) }
+        var settings = Adjustments(); if !isRaw { settings.exposureMode = .sensor }
+        let isX3f = isRaw && url.pathExtension.lowercased() == "x3f"; if isX3f { settings.x3fMode = try x3fDefaultMode(url) }
         if sourceIsHDR { settings.hdr = HDRSettings() }
+        settings.waveletNoiseReduction = WaveletDenoiseSettings.initialForNewPhoto(isRaw: isRaw, isX3f: isX3f, isHDREditing: sourceIsHDR)
         return settings
     }
 

@@ -1986,6 +1986,12 @@
       "symbol": "sony2fuji_session_set_chroma_denoise"
     },
     {
+      "name": "sony2fuji_wavelet_denoise_available",
+      "return_type": "int32_t",
+      "params": [],
+      "symbol": "sony2fuji_wavelet_denoise_available"
+    },
+    {
       "name": "sony2fuji_session_set_wavelet_denoise",
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_wavelet_denoise_config*"],

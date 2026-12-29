@@ -84,6 +84,8 @@ public struct EditorAdjustmentContext: Sendable {
     public var analogAvailable: Bool
     /// 新建 v4 RAW 的默认捕获锐化配置（用于判断是否已修改及复位目标，不改动已保存记录）。
     public var defaultCaptureSharpening: CaptureSharpeningSettings
+    /// 新建普通 SDR RAW 的默认小波降噪配置（用于判断是否已修改及复位目标，不改动已保存记录）。
+    public var defaultWaveletDenoise: WaveletDenoiseSettings
 
     public var supportsCaptureSharpeningInSDR: Bool { isRaw && !isX3f }
     public var supportsCaptureSharpeningInHDR: Bool { isRaw && !isX3f && isCameraRawHDR }
@@ -91,9 +93,11 @@ public struct EditorAdjustmentContext: Sendable {
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, cameraTemperature: Double? = nil,
                 cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true,
                 analogAvailable: Bool, defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
-                isX3f: Bool = false, isCameraRawHDR: Bool = false) {
+                isX3f: Bool = false, isCameraRawHDR: Bool = false,
+                defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()) {
         self.analogAvailable = analogAvailable
         self.defaultCaptureSharpening = defaultCaptureSharpening
+        self.defaultWaveletDenoise = defaultWaveletDenoise
         self.isRaw = isRaw; self.isX3f = isX3f; self.isCameraRawHDR = isCameraRawHDR
         self.defaultExposureMode = defaultExposureMode
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint
@@ -102,10 +106,12 @@ public struct EditorAdjustmentContext: Sendable {
 
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String, analogAvailable: Bool,
                 defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
-                isX3f: Bool = false, isCameraRawHDR: Bool = false) {
+                isX3f: Bool = false, isCameraRawHDR: Bool = false,
+                defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()) {
         self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID,
                   requireCameraWhiteBalanceForColorReset: false, analogAvailable: analogAvailable,
-                  defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3f, isCameraRawHDR: isCameraRawHDR)
+                  defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3f, isCameraRawHDR: isCameraRawHDR,
+                  defaultWaveletDenoise: defaultWaveletDenoise)
     }
 }
 
@@ -189,7 +195,7 @@ public enum EditorAdjustmentRules {
                 return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
                 return settings.aiDenoiseEnabled || settings.aiDenoiseStrength != 100 || settings.aiDenoiseMode != .fast || settings.rawNoiseReduction != 0 ||
-                    settings.chromaNoiseReduction != 0 || settings.waveletNoiseReduction != WaveletDenoiseSettings()
+                    settings.chromaNoiseReduction != 0 || settings.waveletNoiseReduction != context.defaultWaveletDenoise
             case .geometry: return !settings.geometrySettings.isIdentity
             case .lens: return settings.lensSettings != LensCorrectionSettings()
             case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation: return false
@@ -387,12 +393,14 @@ public enum EditorAdjustmentRules {
                 var neutral = self.defaults(context)
                 neutral.processing = settings.processing
                 neutral.captureSharpening = (context.supportsCaptureSharpeningInSDR && settings.processing.supportsRawFrontEndV4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                neutral.waveletNoiseReduction = context.defaultWaveletDenoise
                 neutral.inputProfile = settings.inputProfile; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
                 return keepingAnalog(neutral)
             }
             result.resetAll(); result.exposureMode = context.defaultExposureMode
             if context.supportsCaptureSharpeningInSDR && result.processing.supportsRawFrontEndV4 { result.captureSharpening = context.defaultCaptureSharpening }
+            result.waveletNoiseReduction = context.defaultWaveletDenoise
             return keepingAnalog(context.isRaw ? result : result.resolvedForRaster)
         case .tool(let tool):
             switch tool {
@@ -429,7 +437,7 @@ public enum EditorAdjustmentRules {
                 result.sharpenV2 = nil
             case .denoise:
                 result.aiDenoiseEnabled = false; result.aiDenoiseStrength = 100; result.aiDenoiseMode = .fast
-                result.rawNoiseReduction = 0; result.chromaNoiseReduction = 0; result.waveletNoiseReduction = WaveletDenoiseSettings()
+                result.rawNoiseReduction = 0; result.chromaNoiseReduction = 0; result.waveletNoiseReduction = context.defaultWaveletDenoise
             default:
                 if let parameter = tool.parameter { result[keyPath: parameter.spec.keyPath] = parameter.spec.defaultValue }
             }

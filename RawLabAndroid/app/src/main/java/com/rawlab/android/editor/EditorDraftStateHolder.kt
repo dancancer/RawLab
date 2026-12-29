@@ -206,7 +206,8 @@ internal class EditorDraftStateHolder(
         )
         session.actions.submitRender(
             Work.Preview(photo, edits, interactive, session.gpuMode(), edge = interactiveEdge(1600, interactive),
-                draft = true, baselineCaptureSharpening = current.baselineCaptureSharpening),
+                draft = true, baselineCaptureSharpening = current.baselineCaptureSharpening,
+                defaultWaveletDenoise = current.defaultWaveletDenoise),
         )
     }
 
@@ -282,7 +283,8 @@ internal class EditorDraftStateHolder(
                     saveState = saved.state, saveError = saved.formatMessage(strings),
                 )
                 val renderRev = session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(),
-                    edge = session.previewLongEdge, baselineCaptureSharpening = current.baselineCaptureSharpening))
+                    edge = session.previewLongEdge, baselineCaptureSharpening = current.baselineCaptureSharpening,
+                    defaultWaveletDenoise = current.defaultWaveletDenoise))
                 durablePreview = EditorDurablePreview(photo.identity, photo.file.absolutePath, session.sourceRevision, renderRev, edits)
                 completed(true)
             }
@@ -322,7 +324,8 @@ internal class EditorDraftStateHolder(
         session.previewLongEdge = requestedPreviewLongEdge
         mutable.value = current.copy(rendering = true, exact = false, error = if (current.lookDegraded) current.error else null)
         val renderRev = session.actions.submitRender(Work.Preview(photo, current.edits, false, session.gpuMode(),
-            edge = session.previewLongEdge, baselineCaptureSharpening = current.baselineCaptureSharpening))
+            edge = session.previewLongEdge, baselineCaptureSharpening = current.baselineCaptureSharpening,
+            defaultWaveletDenoise = current.defaultWaveletDenoise))
         navigationPreview = EditorDurablePreview(
             photo.identity, photo.file.absolutePath, session.sourceRevision, renderRev, current.edits,
         )
@@ -385,9 +388,10 @@ internal class EditorDraftStateHolder(
         val shot = current.preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
             ?.let { AsShotWhiteBalance(it.temperature, it.tint) }
         val defaults = EditSettings().effectiveFor(photo.inputKind).let { base ->
-            if (photo.inputKind == com.rawlab.android.format.PhotoInputKind.RAW &&
+            val withCs = if (photo.inputKind == com.rawlab.android.format.PhotoInputKind.RAW &&
                 !photo.isX3f && photo.hdrSource?.isProRAW != true
             ) base.withCaptureSharpening(current.defaultCaptureSharpening) else base
+            withCs.copy(denoise = current.defaultWaveletDenoise)
         }
         val context = EditorResetContext(photo.inputKind, defaults, shot, resetRecipeIds,
             com.rawlab.android.engine.AnalogBridge.isAvailable(),

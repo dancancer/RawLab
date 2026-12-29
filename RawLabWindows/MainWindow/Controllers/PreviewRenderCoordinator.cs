@@ -30,7 +30,8 @@ internal sealed record RenderWork(
     bool LookDegraded = false,
     int? ReferenceEdge = null,
     CaptureSharpeningSettings? BaselineCaptureSharpening = null,
-    bool AiDegraded = false);
+    bool AiDegraded = false,
+    DenoiseSettings? BaselineWaveletDenoise = null);
 
 internal sealed record EmbeddedWork(string Path, long Revision);
 
@@ -122,7 +123,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         Action<RenderWork, RenderEngine.WbProbeSample?, bool> AcceptWbProbeResult,
         Action MarkEdited,
         Func<bool> PrepareAdjustmentCommand,
-        Func<CaptureSharpeningSettings?>? GetBaselineCaptureSharpening = null);
+        Func<CaptureSharpeningSettings?>? GetBaselineCaptureSharpening = null,
+        Func<DenoiseSettings?>? GetBaselineWaveletDenoise = null);
 
     private readonly LatestWork<RenderWork> scheduler = new();
     private readonly LatestWork<EmbeddedWork> embeddedScheduler = new();
@@ -247,9 +249,10 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
     internal OriginalIdentity CurrentOrReadViewSource(string? file, long openRevision) =>
         CurrentViewSource(file, openRevision) ?? OriginalIdentity.Read(file ?? throw new InvalidOperationException());
 
-    internal bool IsReferenceCurrent(string? file, long openRevision, Adjustments settings, bool interacting, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    internal bool IsReferenceCurrent(string? file, long openRevision, Adjustments settings, bool interacting, CaptureSharpeningSettings? baselineCaptureSharpening = null, DenoiseSettings? baselineWaveletDenoise = null)
     {
         var neutralCs = NeutralReference.ResolveNeutralCaptureSharpening(file, settings, baselineCaptureSharpening);
+        var neutralWavelet = NeutralReference.ResolveNeutralWaveletDenoise(file, settings, baselineWaveletDenoise);
         return neutralResult != null &&
             neutralRevision == openRevision &&
             acceptedAfter == acceptedReference &&
@@ -265,7 +268,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                 NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
                 neutralCs.Enabled,
                 captureSharpening: neutralCs,
-                exposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings));
+                exposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings),
+                waveletDenoise: neutralWavelet);
     }
 
     internal RenderEngine CreateRenderEngine(
@@ -877,7 +881,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         var source = CurrentViewSource(file, openRevision);
         var sourceGeneration = viewSourceState.Generation;
         var baselineCs = host.GetBaselineCaptureSharpening?.Invoke();
-        var referenceKey = source == null ? null : CreateNeutralReferenceKey(source, file, previewSettings, previewLongEdge, baselineCs);
+        var baselineWavelet = host.GetBaselineWaveletDenoise?.Invoke();
+        var referenceKey = source == null ? null : CreateNeutralReferenceKey(source, file, previewSettings, previewLongEdge, baselineCs, baselineWavelet);
         if (referenceKey == null ? acceptedReference != null : acceptedReference != referenceKey)
         {
             neutralResult = null;
@@ -904,7 +909,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             LookDegraded: degradeMissingSdrLook,
             ReferenceEdge: previewLongEdge,
             BaselineCaptureSharpening: baselineCs,
-            AiDegraded: degradeFailedAI));
+            AiDegraded: degradeFailedAI,
+            BaselineWaveletDenoise: baselineWavelet));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
         if (!quiet) host.RenderScheduled();
@@ -1097,7 +1103,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                         result = rendered;
                         resultWithoutAI = work.AiDegraded;
                         var workReferenceEdge = work.ReferenceEdge ?? work.Edge;
-                        var workReferenceKey = CreateNeutralReferenceKey(frameSource, work.File, work.Settings, workReferenceEdge, work.BaselineCaptureSharpening);
+                        var workReferenceKey = CreateNeutralReferenceKey(frameSource, work.File, work.Settings, workReferenceEdge, work.BaselineCaptureSharpening, work.BaselineWaveletDenoise);
                         acceptedAfter = workReferenceKey;
                         if (!host.IsTransformActive() && rendered.WhiteBalance is { } whiteBalance)
                             currentSettings.ResolveWhiteBalance(whiteBalance);

@@ -159,7 +159,8 @@ internal class EditorLookStateHolder(
             session.incrementEditRevision()
             session.actions.clearDurablePreview()
             session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(),
-                edge = session.previewLongEdge, baselineCaptureSharpening = mutable.value.baselineCaptureSharpening))
+                edge = session.previewLongEdge, baselineCaptureSharpening = mutable.value.baselineCaptureSharpening,
+                defaultWaveletDenoise = mutable.value.defaultWaveletDenoise))
         }
     }
 

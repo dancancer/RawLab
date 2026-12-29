@@ -290,7 +290,7 @@ public:
     bool rawDetail() const noexcept { return state_.params.rawDetail; } int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
     int x3fMode() const noexcept { return static_cast<int>(state_.params.x3fMode); }
     QString processingSummaryText() const;
-    bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(openBaselineCaptureSharpening_); }
+    bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(openBaselineCaptureSharpening_, openBaselineWaveletDenoise_); }
     bool looksGroupModified() const noexcept; bool lightGroupModified() const noexcept;
     bool colorGroupModified() const noexcept; bool detailGroupModified() const noexcept;
     bool effectsGroupModified() const noexcept; bool geometryGroupModified() const noexcept;
@@ -621,7 +621,7 @@ public:
     QString pickAdjacentPrefetchCandidate() const;
     void triggerAdjacentPrefetchNow();
     void requestDetailRoiNow();
-    const CaptureSharpeningSettings& openBaselineCaptureSharpening() const noexcept { return openBaselineCaptureSharpening_; }
+    const CaptureSharpeningSettings& openBaselineCaptureSharpening() const noexcept { return openBaselineCaptureSharpening_; } const WaveletDenoiseState& openBaselineWaveletDenoise() const noexcept { return openBaselineWaveletDenoise_; }
 
 signals:
     void photoStateChanged();
@@ -777,7 +777,7 @@ private:
     bool hasRawCapabilities_ = false;
 
     CaptureSharpeningDefaults captureSharpeningDefaults_{};
-    CaptureSharpeningSettings openBaselineCaptureSharpening_{};
+    CaptureSharpeningSettings openBaselineCaptureSharpening_{}; WaveletDenoiseState openBaselineWaveletDenoise_{};
     CaptureSharpeningReportInfo captureSharpeningReport_{};
     bool captureSharpeningMaskPreviewActive_ = false;
     bool sharpenMaskPreviewActive_ = false;

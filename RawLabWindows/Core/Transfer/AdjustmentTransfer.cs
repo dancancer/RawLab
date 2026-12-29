@@ -175,7 +175,8 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=3,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
-    string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null)
+    string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null,
+    DenoiseSettings? DefaultWaveletDenoise = null)
 {
     internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
@@ -284,9 +285,18 @@ public static class AdjustmentTransfer
                 throw mapped;
             }
             _ = Native.ConsumeBlobUtf8(ref errBlob);
-            return AdjustmentPayload.Parse(payloadJson).WithCaptureSharpening(capturedCaptureSharpening);
+            var parsed = AdjustmentPayload.Parse(payloadJson).WithCaptureSharpening(capturedCaptureSharpening);
+            if (scope.Kind == "modified" && context.DefaultWaveletDenoise is { } defaultWavelet &&
+                (edit.Settings.Denoise ?? DenoiseSettings.LegacyDefault) == defaultWavelet &&
+                parsed.Values.ContainsKey(F.WaveletDenoise))
+            {
+                if (parsed.Values.Count == 1 && parsed.LocalMasks == null && parsed.SpotHeal == null && parsed.CaptureSharpening == null)
+                    throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope, "No modified fields");
+                parsed = parsed.WithoutField(F.WaveletDenoise);
+            }
+            return parsed;
         }
-        var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2};
+        var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2, Denoise=context.DefaultWaveletDenoise ?? DenoiseSettings.LegacyDefault};
         var neutral=AdjustmentTransferValues.Values(new(edit.Identity,defaults.Capture(),null),context);
         var fields=scope.Kind switch {
             "all"=>AdjustmentFields.All.ToHashSet(),

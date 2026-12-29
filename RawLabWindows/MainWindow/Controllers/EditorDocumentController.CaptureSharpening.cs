@@ -5,11 +5,18 @@ internal sealed partial class EditorDocumentController
     private CaptureSharpeningPreferenceStore captureSharpeningPreferenceStore = null!;
     private CaptureSharpeningDefaults captureSharpeningDefaults = new();
     private CaptureSharpeningSettings openBaselineCaptureSharpening = CaptureSharpeningSettings.Default;
+    private DenoiseSettings openBaselineWaveletDenoise = DenoiseSettings.LegacyDefault;
 
     internal CaptureSharpeningSettings OpenBaselineCaptureSharpening
     {
         get => openBaselineCaptureSharpening;
         set => openBaselineCaptureSharpening = value ?? CaptureSharpeningSettings.Default;
+    }
+
+    internal DenoiseSettings OpenBaselineWaveletDenoise
+    {
+        get => openBaselineWaveletDenoise;
+        set => openBaselineWaveletDenoise = value ?? DenoiseSettings.LegacyDefault;
     }
 
     internal CaptureSharpeningPreferenceStore CaptureSharpeningPreferenceStore
@@ -47,8 +54,17 @@ internal sealed partial class EditorDocumentController
         var defaults = PrepareNewPhotoDefaultSettings(path);
         if (!PhotoInput.IsRaster(path) && !PhotoInput.IsX3f(path) && defaults.Processing.SupportsRawFrontEndV4)
             defaults.CaptureSharpening = openBaselineCaptureSharpening;
+        if (PhotoInput.IsRaw(path) && !PhotoInput.IsX3f(path) && !defaults.IsHDREditing)
+            defaults.Denoise = openBaselineWaveletDenoise;
         return defaults;
     }
+
+    internal static DenoiseSettings ResolveOpenBaselineWaveletDenoise(
+        string path,
+        SavedEdit? restored,
+        Adjustments candidate,
+        bool? waveletAvailable = null) =>
+        DenoiseSettings.ResolveOpenBaseline(path, candidate.IsHDREditing, restored?.Settings.Denoise, waveletAvailable);
 
     internal static CaptureSharpeningSettings ResolveOpenBaselineCaptureSharpening(
         string path,

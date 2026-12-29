@@ -161,7 +161,8 @@ public partial class MainWindow
             ? new(canvasController.Transform.Tool, canvasController.Transform.Geometry, canvasController.Transform.Lens)
             : null,
         canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry && GeometryEditor.HasInvalidInput,
-        documentController.OpenBaselineCaptureSharpening);
+        documentController.OpenBaselineCaptureSharpening,
+        documentController.OpenBaselineWaveletDenoise);
 
     internal EditorResetTransaction? PrepareReset(EditorResetScope scope) =>
         documentController.PrepareReset(scope, () => CurrentOrReadViewSource(), inspectorController.LookLibrary, CurrentResetContext());

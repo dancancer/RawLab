@@ -651,7 +651,8 @@ bool EditStoreBridge::savePhotoEdit(
     bool isRaster,
     QString* errorOut,
     EditWriteStamp* outStamp,
-    const CaptureSharpeningSettings& baselineCs
+    const CaptureSharpeningSettings& baselineCs,
+    const WaveletDenoiseState& baselineWavelet
 ) {
     if (outStamp != nullptr) {
         *outStamp = EditWriteStamp{};
@@ -707,7 +708,10 @@ bool EditStoreBridge::savePhotoEdit(
         hasUnpackedUnknownSlice ||
         hasPreservedRasterLens ||
         hasOrthogonalSettings(state.preservedSettings);
-    const bool shouldDelete = neutralEvalState.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
+    const WaveletDenoiseState expectedWavelet = (!isRaster && !isX3f)
+        ? baselineWavelet.normalized()
+        : WaveletDenoiseState::legacyDefault();
+    const bool shouldDelete = neutralEvalState.isNeutral(expectedBaseline, expectedWavelet) && !hasCustomProcessing && !keepForOrthogonal;
 
     QJsonObject mergedRecord;
     if (!shouldDelete) {

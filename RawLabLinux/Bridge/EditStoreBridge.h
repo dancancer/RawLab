@@ -72,7 +72,8 @@ public:
         bool isRaster,
         QString* errorOut = nullptr,
         EditWriteStamp* outStamp = nullptr,
-        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault(),
+        const WaveletDenoiseState& baselineWavelet = WaveletDenoiseState::legacyDefault()
     );
 
     bool savePhotoEditWithProvenance(
@@ -82,7 +83,8 @@ public:
         const EditProvenanceRecord& provenance,
         QString* errorOut = nullptr,
         EditWriteStamp* outStamp = nullptr,
-        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault(),
+        const WaveletDenoiseState& baselineWavelet = WaveletDenoiseState::legacyDefault()
     );
 
     bool ensurePreAgentBaselineSnapshot(
@@ -116,7 +118,8 @@ public:
         const DarkroomState& state,
         bool isRaster,
         SaveCompleteCallback onDone = {},
-        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault(),
+        const WaveletDenoiseState& baselineWavelet = WaveletDenoiseState::legacyDefault()
     );
     bool drainPendingSaves(int timeoutMs = 5000);
 
@@ -131,6 +134,7 @@ private:
         DarkroomState state;
         bool isRaster = false;
         CaptureSharpeningSettings baselineCs = CaptureSharpeningSettings::v4LegacyDefault();
+        WaveletDenoiseState baselineWavelet = WaveletDenoiseState::legacyDefault();
         SaveCompleteCallback onDone;
     };
 

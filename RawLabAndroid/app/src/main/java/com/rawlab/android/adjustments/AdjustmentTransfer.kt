@@ -16,7 +16,8 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null,
     val analogAvailable: Boolean = true,
     val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
-    val supportsCaptureSharpening: Boolean = isRaw && !sourceIsProRAW) {
+    val supportsCaptureSharpening: Boolean = isRaw && !sourceIsProRAW,
+    val defaultWaveletDenoise: DenoiseSettings = DenoiseSettings()) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
 
@@ -152,9 +153,16 @@ object AdjustmentTransfer {
             }
             throw error
         }
-        return if (capturedCs != null) {
-            AdjustmentPayload(basePayload.source, basePayload.values, basePayload.localMasks, basePayload.spotHeal, capturedCs)
-        } else basePayload
+        val adjustedValues = if (scopeName == "modified" &&
+            settings.denoise == context.defaultWaveletDenoise &&
+            context.defaultWaveletDenoise != DenoiseSettings()
+        ) {
+            basePayload.values - AdjustmentField.WAVELET_DENOISE
+        } else basePayload.values
+        if (adjustedValues.isEmpty() && basePayload.localMasks == null && basePayload.spotHeal == null && capturedCs == null) {
+            throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        }
+        return AdjustmentPayload(basePayload.source, adjustedValues, basePayload.localMasks, basePayload.spotHeal, capturedCs)
     }
 
     fun prepare(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {

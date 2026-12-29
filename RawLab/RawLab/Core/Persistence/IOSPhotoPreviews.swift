@@ -31,9 +31,12 @@ struct IOSPhotoPreviewPlan {
 
     static func isEdited(_ record: PhotoEditRecord, isRaw: Bool, isX3f: Bool) -> Bool {
         guard let state = record.repairingLegacyNormalX3f(isX3f: isX3f).record.state else { return false }
+        let baselineWavelet = WaveletDenoiseSettings.resolveOpenBaseline(
+            isRaw: isRaw, isX3f: isX3f, isHDREditing: state.settings.isHDREditing, restored: state.settings.waveletNoiseReduction
+        )
         return EditorAdjustmentRules.isModified(.all, snapshot: state,
             context: .init(isRaw: isRaw, defaultExposureMode: isRaw ? RawSettings.default.exposureMode : .sensor,
-                          analogAvailable: analogAvailable))
+                          analogAvailable: analogAvailable, isX3f: isX3f, defaultWaveletDenoise: baselineWavelet))
     }
 
     init(source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?,

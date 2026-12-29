@@ -338,6 +338,9 @@ public sealed partial class AdjustmentPayload
     internal AdjustmentPayload WithoutAnalog() => !Values.Keys.Any(AdjustmentFields.Analog.Contains) ? this :
         new(Source, Values.Where(p => !AdjustmentFields.Analog.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value),
             PayloadVersion, ScopeVersion, LocalMasks, SpotHeal, CaptureSharpening);
+    internal AdjustmentPayload WithoutField(AdjustmentField field) => !Values.ContainsKey(field) ? this :
+        new(Source, Values.Where(p => p.Key != field).ToDictionary(p => p.Key, p => p.Value),
+            PayloadVersion, ScopeVersion, LocalMasks, SpotHeal, CaptureSharpening);
     public static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value);
     public static double? Number(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out var number) ? number : null;
     public static string? Text(JsonElement? value) => value is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;

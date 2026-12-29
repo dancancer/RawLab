@@ -90,7 +90,7 @@ void DevelopController::enqueueAsyncSaveCurrent() {
                 );
             }
         },
-        openBaselineCaptureSharpening_
+        openBaselineCaptureSharpening_, openBaselineWaveletDenoise_
     );
 }
 
@@ -154,7 +154,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     QString err;
     EditWriteStamp writeStamp{};
     const bool ok = editStore_.savePhotoEdit(
-        currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp, openBaselineCaptureSharpening_
+        currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp, openBaselineCaptureSharpening_, openBaselineWaveletDenoise_
     );
     dirtySave_ = !ok;
     if (ok && writeStamp.valid && storeWatcher_) {
@@ -649,7 +649,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
 
     latestEditedFrame_ = frame;
     if (!frame->interactive && !frame->isUncroppedFramingPreview &&
-        state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
+        state_.isNeutral(openBaselineCaptureSharpening_, openBaselineWaveletDenoise_) && frame->paramEpoch == paramEpoch_) {
         neutralFrame_ = frame;
     }
 

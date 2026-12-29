@@ -669,4 +669,75 @@ class CaptureSharpeningV2Test {
         assertEquals(customCs, x3fAllReset.captureSharpening)
         assertEquals(0f, x3fAllReset.exposure, 1e-6f)
     }
+
+    @Test
+    fun newRawDefaultColorNoiseBaselineResetTransferAndLegacyRoundtrip() {
+        val expectedNewRaw = DenoiseSettings(
+            enabled = true,
+            luma = 0f,
+            chroma = 10f,
+            coarse = 0f,
+        )
+        // Struct default remains legacy off for backward-compatible decoding.
+        assertEquals(DenoiseSettings(enabled = false, luma = 0f, chroma = 46f, coarse = 50f), DenoiseSettings())
+        assertEquals(expectedNewRaw, DenoiseSettings.newRawDefault(waveletAvailable = true))
+        assertEquals(DenoiseSettings(), DenoiseSettings.newRawDefault(waveletAvailable = false))
+
+        // Scope matrix: only ordinary SDR RAW with wavelet support receives the default.
+        assertEquals(expectedNewRaw, DenoiseSettings.initialForNewPhoto(PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = true))
+        assertEquals(DenoiseSettings(), DenoiseSettings.initialForNewPhoto(PhotoInputKind.RASTER, isX3f = false, isHDREditing = false, waveletAvailable = true))
+        assertEquals(DenoiseSettings(), DenoiseSettings.initialForNewPhoto(PhotoInputKind.RAW, isX3f = true, isHDREditing = false, waveletAvailable = true))
+        assertEquals(DenoiseSettings(), DenoiseSettings.initialForNewPhoto(PhotoInputKind.RAW, isX3f = false, isHDREditing = true, waveletAvailable = true))
+        assertEquals(DenoiseSettings(), DenoiseSettings.initialForNewPhoto(PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = false))
+
+        // New RAW default vs legacy saved record resolution.
+        val newRawDefaults = sourceDefaultSettings(false, inputKind = PhotoInputKind.RAW, isX3f = false, waveletAvailable = true)
+        assertEquals(expectedNewRaw, newRawDefaults.denoise)
+        assertEquals(DenoiseSettings(), sourceDefaultSettings(false, inputKind = PhotoInputKind.RASTER, isX3f = false, waveletAvailable = true).denoise)
+        assertEquals(DenoiseSettings(), sourceDefaultSettings(false, inputKind = PhotoInputKind.RAW, isX3f = true, waveletAvailable = true).denoise)
+        assertEquals(expectedNewRaw, sourceDefaultSettings(true, cameraRaw = true, inputKind = PhotoInputKind.RAW, isX3f = false, waveletAvailable = true).denoise)
+        assertEquals(DenoiseSettings(), sourceDefaultSettings(true, cameraRaw = false, inputKind = PhotoInputKind.RAW, isX3f = false, waveletAvailable = true).denoise)
+
+        // Old record omitting denoise decodes as legacy off and resolves legacy baseline (not edited, round-trips unchanged).
+        val legacyEncoded = StructuredSettingsCodec.encode(EditSettings(exposure = 0.5f), "photo_edit")
+        val legacyDecoded = StructuredSettingsCodec.decode(legacyEncoded, "photo_edit")
+        assertEquals(DenoiseSettings(), legacyDecoded.denoise)
+        assertEquals(
+            DenoiseSettings(),
+            DenoiseSettings.resolveOpenBaseline(PhotoInputKind.RAW, isX3f = false, isHDREditing = false, restored = legacyDecoded.denoise, waveletAvailable = true),
+        )
+        assertEquals(legacyEncoded, StructuredSettingsCodec.encode(legacyDecoded, "photo_edit"))
+
+        // Untouched new RAW is NOT marked edited; turning denoise off IS edited; reset returns to newRawDefault.
+        val newRawCtx = EditorResetContext(PhotoInputKind.RAW, newRawDefaults)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, newRawDefaults, newRawCtx))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), newRawDefaults, newRawCtx))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(11), newRawDefaults, newRawCtx))
+        assertTrue(EditorAdjustmentRules.prepareReset(EditorResetScope.All, newRawDefaults, newRawCtx) is EditorResetResult.NoChange)
+
+        val turnedOff = newRawDefaults.copy(denoise = expectedNewRaw.copy(enabled = false))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(11), turnedOff, newRawCtx))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.All, turnedOff, newRawCtx))
+        val resetTool = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(11), turnedOff, newRawCtx) as EditorResetResult.Ready).candidate
+        assertEquals(expectedNewRaw, resetTool.denoise)
+        val resetAll = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, turnedOff.copy(exposure = 0.4f), newRawCtx) as EditorResetResult.Ready).candidate
+        assertEquals(expectedNewRaw, resetAll.denoise)
+        assertEquals(0f, resetAll.exposure, 1e-6f)
+
+        // Preset without denoise field preserves target RAW's default mild color denoise.
+        val exposurePreset = AdjustmentPayload(
+            source = AdjustmentSource("preset", isRaw = true, processingVersion = 4),
+            values = mapOf(AdjustmentField.EXPOSURE to AdjustmentValue.Number(0.5)),
+        )
+        val rawTransferCtx = AdjustmentTransferContext(
+            "raw-1",
+            isRaw = true,
+            cameraTemperature = 5200f,
+            cameraTint = 2f,
+            defaultWaveletDenoise = expectedNewRaw,
+        )
+        val afterPreset = AdjustmentTransfer.prepare(exposurePreset, newRawDefaults, rawTransferCtx)
+        assertEquals(expectedNewRaw, afterPreset.denoise)
+        assertEquals(0.5f, afterPreset.exposure, 1e-6f)
+    }
 }

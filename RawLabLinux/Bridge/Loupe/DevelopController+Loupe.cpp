@@ -84,6 +84,9 @@ void DevelopController::scheduleNeutralCompareRender() {
         neutralState.params.captureSharpening = openBaselineCaptureSharpening_;
         neutralState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
+    if (!isRasterPhoto_ && !isX3fPhoto_) {
+        neutralState.params.waveletDenoise = openBaselineWaveletDenoise_;
+    }
     job.params = neutralState.params;
     if (neutralState.requiresJsonCommit()) {
         job.editStateJson = buildSessionEditStateJson(neutralState, catalog_, isRasterPhoto_, currentPath_, nullptr);
@@ -123,6 +126,9 @@ void DevelopController::scheduleSplitBeforeRender() {
     if (!isRasterPhoto_ && !isX3fPhoto_ && supportsRawFrontEndV4(baseState.params.processingVersion)) {
         baseState.params.captureSharpening = openBaselineCaptureSharpening_;
         baseState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
+    }
+    if (!isRasterPhoto_ && !isX3fPhoto_) {
+        baseState.params.waveletDenoise = openBaselineWaveletDenoise_;
     }
     job.params = baseState.params;
     if (baseState.requiresJsonCommit()) {

@@ -709,6 +709,43 @@ private slots:
         QCOMPARE(loaded.params.processingVersion, 5u);
         QCOMPARE(loaded.params.captureSharpening.radiusMode, rawlab::CaptureSharpeningRadiusMode::Manual);
     }
+
+    void testNewRawDefaultColorNoiseBaselineResetAndLegacyRoundtrip() {
+        const auto legacy = rawlab::WaveletDenoiseState::legacyDefault();
+        QVERIFY(!legacy.enabled);
+        QCOMPARE(legacy.luma, 0.0f);
+        QCOMPARE(legacy.chroma, 46.0f);
+        QCOMPARE(legacy.coarse, 50.0f);
+
+        const auto newRaw = rawlab::WaveletDenoiseState::newRawDefault(true);
+        QVERIFY(newRaw.enabled);
+        QCOMPARE(newRaw.luma, 0.0f);
+        QCOMPARE(newRaw.chroma, 10.0f);
+        QCOMPARE(newRaw.coarse, 0.0f);
+        QCOMPARE(rawlab::WaveletDenoiseState::newRawDefault(false), legacy);
+
+        // Only ordinary SDR RAW gets the default; raster, X3F, HDR, and unavailable builds stay off.
+        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, false, false, true), newRaw);
+        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(true, false, false, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, true, false, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, false, true, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::initialForNewPhoto(false, false, false, false), legacy);
+
+        // Baseline resolution preserves legacy off for saved records without denoise.
+        QCOMPARE(rawlab::WaveletDenoiseState::resolveOpenBaseline(false, false, false, nullptr, true), newRaw);
+        QCOMPARE(rawlab::WaveletDenoiseState::resolveOpenBaseline(false, false, false, &legacy, true), legacy);
+        auto turnedOffNew = newRaw;
+        turnedOffNew.enabled = false;
+        QCOMPARE(rawlab::WaveletDenoiseState::resolveOpenBaseline(false, false, false, &turnedOffNew, true), newRaw);
+
+        // Neutrality and edit store deletion honor baselineWavelet without writing untouched RAWs.
+        rawlab::DarkroomState untouched{};
+        untouched.params.waveletDenoise = newRaw;
+        QVERIFY(untouched.isNeutral(rawlab::CaptureSharpeningSettings::v4LegacyDefault(), newRaw));
+        rawlab::DarkroomState turnedOff = untouched;
+        turnedOff.params.waveletDenoise.enabled = false;
+        QVERIFY(!turnedOff.isNeutral(rawlab::CaptureSharpeningSettings::v4LegacyDefault(), newRaw));
+    }
 };
 
 QTEST_MAIN(DetailEffectsPerfTests)

@@ -61,7 +61,8 @@ bool EditStoreBridge::savePhotoEditWithProvenance(
     const EditProvenanceRecord& provenance,
     QString* errorOut,
     EditWriteStamp* outStamp,
-    const CaptureSharpeningSettings& /*baselineCs*/
+    const CaptureSharpeningSettings& /*baselineCs*/,
+    const WaveletDenoiseState& /*baselineWavelet*/
 ) {
     if (outStamp != nullptr) {
         *outStamp = EditWriteStamp{};

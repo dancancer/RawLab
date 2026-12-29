@@ -1062,6 +1062,8 @@ class NativeProcessor(
 
     companion object {
         @JvmStatic external fun nativeX3fAvailable(): Boolean
+        @JvmStatic external fun nativeWaveletDenoiseAvailable(): Boolean
+        @JvmStatic fun waveletDenoiseAvailable(): Boolean = try { nativeWaveletDenoiseAvailable() } catch (_: UnsatisfiedLinkError) { true }
         @JvmStatic external fun nativeGetCaptureSharpeningReport(handle: Long): NativeCaptureSharpeningReport?
         @JvmStatic external fun nativeRenderCaptureSharpeningMaskPreview(handle: Long, inputPath: String,
             normX0: Float, normY0: Float, normX1: Float, normY1: Float, maxOutputLongEdge: Int, reusableBitmap: Bitmap?): Bitmap?

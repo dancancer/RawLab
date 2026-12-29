@@ -778,4 +778,65 @@ public sealed class ProcessingV4ModelTests
         Assert.NotEqual(key1, hdrKey0);
         Assert.NotEqual(hdrKey0, hdrKey2);
     }
+
+    [Fact]
+    public void NewRawDefaultColorNoiseBaselineResetTransferAndLegacyRoundtrip()
+    {
+        var expectedNewRaw = new DenoiseSettings(Enabled: true, Luma: 0, Chroma: 10, Coarse: 0);
+        // Struct default remains legacy off for backward-compatible decoding.
+        Assert.Equal(new DenoiseSettings(false, 0, 46, 50), DenoiseSettings.LegacyDefault);
+        Assert.Equal(expectedNewRaw, DenoiseSettings.NewRawDefault(waveletAvailable: true));
+        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.NewRawDefault(waveletAvailable: false));
+
+        // Scope: ordinary SDR RAW only (not JPG, X3F, HDR, or unavailable wavelet builds).
+        Assert.Equal(expectedNewRaw, DenoiseSettings.InitialForNewPhoto("photo.arw", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.jpg", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.x3f", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.arw", isHdrEditing: true, waveletAvailable: true));
+        Assert.Equal(DenoiseSettings.LegacyDefault, DenoiseSettings.InitialForNewPhoto("photo.arw", isHdrEditing: false, waveletAvailable: false));
+
+        var id = new OriginalIdentity("new-raw.arw", 1, 2, 3);
+        var newRawDefaults = PhotoInput.PrepareDefaultSettings(id.Path);
+        Assert.Equal(expectedNewRaw, newRawDefaults.Denoise);
+        Assert.Equal(DenoiseSettings.LegacyDefault, PhotoInput.PrepareDefaultSettings("photo.jpg").Denoise);
+
+        // Untouched new RAW is NOT marked edited; turning denoise off IS edited; reset returns to newRawDefault.
+        var untouched = new SavedEdit(id, newRawDefaults.Capture(), null);
+        var denoiseTool = new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Denoise);
+        var detailGroup = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Detail);
+        var allScope = new EditorResetScope(EditorResetKind.All);
+        Assert.False(EditorAdjustmentRules.IsModified(allScope, untouched, baselineWaveletDenoise: expectedNewRaw));
+        Assert.False(EditorAdjustmentRules.IsModified(detailGroup, untouched, baselineWaveletDenoise: expectedNewRaw));
+        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, untouched, baselineWaveletDenoise: expectedNewRaw));
+        Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, untouched)));
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(allScope, untouched, baselineWaveletDenoise: expectedNewRaw).Status);
+
+        var turnedOffAdj = newRawDefaults.Clone();
+        turnedOffAdj.Denoise = expectedNewRaw with { Enabled = false };
+        var turnedOff = new SavedEdit(id, turnedOffAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(denoiseTool, turnedOff, baselineWaveletDenoise: expectedNewRaw));
+        Assert.True(EditorAdjustmentRules.IsModified(allScope, turnedOff, baselineWaveletDenoise: expectedNewRaw));
+        var resetDenoise = EditorAdjustmentRules.PrepareReset(denoiseTool, turnedOff, baselineWaveletDenoise: expectedNewRaw);
+        Assert.Equal(EditorResetStatus.Ready, resetDenoise.Status);
+        Assert.Equal(expectedNewRaw, resetDenoise.Candidate!.Settings.Restore().Denoise);
+        var resetAll = EditorAdjustmentRules.PrepareReset(allScope, turnedOff, baselineWaveletDenoise: expectedNewRaw);
+        Assert.Equal(EditorResetStatus.Ready, resetAll.Status);
+        Assert.Equal(expectedNewRaw, resetAll.Candidate!.Settings.Restore().Denoise);
+
+        // Legacy saved record without denoise stays off, resolves legacy baseline, and stays untouched.
+        var legacySaved = new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V4 }.Capture(), null);
+        Assert.Equal(DenoiseSettings.LegacyDefault, legacySaved.Settings.Restore().Denoise);
+        Assert.Equal(DenoiseSettings.LegacyDefault, EditorDocumentController.ResolveOpenBaselineWaveletDenoise(id.Path, legacySaved, legacySaved.Settings.Restore(), waveletAvailable: true));
+        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, legacySaved, baselineWaveletDenoise: DenoiseSettings.LegacyDefault));
+        Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, legacySaved)));
+
+        // Transfer: modified capture omits baseline denoise; preset omitting denoise preserves target's default denoise.
+        var ctx = new AdjustmentTransferContext("new-raw", IsRaw: true, DefaultWaveletDenoise: expectedNewRaw);
+        var expOnlyAdj = newRawDefaults.Clone();
+        expOnlyAdj.Set(Parameter.Exposure, 0.5);
+        var captured = AdjustmentTransfer.Capture(AdjustmentScope.Modified, new SavedEdit(id, expOnlyAdj.Capture(), null), ctx);
+        Assert.False(captured.Values.ContainsKey(AdjustmentField.WaveletDenoise));
+        var afterPreset = AdjustmentTransfer.Prepare(captured, untouched, ctx);
+        Assert.Equal(expectedNewRaw, afterPreset.Settings.Restore().Denoise);
+    }
 }

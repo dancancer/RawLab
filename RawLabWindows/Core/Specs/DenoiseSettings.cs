@@ -4,6 +4,29 @@ public sealed record DenoiseSettings(bool Enabled=false,double Luma=0,double Chr
 {
     public static DenoiseSettings Detail => new(true);
     public static DenoiseSettings Clean => new(true,10,72,100);
+    public static DenoiseSettings LegacyDefault => new();
+    public static DenoiseSettings NewRawDefault(bool? waveletAvailable = null)
+    {
+        var available = waveletAvailable ?? Native.WaveletDenoiseAvailable();
+        if (!available) return LegacyDefault;
+        return new(
+            AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultEnabled,
+            AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultLuma,
+            AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultChroma,
+            AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultCoarse);
+    }
+    public static DenoiseSettings InitialForNewPhoto(string? path, bool isHdrEditing = false, bool? waveletAvailable = null) =>
+        path != null && PhotoInput.IsRaw(path) && !PhotoInput.IsX3f(path) && !isHdrEditing
+            ? NewRawDefault(waveletAvailable)
+            : LegacyDefault;
+    public static DenoiseSettings ResolveOpenBaseline(string? path, bool isHdrEditing, DenoiseSettings? restored, bool? waveletAvailable = null)
+    {
+        if (path == null || !PhotoInput.IsRaw(path) || PhotoInput.IsX3f(path) || isHdrEditing)
+            return LegacyDefault;
+        if (restored != null && restored == LegacyDefault)
+            return LegacyDefault;
+        return NewRawDefault(waveletAvailable);
+    }
     public int Preset => (this with {Enabled=true})==Detail ? 0 : (this with {Enabled=true})==Clean ? 1 : 2;
     internal Native.WaveletConfig NativeConfig()
     {

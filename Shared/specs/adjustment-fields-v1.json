@@ -14582,6 +14582,12 @@
           }
         }
       },
+      "new_raw_default": {
+        "enabled": true,
+        "luma": 0.0,
+        "chroma": 10.0,
+        "coarse": 0.0
+      },
       "model": {
         "macos": {
           "supported": true,

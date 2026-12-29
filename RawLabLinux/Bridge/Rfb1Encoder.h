@@ -213,7 +213,10 @@ struct SdrDevelopParams {
         if (x3fInput && x3fMode == static_cast<uint32_t>(SONY2FUJI_X3F_NORMAL)) aiDenoiseEnabled = false;
     }
     float aiDenoiseBlend() const noexcept { return aiDenoiseActive() ? aiDenoiseStrength / 100.0f : 1.0f; }
-    bool hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const noexcept;
+    bool hasNeutralAdjustments(
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault(),
+        const WaveletDenoiseState& baselineWavelet = WaveletDenoiseState::legacyDefault()
+    ) const noexcept;
     bool operator==(const SdrDevelopParams& other) const noexcept;
     bool operator!=(const SdrDevelopParams& other) const noexcept { return !(*this == other); }
 };

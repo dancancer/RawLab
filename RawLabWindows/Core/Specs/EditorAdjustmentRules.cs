@@ -106,17 +106,17 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.Saturation => Parameter.Saturation, EditorAdjustmentTool.Sharpening => Parameter.Sharpening,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
-    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null, CaptureSharpeningSettings? baselineCaptureSharpening = null, DenoiseSettings? baselineWaveletDenoise = null)
     {
         Validate(scope, edit);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Identity.Path, edit.Settings, baselineCaptureSharpening) != edit.Settings;
-        return !SameScope(scope, edit, Defaults(edit, baselineCaptureSharpening), analogAvailable ?? AnalogBridge.IsAvailable, baselineCaptureSharpening);
+        return !SameScope(scope, edit, Defaults(edit, baselineCaptureSharpening, baselineWaveletDenoise), analogAvailable ?? AnalogBridge.IsAvailable, baselineCaptureSharpening);
     }
     private static bool RequiresConfirmationFor(EditorResetScope scope, int materializedCount = 0) =>
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
         scope.Kind == EditorResetKind.Tool && scope.Tool is (EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading) ||
         materializedCount > 0;
-    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null, CaptureSharpeningSettings? baselineCaptureSharpening = null, DenoiseSettings? baselineWaveletDenoise = null)
     {
         var analog = analogAvailable ?? AnalogBridge.IsAvailable;
         try { Validate(scope, edit); }
@@ -132,7 +132,7 @@ public static class EditorAdjustmentRules
         }
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
-        var defaults = Defaults(edit, baselineCaptureSharpening);
+        var defaults = Defaults(edit, baselineCaptureSharpening, baselineWaveletDenoise);
         if (SameScope(scope, edit, defaults, analog, baselineCaptureSharpening)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
@@ -238,12 +238,22 @@ public static class EditorAdjustmentRules
 
     private static readonly Parameter[] LightParameters = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows, Parameter.ToneCurve];
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
-    private static SavedEdit Defaults(SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    private static DenoiseSettings ResolveDefaultWaveletDenoise(string path, AdjustmentSnapshot settings, DenoiseSettings? baselineWaveletDenoise)
+    {
+        if (!PhotoInput.IsRaw(path) || PhotoInput.IsX3f(path) || settings.HDR is { Mode: HDRMode.Hdr })
+            return DenoiseSettings.LegacyDefault;
+        if (baselineWaveletDenoise is { } baseline)
+            return baseline;
+        return DenoiseSettings.ResolveOpenBaseline(path, isHdrEditing: false, settings.Denoise);
+    }
+    private static SavedEdit Defaults(SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null, DenoiseSettings? baselineWaveletDenoise = null)
     {
         var defaultCs = ResolveDefaultCaptureSharpening(edit.Identity.Path, edit.Settings.Processing, edit.Settings.EffectiveCaptureSharpening, baselineCaptureSharpening);
+        var defaultWavelet = ResolveDefaultWaveletDenoise(edit.Identity.Path, edit.Settings, baselineWaveletDenoise);
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
             CaptureSharpening = defaultCs,
+            Denoise = defaultWavelet,
             InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,

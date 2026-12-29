@@ -34,7 +34,8 @@ uint64_t EditStoreBridge::enqueueSaveAsync(
     const DarkroomState& state,
     bool isRaster,
     SaveCompleteCallback onDone,
-    const CaptureSharpeningSettings& baselineCs
+    const CaptureSharpeningSettings& baselineCs,
+    const WaveletDenoiseState& baselineWavelet
 ) {
     const uint64_t epoch = bumpSaveEpoch();
     const QString canon = WorkspaceFolderModel::canonicalizePath(photoPath);
@@ -61,6 +62,7 @@ uint64_t EditStoreBridge::enqueueSaveAsync(
         task.state = state;
         task.isRaster = isRaster;
         task.baselineCs = baselineCs;
+        task.baselineWavelet = baselineWavelet;
         task.onDone = std::move(onDone);
         saveQueue_.push_back(std::move(task));
     }
@@ -106,7 +108,7 @@ void EditStoreBridge::saveWorkerLoop() {
         EditWriteStamp stamp{};
         QString err;
         if (shouldWrite) {
-            ok = savePhotoEdit(task.photoPath, task.state, task.isRaster, &err, &stamp, task.baselineCs);
+            ok = savePhotoEdit(task.photoPath, task.state, task.isRaster, &err, &stamp, task.baselineCs, task.baselineWavelet);
         }
 
         if (task.onDone) {

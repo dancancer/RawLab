@@ -1113,6 +1113,7 @@ sony2fuji_status sony2fuji_session_set_chroma_denoise(sony2fuji_session* session
 // Auto falls back to the same CPU filter; Force reports an error instead of
 // substituting CPU (a build without a GPU backend rejects active C5 under Force).
 // Old FBDD/display-chroma settings are independent; clients choose whether to stack.
+int32_t sony2fuji_wavelet_denoise_available(void);
 sony2fuji_status sony2fuji_session_set_wavelet_denoise(
     sony2fuji_session* session, const sony2fuji_wavelet_denoise_config* config
 );

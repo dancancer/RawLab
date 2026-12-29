@@ -48,6 +48,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
         var rawSourceSupportsDetail: Bool = false
         var captureSharpeningReport: CaptureSharpeningReport?; var openedCaptureSharpeningDefault: CaptureSharpeningSettings = .v4LegacyDefault
+        var openedWaveletDenoiseDefault = WaveletDenoiseSettings()
         var lensInfo: LensInfo?
         var masterRecipePreviews: [String: UIImage] = [:]
     }
@@ -349,6 +350,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
     @ObservationIgnored var committedPreviewSettings: RawSettings?
     @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    @ObservationIgnored var openBaselineWaveletDenoise = WaveletDenoiseSettings()
 
     struct ComparisonReferenceKey: Equatable {
         let sourceRevision: UUID

@@ -269,8 +269,11 @@ public final class MacEditPersistence: @unchecked Sendable {
         let isX3f = url.pathExtension.lowercased() == "x3f"
         let repaired = state.repairingLegacyNormalX3f(isX3f: isX3f).state
         let raw = !PhotoInputClassification.isRasterInput(url)
+        let baselineWavelet = WaveletDenoiseSettings.resolveOpenBaseline(
+            isRaw: raw, isX3f: isX3f, isHDREditing: repaired.settings.isHDREditing, restored: repaired.settings.waveletNoiseReduction
+        )
         let ctx = EditorAdjustmentContext(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
-                                       analogAvailable: analogAvailable, isX3f: isX3f)
+                                       analogAvailable: analogAvailable, isX3f: isX3f, defaultWaveletDenoise: baselineWavelet)
         return EditorAdjustmentRules.isModified(scope: .all, snapshot: repaired, context: ctx) ? stateRevisionDigest(for: repaired) : nil
     }
 

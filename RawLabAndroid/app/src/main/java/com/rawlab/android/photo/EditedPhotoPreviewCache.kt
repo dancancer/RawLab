@@ -28,8 +28,11 @@ internal object EditedPhotoPreviewKey {
     const val EDGE = 512
     fun isEdited(settings: EditSettings?, input: PhotoInputKind, isX3f: Boolean): Boolean =
         settings?.repairLegacyNormalX3f(isX3f)?.let { repaired ->
+            val baselineWavelet = com.rawlab.android.settings.DenoiseSettings.resolveOpenBaseline(
+                input, isX3f, repaired.isHDREditing, repaired.denoise,
+            )
             EditorAdjustmentRules.isModified(EditorResetScope.All, repaired,
-                EditorResetContext(input, sourceDefaultSettings(false, inputKind = input),
+                EditorResetContext(input, sourceDefaultSettings(false, inputKind = input, isX3f = isX3f).copy(denoise = baselineWavelet),
                     analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(), isX3f = isX3f))
         } ?: false
 

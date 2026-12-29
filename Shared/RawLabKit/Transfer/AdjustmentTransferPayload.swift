@@ -339,6 +339,7 @@ public struct AdjustmentTransferContext {
     /// 是否注册了 Analog 引擎。为 false 时复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。
     public var analogAvailable = true
     public var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    public var defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()
 
     public init(identifier: String, isRaw: Bool, sourceIsHDR: Bool = false, sourceSupportsCameraHDR: Bool = false, sourceIsBayerHDR: Bool = false,
                 sourceIsX3f: Bool = false,
@@ -347,9 +348,11 @@ public struct AdjustmentTransferContext {
                 validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil, transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil,
                 storesLookOnSettings: Bool = false, supportsAIDenoise: Bool = true, supportsRawDenoise: Bool = true, rejectsNonNeutralLensOnRaster: Bool = true,
                 usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true,
-                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault) {
+                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
+                defaultWaveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings()) {
         self.analogAvailable = analogAvailable
         self.defaultCaptureSharpening = defaultCaptureSharpening
+        self.defaultWaveletDenoise = defaultWaveletDenoise
         self.identifier = identifier; self.isRaw = isRaw; self.sourceIsHDR = sourceIsHDR; self.sourceSupportsCameraHDR = sourceSupportsCameraHDR
         self.sourceIsBayerHDR = sourceIsBayerHDR; self.sourceIsX3f = sourceIsX3f; self.availableLookIDs = availableLookIDs; self.builtinLookIDs = builtinLookIDs
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint; self.defaultExposureMode = defaultExposureMode

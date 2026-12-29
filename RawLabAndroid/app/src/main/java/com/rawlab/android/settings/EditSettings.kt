@@ -344,6 +344,49 @@ data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
         DenoisePreset.CLEAN -> DenoiseSettings(true, 10f, 72f, 100f)
         DenoisePreset.CUSTOM -> this
     }
+
+    companion object {
+        fun newRawDefault(
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings {
+            if (!waveletAvailable) return DenoiseSettings()
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            return DenoiseSettings(
+                enabled = spec.newRawDefaultEnabled,
+                luma = spec.newRawDefaultLuma.toFloat(),
+                chroma = spec.newRawDefaultChroma.toFloat(),
+                coarse = spec.newRawDefaultCoarse.toFloat(),
+            )
+        }
+
+        fun initialForNewPhoto(
+            inputKind: com.rawlab.android.format.PhotoInputKind,
+            isX3f: Boolean,
+            isHDREditing: Boolean,
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings =
+            if (inputKind == com.rawlab.android.format.PhotoInputKind.RAW && !isX3f && !isHDREditing) {
+                newRawDefault(waveletAvailable)
+            } else {
+                DenoiseSettings()
+            }
+
+        fun resolveOpenBaseline(
+            inputKind: com.rawlab.android.format.PhotoInputKind,
+            isX3f: Boolean,
+            isHDREditing: Boolean,
+            restored: DenoiseSettings?,
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings {
+            if (inputKind != com.rawlab.android.format.PhotoInputKind.RAW || isX3f || isHDREditing || !waveletAvailable) {
+                return DenoiseSettings()
+            }
+            if (restored != null && restored == DenoiseSettings()) {
+                return DenoiseSettings()
+            }
+            return newRawDefault(waveletAvailable)
+        }
+    }
 }
 
 enum class PhotoEffectParameter(

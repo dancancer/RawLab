@@ -997,7 +997,8 @@ internal sealed partial class ToolPaletteBuilder
         Action? restoreUnusedMultiSurfaces = null,
         Adjustments? currentSettings = null,
         string? currentLut = null,
-        CaptureSharpeningSettings? baselineCaptureSharpening = null)
+        CaptureSharpeningSettings? baselineCaptureSharpening = null,
+        DenoiseSettings? baselineWaveletDenoise = null)
     {
         inspector.NormalizeExpansion(hdrEditing);
         var multiActive = inspector.IsMultiExpandActive && resolveMultiToolHost != null;
@@ -1016,7 +1017,8 @@ internal sealed partial class ToolPaletteBuilder
             activeTool,
             out var modifiedGroups,
             out var modifiedTools,
-            baselineCaptureSharpening: baselineCaptureSharpening);
+            baselineCaptureSharpening: baselineCaptureSharpening,
+            baselineWaveletDenoise: baselineWaveletDenoise);
         bool ModifiedGroup(EditorAdjustmentGroup group) => modifiedGroups.TryGetValue(group, out var value) && value;
         bool ModifiedTool(EditorAdjustmentTool tool) => modifiedTools.TryGetValue(tool, out var value) && value;
         var expandedGroup = inspector.ExpandedGroup;
