@@ -150,7 +150,8 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME display_v5_exposure_wb
         SOURCES tests/color/display_v5_exposure_wb_tests.cpp
-        INCLUDES src
+        INCLUDES src third_party
+        DEFINES SONY2FUJI_DISPLAY_V5_WB_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/display-v5-wb-scale-v1.json"
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows

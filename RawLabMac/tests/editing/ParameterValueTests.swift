@@ -436,6 +436,14 @@ struct ParameterValueTests {
         check(AdjustmentParameter.exposure.spec.display(0.4) == "+0.40 EV" && AdjustmentParameter.contrast.spec.display(0.85) == "-15%" &&
               AdjustmentParameter.temperature.spec.display(5105) == "5105 K" && AdjustmentParameter.strength.spec.display(1) == "100%",
               "Displayed values match the editor field: sign for signed ranges, a space before EV and K, none before %")
+        // DisplayV5 relative WB slider precision & non-integer eyedropper display rounding
+        check(ParameterPrecision.relativeTemperature.scale == 1 && ParameterPrecision.relativeTemperature.normalStep == 1 &&
+              ParameterPrecision.relativeTemperature.fineStep == 1 &&
+              ParameterPrecision.relativeTemperature.text(37.42, signed: true) == "+37" &&
+              ParameterPrecision.relativeTemperature.text(0.2, signed: true) == "0" &&
+              ParameterPrecision.relativeTemperature.text(-0.2, signed: true) == "0" &&
+              ParameterPrecision.relativeTemperature.isUnchangedDisplay("+37", original: 37.42),
+              "DisplayV5 relativeTemperature precision steps by 1 and rounds non-integer display without rewriting")
         print("PASS: parameter value precision and native field regressions")
     }
 

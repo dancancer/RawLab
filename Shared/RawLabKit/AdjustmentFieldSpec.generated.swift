@@ -223,6 +223,13 @@ public enum AdjustmentFieldSpec {
             public static let channelRange: ClosedRange<Double> = -100.0...100.0
             public static let channelDefault = 0.0
         }
+        public enum DisplayV5RelativeWb {
+            public static let zeroKelvin: Double = 6500.0
+            public static let miredPerUnit: Double = 1.3
+            public static let sliderMin: Double = -100.0
+            public static let sliderMax: Double = 100.0
+            public static let sliderRange: ClosedRange<Double> = -100.0...100.0
+        }
     }
 
     public enum Fields {

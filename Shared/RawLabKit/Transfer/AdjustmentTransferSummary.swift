@@ -147,8 +147,16 @@ public struct AdjustmentTransferSummary {
         case .hdrTint:
             return number(value.number ?? 0, signed: true) + "（" + text("相对白平衡") + "）"
         case .whiteBalanceMode: return whiteBalanceModeText(value.string)
-        case .temperature: return whiteBalanceValue(value, unit: " K")
-        case .tint: return whiteBalanceValue(value, unit: "", signed: true)
+        case .temperature:
+            if usesDisplayV5RelativeWbSummary {
+                return displayV5RelativeTemperatureValue(value)
+            }
+            return whiteBalanceValue(value, unit: " K")
+        case .tint:
+            if usesDisplayV5RelativeWbSummary {
+                return displayV5RelativeTintValue(value)
+            }
+            return whiteBalanceValue(value, unit: "", signed: true)
         case .curve: return curveText(value)
         case .curveApplyToLuminosity, .bwEnabled, .sharpeningLuminanceV2: return text((value.boolean ?? false) ? "开启" : "停用")
         case .curveParametric: return parametricCurveText(value)
@@ -244,6 +252,32 @@ public struct AdjustmentTransferSummary {
         case "none": return text("不适用")
         default: return mode ?? ""
         }
+    }
+
+    private var usesDisplayV5RelativeWbSummary: Bool {
+        payload[.whiteBalanceMode]?.string == "relative"
+            && DisplayV5RelativeWhiteBalance.usesRelativeSlider(
+                isRaw: payload.source.isRaw,
+                isHDREditing: payload.source.isHDR,
+                processingVersion: payload.source.processingVersion
+            )
+    }
+
+    private func displayV5RelativeTemperatureValue(_ value: AdjustmentTransferValue) -> String {
+        if value == .null {
+            return text("不适用")
+        }
+        guard let kelvin = value.number else { return "" }
+        let slider = DisplayV5RelativeWhiteBalance.sliderFromKelvin(kelvin)
+        return number(slider.rounded(), signed: true)
+    }
+
+    private func displayV5RelativeTintValue(_ value: AdjustmentTransferValue) -> String {
+        if value == .null {
+            return text("不适用")
+        }
+        guard let tint = value.number else { return "" }
+        return number(DisplayV5RelativeWhiteBalance.clampedTint(tint), signed: true)
     }
 
     private func whiteBalanceValue(_ value: AdjustmentTransferValue,

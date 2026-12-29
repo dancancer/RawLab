@@ -507,11 +507,13 @@ public struct AdjustmentSpec {
     public func text(_ value: Double) -> String {
         let displayed = displayValue(value)
         let places = decimals == 1 && abs(displayed - displayed.rounded()) < 0.0000001 ? 0 : decimals
-        return String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), places, displayed == 0 ? 0 : displayed)
+        let normalized = places == 0 ? (displayed.rounded() == 0 ? 0 : displayed.rounded()) : (displayed == 0 ? 0 : displayed)
+        return String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), places, normalized)
     }
     public func display(_ value: Double) -> String {
         let displayed = displayValue(value)
-        let number = (displayRange.lowerBound < 0 && displayed > 0 ? "+" : "") + text(value)
+        let effective = decimals == 0 ? displayed.rounded() : displayed
+        let number = (displayRange.lowerBound < 0 && effective > 0 ? "+" : "") + text(value)
         return unit.isEmpty || unit == "%" ? number + unit : number + " " + unit
     }
     public func parse(_ text: String) -> Double? {
@@ -572,7 +574,7 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
                               decimals: decimals ?? (model.quantization == .discrete ? 0 : 1), reciprocalScale: reciprocalScale,
                               displayValue: displayValue, modelValue: modelValue)
     }
-    public func spec(for settings: Adjustments) -> AdjustmentSpec {
+    public func spec(for settings: Adjustments, isRaw: Bool = true) -> AdjustmentSpec {
         var value = spec
         if settings.isHDREditing {
             if self == .denoiseMode {
@@ -591,6 +593,10 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
                                       unit: value.unit, displayRange: r, displayDefault: d, displayScale: 1.0, decimals: 1)
             }
             return value
+        }
+        if DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: settings, isRaw: isRaw) {
+            if self == .temperature { return DisplayV5RelativeWhiteBalance.makeTemperatureSpec(title: value.title) }
+            if self == .tint { return DisplayV5RelativeWhiteBalance.makeTintSpec(title: value.title) }
         }
         if self == .temperature {
             value.defaultValue = settings.asShotWhiteBalance?.temperature ?? AdjustmentFieldSpec.Fields.colorWhiteBalanceTemperatureKelvin.macosModel.defaultValue.numberValue!

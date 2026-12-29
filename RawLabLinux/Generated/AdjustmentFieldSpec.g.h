@@ -106,6 +106,9 @@ namespace BwMixer {
     inline constexpr auto kAllowedChannels = std::array<std::string_view, 8>{{"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}};
     inline constexpr double kChannelMin = -100.0, kChannelMax = 100.0, kChannelDefault = 0.0;
 }
+namespace DisplayV5RelativeWb {
+    inline constexpr double kZeroKelvin = 6500.0, kMiredPerUnit = 1.3, kSliderMin = -100.0, kSliderMax = 100.0;
+}
 } // namespace SubFields
 
 namespace detail {

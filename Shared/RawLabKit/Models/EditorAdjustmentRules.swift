@@ -557,8 +557,8 @@ public enum EditorAdjustmentRules {
             let spec = AdjustmentParameter.strength.spec(for: settings)
             return spec.display(AdjustmentParameter.strength.value(from: settings))
         case .whiteBalance:
-            let tSpec = AdjustmentParameter.temperature.spec(for: settings)
-            let nSpec = AdjustmentParameter.tint.spec(for: settings)
+            let tSpec = AdjustmentParameter.temperature.spec(for: settings, isRaw: context.isRaw)
+            let nSpec = AdjustmentParameter.tint.spec(for: settings, isRaw: context.isRaw)
             let temp = tSpec.display(AdjustmentParameter.temperature.value(from: settings))
             let tintVal = AdjustmentParameter.tint.value(from: settings)
             return abs(tintVal) >= 0.5 ? "\(temp) · \(nSpec.display(tintVal))" : temp

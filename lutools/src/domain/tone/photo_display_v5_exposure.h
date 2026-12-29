@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/color/photo_gamut.h"
+#include "domain/recipe/adjustment_field_spec.generated.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/processing_version.h"
 
@@ -67,10 +68,10 @@ struct DisplayV5ExposureWbParams {
 };
 
 // Shared with Shared/specs/adjustment-fields-v1.json (color.white_balance.temperature_kelvin.display_v5_relative_scale).
-inline constexpr double kDisplayV5RelativeWbZeroKelvin = 6500.0;
-inline constexpr double kDisplayV5RelativeWbMiredPerUnit = 1.3;
-inline constexpr double kDisplayV5RelativeWbSliderMin = -100.0;
-inline constexpr double kDisplayV5RelativeWbSliderMax = 100.0;
+inline constexpr double kDisplayV5RelativeWbZeroKelvin = adjustment_field_spec::DisplayV5RelativeWb::kZeroKelvin;
+inline constexpr double kDisplayV5RelativeWbMiredPerUnit = adjustment_field_spec::DisplayV5RelativeWb::kMiredPerUnit;
+inline constexpr double kDisplayV5RelativeWbSliderMin = adjustment_field_spec::DisplayV5RelativeWb::kSliderMin;
+inline constexpr double kDisplayV5RelativeWbSliderMax = adjustment_field_spec::DisplayV5RelativeWb::kSliderMax;
 
 inline float displayV5TempSliderFromKelvin(double kelvin) noexcept {
     if (!std::isfinite(kelvin) || kelvin <= 0.0) return 0.0f;

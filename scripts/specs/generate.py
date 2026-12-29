@@ -10,6 +10,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
+import display_v5_scale as _dv5
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_REL = "Shared/specs/adjustment-fields-v1.json"
@@ -100,39 +102,27 @@ def _csharp_opt_double(value: float | int | None) -> str:
 
 
 def _swift_str_list(items: list[str] | None) -> str:
-    if not items:
-        return "[]"
-    return "[" + ", ".join(_quote(x) for x in items) + "]"
+    return "[]" if not items else "[" + ", ".join(_quote(x) for x in items) + "]"
 
 
 def _kotlin_str_list(items: list[str] | None) -> str:
-    if not items:
-        return "emptyList()"
-    return "listOf(" + ", ".join(_quote(x) for x in items) + ")"
+    return "emptyList()" if not items else "listOf(" + ", ".join(_quote(x) for x in items) + ")"
 
 
 def _csharp_str_array(items: list[str] | None) -> str:
-    if not items:
-        return "[]"
-    return "[" + ", ".join(_quote(x) for x in items) + "]"
+    return "[]" if not items else "[" + ", ".join(_quote(x) for x in items) + "]"
 
 
 def _swift_int_list(items: list[int] | None) -> str:
-    if not items:
-        return "[]"
-    return "[" + ", ".join(str(int(x)) for x in items) + "]"
+    return "[]" if not items else "[" + ", ".join(str(int(x)) for x in items) + "]"
 
 
 def _kotlin_int_list(items: list[int] | None) -> str:
-    if not items:
-        return "emptyList()"
-    return "listOf(" + ", ".join(str(int(x)) for x in items) + ")"
+    return "emptyList()" if not items else "listOf(" + ", ".join(str(int(x)) for x in items) + ")"
 
 
 def _csharp_int_array(items: list[int] | None) -> str:
-    if not items:
-        return "[]"
-    return "[" + ", ".join(str(int(x)) for x in items) + "]"
+    return "[]" if not items else "[" + ", ".join(str(int(x)) for x in items) + "]"
 
 
 def _split_allowed(allowed: list[Any] | None) -> tuple[list[str], list[int]]:
@@ -447,6 +437,7 @@ def _render_swift(doc: dict[str, Any]) -> str:
         f"            public static let channelRange: ClosedRange<Double> = {_fmt_double(bw_mixer['channels']['min'])}...{_fmt_double(bw_mixer['channels']['max'])}",
         f"            public static let channelDefault = {_fmt_double(bw_mixer['channels']['default'])}",
         "        }",
+        *_dv5.swift_lines(doc, _fmt_double),
         "    }",
         "",
         "    public enum Fields {",
@@ -718,6 +709,7 @@ def _render_kotlin(doc: dict[str, Any]) -> str:
         f"            const val componentMax = {_fmt_double(selective_color['components']['max'])}",
         f"            const val componentDefault = {_fmt_double(selective_color['components']['default'])}",
         "        }",
+        *_dv5.kotlin_lines(doc, _fmt_double),
         "        object BwMixer {",
         f"            val allowedChannels = {_kotlin_str_list(bw_mixer['channels']['allowed_keys'])}",
         f"            const val channelMin = {_fmt_double(bw_mixer['channels']['min'])}",
@@ -1076,6 +1068,7 @@ def _render_csharp(doc: dict[str, Any]) -> str:
         f"            public const double ChannelMax = {_fmt_double(bw_mixer['channels']['max'])};",
         f"            public const double ChannelDefault = {_fmt_double(bw_mixer['channels']['default'])};",
         "        }",
+        *_dv5.csharp_lines(doc, _fmt_double),
         "    }",
         "",
         "    public static class Fields",
@@ -1252,6 +1245,7 @@ def _render_mcp_agent_spec_v25(doc: dict[str, Any]) -> str:
                 "windows": entry["ui"]["windows"],
             },
         }
+        _dv5.attach_mcp_metadata(entry, parameters[fid])
     payload = {
         "spec_version": doc["spec_version"],
         "recipe_schema_version": 25,
@@ -1369,6 +1363,7 @@ def _render_cpp_core(doc: dict[str, Any]) -> str:
         "inline constexpr int kV25RecipeSchemaVersion = 25;",
         f"inline constexpr std::size_t kTotalParameterCount = {len(doc['fields'])};",
         "",
+        *_dv5.cpp_core_lines(doc, _fmt_double),
         "} // namespace adjustment_field_spec",
         "} // namespace sony2fuji",
         "",
@@ -1471,6 +1466,7 @@ def _render_linux_cpp(doc: dict[str, Any]) -> str:
         f"namespace PointColor {{\n    inline constexpr int kMaxSwatches = {int(pc['max_swatches'])};\n    inline constexpr double kSrcHueMin = {_fmt_double(pc['src_hue']['min'])}, kSrcHueMax = {_fmt_double(pc['src_hue']['max'])};\n    inline constexpr bool kSrcHueExclusiveMax = {_cpp_bool(pc['src_hue'].get('exclusive_max'))};\n    inline constexpr double kSrcSaturationMin = {_fmt_double(pc['src_saturation']['min'])}, kSrcSaturationMax = {_fmt_double(pc['src_saturation']['max'])}, kSrcLuminanceMin = {_fmt_double(pc['src_luminance']['min'])}, kSrcLuminanceMax = {_fmt_double(pc['src_luminance']['max'])};\n    inline constexpr double kShiftMin = {_fmt_double(pc['hue_shift']['min'])}, kShiftMax = {_fmt_double(pc['hue_shift']['max'])}, kShiftDefault = {_fmt_double(pc['hue_shift']['default'])};\n    inline constexpr double kRangeControlMin = {_fmt_double(pc['range']['min'])}, kRangeControlMax = {_fmt_double(pc['range']['max'])}, kRangeControlDefault = {_fmt_double(pc['range']['default'])};\n    inline constexpr bool kEnabledDefault = {_cpp_bool(pc['enabled']['default'])};\n}}",
         f"namespace SelectiveColor {{\n    inline constexpr auto kAllowedMethods = {sarr(sc['method']['allowed_values'])};\n    inline constexpr std::string_view kDefaultMethod = {_quote(sc['method']['default'])};\n    inline constexpr auto kAllowedBands = {sarr(sc['bands']['allowed_keys'])};\n    inline constexpr auto kAllowedComponents = {sarr(sc['components']['allowed_keys'])};\n    inline constexpr double kComponentMin = {_fmt_double(sc['components']['min'])}, kComponentMax = {_fmt_double(sc['components']['max'])}, kComponentDefault = {_fmt_double(sc['components']['default'])};\n}}",
         f"namespace BwMixer {{\n    inline constexpr auto kAllowedChannels = {sarr(bw['channels']['allowed_keys'])};\n    inline constexpr double kChannelMin = {_fmt_double(bw['channels']['min'])}, kChannelMax = {_fmt_double(bw['channels']['max'])}, kChannelDefault = {_fmt_double(bw['channels']['default'])};\n}}",
+        _dv5.linux_cpp_line(doc, _fmt_double),
         "} // namespace SubFields\n",
         "namespace detail {", *detail_lines, "} // namespace detail\n",
         f"inline constexpr std::array<FieldDefinition, {len(rows)}> kAllFields = {{{{", *rows, "}};\n",

@@ -816,15 +816,17 @@ struct AdjustmentDock: View {
     }
 
     private func parameterRow(_ parameter: AdjustmentParameter, title: String? = nil, showsTicks: Bool = false) -> some View {
-        AdjustmentRow(parameter: parameter, value: Binding(
+        let isRaster = model.file.map(RenderEngine.isRasterInput) == true
+        let activeSpec = parameter.spec(for: model.settings, isRaw: !isRaster)
+        return AdjustmentRow(parameter: parameter, value: Binding(
             get: { parameter.value(from: model.settings) },
             set: { newValue in
                 if let tool = Self.tool(for: parameter) {
                     model.promoteActiveAdjustmentTool(tool)
                 }
-                if parameter.isWhiteBalance, model.file.map(RenderEngine.isRasterInput) == true, !model.settings.isHDREditing {
+                if parameter.isWhiteBalance, isRaster, !model.settings.isHDREditing {
                     guard newValue.isFinite else { return }
-                    let range = parameter.spec(for: model.settings).range
+                    let range = parameter.spec(for: model.settings, isRaw: false).range
                     let clamped = min(max(newValue, range.lowerBound), range.upperBound)
                     if parameter == .temperature { model.settings.temperature = clamped }
                     else if parameter == .tint { model.settings.tint = clamped }
@@ -835,10 +837,10 @@ struct AdjustmentDock: View {
                     model.settings.set(parameter, to: newValue)
                 }
             }
-        ), showsTicks: showsTicks, specOverride: parameter.spec(for: model.settings), onEditingChanged: model.setInteracting,
+        ), showsTicks: showsTicks, specOverride: activeSpec, onEditingChanged: model.setInteracting,
         onAuto: parameter == .exposure ? model.autoExposure : nil,
         autoBusy: model.autoExposing, compact: true, titleOverride: title)
-        .id("\(parameter.rawValue).\(resetVersion)")
+        .id("\(parameter.rawValue).\(resetVersion).\(model.settings.processing.version)")
         .disabled(model.result == nil)
     }
 

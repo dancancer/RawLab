@@ -1015,7 +1015,8 @@ extension ContentView {
         case .recipe: return settings.masterRecipe?.title ?? L10n.text("无配方")
         case .adjustment(.toneCurve) where !settings.editingCurveSettings.isDefault:
             return L10n.format("多点曲线（%d 个控制点）", settings.editingCurveSettings.labeledPoints.count)
-        case .adjustment(let adjustment): return adjustment.valueLabel(for: adjustment.value(from: settings))
+        case .adjustment(let adjustment):
+            return DisplayV5RelativeWhiteBalance.accessibilityLabel(for: adjustment, in: settings, isRaw: viewModel.sourceKind == .raw)
         case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation:
             guard let keyPath = tool.hdrRenditionKeyPath else { return "" }
             let value = settings.hdr?.renditionSettings[keyPath: keyPath] ?? 0

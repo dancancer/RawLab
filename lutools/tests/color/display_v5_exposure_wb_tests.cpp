@@ -7,11 +7,13 @@
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/tone/photo_display_v5_exposure.h"
 #include "pipeline/sdr/pipeline.h"
+#include "nlohmann/json.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -334,6 +336,10 @@ int maxBufDiff(const sony2fuji::OwnedPixelBuffer& a, const sony2fuji::OwnedPixel
 }
 
 void testSliderKelvinRoundTrip() {
+    static_assert(sony2fuji::kDisplayV5RelativeWbZeroKelvin == sony2fuji::adjustment_field_spec::DisplayV5RelativeWb::kZeroKelvin);
+    static_assert(sony2fuji::kDisplayV5RelativeWbMiredPerUnit == sony2fuji::adjustment_field_spec::DisplayV5RelativeWb::kMiredPerUnit);
+    static_assert(sony2fuji::kDisplayV5RelativeWbSliderMin == sony2fuji::adjustment_field_spec::DisplayV5RelativeWb::kSliderMin);
+    static_assert(sony2fuji::kDisplayV5RelativeWbSliderMax == sony2fuji::adjustment_field_spec::DisplayV5RelativeWb::kSliderMax);
     check(sony2fuji::displayV5KelvinFromTempSlider(0.0) == 6500.0f, "u=0 maps to exact 6500K");
     check(sony2fuji::displayV5TempSliderFromKelvin(6500.0) == 0.0f, "6500K maps to exact u=0");
     for (int u = -100; u <= 100; ++u) {
@@ -347,6 +353,37 @@ void testSliderKelvinRoundTrip() {
     check(sony2fuji::displayV5TempSliderFromKelvin(100000.0) == 100.0f, "very high K clamps to +100");
     check(sony2fuji::displayV5TintSlider(-250.0) == -100.0f && sony2fuji::displayV5TintSlider(250.0) == 100.0f,
           "tint clamps to [-100, 100]");
+#ifdef SONY2FUJI_DISPLAY_V5_WB_FIXTURE
+    {
+        std::ifstream ifs(SONY2FUJI_DISPLAY_V5_WB_FIXTURE);
+        check(ifs.good(), "open Shared/fixtures/display-v5-wb-scale-v1.json");
+        if (ifs.good()) {
+            const auto doc = nlohmann::json::parse(ifs);
+            const auto& sc = doc.at("scale");
+            check(sc.at("zero_kelvin").get<double>() == sony2fuji::kDisplayV5RelativeWbZeroKelvin &&
+                  sc.at("mired_per_unit").get<double>() == sony2fuji::kDisplayV5RelativeWbMiredPerUnit &&
+                  sc.at("min_slider").get<double>() == sony2fuji::kDisplayV5RelativeWbSliderMin &&
+                  sc.at("max_slider").get<double>() == sony2fuji::kDisplayV5RelativeWbSliderMax,
+                  "fixture scale matches generated core constants");
+            for (const auto& c : doc.at("roundtrip_cases")) {
+                const double u = c.at("slider").get<double>();
+                const double expK = c.at("kelvin").get<double>();
+                const bool exact = c.at("exact").get<bool>();
+                const float k = sony2fuji::displayV5KelvinFromTempSlider(u);
+                const float uBack = sony2fuji::displayV5TempSliderFromKelvin(static_cast<double>(k));
+                if (exact) check(double(k) == expK && uBack == 0.0f, "fixture exact zero case");
+                else check(std::abs(double(k) - expK) < 0.01 && std::abs(double(uBack) - u) < 1e-3,
+                           "fixture roundtrip u=" + std::to_string(u));
+            }
+            for (const auto& c : doc.at("out_of_range_cases")) {
+                const double k = c.at("kelvin").get<double>();
+                const double expU = c.at("expected_slider").get<double>();
+                check(double(sony2fuji::displayV5TempSliderFromKelvin(k)) == expU,
+                      "fixture out-of-range K=" + std::to_string(k));
+            }
+        }
+    }
+#endif
 }
 
 void testReferenceAccuracyAndCombos() {

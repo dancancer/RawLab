@@ -164,6 +164,7 @@ object AdjustmentFieldSpec {
             const val componentMax = 100.0
             const val componentDefault = 0.0
         }
+        object DisplayV5RelativeWb { const val zeroKelvin = 6500.0; const val miredPerUnit = 1.3; const val sliderMin = -100.0; const val sliderMax = 100.0 }
         object BwMixer {
             val allowedChannels = listOf("red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta")
             const val channelMin = -100.0

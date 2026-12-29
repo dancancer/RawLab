@@ -226,6 +226,13 @@ public static class AdjustmentFieldSpec
             public const double ChannelMax = 100.0;
             public const double ChannelDefault = 0.0;
         }
+        public static class DisplayV5RelativeWb
+        {
+            public const double ZeroKelvin = 6500.0;
+            public const double MiredPerUnit = 1.3;
+            public const double SliderMin = -100.0;
+            public const double SliderMax = 100.0;
+        }
     }
 
     public static class Fields

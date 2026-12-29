@@ -162,5 +162,12 @@ inline constexpr std::size_t kTransferFieldCount = sizeof(kTransferFields) / siz
 inline constexpr int kV25RecipeSchemaVersion = 25;
 inline constexpr std::size_t kTotalParameterCount = 120;
 
+namespace DisplayV5RelativeWb {
+inline constexpr double kZeroKelvin = 6500.0;
+inline constexpr double kMiredPerUnit = 1.3;
+inline constexpr double kSliderMin = -100.0;
+inline constexpr double kSliderMax = 100.0;
+} // namespace DisplayV5RelativeWb
+
 } // namespace adjustment_field_spec
 } // namespace sony2fuji
