@@ -523,6 +523,96 @@ void sessionVersionsAndTiles(const TempDir& dir) {
     requirePass(worst <= 1, "a preview region equals the same region of the whole picture");
 }
 
+// 版本 5 的高光、阴影按整张画面的明暗统计，亮度蒙版也看画面。文件自带的校正改变了画面，
+// 放大后的局部、没渲染过就先画的蒙版区域、来回切换版本，都要和完整渲染用同一份校正后的画面。
+void toneAndMasksSeeCorrection(const TempDir& dir) {
+    const auto path = dir.file("tone.dng");
+    const auto frame = croppedFrame(1);
+    writeBayer(path, frame, smooth(), {tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
+    // 曝光用 scene：未渲染过照片时，蒙版区域自己解码只按场景曝光，另外两种模式下它与照片本来就有曝光差，和文件自带的校正无关。
+    const auto edits = [](int version) {
+        return R"({"schema_version": 24, "processing": {"family": "rawlab", "version": )" + std::to_string(version) +
+            R"(, "quality": "standard"}, "edits": {"exposure": {"mode": "scene", "ev": -1}, "tone": {"highlights": -0.5, "shadows": 0.6},)"
+            R"("local_masks": {"layers": [{"id": "a", "enabled": true, "amount": 100, "components": [{"id": "l", "kind": "luminance_range",)"
+            R"("luminance_range": {"low": 0.45, "high": 0.95, "low_feather": 0.1, "high_feather": 0.05}}], "adjustments": {"exposure_ev": 0.4}}]}}})";
+    };
+    struct Picture {
+        std::vector<uint8_t> bytes;
+        uint32_t width = 0, height = 0, stride = 0;
+        bool operator==(const Picture& other) const { return !bytes.empty() && bytes == other.bytes && width == other.width; }
+    };
+    const auto take = [](sony2fuji_buffer& buffer) {
+        const auto* data = static_cast<const uint8_t*>(buffer.data);
+        Picture picture{{data, data + buffer.size_bytes}, buffer.width, buffer.height, buffer.stride_bytes};
+        sony2fuji_release_buffer(&buffer);
+        return picture;
+    };
+    sony2fuji_render_options_v1 options{};
+    options.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION; options.struct_size = sizeof(options);
+    options.input_type = SONY2FUJI_INPUT_RAW; options.input_path = path.c_str();
+    options.output_target = SONY2FUJI_TARGET_BUFFER; options.output_format = SONY2FUJI_OUTPUT_RGB8;
+    options.size_mode = SONY2FUJI_SIZE_NATIVE; options.intent = SONY2FUJI_INTENT_PREVIEW;
+    sony2fuji_viewport_roi roi{};
+    roi.struct_size = sizeof(roi); roi.enabled = 1;
+    roi.norm_x0 = .5; roi.norm_y0 = .5; roi.norm_x1 = roi.norm_y1 = 1;
+    sony2fuji_viewport_roi_result where{};
+    const auto render = [&](Session& session, int version, bool region) {
+        auto request = options;
+        request.viewport_roi = region ? &roi : nullptr;
+        where = {};
+        where.struct_size = sizeof(where);
+        sony2fuji_buffer buffer{};
+        require(sony2fuji_session_render(session.value, &request, edits(version).c_str(), &buffer, &where) == SONY2FUJI_STATUS_OK &&
+                buffer.data, "render with tone edits and a mask");
+        return take(buffer);
+    };
+    const auto overlay = [&](Session& session, int version) {
+        require(sony2fuji_apply_params(session.value, edits(version).c_str()) == SONY2FUJI_STATUS_OK, "commit the edits");
+        sony2fuji_mask_overlay_options_v1 mask{};
+        mask.version = SONY2FUJI_MASK_OVERLAY_OPTIONS_VERSION; mask.struct_size = sizeof(mask);
+        mask.opacity = 1; mask.apply_geometry = 1;
+        sony2fuji_buffer buffer{};
+        require(sony2fuji_session_render_mask_overlay(session.value, &options, &mask, nullptr, &buffer) == SONY2FUJI_STATUS_OK &&
+                buffer.data, "draw the mask area");
+        return take(buffer);
+    };
+    std::array<Picture, 2> whole, part, cold;
+    for (const int version : {4, 5}) {
+        const auto index = size_t(version - 4);
+        Session first, second, third;
+        whole[index] = render(first, version, false);
+        cold[index] = overlay(second, version);
+        const auto warm = overlay(first, version);
+        require(warm.bytes.size() == cold[index].bytes.size(), "both mask areas have the same size");
+        int apart = 0;
+        for (size_t i = 0; i < warm.bytes.size(); ++i)
+            apart = std::max(apart, std::abs(int(warm.bytes[i]) - int(cold[index].bytes[i])));
+        std::cout << "mask area, version " << version << ": before against after rendering the photo, worst difference " << apart << " of 255\n";
+        requirePass(apart <= 1, "version " + std::to_string(version) + ": the mask area is the same before and after the photo was rendered");
+        part[index] = render(third, version, true);
+        require(where.active == 1 && part[index].width < whole[index].width, "a region was rendered");
+        int worst = 0;
+        for (uint32_t y = 0; y < part[index].height; ++y)
+            for (uint32_t x = 0; x < part[index].width * 3; ++x) {
+                const size_t row = size_t(y) + size_t(where.native_y0), column = size_t(x) + size_t(where.native_x0) * 3;
+                worst = std::max(worst, std::abs(int(part[index].bytes[size_t(y) * part[index].stride + x]) -
+                                                 int(whole[index].bytes[row * whole[index].stride + column])));
+            }
+        std::cout << "tone edits, version " << version << ": region against whole picture, worst difference " << worst << " of 255\n";
+        requirePass(worst <= 1, "version " + std::to_string(version) + ": a region with tone edits equals the whole picture");
+    }
+    requirePass(!(whole[0] == whole[1]) && !(cold[0] == cold[1]), "the correction reaches the tone edits and the mask area");
+    Session session;
+    bool separate = true;
+    for (const int version : {4, 5, 4, 5}) {
+        const auto index = size_t(version - 4);
+        separate = render(session, version, false) == whole[index] && separate;
+        separate = render(session, version, true) == part[index] && separate;
+        separate = overlay(session, version) == cold[index] && separate;
+    }
+    requirePass(separate, "switching the version in one session never reuses the other version's tone field or mask");
+}
+
 void exportedDngHasNoLists(const TempDir& dir) {
     const auto frame = croppedFrame(1);
     const auto path = dir.file("source.dng"), output = dir.file("export.dng");
@@ -655,6 +745,7 @@ int main(int argc, char** argv) {
         sdkCorrectsOnce(dir);
 #endif
         sessionVersionsAndTiles(dir);
+        toneAndMasksSeeCorrection(dir);
         exportedDngHasNoLists(dir);
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
