@@ -2669,6 +2669,87 @@ int main() {
                     const int dn = ok ? maxBufDn(bc, bg) : 999;
                     checkPass(ok && dn <= 1, "07 v" + std::to_string(int(pv)) + " whole+mask clarity CPU vs Metal maxDN=" + std::to_string(dn));
                 }
+                // 08: BasicV5 continuous area-average downscale (CPU vs Metal, Resident & Banded, checkerboard, geometry, denoise, v4 unchanged).
+                {
+                    // 1px checkerboard 512x512 -> 96x96 (5.33x) in Preview & Final: BasicV5 -> mean gray, v4 -> aliased bilinear; CPU == Metal.
+                    std::vector<uint8_t> cbPx(512u * 512u * 3u);
+                    for (int y = 0; y < 512; ++y)
+                        for (int x = 0; x < 512; ++x) {
+                            const uint8_t v = ((x + y) & 1) ? 255u : 0u;
+                            const size_t i = (size_t(y) * 512u + size_t(x)) * 3u;
+                            cbPx[i] = v; cbPx[i + 1] = v; cbPx[i + 2] = v;
+                        }
+                    auto makeOpt = [&](int sw, int sh, const uint8_t* ptr, int dw, int dh, sony2fuji::RenderIntent intent) {
+                        sony2fuji::Pipeline::RenderExecutionOptions o = roOrd07;
+                        o.inputPixels = ptr; o.inputWidth = uint32_t(sw); o.inputHeight = uint32_t(sh);
+                        o.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+                        o.intent = intent; o.sizeMode = sony2fuji::RenderSizeMode::Exact;
+                        o.targetWidth = uint32_t(dw); o.targetHeight = uint32_t(dh);
+                        return o;
+                    };
+                    for (auto intent : {sony2fuji::RenderIntent::Preview, sony2fuji::RenderIntent::Final}) {
+                        auto roCb = makeOpt(512, 512, cbPx.data(), 96, 96, intent);
+                        sony2fuji::CanonicalEditState stV5{}; stV5.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        sony2fuji::OwnedPixelBuffer bc, bg, bgBand;
+                        const bool okRes = renderCpuGpu(stV5, roCb, bc, bg);
+                        const int dRes = okRes ? maxBufDn(bc, bg) : 999;
+                        // Check mean gray (186..189 in linear-preview sRGB encode of 0.5, or 126..129 in display-final sRGB) -> uniform across pixels!
+                        int cMin = 255, cMax = 0, gMin = 255, gMax = 0;
+                        if (okRes) {
+                            const auto* pc = static_cast<const uint8_t*>(bc.data);
+                            const auto* pg = static_cast<const uint8_t*>(bg.data);
+                            for (size_t i = 0; i < bc.sizeBytes; i += 4) {
+                                cMin = std::min(cMin, int(pc[i])); cMax = std::max(cMax, int(pc[i]));
+                                gMin = std::min(gMin, int(pg[i])); gMax = std::max(gMax, int(pg[i]));
+                            }
+                        }
+                        // Banded Metal parity (tight VRAM budget forcing banded execution on 5.33x shrink).
+                        setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "131072", 1);
+                        sony2fuji::Pipeline pBand; pBand.setGpuConfig(sony2fuji::GpuMode::Force);
+                        const bool okBand = pBand.applyEditState(stV5) == sony2fuji::RenderStatus::Ok &&
+                                            pBand.renderWithOptions(roCb, nullptr, &bgBand) == sony2fuji::RenderStatus::Ok;
+                        unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+                        const int dBand = okBand ? maxBufDn(bc, bgBand) : 999;
+                        checkPass(okRes && okBand && dRes <= 1 && dBand <= 1 && (cMax - cMin) <= 6 && (gMax - gMin) <= 6,
+                            std::string("08 Metal checkerboard ") + (intent == sony2fuji::RenderIntent::Preview ? "Preview" : "Final") +
+                            " dRes=" + std::to_string(dRes) + " dBand=" + std::to_string(dBand) +
+                            " cSpan=" + std::to_string(cMax - cMin) + " gSpan=" + std::to_string(gMax - gMin));
+                        // FrontEndV4 unchanged bilinear: strong aliasing (span > 150) and CPU == Metal.
+                        sony2fuji::CanonicalEditState stV4{}; stV4.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+                        sony2fuji::OwnedPixelBuffer bc4, bg4;
+                        const bool okV4 = renderCpuGpu(stV4, roCb, bc4, bg4);
+                        const int dV4 = okV4 ? maxBufDn(bc4, bg4) : 999;
+                        int v4Min = 255, v4Max = 0;
+                        if (okV4) {
+                            const auto* p4 = static_cast<const uint8_t*>(bg4.data);
+                            for (size_t i = 0; i < bg4.sizeBytes; i += 4) { v4Min = std::min(v4Min, int(p4[i])); v4Max = std::max(v4Max, int(p4[i])); }
+                        }
+                        checkPass(okV4 && dV4 <= 1 && (v4Max - v4Min) > 150,
+                            std::string("08 v4 bilinear unchanged ") + (intent == sony2fuji::RenderIntent::Preview ? "Preview" : "Final") +
+                            " d=" + std::to_string(dV4) + " span=" + std::to_string(v4Max - v4Min));
+                    }
+                    // Non-integer, single-axis shrink, crop+rotate+shrink, denoise ON + shrink: CPU vs Metal <= 1 DN.
+                    struct ShapeCase { int dw, dh; bool geom; bool denoise; const char* name; };
+                    const ShapeCase shapeCases[] = {
+                        {93, 61, false, false, "non-integer"},
+                        {93, 360, false, false, "shrink X only"},
+                        {480, 61, false, false, "shrink Y only"},
+                        {120, 80, true, false, "crop+rotate+shrink"},
+                        {120, 90, false, true, "denoise+shrink"},
+                    };
+                    for (const auto& sc : shapeCases) {
+                        auto ro = roOrd07;
+                        ro.sizeMode = sony2fuji::RenderSizeMode::Exact;
+                        ro.targetWidth = uint32_t(sc.dw); ro.targetHeight = uint32_t(sc.dh);
+                        sony2fuji::CanonicalEditState st{}; st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        if (sc.geom) { st.geometry.crop_x = 0.1f; st.geometry.crop_y = 0.1f; st.geometry.crop_width = 0.8f; st.geometry.crop_height = 0.8f; st.geometry.straighten_degrees = 3.5f; }
+                        if (sc.denoise) { st.chromaDenoise = 1; st.wavelet = {true, 35.0f, 40.0f, 30.0f, sony2fuji::ProcessingVersion::BasicV5}; }
+                        sony2fuji::OwnedPixelBuffer bc, bg;
+                        const bool ok = renderCpuGpu(st, ro, bc, bg);
+                        const int dn = ok ? maxBufDn(bc, bg) : 999;
+                        checkPass(ok && dn <= 1, std::string("08 Metal ") + sc.name + " CPU vs Metal maxDN=" + std::to_string(dn));
+                    }
+                }
             }
         }
     }

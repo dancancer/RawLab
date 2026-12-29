@@ -4,6 +4,7 @@
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/gpu_plan/photo_gpu_stages.h"
+#include "backends/gpu/common/photo_bands.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
@@ -1450,6 +1451,23 @@ int main(int argc, char** argv) {
                         "06b s=1 TextureV5 band exceeding maxBufferBytes rejects Banded cleanly");
                 }
             }
+        }
+        // 08: GpuStage::Resize dynamic halo scales with area downscale ratio (v1-4 stays 2); PhotoBands covers full source span.
+        {
+            const GpuStageSet stResize = GpuStageSet::core().with(S::Resize);
+            const GpuPlanSize ps4xV4{6000, 4000, 6000, 4000, 6000, 4000, 1500, 1000, 6000, 4000, 0, false};
+            const GpuPlanSize ps4xV5{6000, 4000, 6000, 4000, 6000, 4000, 1500, 1000, 6000, 4000, 0, true};
+            const GpuPlanSize ps20xV5{6000, 4000, 6000, 4000, 6000, 4000, 300, 200, 6000, 4000, 0, true};
+            const auto pV4 = planGpuExecution(stResize, ps4xV4, kSim8);
+            const auto p4V5 = planGpuExecution(stResize, ps4xV5, kSim8);
+            const auto p20V5 = planGpuExecution(stResize, ps20xV5, kSim8);
+            RAWLAB_CHECK(pV4.haloRows == 2u, "08 v4 Resize halo stays 2");
+            RAWLAB_CHECK(p4V5.haloRows >= 5u, "08 v5 4x Resize halo scales >= 5");
+            RAWLAB_CHECK(p20V5.haloRows >= 21u, "08 v5 20x Resize halo scales >= 21");
+            const PhotoBands pb20(6000u, 4000u, 300u, 200u, 16u * 1024u * 1024u, UINT32_MAX, true);
+            const auto band0 = pb20.at(0u);
+            RAWLAB_CHECK(band0.first == 0u && band0.last >= 19u,
+                "08 PhotoBands areaDownscale 20x covers all 20 source rows for row 0");
         }
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {

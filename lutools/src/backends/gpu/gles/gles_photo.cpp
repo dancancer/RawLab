@@ -202,7 +202,9 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
             setup.upw, setup.uph, setup.upw, setup.uph, geomOutW, geomOutH, setup.width, setup.height,
             static_cast<uint32_t>(params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : 0),
             static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0),
-            savedWeightLayers
+            savedWeightLayers,
+            usesBasicV5Controls(params.processingVersion) &&
+                (setup.width < geomOutW || setup.height < geomOutH || setup.width < setup.upw || setup.height < setup.uph)
         };
         const GpuExecutionPlan glesPlan = planGlesStagesForTarget(
             stages, planSize, glesBudget, setup.doSurface && !setup.doGeom && surfaceDstFits);

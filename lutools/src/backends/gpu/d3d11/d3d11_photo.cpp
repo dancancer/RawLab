@@ -537,6 +537,8 @@ bool D3D11PhotoRenderer::Impl::buildAndCheckExecutionPlan(
     planSize.analysisWidth = params.atmosphereSourceWidth > 0 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : setup.inputW;
     planSize.analysisHeight = params.atmosphereSourceHeight > 0 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : setup.inputH;
     planSize.maskWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks);
+    planSize.areaDownscale = usesBasicV5Controls(params.processingVersion) &&
+        (width < setup.geomW || height < setup.geomH || width < setup.inputW || height < setup.inputH);
     budget = currentBudget();
     const GpuStageSet stages = photoGpuStages(params, setup.geomW != width || setup.geomH != height);
     lastPlan = planGpuExecution(stages, planSize, budget, tierFloor);

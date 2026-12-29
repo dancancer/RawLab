@@ -1,6 +1,7 @@
 #if defined(__APPLE__)
 
 #include "backends/gpu/metal/metal_photo_internal.h"
+#include "base/area_resample.h"
 #include "backends/gpu/common/photo_bands.h"
 #include "backends/gpu/common/denoise.h"
 #include "domain/effects/chroma_denoise.h"
@@ -40,9 +41,13 @@ struct BandRunConfig {
     const FilmOpticsGpuParams* filmOpticsComp = nullptr;
 };
 
-std::pair<uint32_t, uint32_t> bandRowRange(uint32_t row, uint32_t rows, uint32_t src, uint32_t dst, uint32_t padding) {
+std::pair<uint32_t, uint32_t> bandRowRange(uint32_t row, uint32_t rows, uint32_t src, uint32_t dst, uint32_t padding, bool areaDownscale = false) {
     if (src == dst) {
         return {row > padding ? row - padding : 0, std::min(src, row + rows + padding + 1)};
+    }
+    if (areaDownscale && src > dst) {
+        const auto [first, last] = areaResizeSourceRowRange(row, rows, src, dst, padding);
+        return {first, last + 1u};
     }
     const float scale = dst == 1 ? 0.f : float(src - 1) / float(dst - 1);
     const uint32_t first = uint32_t(float(row) * scale);
@@ -113,15 +118,18 @@ bool prepareBandRunConfig(
             GpuBackendFault::UnsupportedCapability, "Image row exceeds iOS Metal band memory budget");
     }
 #else
+    const bool areaDown = usesBasicV5Controls(state.renderParams.processingVersion);
     size_t bandBudget = metalSdrBandBytes(
         state.budget, std::max({cfg.srcRowBytes, cfg.workRowBytes, cfg.dstRowBytes}), halo);
-    if (resizeFirst && cfg.workHeight > 0 && cfg.srcHeight > cfg.workHeight) {
-        const auto minWork = bandRowRange(0, 1, cfg.workHeight, cfg.dstHeight, halo);
-        const auto minUpload = bandRowRange(minWork.first, minWork.second - minWork.first, cfg.srcHeight, cfg.workHeight, 0);
-        const size_t minUploadRows = static_cast<size_t>(minUpload.second - minUpload.first);
-        const size_t minUploadBytes = (cfg.srcRowBytes > 0 && minUploadRows > state.budget / cfg.srcRowBytes)
-            ? state.budget : minUploadRows * cfg.srcRowBytes;
-        bandBudget = std::min(state.budget, std::max(bandBudget, minUploadBytes));
+    if ((resizeFirst && cfg.workHeight > 0 && cfg.srcHeight > cfg.workHeight) ||
+        (cfg.needsOutputResize && cfg.dstHeight > 0 && cfg.workHeight > cfg.dstHeight)) {
+        const auto minWork = bandRowRange(0, 1, cfg.workHeight, cfg.dstHeight, halo, areaDown);
+        const auto minUpload = resizeFirst ? bandRowRange(minWork.first, minWork.second - minWork.first, cfg.srcHeight, cfg.workHeight, 0, areaDown) : minWork;
+        const size_t minUploadBytes = (cfg.srcRowBytes > 0 && size_t(minUpload.second - minUpload.first) > state.budget / cfg.srcRowBytes)
+            ? state.budget : size_t(minUpload.second - minUpload.first) * cfg.srcRowBytes;
+        const size_t minWorkBytes = (cfg.workRowBytes > 0 && size_t(minWork.second - minWork.first) > state.budget / cfg.workRowBytes)
+            ? state.budget : size_t(minWork.second - minWork.first) * cfg.workRowBytes;
+        bandBudget = std::min(state.budget, std::max({bandBudget, minUploadBytes, minWorkBytes}));
     }
     cfg.bandBudget = bandBudget;
 #endif
@@ -430,14 +438,15 @@ bool executeSingleBand(
     uint32_t& previousEnd,
     uint32_t& row
 ) {
+    const bool areaDown = usesBasicV5Controls(state.renderParams.processingVersion);
     uint32_t rows = std::min<size_t>(cfg.dstHeight - row, cfg.bandBudget / cfg.dstRowBytes);
-    auto work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo);
-    auto upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0) : work;
+    auto work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo, areaDown);
+    auto upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0, areaDown) : work;
     while (rows > 1 && (size_t(work.second - work.first) * cfg.workRowBytes > cfg.bandBudget ||
            size_t(upload.second - upload.first) * cfg.srcRowBytes > cfg.bandBudget)) {
         rows = (rows + 1) / 2;
-        work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo);
-        upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0) : work;
+        work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo, areaDown);
+        upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0, areaDown) : work;
     }
     const size_t uploadBytes = size_t(upload.second - upload.first) * cfg.srcRowBytes;
     const size_t workBytesLocal = size_t(work.second - work.first) * cfg.workRowBytes;
@@ -463,7 +472,7 @@ bool executeSingleBand(
     if (cfg.inplace) {
         previousEnd = upload.second;
         previousFirst = row + rows < cfg.dstHeight ?
-            bandRowRange(row + rows, 1, cfg.srcHeight, cfg.dstHeight, cfg.halo).first : previousEnd;
+            bandRowRange(row + rows, 1, cfg.srcHeight, cfg.dstHeight, cfg.halo, areaDown).first : previousEnd;
         previousFirst = std::min(previousFirst, previousEnd);
         const auto* original = static_cast<const RGB*>(cfg.uploaded.contents);
         previousRows.assign(original + size_t(previousFirst - upload.first) * cfg.srcWidth,

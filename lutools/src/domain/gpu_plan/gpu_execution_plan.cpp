@@ -1,5 +1,6 @@
 #include "domain/gpu_plan/gpu_execution_plan.h"
 
+#include "base/area_resample.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "domain/gpu_plan/chroma_guided_strips.h"
 
@@ -75,6 +76,18 @@ ResolvedSize resolve(const GpuPlanSize& s) noexcept {
     return r;
 }
 
+uint32_t resolveStageHaloRows(GpuStage stage, uint32_t baseHalo, const GpuPlanSize& size, const ResolvedSize& resolved) noexcept {
+    if (stage != GpuStage::Resize || !size.areaDownscale) return baseHalo;
+    uint32_t h = baseHalo;
+    const uint32_t rSrcH = size.geometryHeight ? size.geometryHeight : (resolved.workH ? resolved.workH : size.sourceHeight);
+    const uint32_t rDstH = size.outputHeight ? size.outputHeight : resolved.workH;
+    h = std::max(h, areaResizeBandHaloRows(rSrcH, rDstH));
+    if (size.sourceHeight > resolved.workH && resolved.workH > 0u) {
+        h = std::max(h, areaResizeBandHaloRows(size.sourceHeight, resolved.workH));
+    }
+    return h;
+}
+
 }
 
 GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planSize) noexcept {
@@ -119,9 +132,8 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     const GpuMemoryBudget& budget, GpuExecutionTier minTier) noexcept {
     stages = stages.with(GpuStage::Core);
     GpuExecutionPlan plan;
-    uint64_t residentGroups = 0;
-    uint64_t partialGroups = 0;
-    uint64_t bandedGroups = 0;
+    const ResolvedSize resolved = resolve(size);
+    uint64_t residentGroups = 0, partialGroups = 0, bandedGroups = 0;
     uint32_t postLookHaloRows = 0;
     for (size_t i = 0; i < kGpuStageCount; ++i) {
         const auto stage = static_cast<GpuStage>(i);
@@ -132,10 +144,11 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         bandedGroups |= fp.bandedGroups;
         plan.bandable = plan.bandable && fp.bandable;
         plan.partialResidentSupported = plan.partialResidentSupported && fp.partialResidentSupported;
-        plan.haloRows = std::max(plan.haloRows, fp.haloRows);
+        const uint32_t stageHalo = resolveStageHaloRows(stage, fp.haloRows, size, resolved);
+        plan.haloRows = std::max(plan.haloRows, stageHalo);
         const bool isPreLook = stage == GpuStage::SpotHeal || stage == GpuStage::LocalMasks ||
             stage == GpuStage::LocalMaskSpatial;
-        if (fp.bandable && !isPreLook) postLookHaloRows = std::max(postLookHaloRows, fp.haloRows);
+        if (fp.bandable && !isPreLook) postLookHaloRows = std::max(postLookHaloRows, stageHalo);
         plan.globalPrecompute = plan.globalPrecompute || fp.globalPrecompute;
     }
     plan.residentGroups = residentGroups;
@@ -170,7 +183,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         }
     }
     const uint64_t bandBytes = budget.bandBudgetBytes ? budget.bandBudgetBytes : kDefaultBandBytes;
-    const ResolvedSize resolved = resolve(size);
     const uint64_t workRowBytes = uint64_t(resolved.workW) * kBandBuffersBytesPerPixel;
     const uint64_t workFrameBytes = saturatingMul(pixels(resolved.workW, resolved.workH), kBandBuffersBytesPerPixel);
     const bool hasPreLookBands = stages.has(GpuStage::LocalMaskSpatial) || stages.has(GpuStage::SpotHeal);

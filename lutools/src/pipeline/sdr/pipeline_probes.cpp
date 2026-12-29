@@ -823,7 +823,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 if (localMasksNeedGuide || !exactV5) {
                     const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs)));
                     const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs)));
-                    ImageData guideImg = source.resized(gW, gH);
+                    ImageData guideImg = source.resized(gW, gH, local.processingVersion);
                     const BasicToneV3Field* guideFieldPtr =
                         (exactV5 && cachedGuideBasicField) ? cachedGuideBasicField.get() : nullptr;
                     const RenderStatus guideStatus = runStages1to4(
@@ -1019,7 +1019,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             }
             ImageData wWarped = applyGeometryROI(wImg, srcRect, canvasW, canvasH, geom, roiPlan);
             if (wWarped.width != static_cast<int>(outW) || wWarped.height != static_cast<int>(outH)) {
-                wWarped = resizeBilinear(wWarped, outW, outH);
+                wWarped = resizeForVersion(wWarped, outW, outH, local.processingVersion);
             }
             for (size_t i = 0; i < outWeights.size(); ++i) {
                 outWeights[i] = std::clamp(wWarped.pixels[i].r, 0.0f, 1.0f);
@@ -1056,7 +1056,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 const float gScale = 512.0f / static_cast<float>(longest);
                 const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workW) * gScale)));
                 const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workH) * gScale)));
-                ImageData spotGuide = resizeBilinear(workImg, gW, gH);
+                ImageData spotGuide = resizeForVersion(workImg, gW, gH, local.processingVersion);
                 for (auto& px : spotGuide.pixels) {
                     RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
                     p.r *= expWB.r;
@@ -1090,7 +1090,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                     return RenderStatus::ProcessingError;
                 }
                 if (wWarped.width != static_cast<int>(outW) || wWarped.height != static_cast<int>(outH)) {
-                    wWarped = resizeBilinear(wWarped, outW, outH);
+                    wWarped = resizeForVersion(wWarped, outW, outH, local.processingVersion);
                 }
                 for (size_t i = 0; i < outWeights.size(); ++i) {
                     outWeights[i] = std::clamp(wWarped.pixels[i].r, 0.0f, 1.0f);

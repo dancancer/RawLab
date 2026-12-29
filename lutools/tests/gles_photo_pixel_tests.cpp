@@ -1,4 +1,5 @@
 #define SONY2FUJI_GLES_VM_IMPLEMENT
+#include "base/area_resample.h"
 #include "test_harness.h"
 #include "gles_spirv_vm.h"
 
@@ -4061,22 +4062,7 @@ void testBasicV5ContrastGlesParity() {
                     px = {sony2fuji::encodeSrgbWorkingTrc(px.r), sony2fuji::encodeSrgbWorkingTrc(px.g), sony2fuji::encodeSrgbWorkingTrc(px.b)};
                     px = sony2fuji::basicContrastV5Color(px, 1.0f, sony2fuji::TargetGamut::sRGB);
                 }
-                sony2fuji::ImageData cpuOut(dw, dh);
-                for (int y = 0; y < dh; ++y) {
-                    const float sy = (dh == 1) ? 0.0f : float(y) * float(sh - 1) / float(dh - 1);
-                    const int y0 = std::min(sh - 1, int(std::floor(sy))), y1 = std::min(sh - 1, y0 + 1);
-                    const float ty = sy - float(y0);
-                    for (int x = 0; x < dw; ++x) {
-                        const float sx = (dw == 1) ? 0.0f : float(x) * float(sw - 1) / float(dw - 1);
-                        const int x0 = std::min(sw - 1, int(std::floor(sx))), x1 = std::min(sw - 1, x0 + 1);
-                        const float tx = sx - float(x0);
-                        auto mix = [](const sony2fuji::RGB& a, const sony2fuji::RGB& b, float t) {
-                            return sony2fuji::RGB{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
-                        };
-                        cpuOut.at(x, y) = mix(mix(fullCpu.at(x0, y0), fullCpu.at(x1, y0), tx),
-                                              mix(fullCpu.at(x0, y1), fullCpu.at(x1, y1), tx), ty);
-                    }
-                }
+                const auto cpuOut = sony2fuji::resizeAreaOrBilinearCpu(fullCpu.pixels.data(), sw, sh, uint32_t(dw), uint32_t(dh));
                 const double diffDn = maxPixelDiff(gOut, cpuOut) * 255.0;
                 checkPass(okG && diffDn <= 1.0 && rep.workWidth == uint32_t(sw) && rep.workHeight == uint32_t(sh),
                     "GLES 04a Preview downscale mask-contrast-only disables earlyResize work=" +
@@ -4588,6 +4574,64 @@ void testBasicV5ContrastGlesParity() {
                                          sony2fuji::kD3DLocalMaskShader.find("passMode == 11u") != std::string::npos;
                     checkPass(hasSpatial && hasAtmo && hasMask,
                         "D3D11 shaders contain BasicV5 clarity spatial/atmo/local-mask kernels and passMode 11u");
+                }
+                // GLES 08: BasicV5 continuous area-average downscale (Resident, Banded, Simple cache v4<->v5, single-axis, D3D11 static).
+                {
+                    sony2fuji::ImageData cb(256, 256);
+                    for (int y = 0; y < 256; ++y)
+                        for (int x = 0; x < 256; ++x) {
+                            const float v = ((x + y) & 1) ? 1.0f : 0.0f;
+                            cb.at(x, y) = {v, v, v};
+                        }
+                    sony2fuji::RenderParams rp{};
+                    rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    rp.basicV3 = true; rp.displayInput = true;
+                    rp.intent = sony2fuji::RenderIntent::Final;
+                    sony2fuji::GlesPhotoRenderer gRes, gBand;
+                    sony2fuji::ImageData oRes, oBand;
+                    const bool okRes = gRes.render(cb, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 920u, oRes);
+                    const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                    rawlabtest::glesVmConfig().maxSsboBytes = 96u * 1024u;
+                    const bool okBand = gBand.render(cb, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 920u, oBand);
+                    rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                    const auto cpuRef = sony2fuji::resizeAreaOrBilinearCpu(cb.pixels.data(), cb.width, cb.height, 48u, 48u);
+                    const double dRes = maxPixelDiff(oRes, cpuRef) * 255.0;
+                    const double dBand = maxPixelDiff(oBand, cpuRef) * 255.0;
+                    double errHalf = 0.0;
+                    for (const auto& p : oRes.pixels) errHalf = std::max(errHalf, std::abs(double(p.r) - 0.5));
+                    checkPass(okRes && okBand && dRes <= 1.0 && dBand <= 1.0 && errHalf <= 0.02,
+                        "GLES 08 BasicV5 checkerboard Final dRes=" + std::to_string(dRes) +
+                        " dBand=" + std::to_string(dBand) + " errHalf=" + std::to_string(errHalf));
+                    // Single-axis shrink & non-integer shrink on synthetic pattern.
+                    const auto tEnc = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, {});
+                    const struct { uint32_t dw, dh; const char* name; } cases[] = {
+                        {53u, 41u, "non-integer"}, {43u, th, "shrink X only"}, {tw, 43u, "shrink Y only"}
+                    };
+                    for (const auto& c : cases) {
+                        sony2fuji::ImageData out;
+                        const bool ok = gRes.render(tImg, sony2fuji::ColorSpace::sRGB, rp, c.dw, c.dh, 0u, out);
+                        const auto ref = sony2fuji::resizeAreaOrBilinearCpu(tEnc.pixels.data(), tEnc.width, tEnc.height, c.dw, c.dh);
+                        const double d = maxPixelDiff(out, ref) * 255.0;
+                        checkPass(ok && d <= 1.0, std::string("GLES 08 BasicV5 ") + c.name + " dDN=" + std::to_string(d));
+                    }
+                    // Simple PreviewResized cache invalidates cleanly on v4 <-> v5 switch with same sourceRevision.
+                    sony2fuji::GlesPhotoRenderer gSimple;
+                    sony2fuji::RenderParams rpP{};
+                    rpP.basicV3 = true; rpP.displayInput = true;
+                    rpP.intent = sony2fuji::RenderIntent::Preview;
+                    rpP.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+                    sony2fuji::ImageData oV4, oV5, oV5Fresh;
+                    const bool ok4 = gSimple.render(cb, sony2fuji::ColorSpace::sRGB, rpP, 48u, 48u, 921u, oV4);
+                    rpP.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    const bool ok5 = gSimple.render(cb, sony2fuji::ColorSpace::sRGB, rpP, 48u, 48u, 921u, oV5);
+                    sony2fuji::GlesPhotoRenderer gFresh5;
+                    const bool ok5f = gFresh5.render(cb, sony2fuji::ColorSpace::sRGB, rpP, 48u, 48u, 921u, oV5Fresh);
+                    checkPass(ok4 && ok5 && ok5f && maxPixelDiff(oV5, oV5Fresh) * 255.0 <= 1e-3 && maxPixelDiff(oV4, oV5) * 255.0 > 50.0,
+                        "GLES 08 PreviewResized cache invalidates on v4->v5 switch");
+                    // D3D11 static check for BasicV5 area downscale in kD3DPhotoShader.
+                    const bool hasD3dArea = sony2fuji::kD3DPhotoShader.find("resizeAreaV5") != std::string::npos &&
+                                            sony2fuji::kD3DPhotoShader.find("contrastV5.x != 0.0") != std::string::npos;
+                    checkPass(hasD3dArea, "D3D11 photo shader contains BasicV5 resizeAreaV5 gated by contrastV5.x");
                 }
             }
         }

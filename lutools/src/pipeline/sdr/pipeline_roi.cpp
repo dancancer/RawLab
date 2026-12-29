@@ -235,9 +235,10 @@ RenderStatus Pipeline::processPreviewRoi(
             const int longest = std::max(fullDisplayImage.width, fullDisplayImage.height);
             if (longest > 1024) {
                 const double gs = 1024.0 / double(longest);
-                guideSeed = resizeBilinear(fullDisplayImage,
+                guideSeed = resizeForVersion(fullDisplayImage,
                     std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.width * gs))),
-                    std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.height * gs))));
+                    std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.height * gs))),
+                    local.processingVersion);
             } else {
                 guideSeed = fullDisplayImage;
             }
@@ -363,15 +364,17 @@ RenderStatus Pipeline::processPreviewRoi(
                 uint32_t baselineBits = 0;
                 static_assert(sizeof(baselineBits) == sizeof(rawCache_->baselineEv));
                 std::memcpy(&baselineBits, &rawCache_->baselineEv, sizeof(baselineBits));
-                const std::string cacheKey = rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits);
+                const std::string cacheKey = rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits) +
+                    (usesBasicV5Controls(local.processingVersion) ? ":v5area" : "");
                 auto& roiGuideCache = viewportCache_->roiGuideCache;
                 if (roiGuideCache.key != cacheKey || roiGuideCache.linearSrgb.pixels.empty()) {
                     const int longest = std::max(canvasW, canvasH);
                     if (longest > 1024) {
                         const double gs = 1024.0 / double(longest);
-                        roiGuideCache.linearSrgb = resizeBilinear(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
+                        roiGuideCache.linearSrgb = resizeForVersion(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
                             std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))),
-                            std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
+                            std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))),
+                            local.processingVersion);
                     } else {
                         roiGuideCache.linearSrgb = rawCache_->rawCache.toImageData();
                     }
@@ -617,7 +620,7 @@ RenderStatus Pipeline::processPreviewRoi(
             if (scaledPatch) {
                 const uint32_t pw = static_cast<uint32_t>(std::max(1, padL + targetW + padR));
                 const uint32_t ph = static_cast<uint32_t>(std::max(1, padT + targetH + padB));
-                outPatch = resizeBilinear(outPatch, pw, ph);
+                outPatch = resizeForVersion(outPatch, pw, ph, local.processingVersion);
             }
 
             if (waveletActive) {
@@ -744,7 +747,7 @@ RenderStatus Pipeline::processPreviewRoi(
     if (tileWorkScale < 0.999) {
         const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * tileWorkScale)));
         const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * tileWorkScale)));
-        image = resizeBilinear(image, wW, wH);
+        image = resizeForVersion(image, wW, wH, local.processingVersion);
     }
 
     const SubRectMap roiMap{

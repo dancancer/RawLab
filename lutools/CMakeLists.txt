@@ -364,6 +364,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_resize_v5_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spot_heal_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_local_masks_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_film_optics_shader.h"

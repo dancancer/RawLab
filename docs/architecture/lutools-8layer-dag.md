@@ -247,6 +247,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 dehaze & local-mask dehaze GPU shader helpers |
 | `lutools/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 clarity & local-mask clarity GPU shader helpers |
 | `lutools/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 texture & local-mask texture GPU shader helpers |
+| `lutools/src/backends/gpu/common/local_masks/photo_resize_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_resize_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 continuous area-average downscale GPU shader helper |
 | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_tone_shader.h` | `lutools/src/backends/gpu/common/photo_tone_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
@@ -340,6 +341,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/gpu_software_filter.h` | `lutools/src/base/gpu_software_filter.h` | Layer 1 (`base`) | Shared software/virtual GPU renderer & Linux PCI/DRM filter |
 | `lutools/src/base/hdr_half.h` | `lutools/src/base/hdr_half.h` | Layer 1 (`base`) | Sink from core/: IEEE binary16 POD helpers |
 | `lutools/src/base/hdr_progress.h` | `lutools/src/base/hdr_progress.h` | Layer 1 (`base`) | Sink from core/: progress callback primitive |
+| `lutools/src/base/area_resample.h` | `lutools/src/base/area_resample.h` | Layer 1 (`base`) | Single-source continuous pixel-edge-aligned area-average resampling math & band row range |
 | `lutools/src/base/hdr_resample.h` | `lutools/src/base/hdr_resample.h` | Layer 1 (`base`) | HDR box-filter resampling math |
 | `lutools/src/base/hdr_sdr_bridge.cpp` | `lutools/src/base/hdr_sdr_bridge.cpp` | Layer 1 (`base`) | Sink 2: pure camera-SDR mapping, relative WB, and HDR resize dimensions (shared by codecs/gpu/pipeline) |
 | `lutools/src/base/hdr_sdr_bridge.h` | `lutools/src/base/hdr_sdr_bridge.h` | Layer 1 (`base`) | Sink 2: pure camera-SDR mapping, relative WB, and HDR resize dimensions interface |

@@ -20,6 +20,7 @@ struct PipelineViewportCache {
     uint64_t viewportRawSourceRev = 0;
     uint64_t viewportRawRevision = 0;
     uint64_t viewportResizeBuilds = 0;
+    bool viewportRawAreaResize = false;
     bool interactivePreview = false;
     bool viewportPreview = false;
     Pipeline::ViewportRoiConfig viewportRoi{};
@@ -38,13 +39,15 @@ struct PipelineViewportCache {
         viewportRawCache.reset();
         viewportRawSourceRev = 0;
         viewportRawRevision = 0;
+        viewportRawAreaResize = false;
     }
 
     bool acquireViewportRawResize(
         const PageAlignedRgbBuffer& rawCache,
         int targetWidth,
         int targetHeight,
-        PipelineRuntimeState* runtime
+        PipelineRuntimeState* runtime,
+        ProcessingVersion version = ProcessingVersion::Legacy
     );
 };
 

@@ -467,7 +467,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             local_.targetHeight = height;
             if (sourceSize.first != srcWidth || sourceSize.second != srcHeight) {
                 if (local_.inputType == RenderInputType::Raw) {
-                    if (!viewport.acquireViewportRawResize(rawCache.rawCache, sourceSize.first, sourceSize.second, runtime)) {
+                    if (!viewport.acquireViewportRawResize(rawCache.rawCache, sourceSize.first, sourceSize.second, runtime, state.processingVersion)) {
                         return RenderStatus::OutOfMemory;
                     }
                     resizedViewportRaw = true;
@@ -485,8 +485,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                         image_ = viewport.viewportRawCache.toImageData();
                     }
                 } else {
-                    auto reduced = resizeBilinear(image_, static_cast<uint32_t>(sourceSize.first),
-                        static_cast<uint32_t>(sourceSize.second));
+                    auto reduced = resizeForVersion(image_, static_cast<uint32_t>(sourceSize.first),
+                        static_cast<uint32_t>(sourceSize.second), state.processingVersion);
                     if (c5Wavelet_) {
                         viewportNoiseSource_ = std::move(image_);
                         waveletNoiseSource_ = &viewportNoiseSource_;
@@ -527,7 +527,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             if (status != RenderStatus::Ok) return status;
             if (width != static_cast<uint32_t>(image_.width) || height != static_cast<uint32_t>(image_.height)) {
                 materializeDeferredWaveletRaw();
-                image_ = resizeBilinear(image_, width, height);
+                image_ = resizeForVersion(image_, width, height, state.processingVersion);
             }
         }
         const bool cacheable = local_.inputType == RenderInputType::Raw && (!fastWavelet_ || viewportPreview_);
@@ -723,7 +723,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                 const float gScale = (longest > 512) ? (512.0f / static_cast<float>(longest)) : 1.0f;
                 const int gw = std::max(1, static_cast<int>(std::lround(static_cast<float>(srcW) * gScale)));
                 const int gh = std::max(1, static_cast<int>(std::lround(static_cast<float>(srcH) * gScale)));
-                ImageData guide = resizeBilinear(guideSrc, srcW, srcH, static_cast<uint32_t>(gw), static_cast<uint32_t>(gh));
+                ImageData guide = resizeForVersion(guideSrc, srcW, srcH, static_cast<uint32_t>(gw), static_cast<uint32_t>(gh), state.processingVersion);
                 const auto guideToSrgb = local_.hasCustomToSrgb
                     ? local_.customToSrgb
                     : ColorConverter::getConversionMatrix(colorSpace_, ColorSpace::sRGB);

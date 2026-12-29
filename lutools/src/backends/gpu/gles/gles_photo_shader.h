@@ -14,6 +14,7 @@
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/photo_resize_v5_shader.h"
 
 namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
@@ -388,7 +389,12 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         colorGrading[3].xyz, colorGrading[3].w,
         colorGradingMix.x, colorGradingMix.y);
 }
+)glsl" + photoResizeV5ShaderBody("", "vec3", "", "",
+        "readPixel(uvec2(uint(clamp(ix, 0, int(srcW) - 1)), uint(clamp(iy, 0, int(srcH) - 1))))") + R"glsl(
 vec3 resizeLinear(uvec2 xy) {
+    if (contrastV5.x != 0.0 && (destinationSize.x < sourceSize.x || destinationSize.y < sourceSize.y)) {
+        return resizeAreaV5(xy.x, xy.y, sourceSize.x, sourceSize.y, destinationSize.x, destinationSize.y);
+    }
     vec2 scale = vec2(destinationSize.x == 1u ? 0.0 : float(sourceSize.x - 1u) / float(destinationSize.x - 1u),
         destinationSize.y == 1u ? 0.0 : float(sourceSize.y - 1u) / float(destinationSize.y - 1u));
     vec2 p = min(vec2(xy) * scale, vec2(sourceSize - 1u));

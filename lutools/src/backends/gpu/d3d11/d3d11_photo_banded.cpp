@@ -719,7 +719,14 @@ bool D3D11PhotoRenderer::Impl::renderBandedPath(
     if (!setup.nativeFilters) {
         const uint32_t stageMode = setup.earlyResize ? 0u : 4u;
         ImageData result(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
-        bands(input, bandOutW, bandOutH, setup.p, stageMode, result);
+        const bool areaShrink = usesBasicV5Controls(params.processingVersion) && (bandOutW < setup.inputW || bandOutH < setup.inputH);
+        if (stageMode == 4u && areaShrink) {
+            ImageData evaluated(static_cast<int>(setup.inputW), static_cast<int>(setup.inputH));
+            bands(input, setup.inputW, setup.inputH, setup.p, 4u, evaluated);
+            bands(evaluated, bandOutW, bandOutH, setup.p, 1u, result);
+        } else {
+            bands(input, bandOutW, bandOutH, setup.p, stageMode, result);
+        }
         output = std::move(result);
         return true;
     }

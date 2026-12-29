@@ -311,6 +311,7 @@ struct GlesPhotoContext {
     CacheMode cachedMode = CacheMode::None;
     uint64_t cachedRevision = 0;
     uint32_t cachedWidth = 0, cachedHeight = 0;
+    bool cachedAreaResize = false;
     uint64_t basicFieldCacheKey = 0;
     uint32_t basicFieldCacheW = 0, basicFieldCacheH = 0;
     uint64_t basicQuantilesKey = 0;
@@ -466,9 +467,9 @@ struct GlesPhotoContext {
     void clearStickyErrors();
     void setLut(const std::shared_ptr<LUT3D>& lut);
     void bands(const GpuSourceSpan& input, uint32_t width, uint32_t height, int stage, ImageData* output,
-               int evalPhase = 0);
+               int evalPhase = 0, bool areaDownscale = false);
     void bands(const ImageData& input, uint32_t width, uint32_t height, int stage, ImageData* output,
-               int evalPhase = 0);
+               int evalPhase = 0, bool areaDownscale = false);
     void spatialBands(const ImageData& input, ImageData& output, SpatialGpuParams spTemplate, uint32_t halo,
                       const std::vector<float>* fieldData);
     void spatialTextureBands(const ImageData& input, ImageData& output, float sigma, float strength);

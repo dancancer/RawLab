@@ -7,6 +7,7 @@
 #include "platform/sdr_memory_admission.h"
 
 #include "sony2fuji/sony2fuji.h"
+#include "base/area_resample.h"
 #include "base/parallel_pixels.h"
 #include "domain/color/photo_calibration.h"
 #include "domain/color/photo_gamut.h"
@@ -198,33 +199,81 @@ RenderStatus Pipeline::loadBufferImageDownsampled(
     const bool displayBuffer = params.inputType == RenderInputType::DisplayBuffer;
 
     std::atomic<bool> unsupported{false};
-    parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
-        if (unsupported.load(std::memory_order_acquire)) return;
-        for (int y = firstRow; y < lastRow; ++y) {
-            const double sy = std::clamp((double(y) + 0.5) * double(srcH) / dstH - 0.5, 0.0, double(srcH - 1));
-            const int y0 = int(std::floor(sy));
-            const int y1 = std::min(int(srcH) - 1, y0 + 1);
-            const float wy = float(sy - y0);
-            for (int x = 0; x < dstW; ++x) {
-                const double sx = std::clamp((double(x) + 0.5) * double(srcW) / dstW - 0.5, 0.0, double(srcW - 1));
-                const int x0 = int(std::floor(sx));
-                const int x1 = std::min(int(srcW) - 1, x0 + 1);
-                const float wx = float(sx - x0);
-                RGB p00, p10, p01, p11;
-                if (!decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p00) ||
-                    !decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p10) ||
-                    !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p01) ||
-                    !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p11)) {
-                    unsupported.store(true, std::memory_order_release);
-                    return;
+    if (usesBasicV5Controls(params.processingVersion)) {
+        std::vector<AreaSpan1D> xSpans(static_cast<size_t>(dstW));
+        for (int x = 0; x < dstW; ++x) xSpans[size_t(x)] = computeAreaSpan1D(x, int(srcW), dstW);
+        std::vector<AreaSpan1D> ySpans(static_cast<size_t>(dstH));
+        for (int y = 0; y < dstH; ++y) ySpans[size_t(y)] = computeAreaSpan1D(y, int(srcH), dstH);
+        parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
+            if (unsupported.load(std::memory_order_acquire)) return;
+            std::vector<RGB> rowBuf(static_cast<size_t>(dstW));
+            int cachedY = -1;
+            auto loadRow = [&](int sy) -> bool {
+                if (sy == cachedY) return true;
+                for (int x = 0; x < dstW; ++x) {
+                    const AreaSpan1D& sp = xSpans[size_t(x)];
+                    float rr = 0.0f, gg = 0.0f, bb = 0.0f;
+                    for (int ix = sp.begin; ix < sp.end; ++ix) {
+                        RGB p;
+                        if (!decodeBufferPixel(data + (size_t(sy) * srcW + size_t(ix)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p)) {
+                            unsupported.store(true, std::memory_order_release);
+                            return false;
+                        }
+                        const float wx = (sp.end - sp.begin == 1) ? 1.0f : (ix == sp.begin ? sp.wFirst : (ix == sp.end - 1 ? sp.wLast : 1.0f));
+                        rr += p.r * wx; gg += p.g * wx; bb += p.b * wx;
+                    }
+                    rowBuf[size_t(x)] = {rr * sp.invSum, gg * sp.invSum, bb * sp.invSum};
                 }
-                auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
-                const RGB top{lerp(p00.r, p10.r, wx), lerp(p00.g, p10.g, wx), lerp(p00.b, p10.b, wx)};
-                const RGB bot{lerp(p01.r, p11.r, wx), lerp(p01.g, p11.g, wx), lerp(p01.b, p11.b, wx)};
-                image.at(x, y) = {lerp(top.r, bot.r, wy), lerp(top.g, bot.g, wy), lerp(top.b, bot.b, wy)};
+                cachedY = sy;
+                return true;
+            };
+            for (int y = firstRow; y < lastRow; ++y) {
+                const AreaSpan1D& ys = ySpans[size_t(y)];
+                RGB* outRow = image.pixels.data() + size_t(y) * size_t(dstW);
+                std::fill_n(outRow, dstW, RGB{0.0f, 0.0f, 0.0f});
+                for (int iy = ys.begin; iy < ys.end; ++iy) {
+                    if (!loadRow(iy)) return;
+                    const float wy = (ys.end - ys.begin == 1) ? 1.0f : (iy == ys.begin ? ys.wFirst : (iy == ys.end - 1 ? ys.wLast : 1.0f));
+                    for (int x = 0; x < dstW; ++x) {
+                        outRow[x].r += rowBuf[size_t(x)].r * wy;
+                        outRow[x].g += rowBuf[size_t(x)].g * wy;
+                        outRow[x].b += rowBuf[size_t(x)].b * wy;
+                    }
+                }
+                for (int x = 0; x < dstW; ++x) {
+                    outRow[x].r *= ys.invSum; outRow[x].g *= ys.invSum; outRow[x].b *= ys.invSum;
+                }
             }
-        }
-    });
+        });
+    } else {
+        parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
+            if (unsupported.load(std::memory_order_acquire)) return;
+            for (int y = firstRow; y < lastRow; ++y) {
+                const double sy = std::clamp((double(y) + 0.5) * double(srcH) / dstH - 0.5, 0.0, double(srcH - 1));
+                const int y0 = int(std::floor(sy));
+                const int y1 = std::min(int(srcH) - 1, y0 + 1);
+                const float wy = float(sy - y0);
+                for (int x = 0; x < dstW; ++x) {
+                    const double sx = std::clamp((double(x) + 0.5) * double(srcW) / dstW - 0.5, 0.0, double(srcW - 1));
+                    const int x0 = int(std::floor(sx));
+                    const int x1 = std::min(int(srcW) - 1, x0 + 1);
+                    const float wx = float(sx - x0);
+                    RGB p00, p10, p01, p11;
+                    if (!decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p00) ||
+                        !decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p10) ||
+                        !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p01) ||
+                        !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p11)) {
+                        unsupported.store(true, std::memory_order_release);
+                        return;
+                    }
+                    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+                    const RGB top{lerp(p00.r, p10.r, wx), lerp(p00.g, p10.g, wx), lerp(p00.b, p10.b, wx)};
+                    const RGB bot{lerp(p01.r, p11.r, wx), lerp(p01.g, p11.g, wx), lerp(p01.b, p11.b, wx)};
+                    image.at(x, y) = {lerp(top.r, bot.r, wy), lerp(top.g, bot.g, wy), lerp(top.b, bot.b, wy)};
+                }
+            }
+        });
+    }
     if (unsupported.load(std::memory_order_acquire)) {
         return RenderStatus::Unsupported;
     }

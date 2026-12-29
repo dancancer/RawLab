@@ -217,7 +217,8 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
     glBindBuffer(GL_UNIFORM_BUFFER, context.colorScienceUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ColorScienceGpuParams), &csZero);
     glUniform1i(context.uniform("basicToneActive"), 0);
-    context.bands(setup.input, curW, curH, stage2Kind, &native, 1);
+    const bool areaPre = usesBasicV5Controls(params.processingVersion) && (curW < setup.upw || curH < setup.uph);
+    context.bands(setup.input, curW, curH, stage2Kind, &native, 1, areaPre);
 
     if (params.spotHeal.active()) {
         const RGB expWb(setup.exposure * params.relativeWB.r,
@@ -533,7 +534,9 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, PhotoRenderSetup& 
         glUseProgram(context.program);
         glUniform1i(context.uniform("evalPhase"), 0);
         ImageData resized(static_cast<int>(setup.width), static_cast<int>(setup.height));
-        context.bands(native, setup.width, setup.height, 4, &resized, 0);
+        const bool areaOut = usesBasicV5Controls(params.processingVersion) &&
+            (setup.width < static_cast<uint32_t>(native.width) || setup.height < static_cast<uint32_t>(native.height));
+        context.bands(native, setup.width, setup.height, 4, &resized, 0, areaOut);
         native = std::move(resized);
     }
     if ((setup.doOutSharpen || setup.doDirect || setup.doSurface) && setup.dstBytes <= setup.maxResBytes &&
@@ -591,14 +594,24 @@ bool executeBandedPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
     if (setup.hasPreLook) {
         if (!runBandedPreLookPipeline(context, setup, native, outcome)) return false;
     } else if (!setup.nativeFilters) {
-        ImageData result(static_cast<int>(setup.width), static_cast<int>(setup.height));
-        const int st = (setup.params.intent == RenderIntent::Preview) ? 3 : 2;
-        context.bands(setup.input, setup.width, setup.height, st, &result, 0);
-        if (setup.useDcp && context.hasDcpInvalid()) {
-            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
-            return false;
+        const bool areaShrink = usesBasicV5Controls(setup.params.processingVersion) &&
+            (setup.width < setup.upw || setup.height < setup.uph);
+        if (areaShrink && setup.params.intent != RenderIntent::Preview) {
+            context.bands(setup.input, setup.upw, setup.uph, 2, &native, 0);
+            if (setup.useDcp && context.hasDcpInvalid()) {
+                outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                return false;
+            }
+        } else {
+            ImageData result(static_cast<int>(setup.width), static_cast<int>(setup.height));
+            const int st = (setup.params.intent == RenderIntent::Preview) ? 3 : 2;
+            context.bands(setup.input, setup.width, setup.height, st, &result, 0, areaShrink);
+            if (setup.useDcp && context.hasDcpInvalid()) {
+                outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                return false;
+            }
+            native = std::move(result);
         }
-        native = std::move(result);
     } else if (setup.analogActive) {
         if (!runBandedAnalogPipeline(context, setup, native, outcome)) return false;
     } else {
@@ -622,19 +635,22 @@ bool executeSimplePipeline(GlesPhotoContext& context, const PhotoRenderSetup& se
     const bool preview = setup.params.intent == RenderIntent::Preview;
     const bool cache = setup.plannedResidentAllowed && preview && !setup.useDcp && setup.revision != 0 &&
         bytes <= setup.maxResBytes && result.pixels.size() <= context.dispatchLimit;
+    const bool areaShrink = usesBasicV5Controls(setup.params.processingVersion) &&
+        (setup.width < setup.upw || setup.height < setup.uph);
     if (cache) {
         if (context.cachedMode != GlesPhotoContext::CacheMode::PreviewResized ||
             context.cachedRevision != setup.revision || context.cachedWidth != setup.width ||
-            context.cachedHeight != setup.height) {
+            context.cachedHeight != setup.height || context.cachedAreaResize != areaShrink) {
             context.cachedMode = GlesPhotoContext::CacheMode::None;
             context.cachedRevision = 0;
             context.allocate(1, bytes);
-            context.bands(setup.input, setup.width, setup.height, 0, nullptr, 0);
+            context.bands(setup.input, setup.width, setup.height, 0, nullptr, 0, areaShrink);
             ++context.sourceUploads;
             context.cachedMode = GlesPhotoContext::CacheMode::PreviewResized;
             context.cachedRevision = setup.revision;
             context.cachedWidth = setup.width;
             context.cachedHeight = setup.height;
+            context.cachedAreaResize = areaShrink;
         }
         context.allocate(2, bytes);
         context.sizeUniform("sourceSize", setup.width, setup.height);
@@ -642,8 +658,16 @@ bool executeSimplePipeline(GlesPhotoContext& context, const PhotoRenderSetup& se
         context.dispatch(1, 2, result.pixels.size(), 0, 0, 0, 1, 0);
         context.read(result.pixels.data(), bytes);
         context.lastResident = true;
+    } else if (!preview && areaShrink) {
+        ImageData evaluated(static_cast<int>(setup.upw), static_cast<int>(setup.uph));
+        context.bands(setup.input, setup.upw, setup.uph, 2, &evaluated, 0);
+        if (setup.useDcp && context.hasDcpInvalid()) {
+            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+            return false;
+        }
+        context.bands(evaluated, setup.width, setup.height, 4, &result, 0, true);
     } else {
-        context.bands(setup.input, setup.width, setup.height, preview ? 3 : 2, &result, 0);
+        context.bands(setup.input, setup.width, setup.height, preview ? 3 : 2, &result, 0, areaShrink);
         if (setup.useDcp && context.hasDcpInvalid()) {
             outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
             return false;

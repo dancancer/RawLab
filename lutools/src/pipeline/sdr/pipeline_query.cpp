@@ -147,24 +147,29 @@ bool PipelineViewportCache::acquireViewportRawResize(
     const PageAlignedRgbBuffer& rawCache,
     int targetWidth,
     int targetHeight,
-    PipelineRuntimeState* runtime
+    PipelineRuntimeState* runtime,
+    ProcessingVersion version
 ) {
     const uint64_t curRawRev = runtime ? runtime->rawRevision : 0;
+    const bool areaResize = usesBasicV5Controls(version) &&
+        (targetWidth < rawCache.width || targetHeight < rawCache.height);
     if (curRawRev == 0 || viewportRawSourceRev != curRawRev ||
         viewportRawCache.width != targetWidth || viewportRawCache.height != targetHeight ||
-        viewportRawCache.empty()) {
-        const ImageData resized = resizeBilinear(
+        viewportRawAreaResize != areaResize || viewportRawCache.empty()) {
+        const ImageData resized = resizeForVersion(
             rawCache.data(),
             rawCache.width,
             rawCache.height,
             static_cast<uint32_t>(targetWidth),
-            static_cast<uint32_t>(targetHeight));
+            static_cast<uint32_t>(targetHeight),
+            version);
         if (!viewportRawCache.assignCopy(resized)) {
             return false;
         }
         ++viewportResizeBuilds;
         viewportRawSourceRev = curRawRev;
         viewportRawRevision = runtime ? ++runtime->gpuRevision : 0;
+        viewportRawAreaResize = areaResize;
     }
     return true;
 }

@@ -571,7 +571,9 @@ bool runResidentStandardLookPipeline(GlesPhotoContext& context, const PhotoRende
         cur = dst;
         return true;
     }
-    if (!setup.nativeFilters && !setup.doGeom && !setup.hasPreLook) {
+    if (!setup.nativeFilters && !setup.doGeom && !setup.hasPreLook &&
+        !(usesBasicV5Controls(params.processingVersion) && params.intent != RenderIntent::Preview &&
+          (setup.width < upw || setup.height < uph))) {
         const int dst = nextPingPongSlot(cur);
         const int st = (params.intent == RenderIntent::Preview) ? 3 : 2;
         context.runPhotoResident(cur, dst, upw, uph, setup.width, setup.height, st, 0);

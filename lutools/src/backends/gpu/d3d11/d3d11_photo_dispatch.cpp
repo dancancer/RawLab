@@ -237,7 +237,8 @@ void D3D11PhotoRenderer::Impl::runStage2BandedInto(const GpuSourceSpan& input, B
     const size_t fullCount = static_cast<size_t>(pw) * static_cast<size_t>(ph);
     allocate(dstFull, fullCount, true);
     const size_t dispatchLimit = std::min<size_t>(UINT32_MAX, size_t(pw) * (65535 * 16));
-    const PhotoBands plan(inputW, inputH, pw, ph, kPhotoTileBytes, dispatchLimit);
+    const bool areaDown = (pStage2.contrastV5[0] != 0.0f) && (pw < inputW || ph < inputH);
+    const PhotoBands plan(inputW, inputH, pw, ph, kPhotoTileBytes, dispatchLimit, areaDown);
     size_t sourceCapacity = 0, outputCapacity = 0;
     for (uint32_t row = 0; row < ph;) {
         const auto band = plan.at(row);
@@ -276,7 +277,8 @@ void D3D11PhotoRenderer::Impl::runStage2BandedInto(const GpuSourceSpan& input, B
 void D3D11PhotoRenderer::Impl::bands(const GpuSourceSpan& input, uint32_t width, uint32_t height, Parameters params,
     uint32_t stage, ImageData& output, uint32_t evalPhase) {
     const size_t dispatchLimit = std::min<size_t>(UINT32_MAX, size_t(width) * (65535 * 16));
-    const PhotoBands plan(input.width, input.height, width, height, kPhotoTileBytes, dispatchLimit);
+    const bool areaDown = (params.contrastV5[0] != 0.0f) && (width < static_cast<uint32_t>(input.width) || height < static_cast<uint32_t>(input.height));
+    const PhotoBands plan(input.width, input.height, width, height, kPhotoTileBytes, dispatchLimit, areaDown);
     size_t sourceCapacity = 0, outputCapacity = 0;
     for (uint32_t row = 0; row < height;) {
         const auto band = plan.at(row);

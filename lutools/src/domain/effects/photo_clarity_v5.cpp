@@ -1,5 +1,6 @@
 #include "domain/effects/photo_clarity_v5.h"
 
+#include "base/area_resample.h"
 #include "base/parallel_pixels.h"
 #include "base/processing_cancellation.h"
 #include "base/simd_float.h"
@@ -99,9 +100,10 @@ void clarityV5DownsampleCpu(
     const float m00 = toPP[0][0], m01 = toPP[0][1], m02 = toPP[0][2];
     const float m10 = toPP[1][0], m11 = toPP[1][1], m12 = toPP[1][2];
     const float invGray = 1.0f / K::kGray;
-    const double sx = double(width) / double(aw);
-    const double sy = double(height) / double(ah);
-    const double invArea = 1.0 / (sx * sy);
+    std::vector<AreaSpan1D> xSpans(static_cast<size_t>(aw));
+    for (int ox = 0; ox < aw; ++ox) xSpans[size_t(ox)] = computeAreaSpan1D(ox, width, aw);
+    std::vector<AreaSpan1D> ySpans(static_cast<size_t>(ah));
+    for (int oy = 0; oy < ah; ++oy) ySpans[size_t(oy)] = computeAreaSpan1D(oy, height, ah);
 
     parallelRowRanges(ah, aw, [&](int oyBegin, int oyEnd) {
         std::vector<float> rowL(static_cast<size_t>(width));
@@ -129,38 +131,45 @@ void clarityV5DownsampleCpu(
             }
         };
 
+        std::vector<double> accL(static_cast<size_t>(aw), 0.0);
+        std::vector<double> accE(static_cast<size_t>(aw), 0.0);
         for (int oy = oyBegin; oy < oyEnd; ++oy) {
             checkProcessingCancellation();
-            const double top = double(oy) * sy;
-            const double bottom = double(oy + 1) * sy;
-            const int iy0 = std::max(0, static_cast<int>(std::floor(top)));
-            const int iy1 = std::min(height, static_cast<int>(std::ceil(bottom)));
+            const AreaSpan1D& ys = ySpans[size_t(oy)];
             float* dstL = outL.data() + size_t(oy) * size_t(aw);
             float* dstE = outE.data() + size_t(oy) * size_t(aw);
-            std::vector<double> accL(size_t(aw), 0.0);
-            std::vector<double> accE(size_t(aw), 0.0);
-            for (int iy = iy0; iy < iy1; ++iy) {
-                const double wy = std::min(bottom, double(iy + 1)) - std::max(top, double(iy));
+            std::fill(accL.begin(), accL.end(), 0.0);
+            std::fill(accE.begin(), accE.end(), 0.0);
+            for (int iy = ys.begin; iy < ys.end; ++iy) {
+                const double wy = (ys.end - ys.begin == 1) ? 1.0
+                    : (iy == ys.begin ? double(ys.wFirst) : (iy == ys.end - 1 ? double(ys.wLast) : 1.0));
                 if (!(wy > 0.0)) continue;
                 fillSrcRow(iy);
                 for (int ox = 0; ox < aw; ++ox) {
-                    const double left = double(ox) * sx;
-                    const double right = double(ox + 1) * sx;
-                    const int ix0 = std::max(0, static_cast<int>(std::floor(left)));
-                    const int ix1 = std::min(width, static_cast<int>(std::ceil(right)));
+                    const AreaSpan1D& xs = xSpans[size_t(ox)];
                     double sumL = 0.0, sumE = 0.0;
-                    for (int ix = ix0; ix < ix1; ++ix) {
-                        const double wx = std::min(right, double(ix + 1)) - std::max(left, double(ix));
-                        sumL += wx * double(rowL[size_t(ix)]);
-                        sumE += wx * double(rowE[size_t(ix)]);
+                    if (xs.end - xs.begin == 1) {
+                        sumL = double(rowL[size_t(xs.begin)]);
+                        sumE = double(rowE[size_t(xs.begin)]);
+                    } else {
+                        sumL = double(xs.wFirst) * double(rowL[size_t(xs.begin)]);
+                        sumE = double(xs.wFirst) * double(rowE[size_t(xs.begin)]);
+                        for (int ix = xs.begin + 1; ix < xs.end - 1; ++ix) {
+                            sumL += double(rowL[size_t(ix)]);
+                            sumE += double(rowE[size_t(ix)]);
+                        }
+                        sumL += double(xs.wLast) * double(rowL[size_t(xs.end - 1)]);
+                        sumE += double(xs.wLast) * double(rowE[size_t(xs.end - 1)]);
+                        sumL *= double(xs.invSum);
+                        sumE *= double(xs.invSum);
                     }
                     accL[size_t(ox)] += wy * sumL;
                     accE[size_t(ox)] += wy * sumE;
                 }
             }
             for (int ox = 0; ox < aw; ++ox) {
-                dstL[ox] = static_cast<float>(accL[size_t(ox)] * invArea);
-                dstE[ox] = static_cast<float>(accE[size_t(ox)] * invArea);
+                dstL[ox] = static_cast<float>(accL[size_t(ox)] * double(ys.invSum));
+                dstE[ox] = static_cast<float>(accE[size_t(ox)] * double(ys.invSum));
             }
         }
     });

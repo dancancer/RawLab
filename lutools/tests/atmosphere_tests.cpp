@@ -1,3 +1,4 @@
+#include "base/area_resample.h"
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/effects/photo_clarity_v5.h"
 #include "domain/effects/photo_dehaze_v5.h"
@@ -1509,8 +1510,152 @@ static void clarityV5ReferenceAndInvariants() {
 #endif
 }
 
+static void resizeV5AreaReferenceAndInvariants() {
+    // Independent double-precision 2D continuous area-average / bilinear reference.
+    auto refResize = [](const ImageData& src, int dstW, int dstH) {
+        ImageData out(dstW, dstH);
+        const bool shrinkX = dstW < src.width, shrinkY = dstH < src.height;
+        const double sx = double(src.width) / double(dstW), sy = double(src.height) / double(dstH);
+        for (int y = 0; y < dstH; ++y) {
+            const double top = shrinkY ? double(y) * sy : 0.0;
+            const double bot = shrinkY ? ((y + 1 == dstH) ? double(src.height) : double(y + 1) * sy) : 0.0;
+            const double py = (!shrinkY && dstH > 1) ? std::clamp(double(y) * double(src.height - 1) / double(dstH - 1), 0.0, double(src.height - 1)) : 0.0;
+            const int iy0 = shrinkY ? std::clamp(int(std::floor(top)), 0, src.height - 1) : int(std::floor(py));
+            const int iy1 = shrinkY ? std::clamp(int(std::ceil(bot)), iy0 + 1, src.height) : std::min(iy0 + 2, src.height);
+            const double ty = shrinkY ? 0.0 : (py - double(iy0));
+            for (int x = 0; x < dstW; ++x) {
+                const double left = shrinkX ? double(x) * sx : 0.0;
+                const double right = shrinkX ? ((x + 1 == dstW) ? double(src.width) : double(x + 1) * sx) : 0.0;
+                const double px = (!shrinkX && dstW > 1) ? std::clamp(double(x) * double(src.width - 1) / double(dstW - 1), 0.0, double(src.width - 1)) : 0.0;
+                const int ix0 = shrinkX ? std::clamp(int(std::floor(left)), 0, src.width - 1) : int(std::floor(px));
+                const int ix1 = shrinkX ? std::clamp(int(std::ceil(right)), ix0 + 1, src.width) : std::min(ix0 + 2, src.width);
+                const double tx = shrinkX ? 0.0 : (px - double(ix0));
+                double rr = 0, gg = 0, bb = 0, wSum = 0;
+                for (int iy = iy0; iy < iy1; ++iy) {
+                    const double wy = shrinkY ? std::max(0.0, std::min(bot, double(iy + 1)) - std::max(top, double(iy)))
+                        : (iy == iy0 ? (1.0 - ty) : ty);
+                    if (!(wy > 0.0)) continue;
+                    for (int ix = ix0; ix < ix1; ++ix) {
+                        const double wx = shrinkX ? std::max(0.0, std::min(right, double(ix + 1)) - std::max(left, double(ix)))
+                            : (ix == ix0 ? (1.0 - tx) : tx);
+                        if (!(wx > 0.0)) continue;
+                        const double w = wx * wy;
+                        const RGB& p = src.at(ix, iy);
+                        rr += p.r * w; gg += p.g * w; bb += p.b * w; wSum += w;
+                    }
+                }
+                out.at(x, y) = {float(rr / wSum), float(gg / wSum), float(bb / wSum)};
+            }
+        }
+        return out;
+    };
+    auto maxDiffDN = [](const ImageData& a, const ImageData& b) {
+        double m = 0.0;
+        for (size_t i = 0; i < a.pixels.size(); ++i) {
+            m = std::max(m, std::abs(double(a.pixels[i].r) - double(b.pixels[i].r)) * 255.0);
+            m = std::max(m, std::abs(double(a.pixels[i].g) - double(b.pixels[i].g)) * 255.0);
+            m = std::max(m, std::abs(double(a.pixels[i].b) - double(b.pixels[i].b)) * 255.0);
+        }
+        return m;
+    };
+    // 1. Double-precision reference across non-integer, integer, single-axis, mixed, narrow, 1x1 shapes.
+    struct Case { int sw, sh, dw, dh; const char* name; };
+    const Case cases[] = {
+        {317, 213, 93, 61, "non-integer"},
+        {400, 300, 100, 75, "integer 4x"},
+        {317, 100, 71, 100, "shrink X only"},
+        {100, 317, 100, 71, "shrink Y only"},
+        {317, 40, 71, 95, "shrink X + up Y"},
+        {40, 317, 95, 71, "up X + shrink Y"},
+        {2000, 3, 137, 3, "narrow wide"},
+        {3, 2000, 3, 137, "narrow tall"},
+        {57, 43, 1, 1, "to 1x1"},
+    };
+    for (const auto& c : cases) {
+        ImageData src(c.sw, c.sh);
+        for (int y = 0; y < c.sh; ++y)
+            for (int x = 0; x < c.sw; ++x)
+                src.at(x, y) = {
+                    0.5f + 0.45f * std::sin(0.31f * x + 0.17f * y),
+                    0.5f + 0.45f * std::cos(0.23f * x - 0.29f * y),
+                    float((x * 37 + y * 17) % 256) / 255.0f
+                };
+        const auto got = resizeAreaOrBilinearCpu(src.pixels.data(), c.sw, c.sh, uint32_t(c.dw), uint32_t(c.dh));
+        const auto ref = refResize(src, c.dw, c.dh);
+        const double dn = maxDiffDN(got, ref);
+        require(dn <= 1.0, (std::string("08 resize double ref failed for ") + c.name + " dn=" + std::to_string(dn)).c_str());
+    }
+    // 2. Constant image invariance.
+    {
+        ImageData cst(317, 213);
+        std::fill(cst.pixels.begin(), cst.pixels.end(), RGB{0.37f, 0.51f, 0.89f});
+        const auto got = resizeAreaOrBilinearCpu(cst.pixels.data(), 317, 213, 13, 7);
+        double maxErr = 0.0;
+        for (const auto& p : got.pixels) {
+            maxErr = std::max({maxErr, std::abs(double(p.r) - 0.37) * 255.0,
+                               std::abs(double(p.g) - 0.51) * 255.0,
+                               std::abs(double(p.b) - 0.89) * 255.0});
+        }
+        require(maxErr <= 0.01, ("08 constant image must stay constant (errDN=" + std::to_string(maxErr) + ")").c_str());
+    }
+    // 3. 1px checkerboard shrunk 4x and 5.33x -> mean gray (0.5); old bilinear fails dramatically.
+    {
+        ImageData cb(512, 512);
+        for (int y = 0; y < 512; ++y)
+            for (int x = 0; x < 512; ++x) {
+                const float v = ((x + y) & 1) ? 1.0f : 0.0f;
+                cb.at(x, y) = {v, v, v};
+            }
+        for (int dst : {128, 96}) {
+            const auto area = resizeAreaOrBilinearCpu(cb.pixels.data(), 512, 512, uint32_t(dst), uint32_t(dst));
+            double areaErr = 0.0;
+            for (const auto& p : area.pixels) areaErr = std::max(areaErr, std::abs(double(p.r) - 0.5));
+            require(areaErr <= 0.02, ("08 checkerboard area shrink must yield mean gray, err=" + std::to_string(areaErr)).c_str());
+            // Old bilinear (corner-aligned) misses pixels and produces strong aliasing.
+            double biErr = 0.0;
+            const double sc = 511.0 / double(dst - 1);
+            for (int y = 0; y < dst; ++y) {
+                const double fy = y * sc; const int y0 = int(fy), y1 = std::min(511, y0 + 1); const double ty = fy - y0;
+                for (int x = 0; x < dst; ++x) {
+                    const double fx = x * sc; const int x0 = int(fx), x1 = std::min(511, x0 + 1); const double tx = fx - x0;
+                    const double c0 = cb.at(x0, y0).r * (1.0 - tx) + cb.at(x1, y0).r * tx;
+                    const double c1 = cb.at(x0, y1).r * (1.0 - tx) + cb.at(x1, y1).r * tx;
+                    biErr = std::max(biErr, std::abs((c0 * (1.0 - ty) + c1 * ty) - 0.5));
+                }
+            }
+            require(biErr > 0.35, ("08 sanity: old bilinear must alias checkerboard (biErr=" + std::to_string(biErr) + ")").c_str());
+        }
+    }
+    // 4. White noise shrunk N=4 and N=8 -> stddev ≈ sigma0 / N.
+    {
+        ImageData wn(512, 512);
+        uint64_t rng = 0x123456789abcdef0ull;
+        auto nextU = [&]() { rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27; return rng * 2685821657736338717ull; };
+        auto stddev = [](const ImageData& img) {
+            double s = 0, s2 = 0;
+            for (const auto& p : img.pixels) { s += p.r; s2 += double(p.r) * p.r; }
+            const double m = s / double(img.pixels.size());
+            return std::sqrt(std::max(0.0, s2 / double(img.pixels.size()) - m * m));
+        };
+        for (auto& p : wn.pixels) {
+            const float v = 0.5f + 0.4f * (float(nextU() >> 40) / float(1u << 24) - 0.5f);
+            p = {v, v, v};
+        }
+        const double s0 = stddev(wn);
+        for (int n : {4, 8}) {
+            const int d = 512 / n;
+            const auto out = resizeAreaOrBilinearCpu(wn.pixels.data(), 512, 512, uint32_t(d), uint32_t(d));
+            const double sn = stddev(out);
+            const double ratio = sn / (s0 / double(n));
+            require(ratio >= 0.85 && ratio <= 1.15,
+                ("08 white noise N=" + std::to_string(n) + " stddev ratio=" + std::to_string(ratio)).c_str());
+        }
+    }
+    std::cout << "BasicV5 area resize reference, checkerboard, noise, and edge cases passed\n";
+}
+
 int main() {
-    try { identityAndRange(); clarityScaleAndProtection(); hazeDirectionAndCache();smoothSkyNoise();extendedWorkingContinuity();scaleCacheAndGradients();coloredHighlightHeadroom();referenceVectors();viewportScaleAndThreads();dehazeV5ReferenceAndInvariants();textureV5ReferenceAndInvariants();clarityV5ReferenceAndInvariants();
+    try { identityAndRange(); clarityScaleAndProtection(); hazeDirectionAndCache();smoothSkyNoise();extendedWorkingContinuity();scaleCacheAndGradients();coloredHighlightHeadroom();referenceVectors();viewportScaleAndThreads();dehazeV5ReferenceAndInvariants();textureV5ReferenceAndInvariants();clarityV5ReferenceAndInvariants();resizeV5AreaReferenceAndInvariants();
         std::cout << "Atmosphere controls tests passed\n"; return 0;
     } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

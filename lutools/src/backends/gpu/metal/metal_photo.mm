@@ -201,7 +201,10 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
             state.geomW, state.geomH, state.targetWidth, state.targetHeight,
             static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
             static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0),
-            savedWeightLayers
+            savedWeightLayers,
+            usesBasicV5Controls(renderParams.processingVersion) &&
+                (state.targetWidth < state.geomW || state.targetHeight < state.geomH ||
+                 state.targetWidth < state.inputWidth || state.targetHeight < state.inputHeight)
         };
         const GpuExecutionPlan iosPlan = planGpuExecution(iosStages, iosPlanSize, state.iosBudget);
         state.localReport.bandRows = iosPlan.bandRows;

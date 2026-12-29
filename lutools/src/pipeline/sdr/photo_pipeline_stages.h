@@ -6,6 +6,7 @@
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/sony2fuji.h"
+#include "base/area_resample.h"
 #include "base/pixel_buffer.h"
 #include "domain/color/photo_gamut.h"
 #include "domain/geometry/photo_geometry.h"
@@ -90,6 +91,34 @@ ImageData resizeBilinear(
     uint32_t targetWidth,
     uint32_t targetHeight
 );
+
+inline ImageData resizeForVersion(
+    const RGB* pixels,
+    int srcWidth,
+    int srcHeight,
+    uint32_t targetWidth,
+    uint32_t targetHeight,
+    ProcessingVersion version
+) {
+    if (usesBasicV5Controls(version) && srcWidth > 0 && srcHeight > 0 &&
+        (targetWidth < static_cast<uint32_t>(srcWidth) || targetHeight < static_cast<uint32_t>(srcHeight))) {
+        return resizeAreaOrBilinearCpu(pixels, srcWidth, srcHeight, targetWidth, targetHeight);
+    }
+    return resizeBilinear(pixels, srcWidth, srcHeight, targetWidth, targetHeight);
+}
+
+inline ImageData resizeForVersion(
+    const ImageData& source,
+    uint32_t targetWidth,
+    uint32_t targetHeight,
+    ProcessingVersion version
+) {
+    if (source.width <= 0 || source.height <= 0 ||
+        source.pixels.size() < static_cast<size_t>(source.width) * static_cast<size_t>(source.height)) {
+        return ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
+    }
+    return resizeForVersion(source.pixels.data(), source.width, source.height, targetWidth, targetHeight, version);
+}
 
 void applyPostLookStages(
     ImageData& image,

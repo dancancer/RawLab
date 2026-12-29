@@ -223,7 +223,10 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state) {
         preInputW, preInputH, preWorkW, preWorkH, preGeomW, preGeomH, state.targetWidth, state.targetHeight,
         static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
         static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0),
-        countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks)
+        countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks),
+        usesBasicV5Controls(renderParams.processingVersion) &&
+            (state.targetWidth < preGeomW || state.targetHeight < preGeomH ||
+             state.targetWidth < preInputW || state.targetHeight < preInputH)
     };
     const GpuExecutionPlan iosPlan = planGpuExecution(iosStages, iosPlanSize, state.iosBudget);
     state.localReport.planned = true;

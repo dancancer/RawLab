@@ -52,12 +52,12 @@ std::string whiteBalanceKey(const RenderParams& params) {
 
 }
 
-ImageData Pipeline::MaskOverlaySource::resized(uint32_t width, uint32_t height) const {
+ImageData Pipeline::MaskOverlaySource::resized(uint32_t width, uint32_t height, ProcessingVersion version) const {
     if (pixels == Pixels::None) return ImageData(static_cast<int>(width), static_cast<int>(height));
     if (pixels == Pixels::SessionRaw) {
-        return resizeBilinear(sessionRaw->data(), sessionRaw->width, sessionRaw->height, width, height);
+        return resizeForVersion(sessionRaw->data(), sessionRaw->width, sessionRaw->height, width, height, version);
     }
-    return resizeBilinear(decoded, width, height);
+    return resizeForVersion(decoded, width, height, version);
 }
 
 ImageData Pipeline::MaskOverlaySource::region(const RoiSubRect& rect) const {
@@ -292,7 +292,8 @@ RenderStatus Pipeline::loadMaskOverlaySource(
         return RenderStatus::Ok;
     }
     const auto& reduced = raw.maskOverlayReduced;
-    const std::string reducedKey = wbBaseKey + whiteBalanceKey(local);
+    const std::string reducedKey = wbBaseKey + whiteBalanceKey(local) +
+        (usesBasicV5Controls(local.processingVersion) ? ":v5area" : "");
     if (keysOk && allowReduced && reduced.key == reducedKey) {
         source.pixels = MaskOverlaySource::Pixels::Reduced;
         source.decoded = reduced.image;
@@ -339,13 +340,13 @@ RenderStatus Pipeline::maskOverlayWorkImage(
     // 拖动中只要小图，但松手后马上要大图；按大图的尺寸留着，松手就不用再解码一次。
     const auto exact = rawCache_->maskOverlayExactSize;
     if (!source.reducedKey.empty() && interactive && exact.first >= width && exact.second >= height) {
-        source.decoded = source.resized(exact.first, exact.second);
+        source.decoded = source.resized(exact.first, exact.second, local.processingVersion);
         rawCache_->maskOverlayReduced = {std::move(source.reducedKey), source.decoded, source.toSrgb,
             source.canvasWidth, source.canvasHeight, source.focal35mm};
         source.reducedKey.clear();
     }
     image = source.decoded.width == w && source.decoded.height == h
-        ? std::move(source.decoded) : source.resized(width, height);
+        ? std::move(source.decoded) : source.resized(width, height, local.processingVersion);
     if (!source.reducedKey.empty()) {
         rawCache_->maskOverlayReduced = {source.reducedKey, image, source.toSrgb,
             source.canvasWidth, source.canvasHeight, source.focal35mm};

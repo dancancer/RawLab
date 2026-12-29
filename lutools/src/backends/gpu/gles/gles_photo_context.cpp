@@ -505,6 +505,7 @@ void GlesPhotoContext::releaseSourceCache() {
     cachedRevision = 0;
     cachedWidth = 0;
     cachedHeight = 0;
+    cachedAreaResize = false;
     basicFieldCacheKey = 0;
     basicFieldCacheW = 0;
     basicFieldCacheH = 0;

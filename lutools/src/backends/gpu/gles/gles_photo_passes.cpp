@@ -197,12 +197,12 @@ void GlesPhotoContext::setLut(const std::shared_ptr<LUT3D>& lut) {
 }
 
 void GlesPhotoContext::bands(const GpuSourceSpan& input, uint32_t width, uint32_t height,
-                                    int stage, ImageData* output, int evalPhase) {
+                                    int stage, ImageData* output, int evalPhase, bool areaDownscale) {
     glUseProgram(program);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, curveUbo);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
     glBindBufferBase(GL_UNIFORM_BUFFER, 2, colorScienceUbo);
-    const PhotoBands plan(input.width, input.height, width, height, std::min(activeBandLimit, blockLimit), dispatchLimit);
+    const PhotoBands plan(input.width, input.height, width, height, std::min(activeBandLimit, blockLimit), dispatchLimit, areaDownscale);
     const size_t sourceRowBytes = static_cast<size_t>(input.width) * sizeof(RGB);
     const size_t outputRowBytes = static_cast<size_t>(width) * sizeof(RGB);
     sizeUniform("sourceSize", input.width, input.height);
@@ -220,8 +220,8 @@ void GlesPhotoContext::bands(const GpuSourceSpan& input, uint32_t width, uint32_
 }
 
 void GlesPhotoContext::bands(const ImageData& input, uint32_t width, uint32_t height,
-                                    int stage, ImageData* output, int evalPhase) {
-    bands(GpuSourceSpan::fromImageData(input), width, height, stage, output, evalPhase);
+                                    int stage, ImageData* output, int evalPhase, bool areaDownscale) {
+    bands(GpuSourceSpan::fromImageData(input), width, height, stage, output, evalPhase, areaDownscale);
 }
 
 void GlesPhotoContext::ensureWorkBuffers() {

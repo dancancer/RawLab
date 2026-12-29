@@ -5,6 +5,7 @@
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/photo_resize_v5_shader.h"
 #include "backends/gpu/common/photo_log_shader.h"
 #include "backends/gpu/common/photo_spatial_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
@@ -318,25 +319,19 @@ inline float3 blur3x3(
     return sum / 9.0f;
 }
 
-kernel void resizeBilinear(
-    constant Params& params [[buffer(0)]],
-    device const packed_float3* source [[buffer(1)]],
-    device packed_float3* destination [[buffer(2)]],
-    uint gid [[thread_position_in_grid]]) {
-    uint count = params.dstWidth * params.dstRows;
-    if (gid >= count) {
-        return;
+)metal" + photoResizeV5ShaderBody("inline ", "float3", "device const packed_float3* source, uint srcRowOffset, uint srcRows, ", "", "float3(source[(uint(clamp(iy, int(srcRowOffset), int(srcRowOffset + srcRows) - 1)) - srcRowOffset) * srcW + uint(clamp(ix, 0, int(srcW) - 1))])") + R"metal(
+kernel void resizeBilinear(constant Params& params [[buffer(0)]], device const packed_float3* source [[buffer(1)]], device packed_float3* destination [[buffer(2)]], uint gid [[thread_position_in_grid]]) {
+    uint count = params.dstWidth * params.dstRows; if (gid >= count) return;
+    uint x = gid % params.dstWidth, y = gid / params.dstWidth + params.dstRowOffset;
+    float3 result;
+    if (params.basicV5 != 0u && (params.dstWidth < params.srcWidth || params.dstHeight < params.srcHeight)) {
+        result = resizeAreaV5(source, params.srcRowOffset, params.srcRows, x, y, params.srcWidth, params.srcHeight, params.dstWidth, params.dstHeight);
+    } else {
+        float sx = params.dstWidth == 1u ? 0.0f : float(params.srcWidth - 1u) / float(params.dstWidth - 1u);
+        float sy = params.dstHeight == 1u ? 0.0f : float(params.srcHeight - 1u) / float(params.dstHeight - 1u);
+        result = sampleBilinear(source, params.srcWidth, params.srcHeight, float(x) * sx, float(y) * sy, params.srcRowOffset);
     }
-    uint x = gid % params.dstWidth;
-    uint y = gid / params.dstWidth + params.dstRowOffset;
-    float scaleX = params.dstWidth == 1u ? 0.0f :
-        float(params.srcWidth - 1u) / float(params.dstWidth - 1u);
-    float scaleY = params.dstHeight == 1u ? 0.0f :
-        float(params.srcHeight - 1u) / float(params.dstHeight - 1u);
-    float3 result = sampleBilinear(source, params.srcWidth, params.srcHeight,
-        float(x) * scaleX, float(y) * scaleY, params.srcRowOffset);
-    destination[gid] = packed_float3(result);
-}
+    destination[gid] = packed_float3(result); }
 
 kernel void matrixExposure(
     constant Params& params [[buffer(0)]],

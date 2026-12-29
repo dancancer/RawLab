@@ -10,6 +10,7 @@
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/photo_resize_v5_shader.h"
 #include <cstdint>
 namespace sony2fuji {
 inline const std::string kD3DPhotoShader = toneControlsShader("float3", ShaderDialect::Hlsl) + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + photoGamutShader(ShaderDialect::Hlsl) + R"hlsl(
@@ -345,13 +346,12 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         colorGradingMix.x,colorGradingMix.y);
 }
 float3 readPixel(uint2 p) { return source[(p.y-band.x)*dimensions.x+p.x]; }
+)hlsl" + photoResizeV5ShaderBody("", "float3", "", "[loop] ", "readPixel(uint2((uint)clamp(ix, 0, (int)srcW - 1), (uint)clamp(iy, 0, (int)srcH - 1)))") + R"hlsl(
 float3 resizeLinear(uint2 xy) {
-    float2 scale=float2(dimensions.z==1 ? 0 : float(dimensions.x-1)/float(dimensions.z-1),
-        dimensions.w==1 ? 0 : float(dimensions.y-1)/float(dimensions.w-1));
+    if (contrastV5.x != 0.0 && (dimensions.z < dimensions.x || dimensions.w < dimensions.y)) return resizeAreaV5(xy.x, xy.y, dimensions.x, dimensions.y, dimensions.z, dimensions.w);
+    float2 scale=float2(dimensions.z==1 ? 0 : float(dimensions.x-1)/float(dimensions.z-1), dimensions.w==1 ? 0 : float(dimensions.y-1)/float(dimensions.w-1));
     float2 p=min(xy*scale,float2(dimensions.xy-1));uint2 low=(uint2)floor(p),high=min(low+1,dimensions.xy-1);float2 t=p-low;
-    float3 a=readPixel(low), b=readPixel(uint2(high.x,low.y)), c=readPixel(uint2(low.x,high.y)), d=readPixel(high);
-    return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y);
-}
+    return lerp(lerp(readPixel(low),readPixel(uint2(high.x,low.y)),t.x),lerp(readPixel(uint2(low.x,high.y)),readPixel(high),t.x),t.y); }
 [numthreads(16,16,1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if(id.x>=dimensions.z || id.y>=band.z)return;

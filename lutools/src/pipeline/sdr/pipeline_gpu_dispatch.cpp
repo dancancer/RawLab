@@ -445,7 +445,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
         const RenderStatus status = computeTargetSize(local_, static_cast<uint32_t>(image_.width), static_cast<uint32_t>(image_.height), &width, &height);
         if (status != RenderStatus::Ok) return status;
         if (width != static_cast<uint32_t>(image_.width) || height != static_cast<uint32_t>(image_.height))
-            image_ = resizeBilinear(image_, width, height);
+            image_ = resizeForVersion(image_, width, height, local_.processingVersion);
     }
 
     const auto cpuToSrgb = local_.hasCustomToSrgb
