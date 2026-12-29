@@ -591,6 +591,7 @@ float RAWProcessor::Impl::measureBaselineEV(
         auto* previewCache = currentPreviewExposureCache();
         auto preview = previewCache ? previewCache->getOrLoad(filepath_) : localPreviewCache_.getOrLoad(filepath_);
         if (!preview.empty()) {
+            // 文件自带的校正只该提亮四角。相机预览未必校正过四角，把增益算进来会让整张变暗。
             std::vector<float> luminance;
             luminance.reserve(128 * 128);
             alignas(16) float coordinates[6];
@@ -599,7 +600,7 @@ float RAWProcessor::Impl::measureBaselineEV(
                 const int col = (2 * x + 1) * width / 256;
                 if (correction.hasGeometry()) correction.map(col, row, 1, 1, coordinates);
                 const auto p = sampleProcessedRGB(image, width, height, channels, cameraMatrix, scale,
-                    correction, replacement, correction.hasFileGains(), row, col, correction.hasGeometry() ? coordinates : nullptr);
+                    correction, replacement, /*applyFileGains=*/false, row, col, correction.hasGeometry() ? coordinates : nullptr);
                 luminance.push_back(std::max(0.0f, .2126f * p.r + .7152f * p.g + .0722f * p.b));
             }
             bool matched = false;

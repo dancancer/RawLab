@@ -351,40 +351,44 @@ void lensDatabaseKeepsGeometry(const TempDir& dir) {
 }
 #endif
 
-// 相机内嵌的预览图已经校正过四角。按它对齐曝光时，要拿校正后的画面去比。
-void exposureFollowsPreview(const TempDir& dir) {
+// 校正只提亮四角。相机的预览有的校正过四角，有的没有；对齐预览时不算这份增益，两种都不会改变中间的亮度。
+void exposureIgnoresCornerGain(const TempDir& dir) {
     const auto frame = plainFrame();
     const auto source = dir.file("exposure-source.dng"), flat = dir.file("exposure-flat.dng");
-    const auto mapped = dir.file("exposure.dng"), corrected = dir.file("exposure-corrected.dng");
-    const auto signal = smooth();
-    writeBayer(source, frame, signal, {tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
+    writeBayer(source, frame, smooth(), {tag(kOpcodeList3, opcodeList({colorRamp(frame)}))});
     const auto gain = colorExpected(frame);
+    const auto signal = smooth();
     writeBayer(flat, frame, [&](int c, int slot, int row, int col) {
         return std::min(signal(c, slot, row, col) * gain(c, row, col), 1.9);
     });
-    auto preview = develop(flat, versionOptions(4));
-    for (auto& pixel : preview.pixels)
-        for (float* value : {&pixel.r, &pixel.g, &pixel.b}) *value = std::pow(std::clamp(*value * .8f, 0.f, 1.f), 1 / 2.2f);
-    addPreview(source, mapped, preview, dir);
-    addPreview(flat, corrected, preview, dir);
-    const auto baseline = [&](const std::string& path, int version, bool display) {
-        auto options = versionOptions(version);
-        options.matchEmbeddedPreviewExposure = true;
-        options.matchPreviewAfterDisplay = display;
-        RAWProcessor processor;
-        ImageData image;
-        float estimate = 0;
-        require(processor.loadFile(path) == ErrorCode::Success && processor.process(options, image) == ErrorCode::Success, "decode");
-        const float processed = processor.getBaselineExposureEV();
-        require(processed != 0 && processor.estimatePreviewExposure(options, estimate) == ErrorCode::Success, "a preview was matched");
-        requirePass(std::abs(estimate - processed) < .05f, "the quick exposure estimate agrees with the full decode");
-        return processed;
-    };
-    for (const bool display : {false, true}) {
-        const float four = baseline(mapped, 4, display), five = baseline(mapped, 5, display), reference = baseline(corrected, 4, display);
-        std::cout << "preview exposure: version 4 " << four << " EV, version 5 " << five << " EV, corrected file " << reference << " EV\n";
-        requirePass(std::abs(five - reference) < .03f && four - five > .3f,
-                    "version 5 matches the preview with corrected corners instead of brightening the whole photo");
+    const auto matrix = toCamera(source);
+    int index = 0;
+    for (const auto& [name, look] : {std::pair{"a preview with dark corners", source}, std::pair{"a preview with corrected corners", flat}}) {
+        auto preview = develop(look, versionOptions(4));
+        for (auto& pixel : preview.pixels)
+            for (float* value : {&pixel.r, &pixel.g, &pixel.b}) *value = std::pow(std::clamp(*value * .8f, 0.f, 1.f), 1 / 2.2f);
+        const auto photo = dir.file("exposure" + std::to_string(index++) + ".dng");
+        addPreview(source, photo, preview, dir);
+        for (const bool display : {false, true}) {
+            const auto render = [&](int version, float& baseline) {
+                auto options = versionOptions(version);
+                options.matchEmbeddedPreviewExposure = true;
+                options.matchPreviewAfterDisplay = display;
+                RAWProcessor processor;
+                ImageData image;
+                float estimate = 0;
+                require(processor.loadFile(photo) == ErrorCode::Success && processor.process(options, image) == ErrorCode::Success, "decode");
+                baseline = processor.getBaselineExposureEV();
+                require(baseline != 0 && processor.estimatePreviewExposure(options, estimate) == ErrorCode::Success, "a preview was matched");
+                requirePass(std::abs(estimate - baseline) < .05f, "the quick exposure estimate agrees with the full decode");
+                return image;
+            };
+            float four = 0, five = 0;
+            const auto before = render(4, four), after = render(5, five);
+            std::cout << name << ": version 4 " << four << " EV, version 5 " << five << " EV\n";
+            requirePass(four == five && worstGainError(before, after, matrix, frame, colorExpected(frame)) < 2e-3,
+                        std::string(name) + ": version 5 changes the picture by the gain of the file and nothing else");
+        }
     }
 }
 
@@ -620,7 +624,7 @@ void realPhoto(const std::string& path) {
     }
     std::cout << '\n';
     requirePass(compared > 100000 && worst < .01, "every compared pixel of the sample follows the map in the file");
-    requirePass(std::abs(ev[0]) < .1 && ev[9] > 1, "the centre keeps its brightness and the corners gain more than one stop");
+    requirePass(std::abs(ev[0]) < .1 && ev[9] > 1, "the map leaves the centre alone and adds more than one stop to the corners");
 }
 
 }
@@ -646,7 +650,7 @@ int main(int argc, char** argv) {
 #ifdef SONY2FUJI_ENABLE_LENSFUN
         lensDatabaseKeepsGeometry(dir);
 #endif
-        exposureFollowsPreview(dir);
+        exposureIgnoresCornerGain(dir);
 #ifdef SONY2FUJI_ENABLE_DNGSDK
         sdkCorrectsOnce(dir);
 #endif
