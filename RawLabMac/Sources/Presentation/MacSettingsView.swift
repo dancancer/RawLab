@@ -600,8 +600,7 @@ struct MacSettingsView: View {
                             Text(L10n.text("接口地址"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            TextField("http://127.0.0.1:11434/v1", text: $settings.endpointURL)
-                                .textFieldStyle(.roundedBorder)
+                            HintTextField(title: L10n.text("接口地址"), hint: HintTextField.example(settings.providerKind.defaultEndpoint), text: $settings.endpointURL)
                                 .font(.system(size: 12, design: .monospaced))
                                 .accessibilityIdentifier("settings.agent.endpointField")
                         }
@@ -610,8 +609,7 @@ struct MacSettingsView: View {
                             Text(L10n.text("模型名称"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            TextField("qwen2.5vl:7b", text: $settings.model)
-                                .textFieldStyle(.roundedBorder)
+                            HintTextField(title: L10n.text("模型名称"), hint: HintTextField.example(settings.providerKind.defaultModel), text: $settings.model)
                                 .font(.system(size: 12, design: .monospaced))
                                 .accessibilityIdentifier("settings.agent.modelField")
                         }
@@ -642,8 +640,7 @@ struct MacSettingsView: View {
                                 }
 
                                 HStack(spacing: 8) {
-                                    SecureField(L10n.text("输入 API Key（不会写入明文配置或日志）"), text: $apiKeyInput)
-                                        .textFieldStyle(.roundedBorder)
+                                    HintTextField(title: "API Key", hint: L10n.text("输入 API Key（不会写入明文配置或日志）"), text: $apiKeyInput, isSecure: true)
                                         .accessibilityIdentifier("settings.agent.apiKeyField")
 
                                     Button(L10n.text("存入钥匙串")) {

@@ -60,7 +60,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$APP/Contents/MacOS/test"
     "$ROOT/RawLabMac/Sources/Library/WorkspaceSelectionBar.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayMultiSelect.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController+MultiSelect.swift" \
-    "$ROOT/RawLabMac/Sources/Pinejay/PinejayConnectField.swift" \
+    "$ROOT/RawLabMac/Sources/Inputs/HintTextField.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejaySidebarView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayFolderTreeView.swift" \
     "$ROOT/RawLabMac/Sources/Pinejay/PinejayPhotoGridView.swift" \
