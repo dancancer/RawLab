@@ -1411,6 +1411,90 @@ void verifyTextureV5CacheAndEarlyResizeContract(const std::string& rawPath) {
     }
 }
 
+void verifyNonRawRoiLocalMaskCacheVersionIsolation() {
+    // 08b Item 2: non-RAW DisplayBuffer (> 1024px) in ROI with auto-mask brush must not reuse v4 localMaskCache after switching to v5.
+    const int W = 3072, H = 1024;
+    std::vector<uint8_t> img(size_t(W) * H * 3u, 0u);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const size_t idx = (size_t(y) * W + x) * 3u;
+            if (x < W / 2) {
+                // Period-3 vertical stripes at 3x downscale (3072 -> 1024): v4 bilinear samples
+                // (gx + 0.5)*3 - 0.5 = 3*gx + 1 (pure 250 across the entire left half), while v5 area-average blends to 90.
+                const uint8_t v = (x % 3 == 1) ? 250u : 10u;
+                img[idx + 0] = v; img[idx + 1] = v; img[idx + 2] = v;
+            } else {
+                // Smooth mid-dark right half (90) matches v5 area-average anchor (90) and rejects v4 bilinear (250).
+                img[idx + 0] = 90u; img[idx + 1] = 90u; img[idx + 2] = 90u;
+            }
+        }
+    }
+    LocalMaskStackOptions lm;
+    LocalMaskLayer layer;
+    layer.id = "automask_v4v5";
+    layer.enabled = true;
+    layer.amount = 100.0f;
+    layer.adjustments.exposureEv = 1.5f;
+    MaskComponent comp;
+    comp.kind = MaskComponentKind::Brush;
+    comp.op = MaskBooleanOp::Add;
+    BrushStroke stroke;
+    stroke.autoMask = true;
+    stroke.radius = 0.25f;
+    stroke.feather = 0.0f;
+    stroke.flow = 100.0f;
+    stroke.points = {{0.05f, 0.50f}, {0.60f, 0.50f}};
+    comp.brush.strokes.push_back(stroke);
+    layer.components.push_back(comp);
+    lm.layers.push_back(layer);
+
+    Pipeline::RenderExecutionOptions ro{};
+    ro.inputType = RenderInputType::DisplayBuffer;
+    ro.inputPixels = img.data();
+    ro.inputWidth = W;
+    ro.inputHeight = H;
+    ro.inputPixelFormat = PixelBufferFormat::RGB8;
+    ro.inputColorSpace = ColorSpace::sRGB;
+    ro.intent = RenderIntent::Preview;
+    ro.outputTarget = RenderOutputTarget::Buffer;
+    ro.outputFormat = RenderOutputFormat::RGB8;
+    ro.viewportRoi = {true, 0.50, 0.35, 0.75, 0.65, 512};
+
+    CanonicalEditState stV4{};
+    stV4.processingVersion = ProcessingVersion::FrontEndV4;
+    stV4.localMasks = lm;
+    CanonicalEditState stV5 = stV4;
+    stV5.processingVersion = ProcessingVersion::BasicV5;
+
+    Pipeline reused;
+    reused.setGpuConfig(GpuMode::Off);
+    OwnedPixelBuffer outV4, outV5Reused, outV5Fresh;
+    require(reused.applyEditState(stV4) == RenderStatus::Ok &&
+            reused.renderWithOptions(ro, nullptr, &outV4) == RenderStatus::Ok, "08b ROI v4 render");
+    require(reused.applyEditState(stV5) == RenderStatus::Ok &&
+            reused.renderWithOptions(ro, nullptr, &outV5Reused) == RenderStatus::Ok, "08b ROI v5 reused render");
+
+    Pipeline fresh;
+    fresh.setGpuConfig(GpuMode::Off);
+    require(fresh.applyEditState(stV5) == RenderStatus::Ok &&
+            fresh.renderWithOptions(ro, nullptr, &outV5Fresh) == RenderStatus::Ok, "08b ROI v5 fresh render");
+
+    auto maxDiffBytes = [](const OwnedPixelBuffer& a, const OwnedPixelBuffer& b) -> int {
+        require(a.width == b.width && a.height == b.height && a.sizeBytes == b.sizeBytes && a.data && b.data, "08b buf mismatch");
+        int mx = 0;
+        const auto* pa = static_cast<const uint8_t*>(a.data);
+        const auto* pb = static_cast<const uint8_t*>(b.data);
+        for (size_t i = 0; i < a.sizeBytes; ++i) mx = std::max(mx, std::abs(int(pa[i]) - int(pb[i])));
+        return mx;
+    };
+    const int diffV4V5 = maxDiffBytes(outV4, outV5Fresh);
+    const int diffReusedFresh = maxDiffBytes(outV5Reused, outV5Fresh);
+    std::cout << "08b non-RAW ROI localMaskCache v4->v5 diffV4V5=" << diffV4V5
+              << " diffReusedFresh=" << diffReusedFresh << " DN\n";
+    require(diffV4V5 >= 10, "08b test fixture must differentiate v4 vs v5 guide anchor (got " + std::to_string(diffV4V5) + " DN)");
+    require(diffReusedFresh == 0, "08b non-RAW ROI v4->v5 switch must invalidate localMaskCache (got " + std::to_string(diffReusedFresh) + " DN)");
+}
+
 }
 
 int main() {
@@ -1427,6 +1511,7 @@ int main() {
         verifyBasicV5LocalMaskToneContract(rawPath);
         verifyBasicV5LocalMaskContrastContract(rawPath);
         verifyTextureV5CacheAndEarlyResizeContract(rawPath);
+        verifyNonRawRoiLocalMaskCacheVersionIsolation();
         std::cout << "PASS: BasicToneV3Field cache decouples scalar exposure, caches ROI/mask overlay, and isolates v4/v5 across CPU/Auto\n";
         return 0;
     } catch (const std::exception& error) {

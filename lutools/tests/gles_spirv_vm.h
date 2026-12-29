@@ -59,6 +59,7 @@ struct GlesVmStats {
     size_t totalBufferDataBytes = 0;
     size_t maxBufferDataBytes = 0;
     size_t totalBufferSubDataBytes = 0;
+    size_t totalMapReadBytes = 0;
     size_t dispatchCalls = 0;
     size_t texImage3DCalls = 0;
     size_t compileShaderCalls = 0;
@@ -85,6 +86,7 @@ struct GlesVmStats {
         totalBufferDataBytes = 0;
         maxBufferDataBytes = 0;
         totalBufferSubDataBytes = 0;
+        totalMapReadBytes = 0;
         dispatchCalls = 0;
         texImage3DCalls = 0;
         compileShaderCalls = 0;
@@ -2173,7 +2175,7 @@ void glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOff
         std::memmove(dst.bytes.data() + writeOffset, src.bytes.data() + readOffset, static_cast<size_t>(size));
     }
 }
-void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield) {
+void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
     auto& s = detail::state();
     if (s.config.failNextMapBufferError != GL_NO_ERROR) {
         s.lastError = s.config.failNextMapBufferError;
@@ -2185,6 +2187,9 @@ void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
     if (offset < 0 || length < 0 || size_t(offset) + size_t(length) > b.bytes.size()) {
         s.lastError = GL_INVALID_VALUE;
         return nullptr;
+    }
+    if ((access & GL_MAP_READ_BIT) != 0u) {
+        s.stats.totalMapReadBytes += static_cast<size_t>(length);
     }
     b.mapped = true;
     return b.bytes.data() + offset;

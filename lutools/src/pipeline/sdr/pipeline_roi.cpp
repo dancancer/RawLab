@@ -48,6 +48,7 @@ LocalMaskPreparedCacheKey makeRoiLocalMaskCacheKey(
     k.calibHash = ch;
     uint64_t bh = 14695981039346656037ULL;
     hashPod(bh, &basicTone, sizeof(basicTone));
+    hashPod(bh, &local.processingVersion, sizeof(local.processingVersion));
     k.basicToneHash = bh;
     uint64_t dh = 14695981039346656037ULL;
     hashPod(dh, &local.defringe, sizeof(local.defringe));

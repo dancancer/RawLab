@@ -1468,6 +1468,20 @@ int main(int argc, char** argv) {
             const auto band0 = pb20.at(0u);
             RAWLAB_CHECK(band0.first == 0u && band0.last >= 19u,
                 "08 PhotoBands areaDownscale 20x covers all 20 source rows for row 0");
+            // 08b: 45MP (8192x5464) -> 1536x1024 banded area downscale stays strictly within 16 MiB band budget with 0 full-res host intermediate.
+            const PhotoBands pb45(8192u, 5464u, 1536u, 1024u, kPhotoTileBytes, UINT32_MAX, true);
+            size_t peakSrcBandBytes = 0, peakDstBandBytes = 0;
+            uint32_t coveredRows = 0;
+            for (uint32_t row = 0; row < 1024u;) {
+                const auto b = pb45.at(row);
+                peakSrcBandBytes = std::max(peakSrcBandBytes, size_t(b.last - b.first + 1u) * 8192u * sizeof(RGB));
+                peakDstBandBytes = std::max(peakDstBandBytes, size_t(b.rows) * 1536u * sizeof(RGB));
+                coveredRows += b.rows;
+                row += b.rows;
+            }
+            RAWLAB_CHECK(coveredRows == 1024u && peakSrcBandBytes <= kPhotoTileBytes && peakDstBandBytes <= kPhotoTileBytes,
+                "08b 45MP -> 1536 PhotoBands keeps every band <= 16 MiB (srcPeak=" +
+                std::to_string(peakSrcBandBytes) + " dstPeak=" + std::to_string(peakDstBandBytes) + ")");
         }
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {

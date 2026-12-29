@@ -4589,19 +4589,53 @@ void testBasicV5ContrastGlesParity() {
                     rp.intent = sony2fuji::RenderIntent::Final;
                     sony2fuji::GlesPhotoRenderer gRes, gBand;
                     sony2fuji::ImageData oRes, oBand;
+                    const size_t dstBytes48 = size_t(48u) * 48u * sizeof(sony2fuji::RGB);
+                    const size_t srcBytes256 = cb.pixels.size() * sizeof(sony2fuji::RGB);
+                    rawlabtest::glesVmStats().resetCounters();
                     const bool okRes = gRes.render(cb, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 920u, oRes);
+                    const size_t resMapRead = rawlabtest::glesVmStats().totalMapReadBytes;
+                    const size_t resUploadBytes = rawlabtest::glesVmStats().totalBufferSubDataBytes;
+                    checkPass(okRes && gRes.lastExecutionReport().tier == sony2fuji::GpuExecutionTier::Resident &&
+                        gRes.readbackCount() == 1 && resMapRead == dstBytes48 && resUploadBytes <= srcBytes256 + 16384u,
+                        "GLES 08b BasicV5 Final shrink uses Resident path with 0 full-res host readback (tier=" +
+                        std::to_string(int(gRes.lastExecutionReport().tier)) + " rb=" + std::to_string(gRes.readbackCount()) +
+                        " mapRead=" + std::to_string(resMapRead) + " upload=" + std::to_string(resUploadBytes) + ")");
                     const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
                     rawlabtest::glesVmConfig().maxSsboBytes = 96u * 1024u;
+                    rawlabtest::glesVmStats().resetCounters();
                     const bool okBand = gBand.render(cb, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 920u, oBand);
+                    const size_t bandMapRead256 = rawlabtest::glesVmStats().totalMapReadBytes;
+                    const size_t bandMaxBuf256 = rawlabtest::glesVmStats().maxBufferDataBytes;
+                    const size_t bandUpload256 = rawlabtest::glesVmStats().totalBufferSubDataBytes;
+                    // Larger source (512x256 -> 48x48) must keep total readback bytes constant == dstBytes48 (independent of source size).
+                    sony2fuji::ImageData cb512(512, 256);
+                    for (int y = 0; y < 256; ++y)
+                        for (int x = 0; x < 512; ++x) {
+                            const float v = ((x + y) & 1) ? 1.0f : 0.0f;
+                            cb512.at(x, y) = {v, v, v};
+                        }
+                    sony2fuji::ImageData oBand512;
+                    rawlabtest::glesVmStats().resetCounters();
+                    const bool okBand512 = gBand.render(cb512, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 922u, oBand512);
+                    const size_t bandMapRead512 = rawlabtest::glesVmStats().totalMapReadBytes;
+                    const size_t bandMaxBuf512 = rawlabtest::glesVmStats().maxBufferDataBytes;
                     rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
                     const auto cpuRef = sony2fuji::resizeAreaOrBilinearCpu(cb.pixels.data(), cb.width, cb.height, 48u, 48u);
                     const double dRes = maxPixelDiff(oRes, cpuRef) * 255.0;
                     const double dBand = maxPixelDiff(oBand, cpuRef) * 255.0;
+                    const double dResBand = maxPixelDiff(oRes, oBand) * 255.0;
                     double errHalf = 0.0;
                     for (const auto& p : oRes.pixels) errHalf = std::max(errHalf, std::abs(double(p.r) - 0.5));
-                    checkPass(okRes && okBand && dRes <= 1.0 && dBand <= 1.0 && errHalf <= 0.02,
+                    checkPass(okRes && okBand && okBand512 && dRes <= 1.0 && dBand <= 1.0 && dResBand <= 1.0 && errHalf <= 0.02,
                         "GLES 08 BasicV5 checkerboard Final dRes=" + std::to_string(dRes) +
-                        " dBand=" + std::to_string(dBand) + " errHalf=" + std::to_string(errHalf));
+                        " dBand=" + std::to_string(dBand) + " dResBand=" + std::to_string(dResBand) + " errHalf=" + std::to_string(errHalf));
+                    checkPass(bandMapRead256 == dstBytes48 && bandMapRead512 == dstBytes48 &&
+                        bandMaxBuf256 <= 96u * 1024u && bandMaxBuf512 <= 96u * 1024u &&
+                        bandUpload256 < srcBytes256 * 3u / 2u,
+                        "GLES 08b Banded BasicV5 Final shrink reads only output rows (read256=" +
+                        std::to_string(bandMapRead256) + " read512=" + std::to_string(bandMapRead512) +
+                        " dst=" + std::to_string(dstBytes48) + " upload256=" + std::to_string(bandUpload256) +
+                        " maxBuf=" + std::to_string(std::max(bandMaxBuf256, bandMaxBuf512)) + ")");
                     // Single-axis shrink & non-integer shrink on synthetic pattern.
                     const auto tEnc = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, {});
                     const struct { uint32_t dw, dh; const char* name; } cases[] = {

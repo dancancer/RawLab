@@ -1,5 +1,6 @@
 #include "backends/gpu/d3d11/d3d11_photo_internal.h"
 #include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/photo_bands.h"
 #include "domain/effects/chroma_denoise.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/recipe/analog_internal.h"
@@ -721,9 +722,30 @@ bool D3D11PhotoRenderer::Impl::renderBandedPath(
         ImageData result(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
         const bool areaShrink = usesBasicV5Controls(params.processingVersion) && (bandOutW < setup.inputW || bandOutH < setup.inputH);
         if (stageMode == 4u && areaShrink) {
-            ImageData evaluated(static_cast<int>(setup.inputW), static_cast<int>(setup.inputH));
-            bands(input, setup.inputW, setup.inputH, setup.p, 4u, evaluated);
-            bands(evaluated, bandOutW, bandOutH, setup.p, 1u, result);
+            const size_t dispatchLimit = std::min<size_t>(UINT32_MAX, size_t(std::max(setup.inputW, bandOutW)) * (65535 * 16));
+            const PhotoBands plan(setup.inputW, setup.inputH, bandOutW, bandOutH, kPhotoTileBytes, dispatchLimit, true);
+            size_t sourceCapacity = 0, outputCapacity = 0;
+            for (uint32_t row = 0; row < bandOutH;) {
+                const auto band = plan.at(row);
+                sourceCapacity = std::max(sourceCapacity, size_t(band.last - band.first + 1u) * setup.inputW);
+                outputCapacity = std::max(outputCapacity, size_t(band.rows) * bandOutW);
+                row += band.rows;
+            }
+            allocate(tileSource, sourceCapacity, false);
+            allocate(processing[1], sourceCapacity, true);
+            allocate(processing[0], outputCapacity, true);
+            for (uint32_t row = 0; row < bandOutH;) {
+                checkProcessingCancellation();
+                const auto band = plan.at(row);
+                const uint32_t srcRows = band.last - band.first + 1u;
+                write(tileSource, input.pixels + size_t(band.first) * setup.inputW, size_t(srcRows) * setup.inputW);
+                dispatch(tileSource, processing[1], setup.p, 4u, setup.inputW, setup.inputH, setup.inputW, setup.inputH,
+                    band.first, band.first, srcRows, 0u);
+                dispatch(processing[1], processing[0], setup.p, 1u, setup.inputW, setup.inputH, bandOutW, bandOutH,
+                    band.first, row, band.rows, 0u);
+                read(processing[0], result.pixels.data() + size_t(row) * bandOutW, size_t(band.rows) * bandOutW);
+                row += band.rows;
+            }
         } else {
             bands(input, bandOutW, bandOutH, setup.p, stageMode, result);
         }

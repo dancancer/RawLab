@@ -299,8 +299,10 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
         if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
     }
 
+    const bool areaFinalShrink = (params.intent != RenderIntent::Preview) &&
+        usesBasicV5Controls(params.processingVersion) && (setup.width < setup.upw || setup.height < setup.uph);
     if (setup.fullResident && (setup.nativeFilters || setup.doGeom || setup.doOutSharpen ||
-                               setup.doDirect || setup.doSurface || setup.useGpuBasicField || setup.hasPreLook)) {
+                               setup.doDirect || setup.doSurface || setup.useGpuBasicField || setup.hasPreLook || areaFinalShrink)) {
         if (setup.revision == 0 || context.cachedMode != GlesPhotoContext::CacheMode::RawSource ||
             context.cachedRevision != setup.revision || context.cachedWidth != setup.upw ||
             context.cachedHeight != setup.uph) {
@@ -723,8 +725,10 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
 
         context.lastResident = false;
         bool ok = false;
+        const bool areaFinalShrink = (setup.params.intent != RenderIntent::Preview) &&
+            usesBasicV5Controls(setup.params.processingVersion) && (setup.width < setup.upw || setup.height < setup.uph);
         if (setup.nativeFilters || setup.doGeom || setup.doOutSharpen || setup.doDirect ||
-            setup.doSurface || setup.hasPreLook) {
+            setup.doSurface || setup.hasPreLook || (setup.fullResident && areaFinalShrink)) {
             ok = setup.fullResident
                 ? executeResidentPipeline(context, setup, output, outcome, lastReport_)
                 : executeBandedPipeline(context, setup, output, outcome, lastReport_);

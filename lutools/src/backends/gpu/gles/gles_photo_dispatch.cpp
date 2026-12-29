@@ -1,4 +1,5 @@
 #include "backends/gpu/gles/gles_photo_internal.h"
+#include "backends/gpu/common/photo_bands.h"
 
 namespace sony2fuji::gles_photo_detail {
 namespace {
@@ -659,13 +660,37 @@ bool executeSimplePipeline(GlesPhotoContext& context, const PhotoRenderSetup& se
         context.read(result.pixels.data(), bytes);
         context.lastResident = true;
     } else if (!preview && areaShrink) {
-        ImageData evaluated(static_cast<int>(setup.upw), static_cast<int>(setup.uph));
-        context.bands(setup.input, setup.upw, setup.uph, 2, &evaluated, 0);
+        context.cachedMode = GlesPhotoContext::CacheMode::None;
+        context.cachedRevision = 0;
+        restoreBandedPhotoProgramState(context);
+        const size_t bandByteLimit = std::min(
+            std::min(context.activeBandLimit, context.blockLimit),
+            context.dispatchLimit * sizeof(RGB));
+        const PhotoBands plan(setup.upw, setup.uph, setup.width, setup.height, bandByteLimit, context.dispatchLimit, true);
+        const size_t sourceRowBytes = static_cast<size_t>(setup.upw) * sizeof(RGB);
+        const size_t outputRowBytes = static_cast<size_t>(setup.width) * sizeof(RGB);
+        for (uint32_t row = 0; row < setup.height;) {
+            checkProcessingCancellation();
+            const auto band = plan.at(row);
+            const size_t srcRows = static_cast<size_t>(band.last - band.first + 1u);
+            const size_t srcBandBytes = srcRows * sourceRowBytes;
+            const size_t dstBandBytes = static_cast<size_t>(band.rows) * outputRowBytes;
+            context.upload(setup.input.pixels + static_cast<size_t>(band.first) * setup.upw, srcBandBytes);
+            context.allocate(1, srcBandBytes);
+            context.sizeUniform("sourceSize", setup.upw, setup.uph);
+            context.sizeUniform("destinationSize", setup.upw, setup.uph);
+            context.dispatch(0, 1, srcRows * setup.upw, band.first, band.first, 0, 2, 0);
+            context.allocate(2, dstBandBytes);
+            context.sizeUniform("sourceSize", setup.upw, setup.uph);
+            context.sizeUniform("destinationSize", setup.width, setup.height);
+            context.dispatch(1, 2, static_cast<size_t>(band.rows) * setup.width, band.first, row, 0, 4, 0);
+            context.read(result.pixels.data() + static_cast<size_t>(row) * setup.width, dstBandBytes);
+            row += band.rows;
+        }
         if (setup.useDcp && context.hasDcpInvalid()) {
             outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
             return false;
         }
-        context.bands(evaluated, setup.width, setup.height, 4, &result, 0, true);
     } else {
         context.bands(setup.input, setup.width, setup.height, preview ? 3 : 2, &result, 0, areaShrink);
         if (setup.useDcp && context.hasDcpInvalid()) {
