@@ -286,7 +286,7 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
                             row?.settings?.let { settings ->
                                 var expanded by remember { mutableStateOf(false) }
                                 TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.collection_saved_settings)) }
-                                if (expanded) SettingsSummary(settings, settings.film)
+                                if (expanded) SettingsSummary(settings, settings.film, row.target.inputKind == com.rawlab.android.format.PhotoInputKind.RAW)
                             }
                         }
                     }

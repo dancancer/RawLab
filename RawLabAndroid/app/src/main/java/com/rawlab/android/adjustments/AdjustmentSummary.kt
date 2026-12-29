@@ -94,6 +94,9 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
             WHITE_BALANCE_MODE -> text(when (value.text) { "camera" -> "相机白平衡（按目标照片）"; "temperature" -> "自定义"; "relative" -> "相对白平衡"; else -> "不适用" })
             TEMPERATURE, TINT -> if (value == AdjustmentValue.Null) {
                 text(if (payload[WHITE_BALANCE_MODE]?.text == "camera") "相机白平衡（按目标照片）" else "不适用")
+            } else if (usesDisplayV5RelativeWbSummary) {
+                if (field == TEMPERATURE) number(kotlin.math.round(DisplayV5RelativeWhiteBalance.sliderFromKelvin(number).toDouble()), signed = true)
+                else number(DisplayV5RelativeWhiteBalance.clampedTint(number.toFloat()).toDouble(), signed = true)
             } else number(number, signed = field == TINT) + if (field == TEMPERATURE) " K" else ""
             CURVE -> curveText(value)
             CURVE_APPLY_TO_LUMINOSITY, BW_ENABLED, SHARPENING_LUMINANCE_V2 -> text(if (value.boolean == true) "开启" else "停用")
@@ -153,6 +156,14 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
             else -> number(number, signed = true)
         }
     }
+
+    private val usesDisplayV5RelativeWbSummary: Boolean
+        get() = payload[WHITE_BALANCE_MODE]?.text == "relative" &&
+            DisplayV5RelativeWhiteBalance.usesRelativeSlider(
+                isRaw = payload.source.isRaw,
+                isHDREditing = payload.source.isHDR,
+                processingVersion = payload.source.processingVersion,
+            )
 
     private fun lookText(value: AdjustmentValue, lookName: (String, String) -> String?): String {
         val look = value.objectValue!!

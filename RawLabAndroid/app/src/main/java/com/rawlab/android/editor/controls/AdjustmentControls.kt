@@ -251,7 +251,8 @@ private fun AdjustmentRuler(title: String, value: Float, scale: AdjustmentScale,
     val pulse by animateFloatAsState(if (active) 1f else 0f, tween(180), label = "ruler-focus")
     Canvas(Modifier.fillMaxWidth().height(48.dp).then(resetModifier).testTag("adjustment-slider").semantics {
         contentDescription = title
-        stateDescription = "${formatAdjustment(value, scale.step)} $unit"
+        val readoutText = formatAdjustmentReadout(value, scale.step, scale.range)
+        stateDescription = if (unit.isEmpty()) readoutText else "$readoutText $unit"
         progressBarRangeInfo = ProgressBarRangeInfo(value, scale.range)
         if (enabled) setProgress {
             if (!it.isFinite()) false else {
