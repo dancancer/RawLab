@@ -423,6 +423,10 @@ uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
     return impl_ ? impl_->readbacks : 0u;
 }
 
+uint64_t D3D11PhotoRenderer::textureV5FieldBuilds() const noexcept {
+    return impl_ ? impl_->texV5FieldBuilds : 0u;
+}
+
 size_t D3D11PhotoRenderer::residentBudgetBytes() const noexcept {
     return impl_ ? static_cast<size_t>(impl_->budget.residentBudgetBytes) : 0u;
 }

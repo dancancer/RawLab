@@ -104,6 +104,7 @@ public:
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
     uint64_t readbackCount() const noexcept;
+    uint64_t textureV5FieldBuilds() const noexcept;
     bool lastRenderResident() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;

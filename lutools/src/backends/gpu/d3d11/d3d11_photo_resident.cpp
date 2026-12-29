@@ -690,6 +690,7 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
             basicFieldGpuKey = 0;
             dehazeGpuKey = 0;
             clarityGpuKey = 0;
+            maskClarityGpuKey = 0;
             texV5GpuKey = 0;
         }
         allocate(source, setup.inputCount, false);

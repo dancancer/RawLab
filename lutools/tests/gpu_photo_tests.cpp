@@ -29,6 +29,8 @@
 #ifdef _WIN32
 #include <process.h>
 #define getpid _getpid
+#define setenv(name, value, overwrite) _putenv_s(name, value)
+#define unsetenv(name) _putenv_s(name, "")
 #else
 #include <unistd.h>
 #endif
@@ -244,6 +246,15 @@ void compareForcedCase(sony2fuji_session* cpuSession, sony2fuji_session* gpuSess
     sony2fuji_release_buffer(&gpu);
 }
 
+// 同一批断言在 macOS 上测 Metal，在 Windows 上测 D3D11。
+#ifdef SONY2FUJI_ENABLE_D3D11
+using PlatformPhotoRenderer = sony2fuji::D3D11PhotoRenderer;
+constexpr auto kPlatformBackend = sony2fuji::RenderBackend::D3d11;
+#else
+using PlatformPhotoRenderer = sony2fuji::MetalPhotoRenderer;
+constexpr auto kPlatformBackend = sony2fuji::RenderBackend::Metal;
+#endif
+
 void testBasicV5ExportGamutParity() {
     // 16 color patches spanning muted to moderately saturated hues in sRGB (plus gray).
     static constexpr float kPatches[16][3] = {
@@ -277,7 +288,7 @@ void testBasicV5ExportGamutParity() {
             R"({"schema_version":24,"processing":{"family":"rawlab","version":5,"quality":"standard"},"edits":{"tone":{"contrast":)") +
             std::to_string(contrastVal) + R"(}},"output":{"color_space":")" + csName + R"("}})";
         return pipe.renderToImageDataWithOptions(ro, json.c_str(), out) == sony2fuji::RenderStatus::Ok &&
-            (mode != sony2fuji::GpuMode::Force || pipe.lastBackend() == sony2fuji::RenderBackend::Metal);
+            (mode != sony2fuji::GpuMode::Force || pipe.lastBackend() == kPlatformBackend);
     };
     const std::pair<const char*, sony2fuji::TargetGamut> kGamuts[3] = {
         {"display_p3", sony2fuji::TargetGamut::DisplayP3},
@@ -413,7 +424,7 @@ void testBasicV5ShadowsHighlightsParity() {
         sony2fuji::ImageData cpuOut, metalOut;
         const bool okCpu = cpuPipe.renderToImageDataWithOptions(ro, fullJson.c_str(), cpuOut) == sony2fuji::RenderStatus::Ok;
         const bool okMetal = metalPipe.renderToImageDataWithOptions(ro, fullJson.c_str(), metalOut) == sony2fuji::RenderStatus::Ok &&
-            metalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+            metalPipe.lastBackend() == kPlatformBackend;
         const double diff = maxImgDiff(cpuOut, metalOut);
         checkPass(okCpu && okMetal && diff <= 2e-3,
             std::string("BasicV5 shadows/highlights CPU vs Metal ") + (isRaw ? "RAW" : "Raster") +
@@ -443,7 +454,7 @@ void testBasicV5ShadowsHighlightsParity() {
         sony2fuji::Pipeline::ViewportRoiResult cpuRoi{}, metalRoi{};
         const bool okCpu = cpuPipe.renderWithOptions(ro, json, &cpuBuf, &cpuRoi) == sony2fuji::RenderStatus::Ok;
         const bool okMetal = metalPipe.renderWithOptions(ro, json, &metalBuf, &metalRoi) == sony2fuji::RenderStatus::Ok &&
-            metalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+            metalPipe.lastBackend() == kPlatformBackend;
         int maxDn = 999;
         if (okCpu && okMetal && cpuBuf.sizeBytes == metalBuf.sizeBytes && cpuBuf.data && metalBuf.data) {
             maxDn = 0;
@@ -500,11 +511,11 @@ void testBasicV5ShadowsHighlightsParity() {
         const auto roFull = makeRo();
         checkPass(cpuFullPipe.renderToImageDataWithOptions(roFull, fullJson, cpuFull) == sony2fuji::RenderStatus::Ok &&
                   metalFullPipe.renderToImageDataWithOptions(roFull, fullJson, metalFull) == sony2fuji::RenderStatus::Ok &&
-                  metalFullPipe.lastBackend() == sony2fuji::RenderBackend::Metal,
+                  metalFullPipe.lastBackend() == kPlatformBackend,
                   "BasicV5 adaptive split-scene full CPU/Metal render");
         checkPass(cpuCropPipe.renderToImageDataWithOptions(roFull, cropJson, cpuCrop) == sony2fuji::RenderStatus::Ok &&
                   metalCropPipe.renderToImageDataWithOptions(roFull, cropJson, metalCrop) == sony2fuji::RenderStatus::Ok &&
-                  metalCropPipe.lastBackend() == sony2fuji::RenderBackend::Metal,
+                  metalCropPipe.lastBackend() == kPlatformBackend,
                   "BasicV5 adaptive split-scene cropped CPU/Metal render");
 
         auto bottomHalfMaxDiff = [&](const sony2fuji::ImageData& fullImg, const sony2fuji::ImageData& cropImg) {
@@ -542,7 +553,7 @@ void testBasicV5ShadowsHighlightsParity() {
         const bool okExp = cpuFullPipe.renderWithOptions(roFull, fullJson, &expBuf, nullptr) == sony2fuji::RenderStatus::Ok;
         const bool okRoiC = roiCpuPipe.renderWithOptions(roRoi, fullJson, &roiCpuBuf, &roiCpuRes) == sony2fuji::RenderStatus::Ok;
         const bool okRoiM = roiMetalPipe.renderWithOptions(roRoi, fullJson, &roiMetalBuf, &roiMetalRes) == sony2fuji::RenderStatus::Ok &&
-            roiMetalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+            roiMetalPipe.lastBackend() == kPlatformBackend;
         int maxRoiVsExpDn = 999, maxRoiMetalDn = 999;
         if (okExp && okRoiC && okRoiM && roiCpuBuf.width == CW && roiCpuBuf.height == CH / 2 &&
             roiMetalBuf.sizeBytes == roiCpuBuf.sizeBytes) {
@@ -621,10 +632,10 @@ void testBasicV5ShadowsHighlightsParity() {
             sony2fuji::OwnedPixelBuffer cpuBuf, metalBuf, bandBuf, roiBuf;
             const bool okC = cpuPipe.renderWithOptions(ro, json, &cpuBuf, nullptr) == sony2fuji::RenderStatus::Ok;
             const bool okM = metalPipe.renderWithOptions(ro, json, &metalBuf, nullptr) == sony2fuji::RenderStatus::Ok &&
-                metalPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+                metalPipe.lastBackend() == kPlatformBackend;
             setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", "16777216", 1);
             const bool okB = bandPipe.renderWithOptions(ro, json, &bandBuf, nullptr) == sony2fuji::RenderStatus::Ok &&
-                bandPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+                bandPipe.lastBackend() == kPlatformBackend;
             unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
 
             auto roRoi = ro;
@@ -635,7 +646,7 @@ void testBasicV5ShadowsHighlightsParity() {
             roRoi.viewportRoi.maxOutputLongEdge = 384;
             sony2fuji::Pipeline::ViewportRoiResult roiRes{};
             const bool okR = roiPipe.renderWithOptions(roRoi, json, &roiBuf, &roiRes) == sony2fuji::RenderStatus::Ok &&
-                roiPipe.lastBackend() == sony2fuji::RenderBackend::Metal;
+                roiPipe.lastBackend() == kPlatformBackend;
 
             int dnM = 999, dnB = 999, dnR = 999;
             if (okC && okM && okB && cpuBuf.sizeBytes == metalBuf.sizeBytes && cpuBuf.sizeBytes == bandBuf.sizeBytes) {
@@ -673,7 +684,7 @@ void testBasicV5ShadowsHighlightsParity() {
                 const float v = (y >= 32) ? 0.02f : ((x < 32) ? 0.60f : 0.98f);
                 skyExp.at(x, y) = {v, v * 0.92f, v * 0.85f};
             }
-        sony2fuji::MetalPhotoRenderer metalSession;
+        PlatformPhotoRenderer metalSession;
         sony2fuji::RenderParams rp{};
         rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
         rp.basicV3 = true;
@@ -691,7 +702,7 @@ void testBasicV5ShadowsHighlightsParity() {
         rp.basicToneGpuScalarExposure = 2.0f;
         checkPass(metalSession.renderWithOutcome(skyExp, sony2fuji::ColorSpace::sRGB, rp, 64, 64, 901u, ev1Cached).succeeded(),
             "BasicV5 ordinary Metal session +1 EV after 0 EV");
-        sony2fuji::MetalPhotoRenderer freshMetal;
+        PlatformPhotoRenderer freshMetal;
         checkPass(freshMetal.renderWithOutcome(skyExp, sony2fuji::ColorSpace::sRGB, rp, 64, 64, 902u, ev1Fresh).succeeded(),
             "BasicV5 ordinary fresh Metal +1 EV");
         sony2fuji::ImageData cpuRef = skyExp;
@@ -727,7 +738,7 @@ void testBasicV5ShadowsHighlightsParity() {
                 dispChart.at(x, y) = {std::min(c.r * 0.35f, 0.96f), std::min(c.g * 0.35f, 0.96f), std::min(c.b * 0.35f, 0.96f)};
             }
         }
-        sony2fuji::MetalPhotoRenderer metalHue;
+        PlatformPhotoRenderer metalHue;
         for (bool displayIn : {false, true}) {
             const auto& src = displayIn ? dispChart : rawChart;
             sony2fuji::RenderParams rp{};
@@ -1897,7 +1908,7 @@ int main() {
             mp.intent = sony2fuji::RenderIntent::Final;
             mp.dehazeCache = &gpuDa;
             sony2fuji::ImageData mOut;
-            checkPass(sony2fuji::renderPhotoMetal(linImg, sony2fuji::ColorSpace::sRGB, mp, kW, kH, mOut),
+            checkPass(PlatformPhotoRenderer{}.renderWithOutcome(linImg, sony2fuji::ColorSpace::sRGB, mp, kW, kH, 0, mOut).succeeded(),
                       "Metal BasicV5 dehaze airlight sync render");
             sony2fuji::ImageData encImg(kW, kH);
             for (int i = 0; i < kW * kH; ++i) {
@@ -1952,7 +1963,7 @@ int main() {
             sony2fuji::ImageData srcImg(128, 96);
             std::fill(srcImg.pixels.begin(), srcImg.pixels.end(), sony2fuji::RGB{0.35f, 0.30f, 0.25f});
             for (bool isContrast : {false, true}) {
-                sony2fuji::MetalPhotoRenderer mr;
+                PlatformPhotoRenderer mr;
                 sony2fuji::RenderParams rp{};
                 rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
                 rp.basicV3 = true; rp.displayInput = true;
@@ -1991,7 +2002,7 @@ int main() {
                 for (float vib : {-1.0f, -0.5f, 0.5f, 1.0f}) {
                     for (bool withMaskContrast : {false, true}) {
                         if (withMaskContrast && ecs != sony2fuji::ExportColorSpace::sRGB) continue;
-                        sony2fuji::MetalPhotoRenderer mr;
+                        PlatformPhotoRenderer mr;
                         sony2fuji::RenderParams rp{};
                         rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
                         rp.basicV3 = true; rp.displayInput = true;
@@ -2085,7 +2096,7 @@ int main() {
                 mp.atmosphere.texture = 0.75f;
                 mp.intent = sony2fuji::RenderIntent::Final;
                 sony2fuji::ImageData gOut;
-                const bool okG = sony2fuji::renderPhotoMetal(linImg, sony2fuji::ColorSpace::sRGB, mp, kW, kH, gOut);
+                const bool okG = PlatformPhotoRenderer{}.renderWithOutcome(linImg, sony2fuji::ColorSpace::sRGB, mp, kW, kH, 0, gOut).succeeded();
                 const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
                 sony2fuji::ImageData cOut = linImg;
                 for (auto& px : cOut.pixels) {
@@ -2248,7 +2259,7 @@ int main() {
             {
                 sony2fuji::ImageData srcImg(128, 96);
                 std::fill(srcImg.pixels.begin(), srcImg.pixels.end(), sony2fuji::RGB{0.35f, 0.30f, 0.25f});
-                sony2fuji::MetalPhotoRenderer mr;
+                PlatformPhotoRenderer mr;
                 sony2fuji::RenderParams rp{};
                 rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
                 rp.basicV3 = true; rp.displayInput = true;
@@ -2375,7 +2386,7 @@ int main() {
                         alt.pixels[size_t(y) * w + x] = sony2fuji::RGB(0.75f - 0.5f * u, 0.65f - 0.4f * v, 0.15f + 0.6f * v);
                     }
                 }
-                sony2fuji::MetalPhotoRenderer r;
+                PlatformPhotoRenderer r;
                 auto preDehaze = std::make_shared<sony2fuji::DehazeAnalysis>(
                     sony2fuji::buildDehazeAnalysis(src, w, h, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB));
                 auto preClarity = std::make_shared<sony2fuji::ClarityField>(
@@ -2402,7 +2413,7 @@ int main() {
                 checkPass(preDehaze.get() == dehazeAddr && preClarity.get() == clarityAddr, "05/0.5 Metal same heap address");
                 checkPass(r.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, o2).succeeded() && r.textureV5FieldBuilds() == 2,
                     "05/0.5 Metal same-address content change must rebuild texV5Field");
-                sony2fuji::MetalPhotoRenderer fresh;
+                PlatformPhotoRenderer fresh;
                 checkPass(fresh.renderWithOutcome(src, sony2fuji::ColorSpace::sRGB, rp, w, h, 777u, oRef).succeeded(), "05/0.5 Metal fresh ref");
                 float maxErr = 0.0f;
                 for (size_t i = 0; i < o2.pixels.size(); ++i) {
