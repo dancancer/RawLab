@@ -1,4 +1,5 @@
 #include "domain/effects/wavelet_cache.h"
+#include "pipeline/sdr/pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <algorithm>
 #include <chrono>
@@ -494,6 +495,159 @@ void checkWaveletCacheInvalidatesOnBaselineChange(const std::filesystem::path& d
     sony2fuji_session_destroy(session);
 }
 
+void checkRoiWaveletDenoiseCache(const std::filesystem::path& dir) {
+    constexpr int rawW = 640, rawH = 480;
+    auto makeCfa = [&](uint32_t seed) {
+        std::vector<uint16_t> cfa(size_t(rawW) * size_t(rawH), 0);
+        for (int y = 0; y < rawH; ++y) {
+            for (int x = 0; x < rawW; ++x) {
+                uint32_t h = (uint32_t(x) * 73856093u) ^ (uint32_t(y) * 19349663u) ^ seed;
+                h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15;
+                cfa[size_t(y) * rawW + x] = static_cast<uint16_t>(600 + ((x * 5 + y * 3) % 1400) + (h & 511u));
+            }
+        }
+        return cfa;
+    };
+    const auto dngA = dir / "roi_wavelet_a.dng";
+    const auto dngB = dir / "roi_wavelet_b.dng";
+    writeSyntheticPreviewDng(dngA, makeCfa(11u), rawW, rawH, 96);
+    writeSyntheticPreviewDng(dngB, makeCfa(97u), rawW, rawH, 128);
+
+    auto makeReq = [](const std::string& path) {
+        RenderParams req;
+        req.inputType = RenderInputType::Raw;
+        req.inputPath = path;
+        req.wbMode = RenderWhiteBalanceMode::Camera;
+        req.intent = RenderIntent::Preview;
+        req.sizeMode = RenderSizeMode::Native;
+        req.previewLongEdge = 1600;
+        req.outputTarget = RenderOutputTarget::Buffer;
+        req.outputFormat = RenderOutputFormat::RGB8;
+        return req;
+    };
+    auto renderPipe = [](Pipeline& p, const RenderParams& req) {
+        OwnedPixelBuffer buf;
+        assert(p.process(req, &buf) == RenderStatus::Ok);
+        const auto* bytes = static_cast<const uint8_t*>(buf.data);
+        return std::vector<uint8_t>(bytes, bytes + buf.sizeBytes);
+    };
+    auto renderFresh = [&](const RenderParams& req, ProcessingVersion ver,
+                           int luma, int chroma, int coarse,
+                           const Pipeline::ViewportRoiConfig& roi, GpuMode mode) {
+        Pipeline f;
+        f.setGpuConfig(mode);
+        f.setProcessingVersion(ver);
+        f.setWaveletDenoise(true, luma, chroma, coarse);
+        f.setViewportRoi(roi);
+        return renderPipe(f, req);
+    };
+
+    Pipeline pipe;
+    pipe.setGpuConfig(GpuMode::Off);
+    pipe.setProcessingVersion(ProcessingVersion::BasicV5);
+    pipe.setWaveletDenoise(true, 0, 10, 0);
+    Pipeline::ViewportRoiConfig roi{true, 0.05, 0.05, 0.35, 0.35, 512};
+    pipe.setViewportRoi(roi);
+
+    auto req = makeReq(dngA.string());
+    const auto basePx = renderPipe(pipe, req);
+    auto d0 = pipe.waveletCacheDiagnostics();
+    assert(d0.filterRuns == 1 && d0.outputHits == 0 && d0.previewBytes > 0);
+    assert(d0.previewBytes <= WaveletRenderCache::defaultPreviewBudget);
+    assert(basePx == renderFresh(req, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Off));
+
+    // Post-denoise sliders (exposure, contrast, highlights) must hit ROI wavelet cache.
+    req.exposureEV = 0.65f;
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Off));
+    req.contrast = 1.25f;
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Off));
+    req.highlights = -0.55f;
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Off));
+    auto d1 = pipe.waveletCacheDiagnostics();
+    assert(d1.filterRuns == 1 && d1.outputHits == 3);
+
+    // Wavelet strength, WB, ROI pan, version switch, backend change must invalidate.
+    pipe.setWaveletDenoise(true, 0, 46, 0);
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::BasicV5, 0, 46, 0, roi, GpuMode::Off));
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 2);
+
+    req.wbMode = RenderWhiteBalanceMode::Temperature; req.temperature = 4200.0f; req.tint = 15.0f;
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::BasicV5, 0, 46, 0, roi, GpuMode::Off));
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 3);
+
+    roi = {true, 0.55, 0.55, 0.85, 0.85, 512};
+    pipe.setViewportRoi(roi);
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::BasicV5, 0, 46, 0, roi, GpuMode::Off));
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 4);
+
+    pipe.setProcessingVersion(ProcessingVersion::FrontEndV4);
+    assert(pipe.waveletCacheDiagnostics().previewBytes == 0);
+    assert(renderPipe(pipe, req) == renderFresh(req, ProcessingVersion::FrontEndV4, 0, 46, 0, roi, GpuMode::Off));
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 5);
+
+    // Workspace release, cache release, and photo switch must clear ROI cache.
+    pipe.releaseWorkspaces();
+    assert(pipe.waveletCacheDiagnostics().previewBytes == 0);
+    renderPipe(pipe, req);
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 6);
+
+    pipe.releaseCaches();
+    assert(pipe.waveletCacheDiagnostics().previewBytes == 0);
+    renderPipe(pipe, req);
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 7);
+
+    auto reqB = makeReq(dngB.string());
+    assert(renderPipe(pipe, reqB) == renderFresh(reqB, ProcessingVersion::FrontEndV4, 0, 46, 0, roi, GpuMode::Off));
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 8);
+
+    // Backend switch (CPU -> Auto) must not silently reuse CPU slot as GPU.
+    pipe.setGpuConfig(GpuMode::Auto);
+    renderPipe(pipe, reqB);
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 9);
+    const uint64_t autoHitsBefore = pipe.waveletCacheDiagnostics().outputHits;
+    reqB.exposureEV = -0.35f;
+    renderPipe(pipe, reqB);
+    assert(pipe.waveletCacheDiagnostics().filterRuns == 9);
+    assert(pipe.waveletCacheDiagnostics().outputHits == autoHitsBefore + 1);
+
+    // Auto/GPU session ROI cache hits on post-denoise drags must match fresh render bit-for-bit.
+    Pipeline gpuPipe;
+    gpuPipe.setGpuConfig(GpuMode::Auto);
+    gpuPipe.setProcessingVersion(ProcessingVersion::BasicV5);
+    gpuPipe.setWaveletDenoise(true, 0, 10, 0);
+    gpuPipe.setViewportRoi(roi);
+    auto gReq = makeReq(dngA.string());
+    assert(renderPipe(gpuPipe, gReq) == renderFresh(gReq, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Auto));
+    gReq.exposureEV = 0.5f;
+    assert(renderPipe(gpuPipe, gReq) == renderFresh(gReq, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Auto));
+    gReq.highlights = -0.4f;
+    assert(renderPipe(gpuPipe, gReq) == renderFresh(gReq, ProcessingVersion::BasicV5, 0, 10, 0, roi, GpuMode::Auto));
+    assert(gpuPipe.waveletCacheDiagnostics().filterRuns == 1 && gpuPipe.waveletCacheDiagnostics().outputHits == 2);
+
+    // Non-RAW DisplayBuffer ROI must also cache wavelet output across post-denoise edits.
+    std::vector<uint8_t> rgb(size_t(rawW) * size_t(rawH) * 3u);
+    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = static_cast<uint8_t>((i * 37u + (i / 3u)) & 0xffu);
+    Pipeline dispPipe;
+    dispPipe.setGpuConfig(GpuMode::Off);
+    dispPipe.setProcessingVersion(ProcessingVersion::BasicV5);
+    dispPipe.setWaveletDenoise(true, 0, 20, 0);
+    dispPipe.setViewportRoi(roi);
+    RenderParams dReq;
+    dReq.inputType = RenderInputType::DisplayBuffer;
+    dReq.inputPixels = rgb.data(); dReq.inputWidth = rawW; dReq.inputHeight = rawH;
+    dReq.inputPixelFormat = PixelBufferFormat::RGB8; dReq.inputColorSpace = ColorSpace::sRGB;
+    dReq.intent = RenderIntent::Preview; dReq.previewLongEdge = 1600;
+    dReq.outputTarget = RenderOutputTarget::Buffer; dReq.outputFormat = RenderOutputFormat::RGB8;
+    const auto dispFirst = renderPipe(dispPipe, dReq);
+    assert(dispPipe.waveletCacheDiagnostics().filterRuns == 1);
+    dReq.exposureEV = 0.5f;
+    assert(renderPipe(dispPipe, dReq) == renderFresh(dReq, ProcessingVersion::BasicV5, 0, 20, 0, roi, GpuMode::Off));
+    assert(dispPipe.waveletCacheDiagnostics().filterRuns == 1 && dispPipe.waveletCacheDiagnostics().outputHits == 1);
+    rgb[rawW * 60 * 3] ^= 0x7fu;
+    assert(renderPipe(dispPipe, dReq) != dispFirst);
+    assert(dispPipe.waveletCacheDiagnostics().filterRuns == 2);
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -505,6 +659,11 @@ int main(int argc, char** argv) {
     auto& b=small.select("b",true);
     small.store(b,pixels,options,GpuMode::Off);
     assert(small.previewBytes()<=256 && a.image.pixels.empty() && !b.image.pixels.empty());
+    auto& r=small.selectRoi("roi-1");
+    small.store(r,pixels,options,GpuMode::Off,true,7u);
+    assert(small.previewBytes()<=256 && b.image.pixels.empty() && !r.image.pixels.empty() && r.gpuRevision==7u);
+    small.clearRoi();
+    assert(small.previewBytes()==0 && r.image.pixels.empty());
     auto& exact=small.select("exact",false);
     small.store(exact,pixels,options,GpuMode::Off);
     ImageData oversized(9,9);
@@ -520,6 +679,7 @@ int main(int argc, char** argv) {
         checkResidentFbddAnchorConsistency(tmp.path);
         checkWaveletCacheInvalidatesOnBaselineChange(tmp.path, true);
         checkWaveletCacheInvalidatesOnBaselineChange(tmp.path, false);
+        checkRoiWaveletDenoiseCache(tmp.path);
     }
 
     if (argc < 2) {

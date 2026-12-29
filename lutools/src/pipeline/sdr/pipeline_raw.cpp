@@ -450,7 +450,7 @@ void Pipeline::invalidateRawDerivedCaches() {
     rawCache_->maskOverlayReduced = {};
     if (fieldCaches_) {
         fieldCaches_->spotHealCache.reset();
-        fieldCaches_->localMaskCache.reset();
+        fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         fieldCaches_->lastSourceIdentityKey = 0;
     }
     if (viewportCache_) {

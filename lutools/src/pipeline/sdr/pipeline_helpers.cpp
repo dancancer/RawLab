@@ -189,6 +189,7 @@ void Pipeline::releaseWorkspaces() noexcept {
         fieldCaches_->maskClarityField.width = 0;
         fieldCaches_->maskClarityField.height = 0;
         fieldCaches_->localMaskCache.reset();
+        fieldCaches_->waveletCache.clearRoi();
     }
     // 仅有当前单个会话时才顺带清空进程级缓存；照片仍由其他会话打开时，
     // 导出/缩略图辅助会话结束调用 releaseWorkspaces() 不得清空打开照片的两类缓存。
@@ -224,6 +225,7 @@ void Pipeline::releaseCaches() noexcept {
         fieldCaches_->maskClarityField.width = 0;
         fieldCaches_->maskClarityField.height = 0;
         fieldCaches_->localMaskCache.reset();
+        fieldCaches_->waveletCache.clearRoi();
         fieldCaches_->spotHealCache.reset();
         fieldCaches_->lastSourceIdentityKey = 0;
         fieldCaches_->lastPhotoIdentityKey = 0;
@@ -446,6 +448,7 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
         fieldCaches_->maskClarityField.width = 0;
         fieldCaches_->maskClarityField.height = 0;
         fieldCaches_->localMaskCache.reset();
+        fieldCaches_->waveletCache.clearRoi();
         fieldCaches_->spotHealCache.reset();
         if (viewportCache_) {
             viewportCache_->clearRoiCaches();
@@ -460,6 +463,7 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
 void Pipeline::syncPhotoIdentityKey(uint64_t photoKey) {
     if (fieldCaches_ && fieldCaches_->lastPhotoIdentityKey != photoKey) {
         fieldCaches_->basicToneFieldCache = {};
+        fieldCaches_->waveletCache.clearRoi();
         // lastPhotoIdentityKey 不受 invalidateRawDerivedCaches() 归零影响，因此可可靠识别跨照片切换。
         if (fieldCaches_->lastPhotoIdentityKey != 0ULL) {
             clearLocalMaskBrushPrefixCache();
@@ -477,6 +481,60 @@ void Pipeline::syncPhotoIdentityKey(uint64_t photoKey) {
         }
         fieldCaches_->lastPhotoIdentityKey = photoKey;
     }
+}
+
+std::string makeRoiWaveletBaseKey(
+    uint64_t sourceIdentityKey,
+    const RenderParams& local,
+    const PipelineRawCache& rawCache,
+    const PipelineEditState& state,
+    bool needsFullDisplayLens
+) {
+    std::string key = std::to_string(sourceIdentityKey);
+    if (local.inputType == RenderInputType::Raw) {
+        uint32_t baselineBits = 0;
+        static_assert(sizeof(baselineBits) == sizeof(rawCache.baselineEv));
+        std::memcpy(&baselineBits, &rawCache.baselineEv, sizeof(baselineBits));
+        key += ":raw:" + rawCache.rawKey + ":baseline:" + std::to_string(baselineBits);
+    } else if (needsFullDisplayLens) {
+        uint64_t lensKey = 14695981039346656037ULL;
+        detail_source_identity::fnvMixPod(lensKey, state.lensDatabaseRevision);
+        detail_source_identity::fnvMixPod(lensKey, state.lensCorrection.distortion);
+        detail_source_identity::fnvMixPod(lensKey, state.lensCorrection.vignetting);
+        detail_source_identity::fnvMixPod(lensKey, state.lensCorrection.tca);
+        detail_source_identity::fnvMixPod(lensKey, state.lensCorrection.autoCrop);
+        detail_source_identity::fnvMixStr(lensKey, state.lensCorrection.profileID);
+        detail_source_identity::fnvMixPod(lensKey, state.displayLensOrientation);
+        detail_source_identity::fnvMixStr(lensKey, state.displayLensMetadata.cameraMake);
+        detail_source_identity::fnvMixStr(lensKey, state.displayLensMetadata.cameraModel);
+        detail_source_identity::fnvMixStr(lensKey, state.displayLensMetadata.lensMake);
+        detail_source_identity::fnvMixStr(lensKey, state.displayLensMetadata.lensModel);
+        detail_source_identity::fnvMixPod(lensKey, state.displayLensMetadata.focalLength);
+        detail_source_identity::fnvMixPod(lensKey, state.displayLensMetadata.aperture);
+        detail_source_identity::fnvMixPod(lensKey, state.displayLensMetadata.cropFactor);
+        detail_source_identity::fnvMixPod(lensKey, state.displayLensMetadata.embeddedGeometry);
+        key += ":dlens:" + std::to_string(lensKey);
+    }
+    return key;
+}
+
+std::string makeRoiWaveletTileKey(
+    const std::string& baseKey,
+    ProcessingVersion version,
+    ColorSpace rawColorSpace,
+    bool rawIsLinear,
+    const RoiSubRect& srcRect,
+    uint32_t tileW,
+    uint32_t tileH,
+    bool gpuPipeline
+) {
+    return baseKey + ":pv:" + std::to_string(static_cast<int>(version)) +
+        ":cs:" + std::to_string(static_cast<int>(rawColorSpace)) +
+        ":lin:" + (rawIsLinear ? "1" : "0") +
+        ":roi:" + std::to_string(srcRect.x0) + "," + std::to_string(srcRect.y0) + "," +
+        std::to_string(srcRect.x1) + "," + std::to_string(srcRect.y1) +
+        ":tile:" + std::to_string(tileW) + "x" + std::to_string(tileH) +
+        ":gpu:" + (gpuPipeline ? "1" : "0");
 }
 
 bool PipelineRenderEngine::computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const {

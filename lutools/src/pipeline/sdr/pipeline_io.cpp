@@ -432,6 +432,7 @@ RenderStatus Pipeline::finishOutput(
         clearViewportRawCache();
         if (fieldCaches_) {
             fieldCaches_->localMaskCache.reset();
+            fieldCaches_->waveletCache.clearRoi();
         }
         if (!state_->retainCachesAcrossExactRender) {
             if (rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {

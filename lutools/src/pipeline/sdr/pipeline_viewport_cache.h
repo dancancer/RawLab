@@ -10,6 +10,29 @@
 
 namespace sony2fuji {
 
+struct PipelineEditState;
+struct PipelineRawCache;
+struct RoiSubRect;
+
+std::string makeRoiWaveletBaseKey(
+    uint64_t sourceIdentityKey,
+    const RenderParams& local,
+    const PipelineRawCache& rawCache,
+    const PipelineEditState& state,
+    bool needsFullDisplayLens
+);
+
+std::string makeRoiWaveletTileKey(
+    const std::string& baseKey,
+    ProcessingVersion version,
+    ColorSpace rawColorSpace,
+    bool rawIsLinear,
+    const RoiSubRect& srcRect,
+    uint32_t tileW,
+    uint32_t tileH,
+    bool gpuPipeline
+);
+
 struct PipelineViewportCache {
     struct RoiGuideCache {
         std::string key;
