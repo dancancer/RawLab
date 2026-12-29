@@ -1201,6 +1201,12 @@
       "formats": [],
       "source": "使用统计已关闭。"
     },
+    "例如 %@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "例如 {0}"
+    },
     "例如：压低过曝高光并保留温暖肤色": {
       "formats": [],
       "source": "例如：压低过曝高光并保留温暖肤色"
@@ -8996,6 +9002,14 @@
       "fr": "Utiliser cet objectif",
       "ja": "このレンズを使用",
       "zh-Hans": "使用此镜头"
+    },
+    "例如 {0}": {
+      "de": "z. B. {0}",
+      "en": "e.g. {0}",
+      "es": "p. ej. {0}",
+      "fr": "ex. {0}",
+      "ja": "例：{0}",
+      "zh-Hans": "例如 {0}"
     },
     "例如：压低过曝高光并保留温暖肤色": {
       "de": "z. B. Überbelichtete Lichter retten und warme Hauttöne bewahren",

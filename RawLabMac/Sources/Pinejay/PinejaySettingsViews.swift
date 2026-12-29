@@ -132,15 +132,13 @@ struct MacPinejaySettingsTab: View {
                 GridRow {
                     Text(L10n.text("地址"))
                         .foregroundStyle(.secondary)
-                    TextField("http://192.168.1.10:8080", text: $urlInput)
-                        .textFieldStyle(.roundedBorder)
+                    PinejayConnectField(title: L10n.text("地址"), hint: PinejayConnectField.addressHint, text: $urlInput)
                         .accessibilityIdentifier("settings.pinejay.url")
                 }
                 GridRow {
                     Text(L10n.text("密码"))
                         .foregroundStyle(.secondary)
-                    SecureField(L10n.text("请输入松鸦密码"), text: $passwordInput)
-                        .textFieldStyle(.roundedBorder)
+                    PinejayConnectField(title: L10n.text("密码"), hint: L10n.text("请输入松鸦密码"), text: $passwordInput, isSecure: true)
                         .onSubmit { connect() }
                         .accessibilityIdentifier("settings.pinejay.password")
                 }
