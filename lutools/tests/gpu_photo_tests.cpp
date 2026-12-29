@@ -2599,6 +2599,65 @@ int main() {
                         "07 Metal version change v5->v4 rebuilds (builds=" + std::to_string(p.clarityFieldBuilds()) +
                         ") and matches fresh bit-exact (dn=" + std::to_string(maxBufDn(bV4, bV4Ref)) + ")");
                 }
+                // 07b: simultaneous whole clarity (0.4) + mask clarity (0.5) independent cache slots (CPU & Metal).
+                for (auto mode : {sony2fuji::GpuMode::Off, sony2fuji::GpuMode::Force}) {
+                    const std::string tag = (mode == sony2fuji::GpuMode::Force) ? "Metal" : "CPU";
+                    sony2fuji::Pipeline p; p.setGpuConfig(mode);
+                    auto optPrev = roOrd07; optPrev.intent = sony2fuji::RenderIntent::Preview;
+                    sony2fuji::CanonicalEditState st{};
+                    st.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    st.atmosphere.clarity = 0.4f;
+                    st.localMasks = makeClarityMask(0.5f);
+                    sony2fuji::OwnedPixelBuffer b1, b2, b3, b4, b5, b6, bRef;
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b1) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && p.maskClarityFieldBuilds() == 1,
+                        "07b " + tag + " whole+mask clarity initial builds=(1,1) got=(" +
+                        std::to_string(p.clarityFieldBuilds()) + "," + std::to_string(p.maskClarityFieldBuilds()) + ")");
+                    // Drag mask clarity (+0.5 -> +0.85 -> -0.6): neither whole nor mask field rebuilds.
+                    st.localMasks = makeClarityMask(0.85f);
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b2) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && p.maskClarityFieldBuilds() == 1 && maxBufDn(b1, b2) > 0,
+                        "07b " + tag + " mask clarity drag +0.85 hits both caches (" +
+                        std::to_string(p.clarityFieldBuilds()) + "," + std::to_string(p.maskClarityFieldBuilds()) + ")");
+                    st.localMasks = makeClarityMask(-0.6f);
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b3) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && p.maskClarityFieldBuilds() == 1 && maxBufDn(b2, b3) > 0,
+                        "07b " + tag + " mask clarity drag -0.6 hits both caches (" +
+                        std::to_string(p.clarityFieldBuilds()) + "," + std::to_string(p.maskClarityFieldBuilds()) + ")");
+                    // Drag whole clarity (0.4 -> 0.8): whole field stays 1; mask field rebuilds for new post-clarity image, then caches.
+                    st.atmosphere.clarity = 0.8f;
+                    sony2fuji::Pipeline pFresh; pFresh.setGpuConfig(mode);
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b4) == sony2fuji::RenderStatus::Ok &&
+                              pFresh.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              pFresh.renderWithOptions(optPrev, nullptr, &bRef) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && p.maskClarityFieldBuilds() == 2 && maxBufDn(b4, bRef) == 0,
+                        "07b " + tag + " whole clarity drag keeps whole=1, updates mask=2, matches fresh");
+                    st.localMasks = makeClarityMask(0.7f);
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(optPrev, nullptr, &b5) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 1 && p.maskClarityFieldBuilds() == 2 && maxBufDn(b4, b5) > 0,
+                        "07b " + tag + " subsequent mask drag hits both caches (" +
+                        std::to_string(p.clarityFieldBuilds()) + "," + std::to_string(p.maskClarityFieldBuilds()) + ")");
+                    // Gamut change rebuilds both; releaseWorkspaces frees GPU workspace bytes.
+                    st.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3;
+                    sony2fuji::Pipeline pP3; pP3.setGpuConfig(mode);
+                    checkPass(p.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              p.renderWithOptions(roOrd07, nullptr, &b6) == sony2fuji::RenderStatus::Ok &&
+                              pP3.applyEditState(st) == sony2fuji::RenderStatus::Ok &&
+                              pP3.renderWithOptions(roOrd07, nullptr, &bRef) == sony2fuji::RenderStatus::Ok &&
+                              p.clarityFieldBuilds() == 2 && p.maskClarityFieldBuilds() == 3 && maxBufDn(b6, bRef) == 0,
+                        "07b " + tag + " gamut change rebuilds both fields and matches fresh");
+                    p.releaseWorkspaces();
+                    if (mode == sony2fuji::GpuMode::Force) {
+                        checkPass(p.metalWorkspaceBytes() == 0,
+                            "07b Metal releaseWorkspaces clears maskClarityFieldBuf (bytes=" +
+                            std::to_string(p.metalWorkspaceBytes()) + ")");
+                    }
+                }
                 // Version 3 & 4 whole + mask clarity CPU vs Metal parity unchanged.
                 for (auto pv : {sony2fuji::ProcessingVersion::BasicV3, sony2fuji::ProcessingVersion::FrontEndV4}) {
                     sony2fuji::CanonicalEditState st{};

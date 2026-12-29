@@ -772,7 +772,7 @@ void main() {
                 else sum += vec3(atSrgbDecode(px.x), atSrgbDecode(px.y), atSrgbDecode(px.z)) * w;
             }
         }
-        if (isClV5) { buf1[gid * 4u] = accL * invArea; buf2[gid] = accE * invArea; return; }
+        if (isClV5) { buf1[gid] = accL * invArea; buf1[plane + gid] = accE * invArea; return; }
         vec3 lin = sum * invArea; uint outOff = gid * 4u;
         if ((atCfg.z & 2u) != 0u) {
             vec3 pp = atmoToEncodedProPhoto(lin, atExtra.z);

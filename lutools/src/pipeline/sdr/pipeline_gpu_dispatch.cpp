@@ -470,6 +470,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.stopBeforeHsl = preHsl_ != nullptr;
     pass.dehaze = &caches.dehazeAnalysis;
     pass.clarity = &caches.clarityField;
+    pass.maskClarity = &caches.maskClarityField;
     pass.textureV5 = (local_.intent == RenderIntent::Preview) ? &caches.textureV5Field : nullptr;
     pass.resolvedSpotHeal = local_.resolvedSpotHeal.get();
     pass.spotHealAuxPatches = local_.spotHealAuxPatches.get();

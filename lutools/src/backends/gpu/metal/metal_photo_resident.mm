@@ -21,6 +21,10 @@ void MetalPhotoSession::releaseSourceCache() noexcept {
     sourceBufferIsZeroCopy = false;
     basicQuantilesKey = 0;
     basicQuantiles = {};
+    dehazeGpuKey = 0;
+    clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
+    texV5GpuKey = 0;
     localMaskPrefixBuf = nil;
     localMaskBuildDescBuf = nil;
     localMaskBrushPool.clear();
@@ -473,14 +477,15 @@ static bool buildMetalClarityV5Field(
         outParams = *sessParams;
         return true;
     }
-    if (!isMaskSlot && renderParams.clarityCache && cacheKey != 0 &&
-        renderParams.clarityCache->version == ProcessingVersion::BasicV5 &&
-        renderParams.clarityCache->targetGamut == gamut &&
-        renderParams.clarityCache->fingerprint == cacheKey &&
-        renderParams.clarityCache->width == awI && renderParams.clarityCache->height == ahI &&
-        !renderParams.clarityCache->empty()) {
+    ClarityField* cpuCache = isMaskSlot ? renderParams.maskClarityCache : renderParams.clarityCache;
+    if (cpuCache && cacheKey != 0 &&
+        cpuCache->version == ProcessingVersion::BasicV5 &&
+        cpuCache->targetGamut == gamut &&
+        cpuCache->fingerprint == cacheKey &&
+        cpuCache->width == awI && cpuCache->height == ahI &&
+        !cpuCache->empty()) {
         std::vector<float> data;
-        packClarityFieldBuffer(*renderParams.clarityCache, data, outParams);
+        packClarityFieldBuffer(*cpuCache, data, outParams);
         outFieldBuf = acquireFloatBuffer(context.device, sessBuf, data, state.budget);
         if (!outFieldBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to upload cached Metal BasicV5 clarity field");
         if (session) { *sessKey = cacheKey; *sessParams = outParams; }
@@ -515,8 +520,8 @@ static bool buildMetalClarityV5Field(
     outFieldBuf = acquireFloatBuffer(context.device, sessBuf, data, state.budget);
     if (!outFieldBuf) return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Failed to upload Metal BasicV5 clarity field");
     if (session && cacheKey != 0) { *sessKey = cacheKey; *sessParams = outParams; }
-    if (!isMaskSlot && renderParams.clarityCache) {
-        auto& cc = *renderParams.clarityCache;
+    if (cpuCache) {
+        auto& cc = *cpuCache;
         const uint64_t nextBuilds = cc.builds + 1u;
         cc = std::move(built);
         cc.builds = nextBuilds;
@@ -553,7 +558,8 @@ bool encodeResidentClarityV5(PhotoRenderState& state) {
             if (state.hasPreMaskClarity) {
                 mBuf = state.maskClarityFieldBuffer; mParams = state.maskClarityParamsTemplate;
             } else {
-                const uint64_t mKey = state.clarityKey != 0 ? fnvHashVal(state.clarityKey, renderParams.atmosphere.clarity) : 0;
+                uint64_t mKey = state.clarityKey != 0 ? fnvHashVal(state.clarityKey, renderParams.atmosphere.clarity) : 0;
+                if (mKey != 0 && !mixPrecomputedClarityKey(mKey, renderParams.precomputedClarity.get())) mKey = 0;
                 if (!buildMetalClarityV5Field(state, state.current, mKey, true, mBuf, mParams)) return false;
             }
         }

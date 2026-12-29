@@ -388,7 +388,9 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
 
 void GlesPhotoContext::runClarityV5Resident(int& curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
                                             const RenderParams& params, uint32_t targetGamut, uint64_t clarityKey,
-                                            bool maskClarityV5Active, bool syncCache, GLuint weightBuf) {
+                                            bool maskClarityV5Active, bool /*syncCache*/, GLuint weightBuf) {
+    const int sw = diagSrcW > 0 ? diagSrcW : static_cast<int>(w);
+    const int sh = diagSrcH > 0 ? diagSrcH : static_cast<int>(h);
     SpatialGpuParams spClarity{};
     spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
     fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
@@ -399,8 +401,7 @@ void GlesPhotoContext::runClarityV5Resident(int& curIdx, uint32_t w, uint32_t h,
         uploadField(&clarityData);
         fieldBuf = buffers[3];
     } else {
-        runClarityGpu(curIdx, w, h, diagSrcW, diagSrcH, params.processingVersion, targetGamut,
-            clarityKey, params.clarityCache, syncCache, spClarity, fieldBuf);
+        runClarityV5Gpu(curIdx, w, h, sw, sh, targetGamut, clarityKey, params.clarityCache, false, spClarity, fieldBuf);
     }
     if (params.atmosphere.clarity != 0.0f) {
         fillSpatialClarityV5Params(params.atmosphere.clarity, static_cast<TargetGamut>(targetGamut), spClarity);
@@ -418,9 +419,9 @@ void GlesPhotoContext::runClarityV5Resident(int& curIdx, uint32_t w, uint32_t h,
                 uploadField(&mData);
                 mFieldBuf = buffers[3];
             } else {
-                const uint64_t mKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
-                runClarityGpu(curIdx, w, h, diagSrcW, diagSrcH, params.processingVersion, targetGamut,
-                    mKey, nullptr, false, mSp, mFieldBuf);
+                uint64_t mKey = clarityKey != 0u ? fnvHashVal(clarityKey, params.atmosphere.clarity) : 0u;
+                if (mKey != 0u && !mixPrecomputedClarityKey(mKey, params.precomputedClarity.get())) mKey = 0u;
+                runClarityV5Gpu(curIdx, w, h, sw, sh, targetGamut, mKey, params.maskClarityCache, true, mSp, mFieldBuf);
             }
         }
         const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(

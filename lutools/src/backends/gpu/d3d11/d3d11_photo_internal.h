@@ -236,7 +236,7 @@ struct D3D11PhotoRenderer::Impl {
     GpuBrushPrefixPool localMaskBrushPool{};
     Buffer filterDummy, filterProxyA, filterProxyTmp, filterProxyCore, filterProxyTail, filterGlowCombined;
     Buffer atmoAnalysis, atmoDark, atmoLuma, atmoTmp1, atmoTmp4A, atmoTmp4B;
-    Buffer atmoHist, atmoState, atmoPartials, dehazeField, clarityField, texV5Field;
+    Buffer atmoHist, atmoState, atmoPartials, dehazeField, clarityField, maskClarityField, texV5Field;
     Buffer chromaLab, chromaAb, chromaDelta, chromaCand, chromaTmp2, chromaTmp3;
     Buffer chromaScA, chromaScB, chromaGuidedA, chromaGuidedB, chromaPatchWork, chromaTileNoise, chromaProfile;
     Buffer surfaceStatsTotals, surfaceStatsClipDummy, surfaceStatsClipOut;
@@ -264,12 +264,14 @@ struct D3D11PhotoRenderer::Impl {
     BasicToneGuideQuantiles basicQuantiles{};
     uint64_t dehazeGpuKey = 0;
     uint64_t clarityGpuKey = 0;
+    uint64_t maskClarityGpuKey = 0;
     uint64_t texV5GpuKey = 0;
     uint64_t texV5FieldBuilds = 0;
     uint32_t texV5GridW = 0, texV5GridH = 0;
     int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     SpatialGpuParams dehazeParamsCache{};
     SpatialGpuParams clarityParamsCache{};
+    SpatialGpuParams maskClarityParamsCache{};
     FilterExecutionContext ownedFilterCtx{};
 
     ~Impl();

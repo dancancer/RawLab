@@ -4480,6 +4480,102 @@ void testBasicV5ContrastGlesParity() {
                     checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 901u, o4) && cache.builds == 3,
                         "GLES 07 gamut change rebuilds clarity cache (builds=" + std::to_string(cache.builds) + ")");
                 }
+                // GLES 07b: simultaneous whole clarity (0.4) + mask clarity (0.5) independent GPU/CPU cache slots,
+                // compact single-buffer single-map readback, and mKey mixing precomputedClarity.
+                {
+                    sony2fuji::GlesPhotoRenderer g;
+                    sony2fuji::ClarityField wholeCache, maskCache;
+                    sony2fuji::RenderParams rp{};
+                    rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    rp.basicV3 = true; rp.displayInput = true;
+                    rp.intent = sony2fuji::RenderIntent::Preview;
+                    rp.atmosphere.clarity = 0.4f;
+                    rp.clarityCache = &wholeCache;
+                    rp.maskClarityCache = &maskCache;
+                    auto makeRadialMask = [](float cl) {
+                        sony2fuji::LocalMaskStackOptions lm;
+                        sony2fuji::LocalMaskLayer l; l.id = "m07b"; l.enabled = true; l.amount = 100.0f;
+                        sony2fuji::MaskComponent c; c.id = "c07b"; c.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                        c.radial = {{0.5f, 0.5f}, 0.4f, 0.4f, 0.0f, 30.0f, 50.0f};
+                        l.components = {c}; l.adjustments.clarity = cl;
+                        lm.layers = {l};
+                        return lm;
+                    };
+                    rp.localMasks = makeRadialMask(0.5f);
+                    sony2fuji::ImageData o1, o2, o3, o4, o5, o6, o7;
+                    const bool ok1 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o1);
+                    const uint64_t rb1 = g.readbackCount();
+                    const size_t ws1 = g.workspaceBytes();
+                    // Compact single-map readback: 1 whole smallLE + 1 mask smallLE + 1 final output = 3 readbacks.
+                    checkPass(ok1 && wholeCache.builds == 1 && maskCache.builds == 1 && rb1 == 3 && ws1 > 0,
+                        "GLES 07b whole+mask initial builds=(1,1) compact rb=3 got=(" +
+                        std::to_string(wholeCache.builds) + "," + std::to_string(maskCache.builds) +
+                        ") rb=" + std::to_string(rb1) + " ws=" + std::to_string(ws1));
+                    // Drag mask clarity (+0.5 -> +0.85 -> -0.6): 0 field rebuilds, 0 clarity readbacks (only 1 output readback).
+                    rp.localMasks = makeRadialMask(0.85f);
+                    const bool ok2 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o2);
+                    const uint64_t rb2 = g.readbackCount();
+                    const auto cRef2 = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.4f, rp.localMasks);
+                    checkPass(ok2 && wholeCache.builds == 1 && maskCache.builds == 1 && (rb2 - rb1) == 1 &&
+                              maxPixelDiff(o1, o2) > 1e-3 && maxPixelDiff(o2, cRef2) * 255.0 <= 1.0,
+                        "GLES 07b mask clarity drag +0.85 hits both slots (0 clarity readbacks, dRb=" +
+                        std::to_string(rb2 - rb1) + ")");
+                    rp.localMasks = makeRadialMask(-0.6f);
+                    const bool ok3 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o3);
+                    const uint64_t rb3 = g.readbackCount();
+                    checkPass(ok3 && wholeCache.builds == 1 && maskCache.builds == 1 && (rb3 - rb2) == 1 &&
+                              maxPixelDiff(o2, o3) > 1e-3,
+                        "GLES 07b mask clarity drag -0.6 hits both slots (dRb=" + std::to_string(rb3 - rb2) + ")");
+                    // Drag whole clarity (0.4 -> 0.8): whole slot hits (0 whole readbacks), mask slot rebuilds (+1 readback +1 output = 2).
+                    rp.atmosphere.clarity = 0.8f;
+                    const bool ok4 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o4);
+                    const uint64_t rb4 = g.readbackCount();
+                    const auto cRef4 = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.8f, rp.localMasks);
+                    checkPass(ok4 && wholeCache.builds == 1 && maskCache.builds == 2 && (rb4 - rb3) == 2 &&
+                              maxPixelDiff(o4, cRef4) * 255.0 <= 1.0,
+                        "GLES 07b whole clarity drag keeps whole=1, rebuilds mask=2 (dRb=" + std::to_string(rb4 - rb3) + ")");
+                    // Subsequent mask drag at whole=0.8 hits both slots (0 clarity readbacks).
+                    rp.localMasks = makeRadialMask(0.7f);
+                    const bool ok5 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o5);
+                    const uint64_t rb5 = g.readbackCount();
+                    checkPass(ok5 && wholeCache.builds == 1 && maskCache.builds == 2 && (rb5 - rb4) == 1,
+                        "GLES 07b mask drag at whole=0.8 hits both slots (dRb=" + std::to_string(rb5 - rb4) + ")");
+                    // Gamut change rebuilds both slots.
+                    rp.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3;
+                    const bool ok6 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o6);
+                    checkPass(ok6 && wholeCache.builds == 2 && maskCache.builds == 3,
+                        "GLES 07b gamut change rebuilds both slots (" +
+                        std::to_string(wholeCache.builds) + "," + std::to_string(maskCache.builds) + ")");
+                    // Photo switch (different sourceRevision) rebuilds both slots.
+                    const bool ok7 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 911u, o7);
+                    checkPass(ok7 && wholeCache.builds == 3 && maskCache.builds == 4,
+                        "GLES 07b source change rebuilds both slots (" +
+                        std::to_string(wholeCache.builds) + "," + std::to_string(maskCache.builds) + ")");
+                    // Release workspace clears maskClarityFieldCap and resets workspaceBytes to 0.
+                    g.releaseWorkspace();
+                    checkPass(g.workspaceBytes() == 0,
+                        "GLES 07b releaseWorkspace frees maskClarityFieldBuf (ws=" + std::to_string(g.workspaceBytes()) + ")");
+                    // 07b-4: mKey mixes precomputedClarity identity hash when only precomputedClarity is supplied.
+                    {
+                        auto preA = std::make_shared<sony2fuji::ClarityField>(wholeCache);
+                        preA->fingerprint = 0x1111222233334444ull;
+                        auto preB = std::make_shared<sony2fuji::ClarityField>(wholeCache);
+                        preB->fingerprint = 0x5555666677778888ull;
+                        sony2fuji::ClarityField mPreCache;
+                        sony2fuji::RenderParams rpPre = rp;
+                        rpPre.exportColorSpace = sony2fuji::ExportColorSpace::sRGB;
+                        rpPre.clarityCache = nullptr;
+                        rpPre.maskClarityCache = &mPreCache;
+                        rpPre.precomputedClarity = preA;
+                        rpPre.precomputedMaskClarity.reset();
+                        sony2fuji::ImageData pOut1, pOut2;
+                        const bool okP1 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rpPre, tw, th, 912u, pOut1);
+                        rpPre.precomputedClarity = preB;
+                        const bool okP2 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rpPre, tw, th, 912u, pOut2);
+                        checkPass(okP1 && okP2 && mPreCache.builds == 2,
+                            "GLES 07b-4 mKey mixes precomputedClarity (builds=" + std::to_string(mPreCache.builds) + ")");
+                    }
+                }
                 // D3D11 static HLSL & struct layout verification for BasicV5 clarity.
                 {
                     static_assert(sizeof(sony2fuji::SpatialGpuParams) == 240, "SpatialGpuParams layout unchanged");

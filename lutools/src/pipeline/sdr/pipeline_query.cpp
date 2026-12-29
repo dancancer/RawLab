@@ -123,6 +123,10 @@ uint64_t Pipeline::clarityFieldBuilds() const noexcept {
     return fieldCaches_->clarityField.builds;
 }
 
+uint64_t Pipeline::maskClarityFieldBuilds() const noexcept {
+    return fieldCaches_->maskClarityField.builds;
+}
+
 uint64_t Pipeline::textureV5FieldBuilds() const noexcept {
     return fieldCaches_->textureV5Field.builds;
 }

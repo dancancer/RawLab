@@ -241,6 +241,7 @@ public:
     void didDecodeRaw() noexcept;
     uint64_t dehazeAnalysisBuilds() const noexcept;
     uint64_t clarityFieldBuilds() const noexcept;
+    uint64_t maskClarityFieldBuilds() const noexcept;
     uint64_t textureV5FieldBuilds() const noexcept;
     size_t textureV5FieldCapacityBytes() const noexcept;
     uint64_t viewportResizeBuilds() const noexcept;

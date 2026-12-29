@@ -313,7 +313,7 @@ void applyBasicV5TextureTailCpu(
         } else if (clarity == 0.0f && activeClarity) {
             mc = activeClarity;
         } else {
-            mc = &resolveClarityField(image, (clarity == 0.0f) ? pass.clarity : nullptr,
+            mc = &resolveClarityField(image, (clarity == 0.0f) ? pass.clarity : pass.maskClarity,
                 pass.analysisWidth, pass.analysisHeight, params.processingVersion, localMaskClarity, targetGamut);
         }
         if (mc && !mc->empty()) applyLocalMasksPostLookClarityV5(image, params.localMasks, *mc, pass.roiMap, anchors, savedWeightsPtr);

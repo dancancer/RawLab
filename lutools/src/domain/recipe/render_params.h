@@ -206,6 +206,7 @@ struct RenderParams {
     uint64_t* basicToneFieldBuildCounter = nullptr;
     DehazeAnalysis* dehazeCache = nullptr;
     ClarityField* clarityCache = nullptr;
+    ClarityField* maskClarityCache = nullptr;
     struct TextureV5Field* textureV5Cache = nullptr;
     bool displayInput = false;
     SubRectMap roiMap{};

@@ -345,7 +345,7 @@ size_t D3D11PhotoRenderer::Impl::workspaceBytes() const noexcept {
         filterProxyCore.bytes + filterProxyTail.bytes + filterGlowCombined.bytes +
         atmoAnalysis.bytes + atmoDark.bytes + atmoLuma.bytes + atmoTmp1.bytes +
         atmoTmp4A.bytes + atmoTmp4B.bytes + atmoHist.bytes + atmoState.bytes +
-        atmoPartials.bytes + dehazeField.bytes + clarityField.bytes + texV5Field.bytes +
+        atmoPartials.bytes + dehazeField.bytes + clarityField.bytes + maskClarityField.bytes + texV5Field.bytes +
         chromaLab.bytes + chromaAb.bytes + chromaDelta.bytes + chromaCand.bytes +
         chromaTmp2.bytes + chromaTmp3.bytes + chromaScA.bytes + chromaScB.bytes +
         chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
@@ -381,6 +381,7 @@ void D3D11PhotoRenderer::Impl::releaseSourceCache() noexcept {
     basicQuantiles = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
     texV5GpuKey = 0;
     if (hadSource) {
         trimDxgi();
@@ -429,9 +430,11 @@ void D3D11PhotoRenderer::Impl::releaseTransientAnalysisAndProxyBuffers() noexcep
     atmoPartials = {};
     dehazeField = {};
     clarityField = {};
+    maskClarityField = {};
     texV5Field = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
     texV5GpuKey = 0;
     filterProxyA = {};
     filterProxyTmp = {};
@@ -506,12 +509,15 @@ void D3D11PhotoRenderer::Impl::releaseWorkspace() noexcept {
     atmoPartials = {};
     dehazeField = {};
     clarityField = {};
+    maskClarityField = {};
     texV5Field = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
     texV5GpuKey = 0;
     dehazeParamsCache = {};
     clarityParamsCache = {};
+    maskClarityParamsCache = {};
     chromaLab = {};
     chromaAb = {};
     chromaDelta = {};

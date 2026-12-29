@@ -675,6 +675,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.basicTone = basicV3_ ? basicTone_ : BasicToneV3{};
     local_.dehazeCache = &caches.dehazeAnalysis;
     local_.clarityCache = &caches.clarityField;
+    local_.maskClarityCache = &caches.maskClarityField;
     local_.textureV5Cache = (local_.intent == RenderIntent::Preview) ? &caches.textureV5Field : nullptr;
     local_.displayInput = displayInput_;
 

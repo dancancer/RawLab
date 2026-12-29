@@ -276,6 +276,7 @@ RenderStatus Pipeline::processPreviewRoi(
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;
+    local.maskClarityCache = &fieldCaches_->maskClarityField;
     local.chromaDenoise = chromaMode;
     local.waveletActive = waveletActive;
     local.preserveSourceResolution = waveletActive || state_->geometry.active();

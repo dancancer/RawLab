@@ -182,6 +182,12 @@ void Pipeline::releaseWorkspaces() noexcept {
         fieldCaches_->textureV5Field.gridW = 0;
         fieldCaches_->textureV5Field.gridH = 0;
         std::vector<float>{}.swap(fieldCaches_->clarityField.negBlur);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.medium);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.residual);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.negBlur);
+        fieldCaches_->maskClarityField.fingerprint = 0;
+        fieldCaches_->maskClarityField.width = 0;
+        fieldCaches_->maskClarityField.height = 0;
         fieldCaches_->localMaskCache.reset();
     }
     // 仅有当前单个会话时才顺带清空进程级缓存；照片仍由其他会话打开时，
@@ -211,6 +217,12 @@ void Pipeline::releaseCaches() noexcept {
         fieldCaches_->textureV5Field.gridW = 0;
         fieldCaches_->textureV5Field.gridH = 0;
         std::vector<float>{}.swap(fieldCaches_->clarityField.negBlur);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.medium);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.residual);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.negBlur);
+        fieldCaches_->maskClarityField.fingerprint = 0;
+        fieldCaches_->maskClarityField.width = 0;
+        fieldCaches_->maskClarityField.height = 0;
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         fieldCaches_->lastSourceIdentityKey = 0;
@@ -427,6 +439,12 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
         fieldCaches_->textureV5Field.gridW = 0;
         fieldCaches_->textureV5Field.gridH = 0;
         std::vector<float>{}.swap(fieldCaches_->clarityField.negBlur);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.medium);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.residual);
+        std::vector<float>{}.swap(fieldCaches_->maskClarityField.negBlur);
+        fieldCaches_->maskClarityField.fingerprint = 0;
+        fieldCaches_->maskClarityField.width = 0;
+        fieldCaches_->maskClarityField.height = 0;
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         if (viewportCache_) {

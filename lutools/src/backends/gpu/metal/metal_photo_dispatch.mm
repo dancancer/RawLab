@@ -599,7 +599,9 @@ bool runBandedPostWorkStages(
         }
         if (state.needMaskClarityAnalysis) {
             if (!runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageClarity)) return false;
-            const auto maskCl = buildClarityField(work, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, gamut);
+            ClarityField localMaskClarity;
+            const auto& maskCl = resolveClarityField(
+                work, renderParams.maskClarityCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, localMaskClarity, gamut);
             std::vector<float> mData;
             packClarityFieldBuffer(maskCl, mData, state.maskClarityParamsTemplate);
             if (state.session) state.session->maskClarityGpuKey = 0;

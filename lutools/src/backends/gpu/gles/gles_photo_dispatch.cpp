@@ -459,9 +459,10 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, PhotoRenderSetup& 
     if (setup.clarityActive) {
         const TargetGamut gamut = static_cast<TargetGamut>(setup.targetGamut);
         const bool hasPre = params.precomputedClarity && !params.precomputedClarity->empty();
-        const ClarityField localClarity = hasPre ? ClarityField{}
-            : buildClarityField(native, setup.diagSrcW, setup.diagSrcH, params.processingVersion, gamut);
-        const ClarityField& clarityState = hasPre ? *params.precomputedClarity : localClarity;
+        ClarityField localClarity;
+        const ClarityField& clarityState = hasPre ? *params.precomputedClarity
+            : resolveClarityField(native, params.clarityCache, setup.diagSrcW, setup.diagSrcH,
+                params.processingVersion, localClarity, gamut);
         std::vector<float> clarityData;
         SpatialGpuParams spClarity{};
         spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
@@ -478,9 +479,11 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, PhotoRenderSetup& 
             SpatialGpuParams spMask = spClarity;
             if (params.atmosphere.clarity != 0.0f) {
                 const bool hasPreM = params.precomputedMaskClarity && !params.precomputedMaskClarity->empty();
-                const ClarityField localM = hasPreM ? ClarityField{}
-                    : buildClarityField(native, setup.diagSrcW, setup.diagSrcH, params.processingVersion, gamut);
-                packClarityFieldBuffer(hasPreM ? *params.precomputedMaskClarity : localM, maskData, spMask);
+                ClarityField localM;
+                const ClarityField& mRef = hasPreM ? *params.precomputedMaskClarity
+                    : resolveClarityField(native, params.maskClarityCache, setup.diagSrcW, setup.diagSrcH,
+                        params.processingVersion, localM, gamut);
+                packClarityFieldBuffer(mRef, maskData, spMask);
             }
             const auto& activeData = maskData.empty() ? clarityData : maskData;
             context.uploadField(&activeData);

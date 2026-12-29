@@ -243,6 +243,18 @@ void GlesPhotoContext::allocateWork(int idx, size_t bytes) {
     }
 }
 
+void GlesPhotoContext::allocateMaskClarityField(size_t bytes) {
+    if (bytes == 0 || bytes > blockLimit) throw GpuCapabilityLimitError("GLES mask clarity SSBO exceeds device limit");
+    if (!maskClarityFieldBuf) glGenBuffers(1, &maskClarityFieldBuf);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, maskClarityFieldBuf);
+    if (maskClarityFieldCap != bytes) {
+        maskClarityFieldCap = 0u;
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_DYNAMIC_COPY);
+        checkGL();
+        maskClarityFieldCap = bytes;
+    }
+}
+
 void GlesPhotoContext::ensureBasicFieldProgram() {
     if (basicFieldProgram) return;
     const GLuint compiled = makeProgram("photo_basic_field", kPhotoBasicFieldShader, &programCacheStats);

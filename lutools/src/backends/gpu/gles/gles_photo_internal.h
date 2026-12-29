@@ -284,6 +284,8 @@ struct GlesPhotoContext {
     GLuint spotHealBuffers[2]{};
     GLuint texV5FieldBuf = 0;
     size_t texV5FieldCap = 0;
+    GLuint maskClarityFieldBuf = 0;
+    size_t maskClarityFieldCap = 0;
     GLuint curveUbo = 0, dcpUbo = 0, colorScienceUbo = 0, spatialUbo = 0, filterUbo = 0, texture = 0;
     GLuint basicFieldUbo = 0, atmoUbo = 0, chromaUbo = 0, geometryUbo = 0, outputPostUbo = 0, lmUbo = 0;
 #ifdef SONY2FUJI_GLES_HAS_SURFACE
@@ -319,6 +321,8 @@ struct GlesPhotoContext {
     uint64_t clarityCacheKey = 0;
     uint32_t clarityCacheAw = 0, clarityCacheAh = 0, clarityCacheGamut = 0;
     ProcessingVersion clarityCacheVersion = ProcessingVersion::Legacy;
+    uint64_t maskClarityCacheKey = 0;
+    uint32_t maskClarityCacheAw = 0, maskClarityCacheAh = 0, maskClarityCacheGamut = 0;
     uint64_t texV5CacheKey = 0;
     uint64_t texV5FieldBuilds = 0;
     uint32_t texV5GridW = 0, texV5GridH = 0;
@@ -402,6 +406,7 @@ struct GlesPhotoContext {
     size_t workspaceBytes() const noexcept;
     void ensureWorkBuffers();
     void allocateWork(int idx, size_t bytes);
+    void allocateMaskClarityField(size_t bytes);
     void ensureChromaBuffers();
     void allocateChroma(int idx, size_t bytes);
     void allocateChromaCoarse(int idx, size_t bytes);
@@ -430,7 +435,7 @@ struct GlesPhotoContext {
                       SpatialGpuParams& spDehaze, GLuint& outFieldBuf);
     void runClarityV5Gpu(int curIdx, uint32_t w, uint32_t h, int sw, int sh,
                          uint32_t targetGamut, uint64_t cacheKey, ClarityField* cachePtr,
-                         SpatialGpuParams& spClarity, GLuint& outFieldBuf);
+                         bool isMaskSlot, SpatialGpuParams& spClarity, GLuint& outFieldBuf);
     void runClarityGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
                        ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                        ClarityField* cachePtr, bool syncCache,

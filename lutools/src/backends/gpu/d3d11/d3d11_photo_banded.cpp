@@ -108,9 +108,15 @@ bool D3D11PhotoRenderer::Impl::runBandedPostLookTail(
     if (setup.clarityActive) {
         const TargetGamut gamut = static_cast<TargetGamut>(setup.targetGamut);
         const bool hasPre = params.precomputedClarity && !params.precomputedClarity->empty();
-        const ClarityField localClarity = hasPre ? ClarityField{}
-            : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion, gamut);
-        const ClarityField& clarityState = hasPre ? *params.precomputedClarity : localClarity;
+        const ClarityField* clarityPtr = nullptr;
+        ClarityField localClarity;
+        if (hasPre) {
+            clarityPtr = params.precomputedClarity.get();
+        } else {
+            clarityPtr = &resolveClarityField(native, params.clarityCache, diagSrcW, diagSrcH,
+                params.processingVersion, localClarity, gamut);
+        }
+        const ClarityField& clarityState = *clarityPtr;
         std::vector<float> clarityData;
         SpatialGpuParams spClarity{};
         spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
@@ -127,17 +133,19 @@ bool D3D11PhotoRenderer::Impl::runBandedPostLookTail(
             SpatialGpuParams spMask = spClarity;
             if (params.atmosphere.clarity != 0.0f) {
                 const bool hasPreM = params.precomputedMaskClarity && !params.precomputedMaskClarity->empty();
-                const ClarityField localM = hasPreM ? ClarityField{}
-                    : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion, gamut);
-                packClarityFieldBuffer(hasPreM ? *params.precomputedMaskClarity : localM, maskData, spMask);
+                ClarityField localM;
+                const ClarityField& mRef = hasPreM ? *params.precomputedMaskClarity
+                    : resolveClarityField(native, params.maskClarityCache, diagSrcW, diagSrcH,
+                        params.processingVersion, localM, gamut);
+                packClarityFieldBuffer(mRef, maskData, spMask);
             }
             const auto& activeData = maskData.empty() ? clarityData : maskData;
-            allocateTyped(clarityField, activeData.size(), sizeof(float), true);
-            writeBytes(clarityField, activeData.data(), activeData.size() * sizeof(float));
-            clarityGpuKey = 0;
+            allocateTyped(maskClarityField, activeData.size(), sizeof(float), true);
+            writeBytes(maskClarityField, activeData.data(), activeData.size() * sizeof(float));
+            maskClarityGpuKey = 0;
             const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
                 spMask.flags[1], spMask.flags[2], gamut, savedWeightsIn != nullptr, savedWeightsIn != nullptr);
-            runLocalMasksBanded(native, bpw, bph, params, nullptr, &clCtx, &clarityField, nullptr, savedWeightsIn);
+            runLocalMasksBanded(native, bpw, bph, params, nullptr, &clCtx, &maskClarityField, nullptr, savedWeightsIn);
         }
     }
     if (setup.textureActive) {

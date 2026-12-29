@@ -56,6 +56,7 @@ struct PipelineFieldCaches {
     uint64_t lastSourceIdentityKey = 0;
     uint64_t lastPhotoIdentityKey = 0;
     ClarityField clarityField{};
+    ClarityField maskClarityField{};
     DehazeAnalysis dehazeAnalysis{};
     TextureV5Field textureV5Field{};
     WaveletRenderCache waveletCache{};

@@ -30,7 +30,7 @@ SpatialGpuParams makeBaseSpatialParams(const PhotoRenderState& state) {
 void computeDehazeCacheKey(PhotoRenderState& state) {
     const RenderParams& renderParams = state.renderParams;
     state.dehazeKey = 0;
-    if (!(state.session || renderParams.dehazeCache || renderParams.clarityCache || renderParams.textureV5Cache) || state.sourceFingerprint == 0) {
+    if (!(state.session || renderParams.dehazeCache || renderParams.clarityCache || renderParams.maskClarityCache || renderParams.textureV5Cache) || state.sourceFingerprint == 0) {
         return;
     }
     uint64_t h = 14695981039346656037ull;
@@ -174,7 +174,7 @@ bool runResidentGpuDehazeAnalysis(PhotoRenderState& state, uint32_t aw, uint32_t
 void computeClarityCacheKey(PhotoRenderState& state) {
     const RenderParams& renderParams = state.renderParams;
     state.clarityKey = 0;
-    if (!(state.session || renderParams.clarityCache || renderParams.textureV5Cache) || state.dehazeKey == 0) return;
+    if (!(state.session || renderParams.clarityCache || renderParams.maskClarityCache || renderParams.textureV5Cache) || state.dehazeKey == 0) return;
     uint64_t h = fnvHashVal(state.dehazeKey, renderParams.atmosphere.dehaze);
     if (!mixPrecomputedDehazeKey(h, renderParams.precomputedDehaze.get())) return;
     h = fnvHashVal(h, hashLocalMaskStackBeforeClarityV5(renderParams.localMasks, usesBasicV5Controls(renderParams.processingVersion)));
