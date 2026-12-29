@@ -58,6 +58,15 @@ inline bool usesFrontEndV4(int64_t version) {
     return validProcessingVersion(version) && usesFrontEndV4(static_cast<ProcessingVersion>(version));
 }
 
+// v5 应用 DNG 文件自带的亮度校正（GainMap）；v1–v4 保持原样，已编辑的照片不变。
+inline bool usesDngGainMap(int64_t version) {
+    return version == static_cast<int64_t>(ProcessingVersion::BasicV5);
+}
+
+inline bool usesDngGainMap(ProcessingVersion version) {
+    return usesDngGainMap(static_cast<int64_t>(version));
+}
+
 // v4+ 的“RAW 细节优化”（捕获锐化）：配方根字段 raw_detail，缺省为开，只对 v4/v5 有意义。
 inline bool usesCaptureSharpening(ProcessingVersion version) {
     return usesFrontEndV4(version);

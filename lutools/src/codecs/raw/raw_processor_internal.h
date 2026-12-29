@@ -11,6 +11,7 @@
 #include "codecs/raw/white_balance.h"
 #include "codecs/raw/file_path.h"
 #include "codecs/raw/x3f_processor.h"
+#include "codecs/raw/dng_gain_map.h"
 #include "base/processing_cancellation.h"
 #include <algorithm>
 #include <array>
@@ -148,14 +149,23 @@ struct DualDemosaicRun {
 
 class RawLabLibRaw final : public LibRaw {
 public:
+    struct Area {
+        int left = 0, top = 0, width = 0, height = 0;
+    };
+
+    RawLabLibRaw() { callbacks.post_identify_cb = &RawLabLibRaw::rememberActiveArea; }
     void setDualDemosaic(DualDemosaicRun* run);
+    // 文件写的 ActiveArea。识别完成后 LibRaw 会把奇数边距进成偶数，那之后 sizes 里就没有原值了。
+    const Area& activeArea() const { return activeArea_; }
 
 private:
+    static void rememberActiveArea(void* context);
     static void interpolateBayer(void* context);
     void reportProgress(int step, int steps);
     void dualInterpolate();
 
     DualDemosaicRun* dual_ = nullptr;
+    Area activeArea_;
 };
 
 class DualDemosaicScope {
@@ -332,8 +342,9 @@ private:
         int height,
         int channels,
         float scale,
-        const LensCorrectionTransform& correction,
+        const CameraCorrection& correction,
         const RAWBayerOverride* replacement,
+        bool applyFileGains,
         int row,
         int col,
         const float* coordinates
@@ -345,8 +356,9 @@ private:
         int channels,
         const float (*cameraMatrix)[4],
         float scale,
-        const LensCorrectionTransform& correction,
+        const CameraCorrection& correction,
         const RAWBayerOverride* replacement,
+        bool applyFileGains,
         int row,
         int col,
         const float* coordinates
@@ -358,7 +370,7 @@ private:
         int channels,
         const float (*cameraMatrix)[4],
         float scale,
-        const LensCorrectionTransform& correction,
+        const CameraCorrection& correction,
         const RAWBayerOverride* replacement,
         const RAWProcessOptions& options,
         float* outPreviewEV
@@ -442,7 +454,7 @@ private:
         const float (*cameraMatrix)[4],
         float scale,
         float gain,
-        const LensCorrectionTransform& correction,
+        const CameraCorrection& correction,
         const RAWBayerOverride* replacement,
         const std::optional<ResolvedInputTransform>& resolvedInput,
         ImageData& output
@@ -551,6 +563,11 @@ private:
     int retryUnpackWithDngSdk(bool cameraWB, bool autoWB);
     int openAndUnpack(bool cameraWB, bool autoWB, bool unpack = true);
     int unpackPixels();
+    void snapshotGainMap();
+    // 该处理版本应使用的文件自带亮度校正；没有时为空。
+    std::shared_ptr<const DngGainMap> gainMapFor(const RAWProcessOptions& options) const;
+    CameraCorrection cameraCorrection(const RAWProcessOptions& options, int width, int height, int channels,
+        const std::array<float, 3>& wbUsed) const;
     void snapshotCalibration();
     void snapshotBayerMetadata();
     void snapshotCfaMetadata();
@@ -610,6 +627,7 @@ private:
     bool sdkStage3_ = false;
     bool usedDngSdk_ = false;
     LensCorrectionReport lensReport_;
+    std::shared_ptr<const DngGainMap> gainMap_;
     int width_ = 0;
     int height_ = 0;
     int fullIWidth_ = 0;
