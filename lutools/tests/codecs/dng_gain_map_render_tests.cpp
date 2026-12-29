@@ -273,9 +273,12 @@ void localDecodeMatchesWhole(const TempDir& dir) {
     std::cout << "local decode: " << bright << " bright pixels, " << stats.activeBlocks << " of " << stats.totalBlocks << " blocks\n";
     requirePass(bright > 100 && different == 0 && stats.roiPixels < whole.pixels.size(),
                 "bright pixels decoded locally equal the whole picture byte for byte");
+    const auto firstBlocks = stats.activeBlocks;
     auto again = whole;
     require(detail::applyCameraAIHighlightProtectionROI(processor, options, again, {}, &stats) == ErrorCode::Success, "local decode");
     requirePass(stats.ranReference && identical(again, whole), "a local pass over the finished picture changes nothing");
+    // 局部解码会让 LibRaw 把边距挪到裁剪区；不还原的话，下一次会从错误的位置（甚至越界）读原始样本。
+    requirePass(stats.activeBlocks == firstBlocks, "a second local pass finds the same bright blocks");
 }
 
 // AI 降噪给出的修正量是乘增益之前的相机值，要和原画面乘同一份增益。
@@ -720,6 +723,7 @@ void realPhoto(const std::string& path) {
 }
 
 int main(int argc, char** argv) {
+    std::cout << std::unitbuf; // 崩溃时也能看到最后跑到哪一项。
     try {
         if (argc == 3 && std::string(argv[1]) == "--sample") {
             if (!std::filesystem::is_regular_file(std::filesystem::u8path(argv[2]))) {

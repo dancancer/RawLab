@@ -37,8 +37,11 @@ struct RoiParamsGuard {
     int userQual;
     int useCameraWb;
     int useAutoWb;
+    // 裁剪解码会把 imgdata.sizes 的边距挪到窗口处，不还原时下一次扫描原始样本会越界。
+    libraw_image_sizes_t sizes;
     ~RoiParamsGuard() {
         raw.free_image();
+        raw.imgdata.sizes = sizes;
         auto& p = raw.imgdata.params;
         std::copy_n(cropbox.data(), 4, p.cropbox);
         std::copy_n(userMul.data(), 4, p.user_mul);
@@ -507,7 +510,8 @@ ErrorCode RAWProcessor::Impl::applyCameraAIHighlightProtectionROI(
     const std::array<float, 4> savedUserMul{params.user_mul[0], params.user_mul[1], params.user_mul[2], params.user_mul[3]};
     RoiParamsGuard roiGuard{
         *rawProcessor_, savedCropbox, savedUserMul,
-        params.half_size, params.fbdd_noiserd, params.user_qual, params.use_camera_wb, params.use_auto_wb
+        params.half_size, params.fbdd_noiserd, params.user_qual, params.use_camera_wb, params.use_auto_wb,
+        rawData.sizes
     };
 
     const ErrorCode idResult = ensureIdentificationMode(cameraWB, false);
