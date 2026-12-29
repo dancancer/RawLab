@@ -1201,7 +1201,7 @@
     "相机校准": "Kamerakalibrierung",
     "相机白平衡（按目标照片）": "Kamera-Weißabgleich (pro Zielfoto)",
     "相机输入配置": "Kamera-Eingabeprofil",
-    "相机输入配置仅支持处理版本 v4。": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.",
+    "相机输入配置仅支持处理版本 v4 及以上。": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4 oder höher.",
     "相机输入配置文件内容已变更或校验失败，请重新导入。": "Die Datei des Kamera-Eingabeprofils wurde geändert oder die Prüfsumme stimmt nicht. Bitte erneut importieren.",
     "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。": "Kamera-Eingabeprofil fehlt. Derzeit wird die eingebettete Matrix verwendet; die gespeicherte Bearbeitung bleibt unverändert.",
     "相机配置文件包含不支持的标准光源。": "Das Kameraprofil enthält eine nicht unterstützte Standardlichtart.",

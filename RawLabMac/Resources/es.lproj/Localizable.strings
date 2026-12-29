@@ -1281,7 +1281,7 @@
 "相机校准" = "Calibración de cámara";
 "相机白平衡（按目标照片）" = "Balance de blancos de cámara (por foto de destino)";
 "相机输入配置" = "Perfil de entrada de cámara";
-"相机输入配置仅支持处理版本 v4。" = "Los perfiles de entrada de cámara requieren la versión de procesamiento v4.";
+"相机输入配置仅支持处理版本 v4 及以上。" = "Los perfiles de entrada de cámara requieren la versión de procesamiento v4 o superior.";
 "相机输入配置文件内容已变更或校验失败，请重新导入。" = "El archivo del perfil de entrada de cámara se modificó o falló la verificación. Vuelve a importarlo.";
 "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Falta el perfil de entrada de cámara. Se está usando la matriz integrada; tu edición guardada se conserva intacta.";
 "相机配置文件包含不支持的标准光源。" = "El perfil de cámara utiliza un iluminante de calibración no compatible.";

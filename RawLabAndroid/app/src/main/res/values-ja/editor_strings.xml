@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"カメラプロファイルが大きすぎます（上限 128 MB）。"</string>
     <string name="camera_input_profile_error_triple_illuminant">"3光源（DNG 1.6）カメラプロファイルは現在サポートされていません。"</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"カメラプロファイルに未対応のキャリブレーション光源が含まれています。"</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"カメラ入力プロファイルには処理バージョン v4 が必要です。"</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"カメラ入力プロファイルには処理バージョン v4 以降が必要です。"</string>
     <string name="camera_input_profile_error_unsupported_source">"この写真はカメラ入力プロファイルに対応していません（通常の 3 チャンネル RAW のみ）。"</string>
     <string name="camera_input_profile_error_unsupported_stages">"カメラプロファイルに未対応の処理ステージが含まれています。"</string>
     <string name="camera_input_profile_error_validation_failed">"カメラプロファイルの検証に失敗しました。"</string>

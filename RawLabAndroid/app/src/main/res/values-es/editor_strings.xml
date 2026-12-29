@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"El archivo de perfil de cámara es demasiado grande (límite de 128 MB)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Los perfiles de cámara de triple iluminante (DNG 1.6) aún no son compatibles."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"El perfil de cámara utiliza un iluminante de calibración no compatible."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Los perfiles de entrada de cámara requieren la versión de procesamiento v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Los perfiles de entrada de cámara requieren la versión de procesamiento v4 o superior."</string>
     <string name="camera_input_profile_error_unsupported_source">"Los perfiles de entrada de cámara no son compatibles con esta foto (solo RAW estándar de 3 canales)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"El perfil de cámara contiene etapas de procesamiento no compatibles."</string>
     <string name="camera_input_profile_error_validation_failed">"Error al validar el perfil de cámara."</string>

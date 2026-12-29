@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"Das Kameraprofil ist zu groß (maximal 128 MB)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Kameraprofile mit drei Lichtarten (DNG 1.6) werden derzeit nicht unterstützt."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"Das Kameraprofil enthält eine nicht unterstützte Standardlichtart."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Kamera-Eingabeprofile erfordern Verarbeitungsversion v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Kamera-Eingabeprofile erfordern Verarbeitungsversion v4 oder höher."</string>
     <string name="camera_input_profile_error_unsupported_source">"Das aktuelle Foto unterstützt keine Kamera-Eingabeprofile (nur reguläres 3-Kanal-RAW)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"Das Kameraprofil enthält derzeit nicht unterstützte Verarbeitungsstufen."</string>
     <string name="camera_input_profile_error_validation_failed">"Die Überprüfung des Kameraprofils ist fehlgeschlagen."</string>

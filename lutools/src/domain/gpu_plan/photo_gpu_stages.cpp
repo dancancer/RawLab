@@ -20,8 +20,10 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     addIf(params.atmosphere.dehaze != 0.0f || params.atmosphere.clarity != 0.0f ||
           localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks) ||
           localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks), GpuStage::Atmosphere);
-    addIf(params.atmosphere.texture != 0.0f ||
-          localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks), GpuStage::Texture);
+    const bool texActive = params.atmosphere.texture != 0.0f ||
+          localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
+    addIf(texActive && !usesBasicV5Controls(params.processingVersion), GpuStage::Texture);
+    addIf(texActive && usesBasicV5Controls(params.processingVersion), GpuStage::TextureV5);
     addIf((params.basicV3 && params.basicTone.active()) ||
           localMasksNeedBasicV5Field(params.processingVersion, params.localMasks), GpuStage::BasicTone);
     addIf(params.applyGeometryOnGpu && params.geometry.active(), GpuStage::Geometry);

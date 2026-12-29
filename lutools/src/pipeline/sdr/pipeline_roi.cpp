@@ -160,7 +160,7 @@ RenderStatus Pipeline::processPreviewRoi(
     if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) nonWaveletHalo += 16;
     if (usesBasicV5Controls(state_->processingVersion)) {
         if (state_->atmosphere.texture != 0.0f || localMasksNeedBasicV5Texture(state_->processingVersion, state_->localMasks)) {
-            nonWaveletHalo += 44;
+            nonWaveletHalo += TextureV5Constants::kMaxHaloPx;
         }
     } else if (state_->atmosphere.texture != 0.0f) {
         nonWaveletHalo += 14;

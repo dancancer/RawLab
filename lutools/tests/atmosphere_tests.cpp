@@ -710,6 +710,22 @@ static void textureV5ReferenceAndInvariants() {
         }
     }
 
+    // 06b-1: verify s = max(1, round(R/3)), q = max(1, round(R/s)), R=12 -> s=4, q=3, max(haloPx+s) == 36.
+    {
+        const auto g12 = resolveTextureV5GridParams(1200, 800, 1200, 800);
+        require(g12.active && g12.s == 4 && g12.q == 3 && g12.haloPx() + g12.s == 36,
+            "BasicV5 texture R=12 must yield s=4, q=3, haloPx+s=36");
+        const auto g6 = resolveTextureV5GridParams(600, 400, 1200, 800);
+        require(g6.active && g6.s == 2 && g6.q == 3, "BasicV5 texture R=6 must yield s=2, q=3");
+        int maxHalo = 0;
+        for (int w = 50; w <= 1200; ++w) {
+            const auto g = resolveTextureV5GridParams(w, w, 1200, 1200);
+            if (g.active) maxHalo = std::max(maxHalo, g.haloPx() + g.s);
+        }
+        require(maxHalo == TextureV5Constants::kMaxHaloPx && maxHalo == 36,
+            "BasicV5 texture exhaustive haloPx+s sweep max must equal 36");
+    }
+
     // Amount == 0 bit-exact + R < 0.5 skip bit-exact.
     {
         ImageData z = chart;

@@ -51,7 +51,7 @@ enum class CameraInputProfileErrorCode(val code: Int) {
             UNSUPPORTED_STAGES -> "相机配置文件包含暂不支持的处理阶段。"
             CAMERA_MODEL_MISMATCH -> "该相机配置文件与当前照片的相机型号不匹配。"
             UNSUPPORTED_SOURCE -> "当前照片不支持相机输入配置（仅支持普通三色 RAW）。"
-            UNSUPPORTED_PROCESSING_VERSION -> "相机输入配置仅支持处理版本 v4。"
+            UNSUPPORTED_PROCESSING_VERSION -> "相机输入配置仅支持处理版本 v4 及以上。"
             NON_IDENTITY_DNG_CALIBRATION -> "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。"
             DNG_VERSION_TOO_NEW -> "相机配置文件的 DNG 版本过高，暂不支持。"
         }

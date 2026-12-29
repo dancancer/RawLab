@@ -18,7 +18,8 @@ enum class GpuFootprintScale : uint8_t {
     FilmProxy,
     ChromaGuided,
     ChromaPatches,
-    LocalMaskWeights
+    LocalMaskWeights,
+    TextureV5Grid
 };
 
 enum class GpuBufferGroup : uint8_t {
@@ -39,6 +40,7 @@ enum class GpuBufferGroup : uint8_t {
     ChromaGuided,
     ChromaPatches,
     AtmosphereFields,
+    TextureV5Field,
     ToneField,
     FilmOpticsProxy,
     FilterPool,
@@ -84,6 +86,8 @@ inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBuffer
     {GpuBufferGroup::ChromaPatches, "chromaPatchWork", GpuFootprintScale::ChromaPatches, 0, 0, 0, 0, true},
     {GpuBufferGroup::AtmosphereFields, "atmosphere analysis + fields", GpuFootprintScale::Analysis, 88, 16,
         64 * 1024, 16 * 1024, true},
+    {GpuBufferGroup::TextureV5Field, "texture v5 field + scratch", GpuFootprintScale::TextureV5Grid, 60, 20, 4, 4,
+        true},
     {GpuBufferGroup::ToneField, "basic tone field", GpuFootprintScale::ToneField, 32, 8, 0, 0, true},
     {GpuBufferGroup::FilmOpticsProxy, "film optics proxies", GpuFootprintScale::FilmProxy, 64, 16, 0, 0, true},
     {GpuBufferGroup::FilterPool, "filter buffer pool", GpuFootprintScale::Fixed, 0, 0, 64 * kFootprintMiB, 0, true},
@@ -116,6 +120,7 @@ enum class GpuStage : uint8_t {
     ToneControls,
     Atmosphere,
     Texture,
+    TextureV5,
     BasicTone,
     BasicControls,
     ColorGrading,
@@ -176,6 +181,7 @@ inline constexpr std::array<GpuStageFootprint, kGpuStageCount> kGpuStageFootprin
         {S::ToneControls, "tone controls", 0, 0, 0, true, true, 0, false},
         {S::Atmosphere, "dehaze/clarity", g(G::AtmosphereFields), 0, g(G::AtmosphereFields), true, true, 0, true},
         {S::Texture, "texture", g(G::SpatialAux1), 0, 0, true, true, 33, false},
+        {S::TextureV5, "texture v5", g(G::TextureV5Field), 0, 0, true, true, 36, false},
         {S::BasicTone, "basic tone", g(G::ToneField), g(G::ToneField), g(G::ToneField), true, true, 0, true},
         {S::BasicControls, "basic controls", 0, 0, 0, true, true, 0, false},
         {S::ColorGrading, "color grading", 0, 0, 0, true, true, 0, false},

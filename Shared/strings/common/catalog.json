@@ -10239,13 +10239,13 @@
     "ja": "カメラ入力プロファイル",
     "zh-Hans": "相机输入配置"
   },
-  "相机输入配置仅支持处理版本 v4。": {
-    "de": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.",
-    "en": "Camera input profiles require Processing v4.",
-    "es": "Los perfiles de entrada de cámara requieren la versión de procesamiento v4.",
-    "fr": "Les profils d'entrée caméra nécessitent la version de traitement v4.",
-    "ja": "カメラ入力プロファイルには処理バージョン v4 が必要です。",
-    "zh-Hans": "相机输入配置仅支持处理版本 v4。"
+  "相机输入配置仅支持处理版本 v4 及以上。": {
+    "de": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4 oder höher.",
+    "en": "Camera input profiles require Processing v4 or later.",
+    "es": "Los perfiles de entrada de cámara requieren la versión de procesamiento v4 o superior.",
+    "fr": "Les profils d'entrée caméra nécessitent la version de traitement v4 ou ultérieure.",
+    "ja": "カメラ入力プロファイルには処理バージョン v4 以降が必要です。",
+    "zh-Hans": "相机输入配置仅支持处理版本 v4 及以上。"
   },
   "相机输入配置文件内容已变更或校验失败，请重新导入。": {
     "de": "Die Datei des Kamera-Eingabeprofils wurde geändert oder die Prüfsumme stimmt nicht. Bitte erneut importieren.",

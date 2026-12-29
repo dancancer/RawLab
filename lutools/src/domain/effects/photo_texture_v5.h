@@ -26,6 +26,9 @@ struct TextureV5Constants {
     static constexpr float kLumaR = 0.288f;
     static constexpr float kLumaG = 0.712f;
     static constexpr float kBaseRadiusPx = 12.0f;
+    // Exhaustive max of (2*q + 3)*s across all R in [0.5, 12.0] with s = max(1, round(R/3)), q = max(1, round(R/s))
+    // is 36 (at R in [10.5, 12.0]: s = 4, q = 3 -> haloPx = 32, haloPx + s = 36).
+    static constexpr int kMaxHaloPx = 36;
     static constexpr float kPosA = 1.273f;
     static constexpr float kPosB = -0.501f;
     static constexpr float kNegA = 1.026f;
@@ -61,7 +64,7 @@ inline TextureV5GridParams resolveTextureV5GridParams(
                          std::max(1.0, std::hypot(double(ow), double(oh)));
     const float R = static_cast<float>(double(TextureV5Constants::kBaseRadiusPx) * scale);
     if (!(R >= 0.5f)) return p;
-    const int s = std::max(1, static_cast<int>(std::lround(R / 4.0f)));
+    const int s = std::max(1, static_cast<int>(std::lround(R / 3.0f)));
     const int q = std::max(1, static_cast<int>(std::lround(R / float(s))));
     p.active = true;
     p.R = R;

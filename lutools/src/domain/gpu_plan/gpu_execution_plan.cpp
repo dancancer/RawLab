@@ -1,5 +1,6 @@
 #include "domain/gpu_plan/gpu_execution_plan.h"
 
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/gpu_plan/chroma_guided_strips.h"
 
 #include <algorithm>
@@ -19,6 +20,27 @@ uint64_t saturatingMul(uint64_t a, uint64_t b) noexcept {
     if (a == 0u || b == 0u) return 0u;
     if (a > UINT64_MAX / b) return UINT64_MAX;
     return a * b;
+}
+
+uint64_t saturatingAdd(uint64_t a, uint64_t b) noexcept {
+    return (a > UINT64_MAX - b) ? UINT64_MAX : (a + b);
+}
+
+GpuGroupBytes textureV5GridBytes(uint32_t regionW, uint32_t regionH, uint32_t fullWorkW, uint32_t fullWorkH,
+    uint32_t origW, uint32_t origH) noexcept {
+    if (regionW == 0u || regionH == 0u) return {0u, 0u};
+    const auto grid = resolveTextureV5GridParams(
+        static_cast<int>(fullWorkW), static_cast<int>(fullWorkH),
+        static_cast<int>(origW), static_cast<int>(origH));
+    if (!grid.active) return {0u, 0u};
+    const uint64_t su = static_cast<uint64_t>(std::max(1, grid.s));
+    const uint64_t gw = (su == 1u) ? uint64_t(regionW) : ((uint64_t(regionW) + su - 1u) / su + 1u);
+    const uint64_t gh = (su == 1u) ? uint64_t(regionH) : ((uint64_t(regionH) + su - 1u) / su + 1u);
+    const uint64_t cells = saturatingMul(gw, gh);
+    const uint64_t fieldFloats = (saturatingMul(cells, 5u) + 1u) & ~uint64_t(1u);
+    const uint64_t fieldBytes = saturatingMul(fieldFloats, sizeof(float)); // 20 B/cell (+4 B even-float pad)
+    const uint64_t scratchBytes = saturatingMul(cells, 40u); // clA/clB (2*16 B) + l2A/l2B (2*4 B)
+    return {saturatingAdd(fieldBytes, scratchBytes), fieldBytes};
 }
 
 uint64_t pixels(uint32_t width, uint32_t height) noexcept {
@@ -86,6 +108,8 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planS
         const uint64_t bytes = saturatingMul(pixels(s.workW, s.workH) * fp.bytesPerPixel, layers);
         return {bytes, bytes};
     }
+    case GpuFootprintScale::TextureV5Grid:
+        return textureV5GridBytes(s.workW, s.workH, s.workW, s.workH, s.analysisW, s.analysisH);
     }
     return {count * fp.bytesPerPixel + fp.fixedBytes,
         std::max(count * fp.largestBytesPerPixel, fp.largestFixedBytes)};
@@ -165,18 +189,24 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     }
     const uint64_t bandBufferCount = stages.has(GpuStage::LocalMaskSpatial) ? 5u : 4u;
     const uint64_t bandWeightBytes = stages.has(GpuStage::LocalMaskWeights) ? ((bandBufBytes + 2u) / 3u) : 0u;
-    plan.bandedDeviceBytes = bandedFixedDeviceBytes + saturatingMul(bandBufferCount, bandBufBytes) + bandWeightBytes;
-    const uint64_t bandedMaxSingleBuffer = std::max(
-        bandedLargestBufferBytes, hasPreLookBands ? bandBufBytes : bandBytes);
-    const uint64_t postLookBandedDeviceBytes = bandedFixedDeviceBytes +
-        4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * workRowBytes);
-    plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
-    plan.partialResidentLargestBufferBytes = std::max({partialLargestBufferBytes, bandedLargestBufferBytes, bandBytes});
-    plan.partialHostTransferBytes = pixels(resolved.workW, resolved.workH) * kBandBuffersBytesPerPixel;
-    plan.workWidth = resolved.workW;
-    plan.workHeight = resolved.workH;
-    plan.bandRows = workRowBytes == 0 ? 0u : static_cast<uint32_t>(std::clamp<uint64_t>(
+    const uint32_t bandRowsEst = workRowBytes == 0 ? 0u : static_cast<uint32_t>(std::clamp<uint64_t>(
         bandBytes / workRowBytes, 1u, std::max<uint64_t>(1u, resolved.workH)));
+    const GpuGroupBytes texBandBytes = stages.has(GpuStage::TextureV5)
+        ? textureV5GridBytes(resolved.workW,
+            std::min<uint32_t>(resolved.workH, bandRowsEst + 2u * gpuStageFootprint(GpuStage::TextureV5).haloRows),
+            resolved.workW, resolved.workH, resolved.analysisW, resolved.analysisH)
+        : GpuGroupBytes{0u, 0u};
+    plan.bandedDeviceBytes = saturatingAdd(
+        bandedFixedDeviceBytes + saturatingMul(bandBufferCount, bandBufBytes) + bandWeightBytes, texBandBytes.totalBytes);
+    const uint64_t bandedMaxSingleBuffer = std::max(
+        {bandedLargestBufferBytes, hasPreLookBands ? bandBufBytes : bandBytes, texBandBytes.largestBytes});
+    const uint64_t postLookBandedDeviceBytes = saturatingAdd(
+        bandedFixedDeviceBytes + 4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * workRowBytes), texBandBytes.totalBytes);
+    plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
+    plan.partialResidentLargestBufferBytes = std::max(
+        {partialLargestBufferBytes, bandedLargestBufferBytes, bandBytes, texBandBytes.largestBytes});
+    plan.partialHostTransferBytes = pixels(resolved.workW, resolved.workH) * kBandBuffersBytesPerPixel;
+    plan.workWidth = resolved.workW; plan.workHeight = resolved.workH; plan.bandRows = bandRowsEst;
 
     const bool mobileBudget = isMobileBudgetSource(budget.source);
     const bool legacyResident = budget.legacyResidentBufferBytes > 0 &&

@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"相机配置文件过大（上限 128 MB）。"</string>
     <string name="camera_input_profile_error_triple_illuminant">"暂不支持三光源（DNG 1.6）相机配置文件。"</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"相机配置文件包含不支持的标准光源。"</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"相机输入配置仅支持处理版本 v4。"</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"相机输入配置仅支持处理版本 v4 及以上。"</string>
     <string name="camera_input_profile_error_unsupported_source">"当前照片不支持相机输入配置（仅支持普通三色 RAW）。"</string>
     <string name="camera_input_profile_error_unsupported_stages">"相机配置文件包含暂不支持的处理阶段。"</string>
     <string name="camera_input_profile_error_validation_failed">"相机配置文件校验失败。"</string>

@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"Le fichier de profil caméra est trop volumineux (limite de 128 Mo)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Les profils caméra à triple illuminant (DNG 1.6) ne sont pas encore pris en charge."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"Le profil caméra utilise un illuminant d\'étalonnage non pris en charge."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Les profils d\'entrée caméra nécessitent la version de traitement v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Les profils d\'entrée caméra nécessitent la version de traitement v4 ou ultérieure."</string>
     <string name="camera_input_profile_error_unsupported_source">"Les profils d\'entrée caméra ne sont pas pris en charge pour cette photo (RAW standard 3 canaux uniquement)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"Le profil caméra contient des étapes de traitement non prises en charge."</string>
     <string name="camera_input_profile_error_validation_failed">"La validation du profil caméra a échoué."</string>

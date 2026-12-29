@@ -1201,7 +1201,7 @@
     "相机校准": "Camera Calibration",
     "相机白平衡（按目标照片）": "Camera white balance (per target photo)",
     "相机输入配置": "Camera Input Profile",
-    "相机输入配置仅支持处理版本 v4。": "Camera input profiles require Processing v4.",
+    "相机输入配置仅支持处理版本 v4 及以上。": "Camera input profiles require Processing v4 or later.",
     "相机输入配置文件内容已变更或校验失败，请重新导入。": "The camera input profile file was modified or failed checksum verification. Please re-import it.",
     "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。": "Camera input profile is missing. Rendering with the embedded matrix; your saved edit record is preserved.",
     "相机配置文件包含不支持的标准光源。": "The camera profile uses an unsupported calibration illuminant.",

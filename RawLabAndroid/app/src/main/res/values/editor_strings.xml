@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"The camera profile file is too large (128 MB limit)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Triple-illuminant (DNG 1.6) camera profiles are not supported yet."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"The camera profile uses an unsupported calibration illuminant."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Camera input profiles require Processing v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Camera input profiles require Processing v4 or later."</string>
     <string name="camera_input_profile_error_unsupported_source">"Camera input profiles are not supported for this photo (standard 3-channel RAW only)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"The camera profile contains unsupported processing stages."</string>
     <string name="camera_input_profile_error_validation_failed">"Camera profile validation failed."</string>
