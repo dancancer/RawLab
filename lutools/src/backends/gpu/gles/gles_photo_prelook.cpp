@@ -782,8 +782,8 @@ void GlesPhotoContext::spatialTextureV5Bands(
                         weightStage.resize(bandPixels);
                         const uint16_t* srcQ = savedWeightsIn->plane(wSlot) + static_cast<size_t>(band.first) * w;
                         for (size_t i = 0; i < bandPixels; ++i) weightStage[i] = static_cast<float>(srcQ[i]) * (1.0f / 65535.0f);
-                        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(wBytes), weightStage.data());
-                        checkGL(); wBuf = bandWeightBuf;
+                        overwriteSsbo(bandWeightBuf, weightStage.data(), wBytes);
+                        wBuf = bandWeightBuf;
                     }
                     executeLocalMaskLayer(li, pack.layers[li], w, bandRows, pack.totalPoints, curIdx,
                         0u, texV5FieldBuf, LocalMaskGpuPassMode::PostLookTexture, wBuf, true);

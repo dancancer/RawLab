@@ -4197,6 +4197,22 @@ void testBasicV5ContrastGlesParity() {
                           dRes <= 1.0 && dBand <= 1.0 && dBandW <= 1.0,
                     "GLES 04-2 BasicV5 texture ColorRange+Banded dResDN=" + std::to_string(dRes) +
                     " dBandMaskDN=" + std::to_string(dBand) + " dBandWholeDN=" + std::to_string(dBandW));
+                // 两层都带预存权重时，同一段里连续写同一个权重缓冲，中间没有读回：不能覆盖显卡可能还在读的数据。
+                auto warm = l;
+                warm.id = "warm"; warm.components[0].colorRange.srcHue = 20.0f; warm.adjustments.texture = -0.6f;
+                rp.localMasks.layers.push_back(warm);
+                const auto cRefTwo = runCpuTex(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, rp.localMasks);
+                sony2fuji::ImageData oTwo;
+                rawlabtest::glesVmConfig().maxSsboBytes = 100u * 1024u;
+                rawlabtest::glesVmStats().resetCounters();
+                const bool okTwo = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rp, bw, bh, 0u, oTwo);
+                const size_t overwrites = rawlabtest::glesVmStats().ssboInFlightOverwrites;
+                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                const double dTwo = maxPixelDiff(oTwo, cRefTwo) * 255.0;
+                checkPass(okTwo && gBand.lastExecutionReport().tier == sony2fuji::GpuExecutionTier::Banded &&
+                          overwrites == 0 && dTwo <= 1.0,
+                    "GLES banded texture with two saved-weight masks dDN=" + std::to_string(dTwo) +
+                    " in-flight overwrites=" + std::to_string(overwrites));
             }
             // D3D11 static HLSL & struct layout verification for BasicV5 texture.
             {

@@ -419,8 +419,7 @@ void GlesPhotoContext::allocate(int index, size_t bytes) {
 void GlesPhotoContext::upload(const RGB* data, size_t bytes) {
     checkProcessingCancellation();
     allocate(0, bytes);
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(bytes), data);
-    checkGL();
+    overwriteSsbo(buffers[0], data, bytes);
 }
 
 void GlesPhotoContext::readBufferRange(int index, size_t offsetPixels, RGB* destination, size_t count) {

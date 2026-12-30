@@ -842,6 +842,101 @@ void testGlesC5EawWavelet() {
     std::cout << "PASS testGlesC5EawWavelet (energyErr=" << maxEnergyErr << ", eawDiff=" << eawDiff << ")\n";
 }
 
+// 图像放不进一个缓冲时，分析逐块写同一个缓冲，中间没有读回：不能覆盖显卡可能还在读的数据，结果要和整图上传一致。
+void testEawTiledUploadKeepsInFlightData() {
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    ScopedTempDir cacheDir("wave3d_eaw_tiled_cache_tmp");
+    ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
+
+    constexpr int w = 370, h = 330, depth = 2;
+    const auto src = makePatternImage(w, h);
+    const auto* rgb = reinterpret_cast<const float*>(src.pixels.data());
+    sony2fuji::EawGpuModel model{};
+    for (int c = 0; c < 3; ++c) {
+        model.a[c] = 1e-4f;
+        model.b[c] = 2.25e-4f;
+        model.r[c] = model.sqrtB[c] = std::sqrt(model.b[c]);
+    }
+    const float guideSigma[3]{0.025f, 0.018f, 0.018f};
+    const sony2fuji::EawGpuPatch patches[2]{{8, 8}, {200, 180}};
+    const sony2fuji::EawPatchSigmaFn meanAbs = [](const float* data, int count, float sigma[3]) {
+        for (int c = 0; c < 3; ++c) {
+            double sum = 0.0;
+            for (int i = 0; i < count * 4096; ++i) sum += std::abs(data[size_t(i) * 3u + c]);
+            sigma[c] = static_cast<float>(sum / (count * 4096.0));
+        }
+    };
+    const auto analyze = [&](sony2fuji::EawGpuAnalysis& out) {
+        sony2fuji::FilterExecutionContext context;
+        sony2fuji::ScopedFilterContext scope(&context);
+        return sony2fuji::gpuEawAnalyze(rgb, w, h, model, patches, 2, guideSigma, meanAbs, out, depth);
+    };
+
+    sony2fuji::EawGpuAnalysis whole{}, tiled[3]{}, afterFailure{};
+    require(analyze(whole), "whole-image upload analysis");
+    rawlabtest::glesVmConfig().maxSsboBytes = 1400 * 1024;
+    require(src.pixels.size() * sizeof(src.pixels[0]) > size_t(rawlabtest::glesVmConfig().maxSsboBytes),
+        "image must not fit one buffer");
+    rawlabtest::glesVmStats().resetCounters();
+    for (auto& result : tiled) require(analyze(result), "tiled upload analysis");
+    require(rawlabtest::glesVmStats().ssboInFlightOverwrites == 0,
+        ("tiled analysis never overwrites a buffer the GPU may still read (got " +
+         std::to_string(rawlabtest::glesVmStats().ssboInFlightOverwrites) + ")").c_str());
+    double diff = 0.0;
+    for (int s = 0; s < depth; ++s) {
+        for (int c = 0; c < 3; ++c) {
+            diff = std::max(diff, std::abs(tiled[0].energy[s][c] - whole.energy[s][c]));
+            diff = std::max(diff, double(std::abs(tiled[0].sigma[s][c] - whole.sigma[s][c])));
+            for (int i = 1; i < 3; ++i) {
+                require(tiled[i].energy[s][c] == tiled[0].energy[s][c] && tiled[i].sigma[s][c] == tiled[0].sigma[s][c],
+                    "repeated tiled analysis is identical");
+            }
+        }
+    }
+    require(diff < 1e-6, ("tiled analysis matches the whole-image one (got " + std::to_string(diff) + ")").c_str());
+
+    for (const GLenum failure : {GLenum(GL_NO_ERROR), GLenum(GL_OUT_OF_MEMORY)}) {
+        if (failure == GL_NO_ERROR) rawlabtest::glesVmConfig().failNextUnmapBufferError = GL_OUT_OF_MEMORY;
+        else rawlabtest::glesVmConfig().failNextMapBufferError = failure;
+        require(!analyze(afterFailure), "a failed buffer upload is reported so that the CPU takes over");
+        require(analyze(afterFailure) && afterFailure.energy[0][0] == tiled[0].energy[0][0],
+            "analysis works again after a failed upload");
+    }
+    rawlabtest::glesVmConfig() = {};
+    std::cout << "PASS testEawTiledUploadKeepsInFlightData (diff=" << diff << ")\n";
+}
+
+// 预览缓存按段填充时也不读回，每段都写同一个源缓冲。一个缓冲只放得下 5 行源图，中间几段都是 5 行，
+// 大小相同才会重用缓冲而不是重新分配。
+void testBandedPreviewCacheKeepsInFlightData() {
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    const auto src = makePatternImage(1638, 12);
+    sony2fuji::RenderParams params{};
+    params.intent = sony2fuji::RenderIntent::Preview;
+    const auto render = [&](sony2fuji::ImageData& out) {
+        sony2fuji::GlesPhotoRenderer renderer;
+        rawlabtest::glesVmStats().resetCounters();
+        require(renderer.renderWithOutcome(sony2fuji::GpuSourceSpan::fromImageData(src), sony2fuji::ColorSpace::sRGB,
+            params, 64, 12, 930, out).succeeded(), "preview render");
+    };
+    sony2fuji::ImageData whole, banded;
+    render(whole);
+    rawlabtest::glesVmConfig().maxSsboBytes = 96 * 1024;
+    render(banded);
+    const auto stats = rawlabtest::glesVmStats();
+    rawlabtest::glesVmConfig() = {};
+    require(stats.dispatchCalls > 2 && stats.totalMapReadBytes == banded.pixels.size() * sizeof(banded.pixels[0]),
+        "preview cache is filled in several bands with one readback");
+    require(stats.ssboInFlightOverwrites == 0,
+        ("banded preview upload never overwrites a buffer the GPU may still read (got " +
+         std::to_string(stats.ssboInFlightOverwrites) + ")").c_str());
+    const float diff = maxRgbDiff(whole, banded);
+    require(diff < 1e-4f, ("banded preview matches the whole-image one (got " + std::to_string(diff) + ")").c_str());
+    std::cout << "PASS testBandedPreviewCacheKeepsInFlightData (diff=" << diff << ")\n";
+}
+
 }
 
 void testFusedChromaCoarseGridFitsBandScratch() {
@@ -897,5 +992,7 @@ int main() {
     testFusedChromaCoarseGridFitsBandScratch();
     testGeometryOutputSharpenAndTpdfReadback();
     testGlesC5EawWavelet();
+    testEawTiledUploadKeepsInFlightData();
+    testBandedPreviewCacheKeepsInFlightData();
     return 0;
 }
