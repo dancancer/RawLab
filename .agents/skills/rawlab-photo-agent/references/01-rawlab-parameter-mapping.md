@@ -8,9 +8,16 @@ Exact unit and sign mapping across **UI / Spec JSON** ↔ **Edit JSON `v25` (`v5
 
 ## 1. Core Tone, Exposure & White Balance
 
+**Leaving out `processing_version`, `exposure_mode` or `denoise.wavelet`**:
+- `sync-edit` does not send them. A photo with a saved edit keeps its own values; a photo without one gets the editors' new-photo start.
+- `diagnose`, `render` and `sync-preset` use the new-photo start: version 5, `preview_display` for RAW, and color noise reduction `0/10/0` for RAW other than X3F.
+- To turn noise reduction off, write `"denoise": {"wavelet": {"enabled": false}}`.
+- Every other basic slider that is left out is written as its neutral value, so `sync-edit` replaces the sliders of a saved photo.
+
 | Parameter | UI / Spec Unit | Edit JSON `v25` Path & Unit | `presets.json` ID & Unit | `sync_photo_edit` Key |
 | :--- | :--- | :--- | :--- | :--- |
-| Exposure Mode | `preview` \| `scene` \| `sensor` | `edits.exposure.mode` | `light.exposure_mode` | `exposure_mode` (raster forces `sensor`) |
+| Processing Version | `processing_version`: `1..5`; leave it out unless the user asks for one | `processing.version` | `source.processing_version` | `processing_version` |
+| Exposure Mode | `preview_display` \| `preview` \| `scene` \| `sensor`; leave it out for the default | `edits.exposure.mode` | `light.exposure_mode` | `exposure_mode` (raster forces `sensor`) |
 | Exposure EV | `-20..+20` EV | `edits.exposure.ev` | `light.exposure` | `exposure` |
 | Contrast | `-100..+100` | `edits.tone.contrast` = `1 + v/100` | `light.contrast` = `1 + v/100` | `contrast` (`-100..100`) |
 | Highlights | `-100..+100` (neg=recover) | `edits.tone.highlights` = `-v/100` | `light.highlights` = `-v/100` | `highlights` (`-100..100`) |
