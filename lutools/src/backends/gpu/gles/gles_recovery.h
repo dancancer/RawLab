@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backends/gpu/common/device_retry.h"
+#include "base/gpu_software_filter.h"
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>
 #ifdef __ANDROID__
@@ -85,7 +86,24 @@ inline void glesLogInfo(const char* fmt, ...) noexcept {
 #endif
 }
 
+inline constexpr const char* kNouveauGlesUnsupportedMessage =
+    "Mesa nouveau OpenGL ES driver is unsupported; use CPU mode or proprietary NVIDIA drivers";
+
+inline bool glesCurrentContextUsesUnsupportedDriver() noexcept {
+#if defined(__ANDROID__)
+    return false;
+#else
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    return isUnsupportedLinuxGlesDriver(vendor ? vendor : "", renderer ? renderer : "");
+#endif
+}
+
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+inline bool glesLinuxOffscreenBlockedByNouveau() noexcept {
+    return linuxDrmSystemUsesOnlyNouveau();
+}
+
 inline bool glesHasExtensionToken(const char* extList, const char* token) noexcept {
     if (!extList || !token || !*token) return false;
     const size_t len = std::strlen(token);
@@ -104,6 +122,9 @@ inline bool glesHasExtensionToken(const char* extList, const char* token) noexce
 }
 
 inline EGLDisplay openGlesOffscreenDisplay() noexcept {
+    if (glesLinuxOffscreenBlockedByNouveau()) {
+        return EGL_NO_DISPLAY;
+    }
     EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
         return display;

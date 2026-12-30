@@ -47,6 +47,8 @@ struct GlesVmConfig {
     GLenum failNextMapBufferError = GL_NO_ERROR;
     GLenum failNextUnmapBufferError = GL_NO_ERROR;
     bool failNextProgramBinary = false;
+    std::string glVendor = "RawLabTestVendor";
+    std::string glRenderer = "RawLab-SPIRV-VM";
 };
 
 struct GlesVmStats {
@@ -1978,8 +1980,9 @@ void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean, const GLfloat* val)
 }
 
 const GLubyte* glGetString(GLenum name) {
-    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>("RawLabTestVendor");
-    if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>("RawLab-SPIRV-VM");
+    const auto& cfg = detail::state().config;
+    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>(cfg.glVendor.c_str());
+    if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>(cfg.glRenderer.c_str());
     if (name == GL_VERSION) return reinterpret_cast<const GLubyte*>("OpenGL ES 3.1 RawLabTest");
     return reinterpret_cast<const GLubyte*>("");
 }

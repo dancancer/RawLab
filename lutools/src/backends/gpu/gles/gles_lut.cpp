@@ -166,6 +166,9 @@ sony2fuji::ErrorCode initContext(GlesContext& context) {
     if (!binding.bound) {
         return sony2fuji::ErrorCode::ProcessingError;
     }
+    if (sony2fuji::glesCurrentContextUsesUnsupportedDriver()) {
+        return sony2fuji::ErrorCode::Unsupported;
+    }
     GLint major = 0;
     GLint minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);

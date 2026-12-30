@@ -116,6 +116,14 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
         return false;
     }
 
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+    if (sony2fuji::glesLinuxOffscreenBlockedByNouveau()) {
+        initError = sony2fuji::kNouveauGlesUnsupportedMessage;
+        retry.failed(now);
+        if (outErr) *outErr = initError;
+        return false;
+    }
+#endif
     display = sharedDisplay();
     if (display == EGL_NO_DISPLAY || !eglBindAPI(EGL_OPENGL_ES_API)) {
         initError = "EGL display unavailable for GLES 3.1";
@@ -168,6 +176,13 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
     if (!bind.bound) {
         destroyAll();
         initError = "eglMakeCurrent failed";
+        retry.failed(now);
+        if (outErr) *outErr = initError;
+        return false;
+    }
+    if (sony2fuji::glesCurrentContextUsesUnsupportedDriver()) {
+        destroyAll();
+        initError = sony2fuji::kNouveauGlesUnsupportedMessage;
         retry.failed(now);
         if (outErr) *outErr = initError;
         return false;
