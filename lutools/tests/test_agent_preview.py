@@ -450,8 +450,7 @@ class AutoAdjust(unittest.TestCase):
                     write_png(photo, 96, 64, lambda x, y: [int(v * (20 + 190 * x)) for v in colour])
                 result = self.result(photo)
                 # RAW 起点带编辑器给新照片的轻微彩色降噪，普通图没有。
-                self.assertEqual(result["edits"].get("denoise"), {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}}
-                                 if name.endswith(".dng") else None)
+                self.assertEqual(result["edits"].get("denoise"), self.new_raw_denoise() if name.endswith(".dng") else None)
                 balance = result["edits"]["white_balance"]
                 self.assertEqual(balance["mode"], mode)
                 exposure = {"exposure": {"mode": result["edits"]["exposure"]["mode"]}}
@@ -467,6 +466,11 @@ class AutoAdjust(unittest.TestCase):
 
     def test_unknown_scene_luminance_is_null(self):
         self.assertIsNone(self.result(self.dark)["metering"]["scene_luminance_log2"])
+
+    def new_raw_denoise(self):
+        # 没有编进小波降噪的程序，新照片起点里也没有这项。
+        features = json.loads(self.run_cli("--capabilities", "--json").stdout)["result"]["optional_features"]
+        return {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}} if features["wavelet_denoise"] else None
 
     def test_repeats_exactly_and_explains_every_item(self):
         first, second = self.result(self.dark), self.result(self.dark)
@@ -529,12 +533,12 @@ class AutoAdjust(unittest.TestCase):
     def test_raw_analysis_without_a_recipe_uses_the_editor_defaults(self):
         if not RAW:
             self.skipTest("RAW fixture is not installed")
+        denoise = self.new_raw_denoise()
         recipe = self.root / "default-exposure.json"
         recipe.write_text(json.dumps({
             "schema_version": 29, "processing": {"family": "rawlab", "version": 5, "quality": "standard"},
             "input": {"path": str(RAW), "type": "raw"}, "edits": {
-                "exposure": {"mode": "preview_display"},
-                "denoise": {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}}},
+                "exposure": {"mode": "preview_display"}, **({"denoise": denoise} if denoise else {})},
             "output": {"path": "unused.png", "format": "png"}}), encoding="utf-8")
         plain = json.loads(self.run_cli("--input", RAW, "--analyze", "--json").stdout)["result"]
         chosen = json.loads(self.run_cli("--recipe", recipe, "--analyze", "--json").stdout)["result"]
