@@ -143,7 +143,12 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
             if (estimate.whiteBalanceChanged && solveRawNeutral(estimate.neutral, temperature, tint, nullptr)) {
                 outReport.whiteBalance = AutoAdjustWhiteBalance::Temperature;
             }
-            if (refineRawWhiteBalance(estimate, rawCache_->asShotTemperature, rawCache_->asShotTint, temperature, tint)) {
+            RawWhiteBalanceReading reading{rawCache_->asShotTemperature, rawCache_->asShotTint};
+            const auto& gray = estimate.rawWhiteBalance.gray;
+            if (gray.g > 0 && !solveRawNeutral(gray, reading.grayTemperature, reading.grayTint, nullptr)) {
+                reading.grayTemperature = 0;
+            }
+            if (refineRawWhiteBalance(estimate, reading, temperature, tint)) {
                 outReport.whiteBalance = AutoAdjustWhiteBalance::Temperature;
                 outReport.notes = std::move(estimate.report.notes);
             }

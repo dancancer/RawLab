@@ -229,10 +229,11 @@ struct Kelvin {
     const char* reason = "";
 };
 
-Kelvin refine(Scene scene, double temperature, double tint, AutoAdjustScene hint = AutoAdjustScene::Auto) {
+Kelvin refine(Scene scene, double temperature, double tint, AutoAdjustScene hint = AutoAdjustScene::Auto,
+    double grayTemperature = 0, double grayTint = 0) {
     auto out = run(scene, hint);
     Kelvin k{temperature, tint};
-    k.changed = refineRawWhiteBalance(out, temperature, tint, k.temperature, k.tint);
+    k.changed = refineRawWhiteBalance(out, {temperature, tint, grayTemperature, grayTint}, k.temperature, k.tint);
     k.reason = note(out.report, "white_balance")->reasonCode;
     return k;
 }
@@ -247,13 +248,21 @@ void version5LiftsFlatHazeAndProtectsBrightSkies() {
     // 白天亮部接近白就压高光，不必等提亮；夜里的灯不压。
     auto sky = asV5(balanced(.2f)), lamps = asV5(balanced(.2f, kNight));
     assert(run(sky).report.highlights < -.2f && run(lamps).report.highlights > run(sky).report.highlights);
+    // 白天略加对比度；天空占满画面又很亮时压得更多，指明是雪景时不这样做。夜里和旧版本不加。
+    auto pale = asV5(makeScene([](float x, float) { return x < .3f ? gray(-3.0f + 8 * x) : gray(1.8f + 2.0f * x); }));
+    const auto p = run(pale).report, plain = run(sky).report;
+    assert(p.exposureEv == 0 && p.contrast > plain.contrast + .05f && p.highlights < -.55f);
+    assert(plain.contrast > 0 && plain.contrast < .1f && run(lamps).report.contrast == 0);
+    assert(run(pale, AutoAdjustScene::Snow).report.contrast < .1f);
+    pale.input.processingVersion = ProcessingVersion::FrontEndV4;
+    assert(run(pale).report.contrast == 0);
 }
 
 void version5RemovesMagentaCastsInDaylightOnly() {
     const auto cast = asV5(tinted(1.1f, .95f, 1.1f, kDaylight));
     const auto day = refine(cast, 5200, 20);
     assert(day.changed && !std::strcmp(day.reason, "magenta_cast"));
-    assert(day.tint >= 0 && day.tint < 4 && std::abs(day.temperature - 5200) < 30);
+    assert(day.tint < 3 && day.tint > -3 && std::abs(day.temperature - 5200) < 30);
     // 相机给的色调本来就正常时，画面偏洋红是景物的颜色。
     assert(!refine(cast, 5200, 4).changed);
     // 树和水的绿不是色偏；灯光下和旧版本都不动。
@@ -272,6 +281,8 @@ void version5KeepsDaylightWarmAndSkylightCool() {
     const auto cool = refine(plain, 4900, 5), warm = refine(plain, 6000, 5);
     assert(cool.changed && cool.temperature > 4950 && cool.temperature < 5200 && cool.tint == 5);
     assert(!warm.changed);  // 可能真是阴影
+    const auto sun = refine(asV5(tinted(1, 1, 1, kDaylight + 2)), 6900, 5);  // 这么亮只能是直射日光
+    assert(sun.temperature < 6000 && sun.temperature > 5400);
     assert(!refine(plain, 3200, 5).changed);  // 灯光
     // 天光很弱、亮处带霞光时，不把蓝调校成中性。
     const auto dusk = refine(asV5(tinted(1.15f, .95f, 1.15f, kNight)), 7400, 22);
@@ -283,6 +294,40 @@ void version5KeepsDaylightWarmAndSkylightCool() {
         return x > .6f ? gray(2.5f, 1.15f, .95f, 1.15f) : gray(-5.0f + 5 * x, .8f, 1.1f, .8f);
     }, 8.0f));
     assert(!refine(shade, 8000, 21).changed);
+}
+
+void version5CorrectsLampsByTheirGrayAreas() {
+    const auto room = asV5(tinted(1, 1, 1, 6.0f));  // 中位亮度约在 3
+    const auto hint = AutoAdjustScene::Auto;
+    // 荧光灯发绿：灰处的色调比相机给的高很多，校掉大部分。
+    const auto green = refine(room, 4600, 14, hint, 4600, 44);
+    assert(green.changed && green.tint > 30 && green.tint < 44 && !std::strcmp(green.reason, "lamp_cast"));
+    // 相机没当成灯光的暖光收一半多；已经当成灯光的保留暖意。
+    const auto warm = refine(room, 4700, 10, hint, 4200, 10);
+    assert(warm.temperature < 4600 && warm.temperature > 4300);
+    assert(!refine(room, 4000, 10, hint, 3400, 10).changed);
+    assert(!refine(room, 4600, 14, AutoAdjustScene::Stage, 4600, 44).changed);
+    // 白天的草木也会让灰处估计偏绿，不适用这一条。
+    assert(refine(asV5(tinted(1, 1, 1, kDaylight)), 5200, 5, hint, 5200, 40).tint < 6);
+    // 夜里的橙色路灯：相机给的色温偏高时往灯光靠。
+    const auto street = asV5(makeScene([](float x, float) {
+        return x > .85f ? gray(2.0f, 1.8f, 1, .5f) : gray(-6.0f + 3 * x, 1.05f, 1, .95f);
+    }, kNight));
+    const auto lamps = refine(street, 4200, 8);
+    assert(lamps.changed && lamps.temperature < 3800 && lamps.temperature > 3400);
+}
+
+void version5LiftsShadeButNotFoliage() {
+    // 阴影占满画面、小块白墙已经到顶：仍要提一点。
+    auto shade = asV5(makeScene([](float x, float) { return x > .95f ? gray(4.1f) : gray(-3.5f + 2.5f * x); }));
+    const float lifted = run(shade).report.exposureEv;
+    assert(lifted > .3f && lifted <= .7f);
+    // 满画面草木影调也窄，但不是雾。
+    const auto narrow = [](float green) {
+        return asV5(makeScene([=](float x, float) { return gray(-1.0f + 2.6f * x, 1 / green, 1, 1 / green); }));
+    };
+    auto haze = narrow(1.0f), leaves = narrow(1.3f);
+    assert(run(leaves).report.exposureEv + .3f < run(haze).report.exposureEv);
 }
 
 void displayReferredInputMovesLess() {
@@ -318,6 +363,8 @@ int main() {
     version5LiftsFlatHazeAndProtectsBrightSkies();
     version5RemovesMagentaCastsInDaylightOnly();
     version5KeepsDaylightWarmAndSkylightCool();
+    version5CorrectsLampsByTheirGrayAreas();
+    version5LiftsShadeButNotFoliage();
     displayReferredInputMovesLess();
     blackFramesAreRejected();
     std::puts("auto adjust tests passed");
