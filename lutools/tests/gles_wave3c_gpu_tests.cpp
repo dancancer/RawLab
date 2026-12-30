@@ -12,6 +12,7 @@
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/geometry/photo_geometry.h"
+#include "base/processing_cancellation.h"
 #include "base/quantize_dither.h"
 #include "domain/recipe/render_params.h"
 
@@ -939,6 +940,85 @@ void testBandedPreviewCacheKeepsInFlightData() {
 
 }
 
+// 拖动滑杆时上一帧会被中途取消，显卡可能还在读它的数据。逐个取消点试一遍：下一帧不能覆盖这些数据，
+// 结果要和从没取消过的渲染器完全一样。
+void testCancelledPreviewKeepsInFlightData() {
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    ScopedTempDir cacheDir("wave3c_cancel_cache_tmp");
+    ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
+    constexpr int kSize = 16;
+    const auto first = makePatternImage(kSize, kSize);
+    auto second = first;
+    for (auto& px : second.pixels) px = {px.b, px.r, px.g};
+
+    sony2fuji::RenderParams sharpen{};
+    sharpen.intent = sony2fuji::RenderIntent::Preview;
+    sharpen.outputSharpening = sony2fuji::OutputSharpening::High;
+    sharpen.applyOutputSharpeningOnGpu = true;
+    sony2fuji::RenderParams effects = sharpen;
+    effects.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+    effects.basicV3 = true;
+    effects.displayInput = true;
+    effects.atmosphere.dehaze = 0.5f;
+    effects.filmOptics.halationAmount = 40.0f;
+    sony2fuji::LocalMaskLayer layer;
+    layer.id = "full";
+    layer.enabled = true;
+    layer.inverted = true;
+    layer.amount = 100.0f;
+    layer.adjustments.dehaze = 0.3f;
+    layer.adjustments.contrast = 0.3f;
+    effects.localMasks.layers.push_back(layer);
+
+    struct Case { const char* name; const sony2fuji::RenderParams* params; int step; };
+    for (const Case& item : {Case{"sharpening", &sharpen, 1}, Case{"effects and mask", &effects, 4}}) {
+        const auto render = [&](sony2fuji::GlesPhotoRenderer& renderer, const sony2fuji::ImageData& src,
+                                uint64_t revision, sony2fuji::ImageData& out) {
+            const auto outcome = renderer.renderWithOutcome(sony2fuji::GpuSourceSpan::fromImageData(src),
+                sony2fuji::ColorSpace::sRGB, *item.params, kSize, kSize, revision, out);
+            require(outcome.succeeded(), (std::string(item.name) + ": render failed: " + outcome.message).c_str());
+        };
+        sony2fuji::ImageData expected;
+        {
+            sony2fuji::GlesPhotoRenderer fresh;
+            render(fresh, second, 0u, expected);
+        }
+        int cancelledFrames = 0, leftInFlight = 0;
+        for (int stopAt = 1;; stopAt += item.step) {
+            sony2fuji::GlesPhotoRenderer renderer;
+            int polls = 0;
+            struct Counter { int* polls; int stopAt; } counter{&polls, stopAt};
+            bool cancelled = false;
+            sony2fuji::ImageData discarded;
+            try {
+                sony2fuji::ProcessingCancellationScope scope({
+                    [](void* ctx) -> int32_t {
+                        auto* c = static_cast<Counter*>(ctx);
+                        return ++*c->polls >= c->stopAt ? 1 : 0;
+                    },
+                    &counter});
+                render(renderer, first, 0u, discarded);
+            } catch (const sony2fuji::ProcessingCancelled&) {
+                cancelled = true;
+            }
+            if (!cancelled) break;
+            ++cancelledFrames;
+            for (const auto& entry : rawlabtest::detail::state().buffers) {
+                if (entry.second.inFlight) { ++leftInFlight; break; }
+            }
+            rawlabtest::glesVmStats().resetCounters();
+            sony2fuji::ImageData next;
+            render(renderer, second, 0u, next);
+            require(rawlabtest::glesVmStats().ssboInFlightOverwrites == 0 && maxRgbDiff(next, expected) == 0.0f,
+                (std::string(item.name) + ": frame after cancellation " + std::to_string(stopAt) + " is unaffected").c_str());
+        }
+        require(cancelledFrames > 1 && leftInFlight > 0, "some cancelled frames leave work on the GPU");
+        std::cout << "PASS testCancelledPreviewKeepsInFlightData " << item.name << " (" << cancelledFrames
+                  << " cancellation points, " << leftInFlight << " with pending work)\n";
+    }
+}
+
 void testFusedChromaCoarseGridFitsBandScratch() {
     rawlabtest::resetGlesVmState();
     ScopedTempDir cacheDir("wave3c_chroma_coarse_cache_tmp");
@@ -994,5 +1074,6 @@ int main() {
     testGlesC5EawWavelet();
     testEawTiledUploadKeepsInFlightData();
     testBandedPreviewCacheKeepsInFlightData();
+    testCancelledPreviewKeepsInFlightData();
     return 0;
 }
