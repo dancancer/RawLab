@@ -247,7 +247,7 @@ bool validateLinuxDmabufImportFd(
 #endif
 #endif
 
-EGLDisplay sharedDisplay();
+EGLDisplay sharedDisplay(bool* outRejectedUnsupported = nullptr);
 void checkGL();
 GLuint makeProgram(const char* label, const std::string& sourceText,
     gles_detail::GlesProgramCacheStats* stats = nullptr);

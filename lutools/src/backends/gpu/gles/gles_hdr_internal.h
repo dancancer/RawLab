@@ -176,7 +176,7 @@ struct GlesHdrContext {
     bool ensureReady(std::string* outErr = nullptr);
 };
 
-EGLDisplay sharedDisplay();
+EGLDisplay sharedDisplay(bool* outRejectedUnsupported = nullptr);
 void checkGL();
 GLuint compileProgram(const char* label, const std::string& src);
 GlesHdrContext& sharedGlesContext();

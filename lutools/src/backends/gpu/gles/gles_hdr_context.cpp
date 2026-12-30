@@ -4,13 +4,14 @@
 
 namespace sony2fuji::hdr::detail {
 
-EGLDisplay sharedDisplay() {
+EGLDisplay sharedDisplay(bool* outRejectedUnsupported) {
     static EGLDisplay display = EGL_NO_DISPLAY;
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
+    if (outRejectedUnsupported) *outRejectedUnsupported = false;
     if (display == EGL_NO_DISPLAY) {
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
-        display = sony2fuji::openGlesOffscreenDisplay();
+        display = sony2fuji::openGlesOffscreenDisplay(outRejectedUnsupported);
 #else
         auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if (candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr)) {
@@ -116,16 +117,22 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
         return false;
     }
 
-#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
-    if (sony2fuji::glesLinuxOffscreenBlockedByNouveau()) {
+    bool rejectedUnsupported = false;
+    display = sharedDisplay(&rejectedUnsupported);
+    if (display == EGL_NO_DISPLAY) {
+        initError = rejectedUnsupported ? sony2fuji::kNouveauGlesUnsupportedMessage
+                                        : "EGL display unavailable for GLES 3.1";
+        retry.failed(now);
+        if (outErr) *outErr = initError;
+        return false;
+    }
+    if (sony2fuji::glesDisplayUsesUnsupportedDriver(display)) {
         initError = sony2fuji::kNouveauGlesUnsupportedMessage;
         retry.failed(now);
         if (outErr) *outErr = initError;
         return false;
     }
-#endif
-    display = sharedDisplay();
-    if (display == EGL_NO_DISPLAY || !eglBindAPI(EGL_OPENGL_ES_API)) {
+    if (!eglBindAPI(EGL_OPENGL_ES_API)) {
         initError = "EGL display unavailable for GLES 3.1";
         retry.failed(now);
         if (outErr) *outErr = initError;
@@ -180,7 +187,7 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
         if (outErr) *outErr = initError;
         return false;
     }
-    if (sony2fuji::glesCurrentContextUsesUnsupportedDriver()) {
+    if (sony2fuji::glesCurrentContextUsesUnsupportedDriver(display)) {
         destroyAll();
         initError = sony2fuji::kNouveauGlesUnsupportedMessage;
         retry.failed(now);

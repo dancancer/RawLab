@@ -3,6 +3,13 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [Unreleased]
+
+### Fixed
+
+- **Master Recipe Text on Linux**: Master Recipe names, subtitles, tooltips, and the active look footer label on Linux now use the app's translations instead of showing raw Chinese source keys (which rendered as missing-glyph boxes on systems without CJK fonts).
+- **Linux Crash Switching to GPU Mode on Nouveau**: On Linux systems running the Mesa `nouveau` OpenGL ES driver, RawLab now checks the active EGL display driver before creating an offscreen compute context or enabling DMA-BUF zero-copy import, falling back cleanly to CPU in `GPU Auto` mode instead of crashing with a kernel pushbuf error, while continuing to allow `zink`/NVK, Intel, AMD, and proprietary NVIDIA drivers.
+
 ## [0.19.1]
 
 ### Fixed

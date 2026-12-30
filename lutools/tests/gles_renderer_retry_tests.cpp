@@ -7,6 +7,7 @@
 #include "base/processing_cancellation.h"
 #include "backends/gpu/common/compute_denoise.h"
 #include "backends/gpu/gles/gles_photo.h"
+#include "backends/gpu/gles/gles_recovery.h"
 #include "sony2fuji/lut_parser.h"
 
 #include <chrono>
@@ -422,12 +423,30 @@ struct ScopedEnvVar {
     }
 };
 
+struct ScopedDrmRootOverride {
+    std::filesystem::path prev;
+    explicit ScopedDrmRootOverride(std::filesystem::path next)
+        : prev(std::move(gles_test::drmClassRootOverride)) {
+        gles_test::drmClassRootOverride = std::move(next);
+    }
+    ~ScopedDrmRootOverride() { gles_test::drmClassRootOverride = std::move(prev); }
+};
+
 void nouveauDriverRejectedWithoutShaderCompile() {
     ScopedEnvVar clearAllow("RAWLAB_ALLOW_NOUVEAU_GLES", nullptr);
+    ScopedEnvVar clearSw("LIBGL_ALWAYS_SOFTWARE", nullptr);
+    ScopedEnvVar clearLoader("MESA_LOADER_DRIVER_OVERRIDE", nullptr);
+    ScopedEnvVar clearGallium("GALLIUM_DRIVER", nullptr);
+    ScopedDrmRootOverride clearDrm({});
+
+    // 1. Mesa 23+ reports GL_VENDOR="Mesa" and chipset-only GL_RENDERER="NV117".
+    // EGL_MESA_query_driver ("nouveau") must reject before creating any EGL context.
     rawlabtest::resetGlesVmState();
     rawlabtest::glesVmConfig() = {};
-    rawlabtest::glesVmConfig().glVendor = "nouveau";
+    rawlabtest::glesVmConfig().glVendor = "Mesa";
     rawlabtest::glesVmConfig().glRenderer = "NV117";
+    rawlabtest::glesVmConfig().eglDisplayExtensions = "EGL_MESA_query_driver";
+    rawlabtest::glesVmConfig().eglDriverName = "nouveau";
     gles_test::now = {};
 
     GlesPhotoRenderer renderer;
@@ -437,7 +456,9 @@ void nouveauDriverRejectedWithoutShaderCompile() {
     require(outcome.failure == GpuFailureKind::Unsupported &&
             outcome.fault == GpuBackendFault::NoAdapter &&
             outcome.message.find("nouveau") != std::string::npos,
-        "Mesa nouveau GL_VENDOR must fail cleanly as Unsupported / NoAdapter");
+        "Mesa 23+ GL_VENDOR=Mesa / GL_RENDERER=NV117 with driver name nouveau must fail as Unsupported / NoAdapter");
+    require(rawlabtest::glesVmStats().createContextCalls == 0,
+        "EGL_MESA_query_driver nouveau guard must reject before creating an EGL context");
     require(rawlabtest::glesVmStats().compileShaderCalls == 0,
         "Nouveau guard must abort before compiling GLES compute shaders");
     require(rawlabtest::glesVmStats().dispatchCalls == 0,
@@ -447,29 +468,45 @@ void nouveauDriverRejectedWithoutShaderCompile() {
     for (auto& p : filterImg.pixels) p = RGB(.25f, .35f, .45f);
     require(!gpuDetailFilter(filterImg, .2f, 0.f),
         "GLES detail filter must reject Mesa nouveau cleanly");
+    require(rawlabtest::glesVmStats().createContextCalls == 0,
+        "GLES detail filter Nouveau guard must reject before creating an EGL context");
     require(rawlabtest::glesVmStats().compileShaderCalls == 0,
         "GLES detail filter Nouveau guard must abort before compiling shaders");
 
-    // Proprietary NVIDIA and Zink/NVK drivers must remain allowed.
-    gles_test::now += std::chrono::seconds(10);
-    rawlabtest::glesVmConfig().glVendor = "NVIDIA Corporation";
-    rawlabtest::glesVmConfig().glRenderer = "NVIDIA GeForce GTX 1060/PCIe/SSE2";
-    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
-        "Proprietary NVIDIA GLES driver must remain allowed");
+    // Verify openGlesOffscreenDisplay checks every display path it can return
+    // (EGL_DEFAULT_DISPLAY, surfaceless EXT, and surfaceless EGL 1.5).
+    bool rejected = false;
+    require(openGlesOffscreenDisplay(&rejected) == EGL_NO_DISPLAY && rejected,
+        "openGlesOffscreenDisplay must reject default display with driver name nouveau");
+    rawlabtest::glesVmConfig().failDefaultDisplayInit = true;
+    rawlabtest::glesVmConfig().eglClientExtensions = "EGL_MESA_platform_surfaceless";
+    rawlabtest::glesVmConfig().exposeGetPlatformDisplayExt = true;
+    rawlabtest::glesVmConfig().surfacelessDisplayExtensions = "EGL_MESA_query_driver";
+    rawlabtest::glesVmConfig().surfacelessDriverName = "nouveau";
+    require(openGlesOffscreenDisplay(&rejected) == EGL_NO_DISPLAY && rejected,
+        "openGlesOffscreenDisplay must reject surfaceless EXT display with driver name nouveau");
+    rawlabtest::glesVmConfig().exposeGetPlatformDisplayExt = false;
+    rawlabtest::glesVmConfig().exposeGetPlatformDisplay15 = true;
+    require(openGlesOffscreenDisplay(&rejected) == EGL_NO_DISPLAY && rejected,
+        "openGlesOffscreenDisplay must reject surfaceless EGL 1.5 display with driver name nouveau");
 
     // Explicit opt-in allows testing Nouveau without recompiling.
     {
         ScopedEnvVar allowNouveau("RAWLAB_ALLOW_NOUVEAU_GLES", "1");
+        rawlabtest::glesVmConfig().failDefaultDisplayInit = false;
+        require(openGlesOffscreenDisplay(&rejected) != EGL_NO_DISPLAY && !rejected,
+            "RAWLAB_ALLOW_NOUVEAU_GLES=1 must allow openGlesOffscreenDisplay on nouveau");
         GlesPhotoRenderer optInRenderer;
-        rawlabtest::glesVmConfig().glVendor = "nouveau";
-        rawlabtest::glesVmConfig().glRenderer = "NVE7";
         require(optInRenderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
             "RAWLAB_ALLOW_NOUVEAU_GLES=1 must opt back into Nouveau GLES");
     }
 }
 
 void linuxDrmNouveauDetectionPolicies() {
-    require(isNouveauGlesDriver("nouveau", "NV117"), "vendor nouveau must match");
+    require(isNouveauEglDriverName("nouveau"), "EGL driver name nouveau must match");
+    require(!isNouveauEglDriverName("zink"), "EGL driver name zink must not match");
+    require(!isNouveauEglDriverName("iris"), "EGL driver name iris must not match");
+    require(isNouveauGlesDriver("nouveau", "NV117"), "legacy vendor nouveau must match");
     require(isNouveauGlesDriver("Mesa", "Gallium 0.4 on nouveau"), "renderer nouveau must match");
     require(!isNouveauGlesDriver("NVIDIA Corporation", "NVIDIA GeForce RTX 4070"), "proprietary nvidia must not match");
     require(!isNouveauGlesDriver("Mesa", "zink Vulkan 1.3(NVIDIA GeForce RTX 4070 (NVK))"), "zink/NVK must not match");
@@ -508,40 +545,158 @@ void linuxDrmNouveauDetectionPolicies() {
         std::filesystem::create_symlink(driversDir / drvName, devDir / "driver");
     };
 
-    // Empty or software-only DRM tree (e.g. headless CI / VM) must not trigger Nouveau block.
+    ImageData input(17, 19), output;
+    for (auto& p : input.pixels) p = RGB(.2f, .3f, .4f);
+
+    // Empty or software-only DRM tree must not trigger sysfs Nouveau fallback.
     require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "empty drm root must return false");
     addNode("card0", "simpledrm");
     require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "simpledrm-only must return false");
 
-    // Nouveau + EFI simpledrm + connector entry -> hardware GPU is Nouveau-only.
+    // Kernel driver nouveau only (+ simpledrm + connector entry).
     addNode("card1", "nouveau");
     addNode("renderD128", "nouveau");
     std::filesystem::create_directories(drmDir / "card1-HDMI-A-1");
     require(linuxDrmSystemUsesOnlyNouveau(drmDir), "Nouveau + simpledrm must detect Nouveau-only");
 
+    ScopedDrmRootOverride useSynthDrm(drmDir);
+
+    // 2. Kernel driver nouveau only, but Mesa reports driver name "zink" (Mesa 25.1+ NVK): MUST be allowed.
+    {
+        rawlabtest::resetGlesVmState();
+        rawlabtest::glesVmConfig() = {};
+        rawlabtest::glesVmConfig().glVendor = "Mesa";
+        rawlabtest::glesVmConfig().glRenderer = "zink Vulkan 1.3(NVIDIA GeForce RTX 4070 (NVK))";
+        rawlabtest::glesVmConfig().eglDisplayExtensions = "EGL_MESA_query_driver";
+        rawlabtest::glesVmConfig().eglDriverName = "zink";
+        gles_test::now = {};
+        bool rejected = false;
+        require(!isUnsupportedLinuxEglDisplayDriver("zink", drmDir),
+            "driver name zink must override nouveau-only kernel driver");
+        require(openGlesOffscreenDisplay(&rejected) != EGL_NO_DISPLAY && !rejected,
+            "openGlesOffscreenDisplay must allow zink on nouveau kernel driver");
+        rawlabtest::glesVmConfig().failDefaultDisplayInit = true;
+        rawlabtest::glesVmConfig().eglClientExtensions = "EGL_MESA_platform_surfaceless";
+        rawlabtest::glesVmConfig().exposeGetPlatformDisplayExt = true;
+        rawlabtest::glesVmConfig().surfacelessDisplayExtensions = "EGL_MESA_query_driver";
+        rawlabtest::glesVmConfig().surfacelessDriverName = "zink";
+        require(openGlesOffscreenDisplay(&rejected) != EGL_NO_DISPLAY && !rejected,
+            "openGlesOffscreenDisplay surfaceless must allow zink on nouveau kernel driver");
+        rawlabtest::glesVmConfig().failDefaultDisplayInit = false;
+        GlesPhotoRenderer renderer;
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
+            "GlesPhotoRenderer must allow zink even when kernel driver is nouveau only");
+    }
+
+    // 3. Extension EGL_MESA_query_driver missing + kernel driver nouveau only: MUST reject before context creation.
+    {
+        rawlabtest::resetGlesVmState();
+        rawlabtest::glesVmConfig() = {};
+        rawlabtest::glesVmConfig().glVendor = "Mesa";
+        rawlabtest::glesVmConfig().glRenderer = "NV117";
+        rawlabtest::glesVmConfig().eglDisplayExtensions.clear();
+        rawlabtest::glesVmConfig().eglDriverName.clear();
+        gles_test::now = {};
+        bool rejected = false;
+        require(isUnsupportedLinuxEglDisplayDriver("", drmDir),
+            "missing extension must fall back to nouveau-only sysfs rejection");
+        require(openGlesOffscreenDisplay(&rejected) == EGL_NO_DISPLAY && rejected,
+            "openGlesOffscreenDisplay must reject via sysfs fallback when extension is missing");
+        GlesPhotoRenderer renderer;
+        const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output);
+        require(outcome.failure == GpuFailureKind::Unsupported && outcome.fault == GpuBackendFault::NoAdapter,
+            "missing extension + nouveau-only kernel driver must fail cleanly");
+        require(rawlabtest::glesVmStats().createContextCalls == 0,
+            "sysfs fallback must reject before creating an EGL context");
+        require(rawlabtest::glesVmStats().compileShaderCalls == 0,
+            "sysfs fallback must abort before compiling shaders");
+    }
+
     {
         ScopedEnvVar sw("LIBGL_ALWAYS_SOFTWARE", "1");
-        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "LIBGL_ALWAYS_SOFTWARE=1 must bypass Nouveau pre-check");
+        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "LIBGL_ALWAYS_SOFTWARE=1 must bypass Nouveau sysfs fallback");
     }
     {
         ScopedEnvVar zink("MESA_LOADER_DRIVER_OVERRIDE", "zink");
-        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "MESA_LOADER_DRIVER_OVERRIDE=zink must bypass Nouveau pre-check");
+        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "MESA_LOADER_DRIVER_OVERRIDE=zink must bypass Nouveau sysfs fallback");
     }
     {
         ScopedEnvVar allow("RAWLAB_ALLOW_NOUVEAU_GLES", "1");
-        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "RAWLAB_ALLOW_NOUVEAU_GLES=1 must bypass Nouveau pre-check");
+        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "RAWLAB_ALLOW_NOUVEAU_GLES=1 must bypass Nouveau sysfs fallback");
     }
 
-    // Hybrid Intel i915 + Nouveau system must NOT be pre-blocked.
+    // 4. Hybrid i915 + nouveau: driver name "nouveau" rejected before context creation; "iris" allowed.
     addNode("card2", "i915");
-    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "hybrid i915 + nouveau must not pre-block");
+    addNode("renderD129", "i915");
+    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "hybrid i915 + nouveau must not trigger sysfs-only block");
+    {
+        rawlabtest::resetGlesVmState();
+        rawlabtest::glesVmConfig() = {};
+        rawlabtest::glesVmConfig().glVendor = "Mesa";
+        rawlabtest::glesVmConfig().glRenderer = "NV117";
+        rawlabtest::glesVmConfig().eglDisplayExtensions = "EGL_MESA_query_driver";
+        rawlabtest::glesVmConfig().eglDriverName = "nouveau";
+        gles_test::now = {};
+        bool rejected = false;
+        require(openGlesOffscreenDisplay(&rejected) == EGL_NO_DISPLAY && rejected,
+            "hybrid i915 + nouveau must reject display when EGL driver name is nouveau");
+        GlesPhotoRenderer renderer;
+        const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output);
+        require(outcome.failure == GpuFailureKind::Unsupported && outcome.fault == GpuBackendFault::NoAdapter,
+            "hybrid i915 + nouveau must reject GlesPhotoRenderer when EGL driver name is nouveau");
+        require(rawlabtest::glesVmStats().createContextCalls == 0,
+            "hybrid nouveau rejection must happen before creating an EGL context");
+    }
+    {
+        rawlabtest::resetGlesVmState();
+        rawlabtest::glesVmConfig() = {};
+        rawlabtest::glesVmConfig().glVendor = "Intel";
+        rawlabtest::glesVmConfig().glRenderer = "Mesa Intel(R) Xe Graphics";
+        rawlabtest::glesVmConfig().eglDisplayExtensions = "EGL_MESA_query_driver";
+        rawlabtest::glesVmConfig().eglDriverName = "iris";
+        gles_test::now = {};
+        bool rejected = false;
+        require(openGlesOffscreenDisplay(&rejected) != EGL_NO_DISPLAY && !rejected,
+            "hybrid i915 + nouveau must allow display when EGL driver name is iris");
+        GlesPhotoRenderer renderer;
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
+            "hybrid i915 + nouveau must allow GlesPhotoRenderer when EGL driver name is iris");
+    }
+    // Missing extension on hybrid + legacy Mesa vendor "nouveau" still caught via vendor fallback.
+    {
+        rawlabtest::resetGlesVmState();
+        rawlabtest::glesVmConfig() = {};
+        rawlabtest::glesVmConfig().glVendor = "nouveau";
+        rawlabtest::glesVmConfig().glRenderer = "NV117";
+        rawlabtest::glesVmConfig().eglDisplayExtensions.clear();
+        rawlabtest::glesVmConfig().eglDriverName.clear();
+        gles_test::now = {};
+        GlesPhotoRenderer renderer;
+        const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output);
+        require(outcome.failure == GpuFailureKind::Unsupported && outcome.fault == GpuBackendFault::NoAdapter,
+            "missing extension on hybrid with legacy vendor nouveau must fall back to vendor check");
+        require(rawlabtest::glesVmStats().compileShaderCalls == 0,
+            "vendor fallback must still abort before shader compilation");
+    }
 
-    // Proprietary NVIDIA only must NOT be pre-blocked.
+    // Proprietary NVIDIA without EGL_MESA_query_driver remains allowed.
     std::filesystem::remove_all(drmDir, ec);
     std::filesystem::create_directories(drmDir);
     addNode("card0", "nvidia");
     addNode("renderD128", "nvidia");
-    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "proprietary nvidia must not pre-block");
+    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "proprietary nvidia must not trigger sysfs block");
+    {
+        rawlabtest::resetGlesVmState();
+        rawlabtest::glesVmConfig() = {};
+        rawlabtest::glesVmConfig().glVendor = "NVIDIA Corporation";
+        rawlabtest::glesVmConfig().glRenderer = "NVIDIA GeForce GTX 1060/PCIe/SSE2";
+        rawlabtest::glesVmConfig().eglDisplayExtensions.clear();
+        rawlabtest::glesVmConfig().eglDriverName.clear();
+        gles_test::now = {};
+        GlesPhotoRenderer renderer;
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
+            "proprietary NVIDIA without EGL_MESA_query_driver must remain allowed");
+    }
 #endif
 }
 
