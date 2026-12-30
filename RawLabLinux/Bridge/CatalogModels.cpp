@@ -1,4 +1,5 @@
 #include "CatalogModels.h"
+#include "LocalizedText.h"
 #include "Generated/Catalog.g.h"
 
 #include <QCoreApplication>
@@ -598,9 +599,9 @@ QVariantList CatalogRepository::masterRecipesVariant() const {
     for (const auto& r : masterRecipes_) {
         QVariantMap m;
         m.insert(QStringLiteral("id"), r.id);
-        m.insert(QStringLiteral("name"), r.name);
-        m.insert(QStringLiteral("subtitle"), r.subtitle);
-        m.insert(QStringLiteral("summary"), r.summary);
+        m.insert(QStringLiteral("name"), localizedText(r.name));
+        m.insert(QStringLiteral("subtitle"), localizedText(r.subtitle));
+        m.insert(QStringLiteral("summary"), localizedText(r.summary));
         m.insert(QStringLiteral("artworkUrl"), r.artworkUrl.toString());
         m.insert(QStringLiteral("available"), !r.rawRecipe.isEmpty());
         list.append(m);

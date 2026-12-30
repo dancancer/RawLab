@@ -18,6 +18,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -455,6 +456,43 @@ private slots:
         QCOMPARE(controller.bundledLooks().size(), 24);
         QCOMPARE(controller.masterRecipes().size(), 14);
 
+        // Verify Master Recipe names, subtitles, tooltips (summaries), and activeLookTitle localize cleanly
+        // under English and non-CJK fallback locales (e.g., Dutch nl_NL -> English), with zero leaked CJK.
+        {
+            const QLocale previousLocale;
+            const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(previousLocale); });
+            auto hasCjk = [](const QString& text) {
+                for (const QChar ch : text) {
+                    if (ch.unicode() >= 0x4E00u && ch.unicode() <= 0x9FFFu) return true;
+                }
+                return false;
+            };
+            for (const QLocale& loc : {
+                     QLocale(QLocale::English, QLocale::UnitedStates),
+                     QLocale(QLocale::Dutch, QLocale::Netherlands)
+                 }) {
+                QLocale::setDefault(loc);
+                const QVariantList localizedRecipes = controller.masterRecipes();
+                QCOMPARE(localizedRecipes.size(), 14);
+                QString hamadaName;
+                QString yasuiName;
+                for (const QVariant& item : localizedRecipes) {
+                    const QVariantMap row = item.toMap();
+                    const QString id = row.value(QStringLiteral("id")).toString();
+                    const QString name = row.value(QStringLiteral("name")).toString();
+                    const QString subtitle = row.value(QStringLiteral("subtitle")).toString();
+                    const QString summary = row.value(QStringLiteral("summary")).toString();
+                    QVERIFY2(!name.isEmpty() && !hasCjk(name), qPrintable(id + QStringLiteral(": ") + name));
+                    QVERIFY2(!subtitle.isEmpty() && !hasCjk(subtitle), qPrintable(id + QStringLiteral(": ") + subtitle));
+                    QVERIFY2(!summary.isEmpty() && !hasCjk(summary), qPrintable(id + QStringLiteral(": ") + summary));
+                    if (id == QStringLiteral("hamada_daylight_v2")) hamadaName = name;
+                    if (id == QStringLiteral("takashi_yasui_zen")) yasuiName = name;
+                }
+                QCOMPARE(hamadaName, QStringLiteral("Hideaki Hamada"));
+                QCOMPARE(yasuiName, QStringLiteral("Takashi Yasui"));
+            }
+        }
+
         QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
         const QString dng = fixturePath(QStringLiteral("bayer-demosaic.dng"));
         controller.openFile(dng);
@@ -468,6 +506,12 @@ private slots:
         controller.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
         QCOMPARE(controller.lookKind(), QStringLiteral("recipe"));
         QCOMPARE(controller.lookId(), QStringLiteral("hamada_daylight_v2"));
+        {
+            const QLocale previousLocale;
+            const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(previousLocale); });
+            QLocale::setDefault(QLocale(QLocale::Dutch, QLocale::Netherlands));
+            QCOMPARE(controller.activeLookTitle(), QStringLiteral("Hideaki Hamada"));
+        }
         const std::string recipeJson = rawlab::buildCanonicalEditStateJson(
             controller.darkroomState(), controller.catalog(), false, dng, nullptr
         );
