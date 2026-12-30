@@ -7,6 +7,8 @@ release notes include assets, installation requirements and validation limits.
 
 ### Fixed
 
+- **Master Recipe Text on Linux**: Master Recipe names, subtitles, tooltips, and the active look footer label on Linux now use the app's translations instead of showing raw Chinese source keys (which rendered as missing-glyph boxes on systems without CJK fonts).
+- **Linux Crash Switching to GPU Mode on Nouveau**: On Linux systems running the Mesa `nouveau` OpenGL ES driver, RawLab now checks the active EGL display driver before creating an offscreen compute context or enabling DMA-BUF zero-copy import, falling back cleanly to CPU in `GPU Auto` mode instead of crashing with a kernel pushbuf error, while continuing to allow `zink`/NVK, Intel, AMD, and proprietary NVIDIA drivers.
 - **Before Picture on Older RAW Edits**: Viewing the Before picture on a RAW edit saved with the legacy embedded-preview brightness baseline now uses the same baseline instead of showing a brightness jump or decoding the RAW a second time.
 - **Copy Adjustments and Presets Across Brightness Baselines**: Copying adjustments or applying a preset from an older RAW edit no longer pulls the legacy brightness baseline onto newer photos, keeping each preview-matched photo's own baseline while copying exposure, white balance, and other edits as usual.
 

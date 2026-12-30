@@ -81,6 +81,10 @@ inline bool isSoftwareLinuxGpuDriverName(std::string_view driverName) {
     return false;
 }
 
+inline bool isNouveauEglDriverName(std::string_view driverName) {
+    return !driverName.empty() && asciiLowerString(driverName) == "nouveau";
+}
+
 inline bool isNouveauGlesDriver(std::string_view vendorName, std::string_view rendererName) {
     if (!vendorName.empty() && asciiLowerString(vendorName).find("nouveau") != std::string::npos) {
         return true;
@@ -98,6 +102,18 @@ inline bool nouveauGlesAllowedByEnv() noexcept {
 
 inline bool isUnsupportedLinuxGlesDriver(std::string_view vendorName, std::string_view rendererName) {
     return !nouveauGlesAllowedByEnv() && isNouveauGlesDriver(vendorName, rendererName);
+}
+
+inline bool isUnsupportedLinuxGlesContextDriver(
+    std::string_view eglDriverName,
+    std::string_view vendorName,
+    std::string_view rendererName
+) {
+    if (nouveauGlesAllowedByEnv()) return false;
+    if (!eglDriverName.empty()) {
+        return isNouveauEglDriverName(eglDriverName);
+    }
+    return isNouveauGlesDriver(vendorName, rendererName);
 }
 
 inline bool isDrmGpuNodeName(std::string_view name) noexcept {
@@ -148,6 +164,22 @@ inline bool linuxDrmSystemUsesOnlyNouveau(const std::filesystem::path& drmClassR
 
 inline bool linuxDrmSystemUsesOnlyNouveau() noexcept {
     return linuxDrmSystemUsesOnlyNouveau(std::filesystem::u8path("/sys/class/drm"));
+}
+
+inline bool isUnsupportedLinuxEglDisplayDriver(
+    std::string_view eglDriverName,
+    const std::filesystem::path& drmClassRoot
+) noexcept {
+    if (nouveauGlesAllowedByEnv()) return false;
+    if (!eglDriverName.empty()) {
+        return isNouveauEglDriverName(eglDriverName);
+    }
+    return linuxDrmSystemUsesOnlyNouveau(drmClassRoot);
+}
+
+inline bool isUnsupportedLinuxEglDisplayDriver(std::string_view eglDriverName) noexcept {
+    return isUnsupportedLinuxEglDisplayDriver(
+        eglDriverName, std::filesystem::u8path("/sys/class/drm"));
 }
 
 }  // namespace sony2fuji

@@ -235,6 +235,18 @@ EGLint eglGetError(void) {
     tls().error = EGL_SUCCESS;
     return err;
 }
+#if defined(SONY2FUJI_FAKE_EGL_GLES)
+static const char* fakeLutDisplayDriverName(EGLDisplay) { return "rawlab_fake_lut"; }
+const char* eglQueryString(EGLDisplay dpy, EGLint name) {
+    return (dpy != EGL_NO_DISPLAY && name == EGL_EXTENSIONS) ? "EGL_MESA_query_driver" : "";
+}
+__eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* procname) {
+    if (procname && std::strcmp(procname, "eglGetDisplayDriverName") == 0) {
+        return reinterpret_cast<__eglMustCastToProperFunctionPointerType>(&fakeLutDisplayDriverName);
+    }
+    return nullptr;
+}
+#endif
 
 GLuint glCreateShader(GLenum) {
     auto* ctx = activeContext();
