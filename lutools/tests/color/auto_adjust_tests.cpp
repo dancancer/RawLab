@@ -223,17 +223,66 @@ void version5LiftsByDaylightAndLeavesNightAlone() {
     assert(run(old).report.exposureEv < p.exposureEv);
 }
 
+struct Kelvin {
+    double temperature = 0, tint = 0;
+    bool changed = false;
+    const char* reason = "";
+};
+
+Kelvin refine(Scene scene, double temperature, double tint, AutoAdjustScene hint = AutoAdjustScene::Auto) {
+    auto out = run(scene, hint);
+    Kelvin k{temperature, tint};
+    k.changed = refineRawWhiteBalance(out, temperature, tint, k.temperature, k.tint);
+    k.reason = note(out.report, "white_balance")->reasonCode;
+    return k;
+}
+
+void version5LiftsFlatHazeAndProtectsBrightSkies() {
+    // 薄雾：主体不暗，但影调只有两档多，最亮处离白很远。
+    const auto haze = [](float offset) { return asV5(makeScene([](float x, float) { return gray(-1.4f + 2.2f * x); }, offset)); };
+    auto day = haze(kDaylight), night = haze(kNight);
+    const float lifted = run(day).report.exposureEv;
+    assert(lifted > 1 && lifted <= 1.8f);
+    assert(run(night).report.exposureEv == 0);
+    // 白天亮部接近白就压高光，不必等提亮；夜里的灯不压。
+    auto sky = asV5(balanced(.2f)), lamps = asV5(balanced(.2f, kNight));
+    assert(run(sky).report.highlights < -.2f && run(lamps).report.highlights > run(sky).report.highlights);
+}
+
 void version5RemovesMagentaCastsInDaylightOnly() {
-    const auto cast = [](float offset) { return asV5(tinted(1.1f, .95f, 1.1f, offset)); };
-    auto day = cast(kDaylight), dusk = cast(kNight);
-    const auto d = run(day);
-    assert(d.whiteBalanceChanged && !std::strcmp(note(d.report, "white_balance")->reasonCode, "magenta_cast"));
-    assert(d.neutral.r > 1 && d.neutral.b > 1 && d.neutral.r < 1.1f / .95f);  // 只校掉一部分
-    assert(d.report.ambience < .1f);  // 偏洋红的亮部不算晚霞
-    assert(!run(dusk).whiteBalanceChanged);
-    // 树和水的绿不是色偏。
-    auto leaves = asV5(tinted(.94f, 1.0f, .94f, kDaylight));
-    assert(std::strcmp(note(run(leaves).report, "white_balance")->reasonCode, "magenta_cast"));
+    const auto cast = asV5(tinted(1.1f, .95f, 1.1f, kDaylight));
+    const auto day = refine(cast, 5200, 20);
+    assert(day.changed && !std::strcmp(day.reason, "magenta_cast"));
+    assert(day.tint >= 0 && day.tint < 4 && std::abs(day.temperature - 5200) < 30);
+    // 相机给的色调本来就正常时，画面偏洋红是景物的颜色。
+    assert(!refine(cast, 5200, 4).changed);
+    // 树和水的绿不是色偏；灯光下和旧版本都不动。
+    assert(!refine(asV5(tinted(.94f, 1.0f, .94f, kDaylight)), 5200, 20).changed);
+    assert(!refine(asV5(tinted(1.1f, .95f, 1.1f, kNight)), 3200, 20).changed);
+    assert(!refine(tinted(1.1f, .95f, 1.1f, kDaylight), 5200, 20).changed);
+    // 一片洋红的花：亮处远比灰处偏洋红，不算色偏。
+    const auto flowers = asV5(makeScene([](float x, float y) {
+        return x > .7f ? gray(2.0f, 1.5f, .8f, 1.5f) : gray(-3.0f + 4 * y, 1.02f, 1, 1.02f);
+    }));
+    assert(!refine(flowers, 5200, 20).changed);
+}
+
+void version5KeepsDaylightWarmAndSkylightCool() {
+    const auto plain = asV5(tinted(1, 1, 1, kDaylight));
+    const auto cool = refine(plain, 4900, 5), warm = refine(plain, 6000, 5);
+    assert(cool.changed && cool.temperature > 4950 && cool.temperature < 5200 && cool.tint == 5);
+    assert(!warm.changed);  // 可能真是阴影
+    assert(!refine(plain, 3200, 5).changed);  // 灯光
+    // 天光很弱、亮处带霞光时，不把蓝调校成中性。
+    const auto dusk = refine(asV5(tinted(1.15f, .95f, 1.15f, kNight)), 7400, 22);
+    assert(dusk.changed && !std::strcmp(dusk.reason, "skylight_kept"));
+    assert(dusk.temperature < 6000 && dusk.tint < 12 && dusk.tint > 6);
+    assert(!refine(asV5(tinted(1.15f, .95f, 1.15f, kNight)), 7400, 22, AutoAdjustScene::Stage).changed);
+    // 竹林阴影：天空偏洋红，画面大半是叶子，不是黄昏。
+    const auto shade = asV5(makeScene([](float x, float) {
+        return x > .6f ? gray(2.5f, 1.15f, .95f, 1.15f) : gray(-5.0f + 5 * x, .8f, 1.1f, .8f);
+    }, 8.0f));
+    assert(!refine(shade, 8000, 21).changed);
 }
 
 void displayReferredInputMovesLess() {
@@ -266,7 +315,9 @@ int main() {
     toneEndpointsFollowTheHistogram();
     resultsRepeatAndStayBounded();
     version5LiftsByDaylightAndLeavesNightAlone();
+    version5LiftsFlatHazeAndProtectsBrightSkies();
     version5RemovesMagentaCastsInDaylightOnly();
+    version5KeepsDaylightWarmAndSkylightCool();
     displayReferredInputMovesLess();
     blackFramesAreRejected();
     std::puts("auto adjust tests passed");
