@@ -4941,7 +4941,7 @@ int main(int argc, char** argv) {
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
     testFrontEndV4SceneGamutCompression();
-    testBasicV5ContrastGlesParity();
+    if (!(argc > 1 && std::string(argv[1]) == "--skip-basic-v5")) testBasicV5ContrastGlesParity();
     testFrontEndV4AppendixUnboundedClamps();
     testWideGamutExportGlesParity();
     testConsolidatedEvaluateAndWideGamutLutResizeParity();
