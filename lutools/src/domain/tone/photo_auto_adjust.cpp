@@ -148,7 +148,7 @@ Meter measure(const Grid& grid, const AutoAdjustInput& input) {
             ++brightCount;
         }
         if (low > 0) {
-            const float pixelTint = std::log2(std::sqrt(p.r * p.b) / p.g);
+            const float pixelTint = float(std::log2(std::sqrt(double(p.r) * p.b) / p.g));  // 极暗处单精度相乘会变成 0
             m.greenShare += pixelTint < -.15f;
             if (light[i] > darkFloor && light[i] < darkCeiling) {
                 darkTint += pixelTint;
@@ -223,14 +223,17 @@ struct Exposure {
 };
 
 // 主体该到的亮度随现场亮度走，亮部余量是上限；夜里相机给出的亮度就是现场的样子，不提。
-// 平光画面没有真正的亮部，主体不暗也显得灰，改看最亮处离白还有多远。
 // 阴影占满画面、只有小块受光时，亮处已经到顶也要提一点，让出的亮部由高光找回。
-float sceneLiftV5(const Context& c) {
+float subjectLiftV5(const Context& c) {
     const float target = -.6f + 1.5f * c.daylight;
     const float room = std::max(3.8f - c.top, .6f * c.outdoor * ramp(c.key, -1.1f, -1.9f));
     const float lift = std::min(.6f * std::max(0.f, target - c.key), std::max(0.f, room));
-    const float flatLift = std::min(.7f * std::max(0.f, 3.2f - c.top), 1.8f) * c.flat;
-    return std::max(std::min(lift, 2.5f) * (1 - c.dim), flatLift);
+    return std::min(lift, 2.5f) * (1 - c.dim);
+}
+
+// 平光画面没有真正的亮部，主体不暗也显得灰，改看最亮处离白还有多远。
+float flatLiftV5(const Context& c) {
+    return std::min(.7f * std::max(0.f, 3.2f - c.top), 1.8f) * c.flat;
 }
 
 // 只处理明显偏暗或偏亮的画面，并且只走一部分：剩下的差距多半是拍摄意图。
@@ -244,7 +247,12 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     const float fromTop = .6f * std::max(0.f, topGap) * (1 - .45f * c.dim);
     float up = std::min(std::max(fromKey, fromTop), 1.6f + (.45f - 1.6f) * c.dim);
     up = std::min(up, std::max(.35f, brightLimit - c.top)) * (1 - .5f * c.ambience);
-    if (usesV5SceneRules(input)) up = sceneLiftV5(c) * (1 - .5f * c.ambience);
+    bool flatLight = false;
+    if (usesV5SceneRules(input)) {
+        const float subject = subjectLiftV5(c), flat = flatLiftV5(c);
+        flatLight = flat > subject;
+        up = std::max(subject, flat) * (1 - .5f * c.ambience);
+    }
     if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) up = 0;
     if (scene == AutoAdjustScene::Silhouette) up = std::min(up, .15f);
     if (scene == AutoAdjustScene::LowKey) up = std::min(up, .3f);
@@ -264,6 +272,9 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
         if (c.dim > .5f) {
             out.code = "dim_scene_lift";
             out.reason = "暗光场景，只小幅提亮，保留夜晚气氛";
+        } else if (flatLight) {
+            out.code = "flat_light";
+            out.reason = "薄雾或阴天的平光，最亮处离白还远，提亮去掉灰闷";
         } else if (fromTop > fromKey) {
             out.code = "no_bright_tones";
             out.reason = "画面里没有真正的亮部，判断为曝光不足";
@@ -410,11 +421,12 @@ RawWhiteBalanceClues rawWhiteBalanceClues(const Grid& grid, const Meter& m, cons
     const float outdoor = ramp(sceneLight, 4.f, 6.f) * (1 - c.dim) * leafless * ramp(c.ambience, .8f, .3f);
     clues.magentaCast = outdoor * seen[1] * ramp(m.brightTint - gray, .25f, .12f);
     clues.daylight = outdoor * ramp(sceneLight, 5.f, 7.f);
-    clues.sunlight = ramp(sceneLight, 10.f, 11.3f) * (1 - c.dim);
+    // 亮处带霞光或指明是日落时要留住暖色；雪地反光也有这么亮，但可能在背阴处。
+    if (input.scene != AutoAdjustScene::Snow) clues.sunlight = ramp(sceneLight, 10.f, 11.3f) * (1 - c.dim) * (1 - c.ambience);
     clues.flat = ramp(m.span, 4.6f, 3.4f);
     if (!stage) {
         clues.skylight = ramp(sceneLight, 10.5f, 9.f) * ramp(m.brightTint, .05f, .12f) * ramp(m.darkTint, 0.f, .05f) * leafless;
-        clues.streetLamp = c.dim * ramp(m.brightWarm, .6f, 1.2f);
+        if (input.scene != AutoAdjustScene::Sunset) clues.streetLamp = c.dim * ramp(m.brightWarm, .6f, 1.2f);
     }
     return clues;
 }
@@ -500,10 +512,11 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
         return float(double(white) / count) - kAutoNearWhiteMaxFraction;
     }, input.displayReferred ? .25f : .4f);
     float highlights = -roundTone(pull, .05f);
+    const bool nearWhite = highlights < 0;
     if (usesV5SceneRules(input)) {
         // 白天亮部接近白时先压高光，云和雪才有层次；灯光和夜景的亮处本来就该亮。
         const float outdoor = c.outdoor * (1 - c.dim), top = c.top + r.exposureEv;
-        // 天空占满画面又很亮时会泛白。不低于相机亮度，靠多压高光、多加对比度找回层次。
+        // 天空占满画面又很亮时会泛白。不降曝光，靠多压高光、多加对比度找回层次。
         const bool whiteOnPurpose = input.scene == AutoAdjustScene::Snow || input.scene == AutoAdjustScene::HighKey;
         const float paleSky = whiteOnPurpose ? 0.f : outdoor * ramp(c.key + r.exposureEv, 1.2f, 2.4f) * ramp(top, 3.f, 3.8f);
         highlights = std::min(highlights, -roundTone(.45f * outdoor * ramp(top, 2.f, 3.6f) + .35f * paleSky, .05f));
@@ -522,7 +535,8 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     // 用户指明是逆光时，不能再因为画面统计不像逆光就说没把握。
     const float backlit = std::max(ramp(m.dark, .2f, .5f) * c.certainty, input.scene == AutoAdjustScene::Backlit ? .6f : 0.f);
     if (shadows > 0) r.notes.push_back({"shadows", backlit, "backlit_shadows", "亮部充足但大片暗部发黑，适度提亮阴影"});
-    if (highlights < 0) r.notes.push_back({"highlights", .8f, "bright_areas", "接近纯白的面积较大，压一点高光保住层次"});
+    if (highlights < 0) r.notes.push_back({"highlights", .8f, nearWhite ? "bright_areas" : "daylight_highlights",
+        nearWhite ? "接近纯白的面积较大，压一点高光保住层次" : "白天亮部离白不远，先压一点高光，留住云和天空的层次"});
 
     // 黑场只处理发灰的画面；白场只在没有真正亮部、又不是气氛画面时略提。
     const float lifted = std::max(0.f, darkest - .06f);
@@ -620,9 +634,10 @@ bool refineRawWhiteBalance(AutoAdjustEstimate& estimate, const RawWhiteBalanceRe
         const float indoor = clues.indoor * (1 - skylight);
         const float extraGreen = ramp(float(reading.grayTint - reading.asShotTint), 6.f, 16.f) * .9f * indoor;
         const float warm = ramp(asShot, 4350.f, 4650.f) * .6f * indoor;
-        const float warmer = std::clamp(1e6f / float(reading.grayTemperature) - mired, 0.f, 45.f) * warm;
+        const float warmGap = 1e6f / float(reading.grayTemperature) - mired;
+        const float warmer = std::clamp(warmGap, 0.f, 45.f) * warm;
         const float toGray = float(reading.grayTint) - green;
-        green += toGray > 0 ? toGray * extraGreen : std::max(toGray, -10.f) * (warmer > 0 ? warm : 0.f);
+        green += toGray > 0 ? toGray * extraGreen : std::max(toGray, -10.f) * ramp(warmGap, 0.f, 10.f) * warm;
         mired += warmer;
         lamp = std::max(extraGreen, warmer / 15);
     }
