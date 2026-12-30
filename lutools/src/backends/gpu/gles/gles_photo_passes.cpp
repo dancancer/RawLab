@@ -79,14 +79,14 @@ void GlesPhotoContext::setAuxAndDcp(const RenderParams& params, bool useDcp) {
     }
     const size_t bytes = packed.size() * sizeof(float);
     allocate(3, bytes);
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(bytes), packed.data());
+    overwriteSsbo(buffers[3], packed.data(), bytes);
     glBindBuffer(GL_UNIFORM_BUFFER, dcpUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(DcpGpuUniforms), &dcpUniforms);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
 
     const uint32_t zero = 0u;
     allocate(4, sizeof(uint32_t));
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(uint32_t), &zero);
+    overwriteSsbo(buffers[4], &zero, sizeof(zero));
     checkGL();
 }
 
@@ -111,11 +111,11 @@ void GlesPhotoContext::uploadField(const std::vector<float>* data) {
     if (data && !data->empty()) {
         const size_t bytes = data->size() * sizeof(float);
         allocate(3, bytes);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(bytes), data->data());
+        overwriteSsbo(buffers[3], data->data(), bytes);
     } else {
         const float dummy[1]{0.0f};
         allocate(3, sizeof(dummy));
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(dummy), dummy);
+        overwriteSsbo(buffers[3], dummy, sizeof(dummy));
     }
     checkGL();
 }
@@ -381,22 +381,19 @@ void GlesPhotoContext::setAuxFromGpuBasicField(const RenderParams& params, bool 
     }
     const size_t dcpBytes = dcpData.size() * sizeof(float);
     allocate(3, fieldBytes + dcpBytes);
+    // 会作废整块，所以要在复制前半段之前写。
+    if (!dcpData.empty()) overwriteSsbo(buffers[3], dcpData.data(), dcpBytes, fieldBytes);
     glBindBuffer(GL_COPY_READ_BUFFER, workBuffers[0]);
     glBindBuffer(GL_COPY_WRITE_BUFFER, buffers[3]);
     glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, static_cast<GLsizeiptr>(fieldBytes));
     glBindBuffer(GL_COPY_READ_BUFFER, 0);
     glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-    if (!dcpData.empty()) {
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers[3]);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, static_cast<GLintptr>(fieldBytes),
-            static_cast<GLsizeiptr>(dcpBytes), dcpData.data());
-    }
     glBindBuffer(GL_UNIFORM_BUFFER, dcpUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(DcpGpuUniforms), &dcpUniforms);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
     const uint32_t zero = 0u;
     allocate(4, sizeof(uint32_t));
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(uint32_t), &zero);
+    overwriteSsbo(buffers[4], &zero, sizeof(zero));
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
     checkGL();
 }
@@ -650,8 +647,7 @@ bool GlesPhotoContext::runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w,
         if (packedGlow.empty()) return false;
         const size_t glowBytes = packedGlow.size() * sizeof(float);
         allocateFilter(5, glowBytes);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(glowBytes), packedGlow.data());
-        checkGL();
+        overwriteSsbo(filterBuffers[5], packedGlow.data(), glowBytes);
         glowBuf = filterBuffers[5];
     } else if (hasHal && hasBloom) {
         const auto bloomGeomPre = computeFilmOpticsProxyGeometry(

@@ -2209,7 +2209,12 @@ void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void
     s.stats.totalBufferSubDataBytes += static_cast<size_t>(std::max<GLsizeiptr>(0, size));
     const GLuint id = detail::boundBufferFor(target);
     auto& b = s.buffers[id];
-    if (target == GL_SHADER_STORAGE_BUFFER && b.inFlight) ++s.stats.ssboInFlightOverwrites;
+    if (target == GL_SHADER_STORAGE_BUFFER && b.inFlight) {
+        // 按出错处理，让每个 GLES 测试都能发现这种写法；同一帧里要再次写，用 overwriteSsbo。
+        ++s.stats.ssboInFlightOverwrites;
+        s.lastError = GL_INVALID_OPERATION;
+        return;
+    }
     if (offset >= 0 && size > 0 && size_t(offset) + size_t(size) <= b.bytes.size() && data) {
         std::memcpy(b.bytes.data() + offset, data, static_cast<size_t>(size));
     } else if (offset < 0 || size_t(offset) + size_t(size) > b.bytes.size()) {

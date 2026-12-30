@@ -285,8 +285,7 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
         std::vector<float> dehazeData;
         packDehazeAnalysisBuffer(*cachePtr, dehazeData, spDehaze);
         allocateWork(5, dehazeData.size() * sizeof(float));
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(dehazeData.size() * sizeof(float)), dehazeData.data());
-        checkGL();
+        overwriteSsbo(workBuffers[5], dehazeData.data(), dehazeData.size() * sizeof(float));
         dehazeCacheKey = cacheKey; dehazeCacheAw = aw; dehazeCacheAh = ah;
         outFieldBuf = workBuffers[5];
         return;
@@ -403,8 +402,8 @@ void GlesPhotoContext::runClarityV5Gpu(int curIdx, uint32_t w, uint32_t h, int s
     auto uploadSlot = [&](const std::vector<float>& d) {
         const size_t bytes = d.size() * sizeof(float);
         if (isMaskSlot) allocateMaskClarityField(bytes); else allocateWork(6, bytes);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(bytes), d.data());
-        checkGL(); outFieldBuf = isMaskSlot ? maskClarityFieldBuf : workBuffers[6];
+        outFieldBuf = isMaskSlot ? maskClarityFieldBuf : workBuffers[6];
+        overwriteSsbo(outFieldBuf, d.data(), bytes);
         slotKey = cacheKey; slotAw = aw; slotAh = ah; slotGamut = targetGamut;
         if (!isMaskSlot) clarityCacheVersion = ProcessingVersion::BasicV5;
     };
@@ -475,8 +474,7 @@ void GlesPhotoContext::runClarityGpu(int curIdx, uint32_t w, uint32_t h, int dia
         cachePtr->width == static_cast<int>(aw) && cachePtr->height == static_cast<int>(ah) && !cachePtr->empty()) {
         std::vector<float> clarityData; packClarityFieldBuffer(*cachePtr, clarityData, spClarity);
         allocateWork(6, clarityData.size() * sizeof(float));
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(clarityData.size() * sizeof(float)), clarityData.data());
-        checkGL();
+        overwriteSsbo(workBuffers[6], clarityData.data(), clarityData.size() * sizeof(float));
         clarityCacheKey = cacheKey; clarityCacheAw = aw; clarityCacheAh = ah;
         clarityCacheVersion = version; clarityCacheGamut = targetGamut;
         outFieldBuf = workBuffers[6]; return;
