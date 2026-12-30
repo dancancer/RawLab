@@ -1,5 +1,6 @@
 package com.rawlab.android.adjustments
 
+import com.rawlab.android.settings.asNewRaw
 import com.rawlab.android.settings.*
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.applyRecipe
@@ -150,7 +151,7 @@ class AdjustmentTransferTest {
     }
 
     @Test fun allIncludesGeometryAndModifiedUsesDefaultsWithoutGeometry() {
-        val source = EditSettings(exposure = .5f, geometry = GeometrySettings(cropWidth = .5f))
+        val source = EditSettings(exposure = .5f, geometry = GeometrySettings(cropWidth = .5f)).asNewRaw()
         val all = AdjustmentTransfer.capture(AdjustmentScope.All, source, context).fields
         val fixtureAllFieldIDs = scenarioFixtureAllFieldIDs()
         assertEquals(F.entries.filterNot { it.isHDROnly }.toSet(), all)
@@ -158,7 +159,7 @@ class AdjustmentTransferTest {
         assertEquals(fixtureAllFieldIDs, all.map { it.id }.toSet())
         assertEquals(setOf(F.EXPOSURE), AdjustmentTransfer.capture(AdjustmentScope.Modified, source, context).fields)
         assertThrows(AdjustmentTransferException::class.java) {
-            AdjustmentTransfer.capture(AdjustmentScope.Modified, EditSettings(), context)
+            AdjustmentTransfer.capture(AdjustmentScope.Modified, EditSettings().asNewRaw(), context)
         }
         assertThrows(AdjustmentTransferException::class.java) {
             AdjustmentTransfer.capture(AdjustmentScope.All, source, context.copy(hasUncommittedDraft = true))
@@ -1103,12 +1104,12 @@ class AdjustmentTransferTest {
     @Test fun sharedScenarioFixtures() = runScenarioFixture("adjustment-transfer-scenarios-v1.json")
 
     @Test fun modifiedCapturePreviewOmitsLegacyPreviewExposureMode() {
-        val legacyEdited = EditSettings(exposureMode = 1, exposure = 0.5f)
+        val legacyEdited = EditSettings(exposureMode = 1, exposure = 0.5f).asNewRaw()
         val preview = AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, legacyEdited, legacyEdited, context)
         assertNull(preview[F.EXPOSURE_MODE])
         assertEquals(0.5, preview[F.EXPOSURE]!!.number!!, 1e-6)
 
-        val legacyUntouched = EditSettings(exposureMode = 1)
+        val legacyUntouched = EditSettings(exposureMode = 1).asNewRaw()
         val err = assertThrows(AdjustmentTransferException::class.java) {
             AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, legacyUntouched, legacyUntouched, context)
         }

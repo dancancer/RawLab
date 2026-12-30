@@ -407,7 +407,7 @@ class CaptureSharpeningV2Test {
         val afterDetailGroup = (EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), editedDetail, ctx) as EditorResetResult.Ready).candidate
         assertEquals(CaptureSharpeningSettings(), afterDetailGroup.captureSharpening)
         assertEquals(0f, afterDetailGroup.sharpening, 1e-6f)
-        assertEquals(DenoiseSettings(), afterDetailGroup.denoise)
+        assertEquals(EditSettings().asNewRaw().denoise, afterDetailGroup.denoise)
     }
 
     @Test
@@ -507,7 +507,7 @@ class CaptureSharpeningV2Test {
         val modOnlyAtDefaultErr = assertThrows(AdjustmentTransferException::class.java) {
             AdjustmentTransfer.capture(
                 AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
-                EditSettings().withCaptureSharpening(autoDefault),
+                EditSettings().asNewRaw().withCaptureSharpening(autoDefault),
                 rawCtx,
             )
         }
@@ -515,7 +515,7 @@ class CaptureSharpeningV2Test {
 
         val modEditedCsOnly = AdjustmentTransfer.capture(
             AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
-            EditSettings().withCaptureSharpening(customCs),
+            EditSettings().asNewRaw().withCaptureSharpening(customCs),
             rawCtx,
         )
         assertEquals(customCs, modEditedCsOnly.captureSharpening)
@@ -678,13 +678,14 @@ class CaptureSharpeningV2Test {
         assertEquals(expectedV5Raw, DenoiseSettings.newRawDefault(waveletAvailable = true))
         assertEquals(legacyOff, DenoiseSettings.newRawDefault(waveletAvailable = false))
 
-        // Version 1..4 (including current default v4 new RAW) NEVER get default wavelet denoise.
+        // Version 1..4 NEVER get default wavelet denoise.
         for (v in listOf(1, 2, 3, 4)) {
             assertEquals(legacyOff, DenoiseSettings.baseline(v, PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = true))
         }
-        val v4RawDefaults = sourceDefaultSettings(false, inputKind = PhotoInputKind.RAW, isX3f = false, waveletAvailable = true)
-        assertEquals(4, v4RawDefaults.processing.version)
-        assertEquals(legacyOff, v4RawDefaults.denoise)
+        val v5RawDefaults = sourceDefaultSettings(false, inputKind = PhotoInputKind.RAW, isX3f = false, waveletAvailable = true)
+        assertEquals(5, v5RawDefaults.processing.version)
+        assertEquals(expectedV5Raw, v5RawDefaults.denoise)
+        val v4RawDefaults = v5RawDefaults.copy(processing = ProcessingIdentity(version = 4), denoise = legacyOff)
 
         // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); JPG/TIFF/X3F/HDR/unavailable stay off.
         assertEquals(expectedV5Raw, DenoiseSettings.baseline(5, PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = true))
@@ -694,13 +695,12 @@ class CaptureSharpeningV2Test {
         assertEquals(legacyOff, DenoiseSettings.baseline(5, PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = false))
 
         // Old v4 record decodes OFF and round-trips unchanged; untouched v4 RAW is not edited.
-        val legacyEncoded = StructuredSettingsCodec.encode(EditSettings(exposure = 0.5f), "photo_edit")
+        val legacyEncoded = StructuredSettingsCodec.encode(v4RawDefaults.copy(exposure = 0.5f), "photo_edit")
         val legacyDecoded = StructuredSettingsCodec.decode(legacyEncoded, "photo_edit")
         assertEquals(legacyOff, legacyDecoded.denoise)
         assertEquals(legacyEncoded, StructuredSettingsCodec.encode(legacyDecoded, "photo_edit"))
 
         // Untouched v5 RAW is NOT modified (no edit badge, no record written on open).
-        val v5RawDefaults = v4RawDefaults.copy(processing = ProcessingIdentity(version = 5), denoise = expectedV5Raw)
         val rawCtx = EditorResetContext(PhotoInputKind.RAW, v4RawDefaults)
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, v5RawDefaults, rawCtx))
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), v5RawDefaults, rawCtx))

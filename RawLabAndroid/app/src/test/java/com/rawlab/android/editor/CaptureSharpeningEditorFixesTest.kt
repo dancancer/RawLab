@@ -1,5 +1,6 @@
 package com.rawlab.android.editor
 
+import com.rawlab.android.settings.asNewRaw
 import android.graphics.Bitmap
 import android.net.TestUri
 import com.rawlab.android.editor.canvas.NormalizedRect
@@ -222,7 +223,7 @@ class CaptureSharpeningEditorFixesTest {
             // 1. Initial open render: unedited Auto baseline hits Stage-2 neutral dedup (1 call, preserves CS report).
             val openResult = renderer.perform(
                 Work.Preview(
-                    photo, EditSettings().withCaptureSharpening(baselineCs), interactive = false,
+                    photo, EditSettings().asNewRaw().withCaptureSharpening(baselineCs), interactive = false,
                     gpuMode = NativeProcessor.AUTO, defaultCaptureSharpening = baselineCs, baselineCaptureSharpening = baselineCs,
                 ),
                 RenderCancellation(),

@@ -1,5 +1,6 @@
 package com.rawlab.android.adjustments
 
+import com.rawlab.android.settings.asNewRaw
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.editor.*
 import com.rawlab.android.format.PhotoInputKind
@@ -12,7 +13,7 @@ class ToneControlsTransferTest {
     private val source = EditSettings(blackPoint = -37.25f, whitePoint = 42.5f, vibrance = 18.125f)
 
     @Test fun scopesAndRecipeStrengthKeepIndependentToneValues() {
-        val modified = AdjustmentTransfer.capture(AdjustmentScope.Modified, source, context)
+        val modified = AdjustmentTransfer.capture(AdjustmentScope.Modified, source.asNewRaw(), context)
         assertEquals(fields, modified.fields)
         assertTrue(AdjustmentField.COMMON.containsAll(fields))
         assertEquals(source, AdjustmentTransfer.prepare(modified, EditSettings(), context))
