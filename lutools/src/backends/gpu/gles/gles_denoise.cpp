@@ -178,6 +178,9 @@ public:
             ownsContext = true;
         }
         auto scope = activate();
+        if (glesCurrentContextUsesUnsupportedDriver()) {
+            throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
+        }
         GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0;
         GLint64 bytes = 0;
         glGetIntegerv(GL_MAJOR_VERSION, &major); glGetIntegerv(GL_MINOR_VERSION, &minor);
@@ -452,6 +455,9 @@ public:
             ownsContext = true;
         }
         auto scope = activate();
+        if (glesCurrentContextUsesUnsupportedDriver()) {
+            throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
+        }
         GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0, shmem = 0;
         GLint64 bytes = 0;
         glGetIntegerv(GL_MAJOR_VERSION, &major);

@@ -3,6 +3,7 @@
 #include "gles_test_hooks.h"
 
 #include "domain/recipe/analog_internal.h"
+#include "base/gpu_software_filter.h"
 #include "base/processing_cancellation.h"
 #include "backends/gpu/common/compute_denoise.h"
 #include "backends/gpu/gles/gles_photo.h"
@@ -10,6 +11,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -397,6 +400,151 @@ void photoTeardownReleasesOwnContextOnly() {
     require(probe.trimCalls == 0, "session teardown no longer trims the whole engine");
 }
 
+struct ScopedEnvVar {
+    std::string name;
+    bool hadPrev = false;
+    std::string prevVal;
+    ScopedEnvVar(std::string key, const char* value) : name(std::move(key)) {
+        if (const char* cur = std::getenv(name.c_str())) {
+            hadPrev = true;
+            prevVal = cur;
+        }
+        set(value);
+    }
+    ~ScopedEnvVar() { set(hadPrev ? prevVal.c_str() : nullptr); }
+    void set(const char* value) const {
+#if defined(_WIN32)
+        _putenv_s(name.c_str(), value ? value : "");
+#else
+        if (value) ::setenv(name.c_str(), value, 1);
+        else ::unsetenv(name.c_str());
+#endif
+    }
+};
+
+void nouveauDriverRejectedWithoutShaderCompile() {
+    ScopedEnvVar clearAllow("RAWLAB_ALLOW_NOUVEAU_GLES", nullptr);
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    rawlabtest::glesVmConfig().glVendor = "nouveau";
+    rawlabtest::glesVmConfig().glRenderer = "NV117";
+    gles_test::now = {};
+
+    GlesPhotoRenderer renderer;
+    ImageData input(17, 19), output;
+    for (auto& p : input.pixels) p = RGB(.2f, .3f, .4f);
+    const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output);
+    require(outcome.failure == GpuFailureKind::Unsupported &&
+            outcome.fault == GpuBackendFault::NoAdapter &&
+            outcome.message.find("nouveau") != std::string::npos,
+        "Mesa nouveau GL_VENDOR must fail cleanly as Unsupported / NoAdapter");
+    require(rawlabtest::glesVmStats().compileShaderCalls == 0,
+        "Nouveau guard must abort before compiling GLES compute shaders");
+    require(rawlabtest::glesVmStats().dispatchCalls == 0,
+        "Nouveau guard must abort before dispatching compute work");
+
+    ImageData filterImg(17, 19);
+    for (auto& p : filterImg.pixels) p = RGB(.25f, .35f, .45f);
+    require(!gpuDetailFilter(filterImg, .2f, 0.f),
+        "GLES detail filter must reject Mesa nouveau cleanly");
+    require(rawlabtest::glesVmStats().compileShaderCalls == 0,
+        "GLES detail filter Nouveau guard must abort before compiling shaders");
+
+    // Proprietary NVIDIA and Zink/NVK drivers must remain allowed.
+    gles_test::now += std::chrono::seconds(10);
+    rawlabtest::glesVmConfig().glVendor = "NVIDIA Corporation";
+    rawlabtest::glesVmConfig().glRenderer = "NVIDIA GeForce GTX 1060/PCIe/SSE2";
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
+        "Proprietary NVIDIA GLES driver must remain allowed");
+
+    // Explicit opt-in allows testing Nouveau without recompiling.
+    {
+        ScopedEnvVar allowNouveau("RAWLAB_ALLOW_NOUVEAU_GLES", "1");
+        GlesPhotoRenderer optInRenderer;
+        rawlabtest::glesVmConfig().glVendor = "nouveau";
+        rawlabtest::glesVmConfig().glRenderer = "NVE7";
+        require(optInRenderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
+            "RAWLAB_ALLOW_NOUVEAU_GLES=1 must opt back into Nouveau GLES");
+    }
+}
+
+void linuxDrmNouveauDetectionPolicies() {
+    require(isNouveauGlesDriver("nouveau", "NV117"), "vendor nouveau must match");
+    require(isNouveauGlesDriver("Mesa", "Gallium 0.4 on nouveau"), "renderer nouveau must match");
+    require(!isNouveauGlesDriver("NVIDIA Corporation", "NVIDIA GeForce RTX 4070"), "proprietary nvidia must not match");
+    require(!isNouveauGlesDriver("Mesa", "zink Vulkan 1.3(NVIDIA GeForce RTX 4070 (NVK))"), "zink/NVK must not match");
+    require(!isNouveauGlesDriver("AMD", "AMD Radeon RX 7800 XT"), "AMD must not match");
+    require(!isNouveauGlesDriver("Intel", "Mesa Intel(R) Xe Graphics"), "Intel must not match");
+    require(!isNouveauGlesDriver("Mesa", "llvmpipe (LLVM 19.1.1, 256 bits)"), "llvmpipe must not match");
+
+#if !defined(_WIN32)
+    ScopedEnvVar clearAllow("RAWLAB_ALLOW_NOUVEAU_GLES", nullptr);
+    ScopedEnvVar clearSw("LIBGL_ALWAYS_SOFTWARE", nullptr);
+    ScopedEnvVar clearLoader("MESA_LOADER_DRIVER_OVERRIDE", nullptr);
+    ScopedEnvVar clearGallium("GALLIUM_DRIVER", nullptr);
+
+    const auto root = std::filesystem::temp_directory_path() /
+        std::filesystem::u8path("rawlab_nouveau_drm_test_" + std::to_string(static_cast<unsigned long>(::getpid())));
+    struct DirCleanup {
+        std::filesystem::path p;
+        ~DirCleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(p, ec);
+        }
+    } cleanup{root};
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    const auto driversDir = root / "drivers";
+    const auto drmDir = root / "drm";
+    std::filesystem::create_directories(driversDir / "nouveau");
+    std::filesystem::create_directories(driversDir / "simpledrm");
+    std::filesystem::create_directories(driversDir / "i915");
+    std::filesystem::create_directories(driversDir / "nvidia");
+    std::filesystem::create_directories(drmDir);
+
+    auto addNode = [&](const std::string& nodeName, const std::string& drvName) {
+        const auto devDir = drmDir / nodeName / "device";
+        std::filesystem::create_directories(devDir);
+        std::filesystem::create_symlink(driversDir / drvName, devDir / "driver");
+    };
+
+    // Empty or software-only DRM tree (e.g. headless CI / VM) must not trigger Nouveau block.
+    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "empty drm root must return false");
+    addNode("card0", "simpledrm");
+    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "simpledrm-only must return false");
+
+    // Nouveau + EFI simpledrm + connector entry -> hardware GPU is Nouveau-only.
+    addNode("card1", "nouveau");
+    addNode("renderD128", "nouveau");
+    std::filesystem::create_directories(drmDir / "card1-HDMI-A-1");
+    require(linuxDrmSystemUsesOnlyNouveau(drmDir), "Nouveau + simpledrm must detect Nouveau-only");
+
+    {
+        ScopedEnvVar sw("LIBGL_ALWAYS_SOFTWARE", "1");
+        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "LIBGL_ALWAYS_SOFTWARE=1 must bypass Nouveau pre-check");
+    }
+    {
+        ScopedEnvVar zink("MESA_LOADER_DRIVER_OVERRIDE", "zink");
+        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "MESA_LOADER_DRIVER_OVERRIDE=zink must bypass Nouveau pre-check");
+    }
+    {
+        ScopedEnvVar allow("RAWLAB_ALLOW_NOUVEAU_GLES", "1");
+        require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "RAWLAB_ALLOW_NOUVEAU_GLES=1 must bypass Nouveau pre-check");
+    }
+
+    // Hybrid Intel i915 + Nouveau system must NOT be pre-blocked.
+    addNode("card2", "i915");
+    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "hybrid i915 + nouveau must not pre-block");
+
+    // Proprietary NVIDIA only must NOT be pre-blocked.
+    std::filesystem::remove_all(drmDir, ec);
+    std::filesystem::create_directories(drmDir);
+    addNode("card0", "nvidia");
+    addNode("renderD128", "nvidia");
+    require(!linuxDrmSystemUsesOnlyNouveau(drmDir), "proprietary nvidia must not pre-block");
+#endif
+}
+
 }
 
 int main() {
@@ -410,6 +558,8 @@ int main() {
         readbackMapUnmapErrorsAndStickyDrain();
         photoOutcomeDistinguishesUnsupportedFromProcessingError();
         photoTeardownReleasesOwnContextOnly();
+        nouveauDriverRejectedWithoutShaderCompile();
+        linuxDrmNouveauDetectionPolicies();
         std::cout << "PASS: gpu_gles_renderer_retry\n";
         return 0;
     } catch (const std::exception& error) {

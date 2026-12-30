@@ -52,6 +52,7 @@ constexpr uint32_t kGlTextureWrapS = 0x2802u;
 constexpr uint32_t kGlTextureWrapT = 0x2803u;
 constexpr int32_t kGlLinear = 0x2601;
 constexpr int32_t kGlClampToEdge = 0x812F;
+constexpr uint32_t kGlVendor = 0x1F00u;
 constexpr uint32_t kGlRenderer = 0x1F01u;
 constexpr uint32_t kGlExtensions = 0x1F03u;
 constexpr uint32_t kGlTextureBinding2D = 0x8069u;
@@ -141,6 +142,29 @@ bool hasExtToken(const char* extList, const char* token) noexcept {
         cur = end;
     }
     return false;
+}
+
+bool containsAsciiCaseInsensitive(const char* haystack, const char* needle) noexcept {
+    if (!haystack || !needle || !*needle) return false;
+    const size_t nlen = std::strlen(needle);
+    for (const char* p = haystack; *p; ++p) {
+        size_t i = 0u;
+        while (i < nlen && p[i] != '\0') {
+            const unsigned char a = static_cast<unsigned char>(p[i]);
+            const unsigned char b = static_cast<unsigned char>(needle[i]);
+            const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
+            const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
+            if (la != lb) break;
+            ++i;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+bool nouveauAllowedByEnv() noexcept {
+    const char* raw = std::getenv("RAWLAB_ALLOW_NOUVEAU_GLES");
+    return raw != nullptr && (raw[0] == '1' || raw[0] == 't' || raw[0] == 'T' || raw[0] == 'y' || raw[0] == 'Y');
 }
 
 bool hasGlExt(const EglGlProcs& p, const char* token) noexcept {
@@ -576,7 +600,9 @@ DmabufContextCaps LinuxDmabufSurface::probeCurrentContext(QQuickWindow* window) 
     const char* swEnv = std::getenv("LIBGL_ALWAYS_SOFTWARE");
     bool envSoft = swEnv != nullptr && swEnv[0] != '\0' && swEnv[0] != '0';
     bool glSoft = false;
+    bool isNouveau = false;
     if (p.glGetString) {
+        const auto* vendor = reinterpret_cast<const char*>(p.glGetString(kGlVendor));
         const auto* rend = reinterpret_cast<const char*>(p.glGetString(kGlRenderer));
         if (rend != nullptr) {
             glSoft = (std::strstr(rend, "llvmpipe") != nullptr ||
@@ -584,6 +610,14 @@ DmabufContextCaps LinuxDmabufSurface::probeCurrentContext(QQuickWindow* window) 
                       std::strstr(rend, "swrast") != nullptr ||
                       std::strstr(rend, "lavapipe") != nullptr);
         }
+        isNouveau = !nouveauAllowedByEnv() &&
+                    (containsAsciiCaseInsensitive(vendor, "nouveau") ||
+                     containsAsciiCaseInsensitive(rend, "nouveau"));
+    }
+    if (isNouveau) {
+        caps.canImport = false;
+        caps.hasModifiers = false;
+        return caps;
     }
     caps.isSoftwareGl = envSoft || glSoft;
     if (!caps.isSoftwareGl && p.eglQueryDisplayAttribEXT && p.eglQueryDeviceStringEXT) {

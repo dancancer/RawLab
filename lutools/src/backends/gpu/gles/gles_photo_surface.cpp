@@ -740,7 +740,7 @@ bool probeGlesPlatformSurfaceSupport() noexcept {
             if (prevApi != EGL_NONE) eglBindAPI(prevApi);
             if (surfOk && ctx != EGL_NO_CONTEXT) {
                 EglContextBinding binding(dpy, surf, ctx);
-                if (binding.bound) {
+                if (binding.bound && !glesCurrentContextUsesUnsupportedDriver()) {
                     GLint major = 0, minor = 0;
                     glGetIntegerv(GL_MAJOR_VERSION, &major);
                     glGetIntegerv(GL_MINOR_VERSION, &minor);

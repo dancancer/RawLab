@@ -317,6 +317,9 @@ GlesPhotoContext::~GlesPhotoContext() {
 }
 
 void GlesPhotoContext::initialize() {
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+    if (glesLinuxOffscreenBlockedByNouveau()) throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
+#endif
     display = sharedDisplay();
     if (display == EGL_NO_DISPLAY) throw GpuUnavailableError("EGL display unavailable");
     EGLConfig config{};
@@ -343,6 +346,7 @@ void GlesPhotoContext::initialize() {
     if (!surfaceOk || context == EGL_NO_CONTEXT) throw std::runtime_error("EGL context creation failed");
     Binding binding(display, surface, context);
     if (!binding.bound) throw std::runtime_error("EGL binding failed");
+    if (glesCurrentContextUsesUnsupportedDriver()) throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
     GLint major = 0, minor = 0, invocations = 0, groupSize = 0, groups = 0;
     GLint64 block = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major); glGetIntegerv(GL_MINOR_VERSION, &minor);
