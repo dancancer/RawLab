@@ -514,7 +514,7 @@ public sealed class EditWorkflowTests
                 Check(roundtrip.Identity == resetIdentity && roundtrip.Look == null && roundtrip.Settings.SameAs(detached.Candidate.Settings),
                     "candidate JSON retains SavedEdit identity and existing schema");
             }
-            var unsafeRecipe = new Adjustments(); unsafeRecipe.ApplyMasterRecipe(MasterRecipe.All[0]); unsafeRecipe.Set(Parameter.Tint, 10);
+            var unsafeRecipe = NewPhoto.Raw(); unsafeRecipe.ApplyMasterRecipe(MasterRecipe.All[0]); unsafeRecipe.Set(Parameter.Tint, 10);
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(unsafeRecipe)).Status == EditorResetStatus.Blocked,
                 "RAW relative tint cannot invent as-shot calibration");
             Check(EditorAdjustmentRules.PrepareReset(Tool(EditorAdjustmentTool.MasterRecipe), Edit(unsafeRecipe)).Status == EditorResetStatus.Blocked,
