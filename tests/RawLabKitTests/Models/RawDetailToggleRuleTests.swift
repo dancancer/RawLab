@@ -17,8 +17,8 @@ final class RawDetailToggleRuleTests: XCTestCase {
     }
 
     func testShownOnlyForV4RawOutsideHDREditing() {
-        let v4 = Adjustments()
-        XCTAssertEqual(v4.processing, .v4)
+        var v4 = Adjustments()
+        v4.processing = .v4
         XCTAssertTrue(shows(v4))
         XCTAssertFalse(shows(supported: false, v4), "ProRAW / LinearRaw / unsupported CFA")
         XCTAssertFalse(canToggle(supported: false, v4), "unsupported CFA disables toggle")

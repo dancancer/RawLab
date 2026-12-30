@@ -72,7 +72,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     }
 
     func testAtmosphereControls() throws {
-        var source = Adjustments()
+        var source = Adjustments.newRaw
         source.clarity = -37.251234; source.dehaze = 42.5
         let restored = try JSONDecoder().decode(Adjustments.self, from: JSONEncoder().encode(source))
         XCTAssertEqual(restored, source, "Atmosphere precision survives persistence")
@@ -127,7 +127,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     }
 
     func testToneControls() throws {
-        var source = Adjustments()
+        var source = Adjustments.newRaw
         source.blackPoint = -37.25; source.whitePoint = 42.5; source.vibrance = 18.125
         let restored = try JSONDecoder().decode(Adjustments.self, from: JSONEncoder().encode(source))
         XCTAssertEqual(restored, source, "Tone controls persist as one optional object")
@@ -197,7 +197,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     }
 
     func testColorGrading() throws {
-        var source = Adjustments()
+        var source = Adjustments.newRaw
         source.gradingSettings[.shadows] = ColorGradingWheel(hue: 231.25, saturation: 0)
         source.gradingSettings[.midtones] = ColorGradingWheel(hue: 110.125, saturation: 32.375)
         source.gradingSettings[.highlights] = ColorGradingWheel(hue: 359.999999, saturation: 99.5)
@@ -428,6 +428,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
 
     func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
         var source = Adjustments()
+        source.processing = .v4
         source.rawDetail = false
         source.exposure = 0.4
         let payload = try MacAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
@@ -441,6 +442,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         XCTAssertEqual(pasted.settings.exposure, 0.4)
 
         var v4OffTarget = Adjustments()
+        v4OffTarget.processing = .v4
         v4OffTarget.rawDetail = false
         let fromV3 = try MacAdjustmentTransfer.capture(scope: .all, snapshot: state(v3Target), context: raw)
         let kept = try MacAdjustmentTransfer.prepare(payload: fromV3, target: state(v4OffTarget), context: raw)
@@ -478,7 +480,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     }
 
     func testScopesAndFreeze() throws {
-        var source = Adjustments()
+        var source = Adjustments.newRaw
         source.exposure = 1.25
         source.contrast = 1.2
         source.geometry = GeometrySettings()
@@ -511,7 +513,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         XCTAssertEqual(result, expected, "Custom paste freezes source and preserves all unselected fields and target metadata")
         XCTAssertEqual(try MacAdjustmentTransfer.prepare(payload: payload, target: result, context: raw), result, "Repeated paste is idempotent")
         assertRejects("Empty modified source is not a usable clipboard") {
-            _ = try MacAdjustmentTransfer.capture(scope: .modified, snapshot: state(), context: raw)
+            _ = try MacAdjustmentTransfer.capture(scope: .modified, snapshot: state(.newRaw), context: raw)
         }
         var draft = raw; draft.hasUncommittedDraft = true
         assertRejects("Source draft requires preflight") {
@@ -1458,7 +1460,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         XCTAssertNil(modifiedPreview[.exposureMode])
         XCTAssertEqual(modifiedPreview[.exposure], .number(0.5))
 
-        var legacyUntouched = Adjustments()
+        var legacyUntouched = Adjustments.newRaw
         legacyUntouched.exposureMode = .preview
         XCTAssertThrowsError(
             try MacAdjustmentTransfer.previewCapture(

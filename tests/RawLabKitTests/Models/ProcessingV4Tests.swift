@@ -226,7 +226,7 @@ final class ProcessingV4Tests: XCTestCase {
             return XCTFail("reset all must produce a candidate")
         }
         XCTAssertEqual(reset.settings.exposure, 0)
-        XCTAssertEqual(reset.settings.processing, .v4)
+        XCTAssertEqual(reset.settings.processing, .v5)
         XCTAssertEqual(reset.settings.captureSharpening, context.defaultCaptureSharpening)
         XCTAssertEqual(EditorAdjustmentRules.prepareReset(scope: .all, snapshot: reset, context: context), .unchanged)
     }

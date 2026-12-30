@@ -415,7 +415,7 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
             acutance: .init(enabled: true, amount: 0.4, radius: 1.5, ringing: 0.2)
         )
         let ctx = AdjustmentTransferContext(identifier: "analog-src.ARW", isRaw: true).withMacCapabilities()
-        let srcState = PhotoEditState(settings: sourceSettings, filmID: "")
+        let srcState = PhotoEditState(settings: sourceSettings.asNewRaw, filmID: "")
 
         let payload = try AdjustmentTransfer.capture(scope: .modified, snapshot: srcState, context: ctx)
         XCTAssertEqual(payload.fields, [.opticalDiffusion, .filmEmulsion])

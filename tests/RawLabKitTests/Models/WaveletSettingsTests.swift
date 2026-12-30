@@ -79,15 +79,18 @@ final class WaveletSettingsTests: XCTestCase {
         XCTAssertEqual(legacyOff.preset, .detail)
         let expectedV5Raw = WaveletDenoiseSettings(enabled: true, luma: 0, chroma: 10, coarse: 0)
 
-        // Version 1..4 photos (including new v4 RAW) NEVER get default wavelet denoise.
+        // Version 1..4 photos NEVER get default wavelet denoise.
         for v in [1, 2, 3, 4] {
             XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: v, isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: true), legacyOff)
         }
-        let v4RawDefaults = try Adjustments.sourceDefaults(
+        let v5RawDefaults = try Adjustments.sourceDefaults(
             for: URL(fileURLWithPath: "/tmp/sample.arw"), isRaw: true, sourceIsHDR: false, x3fDefaultMode: { _ in .normal }
         )
-        XCTAssertEqual(v4RawDefaults.processing.version, 4)
-        XCTAssertEqual(v4RawDefaults.waveletNoiseReduction, legacyOff)
+        XCTAssertEqual(v5RawDefaults.processing.version, 5)
+        XCTAssertEqual(v5RawDefaults.waveletNoiseReduction, expectedV5Raw)
+        var v4RawDefaults = v5RawDefaults
+        v4RawDefaults.processing = .v4
+        v4RawDefaults.waveletNoiseReduction = legacyOff
 
         // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); JPG/TIFF/X3F/HDR/unavailable get legacyOff.
         XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: true), expectedV5Raw)
@@ -95,11 +98,6 @@ final class WaveletSettingsTests: XCTestCase {
         XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: true, isHDREditing: false, waveletAvailable: true), legacyOff)
         XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: true, waveletAvailable: true), legacyOff)
         XCTAssertEqual(WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: false, waveletAvailable: false), legacyOff)
-
-        var v5RawDefaults = v4RawDefaults
-        v5RawDefaults.processing = .v5
-        v5RawDefaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(forProcessingVersion: 5, isRaw: true, isX3f: false, isHDREditing: false)
-        XCTAssertEqual(v5RawDefaults.waveletNoiseReduction, expectedV5Raw)
 
         // Untouched v5 RAW is NOT modified (does not write record).
         let rawCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: v5RawDefaults.exposureMode, neutralFilmID: "", analogAvailable: true)

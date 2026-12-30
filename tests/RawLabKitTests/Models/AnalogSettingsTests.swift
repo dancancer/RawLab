@@ -150,7 +150,7 @@ final class AnalogSettingsTests: XCTestCase {
             ])
         ])
         let ctx = AdjustmentTransferContext(identifier: "target.ARW", isRaw: true)
-        let applied = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: Adjustments()), context: ctx)
+        let applied = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: .newRaw), context: ctx)
         XCTAssertEqual(applied.settings.filmEmulsion?.stock, "Portra 400")
         XCTAssertEqual(applied.settings.filmEmulsion?.grain.enabled, false)
 

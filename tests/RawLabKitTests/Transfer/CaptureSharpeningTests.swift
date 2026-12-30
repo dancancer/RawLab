@@ -421,7 +421,7 @@ final class CaptureSharpeningTests: XCTestCase {
             analogAvailable: true,
             defaultCaptureSharpening: autoDefault
         )
-        var initial = Adjustments()
+        var initial = Adjustments.newRaw
         initial.captureSharpening = autoDefault
         let initialSnap = PhotoEditState(settings: initial, filmID: "")
         XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.captureSharpening), snapshot: initialSnap, context: ctx))
@@ -604,13 +604,13 @@ final class CaptureSharpeningTests: XCTestCase {
         let rasterSourceJSON = jsonText.replacingOccurrences(of: #""is_raw":true"#, with: #""is_raw":false"#)
         XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(rasterSourceJSON.utf8)))
 
-        let v3SourceJSON = jsonText.replacingOccurrences(of: #""processing_version":4"#, with: #""processing_version":3"#)
+        let v3SourceJSON = jsonText.replacingOccurrences(of: #""processing_version":\#(ProcessingIdentity.current.version)"#, with: #""processing_version":3"#)
         XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(v3SourceJSON.utf8)))
     }
 
     func testPreviewCaptureDefaultCaptureSharpeningAndHDRPasteAndResetGating() throws {
         let autoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
-        var untouchedRaw = Adjustments()
+        var untouchedRaw = Adjustments.newRaw
         untouchedRaw.captureSharpening = autoDefault
         let rawCtx = AdjustmentTransferContext(
             identifier: "untouched.ARW",
@@ -646,9 +646,11 @@ final class CaptureSharpeningTests: XCTestCase {
             sourceIsX3f: true,
             defaultCaptureSharpening: autoDefault
         ).withMacCapabilities()
+        var untouchedX3f = Adjustments()
+        untouchedX3f.captureSharpening = autoDefault
         XCTAssertThrowsError(try AdjustmentTransfer.previewCapture(
             scope: .all,
-            snapshot: PhotoEditState(settings: untouchedRaw, filmID: ""),
+            snapshot: PhotoEditState(settings: untouchedX3f, filmID: ""),
             committed: nil,
             context: x3fCtx
         )) { error in
