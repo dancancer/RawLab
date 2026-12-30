@@ -159,11 +159,17 @@ struct Context {
     float dim = 0;        // 0 室外，1 夜晚或舞台
     float ambience = 0;   // 0 中性光，1 亮部带明显暖色或霞光
     float outdoor = 0;    // 0 室内或暗处，1 白天室外
+    float daylight = 0;   // 0 室内或傍晚，1 大晴天；现场越亮，照片也该越亮
     float certainty = 1;  // 场景亮度是否可靠
 };
 
 float relativeEv(float linear) {
     return std::log2(std::max(linear, 1e-6f) / kGray);
+}
+
+// 第 5 版 RAW 用按认可照片校准过的规则；其余版本和栅格图的结果保持不变。
+bool usesV5SceneRules(const AutoAdjustInput& input) {
+    return !input.displayReferred && usesBasicV5Controls(input.processingVersion);
 }
 
 Context makeContext(const Meter& m, const AutoAdjustInput& input) {
@@ -173,7 +179,10 @@ Context makeContext(const Meter& m, const AutoAdjustInput& input) {
     const bool known = input.sceneLuminanceOffsetEv.has_value();
     const float sceneLight = known ? std::log2(std::max(m.median, 1e-6f)) + *input.sceneLuminanceOffsetEv : 6.f;
     c.dim = known ? ramp(sceneLight, 4.5f, -1.f) : 0.f;
-    c.ambience = std::max(ramp(m.brightWarm, .4f, 1.1f), ramp(m.brightTint, .15f, .3f)) * ramp(sceneLight, 11.f, 8.5f);
+    // 亮处只偏洋红、不偏暖，在白天多半是相机的色偏或花，只有天光很弱时才算霞光。
+    const float tintWeight = usesV5SceneRules(input) ? ramp(sceneLight, 7.f, 4.f) : 1.f;
+    c.ambience = std::max(ramp(m.brightWarm, .4f, 1.1f), ramp(m.brightTint, .15f, .3f) * tintWeight) * ramp(sceneLight, 11.f, 8.5f);
+    c.daylight = known ? ramp(sceneLight, 4.f, 11.f) : .5f;
     c.outdoor = ramp(sceneLight, 6.f, 8.f);
     c.certainty = !known ? .7f : input.sceneLuminanceExact ? 1.f : .85f;
     switch (input.scene) {
@@ -194,6 +203,13 @@ struct Exposure {
     const char* reason = "整体亮度合适，保持不变";
 };
 
+// 主体该到的亮度随现场亮度走，亮部余量是上限；夜里相机给出的亮度就是现场的样子，不提。
+float sceneLiftV5(const Context& c) {
+    const float target = -.6f + 1.5f * c.daylight;
+    const float lift = std::min(.6f * std::max(0.f, target - c.key), std::max(0.f, 3.7f - c.top));
+    return std::min(lift, 2.5f) * (1 - c.dim);
+}
+
 // 只处理明显偏暗或偏亮的画面，并且只走一部分：剩下的差距多半是拍摄意图。
 Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     Exposure out;
@@ -205,6 +221,7 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     const float fromTop = .6f * std::max(0.f, topGap) * (1 - .45f * c.dim);
     float up = std::min(std::max(fromKey, fromTop), 1.6f + (.45f - 1.6f) * c.dim);
     up = std::min(up, std::max(.35f, brightLimit - c.top)) * (1 - .5f * c.ambience);
+    if (usesV5SceneRules(input)) up = sceneLiftV5(c) * (1 - .5f * c.ambience);
     if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) up = 0;
     if (scene == AutoAdjustScene::Silhouette) up = std::min(up, .15f);
     if (scene == AutoAdjustScene::LowKey) up = std::min(up, .3f);
@@ -343,11 +360,21 @@ bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput
     }
     mired = std::clamp(mired, -80.f, 80.f) * confidence;
     green = std::clamp(green, -.08f, .08f) * confidence;
+    if (usesV5SceneRules(input) && tint < 0 && !colouredLight) {
+        // 日光下没有大片洋红的东西，灰处偏洋红就是相机色偏；偏绿则常是树和水，不套用这一条。
+        const float trust = ramp(light.grayShare, .04f, .14f) * c.outdoor * ramp(c.ambience, .8f, .3f);
+        const float magenta = -std::min(.13f, .75f * std::max(0.f, -tint - .05f)) * trust;
+        if (magenta < green) {
+            green = magenta;
+            confidence = std::max(confidence, .8f * trust);
+        }
+    }
     if (std::abs(mired) < 6.f && std::abs(green) < .01f) return false;
     const float half = mired / kMiredPerLog2 / 2;
     gain = RGB(std::exp2(green + half), 1.f, std::exp2(green - half));
-    note = {"white_balance", confidence, mired > 0 ? "cool_cast" : mired < 0 ? "warm_cast" : "green_cast",
-        mired > 0 ? "中性区域明显偏冷，部分校正" : mired < 0 ? "中性区域明显偏暖，只校正一小部分" : "中性区域偏绿或偏洋红，部分校正"};
+    const bool magentaCast = green < -.03f && std::abs(mired) < 20.f && usesV5SceneRules(input);
+    note = {"white_balance", confidence, magentaCast ? "magenta_cast" : mired > 0 ? "cool_cast" : mired < 0 ? "warm_cast" : "green_cast",
+        magentaCast ? "日光下的灰色部分偏洋红，校掉大部分" : mired > 0 ? "中性区域明显偏冷，部分校正" : mired < 0 ? "中性区域明显偏暖，只校正一小部分" : "中性区域偏绿或偏洋红，部分校正"};
     return true;
 }
 
@@ -431,7 +458,11 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
         for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= kAutoNearWhiteSrgb;
         return float(double(white) / count) - kAutoNearWhiteMaxFraction;
     }, input.displayReferred ? .25f : .4f);
-    const float highlights = -roundTone(pull, .05f);
+    float highlights = -roundTone(pull, .05f);
+    if (usesV5SceneRules(input)) {
+        // 提亮之后亮部已接近白，先压一点高光，云和雪才有层次。
+        highlights = std::min(highlights, -roundTone(.3f * ramp(c.top + r.exposureEv, 2.3f, 3.5f) * ramp(r.exposureEv, .1f, .6f), .05f));
+    }
     render(highlights, shadows);
     std::vector<float> tones(count);
     for (size_t i = 0; i < count; ++i) tones[i] = luminance(encoded[i]);
@@ -467,6 +498,11 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     const float vibSlope = v5 ? 2.0f : 1.2f;
     const float vibMax = v5 ? .25f : .15f;
     r.vibrance = roundTone(std::clamp(vibSlope * (.16f - mean), 0.f, vibMax) * ramp(mean, .03f, .07f) * mood, .04f);
+    if (usesV5SceneRules(input)) {
+        // 相机起点普遍偏淡，白天补到看着自然为止；已经鲜艳的和几乎无色的不加，暗光只加一点。
+        const float base = .2f * ramp(mean, .03f, .07f) * ramp(mean, .6f, .3f) * (1 - .7f * c.dim) * (1 - .5f * c.ambience);
+        r.vibrance = std::max(r.vibrance, roundTone(base, .04f));
+    }
     if (r.vibrance > 0) r.notes.push_back({"vibrance", .6f, "muted_colour", "整体颜色偏淡，补一点自然饱和度"});
 }
 

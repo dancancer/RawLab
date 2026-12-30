@@ -195,6 +195,47 @@ void resultsRepeatAndStayBounded() {
     }
 }
 
+Scene asV5(Scene scene) {
+    scene.input.processingVersion = ProcessingVersion::BasicV5;
+    scene.input.cameraReferenced = true;
+    return scene;
+}
+
+void version5LiftsByDaylightAndLeavesNightAlone() {
+    // 同样偏暗的画面：现场越亮提得越多，夜里保持相机给的亮度。
+    auto noon = asV5(balanced(-2)), room = asV5(balanced(-2, 6.0f)), night = asV5(balanced(-2, kNight));
+    const auto n = run(noon).report;
+    const float indoor = run(room).report.exposureEv;
+    assert(n.exposureEv > indoor && indoor > 0 && n.exposureEv <= 2.5f);
+    assert(run(night).report.exposureEv == 0);
+    // 亮部已经到顶时不再提。
+    auto bright = asV5(balanced(1));
+    assert(run(bright).report.exposureEv == 0);
+    // 提亮后要压一点高光，白天补一点颜色。
+    auto pale = asV5(makeScene([](float x, float y) {
+        const float colour = .12f * std::sin(40 * y);
+        return gray(balancedEv(x) - 1.2f, 1 + colour, 1, 1 - colour);
+    }));
+    const auto p = run(pale).report;
+    assert(p.exposureEv > .3f && p.highlights < 0 && p.vibrance > 0 && p.vibrance <= .25f);
+    auto old = pale;
+    old.input.processingVersion = ProcessingVersion::FrontEndV4;
+    assert(run(old).report.exposureEv < p.exposureEv);
+}
+
+void version5RemovesMagentaCastsInDaylightOnly() {
+    const auto cast = [](float offset) { return asV5(tinted(1.1f, .95f, 1.1f, offset)); };
+    auto day = cast(kDaylight), dusk = cast(kNight);
+    const auto d = run(day);
+    assert(d.whiteBalanceChanged && !std::strcmp(note(d.report, "white_balance")->reasonCode, "magenta_cast"));
+    assert(d.neutral.r > 1 && d.neutral.b > 1 && d.neutral.r < 1.1f / .95f);  // 只校掉一部分
+    assert(d.report.ambience < .1f);  // 偏洋红的亮部不算晚霞
+    assert(!run(dusk).whiteBalanceChanged);
+    // 树和水的绿不是色偏。
+    auto leaves = asV5(tinted(.94f, 1.0f, .94f, kDaylight));
+    assert(std::strcmp(note(run(leaves).report, "white_balance")->reasonCode, "magenta_cast"));
+}
+
 void displayReferredInputMovesLess() {
     const auto shade = [](float x, float) { return gray(-6.0f + 5.5f * x); };
     auto raw = makeScene(shade);
@@ -224,6 +265,8 @@ int main() {
     whiteBalanceFixesCastsButKeepsMood();
     toneEndpointsFollowTheHistogram();
     resultsRepeatAndStayBounded();
+    version5LiftsByDaylightAndLeavesNightAlone();
+    version5RemovesMagentaCastsInDaylightOnly();
     displayReferredInputMovesLess();
     blackFramesAreRejected();
     std::puts("auto adjust tests passed");

@@ -92,6 +92,7 @@ Many DNG files (drones, phones, compact cameras) carry their lens shading correc
 - Highlights and shadows are evaluated with the rendering operator itself (`BasicToneV3Prepared`), and the white-balance suggestion is converted by the same solver as the picker (`Pipeline::solveRawNeutral`); neither formula is duplicated.
 - The estimator deliberately under-corrects: absolute scene luminance (capture EV100) caps the lift of night and stage scenes, coloured bright areas mark sunset or candlelight and suppress white-balance and shadow changes, and blue daylight scenes are treated as sky rather than as a colour cast.
 - It never lowers exposure when the starting point already is the camera's own brightness (`preview_display` baseline or a raster photo), so the result is not darker than the camera JPEG. Highlights are recovered with the highlights control instead.
+- Processing version 5 RAW files use their own scene rules (`usesV5SceneRules`), calibrated against photos the owner had approved: the brightness target of the subject rises with the absolute scene luminance and is capped by the brightest tones, night scenes keep the camera's brightness, a magenta cast in gray areas is removed in daylight (a green one is not, it is usually foliage or water), and pale colours get more vibrance. A magenta tint alone counts as twilight only in weak light. Versions 1-4 and raster photos keep the earlier rules.
 - It is separate from the editor's `estimateAutoExposure`, whose behavior is unchanged.
 
 ---
