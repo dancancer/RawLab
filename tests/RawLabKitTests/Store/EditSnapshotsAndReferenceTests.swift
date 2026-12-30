@@ -606,7 +606,7 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(neverEdited.processing, .current)
         XCTAssertEqual(neverEdited.waveletNoiseReduction, WaveletDenoiseSettings.newRawDefault())
         var opened = makePhotoState(exposure: 0)
-        opened.settings.captureSharpening = .autoDefault
+        opened.settings.captureSharpening = CaptureSharpeningDefaults.factoryDefault.initialSettings
         opened.settings.hdr = HDRSettings()
         let openedSnapshot = try persistence.ensurePreAgentBaselineSnapshot(
             for: OriginalFileIdentity(neverEditedURL), options: PreAgentAutoSnapshotOptions(), unsavedState: opened)
