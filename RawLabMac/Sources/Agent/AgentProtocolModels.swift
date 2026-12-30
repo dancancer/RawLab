@@ -511,8 +511,9 @@ public enum AgentV25ParameterMapper {
     }
 
     // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、降噪与处理身份。
-    private static func resetForReplaceMode(from settings: Adjustments, asShotWB: WhiteBalance?) -> Adjustments {
+    private static func resetForReplaceMode(from settings: Adjustments, asShotWB: WhiteBalance?, isRaster: Bool) -> Adjustments {
         var reset = Adjustments()
+        if isRaster { reset.exposureMode = settings.exposureMode }
         reset.processing = settings.processing
         reset.captureSharpening = settings.captureSharpening
         reset.inputProfile = settings.inputProfile
@@ -710,7 +711,7 @@ public enum AgentV25ParameterMapper {
         let heldLookUI = snapshotUIState(from: settings, filmID: heldFilmID, activePhotoPath: nil, windowID: "", isRaw: true)["state_ui"]?.objectValue?["looks.reference"]
 
         if mode == "replace" {
-            settings = resetForReplaceMode(from: settings, asShotWB: asShotWB)
+            settings = resetForReplaceMode(from: settings, asShotWB: asShotWB, isRaster: isRaster)
             filmID = ""
         }
 

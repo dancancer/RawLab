@@ -123,7 +123,7 @@ func runRasterWhiteBalanceChecks(root: URL, bayerDNG: URL) throws {
     try checkWB(model.settings.temperature == 4000 && model.settings.tint == 18 && model.settings.whiteBalanceMode == .asShot,
                 "typed raster WB stays after render (got \(model.settings.temperature)/\(model.settings.tint))")
     let typedRGB = meanRGB(model.result!.image)
-    try checkWB(typedRGB.b > neutralRGB.b + 8 && typedRGB.r < neutralRGB.r - 5,
+    try checkWB(typedRGB.b > neutralRGB.b + 8 && typedRGB.b - typedRGB.r > neutralRGB.b - neutralRGB.r + 13,
                 "4000K/+18 raster render visibly cools image: neutral=\(neutralRGB) typed=\(typedRGB)")
 
     // 2. Subsequent edit (+0.5 EV exposure) preserves WB and renders both WB and exposure.

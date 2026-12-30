@@ -548,6 +548,18 @@ extension MacAgentTests {
         check(!model.restoreBeforeAgentEdit() && model.settings == onA, "restore does nothing on the other photo")
         await bench.open(bench.photoB)
         check(model.restoreBeforeAgentEdit() && model.settings.contrast == 1, "and works on its own")
+
+        // 从没改过的 RAW：默认捕获锐化和默认降噪也要原样回来。
+        let raw = bench.root.appendingPathComponent("new.DNG")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "lutools/examples/DJI_20250602164503_0444_D.DNG"), to: raw)
+        await bench.open(raw)
+        let opened = model.settings
+        check(opened.captureSharpening == model.openBaselineCaptureSharpening && opened.captureSharpening != .v4LegacyDefault,
+              "a new RAW opens with automatic capture sharpening")
+        try await bench.getState()
+        _ = try await bench.edit(["light.contrast": 10.0], target: raw.path)
+        try await bench.release()
+        check(model.restoreBeforeAgentEdit() && model.settings == opened, "restore on a new RAW brings back how it opened")
     }
 
     @MainActor

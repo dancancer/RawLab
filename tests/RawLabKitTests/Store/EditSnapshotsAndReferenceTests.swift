@@ -602,9 +602,16 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         let neverEditedURL = photoURL.deletingLastPathComponent().appendingPathComponent("never-edited.ARW")
         try Data([1]).write(to: neverEditedURL)
         let neverEdited = try persistence.ensurePreAgentBaselineSnapshot(
-            for: OriginalFileIdentity.read(neverEditedURL), options: PreAgentAutoSnapshotOptions()).decodeState().settings
+            for: OriginalFileIdentity(neverEditedURL), options: PreAgentAutoSnapshotOptions()).decodeState().settings
         XCTAssertEqual(neverEdited.processing, .current)
         XCTAssertEqual(neverEdited.waveletNoiseReduction, WaveletDenoiseSettings.newRawDefault())
+        var opened = makePhotoState(exposure: 0)
+        opened.settings.captureSharpening = .autoDefault
+        opened.settings.hdr = HDRSettings()
+        let openedSnapshot = try persistence.ensurePreAgentBaselineSnapshot(
+            for: OriginalFileIdentity(neverEditedURL), options: PreAgentAutoSnapshotOptions(), unsavedState: opened)
+        XCTAssertEqual(openedSnapshot.rendition, .hdr)
+        XCTAssertEqual(try openedSnapshot.decodeState().settings, opened.settings)
 
         XCTAssertThrowsError(
             try EditProvenance.validated(

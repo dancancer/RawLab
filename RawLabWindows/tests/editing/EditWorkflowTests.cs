@@ -265,7 +265,7 @@ public sealed class EditWorkflowTests
                 "light tool order follows native ownership");
             foreach (var tool in Enum.GetValues<EditorAdjustmentTool>())
                 Check(EditorAdjustmentRules.Tools(EditorAdjustmentRules.GroupFor(tool)).Contains(tool), "every native tool belongs to one group");
-            var neutral = new Adjustments(); neutral.ResolveWhiteBalance((5200, 8));
+            var neutral = NewPhoto.Raw(); neutral.ResolveWhiteBalance((5200, 8));
             Check(Enum.GetValues<EditorAdjustmentGroup>().Select(EditorAdjustmentRules.Id).SequenceEqual(
                 new[] { "looks", "light", "color", "effects", "detail", "geometry", "hdrRendition" }), "stable group identifiers");
             foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
@@ -1187,8 +1187,8 @@ public sealed class EditWorkflowTests
 
     private static void ProcessingChecks()
     {
-        Check(Processing(new Adjustments())?["version"]?.GetValue<int>() == 4,
-            "New desktop edits explicitly persist processing v4");
+        Check(Processing(new Adjustments())?["version"]?.GetValue<int>() == 5,
+            "New desktop edits explicitly persist processing v5");
         var old = JsonSerializer.SerializeToNode(new Adjustments().Capture())!.AsObject();
         old.Remove("Processing");
         var restored = old.Deserialize<AdjustmentSnapshot>()!.Restore();

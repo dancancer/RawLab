@@ -457,7 +457,8 @@ public static partial class AgentV25ParameterMapper
                 Lens = settings.Lens,
                 Denoise = settings.Denoise
             };
-            if (!isRaster && asShot != null) defaults.ResolveWhiteBalance(asShot);
+            if (isRaster) defaults.ExposureMode = settings.ExposureMode;
+            else if (asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
             if (!preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
             CopyCoreState(defaults, settings);

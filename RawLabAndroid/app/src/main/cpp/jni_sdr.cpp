@@ -481,11 +481,6 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeX3fAvailable(JNIEnv*, jobje
     return sony2fuji_x3f_available() != 0;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_rawlab_android_engine_NativeProcessor_nativeWaveletDenoiseAvailable(JNIEnv*, jclass) {
-    return sony2fuji_wavelet_denoise_available() != 0;
-}
-
 extern "C" JNIEXPORT jint JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeX3fDefaultMode(JNIEnv* env, jclass, jstring input) {
     try {

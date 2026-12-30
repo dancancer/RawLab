@@ -1,3 +1,4 @@
+using RawLab.Windows.Tests;
 using RawLab.Windows;
 using System.Text.Json;
 using F = RawLab.Windows.AdjustmentField;
@@ -25,11 +26,11 @@ internal static class AdjustmentTransferChecks
         if (candidate.Settings.Restore()[Parameter.Exposure] != 1.25 || candidate.Settings.Processing != ProcessingIdentity.Legacy)
             throw new Exception("Frozen logical values preserve target processing");
         Console.WriteLine("PASS: Windows selective payload capture, frozen JSON and processing provenance");
-        var legacyEdited = new Adjustments { ExposureMode = 1 }; legacyEdited.Set(Parameter.Exposure, 0.5);
+        var legacyEdited = NewPhoto.Raw(); legacyEdited.ExposureMode = 1; legacyEdited.Set(Parameter.Exposure, 0.5);
         var legacyModified = AdjustmentTransfer.PreviewCapture(AdjustmentScope.Modified, Edit(legacyEdited), Edit(legacyEdited), context);
         Check(legacyModified[F.ExposureMode] == null && Number(legacyModified[F.Exposure]) == 0.5,
             "Modified-scope copy preview omits legacy preview exposure_mode");
-        var legacyUntouched = new Adjustments { ExposureMode = 1 };
+        var legacyUntouched = NewPhoto.Raw(); legacyUntouched.ExposureMode = 1;
         Reject(() => AdjustmentTransfer.PreviewCapture(AdjustmentScope.Modified, Edit(legacyUntouched), Edit(legacyUntouched), context),
             "Untouched legacy preview edit has empty modified copy scope");
         Vectors(); Scenarios(); DecimalVectors(); AdapterChecks(); GlobalGradingStrengthConversionChecks(); TransferNoticeLifecycleChecks();

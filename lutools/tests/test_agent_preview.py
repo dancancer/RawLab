@@ -449,6 +449,9 @@ class AutoAdjust(unittest.TestCase):
                 else:
                     write_png(photo, 96, 64, lambda x, y: [int(v * (20 + 190 * x)) for v in colour])
                 result = self.result(photo)
+                # RAW 起点带编辑器给新照片的轻微彩色降噪，普通图没有。
+                self.assertEqual(result["edits"].get("denoise"), {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}}
+                                 if name.endswith(".dng") else None)
                 balance = result["edits"]["white_balance"]
                 self.assertEqual(balance["mode"], mode)
                 exposure = {"exposure": {"mode": result["edits"]["exposure"]["mode"]}}

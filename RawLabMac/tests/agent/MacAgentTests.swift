@@ -1775,6 +1775,10 @@ struct MacAgentTests {
         _ = try AgentV25ParameterMapper.applyChanges(["light.exposure": 0.4], to: &newRaw, filmID: &filmID, films: [], mode: "replace", units: "ui")
         check(newRaw.contrast == 1 && newRaw.waveletNoiseReduction == .newRawDefault(waveletAvailable: true),
               "replace keeps the default colour noise reduction of a new RAW")
+        var raster = Adjustments()
+        raster.exposureMode = .sensor
+        _ = try AgentV25ParameterMapper.applyChanges(["light.exposure": 0.4], to: &raster, filmID: &filmID, films: [], mode: "replace", units: "ui", isRaster: true)
+        check(raster.exposureMode == .sensor, "replace keeps the exposure basis of an ordinary picture")
 
         // Named geometry field updates only that field while preserving remaining geometry, masks, and heal spots.
         _ = try AgentV25ParameterMapper.applyChanges(

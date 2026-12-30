@@ -426,6 +426,7 @@ void GeometryOpticsTests::testCanonicalRecipeValidationAndStoreInterop() {
 
     // Pure photo with no orthogonal keys deletes record when neutral
     rawlab::DarkroomState neutralState{};
+    neutralState.params.waveletDenoise = rawlab::WaveletDenoiseState::baseline(neutralState.params.processingVersion, false, false, false);
     const QString photo2 = tempDir.filePath(QStringLiteral("sample2.dng"));
     QVERIFY(QFile::copy(fixturePath(QStringLiteral("linear-lens.dng")), photo2));
     QVERIFY2(store.savePhotoEdit(photo2, rawState, false, &err), qPrintable(err));
