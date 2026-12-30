@@ -343,6 +343,66 @@ class LocalizationTests(unittest.TestCase):
                 if raw.search(line) or mapped.search(line)]
         self.assertEqual(hits, [])
 
+    def test_linux_master_recipe_localization(self):
+        recipes = json.loads((ROOT / "Shared/master-recipes.json").read_text(encoding="utf-8"))
+        strings_header = (ROOT / "RawLabLinux/Generated/Strings.g.h").read_text(encoding="utf-8")
+        entries = {}
+        for match in re.finditer(
+            r'\{\s*"((?:[^"\\]|\\.)*)"\s*,\s*\{\s*'
+            r'"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*'
+            r'"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\}\s*\}',
+            strings_header,
+        ):
+            key = json.loads('"' + match.group(1) + '"')
+            entries[key] = {
+                lang: json.loads('"' + match.group(idx) + '"')
+                for idx, lang in enumerate(("zh-Hans", "en", "de", "fr", "ja", "es"), start=2)
+            }
+
+        expected_keys = {recipe[field] for recipe in recipes for field in ("subtitle", "summary")}
+        expected_keys.update(recipe["name"] for recipe in recipes if CJK.search(recipe["name"]))
+        self.assertTrue(expected_keys)
+        self.assertEqual(sorted(expected_keys - entries.keys()), [])
+        for lang in ("en", "de", "fr", "es"):
+            leaked = [key for key in sorted(expected_keys) if CJK.search(entries[key][lang])]
+            self.assertEqual(leaked, [], (lang, leaked))
+
+        catalog_cpp = (ROOT / "RawLabLinux/Bridge/CatalogModels.cpp").read_text(encoding="utf-8")
+        variant_match = re.search(
+            r"QVariantList\s+CatalogRepository::masterRecipesVariant\s*\(\s*\)\s*const\s*\{([\s\S]*?)\n\}",
+            catalog_cpp,
+        )
+        self.assertIsNotNone(variant_match)
+        variant_body = variant_match.group(1)
+        for field in ("name", "subtitle", "summary"):
+            self.assertRegex(
+                variant_body,
+                rf'm\.insert\(QStringLiteral\("{field}"\),\s*localizedText\(r\.{field}\)\);',
+            )
+
+        dev_cpp = (ROOT / "RawLabLinux/Bridge/DevelopController.cpp").read_text(encoding="utf-8")
+        title_match = re.search(
+            r"QString\s+DevelopController::activeLookTitle\s*\(\s*\)\s*const\s*\{([\s\S]*?)\n\}",
+            dev_cpp,
+        )
+        self.assertIsNotNone(title_match)
+        self.assertRegex(title_match.group(1), r"return\s+(?:trKey|localizedText)\(r->name\);")
+
+        raw_linux_recipe = re.compile(
+            r"(?<!localizedText\()(?<!trKey\()\b(?:recipe|mr|r)(?:->|\.)(?:name|subtitle|summary)\b"
+        )
+        linux_root = ROOT / "RawLabLinux"
+        linux_hits = []
+        for path in sorted(p for p in linux_root.rglob("*") if p.suffix in (".cpp", ".h")):
+            rel = path.relative_to(linux_root)
+            if set(rel.parts) & {"Generated", "tests", "build"}:
+                continue
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.split("//", 1)[0]
+                if raw_linux_recipe.search(code):
+                    linux_hits.append(f"{path.relative_to(ROOT)}:{lineno}: {code.strip()}")
+        self.assertEqual(linux_hits, [])
+
     def assert_parity(self, catalogs, signature):
         english = catalogs["en"]
         self.assertGreater(len(english), 100)

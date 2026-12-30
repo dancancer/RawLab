@@ -485,7 +485,7 @@ QString DevelopController::appVersion() const {
 QString DevelopController::activeLookTitle() const {
     if (state_.lookKind == QStringLiteral("recipe")) {
         if (const MasterRecipeInfo* r = catalog_.findMasterRecipe(state_.lookId)) {
-            return r->name;
+            return trKey(r->name);
         }
         return state_.lookId;
     }
