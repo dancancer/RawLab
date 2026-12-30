@@ -47,6 +47,16 @@ struct GlesVmConfig {
     GLenum failNextMapBufferError = GL_NO_ERROR;
     GLenum failNextUnmapBufferError = GL_NO_ERROR;
     bool failNextProgramBinary = false;
+    std::string glVendor = "RawLabTestVendor";
+    std::string glRenderer = "RawLab-SPIRV-VM";
+    std::string eglClientExtensions;
+    std::string eglDisplayExtensions = "EGL_MESA_query_driver";
+    std::string eglDriverName = "rawlab_vm";
+    bool failDefaultDisplayInit = false;
+    bool exposeGetPlatformDisplayExt = false;
+    bool exposeGetPlatformDisplay15 = false;
+    std::string surfacelessDisplayExtensions = "EGL_MESA_query_driver";
+    std::string surfacelessDriverName = "rawlab_vm";
 };
 
 struct GlesVmStats {
@@ -1703,13 +1713,56 @@ extern "C" {
 static EGLDisplay const kDisplay = reinterpret_cast<EGLDisplay>(0x1);
 static EGLConfig const kConfig = reinterpret_cast<EGLConfig>(0x2);
 static EGLSurface const kSurface = reinterpret_cast<EGLSurface>(0x3);
+static EGLDisplay const kSurfacelessDisplay = reinterpret_cast<EGLDisplay>(0x4);
+
+static const char* vmEglGetDisplayDriverName(EGLDisplay dpy) {
+    const auto& cfg = detail::state().config;
+    if (dpy == kSurfacelessDisplay) {
+        return cfg.surfacelessDriverName.empty() ? nullptr : cfg.surfacelessDriverName.c_str();
+    }
+    if (dpy == kDisplay) {
+        return cfg.eglDriverName.empty() ? nullptr : cfg.eglDriverName.c_str();
+    }
+    return nullptr;
+}
+
+static EGLDisplay vmEglGetPlatformDisplayExt(EGLenum platform, void*, const EGLint*) {
+    return platform == 0x31DDu ? kSurfacelessDisplay : EGL_NO_DISPLAY;
+}
+
+static EGLDisplay vmEglGetPlatformDisplay15(EGLenum platform, void*, const EGLAttrib*) {
+    return platform == 0x31DDu ? kSurfacelessDisplay : EGL_NO_DISPLAY;
+}
 
 EGLDisplay eglGetDisplay(EGLNativeDisplayType) { return kDisplay; }
 EGLBoolean eglInitialize(EGLDisplay dpy, EGLint* maj, EGLint* min) {
-    if (dpy != kDisplay) return EGL_FALSE;
+    if (dpy == kDisplay && detail::state().config.failDefaultDisplayInit) return EGL_FALSE;
+    if (dpy != kDisplay && dpy != kSurfacelessDisplay) return EGL_FALSE;
     if (maj) *maj = 1;
     if (min) *min = 5;
     return EGL_TRUE;
+}
+const char* eglQueryString(EGLDisplay dpy, EGLint name) {
+    if (name != EGL_EXTENSIONS) return "";
+    const auto& cfg = detail::state().config;
+    if (dpy == EGL_NO_DISPLAY) return cfg.eglClientExtensions.c_str();
+    if (dpy == kSurfacelessDisplay) return cfg.surfacelessDisplayExtensions.c_str();
+    if (dpy == kDisplay) return cfg.eglDisplayExtensions.c_str();
+    return "";
+}
+__eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* procname) {
+    if (!procname) return nullptr;
+    const auto& cfg = detail::state().config;
+    if (std::strcmp(procname, "eglGetDisplayDriverName") == 0) {
+        return reinterpret_cast<__eglMustCastToProperFunctionPointerType>(&vmEglGetDisplayDriverName);
+    }
+    if (cfg.exposeGetPlatformDisplayExt && std::strcmp(procname, "eglGetPlatformDisplayEXT") == 0) {
+        return reinterpret_cast<__eglMustCastToProperFunctionPointerType>(&vmEglGetPlatformDisplayExt);
+    }
+    if (cfg.exposeGetPlatformDisplay15 && std::strcmp(procname, "eglGetPlatformDisplay") == 0) {
+        return reinterpret_cast<__eglMustCastToProperFunctionPointerType>(&vmEglGetPlatformDisplay15);
+    }
+    return nullptr;
 }
 EGLBoolean eglChooseConfig(EGLDisplay, const EGLint*, EGLConfig* cfgs, EGLint sz, EGLint* num) {
     if (!cfgs || sz < 1 || !num) return EGL_FALSE;
@@ -1978,8 +2031,9 @@ void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean, const GLfloat* val)
 }
 
 const GLubyte* glGetString(GLenum name) {
-    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>("RawLabTestVendor");
-    if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>("RawLab-SPIRV-VM");
+    const auto& cfg = detail::state().config;
+    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>(cfg.glVendor.c_str());
+    if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>(cfg.glRenderer.c_str());
     if (name == GL_VERSION) return reinterpret_cast<const GLubyte*>("OpenGL ES 3.1 RawLabTest");
     return reinterpret_cast<const GLubyte*>("");
 }

@@ -146,9 +146,14 @@ public:
             ownsSurface = false;
         } else {
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
-            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay();
+            bool rejectedUnsupported = false;
+            display = nativeDisplay != EGL_NO_DISPLAY
+                ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay(&rejectedUnsupported);
             if (display == EGL_NO_DISPLAY) {
-                throw GpuUnavailableError("EGL filter display unavailable");
+                throw GpuUnavailableError(rejectedUnsupported ? kNouveauGlesUnsupportedMessage : "EGL filter display unavailable");
+            }
+            if (glesDisplayUsesUnsupportedDriver(display)) {
+                throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
             }
             EGLConfig config{};
             if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface)) {
@@ -159,6 +164,9 @@ public:
             display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
             if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
                 throw GpuUnavailableError("EGL filter display unavailable");
+            }
+            if (glesDisplayUsesUnsupportedDriver(display)) {
+                throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
             }
             const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
             EGLConfig config{}; EGLint count = 0;
@@ -178,6 +186,9 @@ public:
             ownsContext = true;
         }
         auto scope = activate();
+        if (glesCurrentContextUsesUnsupportedDriver(display)) {
+            throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
+        }
         GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0;
         GLint64 bytes = 0;
         glGetIntegerv(GL_MAJOR_VERSION, &major); glGetIntegerv(GL_MINOR_VERSION, &minor);
@@ -419,9 +430,14 @@ public:
             ownsSurface = false;
         } else {
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
-            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay();
+            bool rejectedUnsupported = false;
+            display = nativeDisplay != EGL_NO_DISPLAY
+                ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay(&rejectedUnsupported);
             if (display == EGL_NO_DISPLAY) {
-                throw GpuUnavailableError("EGL C5 EAW display unavailable");
+                throw GpuUnavailableError(rejectedUnsupported ? kNouveauGlesUnsupportedMessage : "EGL C5 EAW display unavailable");
+            }
+            if (glesDisplayUsesUnsupportedDriver(display)) {
+                throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
             }
             EGLConfig config{};
             if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface)) {
@@ -432,6 +448,9 @@ public:
             display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
             if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
                 throw GpuUnavailableError("EGL C5 EAW display unavailable");
+            }
+            if (glesDisplayUsesUnsupportedDriver(display)) {
+                throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
             }
             const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
             EGLConfig config{};
@@ -452,6 +471,9 @@ public:
             ownsContext = true;
         }
         auto scope = activate();
+        if (glesCurrentContextUsesUnsupportedDriver(display)) {
+            throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
+        }
         GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0, shmem = 0;
         GLint64 bytes = 0;
         glGetIntegerv(GL_MAJOR_VERSION, &major);

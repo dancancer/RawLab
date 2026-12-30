@@ -129,15 +129,16 @@ void deleteBufferIfSet(GLuint& buf) noexcept {
 
 namespace gles_photo_detail {
 
-EGLDisplay sharedDisplay() {
+EGLDisplay sharedDisplay(bool* outRejectedUnsupported) {
     // Android's display is shared with HWUI. Keep one process-level initialization;
     // session teardown must not terminate other clients' contexts on that display.
     static EGLDisplay display = EGL_NO_DISPLAY;
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
+    if (outRejectedUnsupported) *outRejectedUnsupported = false;
     if (display == EGL_NO_DISPLAY) {
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
-        display = sony2fuji::openGlesOffscreenDisplay();
+        display = sony2fuji::openGlesOffscreenDisplay(outRejectedUnsupported);
 #else
         auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if (candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr)) display = candidate;
@@ -317,8 +318,14 @@ GlesPhotoContext::~GlesPhotoContext() {
 }
 
 void GlesPhotoContext::initialize() {
-    display = sharedDisplay();
-    if (display == EGL_NO_DISPLAY) throw GpuUnavailableError("EGL display unavailable");
+    bool rejectedUnsupported = false;
+    display = sharedDisplay(&rejectedUnsupported);
+    if (display == EGL_NO_DISPLAY) {
+        throw GpuUnavailableError(rejectedUnsupported ? kNouveauGlesUnsupportedMessage : "EGL display unavailable");
+    }
+    if (glesDisplayUsesUnsupportedDriver(display)) {
+        throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
+    }
     EGLConfig config{};
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
     if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface))
@@ -343,6 +350,7 @@ void GlesPhotoContext::initialize() {
     if (!surfaceOk || context == EGL_NO_CONTEXT) throw std::runtime_error("EGL context creation failed");
     Binding binding(display, surface, context);
     if (!binding.bound) throw std::runtime_error("EGL binding failed");
+    if (glesCurrentContextUsesUnsupportedDriver(display)) throw GpuUnavailableError(kNouveauGlesUnsupportedMessage);
     GLint major = 0, minor = 0, invocations = 0, groupSize = 0, groups = 0;
     GLint64 block = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major); glGetIntegerv(GL_MINOR_VERSION, &minor);
