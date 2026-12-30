@@ -115,42 +115,43 @@ func runRasterWhiteBalanceChecks(root: URL, bayerDNG: URL) throws {
                 "raster opens at 6500/0/.asShot")
     let neutralRGB = meanRGB(model.result!.image)
 
+    // 版本 5 与 Lightroom 一样，把色温拉到接近最左端时灰色会变亮变淡，所以这里只用正常范围内的值。
     // 1. Typing temperature & tint stays after render and actually shifts rendered pixels.
-    model.settings.temperature = 4000
+    model.settings.temperature = 5400
     model.settings.tint = 18
     model.settings.whiteBalanceMode = .asShot
-    try waitForSettle(model, "typed raster WB 4000/+18")
-    try checkWB(model.settings.temperature == 4000 && model.settings.tint == 18 && model.settings.whiteBalanceMode == .asShot,
+    try waitForSettle(model, "typed raster WB 5400/+18")
+    try checkWB(model.settings.temperature == 5400 && model.settings.tint == 18 && model.settings.whiteBalanceMode == .asShot,
                 "typed raster WB stays after render (got \(model.settings.temperature)/\(model.settings.tint))")
     let typedRGB = meanRGB(model.result!.image)
-    try checkWB(typedRGB.b > neutralRGB.b + 8 && typedRGB.b - typedRGB.r > neutralRGB.b - neutralRGB.r + 13,
-                "4000K/+18 raster render visibly cools image: neutral=\(neutralRGB) typed=\(typedRGB)")
+    try checkWB(typedRGB.b > neutralRGB.b + 8 && typedRGB.r < neutralRGB.r - 5,
+                "5400K/+18 raster render visibly cools image: neutral=\(neutralRGB) typed=\(typedRGB)")
 
     // 2. Subsequent edit (+0.5 EV exposure) preserves WB and renders both WB and exposure.
     model.settings.set(.exposure, to: 0.5)
     try waitForSettle(model, "exposure +0.5 after WB")
-    try checkWB(model.settings.temperature == 4000 && model.settings.tint == 18 && model.settings.exposure == 0.5,
+    try checkWB(model.settings.temperature == 5400 && model.settings.tint == 18 && model.settings.exposure == 0.5,
                 "raster WB survives subsequent exposure edit (got \(model.settings.temperature)/\(model.settings.tint))")
     let expWithWBRGB = meanRGB(model.result!.image)
     try checkWB(expWithWBRGB.b - expWithWBRGB.r > (neutralRGB.b - neutralRGB.r) + 12,
-                "picture still has 4000K WB after exposure edit: rgb=\(expWithWBRGB)")
+                "picture still has 5400K WB after exposure edit: rgb=\(expWithWBRGB)")
 
     // 3. Dragging keeps value during interactive renders and after release.
     model.setInteracting(true)
-    for v in stride(from: 6000.0, through: 3600.0, by: -600.0) {
+    for v in stride(from: 6000.0, through: 4800.0, by: -300.0) {
         model.settings.temperature = v
         model.settings.whiteBalanceMode = .asShot
         RunLoop.main.run(until: Date().addingTimeInterval(0.12))
     }
-    try checkWB(model.settings.temperature == 3600,
+    try checkWB(model.settings.temperature == 4800,
                 "dragged raster temperature stays during drag before release (got \(model.settings.temperature))")
     model.setInteracting(false)
-    try waitForSettle(model, "drag release 3600K")
-    try checkWB(model.settings.temperature == 3600 && model.settings.tint == 18,
+    try waitForSettle(model, "drag release 4800K")
+    try checkWB(model.settings.temperature == 4800 && model.settings.tint == 18,
                 "dragged raster WB stays after release render (got \(model.settings.temperature)/\(model.settings.tint))")
     let draggedRGB = meanRGB(model.result!.image)
     try checkWB(draggedRGB.b > expWithWBRGB.b + 1,
-                "3600K render is cooler than 4000K render: 4000K=\(expWithWBRGB) 3600K=\(draggedRGB)")
+                "4800K render is cooler than 5400K render: 5400K=\(expWithWBRGB) 4800K=\(draggedRGB)")
 
     // 4. Stays after switching to another photo and back, and after a fresh EditorModel start.
     try checkWB(model.saveEdits(), "save raster WB edits")
@@ -160,32 +161,32 @@ func runRasterWhiteBalanceChecks(root: URL, bayerDNG: URL) throws {
                 "other neutral png opens at 6500/0")
     model.open(png)
     try waitForSettle(model, "switch back to edited png")
-    try checkWB(model.settings.temperature == 3600 && model.settings.tint == 18,
+    try checkWB(model.settings.temperature == 4800 && model.settings.tint == 18,
                 "raster WB persists after photo switch (got \(model.settings.temperature)/\(model.settings.tint))")
     let reopenedRGB = meanRGB(model.result!.image)
     try checkWB(abs(reopenedRGB.b - draggedRGB.b) < 1.5 && abs(reopenedRGB.r - draggedRGB.r) < 1.5,
-                "reopened raster picture still has 3600K WB: expected=\(draggedRGB) got=\(reopenedRGB)")
+                "reopened raster picture still has 4800K WB: expected=\(draggedRGB) got=\(reopenedRGB)")
 
     let fresh = makeModel()
     fresh.open(png)
     try waitForSettle(fresh, "fresh start open edited png")
-    try checkWB(fresh.settings.temperature == 3600 && fresh.settings.tint == 18,
+    try checkWB(fresh.settings.temperature == 4800 && fresh.settings.tint == 18,
                 "raster WB persists across fresh start (got \(fresh.settings.temperature)/\(fresh.settings.tint))")
     let freshRGB = meanRGB(fresh.result!.image)
     try checkWB(abs(freshRGB.b - draggedRGB.b) < 1.5 && abs(freshRGB.r - draggedRGB.r) < 1.5,
-                "fresh start raster picture still has 3600K WB: expected=\(draggedRGB) got=\(freshRGB)")
+                "fresh start raster picture still has 4800K WB: expected=\(draggedRGB) got=\(freshRGB)")
 
     // 5. Undo and redo preserve raster WB.
     try checkWB(model.canUndoAdjustment, "can undo dragged raster WB")
     model.undoAdjustment()
     try waitForSettle(model, "undo raster WB drag")
-    try checkWB(model.settings.temperature == 4000 && model.settings.tint == 18,
-                "undo restores previous raster WB 4000/+18 (got \(model.settings.temperature)/\(model.settings.tint))")
+    try checkWB(model.settings.temperature == 5400 && model.settings.tint == 18,
+                "undo restores previous raster WB 5400/+18 (got \(model.settings.temperature)/\(model.settings.tint))")
     try checkWB(model.canRedoAdjustment, "can redo dragged raster WB")
     model.redoAdjustment()
     try waitForSettle(model, "redo raster WB drag")
-    try checkWB(model.settings.temperature == 3600 && model.settings.tint == 18,
-                "redo restores raster WB 3600/+18 (got \(model.settings.temperature)/\(model.settings.tint))")
+    try checkWB(model.settings.temperature == 4800 && model.settings.tint == 18,
+                "redo restores raster WB 4800/+18 (got \(model.settings.temperature)/\(model.settings.tint))")
 
     // 6. Copy to another raster photo via AdjustmentTransfer.
     let transferData = try model.exportAdjustmentTransferData(scope: .custom(AdjustmentTransferField.whiteBalanceFields))
@@ -193,7 +194,7 @@ func runRasterWhiteBalanceChecks(root: URL, bayerDNG: URL) throws {
     try waitForSettle(model, "open copy target png")
     try model.importAdjustmentTransfer(data: transferData)
     try waitForSettle(model, "after paste WB to copy target png")
-    try checkWB(model.settings.temperature == 3600 && model.settings.tint == 18 && model.settings.whiteBalanceMode == .asShot,
+    try checkWB(model.settings.temperature == 4800 && model.settings.tint == 18 && model.settings.whiteBalanceMode == .asShot,
                 "copied raster WB stays on target raster photo (got \(model.settings.temperature)/\(model.settings.tint))")
     let pastedRGB = meanRGB(model.result!.image)
     try checkWB(pastedRGB.b > neutralRGB.b + 10 && pastedRGB.r < neutralRGB.r - 8,
