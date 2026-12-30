@@ -89,6 +89,8 @@ struct ResetScenarioTests {
         let availableLooks = Set(targetSpec["available_looks"] as! [String])
 
         var initialSettings = Adjustments()
+        // 共享场景按默认不降噪的版本 4 写成；版本 5 的 RAW 会重置到默认彩色降噪。
+        initialSettings.processing = .v4
         if kind == "hdr" { initialSettings.hdr = HDRSettings() }
         if kind == "sdr_raw" {
             initialSettings.resolveRawNoiseReductionSupport(supportsRawDenoise)

@@ -313,7 +313,7 @@ public sealed class EditWorkflowTests
                     case EditorAdjustmentTool.Grain: expected = expected with { Effects = new(0, 21, 11, 70, 33) }; break;
                     case EditorAdjustmentTool.Halation: expected = expected with { FilmOptics = expected.FilmOptics!.ResetHalation() }; break;
                     case EditorAdjustmentTool.Bloom: expected = expected with { FilmOptics = expected.FilmOptics!.ResetBloom() }; break;
-                    case EditorAdjustmentTool.Denoise: expected = expected with { Denoise = new(), DisplayChromaDenoise = 0 }; break;
+                    case EditorAdjustmentTool.Denoise: expected = expected with { Denoise = neutral.Denoise, DisplayChromaDenoise = 0 }; break;
                     case EditorAdjustmentTool.Geometry: expected = expected with { Geometry = new() }; break;
                     case EditorAdjustmentTool.Lens: expected = expected with { Lens = new() }; break;
                     case EditorAdjustmentTool.Clarity: expected = expected with { Atmosphere = expected.Atmosphere! with { Clarity = 0 } }; break;
@@ -439,7 +439,7 @@ public sealed class EditWorkflowTests
                     expected = expected with { CameraWhiteBalance = true, Hsl = new(), ColorGrading = null };
                 }
                 if (group == EditorAdjustmentGroup.Effects) expected = expected with { Effects = new() };
-                if (group == EditorAdjustmentGroup.Detail) { expected.Values[9] = 0; expected = expected with { Denoise = new(), DisplayChromaDenoise = 0 }; }
+                if (group == EditorAdjustmentGroup.Detail) { expected.Values[9] = 0; expected = expected with { Denoise = neutral.Denoise, DisplayChromaDenoise = 0 }; }
                 if (group == EditorAdjustmentGroup.Geometry) expected = expected with { Geometry = new(), Lens = new() };
                 Check(candidate.Settings.SameAs(expected), "group reset preserves every unowned stored field: " + group);
                 foreach (var other in EditorAdjustmentRules.VisibleGroups(isHDREditing: false).Where(other => other != group))
