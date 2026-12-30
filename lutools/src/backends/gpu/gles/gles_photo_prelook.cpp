@@ -593,6 +593,7 @@ void GlesPhotoContext::buildTextureV5FieldGpu(
     if (fieldBytes > blockLimit || plane > dispatchLimit) {
         throw GpuCapabilityLimitError("GLES BasicV5 texture field exceeds device limit");
     }
+    texV5CacheKey = 0u;
     allocateWork(3, vec4Bytes);
     allocateWork(4, vec4Bytes);
     allocate(5, std::max<size_t>(plane * sizeof(float), 16u));

@@ -599,6 +599,7 @@ void D3D11PhotoRenderer::Impl::buildTextureV5FieldGpu(
     const size_t fieldBytes = fieldFloats * sizeof(float);
     if (allowCache && cacheKey != 0 && texV5GpuKey == cacheKey && texV5Field.bytes >= fieldBytes &&
         texV5GridW == outGw && texV5GridH == outGh && texV5Gx0 == outGx0 && texV5Gy0 == outGy0) return;
+    texV5GpuKey = 0;
     allocateTyped(atmoTmp4A, gridCount, sizeof(float) * 4u, true);
     allocateTyped(atmoTmp4B, gridCount, sizeof(float) * 4u, true);
     allocateTyped(atmoDark, gridCount, sizeof(float), true);

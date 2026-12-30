@@ -15,6 +15,7 @@
 #include "base/processing_cancellation.h"
 #include "base/quantize_dither.h"
 #include "domain/recipe/render_params.h"
+#include "gpu/cancelled_render_cases.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1019,6 +1020,19 @@ void testCancelledPreviewKeepsInFlightData() {
     }
 }
 
+void testCancelledRenderKeepsAnalysis() {
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    ScopedTempDir cacheDir("wave3c_cancel_analysis_cache_tmp");
+    ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
+    std::string failed;
+    rawlabtest::checkCancelledRendersKeepAnalysis<sony2fuji::GlesPhotoRenderer>(3, [&](bool ok, const std::string& name) {
+        std::cout << (ok ? "PASS " : "FAIL ") << name << std::endl;
+        if (!ok) failed += name + "; ";
+    });
+    require(failed.empty(), failed.c_str());
+}
+
 void testFusedChromaCoarseGridFitsBandScratch() {
     rawlabtest::resetGlesVmState();
     ScopedTempDir cacheDir("wave3c_chroma_coarse_cache_tmp");
@@ -1075,5 +1089,6 @@ int main() {
     testEawTiledUploadKeepsInFlightData();
     testBandedPreviewCacheKeepsInFlightData();
     testCancelledPreviewKeepsInFlightData();
+    testCancelledRenderKeepsAnalysis();
     return 0;
 }

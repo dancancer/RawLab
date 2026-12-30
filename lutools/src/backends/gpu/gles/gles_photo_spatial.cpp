@@ -291,6 +291,7 @@ void GlesPhotoContext::runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diag
         return;
     }
 
+    dehazeCacheKey = 0u;  // 重算中途取消后，缓冲里不再是旧键对应的内容。
     const int longEdge = static_cast<int>(std::max(aw, ah));
     const uint32_t radius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.0075))));
     const uint32_t r2 = basicV5 ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.03)))) : radius;
@@ -480,6 +481,7 @@ void GlesPhotoContext::runClarityGpu(int curIdx, uint32_t w, uint32_t h, int dia
         outFieldBuf = workBuffers[6]; return;
     }
 
+    clarityCacheKey = 0u;
     const bool basicV3 = usesBasicV3Controls(version);
     const uint32_t radius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.01))));
     allocateWork(3, plane * 4u * sizeof(float));
