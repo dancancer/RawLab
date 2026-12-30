@@ -29,15 +29,28 @@ final class ProcessingV4Tests: XCTestCase {
         try EditRecordCodec.decoder(flavor: flavor).decode(PhotoEditState.self, from: Data(json.utf8))
     }
 
-    func testNewEditDefaultsToV4WithDetailOn() {
-        XCTAssertEqual(ProcessingIdentity.current, .v4)
+    func testNewEditDefaultsToV5WithDetailOn() {
+        XCTAssertEqual(ProcessingIdentity.current, .v5)
         XCTAssertEqual(ProcessingIdentity.v3.version, 3)
         XCTAssertEqual(ProcessingIdentity.v4.version, 4)
         XCTAssertEqual(ProcessingIdentity.legacy.version, 1)
         XCTAssertEqual(ProcessingIdentity.c5.version, 2)
         let fresh = Adjustments()
-        XCTAssertEqual(fresh.processing, .v4)
+        XCTAssertEqual(fresh.processing, .v5)
         XCTAssertTrue(fresh.rawDetail)
+    }
+
+    /// 新照片默认值改变后，已有记录仍按记录里的版本；没写版本号的旧记录按最早的版本。
+    func testStoredRecordsKeepTheirProcessingWhenTheDefaultChanges() throws {
+        for flavor in [Adjustments.LegacyWireFlavor.mac, .ios] {
+            let unversioned = try decode(#"{"filmID":"","settings":{"exposure":0.5}}"#, flavor: flavor)
+            XCTAssertEqual(unversioned.settings.processing, .legacy)
+            for identity in [ProcessingIdentity.legacy, .c5, .v3, .v4] {
+                let record = try decode(#"{"filmID":"","settings":{"exposure":0.5,"processing":{"family":"rawlab","quality":"standard","version":\#(identity.version)}}}"#, flavor: flavor)
+                XCTAssertEqual(record.settings.processing, identity)
+                XCTAssertEqual(record.settings.waveletNoiseReduction, WaveletDenoiseSettings())
+            }
+        }
     }
 
     func testProcessingIdentityDecodesV5AndRejectsV6() throws {
@@ -52,10 +65,10 @@ final class ProcessingV4Tests: XCTestCase {
     }
 
     func testProcessingV5CoreHeaderConsistencyRoundTripFrontEndAndTransfer() throws {
-        // 1) Core header consistency + default stays v4.
+        // 1) Core header consistency + new edits use v5.
         XCTAssertEqual(ProcessingIdentity.maxSupportedVersion, Int(SONY2FUJI_PROCESSING_BASIC_V5.rawValue))
         XCTAssertEqual(ProcessingIdentity.v5.core, SONY2FUJI_PROCESSING_BASIC_V5)
-        XCTAssertEqual(ProcessingIdentity.current, .v4)
+        XCTAssertEqual(ProcessingIdentity.current, .v5)
         XCTAssertTrue(ProcessingIdentity.v5.supportsRawFrontEndV4)
         XCTAssertTrue(ProcessingIdentity.v4.supportsRawFrontEndV4)
         XCTAssertFalse(ProcessingIdentity.v3.supportsRawFrontEndV4)
@@ -195,7 +208,7 @@ final class ProcessingV4Tests: XCTestCase {
         settings.resetAll()
         XCTAssertTrue(settings.rawDetail)
         XCTAssertEqual(settings.captureSharpening, .v4LegacyDefault)
-        XCTAssertEqual(settings.processing, .v4)
+        XCTAssertEqual(settings.processing, .v5)
         XCTAssertEqual(settings.exposure, 0)
         XCTAssertTrue(settings.isDefault)
     }

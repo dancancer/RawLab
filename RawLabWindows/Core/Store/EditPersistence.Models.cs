@@ -33,7 +33,7 @@ public sealed record ProcessingIdentity(
     public static readonly ProcessingIdentity V3 = new("rawlab", 3, "standard");
     public static readonly ProcessingIdentity V4 = new("rawlab", 4, "standard");
     public static readonly ProcessingIdentity V5 = new("rawlab", 5, "standard");
-    public static readonly ProcessingIdentity Current = V4;
+    public static readonly ProcessingIdentity Current = V5;
 
     public static bool IsSupportedVersion(int version) => version is >= 1 and <= MaxSupportedVersion;
     public static bool HasRawFrontEndV4(int version) => version is >= 4 and <= MaxSupportedVersion;

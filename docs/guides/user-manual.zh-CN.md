@@ -2,7 +2,7 @@
 
 [简体中文](user-manual.zh-CN.md) | [English](user-manual.md) | [在线交互式手册（GitHub Pages）](https://dancancer.github.io/RawLab/zh/) | [官方网站](https://raw-lab.io/zh/)
 
-> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端，以及 Linux 测试版：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
+> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端，以及 Linux 测试版：快速上手、支持格式、处理版本 v5、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
 
 ---
 
@@ -35,7 +35,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 
 ### 五步完成你的第一张成片
 
-1. **打开照片或目录**：按 `Cmd+O`（macOS）/ `Ctrl+O`（Windows）或拖入文件夹。新 RAW 编辑默认启用 **处理版本 v4（`rawlab/4/standard`）**。
+1. **打开照片或目录**：按 `Cmd+O`（macOS）/ `Ctrl+O`（Windows）或拖入文件夹。没有编辑过的照片默认启用 **处理版本 v5（`rawlab/5/standard`）**，基础滑块在相同数值下贴近 Lightroom；编辑过的照片保持原来的版本和效果。
 2. **先定基础风格**：在 **外观 → 胶片** 或 **大师配方** 选择外观，并用 **强度（0–200%）** 滑块微调浓淡。
 3. **平衡明暗与白平衡**：按 `Cmd/Ctrl+U` 自动曝光，在 **光线** 微调高光与阴影；按 `W` 点击中性灰采样白平衡。
 4. **随时对比原片**：长按 `\` 瞬时看原图，或按 `Shift+Y` 拖动实时分割线。
@@ -62,7 +62,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 
 | 核心能力 | macOS（Apple Silicon） | macOS（Intel） | Windows（x64） | Android | iPhone / iPad |
 | --- | --- | --- | --- | --- | --- |
-| 处理版本 v4（`rawlab/4/standard`）、DCP 校准、色彩科学与曲线 | 支持 | 支持 | 支持 | 支持 | 支持 |
+| 处理版本 v5（`rawlab/5/standard`）、DCP 校准、色彩科学与曲线 | 支持 | 支持 | 支持 | 支持 | 支持 |
 | **RawLab Analog** 物理胶片暗房（20 款乳剂、22 档柔光、带 8 套预设的负片直扫） | 支持（Metal） | 支持 | 支持（D3D11） | 支持（GLES 3.1） | 支持（Metal） |
 | 局部蒙版 `Mask Stack v1` 与 `Spot Heal v1`（SDR） | 支持（Metal） | 支持 | 支持（D3D11） | 支持（GLES 3.1） | 支持（Metal） |
 | **选择主体**（自动生成图像蒙版，需要硬件加速） | 支持 | 未实测 | 支持（模型约 82 MB） | 支持（仅 ARM64，模型约 82 MB） | 支持 |
@@ -265,7 +265,7 @@ RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理�
 
 <!-- manual-meta: id="light-color" tag="显影调色" difficulty="intermediate" -->
 
-**处理版本 v4（`rawlab/4/standard`）** 采用并行分条 AAHD+VNG 混合去马赛克、前端捕获锐化（`raw_detail`）与场景端 `OkLCh_LMSReg` 保色相软压缩；**光线** 与 **颜色** 在场景线性光域运算。
+**处理版本 v5（`rawlab/5/standard`）** 沿用 v4 的 RAW 前端：并行分条 AAHD+VNG 混合去马赛克、前端捕获锐化（`raw_detail`）与场景端 `OkLCh_LMSReg` 保色相软压缩；**光线** 与 **颜色** 在场景线性光域运算。
 
 ### 光线控制与色调曲线 v2
 

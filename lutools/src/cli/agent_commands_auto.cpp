@@ -1,5 +1,6 @@
 #include "agent_commands_internal.h"
 #include "sony2fuji/auto_adjust.h"
+#include "sony2fuji/processing_version.h"
 
 #include <chrono>
 #include <cmath>
@@ -23,7 +24,7 @@ Json startingRecipe(const EditRecipe& neutral) {
     const bool normalX3f = neutral.x3fMode == SONY2FUJI_X3F_NORMAL && !neutral.rasterInput;
     Json recipe = {{"schema_version", neutral.rasterInput ? 24 : 29},
         {"processing", {{"family", "rawlab"},
-            {"version", neutral.rasterInput || normalX3f ? 3 : 4}, {"quality", "standard"}}},
+            {"version", static_cast<int>(ProcessingVersion::BasicV5)}, {"quality", "standard"}}},
         {"input", {{"path", neutral.inputPath}, {"type", neutral.rasterInput ? "raster" : "raw"}}},
         {"edits", {{"exposure", {{"mode", neutral.rasterInput ? "sensor" : "preview_display"}}}}}};
     if (normalX3f) recipe["x3f_mode"] = "normal-v1";

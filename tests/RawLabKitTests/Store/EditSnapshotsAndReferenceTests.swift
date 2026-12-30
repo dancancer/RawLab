@@ -599,6 +599,13 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(allSnaps.last?.name, "Before agent edit (2)")
         XCTAssertEqual(try allSnaps.last?.decodeState().settings.exposure ?? -99, 0.95, accuracy: 1e-6)
 
+        let neverEditedURL = photoURL.deletingLastPathComponent().appendingPathComponent("never-edited.ARW")
+        try Data([1]).write(to: neverEditedURL)
+        let neverEdited = try persistence.ensurePreAgentBaselineSnapshot(
+            for: OriginalFileIdentity.read(neverEditedURL), options: PreAgentAutoSnapshotOptions()).decodeState().settings
+        XCTAssertEqual(neverEdited.processing, .current)
+        XCTAssertEqual(neverEdited.waveletNoiseReduction, WaveletDenoiseSettings.newRawDefault())
+
         XCTAssertThrowsError(
             try EditProvenance.validated(
                 sourceKind: .agentCLI,

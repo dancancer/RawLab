@@ -22,11 +22,12 @@ class ProcessingIdentityTest {
     }
 
     @Test fun settingsAndBatchSnapshotsPreserveIdentity() {
-        assertEquals(4, ProcessingIdentity.CURRENT.version)
+        assertEquals(5, ProcessingIdentity.CURRENT.version)
         assertEquals(3, ProcessingIdentity.V3.version)
         assertEquals(4, ProcessingIdentity.V4.version)
-        assertEquals(ProcessingIdentity.V4, ProcessingIdentity.CURRENT)
+        assertEquals(ProcessingIdentity.V5, ProcessingIdentity.CURRENT)
         assertEquals(ProcessingIdentity.CURRENT, EditSettings().processing)
+        assertEquals(ProcessingIdentity.CURRENT, ProcessingIdentity())
         assertTrue(EditSettings().rawDetail)
         for (identity in listOf(ProcessingIdentity.LEGACY, ProcessingIdentity.C5, ProcessingIdentity.V3, ProcessingIdentity.V4, ProcessingIdentity.V5)) {
             val settings = EditSettings(exposure = .5f, processing = identity)
@@ -57,7 +58,7 @@ class ProcessingIdentityTest {
             .toList()
         assertTrue(versions.isNotEmpty())
         assertEquals(versions.max(), ProcessingIdentity.MAX_SUPPORTED_VERSION)
-        assertEquals(ProcessingIdentity.V4, ProcessingIdentity.CURRENT)
+        assertEquals(ProcessingIdentity.V5, ProcessingIdentity.CURRENT)
         assertTrue(ProcessingIdentity.V5.supportsRawFrontEndV4)
         assertTrue(ProcessingIdentity.V4.supportsRawFrontEndV4)
         assertFalse(ProcessingIdentity.V3.supportsRawFrontEndV4)

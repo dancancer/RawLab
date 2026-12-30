@@ -242,7 +242,7 @@ struct EditMemoryTests {
         check(try scopedStore.state(for: resetIdentity)?.settings.processing == .legacy,
               "scoped legacy reset survives save and reopen")
         check(try reopened.state(for: first)?.settings.processing == .current, "processing identity survives restart")
-        check(ProcessingIdentity.current.version == 4, "new edits use processing v4")
+        check(ProcessingIdentity.current.version == 5, "new edits use processing v5")
         for version in [1, 2, 3, 4, 5] {
             var versioned = defaultObject
             versioned["processing"] = ["family": "rawlab", "version": version, "quality": "standard"]

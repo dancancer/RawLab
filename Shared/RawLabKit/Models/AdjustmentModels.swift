@@ -21,7 +21,7 @@ public struct ProcessingIdentity: Equatable, Hashable, Codable, Sendable {
     public static let v5 = ProcessingIdentity(version: 5)
     public static let maxSupportedVersion = 5
     /// 新建编辑的处理版本。自动迁移的目标仍是 `.v3`，不要用它表示迁移目标。
-    public static let current = v4
+    public static let current = v5
 
     public static func isSupportedVersion(_ version: Int) -> Bool {
         (1...maxSupportedVersion).contains(version)

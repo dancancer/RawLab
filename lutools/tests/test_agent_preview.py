@@ -415,6 +415,7 @@ class AutoAdjust(unittest.TestCase):
         self.assertTrue(result["changed"])
         self.assertEqual(result["preview"]["output_path"], str(preview))
         self.assertEqual(result["recipe"]["edits"], result["edits"])
+        self.assertEqual(result["recipe"]["processing"]["version"], 5)
         self.assertEqual(self.render(result["recipe"], "same").read_bytes(), preview.read_bytes())
         untouched = dict(result["recipe"], edits={"exposure": {"mode": result["edits"]["exposure"]["mode"]}})
         self.assertGreater(read_png_mean(preview), read_png_mean(self.render(untouched, "before")))

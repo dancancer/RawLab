@@ -58,6 +58,12 @@ public:
     QString dataDir() const { return dataDir_; }
     void setDataDir(const QString& dirPath);
 
+    static void parseRecordJsonIntoState(
+        const QJsonObject& record,
+        const CatalogRepository& catalog,
+        DarkroomState& outState
+    );
+
     bool loadPhotoEdit(
         const QString& photoPath,
         const CatalogRepository& catalog,
@@ -156,11 +162,6 @@ private:
         bool isRaster,
         QString& outCanonicalPath,
         QJsonObject& outRecord
-    );
-    static void parseRecordJsonIntoState(
-        const QJsonObject& record,
-        const CatalogRepository& catalog,
-        DarkroomState& outState
     );
 
     mutable std::mutex ioMutex_;

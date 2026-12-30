@@ -57,6 +57,13 @@ bool resolveOpenedPhotoState(
         lastCommittedState = state;
         return true;
     }
+    // 没打开照片时的初始状态不带照片类型；先补上类型和对应的默认降噪，再判断打开前是否真的调过。
+    state.params.rasterInput = isRasterPhoto;
+    state.params.x3fInput = isX3fPhoto;
+    if (state.params.waveletDenoise == WaveletDenoiseState{}) {
+        state.params.waveletDenoise = WaveletDenoiseState::baseline(
+            state.params.processingVersion, isRasterPhoto, isX3fPhoto, false);
+    }
     if (hadPhoto || state.isNeutral()) {
         state = DarkroomState{};
         state.params.rasterInput = isRasterPhoto;
@@ -75,12 +82,12 @@ bool resolveOpenedPhotoState(
         lastCommittedState = state;
         return true;
     }
-    state.params.rasterInput = isRasterPhoto;
-    state.params.x3fInput = isX3fPhoto;
     openBaselineCaptureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
     lastCommittedState = DarkroomState{};
     lastCommittedState.params.rasterInput = isRasterPhoto;
     lastCommittedState.params.x3fInput = isX3fPhoto;
+    lastCommittedState.params.waveletDenoise = WaveletDenoiseState::baseline(
+        lastCommittedState.params.processingVersion, isRasterPhoto, isX3fPhoto, false);
     if (!state.isNeutral(openBaselineCaptureSharpening)) {
         dirtySave = true;
     }

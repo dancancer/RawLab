@@ -290,6 +290,8 @@ private slots:
         QCOMPARE(ctrl.captureSharpeningEnabled(), true);
         QCOMPARE(ctrl.captureSharpeningRadiusMode(), QStringLiteral("manual"));
         QVERIFY(std::abs(ctrl.captureSharpeningRadius() - 0.74) < 1e-4);
+        QCOMPARE(ctrl.processingVersion(), 5);
+        QCOMPARE(ctrl.waveletEnabled(), rawlab::WaveletDenoiseState::baseline(5u, false, false, false).enabled);
         QVERIFY(!ctrl.hasModifiedAdjustments());
         QVERIFY(ctrl.flushPendingSave());
         rawlab::EditStoreBridge cleanVerifyStore;
@@ -666,14 +668,32 @@ private slots:
     }
 
     void testProcessingV5WireRecipeAndPersistence() {
-        static_assert(rawlab::kDefaultProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4));
+        static_assert(rawlab::kDefaultProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5));
+        static_assert(rawlab::kUnversionedRecordProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4));
         static_assert(rawlab::kMaxProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5));
         static_assert(rawlab::supportsRawFrontEndV4(4u));
         static_assert(rawlab::supportsRawFrontEndV4(5u));
         static_assert(!rawlab::supportsRawFrontEndV4(3u));
 
         rawlab::SdrDevelopParams defaults{};
-        QCOMPARE(defaults.processingVersion, 4u);
+        QCOMPARE(defaults.processingVersion, 5u);
+
+        // 默认版本变了，已有记录不能跟着变：没写版本号的按 4，写了的按原值。
+        const rawlab::CatalogRepository emptyCatalog;
+        const auto recordVersion = [&](const QByteArray& settingsJson) {
+            const QJsonObject record{{QStringLiteral("state"), QJsonObject{
+                {QStringLiteral("filmID"), QString()},
+                {QStringLiteral("settings"), QJsonDocument::fromJson(settingsJson).object()}}}};
+            rawlab::DarkroomState parsed{};
+            rawlab::EditStoreBridge::parseRecordJsonIntoState(record, emptyCatalog, parsed);
+            return parsed.params.processingVersion;
+        };
+        QCOMPARE(recordVersion(R"({"exposure":0.5})"), 4u);
+        QCOMPARE(recordVersion(R"({"exposure":0.5,"processing":{"family":"rawlab"}})"), 4u);
+        for (uint32_t version = 1u; version <= 5u; ++version) {
+            QCOMPARE(recordVersion(QByteArray(R"({"processing":{"family":"rawlab","version":)") +
+                                   QByteArray::number(version) + "}}"), version);
+        }
 
         QTemporaryDir tempDir;
         QVERIFY(tempDir.isValid());
@@ -727,7 +747,7 @@ private slots:
         QCOMPARE(newRaw.coarse, 0.0f);
         QCOMPARE(rawlab::WaveletDenoiseState::newRawDefault(false), legacy);
 
-        // Version 1..4 (including current default v4) NEVER get default wavelet denoise.
+        // Version 1..4 NEVER get default wavelet denoise.
         for (uint32_t v = 1u; v <= 4u; ++v) {
             QCOMPARE(rawlab::WaveletDenoiseState::baseline(v, false, false, false, true), legacy);
         }

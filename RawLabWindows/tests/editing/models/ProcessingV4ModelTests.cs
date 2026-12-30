@@ -14,7 +14,7 @@ public sealed class ProcessingV4ModelTests
     [Fact]
     public void ProcessingIdentityAndRawDetailSemantics()
     {
-        Assert.Equal(ProcessingIdentity.V4, ProcessingIdentity.Current);
+        Assert.Equal(ProcessingIdentity.V5, ProcessingIdentity.Current);
         Assert.Equal(3, ProcessingIdentity.V3.Version);
         Assert.Equal(4, ProcessingIdentity.V4.Version);
         Assert.Equal(5, ProcessingIdentity.V5.Version);
@@ -24,7 +24,7 @@ public sealed class ProcessingV4ModelTests
         Assert.Throws<InvalidDataException>(() => ProcessingIdentity.Require(new ProcessingIdentity("rawlab", 6, "standard")));
 
         var settings = new Adjustments();
-        Assert.Equal(ProcessingIdentity.V4, settings.Processing);
+        Assert.Equal(ProcessingIdentity.V5, settings.Processing);
         Assert.True(settings.RawDetail);
 
         settings.RawDetail = false;
@@ -57,7 +57,7 @@ public sealed class ProcessingV4ModelTests
             .Select(m => int.Parse(m.Groups[1].Value))
             .Max();
         Assert.Equal(ProcessingIdentity.MaxSupportedVersion, maxHeaderVersion);
-        Assert.Equal(4, ProcessingIdentity.Current.Version);
+        Assert.Equal(5, ProcessingIdentity.Current.Version);
 
         var customCs = CaptureSharpeningSettings.AutoDefault with
         {
@@ -791,7 +791,7 @@ public sealed class ProcessingV4ModelTests
         Assert.Equal(expectedV5Raw, DenoiseSettings.NewRawDefault(waveletAvailable: true));
         Assert.Equal(legacyOff, DenoiseSettings.NewRawDefault(waveletAvailable: false));
 
-        // Version 1..4 (including current default v4 new RAW) NEVER get default wavelet denoise.
+        // Version 1..4 NEVER get default wavelet denoise.
         foreach (var v in new[] { 1, 2, 3, 4 })
             Assert.Equal(legacyOff, DenoiseSettings.Baseline(v, "photo.arw", isHdrEditing: false, waveletAvailable: true));
 
@@ -803,12 +803,12 @@ public sealed class ProcessingV4ModelTests
         Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: true, waveletAvailable: true));
         Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: false, waveletAvailable: false));
 
-        // Non-probing input settings stay on current default processing version (v4) with legacyOff.
+        // Non-probing input settings use the default processing version but never add denoise themselves.
         var id = new OriginalIdentity("new-raw.arw", 1, 2, 3);
-        var v4RawDefaults = PhotoInput.PrepareInputSettings(id.Path, new Adjustments());
-        Assert.Equal(ProcessingIdentity.V4, v4RawDefaults.Processing);
-        Assert.Equal(legacyOff, v4RawDefaults.Denoise);
-        Assert.Equal(legacyOff, DenoiseSettings.Baseline(v4RawDefaults.Processing.Version, id.Path, v4RawDefaults.IsHDREditing, waveletAvailable: true));
+        var rawDefaults = PhotoInput.PrepareInputSettings(id.Path, new Adjustments());
+        Assert.Equal(ProcessingIdentity.V5, rawDefaults.Processing);
+        Assert.Equal(legacyOff, rawDefaults.Denoise);
+        Assert.Equal(expectedV5Raw, DenoiseSettings.Baseline(rawDefaults.Processing.Version, id.Path, rawDefaults.IsHDREditing, waveletAvailable: true));
 
         // Disk-JSON deserialization of v3 and v4 saved records omitting the Denoise key (Must-Fix-1 regression):
         // must decode Denoise == null -> Restore().Denoise == legacyOff, not marked edited, and reset to legacyOff.
@@ -845,7 +845,7 @@ public sealed class ProcessingV4ModelTests
         }
 
         // Untouched v5 RAW is NOT marked edited (no edit badge, no record written on open).
-        var v5RawDefaults = v4RawDefaults.Clone();
+        var v5RawDefaults = rawDefaults.Clone();
         v5RawDefaults.Processing = ProcessingIdentity.V5;
         v5RawDefaults.Denoise = expectedV5Raw;
         var untouchedV5 = new SavedEdit(id, v5RawDefaults.Capture(), null);
@@ -896,7 +896,7 @@ public sealed class ProcessingV4ModelTests
         Assert.False(EditorAdjustmentRules.IsModified(allScope, resetAll.Candidate!));
 
         // v4 -> v5 upgrade keeps existing OFF value; subsequent reset goes to v5 baseline; switching back to v4 uses legacyOff.
-        var upgradedAdj = v4RawDefaults.Clone();
+        var upgradedAdj = rawDefaults.Clone();
         upgradedAdj.Processing = ProcessingIdentity.V5;
         Assert.Equal(legacyOff, upgradedAdj.Denoise);
         var upgradedEdit = new SavedEdit(id, upgradedAdj.Capture(), null);

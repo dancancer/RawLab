@@ -510,7 +510,7 @@ public enum AgentV25ParameterMapper {
         )
     }
 
-    // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、AI 降噪与处理身份。
+    // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、降噪与处理身份。
     private static func resetForReplaceMode(from settings: Adjustments, asShotWB: WhiteBalance?) -> Adjustments {
         var reset = Adjustments()
         reset.processing = settings.processing
@@ -523,9 +523,7 @@ public enum AgentV25ParameterMapper {
         reset.spotHeal = settings.spotHeal
         reset.geometry = settings.geometry
         reset.lensCorrection = settings.lensCorrection
-        reset.aiDenoiseEnabled = settings.aiDenoiseEnabled
-        reset.aiDenoiseStrength = settings.aiDenoiseStrength
-        reset.aiDenoiseMode = settings.aiDenoiseMode
+        reset.keepDenoise(from: settings)
         reset.hdrCameraAIEnabled = settings.hdrCameraAIEnabled
         reset.opticalDiffusion = settings.opticalDiffusion
         reset.filmEmulsion = settings.filmEmulsion

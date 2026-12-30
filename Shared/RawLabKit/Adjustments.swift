@@ -652,6 +652,14 @@ public struct Adjustments: Equatable, Codable {
             && isAnalogDefault
             && (isHDREditing || (localMaskSettings.isEmpty && spotHealSettings.isEmpty))
     }
+    /// 沿用另一份调整里的小波降噪与 AI 降噪。
+    public mutating func keepDenoise(from other: Adjustments) {
+        waveletNoiseReduction = other.waveletNoiseReduction
+        aiDenoiseEnabled = other.aiDenoiseEnabled
+        aiDenoiseStrength = other.aiDenoiseStrength
+        aiDenoiseMode = other.aiDenoiseMode
+    }
+
     public var resolvedForRaster: Adjustments {
         if isHDREditing { return self }
         var state = self; state.exposureMode = .sensor

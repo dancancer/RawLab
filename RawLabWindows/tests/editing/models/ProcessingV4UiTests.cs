@@ -126,10 +126,10 @@ public sealed class ProcessingV4UiTests
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
 
-                Assert.Equal(ProcessingIdentity.V4, window.Settings.Processing);
+                Assert.Equal(ProcessingIdentity.V5, window.Settings.Processing);
                 Assert.True(window.Settings.RawDetail);
                 Assert.Equal(CaptureSharpeningSettings.AutoDefault, window.Settings.CaptureSharpening);
-                Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
+                Assert.Equal(4, window.ProcessingVersion.SelectedIndex);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
                 Assert.True(window.JumpToCaptureSharpeningButton.IsEnabled);
                 Assert.Equal(Loc.Text("在“细节”分组顶部可调节半径、噪点保护与蒙版预览。"), window.RawDetailCaption.Text);
@@ -177,7 +177,7 @@ public sealed class ProcessingV4UiTests
                 Assert.True(window.SaveEditsForTests());
 
                 window.RunPhotoHistoryForTests(undo: true);
-                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(45));
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V5, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
                 Assert.False(window.Settings.RawDetail);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
@@ -226,9 +226,9 @@ public sealed class ProcessingV4UiTests
                 Assert.Equal(Visibility.Visible, window.HdrProcessingPanel.Visibility);
                 Assert.Equal(Visibility.Visible, window.ProcessingVersionPanel.Visibility);
                 Assert.Equal(Visibility.Collapsed, window.SdrProcessingPanel.Visibility);
-                Assert.Equal(ProcessingIdentity.V4, window.Settings.Processing);
+                Assert.Equal(ProcessingIdentity.V5, window.Settings.Processing);
                 Assert.True(window.Settings.RawDetail);
-                Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
+                Assert.Equal(4, window.ProcessingVersion.SelectedIndex);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
                 Assert.Equal(Loc.Text("在“细节”分组顶部可调节半径、噪点保护与蒙版预览。"), window.RawDetailCaption.Text);
                 CapturePopupIfRequested(window, "1-cam-hdr-v4-on.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
@@ -270,7 +270,7 @@ public sealed class ProcessingV4UiTests
                 Assert.True(window.SaveEditsForTests());
 
                 window.RunPhotoHistoryForTests(undo: true);
-                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(60));
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V5, TimeSpan.FromSeconds(60));
                 Assert.False(window.RenderFailed);
                 Assert.True(window.Settings.IsHDREditing);
                 Assert.False(window.Settings.RawDetail);

@@ -93,11 +93,11 @@ class HdrAndX3fUiSmokeTest {
         try {
             compose.runOnUiThread { model.setGpuEnabled(false); model.importPhoto(Uri.fromFile(source)) }
             compose.waitUntilEditorReady(model)
-            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertEquals(ProcessingIdentity.V5, model.state.value.edits.processing)
             assertTrue(model.state.value.edits.rawDetail)
 
             compose.openWorkbenchMenuItem("processing-settings")
-            compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("processing.version.5").performScrollTo().assertIsSelected()
             compose.onNodeWithTag("processing.captureSharpening.status").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("processing.captureSharpening.edit").performScrollTo().performClick()
             compose.onNodeWithTag("captureSharpening.enabled").performScrollTo().assertIsOn().performClick()
@@ -122,7 +122,7 @@ class HdrAndX3fUiSmokeTest {
             compose.runOnUiThread { model.undoAdjustment { undoDone.countDown() } }
             assertTrue(undoDone.await(15, TimeUnit.SECONDS))
             compose.waitUntilEditorReady(model)
-            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertEquals(ProcessingIdentity.V5, model.state.value.edits.processing)
             assertFalse(model.state.value.edits.rawDetail)
 
             compose.openWorkbenchMenuItem("processing-settings")
@@ -172,9 +172,9 @@ class HdrAndX3fUiSmokeTest {
             compose.onNodeWithTag("hdr-editing").performScrollTo().performClick()
             compose.waitUntil(30_000) { model.state.value.edits.isHDREditing && !model.state.value.rendering }
 
-            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertEquals(ProcessingIdentity.V5, model.state.value.edits.processing)
             assertTrue(model.state.value.edits.rawDetail)
-            compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("processing.version.5").performScrollTo().assertIsSelected()
             compose.onNodeWithTag("processing.captureSharpening.status").performScrollTo().assertIsDisplayed()
             captureIfRequested("1-cam-hdr-v4-on.png")
 
@@ -202,7 +202,7 @@ class HdrAndX3fUiSmokeTest {
             assertTrue(undoDone.await(15, TimeUnit.SECONDS))
             compose.waitUntilEditorReady(model)
             assertTrue(model.state.value.edits.isHDREditing)
-            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertEquals(ProcessingIdentity.V5, model.state.value.edits.processing)
             assertFalse(model.state.value.edits.rawDetail)
 
             if ("apple-legacy-macos26.jpg" in assets) {

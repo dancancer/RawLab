@@ -6,7 +6,7 @@ import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 
-data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 4, val quality: String = "standard") {
+data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 5, val quality: String = "standard") {
     init { require(family == "rawlab" && isSupportedVersion(version) && quality == "standard") }
     val supportsRawFrontEndV4: Boolean get() = supportsRawFrontEndV4(version)
     fun encode() = "$family,$version,$quality"
@@ -17,7 +17,7 @@ data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 
         val V3 = ProcessingIdentity(version = 3)
         val V4 = ProcessingIdentity(version = 4)
         val V5 = ProcessingIdentity(version = 5)
-        val CURRENT = V4
+        val CURRENT = V5
         fun isSupportedVersion(version: Int): Boolean = version in 1..MAX_SUPPORTED_VERSION
         fun supportsRawFrontEndV4(version: Int): Boolean = version in 4..MAX_SUPPORTED_VERSION
         fun decode(value: String?): ProcessingIdentity {

@@ -788,8 +788,9 @@ void HistoryCurveColorTests::testDisplayV5RelativeWhiteBalanceUiController() {
     QVERIFY(waitSettled(ctrl));
     QVERIFY(ctrl.isRasterPhoto());
 
-    // Default v4 ordinary photo stays in Kelvin (2000..15000).
-    QCOMPARE(ctrl.processingVersion(), 4);
+    // New ordinary photo starts on v5; an explicit v4 stays in Kelvin (2000..15000).
+    QCOMPARE(ctrl.processingVersion(), 5);
+    ctrl.setProcessingVersion(4);
     const QVariantMap v4State = ctrl.wbDisplayState();
     QCOMPARE(v4State.value(QStringLiteral("relative")).toBool(), false);
     QCOMPARE(v4State.value(QStringLiteral("tempMin")).toDouble(), 2000.0);

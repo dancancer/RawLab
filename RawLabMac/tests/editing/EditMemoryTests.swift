@@ -106,7 +106,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
             return object["processing"] as? NSDictionary
         }
         let legacy: NSDictionary = ["family": "rawlab", "version": 1, "quality": "standard"]
-        let current: NSDictionary = ["family": "rawlab", "version": 4, "quality": "standard"]
+        let current: NSDictionary = ["family": "rawlab", "version": 5, "quality": "standard"]
         for endpoint in [-5.0, 5.0] {
             var settings = Adjustments(); settings.exposure = endpoint
             try settings.validateResetValues()
@@ -117,7 +117,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
                       AdjustmentParameter.exposure.spec(for: hdr, isRaw: false).range == -4...4,
                       "HDR UI retains its separate exposure range")
         }
-        try check(try identity(Adjustments()) == current, "new desktop edits explicitly store processing v4")
+        try check(try identity(Adjustments()) == current, "new desktop edits explicitly store processing v5")
         var restored = try JSONDecoder().decode(Adjustments.self, from: Data("{}".utf8))
         try check(try identity(restored) == legacy, "missing processing identity restores legacy, not the new default")
         restored.exposure = 0.7

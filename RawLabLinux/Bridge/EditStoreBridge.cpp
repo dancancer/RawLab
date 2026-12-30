@@ -179,6 +179,7 @@ void parseRecordIntoDarkroomState(
     };
 
     outState = DarkroomState{};
+    outState.params.processingVersion = kUnversionedRecordProcessingVersion;
     for (auto it = record.constBegin(); it != record.constEnd(); ++it) {
         if (!kWrapperKnown.contains(it.key())) {
             outState.preservedWrapper.insert(it.key(), it.value());
@@ -225,7 +226,7 @@ void parseRecordIntoDarkroomState(
     }
 
     if (settings.value(QStringLiteral("processing")).isObject()) {
-        const int pv = settings.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(static_cast<int>(kDefaultProcessingVersion));
+        const int pv = settings.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(static_cast<int>(kUnversionedRecordProcessingVersion));
         outState.params.processingVersion = static_cast<uint32_t>(std::clamp(pv, 1, static_cast<int>(kMaxProcessingVersion)));
     }
     if (settings.contains(QStringLiteral("rawDetail")) && settings.value(QStringLiteral("rawDetail")).isBool()) {

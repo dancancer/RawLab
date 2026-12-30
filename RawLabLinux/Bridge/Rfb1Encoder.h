@@ -143,7 +143,10 @@ enum class Rfb1Tag : uint16_t {
     SpotHeal = 0x0A01u
 };
 
-inline constexpr uint32_t kDefaultProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
+// 没有编辑记录的照片使用的处理版本。
+inline constexpr uint32_t kDefaultProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5);
+// 已有编辑记录却没写版本号时的固定取值；不能跟着新照片默认值变，否则老照片会变样。
+inline constexpr uint32_t kUnversionedRecordProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
 inline constexpr uint32_t kMaxProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5);
 
 inline constexpr bool isSupportedProcessingVersion(uint32_t version) noexcept {

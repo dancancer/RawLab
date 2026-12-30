@@ -446,7 +446,7 @@ public static partial class AgentV25ParameterMapper
         var heldFilmId = filmId;
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
-            // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
+            // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正与降噪。
             var preservedMasks = settings.LocalMasks.Copy();
             var asShot = settings.AsShot;
             var isHdr = settings.IsHDREditing;
@@ -454,7 +454,8 @@ public static partial class AgentV25ParameterMapper
             var defaults = new Adjustments
             {
                 Geometry = settings.Geometry,
-                Lens = settings.Lens
+                Lens = settings.Lens,
+                Denoise = settings.Denoise
             };
             if (!isRaster && asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };

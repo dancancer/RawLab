@@ -99,6 +99,14 @@ extension MacEditPersistence {
         )
     }
 
+    /// 没有编辑记录的照片在编辑器里的起点，供“改动前”快照使用。
+    private static func neverEditedState(photoKey: String) throws -> PhotoEditState {
+        let url = URL(fileURLWithPath: photoKey)
+        let settings = try Adjustments.sourceDefaults(for: url, isRaw: !PhotoInputClassification.isRasterInput(url),
+                                                      sourceIsHDR: false, x3fDefaultMode: { _ in .normal })
+        return PhotoEditState(settings: settings, filmID: "")
+    }
+
     func createAutoSnapshotRecordLocked(
         photoKey: String,
         rendition: EditSnapshotRendition,
@@ -106,7 +114,7 @@ extension MacEditPersistence {
         requestedName: String?,
         sqlStore: CoreEditStoreInstance
     ) throws -> EditSnapshotEntry {
-        let baselineState = preEditState ?? PhotoEditState(settings: Adjustments(), filmID: "")
+        let baselineState = try preEditState ?? Self.neverEditedState(photoKey: photoKey)
         let payloadData = try EditSnapshotEntry.encodeCanonicalPayload(baselineState, rendition: rendition)
         let chosenName: String
         if let requestedName {
