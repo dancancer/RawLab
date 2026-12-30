@@ -405,6 +405,9 @@ class PhotoAgentSkillTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         return next(iter(records.values()))["state"]["settings"]
 
+    def sync(self, spec):
+        self.agent("sync-edit", "--photo", self.photo, spec=spec)
+
     def test_sync_edit_keeps_the_start_of_a_saved_photo(self):
         wavelet = {"enabled": True, "luma": 5, "chroma": 30, "coarse": 7, "preset": "custom"}
         for version in (3, 4, 5):
@@ -470,6 +473,26 @@ print(json.dumps([[n["processing_version"], n["exposure_mode"], n["denoise"]["wa
         out = subprocess.run([sys.executable, "-c", code, json.dumps(recipe)], cwd=self.SCRIPT.parent, capture_output=True, check=True, timeout=120).stdout
         self.assertEqual(json.loads(out), [[5, "preview_display", True], [5, "sensor", False], [5, "sensor", False],
                                            [5, "preview_display", False], [4, "preview", False]])
+
+    def test_sync_edit_keeps_version_and_baseline_of_a_saved_photo(self):
+        for version in (2, 3, 4):
+            with self.subTest(version=version):
+                self.save({"processing_version": version, "exposure_mode": "scene", "contrast": 0})
+                before = self.saved()
+                self.assertEqual(before["processing"]["version"], version)
+                self.sync({"contrast": 12})
+                after = self.saved()
+                self.assertEqual(after["contrast"], 12)
+                self.assertEqual(after["processing"], before["processing"])
+                self.assertEqual(after["exposureMode"], before["exposureMode"])
+
+    def test_sync_edit_writes_a_baseline_the_spec_states(self):
+        self.save({"processing_version": 4, "exposure_mode": "scene"})
+        scene = self.saved()["exposureMode"]
+        self.sync({"exposure_mode": "preview"})
+        after = self.saved()
+        self.assertNotEqual(after["exposureMode"], scene)
+        self.assertEqual(after["processing"]["version"], 4)
 
 
 if __name__ == "__main__":
