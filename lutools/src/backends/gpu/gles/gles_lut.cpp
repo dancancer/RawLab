@@ -110,7 +110,7 @@ struct Binding {
 sony2fuji::ErrorCode initContext(GlesContext& context) {
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
     context.display = sony2fuji::openGlesOffscreenDisplay();
-    if (context.display == EGL_NO_DISPLAY) {
+    if (context.display == EGL_NO_DISPLAY || sony2fuji::glesDisplayUsesUnsupportedDriver(context.display)) {
         return sony2fuji::ErrorCode::Unsupported;
     }
     EGLConfig config = nullptr;
@@ -123,6 +123,9 @@ sony2fuji::ErrorCode initContext(GlesContext& context) {
         return sony2fuji::ErrorCode::Unsupported;
     }
     if (!eglInitialize(context.display, nullptr, nullptr)) {
+        return sony2fuji::ErrorCode::Unsupported;
+    }
+    if (sony2fuji::glesDisplayUsesUnsupportedDriver(context.display)) {
         return sony2fuji::ErrorCode::Unsupported;
     }
     const EGLint config_attribs[] = {
@@ -165,6 +168,9 @@ sony2fuji::ErrorCode initContext(GlesContext& context) {
     Binding binding(context);
     if (!binding.bound) {
         return sony2fuji::ErrorCode::ProcessingError;
+    }
+    if (sony2fuji::glesCurrentContextUsesUnsupportedDriver(context.display)) {
+        return sony2fuji::ErrorCode::Unsupported;
     }
     GLint major = 0;
     GLint minor = 0;

@@ -9,10 +9,12 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits>
 #include <linux/dma-buf.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -52,6 +54,7 @@ constexpr uint32_t kGlTextureWrapS = 0x2802u;
 constexpr uint32_t kGlTextureWrapT = 0x2803u;
 constexpr int32_t kGlLinear = 0x2601;
 constexpr int32_t kGlClampToEdge = 0x812F;
+constexpr uint32_t kGlVendor = 0x1F00u;
 constexpr uint32_t kGlRenderer = 0x1F01u;
 constexpr uint32_t kGlExtensions = 0x1F03u;
 constexpr uint32_t kGlTextureBinding2D = 0x8069u;
@@ -72,6 +75,7 @@ struct EglGlProcs {
     void (*glEGLImageTargetTexture2DOES)(uint32_t, void*) = nullptr;
     EglBool (*eglQueryDisplayAttribEXT)(EglDisplay, EglInt, EglAttrib*) = nullptr;
     const char* (*eglQueryDeviceStringEXT)(void*, EglInt) = nullptr;
+    const char* (*eglGetDisplayDriverName)(EglDisplay) = nullptr;
     void (*glGenTextures)(int, uint32_t*) = nullptr;
     void (*glBindTexture)(uint32_t, uint32_t) = nullptr;
     void (*glTexParameteri)(uint32_t, uint32_t, int32_t) = nullptr;
@@ -111,6 +115,7 @@ const EglGlProcs& resolveEglGlProcs() noexcept {
     loadProc(procs, procs.glEGLImageTargetTexture2DOES, "glEGLImageTargetTexture2DOES");
     loadProc(procs, procs.eglQueryDisplayAttribEXT, "eglQueryDisplayAttribEXT");
     loadProc(procs, procs.eglQueryDeviceStringEXT, "eglQueryDeviceStringEXT");
+    loadProc(procs, procs.eglGetDisplayDriverName, "eglGetDisplayDriverName");
     loadProc(procs, procs.glGenTextures, "glGenTextures");
     loadProc(procs, procs.glBindTexture, "glBindTexture");
     loadProc(procs, procs.glTexParameteri, "glTexParameteri");
@@ -141,6 +146,73 @@ bool hasExtToken(const char* extList, const char* token) noexcept {
         cur = end;
     }
     return false;
+}
+
+unsigned char asciiLower(char c) noexcept {
+    const unsigned char u = static_cast<unsigned char>(c);
+    return (u >= 'A' && u <= 'Z') ? static_cast<unsigned char>(u - 'A' + 'a') : u;
+}
+
+bool containsAsciiCaseInsensitive(const char* haystack, const char* needle) noexcept {
+    if (!haystack || !needle || !*needle) return false;
+    const size_t nlen = std::strlen(needle);
+    for (const char* p = haystack; *p; ++p) {
+        size_t i = 0u;
+        while (i < nlen && p[i] != '\0' && asciiLower(p[i]) == asciiLower(needle[i])) ++i;
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+bool equalsAsciiCaseInsensitive(const char* a, const char* b) noexcept {
+    return a != nullptr && b != nullptr && ::strcasecmp(a, b) == 0;
+}
+
+bool nouveauAllowedByEnv() noexcept {
+    const char* raw = std::getenv("RAWLAB_ALLOW_NOUVEAU_GLES");
+    return raw != nullptr && (raw[0] == '1' || raw[0] == 't' || raw[0] == 'T' || raw[0] == 'y' || raw[0] == 'Y');
+}
+
+bool isDrmGpuNodeName(const char* name) noexcept {
+    const char* tail = !name ? nullptr : (std::strncmp(name, "renderD", 7) == 0 ? name + 7 :
+                       (std::strncmp(name, "card", 4) == 0 ? name + 4 : nullptr));
+    if (!tail || !*tail) return false;
+    for (const char* p = tail; *p; ++p) if (*p < '0' || *p > '9') return false;
+    return true;
+}
+
+bool isSoftwareDrmDriverName(const char* drv) noexcept {
+    static constexpr const char* kSw[] = {
+        "simpledrm", "vkms", "evdi", "udl", "vgem", "bochs", "bochs-drm", "cirrus",
+        "qxl", "virtio-gpu", "virtio_gpu", "vmwgfx", "hyperv_drm", "ast", "mgag200", "vboxvideo"
+    };
+    for (const char* sw : kSw) if (equalsAsciiCaseInsensitive(drv, sw)) return true;
+    return false;
+}
+
+bool drmSystemUsesOnlyNouveau(const char* drmClassRoot) noexcept {
+    if (!drmClassRoot || !*drmClassRoot || nouveauAllowedByEnv()) return false;
+    if (const char* sw = std::getenv("LIBGL_ALWAYS_SOFTWARE"); sw && sw[0] != '\0' && sw[0] != '0') return false;
+    if (const char* l = std::getenv("MESA_LOADER_DRIVER_OVERRIDE"); l && *l && !equalsAsciiCaseInsensitive(l, "nouveau")) return false;
+    if (const char* g = std::getenv("GALLIUM_DRIVER"); g && *g && !equalsAsciiCaseInsensitive(g, "nouveau")) return false;
+    DIR* dir = ::opendir(drmClassRoot);
+    if (!dir) return false;
+    bool sawHardwareDriver = false;
+    while (const dirent* ent = ::readdir(dir)) {
+        if (!isDrmGpuNodeName(ent->d_name)) continue;
+        char target[512];
+        const std::string linkPath = std::string(drmClassRoot) + '/' + ent->d_name + "/device/driver";
+        const ssize_t n = ::readlink(linkPath.c_str(), target, sizeof(target) - 1);
+        if (n <= 0) continue;
+        target[n] = '\0';
+        const char* base = std::strrchr(target, '/');
+        const char* drv = base ? (base + 1) : target;
+        if (!*drv || isSoftwareDrmDriverName(drv)) continue;
+        sawHardwareDriver = true;
+        if (!equalsAsciiCaseInsensitive(drv, "nouveau")) { ::closedir(dir); return false; }
+    }
+    ::closedir(dir);
+    return sawHardwareDriver;
 }
 
 bool hasGlExt(const EglGlProcs& p, const char* token) noexcept {
@@ -558,6 +630,21 @@ void ImportedGlTextureGuard::reset() noexcept {
     backingBuf_.reset();
 }
 
+bool LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+    const char* eglDriverName,
+    const char* glVendor,
+    const char* glRenderer,
+    const char* drmClassRoot
+) noexcept {
+    if (nouveauAllowedByEnv()) return false;
+    if (eglDriverName != nullptr && eglDriverName[0] != '\0') {
+        return equalsAsciiCaseInsensitive(eglDriverName, "nouveau");
+    }
+    return containsAsciiCaseInsensitive(glVendor, "nouveau") ||
+           containsAsciiCaseInsensitive(glRenderer, "nouveau") ||
+           drmSystemUsesOnlyNouveau(drmClassRoot);
+}
+
 DmabufContextCaps LinuxDmabufSurface::probeCurrentContext(QQuickWindow* window) noexcept {
     DmabufContextCaps caps{};
     if (window == nullptr) return caps;
@@ -569,6 +656,10 @@ DmabufContextCaps LinuxDmabufSurface::probeCurrentContext(QQuickWindow* window) 
     EglContext ctx = p.eglGetCurrentContext();
     if (dpy == nullptr || ctx == nullptr) return caps;
     const char* eglExts = p.eglQueryString(dpy, kEglExtensions);
+    const char* eglDriverName = nullptr;
+    if (hasExtToken(eglExts, "EGL_MESA_query_driver") && p.eglGetDisplayDriverName != nullptr) {
+        eglDriverName = p.eglGetDisplayDriverName(dpy);
+    }
     const bool hasKhr = hasExtToken(eglExts, "EGL_KHR_image_base") || hasExtToken(eglExts, "EGL_KHR_image");
     const bool hasDma = hasExtToken(eglExts, "EGL_EXT_image_dma_buf_import");
     caps.canImport = hasKhr && hasDma && hasGlExt(p, "GL_OES_EGL_image");
@@ -576,14 +667,22 @@ DmabufContextCaps LinuxDmabufSurface::probeCurrentContext(QQuickWindow* window) 
     const char* swEnv = std::getenv("LIBGL_ALWAYS_SOFTWARE");
     bool envSoft = swEnv != nullptr && swEnv[0] != '\0' && swEnv[0] != '0';
     bool glSoft = false;
+    const char* vendor = nullptr;
+    const char* rend = nullptr;
     if (p.glGetString) {
-        const auto* rend = reinterpret_cast<const char*>(p.glGetString(kGlRenderer));
+        vendor = reinterpret_cast<const char*>(p.glGetString(kGlVendor));
+        rend = reinterpret_cast<const char*>(p.glGetString(kGlRenderer));
         if (rend != nullptr) {
             glSoft = (std::strstr(rend, "llvmpipe") != nullptr ||
                       std::strstr(rend, "softpipe") != nullptr ||
                       std::strstr(rend, "swrast") != nullptr ||
                       std::strstr(rend, "lavapipe") != nullptr);
         }
+    }
+    if (isUnsupportedDriverForDmabuf(eglDriverName, vendor, rend)) {
+        caps.canImport = false;
+        caps.hasModifiers = false;
+        return caps;
     }
     caps.isSoftwareGl = envSoft || glSoft;
     if (!caps.isSoftwareGl && p.eglQueryDisplayAttribEXT && p.eglQueryDeviceStringEXT) {

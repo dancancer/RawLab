@@ -129,6 +129,7 @@ class DmabufZeroCopyTests : public QObject {
 
 private slots:
     void testCapsAndPoolFdReuse();
+    void testNouveauDriverGuardPolicies();
     void testWorkerZeroCopyPixelParityStatsAndFallbacks();
     void testTiledDmabufLoupeRecoveryAndScopes();
     void testLiveXvfbEglZeroCopyImportParityAndFdLeaks();
@@ -196,6 +197,79 @@ void DmabufZeroCopyTests::testCapsAndPoolFdReuse() {
     pool.clear();
     const int fdsAfter = countOpenFds();
     QVERIFY2(fdsAfter - fdsBefore <= 1, qPrintable(QStringLiteral("FD leak=%1").arg(fdsAfter - fdsBefore)));
+}
+
+void DmabufZeroCopyTests::testNouveauDriverGuardPolicies() {
+    if (qEnvironmentVariableIntValue("RAWLAB_DMABUF_LIVE_CHILD") == 1) {
+        return;
+    }
+
+    struct EnvGuard {
+        QByteArray allow, sw, loader, gallium;
+        EnvGuard()
+            : allow(qgetenv("RAWLAB_ALLOW_NOUVEAU_GLES")),
+              sw(qgetenv("LIBGL_ALWAYS_SOFTWARE")),
+              loader(qgetenv("MESA_LOADER_DRIVER_OVERRIDE")),
+              gallium(qgetenv("GALLIUM_DRIVER")) {}
+        ~EnvGuard() {
+            auto restore = [](const char* key, const QByteArray& val) {
+                if (val.isNull()) qunsetenv(key);
+                else qputenv(key, val);
+            };
+            restore("RAWLAB_ALLOW_NOUVEAU_GLES", allow);
+            restore("LIBGL_ALWAYS_SOFTWARE", sw);
+            restore("MESA_LOADER_DRIVER_OVERRIDE", loader);
+            restore("GALLIUM_DRIVER", gallium);
+        }
+    } envGuard;
+    qunsetenv("RAWLAB_ALLOW_NOUVEAU_GLES");
+    qunsetenv("LIBGL_ALWAYS_SOFTWARE");
+    qunsetenv("MESA_LOADER_DRIVER_OVERRIDE");
+    qunsetenv("GALLIUM_DRIVER");
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QDir root(tmp.path());
+    QVERIFY(root.mkpath(QStringLiteral("drivers/nouveau")));
+    QVERIFY(root.mkpath(QStringLiteral("drivers/simpledrm")));
+    QVERIFY(root.mkpath(QStringLiteral("drivers/i915")));
+    QVERIFY(root.mkpath(QStringLiteral("drivers/nvidia")));
+    const QString drmPath = root.filePath(QStringLiteral("drm"));
+    QVERIFY(root.mkpath(QStringLiteral("drm")));
+    const QByteArray drmPathUtf8 = drmPath.toUtf8();
+
+    auto addNode = [&](const QString& node, const QString& drv) {
+        const QString devPath = drmPath + QLatin1Char('/') + node + QStringLiteral("/device");
+        QVERIFY(QDir().mkpath(devPath));
+        const QByteArray target = root.filePath(QStringLiteral("drivers/") + drv).toUtf8();
+        const QByteArray link = (devPath + QStringLiteral("/driver")).toUtf8();
+        QCOMPARE(::symlink(target.constData(), link.constData()), 0);
+    };
+
+    // Mesa 23+ GL_VENDOR="Mesa", GL_RENDERER="NV117", driver name "nouveau" -> blocked.
+    QVERIFY(rawlab::LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+        "nouveau", "Mesa", "NV117", drmPathUtf8.constData()));
+
+    // Kernel driver nouveau only: driver name "zink" allowed; missing extension blocked.
+    addNode(QStringLiteral("card0"), QStringLiteral("simpledrm"));
+    addNode(QStringLiteral("card1"), QStringLiteral("nouveau"));
+    addNode(QStringLiteral("renderD128"), QStringLiteral("nouveau"));
+    QVERIFY(!rawlab::LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+        "zink", "Mesa", "zink Vulkan 1.3(NVIDIA GeForce RTX 4070 (NVK))", drmPathUtf8.constData()));
+    QVERIFY(rawlab::LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+        nullptr, "Mesa", "NV117", drmPathUtf8.constData()));
+
+    // Hybrid i915 + nouveau: driver name "nouveau" blocked; "iris" allowed.
+    addNode(QStringLiteral("card2"), QStringLiteral("i915"));
+    QVERIFY(rawlab::LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+        "nouveau", "Mesa", "NV117", drmPathUtf8.constData()));
+    QVERIFY(!rawlab::LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+        "iris", "Intel", "Mesa Intel(R) Xe Graphics", drmPathUtf8.constData()));
+
+    // Explicit env override allows Nouveau DMA-BUF testing.
+    qputenv("RAWLAB_ALLOW_NOUVEAU_GLES", "1");
+    QVERIFY(!rawlab::LinuxDmabufSurface::isUnsupportedDriverForDmabuf(
+        "nouveau", "Mesa", "NV117", drmPathUtf8.constData()));
 }
 
 void DmabufZeroCopyTests::testWorkerZeroCopyPixelParityStatsAndFallbacks() {
