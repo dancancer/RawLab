@@ -1439,6 +1439,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(versions, "failed to parse SONY2FUJI_PROCESSING_* constants from sony2fuji_c.h")
         self.assertEqual(MAX_PROCESSING_VERSION, max(versions))
 
+        self.assertEqual(SavePresetArguments(name="new", values={"light.exposure": 0.2}).processing_version, 5)
         preset = SavePresetArguments(name="v5", values={"light.exposure": 0.2}, processing_version=5)
         self.assertEqual(preset.processing_version, 5)
         xmp_args = ImportXmpPresetArguments(xmp_path="/tmp/sample.xmp", processing_version=5)

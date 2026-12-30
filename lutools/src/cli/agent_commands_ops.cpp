@@ -2,6 +2,7 @@
 #include "bsh_cli_report.h"
 #include "ipc_takeover_client.h"
 #include "sony2fuji/gui_store.h"
+#include "sony2fuji/processing_version.h"
 
 #include <chrono>
 #include <filesystem>
@@ -126,7 +127,7 @@ int saveXmpPreset(const AgentCommandOptions& opts, Json& report) {
         {"name", resolvedName},
         {"values", report.at("preset_payload").at("values")},
         {"is_raw", srcMeta.value("is_raw", false)},
-        {"processing_version", srcMeta.value("processing_version", 3)},
+        {"processing_version", srcMeta.value("processing_version", static_cast<int>(ProcessingVersion::BasicV5))},
         {"overwrite", opts.xmpOverwrite},
     };
     if (!opts.xmpDataDir.empty()) presetReq["data_dir"] = opts.xmpDataDir;

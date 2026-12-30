@@ -1,6 +1,5 @@
 #include "agent_commands_internal.h"
 #include "sony2fuji/auto_adjust.h"
-#include "sony2fuji/processing_version.h"
 
 #include <chrono>
 #include <cmath>
@@ -19,23 +18,18 @@ double rounded(double value, int decimals) {
     return result == 0.0 ? 0.0 : result;
 }
 
-bool x3fPath(const std::string& path) {
-    const auto extension = std::filesystem::u8path(path).extension();
-    return extension == ".x3f" || extension == ".X3F";
-}
-
 // 新照片在编辑器里的起点：预览曝光基准、相机白平衡，X3F 用普通模式，其他 RAW 带轻微彩色降噪。
 Json startingRecipe(const EditRecipe& neutral) {
     const bool normalX3f = neutral.x3fMode == SONY2FUJI_X3F_NORMAL && !neutral.rasterInput;
     Json recipe = {{"schema_version", neutral.rasterInput ? 24 : 29},
         {"processing", {{"family", "rawlab"},
-            {"version", static_cast<int>(ProcessingVersion::BasicV5)}, {"quality", "standard"}}},
+            {"version", neutral.processingVersion}, {"quality", "standard"}}},
         {"input", {{"path", neutral.inputPath}, {"type", neutral.rasterInput ? "raster" : "raw"}}},
         {"edits", {{"exposure", {{"mode", neutral.rasterInput ? "sensor" : "preview_display"}}}}}};
     if (normalX3f) recipe["x3f_mode"] = "normal-v1";
-    // 数值与 Shared/specs/adjustment-fields-v1.json 的 new_raw_default 一致。
-    if (!neutral.rasterInput && !x3fPath(neutral.inputPath) && sony2fuji_wavelet_denoise_available() != 0)
-        recipe["edits"]["denoise"] = {{"wavelet", {{"enabled", true}, {"luma", 0}, {"chroma", 10}, {"coarse", 0}}}};
+    if (neutral.wavelet.enabled)
+        recipe["edits"]["denoise"] = {{"wavelet", {{"enabled", true}, {"luma", neutral.wavelet.luma},
+            {"chroma", neutral.wavelet.chroma}, {"coarse", neutral.wavelet.coarse}}}};
     return recipe;
 }
 

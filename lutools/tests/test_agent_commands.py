@@ -2132,6 +2132,12 @@ class AgentCommands(unittest.TestCase):
         )["result"]["snapshots"]
         self.assertEqual(len(snaps), 1)
         self.assertEqual(snaps[0]["snapshot_id"], res["auto_snapshot_id"])
+        # 没有记录的照片：写下的编辑和编辑前的快照都从新照片的版本开始。
+        self.assertEqual(snaps[0]["payload"]["settings"]["processing"]["version"], 5)
+        saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+        record = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"].values()))
+        processing = record["state"]["settings"]["processing"] if _IS_POSIX_GUI_SYNC else record["Settings"]["Processing"]
+        self.assertEqual(processing["version"], 5)
 
         req_conflict = self.root / "prov_conflict.json"
         req_conflict.write_text(json.dumps({
