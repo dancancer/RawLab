@@ -3126,6 +3126,51 @@ void testPreLookBandedT2GlesParity() {
     rawlabtest::glesVmConfig() = savedCfg;
 }
 
+// 整幅纯色：亮的颜色曾落在直方图分格边上，近黑时大量像素取值相同，两种情况都容易找错空气光。
+void testBasicV5FlatDehazeGlesParity() {
+    constexpr int W = 32, H = 24;
+    constexpr float kAmount = 0.8f;
+    struct Case { const char* name; sony2fuji::RGB color; bool stars; };
+    const Case cases[] = {
+        {"light blue 143/183/201", {143.0f / 255.0f, 183.0f / 255.0f, 201.0f / 255.0f}, false},
+        {"gray 42276", {42276.0f / 65535.0f, 42276.0f / 65535.0f, 42276.0f / 65535.0f}, false},
+        {"gray 44389", {44389.0f / 65535.0f, 44389.0f / 65535.0f, 44389.0f / 65535.0f}, false},
+        {"near black 1 with stars", {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f}, true},
+        {"near black 2 with stars", {2.0f / 255.0f, 2.0f / 255.0f, 2.0f / 255.0f}, true},
+        {"near black 3 with stars", {3.0f / 255.0f, 3.0f / 255.0f, 3.0f / 255.0f}, true},
+    };
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams params{};
+    params.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+    params.basicV3 = true;
+    params.displayInput = true;
+    params.atmosphere.dehaze = kAmount;
+    params.intent = sony2fuji::RenderIntent::Preview;
+    for (const auto& item : cases) {
+        sony2fuji::ImageData encoded(W, H), linear(W, H);
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const bool star = item.stars && x % 11 == 5 && y % 9 == 4;
+                const auto c = star ? sony2fuji::RGB(0.6f, 0.6f, 0.6f) : item.color;
+                linear.at(x, y) = {sony2fuji::GammaConverter::removeSRGBGamma(c.r),
+                                   sony2fuji::GammaConverter::removeSRGBGamma(c.g),
+                                   sony2fuji::GammaConverter::removeSRGBGamma(c.b)};
+                const auto& l = linear.at(x, y);
+                encoded.at(x, y) = {sony2fuji::GammaConverter::applySRGBGamma(l.r),
+                                    sony2fuji::GammaConverter::applySRGBGamma(l.g),
+                                    sony2fuji::GammaConverter::applySRGBGamma(l.b)};
+            }
+        }
+        sony2fuji::applyDehaze(encoded, kAmount, nullptr, 0, 0, sony2fuji::ProcessingVersion::BasicV5,
+                               sony2fuji::TargetGamut::sRGB);
+        sony2fuji::ImageData out;
+        const bool ok = renderer.render(linear, sony2fuji::ColorSpace::sRGB, params, W, H, 0u, out);
+        const double diff = ok ? maxPixelDiff(out, encoded) * 255.0 : 999.0;
+        checkPass(ok && diff <= 1.0, std::string("GLES BasicV5 flat dehaze ") + item.name +
+                  " diffDN=" + std::to_string(diff));
+    }
+}
+
 void testBasicV5ContrastGlesParity() {
     const auto input = makeColorfulTestImage(24, 16);
     sony2fuji::GlesPhotoRenderer renderer;
@@ -4934,6 +4979,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc > 1 && std::string(argv[1]) == "--only-basic-v5") {
+        testBasicV5FlatDehazeGlesParity();
         testBasicV5ContrastGlesParity();
         if (rawlab::test::failureCount() != 0) {
             std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
@@ -4957,7 +5003,10 @@ int main(int argc, char** argv) {
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
     testFrontEndV4SceneGamutCompression();
-    if (!(argc > 1 && std::string(argv[1]) == "--skip-basic-v5")) testBasicV5ContrastGlesParity();
+    if (!(argc > 1 && std::string(argv[1]) == "--skip-basic-v5")) {
+        testBasicV5FlatDehazeGlesParity();
+        testBasicV5ContrastGlesParity();
+    }
     testFrontEndV4AppendixUnboundedClamps();
     testWideGamutExportGlesParity();
     testConsolidatedEvaluateAndWideGamutLutResizeParity();

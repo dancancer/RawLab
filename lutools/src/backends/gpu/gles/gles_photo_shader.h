@@ -894,12 +894,15 @@ void main() {
         barrier();
         int threshBin = int(gsHist[0]);
         barrier();
-        float lo = max(0.0, (float(threshBin) - 0.5) / 2047.0);
+        // Version 5 only, older versions keep their pixels. Start one bin lower: an edge rounded above the values
+        // in its bin would leave a flat bright picture with no pixel to take the airlight from.
+        bool isV5 = (atCfg.z & 2u) != 0u;
+        float lo = max(0.0, (float(isV5 ? max(threshBin, 1) - 1 : threshBin) - 0.5) / 2047.0);
         float hi = min(1.0, (float(threshBin) + 0.5) / 2047.0);
         float threshVal = lo;
         uint needEqFinal = 0u;
         for (int it = 0; it < 20; ++it) {
-            float mid = 0.5 * (lo + hi);
+            float mid = (isV5 && it == 19) ? lo : 0.5 * (lo + hi);
             uint cg = 0u;
             uint ce = 0u;
             for (uint i = lid; i < plane; i += 128u) {
@@ -967,7 +970,9 @@ void main() {
             vec4 totEq = gsAirEq[0];
             float needEq = max(0.0, float(topCount) - totAbove.w);
             float eqScale = totEq.w > 0.0 ? min(1.0, needEq / totEq.w) : 0.0;
-            vec3 air = (totAbove.xyz + totEq.xyz * eqScale) / float(topCount);
+            // Near black the search can end just below many equal values; average over all of them then.
+            float airCount = isV5 ? max(float(topCount), totAbove.w) : float(topCount);
+            vec3 air = (totAbove.xyz + totEq.xyz * eqScale) / airCount;
             float gray = atLuma(air);
             vec3 airlight = ((atCfg.z & 2u) != 0u) ? max(air, vec3(0.05)) : clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
             uint ao = atExtra.x;
