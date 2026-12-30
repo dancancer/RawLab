@@ -337,7 +337,7 @@ def _initial_state(eff_input_path: str | None, input_type: str, is_x3f: bool, x3
     return {
         "input_path": eff_input_path, "input_type": input_type, "is_x3f": is_x3f,
         "x3f_mode": x3f_mode if x3f_mode in ("normal-v1", "legacy") else "normal-v1",
-        "processing_version": 3, "look_ref": None, "look_path": None, "film_id": "", "look_kind": "neutral",
+        "exposure_mode_stated": False, "processing_version": 3, "look_ref": None, "look_path": None, "film_id": "", "look_kind": "neutral",
         "strength_pct": 100.0, "exposure_mode": "sensor" if input_type == "raster" else "preview",
         "exposure_ev": 0.0, "brightness": 1.0, "wb_mode": "none" if input_type == "raster" else "camera",
         "temperature_kelvin": 6500.0, "tint": 0.0, "contrast": 0.0, "highlights": 0.0, "shadows": 0.0,
@@ -429,6 +429,7 @@ def _apply_tone_and_wb(state: dict[str, Any], spec: dict[str, Any], input_type: 
             state["warnings"].append(f"Raster input forces exposure_mode='sensor' (ignored '{exp_mode}').")
         elif exp_mode in ("preview", "scene", "sensor"):
             state["exposure_mode"] = exp_mode
+            state["exposure_mode_stated"] = True
         else:
             raise AgentError("invalid_spec", f"Invalid exposure_mode '{exp_mode}'")
     for field, lo, hi, src in [
