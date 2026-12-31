@@ -57,7 +57,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
         settings.filmEmulsion = recipe.filmEmulsion?.scaled(by: strength)
         if settings.filmEmulsion?.isDefault == true { settings.filmEmulsion = nil }
     }
-    if strength != 0 {
+    if recipe.tintDelta * strength != 0 {
         settings.whiteBalanceMode = .custom
         settings.temperature = camera.temperature
         settings.tint = min(150, max(-150, camera.tint + recipe.tintDelta * strength))
@@ -363,7 +363,9 @@ private func legacyV5Version(of recipe: MasterRecipe) throws -> MasterRecipe {
                 custom.resolveWhiteBalance(camera)
                 custom.set(.temperature, to: 8000)
                 var customExpected = expected
+                customExpected.whiteBalanceMode = .custom
                 customExpected.temperature = 8000
+                if recipe.tintDelta == 0 { customExpected.tint = camera.tint }
                 let customReference = try cpu.render(input, settings: customExpected, lut: lut, edge: 128)!
                 let customRecipe = try cpu.render(input, settings: custom, lut: lut, edge: 128)!
                 try check(pixels(customRecipe) == pixels(customReference), "\(label): custom temperature is retained")

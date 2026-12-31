@@ -60,10 +60,26 @@ void parseMasterRecipeJson(
     MasterRecipeWbConfig& out
 );
 
-void appendMasterRecipeTlv(
+inline void appendMasterRecipeTlv(
     tlv::FrameBuilder& fb,
     const MasterRecipeWbConfig& cfg
-);
+) {
+    const auto nz = [](float v) noexcept { return v == 0.0f ? 0.0f : v; };
+    fb.addBool(tlv::Tag::MasterRecipeActive, cfg.active);
+    fb.addF32(tlv::Tag::MasterRecipeStrength, cfg.strength);
+    fb.addBool(tlv::Tag::MasterRecipeCustomWb, cfg.customWb);
+    fb.addF32(tlv::Tag::MasterRecipeTempKelvin, cfg.temperatureKelvin);
+    fb.addF32(tlv::Tag::MasterRecipeTint, cfg.tint);
+    fb.addU32(tlv::Tag::MasterRecipeWbPolicy, static_cast<uint32_t>(cfg.uncalibratedFallback));
+    if (cfg.stacksBase || cfg.exposureDeltaEv != 0.0f || cfg.highlightsDelta != 0.0f ||
+        cfg.shadowsDelta != 0.0f || cfg.tintDelta != 0.0f) {
+        fb.addBool(tlv::Tag::MasterRecipeStacksBase, cfg.stacksBase);
+        fb.addF32(tlv::Tag::MasterRecipeExposureDeltaEv, nz(cfg.exposureDeltaEv));
+        fb.addF32(tlv::Tag::MasterRecipeHighlightsDelta, nz(cfg.highlightsDelta));
+        fb.addF32(tlv::Tag::MasterRecipeShadowsDelta, nz(cfg.shadowsDelta));
+        fb.addF32(tlv::Tag::MasterRecipeTintDelta, nz(cfg.tintDelta));
+    }
+}
 
 bool decodeMasterRecipeTlvTag(
     uint16_t tag,

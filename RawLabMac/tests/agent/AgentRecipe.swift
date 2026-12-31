@@ -52,7 +52,7 @@ extension RenderEngine {
             throw RenderError.failed(L10n.text("无法生成有效的配方 JSON。"))
         }
         let rasterRelativeActive = raster && (canonicalState.relativeTemperature != 6500 || canonicalState.relativeTint != 0 ||
-            (state.hasActiveRecipeOverlay && abs((state.recipeOverlay?.tint ?? 0) * state.clampedLUTStrength) > 1e-6))
+            (state.hasActiveRecipeOverlay && abs((state.recipeOverlay?.tint ?? 0) * state.recipeScale) > 1e-6))
         let hasV12Features = canonicalState.toneCurve.hasV2Extensions || canonicalState.colorGrading.hasV2Extensions ||
             canonicalState.outputSharpening != .off || rasterRelativeActive
         let schemaVersion = (!raster && state.exposureMode == .previewDisplay) ? 29 :

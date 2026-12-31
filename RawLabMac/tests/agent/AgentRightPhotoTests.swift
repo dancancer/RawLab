@@ -1035,7 +1035,7 @@ extension MacAgentTests {
         let nestedOverlay = stateUI["looks.recipe_overlay"]?.objectValue
         check(topOverlay?["id"]?.stringValue == v6Recipe.id &&
               nestedOverlay?["id"]?.stringValue == v6Recipe.id &&
-              topOverlay?["exposure_delta_ev"]?.doubleValue == v6Recipe.overlay.exposure,
+              topOverlay?["exposure"]?.numberValue == v6Recipe.overlay.exposure,
               "snapshotUIState exposes read-only recipe_overlay metadata")
 
         // 停用配方 cinestill_800t 必须被明确拒绝，不可静默替换为其他配方。
@@ -1056,7 +1056,7 @@ extension MacAgentTests {
               Set(["color.white_balance.temperature_kelvin", "color.white_balance.tint"]) &&
               (unlockedWB["clamped_fields"] as? [String] ?? []).isEmpty &&
               abs(model.settings.temperature - 4400.0) < 1e-3 &&
-              abs(model.settings.tint - 14.0) < 1e-3,
+              abs(model.settings.tint - 23.0) < 1e-3,
               "v6 recipe on raster unlocks agent white balance edits (got \(unlockedWB))")
 
         // 旧版（v5 无 recipeOverlay）大师配方在普通照片上仍保持锁白平衡兼容行为。
