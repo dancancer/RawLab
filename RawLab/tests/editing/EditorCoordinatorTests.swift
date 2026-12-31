@@ -898,7 +898,9 @@ struct EditorCoordinatorTests {
               "raster without master recipe keeps WB probe enabled")
 
         coordinator.selectEditorTool(.recipe)
-        coordinator.workingSettings.masterRecipeID = "classic-chrome"
+        coordinator.workingSettings.masterRecipeID = MasterRecipe.hamadaDaylightV2.id
+        coordinator.workingSettings.masterRecipeSettingsVersion = 5
+        coordinator.workingSettings.recipeOverlay = nil
         check(!coordinator.canUseWBProbe,
               "raster with locked legacy master recipe in workingSettings disables WB probe")
         var v6Raster = RawSettings.default
