@@ -80,6 +80,8 @@ class DevelopController : public QObject {
     Q_PROPERTY(QString lookId READ lookId NOTIFY adjustmentsChanged)
     Q_PROPERTY(double lookStrength READ lookStrength NOTIFY adjustmentsChanged)
     Q_PROPERTY(QString activeLookTitle READ activeLookTitle NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool canApplyRecipeFromOriginal READ canApplyRecipeFromOriginal NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool rasterRecipeWbLocked READ rasterRecipeWbLocked NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantList bundledLooks READ bundledLooks NOTIFY catalogChanged)
     Q_PROPERTY(QVariantList masterRecipes READ masterRecipes NOTIFY catalogChanged)
     Q_PROPERTY(bool lutAssetsAvailable READ lutAssetsAvailable NOTIFY catalogChanged)
@@ -275,10 +277,9 @@ public:
     double wbTint() const noexcept { return state_.params.wbTint; }
     QVariantMap wbDisplayState() const;
     bool hasAsShotWb() const noexcept { return hasAsShotWb_; }
-    QString lookKind() const { return state_.lookKind; }
-    QString lookId() const { return state_.lookId; }
-    double lookStrength() const noexcept { return state_.params.lookStrength; }
-    QString activeLookTitle() const;
+    QString lookKind() const { return state_.lookKind; } QString lookId() const { return state_.lookId; }
+    double lookStrength() const noexcept { return state_.params.lookStrength; } QString activeLookTitle() const;
+    bool canApplyRecipeFromOriginal() const noexcept; bool rasterRecipeWbLocked() const noexcept;
     QVariantList bundledLooks() const { return catalog_.bundledLooksVariant(); }
     QVariantList masterRecipes() const { return catalog_.masterRecipesVariant(); }
     bool lutAssetsAvailable() const noexcept { return catalog_.lutAssetsAvailable(); }
@@ -452,9 +453,8 @@ public:
     void setWbTint(double tint, bool interactive = false);
     Q_INVOKABLE void setWbTempDisplayValue(double value, bool interactive = false);
     Q_INVOKABLE void setWbTintDisplayValue(double value, bool interactive = false);
-    Q_INVOKABLE void setNeutralLook();
-    Q_INVOKABLE void applyBundledLook(const QString& lookId);
-    Q_INVOKABLE void applyMasterRecipe(const QString& recipeId);
+    Q_INVOKABLE void setNeutralLook(); Q_INVOKABLE void applyBundledLook(const QString& lookId);
+    Q_INVOKABLE void applyMasterRecipe(const QString& recipeId); Q_INVOKABLE void applyCurrentRecipeFromOriginal();
     Q_INVOKABLE void setLookStrength(double value, bool interactive = false);
     Q_INVOKABLE void updateAnalogOpticalDiffusion(const QVariantMap& patch, bool interactive = false);
     Q_INVOKABLE void updateAnalogFilmEmulsion(const QVariantMap& patch, bool interactive = false);

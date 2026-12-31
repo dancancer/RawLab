@@ -1321,11 +1321,11 @@ void AgentTakeoverTests::testRasterWhiteBalanceModesAndMasterRecipeLock() {
                  qPrintable(QStringLiteral("mode=%1 got %2/%3").arg(QString::fromLatin1(reset)).arg(ctrl.wbTempKelvin()).arg(ctrl.wbTint())));
     }
 
-    // 大师配方锁定普通照片白平衡：写进 clamped_fields，不写进 applied_fields。
+    // v6 大师配方放开普通照片相对白平衡：允许色温/色调写入，不再被拦进 clamped_fields。
     ctrl.agent()->stopActiveTakeover();
     ctrl.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
     QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 8000);
-    const QJsonObject locked = callRpcPumpingEvents(
+    const QJsonObject unlocked = callRpcPumpingEvents(
         ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"),
         QJsonObject{
             {QStringLiteral("session_id"), QStringLiteral("sess-rwb-2")},
@@ -1334,15 +1334,19 @@ void AgentTakeoverTests::testRasterWhiteBalanceModesAndMasterRecipeLock() {
             {QStringLiteral("changes"), QJsonObject{{QStringLiteral("color.white_balance.temperature_kelvin"), -2500.0},
                                                     {QStringLiteral("light.exposure"), 0.2}}},
             {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_cli")},
-                                                       {QStringLiteral("source_note"), QStringLiteral("Recipe lock")}}},
+                                                       {QStringLiteral("source_note"), QStringLiteral("Recipe v6 raster WB")}}},
         }, id++).value(QStringLiteral("result")).toObject();
-    QVERIFY(locked.value(QStringLiteral("applied")).toBool());
-    const QJsonArray appliedFields = locked.value(QStringLiteral("applied_fields")).toArray();
-    const QJsonArray clampedFields = locked.value(QStringLiteral("clamped_fields")).toArray();
+    QVERIFY(unlocked.value(QStringLiteral("applied")).toBool());
+    const QJsonArray appliedFields = unlocked.value(QStringLiteral("applied_fields")).toArray();
+    const QJsonArray clampedFields = unlocked.value(QStringLiteral("clamped_fields")).toArray();
     QVERIFY(appliedFields.contains(QStringLiteral("light.exposure")));
-    QVERIFY(!appliedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
-    QVERIFY(clampedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
-    QVERIFY(std::abs(ctrl.wbTempKelvin() - 6500.0) < 1.0);
+    QVERIFY(appliedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
+    QVERIFY(!clampedFields.contains(QStringLiteral("color.white_balance.temperature_kelvin")));
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 4000.0) < 1.0);
+    const QJsonObject stateReply = unlocked.value(QStringLiteral("state")).toObject();
+    QVERIFY(stateReply.value(QStringLiteral("recipe_overlay")).isObject());
+    QCOMPARE(stateReply.value(QStringLiteral("recipe_overlay")).toObject().value(QStringLiteral("id")).toString(),
+             QStringLiteral("hamada_daylight_v2"));
 }
 
 void AgentTakeoverTests::testDiffKelvinTargetDisambiguationOnRasterAndRaw() {

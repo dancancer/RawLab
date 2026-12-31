@@ -454,7 +454,8 @@ private slots:
         controller.setDataDir(tempDir.path());
         controller.setPreviewLongEdge(256);
         QCOMPARE(controller.bundledLooks().size(), 24);
-        QCOMPARE(controller.masterRecipes().size(), 14);
+        QCOMPARE(controller.masterRecipes().size(), 13);
+        QCOMPARE(controller.catalog().masterRecipes().size(), size_t(14));
 
         // Verify Master Recipe names, subtitles, tooltips (summaries), and activeLookTitle localize cleanly
         // under English and non-CJK fallback locales (e.g., Dutch nl_NL -> English), with zero leaked CJK.
@@ -473,7 +474,7 @@ private slots:
                  }) {
                 QLocale::setDefault(loc);
                 const QVariantList localizedRecipes = controller.masterRecipes();
-                QCOMPARE(localizedRecipes.size(), 14);
+                QCOMPARE(localizedRecipes.size(), 13);
                 QString hamadaName;
                 QString yasuiName;
                 for (const QVariant& item : localizedRecipes) {
