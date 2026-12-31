@@ -310,6 +310,35 @@ def _is_bw_active(bw: dict[str, Any]) -> bool:
     return bool(bw.get("enabled")) or any(bw["mixer"][c] != 0.0 for c in BW_MIXER_CHANNELS)
 
 
+def _scale_analog_obj(kind: str, obj: dict[str, Any] | None, scale: float) -> dict[str, Any] | None:
+    if not isinstance(obj, dict):
+        return None
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in obj.items()}
+    if not out.get("enabled") or scale == 1.0:
+        return out
+    if scale == 0.0:
+        out["enabled"] = False
+        if kind == "optical_diffusion" and "intensity" in out:
+            out["intensity"] = 0.0
+        if kind == "film_emulsion":
+            if "strength" in out:
+                out["strength"] = 0.0
+            if "exposure_ev" in out:
+                out["exposure_ev"] = 0.0
+        return out
+    if kind == "optical_diffusion" and "intensity" in out:
+        out["intensity"] = round(_clamp(float(out["intensity"]) * scale, 0.0, 3.0), 4)
+    elif kind == "film_emulsion":
+        if "strength" in out:
+            out["strength"] = round(_clamp(float(out["strength"]) * scale, 0.0, 1.0), 4)
+        if "exposure_ev" in out:
+            out["exposure_ev"] = round(_clamp(float(out["exposure_ev"]) * scale, -4.0, 4.0), 4)
+        for sub, hi in (("halation", 2.5), ("grain", 2.5)):
+            if isinstance(out.get(sub), dict) and "amount" in out[sub]:
+                out[sub]["amount"] = round(_clamp(float(out[sub]["amount"]) * scale, 0.0, hi), 4)
+    return out
+
+
 def _has_v25_features(norm: dict[str, Any]) -> bool:
     cg, grain, sv2, hal, blm, lc = norm["color_grading"], norm["grain"], norm["sharpen_v2"], norm["halation"], norm["bloom"], norm["lens_correction"]
     return bool(
@@ -322,6 +351,8 @@ def _has_v25_features(norm: dict[str, Any]) -> bool:
         or hal["amount"] != 0.0 or blm["amount"] != 0.0
         or sv2["luminance_v2"] or sv2["radius"] != 1.0 or sv2["detail"] != 25.0 or sv2["masking"] != 0.0
         or lc["defringe_purple_amount"] != 0.0 or lc["defringe_green_amount"] != 0.0 or norm["local_masks"]["layers"]
+        or (isinstance(norm.get("optical_diffusion"), dict) and norm["optical_diffusion"].get("enabled"))
+        or (isinstance(norm.get("film_emulsion"), dict) and norm["film_emulsion"].get("enabled"))
     )
 
 
@@ -365,9 +396,12 @@ def _initial_state(eff_input_path: str | None, input_type: str, is_x3f: bool, x3
     return {
         # Start values the spec really wrote. sync-edit sends only these, so a saved photo keeps its own.
         "stated": set() if stated_version is None else {"processing_version"},
+        "base_stated": set(),
         "input_path": eff_input_path, "input_type": input_type, "is_x3f": is_x3f,
         "x3f_mode": x3f_mode if x3f_mode in ("normal-v1", "legacy") else "normal-v1",
         "processing_version": version, "look_ref": None, "look_path": None, "film_id": "", "look_kind": "neutral",
+        "master_recipe_id": None, "master_recipe_settings_version": None, "recipe_overlay": None, "from_original": False,
+        "optical_diffusion": None, "film_emulsion": None, "optical_diffusion_raw": None, "film_emulsion_raw": None,
         "strength_pct": 100.0, "exposure_mode": "sensor" if input_type == "raster" else "preview_display",
         "exposure_ev": 0.0, "brightness": 1.0, "wb_mode": "none" if input_type == "raster" else "camera",
         "temperature_kelvin": 6500.0, "tint": 0.0, "contrast": 0.0, "highlights": 0.0, "shadows": 0.0,
@@ -389,66 +423,92 @@ def _initial_state(eff_input_path: str | None, input_type: str, is_x3f: bool, x3
     }
 
 
+def _populate_recipe_styles(dst: dict[str, Any], rec: dict[str, Any], scale: float) -> None:
+    dst["contrast"] = _clamp(rec.get("contrastDelta", 0.0) * scale, -100.0, 100.0)
+    dst["saturation"] = _clamp(rec.get("saturationDelta", 0.0) * scale, -100.0, 100.0)
+    dst["hsl"] = {ax: [_clamp(v * scale, -100.0, 100.0) for v in rec["hsl"][ax]] for ax in ("hue", "saturation", "lightness")}
+    tone_rec, atmo_rec = rec.get("tone") or {}, rec.get("atmosphere") or {}
+    dst["black_point"] = _clamp(tone_rec.get("blackPoint", 0.0) * scale, -100.0, 100.0)
+    dst["white_point"] = _clamp(tone_rec.get("whitePoint", 0.0) * scale, -100.0, 100.0)
+    dst["vibrance"] = _clamp(tone_rec.get("vibrance", 0.0) * scale, -100.0, 100.0)
+    dst["clarity"] = _clamp(atmo_rec.get("clarity", 0.0) * scale, -100.0, 100.0)
+    dst["dehaze"] = _clamp(atmo_rec.get("dehaze", 0.0) * scale, -100.0, 100.0)
+    dst["texture"] = _clamp(atmo_rec.get("texture", 0.0) * scale, -100.0, 100.0)
+    if rec.get("curve"):
+        parsed_rc = _parse_curve(rec["curve"])
+        parsed_rc["master"] = _scale_curve_shape(parsed_rc["master"], scale)
+        for cname in ("red", "green", "blue"):
+            parsed_rc["channels"][cname] = _scale_curve_shape(parsed_rc["channels"][cname], scale)
+        dst["curve"] = parsed_rc
+    if rec.get("grading"):
+        gr = _parse_grading(rec["grading"])
+        for z in ("shadows", "midtones", "highlights", "global"):
+            gr[z]["saturation"] = round(_clamp(gr[z]["saturation"] * scale, 0.0, 100.0), 4)
+            gr[z]["luminance"] = round(_clamp(gr[z]["luminance"] * scale, -100.0, 100.0), 4)
+        dst["color_grading"] = gr
+    if isinstance(rec.get("calibration"), dict):
+        dst["calibration"] = {k: round(_clamp(v * scale, -100.0, 100.0), 4) for k, v in _parse_calibration(rec["calibration"]).items()}
+    if isinstance(rec.get("selectiveColor"), dict):
+        sc = _parse_selective_color(rec["selectiveColor"])
+        for b in SELECTIVE_COLOR_BANDS:
+            for c in ("cyan", "magenta", "yellow", "black"):
+                sc["bands"][b][c] = round(_clamp(sc["bands"][b][c] * scale, -100.0, 100.0), 4)
+        dst["selective_color"] = sc
+    if isinstance(rec.get("grain"), dict):
+        rg = rec["grain"]
+        dst["grain"]["amount"] = round(_clamp(rg.get("amount", 0.0) * scale, 0.0, 100.0), 4)
+        if rg.get("size") is not None:
+            dst["grain"]["size"] = round(_clamp(rg["size"], 0.0, 100.0), 4)
+        if rg.get("roughness") is not None:
+            dst["grain"]["roughness"] = round(_clamp(rg["roughness"], 0.0, 100.0), 4)
+        if rg.get("toneCurve") in ("legacy", "negative_asymmetric"):
+            dst["grain"]["tone_curve"] = rg["toneCurve"]
+        if rg.get("formatPreset") in ("custom", "135", "120"):
+            dst["grain"]["format_preset"] = rg["formatPreset"]
+    if isinstance(rec.get("filmOptics"), dict):
+        fo = rec["filmOptics"]
+        dst["halation"]["amount"] = round(_clamp(fo.get("halationAmount", 0.0) * scale, 0.0, 100.0), 4)
+        for sk, dk, lo, hi in [("halationThreshold", "threshold", 0.0, 100.0), ("halationRadius", "radius", 0.0, 100.0), ("halationHue", "hue", -100.0, 100.0)]:
+            if fo.get(sk) is not None:
+                dst["halation"][dk] = round(_clamp(fo[sk], lo, hi), 4)
+        dst["bloom"]["amount"] = round(_clamp(fo.get("bloomAmount", 0.0) * scale, 0.0, 100.0), 4)
+        for sk, dk in [("bloomThreshold", "threshold"), ("bloomRadius", "radius")]:
+            if fo.get(sk) is not None:
+                dst["bloom"][dk] = round(_clamp(fo[sk], 0.0, 100.0), 4)
+
+
 def _apply_master_recipe(state: dict[str, Any], master_id: str, recipe_scale: float, catalog: dict[str, Any]) -> None:
     recipes = {r["id"]: r for r in catalog["master_recipes"]}
     if master_id not in recipes:
         raise AgentError("unknown_recipe", f"Unknown master_recipe '{master_id}'.")
     rec = recipes[master_id]
     state["look_ref"] = master_id
-    for dst, src, lo, hi in [
-        ("exposure_ev", "exposureDelta", -20.0, 20.0), ("contrast", "contrastDelta", -100.0, 100.0),
-        ("highlights", "highlightsDelta", -100.0, 100.0), ("shadows", "shadowsDelta", -100.0, 100.0),
-        ("saturation", "saturationDelta", -100.0, 100.0),
-    ]:
-        state[dst] = _clamp(rec.get(src, 0.0) * recipe_scale, lo, hi)
-    if rec.get("tintDelta", 0.0) != 0.0:
-        state["warnings"].append(f"Master recipe '{master_id}' defines tintDelta={rec['tintDelta']}; set white_balance.mode='temperature' explicitly to carry tint.")
-    state["hsl"] = {ax: [_clamp(v * recipe_scale, -100.0, 100.0) for v in rec["hsl"][ax]] for ax in ("hue", "saturation", "lightness")}
-    tone_rec, atmo_rec = rec.get("tone") or {}, rec.get("atmosphere") or {}
-    state["black_point"] = _clamp(tone_rec.get("blackPoint", 0.0) * recipe_scale, -100.0, 100.0)
-    state["white_point"] = _clamp(tone_rec.get("whitePoint", 0.0) * recipe_scale, -100.0, 100.0)
-    state["vibrance"] = _clamp(tone_rec.get("vibrance", 0.0) * recipe_scale, -100.0, 100.0)
-    state["clarity"] = _clamp(atmo_rec.get("clarity", 0.0) * recipe_scale, -100.0, 100.0)
-    state["dehaze"] = _clamp(atmo_rec.get("dehaze", 0.0) * recipe_scale, -100.0, 100.0)
-    if rec.get("curve"):
-        parsed_rc = _parse_curve(rec["curve"])
-        parsed_rc["master"] = _scale_curve_shape(parsed_rc["master"], recipe_scale)
-        state["curve"] = parsed_rc
-    if rec.get("grading"):
-        gr = _parse_grading(rec["grading"])
-        for z in ("shadows", "midtones", "highlights", "global"):
-            gr[z]["saturation"] = round(_clamp(gr[z]["saturation"] * recipe_scale, 0.0, 100.0), 4)
-            gr[z]["luminance"] = round(_clamp(gr[z]["luminance"] * recipe_scale, -100.0, 100.0), 4)
-        state["color_grading"] = gr
-    if isinstance(rec.get("calibration"), dict):
-        state["calibration"] = {k: round(_clamp(v * recipe_scale, -100.0, 100.0), 4) for k, v in _parse_calibration(rec["calibration"]).items()}
-    if isinstance(rec.get("selectiveColor"), dict):
-        sc = _parse_selective_color(rec["selectiveColor"])
-        for b in SELECTIVE_COLOR_BANDS:
-            for c in ("cyan", "magenta", "yellow", "black"):
-                sc["bands"][b][c] = round(_clamp(sc["bands"][b][c] * recipe_scale, -100.0, 100.0), 4)
-        state["selective_color"] = sc
-    if isinstance(rec.get("grain"), dict):
-        rg = rec["grain"]
-        state["grain"]["amount"] = round(_clamp(rg.get("amount", 0.0) * recipe_scale, 0.0, 100.0), 4)
-        if rg.get("size") is not None:
-            state["grain"]["size"] = round(_clamp(rg["size"], 0.0, 100.0), 4)
-        if rg.get("roughness") is not None:
-            state["grain"]["roughness"] = round(_clamp(rg["roughness"], 0.0, 100.0), 4)
-        if rg.get("toneCurve") in ("legacy", "negative_asymmetric"):
-            state["grain"]["tone_curve"] = rg["toneCurve"]
-        if rg.get("formatPreset") in ("custom", "135", "120"):
-            state["grain"]["format_preset"] = rg["formatPreset"]
-    if isinstance(rec.get("filmOptics"), dict):
-        fo = rec["filmOptics"]
-        state["halation"]["amount"] = round(_clamp(fo.get("halationAmount", 0.0) * recipe_scale, 0.0, 100.0), 4)
-        for sk, dk, lo, hi in [("halationThreshold", "threshold", 0.0, 100.0), ("halationRadius", "radius", 0.0, 100.0), ("halationHue", "hue", -100.0, 100.0)]:
-            if fo.get(sk) is not None:
-                state["halation"][dk] = round(_clamp(fo[sk], lo, hi), 4)
-        state["bloom"]["amount"] = round(_clamp(fo.get("bloomAmount", 0.0) * recipe_scale, 0.0, 100.0), 4)
-        for sk, dk in [("bloomThreshold", "threshold"), ("bloomRadius", "radius")]:
-            if fo.get(sk) is not None:
-                state["bloom"][dk] = round(_clamp(fo[sk], 0.0, 100.0), 4)
+    state["master_recipe_id"] = master_id
+    state["master_recipe_settings_version"] = int(rec.get("settingsVersion", 6))
+    state["recipe_overlay"] = {
+        "id": master_id,
+        "exposure": round(_clamp(rec.get("exposureDelta", 0.0), -5.0, 5.0), 6),
+        "highlights": round(_clamp(-float(rec.get("highlightsDelta", 0.0)) / 100.0, -1.0, 1.0), 6),
+        "shadows": round(_clamp(float(rec.get("shadowsDelta", 0.0)) / 100.0, -1.0, 1.0), 6),
+        "tint": round(_clamp(rec.get("tintDelta", 0.0), -150.0, 150.0), 4),
+    }
+    if rec.get("tintDelta", 0.0) != 0.0 and state["input_type"] == "raw":
+        state["warnings"].append(f"Master recipe '{master_id}' defines tintDelta={rec['tintDelta']}; stored in recipe_overlay (SessionState resolves camera/auto WB + tintDelta).")
+    _populate_recipe_styles(state, rec, recipe_scale)
+    if recipe_scale != 1.0:
+        unscaled = {
+            "grain": dict(state["grain"]), "halation": dict(state["halation"]), "bloom": dict(state["bloom"]),
+            "curve": _default_curve(), "color_grading": _default_grading(), "calibration": _default_calibration(),
+            "selective_color": _default_selective_color(), "hsl": _default_hsl(),
+        }
+        _populate_recipe_styles(unscaled, rec, 1.0)
+        state["recipe_unscaled"] = unscaled
+    raw_od = rec.get("opticalDiffusion") if isinstance(rec.get("opticalDiffusion"), dict) else None
+    raw_fe = rec.get("filmEmulsion") if isinstance(rec.get("filmEmulsion"), dict) else None
+    state["optical_diffusion_raw"] = raw_od
+    state["film_emulsion_raw"] = raw_fe
+    state["optical_diffusion"] = _scale_analog_obj("optical_diffusion", raw_od, recipe_scale)
+    state["film_emulsion"] = _scale_analog_obj("film_emulsion", raw_fe, recipe_scale)
 
 
 def _apply_tone_and_wb(state: dict[str, Any], spec: dict[str, Any], input_type: str) -> None:
@@ -479,6 +539,8 @@ def _apply_tone_and_wb(state: dict[str, Any], spec: dict[str, Any], input_type: 
     ]:
         if src is not None:
             state[field] = _clamp(src, lo, hi)
+            if field in ("exposure_ev", "highlights", "shadows"):
+                state["base_stated"].add("exposure" if field == "exposure_ev" else field)
     raw_curve = _pick(spec.get("curve"), light.get("curve"), tone.get("curve"))
     if raw_curve is not None:
         state["curve"] = _parse_curve(raw_curve)
@@ -487,12 +549,22 @@ def _apply_tone_and_wb(state: dict[str, Any], spec: dict[str, Any], input_type: 
         state["s_curve"] = 0.0
     wb_obj = _pick(spec.get("white_balance"), color.get("white_balance"))
     wb_mode = wb_obj.get("mode") if isinstance(wb_obj, dict) else _pick(spec.get("wb_mode"), color.get("wb_mode"))
-    wb_temp = _pick(wb_obj.get("temperature_kelvin") if isinstance(wb_obj, dict) else None, wb_obj.get("temperature") if isinstance(wb_obj, dict) else None, spec.get("temperature_kelvin"), spec.get("temperature"), color.get("temperature_kelvin"))
-    wb_tint = _pick(wb_obj.get("tint") if isinstance(wb_obj, dict) else None, spec.get("tint"), color.get("tint"))
+    wb_temp = _pick(wb_obj.get("temperature_kelvin") if isinstance(wb_obj, dict) else None, wb_obj.get("relative_temperature") if isinstance(wb_obj, dict) else None, wb_obj.get("temperature") if isinstance(wb_obj, dict) else None, spec.get("temperature_kelvin"), spec.get("temperature"), color.get("temperature_kelvin"))
+    wb_tint = _pick(wb_obj.get("tint") if isinstance(wb_obj, dict) else None, wb_obj.get("relative_tint") if isinstance(wb_obj, dict) else None, spec.get("tint"), color.get("tint"))
+    if wb_mode is not None or wb_temp is not None or wb_tint is not None:
+        state["base_stated"].add("white_balance")
     if input_type == "raster":
-        state["wb_mode"] = "none"
-        if wb_mode and wb_mode != "none":
-            state["warnings"].append(f"Raster input forces white_balance.mode='none' (ignored '{wb_mode}').")
+        if wb_mode in ("none", "relative"):
+            state["wb_mode"] = wb_mode
+        elif wb_mode is None and (wb_temp is not None or wb_tint is not None):
+            state["wb_mode"] = "relative"
+        else:
+            state["wb_mode"] = "none"
+            if wb_mode is not None:
+                state["warnings"].append(f"Raster input supports white_balance.mode 'none' or 'relative' (ignored '{wb_mode}').")
+        if state["wb_mode"] == "relative":
+            state["temperature_kelvin"] = _clamp(wb_temp if wb_temp is not None else 6500.0, 2000.0, 50000.0)
+            state["tint"] = _clamp(wb_tint if wb_tint is not None else 0.0, -150.0, 150.0)
     else:
         if wb_mode is not None:
             if wb_mode not in ("camera", "auto", "temperature"):
@@ -553,6 +625,12 @@ def _apply_v25_color_and_fx(state: dict[str, Any], spec: dict[str, Any]) -> None
         for k in ("amount", "threshold", "radius"):
             if raw_bloom.get(k) is not None:
                 state["bloom"][k] = round(_clamp(raw_bloom[k], 0.0, 100.0), 4)
+    if "optical_diffusion" in spec:
+        state["optical_diffusion"] = dict(spec["optical_diffusion"]) if isinstance(spec["optical_diffusion"], dict) else None
+        state["optical_diffusion_raw"] = state["optical_diffusion"]
+    if "film_emulsion" in spec:
+        state["film_emulsion"] = dict(spec["film_emulsion"]) if isinstance(spec["film_emulsion"], dict) else None
+        state["film_emulsion_raw"] = state["film_emulsion"]
 
 
 def _apply_denoise_lens_geom(state: dict[str, Any], spec: dict[str, Any], input_type: str, is_x3f: bool) -> None:
@@ -621,6 +699,8 @@ def normalize_spec(spec: dict[str, Any], input_path: str | None, look_dirs: list
     x3f_mode = str(spec.get("x3f_mode") or (spec_input.get("x3f_mode") if isinstance(spec_input, dict) else None) or "normal-v1")
     state = _initial_state(eff_input_path, input_type, is_x3f, x3f_mode, _stated_processing_version(spec))
 
+    if "from_original" in spec:
+        state["from_original"] = bool(spec["from_original"])
     if "strength_pct" in spec:
         state["strength_pct"] = _clamp(spec["strength_pct"], 0.0, 200.0)
     elif "strength" in spec:
@@ -670,7 +750,7 @@ def norm_from_edit_recipe(recipe: dict[str, Any], input_path: str | None, look_d
     for ck in ("calibration", "point_color", "selective_color", "bw"):
         if ck in col:
             spec[ck] = col[ck]
-    for ek in ("hsl", "color_grading", "lens_correction", "geometry", "local_masks"):
+    for ek in ("hsl", "color_grading", "lens_correction", "geometry", "local_masks", "optical_diffusion", "film_emulsion"):
         if ek in edits:
             spec[ek] = edits[ek]
     # A recipe without wavelet settings renders without them, so the new-photo default must not slip in.

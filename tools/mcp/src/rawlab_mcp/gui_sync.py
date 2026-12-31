@@ -188,6 +188,7 @@ def _build_sync_photo_edit_request(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    from_original: bool = False,
     source_kind: str = "agent_mcp",
     source_note: str | None = None,
     source_timestamp_ms: int | None = None,
@@ -196,6 +197,8 @@ def _build_sync_photo_edit_request(
     snapshot_name: str | None = None,
 ) -> dict[str, Any]:
     _validate_edits_controlled_paths(data_dir)
+    if type(from_original) is not bool:
+        raise AdapterError("from_original must be a boolean", "invalid_argument")
     prov_fields = _validate_provenance_and_snapshot_args(
         source_kind=source_kind,
         source_note=source_note,
@@ -204,7 +207,7 @@ def _build_sync_photo_edit_request(
         snapshot_session_id=snapshot_session_id,
         snapshot_name=snapshot_name,
     )
-    return {
+    req: dict[str, Any] = {
         "data_dir": str(data_dir),
         "photo_path": str(photo_canonical),
         "adjustments": adjustments,
@@ -213,6 +216,9 @@ def _build_sync_photo_edit_request(
         "master_recipe_id": master_recipe_id,
         **prov_fields,
     }
+    if from_original:
+        req["from_original"] = True
+    return req
 
 
 def _build_snapshots_list_request(
@@ -430,6 +436,7 @@ async def sync_photo_edit_async(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    from_original: bool = False,
     source_kind: str = "agent_mcp",
     source_note: str | None = None,
     source_timestamp_ms: int | None = None,
@@ -445,6 +452,7 @@ async def sync_photo_edit_async(
         is_raster=is_raster,
         film_id=film_id,
         master_recipe_id=master_recipe_id,
+        from_original=from_original,
         source_kind=source_kind,
         source_note=source_note,
         source_timestamp_ms=source_timestamp_ms,
@@ -499,6 +507,7 @@ def sync_photo_edit(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    from_original: bool = False,
     source_kind: str = "agent_mcp",
     source_note: str | None = None,
     source_timestamp_ms: int | None = None,
@@ -514,6 +523,7 @@ def sync_photo_edit(
         is_raster=is_raster,
         film_id=film_id,
         master_recipe_id=master_recipe_id,
+        from_original=from_original,
         source_kind=source_kind,
         source_note=source_note,
         source_timestamp_ms=source_timestamp_ms,

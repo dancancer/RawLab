@@ -7,7 +7,7 @@ from typing import Any
 
 BUNDLED_SNAPSHOT_PATH = Path(__file__).resolve().with_name("catalog_data.json")
 _DIFFUSION_EDGE_MODES = frozenset({"mirrored", "repeated", "vignette"})
-_FILM_FORMATS = frozenset({"8mm", "16mm", "35mm", "half_frame", "645", "6x6", "6x7", "6x9", "120", "4x5"})
+_FILM_FORMATS = frozenset({"8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5"})
 _FILM_OUTPUT_MODES = frozenset({"print", "negative_scan"})
 _DIFFUSION_KEYS = frozenset({
     "enabled", "family", "preset", "intensity", "focal_mm",
@@ -46,22 +46,23 @@ def _validate_optical_diffusion(
             raise ValueError(f"{prefix} unknown preset ({obj['family']!r}, {obj['preset']!r})")
     if "intensity" in obj:
         _check_num(obj["intensity"], f"{prefix}.intensity", 0.0, 3.0)
-    if "focal_mm" in obj:
+    if "focal_mm" in obj and obj["focal_mm"] is not None:
         _check_num(obj["focal_mm"], f"{prefix}.focal_mm", 12.0, 300.0)
     if "edge_mode" in obj and obj["edge_mode"] not in _DIFFUSION_EDGE_MODES:
         raise ValueError(f"{prefix}.edge_mode must be one of {sorted(_DIFFUSION_EDGE_MODES)}")
     if "edge_gain" in obj:
-        _check_num(obj["edge_gain"], f"{prefix}.edge_gain", 0.0, 4.0)
+        _check_num(obj["edge_gain"], f"{prefix}.edge_gain", 0.0, 3.0)
     if "highlight_boost_ev" in obj:
-        _check_num(obj["highlight_boost_ev"], f"{prefix}.highlight_boost_ev", 0.0, 6.0)
+        _check_num(obj["highlight_boost_ev"], f"{prefix}.highlight_boost_ev", 0.0, 4.0)
     if "highlight_recovery" in obj:
         hr = obj["highlight_recovery"]
-        if not isinstance(hr, dict) or (set(hr) - {"enabled", "clip_start"}):
+        if not isinstance(hr, dict) or (set(hr) - {"enabled", "radius", "saturation", "clip_start"}):
             raise ValueError(f"{prefix}.highlight_recovery invalid")
         if "enabled" in hr and not isinstance(hr["enabled"], bool):
             raise ValueError(f"{prefix}.highlight_recovery.enabled must be boolean")
-        if "clip_start" in hr:
-            _check_num(hr["clip_start"], f"{prefix}.highlight_recovery.clip_start", 0.5, 1.0)
+        for k, lo, hi in (("radius", 1.0, 32.0), ("saturation", 0.0, 3.0), ("clip_start", 0.5, 8.0)):
+            if k in hr:
+                _check_num(hr[k], f"{prefix}.highlight_recovery.{k}", lo, hi)
 
 
 def _validate_film_emulsion(
@@ -92,7 +93,7 @@ def _validate_film_emulsion(
     if "output_mode" in obj and obj["output_mode"] not in _FILM_OUTPUT_MODES:
         raise ValueError(f"{prefix}.output_mode invalid: {obj['output_mode']!r}")
     if "strength" in obj:
-        _check_num(obj["strength"], f"{prefix}.strength", 0.0, 2.0)
+        _check_num(obj["strength"], f"{prefix}.strength", 0.0, 1.0)
     if "exposure_ev" in obj:
         _check_num(obj["exposure_ev"], f"{prefix}.exposure_ev", -4.0, 4.0)
     if "halation" in obj:
@@ -101,19 +102,20 @@ def _validate_film_emulsion(
             raise ValueError(f"{prefix}.halation invalid")
         if "enabled" in h and not isinstance(h["enabled"], bool):
             raise ValueError(f"{prefix}.halation.enabled must be boolean")
-        for k, lo, hi in (("amount", 0.0, 4.0), ("threshold_ev", 0.0, 6.0), ("radius_scale", 0.2, 4.0), ("amber_ratio", 0.0, 1.0)):
+        for k, lo, hi in (("amount", 0.0, 2.5), ("threshold_ev", -1.0, 5.0), ("radius_scale", 0.25, 4.0), ("amber_ratio", 0.0, 1.0)):
             if k in h:
                 _check_num(h[k], f"{prefix}.halation.{k}", lo, hi)
     if "grain" in obj:
         g = obj["grain"]
-        if not isinstance(g, dict) or (set(g) - {"enabled", "amount", "seed"}):
+        if not isinstance(g, dict) or (set(g) - {"enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed"}):
             raise ValueError(f"{prefix}.grain invalid")
         if "enabled" in g and not isinstance(g["enabled"], bool):
             raise ValueError(f"{prefix}.grain.enabled must be boolean")
-        if "amount" in g:
-            _check_num(g["amount"], f"{prefix}.grain.amount", 0.0, 2.0)
-        if "seed" in g and (isinstance(g["seed"], bool) or not isinstance(g["seed"], int) or g["seed"] < 0):
-            raise ValueError(f"{prefix}.grain.seed must be a non-negative integer")
+        for k, lo, hi, allow_null in (("amount", 0.0, 2.5, False), ("iso", 0.0, 6400.0, True), ("chroma_coupling", 0.0, 1.0, True), ("exposure_coupling", 0.0, 2.0, False)):
+            if k in g and not (allow_null and g[k] is None):
+                _check_num(g[k], f"{prefix}.grain.{k}", lo, hi)
+        if "seed" in g and g["seed"] is not None and (isinstance(g["seed"], bool) or not isinstance(g["seed"], int) or g["seed"] < 0 or g["seed"] > 0xFFFFFFFF):
+            raise ValueError(f"{prefix}.grain.seed must be a uint32 integer")
 
 
 def validate_master_recipes(master_recipes: Any, shared: Path | None = None) -> None:
