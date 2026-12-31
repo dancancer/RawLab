@@ -362,6 +362,58 @@ class BshCliTests(unittest.TestCase):
         self.assertEqual(json.loads(bad3.stdout)["error"]["code"], "io_error")
 
 
+@unittest.skipIf(sys.platform == "win32", "rawlab-photo-agent does not run on Windows")
+class PhotoAgentSkillTests(unittest.TestCase):
+    SCRIPT = pathlib.Path(__file__).resolve().parents[2] / ".agents" / "skills" / "rawlab-photo-agent" / "scripts" / "rawlab_agent.py"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="rawlab-photo-agent-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.data = self.root / "data"
+        self.photo = self.root / "photo.dng"
+        self.photo.write_bytes((FIXTURES / "bayer-demosaic.dng").read_bytes())
+
+    def save(self, adjustments):
+        request = self.root / "save.json"
+        request.write_text(json.dumps({"data_dir": str(self.data), "photo_path": str(self.photo), "is_raster": False,
+                                       "auto_snapshot": False, "adjustments": adjustments}), encoding="utf-8")
+        proc = subprocess.run([str(CLI), "--sync-photo-edit", "--request", str(request), "--json"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def sync(self, spec):
+        path = self.root / "spec.json"
+        path.write_text(json.dumps(spec), encoding="utf-8")
+        proc = subprocess.run([sys.executable, str(self.SCRIPT), "sync-edit", "--cli", str(CLI), "--data-dir", str(self.data),
+                               "--photo", str(self.photo), "--spec", str(path)], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def saved(self):
+        records = json.loads((self.data / "Edits" / "edits.json").read_text(encoding="utf-8"))["records"]
+        self.assertEqual(len(records), 1)
+        return next(iter(records.values()))["state"]["settings"]
+
+    def test_sync_edit_keeps_version_and_baseline_of_a_saved_photo(self):
+        for version in (2, 3, 4):
+            with self.subTest(version=version):
+                self.save({"processing_version": version, "exposure_mode": "scene", "contrast": 0})
+                before = self.saved()
+                self.assertEqual(before["processing"]["version"], version)
+                self.sync({"contrast": 12})
+                after = self.saved()
+                self.assertEqual(after["contrast"], 12)
+                self.assertEqual(after["processing"], before["processing"])
+                self.assertEqual(after["exposureMode"], before["exposureMode"])
+
+    def test_sync_edit_writes_a_baseline_the_spec_states(self):
+        self.save({"processing_version": 4, "exposure_mode": "scene"})
+        scene = self.saved()["exposureMode"]
+        self.sync({"exposure_mode": "preview"})
+        after = self.saved()
+        self.assertNotEqual(after["exposureMode"], scene)
+        self.assertEqual(after["processing"]["version"], 4)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=pathlib.Path, required=True)

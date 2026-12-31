@@ -341,6 +341,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                          runtime->filterContext->nativeQueue != ctx ||
                          runtime->filterContext->nativeSurface != surf)) {
                         runtime->filterContext->device.reset();
+                        runtime->filterContext->eawDevice.reset();
                         runtime->filterContext->nativeDevice = dpy;
                         runtime->filterContext->nativeQueue = ctx;
                         runtime->filterContext->nativeSurface = surf;
