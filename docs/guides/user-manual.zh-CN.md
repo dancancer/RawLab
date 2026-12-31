@@ -228,11 +228,15 @@ rm -rf ~/.cache/RawLab ~/.cache/rawlab
 
 在管线前端先定胶片外观或大师配方，能用更少步数获得一致影调。
 
-### 使用 24 款内置胶片模拟与 14 款大师配方
+### 使用 24 款内置胶片模拟与 13 款大师配方
 
-1. 打开 **外观**，浏览 **24 款纯原创开源胶片模拟**（`EKTAR 100 RawLab edition` 与 23 款纯净 Kodak 胶片外观，如 Kodachrome、Portra、Ektar、Ektachrome、TRI-X、T-MAX）或 **14 款参数化大师配方**。
+1. 打开 **外观**，浏览 **24 款纯原创开源胶片模拟**（`EKTAR 100 RawLab edition` 与 23 款纯净 Kodak 胶片外观，如 Kodachrome、Portra、Ektar、Ektachrome、TRI-X、T-MAX）或 **13 款可选参数化大师配方**（已为处理版本 5 重新调校；**CineStill 800T** 配方已从可选列表中移除，之前套过它的照片打开、复制、重置和导出仍保持原样，**胶片模拟** 里的 `800T` 胶片不受影响）。
 2. 按分类、关键词搜索或 **最近使用** 快速筛选。
-3. 调节 **强度（0–200%）**：`40%–80%` 克制自然，`100%–200%` 强化风格张力。
+3. **大师配方保留你的基础调整**：套用或切换大师配方时，你的 **曝光、色温、色调、高光、阴影** 五个基础滑块保持不动，配方把自己的明暗与色调叠加上去，其余风格项（如曲线、HSL、色彩分级、柔光或胶片模拟）由配方决定；连续换配方不会越叠越重，强度拉到 `0%` 时画面等于你的基础调整本身，取消配方也不会动这五个滑块。
+4. **从原片套用**：大师配方区域顶部的 **从原片套用** 按钮会把上述五个基础滑块恢复到原片，再套用当前配方，记为一步撤销；未选配方或五项基础滑块本来就在原片状态时置灰。
+5. 调节 **强度（0–200%）**：`40%–80%` 克制自然，`100%–200%` 强化风格张力；含柔光或胶片模拟的配方也会随强度等比缩放。
+
+> **普通照片（JPEG / TIFF 等）**：套着大师配方时同样可以直接调节 **色温** 与 **色调**。
 
 ![RawLab for Mac 胶片模拟面板、关键词搜索、强度滑块与自定义 LUT 导入入口](../images/manual/mac-look-zh.jpg)
 *图 5-1：外观面板集中提供内置胶片模拟、分类筛选、搜索、0–200% 强度滑块与 `+` 自定义导入入口。*
@@ -265,7 +269,11 @@ RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理�
 
 <!-- manual-meta: id="light-color" tag="显影调色" difficulty="intermediate" -->
 
-**处理版本 v5（`rawlab/5/standard`）** 沿用 v4 的 RAW 前端：并行分条 AAHD+VNG 混合去马赛克、前端捕获锐化（`raw_detail`）与场景端 `OkLCh_LMSReg` 保色相软压缩；**光线** 与 **颜色** 在场景线性光域运算。
+**处理版本 v5（`rawlab/5/standard`）** 是没有编辑记录的新照片（RAW、JPEG、TIFF）的默认版本。它在沿用 v4 RAW 前端（并行分条 AAHD+VNG 混合去马赛克、前端捕获锐化 `raw_detail` 与场景端 `OkLCh_LMSReg` 保色相软压缩）的基础上，更新了基础滑块算法：
+
+- **相同数值更贴近 Lightroom**：**对比度、高光、阴影、去雾、自然饱和度、纹理、清晰度** 在同样数值下得到更接近 Lightroom 的画面（白色与黑色色阶保持不变），局部蒙版里的同名滑块同步采用新算法。
+- **普通照片（JPEG / TIFF）**：**曝光、色温、色调** 也同步更新，色温滑块改为 **`-100` 到 `100`**，且套用大师配方时仍可调整白平衡。
+- **DNG 自带亮度校正与新 RAW 默认值**：处理版本 5 会读取无人机、手机、便携相机 DNG 文件自带的镜头亮度校正（`GainMap`），让四角亮度与色彩更自然（部分无人机 DNG 打开时会更亮）；新 RAW（X3F 除外）默认带有轻度彩色降噪（可按「轻度」预设恢复），小尺寸导出采用面积平均缩图以减少颗粒。已编辑过的旧照片保留原来的处理版本（`v1`–`v4`），画面不变。
 
 ### 光线控制与色调曲线 v2
 
@@ -659,7 +667,7 @@ RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理�
 - **Windows**：`%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**：应用私有沙盒目录
 
-> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25、Analog 负片扫描 v26、捕获锐化 v2 为 v27）。含有图像蒙版的编辑从 `0.19.0` 起使用 `v28`。
+> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25、Analog 负片扫描 v26、捕获锐化 v2 为 v27、图像蒙版 v28、预览亮度对齐 v29）。`0.19.2` 及更早版本无法读取处理版本 5 的编辑、预设或格式 6 的大师配方；旧版 Linux 测试版（`0.19.0`–`0.19.2`）保存处理版本 5 的编辑时会把它写回版本 4，跨设备共用编辑库时请同步升级。
 
 ### 常见问题与故障排查
 
@@ -752,15 +760,23 @@ for raw in photos/*.ARW; do
 done
 ```
 
-### Edit JSON 配方校验（`v1`–`v29`）与量化诊断
+### 自动调整（`--auto-adjust`）、命令行 AI 降噪与量化诊断
 
 ```bash
-# 校验 Edit JSON 配方（最高支持 v29）
-sony2fuji --recipe recipe.json --print-recipe --json
+# 按处理版本 5 的场景规则生成起步建议（不改照片和编辑记录）
+sony2fuji --auto-adjust photo.ARW --json
+sony2fuji --auto-adjust photo.ARW --scene night --preview auto.png --long-edge 1600 --json
 
-# 执行 B->S->H 直方图诊断并在指定归一化坐标采样 RGB/HSB
+# 校验 Edit JSON 配方（最高支持 v29）并可选启用硬件 GPU AI 降噪
+sony2fuji --recipe recipe.json --print-recipe --json
+sony2fuji --recipe recipe.json --ai-denoise quality --ai-strength 0.75 --json
+
+# 执行 B->S->H 直方图诊断并在指定归一化坐标采样 RGB/HSB（无配方时按新照片处理版本 5 起步）
 sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.68,subject --json
 ```
+
+- **自动调整（处理版本 5 RAW）**：自动区分日光、平雾、阴影、亮天空、夜景、灯光等场景给出曝光、白平衡、高光与轻微对比度建议，并在高感光度（等效 ISO `>= 2500`）时提高彩色降噪；可用 `--scene` 传入 `night`、`sunset`、`silhouette`、`snow`、`stage`、`high_key`、`low_key`、`backlit` 提示。处理版本 1–4 与普通照片的结果保持不变。
+- **默认起点**：无配方 `--analyze`、MCP `sync_photo_edit` 与 `save_preset` 均以处理版本 5 为新照片起点，关闭前端捕获锐化（`raw_detail: "off"`）在新 RAW 的处理版本 5 下同样可用。
 
 ### 本地 MCP 服务（`rawlab_mcp`）
 

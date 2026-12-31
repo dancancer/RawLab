@@ -13,7 +13,7 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
   - Optional soft highlight kiss: `bloom: {amount: 6..12, threshold: 76, radius: 42}` instead of heavy negative `clarity`.
 
 ## Playbook 2: Japanese Airy Daylight (日系青空 · 高调清透)
-- **Base Look**: `hamada_daylight_v2` (native v5) or `takahiro_sakai_blue` (strength `65–85%`), or `REALA-ACE` / `PRO-Neg.Std`.
+- **Base Look**: `hamada_daylight_v2` (native v6) or `takahiro_sakai_blue` (strength `65–85%`), or `REALA-ACE` / `PRO-Neg.Std`.
 - **Bone (Tone)**: `exposure_ev +0.20..+0.55`; `contrast -6..-14`; `highlights -20..-38`; `shadows +22..+40`; `black_point +2..+6` (slight matte toe, keep `[0.0, 0.015]` gentle lift — never wash out midtones!); `white_point -4..0`.
 - **Color (`v25`)**:
   - `calibration`: `green_hue +8..+16`, `green_saturation -6..-12`, `blue_hue -12..-22`, `blue_saturation -4..+4`.

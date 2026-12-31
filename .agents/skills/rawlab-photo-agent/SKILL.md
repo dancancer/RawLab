@@ -1,6 +1,6 @@
 ---
 name: rawlab-photo-agent
-description: Operate RawLab (sony2fuji CLI, Edit JSON v25/v5/v7, native --analyze, SQLite WAL sync/snapshots, live desktop window takeover IPC, 55 built-in looks/master recipes, Presets/presets.json, and Edits/edits.db) to inspect, quantitatively diagnose (B->S->H), grade, export, and GUI-sync RAW/DNG/ARW/CR3/RAF/NEF/X3F and raster photos. Use whenever the user asks to tune, color-grade, fix exposure/skin/highlights, apply Japanese/film/landscape/night/monochrome/Song-Wabi-Sabi looks, create RawLab presets, or batch-process photos with RawLab.
+description: Operate RawLab (sony2fuji CLI, Edit JSON v25/v5/v7, native --analyze, SQLite WAL sync/snapshots, live desktop window takeover IPC, 54 built-in looks/master recipes, Presets/presets.json, and Edits/edits.db) to inspect, quantitatively diagnose (B->S->H), grade, export, and GUI-sync RAW/DNG/ARW/CR3/RAF/NEF/X3F and raster photos. Use whenever the user asks to tune, color-grade, fix exposure/skin/highlights, apply Japanese/film/landscape/night/monochrome/Song-Wabi-Sabi looks, create RawLab presets, or batch-process photos with RawLab.
 ---
 
 # RawLab Photo Agent (`v25` Edition)

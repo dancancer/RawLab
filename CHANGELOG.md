@@ -5,10 +5,28 @@ release notes include assets, installation requirements and validation limits.
 
 ## [Unreleased]
 
+### Added
+
+- **Basic Sliders Closer to Lightroom — Processing Version 5 (`#1175`)**: New RAW, JPEG, and TIFF photos without saved edits default to Processing `v5`, so Contrast, Highlights, Shadows, Dehaze, Vibrance, Texture, and Clarity produce a closer look at the same slider numbers (Whites and Blacks stay unchanged), and local masks use the same algorithms. On JPEG and TIFF photos, Exposure, Temperature (`-100` to `100` slider), and Tint are rebuilt too. Photos with saved edits keep their recorded version and render as before. RawLab `0.19.2` and older cannot read `v5` edits or presets, and older Linux builds (`0.19.0`–`0.19.2`) write `v5` back as `4` on save.
+- **Built-In DNG Brightness Correction (`#1175`)**: In Processing `v5`, DNG files that carry a built-in lens brightness correction (`GainMap`), such as many drone and phone DNGs, open with brighter, neutral corners across previews, exports, and camera HDR. Versions `v1`–`v4` are unchanged.
+- **Master Recipes Keep Your Base Adjustments (`#1177`)**: Master recipes (format `6`) keep your Exposure, Temperature, Tint, Highlights, and Shadows and layer the recipe's own look on top while replacing style settings. At `0%` strength the picture matches your base adjustments alone. A new **Apply from Original** button resets those five sliders and applies the current recipe in one undo step. RawLab `0.19.2` and older reject format `6` recipe records.
+- **AI Denoise on the Command Line (`#1163`)**: `sony2fuji` adds `--ai-denoise <quality|fast>`, `--ai-strength`, `--ai-model-dir`, and `--ai-cache-dir` for RAW recipes on hardware GPUs, with no silent CPU fallback.
+
+### Changed
+
+- **New RAW Brightness Matches the Camera Preview (`#1154`)**: New RAW photos match the camera's embedded preview after the display curve instead of before it (`edit-json-v29`), so dark and night photos no longer open darker than the camera preview. Existing edits keep their saved baseline (**Match embedded preview (legacy)**).
+- **Default Mild Color Noise Reduction & Downscaled Exports (`#1175`)**: New RAW photos (except Sigma X3F) start with mild color noise reduction (available as the **Light** preset), and downscaled exports in Processing `v5` use area averaging for less grain.
+- **13 Retuned Master Recipes & Removal of CineStill 800T (`#1177`)**: The `13` selectable master recipes are retuned for Processing `v5` (two now include optical diffusion or film simulation). **CineStill 800T** is removed from the selectable recipe list; photos that already use it keep their exact look, and the `800T` film stock in Film Simulation is unaffected.
+- **White Balance on Ordinary Photos With Master Recipes (`#1177`)**: JPEG, TIFF, and other ordinary photos can adjust Temperature and Tint while a master recipe is active. Relative white balance is saved the same way on every platform, and JPEG records previously saved by Linux `0.19.2` are read cleanly and unified on save.
+- **Scene-Aware Auto Adjust & CLI/MCP Defaults (`#1175`, `#1176`)**: Auto adjust (`sony2fuji --auto-adjust` and its callers) uses scene-aware rules for Processing `v5` RAW photos and raises color noise reduction at high ISO (`>= 2500`); versions `v1`–`v4` and ordinary photos keep their results. `--analyze` without a recipe reflects the new-photo `v5` state, `sync_photo_edit` and `save_preset` default to Processing `v5`, `raw_detail` `"off"` works on new RAW photos at `v5`, and Adobe `.xmp` presets import as Processing `v5` (including relative white balance, skipped with a notice on RAW).
+
 ### Fixed
 
-- **Before Picture on Older RAW Edits**: Viewing the Before picture on a RAW edit saved with the legacy embedded-preview brightness baseline now uses the same baseline instead of showing a brightness jump or decoding the RAW a second time.
-- **Copy Adjustments and Presets Across Brightness Baselines**: Copying adjustments or applying a preset from an older RAW edit no longer pulls the legacy brightness baseline onto newer photos, keeping each preview-matched photo's own baseline while copying exposure, white balance, and other edits as usual.
+- **Before Picture on Older RAW Edits (`#1161`)**: Viewing the Before picture on a RAW edit saved with the legacy embedded-preview brightness baseline now uses the same baseline instead of showing a brightness jump or decoding the RAW a second time.
+- **Copy Adjustments and Presets Across Brightness Baselines (`#1161`)**: Copying adjustments or applying a preset from an older RAW edit no longer pulls the legacy brightness baseline onto newer photos, keeping each preview-matched photo's own baseline while copying exposure, white balance, and other edits as usual.
+- **Wrong Picture After Cancelling a Preview (`#1175`)**: On Windows, Android, and Linux, cancelling a preview mid-render could leave stale dehaze, clarity, or texture data on the GPU, causing wrong results when returning to those settings or exporting a single photo from the same session.
+- **Consistent Wavelet Denoise on Linux NVIDIA GPUs (`#1175`)**: Fixed GPU buffer overwrites on NVIDIA OpenGL ES drivers so tiled wavelet denoise produces the same result every time instead of varying between runs.
+- **Dehaze Turning Flat Light-Gray Areas White (`#1175`)**: Fixed threshold rounding in Processing `v5` dehaze across Metal, Direct3D 11, and OpenGL ES so flat bright-gray areas no longer turn white.
 
 ## [0.19.2]
 
