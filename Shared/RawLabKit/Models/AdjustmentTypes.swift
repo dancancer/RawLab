@@ -107,7 +107,7 @@ public enum WhiteBalanceMode: String, CaseIterable, Identifiable, Codable, Senda
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer().decode(String.self)
         switch value {
-        case "camera", "拍摄时设置": self = .camera
+        case "camera", "拍摄时设置", "relative", "none": self = .camera
         case "custom", "自定义": self = .custom
         default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid WhiteBalanceMode: \(value)"))
         }

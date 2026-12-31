@@ -949,8 +949,7 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         }
         bool camWb = true;
         if (inSettings.contains("whiteBalanceMode")) {
-            const std::string wm = canonicalWbMode(inSettings.at("whiteBalanceMode"));
-            camWb = (wm != "custom" && wm != "relative");
+            camWb = (canonicalWbMode(inSettings.at("whiteBalanceMode")) != "custom");
         }
         winSettings = {
             {"SettingsVersion", 2},

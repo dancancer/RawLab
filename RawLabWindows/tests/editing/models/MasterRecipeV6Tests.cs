@@ -621,4 +621,223 @@ public sealed class MasterRecipeV6Tests
         var pasted = AdjustmentTransfer.Prepare(copied, new SavedEdit(RawIdentity("dst.ARW"), new Adjustments().Capture(), null), ctx);
         Assert.Equal("cinestill_800t", pasted.Settings.MasterRecipeID);
     }
+
+    [Fact]
+    public void Task72_RasterRelativeWhiteBalanceCrossPlatformInterop()
+    {
+        var fixturePath = Path.Combine(TestInputs.Repo(), "lutools", "tests", "store", "raster-relative-wb-v6-interop.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(fixturePath));
+        var expected = doc.RootElement.GetProperty("expected");
+        var expTemp = expected.GetProperty("temperature").GetDouble();
+        var expTint = expected.GetProperty("tint").GetDouble();
+        var winRec = doc.RootElement.GetProperty("windows_record");
+
+        // 1. Unified Windows-format record (CameraWhiteBalance=true + Values[2..3]) preserves relative WB through EditStore + PrepareInputSettings
+        var dir = Path.Combine(Path.GetTempPath(), "rawlab-win-raster-wb-interop-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var photo = Path.Combine(dir, "sample.jpg");
+            File.WriteAllBytes(photo, [1, 2, 3, 4]);
+            var identity = OriginalIdentity.Read(photo);
+            var recObj = JsonNode.Parse(winRec.GetRawText())!.AsObject();
+            recObj["Identity"] = JsonSerializer.SerializeToNode(identity);
+            var registry = new JsonObject
+            {
+                ["Version"] = 1,
+                ["Records"] = new JsonObject { [identity.Path] = recObj }
+            };
+            File.WriteAllText(Path.Combine(dir, "edits.json"), registry.ToJsonString());
+
+            var loaded = new EditStore(dir).Find(photo);
+            Assert.NotNull(loaded);
+            var restored = loaded!.Settings.Restore();
+            Assert.True(restored.CameraWhiteBalance);
+            Assert.True(restored.IsOverlayRecipeActive);
+            var prepared = PhotoInput.PrepareInputSettings(photo, restored);
+            Assert.Equal(expTemp, prepared[Parameter.Temperature], 6);
+            Assert.Equal(expTint, prepared[Parameter.Tint], 6);
+
+            var wire = JsonNode.Parse(CanonicalEditRecipe.EncodeState(prepared, isRaster: true))!.AsObject();
+            var wb = wire["edits"]!["white_balance"]!.AsObject();
+            Assert.Equal("relative", wb["mode"]!.GetValue<string>());
+            Assert.Equal(expTemp, wb["relative_temperature"]!.GetValue<double>(), 6);
+            Assert.Equal(expTint, wb["relative_tint"]!.GetValue<double>(), 6);
+
+            // 2. Plain JPG without recipe keeps identical relative WB round-trip behavior
+            var plainPhoto = Path.Combine(dir, "plain.jpg");
+            File.WriteAllBytes(plainPhoto, [1, 2, 3, 4]);
+            var plain = new Adjustments { ExposureMode = 2 };
+            plain.SetRelativeWhiteBalance(expTemp, expTint);
+            new EditStore(dir).Save(plainPhoto, plain.Capture(), null);
+            var plainReloaded = PhotoInput.PrepareInputSettings(plainPhoto, new EditStore(dir).Find(plainPhoto)!.Settings.Restore());
+            Assert.True(plainReloaded.CameraWhiteBalance);
+            Assert.Equal(expTemp, plainReloaded[Parameter.Temperature], 6);
+            Assert.Equal(expTint, plainReloaded[Parameter.Tint], 6);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Task72_AgentClearV6RecipeOrSwitchToLutClearsStyleAndPreservesBaseAndCoRequestedParams()
+    {
+        var recipe = ActiveWithBothAnalog;
+
+        Adjustments MakeV6Base(bool isRaw)
+        {
+            var s = new Adjustments { ExposureMode = isRaw ? 3 : 2 };
+            if (isRaw) s.ResolveWhiteBalance((5200, 6));
+            s.Set(Parameter.Exposure, 0.55);
+            s.Set(Parameter.Highlights, -0.25);
+            s.Set(Parameter.Shadows, 0.30);
+            if (isRaw)
+            {
+                s.Set(Parameter.Temperature, 5900);
+                s.Set(Parameter.Tint, -11);
+            }
+            else
+            {
+                s.SetRelativeWhiteBalance(4400, 24);
+            }
+            s.SetEffect(PhotoEffectParameter.VignetteAmount, -18);
+            s.ApplyMasterRecipe(recipe, isRaw: isRaw);
+            Assert.True(s.IsOverlayRecipeActive);
+            Assert.NotNull(s.OpticalDiffusionJson);
+            Assert.NotNull(s.FilmEmulsionJson);
+            return s;
+        }
+
+        static void AssertStyleClearedAndBaseKept(Adjustments s, bool isRaw)
+        {
+            Assert.Null(s.MasterRecipeID);
+            Assert.Null(s.RecipeOverlay);
+            Assert.Equal(0.55, s[Parameter.Exposure], 6);
+            Assert.Equal(-0.25, s[Parameter.Highlights], 6);
+            Assert.Equal(0.30, s[Parameter.Shadows], 6);
+            Assert.Equal(isRaw ? 5900.0 : 4400.0, s[Parameter.Temperature], 6);
+            Assert.Equal(isRaw ? -11.0 : 24.0, s[Parameter.Tint], 6);
+            Assert.Equal(isRaw ? false : true, s.CameraWhiteBalance);
+            Assert.Equal(-18.0, s.Effects[PhotoEffectParameter.VignetteAmount], 6);
+            Assert.Equal(1.0, s[Parameter.Contrast], 6);
+            Assert.Equal(1.0, s[Parameter.Saturation], 6);
+            Assert.Equal(0.0, s[Parameter.ToneCurve], 6);
+            Assert.True(s.Hsl.IsIdentity);
+            Assert.True(s.ToneControls.IsIdentity);
+            Assert.True(s.Atmosphere.IsIdentity);
+            Assert.True(s.ColorGrading.IsDefault);
+            Assert.True(s.Curve.IsDefault);
+            Assert.True(s.Calibration.IsDefault);
+            Assert.True(s.SelectiveColor.IsDefault);
+            Assert.True(s.FilmOptics.IsDefault);
+            Assert.Equal(0.0, s.Effects[PhotoEffectParameter.GrainAmount], 6);
+            Assert.Null(s.OpticalDiffusionJson);
+            Assert.Null(s.FilmEmulsionJson);
+        }
+
+        // 1. Null and neutral references clear v6 style and preserve 5 base values on both RAW and JPG
+        foreach (var isRaw in new[] { true, false })
+        foreach (var clearRef in new object?[] { null, new Dictionary<string, object?> { ["kind"] = "neutral" } })
+        {
+            var s = MakeV6Base(isRaw);
+            string? filmId = null;
+            var applied = AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["looks.reference"] = clearRef },
+                s, ref filmId, mode: "diff", units: "ui", isRaster: !isRaw);
+            Assert.Contains("looks.reference", applied);
+            Assert.Null(filmId);
+            AssertStyleClearedAndBaseKept(s, isRaw);
+        }
+
+        // 2. Switching v6 recipe to a film LUT via films list, existing file path, and fallback id clears style
+        var tempLutDir = Path.Combine(Path.GetTempPath(), "rawlab-win-lut-switch-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempLutDir);
+        try
+        {
+            var lutFile = Path.Combine(tempLutDir, "Provia.cube");
+            File.WriteAllText(lutFile, "LUT_3D_SIZE 2\n");
+            var films = new List<FilmEntry> { new("Provia", lutFile, null) };
+
+            var sMatched = MakeV6Base(isRaw: true);
+            string? filmMatched = null;
+            AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["looks.reference"] = new Dictionary<string, object?> { ["kind"] = "lut", ["id"] = "Provia" } },
+                sMatched, ref filmMatched, films: films, mode: "diff", units: "ui", isRaster: false);
+            Assert.Equal(lutFile, filmMatched);
+            AssertStyleClearedAndBaseKept(sMatched, isRaw: true);
+
+            var lutFile2 = Path.Combine(tempLutDir, "Velvia.cube");
+            File.WriteAllText(lutFile2, "LUT_3D_SIZE 2\n");
+            var sPath = MakeV6Base(isRaw: false);
+            string? filmPath = null;
+            AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["looks.reference"] = lutFile2 },
+                sPath, ref filmPath, films: films, mode: "diff", units: "ui", isRaster: true);
+            Assert.Equal(Path.GetFullPath(lutFile2), filmPath);
+            AssertStyleClearedAndBaseKept(sPath, isRaw: false);
+
+            var sFallback = MakeV6Base(isRaw: true);
+            string? filmFallback = null;
+            AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["looks.reference"] = "builtin:astia" },
+                sFallback, ref filmFallback, films: null, mode: "diff", units: "ui", isRaster: false);
+            Assert.Equal("builtin:astia", filmFallback);
+            AssertStyleClearedAndBaseKept(sFallback, isRaw: true);
+        }
+        finally
+        {
+            try { Directory.Delete(tempLutDir, recursive: true); } catch { }
+        }
+
+        // 3. Co-requested edits in the same call must apply AFTER clearing the v6 recipe (never wiped)
+        foreach (var editMode in new[] { "absolute", "diff" })
+        {
+            var s = MakeV6Base(isRaw: true);
+            string? filmId = null;
+            var changes = new Dictionary<string, object?>
+            {
+                ["light.contrast"] = 22.0,
+                ["looks.strength"] = editMode == "absolute" ? 75.0 : -25.0,
+                ["color.hsl.hue.red"] = 14.0,
+                ["light.exposure"] = editMode == "absolute" ? 0.85 : 0.30,
+                ["looks.reference"] = "builtin:provia",
+            };
+            var applied = AgentV25ParameterMapper.ApplyChanges(changes, s, ref filmId, mode: editMode, units: "ui", isRaster: false);
+            Assert.Contains("looks.reference", applied);
+            Assert.Equal("builtin:provia", filmId);
+            Assert.Null(s.MasterRecipeID);
+            Assert.Null(s.RecipeOverlay);
+            Assert.Null(s.OpticalDiffusionJson);
+            Assert.Null(s.FilmEmulsionJson);
+            Assert.Equal(1.22, s[Parameter.Contrast], 6);
+            Assert.Equal(0.75, s[Parameter.Strength], 6);
+            Assert.Equal(14.0, s.Hsl.Value(0, 0), 6);
+            Assert.Equal(0.85, s[Parameter.Exposure], 6);
+        }
+
+        // 4. Legacy v5 record and isNetDiff=true (recipeReferenceOnly) keep existing reference-only clear behavior
+        var legacy = new Adjustments();
+        legacy.ApplyMasterRecipe(LegacyV5(recipe), isRaw: true);
+        var legacyContrast = legacy[Parameter.Contrast];
+        string? legacyFilm = null;
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["looks.reference"] = null },
+            legacy, ref legacyFilm, mode: "diff", units: "ui", isNetDiff: false, isRaster: false);
+        Assert.Null(legacy.MasterRecipeID);
+        Assert.Equal(legacyContrast, legacy[Parameter.Contrast], 6);
+
+        var netDiffV6 = MakeV6Base(isRaw: true);
+        var netDiffContrast = netDiffV6[Parameter.Contrast];
+        var netDiffOd = netDiffV6.OpticalDiffusionJson;
+        string? netDiffFilm = null;
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["looks.reference"] = null },
+            netDiffV6, ref netDiffFilm, mode: "diff", units: "ui", isNetDiff: true, isRaster: false);
+        Assert.Null(netDiffV6.MasterRecipeID);
+        Assert.Null(netDiffV6.RecipeOverlay);
+        Assert.Equal(netDiffContrast, netDiffV6[Parameter.Contrast], 6);
+        Assert.Equal(netDiffOd, netDiffV6.OpticalDiffusionJson);
+    }
 }

@@ -155,6 +155,34 @@ class MasterRecipeV6McpTests(unittest.TestCase):
         })
         self.assertEqual(preset_args.recipe_context["settings_version"], 6)
 
+    def test_raster_relative_wb_interop_fixture_and_sync_request(self) -> None:
+        fixture = json.loads(
+            (ROOT / "lutools" / "tests" / "store" / "raster-relative-wb-v6-interop.json").read_text(encoding="utf-8")
+        )
+        expected = fixture["expected"]
+        self.assertEqual(fixture["mac_mcp_and_linux_record"]["state"]["settings"]["whiteBalanceMode"], "拍摄时设置")
+        self.assertEqual(fixture["canonical_record"]["settings"]["whiteBalanceMode"], "camera")
+        self.assertIs(fixture["windows_record"]["Settings"]["CameraWhiteBalance"], True)
+
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-raster-wb-") as td:
+            req = gui_sync._build_sync_photo_edit_request(
+                data_dir=Path(td),
+                photo_canonical=Path(td) / "sample.jpg",
+                adjustments={
+                    "exposure": expected["exposure"],
+                    "white_balance_mode": "relative",
+                    "temperature": expected["temperature"],
+                    "tint": expected["tint"],
+                },
+                is_raster=True,
+                master_recipe_id=expected["masterRecipeID"],
+            )
+            self.assertTrue(req["is_raster"])
+            self.assertEqual(req["adjustments"]["white_balance_mode"], "relative")
+            self.assertEqual(req["adjustments"]["temperature"], expected["temperature"])
+            self.assertEqual(req["adjustments"]["tint"], expected["tint"])
+            self.assertEqual(req["adjustments"]["recipe_overlay"], expected["recipeOverlay"])
+
 
 if __name__ == "__main__":
     unittest.main()
