@@ -1035,7 +1035,7 @@ extension MacAgentTests {
         let nestedOverlay = stateUI["looks.recipe_overlay"]?.objectValue
         check(topOverlay?["id"]?.stringValue == v6Recipe.id &&
               nestedOverlay?["id"]?.stringValue == v6Recipe.id &&
-              topOverlay?["exposure_delta_ev"]?.doubleValue == v6Recipe.overlay.exposure,
+              topOverlay?["exposure_delta_ev"]?.numberValue == v6Recipe.overlay.exposure,
               "snapshotUIState exposes read-only recipe_overlay metadata")
 
         // 停用配方 cinestill_800t 必须被明确拒绝，不可静默替换为其他配方。

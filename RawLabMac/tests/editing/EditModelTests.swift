@@ -1138,23 +1138,39 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.commitReset(keepFilm) && model.selectedFilmID == lut.path &&
                   model.editState(settings: model.settings).filmID == "builtin:reset.cube",
                   "ordinary reset preserves UI film ID while persistence keeps storage ID")
-        model.selectMasterRecipe(.hamadaDaylightV2)
+        let legacyHamadaData = try JSONEncoder().encode(MasterRecipe.hamadaDaylightV2)
+        var legacyHamadaRow = try JSONSerialization.jsonObject(with: legacyHamadaData) as! [String: Any]
+        legacyHamadaRow["settingsVersion"] = 5
+        legacyHamadaRow.removeValue(forKey: "opticalDiffusion")
+        legacyHamadaRow.removeValue(forKey: "filmEmulsion")
+        let legacyHamada = try JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: legacyHamadaRow))
+        model.selectMasterRecipe(legacyHamada)
         model.settings.strength = 0.5
         let refinedTone = model.settings.renderToneSettings
         let refinedCurve = model.settings.renderCurveSettings
         let conversions = model.resetConversions(try prepared(.tool(.recipe)))
         try check(conversions.contains(L10n.text("曲线")) && conversions.contains(L10n.text("颜色分级")),
-                  "recipe reset reports modern materialized controls")
+                  "legacy recipe reset reports modern materialized controls")
         model.selectFilm(lut.path)
         try check(model.settings.masterRecipeID == nil && model.selectedFilmID == lut.path &&
                   model.settings.toneSettings == refinedTone && model.settings.curveSettings == refinedCurve,
-                  "direct film selection uses the same lossless recipe conversion")
-        model.selectMasterRecipe(.hamadaDaylightV2)
+                  "direct film selection uses the same lossless recipe conversion for legacy records")
+        model.selectMasterRecipe(legacyHamada)
         model.settings.exposure = 4; model.settings.strength = 2
         let beforeBlockedSelection = model.settings
         model.selectFilm(lut.path)
         try check(model.settings == beforeBlockedSelection && model.selectedFilmID.isEmpty && model.resetBlockedMessage != nil,
-                  "unrepresentable film selection keeps the original edit and reports the block")
+                  "unrepresentable legacy film selection keeps the original edit and reports the block")
+        model.settings = Adjustments(); model.settings.exposure = 0.45
+        model.selectMasterRecipe(.hamadaDaylightV2)
+        model.settings.strength = 0.5
+        try check(model.resetConversions(try prepared(.tool(.recipe))).isEmpty,
+                  "v6 recipe cancel does not materialize style controls")
+        model.selectFilm(lut.path)
+        try check(model.settings.masterRecipeID == nil && model.settings.recipeOverlay == nil &&
+                  model.selectedFilmID == lut.path && model.settings.exposure == 0.45 &&
+                  model.settings.toneSettings.isIdentity && model.settings.curveSettings.isIdentity,
+                  "v6 film selection clears recipe overlay and style controls while preserving base exposure")
         model.selectMasterRecipe(.hamadaDaylightV2)
         let looks = try prepared(.group(.looks))
         let beforeLooks = model.scheduler.latest!.id
@@ -1852,28 +1868,34 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         selection.selectedFilmID = "PROVIA"
         let hamada = MasterRecipe.hamadaDaylightV2
         selection.selectMasterRecipe(hamada)
-        try check(selection.settings.masterRecipeID == hamada.id && selection.selectedFilmID.isEmpty,
-                  "selecting a recipe clears film selection without clearing the recipe")
-        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.shadows == hamada.shadowsDelta / 100 &&
-                  selection.settings.highlights == -hamada.highlightsDelta / 100 && selection.settings.contrast == 1 + hamada.contrastDelta / 100 &&
-                  selection.settings.saturation == 1 + hamada.saturationDelta / 100 && selection.settings.tint == hamada.tintDelta,
-                  "applying a recipe overwrites its six adjustment fields")
-        try check(selection.settings.temperature == 8000 && selection.settings.sharpening == 0.75 &&
+        try check(selection.settings.masterRecipeID == hamada.id && selection.selectedFilmID.isEmpty &&
+                  selection.settings.recipeOverlay == hamada.overlay,
+                  "selecting a v6 recipe writes recipeOverlay and clears film selection")
+        try check(selection.settings.exposure == 2 && selection.settings.shadows == -0.6 &&
+                  selection.settings.highlights == 0.8 && selection.settings.contrast == 1 + hamada.contrastDelta / 100 &&
+                  selection.settings.saturation == 1 + hamada.saturationDelta / 100 &&
+                  selection.settings.temperature == 8000 && selection.settings.tint == 100,
+                  "applying a v6 recipe preserves all five base values while applying style controls")
+        try check(selection.settings.sharpening == 0.75 &&
                   selection.settings.vignetteAmount == -35 &&
                   selection.settings.grainAmount == (hamada.grain?.amount ?? 0),
-                  "applying a v5 recipe preserves unrelated adjustments and vignette while applying recipe grain")
+                  "applying a v6 recipe preserves unrelated adjustments and vignette while applying recipe grain")
         selection.settings.exposure = 1
         selection.selectMasterRecipe(hamada)
-        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.masterRecipeID == hamada.id,
-                  "explicitly reapplying the same recipe overwrites manual changes")
+        try check(selection.settings.exposure == 1 && selection.settings.masterRecipeID == hamada.id &&
+                  selection.settings.recipeOverlay == hamada.overlay,
+                  "reapplying the same v6 recipe preserves manual base exposure")
         selection.selectMasterRecipe(.takashiYasuiZen)
         try check(selection.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id &&
-                  selection.settings.exposure == MasterRecipe.takashiYasuiZen.exposureDelta,
-                  "selecting a different recipe applies its deltas")
+                  selection.settings.recipeOverlay == MasterRecipe.takashiYasuiZen.overlay &&
+                  selection.settings.exposure == 1 &&
+                  selection.settings.contrast == 1 + MasterRecipe.takashiYasuiZen.contrastDelta / 100,
+                  "switching v6 recipe updates overlay and style controls without accumulating exposure")
         selection.selectMasterRecipe(hamada)
         try check(selection.settings.masterRecipeID == hamada.id &&
-                  selection.settings.exposure == hamada.exposureDelta,
-                  "switching back to a recipe applies its deltas")
+                  selection.settings.recipeOverlay == hamada.overlay &&
+                  selection.settings.exposure == 1,
+                  "switching back to a v6 recipe restores its overlay without changing base exposure")
         selection.settings.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8))
         selection.selectedFilmID = ""
         try check(selection.settings.masterRecipeID == nil, "selecting neutral clears an active recipe")
