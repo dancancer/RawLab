@@ -135,6 +135,12 @@ private:
 
 class LinuxDmabufSurface {
 public:
+    static bool isUnsupportedDriverForDmabuf(
+        const char* eglDriverName,
+        const char* glVendor,
+        const char* glRenderer,
+        const char* drmClassRoot = "/sys/class/drm"
+    ) noexcept;
     static DmabufContextCaps probeCurrentContext(QQuickWindow* window) noexcept;
     static bool canImportOnCurrentContext(QQuickWindow* window) noexcept;
     static QSGTexture* importToQsgTexture(

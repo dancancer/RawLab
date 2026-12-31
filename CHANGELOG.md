@@ -3,6 +3,15 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.19.2]
+
+### Fixed
+
+- **Fujifilm Simulations and Other F-Log Looks on Android**: On devices with an affected Qualcomm Adreno graphics driver, photos with a Fujifilm simulation, EKTAR 100 Phuket or an imported F-Log LUT were far too saturated and contrasty, in the preview and in exports. The same driver fault changed the colors of the other LUT looks in wide gamut exports. RawLab now avoids it.
+- **Master Recipe Text on Linux (`#1172`)**: Master Recipe names, subtitles, tooltips and the look name in the footer now appear in the language of the app. They were shown in Chinese, or as empty boxes on systems without Chinese fonts.
+- **Crash When Turning On the GPU With the Nouveau Driver on Linux (`#1172`)**: RawLab now recognizes the Mesa `nouveau` driver before it starts GPU work and uses the CPU in **GPU Auto** mode instead of crashing. NVK through Zink, Intel, AMD and the NVIDIA driver keep using the GPU.
+- **Saved Edits Changed by the Photo Agent Skill**: Only for people who use the `rawlab-photo-agent` skill: its `sync-edit` command now keeps the processing version of a photo that already has edits, and its exposure baseline unless the spec names one. Before, it always moved the photo to processing `v3` and the embedded-preview brightness. Sliders the spec leaves out still go back to their defaults, as before.
+
 ## [0.19.1]
 
 ### Fixed

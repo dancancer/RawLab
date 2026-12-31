@@ -65,6 +65,15 @@ EGLBoolean eglBindAPI(EGLenum api);
 EGLenum eglQueryAPI(void);
 EGLint eglGetError(void);
 
+#if defined(SONY2FUJI_FAKE_EGL_GLES)
+#define EGL_EXTENSIONS 0x3055
+#define EGL_VERSION_1_5 1
+typedef intptr_t EGLAttrib;
+typedef void (*__eglMustCastToProperFunctionPointerType)(void);
+const char* eglQueryString(EGLDisplay dpy, EGLint name);
+__eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* procname);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

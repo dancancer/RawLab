@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backends/gpu/common/device_retry.h"
+#include "base/gpu_software_filter.h"
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>
 #ifdef __ANDROID__
@@ -85,7 +86,9 @@ inline void glesLogInfo(const char* fmt, ...) noexcept {
 #endif
 }
 
-#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+inline constexpr const char* kNouveauGlesUnsupportedMessage =
+    "Mesa nouveau OpenGL ES driver is unsupported; use CPU mode or proprietary NVIDIA drivers";
+
 inline bool glesHasExtensionToken(const char* extList, const char* token) noexcept {
     if (!extList || !token || !*token) return false;
     const size_t len = std::strlen(token);
@@ -103,9 +106,76 @@ inline bool glesHasExtensionToken(const char* extList, const char* token) noexce
     return false;
 }
 
-inline EGLDisplay openGlesOffscreenDisplay() noexcept {
-    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
+inline std::filesystem::path glesLinuxDrmClassRoot() noexcept {
+#if defined(RAWLAB_GLES_TESTING)
+    if (!gles_test::drmClassRootOverride.empty()) {
+        return gles_test::drmClassRootOverride;
+    }
+#endif
+    return std::filesystem::u8path("/sys/class/drm");
+}
+
+inline const char* glesQueryDisplayDriverName(EGLDisplay display) noexcept {
+#if defined(__ANDROID__) || !defined(EGL_EXTENSIONS)
+    (void)display;
+    return nullptr;
+#else
+    if (display == EGL_NO_DISPLAY) return nullptr;
+    const char* dpyExts = eglQueryString(display, EGL_EXTENSIONS);
+    if (!glesHasExtensionToken(dpyExts, "EGL_MESA_query_driver")) {
+        return nullptr;
+    }
+    using FnGetDisplayDriverName = const char* (*)(EGLDisplay);
+    auto getDriverName = reinterpret_cast<FnGetDisplayDriverName>(
+        eglGetProcAddress("eglGetDisplayDriverName"));
+    if (!getDriverName) return nullptr;
+    const char* name = getDriverName(display);
+    return (name && *name) ? name : nullptr;
+#endif
+}
+
+inline bool glesDisplayUsesUnsupportedDriver(EGLDisplay display) noexcept {
+#if defined(__ANDROID__)
+    (void)display;
+    return false;
+#else
+    const char* driverName = glesQueryDisplayDriverName(display);
+    return isUnsupportedLinuxEglDisplayDriver(
+        driverName ? driverName : "", glesLinuxDrmClassRoot());
+#endif
+}
+
+inline bool glesCurrentContextUsesUnsupportedDriver(EGLDisplay display = EGL_NO_DISPLAY) noexcept {
+#if defined(__ANDROID__)
+    (void)display;
+    return false;
+#else
+    const EGLDisplay activeDisplay = display != EGL_NO_DISPLAY ? display : eglGetCurrentDisplay();
+    if (const char* driverName = glesQueryDisplayDriverName(activeDisplay)) {
+        return isUnsupportedLinuxGlesContextDriver(driverName, "", "");
+    }
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    return isUnsupportedLinuxGlesContextDriver("", vendor ? vendor : "", renderer ? renderer : "");
+#endif
+}
+
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL) || defined(RAWLAB_GLES_TESTING)
+inline EGLDisplay openGlesOffscreenDisplay(bool* outRejectedUnsupported = nullptr) noexcept {
+    if (outRejectedUnsupported) *outRejectedUnsupported = false;
+    auto initAndCheck = [&](EGLDisplay candidate, bool& initialized) noexcept -> EGLDisplay {
+        initialized = (candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr));
+        if (!initialized) return EGL_NO_DISPLAY;
+        if (glesDisplayUsesUnsupportedDriver(candidate)) {
+            if (outRejectedUnsupported) *outRejectedUnsupported = true;
+            return EGL_NO_DISPLAY;
+        }
+        return candidate;
+    };
+
+    bool initialized = false;
+    if (EGLDisplay display = initAndCheck(eglGetDisplay(EGL_DEFAULT_DISPLAY), initialized);
+        initialized) {
         return display;
     }
     constexpr EGLenum kEglPlatformSurfacelessMesa = 0x31DD;
@@ -117,8 +187,10 @@ inline EGLDisplay openGlesOffscreenDisplay() noexcept {
     auto getPlatformExt = reinterpret_cast<FnGetPlatformDisplayExt>(
         eglGetProcAddress("eglGetPlatformDisplayEXT"));
     if (getPlatformExt) {
-        display = getPlatformExt(kEglPlatformSurfacelessMesa, EGL_DEFAULT_DISPLAY, nullptr);
-        if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
+        if (EGLDisplay display = initAndCheck(
+                getPlatformExt(kEglPlatformSurfacelessMesa, EGL_DEFAULT_DISPLAY, nullptr),
+                initialized);
+            initialized) {
             return display;
         }
     }
@@ -127,14 +199,19 @@ inline EGLDisplay openGlesOffscreenDisplay() noexcept {
     auto getPlatform = reinterpret_cast<FnGetPlatformDisplay>(
         eglGetProcAddress("eglGetPlatformDisplay"));
     if (getPlatform) {
-        display = getPlatform(kEglPlatformSurfacelessMesa, EGL_DEFAULT_DISPLAY, nullptr);
-        if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
+        if (EGLDisplay display = initAndCheck(
+                getPlatform(kEglPlatformSurfacelessMesa, EGL_DEFAULT_DISPLAY, nullptr),
+                initialized);
+            initialized) {
             return display;
         }
     }
 #endif
     return EGL_NO_DISPLAY;
 }
+#endif
+
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
 
 inline bool createGlesOffscreenSurface(
     EGLDisplay display,

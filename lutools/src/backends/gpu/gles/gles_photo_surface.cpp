@@ -715,7 +715,7 @@ bool probeGlesPlatformSurfaceSupport() noexcept {
     bool supported = false;
     try {
         EGLDisplay dpy = sharedDisplay();
-        if (dpy != EGL_NO_DISPLAY) {
+        if (dpy != EGL_NO_DISPLAY && !glesDisplayUsesUnsupportedDriver(dpy)) {
             EGLConfig config{};
             EGLSurface surf = EGL_NO_SURFACE;
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
@@ -740,7 +740,7 @@ bool probeGlesPlatformSurfaceSupport() noexcept {
             if (prevApi != EGL_NONE) eglBindAPI(prevApi);
             if (surfOk && ctx != EGL_NO_CONTEXT) {
                 EglContextBinding binding(dpy, surf, ctx);
-                if (binding.bound) {
+                if (binding.bound && !glesCurrentContextUsesUnsupportedDriver(dpy)) {
                     GLint major = 0, minor = 0;
                     glGetIntegerv(GL_MAJOR_VERSION, &major);
                     glGetIntegerv(GL_MINOR_VERSION, &minor);
