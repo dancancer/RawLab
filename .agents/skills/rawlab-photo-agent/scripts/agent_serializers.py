@@ -229,16 +229,21 @@ def _attach_sync_v25_blocks(adj: dict[str, Any], norm: dict[str, Any]) -> None:
 
 
 def to_sync_adjustments(norm: dict[str, Any]) -> dict[str, Any]:
-    """Build exact gui_store_validation.cpp adjustments object for --sync-photo-edit."""
+    """Build exact gui_store_validation.cpp adjustments object for --sync-photo-edit.
+
+    The processing version, and an exposure baseline the spec did not write, are left out: a saved photo
+    keeps its own.
+    """
     is_raw = norm["input_type"] == "raw"
     adj: dict[str, Any] = {
-        "processing_version": int(norm["processing_version"]), "exposure_mode": norm["exposure_mode"] if is_raw else "sensor",
         "exposure": round(norm["exposure_ev"], 6), "contrast": round(norm["contrast"], 4), "highlights": round(norm["highlights"], 4),
         "shadows": round(norm["shadows"], 4), "s_curve": 0.0 if norm["curve"]["master"]["mode"] == "custom" else round(norm["s_curve"], 4),
         "saturation": round(norm["saturation"], 4), "vibrance": round(norm["vibrance"], 4), "black_point": round(norm["black_point"], 4),
         "white_point": round(norm["white_point"], 4), "clarity": round(norm["clarity"], 4), "dehaze": round(norm["dehaze"], 4),
         "texture": round(norm["texture"], 4), "sharpening": round(norm["sharpening"], 4), "strength": round(norm["strength_pct"] / 100.0, 6), "hsl": norm["hsl"],
     }
+    if not is_raw or norm["exposure_mode_stated"]:
+        adj["exposure_mode"] = norm["exposure_mode"] if is_raw else "sensor"
     if norm["is_x3f"]:
         adj["x3f_mode"] = norm["x3f_mode"]
     if not is_raw:

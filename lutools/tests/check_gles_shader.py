@@ -200,10 +200,16 @@ def check_photo_compute_inlining(source_text: str) -> None:
     neutral_gamut_calls = len(re.findall(r'\bneutral3Gamut\s*\(', eval_body))
     neutral_srgb_calls = len(re.findall(r'\bneutral3\s*\(', eval_body))
     lookup_calls = len(re.findall(r'\blookup\s*\(', eval_body))
-    if neutral_gamut_calls != 1 or neutral_srgb_calls != 0 or lookup_calls != 1:
+    # One call each for the base display, the sRGB LUT input and the decoded log LUT output.
+    if neutral_gamut_calls != 3 or neutral_srgb_calls != 0 or lookup_calls != 1:
         raise AssertionError(
             'kPhotoComputeShader evaluate() inlining regression: '
             f'neutral3Gamut={neutral_gamut_calls}, neutral3={neutral_srgb_calls}, lookup={lookup_calls}'
+        )
+    if re.search(r'\b(?:for|while|do)\b', eval_body):
+        raise AssertionError(
+            'kPhotoComputeShader evaluate() must not loop over the look paths: the Adreno 730 compiler builds '
+            'such a loop wrongly and no hosted check has that GPU'
         )
     if 'gmCompressSceneSrgb(' in neutral3_body or 'neutral3Gamut(' not in neutral3_body:
         raise AssertionError(
