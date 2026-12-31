@@ -37,7 +37,7 @@
 
 - **四端原生应用，同一套同核同色引擎。** macOS（SwiftUI/AppKit）、Windows（WPF）、iOS/iPadOS（SwiftUI）与 Android（Jetpack Compose）共用 C++17 核心与 **Metal / Direct3D 11 / OpenGL ES 3.1** 硬件加速（保留 CPU 自动回退）。
 - **RAW 处理 v5、HDR 与广色域色彩科学。** 非破坏显影相机 RAW、适马 X3F、Apple ProRAW、增益图 HDR 与 16 位 PNG/TIFF，默认处理版本 `v5`（`rawlab/5/standard`，基础滑杆在相同数值下贴近 Lightroom），配备场景线性 DCP 校准、色调曲线 v2、色彩分级 v2，及真 ICC 嵌入的 **`sRGB` / `Display P3` / `Adobe RGB (1998)` / `ProPhoto RGB`** 导出。
-- **开源胶片美学与 RawLab Analog 暗房。** 内置 **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）、**14 款 v5 白盒大师配方**（`0–200%` 强度缩放）、**RawLab Analog**（`lutools/src/analog/`，`20` 款胶片、`10` 款相纸、`22` 款光学柔光与 `8` 种负片扫描快捷模式）、光晕（Halation）、柔光（Bloom）、负片非对称颗粒（`135`/`120`），支持 `.cube`/`.rlook`/`.dcp`/`.xmp` 导入（[演进路线图](architecture/roadmap.md) · [数据来源调研](architecture/film-simulation-data-survey-2026-12-16.md)）。
+- **开源胶片美学与 RawLab Analog 暗房。** 内置 **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）、**13 款可选 v6 白盒大师配方**（`0–200%` 强度缩放，套用时保留用户的曝光、色温、色调、高光与阴影；已套用 CineStill 800T 的旧照片保持原样）、**RawLab Analog**（`lutools/src/analog/`，`20` 款胶片、`10` 款相纸、`22` 款光学柔光与 `8` 种负片扫描快捷模式）、光晕（Halation）、柔光（Bloom）、负片非对称颗粒（`135`/`120`），支持 `.cube`/`.rlook`/`.dcp`/`.xmp` 导入（[演进路线图](architecture/roadmap.md) · [数据来源调研](architecture/film-simulation-data-survey-2026-12-16.md)）。
 - **局部精修、示波器、暗房助手与 AI 降噪。** SDR **Mask Stack v1**（`16 × 16` 层/子组件、120fps 边缘感知画笔、16 项局部算子）、**选择主体** 与 **选择物体**、**Spot Heal / Clone v1**（`128` 处）、专业波形/分量/矢量示波器（macOS/Windows）、桌面 VLM 暗房助手与本地 IPC 接管、线性光域小波降噪，以及桌面端硬件 GPU **AI 降噪 v2**（`Fast` Ansel + `Quality` DualDn RAW + NAFNet）。
 - **离线隐私与自动化就绪。** `GPL-3.0-only` 开源无账号无云上传，原片只读，导出默认剥离 GPS 与序列号并支持隐私开关，SQLite 3.54.1 WAL 持久化（`edits.db` v2 / `presets.db`），提供 `sony2fuji` CLI、Schema `v29` Edit JSON 与 `rawlab_mcp`（`10` 个默认 + `8` 个 gui-sync + `8` 个接管工具）。
 
@@ -140,7 +140,7 @@
 <details>
 <summary><b>外观、大师配方与预设</b></summary>
 
-- **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）与 **14 款 v5 白盒大师配方**（`0–200%` 强度缩放、无损拆解微调、`192px` 实时预览）。
+- **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）与 **13 款可选 v6 白盒大师配方**（`0–200%` 强度缩放、套用时保留基础调整并提供「从原片套用」；已套用 CineStill 800T 的旧照片保持原样）。
 - 支持 `.cube`/`.rlook`/`.dcp` 导入、**Adobe `.xmp` 预设与 Enhanced Profile 单向只读导入**（零 sidecar 回写）、分类搜索、最近使用及跨端差值预览同步。
 - **RawLab Analog 光学暗房**：静态并入 `lutools` 的 `GPL-3.0-only` 物理胶片与光学柔光引擎（`20` 款胶片、`10` 款相纸、`22` 款柔光、暗房印片与物理负片扫描及 `8` 种快捷模式，[演进路线图](architecture/roadmap.md)）。
 

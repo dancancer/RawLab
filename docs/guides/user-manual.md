@@ -228,11 +228,15 @@ Desktop RawLab separates **Selection**, **Editing**, and **Preview** modes by si
 
 Choosing a look or master recipe early anchors the color pipeline before fine-tuning exposure or masks.
 
-### Applying 24 Bundled Looks & 14 Master Recipes
+### Applying 24 Bundled Looks & 13 Master Recipes
 
-1. Open **Looks** and browse the **24 clean-room bundled looks** (`EKTAR 100 RawLab edition` plus 23 clean-room Kodak film looks such as Kodachrome, Portra, Ektar, Ektachrome, TRI-X, and T-MAX) or the **14 parametric Master Recipes**.
+1. Open **Looks** and browse the **24 clean-room bundled looks** (`EKTAR 100 RawLab edition` plus 23 clean-room Kodak film looks such as Kodachrome, Portra, Ektar, Ektachrome, TRI-X, and T-MAX) or the **13 selectable parametric Master Recipes** (retuned for Processing v5; **CineStill 800T** is retired from the recipe list, while photos that already use it keep their exact look, and the `800T` stock in Film Simulation is unaffected).
 2. Filter by category, keyword search, or **Recently Used**.
-3. Adjust **Strength (0–200%)**: dial down (`40%–80%`) for subtle restraint or push past `100%` for stronger analog contrast.
+3. **Master recipes keep your base adjustments**: Applying or switching a master recipe keeps your **Exposure**, **Temperature**, **Tint**, **Highlights**, and **Shadows** sliders intact and layers the recipe on top while replacing style settings (curves, HSL, color grading, diffusion, or film simulation). Switching recipes does not accumulate changes; at `0%` strength the image equals your base adjustments alone, and removing a recipe leaves those five sliders untouched.
+4. **Apply from Original**: The **Apply from Original** button at the top of the Master Recipes section resets those five base sliders to the original photo and applies the current recipe in one undo step. It is disabled when no recipe is active or all five sliders are already at their original values.
+5. Adjust **Strength (0–200%)**: dial down (`40%–80%`) for subtle restraint or push past `100%` for stronger style contrast; any optical diffusion or film simulation included in a recipe scales with strength too.
+
+> **Ordinary photos (JPEG / TIFF)**: You can adjust **Temperature** and **Tint** even while a master recipe is active.
 
 ![RawLab for Mac Looks panel with film simulations, search, strength slider, and custom LUT import](../images/manual/mac-look-en.jpg)
 *Figure 5-1: Looks inspector combining bundled film looks, category filtering, search, 0–200% strength scaling, and `+` custom import.*
@@ -265,7 +269,11 @@ Since `0.18.0`, RawLab compiles the open-source (`GPL-3.0-only`) **RawLab Analog
 
 <!-- manual-meta: id="light-color" tag="Color & Grading" difficulty="intermediate" -->
 
-**Processing v5 (`rawlab/5/standard`)** keeps the v4 RAW front end, which develops RAWs with noise-adaptive dual AAHD+VNG demosaic, optional front-end `raw_detail` capture sharpening, and scene-side `OkLCh_LMSReg` hue-preserving gamut compression; **Light** and **Color** operate in scene-referred linear light.
+**Processing v5 (`rawlab/5/standard`)** is the default for new photos (RAW, JPEG, TIFF) without saved edits. It keeps the v4 RAW front end (noise-adaptive dual AAHD+VNG demosaic, optional front-end `raw_detail` capture sharpening, and scene-side `OkLCh_LMSReg` hue-preserving gamut compression) and updates the basic sliders:
+
+- **Closer to Lightroom at the same numbers**: **Contrast**, **Highlights**, **Shadows**, **Dehaze**, **Vibrance**, **Texture**, and **Clarity** produce a look much closer to Lightroom at the same values (**Whites** and **Blacks** stay unchanged). Local masks use the same updated algorithms.
+- **Ordinary photos (JPEG / TIFF)**: **Exposure**, **Temperature**, and **Tint** are updated too, with Temperature shown on a **`-100` to `100`** scale, and white balance remains adjustable while a master recipe is active.
+- **Built-in DNG brightness correction and new-RAW defaults**: Processing v5 reads lens brightness corrections (`GainMap`) embedded in many drone, phone, and compact-camera DNGs for brighter, neutral corners (some drone DNGs open noticeably brighter). New RAWs (except Sigma X3F) start with mild color noise reduction (also available as the **Light** preset), and downscaled exports use area averaging for less grain. Photos you already edited stay on their saved version (`v1`–`v4`) and look unchanged.
 
 ### Light Controls & Tone Curve v2
 
@@ -659,7 +667,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 - **Windows**: `%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**: App private sandbox storage
 
-> **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (`raw_detail` v23, wide-gamut/TIFF export v24, DCP `input_profile` v25, Analog negative scan v26, and Capture Sharpening v2 v27). From `0.19.0` on, edits with an image mask use `v28`.
+> **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (`raw_detail` v23, wide-gamut/TIFF export v24, DCP `input_profile` v25, Analog negative scan v26, Capture Sharpening v2 v27, image masks v28, and preview-matched exposure baseline v29). RawLab `0.19.2` and older cannot read Processing `v5` edits or presets or format `6` master recipes; Linux `0.19.0`–`0.19.2` clamps Processing `v5` back to `4` on save, so upgrade shared devices together.
 
 ### Troubleshooting Matrix
 
@@ -752,15 +760,23 @@ for raw in photos/*.ARW; do
 done
 ```
 
-### Edit JSON Validation (`v1`–`v29`) & Quantitative Sampling
+### Auto Adjust (`--auto-adjust`), CLI AI Denoise & Quantitative Sampling
 
 ```bash
-# Validate an Edit JSON recipe (up to schema v29)
-sony2fuji --recipe recipe.json --print-recipe --json
+# Generate scene-aware Processing v5 starting suggestions (does not modify photos or edits)
+sony2fuji --auto-adjust photo.ARW --json
+sony2fuji --auto-adjust photo.ARW --scene night --preview auto.png --long-edge 1600 --json
 
-# Run B->S->H histogram diagnostics and sample normalized RGB/HSB coordinates
+# Validate an Edit JSON recipe (up to schema v29) and optionally run hardware GPU AI denoise
+sony2fuji --recipe recipe.json --print-recipe --json
+sony2fuji --recipe recipe.json --ai-denoise quality --ai-strength 0.75 --json
+
+# Run B->S->H histogram diagnostics and sample normalized RGB/HSB coordinates (uses new-photo v5 state when no recipe is given)
 sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.68,subject --json
 ```
+
+- **Auto Adjust (Processing v5 RAW)**: Uses scene rules (daylight, flat haze, shade, bright skies, night, lamps, snow, high key, silhouette, sunset) to suggest exposure, white balance, highlights, and mild contrast, and raises color noise reduction at high ISO (`>= 2500`). Pass `--scene` to supply a scene hint; Processing `v1`–`v4` and ordinary photos keep their existing results.
+- **New-photo defaults**: `--analyze` without a recipe, MCP `sync_photo_edit`, and `save_preset` start new photos on Processing `v5`, and turning off capture sharpening (`raw_detail: "off"`) works on new RAW photos at Processing `v5`.
 
 ### Local MCP Server (`rawlab_mcp`)
 

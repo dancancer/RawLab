@@ -151,7 +151,8 @@ provenance and license text are retained in
 and [LICENSE.md](../../lutools/third_party/pugixml/LICENSE.md), and client
 packages include its MIT notice (`pugixml/LICENSE.md` or `pugixml-LICENSE.md`).
 
-The 14 master recipe tables (`RawLabMac/Resources/MasterRecipes/*.cube`) are
+The 14 master recipe tables (`RawLabMac/Resources/MasterRecipes/*.cube`; 13
+active plus 1 retired table retained for existing legacy edits) are
 RawLab's existing authored looks, refined with the script in
 [master-recipes-v2](../archive/experiments/master-recipes-v2/README.md) and the
 [CanonCGT](https://github.com/Jinwon-Ko/CanonCGT) model (Apache-2.0). Only the
