@@ -135,6 +135,7 @@ struct MacAgentTests {
     @MainActor
     static func runAllTests() async throws {
         try await testAgentRasterWhiteBalanceRealRender()
+        try testAgentReplaceClearsActiveV6RecipeEffectsAndKeepsUserAnalog()
         try await testUnknownLookIsNamedAsLeftOut()
         try await testAgentEditsLandOnTheirPhoto()
         try await testPhotoSwitchedWhileThePromptWaits()

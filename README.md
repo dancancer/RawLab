@@ -41,10 +41,11 @@
 - **Local retouching, scopes, Darkroom Assistant & AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators) with **Select Subject** and **Select Object**, **Spot Heal / Clone v1** (`128` items), Waveform/Parade/Vectorscope Pro Scopes (macOS/Windows), desktop VLM Darkroom Assistant & local IPC takeover, linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
 - **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v29`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
 
-## What's new in 0.19 and 0.18
+## What's new in 0.20, 0.19 and 0.18
 
 | Area | Highlights |
 | --- | --- |
+| **Processing v5, Master Recipes v6 & CLI AI Denoise** | Processing `v5` sliders closer to Lightroom, built-in DNG `GainMap` correction, display-curve preview-matched RAW brightness (`edit-json-v29`), default mild RAW chroma denoise (`Light` preset), format `6` master recipes that keep your five base sliders (plus **Apply from Original** and `13` retuned recipes), scene-aware `--auto-adjust`, and hardware GPU `--ai-denoise` in `sony2fuji`. |
 | **Select Subject, Select Object & Linux beta** | On-device selection on macOS, Windows, iOS/iPadOS, Android, and Linux; image masks that can be painted, erased, and feathered (`edit-json-v28`); and the first public Linux AppImage (beta). |
 | **RawLab Analog & Negative Scan** | Static `GPL-3.0-only` spectral film & optical diffusion engine on Metal/D3D11/GLES 3.1/CPU (`<= 2048 px` spatial canvas, `20` datasheet-anchored stocks with full-range monotonic highlight roll-off, `10` print profiles, `22` diffusion presets across `5` families, `8` film format grain scales), physical **Negative Scan** (`edit-json-v26`), and `8` quick presets across all four clients. |
 | **Darkroom Assistant & IPC Takeover** | Built-in VLM Darkroom Assistant (local Ollama/LM Studio default + opt-in BYOK cloud), `agent-ipc-v1` JSON-RPC 2.0 desktop takeover (UDS / Named Pipe), consent modal, zero-write previews, and Stop/Undo (`user_revoked`). |
