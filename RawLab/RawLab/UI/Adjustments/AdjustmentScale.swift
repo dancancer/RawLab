@@ -6,12 +6,14 @@ struct AdjustmentScale: Equatable {
     let step: Double
     let reciprocal: Bool
     let compactDecimals: Int?
+    let roundDisplayToStep: Bool
 
-    init(range: ClosedRange<Double>, step: Double, reciprocal: Bool = false, compactDecimals: Int? = nil) {
+    init(range: ClosedRange<Double>, step: Double, reciprocal: Bool = false, compactDecimals: Int? = nil, roundDisplayToStep: Bool = false) {
         self.range = range
         self.step = step.isFinite && step > 0 ? step : 1
         self.reciprocal = reciprocal && range.lowerBound > 0
         self.compactDecimals = compactDecimals
+        self.roundDisplayToStep = roundDisplayToStep
     }
 
     var span: Double { range.upperBound - range.lowerBound }
@@ -28,7 +30,7 @@ struct AdjustmentScale: Equatable {
     func completeText(_ value: Double, displayScale: Double = 1, locale: Locale,
                       formatter: (Double) -> String) -> String {
         let ordinary = formatter(value)
-        if compactDecimals != nil { return ordinary }
+        if compactDecimals != nil || roundDisplayToStep { return ordinary }
         let parser = NumberFormatter()
         parser.locale = locale
         parser.numberStyle = .decimal

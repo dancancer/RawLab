@@ -189,6 +189,7 @@ public static class AdjustmentFieldSpec
             public const double ChromaMax = 100.0;
             public const double CoarseMin = 0.0;
             public const double CoarseMax = 100.0;
+            public const int NewRawDefaultMinProcessingVersion = 5; public const bool NewRawDefaultEnabled = true; public const double NewRawDefaultLuma = 0.0; public const double NewRawDefaultChroma = 10.0; public const double NewRawDefaultCoarse = 0.0;
         }
         public static class PointColor
         {
@@ -224,6 +225,13 @@ public static class AdjustmentFieldSpec
             public const double ChannelMin = -100.0;
             public const double ChannelMax = 100.0;
             public const double ChannelDefault = 0.0;
+        }
+        public static class DisplayV5RelativeWb
+        {
+            public const double ZeroKelvin = 6500.0;
+            public const double MiredPerUnit = 1.3;
+            public const double SliderMin = -100.0;
+            public const double SliderMax = 100.0;
         }
     }
 

@@ -101,7 +101,7 @@ object EditorAdjustmentRules {
         sourceSupportsRawDetail: Boolean = true,
         isCameraRawHDR: Boolean = false,
     ): Boolean =
-        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.version == 4 && sourceSupportsRawDetail
+        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.supportsRawFrontEndV4 && sourceSupportsRawDetail
     fun showsCaptureSharpeningCard(
         input: PhotoInputKind,
         isX3f: Boolean,
@@ -207,14 +207,14 @@ object EditorAdjustmentRules {
         if (snapshot.isHDREditing) {
             val hdrBase = snapshot.hdrDefaults()
             val eligibleHdrCs = context.input == PhotoInputKind.RAW && !context.isX3f && !context.isProRAW &&
-                context.isCameraRawHDR && snapshot.proRAWDecodeVersion == null && snapshot.processing.version == 4
+                context.isCameraRawHDR && snapshot.proRAWDecodeVersion == null && snapshot.processing.supportsRawFrontEndV4
             val cs = if (eligibleHdrCs && resetCs) {
                 context.defaults.effectiveCaptureSharpening
             } else snapshotCs
             return hdrBase.withCaptureSharpening(cs)
         }
         val eligibleSdrCs = context.input == PhotoInputKind.RAW && !context.isX3f && !context.isProRAW &&
-            snapshot.processing.version == 4
+            snapshot.processing.supportsRawFrontEndV4
         val defaultCs = if (eligibleSdrCs && resetCs) {
             context.defaults.effectiveCaptureSharpening
         } else snapshotCs
@@ -222,6 +222,9 @@ object EditorAdjustmentRules {
             processing = snapshot.processing,
             rawDetail = defaultCs.enabled,
             captureSharpening = defaultCs,
+            denoise = com.rawlab.android.settings.DenoiseSettings.baseline(
+                snapshot.processing.version, context.input, context.isX3f, false,
+            ),
             inputProfile = if (context.input == PhotoInputKind.RASTER) null else snapshot.inputProfile,
             x3fMode = snapshot.x3fMode,
         )
@@ -339,7 +342,7 @@ object EditorAdjustmentRules {
     ): Boolean = input == PhotoInputKind.RAW &&
         !isX3f &&
         !edits.isHDREditing &&
-        edits.processing.version == 4 &&
+        edits.processing.supportsRawFrontEndV4 &&
         sourceSupportsInputProfile
 
     fun canEditCameraInputProfile(

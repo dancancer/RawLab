@@ -290,7 +290,8 @@ public sealed class WarmSessionAndPrefetchTests
         var rawId = Identity(rawPath);
 
         var legacyDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.Default };
-        var autoDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var autoDefault = NewPhoto.Raw();
+        autoDefault.CaptureSharpening = CaptureSharpeningSettings.AutoDefault;
         var manualCs = new Adjustments
         {
             CaptureSharpening = new CaptureSharpeningSettings(

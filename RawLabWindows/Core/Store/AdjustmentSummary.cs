@@ -61,7 +61,11 @@ internal sealed class AdjustmentSummary
             F.WhiteBalanceMode => text(Text(value) switch { "camera" => "相机白平衡（按目标照片）", "temperature" => "自定义", "relative" => "相对白平衡", _ => "不适用" }),
             F.Temperature or F.Tint => Null(value)
                 ? text(Text(payload[F.WhiteBalanceMode]) == "camera" ? "相机白平衡（按目标照片）" : "不适用")
-                : NumberText(number, signed: field == F.Tint) + (field == F.Temperature ? " K" : ""),
+                : UsesDisplayV5RelativeWb
+                    ? (field == F.Temperature
+                        ? DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(number), culture)
+                        : NumberText(DisplayV5RelativeWhiteBalance.ClampedTint(number), signed: true))
+                    : NumberText(number, signed: field == F.Tint) + (field == F.Temperature ? " K" : ""),
             F.Curve => CurveText(value),
             F.CurveApplyToLuminosity or F.BwEnabled or F.SharpeningLuminanceV2 => text(Boolean(value) == true ? "开启" : "停用"),
             F.CalibrationShadowTint or F.CalibrationRedHue or F.CalibrationRedSaturation or
@@ -98,6 +102,10 @@ internal sealed class AdjustmentSummary
             _ => NumberText(number, signed: true)
         };
     }
+
+    private bool UsesDisplayV5RelativeWb =>
+        payload[F.WhiteBalanceMode] is { } mode && Text(mode) == "relative" &&
+        DisplayV5RelativeWhiteBalance.UsesRelativeSlider(payload.Source.IsRaw, payload.Source.IsHDR, payload.Source.ProcessingVersion);
 
     private string CameraText(HDRCameraDevelopmentSettings camera)
     {
@@ -174,11 +182,16 @@ internal sealed class AdjustmentSummary
     private string WaveletText(JsonElement value)
     {
         if (Null(value)) return text("默认降噪设置");
-        var preset = text(value.GetProperty("preset").GetString() switch { "detail" => "细节优先", "clean" => "去噪优先", _ => "自定义" });
+        var luma = value.GetProperty("luma").GetDouble();
+        var chroma = value.GetProperty("chroma").GetDouble();
+        var coarse = value.GetProperty("coarse").GetDouble();
+        var preset = text(DenoiseSettings.IsLightPreset(luma, chroma, coarse)
+            ? "轻微"
+            : value.GetProperty("preset").GetString() switch { "detail" => "细节优先", "clean" => "去噪优先", _ => "自定义" });
         return text(value.GetProperty("enabled").GetBoolean() ? "开启" : "停用") + " · " +
-            text("亮度降噪") + " " + NumberText(value.GetProperty("luma").GetDouble()) + " · " +
-            text("色彩降噪") + " " + NumberText(value.GetProperty("chroma").GetDouble()) + " · " +
-            text("粗色斑抑制") + " " + NumberText(value.GetProperty("coarse").GetDouble()) + " · " + preset;
+            text("亮度降噪") + " " + NumberText(luma) + " · " +
+            text("色彩降噪") + " " + NumberText(chroma) + " · " +
+            text("粗色斑抑制") + " " + NumberText(coarse) + " · " + preset;
     }
 
     private string? FormatCaptureSharpeningText(CaptureSharpeningSettings? settings)

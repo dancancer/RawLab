@@ -18,15 +18,18 @@ double rounded(double value, int decimals) {
     return result == 0.0 ? 0.0 : result;
 }
 
-// 新照片在编辑器里的起点：预览曝光基准、相机白平衡，X3F 用普通模式。
+// 新照片在编辑器里的起点：预览曝光基准、相机白平衡，X3F 用普通模式，其他 RAW 带轻微彩色降噪。
 Json startingRecipe(const EditRecipe& neutral) {
     const bool normalX3f = neutral.x3fMode == SONY2FUJI_X3F_NORMAL && !neutral.rasterInput;
     Json recipe = {{"schema_version", neutral.rasterInput ? 24 : 29},
         {"processing", {{"family", "rawlab"},
-            {"version", neutral.rasterInput || normalX3f ? 3 : 4}, {"quality", "standard"}}},
+            {"version", neutral.processingVersion}, {"quality", "standard"}}},
         {"input", {{"path", neutral.inputPath}, {"type", neutral.rasterInput ? "raster" : "raw"}}},
         {"edits", {{"exposure", {{"mode", neutral.rasterInput ? "sensor" : "preview_display"}}}}}};
     if (normalX3f) recipe["x3f_mode"] = "normal-v1";
+    if (neutral.wavelet.enabled)
+        recipe["edits"]["denoise"] = {{"wavelet", {{"enabled", true}, {"luma", neutral.wavelet.luma},
+            {"chroma", neutral.wavelet.chroma}, {"coarse", neutral.wavelet.coarse}}}};
     return recipe;
 }
 

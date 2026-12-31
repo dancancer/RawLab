@@ -265,7 +265,7 @@ public sealed class EditWorkflowTests
                 "light tool order follows native ownership");
             foreach (var tool in Enum.GetValues<EditorAdjustmentTool>())
                 Check(EditorAdjustmentRules.Tools(EditorAdjustmentRules.GroupFor(tool)).Contains(tool), "every native tool belongs to one group");
-            var neutral = new Adjustments(); neutral.ResolveWhiteBalance((5200, 8));
+            var neutral = NewPhoto.Raw(); neutral.ResolveWhiteBalance((5200, 8));
             Check(Enum.GetValues<EditorAdjustmentGroup>().Select(EditorAdjustmentRules.Id).SequenceEqual(
                 new[] { "looks", "light", "color", "effects", "detail", "geometry", "hdrRendition" }), "stable group identifiers");
             foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
@@ -313,7 +313,7 @@ public sealed class EditWorkflowTests
                     case EditorAdjustmentTool.Grain: expected = expected with { Effects = new(0, 21, 11, 70, 33) }; break;
                     case EditorAdjustmentTool.Halation: expected = expected with { FilmOptics = expected.FilmOptics!.ResetHalation() }; break;
                     case EditorAdjustmentTool.Bloom: expected = expected with { FilmOptics = expected.FilmOptics!.ResetBloom() }; break;
-                    case EditorAdjustmentTool.Denoise: expected = expected with { Denoise = new(), DisplayChromaDenoise = 0 }; break;
+                    case EditorAdjustmentTool.Denoise: expected = expected with { Denoise = neutral.Denoise, DisplayChromaDenoise = 0 }; break;
                     case EditorAdjustmentTool.Geometry: expected = expected with { Geometry = new() }; break;
                     case EditorAdjustmentTool.Lens: expected = expected with { Lens = new() }; break;
                     case EditorAdjustmentTool.Clarity: expected = expected with { Atmosphere = expected.Atmosphere! with { Clarity = 0 } }; break;
@@ -439,7 +439,7 @@ public sealed class EditWorkflowTests
                     expected = expected with { CameraWhiteBalance = true, Hsl = new(), ColorGrading = null };
                 }
                 if (group == EditorAdjustmentGroup.Effects) expected = expected with { Effects = new() };
-                if (group == EditorAdjustmentGroup.Detail) { expected.Values[9] = 0; expected = expected with { Denoise = new(), DisplayChromaDenoise = 0 }; }
+                if (group == EditorAdjustmentGroup.Detail) { expected.Values[9] = 0; expected = expected with { Denoise = neutral.Denoise, DisplayChromaDenoise = 0 }; }
                 if (group == EditorAdjustmentGroup.Geometry) expected = expected with { Geometry = new(), Lens = new() };
                 Check(candidate.Settings.SameAs(expected), "group reset preserves every unowned stored field: " + group);
                 foreach (var other in EditorAdjustmentRules.VisibleGroups(isHDREditing: false).Where(other => other != group))
@@ -514,7 +514,7 @@ public sealed class EditWorkflowTests
                 Check(roundtrip.Identity == resetIdentity && roundtrip.Look == null && roundtrip.Settings.SameAs(detached.Candidate.Settings),
                     "candidate JSON retains SavedEdit identity and existing schema");
             }
-            var unsafeRecipe = new Adjustments(); unsafeRecipe.ApplyMasterRecipe(MasterRecipe.All[0]); unsafeRecipe.Set(Parameter.Tint, 10);
+            var unsafeRecipe = NewPhoto.Raw(); unsafeRecipe.ApplyMasterRecipe(MasterRecipe.All[0]); unsafeRecipe.Set(Parameter.Tint, 10);
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(unsafeRecipe)).Status == EditorResetStatus.Blocked,
                 "RAW relative tint cannot invent as-shot calibration");
             Check(EditorAdjustmentRules.PrepareReset(Tool(EditorAdjustmentTool.MasterRecipe), Edit(unsafeRecipe)).Status == EditorResetStatus.Blocked,
@@ -1187,8 +1187,8 @@ public sealed class EditWorkflowTests
 
     private static void ProcessingChecks()
     {
-        Check(Processing(new Adjustments())?["version"]?.GetValue<int>() == 4,
-            "New desktop edits explicitly persist processing v4");
+        Check(Processing(new Adjustments())?["version"]?.GetValue<int>() == 5,
+            "New desktop edits explicitly persist processing v5");
         var old = JsonSerializer.SerializeToNode(new Adjustments().Capture())!.AsObject();
         old.Remove("Processing");
         var restored = old.Deserialize<AdjustmentSnapshot>()!.Restore();
@@ -1212,7 +1212,7 @@ public sealed class EditWorkflowTests
             "Scoped full reset preserves legacy identity");
         Check(JsonSerializer.Deserialize<AdjustmentSnapshot>(JsonSerializer.Serialize(scopedReset.Candidate!.Settings))!.Restore().Processing == ProcessingIdentity.Legacy,
             "Scoped legacy reset survives serialization and restore");
-        foreach (var identity in new[] { ProcessingIdentity.Legacy, ProcessingIdentity.C5, ProcessingIdentity.V3, ProcessingIdentity.V4 })
+        foreach (var identity in new[] { ProcessingIdentity.Legacy, ProcessingIdentity.C5, ProcessingIdentity.V3, ProcessingIdentity.V4, ProcessingIdentity.V5 })
         {
             var settings = new Adjustments { Processing = identity };
             settings.Set(Parameter.Exposure, .5);
@@ -1227,7 +1227,7 @@ public sealed class EditWorkflowTests
         foreach (var invalid in new[] {
             "null",
             """{"family":"other","version":1,"quality":"standard"}""",
-            """{"family":"rawlab","version":5,"quality":"standard"}""",
+            """{"family":"rawlab","version":6,"quality":"standard"}""",
             """{"family":"rawlab","version":0,"quality":"standard"}""",
             """{"family":"rawlab","version":true,"quality":"standard"}""",
             """{"family":"rawlab","version":1,"quality":"fast"}""",

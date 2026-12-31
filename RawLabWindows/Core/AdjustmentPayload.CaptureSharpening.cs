@@ -45,7 +45,7 @@ public sealed partial class AdjustmentPayload
     private void ValidateCaptureSharpeningSection()
     {
         if (CaptureSharpening == null) return;
-        if (!Source.IsRaw || Source.ProcessingVersion != 4)
+        if (!Source.IsRaw || !ProcessingIdentity.HasRawFrontEndV4(Source.ProcessingVersion))
             throw Invalid("capture_sharpening");
         try { CaptureSharpening.Validate(); }
         catch (InvalidDataException) { throw Invalid("capture_sharpening"); }

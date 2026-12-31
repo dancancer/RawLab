@@ -151,7 +151,8 @@ struct ParameterValueField: NSViewRepresentable {
 
         func update(_ parent: ParameterValueField, isEnabled: Bool) {
             guard let field else { return }
-            let externalChange = lastValue != parent.value
+            let specChanged = self.parent.range != parent.range || self.parent.unit != parent.unit || self.parent.precision != parent.precision
+            let externalChange = lastValue != parent.value || specChanged
             let reset = resetRevision != parent.resetRevision || self.parent.inputScope != parent.inputScope || self.parent.sourceScope != parent.sourceScope
             self.parent = parent
             lastValue = parent.value

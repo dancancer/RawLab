@@ -2,7 +2,7 @@
 
 [English](user-manual.md) | [简体中文](user-manual.zh-CN.md) | [Interactive Online Manual (GitHub Pages)](https://dancancer.github.io/RawLab/en/) | [Official Website](https://raw-lab.io)
 
-> Guide for **RawLab v0.19.0 (Build 41)** on macOS, Windows, iPhone, iPad, and Android, and for the Linux beta: quick start, supported formats, Processing v4, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
+> Guide for **RawLab v0.19.0 (Build 41)** on macOS, Windows, iPhone, iPad, and Android, and for the Linux beta: quick start, supported formats, Processing v5, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
 
 ---
 
@@ -35,7 +35,7 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 
 ### Five Steps to Your First Export
 
-1. **Open a photo or folder**: Press `Cmd+O` (macOS) / `Ctrl+O` (Windows) or drop a folder into the window. New RAW edits start on **Processing v4 (`rawlab/4/standard`)**.
+1. **Open a photo or folder**: Press `Cmd+O` (macOS) / `Ctrl+O` (Windows) or drop a folder into the window. Photos without saved edits start on **Processing v5 (`rawlab/5/standard`)**, whose basic sliders follow Lightroom at the same number; photos you already edited keep their version and look.
 2. **Pick a starting look**: Open **Looks → Film** or **Master Recipes**, select a look, and tune **Strength (0–200%)**.
 3. **Balance light and white balance**: Press `Cmd/Ctrl+U` for Auto Exposure, refine **Highlights** and **Shadows** under **Light**, and press `W` to sample neutral grey for White Balance.
 4. **Compare against the original**: Hold `\` to flash Before, or press `Shift+Y` for a live split wipe.
@@ -62,7 +62,7 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 
 | Capability | macOS (Apple Silicon) | macOS (Intel) | Windows (x64) | Android | iPhone / iPad |
 | --- | --- | --- | --- | --- | --- |
-| Processing v4 (`rawlab/4/standard`), DCP profiles, color science & curves | Yes | Yes | Yes | Yes | Yes |
+| Processing v5 (`rawlab/5/standard`), DCP profiles, color science & curves | Yes | Yes | Yes | Yes | Yes |
 | **RawLab Analog** physical darkroom (20 stocks, 22 diffusion presets, Negative Scan w/ 8 presets) | Yes (Metal) | Yes | Yes (D3D11) | Yes (GLES 3.1) | Yes (Metal) |
 | Local `Mask Stack v1` & `Spot Heal v1` (SDR) | Yes (Metal) | Yes | Yes (D3D11) | Yes (GLES 3.1) | Yes (Metal) |
 | **Select Subject** (makes an image mask, needs hardware acceleration) | Yes | Not tested | Yes (~82 MB model) | Yes (ARM64 only, ~82 MB model) | Yes |
@@ -255,7 +255,7 @@ Since `0.18.0`, RawLab compiles the open-source (`GPL-3.0-only`) **RawLab Analog
 ### Importing `.cube`, `.rlook`, `.dcp` & Read-Only `.xmp`
 
 1. Choose **File → Import Look…** (or tap Import on mobile) to load `.cube` LUTs, `.rlook` compiled profiles ([Universal LUT Contract](../reference/formats/universal-lut.md), [Native DCP Look](../reference/formats/native-dcp-look.md)), or scene-linear **`.dcp` Camera Input Profiles** ([DCP Contract](../../lutools/docs/camera-input-profile.md)) for RAW Processing v4+.
-2. Import **Adobe `.xmp` presets or Enhanced Profiles** one-way (read-only into `presets.db` / Look Library): RawLab displays an honest summary of mapped, approximate, and skipped fields with zero sidecar writeback.
+2. Import **Adobe `.xmp` presets or Enhanced Profiles** one-way (read-only into `presets.db` / Look Library): RawLab imports parametric presets with `processing_version = 5`, maps basic sliders (Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Clarity, Dehaze, Texture, Vibrance, Saturation), RAW Temperature/Tint, raster relative `IncrementalTemperature`/`IncrementalTint` (skipped with a notice when applied to RAW while keeping other fields; when both `Temperature` and `Incremental*` appear, `Temperature` is kept), HSL, Tone Curves, Color Grading, Calibration, Vignette, Grain, Sharpening, and Defringe, while skipping Adobe Camera Profiles, Adobe denoise (`LuminanceSmoothing`/`ColorNoiseReduction`), lens profiles/geometry/crop, masks, and Point Color—displaying an honest summary of mapped, approximate, and skipped fields with zero sidecar writeback.
 
 > **Tip (Missing External Look Safeguard)**: If an external `.cube`, `.rlook`, or `.dcp` file is moved or deleted, RawLab opens the photo in a safe degraded mode with a banner rather than wiping edits, gating ambiguous preset/copy writes until restored.
 
@@ -265,7 +265,7 @@ Since `0.18.0`, RawLab compiles the open-source (`GPL-3.0-only`) **RawLab Analog
 
 <!-- manual-meta: id="light-color" tag="Color & Grading" difficulty="intermediate" -->
 
-**Processing v4 (`rawlab/4/standard`)** develops RAWs with noise-adaptive dual AAHD+VNG demosaic, optional front-end `raw_detail` capture sharpening, and scene-side `OkLCh_LMSReg` hue-preserving gamut compression; **Light** and **Color** operate in scene-referred linear light.
+**Processing v5 (`rawlab/5/standard`)** keeps the v4 RAW front end, which develops RAWs with noise-adaptive dual AAHD+VNG demosaic, optional front-end `raw_detail` capture sharpening, and scene-side `OkLCh_LMSReg` hue-preserving gamut compression; **Light** and **Color** operate in scene-referred linear light.
 
 ### Light Controls & Tone Curve v2
 

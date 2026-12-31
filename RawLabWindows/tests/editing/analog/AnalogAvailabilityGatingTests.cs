@@ -56,7 +56,7 @@ public sealed class AnalogAvailabilityGatingTests
     [Fact]
     public void CaptureOfOnlyAnalogChangesIsAnEmptyScopeWithoutEngine()
     {
-        var source = new SavedEdit(Identity, new Adjustments().Capture() with { OpticalDiffusion = Diffusion(1.25), FilmEmulsion = Emulsion(0.8) }, null);
+        var source = new SavedEdit(Identity, NewPhoto.Raw().Capture() with { OpticalDiffusion = Diffusion(1.25), FilmEmulsion = Emulsion(0.8) }, null);
         var error = Assert.Throws<AdjustmentTransferException>(() =>
             AdjustmentTransfer.Capture(AdjustmentScope.Modified, source, new("gating.ARW", true, AnalogAvailable: false)));
         Assert.Equal(AdjustmentFailure.EmptyScope, error.Failure);
@@ -100,7 +100,7 @@ public sealed class AnalogAvailabilityGatingTests
     [Fact]
     public void DormantAnalogParametersDoNotMarkLooksGroupModifiedWithoutEngine()
     {
-        var settings = new Adjustments().Capture() with { OpticalDiffusion = Diffusion(1.25, enabled: false), FilmEmulsion = Emulsion(0.8, enabled: false) };
+        var settings = NewPhoto.Raw().Capture() with { OpticalDiffusion = Diffusion(1.25, enabled: false), FilmEmulsion = Emulsion(0.8, enabled: false) };
         var edit = new SavedEdit(Identity, settings, null);
         var looks = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
         var all = new EditorResetScope(EditorResetKind.All);
@@ -123,7 +123,7 @@ public sealed class AnalogAvailabilityGatingTests
 
     private static SavedEdit DormantAnalogEdit(double exposure = 0)
     {
-        var adjustments = new Adjustments();
+        var adjustments = NewPhoto.Raw();
         if (exposure != 0) adjustments.Set(Parameter.Exposure, exposure);
         return new SavedEdit(Identity, adjustments.Capture() with { OpticalDiffusion = Diffusion(1.25), FilmEmulsion = Emulsion(0.8) }, null);
     }

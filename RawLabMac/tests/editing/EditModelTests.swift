@@ -187,7 +187,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.file = root.appendingPathComponent("detail.ARW")
         editor.settings = Adjustments()
         editor.updatingMetadata = false
-        try check(editor.settings.processing == .v4 && editor.settings.rawDetail, "a fresh RAW edit is v4 with detail on")
+        try check(editor.settings.processing == .v5 && editor.settings.rawDetail, "a fresh RAW edit is v5 with detail on")
+        editor.settings.processing = .v4
         try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unknown CFA before first decode hides RAW detail toggle")
         editor.rawSourceSupportsDetail = false
         try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unsupported CFA (ProRAW/LinearRaw) hides RAW detail toggle")
@@ -204,7 +205,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.settings.aiDenoiseEnabled = false
         editor.settings.processing = .v3
         try check(!editor.showsRawDetailToggle && editor.settings.rawDetail, "v3 hides the toggle and resets detail to on")
+        editor.settings.processing = .v5
+        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail && editor.showsCaptureSharpeningControls && !editor.showsCaptureSharpeningLegacyNotice,
+                  "v5 Bayer/X-Trans RAW keeps RAW detail and capture sharpening enabled")
+        editor.setRawDetail(false)
+        try check(!editor.settings.rawDetail, "v5 allows turning RAW detail off")
         editor.settings.processing = .v4
+        try check(!editor.settings.rawDetail, "switching v5 -> v4 preserves RAW detail off")
+        editor.setRawDetail(true)
         editor.settings.hdr = HDRSettings()
         editor.settings.hdr?.mode = .hdr
         try check(editor.settings.isHDREditing && !editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
@@ -276,8 +284,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let editor = makeEditor()
         editor.open(input)
         try waitForRender(editor, "never-edited real RAW")
-        try check(editor.settings.processing == .v4 && editor.settings.rawDetail && editor.showsRawDetailToggle,
-                  "a never-edited RAW opens as processing v4 with RAW detail on")
+        try check(editor.settings.processing == .v5 && editor.settings.rawDetail && editor.showsRawDetailToggle,
+                  "a never-edited RAW opens as processing v5 with RAW detail on")
         try check(!editor.dirty && !editor.isAdjustmentModified(.tool(.captureSharpening)) && editor.captureSharpeningReport != nil,
                   "a never-edited RAW opens clean with factory auto capture sharpening and populates live report")
         let onPixels = pixels(editor.result!.image)
@@ -286,10 +294,10 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(editor, "RAW detail off")
         try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image === onNeutral,
                   "turning capture sharpening off re-renders the result while keeping the SDR neutral reference cached")
-        try check(editor.saveEdits(), "v4 with RAW detail off saves")
+        try check(editor.saveEdits(), "v5 with RAW detail off saves")
         editor.settings.processing = .v3
-        try check(editor.settings.rawDetail, "leaving v4 resets RAW detail in the same mutation")
-        try waitForRender(editor, "v4 detail off switched to v3")
+        try check(editor.settings.rawDetail, "leaving v5 for v3 resets RAW detail in the same mutation")
+        try waitForRender(editor, "v5 detail off switched to v3")
         let output = root.appendingPathComponent("detail-v3-export.jpg")
         _ = try RenderEngine().render(input, settings: editor.settings, lut: nil, edge: nil, output: output,
                                       exportLongEdge: 512, exportFormat: .jpeg)

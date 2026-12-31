@@ -83,6 +83,8 @@ namespace HDRCameraDevelopment {
 namespace WaveletDenoise {
     inline constexpr auto kAllowedPresets = std::array<std::string_view, 3>{{"detail", "clean", "custom"}};
     inline constexpr double kLumaMin = 0.0, kLumaMax = 100.0, kChromaMin = 0.0, kChromaMax = 100.0, kCoarseMin = 0.0, kCoarseMax = 100.0;
+    inline constexpr int kNewRawDefaultMinProcessingVersion = 5; inline constexpr bool kNewRawDefaultEnabled = true;
+    inline constexpr double kNewRawDefaultLuma = 0.0, kNewRawDefaultChroma = 10.0, kNewRawDefaultCoarse = 0.0;
 }
 namespace PointColor {
     inline constexpr int kMaxSwatches = 8;
@@ -103,6 +105,9 @@ namespace SelectiveColor {
 namespace BwMixer {
     inline constexpr auto kAllowedChannels = std::array<std::string_view, 8>{{"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}};
     inline constexpr double kChannelMin = -100.0, kChannelMax = 100.0, kChannelDefault = 0.0;
+}
+namespace DisplayV5RelativeWb {
+    inline constexpr double kZeroKelvin = 6500.0, kMiredPerUnit = 1.3, kSliderMin = -100.0, kSliderMax = 100.0;
 }
 } // namespace SubFields
 

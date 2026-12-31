@@ -77,7 +77,7 @@ final class AnalogAvailabilityTests: XCTestCase {
     }
 
     func testLooksGroupDotIgnoresDisabledAnalogParametersWhenUnavailable() {
-        let snapshot = PhotoEditState(settings: analogSettings(enabled: false), filmID: "")
+        let snapshot = PhotoEditState(settings: analogSettings(enabled: false).asNewRaw, filmID: "")
         let ctxOn = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: true)
         let ctxOff = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: false)
         XCTAssertFalse(snapshot.settings.isAnalogDefault)

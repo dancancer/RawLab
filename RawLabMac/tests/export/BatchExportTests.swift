@@ -761,7 +761,7 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
             case .job: return 3
             case .frozen: return 1
             case .frozenSettings: return 1
-            case .processing: return ProcessingIdentity.current.version
+            case .processing: return ProcessingIdentity.maxSupportedVersion
             case .masterRecipeSettings: return 5
             case .hdrProcessing: return maxHDR.processingVersion
             case .hdrRecord: return maxHDR.recordVersion

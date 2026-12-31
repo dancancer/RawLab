@@ -1892,7 +1892,7 @@
           }
         },
         "input_profile": {
-          "description": "WP4 scene-linear DCP camera input calibration (processing version 4 SDR RAW only). Absent or null uses embedded LibRaw matrix.",
+          "description": "WP4 scene-linear DCP camera input calibration (processing version >= 4 SDR RAW only). Absent or null uses embedded LibRaw matrix.",
           "oneOf": [
             {
               "type": "null"
@@ -1999,7 +1999,7 @@
         "capture_sharpening": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Processing version 4 RAW capture sharpening (Richardson-Lucy front-end deconvolution). Only processing version 4 RAW recipes may carry it.",
+          "description": "Processing version >= 4 RAW capture sharpening (Richardson-Lucy front-end deconvolution). Only processing version >= 4 RAW recipes may carry it.",
           "properties": {
             "enabled": {
               "type": "boolean",
@@ -2159,7 +2159,8 @@
             1,
             2,
             3,
-            4
+            4,
+            5
           ]
         },
         "quality": {
@@ -2174,7 +2175,7 @@
       ]
     },
     "raw_detail": {
-      "description": "Processing version 4 RAW detail (capture sharpening). Absent means on; only processing version 4 RAW recipes may carry it.",
+      "description": "Processing version >= 4 RAW detail (capture sharpening). Absent means on; only processing version >= 4 RAW recipes may carry it.",
       "enum": [
         "on",
         "off"
@@ -2326,7 +2327,10 @@
           "processing": {
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           }
@@ -2362,7 +2366,10 @@
             ],
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           },
@@ -2408,7 +2415,10 @@
             ],
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           },

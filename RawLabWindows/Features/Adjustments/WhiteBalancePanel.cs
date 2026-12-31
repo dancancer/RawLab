@@ -18,6 +18,7 @@ public sealed class WhiteBalancePanel : StackPanel
     internal TextBlock ProbeStatusBlock => probeStatus;
     private readonly Button reset = new();
     private bool syncing;
+    private bool usingRelativeV5Scale;
 
     public event Action<Parameter, double, bool>? Changed;
     public event Action? ResetRequested;
@@ -63,10 +64,25 @@ public sealed class WhiteBalancePanel : StackPanel
         probeStatus.Visibility = !settings.IsHDREditing && !string.IsNullOrEmpty(wbProbeNotice) ? Visibility.Visible : Visibility.Collapsed;
         var temperatureSpec = ParameterSpec.All[(int)Parameter.Temperature];
         var tintSpec = ParameterSpec.All[(int)Parameter.Tint];
-        temperature.Refresh(Loc.Text(temperatureSpec.Title), NumericRange.For(temperatureSpec),
-            settings[Parameter.Temperature], settings.Default(Parameter.Temperature), temperatureSpec.Unit, enabled);
-        tint.Refresh(Loc.Text(tintSpec.Title), NumericRange.For(tintSpec),
-            settings[Parameter.Tint], settings.Default(Parameter.Tint), tintSpec.Unit, enabled);
+        usingRelativeV5Scale = DisplayV5RelativeWhiteBalance.UsesRelativeSlider(settings, isRaw: !isRaster);
+        if (usingRelativeV5Scale)
+        {
+            temperature.Refresh(Loc.Text(temperatureSpec.Title), DisplayV5RelativeWhiteBalance.TemperatureRange,
+                DisplayV5RelativeWhiteBalance.SliderFromKelvin(settings[Parameter.Temperature]), 0.0, "", enabled,
+                inputScope: "wb.temperature.v5");
+            tint.Refresh(Loc.Text(tintSpec.Title), DisplayV5RelativeWhiteBalance.TintRange,
+                DisplayV5RelativeWhiteBalance.ClampedTint(settings[Parameter.Tint]), 0.0, "", enabled,
+                inputScope: "wb.tint.v5");
+        }
+        else
+        {
+            temperature.Refresh(Loc.Text(temperatureSpec.Title), NumericRange.For(temperatureSpec),
+                settings[Parameter.Temperature], settings.Default(Parameter.Temperature), temperatureSpec.Unit, enabled,
+                inputScope: "wb.temperature.kelvin");
+            tint.Refresh(Loc.Text(tintSpec.Title), NumericRange.For(tintSpec),
+                settings[Parameter.Tint], settings.Default(Parameter.Tint), tintSpec.Unit, enabled,
+                inputScope: "wb.tint.kelvin");
+        }
         var wbModified = settings[Parameter.Temperature] != settings.Default(Parameter.Temperature) ||
             settings[Parameter.Tint] != settings.Default(Parameter.Tint) ||
             (!settings.IsHDREditing && !isRaster && !settings.CameraWhiteBalance);
@@ -79,6 +95,13 @@ public sealed class WhiteBalancePanel : StackPanel
     private void Publish(Parameter parameter, double value, bool dragging)
     {
         if (syncing || !IsEnabled) return;
-        Changed?.Invoke(parameter, value, dragging);
+        var canonical = value;
+        if (usingRelativeV5Scale)
+        {
+            canonical = parameter == Parameter.Temperature
+                ? DisplayV5RelativeWhiteBalance.KelvinFromSlider(value)
+                : DisplayV5RelativeWhiteBalance.ClampedTint(value);
+        }
+        Changed?.Invoke(parameter, canonical, dragging);
     }
 }

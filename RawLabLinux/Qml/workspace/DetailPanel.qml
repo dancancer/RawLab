@@ -235,6 +235,7 @@ ColumnLayout {
 
                 Repeater {
                     model: [
+                        { id: "light", label: "轻微" },
                         { id: "detail", label: "细节优先" },
                         { id: "clean", label: "去噪优先" },
                         { id: "custom", label: "自定义" }

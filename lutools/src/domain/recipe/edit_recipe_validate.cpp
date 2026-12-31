@@ -35,7 +35,7 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         return false;
     }
     if (inputProfile.active()) {
-        if (processingVersion != ProcessingVersion::FrontEndV4 || rasterInput || x3fMode == X3fMode::Normal) {
+        if (!usesFrontEndV4(processingVersion) || rasterInput || x3fMode == X3fMode::Normal) {
             return false;
         }
         if (inputProfile.source == CanonicalInputProfileSource::DcpFile) {
@@ -247,7 +247,7 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
             return fail("Invalid HDR camera_development capture_sharpening");
         }
         if (!effectiveDevCs.isLegacyV4Default() && (!dev.hasProcessingVersion || !usesCaptureSharpening(dev.processingVersion))) {
-            return fail("HDR camera_development capture_sharpening/raw_detail requires processing_version 4");
+            return fail("HDR camera_development capture_sharpening/raw_detail requires processing_version >= 4");
         }
     }
     try {

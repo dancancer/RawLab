@@ -4,6 +4,7 @@ import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.CameraInputProfileSettings
 import com.rawlab.android.settings.CaptureSharpeningSettings
+import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
 import java.io.File
 
@@ -24,13 +25,15 @@ internal object RawOpenPolicy {
         inputKind: PhotoInputKind = PhotoInputKind.RAW,
         isX3f: Boolean = false,
     ): EditSettings {
-        val neutralCs = if (inputKind == PhotoInputKind.RAW && !isX3f && edits.processing.version == 4) {
+        val neutralCs = if (inputKind == PhotoInputKind.RAW && !isX3f && edits.processing.supportsRawFrontEndV4) {
             baselineCaptureSharpening.canonicalZeros()
         } else {
             CaptureSharpeningSettings()
         }
+        val neutralWavelet = DenoiseSettings.baseline(edits.processing.version, inputKind, isX3f, edits.isHDREditing)
         return EditSettings(
             exposureMode = neutralExposureModeFor(inputKind, edits),
+            denoise = neutralWavelet,
             geometry = edits.geometry,
             lens = edits.lens,
             processing = edits.processing,
@@ -66,7 +69,7 @@ internal object RawOpenPolicy {
     ): Boolean {
         if (inputKind != PhotoInputKind.RAW || edits.isHDREditing) return false
         val recipeTintOffset = edits.recipeID != null && (edits.tint * edits.strength) != 0f
-        val csDiffers = edits.processing.version == 4 &&
+        val csDiffers = edits.processing.supportsRawFrontEndV4 &&
             edits.effectiveCaptureSharpening.canonicalZeros() != neutral.effectiveCaptureSharpening.canonicalZeros()
         return edits.customWb ||
             recipeTintOffset ||

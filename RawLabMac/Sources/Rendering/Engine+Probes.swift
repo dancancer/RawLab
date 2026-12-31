@@ -10,6 +10,7 @@ extension RenderEngine {
     }
 
     static var x3fAvailable: Bool { sony2fuji_x3f_available() != 0 }
+    static var waveletDenoiseAvailable: Bool { sony2fuji_wavelet_denoise_available() != 0 }
     static func isX3fInput(_ url: URL?) -> Bool {
         guard let url else { return false }
         let hasX3fExt = url.pathExtension.lowercased() == "x3f"
@@ -35,10 +36,17 @@ extension RenderEngine {
         let x3f = isX3fInput(url)
         if raster { settings.exposureMode = .sensor }
         if x3f { settings.x3fMode = try x3fDefaultMode(for: url) }
-        if !raster && !x3f && settings.processing == .v4 {
+        if !raster && !x3f && settings.processing.supportsRawFrontEndV4 {
             settings.captureSharpening = CaptureSharpeningDefaults.load(from: defaults).initialSettings
         }
         if sourceIsHDR { settings.hdr = HDRSettings() }
+        settings.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: settings.processing.version,
+            isRaw: !raster,
+            isX3f: x3f,
+            isHDREditing: sourceIsHDR,
+            waveletAvailable: Self.waveletDenoiseAvailable
+        )
         return settings
     }
 
@@ -374,7 +382,7 @@ extension RenderEngine {
     ) throws -> CGImage? {
         guard !Self.isRasterInput(url),
               !Self.isX3fInput(url),
-              settings.processing == .v4,
+              settings.processing.supportsRawFrontEndV4,
               !settings.activeAIDenoise,
               let session else {
             return nil

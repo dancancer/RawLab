@@ -22,6 +22,78 @@ void endPointerDrag(const RawViewportItem* viewport) {
     if (QQuickItem* held = window ? window->mouseGrabberItem() : nullptr) held->ungrabMouse();
 }
 
+bool resolveOpenedPhotoState(
+    const QFileInfo& openInfo,
+    const QString& normalizedPath,
+    bool hadPhoto,
+    bool isRasterPhoto,
+    bool isX3fPhoto,
+    const CatalogRepository& catalog,
+    EditStoreBridge& editStore,
+    const CaptureSharpeningDefaults& captureSharpeningDefaults,
+    bool& editsRead,
+    CaptureSharpeningSettings& openBaselineCaptureSharpening,
+    DarkroomState& state,
+    DarkroomState& lastCommittedState,
+    bool& dirtySave
+) {
+    DarkroomState loadedState{};
+    editsRead = openInfo.exists() && openInfo.isFile();
+    const bool loadedFromDisk = editsRead &&
+        editStore.loadPhotoEdit(normalizedPath, catalog, loadedState);
+    const bool isV4RawForCs = !isRasterPhoto && !isX3fPhoto;
+    if (loadedFromDisk) {
+        loadedState.params.rasterInput = isRasterPhoto;
+        loadedState.params.x3fInput = isX3fPhoto;
+        loadedState.params.dropAiForNormalX3f();
+        const bool keepCustomV4Cs = isV4RawForCs &&
+            rawlab::supportsRawFrontEndV4(loadedState.params.processingVersion) &&
+            !loadedState.params.captureSharpening.isLegacyV4Default() &&
+            !loadedState.params.captureSharpening.isLegacyV4SimpleOff();
+        openBaselineCaptureSharpening = keepCustomV4Cs
+            ? captureSharpeningDefaults.toNewRawSettings()
+            : CaptureSharpeningSettings::v4LegacyDefault();
+        state = std::move(loadedState);
+        lastCommittedState = state;
+        return true;
+    }
+    // 没打开照片时的初始状态不带照片类型；先补上类型和对应的默认降噪，再判断打开前是否真的调过。
+    state.params.rasterInput = isRasterPhoto;
+    state.params.x3fInput = isX3fPhoto;
+    if (state.params.waveletDenoise == WaveletDenoiseState{}) {
+        state.params.waveletDenoise = WaveletDenoiseState::baseline(
+            state.params.processingVersion, isRasterPhoto, isX3fPhoto, false);
+    }
+    if (hadPhoto || state.isNeutral()) {
+        state = DarkroomState{};
+        state.params.rasterInput = isRasterPhoto;
+        state.params.x3fInput = isX3fPhoto;
+        openBaselineCaptureSharpening = isV4RawForCs
+            ? captureSharpeningDefaults.toNewRawSettings()
+            : CaptureSharpeningSettings::v4LegacyDefault();
+        state.params.captureSharpening = openBaselineCaptureSharpening;
+        state.params.rawDetail = openBaselineCaptureSharpening.enabled;
+        state.params.waveletDenoise = WaveletDenoiseState::baseline(
+            state.params.processingVersion,
+            isRasterPhoto,
+            isX3fPhoto,
+            false
+        );
+        lastCommittedState = state;
+        return true;
+    }
+    openBaselineCaptureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
+    lastCommittedState = DarkroomState{};
+    lastCommittedState.params.rasterInput = isRasterPhoto;
+    lastCommittedState.params.x3fInput = isX3fPhoto;
+    lastCommittedState.params.waveletDenoise = WaveletDenoiseState::baseline(
+        lastCommittedState.params.processingVersion, isRasterPhoto, isX3fPhoto, false);
+    if (!state.isNeutral(openBaselineCaptureSharpening)) {
+        dirtySave = true;
+    }
+    return false;
+}
+
 }  // namespace
 
 DevelopController::DevelopController(QObject* parent) : QObject(parent) {
@@ -231,43 +303,21 @@ void DevelopController::openFile(const QString& path) {
         }
     }
 
-    DarkroomState loadedState{};
-    const bool loadedFromDisk = (editsRead_ = openInfo.exists() && openInfo.isFile()) &&
-                                editStore_.loadPhotoEdit(normalizedPath, catalog_, loadedState);
-    const bool isV4RawForCs = !isRasterPhoto_ && !isX3fPhoto_;
-    if (loadedFromDisk) {
-        loadedState.params.rasterInput = isRasterPhoto_;
-        loadedState.params.x3fInput = isX3fPhoto_;
-        loadedState.params.dropAiForNormalX3f();
-        openBaselineCaptureSharpening_ = (isV4RawForCs && loadedState.params.processingVersion == 4u &&
-            !loadedState.params.captureSharpening.isLegacyV4Default() &&
-            !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
-                ? captureSharpeningDefaults_.toNewRawSettings()
-                : CaptureSharpeningSettings::v4LegacyDefault();
-        state_ = std::move(loadedState);
-        lastCommittedState_ = state_;
+    if (resolveOpenedPhotoState(
+            openInfo,
+            normalizedPath,
+            hadPhoto,
+            isRasterPhoto_,
+            isX3fPhoto_,
+            catalog_,
+            editStore_,
+            captureSharpeningDefaults_,
+            editsRead_,
+            openBaselineCaptureSharpening_,
+            state_,
+            lastCommittedState_,
+            dirtySave_)) {
         emit adjustmentsChanged();
-    } else if (hadPhoto || state_.isNeutral()) {
-        state_ = DarkroomState{};
-        state_.params.rasterInput = isRasterPhoto_;
-        state_.params.x3fInput = isX3fPhoto_;
-        openBaselineCaptureSharpening_ = isV4RawForCs
-            ? captureSharpeningDefaults_.toNewRawSettings()
-            : CaptureSharpeningSettings::v4LegacyDefault();
-        state_.params.captureSharpening = openBaselineCaptureSharpening_;
-        state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
-        lastCommittedState_ = state_;
-        emit adjustmentsChanged();
-    } else {
-        state_.params.rasterInput = isRasterPhoto_;
-        state_.params.x3fInput = isX3fPhoto_;
-        openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault();
-        lastCommittedState_ = DarkroomState{};
-        lastCommittedState_.params.rasterInput = isRasterPhoto_;
-        lastCommittedState_.params.x3fInput = isX3fPhoto_;
-        if (!state_.isNeutral(openBaselineCaptureSharpening_)) {
-            dirtySave_ = true;
-        }
     }
     hasPendingExternalState_ = false;
     if (externalReloadBannerVisible_) {

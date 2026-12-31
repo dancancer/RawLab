@@ -16,7 +16,8 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null,
     val analogAvailable: Boolean = true,
     val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
-    val supportsCaptureSharpening: Boolean = isRaw && !sourceIsProRAW) {
+    val supportsCaptureSharpening: Boolean = isRaw && !sourceIsProRAW,
+    val isX3f: Boolean = false) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
 
@@ -75,7 +76,7 @@ object AdjustmentTransfer {
         settings: EditSettings,
         context: AdjustmentTransferContext,
     ): CaptureSharpeningSettings? {
-        if (!scope.includeCaptureSharpening || !context.isRaw || !context.supportsCaptureSharpening || settings.processing.version != 4) {
+        if (!scope.includeCaptureSharpening || !context.isRaw || !context.supportsCaptureSharpening || !settings.processing.supportsRawFrontEndV4) {
             return null
         }
         val cs = settings.effectiveCaptureSharpening.canonicalZeros()
@@ -140,21 +141,39 @@ object AdjustmentTransfer {
         } else {
             req.put("recipe", JSONObject.NULL)
         }
+        val baselineWavelet = DenoiseSettings.baseline(
+            settings.processing.version,
+            if (context.isRaw) com.rawlab.android.format.PhotoInputKind.RAW else com.rawlab.android.format.PhotoInputKind.RASTER,
+            context.isX3f,
+            settings.isHDREditing,
+        )
+        val stripBaselineWavelet = scopeName == "modified" && baselineWavelet != DenoiseSettings() && settings.denoise == baselineWavelet
+        val injectOffWavelet = scopeName == "modified" && baselineWavelet != DenoiseSettings() && settings.denoise == DenoiseSettings()
         val basePayload = try {
             AdjustmentPayload.decode(DomainTransferNative.captureTransferJson(req.toString()))
         } catch (error: AdjustmentTransferException) {
-            if (error.reason == AdjustmentFailure.EMPTY_SCOPE && capturedCs != null) {
+            if (error.reason == AdjustmentFailure.EMPTY_SCOPE && (capturedCs != null || injectOffWavelet)) {
+                val injected = if (injectOffWavelet) {
+                    mapOf(AdjustmentField.WAVELET_DENOISE to original.getValue(AdjustmentField.WAVELET_DENOISE))
+                } else emptyMap()
                 return AdjustmentPayload(
                     source = AdjustmentSource(context.identifier, context.isRaw, settings.processing.version, recipeCtx),
-                    values = emptyMap(),
+                    values = injected,
                     captureSharpening = capturedCs,
                 )
             }
             throw error
         }
-        return if (capturedCs != null) {
-            AdjustmentPayload(basePayload.source, basePayload.values, basePayload.localMasks, basePayload.spotHeal, capturedCs)
-        } else basePayload
+        val adjustedValues = when {
+            stripBaselineWavelet -> basePayload.values - AdjustmentField.WAVELET_DENOISE
+            injectOffWavelet && AdjustmentField.WAVELET_DENOISE !in basePayload.values ->
+                basePayload.values + (AdjustmentField.WAVELET_DENOISE to original.getValue(AdjustmentField.WAVELET_DENOISE))
+            else -> basePayload.values
+        }
+        if (adjustedValues.isEmpty() && basePayload.localMasks == null && basePayload.spotHeal == null && capturedCs == null) {
+            throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        }
+        return AdjustmentPayload(basePayload.source, adjustedValues, basePayload.localMasks, basePayload.spotHeal, capturedCs)
     }
 
     fun prepare(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
@@ -308,7 +327,7 @@ object AdjustmentTransfer {
             result = assignEffective(result, field, expected(field))
             solvedEffective[field] = effectiveNumbers(result)[field]!!
         }
-        result = AdjustmentTransferWB.apply(payload, target, result, context, fullRecipe, contextChanged)
+        result = AdjustmentTransferWB.apply(payload, target, result, context.copy(onTransferNotice = null), fullRecipe, contextChanged)
         payload[AdjustmentField.EXPOSURE_MODE]?.text?.let { mode ->
             if (payload.source.isRaw || !context.isRaw) {
                 result = result.copy(exposureMode = resolveTransferredExposureMode(mode, result.exposureMode, context.isRaw))
@@ -344,7 +363,7 @@ object AdjustmentTransfer {
         targetEligibleRaw: Boolean,
     ): EditSettings {
         val incoming = payload.captureSharpening ?: return current
-        if (!targetEligibleRaw || current.processing.version != 4) return current
+        if (!targetEligibleRaw || !current.processing.supportsRawFrontEndV4) return current
         return current.withCaptureSharpening(incoming)
     }
 

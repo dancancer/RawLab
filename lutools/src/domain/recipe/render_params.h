@@ -8,6 +8,7 @@
 #include "base/pixel_buffer.h"
 #include "codecs/raster/tiff_encoder.h"
 #include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/color/photo_bw_mixer.h"
 #include "domain/color/photo_calibration.h"
@@ -146,6 +147,7 @@ struct RenderParams {
     float tint = 0.0f;
     std::array<float, 3> wbMul{1.0f, 1.0f, 1.0f};
     RGB relativeWB{1.0f, 1.0f, 1.0f};
+    DisplayV5ExposureWbParams displayV5ExpWb{};
 
     float exposureEV = 0.0f;
     float brightness = 1.0f;
@@ -198,6 +200,7 @@ struct RenderParams {
     bool basicV3 = false;
     BasicToneV3 basicTone{};
     std::shared_ptr<const BasicToneV3Field> basicToneField;
+    BasicToneGuideQuantiles basicToneGuideQuantiles{};
     bool computeBasicToneFieldOnGpu = false;
     bool basicToneGpuAfterCalibration = false;
     RGB basicToneGpuUnitWB{1.0f, 1.0f, 1.0f};
@@ -205,6 +208,8 @@ struct RenderParams {
     uint64_t* basicToneFieldBuildCounter = nullptr;
     DehazeAnalysis* dehazeCache = nullptr;
     ClarityField* clarityCache = nullptr;
+    ClarityField* maskClarityCache = nullptr;
+    struct TextureV5Field* textureV5Cache = nullptr;
     bool displayInput = false;
     SubRectMap roiMap{};
     GeometryOptions geometry{};
@@ -215,6 +220,7 @@ struct RenderParams {
     GpuRenderStatsRequest* gpuStats = nullptr;
     std::shared_ptr<const DehazeAnalysis> precomputedDehaze;
     std::shared_ptr<const ClarityField> precomputedClarity;
+    std::shared_ptr<const ClarityField> precomputedMaskClarity;
     std::shared_ptr<const FilmOpticsField> precomputedFilmOptics;
     bool hasCustomToSrgb = false;
     ColorConverter::Matrix3x3 customToSrgb{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};

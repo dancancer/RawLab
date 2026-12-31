@@ -24,7 +24,7 @@ final class IOSAdjustmentTransferSessionTests: XCTestCase {
     }
 
     private func state(_ exposure: Double) -> PhotoEditState {
-        var settings = RawSettings.default; settings.exposure = exposure
+        var settings = RawSettings.newRaw; settings.exposure = exposure
         return .init(settings: settings, updatedAt: Date(timeIntervalSince1970: 100))
     }
 

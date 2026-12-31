@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Supresión de artefactos gruesos"</string>
     <string name="denoise_custom">"Personalizado"</string>
     <string name="denoise_detail">"Prioridad al detalle"</string>
+    <string name="denoise_light">"Leve"</string>
     <string name="denoise_luma">"Reducción de ruido de luminancia"</string>
     <string name="diagnostics_clear">"Borrar registros"</string>
     <string name="diagnostics_cleared">"Se borraron los registros de diagnóstico locales."</string>

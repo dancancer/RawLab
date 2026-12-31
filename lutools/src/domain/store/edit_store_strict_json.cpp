@@ -1,6 +1,7 @@
 #include "domain/store/edit_store_internal.h"
 
 #include "domain/recipe/adjustment_field_spec.generated.h"
+#include "sony2fuji/processing_version.h"
 
 #include <algorithm>
 #include <array>
@@ -1409,7 +1410,8 @@ bool isCanonicalPresetEntry(const Json& entry) {
     if (!source.at("is_raw").is_boolean()) return false;
     const bool isRaw = source.at("is_raw").get<bool>();
     int64_t procVer = 0;
-    if (!isStrictIntJson(source.at("processing_version"), procVer) || procVer < 1 || procVer > 4) return false;
+    if (!isStrictIntJson(source.at("processing_version"), procVer) ||
+        !validProcessingVersion(procVer)) return false;
 
     std::optional<int> hdrVer;
     const bool hasHdrField = source.contains("hdr_processing_version") && !source.at("hdr_processing_version").is_null();

@@ -65,10 +65,13 @@ struct GlesVmStats {
     size_t bufferDataCalls = 0;
     size_t bufferSubDataCalls = 0;
     size_t ssboBufferSubDataCalls = 0;
+    // 显卡可能还在读（派发后没有读回）就被 glBufferSubData 覆盖的次数；NVIDIA 的 GLES 驱动在这时会读到新数据。
+    size_t ssboInFlightOverwrites = 0;
     size_t deleteBuffersWithoutContextCalls = 0;
     size_t totalBufferDataBytes = 0;
     size_t maxBufferDataBytes = 0;
     size_t totalBufferSubDataBytes = 0;
+    size_t totalMapReadBytes = 0;
     size_t dispatchCalls = 0;
     size_t texImage3DCalls = 0;
     size_t compileShaderCalls = 0;
@@ -91,10 +94,12 @@ struct GlesVmStats {
         bufferDataCalls = 0;
         bufferSubDataCalls = 0;
         ssboBufferSubDataCalls = 0;
+        ssboInFlightOverwrites = 0;
         deleteBuffersWithoutContextCalls = 0;
         totalBufferDataBytes = 0;
         maxBufferDataBytes = 0;
         totalBufferSubDataBytes = 0;
+        totalMapReadBytes = 0;
         dispatchCalls = 0;
         texImage3DCalls = 0;
         compileShaderCalls = 0;
@@ -1536,6 +1541,7 @@ struct Texture3DObj {
 struct BufferObj {
     std::vector<uint8_t> bytes;
     bool mapped = false;
+    bool inFlight = false;
 };
 
 struct ProgramObj {
@@ -2192,6 +2198,7 @@ void glBufferData(GLenum target, GLsizeiptr size, const void* data, GLenum) {
         s.lastError = GL_OUT_OF_MEMORY;
         return;
     }
+    b.inFlight = false;
     b.bytes.assign(static_cast<size_t>(size), 0);
     if (data && size > 0) std::memcpy(b.bytes.data(), data, static_cast<size_t>(size));
 }
@@ -2202,6 +2209,12 @@ void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void
     s.stats.totalBufferSubDataBytes += static_cast<size_t>(std::max<GLsizeiptr>(0, size));
     const GLuint id = detail::boundBufferFor(target);
     auto& b = s.buffers[id];
+    if (target == GL_SHADER_STORAGE_BUFFER && b.inFlight) {
+        // 按出错处理，让每个 GLES 测试都能发现这种写法；同一帧里要再次写，用 overwriteSsbo。
+        ++s.stats.ssboInFlightOverwrites;
+        s.lastError = GL_INVALID_OPERATION;
+        return;
+    }
     if (offset >= 0 && size > 0 && size_t(offset) + size_t(size) <= b.bytes.size() && data) {
         std::memcpy(b.bytes.data() + offset, data, static_cast<size_t>(size));
     } else if (offset < 0 || size_t(offset) + size_t(size) > b.bytes.size()) {
@@ -2227,7 +2240,7 @@ void glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOff
         std::memmove(dst.bytes.data() + writeOffset, src.bytes.data() + readOffset, static_cast<size_t>(size));
     }
 }
-void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield) {
+void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
     auto& s = detail::state();
     if (s.config.failNextMapBufferError != GL_NO_ERROR) {
         s.lastError = s.config.failNextMapBufferError;
@@ -2239,6 +2252,18 @@ void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
     if (offset < 0 || length < 0 || size_t(offset) + size_t(length) > b.bytes.size()) {
         s.lastError = GL_INVALID_VALUE;
         return nullptr;
+    }
+    if ((access & GL_MAP_READ_BIT) != 0u) {
+        s.stats.totalMapReadBytes += static_cast<size_t>(length);
+        for (auto& entry : s.buffers) entry.second.inFlight = false;
+    }
+    if ((access & GL_MAP_WRITE_BIT) != 0u) {
+        s.stats.totalBufferSubDataBytes += static_cast<size_t>(length);
+        if ((access & GL_MAP_INVALIDATE_BUFFER_BIT) != 0u) {
+            // 真实驱动会换新内存：整块填成无效值，后面谁读了没写到的部分，结果就会错。
+            std::fill(b.bytes.begin(), b.bytes.end(), uint8_t{0xFF});
+            b.inFlight = false;
+        }
     }
     b.mapped = true;
     return b.bytes.data() + offset;
@@ -2273,7 +2298,10 @@ void glDispatchCompute(GLuint gx, GLuint gy, GLuint gz) {
     spv_vm::RuntimeBindings bindings;
     bindings.uniforms = &p.uniforms;
     for (size_t i = 0; i < bindings.ssbo.size(); ++i) {
-        if (c.boundSsbo[i]) bindings.ssbo[i] = &s.buffers[c.boundSsbo[i]].bytes;
+        if (!c.boundSsbo[i]) continue;
+        auto& buffer = s.buffers[c.boundSsbo[i]];
+        buffer.inFlight = true;
+        bindings.ssbo[i] = &buffer.bytes;
     }
     for (size_t i = 0; i < bindings.ubo.size(); ++i) {
         if (c.boundUbo[i]) bindings.ubo[i] = &s.buffers[c.boundUbo[i]].bytes;

@@ -73,7 +73,22 @@ internal static class AdjustmentTransferWB
         target = target.Normalized();
         s = s.Normalized();
         var selected=p.Fields.Intersect(AdjustmentFields.WhiteBalance).ToHashSet();
-        if(!p.Source.IsRaw && context.IsRaw && (p.Source.Recipe==null || !selected.Contains(F.Tint)))selected.Clear();
+        if (!p.Source.IsRaw && context.IsRaw)
+        {
+            var wbMode = Text(p[F.WhiteBalanceMode]);
+            var relTemp = Number(p[F.Temperature]);
+            var relTint = Number(p[F.Tint]);
+            if (wbMode == "relative" || relTemp != null)
+            {
+                if (Math.Abs((relTemp ?? 6500.0) - 6500.0) > 1e-6 || Math.Abs(relTint ?? 0.0) > 1e-6)
+                    context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredRelativeWhiteBalance);
+                selected.Clear();
+            }
+            else if (p.Source.Recipe == null || !selected.Contains(F.Tint))
+            {
+                selected.Clear();
+            }
+        }
         if(selected.Count==0) {
             if(context.IsRaw && changed && Render(s)!=Render(target)) {
                 RequireCalibration(target);var desired=Render(target);s=ApplyResolved(desired,s);

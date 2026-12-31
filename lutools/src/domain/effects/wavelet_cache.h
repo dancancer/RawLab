@@ -24,6 +24,7 @@ public:
         WaveletDenoiseOptions options;
         GpuMode mode = GpuMode::Off;
         bool cpuExecuted = true;
+        uint64_t gpuRevision = 0;
         uint64_t used = 0;
         bool completed = false;
         bool matches(const WaveletDenoiseOptions& value, GpuMode backend) const {
@@ -45,35 +46,51 @@ public:
         return *entry;
     }
 
+    Entry& selectRoi(const std::string& key) {
+        if (roi.key != key) { roi = Entry(); roi.key = key; }
+        roi.used = ++clock;
+        return roi;
+    }
+
+    void clearRoi() noexcept { roi = Entry(); }
+
     size_t previewBytes() const {
-        size_t bytes = 0;
+        size_t bytes = roi.image.pixels.size() * sizeof(RGB);
         for (const auto& entry : previews) bytes += entry.image.pixels.size() * sizeof(RGB);
         return bytes;
     }
 
     void store(Entry& entry, const ImageData& image, const WaveletDenoiseOptions& options, GpuMode mode,
-               bool cpuExecuted = true) {
+               bool cpuExecuted = true, uint64_t gpuRevision = 0) {
         if (image.pixels.size() * sizeof(RGB) > previewBudget) {
-            entry.image = {}; entry.completed = false;
+            entry.image = {}; entry.completed = false; entry.gpuRevision = 0;
             return;
         }
         ImageData replacement = image;
         entry.image = std::move(replacement);
-        entry.options = options; entry.mode = mode; entry.cpuExecuted = cpuExecuted; entry.completed = true;
+        entry.options = options; entry.mode = mode; entry.cpuExecuted = cpuExecuted;
+        entry.gpuRevision = gpuRevision; entry.completed = true;
         diagnostics.hasStoredMode = true;
         diagnostics.lastStoredMode = mode;
         while (previewBytes() > previewBudget) {
             Entry* oldest = nullptr;
-            for (auto& preview : previews)
-                if (!preview.image.pixels.empty() && (!oldest || preview.used < oldest->used)) oldest = &preview;
+            auto consider = [&](Entry& candidate) {
+                if (&candidate != &entry && !candidate.image.pixels.empty() &&
+                    (!oldest || candidate.used < oldest->used)) {
+                    oldest = &candidate;
+                }
+            };
+            for (auto& preview : previews) consider(preview);
+            consider(roi);
             if (!oldest) break;
-            oldest->image = {}; oldest->completed = false;
+            oldest->image = {}; oldest->completed = false; oldest->gpuRevision = 0;
         }
     }
 
 private:
     Entry exact;
     std::array<Entry,2> previews;
+    Entry roi;
     size_t previewBudget;
     uint64_t clock = 0;
 };

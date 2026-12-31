@@ -136,11 +136,13 @@ protocol EditorResetSourceCapabilities {
 extension RawEditorViewModel {
     static func neutralComparisonSettings(
         for settings: RawSettings,
-        baseline: CaptureSharpeningSettings = .v4LegacyDefault
+        baseline: CaptureSharpeningSettings = .v4LegacyDefault,
+        baselineWavelet: WaveletDenoiseSettings = WaveletDenoiseSettings()
     ) -> RawSettings {
         var neutral = RawSettings.default
         neutral.processing = settings.processing
         neutral.captureSharpening = baseline
+        neutral.waveletNoiseReduction = baselineWavelet
         neutral.x3fMode = settings.x3fMode
         neutral.inputProfile = settings.inputProfile
         if settings.exposureMode == .preview { neutral.exposureMode = .preview }

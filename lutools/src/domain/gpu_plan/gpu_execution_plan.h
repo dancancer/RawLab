@@ -23,9 +23,11 @@ struct GpuPlanSize {
     uint32_t geometryWidth = 0, geometryHeight = 0;
     uint32_t outputWidth = 0, outputHeight = 0;
     uint32_t analysisWidth = 0, analysisHeight = 0;
+    uint32_t maskWeightLayers = 0;
+    bool areaDownscale = false;
 
     static constexpr GpuPlanSize uniform(uint32_t width, uint32_t height) noexcept {
-        return GpuPlanSize{width, height, width, height, width, height, width, height, 0, 0};
+        return GpuPlanSize{width, height, width, height, width, height, width, height, 0, 0, 0, false};
     }
 };
 

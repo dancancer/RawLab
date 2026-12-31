@@ -29,7 +29,7 @@ internal object EditedPhotoPreviewKey {
     fun isEdited(settings: EditSettings?, input: PhotoInputKind, isX3f: Boolean): Boolean =
         settings?.repairLegacyNormalX3f(isX3f)?.let { repaired ->
             EditorAdjustmentRules.isModified(EditorResetScope.All, repaired,
-                EditorResetContext(input, sourceDefaultSettings(false, inputKind = input),
+                EditorResetContext(input, sourceDefaultSettings(false, inputKind = input, isX3f = isX3f),
                     analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(), isX3f = isX3f))
         } ?: false
 

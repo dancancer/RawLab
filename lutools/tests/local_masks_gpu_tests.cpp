@@ -712,6 +712,75 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
                 check(maxRoiDiffB <= 2, "Metal Force ViewportROI photo switch matches CPU <= 2 DN");
             }
         }
+        {
+            const int w = 48, h = 36;
+            std::vector<uint8_t> dispBuf(size_t(w) * h * 3u);
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    const size_t idx = (size_t(y) * w + x) * 3u;
+                    dispBuf[idx + 0] = static_cast<uint8_t>(20 + (x * 210) / (w - 1));
+                    dispBuf[idx + 1] = static_cast<uint8_t>(25 + (y * 200) / (h - 1));
+                    dispBuf[idx + 2] = static_cast<uint8_t>(40 + ((x + y) * 180) / (w + h - 2));
+                }
+            }
+            Pipeline::RenderExecutionOptions lmRo;
+            lmRo.inputType = RenderInputType::DisplayBuffer;
+            lmRo.inputPixels = dispBuf.data();
+            lmRo.inputWidth = w;
+            lmRo.inputHeight = h;
+            lmRo.inputPixelFormat = PixelBufferFormat::RGB8;
+            lmRo.inputColorSpace = ColorSpace::sRGB;
+            lmRo.inputIsLinear = false;
+            lmRo.intent = RenderIntent::Final;
+            lmRo.sizeMode = RenderSizeMode::Native;
+            lmRo.outputTarget = RenderOutputTarget::Buffer;
+            lmRo.outputFormat = RenderOutputFormat::RGB8;
+            auto makeMaskJson = [](int pv) {
+                return std::string(R"json({
+                    "schema_version": 22,
+                    "processing": {"family": "rawlab", "version": )json") + std::to_string(pv) + R"json(, "quality": "standard"},
+                    "edits": {
+                        "local_masks": {
+                            "layers": [{
+                                "id": "v5_c",
+                                "enabled": true,
+                                "amount": 100.0,
+                                "components": [{
+                                    "id": "lin",
+                                    "kind": "linear_gradient",
+                                    "linear": {"start": {"x": 0.0, "y": 0.0}, "end": {"x": 1.0, "y": 1.0}, "feather": 80.0}
+                                }],
+                                "adjustments": {"contrast": 0.65}
+                            }]
+                        }
+                    }
+                })json";
+            };
+            Pipeline cpuV4, cpuV5, gpuV5;
+            cpuV4.setGpuConfig(GpuMode::Off);
+            cpuV5.setGpuConfig(GpuMode::Off);
+            gpuV5.setGpuConfig(GpuMode::Force);
+            OwnedPixelBuffer outCpuV4, outCpuV5, outGpuV5;
+            const std::string j4 = makeMaskJson(4);
+            const std::string j5 = makeMaskJson(5);
+            check(cpuV4.renderWithOptions(lmRo, j4.c_str(), &outCpuV4) == RenderStatus::Ok, "v4 local mask contrast CPU");
+            check(cpuV5.renderWithOptions(lmRo, j5.c_str(), &outCpuV5) == RenderStatus::Ok, "v5 local mask contrast CPU");
+            check(gpuV5.renderWithOptions(lmRo, j5.c_str(), &outGpuV5) == RenderStatus::Ok &&
+                  gpuV5.lastBackend() == RenderBackend::Metal, "v5 local mask contrast Metal Force");
+            if (outCpuV4.data && outCpuV5.data && outGpuV5.data &&
+                outCpuV4.sizeBytes == outCpuV5.sizeBytes && outCpuV5.sizeBytes == outGpuV5.sizeBytes) {
+                const auto* p4 = static_cast<const uint8_t*>(outCpuV4.data);
+                const auto* p5c = static_cast<const uint8_t*>(outCpuV5.data);
+                const auto* p5g = static_cast<const uint8_t*>(outGpuV5.data);
+                int maxV4V5 = 0, maxGpuDiff = 0;
+                for (size_t i = 0; i < outCpuV5.sizeBytes; ++i) {
+                    maxV4V5 = std::max(maxV4V5, std::abs(int(p4[i]) - int(p5c[i])));
+                    maxGpuDiff = std::max(maxGpuDiff, std::abs(int(p5c[i]) - int(p5g[i])));
+                }
+                check(maxV4V5 >= 4, "v5 local mask contrast differs from v4");
+                check(maxGpuDiff <= 2, "Metal Force v5 local mask contrast matches CPU <= 2 DN");
+            }
+        }
     }
 #endif
 }

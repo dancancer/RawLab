@@ -105,7 +105,7 @@ internal fun CaptureSharpeningControls(
     }
     val cs = edits.effectiveCaptureSharpening
     val report = state.preview?.captureSharpeningReport
-    val isV4 = edits.processing.version == 4
+    val isV4 = edits.processing.supportsRawFrontEndV4
     val canReset = isV4 && EditorAdjustmentRules.isModified(EditorResetScope.Tool(37), edits, state.resetContext())
     val activeEnabled = enabled && isV4 && !actions.aiDenoiseActive
     val slidersEnabled = activeEnabled && cs.enabled

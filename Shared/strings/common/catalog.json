@@ -3679,6 +3679,14 @@
     "ja": "処理 v4",
     "zh-Hans": "处理 v4"
   },
+  "处理 v5": {
+    "de": "Verarbeitung v5",
+    "en": "Processing v5",
+    "es": "Procesamiento v5",
+    "fr": "Traitement v5",
+    "ja": "処理 v5",
+    "zh-Hans": "处理 v5"
+  },
   "处理失败：{0}": {
     "de": "Verarbeitung fehlgeschlagen: {0}",
     "en": "Processing failed: {0}",
@@ -10231,13 +10239,13 @@
     "ja": "カメラ入力プロファイル",
     "zh-Hans": "相机输入配置"
   },
-  "相机输入配置仅支持处理版本 v4。": {
-    "de": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.",
-    "en": "Camera input profiles require Processing v4.",
-    "es": "Los perfiles de entrada de cámara requieren la versión de procesamiento v4.",
-    "fr": "Les profils d'entrée caméra nécessitent la version de traitement v4.",
-    "ja": "カメラ入力プロファイルには処理バージョン v4 が必要です。",
-    "zh-Hans": "相机输入配置仅支持处理版本 v4。"
+  "相机输入配置仅支持处理版本 v4 及以上。": {
+    "de": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4 oder höher.",
+    "en": "Camera input profiles require Processing v4 or later.",
+    "es": "Los perfiles de entrada de cámara requieren la versión de procesamiento v4 o superior.",
+    "fr": "Les profils d'entrée caméra nécessitent la version de traitement v4 ou ultérieure.",
+    "ja": "カメラ入力プロファイルには処理バージョン v4 以降が必要です。",
+    "zh-Hans": "相机输入配置仅支持处理版本 v4 及以上。"
   },
   "相机输入配置文件内容已变更或校验失败，请重新导入。": {
     "de": "Die Datei des Kamera-Eingabeprofils wurde geändert oder die Prüfsumme stimmt nicht. Bitte erneut importieren.",
@@ -12351,6 +12359,14 @@
     "ja": "マイルド",
     "zh-Hans": "轻度"
   },
+  "轻微": {
+    "de": "Leicht",
+    "en": "Light",
+    "es": "Leve",
+    "fr": "Léger",
+    "ja": "軽め",
+    "zh-Hans": "轻微"
+  },
   "载入照片后可用": {
     "de": "Verfügbar nach dem Laden von Fotos",
     "en": "Available after loading photos",
@@ -14358,5 +14374,21 @@
     "fr": "Réglages de réduction du bruit par défaut",
     "ja": "デフォルトのノイズ低減設定",
     "zh-Hans": "默认降噪设置"
+  },
+  "已忽略非 RAW 相对白平衡": {
+    "zh-Hans": "已忽略非 RAW 相对白平衡",
+    "en": "Non-RAW relative white balance ignored",
+    "de": "Relativer Weißabgleich für Nicht-RAW ignoriert",
+    "fr": "Balance des blancs relative (non-RAW) ignorée",
+    "ja": "非RAWの相対ホワイトバランスを無視しました",
+    "es": "Balance de blancos relativo (no RAW) ignorado"
+  },
+  "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。": {
+    "zh-Hans": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
+    "en": "Skipped relative white balance offsets because RAW Temperature white balance is also present.",
+    "de": "Relative Weißabgleich-Versätze wurden übersprungen, da bereits ein RAW-Farbtemperatur-Weißabgleich vorhanden ist.",
+    "fr": "Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente.",
+    "ja": "RAW色温度ホワイトバランスも含まれているため、相対ホワイトバランス増分をスキップしました。",
+    "es": "Se omitieron los ajustes relativos de balance de blancos porque también existe un balance de blancos RAW por temperatura."
   }
 }

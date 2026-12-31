@@ -1200,12 +1200,19 @@ struct EditorCoordinatorTests {
         coordinator.setRawDetail(false)
         check(coordinator.settings.rawDetail, "Hidden RAW detail toggle ignores setRawDetail(false)")
         backend.rawSourceSupportsDetail = true
-        check(coordinator.settings.processing == .v4 && coordinator.settings.rawDetail,
-              "Fresh RAW defaults to processing v4 with RAW detail on")
+        check(coordinator.settings.processing == .v5 && coordinator.settings.rawDetail,
+              "Fresh RAW defaults to processing v5 with RAW detail on")
+        coordinator.selectProcessingVersion(.v4)
         check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion,
               "v4 RAW shows enabled processing version picker")
         check(coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
               "v4 RAW shows enabled RAW detail toggle")
+
+        coordinator.selectProcessingVersion(.v5)
+        check(coordinator.settings.processing == .v5 && coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "v5 RAW preserves enabled RAW detail toggle")
+        coordinator.selectProcessingVersion(.v4)
+        check(coordinator.settings.processing == .v4, "v5 -> v4 switch returns cleanly")
 
         backend.savedSettingsHistory.removeAll()
         backend.previewUpdates.removeAll()

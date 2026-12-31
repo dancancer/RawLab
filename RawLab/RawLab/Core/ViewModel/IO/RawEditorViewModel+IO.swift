@@ -66,10 +66,12 @@ extension RawEditorViewModel {
                              inputProfile: CameraInputProfileSettings? = nil,
                              exposureMode: RawExposureMode = RawSettings.default.exposureMode,
                              lens: LensCorrectionSettings = LensCorrectionSettings(),
+                             waveletDenoise: WaveletDenoiseSettings = WaveletDenoiseSettings(),
                              cancelled: () -> Bool = { false }) throws -> RawPreviewBase {
         var neutral = RawSettings.default
         neutral.processing = processing
         neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
+        neutral.waveletNoiseReduction = waveletDenoise
         neutral.x3fMode = x3fMode
         neutral.inputProfile = inputProfile
         neutral.exposureMode = exposureMode
@@ -310,8 +312,10 @@ extension RawEditorViewModel {
                                     hdrInfo: hdrInfo, importRevision: importRevision, cancellation: cancellation, importContext: importContext,
                                     x3fModeOverride: x3fModeOverride, onImported: onImported, onSettingsRestored: onSettingsRestored)
                             } else {
-                                let comparisonNeutral = Self.neutralComparisonSettings(for: restoredSettings, baseline: openBaselineCS)
-                                let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: openBaselineCS.enabled, captureSharpening: openBaselineCS, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, exposureMode: comparisonNeutral.exposureMode, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
+                                let openBaselineWavelet = WaveletDenoiseSettings.baseline(
+                                    forProcessingVersion: restoredSettings.processing.version, isRaw: source.isRaw, isX3f: isX3f, isHDREditing: restoredSettings.isHDREditing)
+                                let comparisonNeutral = Self.neutralComparisonSettings(for: restoredSettings, baseline: openBaselineCS, baselineWavelet: openBaselineWavelet)
+                                let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: openBaselineCS.enabled, captureSharpening: openBaselineCS, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, exposureMode: comparisonNeutral.exposureMode, lens: restoredSettings.lensSettings, waveletDenoise: openBaselineWavelet, cancelled: { cancellation.isCancelled })
                                 if cancellation.isCancelled { throw CancellationError() }
                                 let lutURL = self.lutURL(for: restoredSettings)
                                 let previewResult: Sony2FujiProcessor.ProcessResult

@@ -305,7 +305,8 @@ bool gpuEawAnalyze(
     const EawGpuPatch* patches, int patchCount,
     const float guideSigma[3],
     EawPatchSigmaFn patchSigmaFn,
-    EawGpuAnalysis& analysis)
+    EawGpuAnalysis& analysis,
+    int analyzeDepth)
 {
     lastGpuFilterOutcome() = {};
     if (!rgb || width <= 0 || height <= 0 || !patches || patchCount <= 0 || !guideSigma || !patchSigmaFn) {
@@ -314,11 +315,12 @@ bool gpuEawAnalyze(
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     return executeEawOnGpu([&](EawDevice& dev) {
         return detail::runEawAnalyzeDevice(dev, rgb, width, height, model, patches, patchCount,
-                                           guideSigma, patchSigmaFn, analysis);
+                                           guideSigma, patchSigmaFn, analysis, analyzeDepth);
     });
 #else
     (void)model;
     (void)analysis;
+    (void)analyzeDepth;
     lastGpuFilterOutcome() = {
         GpuFailureKind::Unsupported,
         GpuBackendFault::GpuDisabled,

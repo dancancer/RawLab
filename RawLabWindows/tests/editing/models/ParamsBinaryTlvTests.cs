@@ -199,9 +199,13 @@ public sealed class ParamsBinaryTlvTests
             Assert.Equal(4, hdrCamOff.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
             Assert.Equal("off", hdrCamOff.RootElement.GetProperty("camera_development").GetProperty("raw_detail").GetString());
         }
-        using (var hdrCamClamp = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(5, new HDRCameraDevelopmentSettings(), useAi: false)))
+        using (var hdrCamV5 = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(5, new HDRCameraDevelopmentSettings(), useAi: false)))
         {
-            Assert.Equal(4, hdrCamClamp.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+            Assert.Equal(5, hdrCamV5.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+        }
+        using (var hdrCamClamp = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(6, new HDRCameraDevelopmentSettings(), useAi: false)))
+        {
+            Assert.Equal(5, hdrCamClamp.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
         }
         using (var hdrCamV3Off = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(3, new HDRCameraDevelopmentSettings(), useAi: false, rawDetail: false)))
         {
@@ -212,9 +216,13 @@ public sealed class ParamsBinaryTlvTests
         {
             Assert.Equal(4, procOnly.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
         }
-        using (var procOnlyClamp = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(5)))
+        using (var procOnlyV5 = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(5)))
         {
-            Assert.Equal(4, procOnlyClamp.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+            Assert.Equal(5, procOnlyV5.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+        }
+        using (var procOnlyClamp = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(6)))
+        {
+            Assert.Equal(5, procOnlyClamp.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
         }
     }
 

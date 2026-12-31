@@ -14,6 +14,7 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
     case ignoredRawDenoise
     case ignoredPostRGBDenoise
     case ignoredTargetDenoise
+    case ignoredRelativeWhiteBalance
     case retainedTargetProcessingVersion
 
     public var fixtureId: String {
@@ -21,6 +22,7 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
         case .ignoredRawDenoise: return "ignored_raw_denoise"
         case .ignoredPostRGBDenoise: return "ignored_post_rgb_denoise"
         case .ignoredTargetDenoise: return "ignored_target_denoise"
+        case .ignoredRelativeWhiteBalance: return "ignored_relative_white_balance"
         case .retainedTargetProcessingVersion: return "retained_target_processing_version"
         }
     }
@@ -30,8 +32,13 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
         case .ignoredRawDenoise: return "已忽略旧版 RAW 降噪（FBDD）"
         case .ignoredPostRGBDenoise: return "已忽略渲染后 RGB 降噪"
         case .ignoredTargetDenoise: return "已忽略目标不支持的普通降噪设置"
+        case .ignoredRelativeWhiteBalance: return "已忽略非 RAW 相对白平衡"
         case .retainedTargetProcessingVersion: return "处理版本与来源不同，已沿用当前照片的处理版本"
         }
+    }
+
+    public static func localizedStatusSummary(_ notices: [AdjustmentTransferNotice], bundle: Bundle = .main) -> String {
+        notices.map { L10n.text($0.promptKey, bundle: bundle) }.joined(separator: "；")
     }
 }
 

@@ -201,6 +201,13 @@ public enum DenoisePreset: String, Codable, CaseIterable, Identifiable, Sendable
 }
 public typealias RawDenoisePreset = DenoisePreset
 
+/// 界面展示与按钮用的降噪预设（含“轻微”）；仅由数值推导，不写入持久化/传输文件。
+public enum DenoiseDisplayPreset: String, CaseIterable, Identifiable, Sendable {
+    case light, detail, clean, custom
+    public var id: String { rawValue }
+    public var title: String { L10n.text(self == .light ? "轻微" : self == .detail ? "细节优先" : self == .clean ? "去噪优先" : "自定义") }
+}
+
 public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
     public var enabled = false, preset = DenoisePreset.detail
     public var luma = 0.0 { didSet { preset = Self.computedPreset(luma: luma, chroma: chroma, coarse: coarse) } }
@@ -210,16 +217,64 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
         self.enabled = enabled; self.luma = luma; self.chroma = chroma; self.coarse = coarse
         self.preset = preset ?? Self.computedPreset(luma: luma, chroma: chroma, coarse: coarse)
     }
+    public static func newRawDefault(waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable) -> WaveletDenoiseSettings {
+        guard waveletAvailable else { return WaveletDenoiseSettings() }
+        let spec = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+        return WaveletDenoiseSettings(
+            enabled: spec.newRawDefaultEnabled,
+            luma: spec.newRawDefaultLuma,
+            chroma: spec.newRawDefaultChroma,
+            coarse: spec.newRawDefaultCoarse
+        )
+    }
+    /// 按处理版本与照片类型确定小波降噪基线（不看已保存数值、不猜旧记录）：
+    /// 仅处理版本 >= 规格起始版本（5）的普通 SDR RAW（非 X3F、非 HDR 编辑、核心支持小波降噪）为轻微彩色降噪；其余一律为关闭态默认值。
+    public static func baseline(
+        forProcessingVersion version: Int,
+        isRaw: Bool,
+        isX3f: Bool,
+        isHDREditing: Bool,
+        waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable
+    ) -> WaveletDenoiseSettings {
+        guard isRaw, !isX3f, !isHDREditing,
+              version >= AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion else {
+            return WaveletDenoiseSettings()
+        }
+        return newRawDefault(waveletAvailable: waveletAvailable)
+    }
     public var isValid: Bool { [luma, chroma, coarse].allSatisfy { $0.isFinite && (0...100).contains($0) } }
     public static func computedPreset(luma: Double, chroma: Double, coarse: Double) -> DenoisePreset {
         if luma == 0 && chroma == 46 && coarse == 50 { return .detail }
         if luma == 10 && chroma == 72 && coarse == 100 { return .clean }
         return .custom
     }
+    public static func isLightPreset(luma: Double, chroma: Double, coarse: Double) -> Bool {
+        let s = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+        return luma == s.newRawDefaultLuma && chroma == s.newRawDefaultChroma && coarse == s.newRawDefaultCoarse
+    }
+    public static func displayPreset(luma: Double, chroma: Double, coarse: Double) -> DenoiseDisplayPreset {
+        if isLightPreset(luma: luma, chroma: chroma, coarse: coarse) { return .light }
+        switch computedPreset(luma: luma, chroma: chroma, coarse: coarse) {
+        case .detail: return .detail
+        case .clean: return .clean
+        case .custom: return .custom
+        }
+    }
+    public var displayPreset: DenoiseDisplayPreset { Self.displayPreset(luma: luma, chroma: chroma, coarse: coarse) }
     public mutating func apply(_ preset: DenoisePreset) {
         switch preset {
         case .detail: self = Self(enabled: true, luma: 0, chroma: 46, coarse: 50, preset: .detail)
         case .clean: self = Self(enabled: true, luma: 10, chroma: 72, coarse: 100, preset: .clean)
+        case .custom: break
+        }
+    }
+    public mutating func applyDisplayPreset(_ preset: DenoiseDisplayPreset) {
+        switch preset {
+        case .light:
+            let s = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+            self = Self(enabled: true, luma: s.newRawDefaultLuma, chroma: s.newRawDefaultChroma, coarse: s.newRawDefaultCoarse)
+        case .detail: apply(.detail)
+        case .clean: apply(.clean)
         case .custom: break
         }
     }
@@ -234,6 +289,13 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
     }
 }
 public typealias RawDenoiseSettings = WaveletDenoiseSettings
+
+public extension Adjustments {
+    mutating func applyDenoiseDisplayPreset(_ preset: DenoiseDisplayPreset) {
+        guard preset != .custom else { return }
+        var s = WaveletDenoiseSettings(); s.applyDisplayPreset(preset); waveletNoiseReduction = s; rawNoiseReduction = 0; chromaNoiseReduction = 0
+    }
+}
 
 public enum DenoiseParameter: String, CaseIterable, Identifiable, Sendable {
     case luma, chroma, coarse
@@ -445,11 +507,13 @@ public struct AdjustmentSpec {
     public func text(_ value: Double) -> String {
         let displayed = displayValue(value)
         let places = decimals == 1 && abs(displayed - displayed.rounded()) < 0.0000001 ? 0 : decimals
-        return String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), places, displayed == 0 ? 0 : displayed)
+        let normalized = places == 0 ? (displayed.rounded() == 0 ? 0 : displayed.rounded()) : (displayed == 0 ? 0 : displayed)
+        return String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), places, normalized)
     }
     public func display(_ value: Double) -> String {
         let displayed = displayValue(value)
-        let number = (displayRange.lowerBound < 0 && displayed > 0 ? "+" : "") + text(value)
+        let effective = decimals == 0 ? displayed.rounded() : displayed
+        let number = (displayRange.lowerBound < 0 && effective > 0 ? "+" : "") + text(value)
         return unit.isEmpty || unit == "%" ? number + unit : number + " " + unit
     }
     public func parse(_ text: String) -> Double? {
@@ -510,7 +574,7 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
                               decimals: decimals ?? (model.quantization == .discrete ? 0 : 1), reciprocalScale: reciprocalScale,
                               displayValue: displayValue, modelValue: modelValue)
     }
-    public func spec(for settings: Adjustments) -> AdjustmentSpec {
+    public func spec(for settings: Adjustments, isRaw: Bool) -> AdjustmentSpec {
         var value = spec
         if settings.isHDREditing {
             if self == .denoiseMode {
@@ -529,6 +593,10 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
                                       unit: value.unit, displayRange: r, displayDefault: d, displayScale: 1.0, decimals: 1)
             }
             return value
+        }
+        if DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: settings, isRaw: isRaw) {
+            if self == .temperature { return DisplayV5RelativeWhiteBalance.makeTemperatureSpec(title: value.title) }
+            if self == .tint { return DisplayV5RelativeWhiteBalance.makeTintSpec(title: value.title) }
         }
         if self == .temperature {
             value.defaultValue = settings.asShotWhiteBalance?.temperature ?? AdjustmentFieldSpec.Fields.colorWhiteBalanceTemperatureKelvin.macosModel.defaultValue.numberValue!

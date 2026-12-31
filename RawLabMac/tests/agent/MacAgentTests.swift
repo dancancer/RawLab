@@ -1769,6 +1769,16 @@ struct MacAgentTests {
         check(settings.lensCorrection == originalLens, "replace without lens fields preserves lens correction")
         check(settings.aiDenoiseEnabled && abs(settings.aiDenoiseStrength - 65.0) < 1e-6,
               "replace preserves AI denoise settings")
+        var newRaw = Adjustments()
+        newRaw.waveletNoiseReduction = WaveletDenoiseSettings.newRawDefault(waveletAvailable: true)
+        newRaw.contrast = 1.3
+        _ = try AgentV25ParameterMapper.applyChanges(["light.exposure": 0.4], to: &newRaw, filmID: &filmID, films: [], mode: "replace", units: "ui")
+        check(newRaw.contrast == 1 && newRaw.waveletNoiseReduction == .newRawDefault(waveletAvailable: true),
+              "replace keeps the default colour noise reduction of a new RAW")
+        var picture = Adjustments()
+        picture.exposureMode = .sensor
+        _ = try AgentV25ParameterMapper.applyChanges(["light.exposure": 0.4], to: &picture, filmID: &filmID, films: [], mode: "replace", units: "ui", isRaster: true)
+        check(picture.exposureMode == .sensor, "replace keeps the exposure basis of an ordinary picture")
 
         // Named geometry field updates only that field while preserving remaining geometry, masks, and heal spots.
         _ = try AgentV25ParameterMapper.applyChanges(

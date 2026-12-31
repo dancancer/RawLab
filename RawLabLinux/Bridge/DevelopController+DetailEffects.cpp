@@ -21,7 +21,7 @@ bool DevelopController::sharpeningModified() const noexcept {
 bool DevelopController::denoiseModified() const noexcept {
     return state_.params.rawNoiseReduction != 0 ||
            state_.params.chromaDenoise != 0 ||
-           !state_.params.waveletDenoise.isDefault() ||
+           state_.params.waveletDenoise != WaveletDenoiseState::baseline(state_.params.processingVersion, isRasterPhoto_, isX3fPhoto_, false) ||
            state_.params.aiDenoiseEnabled ||
            state_.params.aiDenoiseStrength != 100.0f ||
            state_.params.aiDenoiseQuality;
@@ -249,7 +249,7 @@ void DevelopController::resetDenoise() {
     recordHistoryBefore(QStringLiteral("降噪"), {}, false);
     state_.params.rawNoiseReduction = 0;
     state_.params.chromaDenoise = 0;
-    state_.params.waveletDenoise = WaveletDenoiseState{};
+    state_.params.waveletDenoise = WaveletDenoiseState::baseline(state_.params.processingVersion, isRasterPhoto_, isX3fPhoto_, false);
     state_.params.aiDenoiseEnabled = false;
     state_.params.aiDenoiseStrength = 100.0f;
     state_.params.aiDenoiseQuality = false;

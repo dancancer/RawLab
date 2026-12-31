@@ -250,6 +250,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
     internal bool IsReferenceCurrent(string? file, long openRevision, Adjustments settings, bool interacting, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         var neutralCs = NeutralReference.ResolveNeutralCaptureSharpening(file, settings, baselineCaptureSharpening);
+        var neutralWavelet = NeutralReference.ResolveNeutralWaveletDenoise(file, settings);
         return neutralResult != null &&
             neutralRevision == openRevision &&
             acceptedAfter == acceptedReference &&
@@ -265,7 +266,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                 NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
                 neutralCs.Enabled,
                 captureSharpening: neutralCs,
-                exposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings));
+                exposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings),
+                waveletDenoise: neutralWavelet);
     }
 
     internal RenderEngine CreateRenderEngine(

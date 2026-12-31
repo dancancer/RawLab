@@ -548,7 +548,7 @@ int buildNeutralAnalyzeRecipe(const AgentCommandOptions& opts, EditRecipe& recip
         recipe.hdr->processingVersion = SONY2FUJI_HDR_PROCESSING_VERSION;
     } else if (rasterCandidate) {
         recipe.schemaVersion = 5;
-        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V5;
         recipe.rasterInput = true;
         recipe.exposureMode = SONY2FUJI_EXPOSURE_SENSOR;
         recipe.whiteBalanceMode = SONY2FUJI_WB_CAMERA;
@@ -557,10 +557,19 @@ int buildNeutralAnalyzeRecipe(const AgentCommandOptions& opts, EditRecipe& recip
             sony2fuji_x3f_available() != 0;
         recipe.schemaVersion = 29;
         recipe.x3fMode = x3f ? SONY2FUJI_X3F_NORMAL : SONY2FUJI_X3F_LEGACY;
-        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V5;
         recipe.rasterInput = false;
         recipe.exposureMode = SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY;
         recipe.whiteBalanceMode = SONY2FUJI_WB_CAMERA;
+        // 新 RAW 的默认彩色降噪，数值与 Shared/specs/adjustment-fields-v1.json 的 new_raw_default 一致；X3F 不带。
+        auto extension = absPath.extension().u8string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (extension != ".x3f" && sony2fuji_wavelet_denoise_available() != 0) {
+            recipe.wavelet.enabled = 1;
+            recipe.wavelet.luma = 0;
+            recipe.wavelet.chroma = 10;
+            recipe.wavelet.coarse = 0;
+        }
     }
     return 0;
 }

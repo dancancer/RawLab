@@ -106,18 +106,18 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
             return object["processing"] as? NSDictionary
         }
         let legacy: NSDictionary = ["family": "rawlab", "version": 1, "quality": "standard"]
-        let current: NSDictionary = ["family": "rawlab", "version": 4, "quality": "standard"]
+        let current: NSDictionary = ["family": "rawlab", "version": 5, "quality": "standard"]
         for endpoint in [-5.0, 5.0] {
             var settings = Adjustments(); settings.exposure = endpoint
             try settings.validateResetValues()
             let restored = try JSONDecoder().decode(Adjustments.self, from: JSONEncoder().encode(settings))
             try check(restored.exposure == endpoint, "ordinary exposure endpoints survive persistence")
             let hdr = try settings.withHDRMode(true, sourceIsHDR: true)
-            try check(AdjustmentParameter.exposure.spec(for: settings).range == -5...5 &&
-                      AdjustmentParameter.exposure.spec(for: hdr).range == -4...4,
+            try check(AdjustmentParameter.exposure.spec(for: settings, isRaw: true).range == -5...5 &&
+                      AdjustmentParameter.exposure.spec(for: hdr, isRaw: false).range == -4...4,
                       "HDR UI retains its separate exposure range")
         }
-        try check(try identity(Adjustments()) == current, "new desktop edits explicitly store processing v4")
+        try check(try identity(Adjustments()) == current, "new desktop edits explicitly store processing v5")
         var restored = try JSONDecoder().decode(Adjustments.self, from: Data("{}".utf8))
         try check(try identity(restored) == legacy, "missing processing identity restores legacy, not the new default")
         restored.exposure = 0.7
@@ -126,7 +126,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
         restored.resetAll()
         try check(try identity(restored) == legacy, "reset keeps the restored processing identity")
         try check(try identity(restored.neutralGeometrySettings) == legacy, "neutral geometry keeps processing identity")
-        for version in [1, 2, 3, 4] {
+        for version in [1, 2, 3, 4, 5] {
             let bytes = try JSONSerialization.data(withJSONObject: ["processing":
                 ["family": "rawlab", "version": version, "quality": "standard"]])
             var saved = try JSONDecoder().decode(Adjustments.self, from: bytes)
@@ -138,7 +138,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ message: String) t
         for invalid: Any in [
             NSNull(),
             ["family": "other", "version": 1, "quality": "standard"],
-            ["family": "rawlab", "version": 5, "quality": "standard"],
+            ["family": "rawlab", "version": 6, "quality": "standard"],
             ["family": "rawlab", "version": 0, "quality": "standard"],
             ["family": "rawlab", "version": true, "quality": "standard"],
             ["family": "rawlab", "version": 1, "quality": "fast"],

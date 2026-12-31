@@ -981,18 +981,18 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
         config.useAi = boolean(camera, "use_ai", path) != 0;
         if (camera.contains("processing_version")) {
             config.hasProcessingVersion = true;
-            config.processingVersion = static_cast<ProcessingVersion>(integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
+            config.processingVersion = static_cast<ProcessingVersion>(integer(camera.at("processing_version"), 1, 5, path + ".processing_version"));
         }
         const bool v4 = config.hasProcessingVersion && usesCaptureSharpening(config.processingVersion), hasRawDetail = camera.contains("raw_detail");
         if (hasRawDetail) {
             const auto detail = text(camera.at("raw_detail"), path + ".raw_detail");
             if (detail != "on" && detail != "off") throw std::invalid_argument(path + ".raw_detail must be on or off");
-            if (!v4) throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
+            if (!v4) throw std::invalid_argument(path + ".raw_detail requires processing_version >= 4");
             config.rawDetail = (detail == "on");
         }
         config.captureSharpening.enabled = config.rawDetail;
         if (camera.contains("capture_sharpening")) {
-            if (!v4) throw std::invalid_argument(path + ".capture_sharpening requires processing_version 4");
+            if (!v4) throw std::invalid_argument(path + ".capture_sharpening requires processing_version >= 4");
             const auto cs = parseCaptureSharpeningJson(camera.at("capture_sharpening"), path + ".capture_sharpening");
             if (hasRawDetail && config.rawDetail != cs.enabled) throw std::invalid_argument(path + ".capture_sharpening.enabled conflicts with raw_detail");
             config.captureSharpening = cs; config.rawDetail = cs.enabled;
@@ -1274,7 +1274,7 @@ CanonicalEditState parseSdrState(
                 throw std::invalid_argument("Unsupported processing.quality");
         }
         parsed.processingVersion = static_cast<ProcessingVersion>(
-            integer(required(processing, "version", "processing"), 1, 4, "processing.version"));
+            integer(required(processing, "version", "processing"), 1, 5, "processing.version"));
         parsed.wavelet.processingVersion = parsed.processingVersion;
     }
 
@@ -1459,8 +1459,8 @@ CanonicalEditState parseSdrState(
                 if (!ip.at("tone_curve").is_boolean()) throw std::invalid_argument("edits.input_profile.tone_curve must be a boolean");
                 parsedIp.toneCurve = ip.at("tone_curve").get<bool>();
             }
-            if (parsed.processingVersion != ProcessingVersion::FrontEndV4) {
-                throw std::invalid_argument("edits.input_profile requires processing version 4");
+            if (!usesFrontEndV4(parsed.processingVersion)) {
+                throw std::invalid_argument("edits.input_profile requires processing version >= 4");
             }
             if (parsed.rasterInput) {
                 throw std::invalid_argument("edits.input_profile requires a raw input");

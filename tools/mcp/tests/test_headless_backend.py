@@ -80,6 +80,10 @@ class HeadlessBackendTests(unittest.TestCase):
         plain = self.backend(start_from_auto=False)
         self.assertEqual(plain.get_state()["state_ui"]["light.exposure"], 0)
         self.assertEqual(plain.recipe()["edits"], {"exposure": {"mode": "preview"}})
+        denoise = {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}}
+        fake = FakeCli(edits={"exposure": {"mode": "preview", "ev": 0.4}, "denoise": denoise})
+        self.assertEqual(self.backend(fake, start_from_auto=False).recipe()["edits"],
+                         {"exposure": {"mode": "preview"}, "denoise": denoise})
 
     def test_ui_units_round_trip_through_the_recipe(self):
         backend = self.backend()

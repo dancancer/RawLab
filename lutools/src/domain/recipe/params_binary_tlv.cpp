@@ -1130,8 +1130,8 @@ bool decodeEditStateBinaryFrame(
         case Tag::ProcessingVersion: {
             uint32_t v = 0;
             if (!readU32Val(v)) return fail("Invalid TAG_PROCESSING_VERSION");
+            if (!validProcessingVersion(static_cast<int64_t>(v))) return fail("Out-of-range processing_version");
             const auto pv = static_cast<ProcessingVersion>(v);
-            if (!validProcessingVersion(pv)) return fail("Out-of-range processing_version");
             candidate.processingVersion = pv;
             candidate.wavelet.processingVersion = pv;
             break;
@@ -2076,8 +2076,8 @@ bool decodeEditStateBinaryFrame(
             } else {
                 uint32_t v = 0;
                 if (!readU32Val(v)) return fail("Invalid TAG_HDR_CAMDEV_PROCESSING_VERSION");
+                if (!validProcessingVersion(static_cast<int64_t>(v))) return fail("Out-of-range camera_development processing_version");
                 const auto pv = static_cast<ProcessingVersion>(v);
-                if (!validProcessingVersion(pv)) return fail("Out-of-range camera_development processing_version");
                 candidate.hdr.cameraDevelopment.hasProcessingVersion = true;
                 candidate.hdr.cameraDevelopment.processingVersion = pv;
             }

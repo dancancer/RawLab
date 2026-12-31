@@ -1,7 +1,9 @@
 #include "domain/tone/photo_auto_adjust.h"
 
+#include "domain/color/photo_color.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 
 #include <algorithm>
 #include <array>
@@ -385,17 +387,34 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     AutoAdjustReport& r) {
     const size_t count = grid.pixels.size();
     const float scale = std::exp2(r.exposureEv);
+    const bool useDisplayV5 = input.displayReferred && usesBasicV5Controls(input.processingVersion);
+    DisplayV5ExposureWbParams dv5Params{};
+    if (useDisplayV5) {
+        double tempK = kDisplayV5RelativeWbZeroKelvin, tint = 0.0;
+        if (gain.r != 1.f || gain.g != 1.f || gain.b != 1.f) {
+            const RGB rawNeutral(1.f / gain.r, 1.f, 1.f / gain.b);
+            const float nScale = 0.25f / std::max({rawNeutral.r, rawNeutral.g, rawNeutral.b, 1e-6f});
+            solveDisplayV5RelativeWb(RGB(rawNeutral.r * nScale, rawNeutral.g * nScale, rawNeutral.b * nScale), tempK, tint);
+        }
+        dv5Params = makeDisplayV5ExposureWbParams(true, input.processingVersion, true,
+            static_cast<float>(tempK), static_cast<float>(tint), r.exposureEv, 1.0f, RGB(1.f, 1.f, 1.f));
+    }
     std::vector<RGB> linear(count);
     std::vector<uint8_t> recoverable(count);
     for (size_t i = 0; i < count; ++i) {
         const auto& p = grid.pixels[i];
         recoverable[i] = !input.displayReferred || std::max({p.r, p.g, p.b}) < .98f;
-        linear[i] = RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
+        linear[i] = useDisplayV5
+            ? applyDisplayV5ExposureWb(p, dv5Params)
+            : RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
     }
-    const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height);
+    const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height,
+        0, 0, basicToneFieldVarianceEps(input.processingVersion),
+        basicToneV5UnrollsDisplayShoulder(input.processingVersion, !input.displayReferred));
     std::vector<RGB> encoded(count);
     const auto render = [&](float highlights, float shadows) {
-        const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows}, &field);
+        const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows},
+            &field, {}, input.processingVersion, !input.displayReferred);
         for (int y = 0; y < grid.height; ++y) {
             const auto row = tone.active ? tone.prepareRow(y) : BasicToneV3Prepared::RowState{};
             for (int x = 0; x < grid.width; ++x) {
@@ -409,8 +428,8 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     const float pull = smallestSatisfying([&](float amount) {
         render(-amount, shadows);
         size_t white = 0;
-        for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= .95f;
-        return float(double(white) / count) - .02f;
+        for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= kAutoNearWhiteSrgb;
+        return float(double(white) / count) - kAutoNearWhiteMaxFraction;
     }, input.displayReferred ? .25f : .4f);
     const float highlights = -roundTone(pull, .05f);
     render(highlights, shadows);
@@ -444,7 +463,10 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     }
     // 几乎无色的画面多半本来就没有颜色（雪、雾、黑白），不补。
     const float mean = mid ? float(saturation / mid) : 0.f;
-    r.vibrance = roundTone(std::clamp(1.2f * (.16f - mean), 0.f, .15f) * ramp(mean, .03f, .07f) * mood, .04f);
+    const bool v5 = usesBasicV5Controls(input.processingVersion);
+    const float vibSlope = v5 ? 2.0f : 1.2f;
+    const float vibMax = v5 ? .25f : .15f;
+    r.vibrance = roundTone(std::clamp(vibSlope * (.16f - mean), 0.f, vibMax) * ramp(mean, .03f, .07f) * mood, .04f);
     if (r.vibrance > 0) r.notes.push_back({"vibrance", .6f, "muted_colour", "整体颜色偏淡，补一点自然饱和度"});
 }
 

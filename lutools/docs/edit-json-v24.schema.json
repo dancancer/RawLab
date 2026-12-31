@@ -1937,7 +1937,8 @@
             1,
             2,
             3,
-            4
+            4,
+            5
           ]
         },
         "quality": {
@@ -1952,7 +1953,7 @@
       ]
     },
     "raw_detail": {
-      "description": "Processing version 4 RAW detail (capture sharpening). Absent means on; only processing version 4 RAW recipes may carry it.",
+      "description": "Processing version >= 4 RAW detail (capture sharpening). Absent means on; only processing version >= 4 RAW recipes may carry it.",
       "enum": [
         "on",
         "off"
@@ -2104,7 +2105,10 @@
           "processing": {
             "properties": {
               "version": {
-                "const": 4
+                "enum": [
+                  4,
+                  5
+                ]
               }
             }
           }

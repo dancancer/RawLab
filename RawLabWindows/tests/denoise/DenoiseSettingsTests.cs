@@ -58,7 +58,7 @@ public sealed class DenoiseSettingsTests
         var legacy = JsonSerializer.Deserialize<AdjustmentSnapshot>(serialized.ToJsonString())!.Restore();
         Check(legacy.Effects == new PhotoEffectsSettings() && legacy.DisplayChromaDenoise == 0, "Old snapshots default missing effects and display chroma to off");
         settings = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.All), new(new OriginalIdentity("denoise.arw", 1, 2, 3), settings.Capture(), null)).Candidate!.Settings.Restore();
-        Check(settings.Denoise == new DenoiseSettings(), "Reset all disables denoising");
+        Check(settings.Denoise == NewPhoto.Raw().Denoise && settings.Denoise != DenoiseSettings.Clean, "Reset all returns denoising to the default of a new RAW");
         Check(settings.Effects == new PhotoEffectsSettings() && settings.DisplayChromaDenoise == 0, "Reset all restores effects and display chroma defaults");
         settings.Denoise = DenoiseSettings.Clean; settings.AIDenoiseStrength = 42.0; settings.ResetGroup("细节");
         Check(!settings.Denoise.Enabled, "Detail group reset disables denoising");

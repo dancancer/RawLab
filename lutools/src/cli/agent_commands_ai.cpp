@@ -1,4 +1,5 @@
 #include "agent_commands_internal.h"
+#include "sony2fuji/processing_version.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -202,7 +203,7 @@ Json buildCaptureSharpeningResult(
     const sony2fuji_session* sessionPtr
 ) {
     if (recipe.rasterInput || recipe.hdr || !sessionPtr) return nullptr;
-    if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4 && !opts.aiDenoiseEnabled) {
+    if (!usesFrontEndV4(static_cast<ProcessingVersion>(recipe.processingVersion)) && !opts.aiDenoiseEnabled) {
         return nullptr;
     }
     sony2fuji_capture_sharpening_report_v1 report{};

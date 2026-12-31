@@ -521,7 +521,7 @@ void testAdjustmentTransferAndFixtures() {
             }
             ++checked;
         }
-        assert(checked == 96);
+        assert(checked == 99);
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
     }
 
@@ -848,13 +848,16 @@ void testBatchJournal() {
             }}}}.dump();
         };
         assert(!isUnsupportedFutureJournal(frozenJob(4), kMaxPropertiesJournalVersion));
-        assert(isUnsupportedFutureJournal(frozenJob(5), kMaxPropertiesJournalVersion));
+        assert(!isUnsupportedFutureJournal(frozenJob(5), kMaxPropertiesJournalVersion));
+        assert(isUnsupportedFutureJournal(frozenJob(6), kMaxPropertiesJournalVersion));
         std::string fields;
         for (int i = 0; i < 53; ++i) fields += "0|";
         const std::string v4Props = "journal.version=1\nsource.settings=" + fields + "rawlab,4\n";
         const std::string v5Props = "journal.version=1\nsource.settings=" + fields + "rawlab,5\n";
+        const std::string v6Props = "journal.version=1\nsource.settings=" + fields + "rawlab,6\n";
         assert(!isUnsupportedFutureJournal(v4Props, kMaxPropertiesJournalVersion));
-        assert(isUnsupportedFutureJournal(v5Props, kMaxPropertiesJournalVersion));
+        assert(!isUnsupportedFutureJournal(v5Props, kMaxPropertiesJournalVersion));
+        assert(isUnsupportedFutureJournal(v6Props, kMaxPropertiesJournalVersion));
     }
 
     {

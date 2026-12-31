@@ -72,8 +72,18 @@ internal object AdjustmentTransferWB {
     fun apply(payload: AdjustmentPayload, target: EditSettings, original: EditSettings,
         context: AdjustmentTransferContext, fullRecipe: Boolean, contextChanged: Boolean): EditSettings {
         val selected = payload.fields.intersect(AdjustmentField.WHITE_BALANCE).toMutableSet()
-        if (!payload.source.isRaw && context.isRaw && (payload.source.recipe == null || AdjustmentField.TINT !in selected)) {
-            selected.clear()
+        if (!payload.source.isRaw && context.isRaw) {
+            val wbMode = payload[AdjustmentField.WHITE_BALANCE_MODE]?.text
+            val relTemp = payload[AdjustmentField.TEMPERATURE]?.number
+            val relTint = payload[AdjustmentField.TINT]?.number
+            if (wbMode == "relative" || relTemp != null) {
+                if (kotlin.math.abs((relTemp ?: 6500.0) - 6500.0) > 1e-6 || kotlin.math.abs(relTint ?: 0.0) > 1e-6) {
+                    context.onTransferNotice?.invoke(AdjustmentTransferNotice.IGNORED_RELATIVE_WHITE_BALANCE)
+                }
+                selected.clear()
+            } else if (payload.source.recipe == null || AdjustmentField.TINT !in selected) {
+                selected.clear()
+            }
         }
         var result = original
         if (selected.isEmpty()) {

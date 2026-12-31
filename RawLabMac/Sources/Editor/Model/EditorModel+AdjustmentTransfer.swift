@@ -279,7 +279,7 @@ extension EditorModel {
                         return hydrated
                     }, resolveDefaultState: {
                         var defaultSettings = try RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get(), defaults: defaultsStore)
-                        if path == activePath && !raster && !x3f && defaultSettings.processing == .v4 {
+                        if path == activePath && !raster && !x3f && defaultSettings.processing.supportsRawFrontEndV4 {
                             defaultSettings.captureSharpening = activeBaselineCaptureSharpening
                         }
                         return MacPhotoEditState(settings: defaultSettings, filmID: "")
@@ -303,9 +303,9 @@ extension EditorModel {
     private func showAdjustmentTransferNotices(_ operation: PreparedAdjustmentTransfer, _ outcomes: [AdjustmentTransferOutcome]) {
         let notices = operation.effectiveNotices(outcomes)
         adjustmentPasteNotices = notices
-        let key = notices.map(\.promptKey).joined(separator: "；")
-        guard !key.isEmpty else { return }
-        saveStatusKey = key
+        let message = AdjustmentTransferNotice.localizedStatusSummary(notices)
+        guard !message.isEmpty else { return }
+        saveStatusKey = message
         clearSaveStatusLater()
     }
 

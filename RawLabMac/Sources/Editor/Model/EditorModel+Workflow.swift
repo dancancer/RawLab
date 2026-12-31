@@ -263,7 +263,7 @@ extension EditorModel {
         isProRAW: Bool
     ) -> CaptureSharpeningSettings {
         guard !isProRAW else { return .v4LegacyDefault }
-        let openConfiguredDefault = (restored == nil && !RenderEngine.isRasterInput(url) && !RenderEngine.isX3fInput(url) && candidate.processing == .v4)
+        let openConfiguredDefault = (restored == nil && !RenderEngine.isRasterInput(url) && !RenderEngine.isX3fInput(url) && candidate.processing.supportsRawFrontEndV4)
             ? candidate.captureSharpening
             : configuredCaptureSharpeningDefault
         return Self.resolveOpenBaselineCaptureSharpening(
@@ -278,11 +278,18 @@ extension EditorModel {
         isProRAW: Bool
     ) -> Adjustments {
         var neutral = candidate.neutralGeometrySettings
-        if !RenderEngine.isRasterInput(url), !RenderEngine.isX3fInput(url), !isProRAW, neutral.processing == .v4 {
+        if !RenderEngine.isRasterInput(url), !RenderEngine.isX3fInput(url), !isProRAW, neutral.processing.supportsRawFrontEndV4 {
             neutral.captureSharpening = resolvedOpenBaselineCaptureSharpening(
                 url: url, restored: restored, candidate: candidate, isProRAW: false
             )
         }
+        neutral.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: neutral.processing.version,
+            isRaw: !RenderEngine.isRasterInput(url),
+            isX3f: RenderEngine.isX3fInput(url),
+            isHDREditing: neutral.isHDREditing,
+            waveletAvailable: RenderEngine.waveletDenoiseAvailable
+        )
         return neutral
     }
 

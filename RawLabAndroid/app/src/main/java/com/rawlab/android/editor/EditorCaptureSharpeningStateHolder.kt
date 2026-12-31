@@ -43,7 +43,7 @@ internal class EditorCaptureSharpeningStateHolder(
             !photo.isX3f &&
             photo.hdrSource?.isProRAW != true &&
             (!edits.isHDREditing || photo.isCameraRawHDR) &&
-            edits.processing.version == 4 &&
+            edits.processing.supportsRawFrontEndV4 &&
             edits.effectiveCaptureSharpening.enabled
     }
 

@@ -333,12 +333,42 @@ def _detect_input_kind(input_path: str | None, explicit_type: str | None) -> tup
     return ("raster", False) if ext in RASTER_EXTENSIONS else ("raw", is_x3f)
 
 
-def _initial_state(eff_input_path: str | None, input_type: str, is_x3f: bool, x3f_mode: str) -> dict[str, Any]:
+NEW_PHOTO_PROCESSING_VERSION = 5
+# Same values as new_raw_default in Shared/specs/adjustment-fields-v1.json.
+_NEW_RAW_WAVELET = {"enabled": True, "luma": 0.0, "chroma": 10.0, "coarse": 0.0, "preset": "custom"}
+_WAVELET_OFF = {"enabled": False, "luma": 0.0, "chroma": 46.0, "coarse": 50.0, "preset": "detail"}
+
+
+def _stated_processing_version(spec: dict[str, Any]) -> int | None:
+    processing = spec.get("processing")
+    value = _pick(spec.get("processing_version"), processing.get("version") if isinstance(processing, dict) else None)
+    if value is None:
+        return None
+    if type(value) is not int or not 1 <= value <= NEW_PHOTO_PROCESSING_VERSION:
+        raise AgentError("invalid_spec", f"processing_version must be 1..{NEW_PHOTO_PROCESSING_VERSION}")
+    return value
+
+
+def use_pre_v5_start(norm: dict[str, Any]) -> None:
+    """Fall back to the start of a sony2fuji that predates processing version 5."""
+    norm["processing_version"] = 3
+    if norm["input_type"] == "raw" and "exposure_mode" not in norm["stated"]:
+        norm["exposure_mode"] = "preview"
+    if "wavelet" not in norm["stated"]:
+        norm["denoise"]["wavelet"] = dict(_WAVELET_OFF)
+    norm["warnings"].append("This sony2fuji does not accept processing version 5; used version 3. Update RawLab to match the editors.")
+
+
+def _initial_state(eff_input_path: str | None, input_type: str, is_x3f: bool, x3f_mode: str, stated_version: int | None) -> dict[str, Any]:
+    version = NEW_PHOTO_PROCESSING_VERSION if stated_version is None else stated_version
+    new_raw = input_type == "raw" and not is_x3f and version >= NEW_PHOTO_PROCESSING_VERSION
     return {
+        # Start values the spec really wrote. sync-edit sends only these, so a saved photo keeps its own.
+        "stated": set() if stated_version is None else {"processing_version"},
         "input_path": eff_input_path, "input_type": input_type, "is_x3f": is_x3f,
         "x3f_mode": x3f_mode if x3f_mode in ("normal-v1", "legacy") else "normal-v1",
-        "exposure_mode_stated": False, "processing_version": 3, "look_ref": None, "look_path": None, "film_id": "", "look_kind": "neutral",
-        "strength_pct": 100.0, "exposure_mode": "sensor" if input_type == "raster" else "preview",
+        "processing_version": version, "look_ref": None, "look_path": None, "film_id": "", "look_kind": "neutral",
+        "strength_pct": 100.0, "exposure_mode": "sensor" if input_type == "raster" else "preview_display",
         "exposure_ev": 0.0, "brightness": 1.0, "wb_mode": "none" if input_type == "raster" else "camera",
         "temperature_kelvin": 6500.0, "tint": 0.0, "contrast": 0.0, "highlights": 0.0, "shadows": 0.0,
         "black_point": 0.0, "white_point": 0.0, "s_curve": 0.0, "curve": _default_curve(),
@@ -351,7 +381,7 @@ def _initial_state(eff_input_path: str | None, input_type: str, is_x3f: bool, x3
         "halation": {"amount": 0.0, "threshold": 75.0, "radius": 35.0, "hue": 0.0},
         "bloom": {"amount": 0.0, "threshold": 70.0, "radius": 40.0},
         "sharpening": 0.0, "sharpen_v2": {"luminance_v2": False, "radius": 1.0, "detail": 25.0, "masking": 0.0},
-        "denoise": {"raw_level": 0, "chroma_mode": 0, "wavelet": {"enabled": False, "luma": 0.0, "chroma": 46.0, "coarse": 50.0, "preset": "detail"}},
+        "denoise": {"raw_level": 0, "chroma_mode": 0, "wavelet": dict(_NEW_RAW_WAVELET if new_raw else _WAVELET_OFF)},
         "lens_correction": {"distortion": False, "tca": False, "vignetting": False, "auto_crop": True, "profile_id": None, "defringe_purple_amount": 0.0, "defringe_purple_hue": 50.0, "defringe_green_amount": 0.0, "defringe_green_hue": 50.0},
         "local_masks": {"layers": []},
         "geometry": {"quarter_turns": 0, "flip_horizontal": False, "flip_vertical": False, "straighten_degrees": 0.0, "perspective": {"horizontal": 0.0, "vertical": 0.0}, "crop": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}},
@@ -427,9 +457,9 @@ def _apply_tone_and_wb(state: dict[str, Any], spec: dict[str, Any], input_type: 
     if exp_mode is not None:
         if input_type == "raster" and exp_mode != "sensor":
             state["warnings"].append(f"Raster input forces exposure_mode='sensor' (ignored '{exp_mode}').")
-        elif exp_mode in ("preview", "scene", "sensor"):
+        elif exp_mode in ("preview_display", "preview", "scene", "sensor"):
             state["exposure_mode"] = exp_mode
-            state["exposure_mode_stated"] = True
+            state["stated"].add("exposure_mode")
         else:
             raise AgentError("invalid_spec", f"Invalid exposure_mode '{exp_mode}'")
     for field, lo, hi, src in [
@@ -541,6 +571,8 @@ def _apply_denoise_lens_geom(state: dict[str, Any], spec: dict[str, Any], input_
             state["denoise"]["chroma_mode"] = cm
         wv = raw_dn.get("wavelet")
         if isinstance(wv, dict):
+            state["stated"].add("wavelet")
+            state["denoise"]["wavelet"] = dict(_WAVELET_OFF)
             if "enabled" in wv:
                 state["denoise"]["wavelet"]["enabled"] = bool(wv["enabled"])
             for k in ("luma", "chroma", "coarse"):
@@ -587,7 +619,7 @@ def normalize_spec(spec: dict[str, Any], input_path: str | None, look_dirs: list
     eff_input_path = input_path or (spec_input.get("path") if isinstance(spec_input, dict) else spec.get("input_path"))
     input_type, is_x3f = _detect_input_kind(eff_input_path, spec_input.get("type") if isinstance(spec_input, dict) else None)
     x3f_mode = str(spec.get("x3f_mode") or (spec_input.get("x3f_mode") if isinstance(spec_input, dict) else None) or "normal-v1")
-    state = _initial_state(eff_input_path, input_type, is_x3f, x3f_mode)
+    state = _initial_state(eff_input_path, input_type, is_x3f, x3f_mode, _stated_processing_version(spec))
 
     if "strength_pct" in spec:
         state["strength_pct"] = _clamp(spec["strength_pct"], 0.0, 200.0)
@@ -621,6 +653,8 @@ def norm_from_edit_recipe(recipe: dict[str, Any], input_path: str | None, look_d
         "white_balance": edits.get("white_balance") or {},
         "strength_pct": float(look.get("strength", 1.0)) * 100.0,
     }
+    if isinstance(recipe.get("processing"), dict):
+        spec["processing"] = recipe["processing"]
     if "x3f_mode" in recipe:
         spec["x3f_mode"] = recipe["x3f_mode"]
     if look.get("path"):
@@ -636,9 +670,12 @@ def norm_from_edit_recipe(recipe: dict[str, Any], input_path: str | None, look_d
     for ck in ("calibration", "point_color", "selective_color", "bw"):
         if ck in col:
             spec[ck] = col[ck]
-    for ek in ("hsl", "color_grading", "denoise", "lens_correction", "geometry", "local_masks"):
+    for ek in ("hsl", "color_grading", "lens_correction", "geometry", "local_masks"):
         if ek in edits:
             spec[ek] = edits[ek]
+    # A recipe without wavelet settings renders without them, so the new-photo default must not slip in.
+    spec["denoise"] = {**(edits.get("denoise") or {})}
+    spec["denoise"].setdefault("wavelet", {"enabled": False})
     spec["vignette"] = {k: fx.get(f"vignette_{k}", d) for k, d in [("amount", 0.0), ("midpoint", 50.0), ("roundness", 0.0), ("feather", 50.0), ("highlights", 0.0)]}
     spec["grain"] = {"amount": fx.get("grain_amount", 0.0), "size": fx.get("grain_size", 25.0), "roughness": fx.get("grain_roughness", 50.0), "tone_curve": fx.get("grain_tone_curve", "legacy"), "format_preset": fx.get("grain_format_preset", "custom")}
     if isinstance(fx.get("halation"), dict):

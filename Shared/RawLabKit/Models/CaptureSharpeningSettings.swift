@@ -151,7 +151,7 @@ public struct CaptureSharpeningSettings: Codable, Hashable, Sendable {
     }
 
     public func normalized(forProcessingVersion version: Int) -> CaptureSharpeningSettings {
-        version == 4 ? self : .v4LegacyDefault
+        ProcessingIdentity.supportsRawFrontEndV4(version) ? self : .v4LegacyDefault
     }
 
     /// Matches `encodeCaptureSharpeningFlags` in `lutools/src/domain/recipe/capture_sharpening_recipe.cpp`.
@@ -220,7 +220,7 @@ public struct CaptureSharpeningSettings: Codable, Hashable, Sendable {
         container: KeyedDecodingContainer<K>,
         key: K
     ) throws -> CaptureSharpeningSettings {
-        guard processingVersion == 4 else { return .v4LegacyDefault }
+        guard ProcessingIdentity.supportsRawFrontEndV4(processingVersion) else { return .v4LegacyDefault }
         if let settings = storedSettings {
             if let rawDetail = storedRawDetail, rawDetail != settings.enabled {
                 throw DecodingError.dataCorruptedError(

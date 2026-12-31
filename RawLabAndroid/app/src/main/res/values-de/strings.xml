@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Grobe Artefaktunterdrückung"</string>
     <string name="denoise_custom">"Benutzerdefiniert"</string>
     <string name="denoise_detail">"Detailpriorität"</string>
+    <string name="denoise_light">"Leicht"</string>
     <string name="denoise_luma">"Luminanz-Rauschreduzierung"</string>
     <string name="diagnostics_clear">"Protokolle löschen"</string>
     <string name="diagnostics_cleared">"Lokale Diagnoseprotokolle wurden gelöscht."</string>

@@ -453,14 +453,14 @@ std::string buildEditStateJson(
     const uint32_t procVer = std::clamp(
         p.processingVersion,
         static_cast<uint32_t>(SONY2FUJI_PROCESSING_LEGACY),
-        static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)
+        kMaxProcessingVersion
     );
     const bool isRecipe = (state.lookKind == QStringLiteral("recipe")) && !state.lookId.isEmpty();
     const MasterRecipeInfo* recipe = isRecipe ? catalog.findMasterRecipe(state.lookId) : nullptr;
     const double scale = (recipe != nullptr) ? clampFinite(p.lookStrength, 0.0, 2.0, 1.0) : 1.0;
 
     const bool isX3f = p.x3fInput || inputPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
-    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f && procVer == 4u)
+    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f && supportsRawFrontEndV4(procVer))
         ? CaptureSharpeningSettings::resolveEffective(p.rawDetail, p.captureSharpening)
         : CaptureSharpeningSettings::v4LegacyDefault();
     const bool hasCsV27 = effCs.requiresSchemaV27();

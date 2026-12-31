@@ -57,7 +57,7 @@ using namespace gles_photo_detail;
 void GlesPhotoContext::setAuxAndDcp(const RenderParams& params, bool useDcp) {
     checkProcessingCancellation();
     std::vector<float> packed;
-    if (params.basicV3 && params.basicTone.active() && params.basicToneField && !params.basicToneField->empty()) {
+    if (renderParamsNeedBasicToneField(params) && params.basicToneField && !params.basicToneField->empty()) {
         const auto& f = *params.basicToneField;
         const size_t n = f.slope.size();
         packed.resize(n * 2u);
@@ -79,14 +79,14 @@ void GlesPhotoContext::setAuxAndDcp(const RenderParams& params, bool useDcp) {
     }
     const size_t bytes = packed.size() * sizeof(float);
     allocate(3, bytes);
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(bytes), packed.data());
+    overwriteSsbo(buffers[3], packed.data(), bytes);
     glBindBuffer(GL_UNIFORM_BUFFER, dcpUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(DcpGpuUniforms), &dcpUniforms);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
 
     const uint32_t zero = 0u;
     allocate(4, sizeof(uint32_t));
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(uint32_t), &zero);
+    overwriteSsbo(buffers[4], &zero, sizeof(zero));
     checkGL();
 }
 
@@ -111,11 +111,11 @@ void GlesPhotoContext::uploadField(const std::vector<float>* data) {
     if (data && !data->empty()) {
         const size_t bytes = data->size() * sizeof(float);
         allocate(3, bytes);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(bytes), data->data());
+        overwriteSsbo(buffers[3], data->data(), bytes);
     } else {
         const float dummy[1]{0.0f};
         allocate(3, sizeof(dummy));
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(dummy), dummy);
+        overwriteSsbo(buffers[3], dummy, sizeof(dummy));
     }
     checkGL();
 }
@@ -197,12 +197,12 @@ void GlesPhotoContext::setLut(const std::shared_ptr<LUT3D>& lut) {
 }
 
 void GlesPhotoContext::bands(const GpuSourceSpan& input, uint32_t width, uint32_t height,
-                                    int stage, ImageData* output, int evalPhase) {
+                                    int stage, ImageData* output, int evalPhase, bool areaDownscale) {
     glUseProgram(program);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, curveUbo);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
     glBindBufferBase(GL_UNIFORM_BUFFER, 2, colorScienceUbo);
-    const PhotoBands plan(input.width, input.height, width, height, std::min(activeBandLimit, blockLimit), dispatchLimit);
+    const PhotoBands plan(input.width, input.height, width, height, std::min(activeBandLimit, blockLimit), dispatchLimit, areaDownscale);
     const size_t sourceRowBytes = static_cast<size_t>(input.width) * sizeof(RGB);
     const size_t outputRowBytes = static_cast<size_t>(width) * sizeof(RGB);
     sizeUniform("sourceSize", input.width, input.height);
@@ -220,8 +220,8 @@ void GlesPhotoContext::bands(const GpuSourceSpan& input, uint32_t width, uint32_
 }
 
 void GlesPhotoContext::bands(const ImageData& input, uint32_t width, uint32_t height,
-                                    int stage, ImageData* output, int evalPhase) {
-    bands(GpuSourceSpan::fromImageData(input), width, height, stage, output, evalPhase);
+                                    int stage, ImageData* output, int evalPhase, bool areaDownscale) {
+    bands(GpuSourceSpan::fromImageData(input), width, height, stage, output, evalPhase, areaDownscale);
 }
 
 void GlesPhotoContext::ensureWorkBuffers() {
@@ -240,6 +240,18 @@ void GlesPhotoContext::allocateWork(int idx, size_t bytes) {
         glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_DYNAMIC_COPY);
         checkGL();
         workCapacities[idx] = bytes;
+    }
+}
+
+void GlesPhotoContext::allocateMaskClarityField(size_t bytes) {
+    if (bytes == 0 || bytes > blockLimit) throw GpuCapabilityLimitError("GLES mask clarity SSBO exceeds device limit");
+    if (!maskClarityFieldBuf) glGenBuffers(1, &maskClarityFieldBuf);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, maskClarityFieldBuf);
+    if (maskClarityFieldCap != bytes) {
+        maskClarityFieldCap = 0u;
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_DYNAMIC_COPY);
+        checkGL();
+        maskClarityFieldCap = bytes;
     }
 }
 
@@ -277,6 +289,14 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
     allocateWork(0, fieldBytes);
     allocateWork(1, fieldBytes);
 
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const RGB effectiveWb = (hasMatrix && unrollLuma)
+        ? RGB(params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.g * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure)
+        : params.basicToneGpuUnitWB;
+    const uint32_t unrollFlag = unrollLuma ? 1u : 0u;
     uint64_t key = 0u;
     if (revision != 0u && hasMatrix && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
         key = 14695981039346656037ull;
@@ -286,7 +306,9 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
         key = fnvHashVal(key, outGw);
         key = fnvHashVal(key, outGh);
         key = fnvHashVal(key, toSrgb);
-        key = fnvHashVal(key, params.basicToneGpuUnitWB);
+        key = fnvHashVal(key, effectiveWb);
+        key = fnvHashVal(key, varianceEps);
+        key = fnvHashVal(key, unrollFlag);
         key = fnvHashVal(key, sony2fuji::fnvHashSpotHeal(params.spotHeal));
     }
     const bool cacheHit = hasMatrix && key != 0u && basicFieldCacheKey == key &&
@@ -294,14 +316,14 @@ void GlesPhotoContext::computeBasicToneFieldGpu(const RenderParams& params, int 
 
     BasicFieldUbo ubo{};
     ubo.dims[0] = srcW; ubo.dims[1] = srcH; ubo.dims[2] = outGw; ubo.dims[3] = outGh;
-    ubo.flags[0] = radius; ubo.flags[2] = hasMatrix ? 1u : 0u;
-    ubo.row0[0] = toSrgb[0][0]; ubo.row0[1] = toSrgb[0][1]; ubo.row0[2] = toSrgb[0][2];
+    ubo.flags[0] = radius; ubo.flags[2] = (hasMatrix ? 1u : 0u) | (unrollLuma ? 2u : 0u);
+    ubo.row0[0] = toSrgb[0][0]; ubo.row0[1] = toSrgb[0][1]; ubo.row0[2] = toSrgb[0][2]; ubo.row0[3] = varianceEps;
     ubo.row1[0] = toSrgb[1][0]; ubo.row1[1] = toSrgb[1][1]; ubo.row1[2] = toSrgb[1][2];
     ubo.row2[0] = toSrgb[2][0]; ubo.row2[1] = toSrgb[2][1]; ubo.row2[2] = toSrgb[2][2];
-    ubo.wb[0] = params.basicToneGpuUnitWB.r;
-    ubo.wb[1] = params.basicToneGpuUnitWB.g;
-    ubo.wb[2] = params.basicToneGpuUnitWB.b;
-    ubo.wb[3] = hasMatrix ? std::log2(std::max(params.basicToneGpuScalarExposure, 1e-7f)) : 0.0f;
+    ubo.wb[0] = effectiveWb.r;
+    ubo.wb[1] = effectiveWb.g;
+    ubo.wb[2] = effectiveWb.b;
+    ubo.wb[3] = (hasMatrix && !unrollLuma) ? std::log2(std::max(params.basicToneGpuScalarExposure, 1e-7f)) : 0.0f;
 
     glUseProgram(basicFieldProgram);
     const GLuint groups = static_cast<GLuint>((fieldElems + kWorkgroup - 1u) / kWorkgroup);
@@ -359,22 +381,19 @@ void GlesPhotoContext::setAuxFromGpuBasicField(const RenderParams& params, bool 
     }
     const size_t dcpBytes = dcpData.size() * sizeof(float);
     allocate(3, fieldBytes + dcpBytes);
+    // 会作废整块，所以要在复制前半段之前写。
+    if (!dcpData.empty()) overwriteSsbo(buffers[3], dcpData.data(), dcpBytes, fieldBytes);
     glBindBuffer(GL_COPY_READ_BUFFER, workBuffers[0]);
     glBindBuffer(GL_COPY_WRITE_BUFFER, buffers[3]);
     glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, static_cast<GLsizeiptr>(fieldBytes));
     glBindBuffer(GL_COPY_READ_BUFFER, 0);
     glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-    if (!dcpData.empty()) {
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers[3]);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, static_cast<GLintptr>(fieldBytes),
-            static_cast<GLsizeiptr>(dcpBytes), dcpData.data());
-    }
     glBindBuffer(GL_UNIFORM_BUFFER, dcpUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(DcpGpuUniforms), &dcpUniforms);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
     const uint32_t zero = 0u;
     allocate(4, sizeof(uint32_t));
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(uint32_t), &zero);
+    overwriteSsbo(buffers[4], &zero, sizeof(zero));
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
     checkGL();
 }
@@ -628,8 +647,7 @@ bool GlesPhotoContext::runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w,
         if (packedGlow.empty()) return false;
         const size_t glowBytes = packedGlow.size() * sizeof(float);
         allocateFilter(5, glowBytes);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(glowBytes), packedGlow.data());
-        checkGL();
+        overwriteSsbo(filterBuffers[5], packedGlow.data(), glowBytes);
         glowBuf = filterBuffers[5];
     } else if (hasHal && hasBloom) {
         const auto bloomGeomPre = computeFilmOpticsProxyGeometry(
@@ -682,5 +700,79 @@ bool GlesPhotoContext::runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w,
     dispatchFilter(comp, buffers[srcIdx], glowBuf, buffers[dstIdx]);
     return true;
 }
+
+namespace gles_photo_detail {
+
+uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
+    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive && !setup.textureActive)) {
+        return 0u;
+    }
+    const auto& params = setup.params;
+    uint64_t key = 14695981039346656037ull;
+    key = fnvHashVal(key, setup.sourceFingerprint);
+    key = fnvHashVal(key, setup.upw);
+    key = fnvHashVal(key, setup.uph);
+    key = fnvHashVal(key, setup.diagSrcW);
+    key = fnvHashVal(key, setup.diagSrcH);
+    key = fnvHashVal(key, params.processingVersion);
+    key = fnvHashVal(key, setup.toSrgb);
+    key = fnvHashVal(key, setup.exposure);
+    key = fnvHashVal(key, params.relativeWB);
+    key = fnvHashVal(key, params.displayV5ExpWb.hash());
+    key = fnvHashVal(key, params.displayInput);
+    key = fnvHashVal(key, params.calibration);
+    key = fnvHashVal(key, params.basicV3);
+    key = fnvHashVal(fnvHashVal(key, params.basicTone), params.basicToneGuideQuantiles.hash());
+    key = fnvHashVal(key, params.defringe);
+    key = fnvHashVal(key, hashLocalMaskStackPreLook(params.localMasks, usesBasicV5Controls(params.processingVersion)));
+    key = fnvHashVal(key, fnvHashSpotHeal(params.spotHeal));
+    key = fnvHashVal(key, params.roiMap);
+    key = fnvHashVal(key, setup.csUbo);
+    key = fnvHashVal(key, params.lutStrength);
+    const uintptr_t lutPtr = reinterpret_cast<uintptr_t>(params.lut.get());
+    const uintptr_t dcpPtr = reinterpret_cast<uintptr_t>(params.dcp.get());
+    key = fnvHashVal(key, lutPtr);
+    key = fnvHashVal(key, dcpPtr);
+    key = fnvHashVal(key, params.analog.diffusionEnabled);
+    key = fnvHashVal(key, params.analog.filmEnabled);
+    key = fnvHashVal(key, setup.targetGamut);
+    if (setup.analogActive) {
+        key = fnvHashVal(key, params.exifFocal35mm);
+        for (unsigned char ch : params.analog.diffusionJson) key = fnvHashVal(key, ch);
+        for (unsigned char ch : params.analog.filmJson) key = fnvHashVal(key, ch);
+    }
+    return key;
+}
+
+void buildGlesCpuFallbackBasicField(PhotoRenderSetup& setup) {
+    const auto& params = setup.params;
+    const RGB expWB = params.displayV5ExpWb.active
+        ? RGB(1.0f, 1.0f, 1.0f)
+        : RGB(params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.g * params.basicToneGpuScalarExposure,
+              params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure);
+    const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : setup.pw;
+    const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : setup.ph;
+    const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*> postCtx{
+        params.displayV5ExpWb.active ? &params.displayV5ExpWb : nullptr,
+        (params.basicToneGpuAfterCalibration && prepCal.active) ? &prepCal : nullptr
+    };
+    auto applyPost = +[](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*>*>(ctx);
+        RGB r = c.first ? applyDisplayV5ExposureWb(linear, *c.first) : linear;
+        return c.second ? applyCameraCalibrationPixel(r, *c.second) : r;
+    };
+    setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+        setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
+        (postCtx.first || postCtx.second) ? applyPost : nullptr, &postCtx,
+        diagW, diagH, varianceEps, unrollLuma));
+    setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
+    if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
+}
+
+} // namespace gles_photo_detail
 
 }

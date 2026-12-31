@@ -133,12 +133,10 @@ object AdjustmentFieldSpec {
         }
         object WaveletDenoise {
             val allowedPresets = listOf("detail", "clean", "custom")
-            const val lumaMin = 0.0
-            const val lumaMax = 100.0
-            const val chromaMin = 0.0
-            const val chromaMax = 100.0
-            const val coarseMin = 0.0
-            const val coarseMax = 100.0
+            const val lumaMin = 0.0; const val lumaMax = 100.0
+            const val chromaMin = 0.0; const val chromaMax = 100.0
+            const val coarseMin = 0.0; const val coarseMax = 100.0
+            const val newRawDefaultMinProcessingVersion = 5; const val newRawDefaultEnabled = true; const val newRawDefaultLuma = 0.0; const val newRawDefaultChroma = 10.0; const val newRawDefaultCoarse = 0.0
         }
         object PointColor {
             const val maxSwatches = 8
@@ -166,6 +164,7 @@ object AdjustmentFieldSpec {
             const val componentMax = 100.0
             const val componentDefault = 0.0
         }
+        object DisplayV5RelativeWb { const val zeroKelvin = 6500.0; const val miredPerUnit = 1.3; const val sliderMin = -100.0; const val sliderMax = 100.0 }
         object BwMixer {
             val allowedChannels = listOf("red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta")
             const val channelMin = -100.0

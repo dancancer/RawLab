@@ -138,7 +138,7 @@ extension ContentView {
     func adjustmentProgress(_ adjustment: AdjustmentKind) -> Double {
         if settings.isHDREditing { return adjustment.progress(in:settings) }
         if viewModel.sourceKind == .raster && (adjustment == .temperature || adjustment == .tint) {
-            return 0
+            return DisplayV5RelativeWhiteBalance.rasterAdjustmentProgress(adjustment, in: settings)
         }
         if adjustment == .temperature {
             if viewModel.sourceKind == .raw, settings.whiteBalanceMode == .custom,

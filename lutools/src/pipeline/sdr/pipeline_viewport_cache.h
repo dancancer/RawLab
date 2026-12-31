@@ -10,6 +10,30 @@
 
 namespace sony2fuji {
 
+struct PipelineEditState;
+struct PipelineRawCache;
+struct RoiSubRect;
+
+std::string makeRoiWaveletBaseKey(
+    uint64_t sourceIdentityKey,
+    const RenderParams& local,
+    const PipelineRawCache& rawCache,
+    const PipelineEditState& state,
+    bool needsFullDisplayLens
+);
+
+std::string makeRoiWaveletTileKey(
+    const std::string& baseKey,
+    ProcessingVersion version,
+    ColorSpace rawColorSpace,
+    bool rawIsLinear,
+    const RoiSubRect& srcRect,
+    const RoiSubRect& stageRect,
+    uint32_t tileW,
+    uint32_t tileH,
+    bool gpuPipeline
+);
+
 struct PipelineViewportCache {
     struct RoiGuideCache {
         std::string key;
@@ -20,6 +44,7 @@ struct PipelineViewportCache {
     uint64_t viewportRawSourceRev = 0;
     uint64_t viewportRawRevision = 0;
     uint64_t viewportResizeBuilds = 0;
+    bool viewportRawAreaResize = false;
     bool interactivePreview = false;
     bool viewportPreview = false;
     Pipeline::ViewportRoiConfig viewportRoi{};
@@ -38,13 +63,15 @@ struct PipelineViewportCache {
         viewportRawCache.reset();
         viewportRawSourceRev = 0;
         viewportRawRevision = 0;
+        viewportRawAreaResize = false;
     }
 
     bool acquireViewportRawResize(
         const PageAlignedRgbBuffer& rawCache,
         int targetWidth,
         int targetHeight,
-        PipelineRuntimeState* runtime
+        PipelineRuntimeState* runtime,
+        ProcessingVersion version = ProcessingVersion::Legacy
     );
 };
 

@@ -317,9 +317,8 @@ void GlesPhotoContext::computeSurfaceStatsFromWork9(uint32_t w, uint32_t h, GpuR
         throw GpuCapabilityLimitError("Surface stats clipping mask exceeds GLES SSBO limit");
     }
     ensureSurfaceStatsProgram();
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, statsHistBuf);
     const std::array<uint32_t, 770> zeros{};
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(zeros.size() * sizeof(uint32_t)), zeros.data());
+    overwriteSsbo(statsHistBuf, zeros.data(), zeros.size() * sizeof(uint32_t));
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, statsClipBuf);
     if (statsClipCapacity != clipBytes) {
         statsClipCapacity = 0;

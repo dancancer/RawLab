@@ -195,6 +195,7 @@ public enum AdjustmentFieldSpec {
             public static let lumaRange: ClosedRange<Double> = 0.0...100.0
             public static let chromaRange: ClosedRange<Double> = 0.0...100.0
             public static let coarseRange: ClosedRange<Double> = 0.0...100.0
+            public static let newRawDefaultMinProcessingVersion: Int = 5; public static let newRawDefaultEnabled: Bool = true; public static let newRawDefaultLuma: Double = 0.0; public static let newRawDefaultChroma: Double = 10.0; public static let newRawDefaultCoarse: Double = 0.0
         }
         public enum PointColor {
             public static let maxSwatches = 8
@@ -221,6 +222,13 @@ public enum AdjustmentFieldSpec {
             public static let allowedChannels: [String] = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
             public static let channelRange: ClosedRange<Double> = -100.0...100.0
             public static let channelDefault = 0.0
+        }
+        public enum DisplayV5RelativeWb {
+            public static let zeroKelvin: Double = 6500.0
+            public static let miredPerUnit: Double = 1.3
+            public static let sliderMin: Double = -100.0
+            public static let sliderMax: Double = 100.0
+            public static let sliderRange: ClosedRange<Double> = -100.0...100.0
         }
     }
 

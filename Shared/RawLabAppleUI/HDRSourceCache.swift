@@ -59,7 +59,7 @@ final class HDRSourceCache {
             entries.removeAll(); bytes=0
         }
         clock &+= 1
-        let effectiveCaptureSharpening: CaptureSharpeningSettings = info.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4
+        let effectiveCaptureSharpening: CaptureSharpeningSettings = info.cameraProcessingVersion.supportsRawFrontEndV4
             ? (captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail))
             : .v4LegacyDefault
         let key=Key(url:url.standardizedFileURL,fingerprint:info.fingerprint,cameraStamp:info.cameraStamp,

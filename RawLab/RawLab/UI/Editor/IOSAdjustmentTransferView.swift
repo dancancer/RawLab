@@ -44,7 +44,7 @@ struct IOSAdjustmentTransferView: View {
 
     private var canIncludeCaptureSharpening: Bool {
         !settings.isHDREditing && model.sourceKind == .raw && !model.sourceIsX3f &&
-            model.rawSourceSupportsDetail && settings.processing == .v4
+            model.rawSourceSupportsDetail && settings.processing.supportsRawFrontEndV4
     }
 
     private var transferScope: AdjustmentTransferScope {

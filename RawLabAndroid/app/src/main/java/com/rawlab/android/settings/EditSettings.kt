@@ -6,15 +6,20 @@ import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 
-data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 4, val quality: String = "standard") {
-    init { require(family == "rawlab" && version in 1..4 && quality == "standard") }
+data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 5, val quality: String = "standard") {
+    init { require(family == "rawlab" && isSupportedVersion(version) && quality == "standard") }
+    val supportsRawFrontEndV4: Boolean get() = supportsRawFrontEndV4(version)
     fun encode() = "$family,$version,$quality"
     companion object {
+        const val MAX_SUPPORTED_VERSION = 5
         val LEGACY = ProcessingIdentity(version = 1)
         val C5 = ProcessingIdentity(version = 2)
         val V3 = ProcessingIdentity(version = 3)
         val V4 = ProcessingIdentity(version = 4)
-        val CURRENT = V4
+        val V5 = ProcessingIdentity(version = 5)
+        val CURRENT = V5
+        fun isSupportedVersion(version: Int): Boolean = version in 1..MAX_SUPPORTED_VERSION
+        fun supportsRawFrontEndV4(version: Int): Boolean = version in 4..MAX_SUPPORTED_VERSION
         fun decode(value: String?): ProcessingIdentity {
             if (value == null) return LEGACY
             val fields = value.split(',')
@@ -113,7 +118,7 @@ data class EditSettings(
         require(displayChromaDenoise in f.DETAIL_DENOISE_CHROMA_MODE.androidModel.min!!.toInt()..f.DETAIL_DENOISE_CHROMA_MODE.androidModel.max!!.toInt())
         if (hdr == null) require(sdrSnapshot == null)
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
-        require(inputProfile == null || (processing.version == 4 && inputProfile.isValid))
+        require(inputProfile == null || (processing.supportsRawFrontEndV4 && inputProfile.isValid))
         require(captureSharpening.isValid())
     }
     val effectiveCaptureSharpening: CaptureSharpeningSettings
@@ -143,19 +148,19 @@ data class EditSettings(
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
     else {
-        val keepOff = processing.version == 4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
+        val keepOff = processing.supportsRawFrontEndV4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
         val cs = CaptureSharpeningSettings(enabled = !keepOff)
         EditSettings(film = film, processing = processing, rawDetail = cs.enabled, inputProfile = inputProfile,
             x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion, captureSharpening = cs)
     }
 
     fun selectProcessing(identity: ProcessingIdentity): EditSettings {
-        val cs = if (identity.version == 4) effectiveCaptureSharpening else CaptureSharpeningSettings()
+        val cs = if (identity.supportsRawFrontEndV4) effectiveCaptureSharpening else CaptureSharpeningSettings()
         return copy(
             processing = identity,
             rawDetail = cs.enabled,
             captureSharpening = cs,
-            inputProfile = if (identity.version == 4) inputProfile else null,
+            inputProfile = if (identity.supportsRawFrontEndV4) inputProfile else null,
         )
     }
 
@@ -326,6 +331,8 @@ class HslSettings(values: List<Float> = List(24) { 0f }) {
     override fun hashCode() = values.hashCode()
 }
 
+enum class DenoiseDisplayPreset { LIGHT, DETAIL, CLEAN, CUSTOM }
+
 data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
     val chroma: Float = 46f, val coarse: Float = 50f) {
     init { require(listOf(luma, chroma, coarse).all { it.isFinite() && it in 0f..100f }) }
@@ -334,10 +341,60 @@ data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
         luma == 10f && chroma == 72f && coarse == 100f -> DenoisePreset.CLEAN
         else -> DenoisePreset.CUSTOM
     }
+    val displayPreset: DenoiseDisplayPreset get() = when {
+        isLightPreset(luma.toDouble(), chroma.toDouble(), coarse.toDouble()) -> DenoiseDisplayPreset.LIGHT
+        preset == DenoisePreset.DETAIL -> DenoiseDisplayPreset.DETAIL
+        preset == DenoisePreset.CLEAN -> DenoiseDisplayPreset.CLEAN
+        else -> DenoiseDisplayPreset.CUSTOM
+    }
     fun withPreset(value: DenoisePreset) = when (value) {
         DenoisePreset.DETAIL -> DenoiseSettings(enabled = true)
         DenoisePreset.CLEAN -> DenoiseSettings(true, 10f, 72f, 100f)
         DenoisePreset.CUSTOM -> this
+    }
+    fun withDisplayPreset(value: DenoiseDisplayPreset) = when (value) {
+        DenoiseDisplayPreset.LIGHT -> {
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            DenoiseSettings(true, spec.newRawDefaultLuma.toFloat(), spec.newRawDefaultChroma.toFloat(), spec.newRawDefaultCoarse.toFloat())
+        }
+        DenoiseDisplayPreset.DETAIL -> withPreset(DenoisePreset.DETAIL)
+        DenoiseDisplayPreset.CLEAN -> withPreset(DenoisePreset.CLEAN)
+        DenoiseDisplayPreset.CUSTOM -> this
+    }
+
+    companion object {
+        fun isLightPreset(luma: Double, chroma: Double, coarse: Double): Boolean {
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            return luma == spec.newRawDefaultLuma && chroma == spec.newRawDefaultChroma && coarse == spec.newRawDefaultCoarse
+        }
+        fun newRawDefault(
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings {
+            if (!waveletAvailable) return DenoiseSettings()
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            return DenoiseSettings(
+                enabled = spec.newRawDefaultEnabled,
+                luma = spec.newRawDefaultLuma.toFloat(),
+                chroma = spec.newRawDefaultChroma.toFloat(),
+                coarse = spec.newRawDefaultCoarse.toFloat(),
+            )
+        }
+
+        fun baseline(
+            processingVersion: Int,
+            inputKind: com.rawlab.android.format.PhotoInputKind,
+            isX3f: Boolean,
+            isHDREditing: Boolean,
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings =
+            if (processingVersion >= com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion &&
+                inputKind == com.rawlab.android.format.PhotoInputKind.RAW &&
+                !isX3f && !isHDREditing
+            ) {
+                newRawDefault(waveletAvailable)
+            } else {
+                DenoiseSettings()
+            }
     }
 }
 

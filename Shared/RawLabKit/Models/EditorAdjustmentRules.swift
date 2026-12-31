@@ -88,6 +88,15 @@ public struct EditorAdjustmentContext: Sendable {
     public var supportsCaptureSharpeningInSDR: Bool { isRaw && !isX3f }
     public var supportsCaptureSharpeningInHDR: Bool { isRaw && !isX3f && isCameraRawHDR }
 
+    public func baselineWaveletDenoise(for settings: Adjustments) -> WaveletDenoiseSettings {
+        WaveletDenoiseSettings.baseline(
+            forProcessingVersion: settings.processing.version,
+            isRaw: isRaw,
+            isX3f: isX3f,
+            isHDREditing: settings.isHDREditing
+        )
+    }
+
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, cameraTemperature: Double? = nil,
                 cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true,
                 analogAvailable: Bool, defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
@@ -184,12 +193,12 @@ public enum EditorAdjustmentRules {
             case .bloom:
                 return !settings.filmOpticsSettings.isBloomDefault
             case .captureSharpening:
-                return context.supportsCaptureSharpeningInSDR && settings.processing == .v4 && settings.captureSharpening != context.defaultCaptureSharpening
+                return context.supportsCaptureSharpeningInSDR && settings.processing.supportsRawFrontEndV4 && settings.captureSharpening != context.defaultCaptureSharpening
             case .sharpening:
                 return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
                 return settings.aiDenoiseEnabled || settings.aiDenoiseStrength != 100 || settings.aiDenoiseMode != .fast || settings.rawNoiseReduction != 0 ||
-                    settings.chromaNoiseReduction != 0 || settings.waveletNoiseReduction != WaveletDenoiseSettings()
+                    settings.chromaNoiseReduction != 0 || settings.waveletNoiseReduction != context.baselineWaveletDenoise(for: settings)
             case .geometry: return !settings.geometrySettings.isIdentity
             case .lens: return settings.lensSettings != LensCorrectionSettings()
             case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation: return false
@@ -386,13 +395,15 @@ public enum EditorAdjustmentRules {
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
                 neutral.processing = settings.processing
-                neutral.captureSharpening = (context.supportsCaptureSharpeningInSDR && settings.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                neutral.captureSharpening = (context.supportsCaptureSharpeningInSDR && settings.processing.supportsRawFrontEndV4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                neutral.waveletNoiseReduction = context.baselineWaveletDenoise(for: settings)
                 neutral.inputProfile = settings.inputProfile; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
                 return keepingAnalog(neutral)
             }
             result.resetAll(); result.exposureMode = context.defaultExposureMode
-            if context.supportsCaptureSharpeningInSDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
+            if context.supportsCaptureSharpeningInSDR && result.processing.supportsRawFrontEndV4 { result.captureSharpening = context.defaultCaptureSharpening }
+            result.waveletNoiseReduction = context.baselineWaveletDenoise(for: result)
             return keepingAnalog(context.isRaw ? result : result.resolvedForRaster)
         case .tool(let tool):
             switch tool {
@@ -423,13 +434,13 @@ public enum EditorAdjustmentRules {
                 optics.resetBloom()
                 result.filmOptics = optics.isDefault ? nil : optics
             case .captureSharpening:
-                result.captureSharpening = (context.supportsCaptureSharpeningInSDR && result.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                result.captureSharpening = (context.supportsCaptureSharpeningInSDR && result.processing.supportsRawFrontEndV4) ? context.defaultCaptureSharpening : .v4LegacyDefault
             case .sharpening:
                 result.sharpening = defaults.sharpening
                 result.sharpenV2 = nil
             case .denoise:
                 result.aiDenoiseEnabled = false; result.aiDenoiseStrength = 100; result.aiDenoiseMode = .fast
-                result.rawNoiseReduction = 0; result.chromaNoiseReduction = 0; result.waveletNoiseReduction = WaveletDenoiseSettings()
+                result.rawNoiseReduction = 0; result.chromaNoiseReduction = 0; result.waveletNoiseReduction = context.baselineWaveletDenoise(for: result)
             default:
                 if let parameter = tool.parameter { result[keyPath: parameter.spec.keyPath] = parameter.spec.defaultValue }
             }
@@ -462,12 +473,12 @@ public enum EditorAdjustmentRules {
         switch scope {
         case .all:
             result.hdr?.reset(); result.hdrCameraAIEnabled = false; result.aiDenoiseMode = .fast
-            if context.supportsCaptureSharpeningInHDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
+            if context.supportsCaptureSharpeningInHDR && result.processing.supportsRawFrontEndV4 { result.captureSharpening = context.defaultCaptureSharpening }
         case .group(.looks), .tool(.film): result.hdr?.lookSettings = HDRLookSettings()
         case .group(.hdrRendition): result.hdr?.renditionSettings = HDRRenditionSettings()
         case .group(let group): for tool in group.tools { result = resettingHDR(.tool(tool), settings: result, context: context) }
         case .tool(.captureSharpening):
-            if context.supportsCaptureSharpeningInHDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
+            if context.supportsCaptureSharpeningInHDR && result.processing.supportsRawFrontEndV4 { result.captureSharpening = context.defaultCaptureSharpening }
         case .tool(.geometry): result.setGeometrySettings(GeometrySettings())
         case .tool(.whiteBalance): result.hdr?.temperature = 6500; result.hdr?.tint = 0
         case .tool(.toneCurve): result.set(.toneCurve, to: 0); result.editingCurveSettings = ToneCurveSettings()
@@ -543,17 +554,17 @@ public enum EditorAdjustmentRules {
         case .recipe:
             return settings.masterRecipe?.title
         case .strength:
-            let spec = AdjustmentParameter.strength.spec(for: settings)
+            let spec = AdjustmentParameter.strength.spec(for: settings, isRaw: context.isRaw)
             return spec.display(AdjustmentParameter.strength.value(from: settings))
         case .whiteBalance:
-            let tSpec = AdjustmentParameter.temperature.spec(for: settings)
-            let nSpec = AdjustmentParameter.tint.spec(for: settings)
+            let tSpec = AdjustmentParameter.temperature.spec(for: settings, isRaw: context.isRaw)
+            let nSpec = AdjustmentParameter.tint.spec(for: settings, isRaw: context.isRaw)
             let temp = tSpec.display(AdjustmentParameter.temperature.value(from: settings))
             let tintVal = AdjustmentParameter.tint.value(from: settings)
             return abs(tintVal) >= 0.5 ? "\(temp) · \(nSpec.display(tintVal))" : temp
         case .toneCurve:
             if !settings.editingCurveSettings.isDefault { return L10n.text("自定义") }
-            let spec = AdjustmentParameter.toneCurve.spec(for: settings)
+            let spec = AdjustmentParameter.toneCurve.spec(for: settings, isRaw: context.isRaw)
             return spec.display(AdjustmentParameter.toneCurve.value(from: settings))
         case .hsl:
             let count = (0..<8).filter { ch in HSLAxis.allCases.contains { settings.editingHSLSettings.value($0, channel: ch) != 0 } }.count
@@ -593,7 +604,7 @@ public enum EditorAdjustmentRules {
                 return "AI \(Int(settings.aiDenoiseStrength.rounded()))%"
             }
             if settings.isHDREditing {
-                let spec = AdjustmentParameter.denoiseMode.spec(for: settings)
+                let spec = AdjustmentParameter.denoiseMode.spec(for: settings, isRaw: context.isRaw)
                 return spec.display(AdjustmentParameter.denoiseMode.value(from: settings))
             }
             if settings.waveletNoiseReduction.enabled {
@@ -601,7 +612,7 @@ public enum EditorAdjustmentRules {
             }
             return L10n.text("自定义")
         case .sharpening:
-            let spec = AdjustmentParameter.sharpening.spec(for: settings)
+            let spec = AdjustmentParameter.sharpening.spec(for: settings, isRaw: context.isRaw)
             let val = AdjustmentParameter.sharpening.value(from: settings)
             return val != 0 ? spec.display(val) : L10n.text("自定义")
         case .geometry:
@@ -618,7 +629,7 @@ public enum EditorAdjustmentRules {
             return String(format: "%+.0f%%", locale: posix, v)
         default:
             guard let p = tool.parameter else { return nil }
-            return p.spec(for: settings).display(p.value(from: settings))
+            return p.spec(for: settings, isRaw: context.isRaw).display(p.value(from: settings))
         }
     }
 }
@@ -634,7 +645,7 @@ public extension EditorAdjustmentRules {
         isCameraRawHDR: Bool = false
     ) -> Bool {
         isRawSource && !isX3fSource && sourceSupportsRawDetail &&
-            settings.processing == .v4 && (!settings.isHDREditing || isCameraRawHDR)
+            settings.processing.supportsRawFrontEndV4 && (!settings.isHDREditing || isCameraRawHDR)
     }
 
     /// AI 降噪开启时核心跳过捕获锐化，开关保留显示但不可用；编辑草稿或忙碌状态由调用方以 locked 传入。
@@ -698,7 +709,7 @@ public extension EditorAdjustmentRules {
         sourceSupportsInputProfile: Bool = true
     ) -> Bool {
         isRawSource && !isX3fSource && !settings.isHDREditing &&
-            settings.processing == .v4 && sourceSupportsInputProfile
+            settings.processing.supportsRawFrontEndV4 && sourceSupportsInputProfile
     }
 
     static func canEditCameraInputProfile(

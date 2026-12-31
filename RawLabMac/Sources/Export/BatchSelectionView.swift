@@ -338,7 +338,7 @@ struct BatchCollectionExportView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 DisclosureGroup(L10n.format("%@ · 曝光 %@ · 查看最终调整", L10n.text(snapshot.lookName), AdjustmentParameter.exposure.spec.display(AdjustmentParameter.exposure.value(from:snapshot.settings)))) {
-                    MacBatchSettingsSummaryView(settings: snapshot.settings).padding(.top, 8)
+                    MacBatchSettingsSummaryView(settings: snapshot.settings, isRaw: !RenderEngine.isRasterInput(photo.url)).padding(.top, 8)
                 }
             }
             if let error = row?.error ?? model.collectionFailure(photo.id), !skipped.contains(photo.id) {
@@ -444,8 +444,15 @@ struct BatchCollectionExportView: View {
 
 struct MacBatchSettingsSummaryView: View {
     let settings: Adjustments
+    let isRaw: Bool
     var perPhotoAdaptive = false
     var omitTopSummaryFields = false
+
+    static func displayValue(for parameter: AdjustmentParameter, settings: Adjustments, isRaw: Bool, perPhotoAdaptive: Bool = false) -> String {
+        let spec = parameter.spec(for: settings, isRaw: isRaw)
+        let adaptive = perPhotoAdaptive && isRaw && !settings.isHDREditing && parameter.isWhiteBalance && settings.whiteBalanceMode == .asShot
+        return adaptive ? L10n.text("按每张照片") : spec.display(parameter.value(from: settings))
+    }
 
     static func showsSDRBaselineHeaders(for settings: Adjustments, omitTopSummaryFields: Bool = false) -> Bool {
         !settings.isHDREditing && !omitTopSummaryFields
@@ -480,15 +487,14 @@ struct MacBatchSettingsSummaryView: View {
                 }
             } else if Self.showsSDRBaselineHeaders(for: settings, omitTopSummaryFields: omitTopSummaryFields) {
                 Text(L10n.text("曝光基准") + " · " + settings.exposureMode.title)
-                Text(L10n.text("白平衡") + " · " + settings.whiteBalanceMode.title)
+                Text(L10n.text("白平衡") + " · " + (isRaw ? settings.whiteBalanceMode.title : L10n.text("相对白平衡")))
             }
             ForEach(Self.summaryParameters(for: settings, omitTopSummaryFields: omitTopSummaryFields)) { parameter in
-                let spec = parameter.spec(for: settings)
-                let adaptive = perPhotoAdaptive && !settings.isHDREditing && parameter.isWhiteBalance && settings.whiteBalanceMode == .asShot
+                let spec = parameter.spec(for: settings, isRaw: isRaw)
                 HStack {
                     Text(spec.title)
                     Spacer()
-                    Text(adaptive ? L10n.text("按每张照片") : spec.display(parameter.value(from: settings))).monospacedDigit()
+                    Text(Self.displayValue(for: parameter, settings: settings, isRaw: isRaw, perPhotoAdaptive: perPhotoAdaptive)).monospacedDigit()
                 }
             }
             if settings.isHDREditing, let hdr = settings.hdr {

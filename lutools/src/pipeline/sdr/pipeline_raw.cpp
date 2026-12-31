@@ -450,7 +450,7 @@ void Pipeline::invalidateRawDerivedCaches() {
     rawCache_->maskOverlayReduced = {};
     if (fieldCaches_) {
         fieldCaches_->spotHealCache.reset();
-        fieldCaches_->localMaskCache.reset();
+        fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         fieldCaches_->lastSourceIdentityKey = 0;
     }
     if (viewportCache_) {
@@ -495,8 +495,8 @@ RenderStatus Pipeline::loadRawImage(
     }
     std::shared_ptr<const CameraInputProfile> resolvedInputProfile;
     if (state_->inputProfile.active()) {
-        if (state_->processingVersion != ProcessingVersion::FrontEndV4) {
-            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version 4";
+        if (!usesFrontEndV4(state_->processingVersion)) {
+            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version >= 4";
             return RenderStatus::InvalidArgument;
         }
         if (normalX3f) {

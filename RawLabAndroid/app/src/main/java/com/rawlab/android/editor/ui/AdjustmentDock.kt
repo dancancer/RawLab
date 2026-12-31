@@ -194,7 +194,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     val groupList = rememberLazyListState()
     val parameterScroll = rememberScrollState()
     val parameterSession = listOf(state.photo?.identity, state.photo?.file?.absolutePath, tool, tool == 17 && perspective, tool == 17 && rotation,
-        quickPresetsVisible, edits.isHDREditing)
+        quickPresetsVisible, edits.isHDREditing, edits.processing.version)
     LaunchedEffect(quickPresetsVisible) { parameterScroll.scrollTo(0) }
     val displayLook = if (edits.isHDREditing) edits.hdr!!.lookSettings.name ?: stringResource(R.string.neutral_look)
     else recipes.firstOrNull { it.id == edits.recipeID }?.localizedName
@@ -426,43 +426,16 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 edits.isHDREditing, hslTarget = hslTarget)
             7 -> NumericControl(R.string.saturation, (edits.saturation - 1f) * 100, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(saturation = 1f + value / 100), dragging) }, { editParameter(edits.copy(saturation = 1f), false) })
-            8 -> {
-                if (!calibrated) Text(stringResource(R.string.wb_unavailable), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-                else Column {
-                    if (!rawInput && !edits.isHDREditing) {
-                        Text(
-                            stringResource(R.string.adjustment_summary_relative_white_balance),
-                            Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("wb-relative-note"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (!edits.isHDREditing) {
-                        WbProbeControls(wbProbe, parameterEnabled)
-                    }
-                    NumericControl(R.string.temperature, edits.temperature, 2000f..50000f, "K", parameterEnabled,
-                        { value, dragging ->
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) true else false
-                            editParameter(edits.copy(customWb = nextCustomWb, temperature = value), dragging)
-                        },
-                        {
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) edits.recipeID == null && edits.tint != neutralTint else false
-                            editParameter(edits.copy(temperature = neutralTemperature, customWb = nextCustomWb), false)
-                        }, reciprocal = true, defaultValue = neutralTemperature)
-                    NumericControl(R.string.tint, edits.tint, -150f..150f, "", parameterEnabled,
-                        { value, dragging ->
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) {
-                                if (edits.recipeID == null) true else edits.customWb
-                            } else false
-                            editParameter(edits.copy(customWb = nextCustomWb, tint = value), dragging)
-                        },
-                        {
-                            val nextTint = if (edits.recipeID == null || !rawInput) neutralTint else 0f
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) edits.customWb && edits.temperature != neutralTemperature else false
-                            editParameter(edits.copy(tint = nextTint, customWb = nextCustomWb), false)
-                        }, defaultValue = if (edits.recipeID == null || !rawInput) neutralTint else 0f)
-                }
-            }
+            8 -> WhiteBalanceToolControls(
+                edits = edits,
+                calibrated = calibrated,
+                rawInput = rawInput,
+                neutralTemperature = neutralTemperature,
+                neutralTint = neutralTint,
+                parameterEnabled = parameterEnabled,
+                wbProbe = wbProbe,
+                editParameter = editParameter,
+            )
             11 -> if (edits.isHDREditing) {
                 NumericControl(R.string.denoise, requireNotNull(edits.hdr).detailSettings.denoise * 100, 0f..100f, "%", parameterEnabled,
                     { value, dragging -> editParameter(edits.withHDRDenoise(value / 100), dragging) }, { resetParameter(EditorResetScope.Tool(11)) })
@@ -678,7 +651,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         1 to R.string.processing_version_v1,
                         2 to R.string.processing_version_v2,
                         3 to R.string.processing_version_v3,
-                        4 to R.string.processing_version_v4,
+                        4 to R.string.processing_version_v4, 5 to R.string.processing_version_v5,
                     ).forEach { (version, labelRes) ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)

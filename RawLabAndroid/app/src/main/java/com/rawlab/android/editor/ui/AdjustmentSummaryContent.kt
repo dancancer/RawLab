@@ -113,6 +113,7 @@ internal val summaryStringResources: Map<String, Int> = mapOf(
     "饱和度" to R.string.saturation,
     "停用" to R.string.disabled,
     "关闭" to R.string.disabled,
+    "轻微" to R.string.denoise_light,
     "细节优先" to R.string.denoise_detail,
     "去噪优先" to R.string.denoise_clean,
     "开启" to R.string.message_on,

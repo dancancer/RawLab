@@ -89,7 +89,8 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
     val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
-    val exposureMode: Int = EditSettings().exposureMode)
+    val exposureMode: Int = EditSettings().exposureMode,
+    val denoise: com.rawlab.android.settings.DenoiseSettings = com.rawlab.android.settings.DenoiseSettings())
 
 internal data class MaskOverlayRenderKey(
     val sourceRevision: Long,
@@ -156,7 +157,8 @@ internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inpu
     val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
     val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
-    val exposureMode: Int = EditSettings().exposureMode)
+    val exposureMode: Int = EditSettings().exposureMode,
+    val denoise: com.rawlab.android.settings.DenoiseSettings = com.rawlab.android.settings.DenoiseSettings())
 
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
     require(width > 0 && height > 0)
@@ -239,7 +241,7 @@ internal fun resolveOpenBaselineCaptureSharpening(
         return CaptureSharpeningSettings()
     }
     if (savedSettings != null) {
-        if (savedSettings.processing.version != 4) {
+        if (!savedSettings.processing.supportsRawFrontEndV4) {
             return CaptureSharpeningSettings()
         }
         val savedCs = savedSettings.effectiveCaptureSharpening

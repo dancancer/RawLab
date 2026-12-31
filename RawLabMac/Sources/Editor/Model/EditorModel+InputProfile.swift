@@ -39,7 +39,7 @@ extension EditorModel {
     }
 
     func refreshInputProfileStatus() {
-        guard !settings.isHDREditing, settings.processing == .v4,
+        guard !settings.isHDREditing, settings.processing.supportsRawFrontEndV4,
               let ip = settings.inputProfile, ip.source == .dcpFile else {
             documentState.inputProfileMissing = false
             return

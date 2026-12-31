@@ -207,7 +207,7 @@ Separate regions via tonal steps and `1 pt`/`1 px` dividers—reserve shadows an
 ### Shared Cross-Platform Semantics
 - **Edited-Photo Markers & Thumbnails**: Viewport-on-demand edited thumbnails with lower-right translucent pencil badge (`4 pt`/`3 px`/`4 dp`).
 - **Transfer, Presets, Snapshots & History**: Copy/Paste/Sync (diff preview, `local_masks`/`spot_heal` unchecked by default), Quick/My Presets, Named Edit Snapshots (`edits.db` v2), Undo/Redo, and per-item quarantine of corrupt records.
-- **Processing Migration & X3F**: New RAW edits default to Processing v4 (`rawlab/4/standard`); pre-v3 SDR auto-migration targets v3 with confirmed rollback (`回到迁移前`); Normal vs. Legacy X3F switcher.
+- **Processing Migration & X3F**: New edits (RAW, JPEG, TIFF) default to Processing v5 (`rawlab/5/standard`); photos with saved edits keep their recorded version; pre-v3 SDR auto-migration targets v3 with confirmed rollback (`回到迁移前`); Normal vs. Legacy X3F switcher.
 - **Single & Batch Export**: Native resolution or long-edge presets (`2048`/`3000`/`4096`/custom), wide-gamut ICC (`sRGB`/`Display P3`/`Adobe RGB`/`ProPhoto RGB`), 16-bit TIFF/PNG/rendered DNG, atomic staging, frozen uniform or collection batch tasks.
 
 ### Desktop (`macOS` & `Windows`)

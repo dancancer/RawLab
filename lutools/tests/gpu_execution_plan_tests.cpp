@@ -4,7 +4,9 @@
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/gpu_plan/photo_gpu_stages.h"
+#include "backends/gpu/common/photo_bands.h"
 #include "domain/effects/photo_local_masks.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
@@ -279,7 +281,7 @@ void tierTable() {
     const auto banded = planGpuExecution(kHeavy, kG9M2, kSim8);
     RAWLAB_CHECK(banded.plannedPeakBytes == banded.bandedDeviceBytes && banded.bandedDeviceBytes < 1 * kGiB,
         "banded plan peak is the band working set plus fixed fields");
-    RAWLAB_CHECK(banded.haloRows == 32 && banded.globalPrecompute, "halo and global precompute follow the stages");
+    RAWLAB_CHECK(banded.haloRows == 33 && banded.globalPrecompute, "halo and global precompute follow the stages");
 
     const auto t1A7 = planGpuExecution(kMask.with(kHeavy), kA7RM5, kSim8);
     RAWLAB_CHECK(t1A7.tier == GpuExecutionTier::Banded &&
@@ -1344,6 +1346,143 @@ int main(int argc, char** argv) {
         stepDownPlanner();
         stepDownDriver();
         executionReport();
+        {
+            // 03b: LocalMaskWeights budget accounting & automatic Banded step-down.
+            GpuPlanSize sz = GpuPlanSize::uniform(6000, 4000);
+            sz.maskWeightLayers = 2;
+            const auto wb = gpuBufferGroupBytes(GpuBufferGroup::LocalMaskWeights, sz);
+            RAWLAB_CHECK(wb.totalBytes == uint64_t(6000) * 4000u * 4u * 2u, "LocalMaskWeights scales by maskWeightLayers * 4 B/px");
+            RenderParams rp{};
+            rp.processingVersion = ProcessingVersion::BasicV5;
+            LocalMaskLayer l; l.id = "cr"; l.enabled = true; l.amount = 100.0f;
+            MaskComponent c; c.id = "c"; c.kind = MaskComponentKind::ColorRange;
+            l.components = {c}; l.adjustments.dehaze = 0.5f;
+            rp.localMasks.layers = {l};
+            const GpuStageSet stWithW = photoGpuStages(rp, false);
+            RAWLAB_CHECK(stWithW.has(GpuStage::LocalMaskWeights), "BasicV5 pixel-dependent Stage 8 mask sets GpuStage::LocalMaskWeights");
+            rp.localMasks.layers[0].components.clear();
+            rp.localMasks.layers[0].inverted = true;
+            RAWLAB_CHECK(!photoGpuStages(rp, false).has(GpuStage::LocalMaskWeights), "Pure-geometry Stage 8 mask does NOT allocate LocalMaskWeights");
+            const GpuPlanSize sz0 = GpuPlanSize::uniform(6000, 4000);
+            const auto planNoW = planGpuExecution(GpuStageSet::core().with(GpuStage::LocalMasks), sz0, kSim8);
+            const auto planWithW = planGpuExecution(stWithW, sz, kSim8);
+            RAWLAB_CHECK(planWithW.residentDeviceBytes > planNoW.residentDeviceBytes &&
+                         planWithW.bandedDeviceBytes > planNoW.bandedDeviceBytes,
+                "LocalMaskWeights increases Resident and Banded peak budget");
+            // 07: BasicV5 clarity-only mask uses Stage 8 Atmosphere (0 halo, no LocalMaskSpatial); v4 keeps LocalMaskSpatial.
+            RenderParams rpClV5{}, rpClV4{};
+            rpClV5.processingVersion = ProcessingVersion::BasicV5;
+            rpClV4.processingVersion = ProcessingVersion::FrontEndV4;
+            LocalMaskLayer clLayer; clLayer.id = "cl"; clLayer.enabled = true; clLayer.inverted = true; clLayer.amount = 100.0f;
+            clLayer.adjustments.clarity = 0.7f;
+            rpClV5.localMasks.layers = {clLayer};
+            rpClV4.localMasks.layers = {clLayer};
+            const GpuStageSet stClV5 = photoGpuStages(rpClV5, false);
+            const GpuStageSet stClV4 = photoGpuStages(rpClV4, false);
+            RAWLAB_CHECK(stClV5.has(GpuStage::Atmosphere) && !stClV5.has(GpuStage::LocalMaskSpatial),
+                "07 BasicV5 clarity-only mask uses Atmosphere and omits LocalMaskSpatial (0 halo)");
+            RAWLAB_CHECK(stClV4.has(GpuStage::LocalMaskSpatial),
+                "07 FrontEndV4 clarity-only mask keeps LocalMaskSpatial");
+            const auto planClV5 = planGpuExecution(stClV5, sz0, kSim8);
+            RAWLAB_CHECK(planClV5.haloRows == 0, "07 BasicV5 clarity-only mask has 0 banded halo rows");
+
+            // 06b-1 & 06b-2: BasicV5 texture uses GpuStage::TextureV5 (haloRows=36) and planned VRAM >= actual GPU allocations
+            // across s=1 small previews, mid sizes (s=2,3), full-res (s=4), non-aligned ROI origins, and Banded mode.
+            RenderParams rpTexV5{}, rpTexV4{};
+            rpTexV5.processingVersion = ProcessingVersion::BasicV5; rpTexV5.atmosphere.texture = 0.6f;
+            rpTexV4.processingVersion = ProcessingVersion::FrontEndV4; rpTexV4.atmosphere.texture = 0.6f;
+            const GpuStageSet stTexV5 = photoGpuStages(rpTexV5, false);
+            const GpuStageSet stTexV4 = photoGpuStages(rpTexV4, false);
+            RAWLAB_CHECK(stTexV5.has(GpuStage::TextureV5) && !stTexV5.has(GpuStage::Texture) &&
+                         gpuStageFootprint(GpuStage::TextureV5).haloRows == 36,
+                "06b BasicV5 texture uses GpuStage::TextureV5 with haloRows=36");
+            RAWLAB_CHECK(stTexV4.has(GpuStage::Texture) && !stTexV4.has(GpuStage::TextureV5),
+                "06b v4 texture keeps legacy GpuStage::Texture");
+            auto floorDiv = [](int a, int b) noexcept -> int {
+                const int d = a / b, r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? (d - 1) : d;
+            };
+            auto actualTexAlloc = [&](uint32_t rw, uint32_t rh, int s, int ox, int oy) -> GpuGroupBytes {
+                const int gx0 = floorDiv(ox, s), gy0 = floorDiv(oy, s);
+                const uint64_t gw = static_cast<uint64_t>(std::max(1, floorDiv(ox + int(rw) - 1, s) + 1 - gx0));
+                const uint64_t gh = static_cast<uint64_t>(std::max(1, floorDiv(oy + int(rh) - 1, s) + 1 - gy0));
+                const uint64_t cells = gw * gh;
+                const uint64_t fieldB = (((cells * 5u) + 1u) & ~uint64_t(1u)) * sizeof(float); // 20 B/cell
+                const uint64_t scratchB = cells * 40u; // clA(16) + clB(16) + l2A(4) + l2B(4)
+                return {fieldB + scratchB, fieldB};
+            };
+            struct TexCase { uint32_t ww, wh, ow, oh; int ox, oy; int expectS; };
+            const TexCase cases[] = {
+                {1200, 800, 6000, 4000, 0, 0, 1},      // s=1 small preview (5x vs old 12 B/px)
+                {1200, 800, 6000, 4000, 13, 29, 1},    // s=1 non-aligned origin
+                {2400, 1600, 6000, 4000, 13, 29, 2},   // s=2 mid preview
+                {4000, 2667, 6000, 4000, 13, 29, 3},   // s=3
+                {6000, 4000, 6000, 4000, 13, 29, 4},   // s=4 full 24MP
+                {9504, 6336, 9504, 6336, 17, 31, 4},   // s=4 full 60MP
+            };
+            for (const auto& tc : cases) {
+                const auto g = resolveTextureV5GridParams(int(tc.ww), int(tc.wh), int(tc.ow), int(tc.oh));
+                RAWLAB_CHECK(g.active && g.s == tc.expectS, "06b texture stride matches expected s");
+                const GpuPlanSize ps{tc.ww, tc.wh, tc.ww, tc.wh, tc.ww, tc.wh, tc.ww, tc.wh, tc.ow, tc.oh, 0};
+                const auto plannedGrp = gpuBufferGroupBytes(GpuBufferGroup::TextureV5Field, ps);
+                const auto actualRes = actualTexAlloc(tc.ww, tc.wh, g.s, tc.ox, tc.oy);
+                RAWLAB_CHECK(plannedGrp.totalBytes >= actualRes.totalBytes &&
+                             plannedGrp.largestBytes >= actualRes.largestBytes,
+                    "06b planned TextureV5Field resident bytes >= actual GPU allocation");
+                const auto planCore = planGpuExecution(GpuStageSet::core(), ps, kSim8);
+                const auto planTex = planGpuExecution(stTexV5, ps, kSim8);
+                RAWLAB_CHECK(planTex.residentDeviceBytes >= planCore.residentDeviceBytes + actualRes.totalBytes &&
+                             planTex.residentLargestBufferBytes >= actualRes.largestBytes,
+                    "06b resident plan total & largest buffer >= actual TextureV5 allocation");
+                const uint32_t bandRows = std::min(tc.wh, planTex.bandRows + 2u * static_cast<uint32_t>(g.haloPx() + g.s));
+                const auto actualBand = actualTexAlloc(tc.ww, bandRows, g.s, tc.ox, tc.oy);
+                RAWLAB_CHECK(planTex.bandedDeviceBytes >= planCore.bandedDeviceBytes + actualBand.totalBytes,
+                    "06b banded plan total >= core banded + actual TextureV5 band allocation");
+                // Tight single-buffer budget < actualBand.largestBytes must reject Banded (BufferSize -> CPU fallback).
+                if (tc.expectS == 1) {
+                    GpuMemoryBudget tight = kSim8;
+                    tight.source = GpuBudgetSource::AndroidMemoryHint;
+                    tight.residentBudgetBytes = 512 * kMiB;
+                    tight.legacyResidentBufferBytes = 16 * kMiB;
+                    tight.bandBudgetBytes = 16 * kMiB;
+                    tight.maxBufferBytes = actualBand.largestBytes > 1 ? actualBand.largestBytes - 1 : 1;
+                    const auto tightPlan = planGpuExecution(stTexV5, ps, tight);
+                    RAWLAB_CHECK(tightPlan.tier == GpuExecutionTier::Unsupported &&
+                                 tightPlan.limit == GpuPlanLimit::BufferSize,
+                        "06b s=1 TextureV5 band exceeding maxBufferBytes rejects Banded cleanly");
+                }
+            }
+        }
+        // 08: GpuStage::Resize dynamic halo scales with area downscale ratio (v1-4 stays 2); PhotoBands covers full source span.
+        {
+            const GpuStageSet stResize = GpuStageSet::core().with(S::Resize);
+            const GpuPlanSize ps4xV4{6000, 4000, 6000, 4000, 6000, 4000, 1500, 1000, 6000, 4000, 0, false};
+            const GpuPlanSize ps4xV5{6000, 4000, 6000, 4000, 6000, 4000, 1500, 1000, 6000, 4000, 0, true};
+            const GpuPlanSize ps20xV5{6000, 4000, 6000, 4000, 6000, 4000, 300, 200, 6000, 4000, 0, true};
+            const auto pV4 = planGpuExecution(stResize, ps4xV4, kSim8);
+            const auto p4V5 = planGpuExecution(stResize, ps4xV5, kSim8);
+            const auto p20V5 = planGpuExecution(stResize, ps20xV5, kSim8);
+            RAWLAB_CHECK(pV4.haloRows == 2u, "08 v4 Resize halo stays 2");
+            RAWLAB_CHECK(p4V5.haloRows >= 5u, "08 v5 4x Resize halo scales >= 5");
+            RAWLAB_CHECK(p20V5.haloRows >= 21u, "08 v5 20x Resize halo scales >= 21");
+            const PhotoBands pb20(6000u, 4000u, 300u, 200u, 16u * 1024u * 1024u, UINT32_MAX, true);
+            const auto band0 = pb20.at(0u);
+            RAWLAB_CHECK(band0.first == 0u && band0.last >= 19u,
+                "08 PhotoBands areaDownscale 20x covers all 20 source rows for row 0");
+            // 08b: 45MP (8192x5464) -> 1536x1024 banded area downscale stays strictly within 16 MiB band budget with 0 full-res host intermediate.
+            const PhotoBands pb45(8192u, 5464u, 1536u, 1024u, kPhotoTileBytes, UINT32_MAX, true);
+            size_t peakSrcBandBytes = 0, peakDstBandBytes = 0;
+            uint32_t coveredRows = 0;
+            for (uint32_t row = 0; row < 1024u;) {
+                const auto b = pb45.at(row);
+                peakSrcBandBytes = std::max(peakSrcBandBytes, size_t(b.last - b.first + 1u) * 8192u * sizeof(RGB));
+                peakDstBandBytes = std::max(peakDstBandBytes, size_t(b.rows) * 1536u * sizeof(RGB));
+                coveredRows += b.rows;
+                row += b.rows;
+            }
+            RAWLAB_CHECK(coveredRows == 1024u && peakSrcBandBytes <= kPhotoTileBytes && peakDstBandBytes <= kPhotoTileBytes,
+                "08b 45MP -> 1536 PhotoBands keeps every band <= 16 MiB (srcPeak=" +
+                std::to_string(peakSrcBandBytes) + " dstPeak=" + std::to_string(peakDstBandBytes) + ")");
+        }
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

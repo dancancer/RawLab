@@ -9,6 +9,7 @@
    <CheckBox x:Name="EnabledBox" Content="{DynamicResource '降噪'}" Checked="EnabledChanged" Unchecked="EnabledChanged" AutomationProperties.Name="{DynamicResource '降噪'}" AutomationProperties.AutomationId="denoise.enabled"/>
    <TextBlock Text="{DynamicResource '降噪预设'}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,8,0,3"/>
    <ComboBox x:Name="PresetBox" SelectionChanged="PresetChanged" AutomationProperties.Name="{DynamicResource '降噪预设'}" AutomationProperties.AutomationId="denoise.preset">
+    <ComboBoxItem Content="{DynamicResource '轻微'}" ContentTemplate="{StaticResource DenoisePresetLabel}"/>
     <ComboBoxItem Content="{DynamicResource '细节优先'}" ContentTemplate="{StaticResource DenoisePresetLabel}"/>
     <ComboBoxItem Content="{DynamicResource '去噪优先'}" ContentTemplate="{StaticResource DenoisePresetLabel}"/>
     <ComboBoxItem IsEnabled="False" Content="{DynamicResource '自定义'}" ContentTemplate="{StaticResource DenoisePresetLabel}"/>

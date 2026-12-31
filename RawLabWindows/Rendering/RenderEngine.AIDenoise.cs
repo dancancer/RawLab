@@ -154,7 +154,7 @@ internal sealed partial class RenderEngine
     private HDRSourceLease AcquireHDRSource(string path,HDRSourceInfo info,bool final,uint edge,Adjustments settings,bool deferSdr=false)
     {
         var camera = settings.IsHDREditing ? settings.HDR!.CameraDevelopment : null;
-        var effectiveCs = info.IsCameraRaw && !info.IsProRAW && info.CameraProcessingVersion == 4
+        var effectiveCs = info.IsCameraRaw && !info.IsProRAW && ProcessingIdentity.HasRawFrontEndV4(info.CameraProcessingVersion)
             ? settings.CaptureSharpening
             : CaptureSharpeningSettings.Default;
         if (!settings.IsHDREditing || !settings.HDRCameraAIEnabled)

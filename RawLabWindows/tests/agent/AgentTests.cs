@@ -1048,6 +1048,17 @@ public sealed class AgentTests
             units: "ui");
         Assert.Equal(geoBeforeReplace, settings.Geometry);
 
+        // Mode replace keeps the default colour noise reduction of a new RAW and an old photo's processing version.
+        var oldPhoto = new Adjustments { Processing = ProcessingIdentity.V4, Denoise = DenoiseSettings.NewRawDefault(waveletAvailable: true) };
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.25 }, oldPhoto, ref filmId, mode: "replace", units: "ui");
+        Assert.Equal(DenoiseSettings.NewRawDefault(waveletAvailable: true), oldPhoto.Denoise);
+        Assert.Equal(ProcessingIdentity.V4, oldPhoto.Processing);
+        var picture = new Adjustments { ExposureMode = 2 };
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.25 }, picture, ref filmId, mode: "replace", units: "ui", isRaster: true);
+        Assert.Equal(2, picture.ExposureMode);
+
         // Protocol units round-trip.
         AgentV25ParameterMapper.ApplyChanges(
             new Dictionary<string, object?>

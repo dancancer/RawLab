@@ -46,7 +46,7 @@ public partial class DenoisePanel : UserControl
             syncing=false;
             return;
         }
-        EnabledBox.IsChecked=value.Enabled;PresetBox.SelectedIndex=value.Preset;
+        EnabledBox.IsChecked=value.Enabled;PresetBox.SelectedIndex=value.DisplayPresetIndex;
         var numbers=new[]{value.Luma,value.Chroma,value.Coarse};var defaults=new[]{0.0,46,50};
         for(var i=0;i<rows.Length;++i)rows[i].Refresh(Loc.Text(titles[i]),new(0,100),numbers[i],defaults[i],"",value.Enabled);
         syncing=false;
@@ -59,7 +59,12 @@ public partial class DenoisePanel : UserControl
     private void EnabledChanged(object sender,RoutedEventArgs e)=>Publish(value with {Enabled=EnabledBox.IsChecked==true});
     private void PresetChanged(object sender,SelectionChangedEventArgs e)
     {
-        if(!syncing && PresetBox.SelectedIndex is 0 or 1)Publish((PresetBox.SelectedIndex==0 ? DenoiseSettings.Detail : DenoiseSettings.Clean) with {Enabled=value.Enabled});
+        if(!syncing && PresetBox.SelectedIndex is 0 or 1 or 2)
+            Publish(PresetBox.SelectedIndex switch {
+                0 => DenoiseSettings.Light,
+                1 => DenoiseSettings.Detail with {Enabled=value.Enabled},
+                _ => DenoiseSettings.Clean with {Enabled=value.Enabled}
+            });
     }
     private void ResetClicked(object sender,RoutedEventArgs e){if(!syncing && IsEnabled)ResetRequested?.Invoke();}
     private void Set(int axis,double number,bool interactive)=>Publish(axis switch {

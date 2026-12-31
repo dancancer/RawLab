@@ -1,4 +1,6 @@
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
+#include "domain/effects/photo_dehaze_v5.h"
 #include "domain/geometry/photo_geometry.h"
 #include "base/parallel_pixels.h"
 #include "base/simd_float.h"
@@ -218,41 +220,8 @@ GuidedField guidedSelf(const std::vector<float>& guide, int width, int height, i
     result.intercept = mean(ip, width, height, radius);
     return result;
 }
-uint64_t fingerprint(const ImageData& image) {
-    const auto* bytes = reinterpret_cast<const uint8_t*>(image.pixels.data());
-    const size_t totalBytes = image.pixels.size() * sizeof(RGB);
-    uint64_t h0 = 14695981039346656037ull ^ uint64_t(totalBytes);
-    uint64_t h1 = 0x9e3779b97f4a7c15ull;
-    uint64_t h2 = 0xbf58476d1ce4e5b9ull;
-    uint64_t h3 = 0x94d049bb133111ebull;
-    constexpr uint64_t kPrime = 1099511628211ull;
-    size_t i = 0;
-    for (; i + 32 <= totalBytes; i += 32) {
-        uint64_t w0, w1, w2, w3;
-        std::memcpy(&w0, bytes + i, 8);
-        std::memcpy(&w1, bytes + i + 8, 8);
-        std::memcpy(&w2, bytes + i + 16, 8);
-        std::memcpy(&w3, bytes + i + 24, 8);
-        h0 = (h0 ^ w0) * kPrime;
-        h1 = (h1 ^ w1) * kPrime;
-        h2 = (h2 ^ w2) * kPrime;
-        h3 = (h3 ^ w3) * kPrime;
-    }
-    uint64_t hash = h0 ^ (h1 * 0xbf58476d1ce4e5b9ull) ^ (h2 * 0x94d049bb133111ebull) ^ (h3 * 0x9e3779b97f4a7c15ull);
-    for (; i + 8 <= totalBytes; i += 8) {
-        uint64_t w;
-        std::memcpy(&w, bytes + i, 8);
-        hash = (hash ^ w) * kPrime;
-    }
-    for (; i < totalBytes; ++i) {
-        hash = (hash ^ bytes[i]) * kPrime;
-    }
-    hash ^= hash >> 30;
-    hash *= 0xbf58476d1ce4e5b9ull;
-    hash ^= hash >> 27;
-    hash *= 0x94d049bb133111ebull;
-    hash ^= hash >> 31;
-    return hash;
+uint64_t fingerprint(const ImageData& image) noexcept {
+    return fingerprintRgbPixels(image.pixels.data(), image.pixels.size());
 }
 void analyzeDehaze(const ImageData& image,DehazeAnalysis& result,ProcessingVersion version) {
     const int width=image.width,height=image.height;
@@ -358,6 +327,43 @@ void analyzeClarity(const ImageData& analysis, ClarityField& result, ProcessingV
 }
 }
 
+uint64_t fingerprintRgbPixels(const RGB* pixels, size_t pixelCount) noexcept {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(pixels);
+    const size_t totalBytes = pixels ? (pixelCount * sizeof(RGB)) : 0u;
+    uint64_t h0 = 14695981039346656037ull ^ uint64_t(totalBytes);
+    uint64_t h1 = 0x9e3779b97f4a7c15ull;
+    uint64_t h2 = 0xbf58476d1ce4e5b9ull;
+    uint64_t h3 = 0x94d049bb133111ebull;
+    constexpr uint64_t kPrime = 1099511628211ull;
+    size_t i = 0;
+    for (; i + 32 <= totalBytes; i += 32) {
+        uint64_t w0, w1, w2, w3;
+        std::memcpy(&w0, bytes + i, 8);
+        std::memcpy(&w1, bytes + i + 8, 8);
+        std::memcpy(&w2, bytes + i + 16, 8);
+        std::memcpy(&w3, bytes + i + 24, 8);
+        h0 = (h0 ^ w0) * kPrime;
+        h1 = (h1 ^ w1) * kPrime;
+        h2 = (h2 ^ w2) * kPrime;
+        h3 = (h3 ^ w3) * kPrime;
+    }
+    uint64_t hash = h0 ^ (h1 * 0xbf58476d1ce4e5b9ull) ^ (h2 * 0x94d049bb133111ebull) ^ (h3 * 0x9e3779b97f4a7c15ull);
+    for (; i + 8 <= totalBytes; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, bytes + i, 8);
+        hash = (hash ^ w) * kPrime;
+    }
+    for (; i < totalBytes; ++i) {
+        hash = (hash ^ bytes[i]) * kPrime;
+    }
+    hash ^= hash >> 30;
+    hash *= 0xbf58476d1ce4e5b9ull;
+    hash ^= hash >> 27;
+    hash *= 0x94d049bb133111ebull;
+    hash ^= hash >> 31;
+    return hash;
+}
+
 bool AtmosphereOptions::valid() const {
     return std::isfinite(clarity) && std::abs(clarity)<=1 &&
            std::isfinite(dehaze) && std::abs(dehaze)<=1 &&
@@ -365,7 +371,9 @@ bool AtmosphereOptions::valid() const {
 }
 
 const ClarityField& resolveClarityField(const RGB* pixels, int imgWidth, int imgHeight, ClarityField* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch, TargetGamut targetGamut) {
+    if (usesBasicV5Controls(version))
+        return resolveClarityV5Field(pixels, imgWidth, imgHeight, cache, sourceWidth, sourceHeight, targetGamut, scratch);
     auto& state = cache ? *cache : scratch;
     if (!pixels || imgWidth <= 0 || imgHeight <= 0) {
         if (!cache) scratch = {};
@@ -378,42 +386,40 @@ const ClarityField& resolveClarityField(const RGB* pixels, int imgWidth, int img
         state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
         state.workingWidth != imgWidth || state.workingHeight != imgHeight) {
         analyzeClarity(analysis, state, version);
-        state.fingerprint = key;
-        state.version = version;
-        state.sourceWidth = sourceWidth;
-        state.sourceHeight = sourceHeight;
-        state.workingWidth = imgWidth;
-        state.workingHeight = imgHeight;
+        state.fingerprint = key; state.version = version; state.targetGamut = targetGamut;
+        state.sourceWidth = sourceWidth; state.sourceHeight = sourceHeight;
+        state.workingWidth = imgWidth; state.workingHeight = imgHeight;
     }
     return state;
 }
 
 const ClarityField& resolveClarityField(const ImageData& image, ClarityField* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch, TargetGamut targetGamut) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
         scratch = {};
         return scratch;
     }
     return resolveClarityField(image.pixels.data(), image.width, image.height, cache,
-        sourceWidth, sourceHeight, version, scratch);
+        sourceWidth, sourceHeight, version, scratch, targetGamut);
 }
 
-ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight, ProcessingVersion version, TargetGamut targetGamut) {
     ClarityField field;
     if (!pixels || imgWidth <= 0 || imgHeight <= 0) return field;
-    resolveClarityField(pixels, imgWidth, imgHeight, &field, sourceWidth, sourceHeight, version, field);
+    resolveClarityField(pixels, imgWidth, imgHeight, &field, sourceWidth, sourceHeight, version, field, targetGamut);
     return field;
 }
 
-ClarityField buildClarityField(const ImageData& image, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+ClarityField buildClarityField(const ImageData& image, int sourceWidth, int sourceHeight, ProcessingVersion version, TargetGamut targetGamut) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
         return {};
     }
-    return buildClarityField(image.pixels.data(), image.width, image.height, sourceWidth, sourceHeight, version);
+    return buildClarityField(image.pixels.data(), image.width, image.height, sourceWidth, sourceHeight, version, targetGamut);
 }
 
 void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int imgWidth, int y, int imgHeight,
     float amount, const ClarityField& field, const SubRectMap& roiMap) noexcept {
+    if (usesBasicV5Controls(field.version)) { applyClarityV5RowWithField(srcRow, dstRow, imgWidth, y, imgHeight, amount, field, roiMap); return; }
     if (amount == 0 || imgWidth <= 0 || imgHeight <= 0 || field.empty()) {
         if (srcRow != dstRow && imgWidth > 0) std::memcpy(dstRow, srcRow, static_cast<size_t>(imgWidth) * sizeof(RGB));
         return;
@@ -509,55 +515,56 @@ void applyClarityWithField(ImageData& image, float amount, const ClarityField& f
     });
 }
 
-void applyClarity(ImageData& image, float amount, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+void applyClarity(ImageData& image, float amount, int sourceWidth, int sourceHeight, ProcessingVersion version, TargetGamut targetGamut) {
     if (amount == 0 || image.width <= 0 || image.height <= 0) return;
-    const auto field = buildClarityField(image, sourceWidth, sourceHeight, version);
+    const auto field = buildClarityField(image, sourceWidth, sourceHeight, version, targetGamut);
     applyClarityWithField(image, amount, field, {});
 }
 
 const DehazeAnalysis& resolveDehazeAnalysis(const RGB* pixels, int imgWidth, int imgHeight, DehazeAnalysis* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch, TargetGamut targetGamut) {
+    if (usesBasicV5Controls(version))
+        return resolveDehazeV5Analysis(pixels, imgWidth, imgHeight, cache, sourceWidth, sourceHeight, targetGamut, scratch);
     auto& state = cache ? *cache : scratch;
-    if (!pixels || imgWidth <= 0 || imgHeight <= 0) {
-        scratch = {};
-        return scratch;
-    }
+    if (!pixels || imgWidth <= 0 || imgHeight <= 0) { scratch = {}; return scratch; }
     if (sourceWidth <= 0 || sourceHeight <= 0) { sourceWidth = imgWidth; sourceHeight = imgHeight; }
     const auto analysis = analysisImage(pixels, imgWidth, imgHeight, sourceWidth, sourceHeight);
     const auto key = fingerprint(analysis);
-    if (state.slope.empty() || state.processingVersion != version || state.fingerprint != key ||
-        state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
+    if (state.slope.empty() || state.processingVersion != version || state.targetGamut != targetGamut ||
+        state.fingerprint != key || state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
         state.workingWidth != imgWidth || state.workingHeight != imgHeight) {
         analyzeDehaze(analysis, state, version);
-        state.fingerprint = key;
-        state.processingVersion = version;
-        state.sourceWidth = sourceWidth;
-        state.sourceHeight = sourceHeight;
-        state.workingWidth = imgWidth;
-        state.workingHeight = imgHeight;
+        state.fingerprint = key; state.processingVersion = version; state.targetGamut = targetGamut;
+        state.sourceWidth = sourceWidth; state.sourceHeight = sourceHeight;
+        state.workingWidth = imgWidth; state.workingHeight = imgHeight;
     }
     return state;
 }
 
 const DehazeAnalysis& resolveDehazeAnalysis(const ImageData& image, DehazeAnalysis* cache,
-    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch) {
+    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch, TargetGamut targetGamut) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
         scratch = {};
         return scratch;
     }
     return resolveDehazeAnalysis(image.pixels.data(), image.width, image.height, cache,
-        sourceWidth, sourceHeight, version, scratch);
+        sourceWidth, sourceHeight, version, scratch, targetGamut);
 }
 
-DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int sourceHeight,
+    ProcessingVersion version, TargetGamut targetGamut) {
     DehazeAnalysis state;
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) return state;
-    resolveDehazeAnalysis(image.pixels.data(), image.width, image.height, &state, sourceWidth, sourceHeight, version, state);
+    resolveDehazeAnalysis(image.pixels.data(), image.width, image.height, &state, sourceWidth, sourceHeight, version, state, targetGamut);
     return state;
 }
 
 void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imgWidth, int imgHeight,
     float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) noexcept {
+    if (usesBasicV5Controls(state.processingVersion)) {
+        applyDehazeV5RowWithAnalysis(row, count, xOffset, y, imgWidth, imgHeight, amount, state, roiMap);
+        return;
+    }
     if (amount == 0 || count <= 0 || imgWidth <= 0 || imgHeight <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
     const bool basicV3 = usesBasicV3Controls(state.processingVersion);
     const bool hasRoi = roiMap.active();
@@ -642,10 +649,11 @@ void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysi
     });
 }
 
-void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache, int sourceWidth, int sourceHeight,
+    ProcessingVersion version, TargetGamut targetGamut) {
     if (amount == 0 || image.width <= 0 || image.height <= 0) return;
     DehazeAnalysis local;
-    const auto& state = resolveDehazeAnalysis(image, cache, sourceWidth, sourceHeight, version, local);
+    const auto& state = resolveDehazeAnalysis(image, cache, sourceWidth, sourceHeight, version, local, targetGamut);
     applyDehazeWithAnalysis(image, amount, state, {});
 }
 

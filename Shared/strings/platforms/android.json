@@ -1665,7 +1665,7 @@
     "camera_input_profile_error_unsupported_processing_version": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "相机输入配置仅支持处理版本 v4。",
+      "source": "相机输入配置仅支持处理版本 v4 及以上。",
       "types": []
     },
     "camera_input_profile_error_unsupported_source": {
@@ -3274,6 +3274,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "细节优先",
+      "types": []
+    },
+    "denoise_light": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "轻微",
       "types": []
     },
     "denoise_luma": {
@@ -7552,6 +7558,12 @@
       "source": "处理 v4",
       "types": []
     },
+    "processing_version_v5": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理 v5",
+      "types": []
+    },
     "project_author": {
       "file": "strings.xml",
       "formats": [],
@@ -10316,6 +10328,18 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "放大 · 点按还原",
+      "types": []
+    },
+    "transfer_notice_ignored_relative_wb": {
+      "source": "已忽略非 RAW 相对白平衡",
+      "formats": [],
+      "file": "editor_strings.xml",
+      "types": []
+    },
+    "xmp_skipped_conflicting_relative_wb": {
+      "source": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
+      "formats": [],
+      "file": "editor_strings.xml",
       "types": []
     }
   },

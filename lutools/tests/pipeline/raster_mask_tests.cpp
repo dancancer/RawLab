@@ -356,8 +356,8 @@ void testRectMatchesTheWholeMask() {
                 }
                 // 蒙版画成纯色照片，走渲染用的那条路径。
                 ImageData imageA = grayImage(200, 130), imageB = imageA;
-                applyLocalMasks(imageA, stackA, {}, nullptr);
-                applyLocalMasks(imageB, stackB, {}, nullptr);
+                applyLocalMasks(imageA, stackA, SubRectMap{}, nullptr);
+                applyLocalMasks(imageB, stackB, SubRectMap{}, nullptr);
                 float drawn = 0.0f;
                 for (size_t i = 0; i < imageA.pixels.size(); ++i) drawn = std::max(drawn, std::abs(imageA.pixels[i].g - imageB.pixels[i].g));
                 CHECK(exact ? drawn == 0.0f : drawn < 1e-3f, label + " renders differently by " + std::to_string(drawn));

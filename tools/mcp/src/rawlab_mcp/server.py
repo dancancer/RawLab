@@ -9,9 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .adapter import AdapterError, CliAdapter, Envelope, failure, load_agent_spec_v25
 from .config import ServerConfig
+from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 
 
 _AGENT_SPEC_V25 = load_agent_spec_v25()
+MAX_PROCESSING_VERSION = 5
 _V25_CAPABILITIES = _AGENT_SPEC_V25["capabilities"]
 _V25_PARAMETERS = _AGENT_SPEC_V25["parameters"]
 _V25_TRANSFERABLE_FIELDS = tuple(
@@ -137,7 +139,7 @@ class SavePresetArguments(Arguments):
         },
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
-    processing_version: int = Field(default=3, ge=1, le=4, description="RawLab SDR processing version of the source (1..4)")
+    processing_version: int = Field(default=NEW_PHOTO_PROCESSING_VERSION, ge=1, le=MAX_PROCESSING_VERSION, description=f"RawLab SDR processing version of the source (1..{MAX_PROCESSING_VERSION})")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset with the same normalized name")
     recipe_context: dict[str, Any] | None = Field(default=None, description="Optional recipe context {id, strength, settings_version}")
     hdr_processing_version: int | None = Field(default=None, ge=1, le=10, description="Optional HDR processing version when saving an HDR preset (1..10)")
@@ -158,8 +160,9 @@ class SyncPhotoEditArguments(Arguments):
             "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
             "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
             "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] }). "
-            "processing_version is 1..4 (macOS and Windows desktop stores); raw_detail ('on'|'off', default 'on') "
-            "applies to RAW photos at processing_version 4 only and is reset to 'on' when the version moves away from 4."
+            "processing_version is 1..5 (macOS and Windows desktop stores); when omitted, an existing edit keeps its version and "
+            "a photo without one starts like a new photo in the editors (version 5, plus light color noise reduction on RAW except X3F); raw_detail ('on'|'off', default 'on') "
+            "applies to RAW photos at processing_version >= 4 only and is reset to 'on' when the version moves below 4."
         ),
         json_schema_extra={
             "x_v014_adjustment_keys": list(_V014_ADJUSTMENT_KEYS),
@@ -253,7 +256,7 @@ class ImportXmpPresetArguments(Arguments):
     xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe parametric .xmp preset within an allowed read root")
     name: str | None = Field(default=None, description="Optional preset name override (defaults to XMP name or filename stem)")
     is_raw: bool | None = Field(default=None, description="Optional RAW target override (defaults to inspected preset_payload.source.is_raw)")
-    processing_version: int | None = Field(default=None, ge=1, le=4, description="Optional desktop processing version (1..4; defaults to inspected preset_payload.source.processing_version = 3)")
+    processing_version: int | None = Field(default=None, ge=1, le=MAX_PROCESSING_VERSION, description=f"Optional desktop processing version (1..{MAX_PROCESSING_VERSION}; defaults to inspected preset_payload.source.processing_version = 5)")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset of the same name")
 
 

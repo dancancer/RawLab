@@ -2,9 +2,11 @@
 
 #include "backends/gpu/common/photo_color_grading_shader.h"
 #include "backends/gpu/common/photo_color_science_shader.h"
+#include "backends/gpu/common/local_masks/photo_display_v5_shader.h"
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
-#include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
+#include "backends/gpu/metal/metal_local_masks_shader.h"
+#include "backends/gpu/common/local_masks/photo_resize_v5_shader.h"
 #include "backends/gpu/common/photo_log_shader.h"
 #include "backends/gpu/common/photo_spatial_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
@@ -19,9 +21,9 @@ inline const std::string& photoCoreMetalShaderSource() {
     static const std::string source = std::string(R"metal(
 #include <metal_stdlib>
 using namespace metal;
-)metal") + toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") +
+)metal") + toneControlsShader("float3", ShaderDialect::Metal) + colorGradingShader("float3") + toneCurveShader("float3") +
         photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) +
-        photoGamutShader(ShaderDialect::Metal) + R"metal(
+        photoGamutShader(ShaderDialect::Metal) + displayV5ExposureShader(ShaderDialect::Metal) + R"metal(
 struct Params {
     uint srcWidth;
     uint srcHeight;
@@ -80,7 +82,9 @@ struct Params {
     float roiScaleY;
     uint sceneGamutCompress;
     uint targetGamut;
-    uint convertSrgbDisplayToTarget;
+    uint convertSrgbDisplayToTarget; uint basicV5; float contrastV5Exponent; float contrastV5PivotScale; float basicToneV5[7]; float vibranceV5A[4]; float vibranceV5B[4];
+    uint displayV5ExpActive;
+    float displayV5Mat[9];
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -318,25 +322,19 @@ inline float3 blur3x3(
     return sum / 9.0f;
 }
 
-kernel void resizeBilinear(
-    constant Params& params [[buffer(0)]],
-    device const packed_float3* source [[buffer(1)]],
-    device packed_float3* destination [[buffer(2)]],
-    uint gid [[thread_position_in_grid]]) {
-    uint count = params.dstWidth * params.dstRows;
-    if (gid >= count) {
-        return;
+)metal" + photoResizeV5ShaderBody("inline ", "float3", "device const packed_float3* source, uint srcRowOffset, uint srcRows, ", "", "float3(source[(uint(clamp(iy, int(srcRowOffset), int(srcRowOffset + srcRows) - 1)) - srcRowOffset) * srcW + uint(clamp(ix, 0, int(srcW) - 1))])") + R"metal(
+kernel void resizeBilinear(constant Params& params [[buffer(0)]], device const packed_float3* source [[buffer(1)]], device packed_float3* destination [[buffer(2)]], uint gid [[thread_position_in_grid]]) {
+    uint count = params.dstWidth * params.dstRows; if (gid >= count) return;
+    uint x = gid % params.dstWidth, y = gid / params.dstWidth + params.dstRowOffset;
+    float3 result;
+    if (params.basicV5 != 0u && (params.dstWidth < params.srcWidth || params.dstHeight < params.srcHeight)) {
+        result = resizeAreaV5(source, params.srcRowOffset, params.srcRows, x, y, params.srcWidth, params.srcHeight, params.dstWidth, params.dstHeight);
+    } else {
+        float sx = params.dstWidth == 1u ? 0.0f : float(params.srcWidth - 1u) / float(params.dstWidth - 1u);
+        float sy = params.dstHeight == 1u ? 0.0f : float(params.srcHeight - 1u) / float(params.dstHeight - 1u);
+        result = sampleBilinear(source, params.srcWidth, params.srcHeight, float(x) * sx, float(y) * sy, params.srcRowOffset);
     }
-    uint x = gid % params.dstWidth;
-    uint y = gid / params.dstWidth + params.dstRowOffset;
-    float scaleX = params.dstWidth == 1u ? 0.0f :
-        float(params.srcWidth - 1u) / float(params.dstWidth - 1u);
-    float scaleY = params.dstHeight == 1u ? 0.0f :
-        float(params.srcHeight - 1u) / float(params.dstHeight - 1u);
-    float3 result = sampleBilinear(source, params.srcWidth, params.srcHeight,
-        float(x) * scaleX, float(y) * scaleY, params.srcRowOffset);
-    destination[gid] = packed_float3(result);
-}
+    destination[gid] = packed_float3(result); }
 
 kernel void matrixExposure(
     constant Params& params [[buffer(0)]],
@@ -350,9 +348,14 @@ kernel void matrixExposure(
         return;
     }
     float3 result = matrixRGB(float3(source[gid]), params);
-    result.r *= params.exposureScale * params.wbR;
-    result.g *= params.exposureScale * params.wbG;
-    result.b *= params.exposureScale * params.wbB;
+    if (params.displayV5ExpActive != 0u) {
+        result = dv5ApplyDisplayV5ExpWb(result,
+            float3(params.displayV5Mat[0], params.displayV5Mat[1], params.displayV5Mat[2]),
+            float3(params.displayV5Mat[3], params.displayV5Mat[4], params.displayV5Mat[5]),
+            float3(params.displayV5Mat[6], params.displayV5Mat[7], params.displayV5Mat[8]));
+    } else {
+        result *= params.exposureScale * float3(params.wbR, params.wbG, params.wbB);
+    }
     result = csApplyCalibration(result, colorScience);
     if (params.basicToneActive != 0u) {
         uint px = gid % params.srcWidth;
@@ -377,8 +380,9 @@ kernel void matrixExposure(
                           mix(basicField[i01], basicField[i11], tx), ty);
         float intercept = mix(mix(basicField[i00 + 1u], basicField[i10 + 1u], tx),
                               mix(basicField[i01 + 1u], basicField[i11 + 1u], tx), ty);
-        float gain = tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows);
-        result *= gain;
+        result = params.basicV5 != 0u
+            ? tcApplyBasicToneV5(result, slope, intercept, params.basicToneV5[0], params.basicToneV5[1], params.basicToneV5[2], params.basicToneV5[3], params.basicToneV5[4], params.basicToneV5[5], params.basicToneV5[6], params.displayInput != 0u)
+            : (result * tcBasicToneV3Gain(tcLuminance(result), slope, intercept, params.basicHighlights, params.basicShadows));
     }
     destination[gid] = packed_float3(result);
 }
@@ -529,9 +533,9 @@ kernel void toneAdjustments(
         ? tcBasicBlackWhiteV3(raw, params.blackPoint, params.whitePoint)
         : tcBlackWhite(raw, params.blackPoint, params.whitePoint);
     if (params.toneEnabled == 0u) {
-        float3 vibranced = params.basicV3 != 0u
-            ? tcBasicVibranceV3(pixel, params.vibrance)
-            : tcVibrance(pixel, params.vibrance);
+        float4 vA(params.vibranceV5A[0], params.vibranceV5A[1], params.vibranceV5A[2], params.vibranceV5A[3]);
+        float4 vB(params.vibranceV5B[0], params.vibranceV5B[1], params.vibranceV5B[2], params.vibranceV5B[3]);
+        float3 vibranced = params.basicV5 != 0u ? tcBasicVibranceV5(pixel, params.vibrance, vA, vB, params.targetGamut) : (params.basicV3 != 0u ? tcBasicVibranceV3(pixel, params.vibrance) : tcVibrance(pixel, params.vibrance));
         float3 colored = csApplySelectiveColor(
             csApplyPointColor(applyHsl(vibranced, params), colorScience),
             colorScience
@@ -560,13 +564,11 @@ kernel void toneAdjustments(
     pixel.b = channelToneCurve(pixel.b, 2u, params);
     float contrast = clamp(params.contrast, 0.0f, 2.0f);
     float saturation = clamp(params.saturation, 0.0f, 2.0f);
-    if (params.basicV3 != 0u && contrast != 1.0f) {
+    if (params.basicV5 != 0u && contrast != 1.0f) {
+        pixel = tcBasicContrastV5Color(pixel, params.contrastV5Exponent, params.contrastV5PivotScale, params.targetGamut);
+    } else if (params.basicV3 != 0u && contrast != 1.0f) {
         float amount = contrast - 1.0f;
-        pixel = float3(
-            tcBasicContrastV3(pixel.r, amount),
-            tcBasicContrastV3(pixel.g, amount),
-            tcBasicContrastV3(pixel.b, amount)
-        );
+        pixel = float3(tcBasicContrastV3(pixel.r, amount), tcBasicContrastV3(pixel.g, amount), tcBasicContrastV3(pixel.b, amount));
     }
     if ((params.basicV3 == 0u && contrast != 1.0f) || saturation != 1.0f) {
         if (params.basicV3 == 0u) {
@@ -579,9 +581,9 @@ kernel void toneAdjustments(
             luminance + (pixel.b - luminance) * saturation
         );
     }
-    float3 vibranced = params.basicV3 != 0u
-        ? tcBasicVibranceV3(pixel, params.vibrance)
-        : tcVibrance(pixel, params.vibrance);
+    float4 vA(params.vibranceV5A[0], params.vibranceV5A[1], params.vibranceV5A[2], params.vibranceV5A[3]);
+    float4 vB(params.vibranceV5B[0], params.vibranceV5B[1], params.vibranceV5B[2], params.vibranceV5B[3]);
+    float3 vibranced = params.basicV5 != 0u ? tcBasicVibranceV5(pixel, params.vibrance, vA, vB, params.targetGamut) : (params.basicV3 != 0u ? tcBasicVibranceV3(pixel, params.vibrance) : tcVibrance(pixel, params.vibrance));
     float3 colored = csApplySelectiveColor(
         csApplyPointColor(applyHsl(vibranced, params), colorScience),
         colorScience
@@ -639,7 +641,7 @@ struct BasicFieldGenParams {
     float matrix[9];
     float wbR;
     float wbG;
-    float wbB;
+    float wbB; float varianceEps; uint unrollLuma;
 };
 
 kernel void basicFieldGuide(
@@ -673,9 +675,9 @@ kernel void basicFieldGuide(
             float g = (p.matrix[3] * raw.x + p.matrix[4] * raw.y + p.matrix[5] * raw.z) * p.wbG;
             float b = (p.matrix[6] * raw.x + p.matrix[7] * raw.y + p.matrix[8] * raw.z) * p.wbB;
             float lum = g + 0.2126f * (r - g) + 0.0722f * (b - g);
-            float safeL = (isfinite(lum) && lum > 0.0f) ? lum : 0.0f;
-            float logV = log2(max(safeL, 1e-7f) / 0.1845f);
-            sum += (wx * wy) * logV;
+            float safeL = (lum > 0.0f && lum <= 3.4e38f) ? lum : 0.0f;
+            float logLum = (p.unrollLuma != 0u) ? tcBasicToneV5LogLuma(lum, true) : log2(max(safeL, 1e-7f) / 0.1845f);
+            sum += (wx * wy) * logLum;
         }
     }
     float val = sum * invArea;
@@ -718,7 +720,7 @@ kernel void boxMean2VToSlopeIntercept(
     }
     float2 mean2 = sum / float(last - first + 1);
     float variance = max(0.0f, mean2.y - mean2.x * mean2.x);
-    float slope = variance / (variance + 0.25f);
+    float slope = variance / (variance + p.varianceEps);
     float intercept = mean2.x * (1.0f - slope);
     dst[gid] = float2(slope, intercept);
 }
@@ -1102,6 +1104,7 @@ DEFINE_SPATIAL_KERNEL(spatialDehaze, spDehazePixel)
 DEFINE_SPATIAL_KERNEL(spatialClarity, spClarityPixel)
 DEFINE_SPATIAL_KERNEL(spatialTextureBlurH, spTextureBlurHPixel)
 DEFINE_SPATIAL_KERNEL(spatialTextureApplyV, spTextureApplyVPixel)
+DEFINE_SPATIAL_KERNEL(spatialTextureV5Apply, spTextureV5ApplyPixel)
 DEFINE_SPATIAL_KERNEL(spatialSharpenPrepH, spSharpenPrepHPixel)
 DEFINE_SPATIAL_KERNEL(spatialSharpenPrepV, spSharpenPrepVPixel)
 DEFINE_SPATIAL_KERNEL(spatialSharpenMaskH, spSharpenMaskHPixel)
@@ -1144,35 +1147,39 @@ kernel void atmoAnalysisImage(
     uint gid [[thread_position_in_grid]]) {
     uint count = p.aw * p.ah;
     if (gid >= count) return;
-    uint x = gid % p.aw;
-    uint y = gid / p.aw;
-    float sx = float(p.srcWidth) / float(p.aw);
-    float sy = float(p.srcHeight) / float(p.ah);
-    float invArea = 1.0f / (sx * sy);
-    float left = float(x) * sx;
-    float right = float(x + 1u) * sx;
-    float top = float(y) * sy;
-    float bottom = float(y + 1u) * sy;
-    int iy0 = int(top);
-    int iy1 = min(int(p.srcHeight), int(ceil(bottom)));
-    int ix0 = int(left);
-    int ix1 = min(int(p.srcWidth), int(ceil(right)));
-    float3 acc = float3(0.0f);
+    uint x = gid % p.aw, y = gid / p.aw;
+    float sx = float(p.srcWidth) / float(p.aw), sy = float(p.srcHeight) / float(p.ah), invArea = 1.0f / (sx * sy);
+    float left = float(x) * sx, right = float(x + 1u) * sx, top = float(y) * sy, bottom = float(y + 1u) * sy;
+    int iy0 = int(top), iy1 = min(int(p.srcHeight), int(ceil(bottom))), ix0 = int(left), ix1 = min(int(p.srcWidth), int(ceil(right)));
+    bool isClV5 = (p.basicV3 & 4u) != 0u;
+    float3 acc = float3(0.0f); float accL = 0.0f, accE = 0.0f;
     for (int iy = iy0; iy < iy1; ++iy) {
-        float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
-        uint rowBase = uint(iy) * p.srcWidth;
+        float wy = min(bottom, float(iy + 1)) - max(top, float(iy)); uint rowBase = uint(iy) * p.srcWidth;
         for (int ix = ix0; ix < ix1; ++ix) {
-            float wx = min(right, float(ix + 1)) - max(left, float(ix));
+            float w = (min(right, float(ix + 1)) - max(left, float(ix))) * wy;
             float3 px = float3(src[rowBase + uint(ix)]);
-            float3 lin = float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
-            acc += (wx * wy) * lin;
+            if (isClV5) {
+                float yv = (isfinite(px.x) && isfinite(px.y) && isfinite(px.z)) ? dot(max(spDehazeV5ToPP(spDehazeV5Decode3(px), p.pad0), float3(0.0f)).xy, float2(0.288f, 0.712f)) : 0.0f;
+                float yc = clamp(yv, 0.0f, 1.0f);
+                accL += w * log2((spClarityV5Unroll1(yv) + 0.001953125f) * 5.4200542005f);
+                accE += w * ((yc <= 0.0031308f) ? (12.92f * yc) : (1.055f * pow(max(yc, 0.0031308f), 0.416666657f) - 0.055f));
+            } else acc += w * float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
         }
     }
+    if (isClV5) { darkOut[gid] = accL * invArea; lumaOut[gid] = accE * invArea; return; }
     float3 rgb = acc * invArea;
+    if ((p.basicV3 & 2u) != 0u) {
+        float3 ppLin = max(spDehazeV5ToPP(rgb, p.pad0), float3(0.0f));
+        rgb = spDehazeV5Encode3(ppLin);
+        analysisOut[gid] = packed_float3(rgb);
+        darkOut[gid] = min(rgb.x, min(rgb.y, rgb.z));
+        lumaOut[gid] = 0.288f * rgb.x + 0.712f * rgb.y;
+        return;
+    }
     analysisOut[gid] = packed_float3(rgb);
     darkOut[gid] = min(rgb.x, min(rgb.y, rgb.z));
     float lum = atmoLuma(rgb);
-    lumaOut[gid] = p.basicV3 != 0u ? sqrt(max(lum, 0.0f)) : lum;
+    lumaOut[gid] = (p.basicV3 & 1u) != 0u ? sqrt(max(lum, 0.0f)) : lum;
 }
 
 kernel void atmoMinH(
@@ -1187,9 +1194,8 @@ kernel void atmoMinH(
     int last = min(int(p.aw) - 1, x + int(p.radius));
     uint base = uint(y) * p.aw;
     float m = src[base + uint(first)];
-    for (int kx = first + 1; kx <= last; ++kx) {
-        m = min(m, src[base + uint(kx)]);
-    }
+    bool isMax = (p.basicV3 & 4u) != 0u;
+    for (int kx = first + 1; kx <= last; ++kx) m = isMax ? max(m, src[base + uint(kx)]) : min(m, src[base + uint(kx)]);
     dst[gid] = m;
 }
 
@@ -1204,9 +1210,8 @@ kernel void atmoMinV(
     int first = max(0, y - int(p.radius));
     int last = min(int(p.ah) - 1, y + int(p.radius));
     float m = src[uint(first) * p.aw + uint(x)];
-    for (int ky = first + 1; ky <= last; ++ky) {
-        m = min(m, src[uint(ky) * p.aw + uint(x)]);
-    }
+    bool isMax = (p.basicV3 & 4u) != 0u;
+    for (int ky = first + 1; ky <= last; ++ky) m = isMax ? max(m, src[uint(ky) * p.aw + uint(x)]) : min(m, src[uint(ky) * p.aw + uint(x)]);
     dst[gid] = m;
 }
 
@@ -1237,67 +1242,73 @@ kernel void atmoDarkHistogram(
 }
 
 kernel void atmoFindAirlightThreshold(
-    constant AtmoFieldParams& p [[buffer(0)]],
-    device const uint* hist [[buffer(1)]],
-    device uint* outState [[buffer(2)]],
-    uint tid [[thread_position_in_threadgroup]]) {
-    if (tid != 0u) return;
-    uint cum = 0u;
+    constant AtmoFieldParams& p [[buffer(0)]], device const uint* hist [[buffer(1)]],
+    device uint* outState [[buffer(2)]], device const float* darkMin [[buffer(3)]],
+    uint tid [[thread_position_in_threadgroup]], uint threads [[threads_per_threadgroup]]) {
+    threadgroup uint sG[128], sE[128], sBin;
     uint target = max(1u, p.topCount);
-    uint threshBin = 0u;
-    uint remaining = target;
-    for (int b = 4095; b >= 0; --b) {
-        uint c = hist[uint(b)];
-        if (cum + c >= target) {
-            threshBin = uint(b);
-            remaining = target - cum;
-            break;
+    if (tid == 0u) {
+        uint cum = 0u, threshBin = 0u, remaining = target;
+        for (int b = 4095; b >= 0; --b) {
+            uint c = hist[uint(b)];
+            if (cum + c >= target) { threshBin = uint(b); remaining = target - cum; break; }
+            cum += c;
         }
-        cum += c;
+        sBin = threshBin; outState[0] = threshBin; outState[1] = remaining;
     }
-    outState[0] = threshBin;
-    outState[1] = remaining;
+    if ((p.basicV3 & 2u) == 0u) return;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // Start one bin lower: compilers turn /4095 into a reciprocal multiply, and an edge rounded above
+    // the values in its bin would leave a flat bright picture with no pixel to take the airlight from.
+    float lo = float(max(sBin, 1u) - 1u) / 4095.0f, hi = min(1.0f, float(sBin + 1u) / 4095.0f), tv = lo;
+    uint needEq = target;
+    for (int it = 0; it < 20; ++it) {
+        float mid = (it == 19) ? lo : 0.5f * (lo + hi); uint cg = 0u, ce = 0u;
+        for (uint i = tid; i < p.totalPixels; i += threads) {
+            float v = clamp(darkMin[i], 0.0f, 1.0f);
+            if (v > mid) ++cg; else if (v == mid) ++ce;
+        }
+        sG[tid] = cg; sE[tid] = ce; threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint st = threads >> 1u; st > 0u; st >>= 1u) {
+            if (tid < st) { sG[tid] += sG[tid + st]; sE[tid] += sE[tid + st]; }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        uint totG = sG[0], totE = sE[0]; threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (totG >= target) { lo = mid; tv = mid; needEq = 0u; }
+        else if (totG + totE >= target) { tv = mid; needEq = target - totG; break; }
+        else { hi = mid; tv = mid; needEq = target - totG; }
+    }
+    if (tid == 0u) { outState[1] = needEq; outState[2] = as_type<uint>(tv); }
 }
 
 kernel void atmoSumAirlightPartials(
-    constant AtmoFieldParams& p [[buffer(0)]],
-    device const packed_float3* analysis [[buffer(1)]],
-    device const float* darkMin [[buffer(2)]],
-    device const uint* threshState [[buffer(3)]],
-    device float4* partials [[buffer(4)]],
-    uint gid [[thread_position_in_grid]],
-    uint tid [[thread_position_in_threadgroup]],
-    uint groupId [[threadgroup_position_in_grid]],
-    uint threads [[threads_per_threadgroup]],
-    uint gridThreads [[threads_per_grid]]) {
-    threadgroup float4 sStrict[256];
-    threadgroup float4 sBound[256];
-    uint threshBin = threshState[0];
-    float4 strictAcc = float4(0.0f);
-    float4 boundAcc = float4(0.0f);
+    constant AtmoFieldParams& p [[buffer(0)]], device const packed_float3* analysis [[buffer(1)]],
+    device const float* darkMin [[buffer(2)]], device const uint* threshState [[buffer(3)]],
+    device float4* partials [[buffer(4)]], uint gid [[thread_position_in_grid]],
+    uint tid [[thread_position_in_threadgroup]], uint groupId [[threadgroup_position_in_grid]],
+    uint threads [[threads_per_threadgroup]], uint gridThreads [[threads_per_grid]]) {
+    threadgroup float4 sStrict[256], sBound[256];
+    uint threshBin = threshState[0]; float threshVal = as_type<float>(threshState[2]);
+    bool isV5 = (p.basicV3 & 2u) != 0u;
+    float4 strictAcc = float4(0.0f), boundAcc = float4(0.0f);
     for (uint i = gid; i < p.totalPixels; i += gridThreads) {
         float v = clamp(darkMin[i], 0.0f, 1.0f);
-        uint bin = min(4095u, uint(v * 4095.0f));
-        if (bin > threshBin) {
-            strictAcc += float4(float3(analysis[i]), 1.0f);
-        } else if (bin == threshBin) {
-            boundAcc += float4(float3(analysis[i]), 1.0f);
+        if (isV5) {
+            if (v > threshVal) strictAcc += float4(float3(analysis[i]), 1.0f);
+            else if (v == threshVal) boundAcc += float4(float3(analysis[i]), 1.0f);
+        } else {
+            uint bin = min(4095u, uint(v * 4095.0f));
+            if (bin > threshBin) strictAcc += float4(float3(analysis[i]), 1.0f);
+            else if (bin == threshBin) boundAcc += float4(float3(analysis[i]), 1.0f);
         }
     }
-    sStrict[tid] = strictAcc;
-    sBound[tid] = boundAcc;
+    sStrict[tid] = strictAcc; sBound[tid] = boundAcc;
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint stride = threads >> 1u; stride > 0u; stride >>= 1u) {
-        if (tid < stride) {
-            sStrict[tid] += sStrict[tid + stride];
-            sBound[tid] += sBound[tid + stride];
-        }
+        if (tid < stride) { sStrict[tid] += sStrict[tid + stride]; sBound[tid] += sBound[tid + stride]; }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    if (tid == 0u) {
-        partials[groupId * 2u] = sStrict[0];
-        partials[groupId * 2u + 1u] = sBound[0];
-    }
+    if (tid == 0u) { partials[groupId * 2u] = sStrict[0]; partials[groupId * 2u + 1u] = sBound[0]; }
 }
 
 kernel void atmoFinalizeAirlight(
@@ -1307,23 +1318,15 @@ kernel void atmoFinalizeAirlight(
     device float* dehazeField [[buffer(3)]],
     uint tid [[thread_position_in_threadgroup]]) {
     if (tid != 0u) return;
-    float4 strictSum = float4(0.0f);
-    float4 boundSum = float4(0.0f);
-    for (uint g = 0u; g < p.numGroups; ++g) {
-        strictSum += partials[g * 2u];
-        boundSum += partials[g * 2u + 1u];
-    }
+    float4 strictSum = float4(0.0f), boundSum = float4(0.0f);
+    for (uint g = 0u; g < p.numGroups; ++g) { strictSum += partials[g * 2u]; boundSum += partials[g * 2u + 1u]; }
     float remaining = float(threshState[1]);
     float takeRatio = boundSum.w > 0.0f ? min(1.0f, remaining / boundSum.w) : 0.0f;
-    float3 totalRgb = strictSum.xyz + boundSum.xyz * takeRatio;
-    float totalCount = max(1.0f, strictSum.w + boundSum.w * takeRatio);
-    float3 air = totalRgb / totalCount;
+    float3 air = (strictSum.xyz + boundSum.xyz * takeRatio) / max(1.0f, strictSum.w + boundSum.w * takeRatio);
     float gray = atmoLuma(air);
-    float3 finalAir = clamp(float3(0.85f * gray) + 0.15f * air, 0.1f, 0.95f);
+    float3 finalAir = ((p.basicV3 & 2u) != 0u) ? max(air, float3(0.05f)) : clamp(float3(0.85f * gray) + 0.15f * air, 0.1f, 0.95f);
     uint airOffset = p.totalPixels * 3u;
-    dehazeField[airOffset] = finalAir.x;
-    dehazeField[airOffset + 1u] = finalAir.y;
-    dehazeField[airOffset + 2u] = finalAir.z;
+    dehazeField[airOffset] = finalAir.x; dehazeField[airOffset + 1u] = finalAir.y; dehazeField[airOffset + 2u] = finalAir.z;
 }
 
 kernel void atmoDehazeNormDark(
@@ -1539,7 +1542,7 @@ kernel void atmoPackClarityField(
     clarityField[gid] = med;
     clarityField[p.totalPixels + gid] = res;
 }
-
+)metal" + photoTextureV5MetalAtmoKernels() + R"metal(
 // =========================================================================
 // Wave 3A: Fused Metal Chroma Denoise (mode 1 & mode 2)
 // =========================================================================
@@ -2641,12 +2644,16 @@ inline float3 lmLoadPixel(device const packed_float3* buf, int x, int y, uint w,
 #define LM_LERP(a, b, t) mix((a), (b), (t))
 #define LM_DESC_U(idx) lmDesc[(idx)]
 #define LM_DESC_F(idx) as_type<float>(lmDesc[(idx)])
-#define LM_CTX_DECL , device const uint* lmDesc, device const packed_float3* lmSrc, device const packed_float3* lmAux, device const float* lmPrefix, constant LocalMaskDispatchParams& lmP
-#define LM_CTX_ARG , lmDesc, lmSrc, lmAux, lmPrefix, lmP
+#define LM_CTX_DECL , device const uint* lmDesc, device const packed_float3* lmSrc, device const packed_float3* lmAux, device const float* lmPrefix, device const float* lmBasicField, device float* lmWeights, constant LocalMaskDispatchParams& lmP
+#define LM_CTX_ARG , lmDesc, lmSrc, lmAux, lmPrefix, lmBasicField, lmWeights, lmP
 #define LM_SRC_LOAD(ix, iy) lmLoadPixel(lmSrc, (ix), (iy), lmP.width, lmP.height)
 #define LM_AUX_LOAD(ix, iy) lmLoadPixel(lmAux, (ix), (iy), lmP.width, lmP.height)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
-)metal" + photoLocalMasksShaderBody() + R"metal(
+#define LM_BASIC_FIELD_SI(idx) float2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
+#define LM_SAVED_WEIGHT_LOAD(idx) lmWeights[(idx)]
+)metal" + photoLocalMasksShaderBody(ShaderDialect::Metal) + R"metal(
+#undef LM_SAVED_WEIGHT_LOAD
+#undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2662,40 +2669,7 @@ inline float3 lmLoadPixel(device const packed_float3* buf, int x, int y, uint w,
 #undef LM_SRC_LOAD
 #undef LM_AUX_LOAD
 #undef LM_PREFIX_LOAD
-kernel void localMasksExecute(
-    constant LocalMaskDispatchParams& lmP [[buffer(0)]],
-    device const packed_float3* lmSrc [[buffer(1)]],
-    device packed_float3* lmDst [[buffer(2)]],
-    device const packed_float3* lmAux [[buffer(3)]],
-    device const uint* lmDesc [[buffer(4)]],
-    device const float* lmPrefix [[buffer(5)]],
-    uint tid [[thread_position_in_grid]]) {
-    uint count = lmP.width * lmP.height;
-    uint gid = lmP.rowOffset + tid;
-    if (gid >= count || (lmP.srcRows > 0u && gid >= lmP.srcRows)) return;
-    int x = int(gid % lmP.width), y = int(gid / lmP.width);
-    float3 out = float3(0.0f);
-    if (lmP.passMode == 0u) out = lmNonSpatialLayerPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 1u) out = lmPrepSrgbPixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 2u) out = lmBlurHPixel(x, y, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 3u) out = lmBlurVApplyPixel(x, y, lmP.layerIndex, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else if (lmP.passMode == 4u) out = lmDenoise5x5Pixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    else out = lmSpatialBlendPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmPrefix, lmP);
-    lmDst[gid] = packed_float3(out);
-}
-kernel void localMasksSampleAnchors(
-    constant LocalMaskDispatchParams& lmP [[buffer(0)]],
-    device const packed_float3* lmSrc [[buffer(1)]],
-    device uint* lmDescRW [[buffer(2)]],
-    uint gid [[thread_position_in_grid]]) {
-    if (gid >= lmP.totalPoints) return;
-    uint pBase = lmDescRW[12u] + gid * 8u;
-    device const float* noPrefix = nullptr;
-    float4 anc = lmSampleAnchorColor(as_type<float>(lmDescRW[pBase + 0u]), as_type<float>(lmDescRW[pBase + 1u]), lmP.width, lmP.height, lmDescRW, lmSrc, lmSrc, noPrefix, lmP);
-    lmDescRW[pBase + 2u] = as_type<uint>(anc.x); lmDescRW[pBase + 3u] = as_type<uint>(anc.y);
-    lmDescRW[pBase + 4u] = as_type<uint>(anc.z); lmDescRW[pBase + 5u] = as_type<uint>(anc.w);
-}
-)metal" + metalBrushPrefixKernelSource();
+)metal" + metalLocalMasksKernelsSource();
     return source;
 }
 

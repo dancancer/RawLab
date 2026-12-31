@@ -354,9 +354,25 @@ void applySdrWhiteBalance(SdrPrepareState& ctx, const TransferPayload& parsed) {
     for (const char* k : {"color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint"}) {
         if (parsed.values.contains(k)) wbSelected.insert(k);
     }
-    if (!parsed.source.isRaw && ctx.targetIsRaw &&
-        (!parsed.source.recipe.has_value() || wbSelected.count("color.white_balance.tint") == 0)) {
-        wbSelected.clear();
+    if (!parsed.source.isRaw && ctx.targetIsRaw) {
+        const std::string wbMode = parsed.values.contains("color.white_balance.mode") &&
+                                   parsed.values.at("color.white_balance.mode").is_string()
+            ? parsed.values.at("color.white_balance.mode").get<std::string>()
+            : std::string();
+        const bool hasNumTemp = parsed.values.contains("color.white_balance.temperature_kelvin") &&
+                                parsed.values.at("color.white_balance.temperature_kelvin").is_number();
+        const bool hasNumTint = parsed.values.contains("color.white_balance.tint") &&
+                                parsed.values.at("color.white_balance.tint").is_number();
+        if (wbMode == "relative" || hasNumTemp) {
+            const double relTemp = hasNumTemp ? parsed.values.at("color.white_balance.temperature_kelvin").get<double>() : 6500.0;
+            const double relTint = hasNumTint ? parsed.values.at("color.white_balance.tint").get<double>() : 0.0;
+            if (std::abs(relTemp - 6500.0) > 1e-6 || std::abs(relTint) > 1e-6) {
+                addUniqueNotice(ctx.notices, TransferNotice::IgnoredRelativeWhiteBalance);
+            }
+            wbSelected.clear();
+        } else if (!parsed.source.recipe.has_value() || wbSelected.count("color.white_balance.tint") == 0) {
+            wbSelected.clear();
+        }
     }
     if (!wbSelected.empty()) {
         if (!ctx.targetIsRaw && parsed.source.isRaw) {

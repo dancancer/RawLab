@@ -18,8 +18,7 @@ namespace sony2fuji {
 RenderStatus Pipeline::setProcessingVersion(ProcessingVersion version) {
     if (!validProcessingVersion(version)) return RenderStatus::InvalidArgument;
     if (state_->processingVersion != version) {
-        fieldCaches_->dehazeAnalysis = {};
-        fieldCaches_->clarityField = {};
+        fieldCaches_->dehazeAnalysis = {}; fieldCaches_->clarityField = {}; fieldCaches_->maskClarityField = {}; fieldCaches_->textureV5Field = {}; fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
     }
     state_->processingVersion = version;
     state_->waveletDenoise.processingVersion = version;
@@ -465,8 +464,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
 
         std::lock_guard<std::mutex> lock(stateMutex_);
         if (state_->processingVersion != state.processingVersion) {
-            fieldCaches_->dehazeAnalysis = {};
-            fieldCaches_->clarityField = {};
+            fieldCaches_->dehazeAnalysis = {}; fieldCaches_->clarityField = {}; fieldCaches_->maskClarityField = {}; fieldCaches_->textureV5Field = {}; fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         }
         const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(state.rawDetail, state.captureSharpening);
         state_->processingVersion = state.processingVersion;
@@ -688,8 +686,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
             }
         }
         if (state_->processingVersion != candidate.processingVersion) {
-            fieldCaches_->dehazeAnalysis = {};
-            fieldCaches_->clarityField = {};
+            fieldCaches_->dehazeAnalysis = {}; fieldCaches_->clarityField = {}; fieldCaches_->maskClarityField = {}; fieldCaches_->textureV5Field = {}; fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         }
         const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(candidate.rawDetail, candidate.captureSharpening);
         state_->processingVersion = candidate.processingVersion;

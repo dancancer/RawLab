@@ -4,6 +4,7 @@
 #include "base/processing_cancellation.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/tone/photo_auto_adjust.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
@@ -105,6 +106,7 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
         input.displayReferred = !raw || rawCache_->rawDisplayReferred;
         input.cameraReferenced = input.displayReferred || state_->rawExposureMode == RawExposureMode::PreviewDisplay;
         input.sceneGamutCompression = !input.displayReferred && usesSceneGamutCompression(state_->processingVersion);
+        input.processingVersion = state_->processingVersion;
         input.pixels = raw ? rawCache_->rawCache.data() : image.pixels.data();
         input.width = raw ? rawCache_->rawCache.width : image.width;
         input.height = raw ? rawCache_->rawCache.height : image.height;
@@ -123,7 +125,15 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
         double temperature = 6500.0, tint = 0.0;
         if (!raw) {
             outReport.whiteBalance = AutoAdjustWhiteBalance::Relative;
-            if (estimate.whiteBalanceChanged) relativeTemperatureTint(estimate.neutral, temperature, tint);
+            if (estimate.whiteBalanceChanged) {
+                if (usesBasicV5Controls(state_->processingVersion)) {
+                    const float nScale = 0.25f / std::max({estimate.neutral.r, estimate.neutral.g, estimate.neutral.b, 1e-6f});
+                    const RGB midNeutral(estimate.neutral.r * nScale, estimate.neutral.g * nScale, estimate.neutral.b * nScale);
+                    solveDisplayV5RelativeWb(midNeutral, temperature, tint);
+                } else {
+                    relativeTemperatureTint(estimate.neutral, temperature, tint);
+                }
+            }
         } else {
             outReport.whiteBalance = AutoAdjustWhiteBalance::AsShot;
             temperature = rawCache_->asShotTemperature;

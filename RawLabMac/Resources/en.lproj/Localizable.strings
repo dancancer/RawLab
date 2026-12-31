@@ -435,6 +435,7 @@
 "史诗自然 · 雾气冷青" = "Epic nature · misty cool cyan";
 "同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
 "同名预设已存在，请使用其他名称。" = "A preset with this name already exists. Use another name.";
+"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。" = "Skipped relative white balance offsets because RAW Temperature white balance is also present.";
 "同步历史…" = "Sync history…";
 "同步所选照片" = "Sync selected photos";
 "同步调整范围" = "Adjustments to sync";
@@ -481,6 +482,7 @@
 "处理 v2" = "Processing v2";
 "处理 v3" = "Processing v3";
 "处理 v4" = "Processing v4";
+"处理 v5" = "Processing v5";
 "处理失败：%@" = "Processing failed: %@";
 "处理版本" = "Processing version";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Processing version differs from the source; the current photo's processing version is kept";
@@ -639,6 +641,7 @@
 "已忽略旧版 RAW 降噪（FBDD）" = "Legacy RAW denoise (FBDD) ignored";
 "已忽略渲染后 RGB 降噪" = "Post-render RGB denoise ignored";
 "已忽略目标不支持的普通降噪设置" = "Standard denoise settings unsupported by the target were ignored";
+"已忽略非 RAW 相对白平衡" = "Non-RAW relative white balance ignored";
 "已恢复上次调整" = "Previous Adjustments Restored";
 "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。" = "Replaces legacy Look color rendering while active; disabling restores your previous Look.";
 "已撤销" = "Undone";
@@ -1280,7 +1283,7 @@
 "相机校准" = "Camera Calibration";
 "相机白平衡（按目标照片）" = "Camera white balance (per target photo)";
 "相机输入配置" = "Camera Input Profile";
-"相机输入配置仅支持处理版本 v4。" = "Camera input profiles require Processing v4.";
+"相机输入配置仅支持处理版本 v4 及以上。" = "Camera input profiles require Processing v4 or later.";
 "相机输入配置文件内容已变更或校验失败，请重新导入。" = "The camera input profile file was modified or failed checksum verification. Please re-import it.";
 "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Camera input profile is missing. Rendering with the embedded matrix; your saved edit record is preserved.";
 "相机配置文件包含不支持的标准光源。" = "The camera profile uses an unsupported calibration illuminant.";
@@ -1542,6 +1545,7 @@
 "软件更新" = "Software Update";
 "软件更新…" = "Software Update…";
 "轻度" = "Mild";
+"轻微" = "Light";
 "轻微提亮暗部，温和低饱和清透色调" = "Gently lift shadows with clean, softly desaturated airy tones";
 "载入照片后可用" = "Available after loading photos";
 "输入 API Key（不会写入明文配置或日志）" = "Enter API Key (never written to plaintext config or logs)";

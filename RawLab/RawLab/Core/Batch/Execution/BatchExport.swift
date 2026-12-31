@@ -344,7 +344,7 @@ final class BatchExportModel {
         }
         if snapshot.settingsMode != .perTargetFrozen,
            !snapshot.source.settings.isHDREditing,
-           snapshot.source.settings.processing.version == 4,
+           snapshot.source.settings.processing.supportsRawFrontEndV4,
            let inputProfile = snapshot.source.settings.inputProfile,
            inputProfile.source == .dcpFile {
             do {

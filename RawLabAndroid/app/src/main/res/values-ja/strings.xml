@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"粗い斑点の抑制"</string>
     <string name="denoise_custom">"カスタム"</string>
     <string name="denoise_detail">"ディテール優先"</string>
+    <string name="denoise_light">"軽め"</string>
     <string name="denoise_luma">"輝度ノイズ低減"</string>
     <string name="diagnostics_clear">"ログを消去"</string>
     <string name="diagnostics_cleared">"ローカルの診断ログを消去しました。"</string>

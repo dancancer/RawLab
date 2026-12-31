@@ -126,9 +126,9 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
     D3D11_SHADER_BUFFER_DESC description{};
     auto* buffer = reflectCbuffer(code, "RawLab photo shader:main", "Params", reflection, description);
     if (!buffer) return false;
-    if (description.Size != 4624) {
+    if (description.Size != 4752) {
         std::cerr << "FAIL: RawLab photo shader:main cbuffer Params is " << description.Size
-                  << " B, host struct is 4624 B\n";
+                  << " B, host struct is 4752 B\n";
         return false;
     }
     const char* hsl[] = {"hslHue", "hslSaturation", "hslLightness"};
@@ -141,7 +141,10 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
         variableAt(buffer, "parametricAmps", 4512, 16) && variableAt(buffer, "parametricSplits", 4528, 16) &&
         variableAt(buffer, "colorGradingGlobal", 4544, 16) && variableAt(buffer, "colorGradingMix", 4560, 16) &&
         variableAt(buffer, "band", 4576, 16) && variableAt(buffer, "basicV3", 4592, 16) &&
-        variableAt(buffer, "basicTone", 4608, 16);
+        variableAt(buffer, "basicTone", 4608, 16) && variableAt(buffer, "contrastV5", 4624, 16) &&
+        variableAt(buffer, "basicToneV5A", 4640, 16) && variableAt(buffer, "basicToneV5B", 4656, 16) &&
+        variableAt(buffer, "vibranceV5A", 4672, 16) && variableAt(buffer, "vibranceV5B", 4688, 16) &&
+        variableAt(buffer, "displayV5Mat", 4704, 48);
 }
 }
 
@@ -190,6 +193,11 @@ int main() {
         {"RawLab atmo shader", &kD3DAtmoShader, "atmoSelfGuidedCoeff", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
         {"RawLab atmo shader", &kD3DAtmoShader, "atmoSelfGuidedVCoeff", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
         {"RawLab atmo shader", &kD3DAtmoShader, "atmoPackClarityField", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoTexV5Downsample", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoTexV5BoxH", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoTexV5VarPrepV", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoTexV5FinalH", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoTexV5FinalV", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
         {"RawLab chroma shader", &kD3DChromaShader, "chromaRgbToLab", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
         {"RawLab chroma shader", &kD3DChromaShader, "chromaLabToRgb", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
         {"RawLab chroma shader", &kD3DChromaShader, "chromaEstimatePatch", "cs_5_0", nullptr, 60 * KiB, 15000},
@@ -317,7 +325,7 @@ int main() {
     }
 
     std::cout << "PASS: " << shaders.size() << " D3D11 entry points compile cold within their DXBC size and "
-              << "compile-time ceilings; reflected constants match host layouts (4624B, "
+              << "compile-time ceilings; reflected constants match host layouts (4752B, "
               << sizeof(SpatialGpuParams) << "B, " << sizeof(FilterParams) << "B)\n";
     std::cout << "Shader compilation/reflection does not establish hardware GPU execution\n";
     return 0;

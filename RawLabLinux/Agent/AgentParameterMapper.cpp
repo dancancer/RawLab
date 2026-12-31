@@ -550,7 +550,7 @@ AgentApplyResult AgentParameterMapper::applyChanges(
 
     DarkroomState candidate = inOutState;
     if (isReplace) {
-        // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、AI 降噪与处理身份。
+        // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、降噪与处理身份。
         DarkroomState neutral;
         neutral.params.processingVersion = inOutState.params.processingVersion;
         neutral.params.exposureMode = inOutState.params.exposureMode;
@@ -563,6 +563,7 @@ AgentApplyResult AgentParameterMapper::applyChanges(
         neutral.params.tiffCompression = inOutState.params.tiffCompression;
         neutral.params.outputSharpening = inOutState.params.outputSharpening;
         neutral.params.outputLongEdge = inOutState.params.outputLongEdge;
+        neutral.params.waveletDenoise = inOutState.params.waveletDenoise;
         neutral.params.aiDenoiseEnabled = inOutState.params.aiDenoiseEnabled;
         neutral.params.aiDenoiseStrength = inOutState.params.aiDenoiseStrength;
         neutral.params.aiDenoiseQuality = inOutState.params.aiDenoiseQuality;

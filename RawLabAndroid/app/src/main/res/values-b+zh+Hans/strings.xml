@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"粗色斑抑制"</string>
     <string name="denoise_custom">"自定义"</string>
     <string name="denoise_detail">"细节优先"</string>
+    <string name="denoise_light">"轻微"</string>
     <string name="denoise_luma">"亮度降噪"</string>
     <string name="diagnostics_clear">"清除日志"</string>
     <string name="diagnostics_cleared">"已清除本地诊断日志。"</string>

@@ -18,67 +18,45 @@
 #include <cstring>
 
 namespace sony2fuji {
+namespace {
 
-bool PipelineViewportCache::acquireViewportRawResize(
-    const PageAlignedRgbBuffer& rawCache,
-    int targetWidth,
-    int targetHeight,
-    PipelineRuntimeState* runtime
+LocalMaskPreparedCacheKey makeRoiLocalMaskCacheKey(
+    uint64_t sourceIdentityKey,
+    uint64_t guideAppearanceKey,
+    const RenderParams& local,
+    const BasicToneV3& basicTone,
+    int gW,
+    int gH
 ) {
-    const uint64_t curRawRev = runtime ? runtime->rawRevision : 0;
-    if (curRawRev == 0 || viewportRawSourceRev != curRawRev ||
-        viewportRawCache.width != targetWidth || viewportRawCache.height != targetHeight ||
-        viewportRawCache.empty()) {
-        const ImageData resized = resizeBilinear(
-            rawCache.data(),
-            rawCache.width,
-            rawCache.height,
-            static_cast<uint32_t>(targetWidth),
-            static_cast<uint32_t>(targetHeight));
-        if (!viewportRawCache.assignCopy(resized)) {
-            return false;
+    auto hashPod = [](uint64_t& h, const void* ptr, size_t bytes) {
+        const auto* p = static_cast<const uint8_t*>(ptr);
+        for (size_t i = 0; i < bytes; ++i) {
+            h ^= p[i];
+            h *= 1099511628211ULL;
         }
-        ++viewportResizeBuilds;
-        viewportRawSourceRev = curRawRev;
-        viewportRawRevision = runtime ? ++runtime->gpuRevision : 0;
-    }
-    return true;
+    };
+    LocalMaskPreparedCacheKey k{};
+    k.sourceIdentityKey = sourceIdentityKey;
+    k.targetKind = LocalMaskCacheTargetKind::RoiGuide;
+    k.workingWidth = gW;
+    k.workingHeight = gH;
+    k.appearanceKey = guideAppearanceKey;
+    k.spotHealHash = fnvHashSpotHeal(local.spotHeal);
+    k.localMasksHash = hashLocalMaskStack(local.localMasks);
+    uint64_t ch = 14695981039346656037ULL;
+    hashPod(ch, &local.calibration, sizeof(local.calibration));
+    k.calibHash = ch;
+    uint64_t bh = 14695981039346656037ULL;
+    hashPod(bh, &basicTone, sizeof(basicTone));
+    hashPod(bh, &local.processingVersion, sizeof(local.processingVersion));
+    k.basicToneHash = bh;
+    uint64_t dh = 14695981039346656037ULL;
+    hashPod(dh, &local.defringe, sizeof(local.defringe));
+    k.defringeHash = dh;
+    k.analogDiffusionHash = computeAnalogDiffusionCacheKey(local.analog, local.exifFocal35mm);
+    return k;
 }
 
-void Pipeline::clearViewportRawCache() noexcept {
-    viewportCache_->clearViewportRawCache();
-}
-
-void Pipeline::setInteractivePreview(bool enabled) noexcept {
-    viewportCache_->interactivePreview = enabled;
-}
-
-void Pipeline::setViewportPreview(bool enabled) noexcept {
-    viewportCache_->viewportPreview = enabled;
-}
-
-RenderStatus Pipeline::setViewportRoi(const ViewportRoiConfig& roi) noexcept {
-    if (!roi.enabled) {
-        viewportCache_->viewportRoi = {};
-        return RenderStatus::Ok;
-    }
-    if (!std::isfinite(roi.normX0) || !std::isfinite(roi.normY0) ||
-        !std::isfinite(roi.normX1) || !std::isfinite(roi.normY1) ||
-        roi.normX0 < 0.0 || roi.normY0 < 0.0 ||
-        roi.normX1 > 1.0 || roi.normY1 > 1.0 ||
-        roi.normX0 >= roi.normX1 || roi.normY0 >= roi.normY1) {
-        return RenderStatus::InvalidArgument;
-    }
-    viewportCache_->viewportRoi = roi;
-    return RenderStatus::Ok;
-}
-
-Pipeline::ViewportRoiResult Pipeline::viewportRoiResult() const noexcept {
-    return viewportCache_->viewportRoiResult;
-}
-
-uint64_t Pipeline::viewportResizeBuilds() const noexcept {
-    return viewportCache_->viewportResizeBuilds;
 }
 
 RenderStatus Pipeline::processPreviewRoi(
@@ -144,6 +122,7 @@ RenderStatus Pipeline::processPreviewRoi(
 
     const BasicToneV3 basicTone{-local.highlights, local.shadows};
     const bool basicToneActive = basicV3 && basicTone.active();
+    const bool needBasicField = basicToneActive || localMasksNeedBasicV5Field(state_->processingVersion, state_->localMasks);
     const bool spotHealActive = state_->spotHeal.active();
     bool spotHealHasAuto = false;
     if (spotHealActive) {
@@ -155,8 +134,10 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
     const bool localMasksNeedGuide = state_->localMasks.needsGuide();
-    const bool needGuides = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
-        state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
+    const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(state_->processingVersion, state_->localMasks);
+    const bool maskClarityV5 = localMasksNeedBasicV5Clarity(state_->processingVersion, state_->localMasks);
+    const bool needGuides = needBasicField || state_->atmosphere.dehaze != 0.0f || maskDehazeV5 ||
+        state_->atmosphere.clarity != 0.0f || maskClarityV5 || state_->filmOptics.active() ||
         spotHealHasAuto || localMasksNeedGuide;
 
     const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
@@ -178,12 +159,19 @@ RenderStatus Pipeline::processPreviewRoi(
     if (state_->defringe.active()) nonWaveletHalo += 4;
     if (chromaMode != 0) nonWaveletHalo += 32;
     if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) nonWaveletHalo += 16;
-    if (state_->atmosphere.texture != 0.0f) nonWaveletHalo += 14;
+    if (usesBasicV5Controls(state_->processingVersion)) {
+        if (state_->atmosphere.texture != 0.0f || localMasksNeedBasicV5Texture(state_->processingVersion, state_->localMasks)) {
+            nonWaveletHalo += TextureV5Constants::kMaxHaloPx;
+        }
+    } else if (state_->atmosphere.texture != 0.0f) {
+        nonWaveletHalo += 14;
+    }
     if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) nonWaveletHalo += 12;
     if (spotHealActive) {
         nonWaveletHalo += computeSpotHealRoiHalo(state_->spotHeal, canvasW, canvasH);
     }
-    nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
+    nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH,
+        usesBasicV5Controls(state_->processingVersion));
     const AnalogOptions roiAnalog = analogOptionsForRender(
         (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
             ? state_->analog : local.analog);
@@ -248,9 +236,10 @@ RenderStatus Pipeline::processPreviewRoi(
             const int longest = std::max(fullDisplayImage.width, fullDisplayImage.height);
             if (longest > 1024) {
                 const double gs = 1024.0 / double(longest);
-                guideSeed = resizeBilinear(fullDisplayImage,
+                guideSeed = resizeForVersion(fullDisplayImage,
                     std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.width * gs))),
-                    std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.height * gs))));
+                    std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.height * gs))),
+                    local.processingVersion);
             } else {
                 guideSeed = fullDisplayImage;
             }
@@ -262,9 +251,11 @@ RenderStatus Pipeline::processPreviewRoi(
     const bool rawIsLinear = isLinear;
 
     auto basicField = std::make_shared<BasicToneV3Field>();
+    std::shared_ptr<const BasicToneV3Field> cachedBasicField;
     auto localMaskAnchors = std::make_shared<LocalMaskPreparedAnchors>();
     auto dehazeState = std::make_shared<DehazeAnalysis>();
     auto clarityField = std::make_shared<ClarityField>();
+    auto maskClarityField = std::make_shared<ClarityField>();
     auto opticsField = std::make_shared<FilmOpticsField>();
     auto resolvedSpotHeal = std::make_shared<std::vector<ResolvedSpotHealItem>>();
     auto auxPatchSet = std::make_shared<SpotHealAuxPatchSet>();
@@ -287,6 +278,7 @@ RenderStatus Pipeline::processPreviewRoi(
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;
+    local.maskClarityCache = &fieldCaches_->maskClarityField;
     local.chromaDenoise = chromaMode;
     local.waveletActive = waveletActive;
     local.preserveSourceResolution = waveletActive || state_->geometry.active();
@@ -319,6 +311,7 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.basicV3 = basicV3;
     roiPass.basicTone = basicTone;
     roiPass.exposureWB = RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    roiPass.displayV5ExpWb = local.displayV5ExpWb;
     roiPass.displayInput = displayInput;
     roiPass.lookConfig = gpuConfig_;
     roiPass.lookConfig.mode = GpuMode::Off;
@@ -327,43 +320,30 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.basicField = basicField.get();
     roiPass.dehaze = dehazeState.get();
     roiPass.clarity = clarityField.get();
+    roiPass.maskClarity = maskClarityField.get();
     roiPass.filmOptics = opticsField.get();
     if (spotHealActive && !spotHealHasAuto) {
         resolveSpotHealSources(ImageData{}, state_->spotHeal, SubRectMap{}, *resolvedSpotHeal);
     }
 
-    auto hashPod = [](uint64_t& h, const void* ptr, size_t bytes) {
-        const auto* p = static_cast<const uint8_t*>(ptr);
-        for (size_t i = 0; i < bytes; ++i) {
-            h ^= p[i];
-            h *= 1099511628211ULL;
-        }
-    };
     auto makeLocalMaskCacheKey = [&](int gW, int gH) -> LocalMaskPreparedCacheKey {
-        LocalMaskPreparedCacheKey k{};
-        k.sourceIdentityKey = sourceIdentityKey;
-        k.targetKind = LocalMaskCacheTargetKind::RoiGuide;
-        k.workingWidth = gW;
-        k.workingHeight = gH;
-        k.appearanceKey = guideAppearanceKey;
-        k.spotHealHash = fnvHashSpotHeal(local.spotHeal);
-        k.localMasksHash = hashLocalMaskStack(local.localMasks);
-        uint64_t ch = 14695981039346656037ULL;
-        hashPod(ch, &local.calibration, sizeof(local.calibration));
-        k.calibHash = ch;
-        uint64_t bh = 14695981039346656037ULL;
-        hashPod(bh, &basicTone, sizeof(basicTone));
-        k.basicToneHash = bh;
-        uint64_t dh = 14695981039346656037ULL;
-        hashPod(dh, &local.defringe, sizeof(local.defringe));
-        k.defringeHash = dh;
-        k.analogDiffusionHash = computeAnalogDiffusionCacheKey(local.analog, local.exifFocal35mm);
-        return k;
+        return makeRoiLocalMaskCacheKey(
+            sourceIdentityKey, guideAppearanceKey, local, basicTone, gW, gH);
     };
 
     if (needGuides) {
-        const bool otherGuidesNeeded = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
-            state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() || spotHealHasAuto;
+        const bool exactV5BasicField = needBasicField &&
+            usesBasicV5Controls(local.processingVersion) && !spotHealActive;
+        if (exactV5BasicField) {
+            status = buildFullResBasicToneFieldForRoi(
+                sourceIdentityKey, local, rawColorSpace, fullDisplayImage,
+                wb, exposure, displayInput, canvasW, canvasH, cachedBasicField);
+            if (status != RenderStatus::Ok) return status;
+            roiPass.basicField = cachedBasicField.get();
+        }
+        const bool otherGuidesNeeded = (needBasicField && !exactV5BasicField) ||
+            state_->atmosphere.dehaze != 0.0f || maskDehazeV5 || state_->atmosphere.clarity != 0.0f ||
+            state_->filmOptics.active() || spotHealHasAuto;
         bool localMaskGuideHit = false;
         if (localMasksNeedGuide && !otherGuidesNeeded) {
             const int longest = std::max(canvasW, canvasH);
@@ -380,21 +360,23 @@ RenderStatus Pipeline::processPreviewRoi(
                 localMaskGuideHit = true;
             }
         }
-        if (!localMaskGuideHit) {
+        if (!localMaskGuideHit && (otherGuidesNeeded || localMasksNeedGuide)) {
             ImageData guideImage;
             if (local.inputType == RenderInputType::Raw) {
                 uint32_t baselineBits = 0;
                 static_assert(sizeof(baselineBits) == sizeof(rawCache_->baselineEv));
                 std::memcpy(&baselineBits, &rawCache_->baselineEv, sizeof(baselineBits));
-                const std::string cacheKey = rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits);
+                const std::string cacheKey = rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits) +
+                    (usesBasicV5Controls(local.processingVersion) ? ":v5area" : "");
                 auto& roiGuideCache = viewportCache_->roiGuideCache;
                 if (roiGuideCache.key != cacheKey || roiGuideCache.linearSrgb.pixels.empty()) {
                     const int longest = std::max(canvasW, canvasH);
                     if (longest > 1024) {
                         const double gs = 1024.0 / double(longest);
-                        roiGuideCache.linearSrgb = resizeBilinear(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
+                        roiGuideCache.linearSrgb = resizeForVersion(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
                             std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))),
-                            std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
+                            std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))),
+                            local.processingVersion);
                     } else {
                         roiGuideCache.linearSrgb = rawCache_->rawCache.toImageData();
                     }
@@ -421,8 +403,8 @@ RenderStatus Pipeline::processPreviewRoi(
             RenderParams guideParams = local;
             CpuStagePass guidePass = roiPass;
             guidePass.kind = CpuStagePass::Kind::RoiGuide;
-            guidePass.basicField = nullptr;
-            guidePass.basicFieldOut = basicField.get();
+            guidePass.basicField = exactV5BasicField ? cachedBasicField.get() : nullptr;
+            guidePass.basicFieldOut = exactV5BasicField ? nullptr : basicField.get();
             guidePass.resolvedSpotHealOut = spotHealActive ? resolvedSpotHeal.get() : nullptr;
             guidePass.localMaskAnchorsOut = localMasksNeedGuide ? localMaskAnchors.get() : nullptr;
             const int guideW = guideImage.width;
@@ -457,29 +439,8 @@ RenderStatus Pipeline::processPreviewRoi(
     RenderStatus waveletRectLoadStatus = RenderStatus::Ok;
     WaveletLinearSrgbRectLoader loadNativeLinearSrgbRect;
     if (waveletActive) {
-        roiWaveletBaseKey = std::to_string(sourceIdentityKey);
-        if (local.inputType == RenderInputType::Raw) {
-            uint32_t baselineBits = 0;
-            static_assert(sizeof(baselineBits) == sizeof(rawCache_->baselineEv));
-            std::memcpy(&baselineBits, &rawCache_->baselineEv, sizeof(baselineBits));
-            roiWaveletBaseKey += ":raw:" + rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits);
-        } else if (needsFullDisplayLens) {
-            uint64_t lensKey = 14695981039346656037ULL;
-            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.distortion);
-            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.vignetting);
-            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.tca);
-            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.autoCrop);
-            detail_source_identity::fnvMixStr(lensKey, state_->lensCorrection.profileID);
-            detail_source_identity::fnvMixPod(lensKey, state_->displayLensOrientation);
-            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.cameraMake);
-            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.cameraModel);
-            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.lensMake);
-            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.lensModel);
-            detail_source_identity::fnvMixPod(lensKey, state_->displayLensMetadata.focalLength);
-            detail_source_identity::fnvMixPod(lensKey, state_->displayLensMetadata.aperture);
-            detail_source_identity::fnvMixPod(lensKey, state_->displayLensMetadata.cropFactor);
-            roiWaveletBaseKey += ":dlens:" + std::to_string(lensKey);
-        }
+        roiWaveletBaseKey = makeRoiWaveletBaseKey(
+            sourceIdentityKey, local, *rawCache_, *state_, needsFullDisplayLens);
         loadNativeLinearSrgbRect = [&](int x0, int y0, int x1, int y1, ImageData& outPatch) -> ErrorCode {
             const RoiSubRect r{x0, y0, x1, y1};
             ColorSpace pSpace = rawColorSpace;
@@ -541,6 +502,7 @@ RenderStatus Pipeline::processPreviewRoi(
         if (ec != ErrorCode::Success) {
             return waveletRectLoadStatus != RenderStatus::Ok ? waveletRectLoadStatus : mapErrorCode(ec);
         }
+        if (prepDiag.analysisReused) ++fieldCaches_->waveletCache.diagnostics.analysisHits;
         outAnalysis = &slot;
         return RenderStatus::Ok;
     };
@@ -640,7 +602,7 @@ RenderStatus Pipeline::processPreviewRoi(
             if (scaledPatch) {
                 const uint32_t pw = static_cast<uint32_t>(std::max(1, padL + targetW + padR));
                 const uint32_t ph = static_cast<uint32_t>(std::max(1, padT + targetH + padB));
-                outPatch = resizeBilinear(outPatch, pw, ph);
+                outPatch = resizeForVersion(outPatch, pw, ph, local.processingVersion);
             }
 
             if (waveletActive) {
@@ -666,9 +628,13 @@ RenderStatus Pipeline::processPreviewRoi(
 
             const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
             for (auto& px : outPatch.pixels) {
-                px.r *= expWB.r;
-                px.g *= expWB.g;
-                px.b *= expWB.b;
+                if (local.displayV5ExpWb.active) {
+                    px = applyDisplayV5ExposureWb(px, local.displayV5ExpWb);
+                } else {
+                    px.r *= expWB.r;
+                    px.g *= expWB.g;
+                    px.b *= expWB.b;
+                }
             }
             return RenderStatus::Ok;
         };
@@ -736,112 +702,130 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
 
-    if (local.inputType == RenderInputType::Raw) {
-        image = extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, srcRect);
-        if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
-    } else if (needsFullDisplayLens) {
-        image = extractImageSubRect(fullDisplayImage, srcRect);
-    } else {
-        status = loadBufferImageROI(local, srcRect, image, &colorSpace, &isLinear);
-        if (status != RenderStatus::Ok) return status;
-        fieldCaches_->lastRenderRendered = true;
-        fieldCaches_->lastRenderWasRaw = false;
-        fieldCaches_->lastRenderWasNormalX3f = false;
-    }
-
-    status = ensureLinear(image, colorSpace, &isLinear);
-    if (status != RenderStatus::Ok) return status;
-    checkProcessingCancellation();
-    if (colorSpace == ColorSpace::SonyNative) return RenderStatus::Unsupported;
-
     const double tileWorkScale = computeWorkScale(srcRect);
-    WaveletDenoiseAnalysisCache* tileWaveletAnalysis = nullptr;
+    const bool cropPostWavelet = waveletActive && !spotHealActive && tileWorkScale >= 0.999;
+    const RoiSubRect postWaveletRect = cropPostWavelet
+        ? computeGeometrySourceBounds(canvasW, canvasH, state_->geometry, plan.ox0, plan.oy0, plan.ox1, plan.oy1, nonWaveletHalo)
+        : srcRect;
+    const RoiSubRect stageRect = (!postWaveletRect.empty() && cropPostWavelet) ? postWaveletRect : srcRect;
+    const uint32_t expectedTileW = tileWorkScale < 0.999
+        ? std::max(1u, static_cast<uint32_t>(std::lround(srcRect.width() * tileWorkScale)))
+        : static_cast<uint32_t>(srcRect.width());
+    const uint32_t expectedTileH = tileWorkScale < 0.999
+        ? std::max(1u, static_cast<uint32_t>(std::lround(srcRect.height() * tileWorkScale)))
+        : static_cast<uint32_t>(srcRect.height());
+    const SubRectMap roiMap{canvasW, canvasH, double(stageRect.x0), double(stageRect.y0), double(stageRect.width()), double(stageRect.height())};
+
+    const ImageData* roiTileImage = &image;
+    uint64_t roiGpuRevision = 0;
+    WaveletRenderCache::Entry* roiWaveletEntry = nullptr;
+    bool roiWaveletHit = false;
     if (waveletActive) {
-        status = ensureRoiWaveletAnalysis(tileWorkScale, tileWaveletAnalysis);
-        if (status != RenderStatus::Ok) return status;
-    }
-    if (needsFullDisplayLens) {
-        fullDisplayImage = ImageData{};
-    }
-
-    if (tileWorkScale < 0.999) {
-        const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * tileWorkScale)));
-        const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * tileWorkScale)));
-        image = resizeBilinear(image, wW, wH);
+        const std::string roiTileKey = makeRoiWaveletTileKey(
+            roiWaveletBaseKey, local.processingVersion, rawColorSpace, rawIsLinear,
+            srcRect, stageRect, expectedTileW, expectedTileH, gpuPipeline);
+        roiWaveletEntry = &fieldCaches_->waveletCache.selectRoi(roiTileKey);
+        roiWaveletHit = roiWaveletEntry->matches(state_->waveletDenoise, gpuConfig_.mode);
     }
 
-    const SubRectMap roiMap{
-        canvasW, canvasH,
-        double(srcRect.x0), double(srcRect.y0),
-        double(srcRect.width()), double(srcRect.height())
-    };
-
-    if (waveletActive) {
-        (void)c5Wavelet;
-#if defined(SONY2FUJI_ENABLE_GLES)
-        if (runtime_ && runtime_->filterContext && runtime_->glesRenderer) {
-            void* dpy = runtime_->glesRenderer->glesDisplayHandle();
-            void* ctx = runtime_->glesRenderer->glesContextHandle();
-            void* surf = runtime_->glesRenderer->glesSurfaceHandle();
-            if (dpy && ctx &&
-                (runtime_->filterContext->nativeDevice != dpy ||
-                 runtime_->filterContext->nativeQueue != ctx ||
-                 runtime_->filterContext->nativeSurface != surf)) {
-                runtime_->filterContext->device.reset();
-                runtime_->filterContext->eawDevice.reset();
-                runtime_->filterContext->nativeDevice = dpy;
-                runtime_->filterContext->nativeQueue = ctx;
-                runtime_->filterContext->nativeSurface = surf;
-            }
-        }
-#elif defined(SONY2FUJI_ENABLE_D3D11)
-        if (runtime_ && runtime_->filterContext && runtime_->d3dRenderer) {
-            void* dev = runtime_->d3dRenderer->d3d11DeviceHandle();
-            void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
-            if (dev && ctx &&
-                (runtime_->filterContext->nativeDevice != dev ||
-                 runtime_->filterContext->nativeQueue != ctx)) {
-                runtime_->filterContext->device.reset();
-                runtime_->filterContext->eawDevice.reset();
-                runtime_->filterContext->nativeDevice = dev;
-                runtime_->filterContext->nativeQueue = ctx;
-            }
-        }
-#endif
-        ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
-        checkProcessingCancellation();
-        ColorConverter converter;
-        converter.convertImage(image, colorSpace, ColorSpace::sRGB);
-        WaveletDenoiseDiagnostics diagnostics;
-        const auto mode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
-        lastGpuFilterOutcome() = {};
-        auto wResult = applyWaveletDenoiseRoi(image, state_->waveletDenoise, *tileWaveletAnalysis,
-            &diagnostics, mode);
-        checkProcessingCancellation();
-        if (wResult != ErrorCode::Success && mode == GpuMode::Force && gpuConfig_.mode != GpuMode::Off) {
-            const auto filterOutcome = lastGpuFilterOutcome();
-            fieldCaches_->gpuFallbackReason = fallbackReasonFromFault(
-                filterOutcome.fault != GpuBackendFault::None
-                    ? filterOutcome.fault
-                    : GpuBackendFault::FilterError);
-            fieldCaches_->gpuErrorDetail = filterOutcome.message;
-        }
-        const bool fallback = wResult != ErrorCode::Success &&
-            wResult != ErrorCode::OutOfMemory &&
-            gpuConfig_.mode == GpuMode::Auto;
-        if (fallback) {
-            gpuPipeline = false;
-            wResult = applyWaveletDenoiseRoi(image, state_->waveletDenoise, *tileWaveletAnalysis,
-                &diagnostics, GpuMode::Off);
-            checkProcessingCancellation();
-        }
-        if (wResult != ErrorCode::Success) {
-            if (wResult == ErrorCode::Unsupported && mode == GpuMode::Force) {
-                fieldCaches_->unsupportedReason = UnsupportedReason::ForceGpu;
-            }
-            return mapErrorCode(wResult);
-        }
+    if (roiWaveletHit) {
+        ++fieldCaches_->waveletCache.diagnostics.outputHits;
+        roiTileImage = &roiWaveletEntry->image;
+        roiGpuRevision = roiWaveletEntry->gpuRevision;
         colorSpace = ColorSpace::sRGB;
+        if (local.inputType != RenderInputType::Raw && !needsFullDisplayLens) {
+            fieldCaches_->lastRenderRendered = true; fieldCaches_->lastRenderWasRaw = false; fieldCaches_->lastRenderWasNormalX3f = false;
+        }
+        if (needsFullDisplayLens) fullDisplayImage = ImageData{};
+    } else {
+        if (roiWaveletEntry) { roiWaveletEntry->image = {}; roiWaveletEntry->completed = false; roiWaveletEntry->gpuRevision = 0; }
+        if (local.inputType == RenderInputType::Raw) {
+            image = extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, srcRect);
+            if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
+        } else if (needsFullDisplayLens) {
+            image = extractImageSubRect(fullDisplayImage, srcRect);
+        } else {
+            status = loadBufferImageROI(local, srcRect, image, &colorSpace, &isLinear);
+            if (status != RenderStatus::Ok) return status;
+            fieldCaches_->lastRenderRendered = true;
+            fieldCaches_->lastRenderWasRaw = false;
+            fieldCaches_->lastRenderWasNormalX3f = false;
+        }
+
+        status = ensureLinear(image, colorSpace, &isLinear);
+        if (status != RenderStatus::Ok) return status;
+        checkProcessingCancellation();
+        if (colorSpace == ColorSpace::SonyNative) return RenderStatus::Unsupported;
+
+        WaveletDenoiseAnalysisCache* tileWaveletAnalysis = nullptr;
+        if (waveletActive) {
+            status = ensureRoiWaveletAnalysis(tileWorkScale, tileWaveletAnalysis);
+            if (status != RenderStatus::Ok) return status;
+        }
+        if (needsFullDisplayLens) {
+            fullDisplayImage = ImageData{};
+        }
+
+        if (tileWorkScale < 0.999) {
+            image = resizeForVersion(image, expectedTileW, expectedTileH, local.processingVersion);
+        }
+
+        if (waveletActive) {
+            (void)c5Wavelet;
+            if (runtime_) runtime_->syncFilterContextToRenderer();
+            ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
+            checkProcessingCancellation();
+            ColorConverter().convertImage(image, colorSpace, ColorSpace::sRGB);
+            WaveletDenoiseDiagnostics diagnostics;
+            const auto mode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
+            auto runFilter = [&](GpuMode backend) {
+                ++fieldCaches_->waveletCache.diagnostics.filterRuns;
+                const auto res = applyWaveletDenoiseRoi(image, state_->waveletDenoise, *tileWaveletAnalysis,
+                    &diagnostics, backend);
+                if (res == ErrorCode::Success && diagnostics.applied) {
+                    ++fieldCaches_->waveletCache.diagnostics.appliedRuns;
+                }
+                return res;
+            };
+            lastGpuFilterOutcome() = {};
+            auto wResult = runFilter(mode);
+            checkProcessingCancellation();
+            if (wResult != ErrorCode::Success && mode == GpuMode::Force && gpuConfig_.mode != GpuMode::Off) {
+                const auto filterOutcome = lastGpuFilterOutcome();
+                fieldCaches_->gpuFallbackReason = fallbackReasonFromFault(
+                    filterOutcome.fault != GpuBackendFault::None
+                        ? filterOutcome.fault
+                        : GpuBackendFault::FilterError);
+                fieldCaches_->gpuErrorDetail = filterOutcome.message;
+            }
+            const bool fallback = wResult != ErrorCode::Success &&
+                wResult != ErrorCode::OutOfMemory &&
+                gpuConfig_.mode == GpuMode::Auto;
+            if (fallback) {
+                gpuPipeline = false;
+                wResult = runFilter(GpuMode::Off);
+                checkProcessingCancellation();
+            }
+            if (wResult != ErrorCode::Success) {
+                if (wResult == ErrorCode::Unsupported && mode == GpuMode::Force) {
+                    fieldCaches_->unsupportedReason = UnsupportedReason::ForceGpu;
+                }
+                return mapErrorCode(wResult);
+            }
+            colorSpace = ColorSpace::sRGB;
+            if (cropPostWavelet && !postWaveletRect.empty() &&
+                (postWaveletRect.x0 != srcRect.x0 || postWaveletRect.y0 != srcRect.y0 ||
+                 postWaveletRect.x1 != srcRect.x1 || postWaveletRect.y1 != srcRect.y1)) {
+                image = extractImageSubRect(image, RoiSubRect{postWaveletRect.x0 - srcRect.x0, postWaveletRect.y0 - srcRect.y0, postWaveletRect.x1 - srcRect.x0, postWaveletRect.y1 - srcRect.y0});
+            }
+            if (roiWaveletEntry) {
+                const bool ranCpu = fallback || mode == GpuMode::Off;
+                const auto storeMode = gpuConfig_.mode;
+                const uint64_t rev = runtime_ ? ++runtime_->gpuRevision : 0ULL;
+                fieldCaches_->waveletCache.store(*roiWaveletEntry, image, state_->waveletDenoise, storeMode, ranCpu, rev);
+                if (roiWaveletEntry->completed) roiGpuRevision = roiWaveletEntry->gpuRevision;
+            }
+        }
     }
 
     RenderBackend renderedBackend = RenderBackend::Cpu;
@@ -852,9 +836,14 @@ RenderStatus Pipeline::processPreviewRoi(
         RenderParams gpuLocal = local;
         gpuLocal.preserveSourceResolution = true;
         gpuLocal.roiMap = roiMap;
-        if (basicToneActive) gpuLocal.basicToneField = basicField;
-        if (state_->atmosphere.dehaze != 0.0f) gpuLocal.precomputedDehaze = dehazeState;
-        if (state_->atmosphere.clarity != 0.0f) gpuLocal.precomputedClarity = clarityField;
+        if (needBasicField) {
+            gpuLocal.basicToneField = cachedBasicField
+                ? cachedBasicField
+                : std::static_pointer_cast<const BasicToneV3Field>(basicField);
+        }
+        if (state_->atmosphere.dehaze != 0.0f || maskDehazeV5) gpuLocal.precomputedDehaze = dehazeState;
+        if (state_->atmosphere.clarity != 0.0f || maskClarityV5) gpuLocal.precomputedClarity = clarityField;
+        if (state_->atmosphere.clarity != 0.0f && maskClarityV5) gpuLocal.precomputedMaskClarity = maskClarityField;
         if (state_->filmOptics.active()) gpuLocal.precomputedFilmOptics = opticsField;
         if (spotHealActive) {
             gpuLocal.resolvedSpotHeal = resolvedSpotHeal;
@@ -863,8 +852,8 @@ RenderStatus Pipeline::processPreviewRoi(
         if (localMasksNeedGuide && local.localMasks.active()) {
             gpuLocal.precomputedLocalMaskAnchors = localMaskAnchors.get();
         }
-        const uint32_t tileW = static_cast<uint32_t>(image.width);
-        const uint32_t tileH = static_cast<uint32_t>(image.height);
+        const uint32_t tileW = static_cast<uint32_t>(roiTileImage->width);
+        const uint32_t tileH = static_cast<uint32_t>(roiTileImage->height);
         ImageData rendered;
         GpuRenderOutcome outcome;
         RenderBackend candidateBackend = RenderBackend::Cpu;
@@ -872,39 +861,25 @@ RenderStatus Pipeline::processPreviewRoi(
         candidateBackend = RenderBackend::Metal;
         if (runtime_) {
             if (!runtime_->metalRenderer) runtime_->metalRenderer = std::make_unique<MetalPhotoRenderer>();
-            outcome = runtime_->metalRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+            outcome = runtime_->metalRenderer->renderWithOutcome(*roiTileImage, colorSpace, gpuLocal, tileW, tileH, roiGpuRevision, rendered);
             fieldCaches_->gpuExecution = runtime_->metalRenderer->lastExecutionReport();
         } else {
-            outcome = renderPhotoMetalWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, rendered, &fieldCaches_->gpuExecution);
+            outcome = renderPhotoMetalWithOutcome(*roiTileImage, colorSpace, gpuLocal, tileW, tileH, rendered, &fieldCaches_->gpuExecution);
         }
 #elif defined(SONY2FUJI_ENABLE_GLES)
         candidateBackend = RenderBackend::Gles;
         if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
-        auto syncGlesFilterCtx = [&]() {
-            if (!runtime_->filterContext) return;
-            void* dpy = runtime_->glesRenderer->glesDisplayHandle();
-            void* ctx = runtime_->glesRenderer->glesContextHandle();
-            void* surf = runtime_->glesRenderer->glesSurfaceHandle();
-            if (dpy && ctx &&
-                (runtime_->filterContext->nativeDevice != dpy ||
-                 runtime_->filterContext->nativeQueue != ctx ||
-                 runtime_->filterContext->nativeSurface != surf)) {
-                runtime_->filterContext->device.reset();
-                runtime_->filterContext->eawDevice.reset();
-                runtime_->filterContext->nativeDevice = dpy;
-                runtime_->filterContext->nativeQueue = ctx;
-                runtime_->filterContext->nativeSurface = surf;
-            }
-        };
-        syncGlesFilterCtx();
-        outcome = runtime_->glesRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+        runtime_->syncFilterContextToRenderer();
+        outcome = runtime_->glesRenderer->renderWithOutcome(*roiTileImage, colorSpace, gpuLocal, tileW, tileH, roiGpuRevision, rendered);
         fieldCaches_->gpuExecution = runtime_->glesRenderer->lastExecutionReport();
-        syncGlesFilterCtx();
+        runtime_->syncFilterContextToRenderer();
 #elif defined(SONY2FUJI_ENABLE_D3D11)
         candidateBackend = RenderBackend::D3d11;
         if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
-        outcome = runtime_->d3dRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+        runtime_->syncFilterContextToRenderer();
+        outcome = runtime_->d3dRenderer->renderWithOutcome(*roiTileImage, colorSpace, gpuLocal, tileW, tileH, roiGpuRevision, rendered);
         fieldCaches_->gpuExecution = runtime_->d3dRenderer->lastExecutionReport();
+        runtime_->syncFilterContextToRenderer();
 #endif
         if (outcome.succeeded()) {
             image = std::move(rendered);
@@ -929,6 +904,9 @@ RenderStatus Pipeline::processPreviewRoi(
     }
 #endif
     if (!ranGpu) {
+        if (roiTileImage != &image) {
+            image = *roiTileImage;
+        }
         roiPass.roiMap = roiMap;
         roiPass.applyMatrix = colorSpace != ColorSpace::sRGB;
         roiPass.toSrgb = ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
@@ -941,7 +919,7 @@ RenderStatus Pipeline::processPreviewRoi(
         if (status != RenderStatus::Ok) return status;
     }
 
-    image = applyGeometryROI(image, srcRect, canvasW, canvasH, state_->geometry, plan);
+    image = applyGeometryROI(image, stageRect, canvasW, canvasH, state_->geometry, plan);
     if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     checkProcessingCancellation();
     fieldCaches_->lastBackend = state_->geometry.active() ? RenderBackend::Cpu : renderedBackend;

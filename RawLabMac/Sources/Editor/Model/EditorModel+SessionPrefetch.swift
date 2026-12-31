@@ -66,7 +66,7 @@ struct MacWarmPhotoSession {
     ) -> OriginalFileIdentity? {
         guard !isRaster,
               !settings.isHDREditing,
-              settings.processing == .v4,
+              settings.processing.supportsRawFrontEndV4,
               let profile = settings.inputProfile,
               profile.source == .dcpFile,
               let url = CameraInputProfileStore.resolveURLIfValid(for: profile, in: directory) else {
@@ -614,7 +614,7 @@ extension EditorModel {
             return
         }
         let isX3f = RenderEngine.isX3fInput(candidateURL)
-        let openConfiguredDefault = (savedState == nil && !raster && !isX3f && candidateSettings.processing == .v4)
+        let openConfiguredDefault = (savedState == nil && !raster && !isX3f && candidateSettings.processing.supportsRawFrontEndV4)
             ? candidateSettings.captureSharpening
             : configuredCaptureSharpeningDefault
         let openBaselineCS = Self.resolveOpenBaselineCaptureSharpening(
@@ -735,14 +735,20 @@ extension EditorModel {
     ) {
         var baselineNeutralSettings = candidateSettings.neutralSettings
         var baselineNeutralGeometrySettings = candidateSettings.neutralGeometrySettings
-        if !raster, !isX3f, baselineNeutralSettings.processing == .v4 {
+        if !raster, !isX3f, baselineNeutralSettings.processing.supportsRawFrontEndV4 {
             baselineNeutralSettings.captureSharpening = baselineCaptureSharpening
             baselineNeutralGeometrySettings.captureSharpening = baselineCaptureSharpening
         }
+        let baselineWavelet = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: baselineNeutralSettings.processing.version,
+            isRaw: !raster, isX3f: isX3f, isHDREditing: baselineNeutralSettings.isHDREditing,
+            waveletAvailable: RenderEngine.waveletDenoiseAvailable)
+        baselineNeutralSettings.waveletNoiseReduction = baselineWavelet
+        baselineNeutralGeometrySettings.waveletNoiseReduction = baselineWavelet
         let originalKey = MacNeutralReferenceKey(source: candidateSource, settings: baselineNeutralSettings, edge: nil)
         let key = MacNeutralReferenceKey(source: candidateSource, settings: baselineNeutralGeometrySettings, edge: nil)
         let requiresOriginal = key.usesOriginal || !candidateSettings.lensSettings.isEnabled
-        let captureSharpeningDiffers = !raster && !isX3f && candidateSettings.processing == .v4
+        let captureSharpeningDiffers = !raster && !isX3f && candidateSettings.processing.supportsRawFrontEndV4
             && candidateSettings.captureSharpening != baselineNeutralSettings.captureSharpening
         let rawCacheDiffersFromNeutral = !candidateSettings.usesAsShotWhiteBalance
             || candidateSettings.exposureMode != baselineNeutralSettings.exposureMode

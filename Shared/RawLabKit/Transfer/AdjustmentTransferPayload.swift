@@ -106,11 +106,11 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
             guard spotHeal.isValid else { throw AdjustmentTransferError.invalidPayload("spot_heal") }
         }
         if let captureSharpening {
-            guard source.isRaw, source.processingVersion == 4, captureSharpening.isValid else {
+            guard source.isRaw, ProcessingIdentity.supportsRawFrontEndV4(source.processingVersion), captureSharpening.isValid else {
                 throw AdjustmentTransferError.invalidPayload("capture_sharpening")
             }
         }
-        guard !source.identifier.isEmpty, (1...4).contains(source.processingVersion) else {
+        guard !source.identifier.isEmpty, ProcessingIdentity.isSupportedVersion(source.processingVersion) else {
             throw AdjustmentTransferError.invalidPayload("source")
         }
         if let recipe = source.recipe {

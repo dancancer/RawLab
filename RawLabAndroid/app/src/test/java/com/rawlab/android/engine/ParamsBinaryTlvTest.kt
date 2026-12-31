@@ -289,8 +289,14 @@ class ParamsBinaryTlvTest {
                 .getInt("processing_version"),
         )
         assertEquals(
-            4,
+            5,
             JSONObject(HDRCameraDevelopmentSettings().toCameraDevelopmentJson(5))
+                .getJSONObject("camera_development")
+                .getInt("processing_version"),
+        )
+        assertEquals(
+            5,
+            JSONObject(HDRCameraDevelopmentSettings().toCameraDevelopmentJson(6))
                 .getJSONObject("camera_development")
                 .getInt("processing_version"),
         )

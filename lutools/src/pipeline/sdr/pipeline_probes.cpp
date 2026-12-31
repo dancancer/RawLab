@@ -51,7 +51,8 @@ RenderStatus Pipeline::createHslProbe(
             caches.unsupportedReason = unsupportedReason;
             caches.gpuFallbackReason = gpuFallbackReason;
             caches.gpuExecution = gpuExecution;
-            caches.gpuErrorDetail = std::move(gpuErrorDetail); caches.processingErrorDetail = std::move(processingErrorDetail);
+            caches.gpuErrorDetail = std::move(gpuErrorDetail);
+            caches.processingErrorDetail = std::move(processingErrorDetail);
         }
     } restore{*fieldCaches_, fieldCaches_->lastBackend, fieldCaches_->geometryWidth, fieldCaches_->geometryHeight,
               fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason, fieldCaches_->gpuExecution,
@@ -92,7 +93,8 @@ RenderStatus Pipeline::estimateAutoExposure(const RenderParams& params, float& o
     fieldCaches_->x3fError.clear();
     fieldCaches_->unsupportedReason = UnsupportedReason::None;
     fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-    fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
+    fieldCaches_->gpuErrorDetail.clear();
+    fieldCaches_->processingErrorDetail.clear();
     if (params.wbMode < RenderWhiteBalanceMode::Camera || params.wbMode > RenderWhiteBalanceMode::Relative) {
         return RenderStatus::InvalidArgument;
     }
@@ -151,9 +153,20 @@ RenderStatus Pipeline::estimateAutoExposure(const RenderParams& params, float& o
             wb.b *= local.wbMul[2] / local.wbMul[1];
         }
         float ev = 0.0f;
-        const bool ok = raw
-            ? sony2fuji::estimateAutoExposure(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, space, wb, ev)
-            : sony2fuji::estimateAutoExposure(image, space, wb, ev);
+        const bool displayInput = !raw || rawCache_->rawDisplayReferred;
+        bool ok = false;
+        if (displayInput && usesBasicV5Controls(state_->processingVersion)) {
+            const auto wbOnlyParams = makeDisplayV5ExposureWbParams(
+                true, state_->processingVersion, local.wbMode == RenderWhiteBalanceMode::Relative,
+                local.temperature, local.tint, 0.0f, 1.0f, wb);
+            ok = raw
+                ? sony2fuji::estimateAutoExposureDisplayV5(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, space, wbOnlyParams, ev)
+                : sony2fuji::estimateAutoExposureDisplayV5(image, space, wbOnlyParams, ev);
+        } else {
+            ok = raw
+                ? sony2fuji::estimateAutoExposure(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, space, wb, ev)
+                : sony2fuji::estimateAutoExposure(image, space, wb, ev);
+        }
         if (!ok) {
             return RenderStatus::Unsupported;
         }
@@ -178,7 +191,8 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
     outResult = {};
     fieldCaches_->unsupportedReason = UnsupportedReason::None;
     fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
-    fieldCaches_->gpuErrorDetail.clear(); fieldCaches_->processingErrorDetail.clear();
+    fieldCaches_->gpuErrorDetail.clear();
+    fieldCaches_->processingErrorDetail.clear();
     if (gpuConfig_.mode == GpuMode::Force || aiEnabled()) {
         if (gpuConfig_.mode == GpuMode::Force && !aiEnabled()) {
             fieldCaches_->unsupportedReason = UnsupportedReason::ForceGpu;
@@ -478,11 +492,23 @@ RenderStatus Pipeline::sampleWbProbe(
         outResult.sampledRgb = {mean.r, mean.g, mean.b};
 
         double temp = 6500.0, tint = 0.0;
-        relativeTemperatureTint(mean, temp, tint);
-        const RGB gain = hdrRelativeWhiteBalance(static_cast<float>(temp), static_cast<float>(tint));
-        outResult.temperature = static_cast<float>(temp);
-        outResult.tint = static_cast<float>(tint);
-        outResult.wbMul = {gain.r / gain.g, 1.0f, gain.b / gain.g};
+        if (usesBasicV5Controls(state_->processingVersion)) {
+            solveDisplayV5RelativeWb(mean, temp, tint);
+            const auto v5Params = makeDisplayV5ExposureWbParams(
+                true, state_->processingVersion, true,
+                static_cast<float>(temp), static_cast<float>(tint), 0.0f, 1.0f, RGB(1.0f, 1.0f, 1.0f));
+            const RGB probe = applyDisplayV5ExposureWb(RGB(0.5f, 0.5f, 0.5f), v5Params);
+            const float g = std::max(probe.g, 1e-5f);
+            outResult.temperature = static_cast<float>(temp);
+            outResult.tint = static_cast<float>(tint);
+            outResult.wbMul = {probe.r / g, 1.0f, probe.b / g};
+        } else {
+            relativeTemperatureTint(mean, temp, tint);
+            const RGB gain = hdrRelativeWhiteBalance(static_cast<float>(temp), static_cast<float>(tint));
+            outResult.temperature = static_cast<float>(temp);
+            outResult.tint = static_cast<float>(tint);
+            outResult.wbMul = {gain.r / gain.g, 1.0f, gain.b / gain.g};
+        }
         outResult.availability = WbProbeAvailability::Available;
         return RenderStatus::Ok;
     } catch (const ProcessingCancelled&) {
@@ -551,7 +577,8 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         UnsupportedReason unsupportedReason;
         GpuFallbackReason gpuFallbackReason;
         GpuExecutionReport gpuExecution;
-        std::string gpuErrorDetail, processingErrorDetail;
+        std::string gpuErrorDetail;
+        std::string processingErrorDetail;
         std::string x3fError;
         bool lastRenderRendered;
         bool lastRenderWasRaw;
@@ -566,7 +593,8 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             caches.unsupportedReason = unsupportedReason;
             caches.gpuFallbackReason = gpuFallbackReason;
             caches.gpuExecution = gpuExecution;
-            caches.gpuErrorDetail = std::move(gpuErrorDetail); caches.processingErrorDetail = std::move(processingErrorDetail);
+            caches.gpuErrorDetail = std::move(gpuErrorDetail);
+            caches.processingErrorDetail = std::move(processingErrorDetail);
             caches.x3fError = std::move(x3fError);
             caches.lastRenderRendered = lastRenderRendered;
             caches.lastRenderWasRaw = lastRenderWasRaw;
@@ -575,15 +603,25 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             caches.rawLensReport = rawLensReport;
             viewport.viewportRoiResult = roiResult;
         }
-    } restore{*fieldCaches_, *viewportCache_, fieldCaches_->lastBackend,
-              fieldCaches_->geometryWidth, fieldCaches_->geometryHeight,
-              fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason,
-              fieldCaches_->gpuExecution,
-              fieldCaches_->gpuErrorDetail, fieldCaches_->processingErrorDetail, fieldCaches_->x3fError,
-              fieldCaches_->lastRenderRendered, fieldCaches_->lastRenderWasRaw,
-              fieldCaches_->lastRenderWasNormalX3f,
-              fieldCaches_->lensReport, fieldCaches_->rawLensReport,
-              viewportCache_->viewportRoiResult};
+    } restore{
+        *fieldCaches_,
+        *viewportCache_,
+        fieldCaches_->lastBackend,
+        fieldCaches_->geometryWidth,
+        fieldCaches_->geometryHeight,
+        fieldCaches_->unsupportedReason,
+        fieldCaches_->gpuFallbackReason,
+        fieldCaches_->gpuExecution,
+        fieldCaches_->gpuErrorDetail,
+        fieldCaches_->processingErrorDetail,
+        fieldCaches_->x3fError,
+        fieldCaches_->lastRenderRendered,
+        fieldCaches_->lastRenderWasRaw,
+        fieldCaches_->lastRenderWasNormalX3f,
+        fieldCaches_->lensReport,
+        fieldCaches_->rawLensReport,
+        viewportCache_->viewportRoiResult
+    };
 
     try {
         ProcessingCancellationScope cancelScope(fieldCaches_->cancellation);
@@ -600,6 +638,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         if (validParams != RenderStatus::Ok) {
             return validParams;
         }
+        local.processingVersion = stateSnap.processingVersion;
 
         const bool displayInput = local.inputType == RenderInputType::DisplayBuffer ||
             (local.inputType == RenderInputType::Raw && isNormalX3f(local.inputPath.c_str(), stateSnap.x3fMode));
@@ -625,6 +664,14 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             wb.b /= wb.g;
             wb.g = 1.0f;
         }
+        if ((local.inputType == RenderInputType::Buffer || displayInput) &&
+            local.wbMode == RenderWhiteBalanceMode::Custom) {
+            wb.r *= local.wbMul[0] / local.wbMul[1];
+            wb.b *= local.wbMul[2] / local.wbMul[1];
+        }
+        local.displayV5ExpWb = makeDisplayV5ExposureWbParams(
+            displayInput, stateSnap.processingVersion, local.wbMode == RenderWhiteBalanceMode::Relative,
+            local.temperature, local.tint, local.exposureEV, local.brightness, wb);
 
         const GeometryOptions& geom = stateSnap.geometry;
         const bool geometryActive = overlayOptions.applyGeometry && geom.active();
@@ -689,7 +736,13 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
         const AnalogOptions analog = analogOptionsForRender(stateSnap.analog);
 
-        auto runStages1to4 = [&](ImageData& work, int aW, int aH, const SubRectMap& roiMap,
+        auto applyProbeExpWb = [&](const RGB& px) -> RGB {
+        RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
+        return local.displayV5ExpWb.active
+            ? applyDisplayV5ExposureWb(p, local.displayV5ExpWb)
+            : RGB(p.r * expWB.r, p.g * expWB.g, p.b * expWB.b);
+    };
+    auto runStages1to4 = [&](ImageData& work, int aW, int aH, const SubRectMap& roiMap,
                                  const BasicToneV3Field* preBasicField,
                                  BasicToneV3Field* outBasicField = nullptr,
                                  const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr,
@@ -701,20 +754,20 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             BasicToneV3Field ownBasicField;
             const BasicToneV3Field* activeBasic =
                 (preBasicField != nullptr && !preBasicField->empty()) ? preBasicField : nullptr;
-            const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer;
+            const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer || local.displayV5ExpWb.active;
             const bool deferBasicForSpotHeal = spotHealActive;
+            const bool unrollBasic = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
             if (basicToneActive && !activeBasic && !fieldAfterCal && !deferBasicForSpotHeal) {
-                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, expWB, aW, aH);
+                ownBasicField = buildBasicToneV3Field(
+                    work, rawToSrgb, expWB, aW, aH,
+                    basicToneFieldVarianceEps(local.processingVersion), unrollBasic);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
                 }
             }
             for (size_t i = 0; i < work.pixels.size(); ++i) {
-                RGB p = ColorConverter::applyMatrix(work.pixels[i], rawToSrgb);
-                p.r *= expWB.r;
-                p.g *= expWB.g;
-                p.b *= expWB.b;
+                RGB p = applyProbeExpWb(work.pixels[i]);
                 if (!spotHealActive && prepCal.active) {
                     p = applyCameraCalibrationPixel(p, prepCal);
                 }
@@ -730,7 +783,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             if (basicToneActive && !activeBasic && deferBasicForSpotHeal && !fieldAfterCal) {
-                ownBasicField = buildBasicToneV3Field(work, aW, aH);
+                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion), unrollBasic);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
@@ -742,14 +795,14 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
             }
             if (basicToneActive && fieldAfterCal && !activeBasic) {
-                ownBasicField = buildBasicToneV3Field(work, aW, aH);
+                ownBasicField = buildBasicToneV3Field(work, aW, aH, basicToneFieldVarianceEps(local.processingVersion), unrollBasic);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
                 }
             }
             if (basicToneActive && activeBasic && !activeBasic->empty()) {
-                applyBasicToneV3WithField(work, basicTone, *activeBasic, roiMap);
+                applyBasicToneV3WithField(work, basicTone, *activeBasic, roiMap, local.processingVersion, !displayInput);
             }
             if (analog.diffusionEnabled) {
                 const RenderStatus diffStatus = runAnalogDiffusionCpu(
@@ -776,7 +829,8 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 }
                 halo += spotHalo;
             }
-            halo += computeLocalMaskRoiHalo(stateSnap.localMasks, canvasW, canvasH);
+            halo += computeLocalMaskRoiHalo(stateSnap.localMasks, canvasW, canvasH,
+                usesBasicV5Controls(stateSnap.processingVersion));
             RoiSubRect srcRect = computeGeometrySourceBounds(
                 canvasW, canvasH, geom, roiPlan.ox0, roiPlan.oy0, roiPlan.ox1, roiPlan.oy1, halo);
             if (srcRect.empty()) return RenderStatus::InvalidArgument;
@@ -789,22 +843,34 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             const bool localMasksNeedGuide = hasPixels && stateSnap.localMasks.needsGuide(true);
             const bool needGuide = basicToneActive || localMasksNeedGuide || (spotHealActive && spotHealHasAuto);
             BasicToneV3Field guideBasicField;
+            std::shared_ptr<const BasicToneV3Field> cachedGuideBasicField;
             LocalMaskPreparedAnchors guideAnchors;
             if (needGuide) {
+                const bool exactV5 = basicToneActive &&
+                    usesBasicV5Controls(local.processingVersion) && !spotHealActive;
+                if (exactV5) {
+                    cachedGuideBasicField = resolveCachedMaskOverlayBasicToneField(
+                        local, stateSnap, source, wb, exposure, displayInput);
+                }
                 const int longest = std::max(canvasW, canvasH);
                 const double gs = longest > 1024 ? (1024.0 / double(longest)) : 1.0;
-                const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs)));
-                const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs)));
-                ImageData guideImg = source.resized(gW, gH);
-                const RenderStatus guideStatus = runStages1to4(guideImg, canvasW, canvasH, SubRectMap{}, nullptr,
-                    basicToneActive ? &guideBasicField : nullptr,
-                    (spotHealActive && !spotHealHasAuto) ? &resolvedSpotHeal : nullptr,
-                    nullptr,
-                    (spotHealActive && spotHealHasAuto) ? &resolvedSpotHeal : nullptr);
-                if (guideStatus != RenderStatus::Ok) return guideStatus;
-                if (localMasksNeedGuide) {
-                    guideAnchors = prepareLocalMaskAnchors(
-                        guideImg, stateSnap.localMasks, nullptr, true);
+                if (localMasksNeedGuide || !exactV5) {
+                    const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs)));
+                    const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs)));
+                    ImageData guideImg = source.resized(gW, gH, local.processingVersion);
+                    const BasicToneV3Field* guideFieldPtr =
+                        (exactV5 && cachedGuideBasicField) ? cachedGuideBasicField.get() : nullptr;
+                    const RenderStatus guideStatus = runStages1to4(
+                        guideImg, canvasW, canvasH, SubRectMap{},
+                        guideFieldPtr,
+                        (basicToneActive && !exactV5) ? &guideBasicField : nullptr,
+                        (spotHealActive && !spotHealHasAuto) ? &resolvedSpotHeal : nullptr,
+                        nullptr,
+                        (spotHealActive && spotHealHasAuto) ? &resolvedSpotHeal : nullptr);
+                    if (guideStatus != RenderStatus::Ok) return guideStatus;
+                    if (localMasksNeedGuide) {
+                        guideAnchors = prepareLocalMaskAnchors(guideImg, stateSnap.localMasks, nullptr, true);
+                    }
                 }
             }
 
@@ -885,13 +951,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 auto extractPreparedPatch = [&](const RoiSubRect& patchRect, ImageData& outPatch) -> RenderStatus {
                     outPatch = source.region(patchRect);
                     if (outPatch.width <= 0 || outPatch.height <= 0) return RenderStatus::ProcessingError;
-                    for (auto& px : outPatch.pixels) {
-                        RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
-                        p.r *= expWB.r;
-                        p.g *= expWB.g;
-                        p.b *= expWB.b;
-                        px = p;
-                    }
+                    for (auto& px : outPatch.pixels) px = applyProbeExpWb(px);
                     return RenderStatus::Ok;
                 };
 
@@ -964,8 +1024,11 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 double(srcRect.x0), double(srcRect.y0),
                 double(srcRect.width()), double(srcRect.height())
             };
+            const BasicToneV3Field* roiGuideBasicPtr = cachedGuideBasicField
+                ? cachedGuideBasicField.get()
+                : ((basicToneActive && !guideBasicField.empty()) ? &guideBasicField : nullptr);
             const RenderStatus roiStatus = runStages1to4(roiImg, canvasW, canvasH, roiMap,
-                (basicToneActive && !guideBasicField.empty()) ? &guideBasicField : nullptr,
+                roiGuideBasicPtr,
                 nullptr,
                 spotHealActive ? &resolvedSpotHeal : nullptr,
                 auxPatchSet.empty() ? nullptr : &auxPatchSet,
@@ -984,7 +1047,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             }
             ImageData wWarped = applyGeometryROI(wImg, srcRect, canvasW, canvasH, geom, roiPlan);
             if (wWarped.width != static_cast<int>(outW) || wWarped.height != static_cast<int>(outH)) {
-                wWarped = resizeBilinear(wWarped, outW, outH);
+                wWarped = resizeForVersion(wWarped, outW, outH, local.processingVersion);
             }
             for (size_t i = 0; i < outWeights.size(); ++i) {
                 outWeights[i] = std::clamp(wWarped.pixels[i].r, 0.0f, 1.0f);
@@ -1001,6 +1064,13 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                     workH = static_cast<uint32_t>(canvasH);
                 }
             }
+            std::shared_ptr<const BasicToneV3Field> nonRoiBasicField;
+            const bool exactV5 = basicToneActive &&
+                usesBasicV5Controls(local.processingVersion) && !spotHealActive;
+            if (exactV5) {
+                nonRoiBasicField = resolveCachedMaskOverlayBasicToneField(
+                    local, stateSnap, source, wb, exposure, displayInput);
+            }
             ImageData workImg;
             std::vector<ResolvedSpotHealItem> resolvedSpotHeal;
             RenderStatus workStatus = maskOverlayWorkImage(local, stateSnap, overlayOptions,
@@ -1014,21 +1084,17 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 const float gScale = 512.0f / static_cast<float>(longest);
                 const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workW) * gScale)));
                 const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workH) * gScale)));
-                ImageData spotGuide = resizeBilinear(workImg, gW, gH);
-                for (auto& px : spotGuide.pixels) {
-                    RGB p = ColorConverter::applyMatrix(px, source.toSrgb);
-                    p.r *= expWB.r;
-                    p.g *= expWB.g;
-                    p.b *= expWB.b;
-                    px = p;
-                }
+                ImageData spotGuide = resizeForVersion(workImg, gW, gH, local.processingVersion);
+                for (auto& px : spotGuide.pixels) px = applyProbeExpWb(px);
                 resolveSpotHealSources(spotGuide, spotHeal, SubRectMap{}, resolvedSpotHeal);
                 workStatus = runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
             } else if (spotHealActive && spotHealHasAuto) {
                 workStatus = runStages1to4(
                     workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, nullptr, nullptr, &resolvedSpotHeal);
             } else {
-                workStatus = runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr);
+                workStatus = runStages1to4(
+                    workImg, canvasW, canvasH, SubRectMap{},
+                    nonRoiBasicField ? nonRoiBasicField.get() : nullptr);
             }
             if (workStatus != RenderStatus::Ok) return workStatus;
             std::vector<float> workWeights;
@@ -1046,7 +1112,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                     return RenderStatus::ProcessingError;
                 }
                 if (wWarped.width != static_cast<int>(outW) || wWarped.height != static_cast<int>(outH)) {
-                    wWarped = resizeBilinear(wWarped, outW, outH);
+                    wWarped = resizeForVersion(wWarped, outW, outH, local.processingVersion);
                 }
                 for (size_t i = 0; i < outWeights.size(); ++i) {
                     outWeights[i] = std::clamp(wWarped.pixels[i].r, 0.0f, 1.0f);
@@ -1056,87 +1122,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             }
         }
 
-        const bool defaultTint = overlayOptions.tintR == 0.0f &&
-                                 overlayOptions.tintG == 0.0f &&
-                                 overlayOptions.tintB == 0.0f;
-        const float tr = (defaultTint ? 1.0f : overlayOptions.tintR) * 255.0f;
-        const float tg = (defaultTint ? 0.15f : overlayOptions.tintG) * 255.0f;
-        const float tb = (defaultTint ? 0.75f : overlayOptions.tintB) * 255.0f;
-        const float opacity = std::clamp(overlayOptions.opacity, 0.0f, 1.0f);
-
-        auto toU8 = [](float v) noexcept -> uint8_t {
-            return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
-        };
-
-        if (baseImage != nullptr) {
-            const size_t bpp = (baseImage->format == PixelBufferFormat::RGB8) ? 3u : 4u;
-            const size_t srcStride = baseImage->strideBytes > 0u
-                ? static_cast<size_t>(baseImage->strideBytes)
-                : static_cast<size_t>(outW) * bpp;
-            const size_t dstStride = static_cast<size_t>(outW) * bpp;
-            const size_t totalBytes = static_cast<size_t>(outH) * dstStride;
-            void* mem = std::malloc(totalBytes);
-            if (!mem) return RenderStatus::OutOfMemory;
-            outOverlay.data = mem;
-            outOverlay.sizeBytes = totalBytes;
-            outOverlay.width = outW;
-            outOverlay.height = outH;
-            outOverlay.strideBytes = static_cast<uint32_t>(dstStride);
-            outOverlay.format = baseImage->format;
-
-            const auto* srcBytes = static_cast<const uint8_t*>(baseImage->data);
-            auto* dstBytes = static_cast<uint8_t*>(mem);
-            for (uint32_t y = 0u; y < outH; ++y) {
-                const uint8_t* srcRow = srcBytes + static_cast<size_t>(y) * srcStride;
-                uint8_t* dstRow = dstBytes + static_cast<size_t>(y) * dstStride;
-                const float* wRow = outWeights.data() + static_cast<size_t>(y) * static_cast<size_t>(outW);
-                for (uint32_t x = 0u; x < outW; ++x) {
-                    const float a = std::clamp(wRow[x] * opacity, 0.0f, 1.0f);
-                    const float ia = 1.0f - a;
-                    const uint8_t* sPx = srcRow + static_cast<size_t>(x) * bpp;
-                    uint8_t* dPx = dstRow + static_cast<size_t>(x) * bpp;
-                    if (baseImage->format == PixelBufferFormat::BGRA8) {
-                        dPx[0] = toU8(static_cast<float>(sPx[0]) * ia + tb * a);
-                        dPx[1] = toU8(static_cast<float>(sPx[1]) * ia + tg * a);
-                        dPx[2] = toU8(static_cast<float>(sPx[2]) * ia + tr * a);
-                        dPx[3] = sPx[3];
-                    } else {
-                        dPx[0] = toU8(static_cast<float>(sPx[0]) * ia + tr * a);
-                        dPx[1] = toU8(static_cast<float>(sPx[1]) * ia + tg * a);
-                        dPx[2] = toU8(static_cast<float>(sPx[2]) * ia + tb * a);
-                        if (bpp == 4u) {
-                            dPx[3] = sPx[3];
-                        }
-                    }
-                }
-            }
-        } else {
-            const size_t dstStride = static_cast<size_t>(outW) * 4u;
-            const size_t totalBytes = static_cast<size_t>(outH) * dstStride;
-            void* mem = std::malloc(totalBytes);
-            if (!mem) return RenderStatus::OutOfMemory;
-            outOverlay.data = mem;
-            outOverlay.sizeBytes = totalBytes;
-            outOverlay.width = outW;
-            outOverlay.height = outH;
-            outOverlay.strideBytes = static_cast<uint32_t>(dstStride);
-            outOverlay.format = PixelBufferFormat::RGBA8;
-
-            const uint8_t trU8 = toU8(tr);
-            const uint8_t tgU8 = toU8(tg);
-            const uint8_t tbU8 = toU8(tb);
-            auto* dstBytes = static_cast<uint8_t*>(mem);
-            for (size_t i = 0; i < outWeights.size(); ++i) {
-                const float a = std::clamp(outWeights[i] * opacity, 0.0f, 1.0f);
-                uint8_t* dPx = dstBytes + i * 4u;
-                dPx[0] = trU8;
-                dPx[1] = tgU8;
-                dPx[2] = tbU8;
-                dPx[3] = toU8(a * 255.0f);
-            }
-        }
-
-        return RenderStatus::Ok;
+        return writeMaskOverlayOutput(outWeights, outW, outH, overlayOptions, baseImage, outOverlay);
     } catch (const ProcessingCancelled&) {
         return RenderStatus::Cancelled;
     } catch (const std::bad_alloc&) {

@@ -1,6 +1,7 @@
 #include "../Bridge/CatalogModels.h"
 #include "../Bridge/CurveColorTypes.h"
 #include "../Bridge/DevelopController.h"
+#include "../Bridge/DisplayV5RelativeWhiteBalance.h"
 #include "../Bridge/EditHistoryLedger.h"
 #include "../Bridge/EditStoreBridge.h"
 #include "../Bridge/Rfb1Encoder.h"
@@ -136,6 +137,7 @@ private slots:
     void testAStepThatChangesNothingLeavesTheHistoryAlone_data();
     void testAStepThatChangesNothingLeavesTheHistoryAlone();
     void testQmlUiInstantiationAndUndoBindings();
+    void testDisplayV5RelativeWhiteBalanceUiController();
 };
 
 void HistoryCurveColorTests::testToneCurveCAbiSampling() {
@@ -771,6 +773,80 @@ void HistoryCurveColorTests::testQmlUiInstantiationAndUndoBindings() {
     QVERIFY2(miniWheel->width() >= 70.0 && miniWheel->height() >= 70.0,
              qPrintable(QStringLiteral("miniWheel size=%1x%2").arg(miniWheel->width()).arg(miniWheel->height())));
     QVERIFY(warnings.isEmpty());
+}
+
+void HistoryCurveColorTests::testDisplayV5RelativeWhiteBalanceUiController() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    const QString rasterPath = tmp.filePath(QStringLiteral("sample.png"));
+    QVERIFY(makeColorfulGradientRaster(96, 72).save(rasterPath));
+
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(dataDir);
+    ctrl.openFile(rasterPath);
+    QVERIFY(waitSettled(ctrl));
+    QVERIFY(ctrl.isRasterPhoto());
+
+    // New ordinary photo starts on v5; an explicit v4 stays in Kelvin (2000..15000).
+    QCOMPARE(ctrl.processingVersion(), 5);
+    ctrl.setProcessingVersion(4);
+    const QVariantMap v4State = ctrl.wbDisplayState();
+    QCOMPARE(v4State.value(QStringLiteral("relative")).toBool(), false);
+    QCOMPARE(v4State.value(QStringLiteral("tempMin")).toDouble(), 2000.0);
+    QCOMPARE(v4State.value(QStringLiteral("tempMax")).toDouble(), 15000.0);
+    QCOMPARE(v4State.value(QStringLiteral("tempUnit")).toString(), QStringLiteral("K"));
+
+    // Switch to v5 -> -100..100 relative WB slider, tint -100..100.
+    ctrl.setProcessingVersion(5);
+    const QVariantMap v5Init = ctrl.wbDisplayState();
+    QCOMPARE(v5Init.value(QStringLiteral("relative")).toBool(), true);
+    QCOMPARE(v5Init.value(QStringLiteral("tempMin")).toDouble(), -100.0);
+    QCOMPARE(v5Init.value(QStringLiteral("tempMax")).toDouble(), 100.0);
+    QCOMPARE(v5Init.value(QStringLiteral("tempStep")).toDouble(), 1.0);
+    QCOMPARE(v5Init.value(QStringLiteral("tempDefault")).toDouble(), 0.0);
+    QCOMPARE(v5Init.value(QStringLiteral("tempUnit")).toString(), QString());
+    QCOMPARE(v5Init.value(QStringLiteral("tintMin")).toDouble(), -100.0);
+    QCOMPARE(v5Init.value(QStringLiteral("tintMax")).toDouble(), 100.0);
+
+    // Set +37 via UI setter -> stores exact Kelvin and reads back +37.
+    ctrl.setWbTempDisplayValue(37.0, false);
+    const double expectedK = rawlab::display_v5_wb::kelvinFromSlider(37.0);
+    const double storedK = ctrl.wbTempKelvin();
+    QVERIFY(std::abs(storedK - expectedK) < 0.05);
+    const QVariantMap v5After = ctrl.wbDisplayState();
+    QCOMPARE(std::lround(v5After.value(QStringLiteral("tempValue")).toDouble()), 37L);
+
+    // Switch v5 -> v4: displays Kelvin, stored Kelvin unchanged.
+    ctrl.setProcessingVersion(4);
+    const QVariantMap v4After = ctrl.wbDisplayState();
+    QCOMPARE(v4After.value(QStringLiteral("relative")).toBool(), false);
+    QCOMPARE(v4After.value(QStringLiteral("tempUnit")).toString(), QStringLiteral("K"));
+    QCOMPARE(ctrl.wbTempKelvin(), storedK);
+    QCOMPARE(v4After.value(QStringLiteral("tempValue")).toDouble(), storedK);
+
+    // Switch back to v5 and reset to 0 -> stores exact 6500 and clears modified flag.
+    ctrl.setProcessingVersion(5);
+    QCOMPARE(std::lround(ctrl.wbDisplayState().value(QStringLiteral("tempValue")).toDouble()), 37L);
+    ctrl.setWbTempDisplayValue(0.0, false);
+    QCOMPARE(ctrl.wbTempKelvin(), 6500.0);
+    QVERIFY(!ctrl.colorGroupModified());
+
+    // Real RAW at v5 keeps Kelvin 2000..15000 untouched.
+    const QString rawPath = QStringLiteral(RAWLAB_SOURCE_ROOT "/lutools/tests/fixtures/bayer-demosaic.dng");
+    QVERIFY(QFileInfo::exists(rawPath));
+    ctrl.openFile(rawPath);
+    QVERIFY(waitSettled(ctrl));
+    QVERIFY(!ctrl.isRasterPhoto());
+    ctrl.setProcessingVersion(5);
+    const QVariantMap rawV5 = ctrl.wbDisplayState();
+    QCOMPARE(rawV5.value(QStringLiteral("relative")).toBool(), false);
+    QCOMPARE(rawV5.value(QStringLiteral("tempMin")).toDouble(), 2000.0);
+    QCOMPARE(rawV5.value(QStringLiteral("tempMax")).toDouble(), 15000.0);
+    QCOMPARE(rawV5.value(QStringLiteral("tempStep")).toDouble(), 10.0);
+    QCOMPARE(rawV5.value(QStringLiteral("tempUnit")).toString(), QStringLiteral("K"));
+    QCOMPARE(rawV5.value(QStringLiteral("tintMin")).toDouble(), -150.0);
+    QCOMPARE(rawV5.value(QStringLiteral("tintMax")).toDouble(), 150.0);
 }
 
 QTEST_MAIN(HistoryCurveColorTests)

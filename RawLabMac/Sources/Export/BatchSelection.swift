@@ -140,7 +140,7 @@ struct MacCollectionExportPreparation {
             }
             let look = state.settings.hdr!.lookSettings
             guard look.assetIsAvailable() else { throw AdjustmentTransferError.missingLook(look.name ?? "HDR LUT") }
-        } else if state.settings.processing.version == 4,
+        } else if state.settings.processing.supportsRawFrontEndV4,
                   let inputProfile = state.settings.inputProfile,
                   inputProfile.source == .dcpFile {
             do {

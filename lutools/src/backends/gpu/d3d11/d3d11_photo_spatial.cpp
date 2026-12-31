@@ -296,6 +296,12 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
     const size_t bfCount = static_cast<size_t>(fw) * fh;
     allocateTyped(basicBaseField, bfCount, sizeof(float) * 2, true);
     allocateTyped(basicField, bfCount, sizeof(float) * 2, true);
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const RGB effectiveWb = unrollLuma
+        ? RGB(unitWb.r * scalarExp, unitWb.g * scalarExp, unitWb.b * scalarExp)
+        : unitWb;
+    const uint32_t unrollFlag = unrollLuma ? 1u : 0u;
     uint64_t bfKey = 0;
     if (sourceRev != 0 && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
         bfKey = 14695981039346656037ull;
@@ -305,7 +311,9 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
         bfKey = fnvHashVal(bfKey, fw);
         bfKey = fnvHashVal(bfKey, fh);
         bfKey = fnvHashVal(bfKey, toSrgb);
-        bfKey = fnvHashVal(bfKey, unitWb);
+        bfKey = fnvHashVal(bfKey, effectiveWb);
+        bfKey = fnvHashVal(bfKey, varianceEps);
+        bfKey = fnvHashVal(bfKey, unrollFlag);
         bfKey = fnvHashVal(bfKey, sony2fuji::fnvHashSpotHeal(params.spotHeal));
     }
     const bool bfHit = bfKey != 0 && bfKey == basicFieldGpuKey &&
@@ -318,10 +326,11 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
     p.fieldWidth = fw;
     p.fieldHeight = fh;
     p.radius = bfRadius;
-    p.log2Exposure = std::log2(std::max(scalarExp, 1e-7f));
+    p.log2Exposure = unrollLuma ? 0.0f : std::log2(std::max(scalarExp, 1e-7f));
     for (int r = 0; r < 3; ++r)
         for (int col = 0; col < 3; ++col) p.matrixRows[r][col] = toSrgb[r][col];
-    p.wb[0] = unitWb.r; p.wb[1] = unitWb.g; p.wb[2] = unitWb.b;
+    p.matrixRows[0][3] = unrollLuma ? 1.0f : 0.0f;
+    p.wb[0] = effectiveWb.r; p.wb[1] = effectiveWb.g; p.wb[2] = effectiveWb.b; p.wb[3] = varianceEps;
     const uint32_t total = static_cast<uint32_t>(bfCount);
     if (!bfHit) {
         allocateTyped(basicTmpField, bfCount, sizeof(float) * 2, true);
@@ -344,17 +353,27 @@ void D3D11PhotoRenderer::Impl::buildBasicFieldGpu(
 void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     const RenderParams& params, const RGB* srcPixels, int srcW, int srcH,
     const ColorConverter::Matrix3x3& mat, const RGB& exposureWb,
-    bool applyCalibBeforeField, Parameters& targetParams) {
+    bool applyCalibBeforeField, Parameters& targetParams,
+    BasicToneGuideQuantiles* outQuantiles) {
     const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : srcW;
     const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : srcH;
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
-    const BasicToneV3Field field = (applyCalibBeforeField && prepCal.active)
-        ? buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb,
-            +[](const RGB& linear, const void* ctx) -> RGB {
-                return applyCameraCalibrationPixel(
-                    linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-            }, &prepCal, diagW, diagH)
-        : buildBasicToneV3Field(srcPixels, srcW, srcH, mat, exposureWb, diagW, diagH);
+    const float varianceEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    const bool applyDv5 = applyCalibBeforeField && params.displayV5ExpWb.active;
+    const RGB buildWb = applyDv5 ? RGB(1.0f, 1.0f, 1.0f) : exposureWb;
+    const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*> postCtx{
+        applyDv5 ? &params.displayV5ExpWb : nullptr,
+        (applyCalibBeforeField && prepCal.active) ? &prepCal : nullptr
+    };
+    auto applyPost = +[](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const std::pair<const DisplayV5ExposureWbParams*, const PreparedCameraCalibration*>*>(ctx);
+        RGB r = c.first ? applyDisplayV5ExposureWb(linear, *c.first) : linear;
+        return c.second ? applyCameraCalibrationPixel(r, *c.second) : r;
+    };
+    const BasicToneV3Field field = buildBasicToneV3Field(srcPixels, srcW, srcH, mat, buildWb,
+        (postCtx.first || postCtx.second) ? applyPost : nullptr, &postCtx,
+        diagW, diagH, varianceEps, unrollLuma);
     const size_t n = field.slope.size();
     std::vector<float> packed(n * 2u);
     for (size_t i = 0; i < n; ++i) {
@@ -363,6 +382,17 @@ void D3D11PhotoRenderer::Impl::buildAndUploadBasicField(
     }
     targetParams.basicV3[2] = static_cast<uint32_t>(field.width);
     targetParams.basicV3[3] = static_cast<uint32_t>(field.height);
+    if (outQuantiles && field.guideQuantiles.valid) {
+        *outQuantiles = field.guideQuantiles;
+    }
+    if (field.guideQuantiles.valid && usesBasicV5Controls(params.processingVersion)) {
+        const auto btV5 = resolveGpuBasicToneV5GainParams(params, field.guideQuantiles);
+        targetParams.contrastV5[3] = 0.0f;
+        targetParams.basicToneV5A[0] = btV5.sLo; targetParams.basicToneV5A[1] = btV5.sSpan;
+        targetParams.basicToneV5A[2] = btV5.sCoeff; targetParams.basicToneV5A[3] = btV5.hLo;
+        targetParams.basicToneV5B[0] = btV5.hSpan; targetParams.basicToneV5B[1] = btV5.hCoeff;
+        targetParams.basicToneV5B[2] = btV5.displayMix; targetParams.basicToneV5B[3] = 0.0f;
+    }
     cachedBasicField.reset();
     basicFieldGpuKey = 0;
     allocateTyped(basicField, n, sizeof(float) * 2u, false);
@@ -418,8 +448,10 @@ void D3D11PhotoRenderer::Impl::dispatchAtmo(
 
 void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
     Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
-    bool basicV3Atmo, SpatialGpuParams& outTemplate) {
+    ProcessingVersion version, uint32_t targetGamut, SpatialGpuParams& outTemplate) {
     ensureAtmoShaders();
+    const bool basicV3Atmo = usesBasicV3Controls(version);
+    const bool basicV5Atmo = usesBasicV5Controls(version);
     const size_t atmoCount = static_cast<size_t>(aw) * ah;
     constexpr uint32_t kNumAirGroups = 64u;
     allocateTyped(atmoAnalysis, atmoCount, sizeof(RGB), true);
@@ -431,17 +463,20 @@ void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
     allocateTyped(atmoHist, 4096u, sizeof(uint32_t), true);
     allocateTyped(atmoState, 4u, sizeof(uint32_t), true);
     allocateTyped(atmoPartials, kNumAirGroups * 2u, sizeof(float) * 4u, true);
-    allocateTyped(dehazeField, atmoCount * 3u + 3u, sizeof(float), true);
+    allocateTyped(dehazeField, ((atmoCount * 3u + 3u) + 1u) & ~size_t(1u), sizeof(float), true);
     std::vector<uint32_t> zeroHist(4096u, 0u);
     writeBytes(atmoHist, zeroHist.data(), zeroHist.size() * sizeof(uint32_t));
 
-    const uint32_t dRadius = static_cast<uint32_t>(
-        std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.0075))));
+    const int longEdge = static_cast<int>(std::max(aw, ah));
+    const uint32_t dRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.0075))));
+    const uint32_t r2 = basicV5Atmo ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.03)))) : dRadius;
+    const uint32_t gRadius = basicV5Atmo ? static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(longEdge * 0.06)))) : (2u * dRadius);
+    const uint32_t v5Bits = basicV5Atmo ? (2u | ((targetGamut & 3u) << 3u)) : 0u;
     D3DAtmoFieldGpuParams ap{};
     ap.srcWidth = pw; ap.srcHeight = ph; ap.aw = aw; ap.ah = ah;
-    ap.radius = dRadius; ap.basicV3 = 0u; ap.epsilon = 0.001f;
-    ap.minTransmission = basicV3Atmo ? 0.2f : 0.5f;
-    ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / 500u));
+    ap.radius = dRadius; ap.basicV3 = v5Bits; ap.epsilon = 0.001f;
+    ap.minTransmission = basicV5Atmo ? 0.06f : (basicV3Atmo ? 0.2f : 0.5f);
+    ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / (basicV5Atmo ? 200u : 500u)));
     ap.totalPixels = static_cast<uint32_t>(atmoCount);
     ap.numGroups = kNumAirGroups;
     const uint32_t total = ap.totalPixels;
@@ -454,22 +489,34 @@ void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
       dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
     { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoHist};
       dispatchAtmo(atmoDarkHistShader.Get(), ap, s, u, total, 256u, false); }
-    { const Buffer* s[6]{nullptr, nullptr, nullptr, nullptr, &atmoHist}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoState};
-      dispatchAtmo(atmoFindThreshShader.Get(), ap, s, u, 1u, 1u, true); }
+    { const Buffer* s[6]{nullptr, &atmoDark, nullptr, nullptr, &atmoHist}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoState};
+      dispatchAtmo(atmoFindThreshShader.Get(), ap, s, u, 1u, 128u, true); }
     { const Buffer* s[6]{&atmoAnalysis, &atmoDark, nullptr, nullptr, &atmoState}; const Buffer* u[5]{nullptr, nullptr, &atmoPartials};
       dispatchAtmo(atmoSumPartialsShader.Get(), ap, s, u, kNumAirGroups, 256u, true); }
     { const Buffer* s[6]{nullptr, nullptr, &atmoPartials, nullptr, &atmoState}; const Buffer* u[5]{&dehazeField};
       dispatchAtmo(atmoFinalizeAirShader.Get(), ap, s, u, 1u, 1u, true); }
     { const Buffer* s[6]{&atmoAnalysis, nullptr, nullptr, &dehazeField}; const Buffer* u[5]{&atmoDark};
       dispatchAtmo(atmoNormDarkShader.Get(), ap, s, u, total, 128u, false); }
+    ap.radius = r2;
     { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
       dispatchAtmo(atmoMinHShader.Get(), ap, s, u, total, 128u, false); }
     { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
       dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
-    { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
-      dispatchAtmo(atmoTransShader.Get(), ap, s, u, total, 128u, false); }
-    ap.radius = 2u * dRadius;
-    { const Buffer* s[6]{nullptr, &atmoLuma, nullptr, &atmoTmp1}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
+    Buffer* guideInput = &atmoTmp1;
+    if (basicV5Atmo) {
+        ap.basicV3 = v5Bits | 4u;
+        { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+          dispatchAtmo(atmoMinHShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
+          dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
+        ap.basicV3 = v5Bits;
+        guideInput = &atmoDark;
+    } else {
+        const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+        dispatchAtmo(atmoTransShader.Get(), ap, s, u, total, 128u, false);
+    }
+    ap.radius = gRadius;
+    { const Buffer* s[6]{nullptr, &atmoLuma, nullptr, guideInput}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
       dispatchAtmo(atmoBox4HShader.Get(), ap, s, u, total, 128u, false); }
     { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4A}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4B};
       dispatchAtmo(atmoBox4VShader.Get(), ap, s, u, total, 128u, false); }
@@ -479,7 +526,7 @@ void D3D11PhotoRenderer::Impl::buildDehazeAnalysisGpu(
       dispatchAtmo(atmoBox4VPackShader.Get(), ap, s, u, total, 128u, false); }
 
     outTemplate = {};
-    outTemplate.flags[0] = basicV3Atmo ? 1u : 0u;
+    outTemplate.flags[0] = (basicV3Atmo ? 1u : 0u) | (basicV5Atmo ? (2u | ((targetGamut & 3u) << 2u)) : 0u);
     outTemplate.flags[1] = aw;
     outTemplate.flags[2] = ah;
     outTemplate.flags[3] = 0u;
@@ -534,6 +581,51 @@ void D3D11PhotoRenderer::Impl::buildClarityFieldGpu(
     outTemplate.flags[1] = aw;
     outTemplate.flags[2] = ah;
     outTemplate.flags[3] = 0u;
+}
+
+void D3D11PhotoRenderer::Impl::buildTextureV5FieldGpu(
+    Buffer& srcRgb, uint32_t srcW, uint32_t srcH,
+    const TextureV5GridParams& grid, int32_t originX, int32_t originY,
+    uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
+    uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0, TextureV5Field* cachePtr) {
+    ensureAtmoShaders();
+    const int s = std::max(1, grid.s), q = std::max(1, grid.q);
+    auto floorDiv = [](int a, int b) noexcept -> int { const int d = a / b, r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? (d - 1) : d; };
+    outGx0 = floorDiv(originX, s); outGy0 = floorDiv(originY, s);
+    outGw = static_cast<uint32_t>(std::max(1, floorDiv(originX + static_cast<int>(srcW) - 1, s) + 1 - outGx0));
+    outGh = static_cast<uint32_t>(std::max(1, floorDiv(originY + static_cast<int>(srcH) - 1, s) + 1 - outGy0));
+    const size_t gridCount = static_cast<size_t>(outGw) * static_cast<size_t>(outGh);
+    const size_t fieldFloats = ((gridCount * 5u) + 1u) & ~size_t(1u);
+    const size_t fieldBytes = fieldFloats * sizeof(float);
+    if (allowCache && cacheKey != 0 && texV5GpuKey == cacheKey && texV5Field.bytes >= fieldBytes &&
+        texV5GridW == outGw && texV5GridH == outGh && texV5Gx0 == outGx0 && texV5Gy0 == outGy0) return;
+    texV5GpuKey = 0;
+    allocateTyped(atmoTmp4A, gridCount, sizeof(float) * 4u, true);
+    allocateTyped(atmoTmp4B, gridCount, sizeof(float) * 4u, true);
+    allocateTyped(atmoDark, gridCount, sizeof(float), true);
+    allocateTyped(atmoLuma, gridCount, sizeof(float), true);
+    allocateTyped(texV5Field, fieldFloats, sizeof(float), true);
+    D3DAtmoFieldGpuParams ap{};
+    ap.srcWidth = srcW; ap.srcHeight = srcH; ap.aw = outGw; ap.ah = outGh; ap.radius = static_cast<uint32_t>(q);
+    ap.basicV3 = (static_cast<uint32_t>(s) & 0xFFu) | ((targetGamut & 3u) << 8u);
+    ap.epsilon = static_cast<float>(originX); ap.minTransmission = static_cast<float>(outGy0);
+    ap.topCount = static_cast<uint32_t>(originY); ap.numGroups = static_cast<uint32_t>(outGx0);
+    ap.totalPixels = static_cast<uint32_t>(gridCount);
+    const uint32_t total = ap.totalPixels;
+    { const Buffer* sv[6]{&srcRgb}; const Buffer* uv[5]{&atmoDark, nullptr, &atmoTmp4A};
+      dispatchAtmo(atmoTexV5DownsampleShader.Get(), ap, sv, uv, total, 128u, false); }
+    { const Buffer* sv[6]{nullptr, &atmoDark, &atmoTmp4A}; const Buffer* uv[5]{&atmoLuma, nullptr, &atmoTmp4B};
+      dispatchAtmo(atmoTexV5BoxHShader.Get(), ap, sv, uv, total, 128u, false); }
+    { const Buffer* sv[6]{nullptr, &atmoLuma, &atmoTmp4B}; const Buffer* uv[5]{&atmoDark, nullptr, &atmoTmp4A};
+      dispatchAtmo(atmoTexV5VarPrepVShader.Get(), ap, sv, uv, total, 128u, false); }
+    { const Buffer* sv[6]{nullptr, &atmoDark, &atmoTmp4A}; const Buffer* uv[5]{&atmoLuma, nullptr, &atmoTmp4B};
+      dispatchAtmo(atmoTexV5FinalHShader.Get(), ap, sv, uv, total, 128u, false); }
+    { const Buffer* sv[6]{nullptr, &atmoLuma, &atmoTmp4B}; const Buffer* uv[5]{&texV5Field};
+      dispatchAtmo(atmoTexV5FinalVShader.Get(), ap, sv, uv, total, 128u, false); }
+    ++texV5FieldBuilds; if (cachePtr) ++cachePtr->builds;
+    if (allowCache && cacheKey != 0) {
+        texV5GpuKey = cacheKey; texV5GridW = outGw; texV5GridH = outGh; texV5Gx0 = outGx0; texV5Gy0 = outGy0;
+    } else { texV5GpuKey = 0; }
 }
 
 void D3D11PhotoRenderer::Impl::dispatchChroma(

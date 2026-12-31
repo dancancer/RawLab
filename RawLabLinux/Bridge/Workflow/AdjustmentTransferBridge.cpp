@@ -308,7 +308,7 @@ bool AdjustmentTransferBridge::buildFullTransferPayload(
     QJsonObject src = payload.value(QStringLiteral("source")).toObject();
     src.insert(QStringLiteral("identifier"), photoPath.isEmpty() ? QStringLiteral("photo") : photoPath);
     src.insert(QStringLiteral("is_raw"), !isRaster);
-    src.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, 4u)));
+    src.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, kMaxProcessingVersion)));
     if (hasRecipe) {
         src.insert(QStringLiteral("recipe"), QJsonObject{
             {QStringLiteral("id"), state.lookId},
@@ -353,7 +353,7 @@ bool AdjustmentTransferBridge::captureTransferPayload(
     req.insert(QStringLiteral("is_hdr"), false);
     req.insert(QStringLiteral("is_raw"), !isRaster);
     req.insert(QStringLiteral("identifier"), photoPath.isEmpty() ? QStringLiteral("capture") : photoPath);
-    req.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, 4u)));
+    req.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, kMaxProcessingVersion)));
     req.insert(QStringLiteral("scope"), QStringLiteral("custom"));
     req.insert(QStringLiteral("fields"), fieldsArr);
     req.insert(QStringLiteral("values"), fullPayload.value(QStringLiteral("values")).toObject());

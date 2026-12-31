@@ -39,7 +39,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     private func allTarget() -> RawSettings {
-        var s = RawSettings.default; s.exposure = 1.25; s.contrast = 1.2; s.geometrySettings.cropWidth = 0.8
+        var s = RawSettings.newRaw; s.exposure = 1.25; s.contrast = 1.2; s.geometrySettings.cropWidth = 0.8
         _ = s.hslSettings.setExact(.hue, channel: 0, value: 12.375); return s
     }
 
@@ -77,7 +77,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testAtmosphereControls() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.clarity = -37.251234; source.dehaze = 42.5
         let restored = try JSONDecoder().decode(RawSettings.self, from: JSONEncoder().encode(source))
         XCTAssertEqual(restored, source, "Atmosphere precision survives persistence")
@@ -132,7 +132,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testToneControls() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.blackPoint = -37.25; source.whitePoint = 42.5; source.vibrance = 18.125
         let restored = try JSONDecoder().decode(RawSettings.self, from: JSONEncoder().encode(source))
         XCTAssertEqual(restored, source, "Tone controls persist as one optional object")
@@ -207,7 +207,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testColorGrading() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.gradingSettings[.shadows] = ColorGradingWheel(hue: 231.25, saturation: 0)
         source.gradingSettings[.midtones] = ColorGradingWheel(hue: 110.125, saturation: 32.375)
         source.gradingSettings[.highlights] = ColorGradingWheel(hue: 359.999999, saturation: 99.5)
@@ -354,6 +354,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
 
     func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
         var source = RawSettings.default
+        source.processing = .v4
         source.rawDetail = false
         source.exposure = 0.4
         let payload = try IOSAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
@@ -478,7 +479,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testScopes() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.exposure = 1.25; source.contrast = 1.2; source.geometrySettings.cropWidth = 0.8
         XCTAssertTrue(source.hslSettings.setExact(.hue, channel: 0, value: 12.375), "Fractional HSL fixture is valid")
         let standard = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)

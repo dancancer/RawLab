@@ -38,7 +38,7 @@ std::optional<std::pair<double, double>> probeRawAsShotWbWithSession(
     req.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
     req.struct_size = sizeof(req);
     req.input_path = utf8.c_str();
-    req.processing_version = static_cast<sony2fuji_processing_version>(std::clamp<uint32_t>(processingVersion, 1u, 4u));
+    req.processing_version = static_cast<sony2fuji_processing_version>(std::clamp<uint32_t>(processingVersion, 1u, kMaxProcessingVersion));
     req.x3f_mode = static_cast<sony2fuji_x3f_mode>(x3fMode);
     req.exposure_mode = static_cast<sony2fuji_raw_exposure_mode>(exposureMode);
     req.recipe_active = 1;
@@ -314,6 +314,7 @@ int WorkflowController::applyTransferPayloadToPaths(
             if (!isRaster && !isX3f) {
                 curState.params.captureSharpening = owner_->captureSharpeningDefaults_.toNewRawSettings();
                 curState.params.rawDetail = curState.params.captureSharpening.enabled;
+                curState.params.waveletDenoise = WaveletDenoiseState::baseline(curState.params.processingVersion, false, false, false);
             }
         }
         std::optional<std::pair<double, double>> targetWb;

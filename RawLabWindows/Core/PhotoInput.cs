@@ -107,7 +107,7 @@ internal static class PhotoInput
     internal static HDRProbeState ProbeCameraRaw(string path, out HDRSourceInfo? info, int processingVersion = 3)
     {
         if (!IsRaw(path)) { info = null; return HDRProbeState.NotHDR; }
-        var effectiveVersion = Math.Clamp(processingVersion, 1, 4);
+        var effectiveVersion = Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion);
         return PhotoProbeCache.Shared.GetOrProbe(path, cameraRaw: true, effectiveVersion,
             ProbeCameraRawUncached, out info);
     }
@@ -196,7 +196,9 @@ internal static class PhotoInput
     {
         var prepared = ApplyDefaultCaptureSharpening(path, PrepareInputSettings(path, new Adjustments()), captureSharpeningDefaults);
         if (IsX3f(path)) prepared.X3fMode = X3fDefaultMode(path);
-        return PrepareHDRInputSettings(path, prepared);
+        prepared = PrepareHDRInputSettings(path, prepared);
+        prepared.Denoise = DenoiseSettings.Baseline(prepared.Processing.Version, path, prepared.IsHDREditing);
+        return prepared;
     }
 
     internal static Func<string, X3fMode> CreateBatchX3fModeResolver(

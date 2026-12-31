@@ -2,6 +2,7 @@
 #include "domain/store/gui_store_capture_sharpening.h"
 
 #include "domain/recipe/local_masks_recipe.h"
+#include "sony2fuji/processing_version.h"
 
 #include <array>
 #include <unordered_map>
@@ -299,12 +300,12 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                    !existingState.at("settings").at("masterRecipeID").get<std::string>().empty()) {
             existingRecipeId = existingState.at("settings").at("masterRecipeID").get<std::string>();
         }
-        std::optional<int> oldProcVer;
+        std::optional<int64_t> oldProcVer;
         if (hasExistingSettings && existingState.at("settings").contains("processing") &&
             existingState.at("settings").at("processing").is_object() &&
-            existingState.at("settings").at("processing").contains("version") &&
-            existingState.at("settings").at("processing").at("version").is_number_integer()) {
-            oldProcVer = existingState.at("settings").at("processing").at("version").get<int>();
+            existingState.at("settings").at("processing").contains("version")) {
+            int64_t pv = 0;
+            if (isStrictIntJson(existingState.at("settings").at("processing").at("version"), pv)) oldProcVer = pv;
         }
         Json mergedSettings;
         std::optional<std::string> upgradedLutId;
@@ -428,13 +429,14 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             mergedSettings = newState.at("settings");
         }
 
-        std::optional<int> newProcVer;
+        std::optional<int64_t> newProcVer;
         if (mergedSettings.contains("processing") && mergedSettings.at("processing").is_object() &&
-            mergedSettings.at("processing").contains("version") &&
-            mergedSettings.at("processing").at("version").is_number_integer()) {
-            newProcVer = mergedSettings.at("processing").at("version").get<int>();
+            mergedSettings.at("processing").contains("version")) {
+            int64_t pv = 0;
+            if (isStrictIntJson(mergedSettings.at("processing").at("version"), pv)) newProcVer = pv;
         }
-        if (!oldProcVer.has_value() || *oldProcVer != 4 || newProcVer != 4) {
+        if (!oldProcVer.has_value() || !usesFrontEndV4(*oldProcVer) ||
+            !newProcVer.has_value() || !usesFrontEndV4(*newProcVer)) {
             mergedSettings.erase("inputProfile");
         }
         mergeStoreCaptureSharpening(adj, oldProcVer, newProcVer, mergedSettings, false);

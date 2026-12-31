@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Coarse Artifact Suppression"</string>
     <string name="denoise_custom">"Custom"</string>
     <string name="denoise_detail">"Detail Priority"</string>
+    <string name="denoise_light">"Light"</string>
     <string name="denoise_luma">"Luma Noise Reduction"</string>
     <string name="diagnostics_clear">"Clear Logs"</string>
     <string name="diagnostics_cleared">"Local diagnostic logs cleared."</string>

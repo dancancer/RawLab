@@ -75,7 +75,7 @@ final class AdjustmentTransferV22Tests: XCTestCase {
         XCTAssertNil(summary.spotHealItemCount)
         XCTAssertEqual(summary.localMasksText, "1 layer")
 
-        let emptySnapshot = PhotoEditState(settings: Adjustments())
+        let emptySnapshot = PhotoEditState(settings: .newRaw)
         XCTAssertThrowsError(try AdjustmentTransfer.capture(
             scope: .modified(includeMasks: true, includeHeal: true),
             snapshot: emptySnapshot,

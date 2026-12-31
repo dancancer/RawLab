@@ -9,6 +9,7 @@ public enum AdjustmentTransferNotice
     IgnoredRawDenoise,
     IgnoredPostRGBDenoise,
     IgnoredTargetDenoise,
+    IgnoredRelativeWhiteBalance,
     RetainedTargetProcessingVersion
 }
 
@@ -19,6 +20,7 @@ public static class AdjustmentTransferNoticeExtensions
         AdjustmentTransferNotice.IgnoredRawDenoise => "ignored_raw_denoise",
         AdjustmentTransferNotice.IgnoredPostRGBDenoise => "ignored_post_rgb_denoise",
         AdjustmentTransferNotice.IgnoredTargetDenoise => "ignored_target_denoise",
+        AdjustmentTransferNotice.IgnoredRelativeWhiteBalance => "ignored_relative_white_balance",
         AdjustmentTransferNotice.RetainedTargetProcessingVersion => "retained_target_processing_version",
         _ => throw new ArgumentOutOfRangeException(nameof(notice))
     };
@@ -28,6 +30,7 @@ public static class AdjustmentTransferNoticeExtensions
         AdjustmentTransferNotice.IgnoredRawDenoise=>"已忽略旧版 RAW 降噪（FBDD）",
         AdjustmentTransferNotice.IgnoredPostRGBDenoise=>"已忽略渲染后 RGB 降噪",
         AdjustmentTransferNotice.IgnoredTargetDenoise=>"已忽略目标不支持的普通降噪设置",
+        AdjustmentTransferNotice.IgnoredRelativeWhiteBalance=>"已忽略非 RAW 相对白平衡",
         _=>"处理版本与来源不同，已沿用当前照片的处理版本"
     };
 }
@@ -237,7 +240,7 @@ public static class AdjustmentTransfer
                 capturedHeal = srcHeal;
         }
         CaptureSharpeningSettings? capturedCaptureSharpening = null;
-        if (scope.IncludeCaptureSharpening && context.IsRaw && !PhotoInput.IsX3f(edit.Identity.Path) && edit.Settings.Processing.Version == 4)
+        if (scope.IncludeCaptureSharpening && context.IsRaw && !PhotoInput.IsX3f(edit.Identity.Path) && edit.Settings.Processing.SupportsRawFrontEndV4)
         {
             var srcCs = edit.Settings.EffectiveCaptureSharpening;
             srcCs.Validate();
@@ -245,6 +248,14 @@ public static class AdjustmentTransfer
                 capturedCaptureSharpening = srcCs;
         }
         var values=AdjustmentTransferValues.Values(edit,context);
+        var baselineWavelet = DenoiseSettings.Baseline(
+            edit.Settings.Processing.Version,
+            context.IsRaw,
+            PhotoInput.IsX3f(edit.Identity.Path),
+            edit.Settings.HDR is { Mode: HDRMode.Hdr });
+        var currentWavelet = edit.Settings.Denoise ?? DenoiseSettings.LegacyDefault;
+        var stripBaselineWavelet = scope.Kind == "modified" && baselineWavelet != DenoiseSettings.LegacyDefault && currentWavelet == baselineWavelet;
+        var injectOffWavelet = scope.Kind == "modified" && baselineWavelet != DenoiseSettings.LegacyDefault && currentWavelet == DenoiseSettings.LegacyDefault;
         if (Native.IsNativeLibraryAvailable() && (scope.Kind != "custom" || (scope.Fields?.Count ?? 0) > 0 || scope.IncludeMasks || scope.IncludeHeal))
         {
             if (scope.Kind is not ("all" or "modified" or "custom"))
@@ -274,19 +285,33 @@ public static class AdjustmentTransfer
             {
                 var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
                 var mapped = NativeDomainHelpers.MapTransferException(reason, message);
-                if (mapped.Failure == AdjustmentFailure.EmptyScope && capturedCaptureSharpening != null)
+                if (mapped.Failure == AdjustmentFailure.EmptyScope && (capturedCaptureSharpening != null || injectOffWavelet))
                 {
+                    var injected = injectOffWavelet
+                        ? new Dictionary<AdjustmentField, JsonElement> { [F.WaveletDenoise] = values[F.WaveletDenoise] }
+                        : new Dictionary<AdjustmentField, JsonElement>();
                     return new AdjustmentPayload(
                         new AdjustmentSource(context.Identifier, context.IsRaw, edit.Settings.Processing.Version, recipe),
-                        new Dictionary<AdjustmentField, JsonElement>(),
+                        injected,
                         captureSharpening: capturedCaptureSharpening);
                 }
                 throw mapped;
             }
             _ = Native.ConsumeBlobUtf8(ref errBlob);
-            return AdjustmentPayload.Parse(payloadJson).WithCaptureSharpening(capturedCaptureSharpening);
+            var parsed = AdjustmentPayload.Parse(payloadJson).WithCaptureSharpening(capturedCaptureSharpening);
+            if (stripBaselineWavelet && parsed.Values.ContainsKey(F.WaveletDenoise))
+            {
+                if (parsed.Values.Count == 1 && parsed.LocalMasks == null && parsed.SpotHeal == null && parsed.CaptureSharpening == null)
+                    throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope, "No modified fields");
+                parsed = parsed.WithoutField(F.WaveletDenoise);
+            }
+            else if (injectOffWavelet && !parsed.Values.ContainsKey(F.WaveletDenoise))
+            {
+                parsed = parsed.WithField(F.WaveletDenoise, values[F.WaveletDenoise]);
+            }
+            return parsed;
         }
-        var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2};
+        var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2, Denoise=baselineWavelet};
         var neutral=AdjustmentTransferValues.Values(new(edit.Identity,defaults.Capture(),null),context);
         var fields=scope.Kind switch {
             "all"=>AdjustmentFields.All.ToHashSet(),
@@ -395,13 +420,14 @@ public static class AdjustmentTransfer
                     case "ignored_raw_denoise": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredRawDenoise); break;
                     case "ignored_post_rgb_denoise": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredPostRGBDenoise); break;
                     case "ignored_target_denoise": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredTargetDenoise); break;
+                    case "ignored_relative_white_balance": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredRelativeWhiteBalance); break;
                     case "retained_target_processing_version": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.RetainedTargetProcessingVersion); break;
                 }
             }
         }
 
         if (root.TryGetProperty("status", out var statusEl) && statusEl.GetString() == "unchanged" &&
-            (p.CaptureSharpening == null || !context.IsRaw || PhotoInput.IsX3f(storedTarget.Identity.Path) || storedTarget.Settings.Processing.Version != 4 ||
+            (p.CaptureSharpening == null || !context.IsRaw || PhotoInput.IsX3f(storedTarget.Identity.Path) || !storedTarget.Settings.Processing.SupportsRawFrontEndV4 ||
              p.CaptureSharpening == storedTarget.Settings.EffectiveCaptureSharpening))
             return storedTarget;
 
@@ -477,7 +503,7 @@ public static class AdjustmentTransfer
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);
         if (p.LocalMasks != null) s = s with { LocalMasks = p.LocalMasks.NormalizedOrNull() };
         if (p.SpotHeal != null) s = s with { SpotHeal = p.SpotHeal.NormalizedOrNull() };
-        if (p.CaptureSharpening is { } cs && context.IsRaw && !PhotoInput.IsX3f(target.Identity.Path) && s.Processing.Version == 4)
+        if (p.CaptureSharpening is { } cs && context.IsRaw && !PhotoInput.IsX3f(target.Identity.Path) && s.Processing.SupportsRawFrontEndV4)
             s = s with { RawDetail = cs.Enabled ? null : false, CaptureSharpening = cs.RequiresSchemaV27 ? cs : null };
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
         var result=new SavedEdit(target.Identity,s,look);

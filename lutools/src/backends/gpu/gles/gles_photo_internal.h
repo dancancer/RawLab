@@ -22,6 +22,8 @@
 #include "domain/color/photo_lut.h"
 #include "domain/effects/chroma_denoise.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_clarity_v5.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_sharpen_v2.h"
 #include "domain/effects/photo_spot_heal.h"
@@ -280,6 +282,10 @@ struct GlesPhotoContext {
     GLuint chromaBuffers[8]{};
     GLuint chromaCoarseBufs[4]{};
     GLuint spotHealBuffers[2]{};
+    GLuint texV5FieldBuf = 0;
+    size_t texV5FieldCap = 0;
+    GLuint maskClarityFieldBuf = 0;
+    size_t maskClarityFieldCap = 0;
     GLuint curveUbo = 0, dcpUbo = 0, colorScienceUbo = 0, spatialUbo = 0, filterUbo = 0, texture = 0;
     GLuint basicFieldUbo = 0, atmoUbo = 0, chromaUbo = 0, geometryUbo = 0, outputPostUbo = 0, lmUbo = 0;
 #ifdef SONY2FUJI_GLES_HAS_SURFACE
@@ -305,13 +311,23 @@ struct GlesPhotoContext {
     CacheMode cachedMode = CacheMode::None;
     uint64_t cachedRevision = 0;
     uint32_t cachedWidth = 0, cachedHeight = 0;
+    bool cachedAreaResize = false;
     uint64_t basicFieldCacheKey = 0;
     uint32_t basicFieldCacheW = 0, basicFieldCacheH = 0;
+    uint64_t basicQuantilesKey = 0;
+    BasicToneGuideQuantiles basicQuantiles{};
     uint64_t dehazeCacheKey = 0;
     uint32_t dehazeCacheAw = 0, dehazeCacheAh = 0;
     float dehazeCacheMinTrans = 0.2f;
     uint64_t clarityCacheKey = 0;
-    uint32_t clarityCacheAw = 0, clarityCacheAh = 0;
+    uint32_t clarityCacheAw = 0, clarityCacheAh = 0, clarityCacheGamut = 0;
+    ProcessingVersion clarityCacheVersion = ProcessingVersion::Legacy;
+    uint64_t maskClarityCacheKey = 0;
+    uint32_t maskClarityCacheAw = 0, maskClarityCacheAh = 0, maskClarityCacheGamut = 0;
+    uint64_t texV5CacheKey = 0;
+    uint64_t texV5FieldBuilds = 0;
+    uint32_t texV5GridW = 0, texV5GridH = 0;
+    int32_t texV5Gx0 = 0, texV5Gy0 = 0;
     uint64_t spotHealCacheKey = 0;
     uint64_t sourceUploads = 0, readbacks = 0;
     bool lastResident = false;
@@ -344,6 +360,16 @@ struct GlesPhotoContext {
     void runSpatialResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, SpatialGpuParams sp,
                             const std::vector<float>* fieldData);
     void runTextureResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, float sigma, float strength);
+    void buildTextureV5FieldGpu(GLuint srcBuf, uint32_t srcW, uint32_t srcH,
+                                const TextureV5GridParams& grid, int32_t originX, int32_t originY,
+                                uint32_t targetGamut, bool allowCache, uint64_t cacheKey,
+                                uint32_t& outGw, uint32_t& outGh, int32_t& outGx0, int32_t& outGy0,
+                                TextureV5Field* cachePtr = nullptr);
+    void runTextureV5Resident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
+                              uint32_t targetGamut, uint64_t cacheKey, bool maskTexActive, GLuint preLookWeightBuf);
+    void spatialTextureV5Bands(const ImageData& input, ImageData& output, const RenderParams& params,
+                               uint32_t targetGamut, bool maskTexActive,
+                               const LocalMaskSavedWeights* savedWeightsIn);
     void runSharpenV2Resident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, float amount,
                               const SharpenV2Options& opts, bool unbounded = false);
     void ensureLocalMaskPrograms();
@@ -351,11 +377,22 @@ struct GlesPhotoContext {
     bool ensureLmPrefixBuffer(size_t bytes);
     void dispatchLocalMask(GLuint prog, gles_photo_detail::GlesLocalMaskUbo ubo, GLuint srcBuf, GLuint dstBuf,
                            GLuint descBuf, GLuint auxBuf, size_t totalCount,
-                           GLuint prefixBuf = 0u, size_t maxChunkElems = 0u, bool flushPerChunk = false);
+                           GLuint prefixBuf = 0u, size_t maxChunkElems = 0u, bool flushPerChunk = false,
+                           GLuint basicFieldBuf = 0u);
     void executeLocalMaskLayer(uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta,
-                               uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u);
-    void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params);
-    void runLocalMasksBanded(ImageData& host, const RenderParams& params);
+                               uint32_t w, uint32_t h, uint32_t totalPoints, int& curIdx, GLuint prefixBuf = 0u,
+                               GLuint basicFieldBuf = 0u,
+                               LocalMaskGpuPassMode postLookMode = LocalMaskGpuPassMode::NonSpatial,
+                               GLuint weightBuf = 0u, bool bandedWeightSlot0 = false, bool preSavedWeights = false);
+    void runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h, const RenderParams& params,
+                               const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
+                               const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr,
+                               GLuint* savedWeightBufOut = nullptr, GLuint savedWeightBufIn = 0u);
+    void runLocalMasksBanded(ImageData& host, const RenderParams& params,
+                             const LocalMaskBasicV5GpuContext* basicV5Ctx = nullptr, GLuint basicFieldBuf = 0u,
+                             const LocalMaskDehazeV5GpuContext* dehazeV5Ctx = nullptr,
+                             LocalMaskSavedWeights* savedWeightsOut = nullptr,
+                             const LocalMaskSavedWeights* savedWeightsIn = nullptr);
     void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,
                            bool unbounded = false);
     void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
@@ -370,6 +407,7 @@ struct GlesPhotoContext {
     size_t workspaceBytes() const noexcept;
     void ensureWorkBuffers();
     void allocateWork(int idx, size_t bytes);
+    void allocateMaskClarityField(size_t bytes);
     void ensureChromaBuffers();
     void allocateChroma(int idx, size_t bytes);
     void allocateChromaCoarse(int idx, size_t bytes);
@@ -393,13 +431,19 @@ struct GlesPhotoContext {
     void runSpatialResidentWithBuffer(int srcIdx, int dstIdx, uint32_t w, uint32_t h, SpatialGpuParams sp,
                                       GLuint fieldBuf);
     void runDehazeGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
-                      ProcessingVersion version, uint64_t cacheKey,
+                      ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                       DehazeAnalysis* cachePtr, bool syncCache,
                       SpatialGpuParams& spDehaze, GLuint& outFieldBuf);
+    void runClarityV5Gpu(int curIdx, uint32_t w, uint32_t h, int sw, int sh,
+                         uint32_t targetGamut, uint64_t cacheKey, ClarityField* cachePtr,
+                         bool isMaskSlot, SpatialGpuParams& spClarity, GLuint& outFieldBuf);
     void runClarityGpu(int curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
-                       ProcessingVersion version, uint64_t cacheKey,
+                       ProcessingVersion version, uint32_t targetGamut, uint64_t cacheKey,
                        ClarityField* cachePtr, bool syncCache,
                        SpatialGpuParams& spClarity, GLuint& outFieldBuf);
+    void runClarityV5Resident(int& curIdx, uint32_t w, uint32_t h, int diagSrcW, int diagSrcH,
+                              const RenderParams& params, uint32_t targetGamut, uint64_t clarityKey,
+                              bool maskClarityV5Active, bool syncCache, GLuint weightBuf);
     void runChromaDenoiseGpu(int srcIdx, int dstIdx, uint32_t w, uint32_t h, int mode,
                              uint32_t targetGamut = 0u, bool allowUnbounded = false);
     void runGeometryResident(int srcIdx, int dstIdx, uint32_t srcW, uint32_t srcH,
@@ -423,9 +467,9 @@ struct GlesPhotoContext {
     void clearStickyErrors();
     void setLut(const std::shared_ptr<LUT3D>& lut);
     void bands(const GpuSourceSpan& input, uint32_t width, uint32_t height, int stage, ImageData* output,
-               int evalPhase = 0);
+               int evalPhase = 0, bool areaDownscale = false);
     void bands(const ImageData& input, uint32_t width, uint32_t height, int stage, ImageData* output,
-               int evalPhase = 0);
+               int evalPhase = 0, bool areaDownscale = false);
     void spatialBands(const ImageData& input, ImageData& output, SpatialGpuParams spTemplate, uint32_t halo,
                       const std::vector<float>* fieldData);
     void spatialTextureBands(const ImageData& input, ImageData& output, float sigma, float strength);
@@ -474,6 +518,11 @@ struct PhotoRenderSetup {
     bool useLut;
     bool defringeActive;
     bool dehazeActive;
+    bool maskDehazeV5Active;
+    bool maskContrastV5Active;
+    bool maskClarityV5Active;
+    bool maskTextureV5Active;
+    bool postLookMaskReadsColor;
     bool clarityActive;
     bool textureActive;
     bool sharpenV2Active;
@@ -505,12 +554,24 @@ struct PhotoRenderSetup {
     ColorScienceGpuParams csUbo{};
     RenderParams effectiveParams;
     std::shared_ptr<const BasicToneV3Field> fallbackBasicFieldPtr;
+    BasicToneGuideQuantiles resolvedBasicQuantiles{};
     uint64_t sourceFingerprint = 0;
+    GLuint preLookWeightBuf = 0u;
+    LocalMaskSavedWeights savedMaskWeights{};
 };
+
+inline bool glesDeferGpuBasicField(const PhotoRenderSetup& setup) noexcept {
+    const auto& p = setup.params;
+    const bool resize = p.intent == RenderIntent::Preview && !setup.nativeFilters && !setup.doGeom &&
+        (setup.upw != setup.width || setup.uph != setup.height);
+    return setup.hasPreLook && (p.spotHeal.active() || p.basicToneGpuAfterCalibration || resize);
+}
 
 bool mapAnalogGpuError(RenderStatus st, const char* stageName, GpuRenderOutcome& outcome);
 bool failGpuFilter(const char* fallbackMessage, GpuRenderOutcome& outcome,
                    ErrorCode err = ErrorCode::ProcessingError);
+uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept;
+void buildGlesCpuFallbackBasicField(PhotoRenderSetup& setup);
 
 bool executeResidentPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
                              ImageData& output, GpuRenderOutcome& outcome,

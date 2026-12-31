@@ -88,7 +88,7 @@ internal static class HDRAdjustmentTransfer
     {
         if (target.Settings.HDR is not { } current)
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "hdr.target");
-        var canApplyCaptureSharpening = cameraRaw && !PhotoInput.IsX3f(target.Identity.Path) && target.Settings.Processing.Version == 4;
+        var canApplyCaptureSharpening = cameraRaw && !PhotoInput.IsX3f(target.Identity.Path) && target.Settings.Processing.SupportsRawFrontEndV4;
         if (payload.CaptureSharpening != null && !canApplyCaptureSharpening && payload.Values.Count == 0)
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "capture_sharpening");
         var hdr = PrepareSettings(payload, current, cameraRaw, hdrLooksDirectory);

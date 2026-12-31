@@ -114,7 +114,7 @@ final class MacControlGroupTests: XCTestCase {
         expected = source; expected.resetEffect(.vignetteAmount)
         XCTAssertTrue(vignette.settings == expected, "Vignette tool resets auxiliary fields while retaining grain")
         let denoise = try candidate(.tool(.denoise), state(source))
-        expected = source; expected.rawNoiseReduction = 0; expected.chromaNoiseReduction = 0; expected.waveletNoiseReduction = WaveletDenoiseSettings()
+        expected = source; expected.rawNoiseReduction = 0; expected.chromaNoiseReduction = 0; expected.waveletNoiseReduction = Adjustments.newRaw.waveletNoiseReduction
         XCTAssertTrue(denoise.settings == expected && denoise.settings.sharpening == 0.15, "Disabled denoise tool reset clears the complete object and preserves sharpening")
         XCTAssertTrue(MacEditorAdjustmentRules.prepareReset(scope: .tool(.recipe), snapshot: state(source), context: rawContext) == .unchanged, "Unselected recipe reset is NoChange")
         source.strength = 0.2
@@ -237,7 +237,7 @@ final class MacControlGroupTests: XCTestCase {
     func testEditorGroups() throws {
         XCTAssertTrue(EditorAdjustmentGroup.allCases.map(\.rawValue) == ["looks", "light", "color", "effects", "detail", "geometry", "hdrRendition"],
               "Editor group IDs are stable and independent of the old eight groups")
-        let neutral = state()
+        let neutral = state(.newRaw)
         XCTAssertTrue(EditorAdjustmentGroup.allCases.allSatisfy {
             !MacEditorAdjustmentRules.isModified(scope: .group($0), snapshot: neutral, context: rawContext)
         }, "Neutral RAW settings have no group markers")
@@ -264,7 +264,7 @@ final class MacControlGroupTests: XCTestCase {
         expected = source; expected.settings.geometry = nil; expected.settings.lensCorrection = nil
         XCTAssertTrue(geometry == expected, "Geometry reset includes the complete lens object")
         let detail = try candidate(.group(.detail), source)
-        expected = source; expected.settings.waveletNoiseReduction = WaveletDenoiseSettings()
+        expected = source; expected.settings.waveletNoiseReduction = Adjustments.newRaw.waveletNoiseReduction
         XCTAssertTrue(detail == expected, "Detail reset removes disabled custom denoise without touching other groups")
         let effects = try candidate(.group(.effects), source)
         expected = source; expected.settings.photoEffects = nil

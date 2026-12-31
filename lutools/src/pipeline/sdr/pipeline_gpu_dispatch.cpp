@@ -142,36 +142,7 @@ RenderStatus PipelineRenderEngine::run() {
     if (runtime && !runtime->filterContext) {
         runtime->filterContext = std::make_unique<FilterExecutionContext>();
     }
-#if defined(SONY2FUJI_ENABLE_GLES)
-    if (runtime && runtime->filterContext && runtime->glesRenderer) {
-        void* dpy = runtime->glesRenderer->glesDisplayHandle();
-        void* ctx = runtime->glesRenderer->glesContextHandle();
-        void* surf = runtime->glesRenderer->glesSurfaceHandle();
-        if (dpy && ctx &&
-            (runtime->filterContext->nativeDevice != dpy ||
-             runtime->filterContext->nativeQueue != ctx ||
-             runtime->filterContext->nativeSurface != surf)) {
-            runtime->filterContext->device.reset();
-            runtime->filterContext->eawDevice.reset();
-            runtime->filterContext->nativeDevice = dpy;
-            runtime->filterContext->nativeQueue = ctx;
-            runtime->filterContext->nativeSurface = surf;
-        }
-    }
-#elif defined(SONY2FUJI_ENABLE_D3D11)
-    if (runtime && runtime->filterContext && runtime->d3dRenderer) {
-        void* dev = runtime->d3dRenderer->d3d11DeviceHandle();
-        void* ctx = runtime->d3dRenderer->d3d11ContextHandle();
-        if (dev && ctx &&
-            (runtime->filterContext->nativeDevice != dev ||
-             runtime->filterContext->nativeQueue != ctx)) {
-            runtime->filterContext->device.reset();
-            runtime->filterContext->eawDevice.reset();
-            runtime->filterContext->nativeDevice = dev;
-            runtime->filterContext->nativeQueue = ctx;
-        }
-    }
-#endif
+    if (runtime) runtime->syncFilterContextToRenderer();
     ScopedFilterContext filterScope(runtime ? runtime->filterContext.get() : nullptr);
     const FilterRenderScope filterRender(runtime ? runtime->filterContext.get() : nullptr);
 
@@ -440,12 +411,13 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
 
     if (!neighborhoodActive && !geometryActive && local_.intent == RenderIntent::Preview && local_.sharpening <= 0.0f &&
-        local_.noiseReduction <= 0.0f && !state.defringe.active() && chromaMode_ == 0 && !effectsActive && (!waveletActive || fastWavelet_)) {
+        local_.noiseReduction <= 0.0f && !state.defringe.active() && chromaMode_ == 0 && !effectsActive && (!waveletActive || fastWavelet_) &&
+        !localMasksNeedBasicV5PostLook(local_.processingVersion, local_.localMasks)) {
         uint32_t width = 0, height = 0;
         const RenderStatus status = computeTargetSize(local_, static_cast<uint32_t>(image_.width), static_cast<uint32_t>(image_.height), &width, &height);
         if (status != RenderStatus::Ok) return status;
         if (width != static_cast<uint32_t>(image_.width) || height != static_cast<uint32_t>(image_.height))
-            image_ = resizeBilinear(image_, width, height);
+            image_ = resizeForVersion(image_, width, height, local_.processingVersion);
     }
 
     const auto cpuToSrgb = local_.hasCustomToSrgb
@@ -463,6 +435,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.applyMatrix = applyMatrix;
     pass.toSrgb = cpuToSrgb;
     pass.exposureWB = RGB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
+    pass.displayV5ExpWb = local_.displayV5ExpWb;
     pass.displayInput = displayInput_;
     pass.lookConfig = lookConfig;
     pass.analysisWidth = atmosphereSourceWidth_;
@@ -470,9 +443,12 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.stopBeforeHsl = preHsl_ != nullptr;
     pass.dehaze = &caches.dehazeAnalysis;
     pass.clarity = &caches.clarityField;
+    pass.maskClarity = &caches.maskClarityField;
+    pass.textureV5 = (local_.intent == RenderIntent::Preview) ? &caches.textureV5Field : nullptr;
     pass.resolvedSpotHeal = local_.resolvedSpotHeal.get();
     pass.spotHealAuxPatches = local_.spotHealAuxPatches.get();
-    if (features_.basicTone && local_.computeBasicToneFieldOnGpu && !local_.basicToneField && !features_.spotHeal) {
+    if ((features_.basicTone || localMasksNeedBasicV5Field(local_.processingVersion, local_.localMasks)) &&
+        local_.computeBasicToneFieldOnGpu && !local_.basicToneField && !features_.spotHeal) {
         ensureCpuBasicToneField();
     }
     if (local_.basicToneField && !local_.basicToneField->empty() &&

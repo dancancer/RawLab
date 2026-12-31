@@ -310,6 +310,12 @@ int main() {
     REQUIRE(sony2fuji_session_sample_wb_probe(session, &bufReq, &wbQ, &wbBufRes) == SONY2FUJI_STATUS_OK);
     REQUIRE(wbBufRes.availability == SONY2FUJI_WB_PROBE_UNAVAILABLE);
 
+#if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE) && SONY2FUJI_ENABLE_WAVELET_DENOISE
+    REQUIRE(sony2fuji_wavelet_denoise_available() == 1);
+#else
+    REQUIRE(sony2fuji_wavelet_denoise_available() == 0);
+#endif
+
     sony2fuji_session_destroy(session);
     std::cout << "apply_params_api_tests passed\n";
     return 0;

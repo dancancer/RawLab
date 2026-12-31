@@ -41,6 +41,8 @@ public struct XmpSkippedItem: Codable, Equatable, Identifiable, Sendable {
             return L10n.text("缺少完整色温信息，无法建立自定义白平衡。")
         case "unsupported_relative_wb":
             return L10n.text("相对白平衡增量不参与 XMP 预设导入。")
+        case "conflicting_relative_wb":
+            return L10n.text("同时包含 RAW 色温白平衡，已忽略相对白平衡增量。")
         case "unsupported_vignette_style":
             return L10n.text("仅支持标准暗角样式（Style 1），已忽略此样式设置。")
         case "unsupported_value":

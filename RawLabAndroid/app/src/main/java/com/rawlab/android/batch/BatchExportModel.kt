@@ -400,7 +400,7 @@ class BatchExportModel(
                     }
                     if (ready.settingsMode == BatchSettingsMode.UNIFORM_FROZEN &&
                         !ready.source.settings.isHDREditing &&
-                        ready.source.settings.processing.version == 4
+                        ready.source.settings.processing.supportsRawFrontEndV4
                     ) {
                         val ip = ready.source.settings.inputProfile
                         if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
@@ -613,7 +613,7 @@ class BatchExportModel(
                     val info = requireNotNull(com.rawlab.android.engine.NativeHDRBridge.probeSource(
                         target.sourceFile, target.inputKind == PhotoInputKind.RAW, settings.processing.version))
                     if (info.isProRAW) settings.requireProRAWDecoder()
-                    val cs = if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
+                    val cs = if (info.isCameraRaw && !info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
                     val decoded = if (info.isCameraRaw) it.decodeHDRCamera(target.sourceFile, info, 1280,
                         camera = requireNotNull(settings.hdr).cameraSettings, profileDirectory = storage.hdrCameraProfileDirectory,
                         rawDetail = cs.enabled, captureSharpening = cs)

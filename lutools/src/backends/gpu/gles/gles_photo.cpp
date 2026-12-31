@@ -189,6 +189,9 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
         dstBytes <= maxResBytes && dstPixels <= context.dispatchLimit &&
         directWords * sizeof(uint32_t) <= maxResBytes && directWords <= context.dispatchLimit;
 
+    const uint32_t savedWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks, params.displayInput);
+    const size_t savedWeightBytes = savedWeightLayers > 0u
+        ? (static_cast<size_t>(savedWeightLayers) * static_cast<size_t>(setup.upw) * setup.uph * sizeof(float)) : 0u;
     bool plannedResidentAllowed = true;
     uint32_t plannedBandRows = 0;
     uint32_t plannedHaloRows = 0;
@@ -198,7 +201,10 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
         const GpuPlanSize planSize{
             setup.upw, setup.uph, setup.upw, setup.uph, geomOutW, geomOutH, setup.width, setup.height,
             static_cast<uint32_t>(params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : 0),
-            static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0)
+            static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0),
+            savedWeightLayers,
+            usesBasicV5Controls(params.processingVersion) &&
+                (setup.width < geomOutW || setup.height < geomOutH || setup.width < setup.upw || setup.height < setup.uph)
         };
         const GpuExecutionPlan glesPlan = planGlesStagesForTarget(
             stages, planSize, glesBudget, setup.doSurface && !setup.doGeom && surfaceDstFits);
@@ -223,7 +229,7 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
     }
 
     const bool fullResident = plannedResidentAllowed &&
-        srcBytes <= maxResBytes && dstBytes <= maxResBytes &&
+        srcBytes <= maxResBytes && dstBytes <= maxResBytes && savedWeightBytes <= maxResBytes &&
         srcPixels <= context.dispatchLimit && dstPixels <= context.dispatchLimit &&
         (!setup.doGeom || (geomBytes <= maxResBytes && geomPixels <= context.dispatchLimit)) &&
         (!(setup.doDirect || setup.doSurface) ||
@@ -269,37 +275,22 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
 void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup) {
     const auto& params = setup.params;
     const bool cpuFallbackBasicField = !setup.fullResident && !setup.hasPreLook &&
-        params.computeBasicToneFieldOnGpu && params.basicV3 && params.basicTone.active();
+        params.computeBasicToneFieldOnGpu && renderParamsNeedBasicToneField(params);
     if (cpuFallbackBasicField) {
-        const RGB expWB(
-            params.basicToneGpuUnitWB.r * params.basicToneGpuScalarExposure,
-            params.basicToneGpuUnitWB.g * params.basicToneGpuScalarExposure,
-            params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure);
-        const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : setup.pw;
-        const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : setup.ph;
-        const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
-        setup.fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
-            (params.basicToneGpuAfterCalibration && prepCal.active)
-                ? buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB,
-                    +[](const RGB& linear, const void* ctx) -> RGB {
-                        return applyCameraCalibrationPixel(
-                            linear, *static_cast<const PreparedCameraCalibration*>(ctx));
-                    }, &prepCal, diagW, diagH)
-                : buildBasicToneV3Field(setup.input.pixels, setup.pw, setup.ph, setup.toSrgb, expWB, diagW, diagH));
-        setup.effectiveParams.basicToneField = setup.fallbackBasicFieldPtr;
-        if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);
+        buildGlesCpuFallbackBasicField(setup);
     }
 
+    const bool areaFinalShrink = (params.intent != RenderIntent::Preview) &&
+        usesBasicV5Controls(params.processingVersion) && (setup.width < setup.upw || setup.height < setup.uph);
     if (setup.fullResident && (setup.nativeFilters || setup.doGeom || setup.doOutSharpen ||
-                               setup.doDirect || setup.doSurface || setup.useGpuBasicField || setup.hasPreLook)) {
+                               setup.doDirect || setup.doSurface || setup.useGpuBasicField || setup.hasPreLook || areaFinalShrink)) {
         if (setup.revision == 0 || context.cachedMode != GlesPhotoContext::CacheMode::RawSource ||
             context.cachedRevision != setup.revision || context.cachedWidth != setup.upw ||
             context.cachedHeight != setup.uph) {
             context.cachedMode = GlesPhotoContext::CacheMode::None;
             context.cachedRevision = 0;
             context.allocate(1, setup.srcBytes);
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(setup.srcBytes), setup.input.pixels);
-            checkGL();
+            overwriteSsbo(context.buffers[1], setup.input.pixels, setup.srcBytes);
             ++context.sourceUploads;
             if (setup.revision != 0) {
                 context.cachedMode = GlesPhotoContext::CacheMode::RawSource;
@@ -317,6 +308,11 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
         setup.exposure * params.relativeWB.r,
         setup.exposure * params.relativeWB.g,
         setup.exposure * params.relativeWB.b);
+    glUniform1i(context.uniform("displayV5ExpActive"), params.displayV5ExpWb.active ? 1 : 0);
+    const auto& dv5m = params.displayV5ExpWb.proPhotoMatrix;
+    glUniform3f(context.uniform("displayV5MatRow0"), dv5m[0], dv5m[1], dv5m[2]);
+    glUniform3f(context.uniform("displayV5MatRow1"), dv5m[3], dv5m[4], dv5m[5]);
+    glUniform3f(context.uniform("displayV5MatRow2"), dv5m[6], dv5m[7], dv5m[8]);
     glUniform1f(context.uniform("strength"), params.lutStrength);
     glUniform4f(context.uniform("tone"), std::clamp(params.contrast, 0.f, 2.f), std::clamp(params.saturation, 0.f, 2.f),
         std::clamp(params.highlights, -1.f, 1.f), std::clamp(params.shadows, -1.f, 1.f));
@@ -373,20 +369,33 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     glUniform4fv(context.uniform("hslSaturation[0]"), 2, params.hsl.saturation.data());
     glUniform4fv(context.uniform("hslLightness[0]"), 2, params.hsl.lightness.data());
 
-    if (setup.useGpuBasicField && !setup.hasPreLook) {
+    if (setup.useGpuBasicField && !glesDeferGpuBasicField(setup)) {
         context.computeBasicToneFieldGpu(params, 1, setup.upw, setup.uph, setup.toSrgb, setup.sourceFingerprint,
                                          setup.gpuFieldW, setup.gpuFieldH);
         glUseProgram(context.program);
         context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
-        setup.bt = true;
+        setup.bt = params.basicV3 && params.basicTone.active();
     } else {
-        setup.bt = setup.effectiveParams.basicV3 && setup.effectiveParams.basicTone.active() &&
-            setup.effectiveParams.basicToneField && !setup.effectiveParams.basicToneField->empty();
-        setup.gpuFieldW = setup.bt ? static_cast<uint32_t>(setup.effectiveParams.basicToneField->width) : 1u;
-        setup.gpuFieldH = setup.bt ? static_cast<uint32_t>(setup.effectiveParams.basicToneField->height) : 1u;
+        const auto& bf = setup.effectiveParams.basicToneField;
+        const bool hasCpuField = bf && !bf->empty();
+        const bool needField = renderParamsNeedBasicToneField(setup.effectiveParams) && hasCpuField;
+        setup.bt = setup.effectiveParams.basicV3 && setup.effectiveParams.basicTone.active() && hasCpuField;
+        setup.gpuFieldW = needField ? static_cast<uint32_t>(bf->width) : 1u;
+        setup.gpuFieldH = needField ? static_cast<uint32_t>(bf->height) : 1u;
         context.setAuxAndDcp(setup.effectiveParams, setup.useDcp);
     }
     glUniform1i(context.uniform("basicV3"), params.basicV3 ? 1 : 0);
+    const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
+    const auto cv5 = isBasicV5 ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f) : BasicContrastV5Params{};
+    setup.resolvedBasicQuantiles = resolveGpuBasicToneGuideQuantilesForParams(setup.effectiveParams, setup.input, setup.toSrgb,
+        setup.revision, &context.basicQuantilesKey, &context.basicQuantiles);
+    const auto btV5 = resolveGpuBasicToneV5GainParams(params, setup.resolvedBasicQuantiles);
+    glUniform3f(context.uniform("contrastV5"), isBasicV5 ? 1.0f : 0.0f, cv5.exponent, cv5.pivotScale);
+    glUniform3f(context.uniform("basicToneV5S"), btV5.sLo, btV5.sSpan, btV5.sCoeff);
+    glUniform4f(context.uniform("basicToneV5H"), btV5.hLo, btV5.hSpan, btV5.hCoeff, btV5.displayMix);
+    const auto vv5 = isBasicV5 ? basicVibranceV5Params(params.toneControls.vibrance) : BasicVibranceV5Params{};
+    glUniform4fv(context.uniform("vibranceV5A"), 1, vv5.coeffA);
+    glUniform4fv(context.uniform("vibranceV5B"), 1, vv5.coeffB);
     glUniform1i(context.uniform("basicToneActive"), setup.bt ? 1 : 0);
     glUniform2ui(context.uniform("basicFieldSize"), setup.gpuFieldW, setup.gpuFieldH);
     glUniform4f(context.uniform("basicTone"),
@@ -405,30 +414,27 @@ PhotoRenderSetup buildPhotoRenderSetup(
     const uint32_t upw = static_cast<uint32_t>(pw);
     const uint32_t uph = static_cast<uint32_t>(ph);
     const bool defringeActive = params.defringe.active();
-    const bool dehazeActive = params.atmosphere.dehaze != 0.0f;
-    const bool clarityActive = params.atmosphere.clarity != 0.0f;
-    const bool textureActive = params.atmosphere.texture != 0.0f;
+    const bool maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    const bool maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    const bool maskClarityV5Active = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
+    const bool maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
+    const bool postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks, params.displayInput);
+    const bool dehazeActive = (params.atmosphere.dehaze != 0.0f) || maskDehazeV5Active;
+    const bool clarityActive = (params.atmosphere.clarity != 0.0f) || maskClarityV5Active;
+    const bool textureActive = (params.atmosphere.texture != 0.0f) || maskTextureV5Active;
     const bool sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
     const bool doGeom = params.applyGeometryOnGpu && params.geometry.active();
     const bool doOutSharpen = params.applyOutputSharpeningOnGpu && params.outputSharpening != OutputSharpening::Off;
     const bool doSurface = params.gpuSurface != nullptr;
     const bool doDirect = !doSurface && params.directOutBuffer != nullptr;
-    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || sharpenV2Active ||
+    const bool maskPostLookV5Active = localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks);
+    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || maskPostLookV5Active || sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();
 
     return PhotoRenderSetup{
-        input,
-        inputSpace,
-        params,
-        width,
-        height,
-        revision,
-        upw,
-        uph,
-        pw,
-        ph,
+        input, inputSpace, params, width, height, revision, upw, uph, pw, ph,
         params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : pw,
         params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : ph,
         params.hasCustomToSrgb
@@ -437,45 +443,22 @@ PhotoRenderSetup buildPhotoRenderSetup(
                 ? ColorConverter::Matrix3x3{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}}
                 : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB)),
         std::exp2(params.exposureEV) * params.brightness,
-        analogActive,
-        suppressBaseLook,
-        useDcp,
-        useLut,
-        defringeActive,
-        dehazeActive,
-        clarityActive,
-        textureActive,
-        sharpenV2Active,
-        doGeom,
-        doOutSharpen,
-        doSurface,
-        doDirect,
+        analogActive, suppressBaseLook, useDcp, useLut, defringeActive, dehazeActive, maskDehazeV5Active,
+        maskContrastV5Active, maskClarityV5Active, maskTextureV5Active, postLookMaskReadsColor,
+        clarityActive, textureActive, sharpenV2Active, doGeom, doOutSharpen, doSurface, doDirect,
         (doSurface || params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u,
-        otherNativeFilters || analogActive,
-        otherNativeFilters,
-        params.hasPreLookLinearStages(),
-        false,
-        true,
-        false,
-        0u, 0u, 0u, 0u, 0u,
-        0u, 0u,
+        otherNativeFilters || analogActive, otherNativeFilters, params.hasPreLookLinearStages(),
+        false, true, false, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         static_cast<uint32_t>(targetGamutFromExportColorSpace(params.exportColorSpace)),
-        false,
-        false,
-        1u, 1u,
-        false,
-        {0.0f, 0.0f, 1.0f, 1.0f},
-        {},
-        params,
-        nullptr,
+        false, false, 1u, 1u, false, {0.0f, 0.0f, 1.0f, 1.0f}, {}, params, nullptr,
     };
 }
 
 uint64_t computeSourceFingerprint(
     uint64_t revision, const GpuSourceSpan& input, size_t inputCount,
-    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive) noexcept {
+    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive, bool textureActive) noexcept {
     uint64_t fp = revision;
-    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive)) {
+    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive || textureActive)) {
         fp = 14695981039346656037ull;
         fp = fnvHashVal(fp, input.width);
         fp = fnvHashVal(fp, input.height);
@@ -635,6 +618,10 @@ uint64_t GlesPhotoRenderer::readbackCount() const noexcept {
     return impl_ ? impl_->readbacks : 0u;
 }
 
+uint64_t GlesPhotoRenderer::textureV5FieldBuilds() const noexcept {
+    return impl_ ? impl_->texV5FieldBuilds : 0u;
+}
+
 bool GlesPhotoRenderer::lastRenderResident() const noexcept {
     return impl_ ? impl_->lastResident : false;
 }
@@ -715,16 +702,18 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             return false;
         }
         setup.useGpuBasicField = setup.fullResident && params.computeBasicToneFieldOnGpu &&
-            params.basicV3 && params.basicTone.active();
+            renderParamsNeedBasicToneField(params);
         setup.sourceFingerprint = computeSourceFingerprint(
             setup.revision, setup.input, setup.input.pixelCount,
-            setup.useGpuBasicField, setup.dehazeActive, setup.clarityActive);
+            setup.useGpuBasicField, setup.dehazeActive, setup.clarityActive, setup.textureActive);
         prepareSourceAndUniforms(context, setup);
 
         context.lastResident = false;
         bool ok = false;
+        const bool areaFinalShrink = (setup.params.intent != RenderIntent::Preview) &&
+            usesBasicV5Controls(setup.params.processingVersion) && (setup.width < setup.upw || setup.height < setup.uph);
         if (setup.nativeFilters || setup.doGeom || setup.doOutSharpen || setup.doDirect ||
-            setup.doSurface || setup.hasPreLook) {
+            setup.doSurface || setup.hasPreLook || (setup.fullResident && areaFinalShrink)) {
             ok = setup.fullResident
                 ? executeResidentPipeline(context, setup, output, outcome, lastReport_)
                 : executeBandedPipeline(context, setup, output, outcome, lastReport_);

@@ -244,6 +244,12 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_shader.h` | `lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_shader.h` | Layer 5 (`backends`) | Shared GPU brush prefix builder shader source for Metal, GLES, and D3D11 |
 | `lutools/src/backends/gpu/common/photo_log_shader.h` | `lutools/src/backends/gpu/common/photo_log_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 dehaze & local-mask dehaze GPU shader helpers |
+| `lutools/src/backends/gpu/common/local_masks/photo_display_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_display_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 display-input exposure & WB GPU shader generator |
+| `lutools/src/backends/gpu/common/local_masks/photo_local_masks_pack.h` | `lutools/src/backends/gpu/common/local_masks/photo_local_masks_pack.h` | Layer 5 (`backends`) | Shared cross-backend local mask GPU layer adjustment packing helper |
+| `lutools/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 clarity & local-mask clarity GPU shader helpers |
+| `lutools/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 texture & local-mask texture GPU shader helpers |
+| `lutools/src/backends/gpu/common/local_masks/photo_resize_v5_shader.h` | `lutools/src/backends/gpu/common/local_masks/photo_resize_v5_shader.h` | Layer 5 (`backends`) | Shared cross-backend BasicV5 continuous area-average downscale GPU shader helper |
 | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/photo_tone_shader.h` | `lutools/src/backends/gpu/common/photo_tone_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
@@ -266,6 +272,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/d3d11/d3d11_photo_passes.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_passes.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
 | `lutools/src/backends/gpu/d3d11/d3d11_photo_resident.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_resident.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
 | `lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_surface_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_surface_shader.h` | Layer 5 (`backends`) | Direct3D 11 shared presentation surface & stats HLSL shader |
 | `lutools/src/backends/gpu/d3d11/d3d11_photo_spatial.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_spatial.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
 | `lutools/src/backends/gpu/d3d11/d3d11_photo_surface.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_surface.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
 | `lutools/src/backends/gpu/d3d11/d3d11_recovery.h` | `lutools/src/backends/gpu/d3d11/d3d11_recovery.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
@@ -326,6 +333,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/metal/metal_stats.mm` | `lutools/src/backends/gpu/metal/metal_stats.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
 | `lutools/src/backends/gpu/metal/metal_stats_shader.h` | `lutools/src/backends/gpu/metal/metal_stats_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
 | `lutools/src/backends/gpu/metal/photo_metal_shaders.h` | `lutools/src/backends/gpu/metal/photo_metal_shaders.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_local_masks_shader.h` | `lutools/src/backends/gpu/metal/metal_local_masks_shader.h` | Layer 5 (`backends`) | Metal local masks entry kernels |
 | `lutools/src/base/atomic_output_transaction.cpp` | `lutools/src/base/atomic_output_transaction.cpp` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
 | `lutools/src/base/atomic_output_transaction.h` | `lutools/src/base/atomic_output_transaction.h` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
 | `lutools/src/base/cpu_executor.cpp` | `lutools/src/base/cpu_executor.cpp` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
@@ -337,6 +345,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/gpu_software_filter.h` | `lutools/src/base/gpu_software_filter.h` | Layer 1 (`base`) | Shared software/virtual GPU renderer & Linux PCI/DRM filter |
 | `lutools/src/base/hdr_half.h` | `lutools/src/base/hdr_half.h` | Layer 1 (`base`) | Sink from core/: IEEE binary16 POD helpers |
 | `lutools/src/base/hdr_progress.h` | `lutools/src/base/hdr_progress.h` | Layer 1 (`base`) | Sink from core/: progress callback primitive |
+| `lutools/src/base/area_resample.h` | `lutools/src/base/area_resample.h` | Layer 1 (`base`) | Single-source continuous pixel-edge-aligned area-average resampling math & band row range |
 | `lutools/src/base/hdr_resample.h` | `lutools/src/base/hdr_resample.h` | Layer 1 (`base`) | HDR box-filter resampling math |
 | `lutools/src/base/hdr_sdr_bridge.cpp` | `lutools/src/base/hdr_sdr_bridge.cpp` | Layer 1 (`base`) | Sink 2: pure camera-SDR mapping, relative WB, and HDR resize dimensions (shared by codecs/gpu/pipeline) |
 | `lutools/src/base/hdr_sdr_bridge.h` | `lutools/src/base/hdr_sdr_bridge.h` | Layer 1 (`base`) | Sink 2: pure camera-SDR mapping, relative WB, and HDR resize dimensions interface |
@@ -421,6 +430,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raw/capture_sharpening.h` | `lutools/src/codecs/raw/capture_sharpening.h` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
 | `lutools/src/codecs/raw/capture_sharpening_psf.cpp` | `lutools/src/codecs/raw/capture_sharpening_psf.cpp` | Layer 3 (`codecs`) | Capture sharpening v2 PSF auto-radius & threshold mapper |
 | `lutools/src/codecs/raw/capture_sharpening_psf.h` | `lutools/src/codecs/raw/capture_sharpening_psf.h` | Layer 3 (`codecs`) | Capture sharpening v2 PSF auto-radius & threshold mapper |
+| `lutools/src/codecs/raw/dng_gain_map.cpp` | `lutools/src/codecs/raw/dng_gain_map.cpp` | Layer 3 (`codecs`) | DNG GainMap opcode parser & per-channel camera gain |
+| `lutools/src/codecs/raw/dng_gain_map.h` | `lutools/src/codecs/raw/dng_gain_map.h` | Layer 3 (`codecs`) | DNG GainMap opcode parser & per-channel camera gain |
 | `lutools/src/codecs/raw/dual_demosaic_weight.cpp` | `lutools/src/codecs/raw/dual_demosaic_weight.cpp` | Layer 3 (`codecs`) | Dual-demosaic SNR blending weight estimator |
 | `lutools/src/codecs/raw/dual_demosaic_weight.h` | `lutools/src/codecs/raw/dual_demosaic_weight.h` | Layer 3 (`codecs`) | Dual-demosaic SNR blending weight estimator |
 | `lutools/src/codecs/raw/file_path.cpp` | `lutools/src/codecs/raw/file_path.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK file open & memo cache |
@@ -490,6 +501,12 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/object/object_prompt.h` | `lutools/src/domain/effects/object/object_prompt.h` | Layer 4 (`domain`) | Object selection: turns the box and points into model input and picks the candidate |
 | `lutools/src/domain/effects/photo_atmosphere.cpp` | `lutools/src/domain/effects/photo_atmosphere.cpp` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
 | `lutools/src/domain/effects/photo_atmosphere.h` | `lutools/src/domain/effects/photo_atmosphere.h` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
+| `lutools/src/domain/effects/photo_dehaze_v5.cpp` | `lutools/src/domain/effects/photo_dehaze_v5.cpp` | Layer 4 (`domain`) | BasicV5 ProPhoto dark-channel + guided-filter dehaze operator |
+| `lutools/src/domain/effects/photo_dehaze_v5.h` | `lutools/src/domain/effects/photo_dehaze_v5.h` | Layer 4 (`domain`) | BasicV5 ProPhoto dark-channel + guided-filter dehaze operator |
+| `lutools/src/domain/effects/photo_clarity_v5.cpp` | `lutools/src/domain/effects/photo_clarity_v5.cpp` | Layer 4 (`domain`) | BasicV5 ProPhoto small-grid local Laplacian + negative blur clarity operator |
+| `lutools/src/domain/effects/photo_clarity_v5.h` | `lutools/src/domain/effects/photo_clarity_v5.h` | Layer 4 (`domain`) | BasicV5 ProPhoto small-grid local Laplacian + negative blur clarity operator |
+| `lutools/src/domain/effects/photo_texture_v5.cpp` | `lutools/src/domain/effects/photo_texture_v5.cpp` | Layer 4 (`domain`) | BasicV5 ProPhoto shoulder-unrolled guided detail texture operator |
+| `lutools/src/domain/effects/photo_texture_v5.h` | `lutools/src/domain/effects/photo_texture_v5.h` | Layer 4 (`domain`) | BasicV5 ProPhoto shoulder-unrolled guided detail texture operator |
 | `lutools/src/domain/effects/photo_defringe.cpp` | `lutools/src/domain/effects/photo_defringe.cpp` | Layer 4 (`domain`) | Chromatic aberration defringe operator |
 | `lutools/src/domain/effects/photo_defringe.h` | `lutools/src/domain/effects/photo_defringe.h` | Layer 4 (`domain`) | Chromatic aberration defringe operator |
 | `lutools/src/domain/effects/photo_effects.cpp` | `lutools/src/domain/effects/photo_effects.cpp` | Layer 4 (`domain`) | Vignette / grain / glow domain effects |
@@ -497,6 +514,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/photo_film_optics.cpp` | `lutools/src/domain/effects/photo_film_optics.cpp` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
 | `lutools/src/domain/effects/photo_film_optics.h` | `lutools/src/domain/effects/photo_film_optics.h` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
 | `lutools/src/domain/effects/photo_local_masks.cpp` | `lutools/src/domain/effects/photo_local_masks.cpp` | Layer 4 (`domain`) | Local brush/gradient mask operator (Sink 4 uses domain/tone math) |
+| `lutools/src/domain/effects/photo_local_masks_models.cpp` | `lutools/src/domain/effects/photo_local_masks_models.cpp` | Layer 4 (`domain`) | Local mask component validation and equality helpers |
 | `lutools/src/domain/effects/photo_local_masks_brush_cache.h` | `lutools/src/domain/effects/photo_local_masks_brush_cache.h` | Layer 4 (`domain`) | Local mask CPU brush prefix LRU cache and stroke geometry precomputation |
 | `lutools/src/domain/effects/photo_local_masks_brush_cache.cpp` | `lutools/src/domain/effects/photo_local_masks_brush_cache.cpp` | Layer 4 (`domain`) | Local mask CPU brush prefix LRU cache and stroke geometry precomputation |
 | `lutools/src/domain/effects/photo_local_masks.h` | `lutools/src/domain/effects/photo_local_masks.h` | Layer 4 (`domain`) | Local brush/gradient mask operator |
@@ -601,6 +619,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/tone/photo_auto_adjust.h` | `lutools/src/domain/tone/photo_auto_adjust.h` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
 | `lutools/src/domain/tone/photo_basic_controls_v3.h` | `lutools/src/domain/tone/photo_basic_controls_v3.h` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
+| `lutools/src/domain/tone/photo_display_v5_exposure.cpp` | `lutools/src/domain/tone/photo_display_v5_exposure.cpp` | Layer 4 (`domain`) | Basic v5 display-input relative white balance eyedropper solver |
+| `lutools/src/domain/tone/photo_display_v5_exposure.h` | `lutools/src/domain/tone/photo_display_v5_exposure.h` | Layer 4 (`domain`) | Basic v5 display-input exposure, Bradford WB, and local-mask math |
 | `lutools/src/domain/tone/photo_tone_controls.cpp` | `lutools/src/domain/tone/photo_tone_controls.cpp` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
 | `lutools/src/domain/tone/photo_tone_controls.h` | `lutools/src/domain/tone/photo_tone_controls.h` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
 | `lutools/src/domain/tone/photo_tone_curve.cpp` | `lutools/src/domain/tone/photo_tone_curve.cpp` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |

@@ -44,4 +44,14 @@ void applyContrastSaturation(
     TargetGamut gamut = TargetGamut::sRGB
 ) noexcept;
 
+void applyDisplayV5ExposureWb(
+    const RGB* src,
+    RGB* dst,
+    size_t count,
+    const float proPhotoMatrix[9],
+    const float* unESqrtLut,
+    const float* reESqrtLut,
+    float invXiMax
+) noexcept;
+
 }

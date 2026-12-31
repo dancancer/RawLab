@@ -55,7 +55,7 @@ internal object CanonicalEditRecipe {
         val root = JSONObject()
             .put("processing", JSONObject()
                 .put("family", "rawlab")
-                .put("version", processingVersion.coerceIn(1, 4))
+                .put("version", processingVersion.coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION))
                 .put("quality", "standard"))
         if (exposureMode != null) {
             root.put("edits", JSONObject().put("exposure", JSONObject().put("mode", exposureMode)))
@@ -71,7 +71,7 @@ internal object CanonicalEditRecipe {
     ): String = JSONObject()
         .put("processing", JSONObject()
             .put("family", "rawlab")
-            .put("version", processingVersion.coerceIn(1, 4))
+            .put("version", processingVersion.coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION))
             .put("quality", "standard"))
         .put("edits", JSONObject()
             .put("exposure", JSONObject()
@@ -383,7 +383,7 @@ private fun EditSettings.encodeSdrCore(
     val activeInputProfile = if (
         includeInputProfile &&
         !isRaster &&
-        processing.version == 4 &&
+        processing.supportsRawFrontEndV4 &&
         inputProfile != null &&
         inputProfile.isValid &&
         (inputProfile.source != CameraInputProfileSource.DCP_FILE || !inputProfilePath.isNullOrEmpty())
@@ -464,7 +464,7 @@ private fun EditSettings.applySdrCaptureSharpeningEdits(
     isRaster: Boolean,
     edits: JSONObject,
 ): SdrCaptureSharpeningDecision {
-    if (isRaster || processing.version != 4) return SdrCaptureSharpeningDecision(false, false)
+    if (isRaster || !processing.supportsRawFrontEndV4) return SdrCaptureSharpeningDecision(false, false)
     val cs = effectiveCaptureSharpening.canonicalZeros()
     if (cs.isLegacyV4Default()) return SdrCaptureSharpeningDecision(false, false)
     if (cs.isLegacyV4SimpleOff()) return SdrCaptureSharpeningDecision(false, true)
@@ -601,7 +601,7 @@ private fun HDRCameraDevelopmentSettings.toCameraDevelopmentObject(
     rawDetail: Boolean = true,
     captureSharpening: CaptureSharpeningSettings? = null,
 ): JSONObject {
-    val effectiveVersion = processingVersion.coerceIn(1, 4)
+    val effectiveVersion = processingVersion.coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION)
     val obj = JSONObject()
         .put("version", 1)
         .put("wb_mode", if (customWhiteBalance) "temperature" else "as_shot")
@@ -615,7 +615,7 @@ private fun HDRCameraDevelopmentSettings.toCameraDevelopmentObject(
         .put("lens_auto_crop", lensAutoCrop)
         .put("use_ai", useAi)
         .put("processing_version", effectiveVersion)
-    if (effectiveVersion == 4) {
+    if (com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(effectiveVersion)) {
         val cs = (captureSharpening ?: CaptureSharpeningSettings(enabled = rawDetail)).canonicalZeros()
         if (cs.isLegacyV4SimpleOff()) {
             obj.put("raw_detail", "off")

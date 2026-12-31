@@ -19,10 +19,11 @@ struct IOSDenoiseControls: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("denoise.enabled")
                 Spacer(minLength: 4)
-                Picker(L10n.text("预设"), selection: Binding(get: { settings.preset }, set: { settings.apply($0) })) {
-                    Text(RawDenoisePreset.detail.title).tag(RawDenoisePreset.detail)
-                    Text(RawDenoisePreset.clean.title).tag(RawDenoisePreset.clean)
-                    if settings.preset == .custom { Text(L10n.text("自定义")).tag(RawDenoisePreset.custom) }
+                Picker(L10n.text("预设"), selection: Binding(get: { settings.displayPreset }, set: { settings.applyDisplayPreset($0) })) {
+                    Text(DenoiseDisplayPreset.light.title).tag(DenoiseDisplayPreset.light)
+                    Text(DenoiseDisplayPreset.detail.title).tag(DenoiseDisplayPreset.detail)
+                    Text(DenoiseDisplayPreset.clean.title).tag(DenoiseDisplayPreset.clean)
+                    if settings.displayPreset == .custom { Text(DenoiseDisplayPreset.custom.title).tag(DenoiseDisplayPreset.custom) }
                 }
                 .pickerStyle(.menu)
                 .id(localizationLocale.identifier)

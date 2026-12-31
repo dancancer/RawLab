@@ -41,7 +41,7 @@ public sealed class CameraInputProfileStoreException : InvalidOperationException
         Native.CameraInputProfileError.UnsupportedStages => Loc.Text("相机配置文件包含暂不支持的处理阶段。"),
         Native.CameraInputProfileError.CameraModelMismatch => Loc.Text("该相机配置文件与当前照片的相机型号不匹配。"),
         Native.CameraInputProfileError.UnsupportedSource => Loc.Text("当前照片不支持相机输入配置（仅支持普通三色 RAW）。"),
-        Native.CameraInputProfileError.UnsupportedProcessingVersion => Loc.Text("相机输入配置仅支持处理版本 v4。"),
+        Native.CameraInputProfileError.UnsupportedProcessingVersion => Loc.Text("相机输入配置仅支持处理版本 v4 及以上。"),
         Native.CameraInputProfileError.NonIdentityDngCalibration => Loc.Text("当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。"),
         Native.CameraInputProfileError.DngVersionTooNew => Loc.Text("相机配置文件的 DNG 版本过高，暂不支持。"),
         _ => Loc.Text("相机配置文件校验失败。"),

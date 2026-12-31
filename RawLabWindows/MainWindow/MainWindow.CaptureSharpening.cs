@@ -106,7 +106,7 @@ public partial class MainWindow
         var showRawDetailSummary = EditorAdjustmentRules.ShowsRawDetailToggle(isRaw, isX3f, settings, supportsRawDetail, isCameraRawHdr);
         var locked = documentController.Exporting || canvasController.Transform.Active ||
             inspectorController.PendingAllReset != null || IsAgentTakeoverLocked;
-        var isV4 = settings.Processing == ProcessingIdentity.V4;
+        var isV4 = settings.Processing.SupportsRawFrontEndV4;
         var canEdit = EditorAdjustmentRules.CanEditCaptureSharpening(isRaw, isX3f, settings, locked, supportsRawDetail, isCameraRawHdr);
 
         toolPaletteBuilder.SetCaptureSharpeningCardEligible(showCard);
@@ -194,7 +194,7 @@ public partial class MainWindow
         if (!documentController.Ready || documentController.Exporting || canvasController.Transform.Active ||
             inspectorController.PendingAllReset != null || documentController.File == null)
             return;
-        if (documentController.Settings.Processing == ProcessingIdentity.V4) return;
+        if (documentController.Settings.Processing.SupportsRawFrontEndV4) return;
         var initialCs = documentController.CaptureSharpeningDefaults.ToNewRawSettings();
         documentController.Settings.Processing = ProcessingIdentity.V4;
         documentController.OpenBaselineCaptureSharpening = initialCs;

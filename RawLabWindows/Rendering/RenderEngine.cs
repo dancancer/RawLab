@@ -23,7 +23,7 @@ internal sealed partial class RenderEngine : IDisposable
     private Native.CancellationCallback? cancellationCallback;
     private readonly StatisticsAnalyzer statisticsAnalyzer;
     private sealed record Stamp(string Path,long Length,long Time,long Created=0);
-    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true,CaptureSharpeningSettings? EffectiveCaptureSharpening = null,CaptureSharpeningSettings? NeutralCaptureSharpening = null);
+    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true,CaptureSharpeningSettings? EffectiveCaptureSharpening = null,CaptureSharpeningSettings? NeutralCaptureSharpening = null,DenoiseSettings? NeutralWaveletDenoise = null);
     private sealed record GeometrySizeKey(OriginalIdentity Raw,ProcessingIdentity Processing,GeometrySettings Geometry,LensSettings Lens,X3fMode X3fMode,int? ProRAWDecodeVersion,int Edge);
     private readonly string lensDatabase;
     private readonly AppPaths appPaths;
@@ -394,7 +394,7 @@ internal sealed partial class RenderEngine : IDisposable
     {
         degraded = false;
         if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || settings.IsHDREditing ||
-            settings.Processing.Version != 4 || settings.InputProfile is not { IsValid: true } ip)
+            !settings.Processing.SupportsRawFrontEndV4 || settings.InputProfile is not { IsValid: true } ip)
         {
             return (null, false);
         }

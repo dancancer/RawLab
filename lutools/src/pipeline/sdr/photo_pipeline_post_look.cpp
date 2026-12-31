@@ -192,6 +192,7 @@ PreparedPostLook::PreparedPostLook(
     bool isBasicV3,
     bool applyHslAndGrading
 ) : basicV3(isBasicV3),
+    basicV5(usesBasicV5Controls(params.processingVersion)),
     unbounded(usesSceneGamutCompression(params.processingVersion)),
     useCurve(params.toneCurve != 0.0f),
     curveApplyToLuminosity(params.curveApplyToLuminosity),
@@ -204,7 +205,11 @@ PreparedPostLook::PreparedPostLook(
     bw(params.bw),
     toneControls(toneCtrls),
     bwV3(isBasicV3 ? toneCtrls : ToneControlsOptions{}),
-    contrastLut((isBasicV3 && (params.needsToneAdjustments() || params.parametricCurve.active() ||
+    contrastLut((isBasicV3 && !usesBasicV5Controls(params.processingVersion) && (params.needsToneAdjustments() || params.parametricCurve.active() ||
+        params.customCurve.active() || params.toneCurve != 0.0f ||
+        std::any_of(channels.begin(), channels.end(), [](const auto& c) { return c.active(); })))
+        ? (contrast - 1.0f) : 0.0f),
+    contrastV5Lut((usesBasicV5Controls(params.processingVersion) && (params.needsToneAdjustments() || params.parametricCurve.active() ||
         params.customCurve.active() || params.toneCurve != 0.0f ||
         std::any_of(channels.begin(), channels.end(), [](const auto& c) { return c.active(); })))
         ? (contrast - 1.0f) : 0.0f),
@@ -221,6 +226,9 @@ PreparedPostLook::PreparedPostLook(
     bwLegacyActive = !basicV3 && (toneControls.blackPoint != 0.0f || toneControls.whitePoint != 0.0f);
     bwMixerActive = bw.active();
     vibranceActive = toneControls.vibrance != 0.0f;
+    if (basicV5 && vibranceActive) {
+        vibranceV5 = basicVibranceV5Params(toneControls.vibrance);
+    }
     hslActive = applyHslAndGrading && hsl.active();
     pointColorActive = applyHslAndGrading && pointColor.active();
     selectiveColorActive = applyHslAndGrading && selectiveColor.active();
@@ -245,66 +253,54 @@ float PreparedPostLook::evalMaster(float v) const noexcept {
     return v;
 }
 
-void PreparedPostLook::applyChunk(RGB* block, size_t count) const noexcept {
+void PreparedPostLook::applyPreContrastChunk(RGB* block, size_t count) const noexcept {
     if (!anyActive || count == 0) return;
-    const auto each = [&](auto&& stage) {
-        for (size_t i = 0; i < count; ++i) stage(block[i]);
-    };
-    if (bwMixerActive) each([&](RGB& p) { p = applyBwMixerPixel(p, bw); });
-    if (bwV3Active) {
-        each([&](RGB& p) { p = bwV3.apply(p); });
-    } else if (bwLegacyActive) {
-        each([&](RGB& p) { p = applyBlackWhite(p, toneControls); });
-    }
+    if (bwMixerActive) for (size_t i = 0; i < count; ++i) block[i] = applyBwMixerPixel(block[i], bw);
+    if (bwV3Active) for (size_t i = 0; i < count; ++i) block[i] = bwV3.apply(block[i]);
+    else if (bwLegacyActive) for (size_t i = 0; i < count; ++i) block[i] = applyBlackWhite(block[i], toneControls);
     if (toneActive) {
         const auto& srgbLut = simd::SrgbTransferLut::instance();
         const bool doHs = highlights != 0.0f || shadows != 0.0f;
-        const bool doLumCurve = masterActive && curveApplyToLuminosity;
-        const bool doRgbCurve = masterActive && !curveApplyToLuminosity;
-        const bool doContrastV3 = basicV3 && contrastLut.active;
-        const bool doCs = (!basicV3 && contrast != 1.0f) || saturation != 1.0f;
-        if (doHs || doLumCurve || doRgbCurve || channelsActive || doContrastV3) {
+        const bool doLumCurve = masterActive && curveApplyToLuminosity, doRgbCurve = masterActive && !curveApplyToLuminosity;
+        const bool doContrastV3 = basicV3 && !basicV5 && contrastLut.active, doContrastV5 = basicV5 && contrastV5Lut.active;
+        if (doHs || doLumCurve || doRgbCurve || channelsActive || doContrastV3 || doContrastV5) {
             for (size_t i = 0; i < count; ++i) {
                 RGB pixel = block[i];
-                if (doHs) {
-                    pixel = detail::hsApplyHighlightsShadows(pixel, highlights, shadows);
-                }
+                if (doHs) pixel = detail::hsApplyHighlightsShadows(pixel, highlights, shadows);
                 if (doLumCurve) {
                     const RGB pL(srgbLut.decode(pixel.r), srgbLut.decode(pixel.g), srgbLut.decode(pixel.b));
                     const float Y = tcLuminosityLinearYWithLuma(pL, lumaYr, lumaYb);
-                    const float u = srgbLut.encode(std::max(0.0f, Y));
-                    const float uPrime = evalMaster(u);
-                    pixel = tcLuminosityFinish(pL, Y, uPrime, y0Linear);
+                    pixel = tcLuminosityFinish(pL, Y, evalMaster(srgbLut.encode(std::max(0.0f, Y))), y0Linear);
                 } else if (doRgbCurve) {
-                    pixel.r = evalMaster(pixel.r);
-                    pixel.g = evalMaster(pixel.g);
-                    pixel.b = evalMaster(pixel.b);
+                    pixel.r = evalMaster(pixel.r); pixel.g = evalMaster(pixel.g); pixel.b = evalMaster(pixel.b);
                 }
                 if (channelsActive) {
                     if (channelLuts[0].active) pixel.r = channelLuts[0].apply(pixel.r);
                     if (channelLuts[1].active) pixel.g = channelLuts[1].apply(pixel.g);
                     if (channelLuts[2].active) pixel.b = channelLuts[2].apply(pixel.b);
                 }
-                if (doContrastV3) {
-                    pixel.r = contrastLut.apply(pixel.r);
-                    pixel.g = contrastLut.apply(pixel.g);
-                    pixel.b = contrastLut.apply(pixel.b);
-                }
+                if (doContrastV5) pixel = contrastV5Lut.applyColor(pixel, srgbLut, targetGamut);
+                else if (doContrastV3) { pixel.r = contrastLut.apply(pixel.r); pixel.g = contrastLut.apply(pixel.g); pixel.b = contrastLut.apply(pixel.b); }
                 block[i] = pixel;
             }
         }
-        if (doCs) {
-            photo_color_hwy::applyContrastSaturation(block, count, basicV3 ? 1.0f : contrast, saturation, targetGamut);
-        }
+    }
+}
+
+void PreparedPostLook::applyPostContrastChunk(RGB* block, size_t count) const noexcept {
+    if (!anyActive || count == 0) return;
+    if (toneActive && ((!basicV3 && contrast != 1.0f) || saturation != 1.0f)) {
+        photo_color_hwy::applyContrastSaturation(block, count, basicV3 ? 1.0f : contrast, saturation, targetGamut);
     }
     if (vibranceActive) {
-        if (basicV3) each([&](RGB& p) { p = basicVibranceV3(p, toneControls.vibrance); });
-        else each([&](RGB& p) { p = applyVibrance(p, toneControls); });
+        if (basicV5) for (size_t i = 0; i < count; ++i) block[i] = basicVibranceV5WithParams(block[i], vibranceV5, targetGamut);
+        else if (basicV3) for (size_t i = 0; i < count; ++i) block[i] = basicVibranceV3(block[i], toneControls.vibrance);
+        else for (size_t i = 0; i < count; ++i) block[i] = applyVibrance(block[i], toneControls);
     }
-    if (hslActive) each([&](RGB& p) { p = applyHsl(p, hsl); });
-    if (pointColorActive) each([&](RGB& p) { p = applyPointColorPixel(p, pointColor, unbounded); });
-    if (selectiveColorActive) each([&](RGB& p) { p = applySelectiveColorPixel(p, selectiveColor, unbounded); });
-    if (gradingActive) each([&](RGB& p) { p = applyColorGradingParameters(p, gradingParams); });
+    if (hslActive) for (size_t i = 0; i < count; ++i) block[i] = applyHsl(block[i], hsl);
+    if (pointColorActive) for (size_t i = 0; i < count; ++i) block[i] = applyPointColorPixel(block[i], pointColor, unbounded);
+    if (selectiveColorActive) for (size_t i = 0; i < count; ++i) block[i] = applySelectiveColorPixel(block[i], selectiveColor, unbounded);
+    if (gradingActive) for (size_t i = 0; i < count; ++i) block[i] = applyColorGradingParameters(block[i], gradingParams);
 }
 
 void applyNoiseReduction(ImageData& image, float amount) {

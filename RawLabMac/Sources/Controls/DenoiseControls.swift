@@ -52,16 +52,17 @@ struct DenoiseControls: View {
             )).toggleStyle(.switch).controlSize(.mini)
                 .accessibilityIdentifier("denoise.enabled")
             Picker(L10n.text("预设"), selection: Binding(
-                get: { model.settings.waveletSettings.preset },
+                get: { model.settings.waveletSettings.displayPreset },
                 set: { preset in
                     ParameterValueField.cancelPendingInputs()
-                    model.settings.applyDenoisePreset(preset)
+                    model.settings.applyDenoiseDisplayPreset(preset)
                 }
             )) {
-                Text(DenoisePreset.detail.title).tag(DenoisePreset.detail)
-                Text(DenoisePreset.clean.title).tag(DenoisePreset.clean)
-                if model.settings.waveletSettings.preset == .custom {
-                    Text(DenoisePreset.custom.title).tag(DenoisePreset.custom).disabled(true)
+                Text(DenoiseDisplayPreset.light.title).tag(DenoiseDisplayPreset.light)
+                Text(DenoiseDisplayPreset.detail.title).tag(DenoiseDisplayPreset.detail)
+                Text(DenoiseDisplayPreset.clean.title).tag(DenoiseDisplayPreset.clean)
+                if model.settings.waveletSettings.displayPreset == .custom {
+                    Text(DenoiseDisplayPreset.custom.title).tag(DenoiseDisplayPreset.custom).disabled(true)
                 }
             }.pickerStyle(.menu).controlSize(.small)
                 .id(localizationLocale.identifier)

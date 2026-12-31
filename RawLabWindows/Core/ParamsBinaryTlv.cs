@@ -906,7 +906,7 @@ internal static partial class ParamsBinaryTlv
             var csEff = ResolveSdrCaptureSharpening(settings, isRaster, processingVersion);
             var activeInputProfile = includeInputProfile &&
                 !isRaster &&
-                processingVersion == 4 &&
+                ProcessingIdentity.HasRawFrontEndV4((int)processingVersion) &&
                 settings.InputProfile is { IsValid: true } ip &&
                 (!ip.IsDcpFile || !string.IsNullOrEmpty(inputProfilePath))
                 ? ip

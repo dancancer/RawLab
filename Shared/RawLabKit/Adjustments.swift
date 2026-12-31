@@ -137,7 +137,7 @@ public struct Adjustments: Equatable, Codable {
 
     public var processing = ProcessingIdentity.current {
         didSet {
-            if processing.version != 4 {
+            if !processing.supportsRawFrontEndV4 {
                 captureSharpening = .v4LegacyDefault
                 inputProfile = nil
             }
@@ -216,9 +216,22 @@ public struct Adjustments: Equatable, Codable {
 
     public static func sourceDefaults(for url: URL, isRaw: Bool, sourceIsHDR: Bool, x3fDefaultMode: (URL) throws -> X3fMode) throws -> Adjustments {
         var settings = Adjustments()
-        if !isRaw { settings.exposureMode = .sensor }
-        if isRaw && url.pathExtension.lowercased() == "x3f" { settings.x3fMode = try x3fDefaultMode(url) }
-        if sourceIsHDR { settings.hdr = HDRSettings() }
+        if !isRaw {
+            settings.exposureMode = .sensor
+        }
+        let isX3f = isRaw && url.pathExtension.lowercased() == "x3f"
+        if isX3f {
+            settings.x3fMode = try x3fDefaultMode(url)
+        }
+        if sourceIsHDR {
+            settings.hdr = HDRSettings()
+        }
+        settings.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: settings.processing.version,
+            isRaw: isRaw,
+            isX3f: isX3f,
+            isHDREditing: sourceIsHDR
+        )
         return settings
     }
 
@@ -560,7 +573,7 @@ public struct Adjustments: Equatable, Codable {
 
     public mutating func reset(_ group: AdjustmentGroup) {
         if isHDREditing {
-            for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self).defaultValue) }
+            for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self, isRaw: false).defaultValue) }
             if group == .tone { hdr?.toneSettings.curve = ToneCurveSettings() }
             if group == .color { hdr?.colorSettings = HDRColorSettings() }
             if group == .detail { hdrCameraAIEnabled = false; aiDenoiseMode = .fast }
@@ -568,7 +581,8 @@ public struct Adjustments: Equatable, Codable {
             return
         }
         if group == .film { guard clearMasterRecipe() else { return } }
-        for p in group.parameters { set(p, to: p.spec(for: self).defaultValue) }
+        let assumeRaw = asShotWhiteBalance != nil
+        for p in group.parameters { set(p, to: p.spec(for: self, isRaw: assumeRaw).defaultValue) }
         if group == .input { exposureMode = .previewDisplay; resetWhiteBalance() }
         if group == .color {
             hsl = nil; colorGrading = nil
@@ -583,11 +597,12 @@ public struct Adjustments: Equatable, Codable {
 
     public func isDefault(_ group: AdjustmentGroup) -> Bool {
         if isHDREditing {
-            return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self).defaultValue }
+            return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self, isRaw: false).defaultValue }
                 && (group != .geometry || geometrySettings.isIdentity) && (group != .tone || editingCurveSettings.isDefault)
                 && (group != .color || (hdr?.colorSettings.isDefault ?? true)) && (group != .detail || (!hdrCameraAIEnabled && aiDenoiseMode == .fast))
         }
-        return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
+        let assumeRaw = asShotWhiteBalance != nil
+        return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self, isRaw: assumeRaw).defaultValue }
             && (group != .input || exposureMode == .previewDisplay) && (group != .tone || curveSettings.isDefault)
             && (group != .color || (hslSettings.isIdentity && gradingSettings.isDefault
                 && calibrationSettings.isDefault && pointColorSettings.isDefault
@@ -608,7 +623,8 @@ public struct Adjustments: Equatable, Codable {
     }
     public var isWhiteBalanceDefault: Bool {
         if isHDREditing { return hdr?.temperature == 6500 && hdr?.tint == 0 }
-        return [AdjustmentParameter.temperature, .tint].allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
+        let assumeRaw = asShotWhiteBalance != nil
+        return [AdjustmentParameter.temperature, .tint].allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self, isRaw: assumeRaw).defaultValue }
     }
     public mutating func resolveRawNoiseReductionSupport(_ supported: Bool) {
         supportsRawNoiseReduction = supported; if !supported && !isHDREditing { rawNoiseReduction = 0 }
@@ -636,6 +652,14 @@ public struct Adjustments: Equatable, Codable {
             && isAnalogDefault
             && (isHDREditing || (localMaskSettings.isEmpty && spotHealSettings.isEmpty))
     }
+    /// 沿用另一份调整里的小波降噪与 AI 降噪。
+    public mutating func keepDenoise(from other: Adjustments) {
+        waveletNoiseReduction = other.waveletNoiseReduction
+        aiDenoiseEnabled = other.aiDenoiseEnabled
+        aiDenoiseStrength = other.aiDenoiseStrength
+        aiDenoiseMode = other.aiDenoiseMode
+    }
+
     public var resolvedForRaster: Adjustments {
         if isHDREditing { return self }
         var state = self; state.exposureMode = .sensor
@@ -675,7 +699,7 @@ public struct Adjustments: Equatable, Codable {
                   AdjustmentParameter.tint.spec.range.contains(cam.tint) else { throw EditorResetBlockedReason.invalidSnapshot("asShotWhiteBalance") }
         }
         if let ip = inputProfile {
-            guard processing.version == 4, ip.isValid else {
+            guard processing.supportsRawFrontEndV4, ip.isValid else {
                 throw EditorResetBlockedReason.invalidSnapshot("inputProfile")
             }
         }
@@ -763,10 +787,10 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(toneCurveConfig, forKey: .toneCurveConfig); try c.encodeIfPresent(colorGrading, forKey: .colorGrading)
         try c.encodeIfPresent(atmosphere, forKey: .atmosphere); try c.encodeIfPresent(toneControls, forKey: .toneControls)
         try c.encode(processing, forKey: .processing); try c.encode(x3fMode, forKey: .x3fMode)
-        if processing.version == 4, !captureSharpening.isLegacyV4Default {
+        if processing.supportsRawFrontEndV4, !captureSharpening.isLegacyV4Default {
             if captureSharpening.isLegacyV4SimpleOff { try c.encode(false, forKey: .rawDetail) } else { try c.encode(captureSharpening, forKey: .captureSharpening) }
         }
-        if processing.version == 4, let ip = inputProfile, ip.isValid {
+        if processing.supportsRawFrontEndV4, let ip = inputProfile, ip.isValid {
             try c.encode(ip, forKey: .inputProfile)
         }
         try c.encodeIfPresent(hdr, forKey: .hdr); try c.encodeIfPresent(proRAWDecodeVersion, forKey: .proRAWDecodeVersion)
@@ -780,7 +804,10 @@ public struct Adjustments: Equatable, Codable {
             try c.encode((saturation - 1) * 100, forKey: .saturation); try c.encode(sharpening * 100, forKey: .sharpening)
             try c.encode(rawNoiseReduction, forKey: .rawNoiseReduction)
             if chromaNoiseReduction != 0 { try c.encode(Double(chromaNoiseReduction), forKey: .chromaNoiseReduction) }
-            if waveletNoiseReduction != WaveletDenoiseSettings() { try c.encode(waveletNoiseReduction, forKey: .waveletNoiseReduction) }
+            if processing.version >= AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion ||
+                waveletNoiseReduction != WaveletDenoiseSettings() {
+                try c.encode(waveletNoiseReduction, forKey: .waveletNoiseReduction)
+            }
         } else {
             try c.encode(2, forKey: .settingsVersion); try c.encode(contrast, forKey: .contrast); try c.encode(highlights, forKey: .highlights)
             try c.encode(shadows, forKey: .shadows); try c.encode(toneCurve, forKey: .toneCurve); try c.encode(saturation, forKey: .saturation)
@@ -836,7 +863,7 @@ public struct Adjustments: Equatable, Codable {
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
         let storedCS = try v.decodeIfPresent(CaptureSharpeningSettings.self, forKey: .captureSharpening)
         captureSharpening = try CaptureSharpeningSettings.resolveDecoded(processingVersion: processing.version, storedRawDetail: storedRawDetail, storedSettings: storedCS, container: v, key: .captureSharpening)
-        if processing.version == 4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
+        if processing.supportsRawFrontEndV4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
             inputProfile = decodedIP
         } else {
             inputProfile = nil
@@ -957,61 +984,3 @@ public struct Adjustments: Equatable, Codable {
 
 public typealias RawSettings = Adjustments
 public typealias PhotoAdjustments = Adjustments
-
-public struct PhotoEditState: Codable, Equatable {
-    public var settings: Adjustments
-    public var filmID: String?
-    public var masterRecipeID: String?
-    public var updatedAt: Date
-
-    public init(settings: Adjustments = Adjustments(), filmID: String? = nil, updatedAt: Date = Date(timeIntervalSince1970: 0)) {
-        self.settings = settings; self.filmID = filmID ?? settings.lutID
-        self.masterRecipeID = settings.masterRecipeID; self.updatedAt = updatedAt
-    }
-    public init(settings: Adjustments = Adjustments(), filmID: String, masterRecipeID: String?) {
-        self.settings = settings; self.filmID = filmID; self.masterRecipeID = masterRecipeID; self.updatedAt = Date(timeIntervalSince1970: 0)
-    }
-    private init(settings: Adjustments, exactFilmID: String?, masterRecipeID: String?, updatedAt: Date) {
-        self.settings = settings; self.filmID = exactFilmID; self.masterRecipeID = masterRecipeID; self.updatedAt = updatedAt
-    }
-    public func replacing(settings: Adjustments, preservingFilmID filmID: String?) -> PhotoEditState {
-        PhotoEditState(settings: settings, exactFilmID: filmID, masterRecipeID: settings.masterRecipeID, updatedAt: updatedAt)
-    }
-    public func hasSameAdjustments(as other: PhotoEditState) -> Bool { settings == other.settings && filmID == other.filmID }
-    public func withUpdatedAt(_ date: Date) -> PhotoEditState { .init(settings: settings, exactFilmID: filmID, masterRecipeID: masterRecipeID, updatedAt: date) }
-
-    private enum CodingKeys: String, CodingKey { case settings, filmID, masterRecipeID, updatedAt }
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        settings = try Adjustments(from: try values.superDecoder(forKey: .settings), defaultLegacyFlavor: values.contains(.updatedAt) ? .ios : .mac)
-        filmID = try values.decodeIfPresent(String.self, forKey: .filmID)
-        masterRecipeID = try values.decodeIfPresent(String.self, forKey: .masterRecipeID)
-        updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        let isLegacyV1 = (encoder.userInfo[Adjustments.legacyV1EncodingKey] as? Bool) == true
-        try container.encode(settings, forKey: .settings)
-        if isLegacyV1 {
-            try container.encode(filmID ?? "", forKey: .filmID); try container.encodeIfPresent(masterRecipeID, forKey: .masterRecipeID)
-        } else {
-            try container.encodeIfPresent(filmID, forKey: .filmID); try container.encodeIfPresent(masterRecipeID, forKey: .masterRecipeID)
-            if updatedAt != Date(timeIntervalSince1970: 0) { try container.encode(updatedAt, forKey: .updatedAt) }
-        }
-    }
-}
-
-public typealias MacPhotoEditState = PhotoEditState
-
-public struct MacPhotoEditSession {
-    private var edits: [URL: PhotoEditState] = [:]
-    public init() {}
-    public mutating func save(_ url: URL, settings: Adjustments, filmID: String, masterRecipeID: String? = nil) {
-        edits[url.standardizedFileURL] = PhotoEditState(settings: settings, filmID: filmID, masterRecipeID: masterRecipeID)
-    }
-    public func state(for url: URL, defaultFilmID: String) -> PhotoEditState {
-        edits[url.standardizedFileURL] ?? PhotoEditState(settings: Adjustments(), filmID: defaultFilmID, masterRecipeID: nil)
-    }
-}

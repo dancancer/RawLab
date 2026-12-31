@@ -37,7 +37,7 @@ extension RawEditorViewModel {
         inputProfileStatusEpoch &+= 1
         let epoch = inputProfileStatusEpoch
         guard !settings.isHDREditing,
-              settings.processing == .v4,
+              settings.processing.supportsRawFrontEndV4,
               let profile = settings.inputProfile,
               profile.source == .dcpFile else {
             inputProfileMissing = false

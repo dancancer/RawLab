@@ -352,6 +352,17 @@ public enum RawLabCoreBackends {
     private static var _aiModelPackage: CoreAIModelPackageBackend?
     private static var _xmpImport: CoreXmpImportBackend?
     private static var _fileDetect: CoreFileDetectBackend?
+    private static var _waveletDenoiseAvailableProvider: (() -> Bool)?
+
+    public static var waveletDenoiseAvailableProvider: (() -> Bool)? {
+        get { lock.lock(); defer { lock.unlock() }; return _waveletDenoiseAvailableProvider }
+        set { lock.lock(); defer { lock.unlock() }; _waveletDenoiseAvailableProvider = newValue }
+    }
+
+    public static var waveletDenoiseAvailable: Bool {
+        let provider: (() -> Bool)? = { lock.lock(); defer { lock.unlock() }; return _waveletDenoiseAvailableProvider }()
+        return provider?() ?? true
+    }
 
     public static var editStore: CoreEditStoreFactory? {
         get { lock.lock(); defer { lock.unlock() }; return _editStore }

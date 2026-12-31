@@ -120,7 +120,7 @@ final class SpotHealModelTests: XCTestCase {
         guard case .candidate(let resetAllState, true) = EditorAdjustmentRules.prepareReset(.all, snapshot: snapshot, context: context) else {
             return XCTFail("Expected resetAll candidate")
         }
-        XCTAssertTrue(resetAllState.settings.isDefault)
+        XCTAssertEqual(resetAllState.settings, .newRaw)
         XCTAssertTrue(resetAllState.settings.localMaskSettings.isEmpty)
         XCTAssertTrue(resetAllState.settings.spotHealSettings.isEmpty)
     }

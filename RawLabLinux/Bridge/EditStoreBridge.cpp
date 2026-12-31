@@ -179,6 +179,7 @@ void parseRecordIntoDarkroomState(
     };
 
     outState = DarkroomState{};
+    outState.params.processingVersion = kUnversionedRecordProcessingVersion;
     for (auto it = record.constBegin(); it != record.constEnd(); ++it) {
         if (!kWrapperKnown.contains(it.key())) {
             outState.preservedWrapper.insert(it.key(), it.value());
@@ -225,8 +226,8 @@ void parseRecordIntoDarkroomState(
     }
 
     if (settings.value(QStringLiteral("processing")).isObject()) {
-        const int pv = settings.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(4);
-        outState.params.processingVersion = static_cast<uint32_t>(std::clamp(pv, 1, 4));
+        const int pv = settings.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(static_cast<int>(kUnversionedRecordProcessingVersion));
+        outState.params.processingVersion = static_cast<uint32_t>(std::clamp(pv, 1, static_cast<int>(kMaxProcessingVersion)));
     }
     if (settings.contains(QStringLiteral("rawDetail")) && settings.value(QStringLiteral("rawDetail")).isBool()) {
         outState.params.rawDetail = settings.value(QStringLiteral("rawDetail")).toBool(true);
@@ -675,15 +676,15 @@ bool EditStoreBridge::savePhotoEdit(
     }
     const bool isX3f = state.params.x3fInput || id.path.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
     const CaptureSharpeningSettings effCs = (!isRaster && !isX3f &&
-        state.params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+        supportsRawFrontEndV4(state.params.processingVersion))
             ? CaptureSharpeningSettings::resolveEffective(state.params.rawDetail, state.params.captureSharpening)
             : CaptureSharpeningSettings::v4LegacyDefault();
     const CaptureSharpeningSettings expectedBaseline = (!isRaster && !isX3f &&
-        state.params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+        supportsRawFrontEndV4(state.params.processingVersion))
             ? baselineCs.normalized()
             : CaptureSharpeningSettings::v4LegacyDefault();
     const bool hasCustomProcessing =
-        state.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
+        state.params.processingVersion != kDefaultProcessingVersion ||
         (effCs != expectedBaseline) ||
         (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
         (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY));
@@ -701,6 +702,7 @@ bool EditStoreBridge::savePhotoEdit(
     }();
     DarkroomState neutralEvalState = state;
     neutralEvalState.params.rasterInput = isRaster;
+    neutralEvalState.params.x3fInput = isX3f;
     const bool keepForOrthogonal =
         !state.preservedWrapper.isEmpty() ||
         !state.preservedState.isEmpty() ||

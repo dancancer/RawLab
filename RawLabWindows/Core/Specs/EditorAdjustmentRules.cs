@@ -210,7 +210,7 @@ public static class EditorAdjustmentRules
     public static bool ShowsProcessingVersionPicker(bool isRawSource, bool isX3fSource, Adjustments settings, bool isCameraRawHDR = false) =>
         isRawSource && !isX3fSource && (!settings.IsHDREditing || isCameraRawHDR);
     public static bool ShowsRawDetailToggle(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
-        isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing == ProcessingIdentity.V4 && (!settings.IsHDREditing || isCameraRawHDR);
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing.SupportsRawFrontEndV4 && (!settings.IsHDREditing || isCameraRawHDR);
     public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
         ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR) && !settings.ActiveAIDenoise && !locked;
     public static bool ShowsCaptureSharpeningCard(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
@@ -225,14 +225,14 @@ public static class EditorAdjustmentRules
             : settings.IsLegacyV4Default || settings.IsLegacyV4SimpleOff || settings.IsNewRawAutoDefault;
     private static CaptureSharpeningSettings ResolveDefaultCaptureSharpening(string path, ProcessingIdentity processing, CaptureSharpeningSettings effectiveCs, CaptureSharpeningSettings? baselineCaptureSharpening)
     {
-        if (processing.Version != 4 || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path))
+        if (!processing.SupportsRawFrontEndV4 || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path))
             return CaptureSharpeningSettings.Default;
         if (baselineCaptureSharpening is { } baseline)
             return baseline;
         return IsCaptureSharpeningBaseline(effectiveCs) ? effectiveCs : CaptureSharpeningSettings.AutoDefault;
     }
     public static bool ShowsCameraInputProfileSection(bool isRawSource, bool isX3fSource, Adjustments settings) =>
-        isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing == ProcessingIdentity.V4;
+        isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing.SupportsRawFrontEndV4;
     public static bool CanEditCameraInputProfile(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
         ShowsCameraInputProfileSection(isRawSource, isX3fSource, settings) && !locked;
 
@@ -241,9 +241,11 @@ public static class EditorAdjustmentRules
     private static SavedEdit Defaults(SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         var defaultCs = ResolveDefaultCaptureSharpening(edit.Identity.Path, edit.Settings.Processing, edit.Settings.EffectiveCaptureSharpening, baselineCaptureSharpening);
+        var defaultWavelet = DenoiseSettings.Baseline(edit.Settings.Processing.Version, edit.Identity.Path, edit.Settings.HDR is { Mode: HDRMode.Hdr });
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
             CaptureSharpening = defaultCs,
+            Denoise = defaultWavelet,
             InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
@@ -380,7 +382,7 @@ public static class EditorAdjustmentRules
     {
         var reset = settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope), AIDenoiseMode = ResetsAI(scope) ? null : settings.AIDenoiseMode };
         if ((scope.Kind == EditorResetKind.All || (scope.Kind == EditorResetKind.Group && scope.Group == EditorAdjustmentGroup.Detail)) &&
-            settings.Processing.Version == 4 && !PhotoInput.IsRaster(path) && !PhotoInput.IsX3f(path))
+            settings.Processing.SupportsRawFrontEndV4 && !PhotoInput.IsRaster(path) && !PhotoInput.IsX3f(path))
         {
             var defaultCs = ResolveDefaultCaptureSharpening(path, settings.Processing, settings.EffectiveCaptureSharpening, baselineCaptureSharpening);
             if (settings.EffectiveCaptureSharpening != defaultCs)
@@ -480,7 +482,7 @@ public static class EditorAdjustmentRules
             a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 
-    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null)
+    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, bool isRaw, string? lookSummary = null)
     {
         var inv = CultureInfo.InvariantCulture;
         static string SignedInt(double v, string suffix = "")
@@ -518,6 +520,14 @@ public static class EditorAdjustmentRules
                     : SignedInt(ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), "%");
             case EditorAdjustmentTool.WhiteBalance:
             {
+                if (DisplayV5RelativeWhiteBalance.UsesRelativeSlider(settings, isRaw))
+                {
+                    var tempText = DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(settings[Parameter.Temperature]), inv);
+                    var clampedTint = DisplayV5RelativeWhiteBalance.ClampedTint(settings[Parameter.Tint]);
+                    return Math.Abs(clampedTint) >= 0.5
+                        ? string.Format(inv, "{0} · {1}", tempText, SignedInt(clampedTint))
+                        : tempText;
+                }
                 var temp = (int)Math.Round(settings[Parameter.Temperature], MidpointRounding.AwayFromZero);
                 var tint = settings[Parameter.Tint];
                 return Math.Abs(tint) >= 0.5

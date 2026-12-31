@@ -1,6 +1,7 @@
 #if defined(__APPLE__)
 
 #include "backends/gpu/metal/metal_photo_internal.h"
+#include "base/area_resample.h"
 #include "backends/gpu/common/photo_bands.h"
 #include "backends/gpu/common/denoise.h"
 #include "domain/effects/chroma_denoise.h"
@@ -40,9 +41,13 @@ struct BandRunConfig {
     const FilmOpticsGpuParams* filmOpticsComp = nullptr;
 };
 
-std::pair<uint32_t, uint32_t> bandRowRange(uint32_t row, uint32_t rows, uint32_t src, uint32_t dst, uint32_t padding) {
+std::pair<uint32_t, uint32_t> bandRowRange(uint32_t row, uint32_t rows, uint32_t src, uint32_t dst, uint32_t padding, bool areaDownscale = false) {
     if (src == dst) {
         return {row > padding ? row - padding : 0, std::min(src, row + rows + padding + 1)};
+    }
+    if (areaDownscale && src > dst) {
+        const auto [first, last] = areaResizeSourceRowRange(row, rows, src, dst, padding);
+        return {first, last + 1u};
     }
     const float scale = dst == 1 ? 0.f : float(src - 1) / float(dst - 1);
     const uint32_t first = uint32_t(float(row) * scale);
@@ -101,7 +106,8 @@ bool prepareBandRunConfig(
         return state.failWith(GpuFailureKind::ProcessingError,
             GpuBackendFault::DeviceError, "Invalid inplace Metal band configuration");
     }
-    const bool needAux1 = ((stages & kStageTexture) && state.textureActive) ||
+    const bool needAux1 = ((stages & kStageTexture) && state.textureActive &&
+            !usesBasicV5Controls(state.renderParams.processingVersion)) ||
         ((stages & kStagePostOptics) && state.sharpenV2Active);
     const bool needAux2 = (stages & kStagePostOptics) && state.sharpenV2Active;
 #if TARGET_OS_IPHONE
@@ -112,15 +118,18 @@ bool prepareBandRunConfig(
             GpuBackendFault::UnsupportedCapability, "Image row exceeds iOS Metal band memory budget");
     }
 #else
+    const bool areaDown = usesBasicV5Controls(state.renderParams.processingVersion);
     size_t bandBudget = metalSdrBandBytes(
         state.budget, std::max({cfg.srcRowBytes, cfg.workRowBytes, cfg.dstRowBytes}), halo);
-    if (resizeFirst && cfg.workHeight > 0 && cfg.srcHeight > cfg.workHeight) {
-        const auto minWork = bandRowRange(0, 1, cfg.workHeight, cfg.dstHeight, halo);
-        const auto minUpload = bandRowRange(minWork.first, minWork.second - minWork.first, cfg.srcHeight, cfg.workHeight, 0);
-        const size_t minUploadRows = static_cast<size_t>(minUpload.second - minUpload.first);
-        const size_t minUploadBytes = (cfg.srcRowBytes > 0 && minUploadRows > state.budget / cfg.srcRowBytes)
-            ? state.budget : minUploadRows * cfg.srcRowBytes;
-        bandBudget = std::min(state.budget, std::max(bandBudget, minUploadBytes));
+    if ((resizeFirst && cfg.workHeight > 0 && cfg.srcHeight > cfg.workHeight) ||
+        (cfg.needsOutputResize && cfg.dstHeight > 0 && cfg.workHeight > cfg.dstHeight)) {
+        const auto minWork = bandRowRange(0, 1, cfg.workHeight, cfg.dstHeight, halo, areaDown);
+        const auto minUpload = resizeFirst ? bandRowRange(minWork.first, minWork.second - minWork.first, cfg.srcHeight, cfg.workHeight, 0, areaDown) : minWork;
+        const size_t minUploadBytes = (cfg.srcRowBytes > 0 && size_t(minUpload.second - minUpload.first) > state.budget / cfg.srcRowBytes)
+            ? state.budget : size_t(minUpload.second - minUpload.first) * cfg.srcRowBytes;
+        const size_t minWorkBytes = (cfg.workRowBytes > 0 && size_t(minWork.second - minWork.first) > state.budget / cfg.workRowBytes)
+            ? state.budget : size_t(minWork.second - minWork.first) * cfg.workRowBytes;
+        bandBudget = std::min(state.budget, std::max({bandBudget, minUploadBytes, minWorkBytes}));
     }
     cfg.bandBudget = bandBudget;
 #endif
@@ -172,6 +181,7 @@ bool encodeBandCoreAndLookStages(
             stageParams.wbR = 1.0f;
             stageParams.wbG = 1.0f;
             stageParams.wbB = 1.0f;
+            stageParams.displayV5ExpActive = 0u;
         }
         if (!state.matrixStageOverride->basicTone) stageParams.basicToneActive = 0u;
         if (!dispatchPhotoKernel(encoder, context.matrixExposurePipeline, stageParams, current, next, nil,
@@ -238,24 +248,27 @@ bool encodeBandAtmosphereAndToneStages(
         sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
     };
     if ((cfg.stages & kStageDehaze) && state.dehazeActive) {
-        auto sp = state.dehazeParamsTemplate;
-        initBandSp(sp);
-        sp.strength = renderParams.atmosphere.dehaze;
-        fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
-        if (!dispatchSpatialKernel(encoder, context.dehazePipeline, sp,
-                current, next, current, state.dehazeFieldBuffer)) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError, "Failed to encode Metal dehaze pass");
+        if (renderParams.atmosphere.dehaze != 0.0f) {
+            auto sp = state.dehazeParamsTemplate;
+            initBandSp(sp);
+            fillSpatialDehazeV5Params(renderParams.atmosphere.dehaze,
+                static_cast<TargetGamut>(state.workParams.targetGamut), sp);
+            fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
+            if (!dispatchSpatialKernel(encoder, context.dehazePipeline, sp,
+                    current, next, current, state.dehazeFieldBuffer)) {
+                return state.failWith(GpuFailureKind::ProcessingError,
+                    GpuBackendFault::DeviceError, "Failed to encode Metal dehaze pass");
+            }
+            std::swap(current, next);
         }
-        std::swap(current, next);
+        if (state.maskDehazeV5Active) {
+            if (!encodeMetalPostLookV5Masks(state, encoder, cfg.workWidth, cfg.workHeight,
+                    workRowOffset, bandRows, false, LocalMaskPostLookV5Kind::Dehaze, current, next)) return false;
+        }
     }
     if (cfg.stages & kStageTone) {
-        if (!dispatchPhotoKernel(encoder, context.tonePipeline, params, current, next, nil,
-                bandCount, nullptr, nullptr, nil, &state.csValues, sizeof(state.csValues))) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError, "Failed to encode Metal tone pass");
-        }
-        std::swap(current, next);
+        if (!encodeMetalToneAndContrastMasks(state, encoder, params, cfg.workWidth, cfg.workHeight,
+                workRowOffset, bandRows, false, current, next)) return false;
     }
     if ((cfg.stages & kStageNoise) && renderParams.noiseReduction > 0.0f) {
         if (!dispatchPhotoKernel(encoder, context.noisePipeline, params, current, next, nil, bandCount)) {
@@ -264,10 +277,11 @@ bool encodeBandAtmosphereAndToneStages(
         }
         std::swap(current, next);
     }
-    if ((cfg.stages & kStageClarity) && state.clarityActive) {
+    if ((cfg.stages & kStageClarity) && renderParams.atmosphere.clarity != 0.0f) {
         auto sp = state.clarityParamsTemplate;
         initBandSp(sp);
-        sp.strength = renderParams.atmosphere.clarity;
+        fillSpatialClarityV5Params(renderParams.atmosphere.clarity,
+            static_cast<TargetGamut>(state.workParams.targetGamut), sp);
         fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
         if (!dispatchSpatialKernel(encoder, context.clarityPipeline, sp,
                 current, next, current, state.clarityFieldBuffer)) {
@@ -276,19 +290,32 @@ bool encodeBandAtmosphereAndToneStages(
         }
         std::swap(current, next);
     }
+    if ((cfg.stages & kStageMaskClarity) && state.maskClarityV5Active) {
+        id<MTLBuffer> mBuf = (renderParams.atmosphere.clarity != 0.0f) ? state.maskClarityFieldBuffer : state.clarityFieldBuffer;
+        const auto& mP = (renderParams.atmosphere.clarity != 0.0f) ? state.maskClarityParamsTemplate : state.clarityParamsTemplate;
+        const LocalMaskDehazeV5GpuContext clCtx = LocalMaskDehazeV5GpuContext::makeClarity(
+            mP.flags[1], mP.flags[2], static_cast<TargetGamut>(state.workParams.targetGamut), false, false);
+        if (!encodeMetalPostLookV5Masks(state, encoder, cfg.workWidth, cfg.workHeight,
+                workRowOffset, bandRows, false, LocalMaskPostLookV5Kind::Clarity, current, next, mBuf, &clCtx)) return false;
+    }
     if ((cfg.stages & kStageTexture) && state.textureActive) {
-        SpatialGpuParams sp{};
-        initBandSp(sp);
-        sp.strength = renderParams.atmosphere.texture;
-        fillSpatialGaussianWeights(state.texSigma, 12, sp);
-        if (!dispatchSpatialKernel(encoder, context.textureBlurHPipeline, sp,
-                current, cfg.aux1, current, state.dummyFieldBuffer) ||
-            !dispatchSpatialKernel(encoder, context.textureApplyVPipeline, sp,
-                current, next, cfg.aux1, state.dummyFieldBuffer)) {
-            return state.failWith(GpuFailureKind::ProcessingError,
-                GpuBackendFault::DeviceError, "Failed to encode Metal texture pass");
+        if (usesBasicV5Controls(renderParams.processingVersion)) {
+            if (!encodeMetalTextureV5Stage(state, encoder, cfg.workWidth, cfg.workHeight,
+                    workRowOffset, bandRows, false, current, next)) return false;
+        } else {
+            SpatialGpuParams sp{};
+            initBandSp(sp);
+            sp.strength = renderParams.atmosphere.texture;
+            fillSpatialGaussianWeights(state.texSigma, 12, sp);
+            if (!dispatchSpatialKernel(encoder, context.textureBlurHPipeline, sp,
+                    current, cfg.aux1, current, state.dummyFieldBuffer) ||
+                !dispatchSpatialKernel(encoder, context.textureApplyVPipeline, sp,
+                    current, next, cfg.aux1, state.dummyFieldBuffer)) {
+                return state.failWith(GpuFailureKind::ProcessingError,
+                    GpuBackendFault::DeviceError, "Failed to encode Metal texture pass");
+            }
+            std::swap(current, next);
         }
-        std::swap(current, next);
     }
     if ((cfg.stages & kStageFilmOptics) && renderParams.filmOptics.active() &&
         cfg.filmOpticsGlow != nil && cfg.filmOpticsComp != nullptr) {
@@ -412,14 +439,15 @@ bool executeSingleBand(
     uint32_t& previousEnd,
     uint32_t& row
 ) {
+    const bool areaDown = usesBasicV5Controls(state.renderParams.processingVersion);
     uint32_t rows = std::min<size_t>(cfg.dstHeight - row, cfg.bandBudget / cfg.dstRowBytes);
-    auto work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo);
-    auto upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0) : work;
+    auto work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo, areaDown);
+    auto upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0, areaDown) : work;
     while (rows > 1 && (size_t(work.second - work.first) * cfg.workRowBytes > cfg.bandBudget ||
            size_t(upload.second - upload.first) * cfg.srcRowBytes > cfg.bandBudget)) {
         rows = (rows + 1) / 2;
-        work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo);
-        upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0) : work;
+        work = bandRowRange(row, rows, cfg.workHeight, cfg.dstHeight, cfg.halo, areaDown);
+        upload = cfg.resizeFirst ? bandRowRange(work.first, work.second - work.first, cfg.srcHeight, cfg.workHeight, 0, areaDown) : work;
     }
     const size_t uploadBytes = size_t(upload.second - upload.first) * cfg.srcRowBytes;
     const size_t workBytesLocal = size_t(work.second - work.first) * cfg.workRowBytes;
@@ -445,7 +473,7 @@ bool executeSingleBand(
     if (cfg.inplace) {
         previousEnd = upload.second;
         previousFirst = row + rows < cfg.dstHeight ?
-            bandRowRange(row + rows, 1, cfg.srcHeight, cfg.dstHeight, cfg.halo).first : previousEnd;
+            bandRowRange(row + rows, 1, cfg.srcHeight, cfg.dstHeight, cfg.halo, areaDown).first : previousEnd;
         previousFirst = std::min(previousFirst, previousEnd);
         const auto* original = static_cast<const RGB*>(cfg.uploaded.contents);
         previousRows.assign(original + size_t(previousFirst - upload.first) * cfg.srcWidth,
@@ -482,11 +510,12 @@ bool executeSingleBand(
     }
     const uint32_t bandRows = work.second - work.first;
     auto params = makeParams(cfg.workWidth, bandRows, cfg.dstWidth, cfg.dstHeight,
-        state.toSRGB, state.toFGamut, state.renderParams, state.useLUT ? &state.cachedLUT : nullptr, state.lutStrength, true);
+        state.toSRGB, state.toFGamut, state.renderParams, state.useLUT ? &state.cachedLUT : nullptr, state.lutStrength,
+        true, &state.resolvedBasicQuantiles);
     if (state.buildBasicFieldOnGpu && state.fallbackBasicFieldW > 0 && state.fallbackBasicFieldH > 0) {
         params.basicFieldWidth = state.fallbackBasicFieldW;
         params.basicFieldHeight = state.fallbackBasicFieldH;
-        params.basicToneActive = 1u;
+        params.basicToneActive = (state.renderParams.basicV3 && state.renderParams.basicTone.active()) ? 1u : 0u;
     }
     params.srcRowOffset = work.first;
     params.fullWorkHeight = cfg.workHeight;
@@ -533,9 +562,11 @@ bool runBandedPostWorkStages(
         }
         DehazeAnalysis localDehaze;
         const auto& dehazeState = resolveDehazeAnalysis(
-            work, renderParams.dehazeCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, localDehaze);
+            work, renderParams.dehazeCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion,
+            localDehaze, static_cast<TargetGamut>(state.workParams.targetGamut));
         std::vector<float> dehazeData;
         packDehazeAnalysisBuffer(dehazeState, dehazeData, state.dehazeParamsTemplate);
+        if (state.session) state.session->dehazeGpuKey = 0;
         state.dehazeFieldBuffer = acquireFloatBuffer(
             state.context->device, state.session ? &state.session->dehazeFieldBuf : nullptr, dehazeData, state.budget);
         if (!state.dehazeFieldBuffer) {
@@ -552,7 +583,7 @@ bool runBandedPostWorkStages(
     } else {
         const uint32_t preStage = preLookDone ? 0u : kStagePreLook;
         const uint32_t earlyStages = (renderParams.chromaDenoise == 0 && !state.needClarityAnalysis)
-            ? (preStage | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageTexture)
+            ? (preStage | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageMaskClarity | kStageTexture)
             : (preStage | kStageDehaze | kStageTone);
         if (!runBands(state, preLookDone ? GpuSourceSpan::fromImageData(work) : state.inputSpan, work,
                 preLookDone ? false : state.earlyResize, earlyStages)) return false;
@@ -564,31 +595,54 @@ bool runBandedPostWorkStages(
         if (renderParams.noiseReduction > 0.0f &&
             !runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageNoise)) return false;
         ClarityField localClarity;
+        const TargetGamut gamut = static_cast<TargetGamut>(state.workParams.targetGamut);
         const auto& clarityState = resolveClarityField(
-            work, renderParams.clarityCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, localClarity);
+            work, renderParams.clarityCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, localClarity, gamut);
         std::vector<float> clarityData;
         packClarityFieldBuffer(clarityState, clarityData, state.clarityParamsTemplate);
+        if (state.session) state.session->clarityGpuKey = 0;
         state.clarityFieldBuffer = acquireFloatBuffer(
             state.context->device, state.session ? &state.session->clarityFieldBuf : nullptr, clarityData, state.budget);
         if (!state.clarityFieldBuffer) {
             return state.failWith(GpuFailureKind::ProcessingError,
                 GpuBackendFault::DeviceError, "Failed to upload Metal clarity field buffer");
         }
-        if (!state.needFilmOpticsBuild) {
+        if (state.needMaskClarityAnalysis) {
+            if (!runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageClarity)) return false;
+            ClarityField localMaskClarity;
+            const auto& maskCl = resolveClarityField(
+                work, renderParams.maskClarityCache, state.diagSrcW, state.diagSrcH, renderParams.processingVersion, localMaskClarity, gamut);
+            std::vector<float> mData;
+            packClarityFieldBuffer(maskCl, mData, state.maskClarityParamsTemplate);
+            if (state.session) state.session->maskClarityGpuKey = 0;
+            state.maskClarityFieldBuffer = acquireFloatBuffer(
+                state.context->device, state.session ? &state.session->maskClarityFieldBuf : nullptr, mData, state.budget);
+            if (!state.maskClarityFieldBuffer) {
+                return state.failWith(GpuFailureKind::ProcessingError,
+                    GpuBackendFault::DeviceError, "Failed to upload Metal mask clarity field buffer");
+            }
+            if (!state.needFilmOpticsBuild) {
+                result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
+                return runBands(state, GpuSourceSpan::fromImageData(work), result, false, kStageMaskClarity | kStagePostClarity,
+                    0, 0, state.preFilmOpticsGlow, state.hasPreFilmOptics ? &state.preFilmOpticsComp : nullptr);
+            }
+            if (!runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageMaskClarity | kStageTexture)) return false;
+        } else if (!state.needFilmOpticsBuild) {
             result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
-            return runBands(state, GpuSourceSpan::fromImageData(work), result, false, kStageClarity | kStagePostClarity,
+            return runBands(state, GpuSourceSpan::fromImageData(work), result, false, kStageClarity | kStageMaskClarity | kStagePostClarity,
                 0, 0, state.preFilmOpticsGlow, state.hasPreFilmOptics ? &state.preFilmOpticsComp : nullptr);
+        } else {
+            if (!runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageClarity | kStageMaskClarity | kStageTexture)) return false;
         }
-        if (!runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageClarity | kStageTexture)) return false;
     } else if (!state.needFilmOpticsBuild) {
         result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
         return runBands(state, GpuSourceSpan::fromImageData(work), result, false,
-            kStageNoise | kStageClarity | kStagePostClarity,
+            kStageNoise | kStageClarity | kStageMaskClarity | kStagePostClarity,
             0, 0, state.preFilmOpticsGlow, state.hasPreFilmOptics ? &state.preFilmOpticsComp : nullptr);
     } else if (state.needDehazeAnalysis || renderParams.chromaDenoise != 0) {
         if ((renderParams.noiseReduction > 0.0f || state.clarityActive || state.textureActive) &&
             !runBands(state, GpuSourceSpan::fromImageData(work), work, false,
-                kStageNoise | kStageClarity | kStageTexture)) return false;
+                kStageNoise | kStageClarity | kStageMaskClarity | kStageTexture)) return false;
     }
 
     id<MTLBuffer> filmOpticsGlow = nil;
@@ -620,7 +674,7 @@ bool executeBandedRender(PhotoRenderState& state, ImageData& output) {
         !state.needClarityAnalysis && !state.needFilmOpticsBuild && !preLookDone) {
         result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
         if (!runBands(state, state.inputSpan, result, state.earlyResize,
-                kStagePreLook | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
+                kStagePreLook | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageMaskClarity | kStagePostClarity,
                 0, 0, state.preFilmOpticsGlow, state.hasPreFilmOptics ? &state.preFilmOpticsComp : nullptr)) {
             return false;
         }
@@ -632,7 +686,7 @@ bool executeBandedRender(PhotoRenderState& state, ImageData& output) {
                 !state.needClarityAnalysis && !state.needFilmOpticsBuild) {
                 result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
                 if (!runBands(state, GpuSourceSpan::fromImageData(work), result, false,
-                        kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
+                        kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageMaskClarity | kStagePostClarity,
                         0, 0, state.preFilmOpticsGlow, state.hasPreFilmOptics ? &state.preFilmOpticsComp : nullptr)) {
                     return false;
                 }
@@ -647,7 +701,7 @@ bool executeBandedRender(PhotoRenderState& state, ImageData& output) {
                 !state.needClarityAnalysis && !state.needFilmOpticsBuild) {
                 result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
                 if (!runBands(state, GpuSourceSpan::fromImageData(work), result, false,
-                        kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
+                        kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageMaskClarity | kStagePostClarity,
                         0, 0, state.preFilmOpticsGlow, state.hasPreFilmOptics ? &state.preFilmOpticsComp : nullptr)) {
                     return false;
                 }

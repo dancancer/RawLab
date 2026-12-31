@@ -158,6 +158,7 @@ struct PipelineRuntimeState {
 
     void releaseGpuSourceCaches() noexcept;
     void releaseGpuWorkspaces() noexcept;
+    void syncFilterContextToRenderer() noexcept;
 };
 
 }

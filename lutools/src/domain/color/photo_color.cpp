@@ -1,4 +1,5 @@
 #include "domain/color/photo_color.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 #include "base/parallel_pixels.h"
 #include "sony2fuji/color_converter.h"
 #include <algorithm>
@@ -143,6 +144,53 @@ bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& w
     }
     return estimateAutoExposure(image.pixels.data(), image.width, image.height, space, whiteBalance, ev,
         preserveBrightHighlights);
+}
+
+bool estimateAutoExposureDisplayV5(const RGB* pixels, int imgWidth, int imgHeight, ColorSpace space,
+    const DisplayV5ExposureWbParams& wbOnlyParams, float& ev) {
+    if (!pixels || imgWidth <= 0 || imgHeight <= 0) return false;
+    const int columns = std::min(256, imgWidth), rows = std::min(256, imgHeight);
+    std::vector<float> samples;
+    samples.reserve(static_cast<size_t>(columns) * rows);
+    ColorConverter converter;
+    const auto matrix = ColorConverter::getConversionMatrix(space, ColorSpace::sRGB);
+    for (int y = 0; y < rows; ++y) {
+        const int sy = static_cast<int>((int64_t(2 * y + 1) * imgHeight) / (2 * rows));
+        for (int x = 0; x < columns; ++x) {
+            const int sx = static_cast<int>((int64_t(2 * x + 1) * imgWidth) / (2 * columns));
+            RGB pixel = converter.applyMatrix(pixels[static_cast<size_t>(sy) * imgWidth + sx], matrix);
+            if (wbOnlyParams.active) pixel = applyDisplayV5ExposureWb(pixel, wbOnlyParams);
+            const float luminance = 0.2126f * pixel.r + 0.7152f * pixel.g + 0.0722f * pixel.b;
+            if (std::isfinite(luminance)) samples.push_back(std::max(0.0f, luminance));
+        }
+    }
+    if (samples.empty()) return false;
+    std::sort(samples.begin(), samples.end());
+    const float median = samples[samples.size() / 2];
+    const float highlights = samples[static_cast<size_t>((samples.size() - 1) * 0.995)];
+    if (highlights <= 1e-6f) return false;
+    const float unTarget = displayV5UnE(0.1845f);
+    const float unMedian = std::max(displayV5UnE(std::max(median, 1e-6f)), 1e-6f);
+    float result = std::log2(unTarget / unMedian);
+    if (result > 0.0f) {
+        const double ceilingQuantile = 1.0 - static_cast<double>(kAutoNearWhiteMaxFraction);
+        const float p98 = samples[static_cast<size_t>(double(samples.size() - 1) * ceilingQuantile)];
+        const float unCeiling = displayV5UnE(GammaConverter::removeSRGBGamma(kAutoNearWhiteSrgb));
+        const float unP98 = std::max(displayV5UnE(std::max(p98, 1e-6f)), 1e-6f);
+        const float limit = std::max(0.0f, std::log2(unCeiling / unP98));
+        result = std::min(result, limit);
+    }
+    ev = std::clamp(result, -4.0f, 4.0f);
+    return true;
+}
+
+bool estimateAutoExposureDisplayV5(const ImageData& image, ColorSpace space,
+    const DisplayV5ExposureWbParams& wbOnlyParams, float& ev) {
+    if (image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        return false;
+    }
+    return estimateAutoExposureDisplayV5(image.pixels.data(), image.width, image.height, space, wbOnlyParams, ev);
 }
 
 }
