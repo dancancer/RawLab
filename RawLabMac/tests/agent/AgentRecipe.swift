@@ -97,7 +97,21 @@ extension RenderEngine {
             } else if !state.usesAsShotWhiteBalance {
                 let effTint = min(150, max(-150, Float(state.tint) + Float(ov.tint) * s))
                 wb = ["mode": "temperature", "temperature_kelvin": Float(state.temperature), "tint": effTint]
-            } else if abs(Float(ov.tint) * s) > 1e-6, let cam = state.asShotWhiteBalance {
+            } else if abs(Float(ov.tint) * s) > 1e-6 {
+                let cam: WhiteBalance
+                if let existing = state.asShotWhiteBalance {
+                    cam = existing
+                } else {
+                    var probe = state
+                    probe.recipeOverlay = nil
+                    probe.masterRecipeSettingsVersion = 5
+                    probe.tint = ov.tint
+                    let probed = try resolvedRenderSettings(url, settings: probe)
+                    guard let resolvedCam = probed.settings.asShotWhiteBalance else {
+                        throw RenderError.failed("无法解析 RAW 拍摄白平衡以叠加格式 6 配方色调。")
+                    }
+                    cam = resolvedCam
+                }
                 let effTint = min(150, max(-150, Float(cam.tint) + Float(ov.tint) * s))
                 wb = ["mode": "temperature", "temperature_kelvin": Float(cam.temperature), "tint": effTint]
             }
