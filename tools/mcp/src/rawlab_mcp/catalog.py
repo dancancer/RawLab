@@ -149,6 +149,8 @@ def validate_master_recipes(master_recipes: Any, shared: Path | None = None) -> 
         sv = entry.get("settingsVersion")
         if isinstance(sv, bool) or not isinstance(sv, int) or sv not in (2, 3, 4, 5, 6):
             raise ValueError(f"master_recipes[{rid}].settingsVersion must be 2..6, got {sv!r}")
+        if "retired" in entry and not isinstance(entry["retired"], bool):
+            raise ValueError(f"master_recipes[{rid}].retired must be a boolean")
         if entry.get("opticalDiffusion") is not None:
             _validate_optical_diffusion(entry["opticalDiffusion"], f"master_recipes[{rid}].opticalDiffusion", valid_presets)
         if entry.get("filmEmulsion") is not None:
@@ -272,6 +274,21 @@ def _find_on_disk(filename: str, read_roots: tuple[Path, ...]) -> str | None:
     return None
 
 
+def find_master_recipe(recipe_id: str | None, catalog_data: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if not recipe_id:
+        return None
+    data = catalog_data if catalog_data is not None else load_catalog()
+    for entry in data.get("master_recipes", []):
+        if entry.get("id") == recipe_id:
+            return entry
+    return None
+
+
+def is_retired_master_recipe(recipe_id: str | None, catalog_data: dict[str, Any] | None = None) -> bool:
+    entry = find_master_recipe(recipe_id, catalog_data=catalog_data)
+    return bool(entry and entry.get("retired") is True)
+
+
 def list_looks(
     category: str = "all",
     query: str | None = None,
@@ -296,6 +313,8 @@ def list_looks(
 
     if category in ("all", "master_recipe"):
         for r in catalog["master_recipes"]:
+            if r.get("retired"):
+                continue
             if not matches(r, ("subtitle", "summary", "legacyLutFileName")):
                 continue
             fname = r.get("lutFileName") or ""

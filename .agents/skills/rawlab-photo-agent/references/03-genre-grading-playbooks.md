@@ -41,12 +41,12 @@ Choose one primary playbook based on scene intent and baseline B→S→H diagnos
   - `bloom`: `{amount: 8..16, threshold: 74..82, radius: 40..50}`.
 
 ## Playbook 5: Night Cinema & Neon (夜景霓虹 · 电影感)
-- **Base Look**: `cinestill_800t`, `rkrkrk_cyberpunk`, `jungraphy_neon`, or `billy_dinh_cinema`.
+- **Base Look**: `billy_dinh_cinema`, `rkrkrk_cyberpunk`, or `jungraphy_neon`.
 - **Bone (Tone)**: Protect neon cores (`highlights -50..-80`), keep dark ambiance rich (`black_point -4..0`, `shadows +10..+30`, `contrast +10..+22`).
 - **Color & Optics (`v25`)**:
   - `calibration`: `blue_hue -18..-32`, `blue_saturation +10..+24`, `green_hue +10..+25`.
   - `color_grading`: `shadows` (`hue:195..215, sat:10..18, lum:-4`), `highlights` (`hue:28..48` tungsten or `320..340` magenta neon, `sat:8..14`), `balance: -15`.
-  - `halation`: `{amount: 18..36, threshold: 66..76, radius: 38..55, hue: -12..0}` (iconic CineStill red halation around streetlights!).
+  - `halation`: `{amount: 18..36, threshold: 66..76, radius: 38..55, hue: -12..0}` (warm tungsten red halation around streetlights).
   - `denoise`: `chroma_mode: 1..2`, `wavelet: {enabled: true, luma: 15..30, chroma: 50..65, coarse: 45, preset: "detail"}`.
 
 ## Playbook 6: Minimalist Monochrome Zen (黑白禅意 · 银盐影调)

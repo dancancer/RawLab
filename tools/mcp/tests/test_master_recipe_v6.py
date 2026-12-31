@@ -14,12 +14,26 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class MasterRecipeV6McpTests(unittest.TestCase):
-    def test_catalog_validates_all_14_v6_recipes_and_rejects_bad_analog_fields(self) -> None:
+    def test_catalog_validates_13_active_v6_and_1_retired_cinestill_and_rejects_bad_analog(self) -> None:
         shared = ROOT / "Shared"
         recipes = json.loads((shared / "master-recipes.json").read_text(encoding="utf-8"))
         self.assertEqual(len(recipes), 14)
-        self.assertTrue(all(r["settingsVersion"] == 6 for r in recipes))
+        active = [r for r in recipes if not r.get("retired")]
+        retired = [r for r in recipes if r.get("retired")]
+        self.assertEqual(len(active), 13)
+        self.assertEqual([r["id"] for r in retired], ["cinestill_800t"])
+        self.assertTrue(all(r["settingsVersion"] == 6 for r in active))
+        self.assertEqual(retired[0]["settingsVersion"], 5)
         catalog.validate_master_recipes(recipes, shared=shared)
+
+        listed = catalog.list_looks(category="master_recipe")
+        self.assertEqual(listed["total_count"], 13)
+        self.assertNotIn("cinestill_800t", [item["id"] for item in listed["looks"]])
+        found_retired = catalog.find_master_recipe("cinestill_800t")
+        self.assertIsNotNone(found_retired)
+        self.assertTrue(found_retired["retired"])
+        self.assertTrue(catalog.is_retired_master_recipe("cinestill_800t"))
+        self.assertFalse(catalog.is_retired_master_recipe("hamada_daylight_v2"))
 
         bad_diff = copy.deepcopy(recipes)
         bad_diff[0]["opticalDiffusion"] = {"enabled": True, "family": "black_mist", "preset": "nonexistent_preset"}
@@ -37,7 +51,7 @@ class MasterRecipeV6McpTests(unittest.TestCase):
             catalog.validate_master_recipes(bad_film_stock, shared=shared)
 
         bad_film_strength = copy.deepcopy(recipes)
-        bad_film_strength[0]["filmEmulsion"] = {"enabled": True, "stock": "cinestill_800t", "strength": 1.5}
+        bad_film_strength[0]["filmEmulsion"] = {"enabled": True, "stock": "Portra 400", "strength": 1.5}
         with self.assertRaises(ValueError):
             catalog.validate_master_recipes(bad_film_strength, shared=shared)
 
@@ -77,6 +91,16 @@ class MasterRecipeV6McpTests(unittest.TestCase):
                     is_raster=False,
                     from_original="yes",  # type: ignore[arg-type]
                 )
+            with self.assertRaises(AdapterError) as retired_ctx:
+                gui_sync._build_sync_photo_edit_request(
+                    data_dir=Path(td),
+                    photo_canonical=Path(td) / "a.arw",
+                    adjustments={},
+                    is_raster=False,
+                    master_recipe_id="cinestill_800t",
+                )
+            self.assertEqual(retired_ctx.exception.code, "invalid_argument")
+            self.assertIn("retired", str(retired_ctx.exception).lower())
 
         preset_args = server.SavePresetArguments.model_validate({
             "name": "Hamada V6",

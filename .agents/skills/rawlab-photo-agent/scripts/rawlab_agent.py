@@ -133,7 +133,7 @@ def cmd_doctor(args: argparse.Namespace) -> dict[str, Any]:
             "output_formats": caps.get("output_formats"),
         } if caps else None,
         "look_dirs": [str(d) for d in look_dirs], "discovered_lut_files_count": len(discovered_luts),
-        "master_recipes_count": len(catalog["master_recipes"]), "fuji_looks_count": len(catalog["fuji_flog2_looks"]),
+        "master_recipes_count": sum(1 for r in catalog["master_recipes"] if not r.get("retired")), "fuji_looks_count": len(catalog["fuji_flog2_looks"]),
         "bundled_looks_count": len(catalog["bundled_looks"]), "hdr_looks_count": len(catalog.get("hdr_looks", [])),
         "data_dir": str(data_dir), "presets_file_exists": (data_dir / "Presets" / "presets.json").is_file(),
         "edits_file_exists": (data_dir / "Edits" / "edits.json").is_file(), "edits_db_exists": (data_dir / "Edits" / "edits.db").is_file(),

@@ -1122,12 +1122,12 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
         {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
+        {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"exposure", 0.0}}},
     };
     assert(syncPhotoEditFromRequestJson(macSwitchRecipe.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
-    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "cinestill_800t");
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "iwona_fairy_tale");
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
 
     GuiStoreOptions winOpts;
@@ -1188,12 +1188,12 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         {"data_dir", pathToUtf8(winDir)},
         {"photo_path", winPhoto},
         {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
+        {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"exposure", 0.0}}},
     };
     assert(syncPhotoEditFromRequestJson(winSwitchRecipe.dump(), winOpts).ok);
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
-    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "cinestill_800t");
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "iwona_fairy_tale");
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
 }
 
@@ -1221,7 +1221,7 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
 
     // 1. Base edits -> apply v6 recipe A -> switch to v6 recipe B: no accumulation, base preserved!
     const Json ovA = {{"id", "hamada_daylight_v2"}, {"exposure", 0.16}, {"highlights", 0.42}, {"shadows", 0.20}, {"tint", 3.0}};
-    const Json ovB = {{"id", "cinestill_800t"}, {"exposure", -0.10}, {"highlights", 0.25}, {"shadows", 0.12}, {"tint", 0.0}};
+    const Json ovB = {{"id", "iwona_fairy_tale"}, {"exposure", -0.10}, {"highlights", 0.25}, {"shadows", 0.12}, {"tint", 0.0}};
     assert(syncPhotoEditFromRequestJson(Json{
         {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
         {"adjustments", {{"exposure", 0.4}, {"highlights", -20.0}, {"shadows", 15.0},
@@ -1234,7 +1234,7 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
     }.dump(), macOpts).ok);
     assert(syncPhotoEditFromRequestJson(Json{
         {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
+        {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"contrast", 8.0}, {"recipe_overlay", ovB}}},
     }.dump(), macOpts).ok);
 
@@ -1268,7 +1268,7 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
     }.dump(), macOpts).ok);
     assert(syncPhotoEditFromRequestJson(Json{
         {"data_dir", pathToUtf8(macDir)}, {"photo_path", legacyStr}, {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
+        {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"contrast", 8.0}, {"recipe_overlay", ovB}}},
     }.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
@@ -1326,13 +1326,13 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
 
     assert(syncPhotoEditFromRequestJson(Json{
         {"data_dir", pathToUtf8(winDir)}, {"photo_path", winJpg}, {"is_raster", true},
-        {"master_recipe_id", "cinestill_800t"}, {"from_original", true},
+        {"master_recipe_id", "iwona_fairy_tale"}, {"from_original", true},
         {"adjustments", {{"contrast", 8.0}, {"recipe_overlay", ovB}}},
     }.dump(), winOpts).ok);
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     const Json& wsOrig = winDoc.at("Records").at(winJpg).at("Settings");
     assert(wsOrig.at("CameraWhiteBalance") == true && wsOrig.at("Values")[1] == 0.0 && wsOrig.at("Values")[2] == 6500.0 && wsOrig.at("Values")[3] == 0.0);
-    assert(wsOrig.at("RecipeOverlay").at("Id") == "cinestill_800t");
+    assert(wsOrig.at("RecipeOverlay").at("Id") == "iwona_fairy_tale");
 
     // 6. save_preset with v6 recipe_context (Looks-only, no base fields) and rejection of missing/mismatched overlay
     assert(savePresetFromRequestJson(Json{
@@ -1353,7 +1353,7 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
     // Reject mismatched recipe_overlay.id in sync_photo_edit
     assert(!syncPhotoEditFromRequestJson(Json{
         {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
+        {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"recipe_overlay", ovA}}},
     }.dump(), macOpts).ok);
 }

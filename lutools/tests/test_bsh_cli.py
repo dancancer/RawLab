@@ -503,7 +503,7 @@ from agent_spec_norm import normalize_spec
 
 cat = load_catalog()
 norm_raw = normalize_spec({
-    "master_recipe": "cinestill_800t",
+    "master_recipe": "iwona_fairy_tale",
     "strength_pct": 50.0,
     "exposure_ev": 0.4,
     "highlights": -20.0,
@@ -521,6 +521,13 @@ norm_jpg = normalize_spec({
 edit_jpg = to_edit_json(norm_jpg, "/tmp/out.jpg")
 sync_jpg_unstated = to_sync_adjustments(normalize_spec({"master_recipe": "iwona_fairy_tale"}, "b.jpg", [], cat))
 
+retired_code = None
+try:
+    normalize_spec({"master_recipe": "cinestill_800t"}, "a.dng", [], cat)
+except Exception as exc:
+    retired_code = getattr(exc, "code", type(exc).__name__)
+selectable_ids = [r["id"] for r in cat["master_recipes"] if not r.get("retired")]
+
 print(json.dumps({
     "base_exp": norm_raw["exposure_ev"],
     "overlay": norm_raw["recipe_overlay"],
@@ -536,23 +543,29 @@ print(json.dumps({
     "jpg_has_od": edit_jpg["edits"]["optical_diffusion"]["enabled"],
     "unstated_has_base_exp": "exposure" in sync_jpg_unstated,
     "unstated_has_base_wb": "white_balance_mode" in sync_jpg_unstated,
+    "retired_code": retired_code,
+    "selectable_count": len(selectable_ids),
+    "cinestill_in_selectable": "cinestill_800t" in selectable_ids,
 }))
 """
         out = subprocess.run([sys.executable, "-c", code], cwd=self.SCRIPT.parent, capture_output=True, check=True, timeout=120).stdout
         res = json.loads(out)
         self.assertAlmostEqual(res["base_exp"], 0.4, places=5)
-        self.assertEqual(res["overlay"]["id"], "cinestill_800t")
+        self.assertEqual(res["overlay"]["id"], "iwona_fairy_tale")
         self.assertAlmostEqual(res["edit_50_exp"], 0.4 + res["overlay"]["exposure"] * 0.5, places=4)
         self.assertAlmostEqual(res["edit_50_film_str"], res["sync_50_film_str"] * 0.5, places=4)
         self.assertEqual(res["edit_50_film_ev"], res["sync_50_film_ev"])
         self.assertEqual(res["sync_50_ver"], 6)
-        self.assertEqual(res["sync_50_overlay"]["id"], "cinestill_800t")
+        self.assertEqual(res["sync_50_overlay"]["id"], "iwona_fairy_tale")
         self.assertEqual(res["jpg_wb"]["mode"], "relative")
         self.assertAlmostEqual(res["jpg_wb"]["relative_temperature"], 5800.0, places=2)
         self.assertAlmostEqual(res["jpg_wb"]["relative_tint"], -5.0 + res["jpg_overlay"]["tint"], places=2)
         self.assertTrue(res["jpg_has_od"])
         self.assertFalse(res["unstated_has_base_exp"])
         self.assertFalse(res["unstated_has_base_wb"])
+        self.assertEqual(res["retired_code"], "retired_recipe")
+        self.assertEqual(res["selectable_count"], 13)
+        self.assertFalse(res["cinestill_in_selectable"])
 
 
 if __name__ == "__main__":

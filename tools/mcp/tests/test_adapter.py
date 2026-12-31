@@ -1123,7 +1123,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         all_looks = await adapter.list_catalog_looks()
         self.assertTrue(all_looks.ok)
         counts = all_looks.result["counts"]
-        self.assertEqual(counts["master_recipe"], 14)
+        self.assertEqual(counts["master_recipe"], 13)
+        self.assertNotIn("cinestill_800t", [item["id"] for item in all_looks.result["looks"]])
         self.assertEqual(counts["bundled"], 24)
         self.assertEqual(counts["fuji_flog2"], 16)
         self.assertEqual(counts["hdr"], 1)

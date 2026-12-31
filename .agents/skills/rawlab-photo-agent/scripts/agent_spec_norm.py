@@ -473,6 +473,8 @@ def _apply_master_recipe(state: dict[str, Any], master_id: str, recipe_scale: fl
     if master_id not in recipes:
         raise AgentError("unknown_recipe", f"Unknown master_recipe '{master_id}'.")
     rec = recipes[master_id]
+    if rec.get("retired"):
+        raise AgentError("retired_recipe", f"Master recipe '{master_id}' has been retired and cannot be newly applied.")
     state["look_ref"] = master_id
     state["master_recipe_id"] = master_id
     state["master_recipe_settings_version"] = int(rec.get("settingsVersion", 6))

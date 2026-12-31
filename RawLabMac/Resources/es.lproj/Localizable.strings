@@ -53,7 +53,6 @@
 "Agent 正在调整当前照片" = "El agente está ajustando la foto actual";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Las recetas de Agent no admiten la reducción de ruido con IA. Desactívala primero.";
 "C-41 彩色负片" = "Negativo color C-41";
-"CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒" = "Emulsión física CineStill 800T con halación nocturna rojo intenso, nubes neutras sin dominante rosa, sombras cian frías y grano fino de 35 mm";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "El DCP utiliza un HueSatMap de tres iluminantes, que aún no se admite para la conversión.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "El DCP contiene ganancias espaciales, procesamiento HDR o tablas RGB no compatibles y no se puede convertir.";
 "DCP 导入选项" = "Opciones de importación de DCP";
@@ -1255,6 +1254,7 @@
 "用户外观" = "Mis aspectos";
 "用户外观 · %@" = "Look personal · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Estética cinematográfica panorámica, luz y sombra de alto contraste, negros profundos y dorado de foco";
+"电影夜景胶片色调，红色灯光与深邃冷青绿暗部" = "Tonos de película nocturna cinematográfica, luces rojas y sombras profundas cian-verdes frías";
 "画幅" = "Formato";
 "画笔" = "Pincel";
 "画笔大小" = "Tamaño del pincel";

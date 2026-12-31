@@ -53,7 +53,6 @@
 "Agent 正在调整当前照片" = "Agent is adjusting the current photo";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Agent recipes do not support AI denoise. Turn off AI denoise first.";
 "C-41 彩色负片" = "C-41 Color Negative";
-"CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒" = "CineStill 800T physical film emulsion with fiery red night halation, clean neutral clouds without pink cast, cool cyan shadows, and fine 35mm grain";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "The DCP uses a three-illuminant HueSatMap, which is not supported for conversion yet.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "The DCP contains unsupported spatial gains, HDR, or RGB-table processing and cannot be converted.";
 "DCP 导入选项" = "DCP import options";
@@ -1255,6 +1254,7 @@
 "用户外观" = "My looks";
 "用户外观 · %@" = "User Look · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Cinematic widescreen narrative, hard-cut light and shadow, deep blacks and spotlight gold";
+"电影夜景胶片色调，红色灯光与深邃冷青绿暗部" = "Cinematic night-film tones, red lights and deep cool cyan-green shadows";
 "画幅" = "Format";
 "画笔" = "Brush";
 "画笔大小" = "Brush Size";

@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from typing import Any, Awaitable, Callable
 
+from . import catalog
 from .errors import AdapterError
 
 
@@ -199,6 +200,15 @@ def _build_sync_photo_edit_request(
     _validate_edits_controlled_paths(data_dir)
     if type(from_original) is not bool:
         raise AdapterError("from_original must be a boolean", "invalid_argument")
+    for candidate_rid in (
+        master_recipe_id,
+        adjustments.get("recipe_overlay", {}).get("id") if isinstance(adjustments.get("recipe_overlay"), dict) else None,
+    ):
+        if isinstance(candidate_rid, str) and catalog.is_retired_master_recipe(candidate_rid):
+            raise AdapterError(
+                f"Master recipe '{candidate_rid}' has been retired and cannot be newly applied",
+                "invalid_argument",
+            )
     prov_fields = _validate_provenance_and_snapshot_args(
         source_kind=source_kind,
         source_note=source_note,

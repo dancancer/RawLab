@@ -25,7 +25,7 @@ rawlab-photo-agent/
 ├── README.md                            # Installation & CLI usage documentation
 ├── .gitignore
 ├── assets/
-│   └── catalog_metadata.json            # Metadata for 14 Master Recipes, 11 Fuji F-Log2, 29 Bundled Looks
+│   └── catalog_metadata.json            # Metadata for 13 active (+1 retired) Master Recipes, 16 Fuji F-Log2, 24 Bundled Looks, 1 HDR
 ├── scripts/
 │   └── rawlab_agent.py                  # Main CLI bridge & PNG BSH analyzer (Python >= 3.9)
 ├── references/

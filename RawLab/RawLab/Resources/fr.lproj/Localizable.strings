@@ -26,7 +26,6 @@
 "Adobe 点颜色编码格式不兼容，已忽略。" = "L'encodage Adobe Point Color n'est pas compatible et a été ignoré.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Les profils d'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab.";
 "C-41 彩色负片" = "Négatif couleur C-41";
-"CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒" = "Émulsion CineStill 800T avec halo rouge ardent nocturne, nuages neutres sans dominante rose, ombres cyan froides et grain 35 mm fin";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "Le DCP utilise une HueSatMap à trois illuminants, qui n’est pas encore prise en charge pour la conversion.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "Le DCP contient des gains spatiaux, un traitement HDR ou des tables RGB non pris en charge et ne peut pas être converti.";
 "DCP 导入选项" = "Options d’importation DCP";
@@ -1122,6 +1121,7 @@
 "用户外观" = "Mes rendus";
 "用户外观 · %@" = "Look personnel · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Texture cinématographique grand écran, lumière et ombres très contrastées, noirs profonds et lumière dorée de projecteur";
+"电影夜景胶片色调，红色灯光与深邃冷青绿暗部" = "Tons de film de nuit cinématographique, lumières rouges et ombres cyan-vert froid profond";
 "画幅" = "Format";
 "画笔" = "Pinceau";
 "画笔大小" = "Taille du pinceau";

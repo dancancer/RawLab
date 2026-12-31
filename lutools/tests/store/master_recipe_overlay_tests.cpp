@@ -530,10 +530,10 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
     const Json defaultWheel = {{"hue", 0.0}, {"saturation", 0.0}, {"luminance", 0.0}};
 
     Json looksOnlyValues = {
-        {"looks.reference", {{"kind", "recipe"}, {"id", "cinestill_800t"}}},
+        {"looks.reference", {{"kind", "recipe"}, {"id", "iwona_fairy_tale"}}},
         {"looks.strength", 1.0},
         {"looks.optical_diffusion", {{"enabled", true}, {"family", "black_mist"}, {"preset", "1_4"}, {"intensity", 0.45}}},
-        {"looks.film_emulsion", {{"enabled", true}, {"stock", "cinestill_800t"}, {"print_profile", "kodak_2383"}, {"strength", 0.72}}},
+        {"looks.film_emulsion", {{"enabled", true}, {"stock", "Portra 400"}, {"print_profile", "kodak_2383"}, {"strength", 0.72}}},
         {"light.contrast", 1.08},
         {"color.saturation", 0.96},
         {"light.s_curve", 0.0},
@@ -577,7 +577,7 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
         }
     }
 
-    const Json overlay = {{"id", "cinestill_800t"}, {"exposure", -0.10}, {"highlights", 0.25}, {"shadows", 0.12}, {"tint", 0.0}};
+    const Json overlay = {{"id", "iwona_fairy_tale"}, {"exposure", -0.10}, {"highlights", 0.25}, {"shadows", 0.12}, {"tint", 0.0}};
     const Json payload = {
         {"payload_version", 1},
         {"scope_version", 1},
@@ -586,7 +586,7 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
             {"is_raw", true},
             {"processing_version", 5},
             {"recipe", {
-                {"id", "cinestill_800t"},
+                {"id", "iwona_fairy_tale"},
                 {"strength", 1.0},
                 {"settings_version", 6},
                 {"recipe_overlay", overlay},
@@ -599,7 +599,7 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
     const Json rawTarget = {
         {"kind", "sdr_raw"},
         {"processing_version", 5},
-        {"available_looks", Json::array({"recipe:cinestill_800t"})},
+        {"available_looks", Json::array({"recipe:iwona_fairy_tale"})},
         {"as_shot_wb", Json::array({5500.0, 4.0})},
         {"values", {
             {"light.exposure", 0.65},
@@ -613,7 +613,7 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
     const Json rawRes = transfer::prepareTransferJson(payload, rawTarget);
     require(rawRes.at("status") == "applied", "Looks-only v6 paste must apply", __FILE__, __LINE__);
     const Json& rs = rawRes.at("state");
-    require(rs.at("looks.reference").at("kind") == "recipe" && rs.at("looks.reference").at("id") == "cinestill_800t",
+    require(rs.at("looks.reference").at("kind") == "recipe" && rs.at("looks.reference").at("id") == "iwona_fairy_tale",
         "Looks-only v6 paste must keep full recipe without requiring 5 base fields", __FILE__, __LINE__);
     require(rawRes.contains("recipe") && rawRes.at("recipe").at("settings_version") == 6 &&
             rawRes.at("recipe").at("recipe_overlay") == overlay,
@@ -626,14 +626,14 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
             std::abs(rs.at("color.white_balance.tint").get<double>() - (-6.0)) < 1e-6,
         "Looks-only v6 paste must preserve all 5 base values on target RAW", __FILE__, __LINE__);
     require(rs.at("looks.optical_diffusion").at("intensity") == 0.45 &&
-            rs.at("looks.film_emulsion").at("stock") == "cinestill_800t",
+            rs.at("looks.film_emulsion").at("stock") == "Portra 400",
         "Looks-only v6 paste must transfer optical_diffusion and film_emulsion", __FILE__, __LINE__);
 
     // Raster target keeps relative WB + base values and receives complete v6 recipe
     const Json rasterTarget = {
         {"kind", "sdr_raster"},
         {"processing_version", 5},
-        {"available_looks", Json::array({"recipe:cinestill_800t"})},
+        {"available_looks", Json::array({"recipe:iwona_fairy_tale"})},
         {"values", {
             {"light.exposure", -0.30},
             {"light.highlights", -0.15},
@@ -656,7 +656,7 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
     const Json legacyTarget = {
         {"kind", "sdr_raw"},
         {"processing_version", 5},
-        {"available_looks", Json::array({"recipe:cinestill_800t", "recipe:hamada_daylight_v2"})},
+        {"available_looks", Json::array({"recipe:iwona_fairy_tale", "recipe:hamada_daylight_v2"})},
         {"as_shot_wb", Json::array({5500.0, 4.0})},
         {"seed_payload", {
             {"payload_version", 1},
@@ -681,7 +681,7 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
     };
     const Json swRes = transfer::prepareTransferJson(payload, legacyTarget);
     const Json& ss = swRes.at("state");
-    require(ss.at("looks.reference").at("id") == "cinestill_800t" &&
+    require(ss.at("looks.reference").at("id") == "iwona_fairy_tale" &&
             ss.at("light.exposure").get<double>() == 0.0 &&
             ss.at("light.highlights").get<double>() == 0.0 &&
             ss.at("light.shadows").get<double>() == 0.0 &&
