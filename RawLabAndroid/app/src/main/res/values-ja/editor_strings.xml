@@ -697,6 +697,8 @@
     <string name="processing_version_v5">"処理 v5"</string>
     <string name="raw_detail_optimization">"RAW ディテール最適化"</string>
     <string name="raw_detail_optimization_description">"レンズとセンサーで失われたディテールを復元し、ピントの合った部分をよりシャープにします。"</string>
+    <string name="recipe_apply_from_original">"元画像から適用"</string>
+    <string name="recipe_apply_from_original_hint">"露出、色温度、色かぶり、ハイライト、シャドウを元画像に戻してから現在のレシピを適用します"</string>
     <string name="reference_choose_external_image">"外部参照画像を選択"</string>
     <string name="reference_exit_view">"参照ビューを終了"</string>
     <string name="reference_external_with_name">"外部参照 · %1$s"</string>

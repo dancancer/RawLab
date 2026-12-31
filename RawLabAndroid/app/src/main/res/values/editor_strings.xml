@@ -697,6 +697,8 @@
     <string name="processing_version_v5">"Processing v5"</string>
     <string name="raw_detail_optimization">"RAW Detail Enhancement"</string>
     <string name="raw_detail_optimization_description">"Restores detail lost to the lens and sensor so in-focus areas look crisper."</string>
+    <string name="recipe_apply_from_original">"Apply from Original"</string>
+    <string name="recipe_apply_from_original_hint">"Reset Exposure, Temperature, Tint, Highlights, and Shadows to the original photo, then apply the current recipe"</string>
     <string name="reference_choose_external_image">"Choose External Reference Image"</string>
     <string name="reference_exit_view">"Exit Reference View"</string>
     <string name="reference_external_with_name">"External Reference · %1$s"</string>

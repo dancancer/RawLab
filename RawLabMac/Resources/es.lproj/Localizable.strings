@@ -230,6 +230,7 @@
 "仍需假设：%@" = "Aún hay hipótesis: %@";
 "从侧栏移除此目录" = "Quitar esta carpeta de la barra lateral";
 "从列表移除" = "Eliminar de la lista";
+"从原片套用" = "Aplicar desde el original";
 "从照片库选择" = "Elegir de la biblioteca de fotos";
 "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。" = "Estos son valores lógicos de la receta; la intensidad es %@. Algunos campos se escalan con esta intensidad.";
 "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。" = "Cada modelo conserva la licencia de sus autores originales; DualDn es solo para uso no comercial y no está cubierto por la licencia GPL de RawLab.";
@@ -777,6 +778,7 @@
 "找不到 HDR 相机配置，请重新导入。" = "Falta el perfil de cámara HDR. Impórtalo de nuevo.";
 "找不到对应的图像蒙版，已保留当前照片中的蒙版。" = "No se encontró la máscara de imagen indicada, por lo que se conservaron las máscaras actuales de la foto.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "No se encuentra el perfil de entrada de cámara importado. Vuelve a importarlo.";
+"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方" = "Restablece Exposición, Temperatura, Matiz, Altas luces y Sombras al original y aplica la receta actual";
 "拆分点" = "Puntos de división";
 "拉直" = "Enderezar";
 "拍摄参数" = "Parámetros de captura";

@@ -272,12 +272,12 @@
     "zh-Hans": "C-41 彩色负片"
   },
   "CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒": {
-    "zh-Hans": "CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒",
-    "en": "CineStill 800T physical film emulsion with fiery red night halation, clean neutral clouds without pink cast, cool cyan shadows, and fine 35mm grain",
     "de": "CineStill-800T-Filmemulsion mit glühend roter Nacht-Halation, neutral sauberen Wolken ohne Rosastich, kühlen Cyan-Schatten und feinem 35-mm-Korn",
+    "en": "CineStill 800T physical film emulsion with fiery red night halation, clean neutral clouds without pink cast, cool cyan shadows, and fine 35mm grain",
+    "es": "Emulsión física CineStill 800T con halación nocturna rojo intenso, nubes neutras sin dominante rosa, sombras cian frías y grano fino de 35 mm",
     "fr": "Émulsion CineStill 800T avec halo rouge ardent nocturne, nuages neutres sans dominante rose, ombres cyan froides et grain 35 mm fin",
     "ja": "CineStill 800T 物理フィルム乳剤と燃える赤い夜景ハレーション、ピンク被りのない澄んだ雲、冷青の暗部と繊細な35mm粒子",
-    "es": "Emulsión física CineStill 800T con halación nocturna rojo intenso, nubes neutras sin dominante rosa, sombras cian frías y grano fino de 35 mm"
+    "zh-Hans": "CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒"
   },
   "DCP 使用三光源 HueSatMap，暂不支持转换。": {
     "de": "Das DCP verwendet eine HueSatMap mit drei Lichtquellen, die für die Konvertierung noch nicht unterstützt wird.",
@@ -1392,20 +1392,20 @@
     "zh-Hans": "专业示波器"
   },
   "东京雨夜 · 电青炽橘": {
-    "zh-Hans": "东京雨夜 · 电青炽橘",
-    "en": "Tokyo rainy night · electric cyan & fiery orange",
     "de": "Regennacht Tokio · elektrisches Cyan & glühendes Orange",
+    "en": "Tokyo rainy night · electric cyan & fiery orange",
+    "es": "Noche lluviosa en Tokio · cian eléctrico y naranja intenso",
     "fr": "Nuit pluvieuse à Tokyo · cyan électrique et orange ardent",
     "ja": "東京の雨夜 · エレクトリックシアンと熾烈なオレンジ",
-    "es": "Noche lluviosa en Tokio · cian eléctrico y naranja intenso"
+    "zh-Hans": "东京雨夜 · 电青炽橘"
   },
   "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光": {
-    "zh-Hans": "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光",
-    "en": "Tokyo rainy-night neon with solid high contrast, cool electric-cyan tones, and fiery orange-red lights",
     "de": "Regnerisches Tokio-Neon mit sattem Kontrast, kühlem elektrischem Cyan und glühend orangeroten Lichtern",
+    "en": "Tokyo rainy-night neon with solid high contrast, cool electric-cyan tones, and fiery orange-red lights",
+    "es": "Neón nocturno lluvioso en Tokio, contraste sólido, tonos cian eléctrico fríos y luces rojo anaranjado intensas",
     "fr": "Néon de nuit pluvieuse à Tokyo, contraste franc, tons cyan électrique froids et lumières rouge-orange ardentes",
     "ja": "東京の雨夜ネオン。引き締まった高コントラストと冷たいエレクトリックシアン、熾烈なオレンジレッドの光",
-    "es": "Neón nocturno lluvioso en Tokio, contraste sólido, tonos cian eléctrico fríos y luces rojo anaranjado intensas"
+    "zh-Hans": "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光"
   },
   "中性": {
     "de": "Neutral",
@@ -1719,6 +1719,14 @@
     "ja": "{0} 以降（カメラの時刻）",
     "zh-Hans": "从 {0} 开始（相机时间）"
   },
+  "从原片套用": {
+    "de": "Vom Original anwenden",
+    "en": "Apply from Original",
+    "es": "Aplicar desde el original",
+    "fr": "Appliquer depuis l’original",
+    "ja": "元画像から適用",
+    "zh-Hans": "从原片套用"
+  },
   "从文件导入": {
     "de": "Aus Dateien importieren",
     "en": "Import from Files",
@@ -1896,12 +1904,12 @@
     "zh-Hans": "低饱和保护"
   },
   "低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理": {
-    "zh-Hans": "低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理",
-    "en": "Low-saturation steel-blue base with restrained crimson accents, crisp contrast, and fine urban texture",
     "de": "Entsättigte kühle Stahlblau-Basis mit dezenten Karmesin-Akzenten, hartem Kontrast und feiner Stadttextur",
+    "en": "Low-saturation steel-blue base with restrained crimson accents, crisp contrast, and fine urban texture",
+    "es": "Base azul acero de baja saturación con acentos carmesí contenidos, contraste firme y textura urbana fina",
     "fr": "Base bleu acier peu saturée aux accents cramoisis mesurés, contraste franc et texture urbaine fine",
     "ja": "低彩度の冷たいスチールブルーを基調に控えめな深紅を効かせ、硬質なコントラストと緻密な都市描写",
-    "es": "Base azul acero de baja saturación con acentos carmesí contenidos, contraste firme y textura urbana fina"
+    "zh-Hans": "低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理"
   },
   "低饱和度保护": {
     "de": "Schutz bei geringer Sättigung",
@@ -2112,12 +2120,12 @@
     "zh-Hans": "保持相机开机，在机身菜单打开智能手机连接。菜单名称以你的机型为准。关闭占用相机连接的其他应用。"
   },
   "保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒": {
-    "zh-Hans": "保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒",
-    "en": "Shadow-retaining optical mist with grainless Gold 200 creamy warm painterly glow, translucent peach skin, clear blue skies, and sharp eyes and fine detail",
     "de": "Schattenerhaltender optischer Nebel mit kornfreiem Gold-200-Warmglanz im Ölgemälde-Look, zarten Pfirsich-Hauttönen, klarem Blau und scharfen Augen",
+    "en": "Shadow-retaining optical mist with grainless Gold 200 creamy warm painterly glow, translucent peach skin, clear blue skies, and sharp eyes and fine detail",
+    "es": "Niebla óptica que preserva sombras con calidez pictórica Gold 200 sin grano, piel melocotón luminosa, cielos azules limpios y ojos nítidos",
     "fr": "Brume optique préservant les ombres et éclat pictural chaud Gold 200 sans grain, teints pêche lumineux, ciels bleus purs et regard net",
     "ja": "暗部を保つ光学ミストと無粒子 Gold 200 のクリーミーな暖光油彩調、透明なピーチ肌、澄んだ青空とくっきりした瞳・細部",
-    "es": "Niebla óptica que preserva sombras con calidez pictórica Gold 200 sin grano, piel melocotón luminosa, cielos azules limpios y ojos nítidos"
+    "zh-Hans": "保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒"
   },
   "保留当前手动草稿": {
     "de": "Aktuellen manuellen Entwurf behalten",
@@ -2624,12 +2632,12 @@
     "zh-Hans": "冷暖反差黑白"
   },
   "冷硬都市 · 钢蓝猩红": {
-    "zh-Hans": "冷硬都市 · 钢蓝猩红",
-    "en": "Hard urban · steel blue & crimson",
     "de": "Harte Großstadt · Stahlblau & Karmesin",
+    "en": "Hard urban · steel blue & crimson",
+    "es": "Urbano frío · azul acero y carmesí",
     "fr": "Urbain brut · bleu acier et cramoisi",
     "ja": "ハード都市 · スチールブルーと深紅",
-    "es": "Urbano frío · azul acero y carmesí"
+    "zh-Hans": "冷硬都市 · 钢蓝猩红"
   },
   "减去": {
     "de": "Subtrahieren",
@@ -3400,12 +3408,12 @@
     "zh-Hans": "同名预设已存在，请使用其他名称。"
   },
   "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。": {
-    "zh-Hans": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
-    "en": "Skipped relative white balance offsets because RAW Temperature white balance is also present.",
     "de": "Relative Weißabgleich-Versätze wurden übersprungen, da bereits ein RAW-Farbtemperatur-Weißabgleich vorhanden ist.",
+    "en": "Skipped relative white balance offsets because RAW Temperature white balance is also present.",
+    "es": "Se omitieron los ajustes relativos de balance de blancos porque también existe un balance de blancos RAW por temperatura.",
     "fr": "Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente.",
     "ja": "RAW色温度ホワイトバランスも含まれているため、相対ホワイトバランス増分をスキップしました。",
-    "es": "Se omitieron los ajustes relativos de balance de blancos porque también existe un balance de blancos RAW por temperatura."
+    "zh-Hans": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。"
   },
   "同步调整": {
     "de": "Anpassungen synchronisieren",
@@ -5000,12 +5008,12 @@
     "zh-Hans": "已忽略目标不支持的普通降噪设置"
   },
   "已忽略非 RAW 相对白平衡": {
-    "zh-Hans": "已忽略非 RAW 相对白平衡",
-    "en": "Non-RAW relative white balance ignored",
     "de": "Relativer Weißabgleich für Nicht-RAW ignoriert",
+    "en": "Non-RAW relative white balance ignored",
+    "es": "Balance de blancos relativo (no RAW) ignorado",
     "fr": "Balance des blancs relative (non-RAW) ignorée",
     "ja": "非RAWの相対ホワイトバランスを無視しました",
-    "es": "Balance de blancos relativo (no RAW) ignorado"
+    "zh-Hans": "已忽略非 RAW 相对白平衡"
   },
   "已恢复上次调整": {
     "de": "Vorherige Anpassungen wiederhergestellt",
@@ -6102,6 +6110,14 @@
     "fr": "Le profil d'entrée caméra importé est introuvable. Veuillez le réimporter.",
     "ja": "読み込んだカメラ入力プロファイルが見つかりません。再度読み込んでください。",
     "zh-Hans": "找不到已导入的相机输入配置文件，请重新导入。"
+  },
+  "把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方": {
+    "de": "Belichtung, Temperatur, Tönung, Lichter und Schatten auf das Original zurücksetzen und das aktuelle Rezept anwenden",
+    "en": "Reset Exposure, Temperature, Tint, Highlights, and Shadows to the original photo, then apply the current recipe",
+    "es": "Restablece Exposición, Temperatura, Matiz, Altas luces y Sombras al original y aplica la receta actual",
+    "fr": "Réinitialiser Exposition, Température, Teinte, Hautes lumières et Ombres sur l’original, puis appliquer la recette actuelle",
+    "ja": "露出、色温度、色かぶり、ハイライト、シャドウを元画像に戻してから現在のレシピを適用します",
+    "zh-Hans": "把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"
   },
   "拆分点": {
     "de": "Trennpunkte",
@@ -10400,12 +10416,12 @@
     "zh-Hans": "矢量示波器"
   },
   "硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红": {
-    "zh-Hans": "硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红",
-    "en": "Crisp light-and-shadow separation, restrained cool-cyan shadows on neutral deep blacks, deep cyan-blue skies, dark olive greens, and rich vermilion accents",
     "de": "Klare Hell-Dunkel-Trennung, dezente kühle Cyan-Schatten auf neutralem Tiefschwarz, tiefes Cyanblau, dunkles Olivgrün und satte Zinnober-Akzente",
+    "en": "Crisp light-and-shadow separation, restrained cool-cyan shadows on neutral deep blacks, deep cyan-blue skies, dark olive greens, and rich vermilion accents",
+    "es": "Corte nítido de luces y sombras, sombras cian frías sobre negros neutros profundos, cielos azul cian, verdes oliva oscuros y acentos bermellón",
     "fr": "Découpe nette d'ombres et lumières, ombres cyan froides sur noirs neutres profonds, ciels bleu cyan soutenus, verts olive sombres et accents vermillon riches",
     "ja": "硬質な明暗の切り分け、ニュートラルな深黒に控えめな冷青シャドウ、深い青空・暗オリーブと重厚な朱色の差し色",
-    "es": "Corte nítido de luces y sombras, sombras cian frías sobre negros neutros profundos, cielos azul cian, verdes oliva oscuros y acentos bermellón"
+    "zh-Hans": "硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红"
   },
   "确定": {
     "de": "OK",
@@ -10800,12 +10816,12 @@
     "zh-Hans": "约 ~{0}"
   },
   "纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿": {
-    "zh-Hans": "纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿",
-    "en": "Clean grain-free luminous skin, crisp true-black hair and eyes, pure cool-white highlights, airy soda-blue skies, and fresh light mint greens",
     "de": "Kornfreie, klare leuchtende Hauttöne, sattes Schwarz in Haar und Augen, reine kühlweiße Lichter, luftiges Sodablau und frisches helles Mintgrün",
+    "en": "Clean grain-free luminous skin, crisp true-black hair and eyes, pure cool-white highlights, airy soda-blue skies, and fresh light mint greens",
+    "es": "Piel luminosa limpia sin grano, cabello y ojos en negro nítido, altas luces blanco frío puras, azul soda transparente y verde menta suave",
     "fr": "Peau lumineuse nette sans grain, cheveux et yeux d'un noir franc, hautes lumières blanc froid pures, bleu soda aérien et vert menthe clair",
     "ja": "粒子のない澄んだ透明肌、締まった黒の髪と瞳、澄み切ったクールホワイトのハイライト、透明なソーダブルーと爽やかなミントグリーン",
-    "es": "Piel luminosa limpia sin grano, cabello y ojos en negro nítido, altas luces blanco frío puras, azul soda transparente y verde menta suave"
+    "zh-Hans": "纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿"
   },
   "纯预览": {
     "de": "Vorschau",

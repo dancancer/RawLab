@@ -697,6 +697,8 @@
     <string name="processing_version_v5">"处理 v5"</string>
     <string name="raw_detail_optimization">"RAW 细节优化"</string>
     <string name="raw_detail_optimization_description">"恢复镜头和传感器损失的细节，让焦内更清晰。"</string>
+    <string name="recipe_apply_from_original">"从原片套用"</string>
+    <string name="recipe_apply_from_original_hint">"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"</string>
     <string name="reference_choose_external_image">"选择外部参考图像"</string>
     <string name="reference_exit_view">"退出参考视图"</string>
     <string name="reference_external_with_name">"外部参考 · %1$s"</string>

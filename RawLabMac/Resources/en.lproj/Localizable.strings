@@ -230,6 +230,7 @@
 "仍需假设：%@" = "Assumptions remain: %@";
 "从侧栏移除此目录" = "Remove Folder from Sidebar";
 "从列表移除" = "Remove from list";
+"从原片套用" = "Apply from Original";
 "从照片库选择" = "Choose from photo library";
 "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。" = "These are recipe logical values; strength is %@. Some fields are scaled by this strength.";
 "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。" = "Each model keeps its original authors’ license; DualDn is for noncommercial use only and is not covered by RawLab’s GPL license.";
@@ -777,6 +778,7 @@
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
 "找不到对应的图像蒙版，已保留当前照片中的蒙版。" = "The referenced image mask could not be found, so the photo’s current masks were kept.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "The imported camera input profile is missing. Please re-import it.";
+"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方" = "Reset Exposure, Temperature, Tint, Highlights, and Shadows to the original photo, then apply the current recipe";
 "拆分点" = "Split Points";
 "拉直" = "Straighten";
 "拍摄参数" = "Capture Settings";

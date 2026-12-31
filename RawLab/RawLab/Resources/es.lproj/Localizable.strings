@@ -192,6 +192,7 @@
 "仅用于本次导出，保留各照片原有调整" = "Solo para esta exportación; se conservan los ajustes existentes de cada foto";
 "仍需假设：%@" = "Aún hay hipótesis: %@";
 "从 %@ 开始（相机时间）" = "Desde %@ (hora de la cámara)";
+"从原片套用" = "Aplicar desde el original";
 "从原片开始" = "Empezar desde el original";
 "从导入记录打开原件进行编辑；原始照片不会被调整覆盖。" = "Abre un original desde el historial de importaciones para editarlo. Los ajustes no sobrescriben la foto original.";
 "从文件导入" = "Importar desde Archivos";
@@ -700,6 +701,7 @@
 "批量编辑" = "Edición por lotes";
 "找不到 HDR 相机配置，请重新导入。" = "Falta el perfil de cámara HDR. Impórtalo de nuevo.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "No se encuentra el perfil de entrada de cámara importado. Vuelve a importarlo.";
+"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方" = "Restablece Exposición, Temperatura, Matiz, Altas luces y Sombras al original y aplica la receta actual";
 "拆分点" = "Puntos de división";
 "拉直" = "Enderezar";
 "拍后审片" = "Revisar después de disparar";
