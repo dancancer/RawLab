@@ -136,7 +136,7 @@ internal static class PhotoInput
         var prepared=value.Clone();
         prepared.ExposureMode=2;
         if (!prepared.IsHDREditing) {
-            var keepRasterRelativeWb = prepared.CameraWhiteBalance && prepared.AsShot == null && prepared.MasterRecipeID == null;
+            var keepRasterRelativeWb = prepared.CameraWhiteBalance && prepared.AsShot == null && !prepared.IsLegacyMasterRecipeActive;
             if (keepRasterRelativeWb) prepared.ClearAsShotWhiteBalance();
             else { prepared.ResolveWhiteBalance(null); prepared.ResetWhiteBalance(); }
         }
@@ -222,7 +222,7 @@ internal static class PhotoInput
         }
         var prepared = value;
         if (IsRaster(source) && IsRaw(target)) {
-            var recipeTint=value.MasterRecipeID == null ? (double?)null : value[Parameter.Tint];
+            var recipeTint=value.IsLegacyMasterRecipeActive ? value[Parameter.Tint] : (double?)null;
             prepared=PrepareInputSettings(source,value);
             prepared.ExposureMode=3;
             if(recipeTint is {} tint)prepared.Set(Parameter.Tint,tint);

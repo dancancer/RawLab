@@ -302,7 +302,8 @@ public static partial class AgentV25ParameterMapper
         ref string? filmId,
         IReadOnlyList<FilmEntry>? films,
         string? heldFilmId,
-        bool recipeReferenceOnly)
+        bool recipeReferenceOnly,
+        bool isRaster = false)
     {
         if (rawRef == null || rawRef is JsonElement { ValueKind: JsonValueKind.Null })
         {
@@ -339,8 +340,18 @@ public static partial class AgentV25ParameterMapper
              kind == null) &&
             MasterRecipe.Find(id) is { } recipe)
         {
+            if (recipe.Retired)
+            {
+                if (string.Equals(settings.MasterRecipeID, recipe.Id, StringComparison.Ordinal))
+                {
+                    filmId = null;
+                    return true;
+                }
+                return false;
+            }
             if (recipeReferenceOnly) settings.SetMasterRecipeReferenceOnly(recipe);
-            else if (settings.MasterRecipeID != recipe.Id) settings.ApplyMasterRecipe(recipe); // 同一配方上用户调过的数值保留
+            else if (settings.MasterRecipeID != recipe.Id || !settings.IsOverlayRecipeActive)
+                settings.ApplyMasterRecipe(recipe, isRaw: !isRaster);
             filmId = null;
             return true;
         }
@@ -394,6 +405,8 @@ public static partial class AgentV25ParameterMapper
         target.Geometry = source.Geometry;
         target.Lens = source.Lens;
         target.LocalMasks = source.LocalMasks.Copy();
+        target.OpticalDiffusionJson = source.OpticalDiffusionJson;
+        target.FilmEmulsionJson = source.FilmEmulsionJson;
         target.ClearMasterRecipeReferenceOnly();
     }
 

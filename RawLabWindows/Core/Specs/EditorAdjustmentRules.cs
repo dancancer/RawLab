@@ -153,6 +153,7 @@ public static class EditorAdjustmentRules
         else if (scope.Kind == EditorResetKind.Tool && scope.Tool is not (EditorAdjustmentTool.Film or EditorAdjustmentTool.MasterRecipe))
             candidate = ResetTool(scope.Tool, candidate, defaults.Settings);
         else if (scope.Kind == EditorResetKind.Tool || scope.Group == EditorAdjustmentGroup.Looks) {
+            var wasLegacyRecipe = source.IsLegacyMasterRecipeActive;
             if (source.MasterRecipeID != null) {
                 var state = source.Restore();
                 try { state.ClearMasterRecipe(PhotoInput.IsRaw(edit.Identity.Path)); }
@@ -160,16 +161,16 @@ public static class EditorAdjustmentRules
                     return new(EditorResetStatus.Blocked, Reason: error.Message);
                 }
                 candidate = state.Capture();
-                detached = true;
+                detached = wasLegacyRecipe;
             }
-            if (detached || scope.Kind != EditorResetKind.Tool) candidate.Values[(int)Parameter.Strength] = 1;
+            if (detached || source.MasterRecipeID != null || scope.Kind != EditorResetKind.Tool) candidate.Values[(int)Parameter.Strength] = 1;
             if (scope.Kind != EditorResetKind.Tool) {
                 candidate = candidate with { OpticalDiffusion = null, FilmEmulsion = null };
             }
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
-        if (!analog) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
+        if (!analog && !source.IsOverlayRecipeActive) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
         var result = new SavedEdit(edit.Identity, candidate, look);
         try { Validate(scope, result); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException) {
@@ -263,7 +264,7 @@ public static class EditorAdjustmentRules
             EditorAdjustmentGroup.Detail => [Parameter.Sharpening], _ => Array.Empty<Parameter>()
         };
         foreach (var parameter in parameters) value.Values[(int)parameter] =
-            group == EditorAdjustmentGroup.Color && parameter == Parameter.Tint && value.MasterRecipeID != null ? 0 : defaults.Values[(int)parameter];
+            group == EditorAdjustmentGroup.Color && parameter == Parameter.Tint && value.IsLegacyMasterRecipeActive ? 0 : defaults.Values[(int)parameter];
         return group switch {
             EditorAdjustmentGroup.Light => value with { ExposureMode = defaults.ExposureMode, Curve = null,
                 ToneControls = (value.ToneControls ?? new()) with { BlackPoint = 0, WhitePoint = 0 } },
@@ -290,7 +291,7 @@ public static class EditorAdjustmentRules
                 return value with { Curve = null };
             case EditorAdjustmentTool.WhiteBalance:
                 value.Values[(int)Parameter.Temperature] = defaults.Values[(int)Parameter.Temperature];
-                value.Values[(int)Parameter.Tint] = value.MasterRecipeID != null ? 0 : defaults.Values[(int)Parameter.Tint];
+                value.Values[(int)Parameter.Tint] = value.IsLegacyMasterRecipeActive ? 0 : defaults.Values[(int)Parameter.Tint];
                 return value with { CameraWhiteBalance = defaults.CameraWhiteBalance };
             case EditorAdjustmentTool.ColorGrading: return value with { ColorGrading = null };
             case EditorAdjustmentTool.Hsl: return value with { Hsl = new() };
@@ -347,9 +348,9 @@ public static class EditorAdjustmentRules
                 AsShotTemperature = defaults.Settings.AsShotTemperature,
                 AsShotTint = defaults.Settings.AsShotTint
             };
-            if (hasDormantRawWb || comparable.MasterRecipeID != null)
+            if (hasDormantRawWb || comparable.IsLegacyMasterRecipeActive)
                 comparable.Values[(int)Parameter.Temperature] = defaults.Settings.Values[(int)Parameter.Temperature];
-            if (hasDormantRawWb && comparable.MasterRecipeID == null)
+            if (hasDormantRawWb && !comparable.IsLegacyMasterRecipeActive)
                 comparable.Values[(int)Parameter.Tint] = defaults.Settings.Values[(int)Parameter.Tint];
             value = value with { Settings = comparable };
         }
@@ -368,7 +369,7 @@ public static class EditorAdjustmentRules
         }
         if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1 && value.Settings.OpticalDiffusion == null && value.Settings.FilmEmulsion == null;
         var groupDefaults = defaults.Settings.Copy();
-        if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.MasterRecipeID != null) groupDefaults.Values[(int)Parameter.Tint] = 0;
+        if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.IsLegacyMasterRecipeActive) groupDefaults.Values[(int)Parameter.Tint] = 0;
         return value.Settings.SameAs(ResetGroup(scope.Group, value.Settings.Copy(), groupDefaults));
     }
 
@@ -467,7 +468,7 @@ public static class EditorAdjustmentRules
     private static Native.Request EffectiveRequest(string path, Adjustments state)
     {
         var request = PhotoInput.PrepareInputSettings(path, state).Request(path, null, 64, null);
-        if (PhotoInput.IsRaster(path) && state.MasterRecipeID != null) { request.WbMode = 0; request.Temperature = 6500; request.Tint = 0; }
+        if (PhotoInput.IsRaster(path) && state.IsLegacyMasterRecipeActive) { request.WbMode = 0; request.Temperature = 6500; request.Tint = 0; }
         return request;
     }
     private static bool SameEffective(SavedEdit before, SavedEdit after)

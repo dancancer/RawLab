@@ -611,7 +611,7 @@ internal sealed class CanvasInteractionController
 
     internal bool CanUseWbProbe(string? file, Adjustments settings, bool closing, bool exporting) =>
         file != null && !settings.IsHDREditing && !closing && !exporting && !transform.Active &&
-        (PhotoInput.IsRaster(file) ? settings.MasterRecipeID == null : settings.AsShot != null) &&
+        (PhotoInput.IsRaster(file) ? !settings.IsLegacyMasterRecipeActive : settings.AsShot != null) &&
         !PhotoInput.IsNormalX3f(file, settings);
 
     internal bool BeginTransform(

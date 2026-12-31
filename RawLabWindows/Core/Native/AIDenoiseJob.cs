@@ -1,6 +1,6 @@
 namespace RawLab.Windows;
 
-internal sealed record AIDenoiseIdentity(OriginalIdentity Source,ProcessingIdentity Processing,int WhiteBalance,float Temperature,float Tint,int Backend,LensSettings Lens,string DeviceID="",bool HDRCamera=false,string Mode="fast")
+internal sealed record AIDenoiseIdentity(OriginalIdentity Source,ProcessingIdentity Processing,int WhiteBalance,float Temperature,float Tint,int Backend,LensSettings Lens,string DeviceID="",bool HDRCamera=false,string Mode="fast",float RecipeStrength=1f,float RecipeTint=0f)
 {
     internal static AIDenoiseIdentity Read(
         string path,
@@ -11,10 +11,45 @@ internal sealed record AIDenoiseIdentity(OriginalIdentity Source,ProcessingIdent
     {
         var source = sourceIdentity ?? OriginalIdentity.Read(path);
         if (settings.IsHDREditing) return new(source,ProcessingIdentity.Legacy,0,0,0,backend,new(),deviceID,HDRCamera:true,Mode:settings.AIDenoiseMode);
+        if (settings.IsOverlayRecipeActive)
+        {
+            var custom = !settings.CameraWhiteBalance;
+            var overlayTint = (float)settings.RecipeOverlay!.Tint;
+            var recipeStrength = overlayTint == 0f ? 1f : (float)Math.Clamp(settings[Parameter.Strength], 0.0, 2.0);
+            return new(
+                source,
+                settings.Processing,
+                custom ? 3 : 0,
+                custom ? (float)settings[Parameter.Temperature] : 0f,
+                custom ? (float)settings[Parameter.Tint] : 0f,
+                backend,
+                settings.Lens,
+                deviceID,
+                Mode: settings.AIDenoiseMode,
+                RecipeStrength: recipeStrength,
+                RecipeTint: overlayTint);
+        }
+        if (settings.IsLegacyMasterRecipeActive)
+        {
+            var custom = !settings.CameraWhiteBalance;
+            var legacyTint = (float)settings[Parameter.Tint];
+            var recipeStrength = legacyTint == 0f ? 1f : (float)Math.Clamp(settings[Parameter.Strength], 0.0, 2.0);
+            return new(
+                source,
+                settings.Processing,
+                custom || (legacyTint != 0f && recipeStrength != 0f) ? 3 : 0,
+                custom ? (float)settings[Parameter.Temperature] : 0f,
+                0f,
+                backend,
+                settings.Lens,
+                deviceID,
+                Mode: settings.AIDenoiseMode,
+                RecipeStrength: recipeStrength,
+                RecipeTint: legacyTint);
+        }
         var request=settings.Request(path,null,0,null);
         var temperature=settings.CameraWhiteBalance ? 0 : request.Temperature;
-        var tint=settings.MasterRecipeID==null ? request.Tint : (float)(settings[Parameter.Tint]*settings[Parameter.Strength]);
-        return new(source,settings.Processing,request.WbMode,temperature,tint,backend,settings.Lens,deviceID,Mode:settings.AIDenoiseMode);
+        return new(source,settings.Processing,request.WbMode,temperature,request.Tint,backend,settings.Lens,deviceID,Mode:settings.AIDenoiseMode);
     }
 }
 internal enum AIDenoiseStatus { Idle,Running,Ready,Failed,Cancelled }

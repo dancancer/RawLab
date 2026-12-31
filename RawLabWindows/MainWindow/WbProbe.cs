@@ -52,7 +52,7 @@ public partial class MainWindow
         if (wbExpanded)
         {
             var raster = file != null && PhotoInput.IsRaster(file) && !settings.IsHDREditing;
-            var rasterMasterRecipe = raster && settings.MasterRecipeID != null;
+            var rasterMasterRecipe = raster && settings.IsLegacyMasterRecipeActive;
             var notice = canvasController.WbProbeSampling
                 ? Loc.Text("正在取色…")
                 : canvasController.WbProbeNotice ?? (active && CanUseWbProbe ? Loc.Text("点击照片中的中性灰区域取样，按 Esc 退出。") : null);

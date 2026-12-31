@@ -368,7 +368,7 @@ internal static class AdjustmentTransferChecks
     }
     private static void FullNeutralRecipeOnRaster()
     {
-        var recipe=MasterRecipe.All[0];
+        var recipe=MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
         var raster=Context with {IsRaw=false,AvailableLookIDs=new HashSet<string>{"recipe:"+recipe.Id}};
         var target=new Adjustments {ExposureMode=2};target.ApplyMasterRecipe(recipe);
         var source=target.Capture().Restore();source.Set(Parameter.Tint,0);

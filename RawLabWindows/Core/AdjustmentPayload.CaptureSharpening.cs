@@ -15,7 +15,7 @@ public sealed partial class AdjustmentPayload
             ["identifier"] = Source.Identifier,
             ["is_raw"] = Source.IsRaw,
             ["processing_version"] = Source.ProcessingVersion,
-            ["recipe"] = Source.Recipe is { } recipe ? new { id = recipe.ID, strength = recipe.Strength, settings_version = recipe.SettingsVersion } : null
+            ["recipe"] = Source.Recipe is { } recipe ? SerializeRecipeContext(recipe) : null
         };
         if (Source.HdrProcessingVersion is { } hdrVersion) source["hdr_processing_version"] = hdrVersion;
         var root = new Dictionary<string, object?>

@@ -1079,17 +1079,7 @@ public partial class MainWindow
                     selectedAtmosphereParameter == null && selectedParameter == Parameter.Exposure);
 
                 FilmPanel.Visibility = filmSelected ? Visibility.Visible : Visibility.Collapsed;
-                MasterRecipePanel.Visibility = recipeSelected ? Visibility.Visible : Visibility.Collapsed;
-                MasterRecipeCategory.Tag = recipeSelected ? "selected" : null;
-                MasterRecipeCategoryRing.Selected = recipeSelected;
-                MasterRecipeCategoryRing.Progress = settings.MasterRecipeID == null ? 0 : 1;
-                MasterRecipeCategoryRing.InvalidateVisual();
-                foreach (var pair in toolPaletteBuilder.RecipeButtons)
-                {
-                    var selected = pair.Key == (settings.MasterRecipeID ?? "");
-                    pair.Value.Tag = selected ? "selected" : null;
-                    AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
-                }
+                RefreshMasterRecipePanel(settings, file, effectiveBlocked, recipeSelected);
                 ParameterPanel.Visibility = multiActive || inspectorController.IsLocalCategoryActive || InspectorExpansionRules.IsInlineSingleParameter(currentTool) || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
                     ? Visibility.Collapsed : Visibility.Visible;
                 var canUseLensPanel = file != null && !hdrEditing && !effectiveBlocked && !PhotoInput.IsNormalX3f(file, settings);

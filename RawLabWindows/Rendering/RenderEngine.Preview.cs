@@ -216,8 +216,9 @@ internal sealed partial class RenderEngine
     internal static bool RawCacheDiffersFromNeutral(string path, Adjustments settings, Adjustments neutralSettings)
     {
         if (PhotoInput.IsRaster(path) || settings.IsHDREditing) return false;
-        var recipeTintOffset = settings.MasterRecipeID != null &&
-            settings[Parameter.Tint] * settings[Parameter.Strength] != 0;
+        var recipeTintOffset = settings.IsOverlayRecipeActive
+            ? settings.RecipeOverlay!.Tint * settings[Parameter.Strength] != 0
+            : settings.MasterRecipeID != null && settings[Parameter.Tint] * settings[Parameter.Strength] != 0;
         var captureSharpeningDiffers = !PhotoInput.IsX3f(path) &&
             settings.Processing.SupportsRawFrontEndV4 &&
             settings.CaptureSharpening != neutralSettings.CaptureSharpening;

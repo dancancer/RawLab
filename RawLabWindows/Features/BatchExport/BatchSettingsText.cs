@@ -8,7 +8,7 @@ internal static class BatchSettingsText
         var state=PhotoInput.PrepareInputSettings(path,snapshot.Restore());
         var raster=PhotoInput.IsRaster(path);
         var culture = CultureInfo.GetCultureInfo(Loc.Language);
-        var useV5RelativeWb = raster && state.MasterRecipeID == null && DisplayV5RelativeWhiteBalance.UsesRelativeSlider(state, isRaw: false);
+        var useV5RelativeWb = raster && !state.IsLegacyMasterRecipeActive && DisplayV5RelativeWhiteBalance.UsesRelativeSlider(state, isRaw: false);
         string FormatParam(ParameterSpec spec)
         {
             if (spec.Id == Parameter.Temperature && useV5RelativeWb)

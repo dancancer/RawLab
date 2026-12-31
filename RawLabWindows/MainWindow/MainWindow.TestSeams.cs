@@ -273,6 +273,8 @@ public partial class MainWindow
     internal void ToggleScopeCardCollapsedForTests(ScopeCardKind kind) => ToggleScopeCardCollapsed(kind);
     internal void MoveScopeCardForTests(ScopeCardKind kind, int offset) => MoveScopeCard(kind, offset);
     internal void RefreshScopesForTests() => RefreshScopesIfNeeded();
+    internal System.Windows.Controls.Button ApplyRecipeFromOriginalButtonForTests => ApplyRecipeFromOriginalButton;
+    internal bool ApplyMasterRecipeFromOriginalForTests() => ApplyMasterRecipeFromOriginal();
     internal void HandleInspectionAnchorCanvasTapForTests(int indexOneBased, bool altPressed = false) => HandleInspectionAnchorCanvasTap(indexOneBased, altPressed);
     internal bool TryRemoveDownloadedAIModelForTests() => RemoveDownloadedAIModelCore();
     internal void SetAIModelManagerForTests(AIModelPackageManager manager)

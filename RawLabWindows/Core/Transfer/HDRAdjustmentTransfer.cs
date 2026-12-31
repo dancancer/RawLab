@@ -186,7 +186,8 @@ internal static class HDRAdjustmentTransfer
         {
             if (payload[field] is not { } raw) continue;
             var number = Number(raw) ?? throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload, field.ID());
-            if (payload.Source.Recipe is { } recipe && recipe.Strength != 1 && AdjustmentTransferValues.Scaled.Contains(field))
+            if (payload.Source.Recipe is { } recipe && recipe.Strength != 1 && AdjustmentTransferValues.Scaled.Contains(field) &&
+                !(recipe.StacksBase && field is F.Exposure or F.Highlights or F.Shadows))
                 number = field is F.Contrast or F.Saturation ? 1 + (number - 1) * recipe.Strength : number * recipe.Strength;
             var value = field switch {
                 F.Contrast or F.Saturation => Percent((number - 1) * 100),

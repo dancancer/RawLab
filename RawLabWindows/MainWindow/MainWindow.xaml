@@ -662,7 +662,10 @@
               </StackPanel>
             </Grid>
             <Border x:Name="MasterRecipePanel" Visibility="Collapsed">
-              <UniformGrid x:Name="RecipeStrip" Columns="3" VerticalAlignment="Top"/>
+              <StackPanel>
+                <Button x:Name="ApplyRecipeFromOriginalButton" Content="{DynamicResource '从原片套用'}" ToolTip="{DynamicResource '把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方'}" Click="ApplyRecipeFromOriginalClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" Margin="0,0,0,6" AutomationProperties.Name="{DynamicResource '从原片套用'}" AutomationProperties.AutomationId="recipe.applyFromOriginal"/>
+                <UniformGrid x:Name="RecipeStrip" Columns="3" VerticalAlignment="Top"/>
+              </StackPanel>
             </Border>
             <Border x:Name="DenoiseSurface" Visibility="Collapsed"><local:DenoisePanel x:Name="DenoiseEditor"/></Border>
             <Border x:Name="LensSurface" Visibility="Collapsed"><local:LensPanel x:Name="LensEditor"/></Border>
