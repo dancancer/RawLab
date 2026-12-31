@@ -84,10 +84,10 @@ struct ViewportStateTests {
         }
         model.isBusy = false
         let deadline = Date().addingTimeInterval(20)
-        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < deadline {
+        while model.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < deadline {
             settle(0.02)
         }
-        guard model.masterRecipePreviews.count == MasterRecipe.allRecipes.count else {
+        guard model.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count else {
             print("FAIL: clearing isBusy did not resume master recipe preview pump (got \(model.masterRecipePreviews.count))")
             return false
         }

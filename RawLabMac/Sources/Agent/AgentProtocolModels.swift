@@ -594,6 +594,8 @@ public enum AgentV25ParameterMapper {
         } else {
             params["looks.reference"] = .object(["kind": .string("neutral"), "id": .null])
         }
+        let overlaySnapshot = recipeOverlaySnapshotJSON(from: settings)
+        if let overlaySnapshot { params["looks.recipe_overlay"] = overlaySnapshot }
 
         if !settings.localMaskSettings.isEmpty, let maskJSON = localMasksJSON(settings.localMaskSettings) {
             params["local.masks"] = AgentV25AdvancedMapper.withoutRasterData(maskJSON)
@@ -615,7 +617,7 @@ public enum AgentV25ParameterMapper {
         }
 
         let renditionStr = settings.isHDREditing ? "hdr" : "sdr"
-        return [
+        var response: [String: JSONValue] = [
             "window_id": .string(windowID),
             "photo_path": activePhotoPath.map(JSONValue.string) ?? .null,
             "rendition": .string(renditionStr),
@@ -627,6 +629,8 @@ public enum AgentV25ParameterMapper {
             "state_ui": .object(params),
             "parameters": .object(params),
         ]
+        if let overlaySnapshot { response["recipe_overlay"] = overlaySnapshot }
+        return response
     }
 
     /// Applies UI-scaled or protocol-scaled changes to `Adjustments` & `filmID`.
@@ -640,53 +644,6 @@ public enum AgentV25ParameterMapper {
         var ignoredLeftOut: [String] = []
         return try applyChanges(rawChanges, to: &settings, filmID: &filmID, films: films, mode: mode, units: units,
                                 asShotWB: asShotWB, isRaster: isRaster, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut)
-    }
-
-    /// 找不到这个外观时返回 false：照片保持原样，由调用方告诉代理这一项没有应用。
-    private static func applyLookReference(
-        _ val: Any, to settings: inout Adjustments, filmID: inout String, films: [Film], heldFilmID: String, heldLutID: String?
-    ) -> Bool {
-        if val is NSNull { settings.masterRecipeID = nil; settings.lutID = nil; filmID = ""; return true }
-        var rawID: String? = nil, rawKind: String? = nil
-        if !(val is NSNumber), let s = val as? String {
-            rawID = s
-        } else if let obj = val as? [String: Any] {
-            if let kVal = obj["kind"] {
-                guard let kStr = kVal as? String else { return false }
-                rawKind = kStr.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if let idVal = obj["id"] {
-                if idVal is NSNull { rawID = "" }
-                else if !(idVal is NSNumber), let idStr = idVal as? String { rawID = idStr }
-            }
-        } else { return false }
-        let kind = rawKind?.lowercased(), isNeutral = (kind == "neutral")
-        if rawID == nil && !isNeutral { return false }
-        let refID = rawID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if isNeutral || refID.isEmpty { settings.masterRecipeID = nil; settings.lutID = nil; filmID = ""; return true }
-        if kind == nil || kind == "recipe" || kind == "master_recipe" {
-            if let recipe = MasterRecipe.recipe(for: refID) {
-                settings.masterRecipeID = recipe.id; settings.lutID = nil; filmID = ""; return true
-            }
-            if kind != nil { return false }
-        }
-        guard kind == nil || kind == "managed" || kind == "builtin" || kind == "recipe_lut" else { return false }
-        if let matched = films.first(where: { f in
-            f.name.caseInsensitiveCompare(refID) == .orderedSame || f.id.caseInsensitiveCompare(refID) == .orderedSame ||
-            (f.managedID?.caseInsensitiveCompare(refID) == .orderedSame) || f.browserID.caseInsensitiveCompare(refID) == .orderedSame ||
-            f.url.lastPathComponent.caseInsensitiveCompare(refID) == .orderedSame ||
-            f.url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(refID) == .orderedSame
-        }) {
-            settings.masterRecipeID = nil; settings.lutID = matched.id; filmID = matched.id; return true
-        }
-        if kind == "recipe_lut" || refID.hasPrefix("recipe-lut:"),
-           let indep = Film.independentRecipe(refID.hasPrefix("recipe-lut:") ? refID : "recipe-lut:\(refID)") {
-            settings.masterRecipeID = nil; settings.lutID = indep.id; filmID = indep.id; return true
-        }
-        if !heldFilmID.isEmpty && heldFilmID.caseInsensitiveCompare(refID) == .orderedSame {
-            settings.masterRecipeID = nil; settings.lutID = heldLutID ?? heldFilmID; filmID = heldFilmID; return true
-        }
-        return false
     }
 
     public static func isLookReferenceKnown(_ val: Any, films: [Film], heldFilmID: String) -> Bool {
@@ -783,7 +740,7 @@ public enum AgentV25ParameterMapper {
             case "color.white_balance.mode":
                 if let s = val as? String {
                     if isRaster && !settings.isHDREditing {
-                        if settings.masterRecipeID != nil { leftOut.append(fieldID); continue }
+                        if settings.hasLegacyRecipeTint { leftOut.append(fieldID); continue }
                         let (t, n) = (s == "camera" || s == "none") ? (6500.0, 0.0) : (settings.temperature, settings.tint)
                         settings.whiteBalanceMode = .camera; settings.resolveWhiteBalance(nil); settings.temperature = t; settings.tint = n
                     } else if s == "camera" {
@@ -801,7 +758,7 @@ public enum AgentV25ParameterMapper {
             case "color.white_balance.temperature_kelvin":
                 if let v = numericValue(val) {
                     if isRaster && !settings.isHDREditing {
-                        if settings.masterRecipeID != nil { leftOut.append(fieldID); continue }
+                        if settings.hasLegacyRecipeTint { leftOut.append(fieldID); continue }
                         let n = settings.tint; settings.whiteBalanceMode = .camera; settings.resolveWhiteBalance(nil)
                         settings.temperature = min(max(v, Adjustments.temperatureRange.lowerBound), Adjustments.temperatureRange.upperBound); settings.tint = n; continue
                     }
@@ -815,12 +772,12 @@ public enum AgentV25ParameterMapper {
             case "color.white_balance.tint":
                 if let v = numericValue(val) {
                     if isRaster && !settings.isHDREditing {
-                        if settings.masterRecipeID != nil { leftOut.append(fieldID); continue }
+                        if settings.hasLegacyRecipeTint { leftOut.append(fieldID); continue }
                         let t = settings.temperature; settings.whiteBalanceMode = .camera; settings.resolveWhiteBalance(nil)
                         settings.temperature = t; settings.tint = min(max(v, Adjustments.tintRange.lowerBound), Adjustments.tintRange.upperBound); continue
                     }
                     let clamped = min(max(v, Adjustments.tintRange.lowerBound), Adjustments.tintRange.upperBound)
-                    if settings.whiteBalanceMode == .camera && settings.masterRecipeID == nil {
+                    if settings.whiteBalanceMode == .camera && !settings.hasLegacyRecipeTint {
                         let cam = asShotWB ?? settings.asShotWhiteBalance
                         settings = settings.customWhiteBalance(cameraTemperature: cam?.temperature ?? 6500.0, cameraTint: cam?.tint ?? 0.0)
                     }
@@ -829,7 +786,7 @@ public enum AgentV25ParameterMapper {
             case "looks.strength":
                 if let v = numericValue(val) { settings.strength = min(max(v / 100.0, 0.0), 2.0) }
             case "looks.reference":
-                if !applyLookReference(val, to: &settings, filmID: &filmID, films: films, heldFilmID: heldFilmID, heldLutID: heldLutID) {
+                if !applyLookReference(val, to: &settings, filmID: &filmID, films: films, heldFilmID: heldFilmID, heldLutID: heldLutID, isRaster: isRaster) {
                     leftOut.append(fieldID)
                 }
             case "effects.clarity":

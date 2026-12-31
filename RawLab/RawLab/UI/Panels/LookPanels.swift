@@ -127,17 +127,44 @@ extension ContentView {
 
 
     var masterRecipePanel: some View {
-        let recipes = MasterRecipe.allRecipes
+        let recipes = MasterRecipe.selectableRecipes
         let tileWidth = max(120, filmSize + 40)
+        let canApplyFromOriginal = viewModel.hasImage && !editingLocked && workingSettings.canApplyRecipeFromOriginal(
+            isRaw: viewModel.sourceKind == .raw,
+            cameraTemperature: viewModel.rawWhiteBalance?.temperature,
+            cameraTint: viewModel.rawWhiteBalance?.tint
+        )
         return VStack(alignment: .leading, spacing: 8) {
-            if workingSettings.masterRecipe != nil {
-                Text(L10n.text("配方会调整多个参数。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16)
-                    .opacity(rulerFocusOpacity)
+            HStack(spacing: 8) {
+                if workingSettings.masterRecipe != nil {
+                    Text(L10n.text("配方会调整多个参数。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    var updated = workingSettings
+                    if updated.applyCurrentRecipeFromOriginal(
+                        isRaw: viewModel.sourceKind == .raw,
+                        cameraTemperature: viewModel.rawWhiteBalance?.temperature,
+                        cameraTint: viewModel.rawWhiteBalance?.tint
+                    ) {
+                        applySettingsChange(updated)
+                    }
+                } label: {
+                    Label(L10n.text("从原片套用"), systemImage: "arrow.counterclockwise")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .disabled(!canApplyFromOriginal)
+                .accessibilityIdentifier("masterRecipe.applyFromOriginal")
+                .accessibilityHint(L10n.text("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"))
             }
+            .padding(.horizontal, 16)
+            .opacity(rulerFocusOpacity)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 8) {
@@ -171,8 +198,10 @@ extension ContentView {
         let selected = workingSettings.masterRecipeID == recipe?.id
         return Button {
             var updated = workingSettings
-            if let recipe { updated.applyMasterRecipe(recipe) }
-            else {
+            if let recipe {
+                guard !recipe.isRetired,
+                      updated.applyMasterRecipe(recipe, fromOriginal: false, isRaw: viewModel.sourceKind == .raw) else { return }
+            } else {
                 if let reason = updated.clearMasterRecipe(context: resetContext) {
                     viewModel.statusMessage = resetBlockedMessage(reason); return
                 }

@@ -90,6 +90,20 @@ public struct OpticalDiffusionSettings: Codable, Equatable, Hashable, Sendable {
 
     public var isDefault: Bool { self == Self() }
     public var isActive: Bool { enabled && intensity > 1e-5 }
+    public func scaled(by strength: Double) -> OpticalDiffusionSettings {
+        guard enabled else { return self }
+        let s = min(max(strength.isFinite ? strength : 1.0, 0.0), 2.0)
+        if s == 1.0 { return self }
+        var copy = self
+        if s == 0.0 {
+            copy.enabled = false
+            copy.intensity = 0.0
+            return copy
+        }
+        let scaled = min(Self.intensityRange.upperBound, max(Self.intensityRange.lowerBound, intensity * s))
+        copy.intensity = scaled == 0 ? 0 : scaled
+        return copy
+    }
     public var isValid: Bool {
         !family.isEmpty && !preset.isEmpty
             && intensity.isFinite && Self.intensityRange.contains(intensity)
@@ -493,6 +507,20 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
             && outputMode == .print && negativeScan.isDefault
     }
     public var isActive: Bool { enabled }
+    public func scaled(by scale: Double) -> FilmEmulsionSettings {
+        guard enabled else { return self }
+        let s = min(max(scale.isFinite ? scale : 1.0, 0.0), 2.0)
+        if s == 1.0 { return self }
+        var copy = self
+        if s == 0.0 {
+            copy.enabled = false
+            copy.strength = 0.0
+            return copy
+        }
+        let scaled = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, strength * s))
+        copy.strength = scaled == 0 ? 0 : scaled
+        return copy
+    }
     public var usesNegativeScan: Bool { outputMode == .negativeScan || !negativeScan.isDefault }
     public var usesProAdvanced: Bool { lab.isActive || acutance.isActive }
     public var isValid: Bool {
@@ -678,7 +706,7 @@ extension Adjustments {
     /// 已启用 Analog（柔光或胶片任一）时，缩略图缓存键要区分引擎是否可用：没有引擎时渲染会跳过这两个阶段。
     /// 其他照片的键保持原样，避免全部缩略图失效。
     public func previewCacheAdjustments(_ encodedState: Data, analogAvailable: Bool) -> Data {
-        guard opticalDiffusionSettings.enabled || filmEmulsionSettings.enabled else { return encodedState }
+        guard renderOpticalDiffusionSettings.enabled || renderFilmEmulsionSettings.enabled else { return encodedState }
         return encodedState + Data("|analogAvailable=\(analogAvailable)".utf8)
     }
 }

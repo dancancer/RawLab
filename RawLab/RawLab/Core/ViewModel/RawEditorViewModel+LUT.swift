@@ -357,7 +357,7 @@ extension RawEditorViewModel {
         let sourceFile = self.sourceFile
         let rasterBuffer = draftPreviewBuffer ?? draftBuffer
         let existingOrientation = sourceOrientation
-        let previewSettings = MasterRecipePreviewPlan.previewSettings(from: masterRecipePreviewBaseSettings, recipe: recipe)
+        let previewSettings = MasterRecipePreviewPlan.previewSettings(from: masterRecipePreviewBaseSettings, recipe: recipe, isRaw: usesRaw)
         let lutURL = self.lutURL(for: previewSettings)
         let edge = CGFloat(MasterRecipePreviewPlan.thumbnailLongEdge)
         masterRecipePreviewRunning = true

@@ -102,9 +102,10 @@ internal enum EditRecordCodec {
         "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",
         "aiDenoiseEnabled", "aiDenoiseBlend", "aiDenoiseMode", "hdrCameraAI", "photoEffects", "hsl",
         "lensCorrection", "geometry", "localMasks", "spotHeal",
-        "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion",
+        "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion", "recipeOverlay",
         "lutID", "lutStrength", "denoise", "displayChromaDenoise",
-        "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"
+        "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+        "opticalDiffusion", "filmEmulsion"
     ]
 
     static func mergingUnknownFields(from existingData: Data?, into encodedData: Data, hasIdentityWrapper: Bool) -> Data {

@@ -842,11 +842,11 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         model.setMasterRecipePreviewPanelVisible(true)
         model.scheduleMasterRecipePreviews(immediate: true)
         let recipePreviewDeadline = Date().addingTimeInterval(30)
-        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < recipePreviewDeadline {
+        while model.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < recipePreviewDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                  "live master recipe previews render all 14 thumbnails off UI thread before reclaim")
+        try check(model.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                  "live master recipe previews render all 13 selectable thumbnails off UI thread before reclaim")
         try check(livePreviewObservation.fired,
                   "liveMasterRecipePreview must subscribe to @Observable masterRecipePreviews on initial mount when cache.key is nil")
         try check(model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id) != nil,
@@ -875,11 +875,11 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(model, "rotated render while panel closed")
         model.setMasterRecipePreviewPanelVisible(true)
         let rebuildDeadline = Date().addingTimeInterval(30)
-        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rebuildDeadline {
+        while model.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < rebuildDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                  "reopening panel after closed-panel rotation renders fresh 14 thumbnails")
+        try check(model.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                  "reopening panel after closed-panel rotation renders fresh 13 selectable thumbnails")
 
         let beforeQueue = model.queue.sync {
             (hasOriginal: model.originalCache != nil,
@@ -1945,13 +1945,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let restoredPreset = model()
         restoredPreset.open(a)
         try check(restoredPreset.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
-                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == MasterRecipe.hamadaDaylightV2.shadowsDelta / 100 &&
-                  restoredPreset.settings.tint == MasterRecipe.hamadaDaylightV2.tintDelta && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
+                  restoredPreset.settings.recipeOverlay == MasterRecipe.hamadaDaylightV2.overlay &&
+                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == 0 &&
+                  restoredPreset.settings.tint == 0 && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
                   restoredPreset.settings.renderHSLSettings.value(.hue, channel: 0) == 18.5 &&
                   restoredPreset.selectedFilmID.isEmpty,
-                  "restoring a preset keeps later manual edits instead of reapplying preset defaults")
+                  "restoring a v6 recipe keeps later manual edits and recipeOverlay instead of reapplying preset defaults")
         let blocked = root.appendingPathComponent("blocked")
-        for recipe in MasterRecipe.allRecipes {
+        for recipe in MasterRecipe.selectableRecipes {
             let recipePhoto = root.appendingPathComponent("catalog-\(recipe.id).ARW")
             try Data([1]).write(to: recipePhoto)
             let catalogModel = model()
@@ -1959,19 +1960,22 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             catalogModel.selectedFilmID = "PROVIA"
             catalogModel.selectMasterRecipe(recipe)
             try check(catalogModel.settings.masterRecipeID == recipe.id && catalogModel.selectedFilmID.isEmpty &&
-                      catalogModel.settings.tint == recipe.tintDelta &&
+                      catalogModel.settings.recipeOverlay == recipe.overlay &&
+                      catalogModel.settings.tint == 0 &&
                       catalogModel.settings.contrast == 1 + recipe.contrastDelta / 100 &&
                       catalogModel.settings.hslSettings == recipe.hsl,
-                      "\(recipe.id): EditorModel applies the catalog entry and clears film")
+                      "\(recipe.id): EditorModel applies the v6 catalog entry, writes recipeOverlay, and clears film")
             catalogModel.settings.exposure = 0.63
             catalogModel.settings.setHSL(.saturation, channel: 4, value: -37)
             try check(catalogModel.saveEdits(), "\(recipe.id): recipe saves")
             let restored = model()
             restored.open(recipePhoto)
-            try check(restored.settings.masterRecipeID == recipe.id && restored.settings.exposure == 0.63 &&
+            try check(restored.settings.masterRecipeID == recipe.id &&
+                      restored.settings.recipeOverlay == recipe.overlay &&
+                      restored.settings.exposure == 0.63 &&
                       restored.settings.saturation == 1 + recipe.saturationDelta / 100 &&
                       restored.settings.hslSettings.value(.saturation, channel: 4) == -37,
-                      "\(recipe.id): editor restoration preserves the recipe and manual change")
+                      "\(recipe.id): editor restoration preserves the v6 recipe, overlay, and manual change")
         }
         try Data().write(to: blocked)
         let failing = EditorModel(lookDirectory: root.appendingPathComponent("looks"),
@@ -2090,34 +2094,57 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             let decodesBeforeThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
             live.setMasterRecipePreviewPanelVisible(true)
             let previewDeadline = Date().addingTimeInterval(30)
-            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < previewDeadline {
+            while live.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < previewDeadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
             let decodesAfterThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
-            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                      "live master recipe previews render all 14 thumbnails off UI thread")
+            try check(live.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                      "live master recipe previews render all 13 selectable thumbnails off UI thread")
             try check(decodesAfterThumbnails == decodesBeforeThumbnails,
-                      "14 live master recipe thumbnails must reuse warm RAW cache with 0 extra RAW decodes (got \(decodesAfterThumbnails - decodesBeforeThumbnails))")
+                      "13 live master recipe thumbnails must reuse warm RAW cache with 0 extra RAW decodes (got \(decodesAfterThumbnails - decodesBeforeThumbnails))")
             let cachedHamada = live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
             live.selectMasterRecipe(.takashiYasuiZen)
             live.settings.strength = 0.5
             live.scheduleMasterRecipePreviews(immediate: true)
             try check(live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamada,
                       "switching recipe and strength keeps warm live recipe preview cache")
+            // 验证“从原片套用”作为单步撤销/重做，以及停用配方 cinestill_800t 不可新套。
+            try check(!live.canApplyRecipeFromOriginal, "apply from original is disabled when base values are at original")
+            live.settings.exposure = 0.8
+            live.settings.highlights = -0.25
+            live.settings.shadows = 0.2
+            try check(live.saveEdits(), "save modified base values before apply from original")
+            try check(live.canApplyRecipeFromOriginal, "apply from original enables when base values are non-default")
+            live.applyCurrentRecipeFromOriginal()
+            try check(live.settings.exposure == 0 && live.settings.highlights == 0 && live.settings.shadows == 0 &&
+                      live.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id && !live.canApplyRecipeFromOriginal,
+                      "applyCurrentRecipeFromOriginal clears base values and reapplies current v6 recipe")
+            live.undoAdjustment()
+            try check(abs(live.settings.exposure - 0.8) < 1e-6 && abs(live.settings.highlights - (-0.25)) < 1e-6 &&
+                      abs(live.settings.shadows - 0.2) < 1e-6 && live.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id,
+                      "single undo restores all five base values after applyCurrentRecipeFromOriginal")
+            live.redoAdjustment()
+            try check(live.settings.exposure == 0 && live.settings.highlights == 0 && live.settings.shadows == 0,
+                      "single redo reapplies applyCurrentRecipeFromOriginal")
+            if let retired = MasterRecipe.recipe(for: "cinestill_800t") {
+                live.selectMasterRecipe(retired)
+                try check(live.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id,
+                          "selecting retired cinestill_800t is ignored on Mac EditorModel")
+            }
             live.settings.rotateGeometry(clockwise: true)
             live.schedule(forceExact: true)
             try Self.waitForRender(live, "rotated exact preview before live recipe thumbnails")
             let decodesBeforeRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
             live.scheduleMasterRecipePreviews(immediate: true)
             let rotatedPreviewDeadline = Date().addingTimeInterval(30)
-            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rotatedPreviewDeadline {
+            while live.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < rotatedPreviewDeadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
             let decodesAfterRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
-            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                      "rotated RAW renders all 14 live master recipe thumbnails")
+            try check(live.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                      "rotated RAW renders all 13 selectable live master recipe thumbnails")
             try check(decodesAfterRotatedThumbnails == decodesBeforeRotatedThumbnails,
-                      "rotated RAW 14 live master recipe thumbnails must incur 0 extra RAW decodes (got \(decodesAfterRotatedThumbnails - decodesBeforeRotatedThumbnails))")
+                      "rotated RAW 13 live master recipe thumbnails must incur 0 extra RAW decodes (got \(decodesAfterRotatedThumbnails - decodesBeforeRotatedThumbnails))")
             live.reclaimPreviewCaches()
             try check(live.masterRecipePreviews.isEmpty,
                       "memory pressure reclaim immediately clears live master recipe previews to static fallback")

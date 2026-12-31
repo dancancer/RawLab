@@ -159,6 +159,7 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
     public static let whiteBalanceFields: Set<Self> = [.whiteBalanceMode, .temperature, .tint]
     public static let lensFields: Set<Self> = [.lensDistortion, .lensTCA, .lensVignetting, .lensAutoCrop, .lensProfile]
     public static let denoiseFields: Set<Self> = [.rawDenoise, .postRGBDenoise, .chromaDenoise, .waveletDenoise]
+    public static let baseOverlayScalars: Set<Self> = [.exposure, .highlights, .shadows]
     public static var recipeDependencies: Set<Self> {
         Set([.look, .strength, .exposure, .contrast, .highlights, .shadows, .saturation]).union(whiteBalanceFields)
             .union(allCases.filter { $0.hslLocation != nil })
@@ -178,7 +179,9 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
         .grainSize, .grainRoughness, .grainToneCurve, .grainFormatPreset
     ]
     public static func recipeDependencies(version: Int) -> Set<Self> {
-        var deps = recipeDependencies
+        var deps: Set<Self> = version >= 6
+            ? Set([.look, .strength, .contrast, .saturation]).union(allCases.filter { $0.hslLocation != nil })
+            : recipeDependencies
         if version >= 4 { deps.formUnion(refinementScalars); deps.formUnion(refinementObjects) }
         if version >= 5 { deps.formUnion(v5RefinementScalars); deps.formUnion(v5ConfigFields); deps.insert(.selectiveColor) }
         return deps

@@ -222,10 +222,11 @@ final class LocalMasksModelTests: XCTestCase {
         XCTAssertEqual(c5Stage4.shadows, 0.0)
     }
 
-    func testStage4NeutralSettingsScalesV5CameraCalibrationByStrength() {
-        let hamada = MasterRecipe.recipe(for: "hamada_daylight_v2")!
+    func testStage4NeutralSettingsScalesV5CameraCalibrationByStrength() throws {
+        let v5URL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/master-recipe-v5.json")
+        let v5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: v5URL))
         var v5 = Adjustments()
-        v5.applyMasterRecipe(hamada)
+        v5.applyMasterRecipe(v5Recipe)
         v5.cameraCalibration = CameraCalibrationSettings(shadowTint: 10, redHue: -12, greenHue: 12, blueHue: -16, blueSaturation: 20)
 
         v5.strength = 0.0

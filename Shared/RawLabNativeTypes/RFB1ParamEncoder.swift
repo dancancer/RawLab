@@ -19,7 +19,7 @@ public enum RFB1Op: UInt16 {
     case incrementalPatch = 1
 }
 
-private enum RFB1WhiteBalanceMode: UInt32 {
+internal enum RFB1WhiteBalanceMode: UInt32 {
     case camera = 0
     case temperature = 3
     case relative = 4
@@ -341,7 +341,7 @@ public struct RFB1Snapshot: Equatable {
     public var masterRecipeCustomWb: Bool
     public var masterRecipeTempKelvin: Float
     public var masterRecipeTint: Float
-    public var masterRecipeWbPolicy: UInt32
+    public var masterRecipeWbPolicy: UInt32; public var masterRecipeOverlay: RFB1MasterRecipeOverlay = .init()
 
     public var exposureEv: Float
     public var exposureMode: UInt32
@@ -529,47 +529,8 @@ public struct RFB1Snapshot: Equatable {
         guard (0...2).contains(state.rawNoiseReduction) else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidRawNoiseReduction) }
 
         let resolved = settings.resolvedRenderValues()
-        let customWB = !settings.usesAsShotWhiteBalance
-        let effectiveMasterTemp = customWB ? settings.temperature : 6500
-        let effectiveMasterTint = (!customWB && settings.clampedLUTStrength == 0) ? 0 : settings.tint
-        let hasMaster = !isRaster && settings.masterRecipe != nil
-
+        let mr = try RFB1MasterRecipeCodec.resolveSDR(settings, state: state, resolved: resolved, isRaster: isRaster)
         let expModeCode: UInt32 = isRaster ? 2 : UInt32(settings.exposureMode.core.rawValue)
-        let wbMode: RFB1WhiteBalanceMode
-        var wbTemp: Float = 6500
-        var wbTint: Float = 0
-        if isRaster {
-            let rasterRel = state.relativeTemperature != 6500 || state.relativeTint != 0
-            if rasterRel {
-                guard state.relativeTemperature.isFinite, (2000...50000).contains(state.relativeTemperature),
-                      state.relativeTint.isFinite, (-150...150).contains(state.relativeTint) else {
-                    throw RFB1ParamEncoderError.invalidWhiteBalance
-                }
-                wbMode = .relative
-                wbTemp = normalize0(Float(state.relativeTemperature))
-                wbTint = normalize0(Float(state.relativeTint))
-            } else {
-                wbMode = .camera
-            }
-        } else if hasMaster {
-            guard effectiveMasterTemp.isFinite, (2000...50000).contains(effectiveMasterTemp),
-                  effectiveMasterTint.isFinite, (-150...150).contains(effectiveMasterTint) else {
-                throw RFB1ParamEncoderError.invalidWhiteBalance
-            }
-            wbMode = customWB ? .temperature : .camera
-            wbTemp = customWB ? normalize0(Float(effectiveMasterTemp)) : 6500
-            wbTint = customWB ? normalize0(Float(effectiveMasterTint)) : 0
-        } else if resolved.usesTemperatureWB {
-            guard resolved.temperature.isFinite, (2000...50000).contains(Double(resolved.temperature)),
-                  resolved.tint.isFinite, (-150...150).contains(Double(resolved.tint)) else {
-                throw RFB1ParamEncoderError.invalidWhiteBalance
-            }
-            wbMode = .temperature
-            wbTemp = normalize0(resolved.temperature)
-            wbTint = normalize0(resolved.tint)
-        } else {
-            wbMode = .camera
-        }
 
         let effectiveBlend: Double?
         if let aiDenoiseBlend {
@@ -639,12 +600,12 @@ public struct RFB1Snapshot: Equatable {
             exportColorSpace: exportColorSpace.coreCode,
             lookPath: (lutPath?.isEmpty == false) ? lutPath : nil,
             lookStrength: lutPath == nil ? 0 : normalize0(settings.clampedLUTStrength),
-            masterRecipeActive: hasMaster,
-            masterRecipeStrength: hasMaster ? normalize0(settings.clampedLUTStrength) : 1,
-            masterRecipeCustomWb: hasMaster ? customWB : false,
-            masterRecipeTempKelvin: hasMaster ? normalize0(Float(effectiveMasterTemp)) : 6500,
-            masterRecipeTint: hasMaster ? normalize0(Float(effectiveMasterTint)) : 0,
-            masterRecipeWbPolicy: 0,
+            masterRecipeActive: mr.active,
+            masterRecipeStrength: mr.strength,
+            masterRecipeCustomWb: mr.customWb,
+            masterRecipeTempKelvin: mr.tempKelvin,
+            masterRecipeTint: mr.tint,
+            masterRecipeWbPolicy: 0, masterRecipeOverlay: mr.overlay,
             exposureEv: normalize0(resolved.exposureEV),
             exposureMode: expModeCode,
             brightness: normalize0(resolved.brightness),
@@ -661,9 +622,9 @@ public struct RFB1Snapshot: Equatable {
             toneBlackPoint: normalize0(Float(state.toneControls.blackPoint / 100.0)),
             toneWhitePoint: normalize0(Float(state.toneControls.whitePoint / 100.0)),
             colorVibrance: normalize0(Float(state.toneControls.vibrance / 100.0)),
-            wbMode: wbMode.rawValue,
-            wbTempKelvin: wbTemp,
-            wbTint: wbTint,
+            wbMode: mr.wbMode.rawValue,
+            wbTempKelvin: mr.wbTemp,
+            wbTint: mr.wbTint,
             saturation: normalize0(min(2, max(0, resolved.saturation))),
             gradingShadows: RFB1Wheel(state.colorGrading.shadows),
             gradingMidtones: RFB1Wheel(state.colorGrading.midtones),
@@ -973,12 +934,7 @@ public enum RFB1ParamEncoder {
         b.addF32(.lookStrength, s.lookStrength)
 
         if s.mode == .sdr {
-            b.addBool(.masterRecipeActive, s.masterRecipeActive)
-            b.addF32(.masterRecipeStrength, s.masterRecipeStrength)
-            b.addBool(.masterRecipeCustomWb, s.masterRecipeCustomWb)
-            b.addF32(.masterRecipeTempKelvin, s.masterRecipeTempKelvin)
-            b.addF32(.masterRecipeTint, s.masterRecipeTint)
-            b.addU32(.masterRecipeWbPolicy, s.masterRecipeWbPolicy)
+            RFB1MasterRecipeCodec.appendFull(to: &b, s)
         }
 
         b.addF32(.exposureEv, s.exposureEv)
@@ -1176,12 +1132,7 @@ public enum RFB1ParamEncoder {
         if prev.lookStrength != next.lookStrength { b.addF32(.lookStrength, next.lookStrength) }
 
         if next.mode == .sdr {
-            if prev.masterRecipeActive != next.masterRecipeActive { b.addBool(.masterRecipeActive, next.masterRecipeActive) }
-            if prev.masterRecipeStrength != next.masterRecipeStrength { b.addF32(.masterRecipeStrength, next.masterRecipeStrength) }
-            if prev.masterRecipeCustomWb != next.masterRecipeCustomWb { b.addBool(.masterRecipeCustomWb, next.masterRecipeCustomWb) }
-            if prev.masterRecipeTempKelvin != next.masterRecipeTempKelvin { b.addF32(.masterRecipeTempKelvin, next.masterRecipeTempKelvin) }
-            if prev.masterRecipeTint != next.masterRecipeTint { b.addF32(.masterRecipeTint, next.masterRecipeTint) }
-            if prev.masterRecipeWbPolicy != next.masterRecipeWbPolicy { b.addU32(.masterRecipeWbPolicy, next.masterRecipeWbPolicy) }
+            RFB1MasterRecipeCodec.appendPatch(to: &b, from: prev, to: next)
         }
 
         if prev.exposureEv != next.exposureEv { b.addF32(.exposureEv, next.exposureEv) }

@@ -51,27 +51,32 @@ struct EditorPresentationTests {
         check(settings.highlights == -0.25 && AdjustmentKind.highlights.value(from: settings) == 25,
               "positive iOS highlights brighten with unchanged native storage")
         settings = .default
-        check(MasterRecipe.allRecipes.count == 14, "All fourteen shared master recipes load")
-        for recipe in MasterRecipe.allRecipes {
+        check(MasterRecipe.allRecipes.count == 14 && MasterRecipe.selectableRecipes.count == 13 &&
+              MasterRecipe.recipe(for: "cinestill_800t")?.isRetired == true,
+              "All 14 shared master recipes load with 13 selectable and cinestill_800t retired")
+        for recipe in MasterRecipe.selectableRecipes {
             var preset = RawSettings.default
-            preset.temperature = 8000; preset.sharpening = 0.75
+            preset.exposure = 0.4; preset.highlights = -0.2; preset.shadows = 0.15
+            preset.temperature = 8000; preset.tint = 6; preset.sharpening = 0.75
             preset.hslSettings.set(.hue, channel: 7, value: 90)
             preset.applyMasterRecipe(recipe)
-            check(preset.hslSettings == recipe.hsl && preset.highlights == -recipe.highlightsDelta / 100 &&
-                  preset.contrast == 1 + recipe.contrastDelta / 100 && preset.exposure == recipe.exposureDelta,
-                  "\(recipe.id): preset overwrites six native controls and HSL")
-            check(preset.temperature == 8000 && preset.sharpening == 0.75, "Unrelated iOS controls survive recipe application")
+            check(preset.hslSettings == recipe.hsl &&
+                  preset.contrast == 1 + recipe.contrastDelta / 100 &&
+                  preset.recipeOverlay == recipe.overlay &&
+                  preset.exposure == 0.4 && preset.highlights == -0.2 && preset.shadows == 0.15 &&
+                  preset.temperature == 8000 && preset.tint == 6 && preset.sharpening == 0.75,
+                  "\(recipe.id): v6 preset writes recipeOverlay and style while preserving base values and sharpening")
             preset.hslSettings.set(.hue, channel: 7, value: 37)
             preset.hslSettings.set(.saturation, channel: 5, value: -80)
             for strength in [0.0, 0.5, 1.0, 2.0] {
                 preset.lutStrength = strength
                 let effective = preset.renderedRecipe(cameraTemperature: 5000, cameraTint: 8)
-                check(effective.exposure == preset.exposure * strength && effective.highlights == preset.highlights * strength &&
+                check(effective.exposure == preset.exposure && effective.highlights == preset.highlights &&
                       effective.hslSettings.hue[7] == 37 * strength && effective.hslSettings.saturation[5] == max(-100, -80 * strength),
-                      "Recipe scales current iOS controls and fractional HSL")
+                      "v6 recipe scales style controls and fractional HSL while leaving base values untouched")
                 let restored = try! JSONDecoder().decode(RawSettings.self, from: JSONEncoder().encode(preset))
                 check(restored == preset && restored.renderedRecipe(cameraTemperature: 5000, cameraTint: 8) == effective,
-                      "Recipe and manual HSL edits survive restoration")
+                      "v6 recipe overlay and manual HSL edits survive restoration")
             }
         }
         check(AdjustmentKind.exposure.step == 0.05 && AdjustmentKind.temperature.step == 10 &&

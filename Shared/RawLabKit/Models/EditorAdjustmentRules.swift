@@ -228,15 +228,16 @@ public enum EditorAdjustmentRules {
     }
 
     private static func isWhiteBalanceModified(_ settings: Adjustments, context: EditorAdjustmentContext, tintOnly: Bool) -> Bool {
+        let legacyRecipe = settings.hasLegacyRecipeTint
         if context.requireCameraWhiteBalanceForColorReset {
-            if context.isRaw { return settings.whiteBalanceMode != .camera || (settings.masterRecipeID != nil && settings.tint != 0) }
-            return settings.masterRecipeID == nil && settings.whiteBalanceMode == .camera &&
+            if context.isRaw { return settings.whiteBalanceMode != .camera || (legacyRecipe && settings.tint != 0) }
+            return !legacyRecipe && settings.whiteBalanceMode == .camera &&
                 ((!tintOnly && settings.temperature != 6500) || settings.tint != 0)
         }
         if context.isRaw {
-            return (!settings.isWhiteBalanceDefault || !settings.usesAsShotWhiteBalance) || (settings.masterRecipe != nil && settings.tint != 0)
+            return (!settings.isWhiteBalanceDefault || !settings.usesAsShotWhiteBalance) || (legacyRecipe && settings.tint != 0)
         }
-        return settings.masterRecipe == nil && (!settings.isWhiteBalanceDefault || settings.whiteBalanceMode != .asShot)
+        return !legacyRecipe && (!settings.isWhiteBalanceDefault || settings.whiteBalanceMode != .asShot)
     }
 
     public static func prepareReset(_ scope: EditorAdjustmentScope, snapshot: PhotoEditState, context: EditorAdjustmentContext) -> EditorAdjustmentResetResult {
@@ -258,9 +259,12 @@ public enum EditorAdjustmentRules {
         }
         var settings = snapshot.settings, filmID = snapshot.filmID
         let removesLook: Bool = { switch scope { case .group(.looks): return true; case .tool(.film), .tool(.recipe): return settings.masterRecipeID != nil; default: return false } }()
+        let wasV6Recipe = settings.hasActiveRecipeOverlay
         if removesLook {
             if settings.masterRecipeID != nil {
-                if context.requireCameraWhiteBalanceForColorReset {
+                if wasV6Recipe {
+                    settings.clearMasterRecipeV6(clearAnalog: context.analogAvailable)
+                } else if context.requireCameraWhiteBalanceForColorReset {
                     let needsCamera = settings.whiteBalanceMode == .custom || settings.tint * settings.recipeScale != 0
                     if context.isRaw && needsCamera && (context.cameraTemperature == nil || context.cameraTint == nil) { return .blocked(.missingCameraWhiteBalance) }
                     let cameraTemperature = needsCamera ? context.cameraTemperature ?? settings.temperature : settings.temperature
@@ -277,7 +281,7 @@ public enum EditorAdjustmentRules {
                     settings = detached
                 }
             }
-            settings.lutID = nil; settings.masterRecipeID = nil; settings.strength = 1; filmID = context.neutralFilmID
+            settings.lutID = nil; settings.masterRecipeID = nil; settings.recipeOverlay = nil; settings.strength = 1; filmID = context.neutralFilmID
             if case .group(.looks) = scope, context.analogAvailable {
                 settings.opticalDiffusionSettings = .init()
                 settings.filmEmulsionSettings = .init()
@@ -290,8 +294,8 @@ public enum EditorAdjustmentRules {
         guard valid(settings) else { return .blocked(.unrepresentable) }
         let candidate = snapshot.replacing(settings: settings, preservingFilmID: filmID)
         guard candidate != snapshot else { return .unchanged }
-        return .candidate(candidate, requiresConfirmation: requiresConfirmation(
-            scope, hasMaterializedFields: removesLook && !materializedFields(before: snapshot.settings, after: settings).isEmpty))
+        let hasMaterialized = removesLook && !wasV6Recipe && !materializedFields(before: snapshot.settings, after: settings).isEmpty
+        return .candidate(candidate, requiresConfirmation: requiresConfirmation(scope, hasMaterializedFields: hasMaterialized))
     }
 
     public static func prepareReset(scope: EditorResetScope, snapshot: PhotoEditState, context: EditorAdjustmentContext) -> EditorResetResult {
@@ -309,13 +313,21 @@ public enum EditorAdjustmentRules {
             case .tool(.film), .tool(.recipe):
                 if snapshot.masterRecipeID != nil || snapshot.settings.masterRecipeID != nil {
                     guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw EditorResetBlockedReason.invalidSnapshot("masterRecipeID") }
-                    result.settings = try result.settings.detachingRecipeForReset(context: context)
+                    if result.settings.hasActiveRecipeOverlay {
+                        result.settings.clearMasterRecipeV6(clearAnalog: context.analogAvailable)
+                    } else {
+                        result.settings = try result.settings.detachingRecipeForReset(context: context)
+                    }
                     result.masterRecipeID = nil
                 }
                 result.settings.lutID = nil; result.filmID = neutralFilm
             case .group(.looks):
                 guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw EditorResetBlockedReason.invalidSnapshot("masterRecipeID") }
-                result.settings = try result.settings.detachingRecipeForReset(context: context)
+                if result.settings.hasActiveRecipeOverlay {
+                    result.settings.clearMasterRecipeV6(clearAnalog: context.analogAvailable)
+                } else {
+                    result.settings = try result.settings.detachingRecipeForReset(context: context)
+                }
                 result.settings.lutID = nil; result.filmID = neutralFilm; result.masterRecipeID = nil
                 if context.analogAvailable {
                     result.settings.opticalDiffusionSettings = .init()
@@ -384,7 +396,7 @@ public enum EditorAdjustmentRules {
 
     private static func resetting(_ scope: EditorResetScope, settings: Adjustments, context: EditorAdjustmentContext) -> Adjustments {
         var result = settings
-        let defaults = defaults(context, recipe: settings.masterRecipeID != nil)
+        let defaults = defaults(context, recipe: settings.hasLegacyRecipeTint)
         switch scope {
         case .all:
             let keptDiffusion = settings.opticalDiffusion, keptEmulsion = settings.filmEmulsion
@@ -453,7 +465,7 @@ public enum EditorAdjustmentRules {
                 var hsl = result.hslSettings; hsl.reset(channel: channel); result.hsl = hsl.isIdentity ? nil : hsl
             }
         case .group(.looks):
-            result.lutID = nil; result.masterRecipeID = nil; result.strength = 1
+            result.lutID = nil; result.masterRecipeID = nil; result.recipeOverlay = nil; result.strength = 1
         case .group(let group):
             for tool in group.tools { result = resetting(.tool(tool), settings: result, context: context) }
             if group == .color {
