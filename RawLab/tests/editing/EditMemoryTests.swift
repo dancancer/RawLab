@@ -432,11 +432,19 @@ extension EditMemoryTests {
                   "raster relative WB resets cleanly to 6500/0")
         } else { fatalError("raster relative WB reset failed") }
         var rasterRecipe = RawSettings.default
-        rasterRecipe.masterRecipeID = "fixture-recipe"; rasterRecipe.tint = 18
+        rasterRecipe.masterRecipeID = MasterRecipe.hamadaDaylightV2.id
+        rasterRecipe.masterRecipeSettingsVersion = 5
+        rasterRecipe.recipeOverlay = nil
+        rasterRecipe.tint = 18
         check(!EditorAdjustmentRules.isModified(.group(.color), snapshot: PhotoEditState(settings: rasterRecipe), context: raster),
               "raster recipe tint does not mark the color group as modified")
         check(EditorAdjustmentRules.isModified(.group(.color), snapshot: PhotoEditState(settings: rasterRecipe), context: context),
               "RAW recipe tint still marks the color group as modified")
+        var v6RasterRecipe = RawSettings.default
+        v6RasterRecipe.applyMasterRecipe(.hamadaDaylightV2, fromOriginal: false, isRaw: false)
+        v6RasterRecipe.tint = 18
+        check(EditorAdjustmentRules.isModified(.group(.color), snapshot: PhotoEditState(settings: v6RasterRecipe), context: raster),
+              "v6 raster recipe base tint marks the color group as modified")
         var rasterAuxiliary = rasterWB
         rasterAuxiliary.effectSettings.grainSize = 61
         rasterAuxiliary.denoise.chroma = 72
