@@ -8,16 +8,31 @@ struct MasterRecipeDock: View {
     var body: some View {
         let _ = localizationLocale
         let card = AdjustmentPanelLayout.RecipeCard.self
-        LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.flexible(minimum: 0), spacing: card.columnSpacing, alignment: .top),
-                count: card.columns
-            ),
-            spacing: card.rowSpacing
-        ) {
-            recipeButton(recipe: nil)
-            ForEach(MasterRecipe.allRecipes) { recipe in
-                recipeButton(recipe: recipe)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button {
+                    model.applyCurrentRecipeFromOriginal()
+                } label: {
+                    Label(L10n.text("从原片套用"), systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!model.canApplyRecipeFromOriginal)
+                .help(L10n.text("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"))
+                .accessibilityIdentifier("recipe.applyFromOriginal")
+                Spacer(minLength: 0)
+            }
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(minimum: 0), spacing: card.columnSpacing, alignment: .top),
+                    count: card.columns
+                ),
+                spacing: card.rowSpacing
+            ) {
+                recipeButton(recipe: nil)
+                ForEach(MasterRecipe.selectableRecipes) { recipe in
+                    recipeButton(recipe: recipe)
+                }
             }
         }
         .frame(maxWidth: .infinity)

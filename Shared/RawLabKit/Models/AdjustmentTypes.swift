@@ -603,7 +603,7 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
             value.displayDefault = value.displayValue(value.defaultValue)
         } else if self == .tint {
             let d = AdjustmentFieldSpec.Fields.colorWhiteBalanceTint.macosModel.defaultValue.numberValue!
-            value.defaultValue = settings.masterRecipe != nil ? d : (settings.asShotWhiteBalance?.tint ?? d)
+            value.defaultValue = settings.hasLegacyRecipeTint ? d : (settings.asShotWhiteBalance?.tint ?? d)
             value.displayDefault = value.displayValue(value.defaultValue)
         }
         return value
@@ -778,11 +778,11 @@ public enum AdjustmentKind: String, CaseIterable, Identifiable, Codable, Sendabl
     }
     public static func asShotCaption(temperature: Double, tint: Double) -> String { L10n.format("拍摄时：%.0f K · 色调 %+.0f", temperature, tint) }
     public static func asShotNote(for settings: Adjustments, cameraTemperature: Double, cameraTint: Double) -> String? {
-        (settings.whiteBalanceMode == .camera && settings.masterRecipeID == nil) ? nil : asShotCaption(temperature: cameraTemperature, tint: cameraTint)
+        (settings.whiteBalanceMode == .camera && !settings.hasLegacyRecipeTint) ? nil : asShotCaption(temperature: cameraTemperature, tint: cameraTint)
     }
     public static func resetWhiteBalance(in settings: inout Adjustments, cameraTemperature: Double?, cameraTint: Double?) {
         settings.temperature = cameraTemperature ?? Adjustments.default.temperature
-        settings.tint = settings.masterRecipeID == nil ? (cameraTint ?? Adjustments.default.tint) : Adjustments.default.tint
+        settings.tint = !settings.hasLegacyRecipeTint ? (cameraTint ?? Adjustments.default.tint) : Adjustments.default.tint
         settings.whiteBalanceMode = .camera
     }
     public func reset(in settings: inout Adjustments) {

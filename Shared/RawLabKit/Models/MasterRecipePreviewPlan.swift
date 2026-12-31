@@ -1,10 +1,15 @@
 import Foundation
 
-/// Recipe-independent photo baseline that determines the rendered pixels of all 14 live master recipe thumbnails.
-/// Switching recipes or tweaking recipe-owned tone/color/curve/grading/HSL/strength controls leaves this key unchanged.
+/// Recipe-independent photo baseline that determines the rendered pixels of all selectable live master recipe thumbnails.
+/// Switching v6 recipes or tweaking recipe-owned tone/color/curve/grading/HSL/strength controls leaves this key unchanged,
+/// while changing any of the 5 user base adjustments (exposure, temperature, tint, highlights, shadows) refreshes thumbnails.
 public struct MasterRecipePreviewKey: Equatable {
     public let sourceID: String
+    public let baseExposure: Double
+    public let baseHighlights: Double
+    public let baseShadows: Double
     public let customTemperature: Double?
+    public let baseTint: Double?
     public let exposureMode: ExposureMode
     public let processing: ProcessingIdentity
     /// RAW 捕获锐化改变解码基线，缩略图需随之重渲染。
@@ -19,7 +24,11 @@ public struct MasterRecipePreviewKey: Equatable {
 
     public init(
         sourceID: String,
+        baseExposure: Double = 0,
+        baseHighlights: Double = 0,
+        baseShadows: Double = 0,
         customTemperature: Double?,
+        baseTint: Double? = nil,
         exposureMode: ExposureMode,
         processing: ProcessingIdentity,
         rawDetail: Bool = true,
@@ -31,7 +40,11 @@ public struct MasterRecipePreviewKey: Equatable {
         lens: LensCorrectionSettings
     ) {
         self.sourceID = sourceID
+        self.baseExposure = baseExposure == 0 ? 0 : baseExposure
+        self.baseHighlights = baseHighlights == 0 ? 0 : baseHighlights
+        self.baseShadows = baseShadows == 0 ? 0 : baseShadows
         self.customTemperature = customTemperature
+        self.baseTint = baseTint.map { $0 == 0 ? 0 : $0 }
         self.exposureMode = exposureMode
         self.processing = processing
         self.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
@@ -53,12 +66,26 @@ public enum MasterRecipePreviewPlan {
         isRaw: Bool
     ) -> MasterRecipePreviewKey? {
         guard let sourceID, !sourceID.isEmpty, !settings.isHDREditing else { return nil }
-        let customTemp: Double? = isRaw
-            ? (settings.usesCustomWhiteBalance ? settings.temperature : nil)
-            : (settings.temperature != 6500 ? settings.temperature : nil)
+        let legacyRecipe = settings.hasLegacyRecipeTint
+        let baseExposure = legacyRecipe ? 0 : settings.exposure
+        let baseHighlights = legacyRecipe ? 0 : settings.highlights
+        let baseShadows = legacyRecipe ? 0 : settings.shadows
+        let customTemp: Double?
+        let baseTint: Double?
+        if isRaw {
+            customTemp = settings.usesCustomWhiteBalance ? settings.temperature : nil
+            baseTint = (!legacyRecipe && settings.usesCustomWhiteBalance) ? settings.tint : nil
+        } else {
+            customTemp = (!legacyRecipe && settings.temperature != 6500) ? settings.temperature : nil
+            baseTint = (!legacyRecipe && settings.tint != 0) ? settings.tint : nil
+        }
         return MasterRecipePreviewKey(
             sourceID: sourceID,
+            baseExposure: baseExposure,
+            baseHighlights: baseHighlights,
+            baseShadows: baseShadows,
             customTemperature: customTemp,
+            baseTint: baseTint,
             exposureMode: isRaw ? settings.exposureMode : .sensor,
             processing: settings.processing,
             rawDetail: isRaw ? settings.rawDetail : true,
@@ -71,13 +98,13 @@ public enum MasterRecipePreviewPlan {
         )
     }
 
-    /// Builds lightweight thumbnail render settings for one master recipe on top of the photo's recipe-independent baseline.
+    /// Builds lightweight thumbnail render settings for one master recipe on top of the photo's 5 base adjustments.
     /// Keeps RAW decode parameters (`exposureMode`, `x3fMode`, `rawNoiseReduction`, `processing`) intact so the active
     /// native RAW cache hits without re-decoding, while stripping heavy or non-baseline user post-stages (HDR,
     /// AI/wavelet/chroma denoise, sharpening, local masks, spot heal, point/selective color, calibration, B&W mixer,
     /// film optics, Analog optical diffusion / film emulsion, photo effects, and base tone/curve/atmosphere/grading)
-    /// before applying the recipe's own v5 parameters.
-    public static func previewSettings(from base: Adjustments, recipe: MasterRecipe) -> Adjustments {
+    /// before applying the recipe's own v6 parameters over the user's 5 base values.
+    public static func previewSettings(from base: Adjustments, recipe: MasterRecipe, isRaw: Bool = true) -> Adjustments {
         var result = base
         result.hdr = nil
         result.hdrCameraAIEnabled = false
@@ -102,7 +129,7 @@ public enum MasterRecipePreviewPlan {
         result.pointColor = nil
         result.bwMixer = nil
         result.photoEffects = nil
-        result.applyMasterRecipe(recipe)
+        _ = result.applyMasterRecipe(recipe, fromOriginal: false, isRaw: isRaw)
         return result
     }
 }
@@ -131,7 +158,7 @@ public struct MasterRecipePreviewCache<Image> {
     /// or `nil` when `nextKey == nil` or all recipes are already cached for `nextKey`.
     public mutating func prepare(
         for nextKey: MasterRecipePreviewKey?,
-        recipes: [MasterRecipe] = MasterRecipe.allRecipes
+        recipes: [MasterRecipe] = MasterRecipe.selectableRecipes
     ) -> (generation: UInt64, pending: [MasterRecipe])? {
         guard let nextKey else {
             clear()

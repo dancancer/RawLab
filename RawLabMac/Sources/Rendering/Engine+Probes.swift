@@ -161,7 +161,7 @@ extension RenderEngine {
             interactive: interactive, exportLongEdge: nil, viewportPreview: edge != nil)
         var options = plan.options
         var sample: HSLTargetSample?
-        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let hasAnalog = plan.settings.renderOpticalDiffusionSettings.enabled || plan.settings.renderFilmEmulsionSettings.enabled
         if interactive && !hasAnalog {
             let isRaster = Self.isRasterInput(url)
             let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
@@ -263,7 +263,7 @@ extension RenderEngine {
         var options = plan.options
         let isRaster = Self.isRasterInput(url)
         let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
-        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let hasAnalog = plan.settings.renderOpticalDiffusionSettings.enabled || plan.settings.renderFilmEmulsionSettings.enabled
         let snapshot: RFB1Snapshot? = hasAnalog ? nil : try encodeSessionSnapshot(
             plan.settings,
             isRaster: isRaster,
@@ -408,7 +408,7 @@ extension RenderEngine {
                 sony2fuji_apply_params_binary(session, ptr, count)
             }
         } else {
-            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
+            let hasAnalog = settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled
             if interactive && !hasAnalog {
                 let snapshot = try encodeSessionSnapshot(
                     settings,

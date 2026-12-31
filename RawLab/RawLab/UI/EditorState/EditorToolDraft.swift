@@ -241,7 +241,7 @@ public extension EditorToolSelection {
         case .lens: result.lensCorrection = value.lensCorrection
         case .film, .recipe:
             result.lutID = value.lutID; result.masterRecipeID = value.masterRecipeID
-            result.lutStrength = value.lutStrength; result.masterRecipeSettingsVersion = value.masterRecipeSettingsVersion
+            result.lutStrength = value.lutStrength; result.masterRecipeSettingsVersion = value.masterRecipeSettingsVersion; result.recipeOverlay = value.recipeOverlay
             func copyChanged<T: Equatable>(_ key: WritableKeyPath<RawSettings, T>) {
                 if original[keyPath: key] != value[keyPath: key] { result[keyPath: key] = value[keyPath: key] }
             }

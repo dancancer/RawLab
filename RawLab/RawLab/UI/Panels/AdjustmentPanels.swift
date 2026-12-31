@@ -474,7 +474,7 @@ extension ContentView {
 
     var whiteBalancePanel: some View {
         let isRaster = viewModel.sourceKind == .raster && !workingSettings.isHDREditing
-        let rasterRecipeLocked = isRaster && workingSettings.masterRecipeID != nil
+        let rasterRecipeLocked = isRaster && workingSettings.hasLegacyRecipeTint
         let canUseEyedropper = coordinator.canUseWBProbe
         return VStack(alignment: .leading, spacing: 12) {
             if workingSettings.isHDREditing || isRaster {
@@ -528,7 +528,7 @@ extension ContentView {
                               onEditingChanged: setSliderEditing)
                 .id("whiteBalance.temperature.\(workingSettings.processing.version).\(isV5Relative)")
                 .disabled((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) || rasterRecipeLocked)
-            AdjustmentControl(title: L10n.text(workingSettings.masterRecipeID == nil ? "色调" : "色调偏移"), value: whiteBalanceTintBinding,
+            AdjustmentControl(title: L10n.text(workingSettings.hasLegacyRecipeTint ? "色调偏移" : "色调"), value: whiteBalanceTintBinding,
                               range: isV5Relative ? DisplayV5RelativeWhiteBalance.tintRange : RawSettings.tintRange, step: 1,
                               defaultValue: whiteBalanceTintDefault,
                               formatter: { String(format: $0.rounded() == 0 ? "%.0f" : "%+.0f", locale: L10n.locale, $0.rounded() == 0 ? 0 : $0.rounded()) },
@@ -537,7 +537,7 @@ extension ContentView {
                               onEditingChanged: setSliderEditing)
                 .id("whiteBalance.tint.\(workingSettings.processing.version).\(isV5Relative)")
                 .disabled((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) ||
-                          (viewModel.sourceKind == .raw && workingSettings.whiteBalanceMode == .camera && workingSettings.masterRecipeID == nil) ||
+                          (viewModel.sourceKind == .raw && workingSettings.whiteBalanceMode == .camera && !workingSettings.hasLegacyRecipeTint) ||
                           rasterRecipeLocked)
 
             if let note = whiteBalanceNote {
@@ -608,7 +608,7 @@ extension ContentView {
     private var whiteBalanceTintDefault: Double {
         if usesDisplayV5RelativeWbSlider { return 0 }
         guard let whiteBalance = viewModel.rawWhiteBalance else { return 0 }
-        return workingSettings.masterRecipeID == nil ? whiteBalance.tint : 0
+        return workingSettings.hasLegacyRecipeTint ? 0 : whiteBalance.tint
     }
 
     private var whiteBalanceTintBinding: Binding<Double> {
@@ -622,7 +622,7 @@ extension ContentView {
             }
             var updated = workingSettings
             AdjustmentKind.tint.setValue(min(max(value.rounded(), activeRange.lowerBound), activeRange.upperBound), in: &updated)
-            if !workingSettings.isHDREditing, viewModel.sourceKind == .raw, updated.masterRecipeID == nil {
+            if !workingSettings.isHDREditing, viewModel.sourceKind == .raw, !updated.hasLegacyRecipeTint {
                 updated.whiteBalanceMode = .custom
             }
             applySettingsChange(updated)

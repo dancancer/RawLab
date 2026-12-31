@@ -68,7 +68,7 @@ public enum BatchSettingsSummary {
     }
 
     private static func whiteBalance(_ settings: RawSettings, isRaw: Bool) -> [BatchSettingRow] {
-        let recipe = settings.masterRecipeID != nil
+        let recipe = settings.hasLegacyRecipeTint
         if !isRaw {
             if DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: settings, isRaw: false) {
                 let temp = DisplayV5RelativeWhiteBalance.formattedSlider(

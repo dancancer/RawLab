@@ -284,6 +284,20 @@ def find_master_recipe(recipe_id: str | None, catalog_data: dict[str, Any] | Non
     return None
 
 
+def master_recipe_overlay(entry: dict[str, Any]) -> dict[str, Any]:
+    def _norm(v: float, digits: int) -> float:
+        r = round(v, digits)
+        return 0.0 if r == 0.0 else r
+
+    return {
+        "id": entry["id"],
+        "exposure": _norm(float(entry.get("exposureDelta", 0.0)), 6),
+        "highlights": _norm(-float(entry.get("highlightsDelta", 0.0)) / 100.0, 6),
+        "shadows": _norm(float(entry.get("shadowsDelta", 0.0)) / 100.0, 6),
+        "tint": _norm(float(entry.get("tintDelta", 0.0)), 4),
+    }
+
+
 def is_retired_master_recipe(recipe_id: str | None, catalog_data: dict[str, Any] | None = None) -> bool:
     entry = find_master_recipe(recipe_id, catalog_data=catalog_data)
     return bool(entry and entry.get("retired") is True)
@@ -322,7 +336,7 @@ def list_looks(
             version = r.get("settingsVersion", 4)
             resolved = _find_on_disk(fname, read_roots) if fname else None
             parametric = (not fname) and (version >= 5)
-            items.append({
+            item: dict[str, Any] = {
                 "category": "master_recipe",
                 "id": r["id"],
                 "name": r["name"],
@@ -334,7 +348,10 @@ def list_looks(
                 "settings_version": version,
                 "available_on_disk": True if parametric else (resolved is not None),
                 "resolved_path": resolved,
-            })
+            }
+            if version >= 6:
+                item["recipe_overlay"] = master_recipe_overlay(r)
+            items.append(item)
 
     if category in ("all", "fuji_flog2"):
         for f in catalog["fuji_flog2_looks"]:

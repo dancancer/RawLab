@@ -1072,17 +1072,62 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         return id;
     };
 
-    const Json macCreate = {
+    const Json ovHamada = {{"id", "hamada_daylight_v2"}, {"exposure", 0.16}, {"highlights", 0.42}, {"shadows", 0.20}, {"tint", -3.0}};
+    const Json ovIwona = {{"id", "iwona_fairy_tale"}, {"exposure", 0.06}, {"highlights", 0.20}, {"shadows", 0.10}, {"tint", 0.0}};
+
+    // Creating a new v6 recipe record without recipe_overlay or with recipe_overlay=null must fail cleanly
+    const Json macCreateMissingOv = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
         {"is_raster", false},
         {"master_recipe_id", "hamada_daylight_v2"},
         {"adjustments", {{"exposure", 0.25}}},
     };
+    assert(!syncPhotoEditFromRequestJson(macCreateMissingOv.dump(), macOpts).ok);
+    const Json macCreateNullOv = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"recipe_overlay", nullptr}}},
+    };
+    assert(!syncPhotoEditFromRequestJson(macCreateNullOv.dump(), macOpts).ok);
+    assert(!std::filesystem::exists(macDir / "Edits" / "edits.json"));
+
+    const Json macCreate = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"recipe_overlay", ovHamada}}},
+    };
     assert(syncPhotoEditFromRequestJson(macCreate.dump(), macOpts).ok);
     Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "hamada_daylight_v2");
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovHamada);
+
+    // Tweaking unrelated params without touching master_recipe_id succeeds and keeps v6 overlay intact
+    const Json macTweakNoRecipe = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 0.30}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macTweakNoRecipe.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("exposure") == 0.30);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovHamada);
+
+    // Passing recipe_overlay=null on an active v6 photo must fail without mutating the record
+    const Json macNullOvOnV6 = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"recipe_overlay", nullptr}}},
+    };
+    assert(!syncPhotoEditFromRequestJson(macNullOvOnV6.dump(), macOpts).ok);
 
     const Json macTweakV5 = {
         {"data_dir", pathToUtf8(macDir)},
@@ -1095,6 +1140,7 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("exposure") == 0.35);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovHamada);
 
     const Json macExplicitV4 = {
         {"data_dir", pathToUtf8(macDir)},
@@ -1106,6 +1152,7 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(syncPhotoEditFromRequestJson(macExplicitV4.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
+    assert(!macDoc.at("records").at(photoPathStr).at("state").at("settings").contains("recipeOverlay"));
 
     const Json macKeepV4 = {
         {"data_dir", pathToUtf8(macDir)},
@@ -1118,17 +1165,31 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
 
-    const Json macSwitchRecipe = {
+    // Switching to another v6 recipe without recipe_overlay must fail and leave existing v4 record untouched
+    const Json macSwitchMissingOv = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
         {"is_raster", false},
         {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"exposure", 0.0}}},
     };
+    assert(!syncPhotoEditFromRequestJson(macSwitchMissingOv.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "hamada_daylight_v2");
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
+
+    const Json macSwitchRecipe = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"exposure", 0.0}, {"recipe_overlay", ovIwona}}},
+    };
     assert(syncPhotoEditFromRequestJson(macSwitchRecipe.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "iwona_fairy_tale");
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovIwona);
 
     GuiStoreOptions winOpts;
     winOpts.targetPlatform = GuiStorePlatform::Windows;
@@ -1142,17 +1203,28 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         return id;
     };
     const std::string winPhoto = "C:\\Photos\\V5_Recipe.ARW";
-    const Json winCreate = {
+    const Json winCreateMissingOv = {
         {"data_dir", pathToUtf8(winDir)},
         {"photo_path", winPhoto},
         {"is_raster", false},
         {"master_recipe_id", "hamada_daylight_v2"},
         {"adjustments", {{"exposure", 0.25}}},
     };
+    assert(!syncPhotoEditFromRequestJson(winCreateMissingOv.dump(), winOpts).ok);
+    assert(!std::filesystem::exists(winDir / "Edits" / "edits.json"));
+
+    const Json winCreate = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"recipe_overlay", ovHamada}}},
+    };
     assert(syncPhotoEditFromRequestJson(winCreate.dump(), winOpts).ok);
     Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "hamada_daylight_v2");
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("RecipeOverlay").at("Id") == "hamada_daylight_v2");
 
     const Json winTweakV5 = {
         {"data_dir", pathToUtf8(winDir)},
@@ -1164,6 +1236,7 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(syncPhotoEditFromRequestJson(winTweakV5.dump(), winOpts).ok);
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("RecipeOverlay").at("Id") == "hamada_daylight_v2");
 
     const Json winExplicitV4 = {
         {"data_dir", pathToUtf8(winDir)},
@@ -1184,17 +1257,27 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 4);
 
-    const Json winSwitchRecipe = {
+    const Json winSwitchMissingOv = {
         {"data_dir", pathToUtf8(winDir)},
         {"photo_path", winPhoto},
         {"is_raster", false},
         {"master_recipe_id", "iwona_fairy_tale"},
         {"adjustments", {{"exposure", 0.0}}},
     };
+    assert(!syncPhotoEditFromRequestJson(winSwitchMissingOv.dump(), winOpts).ok);
+
+    const Json winSwitchRecipe = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"exposure", 0.0}, {"recipe_overlay", ovIwona}}},
+    };
     assert(syncPhotoEditFromRequestJson(winSwitchRecipe.dump(), winOpts).ok);
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "iwona_fairy_tale");
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("RecipeOverlay").at("Id") == "iwona_fairy_tale");
 }
 
 void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {

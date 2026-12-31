@@ -226,7 +226,8 @@ void applyWbRawToRaster(SdrPrepareState& ctx, const TransferPayload& parsed) {
     if (ctx.fullRecipe) {
         ctx.state["color.white_balance.mode"] = "none";
         ctx.state["color.white_balance.temperature_kelvin"] = nullptr;
-        ctx.state["color.white_balance.tint"] = tintV.is_number() ? tintV : Json(0.0);
+        const bool legacyDst = ctx.resultRecipe.has_value() && !ctx.resultRecipe->stacksBase();
+        ctx.state["color.white_balance.tint"] = legacyDst ? (tintV.is_number() ? tintV : Json(0.0)) : Json(nullptr);
     }
 }
 

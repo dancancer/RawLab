@@ -509,8 +509,16 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         }
     }
 
+    const bool touchedRecipeOrOverlay = adj.masterRecipeId.has_value() ||
+        adj.explicitNulls.count("recipe_overlay") > 0 ||
+        adj.explicitInputs.count("master_recipe_settings_version") > 0;
     const Json lookVal = finalRecord.value("Look", Json(nullptr));
     const Json masterVal = finalRecord.at("Settings").value("MasterRecipeID", Json(nullptr));
+    std::optional<std::string> finalRecipeId;
+    if (masterVal.is_string() && !masterVal.get<std::string>().empty()) {
+        finalRecipeId = masterVal.get<std::string>();
+    }
+    enforceFinalStoreRecipeOverlay(finalRecord.at("Settings"), finalRecipeId, touchedRecipeOrOverlay, true);
     outFinalResultInfo = {
         {"filmID", lookVal.is_string() ? lookVal.get<std::string>() : std::string("")},
         {"masterRecipeID", masterVal},

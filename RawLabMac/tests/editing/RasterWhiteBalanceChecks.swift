@@ -310,17 +310,31 @@ func runRasterWhiteBalanceChecks(root: URL, bayerDNG: URL) throws {
                 model.settings.tint == 0,
                 "raster after RAW carries nothing over (got \(model.settings.temperature)/\(model.settings.tint))")
 
-    // 11. Master recipe on raster stays as today (WB locked, temperature 6500, renders via resolvedForRaster).
-    if let recipe = MasterRecipe.allRecipes.first {
+    // 11. Master recipe v6 on raster preserves relative WB & unlocks WB probe; legacy v5 recipe still locks WB.
+    if let recipe = MasterRecipe.selectableRecipes.first {
         model.settings.temperature = 4000
+        model.settings.tint = 12
         model.settings.whiteBalanceMode = .asShot
-        try waitForSettle(model, "raster 4000K before master recipe")
+        try waitForSettle(model, "raster 4000K/+12 before v6 master recipe")
         model.selectMasterRecipe(recipe)
-        try waitForSettle(model, "raster with master recipe")
+        try waitForSettle(model, "raster with v6 master recipe")
         try checkWB(model.settings.masterRecipeID == recipe.id &&
-                    model.settings.temperature == 6500 &&
-                    !model.canUseWBProbe,
-                    "raster with master recipe keeps today's behaviour (temp=\(model.settings.temperature) canProbe=\(model.canUseWBProbe))")
+                    model.settings.hasActiveRecipeOverlay &&
+                    model.settings.temperature == 4000 &&
+                    model.settings.tint == 12 &&
+                    model.canUseWBProbe,
+                    "raster with v6 master recipe preserves relative WB and unlocks WB probe (temp=\(model.settings.temperature) tint=\(model.settings.tint) canProbe=\(model.canUseWBProbe))")
+
+        let legacyData = try JSONEncoder().encode(recipe)
+        var legacyRow = try JSONSerialization.jsonObject(with: legacyData) as! [String: Any]
+        legacyRow["settingsVersion"] = 5
+        legacyRow.removeValue(forKey: "opticalDiffusion")
+        legacyRow.removeValue(forKey: "filmEmulsion")
+        let legacyRecipe = try JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: legacyRow))
+        model.settings.applyMasterRecipe(legacyRecipe)
+        try waitForSettle(model, "raster with legacy v5 master recipe")
+        try checkWB(model.settings.hasLegacyRecipeTint && !model.canUseWBProbe,
+                    "raster with legacy v5 master recipe keeps WB probe locked")
     }
 
     // 12. Warm session normalization for RAW with nil asShotWhiteBalance still collapses stale as-shot WB.

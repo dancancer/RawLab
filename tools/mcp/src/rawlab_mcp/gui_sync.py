@@ -209,6 +209,18 @@ def _build_sync_photo_edit_request(
                 f"Master recipe '{candidate_rid}' has been retired and cannot be newly applied",
                 "invalid_argument",
             )
+    adj_out = dict(adjustments)
+    if isinstance(master_recipe_id, str) and master_recipe_id and "recipe_overlay" not in adj_out:
+        entry = catalog.find_master_recipe(master_recipe_id)
+        if entry is not None:
+            explicit_ver = adj_out.get("master_recipe_settings_version")
+            target_ver = (
+                explicit_ver
+                if type(explicit_ver) is int
+                else int(entry.get("settingsVersion", 6))
+            )
+            if target_ver >= 6:
+                adj_out["recipe_overlay"] = catalog.master_recipe_overlay(entry)
     prov_fields = _validate_provenance_and_snapshot_args(
         source_kind=source_kind,
         source_note=source_note,
@@ -220,7 +232,7 @@ def _build_sync_photo_edit_request(
     req: dict[str, Any] = {
         "data_dir": str(data_dir),
         "photo_path": str(photo_canonical),
-        "adjustments": adjustments,
+        "adjustments": adj_out,
         "is_raster": bool(is_raster),
         "film_id": film_id,
         "master_recipe_id": master_recipe_id,

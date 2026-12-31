@@ -407,4 +407,36 @@ void validateRecipeContextV6(const Json& rc) {
     }
 }
 
+void enforceFinalStoreRecipeOverlay(
+    Json& finalSettings,
+    const std::optional<std::string>& finalRecipeId,
+    bool touchedRecipeOrOverlay,
+    bool windowsPascalCase
+) {
+    const char* kVer = windowsPascalCase ? "MasterRecipeSettingsVersion" : "masterRecipeSettingsVersion";
+    const char* kOv = windowsPascalCase ? "RecipeOverlay" : "recipeOverlay";
+    if (!finalRecipeId.has_value()) return;
+    int64_t ver = 3;
+    if (finalSettings.contains(kVer)) {
+        (void)store::isStrictIntJson(finalSettings.at(kVer), ver);
+    }
+    if (ver < 6) {
+        finalSettings.erase(kOv);
+        return;
+    }
+    if (!touchedRecipeOrOverlay) return;
+    bool validMatch = false;
+    if (finalSettings.contains(kOv) && finalSettings.at(kOv).is_object()) {
+        try {
+            const auto ov = parseRecipeOverlayStoreJson(finalSettings.at(kOv), kOv, windowsPascalCase);
+            validMatch = (ov.id == *finalRecipeId);
+        } catch (const StoreError&) {
+            validMatch = false;
+        }
+    }
+    if (!validMatch) {
+        throw StoreError(2, "invalid_argument", "master_recipe_settings_version >= 6 requires matching recipe_overlay");
+    }
+}
+
 }

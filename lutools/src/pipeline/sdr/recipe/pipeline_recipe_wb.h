@@ -7,7 +7,7 @@
 
 namespace sony2fuji {
 
-class ProcessingCancellation;
+struct ProcessingCancellation;
 struct PipelineRawCache;
 
 RenderStatus resolveMasterRecipeAutoWb(

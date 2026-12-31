@@ -89,5 +89,11 @@ std::optional<nlohmann::json> buildWindowsRecipeOverlayFromCanonical(const nlohm
 void copyWindowsFallbackScalarsAndOverlay(const nlohmann::json& inSettings, nlohmann::json& winSettings);
 
 void validateRecipeContextV6(const nlohmann::json& rc);
+void enforceFinalStoreRecipeOverlay(
+    nlohmann::json& finalSettings,
+    const std::optional<std::string>& finalRecipeId,
+    bool touchedRecipeOrOverlay,
+    bool windowsPascalCase
+);
 
 }

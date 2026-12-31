@@ -1,15 +1,20 @@
 import Foundation
 
 public struct AdjustmentRecipeContext: Codable, Equatable {
-    public let id: String; public let strength: Double; public let settingsVersion: Int
+    public let id: String; public let strength: Double; public let settingsVersion: Int; public let recipeOverlay: MasterRecipeOverlay?
+    public var stacksBase: Bool { settingsVersion >= 6 && recipeOverlay?.id == id }
     public var refinementScale: Double { settingsVersion >= 4 ? strength : 1 }
     public var v5RefinementScale: Double { settingsVersion >= 5 ? strength : 1 }
-    enum CodingKeys: String, CodingKey { case id, strength; case settingsVersion = "settings_version" }
-    public init(id: String, strength: Double, settingsVersion: Int) { self.id = id; self.strength = strength; self.settingsVersion = settingsVersion }
+    enum CodingKeys: String, CodingKey { case id, strength; case settingsVersion = "settings_version", recipeOverlay = "recipe_overlay" }
+    public init(id: String, strength: Double, settingsVersion: Int, recipeOverlay: MasterRecipeOverlay? = nil) {
+        self.id = id; self.strength = strength; self.settingsVersion = settingsVersion; self.recipeOverlay = recipeOverlay
+    }
     public init(from decoder: Decoder) throws {
-        try TransferCodingKey.rejectUnknown(decoder, allowed: ["id", "strength", "settings_version"])
+        try TransferCodingKey.rejectUnknown(decoder, allowed: ["id", "strength", "settings_version", "recipe_overlay"])
         let v = try decoder.container(keyedBy: CodingKeys.self)
-        id = try v.decode(String.self, forKey: .id); strength = try v.decode(Double.self, forKey: .strength); settingsVersion = try v.decode(Int.self, forKey: .settingsVersion)
+        id = try v.decode(String.self, forKey: .id); strength = try v.decode(Double.self, forKey: .strength)
+        settingsVersion = try v.decode(Int.self, forKey: .settingsVersion)
+        recipeOverlay = try v.decodeIfPresent(MasterRecipeOverlay.self, forKey: .recipeOverlay)
     }
 }
 
@@ -115,7 +120,14 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         }
         if let recipe = source.recipe {
             guard !recipe.id.isEmpty, recipe.strength.isFinite, (0...2).contains(recipe.strength),
-                  [2, 3, 4, 5].contains(recipe.settingsVersion) else { throw AdjustmentTransferError.invalidPayload("recipe") }
+                  [2, 3, 4, 5, 6].contains(recipe.settingsVersion) else { throw AdjustmentTransferError.invalidPayload("recipe") }
+            if recipe.settingsVersion >= 6 {
+                guard let ov = recipe.recipeOverlay, ov.isValid, ov.id == recipe.id else {
+                    throw AdjustmentTransferError.invalidPayload("recipe.recipe_overlay")
+                }
+            } else if recipe.recipeOverlay != nil {
+                throw AdjustmentTransferError.invalidPayload("recipe.recipe_overlay")
+            }
             if let strength = self[.strength]?.number, strength != recipe.strength {
                 throw AdjustmentTransferError.invalidPayload("recipe.strength")
             }
@@ -166,6 +178,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
 
     private func validateWhiteBalance() throws {
         let mode = self[.whiteBalanceMode]?.string
+        let legacyRecipe = source.recipe.map { !$0.stacksBase } ?? false
         if let mode, source.isRaw ? (mode == "none" || mode == "relative") : (mode != "none" && mode != "relative") {
             throw AdjustmentTransferError.invalidPayload("white_balance.mode")
         }
@@ -174,14 +187,14 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
                 if self[.temperature] == .null || self[.tint] == .null {
                     throw AdjustmentTransferError.invalidPayload("white_balance values conflict with mode")
                 }
-            } else if self[.temperature]?.number != nil || source.recipe == nil && self[.tint]?.number != nil {
+            } else if self[.temperature]?.number != nil || !legacyRecipe && self[.tint]?.number != nil {
                 throw AdjustmentTransferError.invalidPayload("raster.white_balance")
             }
         }
-        if source.recipe != nil && self[.tint] == .null {
+        if legacyRecipe && self[.tint] == .null {
             throw AdjustmentTransferError.invalidPayload("recipe.white_balance.tint")
         }
-        if mode == "camera" && (self[.temperature]?.number != nil || source.recipe == nil && self[.tint]?.number != nil)
+        if mode == "camera" && (self[.temperature]?.number != nil || !legacyRecipe && self[.tint]?.number != nil)
             || mode == "temperature" && (self[.temperature] == .null || self[.tint] == .null) {
             throw AdjustmentTransferError.invalidPayload("white_balance values conflict with mode")
         }

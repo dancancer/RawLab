@@ -86,7 +86,7 @@ extension Sony2FujiProcessor {
             try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
                 if isCancelled() { throw CancellationError() }
                 try configureGPU(session)
-                let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                let useBinary = interactive && !(settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled)
                 let editStateJSON = useBinary
                     ? ""
                     : try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path)
@@ -355,7 +355,7 @@ extension Sony2FujiProcessor {
             if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
-            let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+            let useBinary = interactive && !(settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled)
             let editStateJSON = useBinary
                 ? ""
                 : try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
