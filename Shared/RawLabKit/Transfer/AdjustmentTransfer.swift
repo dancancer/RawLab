@@ -769,7 +769,7 @@ public enum AdjustmentTransfer {
             if !dstLegacyRecipe && offset != 0 && selectedMode != nil && tint == nil { throw AdjustmentTransferError.unrepresentable("unselected white balance tint") }
         } else {
             let fixedT = try temperature?.number ?? (previous.camera ? targetCamera(target, context: context).temperature : previous.temperature)
-            let fixedTint = try tint?.number.map { v in try srcLegacyRecipe ? ((try targetCamera(target, context: context)).tint + v * (payload.source.recipe?.strength ?? 1)) : v }
+            let fixedTint = try tint?.number.map { v in srcLegacyRecipe ? ((try targetCamera(target, context: context)).tint + v * (payload.source.recipe?.strength ?? 1)) : v }
                 ?? (previous.camera ? targetCamera(target, context: context).tint : previous.tint)
             guard Adjustments.tintRange.contains(fixedTint) else { throw AdjustmentTransferError.unrepresentable(Field.tint.rawValue) }
             desired = ResolvedWB(camera: false, temperature: fixedT, tint: fixedTint)
