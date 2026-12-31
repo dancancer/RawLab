@@ -26,6 +26,7 @@
 "Adobe 点颜色编码格式不兼容，已忽略。" = "L'encodage Adobe Point Color n'est pas compatible et a été ignoré.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Les profils d'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab.";
 "C-41 彩色负片" = "Négatif couleur C-41";
+"CineStill 800T 物理胶片乳剂与炽红夜景光晕，洁净中性云雾（200% 不返粉）、冷青暗部与细腻 35mm 颗粒" = "Émulsion CineStill 800T avec halo rouge ardent nocturne, nuages neutres sans dominante rose, ombres cyan froides et grain 35 mm fin";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "Le DCP utilise une HueSatMap à trois illuminants, qui n’est pas encore prise en charge pour la conversion.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "Le DCP contient des gains spatiaux, un traitement HDR ou des tables RGB non pris en charge et ne peut pas être converti.";
 "DCP 导入选项" = "Options d’importation DCP";
@@ -153,6 +154,8 @@
 "不透明度" = "Opacité";
 "不采集照片、预览、文件名、路径、EXIF 或 AI 内容。关闭后停止新采集，已发出的请求无法撤回。" = "Les photos, aperçus, noms de fichiers, chemins, données EXIF et contenus IA ne sont pas collectés. La désactivation arrête toute nouvelle collecte ; les requêtes déjà envoyées ne peuvent pas être retirées.";
 "不限" = "Sans limite";
+"东京雨夜 · 电青炽橘" = "Nuit pluvieuse à Tokyo · cyan électrique et orange ardent";
+"东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Néon de nuit pluvieuse à Tokyo, contraste franc, tons cyan électrique froids et lumières rouge-orange ardentes";
 "中性" = "Neutre";
 "中性显影" = "Développement neutre";
 "中性显影与调整后对比" = "Comparer le développement neutre et les réglages";
@@ -213,6 +216,7 @@
 "位置与尺寸" = "Position et dimensions";
 "低" = "Faible";
 "低饱和保护" = "Protection faible sat.";
+"低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理" = "Base bleu acier peu saturée aux accents cramoisis mesurés, contraste franc et texture urbaine fine";
 "低饱和阈值" = "Seuil faible saturation";
 "作者的小红书主页" = "L’auteur sur Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Utilise le développement neutre de RawLab comme base, sans reproduire le style Standard de l’appareil.";
@@ -241,6 +245,7 @@
 "保存预设" = "Enregistrer le préréglage";
 "保护强度" = "Intensité de protection";
 "保持相机开机，在机身菜单打开智能手机连接。菜单名称以你的机型为准。关闭占用相机连接的其他应用。" = "Laissez l’appareil allumé et ouvrez Connexion smartphone dans son menu. Les noms varient selon le modèle. Fermez les autres apps utilisant la connexion à l’appareil.";
+"保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒" = "Brume optique préservant les ombres et éclat pictural chaud Gold 200 sans grain, teints pêche lumineux, ciels bleus purs et regard net";
 "保留旧版的特殊色彩。" = "Conserve les couleurs particulières de l’ancien développement.";
 "保留最近 100 张照片及约 2 GB 本机副本。移除记录不会删除原照片或调整。" = "Conserve jusqu’à 100 photos récentes et environ 2 Go de copies locales. Retirer une entrée conserve l’original et ses réglages.";
 "修复" = "Corriger";
@@ -292,6 +297,7 @@
 "内置" = "Intégré";
 "冲印暗房调色 (Lab)" = "Étalonnage labo (Lab)";
 "冷暖反差黑白" = "N&B chaud/froid";
+"冷硬都市 · 钢蓝猩红" = "Urbain brut · bleu acier et cramoisi";
 "减去" = "Soustraire";
 "几何" = "Géométrie";
 "几何与镜头" = "Géométrie et objectif";
@@ -622,7 +628,6 @@
 "开始新的联机" = "Démarrer une nouvelle prise de vue connectée";
 "强度" = "Intensité";
 "强度为 0，其他参数会保留。" = "L’intensité est à 0. Les autres réglages sont conservés.";
-"强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Contraste marqué, ombres cyan froid profond, noirs maîtrisés et touches de lumière chaude";
 "当前" = "Actif";
 "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。" = "Ce DNG contient un étalonnage caméra non unitaire et ne prend pas encore en charge les profils d'entrée caméra.";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "Les réglages SDR utilisent des outils encore incompatibles avec le HDR. Réinitialisez-les avant d’activer le HDR.";
@@ -841,7 +846,6 @@
 "无配方" = "Aucune recette";
 "日光" = "Lumière du jour";
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "Le journal dépasse la taille maximale d’envoi cloud. Utilisez « Enregistrer sur l’appareil ».";
-"日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Peau lumineuse japonaise, bleu cyan transparent et aérien, ombres ouvertes et hautes lumières douces";
 "日系青空 · 高调日光" = "Ciel bleu japonais · lumière du jour high-key";
 "旧版" = "Ancien";
 "旧版 FBDD" = "Ancien FBDD";
@@ -1116,7 +1120,6 @@
 "用户外观" = "Mes rendus";
 "用户外观 · %@" = "Look personnel · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Texture cinématographique grand écran, lumière et ombres très contrastées, noirs profonds et lumière dorée de projecteur";
-"电影夜景胶片色调，红色灯光与深邃冷青绿暗部" = "Tons de film de nuit cinématographique, lumières rouges et ombres cyan-vert froid profond";
 "画幅" = "Format";
 "画笔" = "Pinceau";
 "画笔大小" = "Taille du pinceau";
@@ -1182,6 +1185,7 @@
 "相机配置文件过大（上限 128 MB）。" = "Le fichier de profil caméra est trop volumineux (limite de 128 Mo).";
 "省略自动黑位" = "Ignorer le rendu automatique du noir";
 "矢量示波器" = "Vecteurscope";
+"硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红" = "Découpe nette d'ombres et lumières, ombres cyan froides sur noirs neutres profonds, ciels bleu cyan soutenus, verts olive sombres et accents vermillon riches";
 "确定" = "OK";
 "确认兼容导入" = "Importer avec ces réglages";
 "确认并冻结任务" = "Confirmer et figer la tâche";
@@ -1195,7 +1199,6 @@
 "移除外观…" = "Supprimer le look…";
 "空气清透 · 少女淡蓝" = "Transparence aérienne · bleu tendre";
 "童话油画 · 梦幻微光" = "Peinture à l'huile féerique · lueur onirique";
-"童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Peinture à l'huile de livre de contes, ombres profondes et calmes, lumière dorée enveloppante et lueur diffuse";
 "端点固定" = "Les extrémités sont fixes";
 "第三方开源声明" = "Mentions de tiers";
 "等待导出" = "En attente d’exportation";
@@ -1224,6 +1227,7 @@
 "红原色饱和度" = "Saturation primaire rouge";
 "红色" = "Rouges";
 "约 ~%@" = "Env. ~%@";
+"纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿" = "Peau lumineuse nette sans grain, cheveux et yeux d'un noir franc, hautes lumières blanc froid pures, bleu soda aérien et vert menthe clair";
 "纯预览" = "Aperçu";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "Cinéma new-yorkais · lumière dramatique";
@@ -1283,7 +1287,6 @@
 "自定义" = "Personnalisé";
 "自由" = "Libre";
 "自适应或专有 Adobe 参数无法映射，已忽略。" = "Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés.";
-"致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Texture urbaine dense, courbe en S marquée, affrontement orange-cyan et violet-or saturés";
 "色度降噪" = "Réduction du bruit chroma";
 "色彩" = "Couleur";
 "色彩容差" = "Tolérance couleur";
@@ -1408,7 +1411,6 @@
 "负片扫描" = "Scan négatif";
 "负片非对称" = "Négatif asymétrique";
 "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。" = "Tracez un cadre au plus près de l’objet entier. Ou touchez l’objet.";
-"赛博朋克 · 极致反差" = "Cyberpunk · contraste extrême";
 "跟随系统" = "Suivre le système";
 "跳过" = "Ignorer";
 "跳过以上目标后重试" = "Ignorer les photos ci-dessus et réessayer";
@@ -1572,7 +1574,6 @@
 "隐藏照片信息" = "Masquer les informations de la photo";
 "需处理 v4" = "Nécessite le traitement v4";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "L’autorisation d’accès à l’appareil photo est requise pour scanner le QR code. Autorisez l’accès ou connectez-vous manuellement au Wi-Fi ci-dessous.";
-"霓虹都市 · 冷青粉紫" = "Ville néon · cyan froid et rose-violet";
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
@@ -1613,7 +1614,6 @@
 "饱和度偏移" = "Décalage de saturation";
 "饱和度范围" = "Plage de saturation";
 "饱和度：从灰色到彩色。" = "Saturation : du gris à la couleur.";
-"首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影" = "Nuit urbaine néon à Séoul, base cyan froide opposée aux hautes lumières rose-violet et aux reflets de rue mouillée";
 "验证并连接" = "Vérifier et connecter";
 "高" = "Élevé";
 "高光" = "Hautes lumières";
