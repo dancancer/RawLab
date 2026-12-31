@@ -109,6 +109,9 @@ import com.rawlab.android.settings.withHDRDenoise
 import com.rawlab.android.ui.ToolIcon
 import com.rawlab.android.ui.assetBitmap
 import com.rawlab.android.looks.applyRecipe
+import com.rawlab.android.looks.applyRecipeFromOriginal
+import com.rawlab.android.looks.selectable
+import com.rawlab.android.settings.hasNonOriginalRecipeBase
 import com.rawlab.android.looks.LookBrowserCategory
 import com.rawlab.android.looks.browseLooks
 import com.rawlab.android.settings.HDRLookSettings
@@ -174,6 +177,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     val x3fInput = state.photo?.isX3f == true
     val normalX3f = x3fInput && edits.x3fMode == X3fMode.NORMAL
     val recipes = remember(context) { MasterRecipe.load(context) }
+    val selectableRecipes = remember(recipes) { recipes.selectable() }
     val bundledFilms = remember(context) { Film.all + BundledLooks.load(context) }
     var lookCategory by rememberSaveable { mutableStateOf(LookBrowserCategory.ALL) }
     var lookQuery by rememberSaveable { mutableStateOf("") }
@@ -502,8 +506,25 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 if (ownsDraft()) onDraftEdit(edits.copy(geometry = value), dragging)
             }
             }
-            15 -> MasterRecipePicker(recipes, edits.recipeID, parameterEnabled, masterRecipePreviews) { recipe ->
-                if (recipe == null) selectFilm("neutral") else editParameter(edits.applyRecipe(recipe), false)
+            15 -> {
+                val activeSelectable = selectableRecipes.firstOrNull { it.id == edits.recipeID }
+                val shotTemp = if (rawInput) state.preview?.temperature?.takeIf { it.isFinite() } else null
+                val shotTint = if (rawInput) state.preview?.tint?.takeIf { it.isFinite() } else null
+                val canApplyFromOriginal = parameterEnabled && activeSelectable != null &&
+                    edits.hasNonOriginalRecipeBase(if (rawInput) PhotoInputKind.RAW else PhotoInputKind.RASTER, shotTemp, shotTint)
+                MasterRecipePicker(
+                    recipes = selectableRecipes,
+                    selected = edits.recipeID,
+                    enabled = parameterEnabled,
+                    previews = masterRecipePreviews,
+                    applyFromOriginalEnabled = canApplyFromOriginal,
+                    onApplyFromOriginal = {
+                        activeSelectable?.let { editParameter(edits.applyRecipeFromOriginal(it, shotTemp, shotTint, rawInput), false) }
+                    },
+                    onSelect = { recipe ->
+                        if (recipe == null) selectFilm("neutral") else editParameter(edits.applyRecipe(recipe, rawInput), false)
+                    },
+                )
             }
             18 -> NumericControl(R.string.black_point, edits.editingBlackPoint, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.withEditingBlackPoint(value), dragging) }, { editParameter(edits.withEditingBlackPoint(0f), false) })
@@ -713,50 +734,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             text = { Text(stringResource(R.string.look_remove_body)) },
             confirmButton = { TextButton(onClick = { onDeleteLook(id); deleteLookId = null }) { Text(stringResource(R.string.confirm)) } },
             dismissButton = { TextButton(onClick = { deleteLookId = null }) { Text(stringResource(R.string.cancel)) } })
-    }
-}
-
-@Composable
-internal fun MasterRecipePicker(
-    recipes: List<MasterRecipe>,
-    selected: String?,
-    enabled: Boolean,
-    previews: Map<String, Bitmap> = emptyMap(),
-    onSelect: (MasterRecipe?) -> Unit,
-) {
-    val list = rememberLazyListState()
-    LazyRow(state = list, modifier = Modifier.fillMaxWidth().testTag("master-recipe-choices"),
-        contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(listOf<MasterRecipe?>(null) + recipes, key = { it?.id ?: "neutral" }) { recipe ->
-            Column(Modifier.width(112.dp).selectable(selected == recipe?.id, enabled = enabled,
-                role = Role.RadioButton, onClick = { onSelect(recipe) }), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(64.dp)
-                        .clipToBounds()
-                        .border(1.dp, if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val staticArtwork = recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
-                    val livePreview = recipe?.id?.let(previews::get)?.takeUnless { it.isRecycled }
-                    val artwork = livePreview ?: staticArtwork
-                    if (artwork != null) Image(
-                        artwork.asImageBitmap(),
-                        null,
-                        Modifier.fillMaxSize().clipToBounds().testTag("recipe-artwork-${recipe?.id}"),
-                        contentScale = ContentScale.Crop,
-                    )
-                    else Icon(AppIcons.Outlined.Layers, null, Modifier.size(32.dp), tint = if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (selected == recipe?.id) Icon(Icons.Outlined.CheckCircle, null,
-                        Modifier.align(Alignment.TopEnd).size(20.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
-                            .testTag("recipe-selected-${recipe?.id ?: "neutral"}"), tint = MaterialTheme.colorScheme.primary)
-                }
-                Text(recipe?.localizedName ?: stringResource(R.string.no_recipe), Modifier.heightIn(min = 22.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                Text(recipe?.localizedSubtitle ?: AppStrings.text(R.string.neutral_direct_output), Modifier.heightIn(min = 36.dp),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
     }
 }
 

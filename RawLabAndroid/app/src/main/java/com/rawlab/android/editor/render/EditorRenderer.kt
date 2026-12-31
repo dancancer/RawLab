@@ -1251,8 +1251,8 @@ internal class EditorRenderer(
         val inputProfileStamp = resolvedInputProfileFile?.let { FileStamp.read(it) }
         val edits = when {
             work.edits.customWb -> work.edits
-            work.photo.inputKind == PhotoInputKind.RASTER && work.edits.recipeID == null -> work.edits
-            else -> work.edits.copy(temperature = 6500f, tint = if (work.edits.recipeID == null) 0f else work.edits.tint)
+            work.photo.inputKind == PhotoInputKind.RASTER && !work.edits.isLegacyMasterRecipe -> work.edits
+            else -> work.edits.copy(temperature = 6500f, tint = if (!work.edits.isLegacyMasterRecipe) 0f else work.edits.tint)
         }
         val scope = if (lookDegraded || inputProfileDegraded || work.interactive || work.draft || !work.includeNeutral ||
             source == null || (lut != null && lutStamp == null) || (resolvedInputProfileFile != null && inputProfileStamp == null)) null

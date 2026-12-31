@@ -12,6 +12,7 @@ import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.applyRecipe
+import com.rawlab.android.looks.selectable
 import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.EditSettings
@@ -58,9 +59,11 @@ class MasterRecipePreviewControllerTest {
     }
 
     @Test
-    fun rendersAllFourteenRecipesOffMainThreadProgressivelyAndOnlyWhenPickerVisible() {
+    fun rendersAllThirteenSelectableRecipesOffMainThreadProgressivelyAndOnlyWhenPickerVisible() {
         val catalog = loadCatalog()
+        val selectable = catalog.selectable()
         assertEquals(14, catalog.size)
+        assertEquals(13, selectable.size)
 
         val mainExecutor = Executors.newSingleThreadExecutor { Thread(it, "recipe-test-main") }
         val workerExecutor = Executors.newSingleThreadExecutor { Thread(it, "recipe-test-worker") }
@@ -100,32 +103,43 @@ class MasterRecipePreviewControllerTest {
             assertTrue(controller.previews.value.isEmpty())
 
             controller.setPickerVisible(true)
-            awaitCondition { controller.previews.value.size == 14 }
+            awaitCondition { controller.previews.value.size == 13 }
 
-            assertEquals(catalog.map { it.id }, renderedIds.toList())
+            assertEquals(selectable.map { it.id }, renderedIds.toList())
+            assertFalse(renderedIds.contains("cinestill_800t"))
             assertTrue(renderedEdges.all { it == MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE })
             assertTrue(
                 "All recipe thumbnails must render off the main thread: $renderedThreads",
                 renderedThreads.all { it.startsWith("recipe-test-worker") && !it.startsWith("recipe-test-main") },
             )
-            assertEquals((0 until 14).toList(), observedProgressSizes.toList())
+            assertEquals((0 until 13).toList(), observedProgressSizes.toList())
 
             val beforeCount = renderedIds.size
             controller.updateContext(
                 photo,
-                EditSettings(exposure = 0.7f, shadows = 0.2f).applyRecipe(catalog[3]).copy(strength = 1.4f),
+                EditSettings().applyRecipe(selectable[3]).copy(strength = 1.4f),
                 NativeProcessor.AUTO,
                 canRender = true,
             )
             controller.updateContext(
                 photo,
-                EditSettings(hsl = HslSettings().withValue(1, 0, 25f)).applyRecipe(catalog[9]),
+                EditSettings(hsl = HslSettings().withValue(1, 0, 25f)).applyRecipe(selectable[9]),
                 NativeProcessor.AUTO,
                 canRender = true,
             )
             Thread.sleep(60)
             assertEquals(beforeCount, renderedIds.size)
-            assertEquals(14, controller.previews.value.size)
+            assertEquals(13, controller.previews.value.size)
+
+            // Changing base exposure MUST re-render thumbnails on top of user's base
+            controller.updateContext(
+                photo,
+                EditSettings(exposure = 0.7f, shadows = 0.2f).applyRecipe(selectable[3]),
+                NativeProcessor.AUTO,
+                canRender = true,
+            )
+            awaitCondition { renderedIds.size == beforeCount + 13 }
+            assertEquals(13, controller.previews.value.size)
         } finally {
             scope.cancel()
             mainExecutor.shutdownNow()
@@ -549,16 +563,16 @@ class MasterRecipePreviewControllerTest {
                 assertTrue(model.masterRecipePreviews.value.isEmpty())
 
                 harness.onMain { model.setMasterRecipePickerVisible(true) }
-                awaitCondition { model.masterRecipePreviews.value.size == 14 }
-                assertEquals(14, renderCalls.size)
+                awaitCondition { model.masterRecipePreviews.value.size == 13 }
+                assertEquals(13, renderCalls.size)
 
                 harness.onMain {
-                    model.edit(model.state.value.edits.applyRecipe(catalog.first()))
+                    model.edit(model.state.value.edits.applyRecipe(catalog.selectable().first()))
                 }
-                harness.awaitState(model) { it.edits.recipeID == catalog.first().id && it.canExport }
+                harness.awaitState(model) { it.edits.recipeID == catalog.selectable().first().id && it.canExport }
                 Thread.sleep(40)
-                assertEquals(14, renderCalls.size)
-                assertEquals(14, model.masterRecipePreviews.value.size)
+                assertEquals(13, renderCalls.size)
+                assertEquals(13, model.masterRecipePreviews.value.size)
 
                 @Suppress("DEPRECATION")
                 harness.onMain { harness.app.dispatchTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) }
@@ -571,7 +585,7 @@ class MasterRecipePreviewControllerTest {
                     model.setMasterRecipePickerVisible(false)
                     model.setMasterRecipePickerVisible(true)
                 }
-                awaitCondition { model.masterRecipePreviews.value.size == 14 }
+                awaitCondition { model.masterRecipePreviews.value.size == 13 }
 
                 harness.onMain { model.setHDRMode(true) }
                 assertTrue(
@@ -584,7 +598,7 @@ class MasterRecipePreviewControllerTest {
 
                 harness.onMain { model.setHDRMode(false) }
                 harness.awaitState(model) { !it.edits.isHDREditing && it.canExport }
-                awaitCondition { model.masterRecipePreviews.value.size == 14 }
+                awaitCondition { model.masterRecipePreviews.value.size == 13 }
 
                 harness.onMain { model.importPhoto(uriB) }
                 assertTrue(importBEntered.await(5, TimeUnit.SECONDS))
@@ -596,8 +610,8 @@ class MasterRecipePreviewControllerTest {
                 importBRelease.countDown()
                 harness.awaitState(model) { it.photo?.uri == uriB && it.canExport }
                 awaitCondition {
-                    model.masterRecipePreviews.value.size == 14 &&
-                        renderCalls.count { (name, _) -> name == fileB.name } == 14
+                    model.masterRecipePreviews.value.size == 13 &&
+                        renderCalls.count { (name, _) -> name == fileB.name } == 13
                 }
 
                 val beforeCropCount = renderCalls.size
@@ -609,7 +623,7 @@ class MasterRecipePreviewControllerTest {
                     )
                 }
                 harness.awaitState(model) { !it.edits.geometry.isIdentity && it.canExport }
-                awaitCondition { renderCalls.size == beforeCropCount + 14 && model.masterRecipePreviews.value.size == 14 }
+                awaitCondition { renderCalls.size == beforeCropCount + 13 && model.masterRecipePreviews.value.size == 13 }
 
                 harness.onMain { harness.app.dispatchLowMemory() }
                 assertTrue(model.masterRecipePreviews.value.isEmpty())
@@ -618,7 +632,7 @@ class MasterRecipePreviewControllerTest {
                     model.setMasterRecipePickerVisible(false)
                     model.setMasterRecipePickerVisible(true)
                 }
-                awaitCondition { model.masterRecipePreviews.value.size == 14 }
+                awaitCondition { model.masterRecipePreviews.value.size == 13 }
                 harness.onMain { model.clearForTest() }
                 assertTrue(model.masterRecipePreviews.value.isEmpty())
             } finally {
