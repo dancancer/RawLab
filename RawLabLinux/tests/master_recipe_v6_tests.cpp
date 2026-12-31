@@ -552,6 +552,32 @@ private slots:
         QVERIFY(std::abs(out.params.wbTint - (-9.0f)) < 1e-3f);
         QVERIFY(std::abs(out.params.highlights - 0.22f) < 1e-4f);
         QVERIFY(std::abs(out.params.shadows - 0.33f) < 1e-4f);
+
+        // Task 66 check #1: Full copy of RAW (v6 recipe, Camera WB) -> JPG raster -> re-copy -> validate -> save preset.
+        rawlab::DarkroomState rawCam{};
+        rawCam.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_CAMERA);
+        rawlab::applyMasterRecipeToState(rawCam, *hamada, false, std::make_pair(5500.0, 2.0));
+        QJsonObject fullRawPayload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            rawCam, catalog, false, QStringLiteral("/tmp/raw_cam.dng"),
+            rawlab::TransferModuleScope::copyDefault(), fullRawPayload, &err), qPrintable(err));
+        rawlab::DarkroomState jpgTarget{};
+        jpgTarget.params.rasterInput = true;
+        rawlab::DarkroomState jpgOut{};
+        QVERIFY2(rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+            fullRawPayload, jpgTarget, catalog, true, false, QStringLiteral("/tmp/dst.jpg"),
+            std::nullopt, jpgOut, changed, &err), qPrintable(err));
+        QCOMPARE(jpgOut.lookKind, QStringLiteral("recipe"));
+        QVERIFY(jpgOut.hasActiveRecipeOverlay());
+        QJsonObject recopyPayload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            jpgOut, catalog, true, QStringLiteral("/tmp/dst.jpg"),
+            rawlab::TransferModuleScope::copyDefault(), recopyPayload, &err), qPrintable(err));
+        const QJsonObject recopyVals = recopyPayload.value(QStringLiteral("values")).toObject();
+        QCOMPARE(recopyVals.value(QStringLiteral("color.white_balance.mode")).toString(), QStringLiteral("none"));
+        QVERIFY(recopyVals.value(QStringLiteral("color.white_balance.tint")).isNull());
+        QVERIFY2(rawlab::AdjustmentTransferBridge::validateTransferPayload(recopyPayload, nullptr, &err), qPrintable(err));
+        QVERIFY2(presetStore.savePreset(QStringLiteral("RawToJpg V6 Preset"), recopyPayload, true, &saved, nullptr, &err), qPrintable(err));
     }
 
     // Rule 9: Photo assistant preserves base, writes recipeOverlay, exposes read-only recipe_overlay, allows JPG WB.
