@@ -114,7 +114,7 @@ data class BatchSourceSnapshot(
             exposureMode = EditSettings().exposureMode,
             customWb = false,
             temperature = 6500f,
-            tint = if (settings.recipeID == null) 0f else settings.tint,
+            tint = if (settings.isLegacyMasterRecipe) settings.tint else 0f,
             lens = settings.lens.defringeOnly(),
         )
     }

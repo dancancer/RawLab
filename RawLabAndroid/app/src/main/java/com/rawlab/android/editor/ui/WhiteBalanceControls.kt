@@ -65,7 +65,7 @@ internal fun WhiteBalanceToolControls(
                     editParameter(edits.copy(customWb = nextCustomWb, temperature = value), dragging)
                 },
                 {
-                    val nextCustomWb = if (rawInput || edits.isHDREditing) edits.recipeID == null && edits.tint != neutralTint else false
+                    val nextCustomWb = if (rawInput || edits.isHDREditing) !edits.isLegacyMasterRecipe && edits.tint != neutralTint else false
                     editParameter(edits.copy(temperature = neutralTemperature, customWb = nextCustomWb), false)
                 },
                 reciprocal = true, defaultValue = neutralTemperature,
@@ -74,16 +74,16 @@ internal fun WhiteBalanceToolControls(
                 R.string.tint, edits.tint, -150f..150f, "", parameterEnabled,
                 { value, dragging ->
                     val nextCustomWb = if (rawInput || edits.isHDREditing) {
-                        if (edits.recipeID == null) true else edits.customWb
+                        if (!edits.isLegacyMasterRecipe) true else edits.customWb
                     } else false
                     editParameter(edits.copy(customWb = nextCustomWb, tint = value), dragging)
                 },
                 {
-                    val nextTint = if (edits.recipeID == null || !rawInput) neutralTint else 0f
+                    val nextTint = if (!edits.isLegacyMasterRecipe || !rawInput) neutralTint else 0f
                     val nextCustomWb = if (rawInput || edits.isHDREditing) edits.customWb && edits.temperature != neutralTemperature else false
                     editParameter(edits.copy(tint = nextTint, customWb = nextCustomWb), false)
                 },
-                defaultValue = if (edits.recipeID == null || !rawInput) neutralTint else 0f,
+                defaultValue = if (!edits.isLegacyMasterRecipe || !rawInput) neutralTint else 0f,
             )
         }
     }

@@ -198,39 +198,10 @@ private fun EditSettings.encodeSdrCore(
             .put("coarse", denoise.coarse.toDouble()))
     }
 
-    val rasterRelativeWb = isRaster && recipeID == null && (temperature != 6500f || tint != 0f)
-    if (rasterRelativeWb) {
-        require(temperature.isFinite() && temperature in 2000f..50000f && tint.isFinite() && tint in -150f..150f) {
-            "Invalid raster relative white balance"
-        }
-    }
     val scale = recipeScale
+    val baseScale = legacyRecipeBaseScale
     val clampedStrength = strength.coerceIn(0f, 2f)
-    var masterRecipeObj: JSONObject? = null
-    val wbObj = when {
-        rasterRelativeWb -> JSONObject()
-            .put("mode", "relative")
-            .put("relative_temperature", temperature.toDouble())
-            .put("relative_tint", tint.toDouble())
-        isRaster -> JSONObject().put("mode", "none")
-        includeSessionState && recipeID != null -> {
-            val effectiveTemp = if (customWb) temperature else 6500f
-            val effectiveTint = if (!customWb && (clampedStrength == 0f || tint == 0f)) 0f else tint
-            masterRecipeObj = JSONObject()
-                .put("active", true)
-                .put("strength", clampedStrength.toDouble())
-                .put("custom_wb", customWb)
-                .put("temperature_kelvin", effectiveTemp.toDouble())
-                .put("tint", effectiveTint.toDouble())
-                .put("uncalibrated_fallback", "error")
-            JSONObject().put("mode", "camera")
-        }
-        includeSessionState && customWb -> JSONObject()
-            .put("mode", "temperature")
-            .put("temperature_kelvin", temperature.toDouble())
-            .put("tint", tint.toDouble())
-        else -> JSONObject().put("mode", "camera")
-    }
+    val (wbObj, masterRecipeObj, rasterRelativeWb) = buildSdrWbAndMasterRecipe(isRaster, includeSessionState, clampedStrength)
 
     val hasLut = includeSessionState && !lutPath.isNullOrEmpty()
     val lookObj = JSONObject()
@@ -244,16 +215,16 @@ private fun EditSettings.encodeSdrCore(
         (if (scale == 1f) saturation else 1f + (saturation - 1f) * scale).coerceIn(0f, 2f).toDouble()
     } else 1.0
     val highlightsVal = if (includeSessionState) {
-        (highlights * scale).canonicalZero().coerceIn(-1f, 1f).toDouble()
+        (highlights * baseScale).canonicalZero().coerceIn(-1f, 1f).toDouble()
     } else 0.0
     val shadowsVal = if (includeSessionState) {
-        (shadows * scale).coerceIn(-1f, 1f).toDouble()
+        (shadows * baseScale).coerceIn(-1f, 1f).toDouble()
     } else 0.0
 
     val edits = JSONObject()
         .put("exposure", JSONObject()
             .put("mode", exposureString)
-            .put("ev", if (includeSessionState) (exposure * scale).coerceIn(-20f, 20f).toDouble() else 0.0)
+            .put("ev", if (includeSessionState) (exposure * baseScale).coerceIn(-20f, 20f).toDouble() else 0.0)
             .put("brightness", 1.0))
         .put("white_balance", wbObj)
         .put("look", lookObj)
@@ -350,14 +321,14 @@ private fun EditSettings.encodeSdrCore(
     }
     var activeV21 = false
     var activeV26 = false
-    opticalDiffusionJson?.let { raw ->
+    renderOpticalDiffusionJson?.let { raw ->
         val obj = JSONObject(raw)
         if (obj.optBoolean("enabled", false)) {
             edits.put("optical_diffusion", obj)
             activeV21 = true
         }
     }
-    filmEmulsionJson?.let { raw ->
+    renderFilmEmulsionJson?.let { raw ->
         val obj = JSONObject(raw)
         if (obj.optBoolean("enabled", false)) {
             edits.put("film_emulsion", obj)
@@ -456,6 +427,79 @@ private fun EditSettings.encodeSdrCore(
         root.put("x3f_mode", if (sendsInputProfile) X3fMode.LEGACY.id else x3fMode.id)
     }
     return root.toString()
+}
+
+private data class SdrWbAndMasterRecipeJson(
+    val wbObj: JSONObject,
+    val masterRecipeObj: JSONObject?,
+    val rasterRelativeWb: Boolean,
+)
+
+private fun EditSettings.buildSdrWbAndMasterRecipe(
+    isRaster: Boolean,
+    includeSessionState: Boolean,
+    clampedStrength: Float,
+): SdrWbAndMasterRecipeJson {
+    val overlay = activeRecipeOverlay
+    val rasterRelativeWb = isRaster && !isLegacyMasterRecipe && (temperature != 6500f || tint != 0f)
+    if (rasterRelativeWb) {
+        require(temperature.isFinite() && temperature in 2000f..50000f && tint.isFinite() && tint in -150f..150f) {
+            "Invalid raster relative white balance"
+        }
+    }
+    if (includeSessionState && overlay != null) {
+        val mrObj = JSONObject()
+            .put("active", true)
+            .put("strength", clampedStrength.toDouble())
+            .put("custom_wb", !isRaster && customWb)
+            .put("temperature_kelvin", if (!isRaster && customWb) temperature.toDouble() else 6500.0)
+            .put("tint", if (!isRaster && customWb) tint.toDouble() else 0.0)
+            .put("uncalibrated_fallback", "error")
+            .put("stacks_base", true)
+            .put("exposure_delta_ev", overlay.exposure.canonicalZero().toDouble())
+            .put("highlights_delta", overlay.highlights.canonicalZero().toDouble())
+            .put("shadows_delta", overlay.shadows.canonicalZero().toDouble())
+            .put("tint_delta", overlay.tint.canonicalZero().toDouble())
+        val wbObj = when {
+            rasterRelativeWb -> JSONObject()
+                .put("mode", "relative")
+                .put("relative_temperature", temperature.toDouble())
+                .put("relative_tint", tint.toDouble())
+            isRaster -> JSONObject().put("mode", "none")
+            customWb -> JSONObject()
+                .put("mode", "temperature")
+                .put("temperature_kelvin", temperature.toDouble())
+                .put("tint", tint.toDouble())
+            else -> JSONObject().put("mode", "camera")
+        }
+        return SdrWbAndMasterRecipeJson(wbObj, mrObj, rasterRelativeWb)
+    }
+    var masterRecipeObj: JSONObject? = null
+    val wbObj = when {
+        rasterRelativeWb -> JSONObject()
+            .put("mode", "relative")
+            .put("relative_temperature", temperature.toDouble())
+            .put("relative_tint", tint.toDouble())
+        isRaster -> JSONObject().put("mode", "none")
+        includeSessionState && recipeID != null -> {
+            val effectiveTemp = if (customWb) temperature else 6500f
+            val effectiveTint = if (!customWb && (clampedStrength == 0f || tint == 0f)) 0f else tint
+            masterRecipeObj = JSONObject()
+                .put("active", true)
+                .put("strength", clampedStrength.toDouble())
+                .put("custom_wb", customWb)
+                .put("temperature_kelvin", effectiveTemp.toDouble())
+                .put("tint", effectiveTint.toDouble())
+                .put("uncalibrated_fallback", "error")
+            JSONObject().put("mode", "camera")
+        }
+        includeSessionState && customWb -> JSONObject()
+            .put("mode", "temperature")
+            .put("temperature_kelvin", temperature.toDouble())
+            .put("tint", tint.toDouble())
+        else -> JSONObject().put("mode", "camera")
+    }
+    return SdrWbAndMasterRecipeJson(wbObj, masterRecipeObj, rasterRelativeWb)
 }
 
 private data class SdrCaptureSharpeningDecision(val requiresV27: Boolean, val simpleOff: Boolean)

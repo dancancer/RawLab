@@ -54,7 +54,7 @@ internal object RawOpenPolicy {
             return false
         }
         val neutral = neutralSettingsFor(edits, effectiveInputProfile, baselineCaptureSharpening, inputKind, isX3f)
-        val normalized = if (inputKind == PhotoInputKind.RAW && !edits.customWb && edits.recipeID == null) {
+        val normalized = if (inputKind == PhotoInputKind.RAW && !edits.customWb && !edits.isLegacyMasterRecipe) {
             edits.copy(temperature = 6500f, tint = 0f, inputProfile = effectiveInputProfile)
         } else {
             edits.copy(inputProfile = effectiveInputProfile)
@@ -68,7 +68,11 @@ internal object RawOpenPolicy {
         neutral: EditSettings = neutralSettingsFor(edits, inputKind = inputKind),
     ): Boolean {
         if (inputKind != PhotoInputKind.RAW || edits.isHDREditing) return false
-        val recipeTintOffset = edits.recipeID != null && (edits.tint * edits.strength) != 0f
+        val recipeTintOffset = when {
+            edits.hasActiveRecipeOverlay -> ((edits.activeRecipeOverlay?.tint ?: 0f) * edits.strength) != 0f
+            edits.recipeID != null -> (edits.tint * edits.strength) != 0f
+            else -> false
+        }
         val csDiffers = edits.processing.supportsRawFrontEndV4 &&
             edits.effectiveCaptureSharpening.canonicalZeros() != neutral.effectiveCaptureSharpening.canonicalZeros()
         return edits.customWb ||

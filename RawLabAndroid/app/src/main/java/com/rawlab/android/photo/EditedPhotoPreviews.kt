@@ -123,8 +123,8 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
     private fun EditSettings.normalizedWhiteBalance(inputKind: PhotoInputKind): EditSettings {
         val synchronized = synchronizeHDR().canonicalZeros()
         if (synchronized.isHDREditing || synchronized.customWb) return synchronized
-        if (inputKind == PhotoInputKind.RASTER && synchronized.recipeID == null) return synchronized
-        return synchronized.copy(temperature = 6500f, tint = if (synchronized.recipeID == null) 0f else synchronized.tint)
+        if (inputKind == PhotoInputKind.RASTER && !synchronized.isLegacyMasterRecipe) return synchronized
+        return synchronized.copy(temperature = 6500f, tint = if (!synchronized.isLegacyMasterRecipe) 0f else synchronized.tint)
     }
     private fun resources(settings: EditSettings): String {
         val files = mutableListOf<File>()

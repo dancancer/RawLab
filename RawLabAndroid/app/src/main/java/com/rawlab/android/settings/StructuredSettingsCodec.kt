@@ -8,6 +8,9 @@ import org.json.JSONObject
 internal object StructuredSettingsCodec {
     fun encode(s: EditSettings, format: String): String {
         require(format in setOf("photo_edit", "batch_settings"))
+        require(s.recipeID == null || s.masterRecipeSettingsVersion < 6 || s.activeRecipeOverlay != null) {
+            "Format 6 master recipe requires matching recipeOverlay"
+        }
         val value = JSONObject().put("film", s.film).put("strength", s.strength)
             .put("x3fMode", s.x3fMode.id)
             .put("exposure", s.exposure).put("exposureMode", s.exposureMode)
@@ -93,6 +96,7 @@ internal object StructuredSettingsCodec {
         })
         s.opticalDiffusionJson?.let { value.put("opticalDiffusion", JSONObject(it)) }
         s.filmEmulsionJson?.let { value.put("filmEmulsion", JSONObject(it)) }
+        s.activeRecipeOverlay?.let { value.put("recipeOverlay", it.toJson()) }
         if (!s.localMasks.isDefault) value.put("localMasks", LocalMaskSpotHealJson.encodeLocalMasksJson(s.localMasks))
         if (!s.spotHeal.isDefault) value.put("spotHeal", LocalMaskSpotHealJson.encodeSpotHealJson(s.spotHeal))
         return "v3:" + JSONObject().put("format", format).put("version", 3).put("settings", value).toString()
@@ -112,7 +116,7 @@ internal object StructuredSettingsCodec {
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
                 "rawDetail", "captureSharpening", "inputProfile",
                 "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-                "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal"),
+                "opticalDiffusion", "filmEmulsion", "recipeOverlay", "localMasks", "spotHeal"),
             "film", "strength", "exposure", "exposureMode", "highlights",
             "shadows", "contrast", "toneCurve", "saturation", "sharpening", "customWb", "temperature", "tint",
             "recipeID", "displayChromaDenoise", "hsl", "tone", "denoise", "effects", "lens", "geometry", "processing")
@@ -152,6 +156,19 @@ internal object StructuredSettingsCodec {
         val sdrSnapshot = if (s.has("sdrSnapshot")) s.string("sdrSnapshot") else null
         val hsl = s.getJSONArray("hsl")
         require(hsl.length() == 24)
+        val decodedRecipeId = s.nullableString("recipeID")
+        val decodedRecipeOverlay = if (s.has("recipeOverlay") && !s.isNull("recipeOverlay")) {
+            val rawOverlay = s.get("recipeOverlay")
+            require(rawOverlay is JSONObject) { "recipeOverlay must be a JSON object" }
+            RecipeOverlay.decode(rawOverlay).takeIf { decodedRecipeId != null && it.id == decodedRecipeId }
+        } else null
+        val rawRecipeVersion = if (s.has("masterRecipeSettingsVersion")) s.integer("masterRecipeSettingsVersion") else 3
+        require(rawRecipeVersion in 2..6) { "Unsupported masterRecipeSettingsVersion: $rawRecipeVersion" }
+        val decodedRecipeVersion = if (decodedRecipeId != null && decodedRecipeOverlay == null && rawRecipeVersion == 6) {
+            5
+        } else {
+            rawRecipeVersion
+        }
         return EditSettings(film = s.string("film"), strength = s.number("strength", 0.0..2.0), exposure = s.number("exposure", -5.0..5.0),
             x3fMode = if (s.has("x3fMode")) X3fMode.decode(s.string("x3fMode")) else X3fMode.LEGACY,
             exposureMode = s.integer("exposureMode"),
@@ -161,8 +178,9 @@ internal object StructuredSettingsCodec {
             toneCurve = s.number("toneCurve", -1.0..1.0),
             saturation = if (version == 2) 1f + s.number("saturation", -1.0..1.0) else s.number("saturation", 0.0..2.0),
             sharpening = s.number("sharpening", 0.0..2.0), customWb = s.boolean("customWb"), temperature = s.number("temperature", 2000.0..50000.0),
-            tint = s.number("tint", -150.0..150.0), recipeID = s.nullableString("recipeID"), displayChromaDenoise = s.integer("displayChromaDenoise"),
-            masterRecipeSettingsVersion = if (s.has("masterRecipeSettingsVersion")) s.integer("masterRecipeSettingsVersion") else 3,
+            tint = s.number("tint", -150.0..150.0), recipeID = decodedRecipeId, displayChromaDenoise = s.integer("displayChromaDenoise"),
+            masterRecipeSettingsVersion = decodedRecipeVersion,
+            recipeOverlay = decodedRecipeOverlay,
             blackPoint = tone.number("blackPoint", -100.0..100.0), whitePoint = tone.number("whitePoint", -100.0..100.0), vibrance = tone.number("vibrance", -100.0..100.0),
             clarity = atmosphere?.number("clarity", -100.0..100.0) ?: 0f, dehaze = atmosphere?.number("dehaze", -100.0..100.0) ?: 0f,
             texture = if (atmosphere?.has("texture") == true) atmosphere.number("texture", -100.0..100.0) else 0f,

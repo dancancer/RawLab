@@ -4,6 +4,9 @@ import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.MasterRecipe
+import com.rawlab.android.looks.findById
+import com.rawlab.android.looks.selectable
+import com.rawlab.android.settings.RecipeOverlay
 import com.rawlab.android.settings.BwMixerSettings
 import com.rawlab.android.settings.BwMixerWeights
 import com.rawlab.android.settings.CameraCalibrationSettings
@@ -88,19 +91,20 @@ class MasterRecipePreviewPlannerTest {
             lens = LensSettings(distortion = true, tca = true),
         )
         val baseKey = requireNotNull(MasterRecipePreviewPlanner.makeKey("photo://a", base, PhotoInputKind.RAW))
-        assertNull(baseKey.customTemperature)
+        assertFalse(baseKey.customWb)
+        assertEquals(6500f, baseKey.temperature, 0f)
+        assertEquals(0f, baseKey.tint, 0f)
+        assertEquals(0f, baseKey.exposure, 0f)
 
         val heavilyEdited = base.copy(
             recipeID = "hamada_daylight_v2",
+            masterRecipeSettingsVersion = 6,
+            recipeOverlay = RecipeOverlay("hamada_daylight_v2", 0.16f, 0.42f, 0.20f, 3f),
             film = "velvia",
             strength = 1.65f,
-            exposure = 1.25f,
             contrast = 1.4f,
-            shadows = 0.35f,
-            highlights = -0.45f,
             saturation = 1.3f,
             toneCurve = 0.4f,
-            tint = 25f,
             temperature = 6100f,
             blackPoint = -18f,
             whitePoint = 24f,
@@ -146,8 +150,19 @@ class MasterRecipePreviewPlannerTest {
         val editedKey = requireNotNull(MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited, PhotoInputKind.RAW))
         assertEquals(baseKey, editedKey)
 
-        val switchedRecipe = heavilyEdited.copy(recipeID = "cinestill_800t", strength = 0.5f)
+        val switchedRecipe = heavilyEdited.copy(
+            recipeID = "takashi_yasui_zen",
+            recipeOverlay = RecipeOverlay("takashi_yasui_zen", -0.04f, 0.24f, 0.04f, 0f),
+            strength = 0.5f,
+        )
         assertEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", switchedRecipe, PhotoInputKind.RAW))
+
+        // Changing any of the 5 base adjustments MUST invalidate the preview key
+        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(exposure = 0.5f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(highlights = -0.25f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(shadows = 0.3f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(customWb = true, temperature = 5600f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(customWb = true, tint = 12f), PhotoInputKind.RAW))
     }
 
     @Test
@@ -230,7 +245,9 @@ class MasterRecipePreviewPlannerTest {
         val keyB = requireNotNull(MasterRecipePreviewPlanner.makeKey("raster://1", rasterB.copy(rawDetail = false), PhotoInputKind.RASTER))
 
         assertEquals(keyA, keyB)
-        assertNull(keyA.customTemperature)
+        assertFalse(keyA.customWb)
+        assertEquals(6500f, keyA.temperature, 0f)
+        assertEquals(0f, keyA.tint, 0f)
         assertEquals(MasterRecipePreviewPlanner.EXPOSURE_MODE_SENSOR, keyA.exposureMode)
         assertEquals(X3fMode.LEGACY, keyA.x3fMode)
         assertEquals(0, keyA.rawDenoise)
@@ -239,8 +256,12 @@ class MasterRecipePreviewPlannerTest {
         val warmKey = requireNotNull(
             MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(temperature = 5400f), PhotoInputKind.RASTER),
         )
-        assertEquals(5400f, warmKey.customTemperature)
+        assertEquals(5400f, warmKey.temperature, 0f)
         assertNotEquals(keyA, warmKey)
+        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(tint = 10f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(exposure = 0.5f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(highlights = -0.2f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(shadows = 0.2f), PhotoInputKind.RASTER))
 
         val croppedKey = requireNotNull(
             MasterRecipePreviewPlanner.makeKey(
@@ -347,21 +368,37 @@ class MasterRecipePreviewPlannerTest {
     }
 
     @Test
-    fun previewSettingsAppliesAllFourteenCatalogRecipesCleanly() {
+    fun previewSettingsAppliesAllThirteenSelectableCatalogRecipesPreservingBaseAndRejectsRetired() {
         val recipes = loadCatalog()
         assertEquals(14, recipes.size)
+        val selectable = recipes.selectable()
+        assertEquals(13, selectable.size)
         val base = EditSettings(
+            exposure = 0.45f,
+            highlights = -0.2f,
+            shadows = 0.15f,
             customWb = true,
             temperature = 5100f,
+            tint = 9f,
             geometry = GeometrySettings(cropX = 0.05f, cropY = 0.05f, cropWidth = 0.9f, cropHeight = 0.9f),
         )
-        recipes.forEach { recipe ->
+        selectable.forEach { recipe ->
             val preview = MasterRecipePreviewPlanner.previewSettings(base, recipe)
             assertEquals(recipe.id, preview.recipeID)
             assertEquals("neutral", preview.film)
             assertEquals(1f, preview.strength, 0f)
+            assertEquals(6, preview.masterRecipeSettingsVersion)
+            assertEquals(recipe.id, preview.activeRecipeOverlay?.id)
+            assertEquals(0.45f, preview.exposure, 0f)
+            assertEquals(-0.2f, preview.highlights, 0f)
+            assertEquals(0.15f, preview.shadows, 0f)
             assertEquals(5100f, preview.temperature, 0f)
+            assertEquals(9f, preview.tint, 0f)
             assertEquals(base.geometry, preview.geometry)
+        }
+        val retired = requireNotNull(recipes.findById("cinestill_800t"))
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            MasterRecipePreviewPlanner.previewSettings(base, retired)
         }
     }
 

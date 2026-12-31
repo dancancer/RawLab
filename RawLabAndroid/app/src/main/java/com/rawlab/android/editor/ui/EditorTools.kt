@@ -74,7 +74,7 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {
     val temperature = shotTemperature ?: edits.temperature
-    val tint = if (edits.recipeID != null) 0f else shotTint ?: edits.tint
+    val tint = if (edits.isLegacyMasterRecipe) 0f else shotTint ?: edits.tint
     return abs(edits.temperature - temperature) > .0001f || abs(edits.tint - tint) > .0001f
 }
 
@@ -111,7 +111,7 @@ internal fun EditorTool(
         6 -> if (edits.editingCurve.mode == com.rawlab.android.settings.ToneCurveMode.LEGACY) Triple(edits.editingCurveStrength * 100f, 0f, -100f..100f) else null
         7 -> Triple((edits.saturation - 1f) * 100f, 0f, -100f..100f)
         9 -> if (isV5RelativeWb) Triple(com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.clampedTint(edits.tint), 0f, com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.tintFloatRange)
-             else Triple(edits.tint, if (edits.recipeID != null) 0f else state.preview?.tint ?: edits.tint, -150f..150f)
+             else Triple(edits.tint, if (edits.isLegacyMasterRecipe) 0f else state.preview?.tint ?: edits.tint, -150f..150f)
         10 -> Triple(edits.editingSharpening * 100f, 0f, 0f..200f)
         18 -> Triple(edits.editingBlackPoint, 0f, -100f..100f)
         19 -> Triple(edits.editingWhitePoint, 0f, -100f..100f)

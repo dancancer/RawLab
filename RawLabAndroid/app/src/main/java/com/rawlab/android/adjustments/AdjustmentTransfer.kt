@@ -53,6 +53,7 @@ object AdjustmentTransfer {
         return left.processing == right.processing && left.rawDetail == right.rawDetail &&
             left.effectiveCaptureSharpening == right.effectiveCaptureSharpening && leftInputProfile == rightInputProfile &&
             left.x3fMode == right.x3fMode && left.masterRecipeSettingsVersion == right.masterRecipeSettingsVersion &&
+            left.activeRecipeOverlay == right.activeRecipeOverlay &&
             left.localMasks == right.localMasks && left.spotHeal == right.spotHeal &&
             AdjustmentTransferValues.values(left, context) == AdjustmentTransferValues.values(right, context)
     }
@@ -130,17 +131,7 @@ object AdjustmentTransfer {
             req.put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(settings.spotHeal))
         }
         if (fieldIds != null) req.put("fields", fieldIds)
-        if (recipeCtx != null) {
-            req.put(
-                "recipe",
-                JSONObject()
-                    .put("id", recipeCtx.id)
-                    .put("strength", recipeCtx.strength)
-                    .put("settings_version", recipeCtx.settingsVersion),
-            )
-        } else {
-            req.put("recipe", JSONObject.NULL)
-        }
+        if (recipeCtx != null) req.put("recipe", recipeCtx.toJson()) else req.put("recipe", JSONObject.NULL)
         val baselineWavelet = DenoiseSettings.baseline(
             settings.processing.version,
             if (context.isRaw) com.rawlab.android.format.PhotoInputKind.RAW else com.rawlab.android.format.PhotoInputKind.RASTER,
@@ -241,13 +232,7 @@ object AdjustmentTransfer {
                             .put("identifier", "target:${context.identifier}")
                             .put("is_raw", context.isRaw)
                             .put("processing_version", target.processing.version)
-                            .put(
-                                "recipe",
-                                JSONObject()
-                                    .put("id", targetRecipe.id)
-                                    .put("strength", seedStrength)
-                                    .put("settings_version", targetRecipe.settingsVersion),
-                            ),
+                            .put("recipe", targetRecipe.copy(strength = seedStrength).toJson()),
                     )
                     .put("values", DomainTransferNative.valuesJsonObject(seedValues)),
             )
@@ -288,8 +273,11 @@ object AdjustmentTransfer {
             if (kind != "neutral" && lookup !in context.availableLookIDs) throw AdjustmentTransferException(AdjustmentFailure.MISSING_LOOK, lookup)
             val sourceRecipeVersion = payload.source.recipe?.settingsVersion ?: 3
             fullRecipe = kind == "recipe" && selected.containsAll(AdjustmentField.recipeDependencies(sourceRecipeVersion))
-            result = if (fullRecipe) result.copy(recipeID = id, film = "neutral", masterRecipeSettingsVersion = payload.source.recipe!!.settingsVersion)
-            else result.copy(recipeID = null, masterRecipeSettingsVersion = 3, film = when (kind) {
+            result = if (fullRecipe) result.copy(
+                recipeID = id, film = "neutral",
+                masterRecipeSettingsVersion = payload.source.recipe!!.settingsVersion,
+                recipeOverlay = payload.source.recipe.overlay,
+            ) else result.copy(recipeID = null, recipeOverlay = null, masterRecipeSettingsVersion = 3, film = when (kind) {
                 "neutral" -> "neutral"
                 "recipe" -> if (sourceRecipeVersion >= 5) "neutral" else "recipe-lut:$id"
                 "recipe_lut" -> "recipe-lut:$id"
@@ -299,7 +287,9 @@ object AdjustmentTransfer {
         }
         payload[AdjustmentField.STRENGTH]?.number?.let { result = result.copy(strength = it.toFloat()) }
         val contextChanged = result.recipeID != target.recipeID || result.recipeScale != target.recipeScale ||
-            result.masterRecipeSettingsVersion != target.masterRecipeSettingsVersion
+            result.masterRecipeSettingsVersion != target.masterRecipeSettingsVersion ||
+            result.activeRecipeOverlay != target.activeRecipeOverlay
+        val legacyToV6 = target.isLegacyMasterRecipe && result.hasActiveRecipeOverlay
         val numericFields = AdjustmentTransferValues.scalars - AdjustmentField.STRENGTH +
             AdjustmentField.entries.filter { it.hslLocation != null }
         fun expected(field: AdjustmentField): Float {
@@ -318,6 +308,9 @@ object AdjustmentTransfer {
                     result = assignEffective(result, field, expected(field))
                     solvedEffective[field] = effectiveNumbers(result)[field]!!
                 }
+            } else if (legacyToV6 && field in AdjustmentField.BASE_OVERLAY_SCALARS) {
+                result = AdjustmentTransferValues.setLogical(result, field, 0.0)
+                solvedEffective[field] = 0f
             } else if (contextChanged && effectiveNumbers(result)[field] != before[field]) {
                 result = assignEffective(result, field, before[field]!!)
                 solvedEffective[field] = effectiveNumbers(result)[field]!!
@@ -333,7 +326,7 @@ object AdjustmentTransfer {
                 result = result.copy(exposureMode = resolveTransferredExposureMode(mode, result.exposureMode, context.isRaw))
             }
         }
-        result = AdjustmentTransferValues.applyObjects(payload, result, context.copy(onTransferNotice = null))
+        result = AdjustmentTransferValues.applyObjects(payload, result, context.copy(onTransferNotice = null), fullRecipe)
         result = AdjustmentTransferRefinement.apply(payload, target, result, fullRecipe)
         val actual = effectiveNumbers(result)
         for (field in numericFields) {
@@ -346,6 +339,7 @@ object AdjustmentTransfer {
         result = applyCaptureSharpeningTransfer(payload, result, context.isRaw && context.supportsCaptureSharpening)
         return if (AdjustmentTransferValues.values(result, context) == originalValues &&
             result.masterRecipeSettingsVersion == target.masterRecipeSettingsVersion &&
+            result.activeRecipeOverlay == target.activeRecipeOverlay &&
             result.localMasks == target.localMasks &&
             result.spotHeal == target.spotHeal &&
             result.effectiveCaptureSharpening == target.effectiveCaptureSharpening) target else result
@@ -367,11 +361,16 @@ object AdjustmentTransfer {
         return current.withCaptureSharpening(incoming)
     }
 
-    internal fun recipe(settings: EditSettings) = settings.recipeID?.let { AdjustmentRecipeContext(it, settings.strength.toDouble(), settings.masterRecipeSettingsVersion) }
+    internal fun recipe(settings: EditSettings) = settings.recipeID?.let {
+        val ov = settings.activeRecipeOverlay
+        val ver = if (ov != null) maxOf(settings.masterRecipeSettingsVersion, 6)
+        else settings.masterRecipeSettingsVersion.coerceAtMost(5)
+        AdjustmentRecipeContext(it, settings.strength.toDouble(), ver, ov)
+    }
     fun effectiveNumbers(s: EditSettings): Map<AdjustmentField, Float> = buildMap {
-        put(AdjustmentField.STRENGTH, s.strength); put(AdjustmentField.EXPOSURE, s.exposure * s.recipeScale)
-        put(AdjustmentField.CONTRAST, if (s.recipeScale == 1f) s.contrast else 1f + (s.contrast - 1f) * s.recipeScale); put(AdjustmentField.HIGHLIGHTS, s.highlights * s.recipeScale)
-        put(AdjustmentField.SHADOWS, s.shadows * s.recipeScale); put(AdjustmentField.S_CURVE, (s.toneCurve * s.refinementScale).coerceIn(-1f, 1f))
+        put(AdjustmentField.STRENGTH, s.strength); put(AdjustmentField.EXPOSURE, s.exposure * s.legacyRecipeBaseScale)
+        put(AdjustmentField.CONTRAST, if (s.recipeScale == 1f) s.contrast else 1f + (s.contrast - 1f) * s.recipeScale); put(AdjustmentField.HIGHLIGHTS, s.highlights * s.legacyRecipeBaseScale)
+        put(AdjustmentField.SHADOWS, s.shadows * s.legacyRecipeBaseScale); put(AdjustmentField.S_CURVE, (s.toneCurve * s.refinementScale).coerceIn(-1f, 1f))
         put(AdjustmentField.SATURATION, if (s.recipeScale == 1f) s.saturation else 1f + (s.saturation - 1f) * s.recipeScale); put(AdjustmentField.SHARPENING, s.sharpening)
         put(AdjustmentField.BLACK_POINT, s.renderBlackPoint); put(AdjustmentField.WHITE_POINT, s.renderWhitePoint)
         put(AdjustmentField.VIBRANCE, s.renderVibrance)
@@ -394,6 +393,7 @@ object AdjustmentTransfer {
     }.mapValues { it.value.canonicalZero() }
     internal fun nativeSourceEffective(value: Double, field: AdjustmentField, recipe: AdjustmentRecipeContext?): Float {
         val v = value.toFloat().canonicalZero()
+        if (recipe?.stacksBase == true && field in AdjustmentField.BASE_OVERLAY_SCALARS) return v
         val scale = (recipe?.strength?.toFloat() ?: 1f).canonicalZero()
         if (field.hslLocation != null) return (v * if ((recipe?.settingsVersion ?: 2) >= 3) scale else 1f).coerceIn(-100f, 100f).canonicalZero()
         if (field == AdjustmentField.CONTRAST || field == AdjustmentField.SATURATION)
@@ -480,7 +480,9 @@ object AdjustmentTransfer {
         }.canonicalZero()
     }
     private fun assignEffective(settings: EditSettings, field: AdjustmentField, value: Float): EditSettings {
-        val scaled = settings.recipeID != null && (field in AdjustmentTransferValues.scaled ||
+        val scaled = settings.recipeID != null && (
+            (field in AdjustmentField.BASE_OVERLAY_SCALARS && settings.isLegacyMasterRecipe) ||
+            field == AdjustmentField.CONTRAST || field == AdjustmentField.SATURATION ||
             field.hslLocation != null && settings.masterRecipeSettingsVersion >= 3 ||
             settings.masterRecipeSettingsVersion >= 4 && field in AdjustmentField.REFINEMENT_SCALARS ||
             settings.masterRecipeSettingsVersion >= 5 && field in AdjustmentField.V5_REFINEMENT_SCALARS)
@@ -594,8 +596,11 @@ object AdjustmentTransfer {
         var hdr = result.hdr ?: throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.target")
         fun number(field: AdjustmentField): Double? = payload[field]?.number
         val recipeStrength = payload.source.recipe?.strength
+        val srcStacksBase = payload.source.recipe?.stacksBase == true
         fun scaled(field: AdjustmentField): Double? = number(field)?.let { raw ->
-            if (recipeStrength != null && recipeStrength != 1.0 && field in AdjustmentTransferValues.scaled) {
+            if (recipeStrength != null && recipeStrength != 1.0 && field in AdjustmentTransferValues.scaled &&
+                !(srcStacksBase && field in AdjustmentField.BASE_OVERLAY_SCALARS)
+            ) {
                 if (field == AdjustmentField.CONTRAST || field == AdjustmentField.SATURATION)
                     1.0 + (raw - 1.0) * recipeStrength
                 else raw * recipeStrength

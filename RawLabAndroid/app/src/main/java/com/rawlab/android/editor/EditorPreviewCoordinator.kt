@@ -159,7 +159,7 @@ internal class EditorPreviewCoordinator(
         val settings = if (!request.edits.customWb && value.pair.temperature.isFinite()) {
             request.edits.copy(
                 temperature = value.pair.temperature.coerceIn(2000f, 50000f),
-                tint = if (request.edits.recipeID == null) value.pair.tint.coerceIn(-150f, 150f) else request.edits.tint,
+                tint = if (!request.edits.isLegacyMasterRecipe) value.pair.tint.coerceIn(-150f, 150f) else request.edits.tint,
             )
         } else request.edits
         val alreadyDurable = session.actions.consumeDurableMatch(
