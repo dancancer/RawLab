@@ -1342,7 +1342,6 @@ bool validateSnapshotRow(
     const std::string& payloadJson,
     int64_t createdAt,
     int64_t updatedAt,
-    bool isUnusableFlag,
     Json& outParsedPayload,
     std::string& outReason) {
     if (hasInvalidSnapshotText(snapshotId) || !isCanonicalUuidLower(snapshotId)) {
@@ -1441,10 +1440,6 @@ bool validateSnapshotRow(
             outReason = "invalid_hdr_payload";
             return false;
         }
-    }
-    if (isUnusableFlag) {
-        outReason = "quarantined";
-        return false;
     }
     return true;
 }

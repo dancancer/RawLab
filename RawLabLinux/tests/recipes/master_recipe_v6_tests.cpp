@@ -827,6 +827,86 @@ private slots:
             QVERIFY(std::abs(ui.value(QStringLiteral("color.white_balance.tint")).toDouble() - expTint) < 1e-3);
         }
     }
+
+    // Task 92: Agent replace clears active v6 recipe diffusion/emulsion while keeping user analog when no recipe is active.
+    void testAgentReplaceClearsActiveV6RecipeEffectsAndKeepsUserAnalog() {
+        rawlab::CatalogRepository catalog;
+        const rawlab::BundledLookInfo* availLook = nullptr;
+        for (const auto& look : catalog.bundledLooks()) {
+            if (look.available) {
+                availLook = &look;
+                break;
+            }
+        }
+        QVERIFY(availLook != nullptr);
+
+        for (const QString& recipeId : {QStringLiteral("iwona_fairy_tale"), QStringLiteral("billy_dinh_cinema")}) {
+            const rawlab::MasterRecipeInfo* recipe = catalog.findMasterRecipe(recipeId);
+            QVERIFY(recipe != nullptr);
+
+            // Replace -> neutral clears recipe opticalDiffusion & filmEmulsion.
+            rawlab::DarkroomState stNeutral{};
+            rawlab::applyMasterRecipeToState(stNeutral, *recipe, false, std::nullopt);
+            QVERIFY(stNeutral.hasActiveRecipeOverlay());
+            QVERIFY(stNeutral.opticalDiffusion.enabled);
+            if (recipeId == QStringLiteral("iwona_fairy_tale")) {
+                QVERIFY(stNeutral.filmEmulsion.enabled);
+            }
+            const rawlab::AgentApplyResult neutralRes = rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{
+                    {QStringLiteral("looks.reference"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("neutral")}}},
+                    {QStringLiteral("light.exposure"), 0.25}
+                },
+                stNeutral, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
+                false, false, std::nullopt, QStringLiteral("win-rep-n"), nullptr);
+            QVERIFY(neutralRes.clampedFields.isEmpty());
+            QCOMPARE(stNeutral.lookKind, QStringLiteral("neutral"));
+            QVERIFY(stNeutral.lookId.isEmpty());
+            QVERIFY(!stNeutral.hasActiveRecipeOverlay());
+            QVERIFY(!stNeutral.opticalDiffusion.enabled);
+            QVERIFY(!stNeutral.filmEmulsion.enabled);
+            QVERIFY(std::abs(stNeutral.params.exposureEv - 0.25f) < 1e-4f);
+
+            // Replace -> bundled film look clears recipe opticalDiffusion & filmEmulsion and activates film look.
+            rawlab::DarkroomState stFilm{};
+            rawlab::applyMasterRecipeToState(stFilm, *recipe, false, std::nullopt);
+            const rawlab::AgentApplyResult filmRes = rawlab::AgentParameterMapper::applyChanges(
+                QJsonObject{
+                    {QStringLiteral("looks.reference"), QJsonObject{
+                        {QStringLiteral("kind"), QStringLiteral("builtin")},
+                        {QStringLiteral("id"), availLook->id}
+                    }}
+                },
+                stFilm, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
+                false, false, std::nullopt, QStringLiteral("win-rep-f"), nullptr);
+            QVERIFY(filmRes.clampedFields.isEmpty());
+            QCOMPARE(stFilm.lookKind, QStringLiteral("builtin"));
+            QCOMPARE(stFilm.lookId, availLook->id);
+            QCOMPARE(stFilm.params.lookPath, availLook->lutPath.toStdString());
+            QVERIFY(!stFilm.hasActiveRecipeOverlay());
+            QVERIFY(!stFilm.opticalDiffusion.enabled);
+            QVERIFY(!stFilm.filmEmulsion.enabled);
+        }
+
+        // Without an active v6 recipe, user-configured diffusion & film emulsion stay intact across replace.
+        rawlab::DarkroomState userSt{};
+        userSt.opticalDiffusion.enabled = true;
+        userSt.opticalDiffusion.intensity = 0.65;
+        userSt.filmEmulsion.enabled = true;
+        userSt.filmEmulsion.stock = QStringLiteral("Portra 400");
+        userSt.filmEmulsion.strength = 0.72;
+        const rawlab::AgentApplyResult userRes = rawlab::AgentParameterMapper::applyChanges(
+            QJsonObject{{QStringLiteral("light.exposure"), 0.3}},
+            userSt, catalog, QStringLiteral("replace"), QStringLiteral("ui"),
+            false, false, std::nullopt, QStringLiteral("win-rep-u"), nullptr);
+        QVERIFY(userRes.clampedFields.isEmpty());
+        QVERIFY(std::abs(userSt.params.exposureEv - 0.3f) < 1e-4f);
+        QVERIFY(userSt.opticalDiffusion.enabled);
+        QVERIFY(std::abs(userSt.opticalDiffusion.intensity - 0.65) < 1e-6);
+        QVERIFY(userSt.filmEmulsion.enabled);
+        QCOMPARE(userSt.filmEmulsion.stock, QStringLiteral("Portra 400"));
+        QVERIFY(std::abs(userSt.filmEmulsion.strength - 0.72) < 1e-6);
+    }
 };
 
 QTEST_MAIN(MasterRecipeV6Tests)

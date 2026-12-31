@@ -580,32 +580,36 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     DarkroomState candidate = inOutState;
     if (isReplace) {
         // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、降噪与处理身份。
+        DarkroomState source = inOutState;
+        if (source.hasActiveRecipeOverlay()) {
+            clearMasterRecipeFromState(source, isRaster, asShotWb);
+        }
         DarkroomState neutral;
-        neutral.params.processingVersion = inOutState.params.processingVersion;
-        neutral.params.exposureMode = inOutState.params.exposureMode;
-        neutral.params.x3fMode = inOutState.params.x3fMode;
-        neutral.params.rawDetail = inOutState.params.rawDetail;
+        neutral.params.processingVersion = source.params.processingVersion;
+        neutral.params.exposureMode = source.params.exposureMode;
+        neutral.params.x3fMode = source.params.x3fMode;
+        neutral.params.rawDetail = source.params.rawDetail;
         neutral.params.rasterInput = isRaster;
-        neutral.params.x3fInput = inOutState.params.x3fInput;
-        neutral.params.captureSharpening = inOutState.params.captureSharpening;
-        neutral.params.exportColorSpace = inOutState.params.exportColorSpace;
-        neutral.params.tiffCompression = inOutState.params.tiffCompression;
-        neutral.params.outputSharpening = inOutState.params.outputSharpening;
-        neutral.params.outputLongEdge = inOutState.params.outputLongEdge;
-        neutral.params.waveletDenoise = inOutState.params.waveletDenoise;
-        neutral.params.aiDenoiseEnabled = inOutState.params.aiDenoiseEnabled;
-        neutral.params.aiDenoiseStrength = inOutState.params.aiDenoiseStrength;
-        neutral.params.aiDenoiseQuality = inOutState.params.aiDenoiseQuality;
-        neutral.params.geometry = inOutState.params.geometry;
-        neutral.params.lensCorrection = inOutState.params.lensCorrection;
-        neutral.params.localMasks = inOutState.params.localMasks;
-        neutral.params.spotHeal = inOutState.params.spotHeal;
-        neutral.opticalDiffusion = inOutState.opticalDiffusion;
-        neutral.filmEmulsion = inOutState.filmEmulsion;
-        neutral.preservedWrapper = inOutState.preservedWrapper;
-        neutral.preservedState = inOutState.preservedState;
-        neutral.preservedSettings = inOutState.preservedSettings;
-        neutral.preservedUnknownSlices = inOutState.preservedUnknownSlices;
+        neutral.params.x3fInput = source.params.x3fInput;
+        neutral.params.captureSharpening = source.params.captureSharpening;
+        neutral.params.exportColorSpace = source.params.exportColorSpace;
+        neutral.params.tiffCompression = source.params.tiffCompression;
+        neutral.params.outputSharpening = source.params.outputSharpening;
+        neutral.params.outputLongEdge = source.params.outputLongEdge;
+        neutral.params.waveletDenoise = source.params.waveletDenoise;
+        neutral.params.aiDenoiseEnabled = source.params.aiDenoiseEnabled;
+        neutral.params.aiDenoiseStrength = source.params.aiDenoiseStrength;
+        neutral.params.aiDenoiseQuality = source.params.aiDenoiseQuality;
+        neutral.params.geometry = source.params.geometry;
+        neutral.params.lensCorrection = source.params.lensCorrection;
+        neutral.params.localMasks = source.params.localMasks;
+        neutral.params.spotHeal = source.params.spotHeal;
+        neutral.opticalDiffusion = source.opticalDiffusion;
+        neutral.filmEmulsion = source.filmEmulsion;
+        neutral.preservedWrapper = source.preservedWrapper;
+        neutral.preservedState = source.preservedState;
+        neutral.preservedSettings = source.preservedSettings;
+        neutral.preservedUnknownSlices = source.preservedUnknownSlices;
         if (!isRaster && asShotWb.has_value()) {
             neutral.params.wbTempKelvin = static_cast<float>(asShotWb->first);
             neutral.params.wbTint = static_cast<float>(asShotWb->second);

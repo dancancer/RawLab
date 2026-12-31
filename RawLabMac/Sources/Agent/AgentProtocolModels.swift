@@ -512,24 +512,28 @@ public enum AgentV25ParameterMapper {
 
     // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、降噪与处理身份。
     private static func resetForReplaceMode(from settings: Adjustments, asShotWB: WhiteBalance?, isRaster: Bool) -> Adjustments {
+        var source = settings
+        if source.hasActiveRecipeOverlay {
+            source.clearMasterRecipeV6()
+        }
         var reset = Adjustments()
-        if isRaster { reset.exposureMode = settings.exposureMode }
-        reset.processing = settings.processing
-        reset.captureSharpening = settings.captureSharpening
-        reset.inputProfile = settings.inputProfile
-        reset.proRAWDecodeVersion = settings.proRAWDecodeVersion
-        reset.x3fMode = settings.x3fMode
-        if let hdr = settings.hdr { reset.hdr = hdr }
-        reset.localMasks = settings.localMasks
-        reset.spotHeal = settings.spotHeal
-        reset.geometry = settings.geometry
-        reset.lensCorrection = settings.lensCorrection
-        reset.keepDenoise(from: settings)
-        reset.hdrCameraAIEnabled = settings.hdrCameraAIEnabled
-        reset.opticalDiffusion = settings.opticalDiffusion
-        reset.filmEmulsion = settings.filmEmulsion
-        reset.resolveWhiteBalance(settings.asShotWhiteBalance ?? asShotWB)
-        reset.resolveRawNoiseReductionSupport(settings.supportsRawNoiseReduction)
+        if isRaster { reset.exposureMode = source.exposureMode }
+        reset.processing = source.processing
+        reset.captureSharpening = source.captureSharpening
+        reset.inputProfile = source.inputProfile
+        reset.proRAWDecodeVersion = source.proRAWDecodeVersion
+        reset.x3fMode = source.x3fMode
+        if let hdr = source.hdr { reset.hdr = hdr }
+        reset.localMasks = source.localMasks
+        reset.spotHeal = source.spotHeal
+        reset.geometry = source.geometry
+        reset.lensCorrection = source.lensCorrection
+        reset.keepDenoise(from: source)
+        reset.hdrCameraAIEnabled = source.hdrCameraAIEnabled
+        reset.opticalDiffusion = source.opticalDiffusion
+        reset.filmEmulsion = source.filmEmulsion
+        reset.resolveWhiteBalance(source.asShotWhiteBalance ?? asShotWB)
+        reset.resolveRawNoiseReductionSupport(source.supportsRawNoiseReduction)
         return reset
     }
 

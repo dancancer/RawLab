@@ -246,7 +246,7 @@ Choosing a look or master recipe early anchors the color pipeline before fine-tu
 Since `0.18.0`, RawLab compiles the open-source (`GPL-3.0-only`) **RawLab Analog** spectral film darkroom directly into all four native clients, `sony2fuji` CLI, and `rawlab_mcp`, using offline spectral tables digitized from **23 manufacturer datasheets**:
 
 1. **20 Spectral Emulsions & 10 Print/Viewing Profiles**:
-   - **Color Negative (8)**: `Portra 160`, `Portra 400`, `Portra 800`, `Gold 200`, `Ektar 100`, `ColorPlus 200`, `800T Unbacked`, and `400D Unbacked`.
+   - **Color Negative (8)**: `Portra 160`, `Portra 400`, `Portra 800`, `Gold 200`, `Ektar 100`, `ColorPlus 200`, `800T Halation-Free`, and `400D Halation-Free`.
    - **Cinema Negative (4)**: `50D`, `200T`, `250D`, and `500T`.
    - **Reversal Slide (4)**: `Velvia 50`, `Velvia 100`, `Provia 100F`, and `Ektachrome 100` calibrated for D50 lightbox viewing.
    - **Silver-Gelatin B&W (4)**: `Tri-X 400`, `HP5 400`, `Delta 400`, and `Acros 100II` paired with Ilford Multigrade FB Classic paper.
@@ -626,7 +626,7 @@ Eight end-to-end recipes scaled from quick edits to multi-stage finishing.
 
 - **Physical Film Darkroom & Negative Scan**:
   1. Calibrate baseline exposure, white balance, and horizon first so analog density responds predictably.
-  2. Enable **RawLab Analog**, select `Portra 400` or `800T Unbacked`, and choose your film format (`35mm`, `120`, etc.).
+  2. Enable **RawLab Analog**, select `Portra 400` or `800T Halation-Free`, and choose your film format (`35mm`, `120`, etc.).
   3. Toggle **Output Mode** between **Paper Print** (e.g. `Endura Premier`) and **Negative Scan**, try one of the **8 starting presets**, then nudge **Scan Exposure**, **Contrast**, or **CMY filtration** (the preset switches to **Custom** automatically).
   4. For night scenes, add **Film-Base Halation** or a **Shadow-Retaining Mist / Sparkle Highlight Veil** diffusion preset and check **Pro Scopes** on desktop.
 - **Desktop Darkroom Assistant (macOS & Windows)**:
@@ -775,7 +775,7 @@ sony2fuji --recipe recipe.json --ai-denoise quality --ai-strength 0.75 --json
 sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.68,subject --json
 ```
 
-- **Auto Adjust (Processing v5 RAW)**: Uses scene rules (daylight, flat haze, shade, bright skies, night, lamps, snow, high key, silhouette, sunset) to suggest exposure, white balance, highlights, and mild contrast, and raises color noise reduction at high ISO (`>= 2500`). Pass `--scene` to supply a scene hint; Processing `v1`–`v4` and ordinary photos keep their existing results.
+- **Auto Adjust (Processing v5)**: Starts at Processing `v5`—RAW photos use scene rules (daylight, flat haze, shade, bright skies, night, lamps, snow, high key, silhouette, sunset) to suggest exposure, white balance, highlights, and mild contrast and raise color noise reduction at high ISO (`>= 2500`), while ordinary photos (JPEG/TIFF) also use Processing `v5` tone evaluation, relative white balance, and vibrance scaling. Pass `--scene` to supply a scene hint; only Processing `v1`–`v4` keeps its earlier results.
 - **New-photo defaults**: `--analyze` without a recipe, MCP `sync_photo_edit`, and `save_preset` start new photos on Processing `v5`, and turning off capture sharpening (`raw_detail: "off"`) works on new RAW photos at Processing `v5`.
 
 ### Local MCP Server (`rawlab_mcp`)
