@@ -2,7 +2,7 @@
 #include "Bridge/CatalogModels.h"
 #include "Bridge/DevelopController.h"
 #include "Bridge/EditStoreBridge.h"
-#include "Bridge/MasterRecipeHelpers.h"
+#include "Bridge/Recipes/MasterRecipeHelpers.h"
 #include "Bridge/Workflow/AdjustmentTransferBridge.h"
 #include "Bridge/Workflow/PresetStoreBridge.h"
 

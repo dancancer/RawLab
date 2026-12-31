@@ -1,5 +1,5 @@
 #include "CatalogModels.h"
-#include "MasterRecipeHelpers.h"
+#include "Recipes/MasterRecipeHelpers.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>

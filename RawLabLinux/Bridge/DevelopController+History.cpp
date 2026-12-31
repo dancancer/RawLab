@@ -1,6 +1,6 @@
 #include "DevelopController.h"
 #include "DisplayV5RelativeWhiteBalance.h"
-#include "MasterRecipeHelpers.h"
+#include "Recipes/MasterRecipeHelpers.h"
 
 #include <algorithm>
 #include <cmath>

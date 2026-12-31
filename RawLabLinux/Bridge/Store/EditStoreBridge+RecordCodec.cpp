@@ -1,5 +1,5 @@
-#include "EditStoreBridge.h"
-#include "../Workspace/PhotoFileIdentity.h"
+#include "../EditStoreBridge.h"
+#include "../../Workspace/PhotoFileIdentity.h"
 #include "sony2fuji_c.h"
 
 #include <QDir>

@@ -1,7 +1,7 @@
 #include "AgentParameterMapper.h"
 #include "AgentMaskMapper.h"
 #include "Bridge/LocalizedText.h"
-#include "Bridge/MasterRecipeHelpers.h"
+#include "Bridge/Recipes/MasterRecipeHelpers.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QJsonArray>

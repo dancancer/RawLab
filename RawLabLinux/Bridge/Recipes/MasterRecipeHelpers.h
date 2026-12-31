@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CatalogModels.h"
+#include "../CatalogModels.h"
 
 #include <optional>
 #include <utility>
