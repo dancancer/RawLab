@@ -527,6 +527,17 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         }
     }
 
+    const bool touchedRecipeOrOverlay = adj.masterRecipeId.has_value() ||
+        adj.explicitNulls.count("recipe_overlay") > 0 ||
+        adj.explicitInputs.count("master_recipe_settings_version") > 0;
+    std::optional<std::string> finalRecipeId;
+    if (outFinalState.contains("masterRecipeID") && outFinalState.at("masterRecipeID").is_string() &&
+        !outFinalState.at("masterRecipeID").get<std::string>().empty()) {
+        finalRecipeId = outFinalState.at("masterRecipeID").get<std::string>();
+    }
+    enforceFinalStoreRecipeOverlay(outFinalState.at("settings"), finalRecipeId, touchedRecipeOrOverlay, false);
+    finalRecord["state"] = outFinalState;
+
     EditStoreSqlite::EditSyncBridgeUpdate update;
     update.identityJson = dumpCompactJson(identityJson);
     update.canonicalStateJson = dumpCompactJson(outFinalState);

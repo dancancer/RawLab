@@ -29,6 +29,17 @@ class MasterRecipeV6McpTests(unittest.TestCase):
         listed = catalog.list_looks(category="master_recipe")
         self.assertEqual(listed["total_count"], 13)
         self.assertNotIn("cinestill_800t", [item["id"] for item in listed["looks"]])
+        by_id = {r["id"]: r for r in active}
+        for item in listed["looks"]:
+            self.assertIn("recipe_overlay", item)
+            expected_ov = catalog.master_recipe_overlay(by_id[item["id"]])
+            self.assertEqual(item["recipe_overlay"], expected_ov)
+            self.assertEqual(item["recipe_overlay"]["id"], item["id"])
+            self.assertAlmostEqual(
+                item["recipe_overlay"]["highlights"],
+                -float(by_id[item["id"]].get("highlightsDelta", 0.0)) / 100.0,
+                places=6,
+            )
         found_retired = catalog.find_master_recipe("cinestill_800t")
         self.assertIsNotNone(found_retired)
         self.assertTrue(found_retired["retired"])
@@ -83,6 +94,41 @@ class MasterRecipeV6McpTests(unittest.TestCase):
                 is_raster=False,
             )
             self.assertNotIn("from_original", req_default)
+
+            # Auto-fills recipe_overlay from catalog when v6 master_recipe_id is specified without overlay
+            caller_adj: dict[str, object] = {"contrast": -6.0}
+            req_autofill = gui_sync._build_sync_photo_edit_request(
+                data_dir=Path(td),
+                photo_canonical=Path(td) / "a.arw",
+                adjustments=caller_adj,
+                is_raster=False,
+                master_recipe_id="hamada_daylight_v2",
+            )
+            hamada = catalog.find_master_recipe("hamada_daylight_v2")
+            assert hamada is not None
+            self.assertEqual(req_autofill["adjustments"]["recipe_overlay"], catalog.master_recipe_overlay(hamada))
+            self.assertNotIn("recipe_overlay", caller_adj)
+
+            # Explicit legacy version (<6) does NOT auto-fill recipe_overlay
+            req_legacy = gui_sync._build_sync_photo_edit_request(
+                data_dir=Path(td),
+                photo_canonical=Path(td) / "a.arw",
+                adjustments={"master_recipe_settings_version": 4, "exposure": 0.1},
+                is_raster=False,
+                master_recipe_id="hamada_daylight_v2",
+            )
+            self.assertNotIn("recipe_overlay", req_legacy["adjustments"])
+
+            # Explicit recipe_overlay=None is preserved so gui_store rejects it cleanly
+            req_null_ov = gui_sync._build_sync_photo_edit_request(
+                data_dir=Path(td),
+                photo_canonical=Path(td) / "a.arw",
+                adjustments={"recipe_overlay": None},
+                is_raster=False,
+                master_recipe_id="hamada_daylight_v2",
+            )
+            self.assertIn("recipe_overlay", req_null_ov["adjustments"])
+            self.assertIsNone(req_null_ov["adjustments"]["recipe_overlay"])
             with self.assertRaises(AdapterError):
                 gui_sync._build_sync_photo_edit_request(
                     data_dir=Path(td),

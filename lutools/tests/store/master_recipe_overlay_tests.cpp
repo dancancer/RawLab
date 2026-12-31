@@ -3,6 +3,7 @@
 #include "domain/recipe/master_recipe_overlay.h"
 #include "domain/recipe/params_binary_tlv.h"
 #include "domain/store/batch_journal.h"
+#include "sony2fuji/gui_store.h"
 #include "nlohmann/json.hpp"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
@@ -691,6 +692,122 @@ void testTransferLooksOnlyV6AndLegacySwitch() {
         "Legacy->v6 switch must reset legacy exposure/highlights/shadows/tint while preserving custom RAW temperature", __FILE__, __LINE__);
 }
 
+void testRawV6FullCopyToRasterValidatesRecopiesAndSavesPreset(const TempDir& dir) {
+    Json bands = Json::object();
+    for (const char* b : {"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"}) {
+        bands[b] = {{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+    }
+    const Json defaultWheel = {{"hue", 0.0}, {"saturation", 0.0}, {"luminance", 0.0}};
+    Json fullValues = {
+        {"looks.reference", {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}}},
+        {"looks.strength", 1.0},
+        {"light.exposure", 0.25},
+        {"light.exposure_mode", "preview_display"},
+        {"light.contrast", 0.94},
+        {"light.highlights", 0.15},
+        {"light.shadows", 0.10},
+        {"light.s_curve", 0.0},
+        {"light.curve", {{"mode", "legacy"}, {"points", Json::array()}}},
+        {"light.curve.apply_to_luminosity", false},
+        {"tone.black_point", 0.0},
+        {"tone.white_point", 0.0},
+        {"color.vibrance", 0.0},
+        {"color.saturation", 1.0},
+        {"color.white_balance.mode", "camera"},
+        {"color.white_balance.temperature_kelvin", nullptr},
+        {"color.white_balance.tint", nullptr},
+        {"color.grading.shadows", defaultWheel},
+        {"color.grading.midtones", defaultWheel},
+        {"color.grading.highlights", defaultWheel},
+        {"color.grading.blending", 50.0},
+        {"color.grading.balance", 0.0},
+        {"color.calibration.shadow_tint", 0.0},
+        {"color.calibration.red_hue", 0.0},
+        {"color.calibration.red_saturation", 0.0},
+        {"color.calibration.green_hue", 0.0},
+        {"color.calibration.green_saturation", 0.0},
+        {"color.calibration.blue_hue", 0.0},
+        {"color.calibration.blue_saturation", 0.0},
+        {"color.selective_color", {{"method", "relative"}, {"bands", bands}}},
+        {"effects.clarity", 0.0},
+        {"effects.dehaze", 0.0},
+        {"effects.texture", 0.0},
+        {"effects.halation.amount", 0.0},
+        {"effects.halation.threshold", 75.0},
+        {"effects.halation.radius", 35.0},
+        {"effects.halation.hue", 0.0},
+        {"effects.bloom.amount", 0.0},
+        {"effects.bloom.threshold", 70.0},
+        {"effects.bloom.radius", 40.0},
+        {"effects.grain.amount", 0.0},
+        {"effects.grain.size", 25.0},
+        {"effects.grain.roughness", 50.0},
+        {"effects.grain.tone_curve", "legacy"},
+        {"effects.grain.format_preset", "custom"},
+    };
+    for (const char* axis : {"hue", "saturation", "lightness"}) {
+        for (const char* ch : {"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}) {
+            fullValues[std::string("color.hsl.") + axis + "." + ch] = 0.0;
+        }
+    }
+
+    const Json ov = {{"id", "hamada_daylight_v2"}, {"exposure", 0.16}, {"highlights", 0.42}, {"shadows", 0.20}, {"tint", -3.0}};
+    const Json rawPayload = {
+        {"payload_version", 1},
+        {"scope_version", 1},
+        {"source", {
+            {"identifier", "raw-full.ARW"},
+            {"is_raw", true},
+            {"processing_version", 5},
+            {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", 1.0}, {"settings_version", 6}, {"recipe_overlay", ov}}},
+        }},
+        {"values", fullValues},
+    };
+    const Json rasterTarget = {
+        {"kind", "sdr_raster"},
+        {"processing_version", 5},
+        {"available_looks", Json::array({"recipe:hamada_daylight_v2"})},
+    };
+    const Json copied = transfer::prepareTransferJson(rawPayload, rasterTarget);
+    const Json& st = copied.at("state");
+    require(st.at("color.white_balance.mode") == "none" &&
+            st.at("color.white_balance.temperature_kelvin").is_null() &&
+            st.at("color.white_balance.tint").is_null(),
+        "RAW->JPG full v6 copy must emit mode=none with null temp and null tint", __FILE__, __LINE__);
+
+    // 1. Resulting raster state must pass TransferPayload::parseAndValidate
+    const Json rasterCopyPayload = {
+        {"payload_version", 1},
+        {"scope_version", 1},
+        {"source", {
+            {"identifier", "copied.JPG"},
+            {"is_raw", false},
+            {"processing_version", 5},
+            {"recipe", copied.at("recipe")},
+        }},
+        {"values", st},
+    };
+    (void)transfer::TransferPayload::parseAndValidate(rasterCopyPayload);
+
+    // 2. Resulting raster payload can be re-copied onto another JPG
+    const Json recopied = transfer::prepareTransferJson(rasterCopyPayload, rasterTarget);
+    require(recopied.at("state").at("color.white_balance.tint").is_null() &&
+            recopied.at("recipe").at("recipe_overlay") == ov,
+        "Re-copying the raster v6 payload onto another JPG must succeed cleanly", __FILE__, __LINE__);
+
+    // 3. Resulting raster state can be saved as a preset without strict-JSON failure
+    const fs::path presetDir = dir.path / "preset-raw-to-jpg";
+    const Json presetReq = {
+        {"data_dir", presetDir.u8string()},
+        {"name", "RawToJpgV6Preset"},
+        {"is_raw", false},
+        {"values", st},
+        {"recipe_context", copied.at("recipe")},
+    };
+    const auto presetRes = gui_store::savePresetFromRequestJson(presetReq.dump());
+    require(presetRes.ok, "Saving preset from RAW->JPG v6 copied raster state must succeed", __FILE__, __LINE__);
+}
+
 }
 
 int main() {
@@ -699,6 +816,7 @@ int main() {
     testRasterRelativeWbAndExtremeClamping();
     testBatchJournalAcceptsV6AndRejectsV7();
     testTransferLooksOnlyV6AndLegacySwitch();
+    testRawV6FullCopyToRasterValidatesRecopiesAndSavesPreset(dir);
     std::cout << "master_recipe_overlay_tests passed\n";
     return 0;
 }
