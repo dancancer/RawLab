@@ -1,5 +1,6 @@
 #include "agent_commands_internal.h"
 #include "sony2fuji/auto_adjust.h"
+#include "sony2fuji/raw_processor.h"
 
 #include <chrono>
 #include <cmath>
@@ -45,6 +46,7 @@ Json editsFromReport(const Json& starting, const AutoAdjustReport& report) {
             {"relative_temperature", std::round(report.temperature)}, {"relative_tint", std::round(report.tint)}};
     }
     Json tone = Json::object();
+    if (report.contrast != 0) tone["contrast"] = rounded(1.0f + report.contrast, 2);
     if (report.highlights != 0) tone["highlights"] = rounded(-report.highlights, 2);  // 配方里正值压暗
     if (report.shadows != 0) tone["shadows"] = rounded(report.shadows, 2);
     if (report.blackPoint != 0) tone["black_point"] = rounded(report.blackPoint, 2);
@@ -73,6 +75,14 @@ Json reportJson(const AutoAdjustReport& report) {
 int failRender(const AgentCommandOptions& opts, sony2fuji_status status, const std::string& detail) {
     return failCommand(opts, statusCode(status),
         detail.empty() ? std::string(sony2fuji_status_message(status)) : detail, status);
+}
+
+// 提亮一档等于感光度翻倍。只去彩色噪点，亮度颗粒带着细节，留着。
+bool needsColorDenoise(const std::string& path, float exposureEv) {
+    constexpr float kNoisyIso = 2500.0f;
+    RawIdentificationMetadata metadata;
+    if (RAWProcessor::inspectIdentificationMetadata(path, metadata) != ErrorCode::Success) return false;
+    return std::isfinite(metadata.iso) && metadata.iso * std::exp2(std::max(0.0f, exposureEv)) >= kNoisyIso;
 }
 
 sony2fuji_status estimate(const AgentCommandOptions& opts, const EditRecipe& recipe, AutoAdjustScene scene,
@@ -153,7 +163,18 @@ int handleAutoAdjustCommand(const AgentCommandOptions& opts, WorkerSessionState*
     if (status == SONY2FUJI_STATUS_UNSUPPORTED && sourceError.empty())
         sourceError = "Nothing to meter: the image is almost entirely black, or its format is not supported";
     if (status != SONY2FUJI_STATUS_OK) return failRender(opts, status, sourceError);
-    const Json edits = editsFromReport(starting["edits"], report);
+    Json edits = editsFromReport(starting["edits"], report);
+    if (edits.contains("denoise") && needsColorDenoise(neutral.inputPath, report.exposureEv)) {
+        Json denoised = edits;
+        denoised["denoise"] = {{"chroma_mode", 1}, {"wavelet", {{"enabled", true}, {"luma", 0}, {"chroma", 30}, {"coarse", 50}}}};
+        parse(denoised, recipe);
+        DiagnosticsToStderr diagnostics;
+        // 有的平台没有编进彩色降噪，引擎不收这份配方，就保留起点的轻微降噪。
+        if (sony2fuji_apply_params(worker.session, serializeEditRecipe(recipe).c_str()) == SONY2FUJI_STATUS_OK) {
+            edits = std::move(denoised);
+            report.notes.push_back({"denoise", .8f, "high_iso", "感光度高或提亮较多，去掉彩色噪点，保留颗粒"});
+        }
+    }
     Json result = reportJson(report);
     result["elapsed_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     result["as_shot_white_balance"] = nullptr;

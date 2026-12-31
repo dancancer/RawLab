@@ -617,8 +617,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store_capture_sharpening.h` | `lutools/src/domain/store/gui_store_capture_sharpening.h` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
-| `lutools/src/domain/tone/photo_auto_adjust.cpp` | `lutools/src/domain/tone/photo_auto_adjust.cpp` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, tone endpoints, vibrance) |
-| `lutools/src/domain/tone/photo_auto_adjust.h` | `lutools/src/domain/tone/photo_auto_adjust.h` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, tone endpoints, vibrance) |
+| `lutools/src/domain/tone/photo_auto_adjust.cpp` | `lutools/src/domain/tone/photo_auto_adjust.cpp` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |
+| `lutools/src/domain/tone/photo_auto_adjust.h` | `lutools/src/domain/tone/photo_auto_adjust.h` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
 | `lutools/src/domain/tone/photo_basic_controls_v3.h` | `lutools/src/domain/tone/photo_basic_controls_v3.h` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
 | `lutools/src/domain/tone/photo_display_v5_exposure.cpp` | `lutools/src/domain/tone/photo_display_v5_exposure.cpp` | Layer 4 (`domain`) | Basic v5 display-input relative white balance eyedropper solver |
