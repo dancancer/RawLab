@@ -300,7 +300,7 @@ final class MasterRecipeV6AndRetirementTests: XCTestCase {
         let mismatchedJSON = """
         {
             "settingsVersion": 2,
-            "processing": {"version": 5, "quality": "standard"},
+            "processing": {"family": "rawlab", "version": 5, "quality": "standard"},
             "x3fMode": "normal-v1",
             "exposureMode": "preview_display",
             "exposure": 0.4,

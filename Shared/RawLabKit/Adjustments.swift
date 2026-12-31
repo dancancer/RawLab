@@ -376,7 +376,6 @@ public struct Adjustments: Equatable, Codable {
         stage4.bwMixer = nil
         stage4.photoEffects = nil
         stage4.filmOptics = nil
-        stage4.opticalDiffusion = nil
         stage4.filmEmulsion = nil
         stage4.sharpening = 0.0
         stage4.sharpenV2 = nil

@@ -445,7 +445,7 @@ final class MacMasterRecipeTests: XCTestCase {
 
         var switched = Adjustments()
         switched.setEffect(.vignetteAmount, to: -30)
-        switched.applyMasterRecipe(.rkrkrkCyberpunk)
+        switched.applyMasterRecipe(v5Recipe)
         XCTAssertGreaterThan(switched.filmOpticsSettings.halationAmount, 0)
         XCTAssertGreaterThan(switched.effectSettings.grainAmount, 0)
         switched.applyMasterRecipe(.withlukeEpic)

@@ -891,7 +891,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     }
 
     func testWhiteBalanceGuards() throws {
-        var recipe = Adjustments(); recipe.applyMasterRecipe(.hamadaDaylightV2)
+        var recipe = Adjustments(); recipe.applyMasterRecipe(v5Recipe)
         recipe.tint = 5; recipe.strength = 1
         let look = try MacAdjustmentTransfer.capture(scope: .custom([.look]), snapshot: state(film: "builtin:PROVIA.cube"), context: raw)
         assertRejects("Detaching target recipe cannot materialize missing camera calibration") {
@@ -950,7 +950,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         assertRejects("Fixed Kelvin requires an explicitly compatible target mode") {
             _ = try MacAdjustmentTransfer.prepare(payload: temperature, target: state(), context: raw)
         }
-        source.applyMasterRecipe(.hamadaDaylightV2); source.tint = 5; source.strength = 0.5
+        source.applyMasterRecipe(v5Recipe); source.tint = 5; source.strength = 0.5
         let relative = try MacAdjustmentTransfer.capture(scope: .custom([.tint]), snapshot: state(source), context: raw)
         let relativeApplied = try MacAdjustmentTransfer.prepare(payload: relative, target: state(target), context: raw)
         XCTAssertTrue(
@@ -958,7 +958,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
             "Relative tint-only paste resolves target calibration while preserving fixed Kelvin"
         )
         var recipeTarget = Adjustments(); recipeTarget.resolveWhiteBalance(WhiteBalance(temperature: 5200, tint: 8))
-        recipeTarget.applyMasterRecipe(.hamadaDaylightV2); recipeTarget.strength = 0.5
+        recipeTarget.applyMasterRecipe(v5Recipe); recipeTarget.strength = 0.5
         assertRejects("Fixed tint-only payload is rejected before relative math on a camera-mode recipe target") {
             _ = try MacAdjustmentTransfer.prepare(payload: tint, target: state(recipeTarget), context: raw)
         }
