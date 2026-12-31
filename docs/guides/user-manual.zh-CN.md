@@ -1,8 +1,8 @@
-# RawLab 用户操作手册（v0.19.0）
+# RawLab 用户操作手册（v0.20.0）
 
 [简体中文](user-manual.zh-CN.md) | [English](user-manual.md) | [在线交互式手册（GitHub Pages）](https://dancancer.github.io/RawLab/zh/) | [官方网站](https://raw-lab.io/zh/)
 
-> 面向 **RawLab v0.19.0（Build 41）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端，以及 Linux 测试版：快速上手、支持格式、处理版本 v5、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
+> 面向 **RawLab v0.20.0（Build 44）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端，以及 Linux 测试版：快速上手、支持格式、处理版本 v5、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
 
 ---
 
@@ -94,11 +94,11 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 
 <!-- manual-meta: id="installation" tag="入门指南" difficulty="beginner" -->
 
-从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.19.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
+从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.20.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
 
 ### macOS（macOS 14+，HDR 编辑需 macOS 15+）
 
-1. 下载 `RawLab-Mac-0.19.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.19.0-x86_64.zip`（Intel）。
+1. 下载 `RawLab-Mac-0.20.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.20.0-x86_64.zip`（Intel）。
 2. 解压后将 `RawLab Mac.app` 移至用户可写目录（如 `/Applications`）。
 3. 首次启动若被拦截，前往 **系统设置 → 隐私与安全性** 点击 **仍要打开**。
 
@@ -107,19 +107,19 @@ Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装
 ### Windows（Windows 10 / 11 x64）
 
 1. **推荐**：运行 `RawLab.Desktop-stable-Setup.exe`，支持 P-256 验签自动更新。
-2. **便携版**：解压 `RawLab-Windows-0.19.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
+2. **便携版**：解压 `RawLab-Windows-0.20.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
 3. 若弹出 SmartScreen 提示，点击 **更多信息 → 仍要运行**。
 
 ### Android（Android 8.0+，ARM64 / x86_64）
 
-1. 下载安装正式签名 `RawLab-Android-0.19.0.apk`。
+1. 下载安装正式签名 `RawLab-Android-0.20.0.apk`。
 2. 后续正式 APK 沿用同一签名，可直接覆盖升级。
 
 > **警告**：正式 APK 无法覆盖本地编译的 Debug 包；请先导出重要成片与配方，卸载 Debug 包后再安装正式版。
 
 ### iPhone / iPad（iOS 18+）
 
-官方发布未签名包 `RawLab-iOS-0.19.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
+官方发布未签名包 `RawLab-iOS-0.20.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
 
 ### Linux 测试版（x86_64）
 

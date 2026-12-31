@@ -1,8 +1,8 @@
-# RawLab User Manual (v0.19.0)
+# RawLab User Manual (v0.20.0)
 
 [English](user-manual.md) | [简体中文](user-manual.zh-CN.md) | [Interactive Online Manual (GitHub Pages)](https://dancancer.github.io/RawLab/en/) | [Official Website](https://raw-lab.io)
 
-> Guide for **RawLab v0.19.0 (Build 41)** on macOS, Windows, iPhone, iPad, and Android, and for the Linux beta: quick start, supported formats, Processing v5, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
+> Guide for **RawLab v0.20.0 (Build 44)** on macOS, Windows, iPhone, iPad, and Android, and for the Linux beta: quick start, supported formats, Processing v5, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
 
 ---
 
@@ -94,11 +94,11 @@ The Linux beta is first published with 0.19.0. The tables in this manual do not 
 
 <!-- manual-meta: id="installation" tag="Getting Started" difficulty="beginner" -->
 
-Download official `0.19.0` packages and `SHA256SUMS.txt` from the [Official Download Page](https://raw-lab.io/download/) or [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest). See [Installation Guide](installation.md) for checksums and licenses.
+Download official `0.20.0` packages and `SHA256SUMS.txt` from the [Official Download Page](https://raw-lab.io/download/) or [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest). See [Installation Guide](installation.md) for checksums and licenses.
 
 ### macOS (macOS 14+, macOS 15+ for HDR)
 
-1. Download `RawLab-Mac-0.19.0-arm64.zip` (Apple Silicon) or `RawLab-Mac-0.19.0-x86_64.zip` (Intel).
+1. Download `RawLab-Mac-0.20.0-arm64.zip` (Apple Silicon) or `RawLab-Mac-0.20.0-x86_64.zip` (Intel).
 2. Unzip and move `RawLab Mac.app` to a user-writable folder such as `/Applications`.
 3. If blocked on first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.
 
@@ -107,19 +107,19 @@ Download official `0.19.0` packages and `SHA256SUMS.txt` from the [Official Down
 ### Windows (Windows 10 / 11 x64)
 
 1. **Recommended**: Run `RawLab.Desktop-stable-Setup.exe` for per-user install with P-256 signed auto-updates.
-2. **Portable ZIP**: Extract `RawLab-Windows-0.19.0-x64.zip`, keep the entire folder intact, and launch `RawLab.exe` (manual updates).
+2. **Portable ZIP**: Extract `RawLab-Windows-0.20.0-x64.zip`, keep the entire folder intact, and launch `RawLab.exe` (manual updates).
 3. If SmartScreen appears, click **More info → Run anyway**.
 
 ### Android (Android 8.0+, ARM64 / x86_64)
 
-1. Download and install the release-signed `RawLab-Android-0.19.0.apk`.
+1. Download and install the release-signed `RawLab-Android-0.20.0.apk`.
 2. Future release APKs share the same signing key for in-place upgrades.
 
 > **Warning**: Release APKs cannot overwrite a locally compiled Debug APK. Export important edits first, uninstall the debug build, then install the release APK.
 
 ### iPhone / iPad (iOS 18+)
 
-RawLab publishes an unsigned IPA (`RawLab-iOS-0.19.0-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
+RawLab publishes an unsigned IPA (`RawLab-iOS-0.20.0-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
 
 ### Linux Beta (x86_64)
 

@@ -5,6 +5,8 @@ release notes include assets, installation requirements and validation limits.
 
 ## [Unreleased]
 
+## [0.20.0]
+
 ### Added
 
 - **Basic Sliders Closer to Lightroom — Processing Version 5 (`#1175`)**: New RAW, JPEG, and TIFF photos without saved edits default to Processing `v5`, so Contrast, Highlights, Shadows, Dehaze, Vibrance, Texture, and Clarity produce a closer look at the same slider numbers (Whites and Blacks stay unchanged), and local masks use the same algorithms. On JPEG and TIFF photos, Exposure, Temperature (`-100` to `100` slider), and Tint are rebuilt too. Photos with saved edits keep their recorded version and render as before. RawLab `0.19.2` and older cannot read `v5` edits or presets, and older Linux builds (`0.19.0`–`0.19.2`) write `v5` back as `4` on save.
