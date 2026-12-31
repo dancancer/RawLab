@@ -36,6 +36,7 @@ bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool
            a.lookKind == b.lookKind &&
            a.lookId == b.lookId &&
            a.masterRecipeSettingsVersion == b.masterRecipeSettingsVersion &&
+           a.recipeOverlay == b.recipeOverlay &&
            a.opticalDiffusion.toJson(false) == b.opticalDiffusion.toJson(false) &&
            a.filmEmulsion.toJson(false) == b.filmEmulsion.toJson(false);
 }
@@ -271,7 +272,7 @@ void DevelopController::evaluateExternalEditsChange() {
         diskState.params.dropAiForNormalX3f();
         if (!isRasterPhoto_ && hasAsShotWb_ &&
             diskState.params.wbMode == 0u &&
-            diskState.lookKind != QStringLiteral("recipe")) {
+            !(diskState.lookKind == QStringLiteral("recipe") && !diskState.hasActiveRecipeOverlay())) {
             diskState.params.wbTempKelvin = asShotTempKelvin_;
             diskState.params.wbTint = asShotTint_;
         }
@@ -371,7 +372,8 @@ void DevelopController::acceptExternalReload() {
     if (loaded) {
         onDisk.params.x3fInput = isX3fPhoto_;
         onDisk.params.dropAiForNormalX3f();
-        if (!isRasterPhoto_ && hasAsShotWb_ && onDisk.params.wbMode == 0u && onDisk.lookKind != QStringLiteral("recipe")) {
+        if (!isRasterPhoto_ && hasAsShotWb_ && onDisk.params.wbMode == 0u &&
+            !(onDisk.lookKind == QStringLiteral("recipe") && !onDisk.hasActiveRecipeOverlay())) {
             onDisk.params.wbTempKelvin = asShotTempKelvin_;
             onDisk.params.wbTint = asShotTint_;
         }

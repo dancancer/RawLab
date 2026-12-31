@@ -151,7 +151,7 @@ void applyPreparedColorAndWb(
             }
             if (tintVal.isDouble()) {
                 outState.params.wbTint = static_cast<float>(std::clamp(tintVal.toDouble(), -150.0, 150.0));
-            } else if (outState.lookKind == QStringLiteral("recipe")) {
+            } else if (outState.lookKind == QStringLiteral("recipe") && !outState.hasActiveRecipeOverlay()) {
                 outState.params.wbTint = 0.0f;
             } else {
                 outState.params.wbTint = asShotWb.has_value()
@@ -329,6 +329,12 @@ void applyPreparedStateToDarkroom(
             if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(id)) {
                 if (lookWasTransferred) {
                     outState.masterRecipeSettingsVersion = srcRecipe.value(QStringLiteral("settings_version")).toInt(mr->settingsVersion);
+                    if (srcRecipe.value(QStringLiteral("recipe_overlay")).isObject()) {
+                        const auto ov = RecipeOverlayState::fromJson(srcRecipe.value(QStringLiteral("recipe_overlay")).toObject());
+                        outState.recipeOverlay = (ov.has_value() && ov->validFor(id)) ? ov : std::nullopt;
+                    } else {
+                        outState.recipeOverlay.reset();
+                    }
                 }
                 const int effVer = outState.masterRecipeSettingsVersion > 0 ? outState.masterRecipeSettingsVersion : mr->settingsVersion;
                 const QString lutFile = (effVer < 5 && !mr->legacyLutFileName.isEmpty())
@@ -338,8 +344,11 @@ void applyPreparedStateToDarkroom(
                 } else {
                     outState.params.lookPath.clear();
                 }
+            } else if (lookWasTransferred) {
+                outState.recipeOverlay.reset();
             }
         } else if (kind == QStringLiteral("recipe_lut") && !id.isEmpty()) {
+            outState.recipeOverlay.reset();
             QString lutLookup = id;
             if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(id)) {
                 const int srcVer = payloadObj.value(QStringLiteral("source")).toObject()
@@ -372,6 +381,7 @@ void applyPreparedStateToDarkroom(
                 outState.params.lookPath.clear();
             }
         } else if (kind == QStringLiteral("builtin") && !id.isEmpty()) {
+            outState.recipeOverlay.reset();
             if (const BundledLookInfo* bl = catalog.findBundledLook(id)) {
                 outState.lookKind = QStringLiteral("builtin");
                 outState.lookId = bl->id;
@@ -382,6 +392,7 @@ void applyPreparedStateToDarkroom(
                 outState.params.lookPath.clear();
             }
         } else {
+            outState.recipeOverlay.reset();
             outState.lookKind = QStringLiteral("neutral");
             outState.lookId.clear();
             outState.params.lookPath.clear();

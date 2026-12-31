@@ -212,6 +212,7 @@ struct StartupOptions {
     QString inspectorTab;
     QString lookId;
     QString masterRecipeId;
+    bool applyRecipeFromOriginal = false;
     double exposureEv = 0.0;
     bool hasExposure = false;
     int previewEdge = 2048;
@@ -240,13 +241,14 @@ int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     const QCommandLineOption tabOpt(QStringLiteral("inspector-tab"), QStringLiteral("Initial inspector tab: looks, light, color, or detail."), QStringLiteral("tab"));
     const QCommandLineOption lookOpt(QStringLiteral("look"), QStringLiteral("Apply a bundled look id on startup."), QStringLiteral("id"));
     const QCommandLineOption recipeOpt(QStringLiteral("master-recipe"), QStringLiteral("Apply a master recipe id on startup."), QStringLiteral("id"));
+    const QCommandLineOption fromOriginalOpt(QStringLiteral("apply-recipe-from-original"), QStringLiteral("Apply current recipe from original base after startup adjustments."));
     const QCommandLineOption openProcessingOpt(QStringLiteral("open-processing"), QStringLiteral("Open processing settings popup on startup."));
     const QCommandLineOption openExportOpt(QStringLiteral("open-export"), QStringLiteral("Open export dialog on startup."));
     const QCommandLineOption waitThumbsOpt(QStringLiteral("wait-thumbs"), QStringLiteral("Wait for background thumbnails before --smoke capture."));
     const QCommandLineOption conflictOpt(QStringLiteral("simulate-external-conflict"), QStringLiteral("Simulate an unsaved draft vs external edit conflict."));
     const QCommandLineOption extReloadOpt(QStringLiteral("smoke-after-external-reload"), QStringLiteral("Print READY_FOR_EXTERNAL_EDIT and capture after external reload."), QStringLiteral("png"));
     for (const auto& opt : {smokeOpt, openOpt, addRootOpt, modeOpt, exposureOpt, previewEdgeOpt, sizeOpt, openDrawerOpt,
-                            tabOpt, lookOpt, recipeOpt, openProcessingOpt, openExportOpt, waitThumbsOpt, conflictOpt, extReloadOpt}) {
+                            tabOpt, lookOpt, recipeOpt, fromOriginalOpt, openProcessingOpt, openExportOpt, waitThumbsOpt, conflictOpt, extReloadOpt}) {
         parser.addOption(opt);
     }
     parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("Optional photo or folder path to open."));
@@ -302,6 +304,7 @@ int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     out.inspectorTab = parser.isSet(tabOpt) ? parser.value(tabOpt).trimmed().toLower() : QString();
     out.lookId = parser.isSet(lookOpt) ? parser.value(lookOpt).trimmed() : QString();
     out.masterRecipeId = parser.isSet(recipeOpt) ? parser.value(recipeOpt).trimmed() : QString();
+    out.applyRecipeFromOriginal = parser.isSet(fromOriginalOpt);
     out.openDrawer = parser.isSet(openDrawerOpt);
     out.openProcessing = parser.isSet(openProcessingOpt);
     out.openExport = parser.isSet(openExportOpt);
@@ -352,6 +355,9 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
         }
         if (!opts.masterRecipeId.isEmpty()) {
             controller->applyMasterRecipe(opts.masterRecipeId);
+            if (opts.applyRecipeFromOriginal) {
+                controller->applyCurrentRecipeFromOriginal();
+            }
         } else if (!opts.lookId.isEmpty()) {
             controller->applyBundledLook(opts.lookId);
         }
