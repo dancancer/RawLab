@@ -2131,7 +2131,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             try check(live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamada,
                       "switching recipe and strength keeps warm live recipe preview cache")
             // 验证“从原片套用”作为单步撤销/重做，以及停用配方 cinestill_800t 不可新套。
-            try check(!live.canApplyRecipeFromOriginal, "apply from original is disabled when base values are at original")
+            try check(live.canApplyRecipeFromOriginal, "apply from original enables while prior base exposure/WB remain modified")
+            live.applyCurrentRecipeFromOriginal()
+            try check(!live.canApplyRecipeFromOriginal, "apply from original is disabled once base values return to original")
             live.settings.exposure = 0.8
             live.settings.highlights = -0.25
             live.settings.shadows = 0.2
