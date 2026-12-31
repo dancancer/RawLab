@@ -121,7 +121,7 @@ extension MacAnalogDarkroomControls {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(formatChoices.count > AnalogFilmFormat.uiCases.count ? .mini : .small)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("analog.film.format")
                 }
 
@@ -143,7 +143,7 @@ extension MacAnalogDarkroomControls {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("analog.film.outputMode")
                 }
 

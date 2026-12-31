@@ -218,9 +218,21 @@ struct AnalogDarkroomLayoutTests {
                                                  label, rectInHost.maxX, inspectorWidth - horizontalPadding,
                                                  rectInHost.width, view.fittingSize.width))
                     }
-                    if view is NSSegmentedControl, view.fittingSize.width > usableWidth + tolerance {
-                        caseIssues.append(String(format: "%@ fittingWidth=%.1f > %.1f",
-                                                 label, view.fittingSize.width, usableWidth))
+                    if view is NSSegmentedControl {
+                        if snapshotDir != nil, (spec.name == "print-standard" || spec.name == "print-advanced-expanded"), (lang.short == "zh" || lang.short == "en") {
+                            print(String(format: "SEG [%@/%@] id=%@ minX=%.1f maxX=%.1f w=%.1f fit=%.1f",
+                                         lang.code, spec.name, id, rectInHost.minX, rectInHost.maxX, rectInHost.width, view.fittingSize.width))
+                        }
+                        if view.fittingSize.width > usableWidth + tolerance {
+                            caseIssues.append(String(format: "%@ fittingWidth=%.1f > %.1f",
+                                                     label, view.fittingSize.width, usableWidth))
+                        }
+                        // Ensure stacked segmented pickers are leading-aligned rather than centered.
+                        let maxExpectedMinX: CGFloat = spec.expandAdvanced ? 32.0 : (horizontalPadding + 4.0)
+                        if rectInHost.minX > maxExpectedMinX {
+                            caseIssues.append(String(format: "%@ minX=%.1f > %.1f (not leading-aligned)",
+                                                     label, rectInHost.minX, maxExpectedMinX))
+                        }
                     }
                 }
 
@@ -231,10 +243,16 @@ struct AnalogDarkroomLayoutTests {
                     print("OVERFLOW: \(msg)")
                 }
 
-                if let snapshotDir, spec.name == "print-standard", (lang.short == "zh" || lang.short == "en") {
-                    let pngURL = snapshotDir.appendingPathComponent("\(snapshotPrefix)-\(lang.short).png")
-                    try renderPNG(host, to: pngURL)
-                    print("SNAPSHOT: \(pngURL.path)")
+                if let snapshotDir, (lang.short == "zh" || lang.short == "en") {
+                    if spec.name == "print-standard" {
+                        let pngURL = snapshotDir.appendingPathComponent("\(snapshotPrefix)-\(lang.short).png")
+                        try renderPNG(host, to: pngURL)
+                        print("SNAPSHOT: \(pngURL.path)")
+                    } else if spec.name == "print-advanced-expanded", lang.short == "zh" {
+                        let pngURL = snapshotDir.appendingPathComponent("\(snapshotPrefix)-advanced-\(lang.short).png")
+                        try renderPNG(host, to: pngURL)
+                        print("SNAPSHOT: \(pngURL.path)")
+                    }
                 }
             }
         }

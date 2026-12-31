@@ -227,7 +227,7 @@ struct MacAnalogDarkroomControls: View {
                             .pickerStyle(.segmented)
                             .labelsHidden()
                             .controlSize(.small)
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ParameterRow(
                             title: L10n.text("高光辉光增强"),
