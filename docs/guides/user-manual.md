@@ -63,7 +63,7 @@ RawLab edits your photos completely offline and never touches the original files
 | Capability | Mac (Apple Silicon) | Mac (Intel) | Windows (x64) | Android | iPhone / iPad |
 | --- | --- | --- | --- | --- | --- |
 | Rebuilt basic sliders, curves, color tools & DCP camera profiles | Yes | Yes | Yes | Yes | Yes |
-| Physical film darkroom (20 stocks, 22 diffusion filters, Negative Scan) | Yes | Yes | Yes | Yes | Yes |
+| Analog Darkroom (20 film stocks, 22 diffusion filters, Negative Scan) | Yes | Yes | Yes | Yes | Yes |
 | Local masks & Spot Heal / Clone (SDR) | Yes | Yes | Yes | Yes | Yes |
 | **Select Subject** (creates an editable mask, hardware graphics required) | Yes | Not tested | Yes (~82 MB model) | Yes (ARM64 only, ~82 MB model) | Yes |
 | **Select Object** (box or clicks, hardware graphics required) | macOS 14.4+ (~85 MB model) | Not included | Yes (~73 MB model) | Yes (ARM64 only, ~73 MB model) | Yes (~85 MB model) |
@@ -240,23 +240,23 @@ Master recipes now preserve your own basic adjustments, so you can fix exposure 
 1. Open **Looks** in the right inspector (or the **Looks** tab on mobile).
 2. Browse the **24 bundled film looks** or the **13 selectable Master Recipes**, or narrow the list by category, search, or **Recently Used**.
 3. Click a **Master Recipe** to apply it. Your **Exposure**, **Temperature**, **Tint**, **Highlights**, and **Shadows** sliders stay exactly where you put them, while the recipe layers its own tonal lift and replaces style settings (such as curves, HSL, color grading, grain, or optical diffusion).
-4. **Switch recipes or dial back strength**: Click another recipe to compare — changes never pile up across switches. Drag **Strength** down to `0%` and the picture matches your base adjustments alone; push above `100%` (up to `200%`) for stronger character. Any diffusion or film simulation included in a recipe scales smoothly with strength too.
+4. **Switch recipes or dial back strength**: Click another recipe to compare — changes never pile up across switches. Drag **Strength** down to `0%` and the picture matches your base adjustments alone; push above `100%` (up to `200%`) for stronger character. Any Optical Diffusion or Film Emulsion included in a recipe scales smoothly with strength too.
 5. **Start fresh with Apply from Original**: Want to see a recipe directly on the untouched photo? Click **Apply from Original** at the top of the Master Recipes section. It resets your five base sliders (Exposure, Temperature, Tint, Highlights, Shadows) and applies the current recipe in a single undo step — press `Cmd/Ctrl+Z` to go right back. The button stays disabled when no recipe is active, when a retired recipe is active, or when those five sliders are already at original values.
 6. **Remove a recipe**: Choose **Neutral** (or clear the look). Style settings reset, while your five base sliders remain intact.
 
 > **Note**:
 > - On JPEG, TIFF, and other ordinary photos, **Temperature** and **Tint** remain adjustable even while a master recipe is active.
-> - **CineStill 800T** is no longer offered as a selectable master recipe. Photos you previously edited with it keep their exact look and can still be opened, copied, reset, or exported. The **800T Halation-Free** film stock in Film Simulation is a separate feature and is unchanged.
+> - **CineStill 800T** is no longer offered as a selectable master recipe. Photos you previously edited with it keep their exact look and can still be opened, copied, reset, or exported. The **800T Halation-Free** film stock in **Analog Darkroom → Film Emulsion** is a separate feature and is unchanged.
 
 ![Master Recipes panel showing an active recipe, strength slider, and Apply from Original button](../images/readme/mac-recipe-keep-base-en.jpg)
 *Figure 5-1: Master Recipes keep your five base sliders intact — notice the active recipe, its Strength slider, and the Apply from Original button at the top.*
 
-![RawLab for Mac Looks panel with film simulations, search, strength slider, and custom LUT import](../images/manual/mac-look-en.jpg)
+![RawLab for Mac Looks panel with film looks, search, strength slider, and custom LUT import](../images/manual/mac-look-en.jpg)
 *Figure 5-2: The Looks panel gathers built-in film looks, search, category filters, 0–200% Strength, and `+` custom import in one place.*
 
-### RawLab Analog Physical Film Darkroom & Negative Scan
+### Analog Darkroom: Film Emulsion & Negative Scan
 
-When you want film behavior modeled from real film emulsions and print papers rather than a fixed LUT, open the **Film Simulation** and **Optical Diffusion** controls in the **Looks** panel.
+When you want film behavior modeled from real film emulsions and print papers rather than a fixed LUT, open **Analog Darkroom** in the **Looks** panel and turn on **Film Emulsion** and **Optical Diffusion**.
 
 1. **Choose a film stock** (20 stocks across four families):
    - **Color Negative (8)**: `Portra 160`, `Portra 400`, `Portra 800`, `Gold 200`, `Ektar 100`, `ColorPlus 200`, `800T Halation-Free`, and `400D Halation-Free`.
@@ -264,16 +264,16 @@ When you want film behavior modeled from real film emulsions and print papers ra
    - **Slide Film (4)**: `Velvia 50`, `Velvia 100`, `Provia 100F`, and `Ektachrome 100`.
    - **Black & White (4)**: `Tri-X 400`, `HP5 400`, `Delta 400`, and `Acros 100II`.
    - Bright sun discs and specular highlights roll off smoothly instead of clipping into pink or magenta edges.
-2. **Choose Paper Print or Negative Scan** (for color and cinema negative stocks):
-   - **Paper Print** prints the negative onto optical paper profiles (such as Endura Premier, Crystal Archive, Vision 2383, or Premier 2393) for rich contrast and deep shadows.
+2. **Choose Darkroom Print or Negative Scan** (for color and cinema negative stocks):
+   - **Darkroom Print** prints the negative onto optical paper profiles (such as Endura Premier, Crystal Archive, Vision 2383, or Premier 2393) for rich contrast and deep shadows.
    - **Negative Scan** scans the negative through red, green, and blue scanner light with **Auto Cast Balance** (removes the orange film base), **Scan Exposure**, **Scan Contrast**, and **Cyan / Magenta / Yellow** color filtration. Pick one of the **8 Negative Scan presets** for a quick lab-scan look; nudging any slider switches the preset label to **Custom** without losing your edits.
-3. **Add optical diffusion and film grain**: Pick from 22 optical diffusion presets across five filter styles (**Shadow-Retaining Mist**, **Pure Veil Mist**, **Sparkle Highlight Veil**, **Classic Soft Focus**, and **Warm Edge Soft**) and match film grain scale to `8mm`, `16mm`, `35mm`, `120`, `645`, `65mm`, `6×7`, or `4×5` film formats. Turn off the toggle or press `Cmd/Ctrl+Z` to undo.
+3. **Add optical diffusion and film grain**: Pick from 22 Optical Diffusion presets across five filter styles (**Shadow-Retaining Mist**, **Pure Veil Mist**, **Sparkle Highlight Veil**, **Classic Soft Focus**, and **Warm Edge Soft**) and match film grain scale to `8mm`, `16mm`, `35mm`, `120`, or `65mm` on Mac, iPhone, and iPad (Windows and Android also list `4×5`; the Linux beta does not show a separate format picker). Turn off the toggle or press `Cmd/Ctrl+Z` to undo.
 
-![Physical film darkroom controls showing film stock, optical diffusion, and grain on macOS](../images/readme/mac-film-darkroom-en.jpg)
-*Figure 5-3: Optical darkroom controls combine film emulsion selection, diffusion filters, and format-scaled grain in one workflow.*
+![Analog Darkroom panel on macOS showing Optical Diffusion, Film Emulsion (Portra 400, 35mm), and grain on Seville Cathedral](../images/readme/mac-film-darkroom-en.jpg)
+*Figure 5-3: Analog Darkroom on Seville Cathedral — Optical Diffusion (Shadow-Retaining Mist) and Film Emulsion (Portra 400, 35mm, Darkroom Print) with format-scaled grain in one panel.*
 
-![Comparison of Optical Paper Print and Negative Scan output on the same photo](../images/manual/mac-negative-scan-en.jpg)
-*Figure 5-4: Switching the same negative stock from Paper Print (left) to Negative Scan (right) opens up softer lab-scan shadows and direct CMY color filtration.*
+![Comparison of Darkroom Print and Negative Scan output on the same photo](../images/manual/mac-negative-scan-en.jpg)
+*Figure 5-4: Switching the same Portra 400 negative from Darkroom Print (left) to Negative Scan (right) opens up softer lab-scan shadows with Auto WB and direct CMY color filtration.*
 
 ### Importing `.cube`, `.rlook`, `.dcp` & Read-Only `.xmp`
 
@@ -410,8 +410,8 @@ Both buttons sit at the top of the **Local Masks** panel (**Masks** on Android).
 4. Click **Step Back** (or press `Cmd/Ctrl+Z` on desktop) to undo the last click.
 5. Pause briefly and RawLab refines the edges automatically. Click **Done** (or press `Return`/`Enter`) to create an **Object** layer, or **Cancel** (`Esc`) to discard it. On Android, edge refinement can take more than ten seconds.
 
-![Select Object in progress on macOS showing the bounding box and refinement points](../images/manual/mac-select-object-en.jpg)
-*Figure 8-3: In Select Object, drag a box around any object and add positive or negative clicks to tighten the mask before clicking Done.*
+![Select Object in progress on macOS drawing a box and click markers around a kayak](../images/manual/mac-select-object-en.jpg)
+*Figure 8-3: In Select Object, drag a box around the kayak and add positive or negative clicks to tighten the mask before clicking Done.*
 
 ![Before and after local mask adjustment on the same photo with the mask overlay hidden](../images/manual/mac-mask-result-en.jpg)
 *Figure 8-4: With the magenta overlay turned off (`O`), you can judge the finished selective edit cleanly against the original frame.*
@@ -469,8 +469,8 @@ Edit HDR photos from modern phones, Apple ProRAW, or camera RAW files while cont
 3. Open **HDR Rendition** to cap **HDR Peak Limit (0–6 EV)** and fine-tune **SDR Base Exposure**, **Contrast**, and **Saturation** so the photo still looks balanced on non-HDR screens.
 4. Press `Cmd/Ctrl+Shift+E` to export a gain-map **HDR JPEG**, **HDR HEIF** (on supported Mac and iOS devices), or a standard SDR file.
 
-![RawLab HDR editing panel showing HDR controls and SDR fallback sliders](../images/manual/mac-hdr-en.jpg)
-*Figure 9-2: HDR mode lets you grade extended highlights while keeping separate controls for how the photo renders on standard SDR screens.*
+![RawLab HDR editing on Seville Cathedral showing the HDR luminance histogram, Peak Limit, and SDR Base sliders](../images/manual/mac-hdr-en.jpg)
+*Figure 9-2: HDR mode on Seville Cathedral — grade extended highlights alongside the HDR luminance histogram while keeping separate Peak Limit and SDR Base sliders for standard screens.*
 
 ---
 
@@ -666,14 +666,14 @@ Eight practical walkthroughs showing how RawLab's tools fit together from quick 
 3. Tune **SDR Base Exposure**, **Contrast**, and **Saturation** so standard screens see a natural, rich sunset too.
 4. Press `Cmd/Ctrl+Shift+E` to export **HDR JPEG** (or **HDR HEIF** on supported Mac/iOS). For scripted batch rendering from the command line, see [Section 16](#16-advanced-reference-cli--mcp-automation).
 
-### Workflow 8: Physical Film Darkroom, Negative Scan & Darkroom Assistant (Intermediate)
+### Workflow 8: Analog Darkroom, Negative Scan & Darkroom Assistant (Intermediate)
 
-**Goal**: Compare Paper Print vs. Negative Scan on one RAW, or collaborate with the optional local Darkroom Assistant on Mac and Windows.
+**Goal**: Compare Darkroom Print vs. Negative Scan on one RAW, or collaborate with the optional local Darkroom Assistant on Mac and Windows.
 
-- **Paper Print vs. Negative Scan**:
+- **Darkroom Print vs. Negative Scan**:
   1. Balance base exposure, white balance, and horizon first so film density behaves predictably.
-  2. In **Looks → Film Simulation**, pick `Portra 400` or `800T Halation-Free` and set your film format (`35mm`, `120`, etc.).
-  3. Switch between **Paper Print** (for deeper contrast) and **Negative Scan** (try one of the 8 starting presets, then nudge **Scan Exposure**, **Contrast**, or **CMY** filtration). Check **Pro Scopes** on desktop to verify highlight roll-off.
+  2. In **Looks → Analog Darkroom → Film Emulsion**, pick `Portra 400` or `800T Halation-Free` and set your film format (`35mm`, `120`, etc.).
+  3. Switch between **Darkroom Print** (for deeper contrast) and **Negative Scan** (try one of the 8 starting presets, then nudge **Scan Exposure**, **Contrast**, or **CMY** filtration). Check **Pro Scopes** on desktop to verify highlight roll-off.
 - **Desktop Darkroom Assistant (Mac & Windows)**:
   1. Open a photo, pin 2–4 canvas sample points on key areas (sky, subject, shadows) if helpful, and open **Darkroom Assistant** (configured under **Settings → Smart Assistant** using a local Ollama/LM Studio server by default).
   2. Describe the look you want and click **Generate Plan**. RawLab automatically saves a baseline snapshot before touching any slider.

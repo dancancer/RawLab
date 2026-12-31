@@ -35,7 +35,7 @@
 ## What RawLab Does
 
 1. **Open shoots directly from your folders — or wirelessly from a Sony camera.** Browse RAWs from Sony, Fujifilm, Canon, Nikon, Panasonic, Sigma X3F, DJI DNG, Apple ProRAW, and phone HDR photos without building a catalog first. On Android (and in preview on iOS), scan a Sony camera's QR code to pull files over Wi-Fi or shoot tethered with tap-to-focus.
-2. **Start from film looks, master recipes, or a physical film darkroom.** Choose from 24 film looks, 13 adjustable master recipes, or a built-in film darkroom with 20 film stocks, 10 print papers, optical diffusion filters, and negative scanning. You can also import your own `.cube` LUTs, `.dcp` camera profiles, and Lightroom `.xmp` presets.
+2. **Start from film looks, master recipes, or the Analog Darkroom.** Choose from 24 film looks, 13 adjustable master recipes, or the built-in Analog Darkroom with 20 film stocks, 10 print papers, Optical Diffusion filters, and Negative Scan. You can also import your own `.cube` LUTs, `.dcp` camera profiles, and Lightroom `.xmp` presets.
 3. **Shape light and color with familiar controls.** Fine-tune exposure, white balance, highlights, shadows, curves, HSL, Point Color, Selective Color, Color Grading wheels, and an 8-channel B&W mixer. On Mac and Windows, open Waveform, RGB Parade, and Vectorscope scopes alongside pinned canvas probes, or ask the optional local Darkroom Assistant for step-by-step suggestions.
 4. **Edit specific parts of the frame and remove distractions.** Click once to select the main subject, draw a box around any object, or combine gradients, range masks, and an edge-aware brush — then adjust exposure, color, or detail only inside that mask. Clean up sensor dust or background clutter with Heal and Clone strokes.
 5. **Clean up high-ISO files, straighten geometry, and edit HDR.** Reduce noise with built-in wavelet controls on every platform, or download optional on-device AI denoise on supported Mac, Windows, and Linux hardware. Crop, straighten, correct perspective and lens distortion, and edit HDR photos with separate SDR fallback controls.
@@ -48,7 +48,7 @@
 - **Better starting point for new RAW photos.** New RAW files now open closer to the brightness of your camera's preview so dark and night shots no longer look dim out of the gate. Supported drone, phone, and compact-camera DNGs apply their built-in corner brightness correction automatically, and new RAWs (except Sigma X3F) start with mild color noise reduction.
 - **Before upgrading shared libraries.** Upgrade every device that shares an edit or preset library together, and avoid opening 0.20 edit libraries in 0.19.x apps. Back up your library first if you might roll back — see the [0.20.0 release notes](docs/releases/v0.20/v0.20.0.md#compatibility-and-upgrading) for exact platform details.
 
-Earlier releases added **Select Subject**, **Select Object**, and the **Linux beta** (0.19), plus the **physical film darkroom & Negative Scan**, **Darkroom Assistant**, **desktop scopes**, and **export privacy toggles** (0.18). See the [Changelog](CHANGELOG.md) for the full release history.
+Earlier releases added **Select Subject**, **Select Object**, and the **Linux beta** (0.19), plus the **Analog Darkroom & Negative Scan**, **Darkroom Assistant**, **desktop scopes**, and **export privacy toggles** (0.18). See the [Changelog](CHANGELOG.md) for the full release history.
 
 ## Screenshots
 
@@ -62,11 +62,11 @@ Earlier releases added **Select Subject**, **Select Object**, and the **Linux be
     <td align="center">Select Subject creates an editable mask layer in one click</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/readme/mac-film-darkroom-en.jpg" alt="Physical film darkroom controls for film stock, optical diffusion, and film grain"></td>
+    <td width="50%"><img src="docs/images/readme/mac-film-darkroom-en.jpg" alt="Analog Darkroom panel on macOS showing Optical Diffusion, Film Emulsion, and grain on Seville Cathedral"></td>
     <td width="50%"><img src="docs/images/manual/mac-spot-heal-en.jpg" alt="Spot Heal and Clone removing a background distraction with a source ring"></td>
   </tr>
   <tr>
-    <td align="center">Physical film darkroom: film stocks, optical diffusion &amp; grain</td>
+    <td align="center">Analog Darkroom: Film Emulsion, Optical Diffusion &amp; grain</td>
     <td align="center">Heal &amp; Clone with automatic or manual texture sampling</td>
   </tr>
   <tr>
