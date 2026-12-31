@@ -120,7 +120,7 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
         }
         AutoAdjustEstimate estimate;
         if (!sony2fuji::estimateAutoAdjust(input, estimate)) return RenderStatus::Unsupported;
-        outReport = std::move(estimate.report);
+        outReport = estimate.report;
         if (!input.estimateWhiteBalance) return RenderStatus::Ok;
         double temperature = 6500.0, tint = 0.0;
         if (!raw) {
@@ -142,6 +142,15 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
             outReport.asShotTint = static_cast<float>(tint);
             if (estimate.whiteBalanceChanged && solveRawNeutral(estimate.neutral, temperature, tint, nullptr)) {
                 outReport.whiteBalance = AutoAdjustWhiteBalance::Temperature;
+            }
+            RawWhiteBalanceReading reading{rawCache_->asShotTemperature, rawCache_->asShotTint};
+            const auto& gray = estimate.rawWhiteBalance.gray;
+            if (gray.g > 0 && !solveRawNeutral(gray, reading.grayTemperature, reading.grayTint, nullptr)) {
+                reading.grayTemperature = 0;
+            }
+            if (refineRawWhiteBalance(estimate, reading, temperature, tint)) {
+                outReport.whiteBalance = AutoAdjustWhiteBalance::Temperature;
+                outReport.notes = std::move(estimate.report.notes);
             }
         }
         outReport.temperature = static_cast<float>(temperature);
