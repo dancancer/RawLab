@@ -647,7 +647,7 @@ internal static class AdjustmentTransferChecks
 
     private static void GlobalGradingStrengthConversionChecks()
     {
-        var recipe = MasterRecipe.Find("hamada_daylight_v2")! with { SettingsVersion = 4, OpticalDiffusion = null, FilmEmulsion = null };
+        var recipe = MasterRecipe.Find("hamada_daylight_v2")! with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
         var recipeContext = Context with { AvailableLookIDs = new HashSet<string> { "recipe:" + recipe.Id } };
         Adjustments MakeV4(double strength, ColorGradingWheel? global = null)
         {
