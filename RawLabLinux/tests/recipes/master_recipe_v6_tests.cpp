@@ -741,6 +741,92 @@ private slots:
         ctrl.setNeutralLook();
         QCOMPARE(ctrl.lookKind(), QStringLiteral("neutral"));
     }
+
+    // Task 72: Unified raster relative WB persistence, legacy Linux JPG readback, and agent mode alignment.
+    void testRasterRelativeWbPersistenceInteropAndAgentMode() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString jpgPath = tmp.filePath(QStringLiteral("sample.jpg"));
+        const QString plainJpgPath = tmp.filePath(QStringLiteral("plain.jpg"));
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(makeColorChart(96, 72).save(jpgPath, "JPEG", 95));
+        QVERIFY(makeColorChart(96, 72).save(plainJpgPath, "JPEG", 95));
+
+        QFile fxFile(QDir(QStringLiteral(RAWLAB_SOURCE_ROOT)).filePath(QStringLiteral("lutools/tests/store/raster-relative-wb-v6-interop.json")));
+        QVERIFY(fxFile.open(QIODevice::ReadOnly));
+        const QJsonObject fixture = QJsonDocument::fromJson(fxFile.readAll()).object();
+        const double expTemp = fixture.value(QStringLiteral("expected")).toObject().value(QStringLiteral("temperature")).toDouble();
+        const double expTint = fixture.value(QStringLiteral("expected")).toObject().value(QStringLiteral("tint")).toDouble();
+
+        rawlab::CatalogRepository catalog;
+        const rawlab::MasterRecipeInfo* hamada = catalog.findMasterRecipe(QStringLiteral("hamada_daylight_v2"));
+        QVERIFY(hamada != nullptr);
+
+        // 1. Linux save writes "拍摄时设置" + temp/tint for JPG (with v6 recipe and plain JPG), while RAW writes "自定义"
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tmp.filePath(QStringLiteral("data")));
+        rawlab::DarkroomState jpgState{};
+        jpgState.params.rasterInput = true;
+        jpgState.params.exposureEv = 0.25f;
+        jpgState.params.wbTempKelvin = static_cast<float>(expTemp);
+        jpgState.params.wbTint = static_cast<float>(expTint);
+        rawlab::applyMasterRecipeToState(jpgState, *hamada, true, std::nullopt);
+        QVERIFY(store.savePhotoEdit(jpgPath, jpgState, true));
+
+        rawlab::DarkroomState plainState{};
+        plainState.params.rasterInput = true;
+        plainState.params.wbTempKelvin = static_cast<float>(expTemp);
+        plainState.params.wbTint = static_cast<float>(expTint);
+        QVERIFY(store.savePhotoEdit(plainJpgPath, plainState, true));
+
+        rawlab::DarkroomState rawState{};
+        rawState.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE);
+        rawState.params.wbTempKelvin = 5400.0f;
+        rawState.params.wbTint = 8.0f;
+        QVERIFY(store.savePhotoEdit(dngPath, rawState, false));
+
+        QFile editsFile(QDir(store.dataDir()).filePath(QStringLiteral("Edits/edits.json")));
+        QVERIFY(editsFile.open(QIODevice::ReadOnly));
+        const QJsonObject records = QJsonDocument::fromJson(editsFile.readAll()).object().value(QStringLiteral("records")).toObject();
+        const auto savedSettingsFor = [&](const QString& p) {
+            return records.value(QFileInfo(p).canonicalFilePath()).toObject()
+                .value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+        };
+        const QJsonObject jpgSaved = savedSettingsFor(jpgPath);
+        QCOMPARE(jpgSaved.value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("拍摄时设置"));
+        QVERIFY(std::abs(jpgSaved.value(QStringLiteral("temperature")).toDouble() - expTemp) < 1e-4);
+        QVERIFY(std::abs(jpgSaved.value(QStringLiteral("tint")).toDouble() - expTint) < 1e-4);
+        QCOMPARE(savedSettingsFor(plainJpgPath).value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("拍摄时设置"));
+        QCOMPARE(savedSettingsFor(dngPath).value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("自定义"));
+
+        // 2. Reading unified ("拍摄时设置"), canonical ("camera"), and legacy Linux ("自定义") records preserves 4400K/+24 identically
+        const QList<QJsonObject> recordsToParse = {
+            fixture.value(QStringLiteral("mac_mcp_and_linux_record")).toObject(),
+            QJsonObject{{QStringLiteral("state"), fixture.value(QStringLiteral("canonical_record")).toObject()}},
+            fixture.value(QStringLiteral("legacy_linux_custom_wb_record")).toObject(),
+        };
+        for (const QJsonObject& rec : recordsToParse) {
+            rawlab::DarkroomState parsed{};
+            rawlab::EditStoreBridge::parseRecordJsonIntoState(rec, catalog, parsed);
+            parsed.params.rasterInput = true;
+            QVERIFY(std::abs(parsed.params.wbTempKelvin - expTemp) < 1e-3);
+            QVERIFY(std::abs(parsed.params.wbTint - expTint) < 1e-3);
+
+            const QJsonObject wire = parseJson(rawlab::buildSessionEditStateJson(parsed, catalog, true, jpgPath, nullptr));
+            const QJsonObject wb = wire.value(QStringLiteral("edits")).toObject().value(QStringLiteral("white_balance")).toObject();
+            QCOMPARE(wb.value(QStringLiteral("mode")).toString(), QStringLiteral("relative"));
+            QVERIFY(std::abs(wb.value(QStringLiteral("relative_temperature")).toDouble() - expTemp) < 1e-3);
+            QVERIFY(std::abs(wb.value(QStringLiteral("relative_tint")).toDouble() - expTint) < 1e-3);
+
+            // Agent snapshot reports "relative" for non-default raster temp/tint even when wbMode==0
+            const QJsonObject snap = rawlab::AgentParameterMapper::snapshotStatePayload(
+                parsed, jpgPath, QStringLiteral("win-wb"), false, false, QString());
+            const QJsonObject ui = snap.value(QStringLiteral("state_ui")).toObject();
+            QCOMPARE(ui.value(QStringLiteral("color.white_balance.mode")).toString(), QStringLiteral("relative"));
+            QVERIFY(std::abs(ui.value(QStringLiteral("color.white_balance.temperature_kelvin")).toDouble() - expTemp) < 1e-3);
+            QVERIFY(std::abs(ui.value(QStringLiteral("color.white_balance.tint")).toDouble() - expTint) < 1e-3);
+        }
+    }
 };
 
 QTEST_MAIN(MasterRecipeV6Tests)

@@ -613,4 +613,47 @@ class MasterRecipeV6OverlayTest {
         assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(customWb = true, temperature = 5200f), PhotoInputKind.RAW))
         assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(customWb = true, tint = 8f), PhotoInputKind.RAW))
     }
+
+    @Test
+    fun rasterRelativeWhiteBalanceCrossPlatformInteropPreservesTempAndTint() {
+        val fixture = JSONObject(File("../../lutools/tests/store/raster-relative-wb-v6-interop.json").readText())
+        val expected = fixture.getJSONObject("expected")
+        val expTemp = expected.getDouble("temperature").toFloat()
+        val expTint = expected.getDouble("tint").toFloat()
+        val canonical = fixture.getJSONObject("canonical_record")
+
+        for (mode in listOf("camera", "拍摄时设置", "relative", "none")) {
+            val stateObj = JSONObject(canonical.toString())
+            stateObj.getJSONObject("settings").put("whiteBalanceMode", mode)
+            val decoded = CanonicalStateCodec.decodeStateJson(stateObj)
+            assertFalse("mode=$mode must decode customWb=false", decoded.customWb)
+            assertEquals(expTemp, decoded.temperature, 0f)
+            assertEquals(expTint, decoded.tint, 0f)
+            assertEquals("hamada_daylight_v2", decoded.recipeID)
+            assertNotNull(decoded.activeRecipeOverlay)
+
+            val effective = decoded.effectiveFor(PhotoInputKind.RASTER)
+            assertEquals(expTemp, effective.temperature, 0f)
+            assertEquals(expTint, effective.tint, 0f)
+            val wire = JSONObject(effective.toSdrSessionStateJson(isRaster = true))
+            val wb = wire.getJSONObject("edits").getJSONObject("white_balance")
+            assertEquals("relative", wb.getString("mode"))
+            assertEquals(expTemp.toDouble(), wb.getDouble("relative_temperature"), 1e-4)
+            assertEquals(expTint.toDouble(), wb.getDouble("relative_tint"), 1e-4)
+            assertTrue(wire.getJSONObject("edits").getJSONObject("master_recipe").getBoolean("stacks_base"))
+        }
+
+        // Plain JPG without recipe keeps identical relative WB preservation
+        val plainState = JSONObject(canonical.toString())
+        plainState.put("masterRecipeID", JSONObject.NULL)
+        plainState.getJSONObject("settings").apply {
+            remove("masterRecipeID")
+            remove("recipeOverlay")
+            put("masterRecipeSettingsVersion", 3)
+        }
+        val plainEffective = CanonicalStateCodec.decodeStateJson(plainState).effectiveFor(PhotoInputKind.RASTER)
+        assertFalse(plainEffective.customWb)
+        assertEquals(expTemp, plainEffective.temperature, 0f)
+        assertEquals(expTint, plainEffective.tint, 0f)
+    }
 }

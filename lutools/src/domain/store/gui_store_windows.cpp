@@ -188,7 +188,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
     }
 
     const int expModeInt = (adj.expModeCanonical == "scene") ? 0 : (adj.expModeCanonical == "preview" ? 1 : adj.expModeCanonical == "preview_display" ? 3 : 2);
-    const bool cameraWb = isRaster ? (adj.wbModeInput != "relative") : (adj.wbModeInput == "camera");
+    const bool cameraWb = isRaster ? true : (adj.wbModeInput == "camera");
     const std::string& photoKey = identity.path;
     outHadExisting = ctx.existingRecordJson.has_value();
 

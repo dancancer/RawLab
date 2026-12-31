@@ -168,7 +168,7 @@ void applyLookReference(
     state.params.lookPath = look->lutPath.toStdString();
 }
 
-void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& proto) {
+void buildStateMaps(const DarkroomState& state, bool isRaster, QJsonObject& ui, QJsonObject& proto) {
     const auto& p = state.params;
     QJsonObject lookRef;
     lookRef.insert(QStringLiteral("kind"), state.lookKind);
@@ -204,9 +204,15 @@ void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& pr
     ui.insert(QStringLiteral("light.curve.parametric"), p.toneCurve.parametric.toJson());
     proto.insert(QStringLiteral("light.curve.parametric"), p.toneCurve.parametric.toJson());
 
-    const QString wbMode = (p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE))
-        ? (p.rasterInput ? QStringLiteral("relative") : QStringLiteral("temperature"))
-        : (p.rasterInput ? QStringLiteral("none") : QStringLiteral("camera"));
+    const bool isLegacyRecipe = (state.lookKind == QStringLiteral("recipe") &&
+                                 !state.lookId.isEmpty() && !state.hasActiveRecipeOverlay());
+    const bool rasterRelativeWb = isRaster && !isLegacyRecipe &&
+        (std::abs(p.wbTempKelvin - 6500.0f) > 1e-3f || std::abs(p.wbTint) > 1e-3f);
+    const QString wbMode = isRaster
+        ? (rasterRelativeWb ? QStringLiteral("relative") : QStringLiteral("none"))
+        : ((p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE))
+            ? QStringLiteral("temperature")
+            : QStringLiteral("camera"));
     ui.insert(QStringLiteral("color.white_balance.mode"), wbMode);
     proto.insert(QStringLiteral("color.white_balance.mode"), wbMode);
     ui.insert(QStringLiteral("color.white_balance.temperature_kelvin"), static_cast<double>(p.wbTempKelvin));
@@ -503,7 +509,7 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
 ) {
     QJsonObject stateUi;
     QJsonObject stateProto;
-    buildStateMaps(state, stateUi, stateProto);
+    buildStateMaps(state, !isRaw || state.params.rasterInput, stateUi, stateProto);
 
     const QJsonValue photoPath = activePhotoPath.isEmpty() ? QJsonValue::Null : QJsonValue(activePhotoPath);
     QJsonObject out;

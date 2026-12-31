@@ -1377,7 +1377,7 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
     }.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     const Json& msJpg = macDoc.at("records").at(jpgStr).at("state").at("settings");
-    assert(msJpg.at("whiteBalanceMode") == "relative" && msJpg.at("temperature") == 6100.0 && msJpg.at("tint") == -7.0);
+    assert(msJpg.at("whiteBalanceMode") == "拍摄时设置" && msJpg.at("temperature") == 6100.0 && msJpg.at("tint") == -7.0);
     assert(msJpg.at("exposure") == 0.25 && msJpg.at("recipeOverlay") == ovA && msJpg.at("futureCustomFlag") == "keep-v6");
 
     // 5. Windows RecipeOverlay, from_original, legacy->v6 switch & raster relative WB
@@ -1404,7 +1404,7 @@ void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
     }.dump(), winOpts).ok);
     Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     const Json& ws = winDoc.at("Records").at(winJpg).at("Settings");
-    assert(ws.at("CameraWhiteBalance") == false && ws.at("Values")[2] == 5900.0 && ws.at("Values")[3] == 6.0);
+    assert(ws.at("CameraWhiteBalance") == true && ws.at("Values")[2] == 5900.0 && ws.at("Values")[3] == 6.0);
     assert(ws.at("RecipeOverlay").at("Id") == "hamada_daylight_v2" && ws.at("RecipeOverlay").at("Exposure") == 0.16);
 
     assert(syncPhotoEditFromRequestJson(Json{
@@ -2287,6 +2287,155 @@ void testV28RasterMaskSyncAndSnapshots() {
     }
 }
 
+void testRasterRelativeWbUnifiedCrossPlatformInterop() {
+    TempDirGuard guard("rawlab-gui-store-raster-wb-interop");
+    const auto fixturePath = std::filesystem::path(__FILE__).parent_path() / "store" / "raster-relative-wb-v6-interop.json";
+    const Json fixture = Json::parse(readRaw(fixturePath));
+    const Json& expected = fixture.at("expected");
+    const double expTemp = expected.at("temperature").get<double>();
+    const double expTint = expected.at("tint").get<double>();
+    const Json& expOv = expected.at("recipeOverlay");
+
+    const auto macDir = guard.dir / "mac";
+    const auto winDir = guard.dir / "win";
+    const auto fallbackWinDir = guard.dir / "win_fallback";
+    const auto jpgPhoto = guard.dir / "sample.jpg";
+    const auto plainJpg = guard.dir / "plain.jpg";
+    const auto rawPhoto = guard.dir / "sample.arw";
+    writeRaw(jpgPhoto, "JPGDATA");
+    writeRaw(plainJpg, "JPGDATA");
+    writeRaw(rawPhoto, "RAWDATA");
+    const std::string jpgStr = pathToUtf8(jpgPhoto);
+    const std::string plainJpgStr = pathToUtf8(plainJpg);
+    const std::string rawStr = pathToUtf8(rawPhoto);
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macFileNumber = 9102;
+        id.macModified = 1710000100.0;
+        return id;
+    };
+
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        return id;
+    };
+
+    // 1. Mac format: JPG with v6 recipe and plain JPG both write "拍摄时设置" + temperature/tint; RAW still writes "自定义"
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", jpgStr}, {"is_raster", true},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"contrast", -6.0}, {"white_balance_mode", "relative"},
+                         {"temperature", expTemp}, {"tint", expTint}, {"recipe_overlay", expOv}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", plainJpgStr}, {"is_raster", true},
+        {"adjustments", {{"white_balance_mode", "relative"}, {"temperature", expTemp}, {"tint", expTint}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"adjustments", {{"white_balance_mode", "temperature"}, {"temperature", 5400.0}, {"tint", 8.0}}},
+    }.dump(), macOpts).ok);
+
+    const Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const Json& macJpg = macDoc.at("records").at(jpgStr).at("state").at("settings");
+    assert(macJpg.at("whiteBalanceMode") == "拍摄时设置" && macJpg.at("temperature") == expTemp && macJpg.at("tint") == expTint);
+    const Json& macPlain = macDoc.at("records").at(plainJpgStr).at("state").at("settings");
+    assert(macPlain.at("whiteBalanceMode") == "拍摄时设置" && macPlain.at("temperature") == expTemp && macPlain.at("tint") == expTint);
+    const Json& macRaw = macDoc.at("records").at(rawStr).at("state").at("settings");
+    assert(macRaw.at("whiteBalanceMode") == "自定义" && macRaw.at("temperature") == 5400.0 && macRaw.at("tint") == 8.0);
+
+    {
+        auto macDb = sony2fuji::store::EditStoreSqlite::openEditsOnly(macDir, sony2fuji::store::StorePlatform::MacOS);
+        sony2fuji::store::EditRecordEntry entry;
+        assert(macDb->getEdit(jpgStr, false, entry));
+        const Json dbSettings = Json::parse(entry.canonicalStateJson).at("settings");
+        assert(dbSettings.at("whiteBalanceMode") == "拍摄时设置");
+        assert(dbSettings.at("temperature") == expTemp && dbSettings.at("tint") == expTint);
+    }
+
+    // 2. Windows format: JPG with v6 recipe and plain JPG both write CameraWhiteBalance=true + Values[2..3]; RAW writes false
+    const std::string winJpg = "C:\\Photos\\sample.jpg";
+    const std::string winPlain = "C:\\Photos\\plain.jpg";
+    const std::string winRaw = "C:\\Photos\\sample.arw";
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winJpg}, {"is_raster", true},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"contrast", -6.0}, {"white_balance_mode", "relative"},
+                         {"temperature", expTemp}, {"tint", expTint}, {"recipe_overlay", expOv}}},
+    }.dump(), winOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winPlain}, {"is_raster", true},
+        {"adjustments", {{"white_balance_mode", "relative"}, {"temperature", expTemp}, {"tint", expTint}}},
+    }.dump(), winOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winRaw}, {"is_raster", false},
+        {"adjustments", {{"white_balance_mode", "temperature"}, {"temperature", 5400.0}, {"tint", 8.0}}},
+    }.dump(), winOpts).ok);
+
+    const Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    const Json& winJpgS = winDoc.at("Records").at(winJpg).at("Settings");
+    assert(winJpgS.at("CameraWhiteBalance") == true && winJpgS.at("Values")[2] == expTemp && winJpgS.at("Values")[3] == expTint);
+    const Json& winPlainS = winDoc.at("Records").at(winPlain).at("Settings");
+    assert(winPlainS.at("CameraWhiteBalance") == true && winPlainS.at("Values")[2] == expTemp && winPlainS.at("Values")[3] == expTint);
+    const Json& winRawS = winDoc.at("Records").at(winRaw).at("Settings");
+    assert(winRawS.at("CameraWhiteBalance") == false && winRawS.at("Values")[2] == 5400.0 && winRawS.at("Values")[3] == 8.0);
+
+    {
+        auto winDb = sony2fuji::store::EditStoreSqlite::openEditsOnly(winDir, sony2fuji::store::StorePlatform::Windows);
+        sony2fuji::store::EditRecordEntry entry;
+        assert(winDb->getEdit(winJpg, false, entry));
+        const Json dbSettings = Json::parse(entry.canonicalStateJson).at("settings");
+        assert(dbSettings.at("CameraWhiteBalance") == true);
+        assert(dbSettings.at("Values")[2] == expTemp && dbSettings.at("Values")[3] == expTint);
+    }
+
+    // 3. Canonical-to-Windows fallback (edit_store_legacy_canon.cpp) treats "camera", "拍摄时设置", and legacy "relative" as CameraWhiteBalance=true
+    for (const std::string& wbMode : std::vector<std::string>{"camera", "relative"}) {
+        const auto subDir = fallbackWinDir / wbMode;
+        Json canonState = fixture.at("canonical_record");
+        canonState["settings"]["whiteBalanceMode"] = wbMode;
+        {
+            auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(subDir, sony2fuji::store::StorePlatform::Windows);
+            db->upsertEdit(winJpg, Json{{"identity", fixture.at("windows_record").at("Identity")}, {"state", canonState}}.dump());
+        }
+        assert(syncPhotoEditFromRequestJson(Json{
+            {"data_dir", pathToUtf8(subDir)}, {"photo_path", winJpg}, {"is_raster", true},
+            {"adjustments", {{"exposure", 0.30}}},
+        }.dump(), winOpts).ok);
+        const Json fbDoc = Json::parse(readRaw(subDir / "Edits" / "edits.json"));
+        const Json& fbS = fbDoc.at("Records").at(winJpg).at("Settings");
+        assert(fbS.at("CameraWhiteBalance") == true);
+        assert(fbS.at("Values")[2] == expTemp && fbS.at("Values")[3] == expTint);
+    }
+
+    // 4. Shared Linux/Mac fixture record migrates through MacOS EditStoreSqlite preserving camera + 4400K/+24
+    const auto migrateDir = guard.dir / "mac_migrate";
+    writeRaw(migrateDir / "Edits" / "edits.json", Json{
+        {"version", 1},
+        {"records", {{jpgStr, fixture.at("mac_mcp_and_linux_record")}}},
+    }.dump());
+    {
+        auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(migrateDir, sony2fuji::store::StorePlatform::MacOS);
+        (void)db->migrateLegacy();
+        sony2fuji::store::EditRecordEntry entry;
+        assert(db->getEdit(jpgStr, false, entry));
+        const Json canonSettings = Json::parse(entry.canonicalStateJson).at("settings");
+        assert(canonSettings.at("whiteBalanceMode") == "camera");
+        assert(canonSettings.at("temperature") == expTemp && canonSettings.at("tint") == expTint);
+    }
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -2300,6 +2449,7 @@ int main() {
     testAnalogPresetValidationAndDesktopEditSync();
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
     testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip();
+    testRasterRelativeWbUnifiedCrossPlatformInterop();
     testProcessingV4AndRawDetailSync();
     testWp4InputProfileV4Hygiene();
     testAgentProvenanceAndPreApplyAutoSnapshot();

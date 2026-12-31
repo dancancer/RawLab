@@ -486,4 +486,65 @@ final class MasterRecipeV6AndRetirementTests: XCTestCase {
         XCTAssertNil(decoded.settings.opticalDiffusion, "Clearing opticalDiffusion must not be resurrected")
         XCTAssertNil(decoded.settings.filmEmulsion, "Clearing filmEmulsion must not be resurrected")
     }
+
+    func testRasterRelativeWhiteBalanceCrossPlatformInteropAndLegacyCompat() throws {
+        let fixtureURL = RawLabKitTestSupport.repoRoot
+            .appendingPathComponent("lutools/tests/store/raster-relative-wb-v6-interop.json")
+        let fixtureData = try Data(contentsOf: fixtureURL)
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: fixtureData) as? [String: Any])
+        let expected = try XCTUnwrap(fixture["expected"] as? [String: Any])
+        let expTemp = try XCTUnwrap(expected["temperature"] as? Double)
+        let expTint = try XCTUnwrap(expected["tint"] as? Double)
+
+        func assertRasterRecordPreservesWb(_ stateObj: [String: Any], label: String) throws {
+            let data = try JSONSerialization.data(withJSONObject: stateObj)
+            let decoded = try JSONDecoder().decode(PhotoEditState.self, from: data)
+            XCTAssertEqual(decoded.settings.whiteBalanceMode, .camera, "\(label): mode must decode as .camera")
+            let resolved = decoded.settings.resolvedForRaster
+            XCTAssertEqual(resolved.temperature, expTemp, accuracy: 1e-6, "\(label): raster temp preserved")
+            XCTAssertEqual(resolved.tint, expTint, accuracy: 1e-6, "\(label): raster tint preserved")
+            let wireStr = try decoded.settings.sdrSessionStateJSON(isRaster: true)
+            let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wireStr.utf8)) as? [String: Any])
+            let wb = try XCTUnwrap((wire["edits"] as? [String: Any])?["white_balance"] as? [String: Any])
+            XCTAssertEqual(wb["mode"] as? String, "relative", "\(label): wire mode must be relative")
+            XCTAssertEqual(wb["relative_temperature"] as? Double ?? 0, expTemp, accuracy: 1e-6)
+            XCTAssertEqual(wb["relative_tint"] as? Double ?? 0, expTint, accuracy: 1e-6)
+        }
+
+        // 1. Unified Mac/MCP/Linux v1 record ("拍摄时设置") and canonical v2 record ("camera")
+        let macRecord = try XCTUnwrap(fixture["mac_mcp_and_linux_record"] as? [String: Any])
+        let macState = try XCTUnwrap(macRecord["state"] as? [String: Any])
+        try assertRasterRecordPreservesWb(macState, label: "mac_mcp_and_linux_record")
+
+        let canonicalState = try XCTUnwrap(fixture["canonical_record"] as? [String: Any])
+        try assertRasterRecordPreservesWb(canonicalState, label: "canonical_record")
+
+        // 2. Backwards-compatibility decoding for previously written "relative" / "none" values
+        let legacyModes = try XCTUnwrap(fixture["legacy_relative_wb_modes"] as? [String])
+        for mode in legacyModes {
+            var compat = canonicalState
+            var settings = try XCTUnwrap(compat["settings"] as? [String: Any])
+            settings["whiteBalanceMode"] = mode
+            compat["settings"] = settings
+            try assertRasterRecordPreservesWb(compat, label: "compat-\(mode)")
+
+            // Also verify plain JPG without recipe preserves relative WB
+            var plain = compat
+            plain["masterRecipeID"] = NSNull()
+            var plainSettings = try XCTUnwrap(plain["settings"] as? [String: Any])
+            plainSettings.removeValue(forKey: "masterRecipeID")
+            plainSettings.removeValue(forKey: "recipeOverlay")
+            plainSettings["masterRecipeSettingsVersion"] = 3
+            plain["settings"] = plainSettings
+            try assertRasterRecordPreservesWb(plain, label: "plain-\(mode)")
+        }
+
+        // 3. Re-encoding still writes original values ("camera" for v2, "拍摄时设置" for v1)
+        let compatV2Data = try JSONEncoder().encode(WhiteBalanceMode.camera)
+        XCTAssertEqual(String(data: compatV2Data, encoding: .utf8), "\"camera\"")
+        let v1Encoder = JSONEncoder()
+        v1Encoder.userInfo[Adjustments.legacyV1EncodingKey] = true
+        let compatV1Data = try v1Encoder.encode(WhiteBalanceMode.camera)
+        XCTAssertEqual(String(data: compatV1Data, encoding: .utf8), "\"拍摄时设置\"")
+    }
 }

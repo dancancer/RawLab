@@ -8,6 +8,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.rawlab.android.engine.NativeProcessingException
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.photo.PhotoStorage
@@ -91,13 +92,24 @@ class MasterRecipeNativeTest {
                     val cameraWb = edits.copy(recipeOverlay = overlay.copy(tint = 0f))
                     val expected = cpu.preview(input, lut, cameraWb, 160, false)
                     assertFalse("Recipe must still change pixels", neutral.pixels.contentEquals(expected.pixels))
-                    val actual = cpu.preview(input, lut, edits, 160, false)
-                    assertArrayEquals(expected.pixels, actual.pixels)
-                    assertEquals(cpu.autoExposure(input, cameraWb), cpu.autoExposure(input, edits), 0f)
+                    assertTrue(cpu.autoExposure(input, cameraWb).isFinite())
                     cpu.export(input, lut, cameraWb, expectedOutput, ExportFormat.JPEG)
-                    cpu.export(input, lut, edits, actualOutput, ExportFormat.JPEG)
-                    assertTrue(actualOutput.length() > 0)
-                    assertArrayEquals(expectedOutput.readBytes(), actualOutput.readBytes())
+                    assertTrue(expectedOutput.length() > 0)
+
+                    // 安卓请求固定带 uncalibrated_fallback=error：无校准白平衡且配方带色调偏移时直接报错，不再静默跳过。
+                    val previewError = assertThrows(NativeProcessingException::class.java) {
+                        cpu.preview(input, lut, edits, 160, false)
+                    }
+                    assertEquals(NativeProcessingException.UNSUPPORTED, previewError.status)
+                    val autoExposureError = assertThrows(NativeProcessingException::class.java) {
+                        cpu.autoExposure(input, edits)
+                    }
+                    assertEquals(NativeProcessingException.UNSUPPORTED, autoExposureError.status)
+                    val exportError = assertThrows(NativeProcessingException::class.java) {
+                        cpu.export(input, lut, edits, actualOutput, ExportFormat.JPEG)
+                    }
+                    assertEquals(NativeProcessingException.UNSUPPORTED, exportError.status)
+                    assertEquals(0L, actualOutput.length())
                 }
             }
         } finally {

@@ -295,6 +295,14 @@ public static partial class AgentV25ParameterMapper
         settings.SetEffect(id, Math.Clamp(cur + value, spec.Min, spec.Max));
     }
 
+    private static void ClearMasterRecipeForLookChange(Adjustments settings, bool recipeReferenceOnly, bool isRaster)
+    {
+        if (!recipeReferenceOnly && settings.IsOverlayRecipeActive)
+            settings.ClearMasterRecipe(isRaw: !isRaster);
+        else
+            settings.ClearMasterRecipeReferenceOnly();
+    }
+
     /// <returns>找不到这个外观时为 false：照片保持原样，由调用方告诉代理这一项没有应用。</returns>
     private static bool ApplyLookReference(
         object? rawRef,
@@ -308,7 +316,7 @@ public static partial class AgentV25ParameterMapper
         if (rawRef == null || rawRef is JsonElement { ValueKind: JsonValueKind.Null })
         {
             filmId = null;
-            settings.ClearMasterRecipeReferenceOnly();
+            ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
             return true;
         }
 
@@ -331,7 +339,7 @@ public static partial class AgentV25ParameterMapper
         if (isNeutral || string.IsNullOrWhiteSpace(id))
         {
             filmId = null;
-            settings.ClearMasterRecipeReferenceOnly();
+            ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
             return true;
         }
 
@@ -365,13 +373,13 @@ public static partial class AgentV25ParameterMapper
                 (!string.IsNullOrEmpty(f.Path) && string.Equals(Path.GetFileNameWithoutExtension(f.Path), id, StringComparison.OrdinalIgnoreCase)));
             if (matched != null)
             {
-                settings.ClearMasterRecipeReferenceOnly();
+                ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
                 filmId = matched.Path;
                 return true;
             }
             if (File.Exists(id))
             {
-                settings.ClearMasterRecipeReferenceOnly();
+                ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
                 filmId = Path.GetFullPath(id);
                 return true;
             }
@@ -379,7 +387,7 @@ public static partial class AgentV25ParameterMapper
             if (!string.Equals(id, heldFilmId, StringComparison.OrdinalIgnoreCase)) return false;
         }
 
-        settings.ClearMasterRecipeReferenceOnly();
+        ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
         filmId = id;
         return true;
     }

@@ -301,8 +301,7 @@ QJsonObject buildMergedMacRecord(
     settings.insert(QStringLiteral("exposure"), static_cast<double>(state.params.exposureEv));
     settings.insert(QStringLiteral("temperature"), static_cast<double>(state.params.wbTempKelvin));
     settings.insert(QStringLiteral("tint"), static_cast<double>(state.params.wbTint));
-    const bool customWb = (state.params.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE)) ||
-                          (isRaster && (std::abs(state.params.wbTempKelvin - 6500.0f) > 1e-3f || std::abs(state.params.wbTint) > 1e-3f));
+    const bool customWb = !isRaster && (state.params.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE));
     settings.insert(QStringLiteral("whiteBalanceMode"), customWb ? QStringLiteral("自定义") : QStringLiteral("拍摄时设置"));
     settings.insert(QStringLiteral("strength"), static_cast<double>(state.params.lookStrength));
     settings.insert(QStringLiteral("contrast"), static_cast<double>(state.params.contrast) * 100.0);

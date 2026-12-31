@@ -59,7 +59,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         (adj.expModeCanonical == "preview") ? "匹配内嵌预览" :
         (adj.expModeCanonical == "scene") ? "标准显影" : "传感器基准";
     const std::string wbModeCn = isRaster
-        ? (adj.wbModeInput == "relative" ? "relative" : "拍摄时设置")
+        ? "拍摄时设置"
         : (adj.wbModeInput == "camera" ? "拍摄时设置" : "自定义");
 
     Json settings = {
