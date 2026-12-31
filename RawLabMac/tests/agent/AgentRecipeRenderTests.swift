@@ -416,9 +416,16 @@ struct AgentRecipeRenderTests {
                                lut: lut, label: "legacy-processing", previewCheck: true)
         let recipeLUT = MasterRecipe.hamadaDaylightV2.lutURL()
 
+        let v5ClampRecipeData = try JSONEncoder().encode(MasterRecipe.hamadaDaylightV2)
+        var v5ClampRow = try JSONSerialization.jsonObject(with: v5ClampRecipeData) as! [String: Any]
+        v5ClampRow["settingsVersion"] = 5
+        v5ClampRow.removeValue(forKey: "opticalDiffusion")
+        v5ClampRow.removeValue(forKey: "filmEmulsion")
+        let v5ClampRecipe = try JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: v5ClampRow))
+
         var clamped = Adjustments()
         clamped.exposureMode = .preview
-        clamped.applyMasterRecipe(.hamadaDaylightV2)
+        clamped.applyMasterRecipe(v5ClampRecipe)
         clamped.strength = 2
         clamped.contrast = 2.5
         clamped.saturation = 0

@@ -88,7 +88,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
 
             catalog_res = await client.call_tool("list_catalog_looks", {"category": "master_recipe"})
             self.assertFalse(catalog_res.is_error, str(catalog_res))
-            self.assertEqual(catalog_res.structured_content["result"]["total_count"], 14)
+            self.assertEqual(catalog_res.structured_content["result"]["total_count"], 13)
 
             result = await client.call_tool("capabilities")
             self.assertFalse(result.is_error)

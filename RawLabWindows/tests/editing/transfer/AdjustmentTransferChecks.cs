@@ -368,7 +368,7 @@ internal static class AdjustmentTransferChecks
     }
     private static void FullNeutralRecipeOnRaster()
     {
-        var recipe=MasterRecipe.All[0];
+        var recipe=MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
         var raster=Context with {IsRaw=false,AvailableLookIDs=new HashSet<string>{"recipe:"+recipe.Id}};
         var target=new Adjustments {ExposureMode=2};target.ApplyMasterRecipe(recipe);
         var source=target.Capture().Restore();source.Set(Parameter.Tint,0);
@@ -503,7 +503,7 @@ internal static class AdjustmentTransferChecks
     }
     private static void RecipeSourceScalesOnHDRTarget()
     {
-        var recipe=MasterRecipe.All[0];
+        var recipe=MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
         var hdrContext=new AdjustmentTransferContext("hdr.jpg",false);
         var hdrTarget=new SavedEdit(new("hdr.jpg",1,2,3),new Adjustments {HDR=new HDRSettings {Mode=HDRMode.Hdr}}.Capture(),null);
         var scalarFields=new[]{F.Exposure,F.Contrast,F.Highlights,F.Shadows,F.Saturation};
@@ -523,6 +523,19 @@ internal static class AdjustmentTransferChecks
                 Math.Abs(applied.Saturation-(-20*strength))<1e-9,
                 "Recipe source scalars scale once on HDR target at strength "+strength);
         }
+        var v6Recipe=MasterRecipe.All[0];
+        var v6Source=new Adjustments();v6Source.ApplyMasterRecipe(v6Recipe);
+        v6Source.Set(Parameter.Strength,0.5);
+        v6Source.Set(Parameter.Exposure,1.2);v6Source.Set(Parameter.Contrast,1.4);
+        v6Source.Set(Parameter.Highlights,.6);v6Source.Set(Parameter.Shadows,.6);v6Source.Set(Parameter.Saturation,.8);
+        var v6Copy=AdjustmentPayload.Parse(AdjustmentTransfer.Capture(AdjustmentScope.Custom(scalarFields),Edit(v6Source),Context).ToJson());
+        var v6Applied=AdjustmentTransfer.Prepare(v6Copy,hdrTarget,hdrContext).Settings.HDR!;
+        Check(Math.Abs(v6Applied.Exposure-1.2)<1e-9 &&
+            Math.Abs(v6Applied.Contrast-20)<1e-9 &&
+            Math.Abs(v6Applied.Highlights-(-60))<1e-9 &&
+            Math.Abs(v6Applied.Shadows-60)<1e-9 &&
+            Math.Abs(v6Applied.Saturation-(-10))<1e-9,
+            "V6 recipe keeps base Exposure/Highlights/Shadows unscaled on HDR target while scaling Contrast/Saturation");
         var overflow=new Adjustments();overflow.ApplyMasterRecipe(recipe);
         overflow.Set(Parameter.Strength,1.5);overflow.Set(Parameter.Shadows,.8);
         var overflowCopy=AdjustmentTransfer.Capture(AdjustmentScope.Custom(new[]{F.Shadows}),Edit(overflow),Context);
@@ -537,7 +550,7 @@ internal static class AdjustmentTransferChecks
     {
         Check(Prepare(Payload((F.Exposure,1.2))).Settings.Values[1]==1.2,"Selected decimal exposure keeps its logical Double value");
         Check(Prepare(Payload((F.HslHueRed,13.15))).Settings.Hsl!.Value(0,0)==13.15,"Selected decimal HSL keeps its logical Double value");
-        var recipe=MasterRecipe.All[0];var source=new Adjustments();source.ApplyMasterRecipe(recipe);source.Set(Parameter.Strength,.5);
+        var recipe=MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };var source=new Adjustments();source.ApplyMasterRecipe(recipe);source.Set(Parameter.Strength,.5);
         source.Set(Parameter.Exposure,1.4);source.Hsl=source.Hsl.WithValue(0,0,12.375);
         var context=Context with {AvailableLookIDs=new HashSet<string>{"recipe:"+recipe.Id}};
         var selected=Copy(source,F.Exposure,F.HslHueRed);
@@ -634,7 +647,7 @@ internal static class AdjustmentTransferChecks
 
     private static void GlobalGradingStrengthConversionChecks()
     {
-        var recipe = MasterRecipe.Find("hamada_daylight_v2")!;
+        var recipe = MasterRecipe.Find("hamada_daylight_v2")! with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
         var recipeContext = Context with { AvailableLookIDs = new HashSet<string> { "recipe:" + recipe.Id } };
         Adjustments MakeV4(double strength, ColorGradingWheel? global = null)
         {

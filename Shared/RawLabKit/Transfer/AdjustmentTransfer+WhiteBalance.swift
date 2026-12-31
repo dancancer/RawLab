@@ -86,7 +86,7 @@ extension AdjustmentTransfer {
         }
         settings.whiteBalanceMode = .custom
         settings.temperature = desired.temperature
-        if settings.masterRecipeID != nil {
+        if settings.hasLegacyRecipeTint {
             let camTint = (try targetCamera(target ?? settings, context: context)).tint
             let delta = desired.tint - camTint
             let scale = settings.recipeScale
@@ -126,14 +126,15 @@ extension AdjustmentTransfer {
             if value["mode"]!.string == "temperature" {
                 settings.whiteBalanceMode = .custom
                 settings.temperature = value["temperature"]!.number!
+                settings.tint = value["tint"]!.number!
             } else {
                 settings.resetWhiteBalance()
+                if settings.hasLegacyRecipeTint { settings.tint = value["tint"]!.number! }
             }
-            settings.tint = value["tint"]!.number!
         } else {
             settings.whiteBalanceMode = value["mode"]!.string == "temperature" ? .custom : .camera
             settings.temperature = value["temperature"]!.number ?? 6500
-            settings.tint = value["tint"]!.number!
+            settings.tint = (value["mode"]!.string == "temperature" || settings.hasLegacyRecipeTint) ? value["tint"]!.number! : 0
         }
     }
 }

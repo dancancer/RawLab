@@ -133,7 +133,7 @@ def cmd_doctor(args: argparse.Namespace) -> dict[str, Any]:
             "output_formats": caps.get("output_formats"),
         } if caps else None,
         "look_dirs": [str(d) for d in look_dirs], "discovered_lut_files_count": len(discovered_luts),
-        "master_recipes_count": len(catalog["master_recipes"]), "fuji_looks_count": len(catalog["fuji_flog2_looks"]),
+        "master_recipes_count": sum(1 for r in catalog["master_recipes"] if not r.get("retired")), "fuji_looks_count": len(catalog["fuji_flog2_looks"]),
         "bundled_looks_count": len(catalog["bundled_looks"]), "hdr_looks_count": len(catalog.get("hdr_looks", [])),
         "data_dir": str(data_dir), "presets_file_exists": (data_dir / "Presets" / "presets.json").is_file(),
         "edits_file_exists": (data_dir / "Edits" / "edits.json").is_file(), "edits_db_exists": (data_dir / "Edits" / "edits.db").is_file(),
@@ -251,6 +251,13 @@ def cmd_sync_preset(args: argparse.Namespace) -> dict[str, Any]:
         req = {"data_dir": str(data_dir), "name": name, "values": values, "is_raw": bool(norm["input_type"] == "raw"), "overwrite": bool(args.overwrite)}
         if "processing_version" in norm["stated"]:
             req["processing_version"] = int(norm["processing_version"])
+        if norm.get("master_recipe_id") and isinstance(norm.get("recipe_overlay"), dict):
+            req["recipe_context"] = {
+                "id": norm["master_recipe_id"],
+                "strength": round(norm["strength_pct"] / 100.0, 6),
+                "settings_version": int(norm.get("master_recipe_settings_version") or 6),
+                "recipe_overlay": norm["recipe_overlay"],
+            }
         with tempfile.TemporaryDirectory(prefix="rawlab_preset_") as td:
             req_path = Path(td) / "request.json"
             req_path.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
@@ -317,7 +324,10 @@ def cmd_sync_edit(args: argparse.Namespace) -> dict[str, Any]:
     cap_info = probe_cli_capabilities(cli_path)
     norm = _norm_from_args(args, catalog, look_dirs)
     if cli_path and "sync_photo_edit" in cap_info["commands"] and not getattr(args, "legacy_json_write", False):
-        req: dict[str, Any] = {"data_dir": str(data_dir), "photo_path": os.path.abspath(os.path.expanduser(args.photo)), "adjustments": to_sync_adjustments(norm), "is_raster": bool(norm["input_type"] == "raster"), "film_id": norm["film_id"], "master_recipe_id": None, "source_kind": getattr(args, "source_kind", None) or "agent_cli"}
+        master_id = norm.get("master_recipe_id")
+        req: dict[str, Any] = {"data_dir": str(data_dir), "photo_path": os.path.abspath(os.path.expanduser(args.photo)), "adjustments": to_sync_adjustments(norm), "is_raster": bool(norm["input_type"] == "raster"), "film_id": "" if master_id else norm["film_id"], "master_recipe_id": master_id, "source_kind": getattr(args, "source_kind", None) or "agent_cli"}
+        if norm.get("from_original") or getattr(args, "from_original", False):
+            req["from_original"] = True
         for key in ("source_note", "snapshot_session_id", "snapshot_name"):
             if getattr(args, key, None):
                 req[key] = getattr(args, key)
@@ -434,6 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     edt_p.add_argument("--no-auto-snapshot", dest="auto_snapshot", action="store_false")
     edt_p.add_argument("--snapshot-session-id")
     edt_p.add_argument("--snapshot-name")
+    edt_p.add_argument("--from-original", action="store_true", help="Reset 5 base adjustments to photo defaults before applying recipe")
     edt_p.add_argument("--legacy-json-write", action="store_true")
     tk_p = sub.add_parser("takeover", help="Invoke live desktop window takeover IPC")
     _add_common_discovery_args(tk_p)

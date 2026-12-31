@@ -62,6 +62,8 @@ struct MacUISmokeRunner {
                 try await runW22ReviewScreenshots(root: stateRoot.appendingPathComponent("w2-2-review"), output: output)
             case "w2-3-review":
                 try await runW23ReviewScreenshots(root: stateRoot.appendingPathComponent("w2-3-review"), output: output)
+            case "recipes-v6-review":
+                try await runRecipesV6ReviewScreenshots(root: stateRoot.appendingPathComponent("recipes-v6-review"), output: output)
             default:
                 throw RenderError.failed("Unknown scenario: \(item)")
             }
@@ -518,6 +520,75 @@ struct MacUISmokeRunner {
         let noticesPng = try MacUITestRobot.png(nHost)
         try noticesPng.write(to: output.appendingPathComponent("mac-notices.png"))
         print("SAVED: mac-notices.png (\(noticesPng.count) bytes)")
+    }
+
+    @MainActor
+    private static func runRecipesV6ReviewScreenshots(root: URL, output: URL) async throws {
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        UserDefaults.standard.setVolatileDomain([L10n.preferenceKey: "zh-Hans", "photoFolders": [String]()], forName: UserDefaults.argumentDomain)
+        let locale = Locale(identifier: "zh-Hans")
+        let photo = try makeRichSceneFixture(in: root.appendingPathComponent("scene", isDirectory: true))
+        let model = MacUITestRobot.isolatedModel(root: root.appendingPathComponent("model", isDirectory: true))
+        model.setGPUModePreference(.cpuOnly, persist: false)
+        let (win, host) = MacUITestRobot.window(
+            EditorView(model: model)
+                .environment(\.locale, locale)
+                .preferredColorScheme(.dark),
+            width: 1380,
+            height: 920,
+            title: "RawLab · Master Recipes v6"
+        )
+        win.appearance = NSAppearance(named: .darkAqua)
+        defer { win.contentView = nil; win.close() }
+
+        model.open(photo)
+        try await MacUITestRobot.settle(model)
+        model.selectAdjustmentTool(.recipe)
+        model.setMasterRecipePreviewPanelVisible(true)
+        model.scheduleMasterRecipePreviews(immediate: true)
+        for _ in 0..<200 {
+            if model.masterRecipePreviews.count >= MasterRecipe.selectableRecipes.count { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try MacUITestRobot.check(MasterRecipe.selectableRecipes.count == 13 &&
+                                 model.masterRecipePreviews.count == 13 &&
+                                 !model.canApplyRecipeFromOriginal,
+                                 "recipes-v6-review state 1: 13 selectable recipes, no recipe selected, applyFromOriginal disabled")
+        try await Task.sleep(for: .milliseconds(120))
+        let shot1 = try MacUITestRobot.png(host)
+        try shot1.write(to: output.appendingPathComponent("01-no-recipe.png"))
+        print("SAVED: 01-no-recipe.png (\(shot1.count) bytes)")
+
+        model.settings.exposure = 0.55
+        model.settings.highlights = -0.25
+        model.settings.shadows = 0.20
+        model.settings.temperature = 5800
+        model.settings.tint = 8
+        model.settings.whiteBalanceMode = .asShot
+        model.selectMasterRecipe(.hamadaDaylightV2)
+        try await MacUITestRobot.settle(model)
+        try MacUITestRobot.check(model.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
+                                 model.settings.hasActiveRecipeOverlay &&
+                                 abs(model.settings.exposure - 0.55) < 1e-6 &&
+                                 abs(model.settings.temperature - 5800) < 1e-6 &&
+                                 model.canApplyRecipeFromOriginal,
+                                 "recipes-v6-review state 2: v6 recipe active with preserved non-zero base values and applyFromOriginal enabled")
+        try await Task.sleep(for: .milliseconds(120))
+        let shot2 = try MacUITestRobot.png(host)
+        try shot2.write(to: output.appendingPathComponent("02-v6-recipe-with-base.png"))
+        print("SAVED: 02-v6-recipe-with-base.png (\(shot2.count) bytes)")
+
+        model.applyCurrentRecipeFromOriginal()
+        try await MacUITestRobot.settle(model)
+        try MacUITestRobot.check(model.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
+                                 model.settings.exposure == 0 && model.settings.highlights == 0 &&
+                                 model.settings.shadows == 0 && model.settings.temperature == 6500 &&
+                                 model.settings.tint == 0 && !model.canApplyRecipeFromOriginal,
+                                 "recipes-v6-review state 3: after applyFromOriginal, five base values reset and button disabled")
+        try await Task.sleep(for: .milliseconds(120))
+        let shot3 = try MacUITestRobot.png(host)
+        try shot3.write(to: output.appendingPathComponent("03-after-apply-from-original.png"))
+        print("SAVED: 03-after-apply-from-original.png (\(shot3.count) bytes)")
     }
 
     private static func makeRichSceneFixture(in directory: URL) throws -> URL {

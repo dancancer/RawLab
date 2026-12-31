@@ -286,6 +286,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/effects/photo_effects.cpp"),
         File(repoRoot, "lutools/src/domain/tone/photo_tone_curve.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/capture_sharpening_recipe.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/master_recipe_overlay.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/params_binary_tlv.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/edit_recipe_json.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/edit_recipe_params_convert.cpp"),

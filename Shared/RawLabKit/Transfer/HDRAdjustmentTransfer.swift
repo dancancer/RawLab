@@ -115,8 +115,9 @@ public enum HDRAdjustmentTransfer {
         let previous = values(target)
         for (field, key) in scalarKeys {
             guard var number = payload[field]?.number else { continue }
-            if let scale = payload.source.recipe?.strength, scale != 1 {
-                number = field == .contrast || field == .saturation ? 1 + (number - 1) * scale : number * scale
+            if let recipe = payload.source.recipe, recipe.strength != 1,
+               !(recipe.stacksBase && Field.baseOverlayScalars.contains(field)) {
+                number = field == .contrast || field == .saturation ? 1 + (number - 1) * recipe.strength : number * recipe.strength
             }
             if .number(number) == previous[field.rawValue] { continue }
             switch field {

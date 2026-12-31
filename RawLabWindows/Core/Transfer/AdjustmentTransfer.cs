@@ -198,6 +198,7 @@ public static class AdjustmentTransfer
             snapshot.Settings.AIDenoiseMode != committed.Settings.AIDenoiseMode ||
             snapshot.Settings.HDRCameraAIEnabled != committed.Settings.HDRCameraAIEnabled ||
             snapshot.Settings.MasterRecipeSettingsVersion != committed.Settings.MasterRecipeSettingsVersion ||
+            snapshot.Settings.RecipeOverlay != committed.Settings.RecipeOverlay ||
             live.Count != saved.Count || live.Any(pair => !saved.TryGetValue(pair.Key, out var value) || !Same(pair.Value, value)))
             throw new AdjustmentTransferException(AdjustmentFailure.Draft);
         return Capture(scope, committed, context);
@@ -206,7 +207,10 @@ public static class AdjustmentTransfer
     internal static AdjustmentRecipeContext? Recipe(AdjustmentSnapshot s)
     {
         s = s.Normalized();
-        return s.MasterRecipeID is {} id ? new(id,s.Values[(int)Parameter.Strength],s.MasterRecipeSettingsVersion) : null;
+        if (s.MasterRecipeID is not { } id) return null;
+        var overlay = s.IsOverlayRecipeActive ? s.RecipeOverlay!.Normalized() : null;
+        var version = overlay != null ? Math.Max(s.MasterRecipeSettingsVersion, 6) : Math.Min(s.MasterRecipeSettingsVersion, 5);
+        return new(id, s.Values[(int)Parameter.Strength], version, overlay);
     }
     public static AdjustmentPayload Capture(AdjustmentScope scope,SavedEdit edit,AdjustmentTransferContext context)
     {
@@ -275,7 +279,7 @@ public static class AdjustmentTransfer
                 ["include_heal"] = scope.IncludeHeal,
                 ["local_masks"] = scope.IncludeMasks ? (edit.Settings.LocalMasks?.NormalizedOrNull() ?? new LocalMaskStackSettings()) : null,
                 ["spot_heal"] = scope.IncludeHeal ? (edit.Settings.SpotHeal?.NormalizedOrNull() ?? new SpotHealSettings()) : null,
-                ["recipe"] = recipe == null ? null : new { id = recipe.ID, strength = recipe.Strength, settings_version = recipe.SettingsVersion },
+                ["recipe"] = recipe == null ? null : AdjustmentPayload.SerializeRecipeContext(recipe),
                 ["values"] = values.ToDictionary(p => p.Key.ID(), p => p.Value)
             };
             Native.DcpBlob outBlob = default, errBlob = default;
@@ -391,7 +395,7 @@ public static class AdjustmentTransfer
                     identifier = "target:" + target.Identity.Path,
                     is_raw = context.IsRaw,
                     processing_version = storedTarget.Settings.Processing.Version,
-                    recipe = new { id = targetRecipe.ID, strength = targetRecipe.Strength, settings_version = targetRecipe.SettingsVersion }
+                    recipe = AdjustmentPayload.SerializeRecipeContext(targetRecipe)
                 },
                 values = originalValues.ToDictionary(pair => pair.Key.ID(), pair => pair.Value)
             },
@@ -470,23 +474,34 @@ public static class AdjustmentTransfer
             var lookup=kind switch {"recipe_lut" or "recipe"=>"recipe:"+id,"managed"=>id!,_=>kind+":"+id};
             if(kind!="neutral" && context.AvailableLookIDs?.Contains(lookup)!=true) throw new AdjustmentTransferException(AdjustmentFailure.MissingLook,lookup);
             var recipeVersion=p.Source.Recipe?.SettingsVersion ?? 3;
-            fullRecipe=kind=="recipe" && p.Fields.IsSupersetOf(AdjustmentFields.DependenciesForRecipe(recipeVersion));
+            fullRecipe=kind=="recipe" && (recipeVersion>=6
+                ? p.Source.Recipe is { StacksBase: true } && p.Fields.IsSupersetOf(AdjustmentFields.DependenciesForRecipe(6))
+                : p.Fields.IsSupersetOf(AdjustmentFields.DependenciesForRecipe(recipeVersion)));
             var isParametricV5=kind=="recipe" && recipeVersion>=5;
-            s=s with {MasterRecipeID=fullRecipe ? id : null, MasterRecipeSettingsVersion=fullRecipe ? p.Source.Recipe!.SettingsVersion : 3};
+            s=s with {
+                MasterRecipeID=fullRecipe ? id : null,
+                MasterRecipeSettingsVersion=fullRecipe ? p.Source.Recipe!.SettingsVersion : 3,
+                RecipeOverlay=fullRecipe && p.Source.Recipe is { StacksBase: true } ? p.Source.Recipe.RecipeOverlay!.Normalized() : null
+            };
             look=fullRecipe ? "recipe:"+id : kind switch {"neutral"=>null,"recipe"=>isParametricV5 ? null : "recipe-lut:"+id,"recipe_lut"=>"recipe-lut:"+id,"builtin"=>"builtin:"+id,_=>id};
         }
         if(Number(p[F.Strength]) is {} strength) s=AdjustmentTransferValues.SetLogical(s,F.Strength,strength);
         var changed=s.MasterRecipeID!=target.Settings.MasterRecipeID || Scale(s)!=Scale(target.Settings) ||
-            s.MasterRecipeSettingsVersion!=target.Settings.MasterRecipeSettingsVersion;
+            s.MasterRecipeSettingsVersion!=target.Settings.MasterRecipeSettingsVersion ||
+            s.RecipeOverlay!=target.Settings.RecipeOverlay;
+        var legacyToV6 = target.Settings.IsLegacyMasterRecipeActive && s.IsOverlayRecipeActive;
         var fields=AdjustmentTransferValues.NumericFields.Where(f=>f!=F.Strength).Concat(AdjustmentFields.All.Where(f=>f.HslIndex()!=null)).ToArray();
         float Expected(F field) {
-            if(Number(p[field]) is not {} value) return before[field];
+            if(Number(p[field]) is not {} value)
+                return legacyToV6 && field is F.Exposure or F.Highlights or F.Shadows ? 0f : before[field];
             if(!changed && context.IsRaw==p.Source.IsRaw && Recipe(target.Settings)==p.Source.Recipe && Same(p[field],original[field])) return before[field];
             return SourceRequest(value,field,p.Source.Recipe);
         }
         foreach(var field in fields) {
             if(Number(p[field]) is {} value) s=fullRecipe
                 ? AdjustmentTransferValues.SetLogical(s,field,value) : AssignEffective(s,field,Expected(field),SourceEffective(value,field,p.Source.Recipe));
+            else if(legacyToV6 && field is F.Exposure or F.Highlights or F.Shadows)
+                s=AdjustmentTransferValues.SetLogical(s,field,0.0);
             else if(changed && EffectiveNumbers(s)[field]!=before[field]) s=AssignEffective(s,field,before[field],
                 SourceEffective(AdjustmentTransferValues.Logical(target.Settings,field),field,Recipe(target.Settings)));
         }
@@ -499,7 +514,7 @@ public static class AdjustmentTransfer
                     : Array.IndexOf(new[]{"scene","preview","sensor","preview_display"},mode);
             s=s with {ExposureMode=nextMode};
         }
-        s=AdjustmentTransferValues.ApplyObjects(p,s,context);
+        s=AdjustmentTransferValues.ApplyObjects(p,s,context,fullRecipe);
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);
         if (p.LocalMasks != null) s = s with { LocalMasks = p.LocalMasks.NormalizedOrNull() };
         if (p.SpotHeal != null) s = s with { SpotHeal = p.SpotHeal.NormalizedOrNull() };
@@ -513,6 +528,7 @@ public static class AdjustmentTransfer
         var csUnchanged = s.EffectiveCaptureSharpening == target.Settings.EffectiveCaptureSharpening;
         return original.All(pair=>Same(pair.Value,actual[pair.Key])) &&
             s.MasterRecipeSettingsVersion==target.Settings.MasterRecipeSettingsVersion &&
+            s.RecipeOverlay==target.Settings.RecipeOverlay &&
             masksUnchanged && healUnchanged && csUnchanged ? storedTarget : result;
     }
 
@@ -559,13 +575,15 @@ public static class AdjustmentTransfer
             var lo=AdjustmentFields.V5UnsignedScalars.Contains(field) ? 0.0 : -100.0;
             return Math.Clamp(value*scale,lo,100.0);
         }
+        if(recipe?.StacksBase == true && field is F.Exposure or F.Highlights or F.Shadows) return value;
         return field is F.Contrast or F.Saturation ? 1+(value-1)*scale : value*(AdjustmentTransferValues.Scaled.Contains(field) ? scale : 1);
     }
     private static AdjustmentSnapshot AssignEffective(AdjustmentSnapshot s,F field,float value,double? precise=null)
     {
-        var scaled=AdjustmentTransferValues.Scaled.Contains(field) || field.HslIndex()!=null && s.MasterRecipeSettingsVersion>=3 ||
+        var isBaseOverlay = s.IsOverlayRecipeActive && field is F.Exposure or F.Highlights or F.Shadows;
+        var scaled=!isBaseOverlay && (AdjustmentTransferValues.Scaled.Contains(field) || field.HslIndex()!=null && s.MasterRecipeSettingsVersion>=3 ||
             s.MasterRecipeSettingsVersion>=4 && AdjustmentFields.RefinementScalars.Contains(field) ||
-            s.MasterRecipeSettingsVersion>=5 && AdjustmentFields.V5RefinementScalars.Contains(field);
+            s.MasterRecipeSettingsVersion>=5 && AdjustmentFields.V5RefinementScalars.Contains(field));
         var identity=field is F.Contrast or F.Saturation ? 1.0 : 0.0;var scale=Scale(s);
         if(scaled && scale==0 && value!=identity) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
         var model=field.Spec().WindowsModel;

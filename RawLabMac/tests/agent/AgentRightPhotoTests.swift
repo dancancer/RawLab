@@ -996,11 +996,79 @@ extension MacAgentTests {
                   "mode=\(resetMode) renders neutral pixels: \(resetRGB)")
         }
 
-        // 3. 大师配方锁白平衡：普通照片套大师配方后，助手改白平衡记入 clamped_fields，不入 applied_fields。
+        // 3. 大师配方 v6 叠加语义与普通照片白平衡解锁（任务单 60 第 5、9 条 & 任务单 65 第 4 条）。
         try await bench.release()
-        let recipe = MasterRecipe.allRecipes[0]
-        bench.userEdit { $0.applyMasterRecipe(recipe) }
-        await waitSettled("master recipe renders on raster")
+        let v6Recipe = MasterRecipe.selectableRecipes[0]
+        bench.userEdit {
+            $0 = Adjustments()
+            $0.exposure = 0.65
+            $0.highlights = -0.20
+            $0.shadows = 0.15
+            $0.temperature = 5200
+            $0.tint = 9
+            $0.whiteBalanceMode = .asShot
+        }
+        await waitSettled("raster base edits before v6 recipe")
+        _ = try await bench.getState()
+        let applyV6 = try await bench.edit([
+            "looks.reference": ["kind": "recipe", "id": v6Recipe.id],
+        ])
+        check(applyV6["applied_fields"] as? [String] == ["looks.reference"],
+              "agent applies v6 recipe cleanly (got \(applyV6["applied_fields"] ?? ""))")
+        check((applyV6["clamped_fields"] as? [String] ?? []).isEmpty,
+              "agent v6 recipe has no clamped fields (got \(applyV6["clamped_fields"] ?? ""))")
+        check(model.settings.masterRecipeID == v6Recipe.id &&
+              model.settings.hasActiveRecipeOverlay &&
+              model.settings.recipeOverlay == v6Recipe.overlay &&
+              abs(model.settings.exposure - 0.65) < 1e-6 &&
+              abs(model.settings.highlights - (-0.20)) < 1e-6 &&
+              abs(model.settings.shadows - 0.15) < 1e-6 &&
+              abs(model.settings.temperature - 5200) < 1e-6 &&
+              abs(model.settings.tint - 9) < 1e-6,
+              "agent v6 recipe writes recipeOverlay and preserves all five user base values")
+
+        let uiSnapshot = AgentV25ParameterMapper.snapshotUIState(
+            from: model.settings, filmID: model.selectedFilmID, activePhotoPath: nil, windowID: "w", isRaw: false
+        )
+        let stateUI = uiSnapshot["state_ui"]?.objectValue ?? [:]
+        let topOverlay = uiSnapshot["recipe_overlay"]?.objectValue
+        let nestedOverlay = stateUI["looks.recipe_overlay"]?.objectValue
+        check(topOverlay?["id"]?.stringValue == v6Recipe.id &&
+              nestedOverlay?["id"]?.stringValue == v6Recipe.id &&
+              topOverlay?["exposure"]?.numberValue == v6Recipe.overlay.exposure,
+              "snapshotUIState exposes read-only recipe_overlay metadata")
+
+        // 停用配方 cinestill_800t 必须被明确拒绝，不可静默替换为其他配方。
+        let retiredReply = try await bench.edit([
+            "looks.reference": ["kind": "recipe", "id": "cinestill_800t"],
+        ])
+        check((retiredReply["applied_fields"] as? [String] ?? []).isEmpty &&
+              retiredReply["clamped_fields"] as? [String] == ["looks.reference"] &&
+              model.settings.masterRecipeID == v6Recipe.id,
+              "retired cinestill_800t is refused cleanly without substituting another look")
+
+        // v6 普通照片不再锁白平衡：色温、色调可直接修改。
+        let unlockedWB = try await bench.edit([
+            "color.white_balance.temperature_kelvin": 4400.0,
+            "color.white_balance.tint": 14.0,
+        ])
+        check(Set(unlockedWB["applied_fields"] as? [String] ?? []) ==
+              Set(["color.white_balance.temperature_kelvin", "color.white_balance.tint"]) &&
+              (unlockedWB["clamped_fields"] as? [String] ?? []).isEmpty &&
+              abs(model.settings.temperature - 4400.0) < 1e-3 &&
+              abs(model.settings.tint - 23.0) < 1e-3,
+              "v6 recipe on raster unlocks agent white balance edits (got \(unlockedWB))")
+
+        // 旧版（v5 无 recipeOverlay）大师配方在普通照片上仍保持锁白平衡兼容行为。
+        try await bench.release()
+        let v5RecipeData = try JSONEncoder().encode(v6Recipe)
+        var v5RecipeRow = try JSONSerialization.jsonObject(with: v5RecipeData) as! [String: Any]
+        v5RecipeRow["settingsVersion"] = 5
+        v5RecipeRow.removeValue(forKey: "opticalDiffusion")
+        v5RecipeRow.removeValue(forKey: "filmEmulsion")
+        let legacyV5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: v5RecipeRow))
+        bench.userEdit { $0.applyMasterRecipe(legacyV5Recipe) }
+        await waitSettled("legacy v5 master recipe renders on raster")
         let recipeBefore = model.settings
         _ = try await bench.getState()
         let lockedOnly = try await bench.edit([
@@ -1009,22 +1077,22 @@ extension MacAgentTests {
             "color.white_balance.mode": "temperature",
         ])
         check((lockedOnly["applied_fields"] as? [String] ?? []).isEmpty,
-              "raster master recipe locks WB out of applied_fields (got \(lockedOnly["applied_fields"] ?? ""))")
+              "legacy v5 raster master recipe locks WB out of applied_fields (got \(lockedOnly["applied_fields"] ?? ""))")
         check(Set(lockedOnly["clamped_fields"] as? [String] ?? []) == Set(["color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint"]),
-              "raster master recipe lists locked WB in clamped_fields (got \(lockedOnly["clamped_fields"] ?? ""))")
-        check(model.settings == recipeBefore, "raster master recipe settings unchanged when only locked WB requested")
+              "legacy v5 raster master recipe lists locked WB in clamped_fields (got \(lockedOnly["clamped_fields"] ?? ""))")
+        check(model.settings == recipeBefore, "legacy v5 raster master recipe settings unchanged when only locked WB requested")
 
         let mixedReply = try await bench.edit(["light.exposure": 0.3, "color.white_balance.temperature_kelvin": 4000.0])
         check(mixedReply["applied_fields"] as? [String] == ["light.exposure"],
-              "mixed edit applies exposure while excluding locked WB (got \(mixedReply["applied_fields"] ?? ""))")
+              "mixed edit applies exposure while excluding locked legacy WB (got \(mixedReply["applied_fields"] ?? ""))")
         check(mixedReply["clamped_fields"] as? [String] == ["color.white_balance.temperature_kelvin"],
-              "mixed edit puts locked WB in clamped_fields (got \(mixedReply["clamped_fields"] ?? ""))")
+              "mixed edit puts locked legacy WB in clamped_fields (got \(mixedReply["clamped_fields"] ?? ""))")
         let mixedPreview = try await model.renderZeroWriteAgentPreview(
             changes: ["light.exposure": 0.1, "color.white_balance.temperature_kelvin": 4000.0],
             mode: "diff", units: "ui", maxEdge: 256, format: "png"
         )
         check(abs(mixedPreview.settings.temperature - model.settings.temperature) < 1e-3,
-              "preview with locked WB succeeds and matches apply")
+              "preview with locked legacy WB succeeds and matches apply")
         try await bench.release()
 
         // 4. RAW 照片行为保持原样（设色温切 .custom，设 camera 回到相机白平衡）。

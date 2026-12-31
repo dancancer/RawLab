@@ -126,6 +126,48 @@ std::array<double, 10> extractOrMigrateWindowsValues(const Json& existingSetting
 }
 
 
+std::optional<std::string> applyWindowsOverlayBaseReset(
+    const Json& existingSettings,
+    const ParsedAdjustments& adj,
+    bool isRaster,
+    std::array<double, 10>& vals,
+    Json& mergedSettings
+) {
+    std::optional<std::string> existingRecipeId;
+    if (existingSettings.contains("MasterRecipeID") && existingSettings.at("MasterRecipeID").is_string() &&
+        !existingSettings.at("MasterRecipeID").get<std::string>().empty()) {
+        existingRecipeId = existingSettings.at("MasterRecipeID").get<std::string>();
+    }
+    std::optional<std::string> existingOverlayId;
+    if (existingSettings.contains("RecipeOverlay") && existingSettings.at("RecipeOverlay").is_object() &&
+        existingSettings.at("RecipeOverlay").contains("Id") && existingSettings.at("RecipeOverlay").at("Id").is_string() &&
+        !existingSettings.at("RecipeOverlay").at("Id").get<std::string>().empty()) {
+        existingOverlayId = existingSettings.at("RecipeOverlay").at("Id").get<std::string>();
+    }
+    const bool existingWasLegacy =
+        existingRecipeId.has_value() && (!existingOverlayId.has_value() || *existingOverlayId != *existingRecipeId);
+    const bool switchingLegacyToV6 =
+        existingWasLegacy && adj.masterRecipeId.has_value() && adj.recipeOverlay.has_value();
+    if (adj.fromOriginal) {
+        vals[1] = 0.0;
+        vals[5] = 0.0;
+        vals[6] = 0.0;
+        vals[2] = 6500.0;
+        vals[3] = 0.0;
+        mergedSettings["CameraWhiteBalance"] = true;
+    } else if (switchingLegacyToV6) {
+        vals[1] = 0.0;
+        vals[5] = 0.0;
+        vals[6] = 0.0;
+        vals[3] = 0.0;
+        if (isRaster || existingSettings.value("CameraWhiteBalance", true)) {
+            vals[2] = 6500.0;
+            mergedSettings["CameraWhiteBalance"] = true;
+        }
+    }
+    return existingRecipeId;
+}
+
 }
 
 EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
@@ -178,6 +220,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
         };
         std::array<double, 10> vals = extractOrMigrateWindowsValues(existingSettings);
+        const auto existingRecipeId = applyWindowsOverlayBaseReset(existingSettings, adj, isRaster, vals, mergedSettings);
         if (touched("strength")) vals[0] = adj.strength;
         if (touched("exposure")) vals[1] = adj.exposure;
         if (adj.hasWhiteBalanceMode || adj.hasTemp) vals[2] = adj.effectiveTemp;
@@ -322,10 +365,10 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         } else if (adj.explicitNulls.count("tone_curve")) {
             mergedSettings.erase("Curve");
         }
-        std::optional<std::string> existingRecipeId;
-        if (mergedSettings.contains("MasterRecipeID") && mergedSettings.at("MasterRecipeID").is_string() &&
-            !mergedSettings.at("MasterRecipeID").get<std::string>().empty()) {
-            existingRecipeId = mergedSettings.at("MasterRecipeID").get<std::string>();
+        if (adj.recipeOverlay.has_value()) {
+            mergedSettings["RecipeOverlay"] = recipeOverlayToWindowsJson(*adj.recipeOverlay);
+        } else if (adj.explicitNulls.count("recipe_overlay")) {
+            mergedSettings.erase("RecipeOverlay");
         }
         if (adj.explicitInputs.count("master_recipe_settings_version") || !mergedSettings.contains("MasterRecipeSettingsVersion")) {
             mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
@@ -341,9 +384,13 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
                 !mergedSettings.contains("MasterRecipeSettingsVersion")) {
                 mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
             }
+            if (recipeChanged && !adj.recipeOverlay.has_value()) {
+                mergedSettings.erase("RecipeOverlay");
+            }
             finalRecord["Look"] = nullptr;
         } else if (!adj.filmId.empty()) {
             mergedSettings["MasterRecipeID"] = nullptr;
+            mergedSettings.erase("RecipeOverlay");
             finalRecord["Look"] = adj.filmId;
         } else if (!finalRecord.contains("Look")) {
             finalRecord["Look"] = nullptr;
@@ -441,6 +488,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         if (adj.filmOptics.has_value()) settings["FilmOptics"] = *adj.filmOptics;
         if (adj.opticalDiffusion.has_value()) settings["OpticalDiffusion"] = *adj.opticalDiffusion;
         if (adj.filmEmulsion.has_value()) settings["FilmEmulsion"] = *adj.filmEmulsion;
+        if (adj.recipeOverlay.has_value()) settings["RecipeOverlay"] = recipeOverlayToWindowsJson(*adj.recipeOverlay);
         if (adj.colorGradingCanonical.has_value()) {
             settings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         }
@@ -461,8 +509,16 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         }
     }
 
+    const bool touchedRecipeOrOverlay = adj.masterRecipeId.has_value() ||
+        adj.explicitNulls.count("recipe_overlay") > 0 ||
+        adj.explicitInputs.count("master_recipe_settings_version") > 0;
     const Json lookVal = finalRecord.value("Look", Json(nullptr));
     const Json masterVal = finalRecord.at("Settings").value("MasterRecipeID", Json(nullptr));
+    std::optional<std::string> finalRecipeId;
+    if (masterVal.is_string() && !masterVal.get<std::string>().empty()) {
+        finalRecipeId = masterVal.get<std::string>();
+    }
+    enforceFinalStoreRecipeOverlay(finalRecord.at("Settings"), finalRecipeId, touchedRecipeOrOverlay, true);
     outFinalResultInfo = {
         {"filmID", lookVal.is_string() ? lookVal.get<std::string>() : std::string("")},
         {"masterRecipeID", masterVal},

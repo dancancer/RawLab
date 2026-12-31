@@ -532,13 +532,16 @@ private slots:
         const auto recipeWhiteBalance = [&editor](size_t index) {
             const QJsonObject recipe = QJsonDocument::fromJson(QByteArray::fromStdString(editor.core->requests()[index].editStateJson))
                 .object().value(QStringLiteral("edits")).toObject().value(QStringLiteral("master_recipe")).toObject();
-            return qMakePair(recipe.value(QStringLiteral("tint")).toDouble(), recipe.value(QStringLiteral("strength")).toDouble());
+            return qMakePair(recipe.value(QStringLiteral("tint_delta")).toDouble(), recipe.value(QStringLiteral("strength")).toDouble());
         };
 
         editor.controller.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
         QCOMPARE(editor.controller.darkroomState().params.wbMode, 0u);
+        QVERIFY(editor.controller.darkroomState().hasActiveRecipeOverlay());
+        const double expectedTint = editor.controller.darkroomState().recipeOverlay->tint;
+        QVERIFY(expectedTint != 0.0);
         QTRY_COMPARE(editor.core->requests().size(), size_t{2});
-        QCOMPARE(recipeWhiteBalance(1), qMakePair(4.0, 1.0));
+        QCOMPARE(recipeWhiteBalance(1), qMakePair(expectedTint, 1.0));
 
         // 拖动期间不处理，停下后只处理一次，并且用的是停下时的强度。
         for (const double strength : {0.9, 0.8, 0.7, 0.6, 0.5}) {
@@ -548,18 +551,19 @@ private slots:
         editor.controller.setLookStrength(0.5, false);
         QCOMPARE(editor.core->requests().size(), size_t{2});
         QTRY_COMPARE(editor.core->requests().size(), size_t{3});
-        QCOMPARE(recipeWhiteBalance(2), qMakePair(4.0, 0.5));
+        QCOMPARE(recipeWhiteBalance(2), qMakePair(expectedTint, 0.5));
         editor.controller.setExposureEv(0.7);
         QTest::qWait(300);
         QCOMPARE(editor.core->requests().size(), size_t{3});
 
-        // 自定义白平衡加配方：配方的色调是相对相机的，数值相同的绝对色调不是同一个白平衡。
+        // 自定义白平衡加配方：配方的色调叠加在用户基础色调上，取消配方保留基础色调并重新处理。
         editor.controller.setWbTempKelvin(5000.0);
+        const float baseTint = editor.controller.darkroomState().params.wbTint;
         QTRY_COMPARE(editor.core->requests().size(), size_t{4});
         editor.controller.setLookStrength(1.0);
         QTRY_COMPARE(editor.core->requests().size(), size_t{5});
         editor.controller.setNeutralLook();
-        QCOMPARE(editor.controller.darkroomState().params.wbTint, 4.0f);
+        QCOMPARE(editor.controller.darkroomState().params.wbTint, baseTint);
         QTRY_COMPARE(editor.core->requests().size(), size_t{6});
     }
 

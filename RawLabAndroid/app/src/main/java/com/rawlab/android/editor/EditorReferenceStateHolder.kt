@@ -221,7 +221,7 @@ internal class DefaultReferenceRenderGateway(
         val renderEdits = if (settings.isHDREditing) settings.copy(hdr = null, sdrSnapshot = null) else settings
         val lut = runCatching { storage.lookPath(renderEdits) }.getOrNull()
         val effective = if (lut == null && renderEdits.requiresLutFile) {
-            renderEdits.copy(film = "neutral", recipeID = null)
+            renderEdits.copy(film = "neutral", recipeID = null, recipeOverlay = null)
         } else {
             renderEdits
         }

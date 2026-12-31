@@ -190,7 +190,7 @@ extension EditorModel {
 
     func resetConversions(_ prepared: PreparedReset) -> [String] {
         let before = prepared.original.settings, after = prepared.candidate.settings
-        guard before.masterRecipeID != nil, after.masterRecipeID == nil else { return [] }
+        guard before.hasLegacyRecipeTint, after.masterRecipeID == nil else { return [] }
         var changes = [String]()
         for parameter in [AdjustmentParameter.exposure, .contrast, .highlights, .shadows, .saturation, .temperature, .tint,
                           .blackPoint, .whitePoint, .vibrance, .clarity, .dehaze] {

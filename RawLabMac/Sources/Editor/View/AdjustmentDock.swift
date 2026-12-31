@@ -753,7 +753,7 @@ struct AdjustmentDock: View {
         let isRaster = model.file.map(RenderEngine.isRasterInput) == true
         let isRaw = !isRaster && !model.settings.isHDREditing
         let isCalibratedRaw = !isRaw || model.settings.asShotWhiteBalance != nil
-        let rasterRecipeLocked = isRaster && !model.settings.isHDREditing && model.settings.masterRecipeID != nil
+        let rasterRecipeLocked = isRaster && !model.settings.isHDREditing && model.settings.hasLegacyRecipeTint
         return VStack(spacing: 4) {
             if model.settings.isHDREditing || isRaster {
                 Text(L10n.text("相对白平衡")).font(.caption).foregroundStyle(.secondary)

@@ -725,12 +725,12 @@ Json captureTransferJson(const Json& requestDoc) {
     out.source.processingVersion = procVer;
     if (isHdr) out.source.hdrProcessingVersion = requestDoc.value("hdr_processing_version", 10);
     if (requestDoc.contains("recipe") && !requestDoc.at("recipe").is_null()) {
-        const auto& rc = requestDoc.at("recipe");
-        out.source.recipe = RecipeContext{
-            rc.at("id").get<std::string>(),
-            rc.at("strength").get<double>(),
-            static_cast<int>(rc.at("settings_version").get<int64_t>())
-        };
+        try {
+            store::validateRecipeContext(requestDoc.at("recipe"));
+            out.source.recipe = detail::parseRecipeContextFromJson(requestDoc.at("recipe"));
+        } catch (const platform::StoreError& err) {
+            throw TransferError(TransferErrorReason::InvalidPayload, err.what());
+        }
     }
     out.values = std::move(selected);
     auto readOptBool = [&](const char* k) -> bool {

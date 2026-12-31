@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace RawLab.Windows;
 
-internal static class CanonicalEditRecipe
+internal static partial class CanonicalEditRecipe
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -116,7 +116,7 @@ internal static class CanonicalEditRecipe
     private static Adjustments Stage4ProbeSettings(Adjustments settings, bool isRaster)
     {
         var snap = settings.Capture().Copy();
-        if (settings.MasterRecipeID != null)
+        if (settings.IsLegacyMasterRecipeActive)
         {
             var scale = settings[Parameter.Strength];
             snap.Values[(int)Parameter.Exposure] = Math.Clamp(
@@ -144,6 +144,7 @@ internal static class CanonicalEditRecipe
         {
             MasterRecipeID = null,
             MasterRecipeSettingsVersion = 3,
+            RecipeOverlay = null,
             CameraCalibration = renderedCalibration.IsDefault ? null : renderedCalibration,
             Hsl = new HslSettings(),
             PointColor = null,
@@ -217,12 +218,8 @@ internal static class CanonicalEditRecipe
                 Green: ToCurveShapePayload(curve.Channels.Green),
                 Blue: ToCurveShapePayload(curve.Channels.Blue));
 
-        var rasterRelativeActive = isRaster && settings.MasterRecipeID == null &&
-            (settings[Parameter.Temperature] != 6500 || settings[Parameter.Tint] != 0);
-        if (rasterRelativeActive &&
-            (!double.IsFinite(settings[Parameter.Temperature]) || settings[Parameter.Temperature] is < 2000 or > 50000 ||
-             !double.IsFinite(settings[Parameter.Tint]) || settings[Parameter.Tint] is < -150 or > 150))
-            throw new ArgumentOutOfRangeException(nameof(settings), "Invalid raster relative white balance");
+        var (whiteBalance, masterRecipe, baseScale, styleScale, rasterRelativeActive) =
+            ResolveWbAndMasterRecipe(settings, isRaster, includeSessionState);
         var hasV12Features = curve.HasV2Extensions || grading.HasV2Extensions || rasterRelativeActive || outputSharpening != OutputSharpening.Off;
         var hasHalation = filmOptics.HalationAmount != 0 || filmOptics.HalationThreshold != 75 ||
             filmOptics.HalationRadius != 35 || filmOptics.HalationHue != 0;
@@ -233,45 +230,13 @@ internal static class CanonicalEditRecipe
             atmosphere.Texture != 0 || effects.GrainToneCurve != GrainToneCurve.Legacy ||
             effects.GrainFormatPreset != GrainFormatPreset.Custom || settings.Lens.HasDefringeSettings;
         var profileId = string.IsNullOrEmpty(settings.Lens.CoreProfileId) ? null : settings.Lens.CoreProfileId;
-        var scale = settings.MasterRecipeID == null ? 1.0 : settings[Parameter.Strength];
-
-        WhiteBalancePayload whiteBalance;
-        MasterRecipePayload? masterRecipe = null;
-        if (isRaster)
-        {
-            whiteBalance = rasterRelativeActive
-                ? new WhiteBalancePayload("relative", RelativeTemperature: settings[Parameter.Temperature], RelativeTint: settings[Parameter.Tint])
-                : new WhiteBalancePayload("none");
-        }
-        else if (includeSessionState && settings.MasterRecipeID != null)
-        {
-            var customWb = !settings.CameraWhiteBalance;
-            var strength = Math.Clamp(settings[Parameter.Strength], 0.0, 2.0);
-            var tint = settings[Parameter.Tint];
-            whiteBalance = new WhiteBalancePayload("camera");
-            masterRecipe = new MasterRecipePayload(
-                Active: true,
-                Strength: strength,
-                CustomWb: customWb,
-                TemperatureKelvin: customWb ? settings[Parameter.Temperature] : 6500.0,
-                Tint: (!customWb && (strength == 0.0 || tint == 0.0)) ? 0.0 : tint,
-                UncalibratedFallback: "error");
-        }
-        else if (includeSessionState && !settings.CameraWhiteBalance)
-        {
-            whiteBalance = new WhiteBalancePayload("temperature", TemperatureKelvin: settings[Parameter.Temperature], Tint: settings[Parameter.Tint]);
-        }
-        else
-        {
-            whiteBalance = new WhiteBalancePayload("camera");
-        }
 
         double? aiDenoiseBlend = includeSessionState
             ? (settings.AIDenoiseEnabled ? Math.Clamp(settings.AIDenoiseStrength / 100.0, 0.0, 1.0) : 1.0)
             : null;
 
-        var opticalDiffusionElement = ParseEnabledAnalogJson(settings.OpticalDiffusionJson);
-        var filmEmulsionElement = ParseEnabledAnalogJson(settings.FilmEmulsionJson);
+        var opticalDiffusionElement = settings.RenderOpticalDiffusion();
+        var filmEmulsionElement = settings.RenderFilmEmulsion();
         var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
         var hasNegativeScan = filmEmulsionElement.HasValue && FilmEmulsionSettings.FromJson(filmEmulsionElement).UsesNegativeScan;
 
@@ -326,7 +291,7 @@ internal static class CanonicalEditRecipe
             Edits: new EditsPayload(
                 Exposure: new ExposurePayload(
                     exposureMode,
-                    includeSessionState ? settings[Parameter.Exposure] * scale : 0,
+                    includeSessionState ? settings[Parameter.Exposure] * baseScale : 0,
                     1),
                 WhiteBalance: whiteBalance,
                 Look: new LookPayload(
@@ -340,10 +305,10 @@ internal static class CanonicalEditRecipe
                     StraightenDegrees: geometry.StraightenDegrees,
                     Perspective: new PerspectivePayload(geometry.PerspectiveHorizontal, geometry.PerspectiveVertical)),
                 Tone: new TonePayload(
-                    Contrast: includeSessionState ? Math.Clamp(1.0 + (settings[Parameter.Contrast] - 1.0) * scale, 0.0, 2.0) : 1,
-                    Saturation: includeSessionState ? Math.Clamp(1.0 + (settings[Parameter.Saturation] - 1.0) * scale, 0.0, 2.0) : 1,
-                    Highlights: includeSessionState ? Math.Clamp(settings[Parameter.Highlights] * scale, -1.0, 1.0) : 0,
-                    Shadows: includeSessionState ? Math.Clamp(settings[Parameter.Shadows] * scale, -1.0, 1.0) : 0,
+                    Contrast: includeSessionState ? Math.Clamp(1.0 + (settings[Parameter.Contrast] - 1.0) * styleScale, 0.0, 2.0) : 1,
+                    Saturation: includeSessionState ? Math.Clamp(1.0 + (settings[Parameter.Saturation] - 1.0) * styleScale, 0.0, 2.0) : 1,
+                    Highlights: includeSessionState ? Math.Clamp(settings[Parameter.Highlights] * baseScale, -1.0, 1.0) : 0,
+                    Shadows: includeSessionState ? Math.Clamp(settings[Parameter.Shadows] * baseScale, -1.0, 1.0) : 0,
                     SCurve: includeSessionState && curve.Mode != ToneCurveMode.Custom
                         ? Math.Clamp(settings[Parameter.ToneCurve] * settings.RefinementScale, -1, 1)
                         : 0,
@@ -470,16 +435,6 @@ internal static class CanonicalEditRecipe
         return (null, effective.ToCanonicalJsonElement(), 27);
     }
 
-    private static JsonElement? ParseEnabledAnalogJson(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        using var doc = JsonDocument.Parse(raw);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-        if (!doc.RootElement.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True)
-            return null;
-        return doc.RootElement.Clone();
-    }
-
     private static WheelPayload ToWheelPayload(ColorGradingWheel w) =>
         new(w.Hue, w.Saturation, w.Luminance == 0.0 ? null : w.Luminance);
 
@@ -561,7 +516,12 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("custom_wb")] bool CustomWb,
         [property: JsonPropertyName("temperature_kelvin")] double TemperatureKelvin,
         [property: JsonPropertyName("tint")] double Tint,
-        [property: JsonPropertyName("uncalibrated_fallback")] string UncalibratedFallback);
+        [property: JsonPropertyName("uncalibrated_fallback")] string UncalibratedFallback,
+        [property: JsonPropertyName("stacks_base")] bool? StacksBase = null,
+        [property: JsonPropertyName("exposure_delta_ev")] double? ExposureDeltaEv = null,
+        [property: JsonPropertyName("highlights_delta")] double? HighlightsDelta = null,
+        [property: JsonPropertyName("shadows_delta")] double? ShadowsDelta = null,
+        [property: JsonPropertyName("tint_delta")] double? TintDelta = null);
 
     private sealed record ExposurePayload(
         [property: JsonPropertyName("mode")] string Mode,

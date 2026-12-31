@@ -141,7 +141,10 @@ class SavePresetArguments(Arguments):
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
     processing_version: int = Field(default=NEW_PHOTO_PROCESSING_VERSION, ge=1, le=MAX_PROCESSING_VERSION, description=f"RawLab SDR processing version of the source (1..{MAX_PROCESSING_VERSION})")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset with the same normalized name")
-    recipe_context: dict[str, Any] | None = Field(default=None, description="Optional recipe context {id, strength, settings_version}")
+    recipe_context: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional recipe context {id, strength, settings_version (2..6), recipe_overlay? ({id, exposure, highlights, shadows, tint} required when settings_version >= 6)}",
+    )
     hdr_processing_version: int | None = Field(default=None, ge=1, le=10, description="Optional HDR processing version when saving an HDR preset (1..10)")
 
 
@@ -158,7 +161,9 @@ class SyncPhotoEditArguments(Arguments):
             "film_optics ({halation_amount, halation_threshold, halation_radius, halation_hue, bloom_amount, bloom_threshold, bloom_radius}), "
             "photo_effects (including grain_tone_curve, grain_format_preset), "
             "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
-            "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
+            "optical_diffusion, film_emulsion, "
+            "master_recipe_settings_version (2..6; defaults to 6 for new/switched master recipes and preserves existing version on same-recipe incremental updates), "
+            "recipe_overlay ({id, exposure [-5,5], highlights [-1,1], shadows [-1,1], tint [-150,150]} or null; requires matching master_recipe_id and version >= 6), and "
             "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] }). "
             "processing_version is 1..5 (macOS and Windows desktop stores); when omitted, an existing edit keeps its version and "
             "a photo without one starts like a new photo in the editors (version 5, plus light color noise reduction on RAW except X3F); raw_detail ('on'|'off', default 'on') "
@@ -172,6 +177,10 @@ class SyncPhotoEditArguments(Arguments):
     )
     film_id: str = Field(default="", description="Optional film LUT identifier (empty, builtin:<name>, or managed UUID)")
     master_recipe_id: str | None = Field(default=None, description="Optional MasterRecipe ID (e.g. hamada_daylight_v2)")
+    from_original: bool = Field(
+        default=False,
+        description="Reset the 5 base adjustments (exposure, temperature, tint, highlights, shadows) to photo defaults before applying the recipe/adjustments",
+    )
     source_kind: Literal["user", "agent_mcp", "agent_cli", "agent_assistant"] = Field(
         default="agent_mcp",
         description="Provenance source_kind recorded on edit_records (defaults to 'agent_mcp')",

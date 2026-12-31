@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from typing import Any, Awaitable, Callable
 
+from . import catalog
 from .errors import AdapterError
 
 
@@ -188,6 +189,7 @@ def _build_sync_photo_edit_request(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    from_original: bool = False,
     source_kind: str = "agent_mcp",
     source_note: str | None = None,
     source_timestamp_ms: int | None = None,
@@ -196,6 +198,29 @@ def _build_sync_photo_edit_request(
     snapshot_name: str | None = None,
 ) -> dict[str, Any]:
     _validate_edits_controlled_paths(data_dir)
+    if type(from_original) is not bool:
+        raise AdapterError("from_original must be a boolean", "invalid_argument")
+    for candidate_rid in (
+        master_recipe_id,
+        adjustments.get("recipe_overlay", {}).get("id") if isinstance(adjustments.get("recipe_overlay"), dict) else None,
+    ):
+        if isinstance(candidate_rid, str) and catalog.is_retired_master_recipe(candidate_rid):
+            raise AdapterError(
+                f"Master recipe '{candidate_rid}' has been retired and cannot be newly applied",
+                "invalid_argument",
+            )
+    adj_out = dict(adjustments)
+    if isinstance(master_recipe_id, str) and master_recipe_id and "recipe_overlay" not in adj_out:
+        entry = catalog.find_master_recipe(master_recipe_id)
+        if entry is not None:
+            explicit_ver = adj_out.get("master_recipe_settings_version")
+            target_ver = (
+                explicit_ver
+                if type(explicit_ver) is int
+                else int(entry.get("settingsVersion", 6))
+            )
+            if target_ver >= 6:
+                adj_out["recipe_overlay"] = catalog.master_recipe_overlay(entry)
     prov_fields = _validate_provenance_and_snapshot_args(
         source_kind=source_kind,
         source_note=source_note,
@@ -204,15 +229,18 @@ def _build_sync_photo_edit_request(
         snapshot_session_id=snapshot_session_id,
         snapshot_name=snapshot_name,
     )
-    return {
+    req: dict[str, Any] = {
         "data_dir": str(data_dir),
         "photo_path": str(photo_canonical),
-        "adjustments": adjustments,
+        "adjustments": adj_out,
         "is_raster": bool(is_raster),
         "film_id": film_id,
         "master_recipe_id": master_recipe_id,
         **prov_fields,
     }
+    if from_original:
+        req["from_original"] = True
+    return req
 
 
 def _build_snapshots_list_request(
@@ -430,6 +458,7 @@ async def sync_photo_edit_async(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    from_original: bool = False,
     source_kind: str = "agent_mcp",
     source_note: str | None = None,
     source_timestamp_ms: int | None = None,
@@ -445,6 +474,7 @@ async def sync_photo_edit_async(
         is_raster=is_raster,
         film_id=film_id,
         master_recipe_id=master_recipe_id,
+        from_original=from_original,
         source_kind=source_kind,
         source_note=source_note,
         source_timestamp_ms=source_timestamp_ms,
@@ -499,6 +529,7 @@ def sync_photo_edit(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    from_original: bool = False,
     source_kind: str = "agent_mcp",
     source_note: str | None = None,
     source_timestamp_ms: int | None = None,
@@ -514,6 +545,7 @@ def sync_photo_edit(
         is_raster=is_raster,
         film_id=film_id,
         master_recipe_id=master_recipe_id,
+        from_original=from_original,
         source_kind=source_kind,
         source_note=source_note,
         source_timestamp_ms=source_timestamp_ms,

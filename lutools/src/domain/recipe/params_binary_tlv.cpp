@@ -1,4 +1,5 @@
 #include "domain/recipe/params_binary_tlv.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/local_masks_recipe.h"
 
@@ -772,12 +773,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     fb.addF32(Tag::LookStrength, state.lookStrength);
 
     if (!state.isHdr) {
-        fb.addBool(Tag::MasterRecipeActive, state.masterRecipe.active);
-        fb.addF32(Tag::MasterRecipeStrength, state.masterRecipe.strength);
-        fb.addBool(Tag::MasterRecipeCustomWb, state.masterRecipe.customWb);
-        fb.addF32(Tag::MasterRecipeTempKelvin, state.masterRecipe.temperatureKelvin);
-        fb.addF32(Tag::MasterRecipeTint, state.masterRecipe.tint);
-        fb.addU32(Tag::MasterRecipeWbPolicy, static_cast<uint32_t>(state.masterRecipe.uncalibratedFallback));
+        appendMasterRecipeTlv(fb, state.masterRecipe);
     }
 
     fb.addF32(Tag::ExposureEv, state.exposureEv);
@@ -1095,7 +1091,7 @@ bool decodeEditStateBinaryFrame(
                 t == Tag::ExportColorSpace ||
                 (tag >= 0x000Eu && tag <= 0x0019u) ||
                 t == Tag::RasterInput ||
-                (tag >= 0x0102u && tag <= 0x0107u) ||
+                (tag >= 0x0102u && tag <= 0x010Cu) ||
                 t == Tag::ExposureMode ||
                 t == Tag::Brightness ||
                 (tag >= 0x0300u && tag <= 0x0302u) ||
@@ -1274,32 +1270,15 @@ bool decodeEditStateBinaryFrame(
             if (!readF32Val(candidate.lookStrength, 0.0f, 2.0f)) return fail("Invalid TAG_LOOK_STRENGTH");
             break;
         }
-        case Tag::MasterRecipeActive: {
-            if (!readBoolVal(candidate.masterRecipe.active)) return fail("Invalid TAG_MASTER_RECIPE_ACTIVE");
-            break;
-        }
-        case Tag::MasterRecipeStrength: {
-            if (!readF32Val(candidate.masterRecipe.strength, 0.0f, 2.0f)) return fail("Invalid TAG_MASTER_RECIPE_STRENGTH");
-            break;
-        }
-        case Tag::MasterRecipeCustomWb: {
-            if (!readBoolVal(candidate.masterRecipe.customWb)) return fail("Invalid TAG_MASTER_RECIPE_CUSTOM_WB");
-            break;
-        }
-        case Tag::MasterRecipeTempKelvin: {
-            if (!readF32Val(candidate.masterRecipe.temperatureKelvin, 2000.0f, 50000.0f)) {
-                return fail("Invalid TAG_MASTER_RECIPE_TEMP_KELVIN");
+        case Tag::MasterRecipeActive: case Tag::MasterRecipeStrength: case Tag::MasterRecipeCustomWb:
+        case Tag::MasterRecipeTempKelvin: case Tag::MasterRecipeTint: case Tag::MasterRecipeWbPolicy:
+        case Tag::MasterRecipeStacksBase: case Tag::MasterRecipeExposureDeltaEv:
+        case Tag::MasterRecipeHighlightsDelta: case Tag::MasterRecipeShadowsDelta:
+        case Tag::MasterRecipeTintDelta: {
+            const char* mrErr = nullptr;
+            if (!decodeMasterRecipeTlvTag(tag, valueType, isNull, payload, valueLen, candidate.masterRecipe, mrErr)) {
+                return fail(mrErr);
             }
-            break;
-        }
-        case Tag::MasterRecipeTint: {
-            if (!readF32Val(candidate.masterRecipe.tint, -150.0f, 150.0f)) return fail("Invalid TAG_MASTER_RECIPE_TINT");
-            break;
-        }
-        case Tag::MasterRecipeWbPolicy: {
-            uint32_t v = 0;
-            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_MASTER_RECIPE_WB_POLICY");
-            candidate.masterRecipe.uncalibratedFallback = static_cast<UncalibratedWbPolicy>(v);
             break;
         }
         case Tag::ExposureEv: {

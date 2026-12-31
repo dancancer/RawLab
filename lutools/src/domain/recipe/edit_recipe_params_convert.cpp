@@ -1,5 +1,6 @@
 #include "domain/recipe/edit_recipe_internal.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -50,6 +51,7 @@ RenderParams CanonicalSdrRecipe::toRenderParams() const {
     params.sharpening = sharpening;
     params.temperature = whiteBalanceMode == RenderWhiteBalanceMode::Camera ? 6500.0f : temperatureKelvin;
     params.tint = whiteBalanceMode == RenderWhiteBalanceMode::Camera ? 0.0f : tint;
+    applyMasterRecipeOverlayToRenderParams(masterRecipe, rasterInput, params);
     params.effects = effects;
     params.filmOptics = filmOptics;
     params.analog = analog;

@@ -1123,7 +1123,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         all_looks = await adapter.list_catalog_looks()
         self.assertTrue(all_looks.ok)
         counts = all_looks.result["counts"]
-        self.assertEqual(counts["master_recipe"], 14)
+        self.assertEqual(counts["master_recipe"], 13)
+        self.assertNotIn("cinestill_800t", [item["id"] for item in all_looks.result["looks"]])
         self.assertEqual(counts["bundled"], 24)
         self.assertEqual(counts["fuji_flog2"], 16)
         self.assertEqual(counts["hdr"], 1)
@@ -1133,7 +1134,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(recipes_only.result["looks"]), 1)
         hamada = recipes_only.result["looks"][0]
         self.assertEqual(hamada["id"], "hamada_daylight_v2")
-        self.assertEqual(hamada["settings_version"], 5)
+        self.assertEqual(hamada["settings_version"], 6)
         self.assertIsNone(hamada["file_name"])
         self.assertEqual(hamada["legacy_file_name"], "hamada_daylight_pro_v2.cube")
         self.assertTrue(hamada["available_on_disk"])

@@ -27,10 +27,19 @@ final class RecipeStrengthTransferTests: XCTestCase {
         MacPhotoEditState(settings: settings, filmID: filmID, masterRecipeID: settings.masterRecipeID)
     }
 
+    private func legacyV5Recipe(_ recipe: MasterRecipe) -> MasterRecipe {
+        let data = try! JSONEncoder().encode(recipe)
+        var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        row["settingsVersion"] = 5
+        row.removeValue(forKey: "opticalDiffusion")
+        row.removeValue(forKey: "filmEmulsion")
+        return try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
     private func makeRecipeSettings(_ recipe: MasterRecipe, strength: Double, version: Int? = nil) -> Adjustments {
         var settings = Adjustments()
         settings.resolveWhiteBalance(cameraWB)
-        settings.applyMasterRecipe(recipe)
+        settings.applyMasterRecipe(legacyV5Recipe(recipe))
         if let version { settings.setTransferRecipe(recipe.id, settingsVersion: version) }
         settings.strength = strength
         return settings
@@ -401,7 +410,7 @@ final class RecipeStrengthTransferTests: XCTestCase {
         macTarget.tint = 10.0
 
         var iosTarget = Adjustments()
-        iosTarget.applyMasterRecipe(recipe)
+        iosTarget.applyMasterRecipe(legacyV5Recipe(recipe))
         iosTarget.strength = 0.5
         iosTarget.whiteBalanceMode = .camera
         iosTarget.temperature = 6500.0

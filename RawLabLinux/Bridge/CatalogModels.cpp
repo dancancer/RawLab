@@ -51,6 +51,63 @@ QJsonObject collectUnknown(const QJsonObject& src, const QSet<QString>& known) {
 
 }  // namespace
 
+bool RecipeOverlayState::operator==(const RecipeOverlayState& other) const noexcept {
+    return id == other.id &&
+           std::abs(exposure - other.exposure) <= 1e-6 &&
+           std::abs(highlights - other.highlights) <= 1e-6 &&
+           std::abs(shadows - other.shadows) <= 1e-6 &&
+           std::abs(tint - other.tint) <= 1e-5;
+}
+
+QJsonObject RecipeOverlayState::toJson() const {
+    auto nz = [](double v) { return v == 0.0 ? 0.0 : v; };
+    QJsonObject obj;
+    obj.insert(QStringLiteral("id"), id);
+    obj.insert(QStringLiteral("exposure"), nz(clampFinite(exposure, -5.0, 5.0, 0.0)));
+    obj.insert(QStringLiteral("highlights"), nz(clampFinite(highlights, -1.0, 1.0, 0.0)));
+    obj.insert(QStringLiteral("shadows"), nz(clampFinite(shadows, -1.0, 1.0, 0.0)));
+    obj.insert(QStringLiteral("tint"), nz(clampFinite(tint, -150.0, 150.0, 0.0)));
+    return obj;
+}
+
+QVariantMap RecipeOverlayState::toVariantMap() const {
+    return toJson().toVariantMap();
+}
+
+std::optional<RecipeOverlayState> RecipeOverlayState::fromJson(const QJsonObject& obj) {
+    if (!obj.value(QStringLiteral("id")).isString()) return std::nullopt;
+    const QString idVal = obj.value(QStringLiteral("id")).toString();
+    if (idVal.isEmpty()) return std::nullopt;
+    auto readStrict = [&](const QString& key, double lo, double hi, double& dst) -> bool {
+        const QJsonValue v = obj.value(key);
+        if (!v.isDouble()) return false;
+        const double d = v.toDouble();
+        if (!std::isfinite(d) || d < lo || d > hi) return false;
+        dst = (d == 0.0) ? 0.0 : d;
+        return true;
+    };
+    RecipeOverlayState out;
+    out.id = idVal;
+    if (!readStrict(QStringLiteral("exposure"), -5.0, 5.0, out.exposure) ||
+        !readStrict(QStringLiteral("highlights"), -1.0, 1.0, out.highlights) ||
+        !readStrict(QStringLiteral("shadows"), -1.0, 1.0, out.shadows) ||
+        !readStrict(QStringLiteral("tint"), -150.0, 150.0, out.tint)) {
+        return std::nullopt;
+    }
+    return out;
+}
+
+RecipeOverlayState RecipeOverlayState::fromMasterRecipe(const MasterRecipeInfo& recipe) {
+    auto nz = [](double v) { return v == 0.0 ? 0.0 : v; };
+    RecipeOverlayState out;
+    out.id = recipe.id;
+    out.exposure = nz(clampFinite(recipe.exposureDelta, -5.0, 5.0, 0.0));
+    out.highlights = nz(clampFinite(-recipe.highlightsDelta / 100.0, -1.0, 1.0, 0.0));
+    out.shadows = nz(clampFinite(recipe.shadowsDelta / 100.0, -1.0, 1.0, 0.0));
+    out.tint = nz(clampFinite(recipe.tintDelta, -150.0, 150.0, 0.0));
+    return out;
+}
+
 bool AnalogDiffusionState::isDefault() const {
     return !enabled &&
            family == QStringLiteral("Shadow-Retaining Mist") &&
@@ -169,6 +226,8 @@ bool AnalogFilmState::isDefault() const {
            std::abs(exposureEv) <= 1e-9 &&
            !halationEnabled &&
            !grainEnabled &&
+           !grainChromaCoupling.has_value() &&
+           !grainSeed.has_value() &&
            std::abs(labVibrance) <= 1e-9 &&
            std::abs(labDensity) <= 1e-9 &&
            std::abs(labSeparation) <= 1e-9 &&
@@ -209,7 +268,17 @@ QJsonObject AnalogFilmState::toJson(bool includeUnknown) const {
     gr.insert(QStringLiteral("enabled"), grainEnabled);
     gr.insert(QStringLiteral("amount"), clampFinite(grainAmount, 0.0, 2.5, 1.0));
     gr.insert(QStringLiteral("iso"), clampFinite(grainIso, 0.0, 6400.0, 0.0));
+    if (grainChromaCoupling.has_value() && std::isfinite(*grainChromaCoupling)) {
+        gr.insert(QStringLiteral("chroma_coupling"), clampFinite(*grainChromaCoupling, 0.0, 1.0, 0.0));
+    } else {
+        gr.remove(QStringLiteral("chroma_coupling"));
+    }
     gr.insert(QStringLiteral("exposure_coupling"), clampFinite(grainExposureCoupling, 0.0, 2.0, 1.0));
+    if (grainSeed.has_value()) {
+        gr.insert(QStringLiteral("seed"), static_cast<qint64>(*grainSeed));
+    } else {
+        gr.remove(QStringLiteral("seed"));
+    }
     obj.insert(QStringLiteral("grain"), gr);
 
     QJsonObject lb = includeUnknown ? unknownLab : QJsonObject{};
@@ -284,7 +353,7 @@ AnalogFilmState AnalogFilmState::fromJson(const QJsonObject& obj) {
     };
     static const QSet<QString> kGrainKeys = {
         QStringLiteral("enabled"), QStringLiteral("amount"), QStringLiteral("iso"),
-        QStringLiteral("exposure_coupling")
+        QStringLiteral("chroma_coupling"), QStringLiteral("exposure_coupling"), QStringLiteral("seed")
     };
     static const QSet<QString> kLabKeys = {
         QStringLiteral("vibrance"), QStringLiteral("density"), QStringLiteral("separation")
@@ -324,7 +393,17 @@ AnalogFilmState AnalogFilmState::fromJson(const QJsonObject& obj) {
         out.grainEnabled = readBool(g, QStringLiteral("enabled"), false);
         out.grainAmount = readNum(g, QStringLiteral("amount"), 1.0, 0.0, 2.5);
         out.grainIso = readNum(g, QStringLiteral("iso"), 0.0, 0.0, 6400.0);
+        if (g.value(QStringLiteral("chroma_coupling")).isDouble()) {
+            const double cc = g.value(QStringLiteral("chroma_coupling")).toDouble();
+            if (std::isfinite(cc)) out.grainChromaCoupling = std::clamp(cc, 0.0, 1.0);
+        }
         out.grainExposureCoupling = readNum(g, QStringLiteral("exposure_coupling"), 1.0, 0.0, 2.0);
+        if (g.value(QStringLiteral("seed")).isDouble()) {
+            const double sd = g.value(QStringLiteral("seed")).toDouble();
+            if (std::isfinite(sd) && sd >= 0.0 && sd <= 4294967295.0) {
+                out.grainSeed = static_cast<uint32_t>(std::llround(sd));
+            }
+        }
         out.unknownGrain = collectUnknown(g, kGrainKeys);
     }
     if (obj.value(QStringLiteral("lab")).isObject()) {
@@ -393,6 +472,7 @@ bool DarkroomState::isNeutral(const CaptureSharpeningSettings& baselineCs) const
     return params.hasNeutralAdjustments(baselineCs) &&
            lookKind == QStringLiteral("neutral") &&
            lookId.isEmpty() &&
+           !recipeOverlay.has_value() &&
            opticalDiffusion.isDefault() &&
            filmEmulsion.isDefault();
 }
@@ -515,9 +595,11 @@ void CatalogRepository::loadMasterRecipes() {
             static_cast<qsizetype>(entry.legacyLutFileName.size())
         );
         info.settingsVersion = entry.settingsVersion;
+        info.retired = entry.retired;
 
         if (rawById.contains(info.id)) {
             info.rawRecipe = rawById.value(info.id);
+            info.retired = info.retired || info.rawRecipe.value(QStringLiteral("retired")).toBool(false);
             info.exposureDelta = info.rawRecipe.value(QStringLiteral("exposureDelta")).toDouble(0.0);
             info.shadowsDelta = info.rawRecipe.value(QStringLiteral("shadowsDelta")).toDouble(0.0);
             info.highlightsDelta = info.rawRecipe.value(QStringLiteral("highlightsDelta")).toDouble(0.0);
@@ -597,6 +679,7 @@ QVariantList CatalogRepository::masterRecipesVariant() const {
     QVariantList list;
     list.reserve(static_cast<qsizetype>(masterRecipes_.size()));
     for (const auto& r : masterRecipes_) {
+        if (r.retired) continue;
         QVariantMap m;
         m.insert(QStringLiteral("id"), r.id);
         m.insert(QStringLiteral("name"), localizedText(r.name));

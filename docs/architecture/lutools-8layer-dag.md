@@ -582,6 +582,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/agent_mask_edit_shapes.cpp` | `lutools/src/domain/recipe/agent_mask_edit_shapes.cpp` | Layer 4 (`domain`) | Shape payload merge and raster mask matching for agent mask edits |
 | `lutools/src/domain/recipe/local_masks_recipe.cpp` | `lutools/src/domain/recipe/local_masks_recipe.cpp` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
 | `lutools/src/domain/recipe/local_masks_recipe.h` | `lutools/src/domain/recipe/local_masks_recipe.h` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
+| `lutools/src/domain/recipe/master_recipe_overlay.cpp` | `lutools/src/domain/recipe/master_recipe_overlay.cpp` | Layer 4 (`domain`) | Single-source v6 master recipe base-preserving overlay math, JSON/TLV, and store validation |
+| `lutools/src/domain/recipe/master_recipe_overlay.h` | `lutools/src/domain/recipe/master_recipe_overlay.h` | Layer 4 (`domain`) | Single-source v6 master recipe base-preserving overlay math, JSON/TLV, and store validation |
 | `lutools/src/domain/recipe/params_binary_tlv.cpp` | `lutools/src/domain/recipe/params_binary_tlv.cpp` | Layer 4 (`domain`) | RFB1 unified binary TLV encoder/decoder |
 | `lutools/src/domain/recipe/params_binary_tlv.h` | `lutools/src/domain/recipe/params_binary_tlv.h` | Layer 4 (`domain`) | RFB1 unified binary TLV tag table (single source of truth) |
 | `lutools/src/domain/recipe/processing_migration.cpp` | `lutools/src/domain/recipe/processing_migration.cpp` | Layer 4 (`domain`) | Processing version migration rules |
@@ -688,6 +690,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline look/LUT stage executor |
 | `lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline post-look stage executor |
 | `lutools/src/pipeline/sdr/photo_pipeline_stages.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_stages.cpp` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
+| `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.cpp` | `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.cpp` | Layer 6 (`pipeline`) | Master recipe v6 overlay RAW Auto/Camera/Custom WB resolution |
+| `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.h` | `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.h` | Layer 6 (`pipeline`) | Master recipe v6 overlay RAW Auto/Camera/Custom WB resolution |
 | `lutools/src/pipeline/sdr/photo_pipeline_stages.h` | `lutools/src/pipeline/sdr/photo_pipeline_stages.h` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
 | `lutools/src/pipeline/sdr/photo_pipeline_stages_internal.h` | `lutools/src/pipeline/sdr/photo_pipeline_stages_internal.h` | Layer 6 (`pipeline`) | SDR pipeline internal stage helpers |
 | `lutools/src/pipeline/sdr/pipeline.cpp` | `lutools/src/pipeline/sdr/pipeline.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |

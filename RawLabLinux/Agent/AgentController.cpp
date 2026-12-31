@@ -583,7 +583,10 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
     const bool stateChanged = !(nextState.params == owner_->state_.params) ||
                               nextState.lookKind != owner_->state_.lookKind ||
                               nextState.lookId != owner_->state_.lookId ||
-                              nextState.masterRecipeSettingsVersion != owner_->state_.masterRecipeSettingsVersion;
+                              nextState.masterRecipeSettingsVersion != owner_->state_.masterRecipeSettingsVersion ||
+                              nextState.recipeOverlay != owner_->state_.recipeOverlay ||
+                              nextState.opticalDiffusion.toJson(false) != owner_->state_.opticalDiffusion.toJson(false) ||
+                              nextState.filmEmulsion.toJson(false) != owner_->state_.filmEmulsion.toJson(false);
     const auto recordStep = [&](const QString& untitled, const QString& detail, const QString& status) {
         session_.appendStep(request.sourceNote.isEmpty() ? untitled : request.sourceNote, detail, status,
                             request.sourceKind, applied.maskRefusalUi);

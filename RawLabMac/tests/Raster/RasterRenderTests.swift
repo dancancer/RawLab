@@ -61,7 +61,8 @@ func renderReference(_ engine: RenderEngine, input: URL, settings: Adjustments,
 
 func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
                            engine: RenderEngine, settings: Adjustments, lut: URL? = nil,
-                           expectedSchemaVersion: Int = 5) throws -> URL {
+                           expectedSchemaVersion: Int = 5,
+                           expectedWhiteBalanceMode: String = "none") throws -> URL {
     let label = fixture.label
     let edge = 48
     let info = try invokeCLI(context.cli, arguments: ["--info", fixture.url.path, "--json"])
@@ -79,7 +80,8 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let agentData = try engine.agentRecipe(fixture.url, settings: settings, lut: lut,
                                            output: guiOutput, exportLongEdge: edge)
     let recipe = try inspectRasterRecipe(agentData, input: fixture.url, label: label,
-                                         expectedSchemaVersion: expectedSchemaVersion)
+                                         expectedSchemaVersion: expectedSchemaVersion,
+                                         expectedWhiteBalanceMode: expectedWhiteBalanceMode)
     try check(!FileManager.default.fileExists(atPath: guiOutput.path),
               "\(label): agent recipe Data API has no output side effect")
     try renderReference(engine, input: fixture.url, settings: settings, output: guiOutput, edge: edge, lut: lut)
@@ -288,8 +290,9 @@ struct RasterRenderTests {
         for strength in [0.0, 0.5, 1.0, 2.0] {
             master.strength = strength
             let fixture = RasterFixture(url: primary.url, label: "png-master-\(Int(strength * 100))", oriented: primary.oriented)
+            let expectedWBMode = (strength > 0 && abs(master.recipeOverlay?.tint ?? 0) > 1e-6) ? "relative" : "none"
             _ = try runRasterCase(context, fixture: fixture, engine: cpu, settings: master, lut: masterLUT,
-                                  expectedSchemaVersion: 20)
+                                  expectedSchemaVersion: 20, expectedWhiteBalanceMode: expectedWBMode)
         }
         if let primaryOutput = outputs[primary.label] {
             try expectProtectedAliases(context, input: primary.url, settings: settings, engine: cpu, label: primary.label)

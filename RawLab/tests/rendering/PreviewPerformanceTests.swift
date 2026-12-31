@@ -144,13 +144,15 @@ struct PreviewPerformanceTests {
                 var settings = RawSettings.default; settings.exposure = exposure
                 _ = try run("warm-exposure-\(index + 1)", mode: name, processor: processor, settings: settings)
             }
-            let recipe = MasterRecipe.allRecipes[0]
-            let lut = root.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\(recipe.lutFileName)")
-            guard FileManager.default.fileExists(atPath: lut.path) else { throw Failure.message("Missing recipe LUT") }
+            let recipe = MasterRecipe.selectableRecipes[0]
+            let lut = recipe.lutFileName.map { root.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\($0)") }
+            if let lut {
+                guard FileManager.default.fileExists(atPath: lut.path) else { throw Failure.message("Missing recipe LUT") }
+            }
             var settings = RawSettings.default
             settings.applyMasterRecipe(recipe); settings.tint = 20; settings.lutStrength = 0.65
             for index in 1...3 {
-                settings.exposure = recipe.exposureDelta + Double(index) * 0.2
+                settings.exposure = Double(index) * 0.2
                 _ = try run("recipe-tint20-ev-\(index)", mode: name, processor: processor, settings: settings, lut: lut)
             }
             settings.lutStrength = 1.15
@@ -166,7 +168,7 @@ struct PreviewPerformanceTests {
             _ = try run("manual-final", mode: name, processor: makeProcessor(mode), settings: manual, lut: lut, final: true)
             try check(try pixels(name, "release-final") == pixels(name, "manual-final"),
                       "\(name): FINAL after interactive matches independent manually expanded recipe")
-            var earlierManual = manual; earlierManual.exposure -= 0.2 * settings.recipeScale
+            var earlierManual = manual; earlierManual.exposure -= 0.2 * (settings.hasActiveRecipeOverlay ? 1.0 : settings.recipeScale)
             _ = try run("manual-source-switch", mode: name, processor: makeProcessor(mode), settings: earlierManual, lut: lut)
             try check(try pixels(name, "recipe-other-url") == pixels(name, "manual-source-switch") &&
                       pixels(name, "recipe-return-url") == pixels(name, "manual-source-switch"),
@@ -186,6 +188,30 @@ struct PreviewPerformanceTests {
             var manual = settings
             let scale = settings.recipeScale
             manual.masterRecipeID = nil
+            manual.recipeOverlay = nil
+            if let ov = settings.recipeOverlay, settings.hasActiveRecipeOverlay {
+                manual.exposure = settings.exposure + ov.exposure * scale
+                manual.shadows = min(1, max(-1, settings.shadows + ov.shadows * scale))
+                manual.highlights = min(1, max(-1, settings.highlights + ov.highlights * scale))
+                manual.contrast = 1 + (settings.contrast - 1) * scale
+                manual.saturation = 1 + (settings.saturation - 1) * scale
+                manual.hslSettings = settings.hslSettings.scaled(by: scale)
+                manual.toneSettings = settings.renderToneSettings
+                manual.atmosphereSettings = settings.renderAtmosphereSettings
+                manual.gradingSettings = settings.renderGradingSettings
+                manual.curveSettings = settings.renderCurveSettings
+                manual.calibrationSettings = settings.renderCalibrationSettings
+                manual.selectiveColorSettings = settings.renderSelectiveColorSettings
+                manual.filmOpticsSettings = settings.renderFilmOpticsSettings
+                manual.effectSettings = settings.renderEffectSettings
+                manual.opticalDiffusionSettings = settings.renderOpticalDiffusionSettings
+                manual.filmEmulsionSettings = settings.renderFilmEmulsionSettings
+                let baseTint = settings.whiteBalanceMode == .camera ? camera.tint : settings.tint
+                if settings.whiteBalanceMode == .camera { manual.temperature = camera.temperature }
+                manual.tint = min(150, max(-150, baseTint + ov.tint * scale))
+                if settings.whiteBalanceMode == .custom || ov.tint * scale != 0 { manual.whiteBalanceMode = .custom }
+                return manual
+            }
             manual.exposure *= scale; manual.shadows *= scale; manual.highlights *= scale
             manual.contrast = 1 + (settings.contrast - 1) * scale
             manual.saturation = 1 + (settings.saturation - 1) * scale

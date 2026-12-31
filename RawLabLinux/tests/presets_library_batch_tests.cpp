@@ -449,14 +449,14 @@ private slots:
         QCOMPARE(ctrl.wbMode(), static_cast<int>(SONY2FUJI_WB_CAMERA));
         QVERIFY(std::abs(ctrl.wbTempKelvin() - 8200.0) > 100.0);
 
-        // Verify Camera WB paste onto RAW+Recipe resets wbTint to 0.0f
+        // Verify Camera WB paste onto RAW+v6 Recipe restores As-Shot WB (not keeping custom 32.0 tint)
         if (!appliedRecipeId.isEmpty()) {
             ctrl.applyMasterRecipe(appliedRecipeId);
             ctrl.setWbTempKelvin(7800.0, false);
             ctrl.setWbTint(32.0, false);
             QVERIFY(ctrl.workflow()->pasteToCurrentPhoto());
             QCOMPARE(ctrl.wbMode(), static_cast<int>(SONY2FUJI_WB_CAMERA));
-            QVERIFY(std::abs(ctrl.wbTint()) < 1e-3);
+            QVERIFY(std::abs(ctrl.wbTint() - 32.0) > 1.0);
         }
 
         // Verify Editing-mode pasteToCurrentPhoto does NOT mutate hidden selection targets

@@ -268,9 +268,12 @@ public static class AdjustmentFields
         AdjustmentField.BloomThreshold, AdjustmentField.BloomRadius,
         AdjustmentField.GrainSize, AdjustmentField.GrainRoughness, AdjustmentField.GrainToneCurve, AdjustmentField.GrainFormatPreset
     };
+    public static readonly IReadOnlySet<AdjustmentField> V6BaseRecipeDependencies = new[] { AdjustmentField.Look, AdjustmentField.Strength,
+        AdjustmentField.Contrast, AdjustmentField.Saturation }
+        .Concat(All.Where(f => f.HslIndex() != null)).ToHashSet();
     public static IReadOnlySet<AdjustmentField> DependenciesForRecipe(int version)
     {
-        var deps = RecipeDependencies.ToHashSet();
+        var deps = (version >= 6 ? V6BaseRecipeDependencies : RecipeDependencies).ToHashSet();
         if (version >= 4) { deps.UnionWith(RefinementScalars); deps.UnionWith(RefinementObjects); }
         if (version >= 5) { deps.UnionWith(V5RefinementScalars); deps.UnionWith(V5ConfigFields); deps.Add(AdjustmentField.SelectiveColor); }
         return deps;
@@ -287,7 +290,10 @@ public static class AdjustmentFields
 public enum AdjustmentFailure { InvalidPayload, UnsupportedVersion, EmptyScope, Draft, Incompatible, MissingLook, Unrepresentable }
 public sealed class AdjustmentTransferException(AdjustmentFailure failure, string detail = "") : IOException($"{failure}: {detail}")
 { public AdjustmentFailure Failure { get; } = failure; public string Detail { get; } = detail; }
-public sealed record AdjustmentRecipeContext(string ID, double Strength, int SettingsVersion = 3);
+public sealed record AdjustmentRecipeContext(string ID, double Strength, int SettingsVersion = 3, RecipeOverlay? RecipeOverlay = null)
+{
+    public bool StacksBase => SettingsVersion >= 6 && RecipeOverlay is { } ov && string.Equals(ov.Id, ID, StringComparison.Ordinal);
+}
 public sealed record AdjustmentSource(string Identifier, bool IsRaw, int ProcessingVersion, AdjustmentRecipeContext? Recipe = null,
     int? HdrProcessingVersion = null)
 {
@@ -483,7 +489,7 @@ public sealed partial class AdjustmentPayload
         var source = new Dictionary<string, object?> {
             ["identifier"] = Source.Identifier, ["is_raw"] = Source.IsRaw,
             ["processing_version"] = Source.ProcessingVersion,
-            ["recipe"] = Source.Recipe is { } recipe ? new { id = recipe.ID, strength = recipe.Strength, settings_version = recipe.SettingsVersion } : null
+            ["recipe"] = Source.Recipe is { } recipe ? SerializeRecipeContext(recipe) : null
         };
         if (Source.HdrProcessingVersion is { } hdrVersion) source["hdr_processing_version"] = hdrVersion;
         var root = new Dictionary<string, object?> {
@@ -524,7 +530,7 @@ public sealed partial class AdjustmentPayload
             var source = root.GetProperty("source"); Keys(source, "identifier", "is_raw", "processing_version", "recipe", "hdr_processing_version");
             AdjustmentRecipeContext? recipe = null;
             if (source.TryGetProperty("recipe", out var r) && r.ValueKind != JsonValueKind.Null) {
-                Keys(r,"id","strength","settings_version"); recipe = new(r.GetProperty("id").GetString()!,r.GetProperty("strength").GetDouble(),r.GetProperty("settings_version").GetInt32());
+                recipe = ParseRecipeContext(r);
             }
             var values = new Dictionary<AdjustmentField, JsonElement>();
             foreach (var property in root.GetProperty("values").EnumerateObject())
@@ -593,23 +599,23 @@ public sealed partial class AdjustmentPayload
             if (Values.Keys.Any(field => field != AdjustmentField.HdrCameraDevelopment && !supported.Contains(field))) throw Invalid("hdr context");
         }
         if (Source.Recipe is {} recipe) {
-            if (string.IsNullOrEmpty(recipe.ID) || !double.IsFinite(recipe.Strength) || recipe.Strength is <0 or >2 || recipe.SettingsVersion is not (2 or 3 or 4 or 5)) throw Invalid("recipe");
-            if (Number(this[AdjustmentField.Strength]) is {} strength && strength!=recipe.Strength) throw Invalid("recipe.strength");
+            ValidateRecipeContext(recipe);
         }
         foreach (var (field,value) in Values) if (!Enum.IsDefined(field) || !Valid(field,value)) throw Invalid(field.ToString());
         if (this[AdjustmentField.Look] is {} look && Text(look.GetProperty("kind"))=="recipe" && Text(look.GetProperty("id"))!=Source.Recipe?.ID) throw Invalid("recipe.look");
         var mode = Text(this[AdjustmentField.WhiteBalanceMode]);
         if (mode!=null && (Source.IsRaw ? mode is "none" or "relative" : mode is not ("none" or "relative"))) throw Invalid("white_balance.mode");
         var temperature=this[AdjustmentField.Temperature]; var tint=this[AdjustmentField.Tint];
+        var legacyRecipeWb = Source.Recipe != null && !Source.Recipe.StacksBase;
         if (!Source.IsRaw) {
             if (mode == "relative") {
                 if (Null(temperature) || Null(tint)) throw Invalid("white_balance values conflict with mode");
-            } else if (Number(temperature)!=null || Source.Recipe==null && Number(tint)!=null) {
+            } else if (Number(temperature)!=null || !legacyRecipeWb && Number(tint)!=null) {
                 throw Invalid("raster.white_balance");
             }
         }
-        if (Source.Recipe!=null && Null(tint)) throw Invalid("recipe.white_balance.tint");
-        if (mode=="camera" && (Number(temperature)!=null || Source.Recipe==null && Number(tint)!=null) ||
+        if (legacyRecipeWb && Null(tint)) throw Invalid("recipe.white_balance.tint");
+        if (mode=="camera" && (Number(temperature)!=null || !legacyRecipeWb && Number(tint)!=null) ||
             mode=="temperature" && (Null(temperature) || Null(tint))) throw Invalid("white_balance values conflict with mode");
         if (!Source.IsRaw && (modeValueInvalid(AdjustmentField.ExposureMode,"sensor") || numberInvalid(AdjustmentField.RawDenoise) ||
             !Source.IsHDR && numberInvalid(AdjustmentField.PostRGBDenoise))) throw Invalid("raster request");

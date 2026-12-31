@@ -84,6 +84,7 @@ struct PipelineRawCache {
     std::array<float, 3> cachedWbUsed{1.0f, 1.0f, 1.0f};
     float cachedBaselineEv = 0.0f;
     RecipeWbCacheEntry recipeWbCache{};
+    RecipeWbCacheEntry recipeAutoWbCache{};
     uint64_t rawDecodeCount = 0;
     uint64_t demosaicCount = 0;
     uint64_t previewAnchorEstimateCount = 0;

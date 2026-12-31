@@ -85,6 +85,7 @@ data class EditSettings(
     val colorGrading: ColorGradingSettings = ColorGradingSettings(),
     val curve: ToneCurveSettings = ToneCurveSettings(),
     val masterRecipeSettingsVersion: Int = 3,
+    val recipeOverlay: RecipeOverlay? = null,
     /** Null preserves pre-HDR records as SDR; non-null also retains the inactive mode snapshot. */
     val hdr: HDRSettings? = null,
     val sdrSnapshot: String? = null,
@@ -97,7 +98,7 @@ data class EditSettings(
 ) {
     init {
         val f = AdjustmentFieldSpec.Fields
-        require(masterRecipeSettingsVersion in 2..5)
+        require(masterRecipeSettingsVersion in 2..6)
         require(blackPoint.isFinite() && blackPoint in f.TONE_BLACK_POINT.androidModel.floatRange!!)
         require(whitePoint.isFinite() && whitePoint in f.TONE_WHITE_POINT.androidModel.floatRange!!)
         require(vibrance.isFinite() && vibrance in f.COLOR_VIBRANCE.androidModel.floatRange!!)
@@ -179,7 +180,7 @@ data class EditSettings(
 
     /** Camera-only controls are resolved per target; the persisted edit remains unchanged. */
     fun effectiveFor(input: PhotoInputKind): EditSettings = if (isHDREditing) this else if (input == PhotoInputKind.RASTER) {
-        val keepRelativeWb = !customWb && recipeID == null
+        val keepRelativeWb = !customWb && !isLegacyMasterRecipe
         copy(
             exposureMode = 2,
             customWb = false,
@@ -191,11 +192,19 @@ data class EditSettings(
     fun resetWhiteBalance(asShotTemperature: Float?, asShotTint: Float?): EditSettings = copy(
         customWb = false,
         temperature = asShotTemperature ?: 6500f,
-        tint = if (recipeID == null) asShotTint ?: 0f else 0f,
+        tint = if (isLegacyMasterRecipe) 0f else asShotTint ?: 0f,
     )
+    val activeRecipeOverlay: RecipeOverlay?
+        get() = recipeOverlay?.takeIf { recipeID != null && it.id == recipeID }
+    val hasActiveRecipeOverlay: Boolean get() = activeRecipeOverlay != null
+    val isLegacyMasterRecipe: Boolean get() = recipeID != null && !hasActiveRecipeOverlay
+    val legacyRecipeBaseScale: Float get() = if (isLegacyMasterRecipe) strength else 1f
     val recipeScale get() = if (recipeID == null) 1f else strength
     val refinementScale get() = if (masterRecipeSettingsVersion >= 4) recipeScale else 1f
     val v5RefinementScale get() = if (recipeID != null && masterRecipeSettingsVersion >= 5) recipeScale else 1f
+    val v6RefinementScale get() = if (recipeID != null && masterRecipeSettingsVersion >= 6) recipeScale else 1f
+    val renderOpticalDiffusionJson: String? get() = scaleOpticalDiffusionJson(opticalDiffusionJson, v6RefinementScale)
+    val renderFilmEmulsionJson: String? get() = scaleFilmEmulsionJson(filmEmulsionJson, v6RefinementScale)
     val renderHsl get() = hsl.scaled(if (masterRecipeSettingsVersion >= 3) recipeScale else 1f)
     val renderBlackPoint get() = (blackPoint * refinementScale).coerceIn(-100f, 100f).canonicalZero()
     val renderWhitePoint get() = (whitePoint * refinementScale).coerceIn(-100f, 100f).canonicalZero()
@@ -214,6 +223,7 @@ data class EditSettings(
         input: PhotoInputKind = PhotoInputKind.RAW): EditSettings {
         if (isHDREditing) return this
         if (recipeID == null) return copy(film = id)
+        if (hasActiveRecipeOverlay) return clearMasterRecipeOverlay(id)
         val independent = requireNotNull(independentForReset(input, cameraTemperature, cameraTint)) {
             "Recipe values cannot be represented without loss"
         }
@@ -533,15 +543,15 @@ internal fun EditSettings.resetRenderValues(
     var custom = effective.customWb
     var kelvin = effective.temperature
     var wbTint = effective.tint
-    if (input == PhotoInputKind.RAW && recipeID != null && (custom || tint * strength != 0f)) {
+    if (input == PhotoInputKind.RAW && isLegacyMasterRecipe && (custom || tint * strength != 0f)) {
         if (asShotTemperature == null || asShotTint == null ||
             !asShotTemperature.isFinite() || !asShotTint.isFinite()) return null
         if (!custom) kelvin = nativeRound(asShotTemperature)
         wbTint = (nativeRound(asShotTint) + tint * strength).coerceIn(-150f, 150f)
         custom = true
     }
-    val rasterRelative = input == PhotoInputKind.RASTER && recipeID == null && (kelvin != 6500f || wbTint != 0f)
-    return ResetRenderValues(listOf(exposure * recipeScale, (highlights * recipeScale).canonicalZero(), shadows * recipeScale,
+    val rasterRelative = input == PhotoInputKind.RASTER && !isLegacyMasterRecipe && (kelvin != 6500f || wbTint != 0f)
+    return ResetRenderValues(listOf(exposure * legacyRecipeBaseScale, (highlights * legacyRecipeBaseScale).canonicalZero(), shadows * legacyRecipeBaseScale,
         if (recipeScale == 1f) contrast else 1f + (contrast - 1f) * recipeScale, renderToneCurve,
         if (recipeScale == 1f) saturation else 1f + (saturation - 1f) * recipeScale, sharpening,
         effective.exposureMode.toFloat(), if (custom) 1f else if (rasterRelative) 4f else 0f,

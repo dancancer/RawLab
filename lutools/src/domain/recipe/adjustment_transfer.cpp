@@ -242,14 +242,10 @@ TransferPayload TransferPayload::parseAndValidate(const Json& doc) {
     if (src.contains("recipe") && !src.at("recipe").is_null()) {
         try {
             store::validateRecipeContext(src.at("recipe"));
+            out.source.recipe = detail::parseRecipeContextFromJson(src.at("recipe"));
         } catch (const platform::StoreError& err) {
             throw TransferError(TransferErrorReason::InvalidPayload, err.what());
         }
-        RecipeContext rc;
-        rc.id = src.at("recipe").at("id").get<std::string>();
-        rc.strength = src.at("recipe").at("strength").get<double>();
-        rc.settingsVersion = static_cast<int>(src.at("recipe").at("settings_version").get<int64_t>());
-        out.source.recipe = std::move(rc);
     }
 
     if (!doc.at("values").is_object()) {
@@ -304,11 +300,7 @@ void TransferPayload::validate() const {
         Json recipeJson;
         const Json* recipePtr = nullptr;
         if (source.recipe.has_value()) {
-            recipeJson = {
-                {"id", source.recipe->id},
-                {"strength", source.recipe->strength},
-                {"settings_version", source.recipe->settingsVersion},
-            };
+            recipeJson = detail::serializeRecipeContextToJson(*source.recipe);
             recipePtr = &recipeJson;
         }
 
@@ -344,11 +336,7 @@ Json TransferPayload::toJson() const {
         {"processing_version", source.processingVersion},
     };
     if (source.recipe.has_value()) {
-        src["recipe"] = {
-            {"id", source.recipe->id},
-            {"strength", source.recipe->strength},
-            {"settings_version", source.recipe->settingsVersion},
-        };
+        src["recipe"] = detail::serializeRecipeContextToJson(*source.recipe);
     }
     if (source.hdrProcessingVersion.has_value()) {
         src["hdr_processing_version"] = *source.hdrProcessingVersion;

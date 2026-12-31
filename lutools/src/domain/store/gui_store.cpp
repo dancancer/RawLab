@@ -78,6 +78,28 @@ void applyNewPhotoDefaults(ParsedAdjustments& adj, const std::string& path, bool
     }
 }
 
+void parseSyncTargetArgs(
+    const Json& req,
+    std::string& filmId,
+    std::optional<std::string>& masterRecipeId,
+    bool& fromOriginal
+) {
+    if (req.contains("film_id") && !req.at("film_id").is_null()) {
+        if (!req.at("film_id").is_string()) throw StoreError(2, "invalid_argument", "film_id must be a string");
+        filmId = req.at("film_id").get<std::string>();
+    }
+    if (req.contains("master_recipe_id") && !req.at("master_recipe_id").is_null()) {
+        if (!req.at("master_recipe_id").is_string() || req.at("master_recipe_id").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "master_recipe_id must be a nonempty string or null");
+        }
+        masterRecipeId = req.at("master_recipe_id").get<std::string>();
+    }
+    if (req.contains("from_original") && !req.at("from_original").is_null()) {
+        if (!req.at("from_original").is_boolean()) throw StoreError(2, "invalid_argument", "from_original must be a boolean");
+        fromOriginal = req.at("from_original").get<bool>();
+    }
+}
+
 // 没有记录的照片在编辑前的样子，写成与真实记录相同的格式，恢复快照时才会回到原来的画面。
 std::string newPhotoRecordJson(bool isWindows, const GuiStoreFileIdentity& identity, bool isRaster) {
     ParsedAdjustments untouched = parseAndValidateAdjustments(Json::object(), isRaster, "", std::nullopt);
@@ -228,6 +250,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
         static const std::unordered_set<std::string> kAllowedReq = {
             "data_dir", "photo_path", "adjustments", "is_raster", "film_id", "master_recipe_id",
+            "from_original",
             "source_kind", "source_note", "source_timestamp_ms", "provenance",
             "auto_snapshot", "snapshot_session_id", "snapshot_name",
         };
@@ -250,19 +273,9 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         }
 
         std::string filmId;
-        if (req.contains("film_id") && !req.at("film_id").is_null()) {
-            if (!req.at("film_id").is_string()) {
-                throw StoreError(2, "invalid_argument", "film_id must be a string");
-            }
-            filmId = req.at("film_id").get<std::string>();
-        }
         std::optional<std::string> masterRecipeId;
-        if (req.contains("master_recipe_id") && !req.at("master_recipe_id").is_null()) {
-            if (!req.at("master_recipe_id").is_string() || req.at("master_recipe_id").get<std::string>().empty()) {
-                throw StoreError(2, "invalid_argument", "master_recipe_id must be a nonempty string or null");
-            }
-            masterRecipeId = req.at("master_recipe_id").get<std::string>();
-        }
+        bool fromOriginal = false;
+        parseSyncTargetArgs(req, filmId, masterRecipeId, fromOriginal);
 
         const bool isRaster = req.at("is_raster").get<bool>();
         const int64_t nowMs = platform::currentUnixMillis();
@@ -280,6 +293,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         Json checkable = adjustments;
         if (lacksMaskData) checkable.erase("local_masks");
         ParsedAdjustments parsedAdj = parseAndValidateAdjustments(checkable, isRaster, filmId, masterRecipeId);
+        parsedAdj.fromOriginal = fromOriginal;
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();
@@ -321,6 +335,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
             if (adjustments.contains("local_masks") &&
                 store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""))) {
                 parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
+                parsedAdj.fromOriginal = fromOriginal;
             }
             ParsedAdjustments applied = parsedAdj;
             if (!ctx.existingRecordJson.has_value()) applyNewPhotoDefaults(applied, identity.path, isRaster);

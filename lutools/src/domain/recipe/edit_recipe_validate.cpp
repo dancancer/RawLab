@@ -1,5 +1,6 @@
 #include "domain/recipe/edit_recipe_internal.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 
 #include <algorithm>
 #include <cmath>
@@ -65,9 +66,7 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         !std::isfinite(lookStrength) || lookStrength < 0.0f || lookStrength > 2.0f ||
         !std::isfinite(aiDenoiseBlend) || aiDenoiseBlend < 0.0f || aiDenoiseBlend > 1.0f ||
         aiDenoiseMode > 1 ||
-        !std::isfinite(masterRecipe.strength) || masterRecipe.strength < 0.0f || masterRecipe.strength > 2.0f ||
-        !std::isfinite(masterRecipe.temperatureKelvin) || masterRecipe.temperatureKelvin < 2000.0f || masterRecipe.temperatureKelvin > 50000.0f ||
-        !std::isfinite(masterRecipe.tint) || std::abs(masterRecipe.tint) > 150.0f ||
+        !isValidMasterRecipeOverlay(masterRecipe) ||
         rawNoiseReduction < 0 || rawNoiseReduction > 2 ||
         chromaDenoise < 0 || chromaDenoise > 2) {
         return false;

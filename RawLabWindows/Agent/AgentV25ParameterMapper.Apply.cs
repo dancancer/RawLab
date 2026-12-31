@@ -295,6 +295,14 @@ public static partial class AgentV25ParameterMapper
         settings.SetEffect(id, Math.Clamp(cur + value, spec.Min, spec.Max));
     }
 
+    private static void ClearMasterRecipeForLookChange(Adjustments settings, bool recipeReferenceOnly, bool isRaster)
+    {
+        if (!recipeReferenceOnly && settings.IsOverlayRecipeActive)
+            settings.ClearMasterRecipe(isRaw: !isRaster);
+        else
+            settings.ClearMasterRecipeReferenceOnly();
+    }
+
     /// <returns>找不到这个外观时为 false：照片保持原样，由调用方告诉代理这一项没有应用。</returns>
     private static bool ApplyLookReference(
         object? rawRef,
@@ -302,12 +310,13 @@ public static partial class AgentV25ParameterMapper
         ref string? filmId,
         IReadOnlyList<FilmEntry>? films,
         string? heldFilmId,
-        bool recipeReferenceOnly)
+        bool recipeReferenceOnly,
+        bool isRaster = false)
     {
         if (rawRef == null || rawRef is JsonElement { ValueKind: JsonValueKind.Null })
         {
             filmId = null;
-            settings.ClearMasterRecipeReferenceOnly();
+            ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
             return true;
         }
 
@@ -330,7 +339,7 @@ public static partial class AgentV25ParameterMapper
         if (isNeutral || string.IsNullOrWhiteSpace(id))
         {
             filmId = null;
-            settings.ClearMasterRecipeReferenceOnly();
+            ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
             return true;
         }
 
@@ -339,8 +348,18 @@ public static partial class AgentV25ParameterMapper
              kind == null) &&
             MasterRecipe.Find(id) is { } recipe)
         {
+            if (recipe.Retired)
+            {
+                if (string.Equals(settings.MasterRecipeID, recipe.Id, StringComparison.Ordinal))
+                {
+                    filmId = null;
+                    return true;
+                }
+                return false;
+            }
             if (recipeReferenceOnly) settings.SetMasterRecipeReferenceOnly(recipe);
-            else if (settings.MasterRecipeID != recipe.Id) settings.ApplyMasterRecipe(recipe); // 同一配方上用户调过的数值保留
+            else if (settings.MasterRecipeID != recipe.Id || !settings.IsOverlayRecipeActive)
+                settings.ApplyMasterRecipe(recipe, isRaw: !isRaster);
             filmId = null;
             return true;
         }
@@ -354,13 +373,13 @@ public static partial class AgentV25ParameterMapper
                 (!string.IsNullOrEmpty(f.Path) && string.Equals(Path.GetFileNameWithoutExtension(f.Path), id, StringComparison.OrdinalIgnoreCase)));
             if (matched != null)
             {
-                settings.ClearMasterRecipeReferenceOnly();
+                ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
                 filmId = matched.Path;
                 return true;
             }
             if (File.Exists(id))
             {
-                settings.ClearMasterRecipeReferenceOnly();
+                ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
                 filmId = Path.GetFullPath(id);
                 return true;
             }
@@ -368,7 +387,7 @@ public static partial class AgentV25ParameterMapper
             if (!string.Equals(id, heldFilmId, StringComparison.OrdinalIgnoreCase)) return false;
         }
 
-        settings.ClearMasterRecipeReferenceOnly();
+        ClearMasterRecipeForLookChange(settings, recipeReferenceOnly, isRaster);
         filmId = id;
         return true;
     }
@@ -394,6 +413,8 @@ public static partial class AgentV25ParameterMapper
         target.Geometry = source.Geometry;
         target.Lens = source.Lens;
         target.LocalMasks = source.LocalMasks.Copy();
+        target.OpticalDiffusionJson = source.OpticalDiffusionJson;
+        target.FilmEmulsionJson = source.FilmEmulsionJson;
         target.ClearMasterRecipeReferenceOnly();
     }
 

@@ -413,23 +413,6 @@ public enum CanonicalEditRecipe {
         let mode: String
     }
 
-    private struct MasterRecipePayload: Encodable {
-        let active: Bool
-        let strength: Double
-        let customWb: Bool
-        let temperatureKelvin: Double
-        let tint: Double
-        let uncalibratedFallback: String
-
-        enum CodingKeys: String, CodingKey {
-            case active, strength
-            case customWb = "custom_wb"
-            case temperatureKelvin = "temperature_kelvin"
-            case tint
-            case uncalibratedFallback = "uncalibrated_fallback"
-        }
-    }
-
     private struct EditsPayload: Encodable {
         let exposure: ExposurePayload
         let whiteBalance: WhiteBalancePayload
@@ -506,7 +489,7 @@ public enum CanonicalEditRecipe {
         let brightness: Double
     }
 
-    private struct WhiteBalancePayload: Encodable {
+    internal struct WhiteBalancePayload: Encodable {
         let mode: String
         let temperatureKelvin: Double?
         let tint: Double?
@@ -926,7 +909,7 @@ public enum CanonicalEditRecipe {
         resolved: ResolvedRenderValues,
         lutPath: String?,
         lutStrength: Double,
-        masterRecipe: (active: Bool, customWB: Bool, temperature: Double, tint: Double)?,
+        masterRecipe: MasterRecipeInput?,
         aiDenoiseBlend: Double?,
         aiDenoiseMode: AIDenoiseMode? = nil
     ) throws -> String {
@@ -968,8 +951,10 @@ public enum CanonicalEditRecipe {
 
         let whiteBalance: WhiteBalancePayload
         let masterRecipePayload: MasterRecipePayload?
+        if let ov = masterRecipe?.overlay, !ov.isValid {
+            throw CanonicalEditRecipeError.invalidWhiteBalance
+        }
         if state.isRaster {
-            masterRecipePayload = nil
             let rasterRelativeActive = state.relativeTemperature != 6500 || state.relativeTint != 0
             if rasterRelativeActive {
                 guard state.relativeTemperature.isFinite, (2000...50000).contains(state.relativeTemperature),
@@ -984,6 +969,7 @@ public enum CanonicalEditRecipe {
             } else {
                 whiteBalance = .init(mode: "none")
             }
+            masterRecipePayload = makeSDRMasterRecipePayload(masterRecipe, lutStrength: lutStrength, isRaster: true)
         } else if let masterRecipe, masterRecipe.active {
             guard masterRecipe.temperature.isFinite, (2000...50000).contains(masterRecipe.temperature),
                   masterRecipe.tint.isFinite, (-150...150).contains(masterRecipe.tint) else {
@@ -992,14 +978,7 @@ public enum CanonicalEditRecipe {
             whiteBalance = masterRecipe.customWB
                 ? .init(mode: "temperature", temperatureKelvin: masterRecipe.temperature, tint: masterRecipe.tint)
                 : .init(mode: "camera")
-            masterRecipePayload = MasterRecipePayload(
-                active: true,
-                strength: lutStrength,
-                customWb: masterRecipe.customWB,
-                temperatureKelvin: masterRecipe.temperature,
-                tint: masterRecipe.tint,
-                uncalibratedFallback: "error"
-            )
+            masterRecipePayload = makeSDRMasterRecipePayload(masterRecipe, lutStrength: lutStrength, isRaster: false)
         } else {
             masterRecipePayload = nil
             if resolved.usesTemperatureWB {
@@ -1318,8 +1297,8 @@ public extension Adjustments {
             x3fMode: x3fMode,
             exposureMode: isRaster ? "sensor" : exposureString,
             isRaster: isRaster,
-            relativeTemperature: isRaster && masterRecipe == nil ? temperature : 6500,
-            relativeTint: isRaster && masterRecipe == nil ? tint : 0,
+            relativeTemperature: isRaster && !hasLegacyRecipeTint ? temperature : 6500,
+            relativeTint: isRaster && !hasLegacyRecipeTint ? tint : 0,
             toneControls: renderToneSettings,
             atmosphere: renderAtmosphereSettings,
             toneCurve: renderCurveSettings,
@@ -1341,8 +1320,8 @@ public extension Adjustments {
             bwMixer: bwMixerSettings,
             sharpenV2: sharpenV2Settings,
             filmOptics: renderFilmOpticsSettings,
-            opticalDiffusion: opticalDiffusionSettings,
-            filmEmulsion: filmEmulsionSettings,
+            opticalDiffusion: renderOpticalDiffusionSettings,
+            filmEmulsion: renderFilmEmulsionSettings,
             localMasks: localMaskSettings,
             spotHeal: spotHealSettings,
             inputProfile: (includeInputProfile && !isRaster) ? inputProfile : nil,
@@ -1398,12 +1377,7 @@ public extension Adjustments {
             includeInputProfile: includeInputProfile
         )
         let resolved = resolvedRenderValues()
-        let customWB = !usesAsShotWhiteBalance
-        let effectiveMasterTemp = customWB ? temperature : 6500
-        let effectiveMasterTint = (!customWB && clampedLUTStrength == 0) ? 0 : tint
-        let master = (!isRaster && masterRecipe != nil)
-            ? (active: true, customWB: customWB, temperature: effectiveMasterTemp, tint: effectiveMasterTint)
-            : nil
+        let master = sdrMasterRecipeInput(isRaster: isRaster)
         let effectiveBlend: Double?
         if let aiDenoiseBlend {
             effectiveBlend = aiDenoiseBlend

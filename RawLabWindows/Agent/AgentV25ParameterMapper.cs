@@ -183,6 +183,17 @@ public static partial class AgentV25ParameterMapper
                 : !string.IsNullOrWhiteSpace(filmId)
                     ? new Dictionary<string, object?> { ["id"] = filmId, ["kind"] = "film_lut" }
                     : null,
+            ["looks.recipe_overlay"] = s.IsOverlayRecipeActive && s.RecipeOverlay is { } ov
+                ? new Dictionary<string, object?>
+                {
+                    ["id"] = ov.Id,
+                    ["exposure"] = Math.Round(ov.Exposure, 4),
+                    ["highlights"] = Math.Round(ov.Highlights, 4),
+                    ["shadows"] = Math.Round(ov.Shadows, 4),
+                    ["tint"] = Math.Round(ov.Tint, 2),
+                    ["strength"] = Math.Round(s[Parameter.Strength], 4)
+                }
+                : null,
             ["local.masks"] = SerializeLocalMasksForState(s.LocalMasks)
         };
 
@@ -242,6 +253,7 @@ public static partial class AgentV25ParameterMapper
             ["looks.strength"] = Math.Round(s[Parameter.Strength], 4),
             ["looks.film_id"] = filmId,
             ["looks.master_recipe_id"] = s.MasterRecipeID,
+            ["looks.recipe_overlay"] = s.IsOverlayRecipeActive ? s.RecipeOverlay!.ToCanonicalJsonObject() : null,
             ["local.masks.count"] = s.LocalMasks.Layers.Count
         };
     }
@@ -484,7 +496,7 @@ public static partial class AgentV25ParameterMapper
 
             if (key == "looks.reference")
             {
-                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId, recipeReferenceOnly: isNetDiff)) applied.Add(key);
+                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId, recipeReferenceOnly: isNetDiff, isRaster: isRaster)) applied.Add(key);
                 else leftOut?.Add(key);
                 continue;
             }
@@ -497,7 +509,7 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
-            if (isRaster && !settings.IsHDREditing && settings.MasterRecipeID != null &&
+            if (isRaster && !settings.IsHDREditing && settings.IsLegacyMasterRecipeActive &&
                 key is "color.white_balance.mode" or "color.white_balance.temperature_kelvin" or "color.white_balance.tint")
             {
                 leftOut?.Add(key);

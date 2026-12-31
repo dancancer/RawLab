@@ -623,7 +623,7 @@ extension EditorModel {
               !masterRecipePreviewQueue.isEmpty else { return }
         let recipe = masterRecipePreviewQueue.removeFirst()
         let generation = masterRecipePreviewBatchGeneration
-        let preview = MasterRecipePreviewPlan.previewSettings(from: geometryPreviewSettings, recipe: recipe)
+        let preview = MasterRecipePreviewPlan.previewSettings(from: geometryPreviewSettings, recipe: recipe, isRaw: !RenderEngine.isRasterInput(file))
         let lut = recipe.lutURL()
         let edge = MasterRecipePreviewPlan.thumbnailLongEdge
         masterRecipePreviewRunning = true

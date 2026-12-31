@@ -1503,6 +1503,7 @@ internal fun stage4ProbeSettings(
     return effective.copy(
         film = "neutral",
         recipeID = null,
+        recipeOverlay = null,
         masterRecipeSettingsVersion = 3,
         strength = 1f,
         contrast = 1f,

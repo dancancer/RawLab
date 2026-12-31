@@ -1,6 +1,7 @@
 #include "domain/recipe/edit_recipe_internal.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/local_masks_recipe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 
 #include "nlohmann/json.hpp"
 
@@ -502,22 +503,7 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
 }
 
 void readMasterRecipeWb(const Json& master, const std::string& path, MasterRecipeWbConfig& out) {
-    fields(master, path, {"active", "strength", "custom_wb", "temperature_kelvin", "tint", "uncalibrated_fallback"});
-    out.active = boolean(master, "active", path) != 0;
-    out.strength = number(master, "strength", 1.0f, 0.0, 2.0, path);
-    out.customWb = boolean(master, "custom_wb", path) != 0;
-    out.temperatureKelvin = number(master, "temperature_kelvin", 6500.0f, 2000.0, 50000.0, path);
-    out.tint = number(master, "tint", 0.0f, -150.0, 150.0, path);
-    if (master.contains("uncalibrated_fallback")) {
-        const auto policy = text(master.at("uncalibrated_fallback"), path + ".uncalibrated_fallback");
-        if (policy == "camera") {
-            out.uncalibratedFallback = UncalibratedWbPolicy::FallbackCamera;
-        } else if (policy == "error") {
-            out.uncalibratedFallback = UncalibratedWbPolicy::Error;
-        } else {
-            throw std::invalid_argument(path + ".uncalibrated_fallback must be error or camera");
-        }
-    }
+    parseMasterRecipeJson(master, path, out);
 }
 
 MaskPoint readMaskPoint(const Json& obj, float lo, float hi, const std::string& path) {

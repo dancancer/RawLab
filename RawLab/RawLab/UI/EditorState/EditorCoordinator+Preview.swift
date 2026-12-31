@@ -125,7 +125,7 @@ extension EditorCoordinator {
 
     var canUseWBProbe: Bool {
         guard let backend, !workingSettings.isHDREditing else { return false }
-        if backend.isRasterSource { return workingSettings.masterRecipeID == nil }
+        if backend.isRasterSource { return !workingSettings.hasLegacyRecipeTint }
         guard backend.isRawSource else { return false }
         if backend.isX3fSource && workingSettings.x3fMode == .normal { return false }
         return backend.cameraWhiteBalance != nil

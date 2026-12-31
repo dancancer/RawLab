@@ -7582,6 +7582,18 @@
       "source": "恢复镜头和传感器损失的细节，让焦内更清晰。",
       "types": []
     },
+    "recipe_apply_from_original": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "从原片套用",
+      "types": []
+    },
+    "recipe_apply_from_original_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方",
+      "types": []
+    },
     "recipe_name_hamada_daylight_v2": {
       "file": "strings.xml",
       "formats": [],
@@ -7639,7 +7651,7 @@
     "recipe_subtitle_jungraphy_neon": {
       "file": "strings.xml",
       "formats": [],
-      "source": "霓虹都市 · 冷青粉紫",
+      "source": "东京雨夜 · 电青炽橘",
       "types": []
     },
     "recipe_subtitle_luizclas_portrait": {
@@ -7651,7 +7663,7 @@
     "recipe_subtitle_rkrkrk_cyberpunk": {
       "file": "strings.xml",
       "formats": [],
-      "source": "赛博朋克 · 极致反差",
+      "source": "冷硬都市 · 钢蓝猩红",
       "types": []
     },
     "recipe_subtitle_samalive_vintage": {
@@ -9616,6 +9628,12 @@
       "source": "已忽略旧版 RAW 降噪（FBDD）",
       "types": []
     },
+    "transfer_notice_ignored_relative_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已忽略非 RAW 相对白平衡",
+      "types": []
+    },
     "transfer_notice_processing_version": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -10218,6 +10236,12 @@
       "source": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。",
       "types": []
     },
+    "xmp_skipped_conflicting_relative_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
+      "types": []
+    },
     "xmp_skipped_geometry_or_denoise": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -10328,18 +10352,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "放大 · 点按还原",
-      "types": []
-    },
-    "transfer_notice_ignored_relative_wb": {
-      "source": "已忽略非 RAW 相对白平衡",
-      "formats": [],
-      "file": "editor_strings.xml",
-      "types": []
-    },
-    "xmp_skipped_conflicting_relative_wb": {
-      "source": "同时包含 RAW 色温白平衡，已忽略相对白平衡增量。",
-      "formats": [],
-      "file": "editor_strings.xml",
       "types": []
     }
   },

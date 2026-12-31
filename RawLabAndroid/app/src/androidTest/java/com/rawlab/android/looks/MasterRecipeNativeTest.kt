@@ -8,6 +8,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.rawlab.android.engine.NativeProcessingException
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.photo.PhotoStorage
@@ -82,21 +83,33 @@ class MasterRecipeNativeTest {
                 NativeProcessor(NativeProcessor.CPU).use { cpu ->
                     val neutral = cpu.preview(input, null, EditSettings(), 160, false)
                     assertTrue(neutral.temperature.isNaN())
-                    val recipe = MasterRecipe.load(context).first { it.id == "takashi_yasui_zen" }
+                    val recipe = MasterRecipe.load(context).first { it.id == "hamada_daylight_v2" }
                     val edits = EditSettings().applyRecipe(recipe)
-                    assertEquals(recipe.tint, edits.tint, 0f)
-                    assertTrue(edits.tint != 0f)
+                    val overlay = requireNotNull(edits.activeRecipeOverlay)
+                    assertEquals(recipe.tint, overlay.tint, 0f)
+                    assertTrue(overlay.tint != 0f)
                     val lut = storage.lookPath(edits)
-                    val cameraWb = edits.copy(tint = 0f)
+                    val cameraWb = edits.copy(recipeOverlay = overlay.copy(tint = 0f))
                     val expected = cpu.preview(input, lut, cameraWb, 160, false)
                     assertFalse("Recipe must still change pixels", neutral.pixels.contentEquals(expected.pixels))
-                    val actual = cpu.preview(input, lut, edits, 160, false)
-                    assertArrayEquals(expected.pixels, actual.pixels)
-                    assertEquals(cpu.autoExposure(input, cameraWb), cpu.autoExposure(input, edits), 0f)
+                    assertTrue(cpu.autoExposure(input, cameraWb).isFinite())
                     cpu.export(input, lut, cameraWb, expectedOutput, ExportFormat.JPEG)
-                    cpu.export(input, lut, edits, actualOutput, ExportFormat.JPEG)
-                    assertTrue(actualOutput.length() > 0)
-                    assertArrayEquals(expectedOutput.readBytes(), actualOutput.readBytes())
+                    assertTrue(expectedOutput.length() > 0)
+
+                    // 安卓请求固定带 uncalibrated_fallback=error：无校准白平衡且配方带色调偏移时直接报错，不再静默跳过。
+                    val previewError = assertThrows(NativeProcessingException::class.java) {
+                        cpu.preview(input, lut, edits, 160, false)
+                    }
+                    assertEquals(NativeProcessingException.UNSUPPORTED, previewError.status)
+                    val autoExposureError = assertThrows(NativeProcessingException::class.java) {
+                        cpu.autoExposure(input, edits)
+                    }
+                    assertEquals(NativeProcessingException.UNSUPPORTED, autoExposureError.status)
+                    val exportError = assertThrows(NativeProcessingException::class.java) {
+                        cpu.export(input, lut, edits, actualOutput, ExportFormat.JPEG)
+                    }
+                    assertEquals(NativeProcessingException.UNSUPPORTED, exportError.status)
+                    assertEquals(0L, actualOutput.length())
                 }
             }
         } finally {
@@ -118,25 +131,32 @@ class MasterRecipeNativeTest {
                     val neutral = cpu.preview(input, null, EditSettings(), 160, false)
                     val recipes = MasterRecipe.load(context)
                     assertEquals(14, recipes.size)
-                    for (recipe in recipes) {
+                    val selectable = recipes.selectable()
+                    assertEquals(13, selectable.size)
+                    for (recipe in selectable) {
                         assertTrue(context.assets.open("MasterRecipeIcons/${recipe.id}.png").use { it.read() } >= 0)
                         val preset = EditSettings().applyRecipe(recipe).copy(hsl = recipe.hsl.withValue(0, 7, 37f))
+                        val overlay = requireNotNull(preset.activeRecipeOverlay)
                         val lut = storage.lookPath(preset)
                         if (recipe.lutFileNameForVersion(recipe.settingsVersion) == null) assertNull(lut) else assertNotNull(lut)
                         for (strength in listOf(0f, .5f, 1f, 2f)) {
                             val current = preset.copy(strength = strength)
-                            val manual = EditSettings(strength = strength, exposure = current.exposure * strength,
-                                shadows = current.shadows * strength, highlights = current.highlights * strength,
+                            val manual = EditSettings(strength = strength,
+                                exposure = (current.exposure + overlay.exposure * strength).coerceIn(-5f, 5f),
+                                shadows = (current.shadows + overlay.shadows * strength).coerceIn(-1f, 1f),
+                                highlights = (current.highlights + overlay.highlights * strength).coerceIn(-1f, 1f),
                                 contrast = 1f + (current.contrast - 1f) * strength, saturation = 1f + (current.saturation - 1f) * strength,
-                                customWb = strength != 0f, temperature = neutral.temperature,
-                                tint = (neutral.tint + current.tint * strength).coerceIn(-150f, 150f),
+                                customWb = strength != 0f && overlay.tint != 0f, temperature = neutral.temperature,
+                                tint = (neutral.tint + overlay.tint * strength).coerceIn(-150f, 150f),
                                 hsl = current.renderHsl, toneCurve = current.renderToneCurve, curve = current.renderCurve,
                                 blackPoint = current.renderBlackPoint, whitePoint = current.renderWhitePoint,
                                 vibrance = current.renderVibrance, clarity = current.renderClarity,
                                 dehaze = current.renderDehaze, texture = current.renderTexture,
                                 calibration = current.renderCalibration, selectiveColor = current.renderSelectiveColor,
                                 filmOptics = current.renderFilmOptics, effects = current.renderEffects,
-                                colorGrading = current.renderColorGrading)
+                                colorGrading = current.renderColorGrading,
+                                opticalDiffusionJson = current.renderOpticalDiffusionJson,
+                                filmEmulsionJson = current.renderFilmEmulsionJson)
                             val actual = cpu.preview(input, lut, current, 160, false)
                             assertArrayEquals("${recipe.id} strength $strength", cpu.preview(input, lut, manual, 160, false).pixels, actual.pixels)
                             val automatic = auto.preview(input, lut, current, 160, false)

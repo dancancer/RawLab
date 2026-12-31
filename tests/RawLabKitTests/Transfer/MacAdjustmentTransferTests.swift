@@ -7,7 +7,16 @@ final class MacAdjustmentTransferTests: XCTestCase {
     private var legacyRecipe: MasterRecipe {
         let data = try! JSONEncoder().encode(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
         var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-        for key in ["settingsVersion", "tone", "atmosphere", "grading", "curve"] { row.removeValue(forKey: key) }
+        for key in ["settingsVersion", "tone", "atmosphere", "grading", "curve", "opticalDiffusion", "filmEmulsion"] { row.removeValue(forKey: key) }
+        return try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
+    private var v5Recipe: MasterRecipe {
+        let data = try! JSONEncoder().encode(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
+        var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        row["settingsVersion"] = 5
+        row.removeValue(forKey: "opticalDiffusion")
+        row.removeValue(forKey: "filmEmulsion")
         return try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
     }
 
@@ -529,13 +538,22 @@ final class MacAdjustmentTransferTests: XCTestCase {
         var hdrTarget = Adjustments(); hdrTarget.hdr = HDRSettings()
         for strength in [0.5, 1.0] {
             var source = Adjustments()
-            source.applyMasterRecipe(.hamadaDaylightV2)
+            source.applyMasterRecipe(v5Recipe)
             source.exposure = 1; source.contrast = 1.4; source.strength = strength
             let payload = try MacAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast]), snapshot: state(source), context: raw)
             let applied = try MacAdjustmentTransfer.prepare(payload: payload, target: state(hdrTarget), context: hdrContext).settings.hdr!
             XCTAssertTrue(
                 applied.exposure == strength && abs(applied.contrast - 40 * strength) < 1e-9,
-                "Recipe source strength is applied once on an HDR target at \(strength)"
+                "Legacy v5 recipe source strength is applied once on an HDR target at \(strength)"
+            )
+            var v6Source = Adjustments()
+            v6Source.applyMasterRecipe(.hamadaDaylightV2)
+            v6Source.exposure = 1; v6Source.contrast = 1.4; v6Source.strength = strength
+            let v6Payload = try MacAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast]), snapshot: state(v6Source), context: raw)
+            let v6Applied = try MacAdjustmentTransfer.prepare(payload: v6Payload, target: state(hdrTarget), context: hdrContext).settings.hdr!
+            XCTAssertTrue(
+                v6Applied.exposure == 1.0 && abs(v6Applied.contrast - 40 * strength) < 1e-9,
+                "v6 recipe preserves unscaled base exposure while scaling contrast on an HDR target at \(strength)"
             )
         }
     }
@@ -567,7 +585,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
 
     func testRecipeConversions() throws {
         var source = Adjustments()
-        source.applyMasterRecipe(.hamadaDaylightV2)
+        source.applyMasterRecipe(v5Recipe)
         source.exposure = 1.4; source.contrast = 1.4; source.strength = 0.5
         let selected: Set<AdjustmentTransferField> = [.exposure, .contrast]
         let payload = try MacAdjustmentTransfer.capture(scope: .custom(selected), snapshot: state(source), context: raw)
@@ -578,7 +596,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         )
         XCTAssertTrue(plain.settings.masterRecipeID == nil && (plain.filmID ?? "").isEmpty, "Partial paste does not select source look")
         var target = Adjustments()
-        target.applyMasterRecipe(.hamadaDaylightV2)
+        target.applyMasterRecipe(v5Recipe)
         target.strength = 0.5; target.saturation = 1.13; target.tint = 0
         let before = state(target)
         let merged = try MacAdjustmentTransfer.prepare(payload: payload, target: before, context: raw)
@@ -670,7 +688,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     func testFullNeutralRecipeOnRaster() throws {
         var raster = raw; raster.isRaw = false
         var target = Adjustments().resolvedForRaster
-        target.applyMasterRecipe(.hamadaDaylightV2)
+        target.applyMasterRecipe(v5Recipe)
         var source = target; source.whiteBalanceMode = .asShot; source.tint = 0
         let complete = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
         let applied = try MacAdjustmentTransfer.prepare(payload: complete, target: state(target), context: raster)
@@ -692,8 +710,8 @@ final class MacAdjustmentTransferTests: XCTestCase {
 
     func testBuiltinRawRecipesOnRaster() throws {
         var raster = raw; raster.isRaw = false
-        raster.availableLookIDs.formUnion(MasterRecipe.allRecipes.map { "recipe:\($0.id)" })
-        for recipe in MasterRecipe.allRecipes {
+        raster.availableLookIDs.formUnion(MasterRecipe.selectableRecipes.map { "recipe:\($0.id)" })
+        for recipe in MasterRecipe.selectableRecipes {
             for strength in [0.0, 0.5, 1.0, 2.0] {
                 var source = Adjustments(); source.applyMasterRecipe(recipe)
                 source.strength = strength
@@ -716,17 +734,20 @@ final class MacAdjustmentTransferTests: XCTestCase {
                         "Repeating builtin RAW recipe is unchanged"
                     )
                 }
-                source.tint = recipe.tintDelta + 1
-                let edited = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
-                assertRejects("Manually edited full recipe tint remains incompatible with raster") {
-                    _ = try MacAdjustmentTransfer.prepare(payload: edited, target: state(previous), context: raster)
-                }
-                source.tint = recipe.tintDelta; source.whiteBalanceMode = .custom; source.temperature = 5400
+                source.whiteBalanceMode = .custom; source.temperature = 5400; source.tint = 5
                 let fixed = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
-                assertRejects("Full recipe with fixed WB remains incompatible with raster") {
+                assertRejects("Full recipe with fixed RAW WB remains incompatible with raster") {
                     _ = try MacAdjustmentTransfer.prepare(payload: fixed, target: state(previous), context: raster)
                 }
             }
+        }
+        var legacySource = Adjustments(); legacySource.applyMasterRecipe(v5Recipe)
+        legacySource.tint = v5Recipe.tintDelta + 1
+        var legacyPrevious = Adjustments().resolvedForRaster
+        legacyPrevious.applyMasterRecipe(v5Recipe)
+        let editedLegacy = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(legacySource), context: raw)
+        assertRejects("Manually edited legacy v5 full recipe tint remains incompatible with raster") {
+            _ = try MacAdjustmentTransfer.prepare(payload: editedLegacy, target: state(legacyPrevious), context: raster)
         }
     }
 
@@ -870,7 +891,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
     }
 
     func testWhiteBalanceGuards() throws {
-        var recipe = Adjustments(); recipe.applyMasterRecipe(.hamadaDaylightV2)
+        var recipe = Adjustments(); recipe.applyMasterRecipe(v5Recipe)
         recipe.tint = 5; recipe.strength = 1
         let look = try MacAdjustmentTransfer.capture(scope: .custom([.look]), snapshot: state(film: "builtin:PROVIA.cube"), context: raw)
         assertRejects("Detaching target recipe cannot materialize missing camera calibration") {
@@ -929,7 +950,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         assertRejects("Fixed Kelvin requires an explicitly compatible target mode") {
             _ = try MacAdjustmentTransfer.prepare(payload: temperature, target: state(), context: raw)
         }
-        source.applyMasterRecipe(.hamadaDaylightV2); source.tint = 5; source.strength = 0.5
+        source.applyMasterRecipe(v5Recipe); source.tint = 5; source.strength = 0.5
         let relative = try MacAdjustmentTransfer.capture(scope: .custom([.tint]), snapshot: state(source), context: raw)
         let relativeApplied = try MacAdjustmentTransfer.prepare(payload: relative, target: state(target), context: raw)
         XCTAssertTrue(
@@ -937,7 +958,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
             "Relative tint-only paste resolves target calibration while preserving fixed Kelvin"
         )
         var recipeTarget = Adjustments(); recipeTarget.resolveWhiteBalance(WhiteBalance(temperature: 5200, tint: 8))
-        recipeTarget.applyMasterRecipe(.hamadaDaylightV2); recipeTarget.strength = 0.5
+        recipeTarget.applyMasterRecipe(v5Recipe); recipeTarget.strength = 0.5
         assertRejects("Fixed tint-only payload is rejected before relative math on a camera-mode recipe target") {
             _ = try MacAdjustmentTransfer.prepare(payload: tint, target: state(recipeTarget), context: raw)
         }
@@ -1089,12 +1110,12 @@ final class MacAdjustmentTransferTests: XCTestCase {
 
         var recipeTarget = Adjustments()
         recipeTarget.resolveWhiteBalance(WhiteBalance(temperature: 5200, tint: 8))
-        recipeTarget.applyMasterRecipe(.hamadaDaylightV2); recipeTarget.strength = 1
+        recipeTarget.applyMasterRecipe(v5Recipe); recipeTarget.strength = 1
         let lutRaster = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(Adjustments().resolvedForRaster, film: "builtin:PROVIA.cube"), context: raster)
         let detached = try MacAdjustmentTransfer.prepare(payload: lutRaster, target: state(recipeTarget), context: rawLens)
         XCTAssertTrue(
-            request(detached).temperature == 5200 && request(detached).tint == Float(8 + MasterRecipe.hamadaDaylightV2.tintDelta),
-            "Detaching RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
+            request(detached).temperature == 5200 && request(detached).tint == Float(8 + v5Recipe.tintDelta),
+            "Detaching legacy RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
         )
     }
 

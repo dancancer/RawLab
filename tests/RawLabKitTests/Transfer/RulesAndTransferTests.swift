@@ -17,9 +17,18 @@ final class RulesAndTransferTests: XCTestCase {
         }
     }
 
+    private var legacyV5Hamada: MasterRecipe {
+        let data = try! JSONEncoder().encode(MasterRecipe.hamadaDaylightV2)
+        var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        row["settingsVersion"] = 5
+        row.removeValue(forKey: "opticalDiffusion")
+        row.removeValue(forKey: "filmEmulsion")
+        return try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
     func testIOSClearMasterRecipeMaterializesEffectiveAdjustmentsAndBlocksMissingWB() throws {
         var settings = RawSettings.default
-        settings.applyMasterRecipe(.hamadaDaylightV2)
+        settings.applyMasterRecipe(legacyV5Hamada)
         settings.lutStrength = 0.5
         settings.whiteBalanceMode = .camera
 
@@ -39,7 +48,7 @@ final class RulesAndTransferTests: XCTestCase {
     func testMacEditorAdjustmentRulesPrepareResetAndMaterializeRecipe() throws {
         var adj = Adjustments()
         adj.resolveWhiteBalance(WhiteBalance(temperature: 5600, tint: 4))
-        adj.applyMasterRecipe(.hamadaDaylightV2)
+        adj.applyMasterRecipe(legacyV5Hamada)
         adj.strength = 0.75
         let snapshot = MacPhotoEditState(settings: adj, filmID: "", masterRecipeID: MasterRecipe.hamadaDaylightV2.id)
         let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
@@ -438,21 +447,19 @@ final class RulesAndTransferTests: XCTestCase {
         XCTAssertEqual(iosApplied.settings.tint, 18)
 
         var v2GradingSettings = Adjustments()
-        if let firstRecipe = MasterRecipe.allRecipes.first {
-            v2GradingSettings.applyMasterRecipe(firstRecipe)
-            v2GradingSettings.gradingSettings.shadows = ColorGradingWheel(hue: 210, saturation: 40, luminance: -20)
-            v2GradingSettings.gradingSettings.global = ColorGradingWheel(hue: 35, saturation: 25, luminance: 10)
-            v2GradingSettings.gradingSettings.blending = 75
-            v2GradingSettings.gradingSettings.balance = -30
-            let v2Snap = MacPhotoEditState(settings: v2GradingSettings, filmID: "", masterRecipeID: firstRecipe.id)
-            guard case .candidate(let detached) = MacEditorAdjustmentRules.prepareReset(scope: .tool(.recipe), snapshot: v2Snap, context: rasterCtx) else {
-                return XCTFail("Expected clean recipe detach on v2 grading")
-            }
-            XCTAssertEqual(detached.settings.gradingSettings.shadows.luminance, -20)
-            XCTAssertEqual(detached.settings.gradingSettings.global.luminance, 10)
-            XCTAssertEqual(detached.settings.gradingSettings.blending, 75)
-            XCTAssertEqual(detached.settings.gradingSettings.balance, -30)
+        v2GradingSettings.applyMasterRecipe(legacyV5Hamada)
+        v2GradingSettings.gradingSettings.shadows = ColorGradingWheel(hue: 210, saturation: 40, luminance: -20)
+        v2GradingSettings.gradingSettings.global = ColorGradingWheel(hue: 35, saturation: 25, luminance: 10)
+        v2GradingSettings.gradingSettings.blending = 75
+        v2GradingSettings.gradingSettings.balance = -30
+        let v2Snap = MacPhotoEditState(settings: v2GradingSettings, filmID: "", masterRecipeID: legacyV5Hamada.id)
+        guard case .candidate(let detached) = MacEditorAdjustmentRules.prepareReset(scope: .tool(.recipe), snapshot: v2Snap, context: rasterCtx) else {
+            return XCTFail("Expected clean recipe detach on v2 grading")
         }
+        XCTAssertEqual(detached.settings.gradingSettings.shadows.luminance, -20)
+        XCTAssertEqual(detached.settings.gradingSettings.global.luminance, 10)
+        XCTAssertEqual(detached.settings.gradingSettings.blending, 75)
+        XCTAssertEqual(detached.settings.gradingSettings.balance, -30)
 
         var macGrading = Adjustments()
         macGrading.gradingSettings.shadows = ColorGradingWheel(hue: 210, saturation: 40, luminance: -20)

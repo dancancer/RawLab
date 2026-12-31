@@ -3,6 +3,7 @@ package com.rawlab.android.editor
 import android.graphics.Bitmap
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.looks.MasterRecipe
+import com.rawlab.android.looks.selectable
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.EditSettings
 import kotlinx.coroutines.CancellationException
@@ -161,7 +162,7 @@ internal class MasterRecipePreviewController(
     private suspend fun loadRecipes(): List<MasterRecipe> {
         cachedRecipes?.let { return it }
         val loaded = withContext(workerDispatcher) {
-            runCatching { recipesProvider() }.getOrDefault(emptyList())
+            runCatching { recipesProvider().selectable() }.getOrDefault(emptyList())
         }
         if (loaded.isNotEmpty()) {
             synchronized(lock) {
@@ -207,7 +208,7 @@ internal class MasterRecipePreviewController(
                         cachedKey == key && _previews.value.containsKey(recipe.id)
                     }
                     if (alreadyCached) continue
-                    val previewEdits = MasterRecipePreviewPlanner.previewSettings(edits, recipe)
+                    val previewEdits = MasterRecipePreviewPlanner.previewSettings(edits, recipe, photo.inputKind)
                     val bitmap = withContext(workerDispatcher) {
                         ensureActive()
                         if (generation.get() != expectedGeneration) return@withContext null
