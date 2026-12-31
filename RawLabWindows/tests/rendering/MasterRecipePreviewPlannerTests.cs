@@ -72,10 +72,7 @@ public sealed class MasterRecipePreviewPlannerTests
 
         edited.ApplyMasterRecipe(MasterRecipe.All[7]);
         edited.Set(Parameter.Strength, 0.4);
-        edited.Set(Parameter.Exposure, 1.25);
         edited.Set(Parameter.Contrast, 1.3);
-        edited.Set(Parameter.Shadows, 0.5);
-        edited.Set(Parameter.Highlights, -0.4);
         edited.Set(Parameter.Saturation, 1.2);
         edited.Set(Parameter.Sharpening, 0.6);
         edited.Hsl = edited.Hsl.WithValue(0, 2, 24);
@@ -141,6 +138,24 @@ public sealed class MasterRecipePreviewPlannerTests
         var x3fLegacy = baseSettings.Clone();
         x3fLegacy.X3fMode = X3fMode.Legacy;
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", x3fLegacy.Capture(), isRaw: true));
+
+        var expEdited = baseSettings.Clone();
+        expEdited.Set(Parameter.Exposure, 0.65);
+        Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", expEdited.Capture(), isRaw: true));
+
+        var hiEdited = baseSettings.Clone();
+        hiEdited.Set(Parameter.Highlights, -0.35);
+        Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", hiEdited.Capture(), isRaw: true));
+
+        var shEdited = baseSettings.Clone();
+        shEdited.Set(Parameter.Shadows, 0.4);
+        Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", shEdited.Capture(), isRaw: true));
+
+        var customTint = baseSettings.Clone();
+        customTint.Set(Parameter.Tint, 22);
+        var tintKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", customTint.Capture(), isRaw: true)!;
+        Assert.NotEqual(baseKey, tintKey);
+        Assert.Equal(22.0, tintKey.CustomTint);
     }
 
     [Fact]
@@ -230,8 +245,8 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(preview.SpotHeal.IsDefault);
         Assert.True(preview.PointColor.IsDefault);
         Assert.True(preview.BwMixer.IsDefault);
-        Assert.Null(preview.OpticalDiffusionJson);
-        Assert.Null(preview.FilmEmulsionJson);
+        Assert.Equal(recipe.OpticalDiffusion?.GetRawText(), preview.OpticalDiffusionJson);
+        Assert.Equal(recipe.FilmEmulsion?.GetRawText(), preview.FilmEmulsionJson);
 
         Assert.False(preview.CameraWhiteBalance);
         Assert.Equal(6900.0, preview[Parameter.Temperature]);
@@ -244,8 +259,9 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(recipe.Id, preview.MasterRecipeID);
         Assert.Equal(recipe.SettingsVersion, preview.MasterRecipeSettingsVersion);
         Assert.Equal(1.0, preview[Parameter.Strength]);
-        Assert.Equal(recipe.ExposureDelta, preview[Parameter.Exposure]);
-        Assert.Equal(recipe.TintDelta, preview[Parameter.Tint]);
+        Assert.Equal(baseline[Parameter.Exposure], preview[Parameter.Exposure]);
+        Assert.Equal(baseline[Parameter.Tint], preview[Parameter.Tint]);
+        Assert.Equal(RecipeOverlay.FromRecipe(recipe), preview.RecipeOverlay);
         Assert.True(preview.Hsl.Equals(recipe.Hsl.Settings()));
         Assert.Equal(recipe.Tone, preview.ToneControls);
         Assert.Equal(recipe.Atmosphere, preview.Atmosphere);
@@ -274,7 +290,7 @@ public sealed class MasterRecipePreviewPlannerTests
 
         var first = cache.Prepare(keyA);
         Assert.NotNull(first);
-        Assert.Equal(14, first!.Value.Pending.Count);
+        Assert.Equal(13, first!.Value.Pending.Count);
         Assert.False(first.Value.ResetPrevious);
 
         var gen1 = first.Value.Generation;
@@ -288,7 +304,7 @@ public sealed class MasterRecipePreviewPlannerTests
 
         var resumed = cache.Prepare(keyA);
         Assert.NotNull(resumed);
-        Assert.Equal(12, resumed!.Value.Pending.Count);
+        Assert.Equal(11, resumed!.Value.Pending.Count);
         Assert.False(resumed.Value.ResetPrevious);
         foreach (var recipe in resumed.Value.Pending)
             Assert.True(cache.Accept("img-" + recipe.Id, recipe.Id, resumed.Value.Generation, keyA));
@@ -300,7 +316,7 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.NotNull(switched);
         Assert.True(switched!.Value.ResetPrevious);
         Assert.Equal(0, cache.Count);
-        Assert.Equal(14, switched.Value.Pending.Count);
+        Assert.Equal(13, switched.Value.Pending.Count);
 
         Assert.False(cache.Accept("late-a", MasterRecipe.All[0].Id, resumed.Value.Generation, keyA));
 
@@ -345,22 +361,22 @@ public sealed class MasterRecipePreviewPlannerTests
         await coordinator.CurrentRunTask;
 
         Assert.True(ranOffCallerThread);
-        Assert.Equal(14, Volatile.Read(ref renderCalls));
-        Assert.Equal(14, coordinator.CachedCount);
-        Assert.Equal(14, delivered.Count);
+        Assert.Equal(13, Volatile.Read(ref renderCalls));
+        Assert.Equal(13, coordinator.CachedCount);
+        Assert.Equal(13, delivered.Count);
         foreach (var recipe in MasterRecipe.All)
             Assert.Equal($"photoA.ARW:{recipe.Id}", delivered[recipe.Id]);
 
         var edited = settings.Clone();
         edited.ApplyMasterRecipe(MasterRecipe.All[3]);
         edited.Set(Parameter.Strength, 0.5);
-        edited.Set(Parameter.Exposure, 0.75);
+        edited.Set(Parameter.Contrast, 1.15);
         var sameKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", edited, isRaw: true)!;
         Assert.Equal(key, sameKey);
 
         coordinator.Sync(sameKey, edited, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
-        Assert.Equal(14, Volatile.Read(ref renderCalls));
+        Assert.Equal(13, Volatile.Read(ref renderCalls));
         Assert.Equal(0, Volatile.Read(ref resets));
     }
 
@@ -417,8 +433,8 @@ public sealed class MasterRecipePreviewPlannerTests
         await coordinator.CurrentRunTask;
         while (deferredUiQueue.TryDequeue(out var uiAction)) uiAction();
 
-        Assert.Equal(14, coordinator.CachedCount);
-        Assert.Equal(14, delivered.Count);
+        Assert.Equal(13, coordinator.CachedCount);
+        Assert.Equal(13, delivered.Count);
         Assert.All(delivered, item => Assert.StartsWith("photoB.ARW:", item.Image, StringComparison.Ordinal));
     }
 
@@ -464,8 +480,8 @@ public sealed class MasterRecipePreviewPlannerTests
         coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
 
-        Assert.Equal(14, coordinator.CachedCount);
-        Assert.Equal(14, delivered.Count);
+        Assert.Equal(13, coordinator.CachedCount);
+        Assert.Equal(13, delivered.Count);
         foreach (var recipe in MasterRecipe.All)
             Assert.Equal(1, renderCounts[recipe.Id]);
     }
@@ -493,7 +509,7 @@ public sealed class MasterRecipePreviewPlannerTests
         var sdrKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", sdr, isRaw: true)!;
         coordinator.Sync(sdrKey, sdr, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
-        Assert.Equal(14, coordinator.CachedCount);
+        Assert.Equal(13, coordinator.CachedCount);
 
         var hdr = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } };
         var hdrKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", hdr, isRaw: true);
@@ -505,7 +521,7 @@ public sealed class MasterRecipePreviewPlannerTests
 
         coordinator.Sync(sdrKey, sdr, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
-        Assert.Equal(14, coordinator.CachedCount);
+        Assert.Equal(13, coordinator.CachedCount);
 
         Volatile.Write(ref underPressure, true);
         var beforeCalls = Volatile.Read(ref renderCalls);
@@ -565,7 +581,7 @@ public sealed class MasterRecipePreviewPlannerTests
         coordinator.Sync(key3, settings, panelVisible: true, yieldForPriorityWork: false);
 
         await coordinator.CurrentRunTask;
-        Assert.Equal(14, coordinator.CachedCount);
+        Assert.Equal(13, coordinator.CachedCount);
         Assert.Equal(key3, coordinator.Key);
         Assert.All(renderedSources, source => Assert.Equal("photo3.ARW", source));
     }
@@ -592,8 +608,8 @@ public sealed class MasterRecipePreviewPlannerTests
         await coordinator.CurrentRunTask;
         sw.Stop();
 
-        Assert.Equal(14, Volatile.Read(ref completed));
-        Assert.Equal(14, coordinator.CachedCount);
+        Assert.Equal(13, Volatile.Read(ref completed));
+        Assert.Equal(13, coordinator.CachedCount);
         Assert.True(sw.ElapsedMilliseconds < 2_500, $"Expected immediate panel-open sync to bypass 5000ms debounce, took {sw.ElapsedMilliseconds}ms");
     }
 
@@ -618,11 +634,11 @@ public sealed class MasterRecipePreviewPlannerTests
 
             coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
             await coordinator.CurrentRunTask;
-            Assert.Equal(14, coordinator.CachedCount);
+            Assert.Equal(13, coordinator.CachedCount);
             Assert.Equal(0, Volatile.Read(ref evictions));
 
             coordinator.Sync(key, settings, panelVisible: false, yieldForPriorityWork: false);
-            Assert.Equal(14, coordinator.CachedCount);
+            Assert.Equal(13, coordinator.CachedCount);
             Assert.Equal(1, Volatile.Read(ref evictions));
 
             Volatile.Write(ref underPressure, true);
@@ -666,8 +682,8 @@ public sealed class MasterRecipePreviewPlannerTests
 
         builder.BuildMasterRecipes(strip, _ => quietStyle, _ => { });
 
-        Assert.Equal(15, strip.Children.Count);
-        Assert.Equal(15, builder.RecipeButtons.Count);
+        Assert.Equal(14, strip.Children.Count);
+        Assert.Equal(14, builder.RecipeButtons.Count);
         var neutralButton = builder.RecipeButtons[""];
         Assert.Equal("recipe.neutral", AutomationProperties.GetAutomationId(neutralButton));
         Assert.Equal(Loc.Text("无配方"), AutomationProperties.GetName(neutralButton));

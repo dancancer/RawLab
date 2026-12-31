@@ -476,9 +476,12 @@ public sealed class EditWorkflowTests
             var unknown = mixedFrozen with { MasterRecipeID = "unknown" };
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), new(resetIdentity, unknown, "film")).Status == EditorResetStatus.Blocked,
                 "unknown recipe cannot silently become ordinary adjustments");
+            var legacyV5Recipe = JsonSerializer.Deserialize<MasterRecipe>(
+                File.ReadAllText(Path.Combine(RawLab.Windows.Tests.TestInputs.Repo(), "Shared/fixtures/master-recipe-v5.json")),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
             foreach (var strength in new[] { 0.0, .5, 1, 2 })
             {
-                var recipeState = neutral.Clone(); recipeState.ApplyMasterRecipe(MasterRecipe.All[0]);
+                var recipeState = neutral.Clone(); recipeState.ApplyMasterRecipe(legacyV5Recipe);
                 recipeState.Set(Parameter.Strength, strength); recipeState.Set(Parameter.Exposure, .75);
                 recipeState.Set(Parameter.Contrast, 1.173); recipeState.Set(Parameter.Highlights, -.137);
                 recipeState.Set(Parameter.Shadows, -.211); recipeState.Set(Parameter.Saturation, 1.229);
@@ -514,7 +517,7 @@ public sealed class EditWorkflowTests
                 Check(roundtrip.Identity == resetIdentity && roundtrip.Look == null && roundtrip.Settings.SameAs(detached.Candidate.Settings),
                     "candidate JSON retains SavedEdit identity and existing schema");
             }
-            var unsafeRecipe = NewPhoto.Raw(); unsafeRecipe.ApplyMasterRecipe(MasterRecipe.All[0]); unsafeRecipe.Set(Parameter.Tint, 10);
+            var unsafeRecipe = NewPhoto.Raw(); unsafeRecipe.ApplyMasterRecipe(legacyV5Recipe); unsafeRecipe.Set(Parameter.Tint, 10);
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(unsafeRecipe)).Status == EditorResetStatus.Blocked,
                 "RAW relative tint cannot invent as-shot calibration");
             Check(EditorAdjustmentRules.PrepareReset(Tool(EditorAdjustmentTool.MasterRecipe), Edit(unsafeRecipe)).Status == EditorResetStatus.Blocked,
@@ -528,13 +531,13 @@ public sealed class EditWorkflowTests
                 "out of range materialized exposure is blocked without clamping");
             unsafeRecipe.Set(Parameter.Strength, 0);
             Check(EditorAdjustmentRules.IsModified(Group(EditorAdjustmentGroup.Light), Edit(unsafeRecipe)), "zero recipe strength retains stored light marker");
-            var calibrationFree = new Adjustments(); calibrationFree.ApplyMasterRecipe(MasterRecipe.All[0]);
+            var calibrationFree = new Adjustments(); calibrationFree.ApplyMasterRecipe(legacyV5Recipe);
             calibrationFree.Set(Parameter.Tint, 0);
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(calibrationFree)).Status == EditorResetStatus.Ready,
                 "as-shot recipe without relative tint does not require calibration");
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Detail), Edit(unsafeRecipe)).Status == EditorResetStatus.NoChange,
                 "unrelated scope does not require recipe calibration");
-            var clippedTint = neutral.Clone(); clippedTint.ApplyMasterRecipe(MasterRecipe.All[0]);
+            var clippedTint = neutral.Clone(); clippedTint.ApplyMasterRecipe(legacyV5Recipe);
             clippedTint.Set(Parameter.Tint, 150); clippedTint.Set(Parameter.Strength, 2);
             var clippedDetach = EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(clippedTint));
             Check(clippedDetach.Status == EditorResetStatus.Ready && clippedDetach.Candidate!.Settings.Values[3] == 150,
@@ -542,7 +545,7 @@ public sealed class EditWorkflowTests
             clippedTint.Set(Parameter.Contrast, 2);
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(clippedTint)).Status == EditorResetStatus.Blocked,
                 "materialized contrast outside native range is blocked");
-            var rasterState = mixedState.Clone(); rasterState.ApplyMasterRecipe(MasterRecipe.All[0]); rasterState.Set(Parameter.Strength, .5);
+            var rasterState = mixedState.Clone(); rasterState.ApplyMasterRecipe(legacyV5Recipe); rasterState.Set(Parameter.Strength, .5);
             var rasterEdit = new SavedEdit(resetIdentity with { Path = "fixture.jpg" }, rasterState.Capture(), "film");
             var rasterDetached = EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), rasterEdit);
             Check(rasterDetached.Status == EditorResetStatus.Ready && rasterDetached.Candidate!.Settings.CameraWhiteBalance &&
@@ -676,15 +679,17 @@ public sealed class EditWorkflowTests
             var fineEffects = new Adjustments(); fineEffects.SetEffect(PhotoEffectParameter.GrainAmount, 12.3);
             Check(Math.Abs(fineEffects.Effects.GrainAmount - 12.3) < 1e-10, "effect model preserves the v08 tenth-unit grid");
             Check(typeof(Adjustments).GetProperty("MasterRecipeID") != null, "master recipes must be part of persisted adjustments");
-            Check(MasterRecipe.All.Count == 14, "all fourteen shared recipes load");
+            Check(MasterRecipe.All.Count == 13 && MasterRecipe.AllIncludingRetired.Count == 14, "13 selectable and 14 total shared recipes load");
             foreach (var recipe in MasterRecipe.All)
             {
                 var preset = new Adjustments(); preset.ResolveWhiteBalance((5000, 8));
+                preset.Set(Parameter.Exposure, 0.35);
                 preset.Set(Parameter.Temperature, 8000); preset.Set(Parameter.Sharpening, .75);
                 preset.Hsl = preset.Hsl.WithValue(0, 7, 90); preset.ApplyMasterRecipe(recipe);
-                Check(preset.Hsl.Equals(recipe.Hsl.Settings()) && preset[Parameter.Exposure] == recipe.ExposureDelta &&
-                      preset[Parameter.Highlights] == -recipe.HighlightsDelta / 100.0 && preset[Parameter.Tint] == recipe.TintDelta,
-                      recipe.Id + " overwrites visible settings and HSL");
+                Check(preset.Hsl.Equals(recipe.Hsl.Settings()) && preset[Parameter.Exposure] == 0.35 &&
+                      preset[Parameter.Highlights] == 0.0 && preset[Parameter.Tint] == 8.0 &&
+                      preset.RecipeOverlay == RecipeOverlay.FromRecipe(recipe),
+                      recipe.Id + " preserves base values and writes RecipeOverlay and HSL");
                 Check(preset[Parameter.Temperature] == 8000 && preset[Parameter.Sharpening] == .75, "unrelated settings survive");
                 preset.Hsl = preset.Hsl.WithValue(0, 7, 37).WithValue(1, 5, -80);
                 var originalHsl = preset.Hsl;
@@ -692,20 +697,20 @@ public sealed class EditWorkflowTests
                 {
                     preset.Set(Parameter.Strength, strength);
                     var request = preset.Request("fixture.ARW", "look.cube", 64, null);
-                    Check(Math.Abs(request.ExposureEv - recipe.ExposureDelta * strength) < 1e-5 &&
-                          Math.Abs(request.Highlights + recipe.HighlightsDelta * strength / 100) < 1e-5 &&
+                    Check(Math.Abs(request.ExposureEv - 0.35) < 1e-5 &&
+                          Math.Abs(request.Highlights) < 1e-5 &&
                           Math.Abs(request.Contrast - (1 + recipe.ContrastDelta * strength / 100)) < 1e-5,
-                          "recipe strength scales current controls");
+                          "v6 keeps unscaled base values while strength scales style controls");
                     Check(preset.RenderHsl.Value(0, 7) == 37 * strength &&
                           preset.RenderHsl.Value(1, 5) == Math.Max(-100, -80 * strength) && preset.Hsl.Equals(originalHsl),
                           "HSL scaling preserves fractions and limits without changing visible values");
                     var restoredRecipe = JsonSerializer.Deserialize<AdjustmentSnapshot>(
                         JsonSerializer.Serialize(preset.Capture()))!.Restore();
-                    Check(restoredRecipe.MasterRecipeID == recipe.Id && restoredRecipe.RenderHsl.Equals(preset.RenderHsl), "recipe snapshot roundtrip");
+                    Check(restoredRecipe.MasterRecipeID == recipe.Id && restoredRecipe.RecipeOverlay == preset.RecipeOverlay && restoredRecipe.RenderHsl.Equals(preset.RenderHsl), "recipe snapshot roundtrip");
                 }
-                var effectiveHsl = preset.RenderHsl;
                 preset.ResolveWhiteBalance((6500, 0)); preset.ClearMasterRecipe();
-                Check(preset.MasterRecipeID == null && preset.RenderHsl.Equals(effectiveHsl), "Removing a recipe materializes its effective HSL");
+                Check(preset.MasterRecipeID == null && preset.RecipeOverlay == null && preset[Parameter.Exposure] == 0.35 && preset.Hsl.IsIdentity,
+                    "Removing a v6 recipe clears style and overlay while preserving user base values");
             }
             var identityGeometry = new GeometrySettings();
             Check(typeof(GeometrySettings).GetProperty("PerspectiveHorizontal") != null,

@@ -107,6 +107,13 @@ public sealed record AdjustmentSnapshot(
             : look != null);
     public int MasterRecipeSettingsVersion { get; init; } = 3;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public RecipeOverlay? RecipeOverlay { get; init; }
+    [JsonIgnore]
+    internal bool IsOverlayRecipeActive => HDR?.Mode != HDRMode.Hdr && MasterRecipeID != null &&
+        RecipeOverlay is { } ov && string.Equals(ov.Id, MasterRecipeID, StringComparison.Ordinal);
+    [JsonIgnore]
+    internal bool IsLegacyMasterRecipeActive => HDR?.Mode != HDRMode.Hdr && MasterRecipeID != null && !IsOverlayRecipeActive;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ToneControlsSettings? ToneControls { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public AtmosphereSettings? Atmosphere { get; init; }
@@ -138,7 +145,7 @@ public sealed record AdjustmentSnapshot(
     public int? ProRAWDecodeVersion { get; init; }
     public Adjustments Restore() => Adjustments.FromSnapshot(this);
     public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && EffectiveRawDetail == other.EffectiveRawDetail && EffectiveCaptureSharpening == other.EffectiveCaptureSharpening && EffectiveInputProfile == other.EffectiveInputProfile && X3fMode == other.X3fMode &&
-        AIDenoiseEnabled == other.AIDenoiseEnabled && MasterRecipeID == other.MasterRecipeID && MasterRecipeSettingsVersion == other.MasterRecipeSettingsVersion && ExposureMode == other.ExposureMode && CameraWhiteBalance == other.CameraWhiteBalance &&
+        AIDenoiseEnabled == other.AIDenoiseEnabled && MasterRecipeID == other.MasterRecipeID && MasterRecipeSettingsVersion == other.MasterRecipeSettingsVersion && RecipeOverlay == other.RecipeOverlay && ExposureMode == other.ExposureMode && CameraWhiteBalance == other.CameraWhiteBalance &&
         AsShotTemperature == other.AsShotTemperature && AsShotTint == other.AsShotTint && Values.SequenceEqual(other.Values) &&
         (Denoise ?? new()) == (other.Denoise ?? new()) &&
         (Effects ?? new()) == (other.Effects ?? new()) && DisplayChromaDenoise == other.DisplayChromaDenoise &&

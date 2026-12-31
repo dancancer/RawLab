@@ -647,6 +647,9 @@ public sealed partial class EditStore
         if ((sEl.TryGetProperty("captureSharpening", out var cs) || sEl.TryGetProperty("capture_sharpening", out cs)) &&
             cs.ValueKind == JsonValueKind.Object)
             winSettings["CaptureSharpening"] = CaptureSharpeningSettings.FromStoredJson(cs);
+        if (sEl.TryGetProperty("recipeOverlay", out var ro) && ro.ValueKind == JsonValueKind.Object &&
+            RecipeOverlay.TryParseCanonical(ro) is { } parsedOverlay)
+            winSettings["RecipeOverlay"] = parsedOverlay.ToWindowsJsonObject();
     }
 
     private PhotoEditState SaveStateNative(

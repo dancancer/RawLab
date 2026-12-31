@@ -572,6 +572,8 @@ internal sealed partial class RenderEngine : IDisposable
     {
         if (LibraryEntry.IsRaster(path)) return new(PrepareInputSettings(path, settings), null);
         if (settings.MasterRecipeID == null) return new(settings, null);
+        if (settings.IsOverlayRecipeActive && !settings.CameraWhiteBalance)
+            return new(settings, null);
         var req = new Native.RecipeWbRequest
         {
             Version = 1,
@@ -582,9 +584,9 @@ internal sealed partial class RenderEngine : IDisposable
             ExposureMode = settings.ExposureMode,
             RecipeActive = 1,
             RecipeStrength = (float)settings[Parameter.Strength],
-            CustomWb = settings.CameraWhiteBalance ? 0 : 1,
-            Temperature = (float)settings[Parameter.Temperature],
-            Tint = (float)settings[Parameter.Tint],
+            CustomWb = settings.IsOverlayRecipeActive ? 0 : (settings.CameraWhiteBalance ? 0 : 1),
+            Temperature = settings.IsOverlayRecipeActive ? 6500f : (float)settings[Parameter.Temperature],
+            Tint = settings.IsOverlayRecipeActive ? (float)settings.RecipeOverlay!.Tint : (float)settings[Parameter.Tint],
         };
         var status = Native.sony2fuji_session_resolve_recipe_wb(session, ref req, out var res);
         if (status == 2) throw new InvalidOperationException(Loc.Text("此 RAW 无法解析拍摄白平衡，不能应用配方色调。"));
