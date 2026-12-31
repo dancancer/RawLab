@@ -59,7 +59,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         (adj.expModeCanonical == "preview") ? "匹配内嵌预览" :
         (adj.expModeCanonical == "scene") ? "标准显影" : "传感器基准";
     const std::string wbModeCn = isRaster
-        ? "拍摄时设置"
+        ? (adj.wbModeInput == "relative" ? "relative" : "拍摄时设置")
         : (adj.wbModeInput == "camera" ? "拍摄时设置" : "自定义");
 
     Json settings = {
@@ -183,6 +183,9 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.masterRecipeId.has_value()) {
         settings["masterRecipeID"] = *adj.masterRecipeId;
     }
+    if (adj.recipeOverlay.has_value()) {
+        settings["recipeOverlay"] = recipeOverlayToCanonicalJson(*adj.recipeOverlay);
+    }
     applyNewStoreCaptureSharpening(adj, settings, false);
 
     static const std::unordered_map<std::string, std::string> kKeyMap = {
@@ -199,6 +202,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         {"sharpening", "sharpening"},
         {"raw_noise_reduction", "rawNoiseReduction"},
         {"master_recipe_settings_version", "masterRecipeSettingsVersion"},
+        {"recipe_overlay", "recipeOverlay"},
         {"chroma_noise_reduction", "chromaNoiseReduction"},
         {"wavelet", "waveletNoiseReduction"},
         {"tone_curve", "toneCurveConfig"},
@@ -257,6 +261,46 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     return {std::move(state), std::move(explicitKeys)};
 }
 
+
+void applyMacOverlayBaseReset(
+    const Json& existingSettings,
+    const std::optional<std::string>& existingRecipeId,
+    const ParsedAdjustments& adj,
+    bool isRaster,
+    Json& mergedSettings
+) {
+    std::optional<std::string> existingOverlayId;
+    if (existingSettings.contains("recipeOverlay") && existingSettings.at("recipeOverlay").is_object() &&
+        existingSettings.at("recipeOverlay").contains("id") && existingSettings.at("recipeOverlay").at("id").is_string() &&
+        !existingSettings.at("recipeOverlay").at("id").get<std::string>().empty()) {
+        existingOverlayId = existingSettings.at("recipeOverlay").at("id").get<std::string>();
+    }
+    const bool existingWasLegacy =
+        existingRecipeId.has_value() && (!existingOverlayId.has_value() || *existingOverlayId != *existingRecipeId);
+    const bool switchingLegacyToV6 =
+        existingWasLegacy && adj.masterRecipeId.has_value() && adj.recipeOverlay.has_value();
+    if (!adj.fromOriginal && !switchingLegacyToV6) return;
+    auto touched = [&](const char* key) -> bool {
+        return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
+    };
+    if (!touched("exposure")) mergedSettings["exposure"] = 0.0;
+    if (!touched("highlights")) mergedSettings["highlights"] = 0.0;
+    if (!touched("shadows")) mergedSettings["shadows"] = 0.0;
+    if (!adj.hasWhiteBalanceMode && !adj.hasTemp && !adj.hasTint) {
+        const std::string curWb = mergedSettings.contains("whiteBalanceMode") &&
+            mergedSettings.at("whiteBalanceMode").is_string()
+            ? mergedSettings.at("whiteBalanceMode").get<std::string>() : std::string();
+        const bool keepCustomRawTemp = !adj.fromOriginal && switchingLegacyToV6 && !isRaster &&
+            (curWb == "自定义" || curWb == "custom" || curWb == "temperature");
+        if (keepCustomRawTemp) {
+            mergedSettings["tint"] = 0.0;
+        } else {
+            mergedSettings["whiteBalanceMode"] = "拍摄时设置";
+            mergedSettings["temperature"] = 6500.0;
+            mergedSettings["tint"] = 0.0;
+        }
+    }
+}
 
 }
 
@@ -367,7 +411,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             auto touched = [&](const char* key) -> bool {
                 return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
             };
-            static const std::array<std::pair<const char*, const char*>, 19> kResetEraseKeys = {{
+            static const std::array<std::pair<const char*, const char*>, 20> kResetEraseKeys = {{
                 {"ai_denoise_blend", "aiDenoiseBlend"},
                 {"wavelet", "waveletNoiseReduction"},
                 {"tone_curve", "toneCurveConfig"},
@@ -380,6 +424,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                 {"film_optics", "filmOptics"},
                 {"optical_diffusion", "opticalDiffusion"},
                 {"film_emulsion", "filmEmulsion"},
+                {"recipe_overlay", "recipeOverlay"},
                 {"hsl", "hsl"},
                 {"photo_effects", "photoEffects"},
                 {"lens_correction", "lensCorrection"},
@@ -424,6 +469,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                     mergedSettings["atmosphere"] = std::move(atm);
                 }
             }
+            applyMacOverlayBaseReset(existingState.at("settings"), existingRecipeId, adj, isRaster, mergedSettings);
             mergedSettings["supportsRawNoiseReduction"] = !isRaster;
         } else {
             mergedSettings = newState.at("settings");
@@ -445,9 +491,13 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         }
 
         Json finalState = existingState;
-        if (adj.masterRecipeId.has_value() && existingRecipeId != adj.masterRecipeId &&
-            !adj.explicitInputs.count("master_recipe_settings_version")) {
-            mergedSettings["masterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+        if (adj.masterRecipeId.has_value() && existingRecipeId != adj.masterRecipeId) {
+            if (!adj.explicitInputs.count("master_recipe_settings_version")) {
+                mergedSettings["masterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+            }
+            if (!adj.recipeOverlay.has_value()) {
+                mergedSettings.erase("recipeOverlay");
+            }
         }
         finalState["settings"] = std::move(mergedSettings);
         if (adj.masterRecipeId.has_value()) {
@@ -457,6 +507,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             finalState["filmID"] = adj.filmId;
             finalState["masterRecipeID"] = nullptr;
             finalState["settings"].erase("masterRecipeID");
+            finalState["settings"].erase("recipeOverlay");
         } else if (upgradedLutId.has_value() &&
                    (!finalState.contains("filmID") || finalState.at("filmID").is_null() ||
                     (finalState.at("filmID").is_string() && finalState.at("filmID").get<std::string>().empty()))) {

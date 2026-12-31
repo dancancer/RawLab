@@ -185,6 +185,7 @@ set(CORE_SOURCES
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
+    src/domain/recipe/master_recipe_overlay.cpp
     src/domain/recipe/params_binary_tlv.cpp
     src/domain/store/edit_store_android_props.cpp
     src/domain/store/edit_store_sqlite_raii.cpp
@@ -219,6 +220,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_helpers.cpp
     src/pipeline/sdr/pipeline_state.cpp
     src/pipeline/sdr/pipeline_query.cpp
+    src/pipeline/sdr/pipeline_recipe_wb.cpp
     src/pipeline/sdr/pipeline_raw.cpp
     src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp
     src/pipeline/sdr/pipeline_roi.cpp

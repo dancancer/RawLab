@@ -43,6 +43,11 @@ struct MasterRecipeWbConfig {
     float temperatureKelvin = 6500.0f;
     float tint = 0.0f;
     UncalibratedWbPolicy uncalibratedFallback = UncalibratedWbPolicy::Error;
+    bool stacksBase = false;
+    float exposureDeltaEv = 0.0f;
+    float highlightsDelta = 0.0f;
+    float shadowsDelta = 0.0f;
+    float tintDelta = 0.0f;
 };
 
 enum class CameraDevelopmentWbMode : uint32_t {

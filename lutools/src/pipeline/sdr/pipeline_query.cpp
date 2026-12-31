@@ -1,7 +1,9 @@
 #include "pipeline/sdr/pipeline_state.h"
 
 #include "codecs/raster/image_header_probe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline_recipe_wb.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_runtime.h"
@@ -34,6 +36,7 @@ RenderParams photoGpuQueryParams(const PipelineEditState& state) {
         params.highlights = state.committedEditState.highlights;
         params.shadows = state.committedEditState.shadows;
     }
+    applyMasterRecipeToneOverlay(state.masterRecipeWb, params.highlights, params.shadows);
     params.chromaDenoise = state.chromaDenoise;
     params.waveletActive = state.waveletDenoise.active();
     params.effects = state.photoEffects;
@@ -54,6 +57,7 @@ RenderParams photoGpuQueryParams(const CanonicalEditState& edit, const GeometryO
     params.sharpening = edit.sharpening;
     params.highlights = edit.highlights;
     params.shadows = edit.shadows;
+    applyMasterRecipeToneOverlay(edit.masterRecipe, params.highlights, params.shadows);
     params.chromaDenoise = edit.chromaDenoise;
     params.waveletActive = edit.wavelet.active();
     params.effects = edit.effects;
@@ -254,7 +258,16 @@ bool Pipeline::requireSdrCommittedState(CanonicalEditState& outState) const {
 }
 
 RenderStatus Pipeline::resolveStateWhiteBalanceIfNeeded(RenderParams& params) {
-    if (!state_->masterRecipeWb.active || params.inputType != RenderInputType::Raw) {
+    const auto& mr = state_->masterRecipeWb;
+    if (!mr.active) return RenderStatus::Ok;
+    if (mr.stacksBase) {
+        bool needsCam = false;
+        const CanonicalEditState* committed = state_->hasCommittedEditState ? &state_->committedEditState : nullptr;
+        const RenderStatus st = resolveMasterRecipeOverlayWb(
+            mr, committed, state_->processingVersion, state_->x3fMode, state_->rawExposureMode,
+            *rawCache_, fieldCaches_->cancellation, fieldCaches_->processingErrorDetail, params, needsCam);
+        if (st != RenderStatus::Ok || !needsCam) return st;
+    } else if (params.inputType != RenderInputType::Raw) {
         return RenderStatus::Ok;
     }
     RecipeWbRequest wbReq{};
@@ -262,11 +275,11 @@ RenderStatus Pipeline::resolveStateWhiteBalanceIfNeeded(RenderParams& params) {
     wbReq.processingVersion = state_->processingVersion;
     wbReq.x3fMode = state_->x3fMode;
     wbReq.exposureMode = state_->rawExposureMode;
-    wbReq.recipeActive = state_->masterRecipeWb.active;
-    wbReq.recipeStrength = state_->masterRecipeWb.strength;
-    wbReq.customWb = state_->masterRecipeWb.customWb;
-    wbReq.temperature = state_->masterRecipeWb.temperatureKelvin;
-    wbReq.tint = state_->masterRecipeWb.tint;
+    wbReq.recipeActive = mr.active;
+    wbReq.recipeStrength = mr.strength;
+    wbReq.customWb = mr.stacksBase ? false : mr.customWb;
+    wbReq.temperature = mr.stacksBase ? 6500.0f : mr.temperatureKelvin;
+    wbReq.tint = mr.stacksBase ? mr.tintDelta : mr.tint;
 
     RecipeWbResult wbRes{};
     const RenderStatus status = resolveRecipeWhiteBalance(wbReq, wbRes);
@@ -282,7 +295,7 @@ RenderStatus Pipeline::resolveStateWhiteBalanceIfNeeded(RenderParams& params) {
         return RenderStatus::Ok;
     }
     if (status == RenderStatus::Unsupported &&
-        state_->masterRecipeWb.uncalibratedFallback == UncalibratedWbPolicy::FallbackCamera) {
+        mr.uncalibratedFallback == UncalibratedWbPolicy::FallbackCamera) {
         params.wbMode = RenderWhiteBalanceMode::Camera;
         params.temperature = 6500.0f;
         params.tint = 0.0f;

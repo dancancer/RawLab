@@ -78,6 +78,11 @@ enum class Tag : uint16_t {
     MasterRecipeTempKelvin = 0x0105,
     MasterRecipeTint = 0x0106,
     MasterRecipeWbPolicy = 0x0107,
+    MasterRecipeStacksBase = 0x0108,
+    MasterRecipeExposureDeltaEv = 0x0109,
+    MasterRecipeHighlightsDelta = 0x010A,
+    MasterRecipeShadowsDelta = 0x010B,
+    MasterRecipeTintDelta = 0x010C,
 
     ExposureEv = 0x0200,
     ExposureMode = 0x0201,

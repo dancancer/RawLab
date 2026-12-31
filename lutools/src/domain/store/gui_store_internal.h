@@ -2,6 +2,7 @@
 
 #include "sony2fuji/gui_store.h"
 
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/store/edit_store_sqlite.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
@@ -107,6 +108,8 @@ struct ParsedAdjustments {
     std::optional<Json> spotHeal;
     int masterRecipeSettingsVersion = 3;
     std::optional<std::string> masterRecipeId;
+    std::optional<RecipeOverlayValues> recipeOverlay;
+    bool fromOriginal = false;
     std::string filmId;
 
     std::unordered_set<std::string> explicitInputs;

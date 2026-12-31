@@ -1,4 +1,5 @@
 #include "domain/store/edit_store_internal.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/store/gui_store_capture_sharpening.h"
 #include "sony2fuji/processing_version.h"
 
@@ -243,6 +244,9 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
     }
+    if (s.contains("recipeOverlay") && s.at("recipeOverlay").is_null()) {
+        s.erase("recipeOverlay");
+    }
     canonicalizeAppleCaptureSharpening(s);
     if (s.contains("inputProfile")) {
         int64_t pv = 0;
@@ -265,7 +269,7 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         "geometry", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
         "sharpenV2", "filmOptics", "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal", "schemaVersion",
         "supportsRawNoiseReduction", "masterRecipeID",
-        "masterRecipeSettingsVersion", "lutID", "lutStrength",
+        "masterRecipeSettingsVersion", "recipeOverlay", "lutID", "lutStrength",
     };
     for (const auto& kv : inSettings.items()) {
         if (kKnownAppleSettings.find(kv.key()) == kKnownAppleSettings.end()) {
@@ -365,6 +369,11 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("MasterRecipeID")) s["masterRecipeID"] = inSettings.at("MasterRecipeID");
     if (inSettings.contains("MasterRecipeSettingsVersion")) {
         s["masterRecipeSettingsVersion"] = inSettings.at("MasterRecipeSettingsVersion");
+    }
+    if (inSettings.contains("RecipeOverlay") && inSettings.at("RecipeOverlay").is_object()) {
+        if (auto ov = canonicalizeWindowsRecipeOverlay(inSettings.at("RecipeOverlay"))) {
+            s["recipeOverlay"] = std::move(*ov);
+        }
     }
     if (inSettings.contains("AsShotTemperature") && !inSettings.at("AsShotTemperature").is_null() &&
         inSettings.contains("AsShotTint") && !inSettings.at("AsShotTint").is_null()) {
@@ -495,7 +504,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     static const std::unordered_set<std::string> kKnownWinSettings = {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
-        "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
+        "MasterRecipeSettingsVersion", "RecipeOverlay", "Lens", "Geometry", "HDR", "SettingsVersion",
         "Processing", "RawDetail", "CaptureSharpening", "InputProfile", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
@@ -618,6 +627,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("filmOptics")) s["filmOptics"] = sIn.at("filmOptics");
         if (sIn.contains("opticalDiffusion")) s["opticalDiffusion"] = sIn.at("opticalDiffusion");
         if (sIn.contains("filmEmulsion")) s["filmEmulsion"] = sIn.at("filmEmulsion");
+        if (sIn.contains("recipeOverlay") && !sIn.at("recipeOverlay").is_null()) s["recipeOverlay"] = sIn.at("recipeOverlay");
         if (sIn.contains("localMasks") && !sIn.at("localMasks").is_null()) s["localMasks"] = sIn.at("localMasks");
         if (sIn.contains("spotHeal") && !sIn.at("spotHeal").is_null()) s["spotHeal"] = sIn.at("spotHeal");
         if (sIn.contains("schemaVersion") && !sIn.at("schemaVersion").is_null()) s["schemaVersion"] = sIn.at("schemaVersion");
@@ -642,7 +652,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
             "hdr", "sdrSnapshot", "proRAWDecodeVersion", "atmosphere", "cameraCalibration",
             "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-            "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal", "schemaVersion",
+            "opticalDiffusion", "filmEmulsion", "recipeOverlay", "localMasks", "spotHeal", "schemaVersion",
         };
         for (const auto& kv : sIn.items()) {
             if (kKnownAndroid.find(kv.key()) == kKnownAndroid.end()) {
@@ -939,7 +949,8 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         }
         bool camWb = true;
         if (inSettings.contains("whiteBalanceMode")) {
-            camWb = (canonicalWbMode(inSettings.at("whiteBalanceMode")) != "custom");
+            const std::string wm = canonicalWbMode(inSettings.at("whiteBalanceMode"));
+            camWb = (wm != "custom" && wm != "relative");
         }
         winSettings = {
             {"SettingsVersion", 2},
@@ -953,26 +964,8 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
                 ? stJ.at("masterRecipeID")
                 : (inSettings.contains("masterRecipeID") ? inSettings.at("masterRecipeID") : Json(nullptr))},
         };
-        if (inSettings.contains("masterRecipeSettingsVersion")) {
-            winSettings["MasterRecipeSettingsVersion"] = inSettings.at("masterRecipeSettingsVersion");
-        }
-        if (inSettings.contains("processing")) winSettings["Processing"] = inSettings.at("processing");
+        copyWindowsFallbackScalarsAndOverlay(inSettings, winSettings);
         writeWindowsFallbackCaptureSharpening(inSettings, winSettings);
-        if (inSettings.contains("inputProfile") && inSettings.at("inputProfile").is_object()) {
-            winSettings["InputProfile"] = inSettings.at("inputProfile");
-        }
-        if (inSettings.contains("x3fMode")) winSettings["X3fMode"] = inSettings.at("x3fMode");
-        if (inSettings.contains("aiDenoiseEnabled")) winSettings["AIDenoiseEnabled"] = inSettings.at("aiDenoiseEnabled");
-        if (inSettings.contains("aiDenoiseBlend")) winSettings["AIDenoiseBlend"] = inSettings.at("aiDenoiseBlend");
-        if (inSettings.contains("aiDenoiseMode")) winSettings["AIDenoiseMode"] = inSettings.at("aiDenoiseMode");
-        if (inSettings.contains("hdrCameraAI")) winSettings["hdrCameraAI"] = inSettings.at("hdrCameraAI");
-        if (inSettings.contains("chromaNoiseReduction")) winSettings["DisplayChromaDenoise"] = inSettings.at("chromaNoiseReduction");
-        if (inSettings.contains("proRAWDecodeVersion")) winSettings["ProRAWDecodeVersion"] = inSettings.at("proRAWDecodeVersion");
-        if (inSettings.contains("asShotWhiteBalance") && inSettings.at("asShotWhiteBalance").is_object()) {
-            const Json& wb = inSettings.at("asShotWhiteBalance");
-            if (wb.contains("temperature")) winSettings["AsShotTemperature"] = wb.at("temperature");
-            if (wb.contains("tint")) winSettings["AsShotTint"] = wb.at("tint");
-        }
         if (inSettings.contains("waveletNoiseReduction") && inSettings.at("waveletNoiseReduction").is_object()) {
             const Json& w = inSettings.at("waveletNoiseReduction");
             winSettings["Denoise"] = {

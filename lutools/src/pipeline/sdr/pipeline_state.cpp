@@ -2,6 +2,7 @@
 
 #include "domain/effects/chroma_denoise.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/recipe/params_binary_tlv.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
@@ -506,15 +507,9 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->outputSharpening = state.outputSharpening;
         state_->tiffCompression = state.tiffCompression;
         state_->exportColorSpace = state.exportColorSpace;
-        if (state.rasterInput && state.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
-            state_->rasterRelativeWbActive = true;
-            state_->rasterRelativeTemp = state.temperatureKelvin;
-            state_->rasterRelativeTint = state.tint;
-        } else {
-            state_->rasterRelativeWbActive = false;
-            state_->rasterRelativeTemp = 6500.0f;
-            state_->rasterRelativeTint = 0.0f;
-        }
+        resolveMasterRecipeRasterWb(
+            state.rasterInput, state.whiteBalanceMode, state.temperatureKelvin, state.tint, state.masterRecipe,
+            state_->rasterRelativeWbActive, state_->rasterRelativeTemp, state_->rasterRelativeTint);
         state_->geometry = validated.geometry;
         fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
         state_->lensCorrection = std::move(lens);
@@ -726,9 +721,9 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->outputSharpening = candidate.outputSharpening;
         state_->tiffCompression = candidate.tiffCompression;
         state_->exportColorSpace = candidate.exportColorSpace;
-        state_->rasterRelativeWbActive = candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative;
-        state_->rasterRelativeTemp = state_->rasterRelativeWbActive ? candidate.temperatureKelvin : 6500.0f;
-        state_->rasterRelativeTint = state_->rasterRelativeWbActive ? candidate.tint : 0.0f;
+        resolveMasterRecipeRasterWb(
+            candidate.rasterInput, candidate.whiteBalanceMode, candidate.temperatureKelvin, candidate.tint, candidate.masterRecipe,
+            state_->rasterRelativeWbActive, state_->rasterRelativeTemp, state_->rasterRelativeTint);
         state_->geometry = validated.geometry;
         fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
         state_->lensCorrection = std::move(lens);
