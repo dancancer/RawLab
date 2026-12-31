@@ -798,43 +798,39 @@ private slots:
         QCOMPARE(reloaded.params.processingVersion, 5u);
         QCOMPARE(reloaded.params.waveletDenoise, legacy);
 
-        // Transfer capture omits baseline wavelet on untouched v5 RAW, includes OFF on v5 detail->OFF,
-        // and apply skips writing wavelet onto JPG/TIFF/X3F targets.
-        rawlab::DarkroomState v5ExpOnly = untouchedV5;
-        v5ExpOnly.params.exposureEv = 0.5f;
-        QJsonObject expPayload;
-        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
-            v5ExpOnly, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), expPayload, &err), qPrintable(err));
-        QVERIFY(!expPayload.value(QStringLiteral("values")).toObject().contains(QStringLiteral("detail.denoise.wavelet")));
+        // 按模块复制与其他四端一致：降噪总是照实带过去，包括关闭状态和默认值，JPG 和 X3F 也照写。
+        auto pasteDetail = [&](const rawlab::DarkroomState& source, rawlab::DarkroomState target, bool raster, bool x3f) {
+            QJsonObject payload;
+            rawlab::DarkroomState next{};
+            bool changed = false;
+            const QString targetName = raster ? QStringLiteral("t.jpg") : x3f ? QStringLiteral("t.x3f") : QStringLiteral("t.dng");
+            const bool ok = rawlab::AdjustmentTransferBridge::captureTransferPayload(
+                    source, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), payload, &err) &&
+                rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+                    payload, target, catalog, raster, x3f, targetName, std::nullopt, next, changed, &err);
+            if (!ok) qWarning("%s", qPrintable(err));
+            return std::make_pair(ok && changed, next.params.waveletDenoise);
+        };
+        const rawlab::WaveletDenoiseState strong{true, 40.0f, 72.0f, 100.0f};
 
-        QJsonObject offPayload;
-        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
-            v5DetailOff, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), offPayload, &err), qPrintable(err));
-        QVERIFY(offPayload.value(QStringLiteral("values")).toObject().contains(QStringLiteral("detail.denoise.wavelet")));
-        QCOMPARE(offPayload.value(QStringLiteral("values")).toObject().value(QStringLiteral("detail.denoise.wavelet")).toObject().value(QStringLiteral("enabled")).toBool(true), false);
+        rawlab::DarkroomState v4Source{};
+        v4Source.params.processingVersion = 4u;
+        v4Source.params.waveletDenoise = legacy;
+        rawlab::DarkroomState denoisedTarget = v4Source;
+        denoisedTarget.params.waveletDenoise = strong;
+        QCOMPARE(pasteDetail(v4Source, denoisedTarget, false, false), std::make_pair(true, legacy));
+        denoisedTarget.params.processingVersion = 5u;
+        QCOMPARE(pasteDetail(untouchedV5, denoisedTarget, false, false), std::make_pair(true, newRaw));
+        QCOMPARE(pasteDetail(v5DetailOff, denoisedTarget, false, false), std::make_pair(true, legacy));
 
-        rawlab::DarkroomState customWaveletSrc = untouchedV5;
-        customWaveletSrc.params.waveletDenoise = rawlab::WaveletDenoiseState{true, 10.0f, 72.0f, 100.0f};
-        QJsonObject wavPayload;
-        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
-            customWaveletSrc, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), wavPayload, &err), qPrintable(err));
-        QVERIFY(wavPayload.value(QStringLiteral("values")).toObject().contains(QStringLiteral("detail.denoise.wavelet")));
-
+        rawlab::DarkroomState strongSource = untouchedV5;
+        strongSource.params.waveletDenoise = strong;
         rawlab::DarkroomState jpgTarget{};
         jpgTarget.params.rasterInput = true;
-        rawlab::DarkroomState jpgNext{};
-        bool jpgChanged = false;
-        QVERIFY2(rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
-            wavPayload, jpgTarget, catalog, true, false, QStringLiteral("target.jpg"), std::nullopt, jpgNext, jpgChanged, &err), qPrintable(err));
-        QCOMPARE(jpgNext.params.waveletDenoise, legacy);
-
+        QCOMPARE(pasteDetail(strongSource, jpgTarget, true, false), std::make_pair(true, strong));
         rawlab::DarkroomState x3fTarget{};
         x3fTarget.params.x3fInput = true;
-        rawlab::DarkroomState x3fNext{};
-        bool x3fChanged = false;
-        QVERIFY2(rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
-            wavPayload, x3fTarget, catalog, false, true, QStringLiteral("target.x3f"), std::nullopt, x3fNext, x3fChanged, &err), qPrintable(err));
-        QCOMPARE(x3fNext.params.waveletDenoise, legacy);
+        QCOMPARE(pasteDetail(strongSource, x3fTarget, false, true), std::make_pair(true, strong));
     }
 
     void testLightDenoiseDisplayPresetWireCustom() {

@@ -98,6 +98,27 @@ void testMultiTileSeamParityAndCacheReuse() {
     require(maxAbsDiff(cpu2, offAfterGpu) < 2e-6f, "CPU Off reusing GPU analysis matches fresh CPU");
 }
 
+// 超过 64 MiB 的图像在 GLES 和 D3D11 上逐块写同一个缓冲。显卡还在读时被覆盖的话，每次结果都不同，也和处理器对不上。
+void testTiledUploadIsStableOnLargeImages() {
+    const ImageData src = makeNoisyFixture(2600, 2200, 20261230);
+    const sony2fuji::WaveletDenoiseOptions options{true, 30.0f, 10.0f, 0.0f, sony2fuji::ProcessingVersion::C5V2};
+    ImageData cpu = src;
+    require(sony2fuji::applyWaveletDenoise(cpu, options, nullptr, sony2fuji::GpuMode::Off) ==
+            sony2fuji::ErrorCode::Success, "CPU reference for the large image");
+    float worst = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        sony2fuji::FilterExecutionContext context;
+        sony2fuji::ScopedFilterContext scope(&context);
+        ImageData gpu = src;
+        sony2fuji::WaveletDenoiseDiagnostics diag{};
+        require(sony2fuji::applyWaveletDenoise(gpu, options, &diag, sony2fuji::GpuMode::Force) ==
+                sony2fuji::ErrorCode::Success && diag.applied && diag.gpuUsed, "GPU C5 Force on the large image");
+        worst = std::max(worst, maxAbsDiff(cpu, gpu));
+    }
+    std::cout << "C5 GPU large image parity: worst of 4 runs=" << worst << "\n";
+    require(worst < 1e-5f, "every GPU run on the large image matches the CPU");
+}
+
 void testConcurrentScopedFilterContexts() {
     const ImageData src = makeNoisyFixture(320, 240, 7711);
     const sony2fuji::WaveletDenoiseOptions opts{true, 45.0f, 60.0f, 50.0f, sony2fuji::ProcessingVersion::C5V2};
@@ -262,6 +283,7 @@ int main() {
             return 77;
         }
         testMultiTileSeamParityAndCacheReuse();
+        testTiledUploadIsStableOnLargeImages();
         testConcurrentScopedFilterContexts();
         testLowNoiseBypassAndPipelineParity();
 #ifdef SONY2FUJI_ENABLE_METAL  // gpu-portability: metal-only .metallibarchive cache check

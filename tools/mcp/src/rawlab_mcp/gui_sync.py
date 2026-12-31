@@ -11,6 +11,8 @@ from typing import Any, Awaitable, Callable
 from .errors import AdapterError
 
 
+# 没写版本的新预设按新照片的版本存，与核心 gui_store.cpp 一致。
+NEW_PHOTO_PROCESSING_VERSION = 5
 BUNDLED_TRANSFER_SPEC_PATH = Path(__file__).resolve().with_name("transfer_spec.json")
 
 
@@ -101,7 +103,7 @@ def _build_save_preset_request(
     name: str,
     values: dict[str, Any],
     is_raw: bool | None = None,
-    processing_version: int = 3,
+    processing_version: int = NEW_PHOTO_PROCESSING_VERSION,
     overwrite: bool = False,
     recipe_context: dict[str, Any] | None = None,
     hdr_processing_version: int | None = None,
@@ -396,7 +398,7 @@ async def save_preset_async(
     name: str,
     values: dict[str, Any],
     is_raw: bool | None = None,
-    processing_version: int = 3,
+    processing_version: int = NEW_PHOTO_PROCESSING_VERSION,
     overwrite: bool = False,
     recipe_context: dict[str, Any] | None = None,
     hdr_processing_version: int | None = None,
@@ -464,7 +466,7 @@ def save_preset(
     name: str,
     values: dict[str, Any],
     is_raw: bool | None = None,
-    processing_version: int = 3,
+    processing_version: int = NEW_PHOTO_PROCESSING_VERSION,
     overwrite: bool = False,
     recipe_context: dict[str, Any] | None = None,
     hdr_processing_version: int | None = None,

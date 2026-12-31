@@ -1067,6 +1067,18 @@ void verifyBasicV5LocalMaskContrastContract(const std::string& rawPath) {
                         roiDiff = std::max(roiDiff, std::abs(int(cp[(size_t(oh / 4 + y) * ow + ow / 4 + x) * 3u + ch]) - int(rp[(size_t(y) * rA.width + x) * 3u + ch])));
             require(roiDiff <= 1, "03b Test 2 Ord ROI vs full <= 1 DN (got=" + std::to_string(roiDiff) + ")");
         }
+        // Whole-picture dehaze on flat grays. 17/255 steps sit exactly on the edges of the GPU's 4096 airlight bins.
+        for (int lv = 17; lv <= 255; lv += 17) {
+            std::vector<uint8_t> flat(size_t(ow) * oh * 3u, static_cast<uint8_t>(lv));
+            auto fRo = ordRo; fRo.inputPixels = flat.data();
+            CanonicalEditState st{}; st.processingVersion = ProcessingVersion::BasicV5; st.atmosphere.dehaze = 0.8f;
+            Pipeline pCpu, pGpu; pCpu.setGpuConfig(GpuMode::Off); pGpu.setGpuConfig(GpuMode::Auto);
+            OwnedPixelBuffer c, g;
+            require(pCpu.applyEditState(st) == RenderStatus::Ok && pCpu.renderWithOptions(fRo, nullptr, &c) == RenderStatus::Ok, "flat gray cpu");
+            require(pGpu.applyEditState(st) == RenderStatus::Ok && pGpu.renderWithOptions(fRo, nullptr, &g) == RenderStatus::Ok, "flat gray gpu");
+            const int d = diffBuffers(c, g);
+            require(d <= 1, "flat gray dehaze CPU vs GPU <= 1 DN (level=" + std::to_string(lv) + ", got=" + std::to_string(d) + ")");
+        }
         // Test 1 & 2 on RAW + Metal Banded (1536x1024 with 16MiB VRAM cap)
         {
             CanonicalEditState stA{}; stA.processingVersion = ProcessingVersion::BasicV5;

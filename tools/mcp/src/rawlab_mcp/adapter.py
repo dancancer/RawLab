@@ -15,6 +15,7 @@ from . import catalog
 from .bsh_guidance import enrich_bsh_diagnosis
 from .config import ServerConfig, default_data_dir
 from .errors import AdapterError
+from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
 
@@ -604,7 +605,7 @@ class CliAdapter:
         name,
         values,
         is_raw=None,
-        processing_version=3,
+        processing_version=NEW_PHOTO_PROCESSING_VERSION,
         overwrite=False,
         recipe_context=None,
         hdr_processing_version=None,

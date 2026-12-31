@@ -347,6 +347,8 @@ std::string EditStoreSqlite::ensureAutoSnapshotInTxLocked(
         rawPayload = Json::parse(*preEditRecordJson);
     } else if (rendition == "hdr") {
         rawPayload = Json{{"settings", Json{{"schemaVersion", 25}, {"hdr", Json{{"mode", "hdr"}, {"hdr_processing_version", 1}}}}}};
+    } else if (!options.newPhotoRecordJson.empty()) {
+        rawPayload = Json::parse(options.newPhotoRecordJson);
     } else {
         rawPayload = Json{{"settings", Json{{"schemaVersion", 25}}}};
     }

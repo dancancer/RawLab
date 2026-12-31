@@ -17,6 +17,7 @@ namespace gui_store {
 using Json = nlohmann::json;
 
 struct ParsedAdjustments {
+    // 只给缺版本字段的旧记录补用；没有记录的照片由 applyNewPhotoDefaults 改成新照片的版本。
     int procVer = 3;
     std::string x3fMode = "normal-v1";
     std::optional<bool> rawDetail;

@@ -107,6 +107,14 @@ def _build_color_and_grading_edits(norm: dict[str, Any], use_v25: bool) -> dict[
     return extra
 
 
+def recipe_schema_version(norm: dict[str, Any], allow_v25: bool = True) -> int:
+    if norm["exposure_mode"] == "preview_display":
+        return 29
+    if allow_v25 and _has_v25_features(norm):
+        return 25
+    return 7 if norm["is_x3f"] else 5
+
+
 def to_edit_json(
     norm: dict[str, Any],
     output_path: str,
@@ -118,7 +126,7 @@ def to_edit_json(
     if not norm["input_path"]:
         raise AgentError("missing_input", "Input photo path is required (--input or spec.input.path).")
     has_v25 = _has_v25_features(norm)
-    eff_schema = (25 if has_v25 else (7 if norm["is_x3f"] else 5)) if schema_version is None else int(schema_version)
+    eff_schema = recipe_schema_version(norm) if schema_version is None else int(schema_version)
     use_v25 = eff_schema >= 25
     if has_v25 and not use_v25:
         norm.setdefault("warnings", []).append(f"Target CLI schema v{eff_schema} does not support v25 fields; downgraded safely.")
@@ -229,16 +237,24 @@ def _attach_sync_v25_blocks(adj: dict[str, Any], norm: dict[str, Any]) -> None:
 
 
 def to_sync_adjustments(norm: dict[str, Any]) -> dict[str, Any]:
-    """Build exact gui_store_validation.cpp adjustments object for --sync-photo-edit."""
+    """Build exact gui_store_validation.cpp adjustments object for --sync-photo-edit.
+
+    Unwritten start values (version, exposure baseline, wavelet) are left out: sony2fuji keeps those of a
+    saved photo and gives an unsaved one the new-photo start.
+    """
+    stated = norm["stated"]
     is_raw = norm["input_type"] == "raw"
     adj: dict[str, Any] = {
-        "processing_version": int(norm["processing_version"]), "exposure_mode": norm["exposure_mode"] if is_raw else "sensor",
         "exposure": round(norm["exposure_ev"], 6), "contrast": round(norm["contrast"], 4), "highlights": round(norm["highlights"], 4),
         "shadows": round(norm["shadows"], 4), "s_curve": 0.0 if norm["curve"]["master"]["mode"] == "custom" else round(norm["s_curve"], 4),
         "saturation": round(norm["saturation"], 4), "vibrance": round(norm["vibrance"], 4), "black_point": round(norm["black_point"], 4),
         "white_point": round(norm["white_point"], 4), "clarity": round(norm["clarity"], 4), "dehaze": round(norm["dehaze"], 4),
         "texture": round(norm["texture"], 4), "sharpening": round(norm["sharpening"], 4), "strength": round(norm["strength_pct"] / 100.0, 6), "hsl": norm["hsl"],
     }
+    if "processing_version" in stated:
+        adj["processing_version"] = int(norm["processing_version"])
+    if not is_raw or "exposure_mode" in stated:
+        adj["exposure_mode"] = norm["exposure_mode"] if is_raw else "sensor"
     if norm["is_x3f"]:
         adj["x3f_mode"] = norm["x3f_mode"]
     if not is_raw:
@@ -252,7 +268,7 @@ def to_sync_adjustments(norm: dict[str, Any]) -> dict[str, Any]:
     if norm["denoise"]["chroma_mode"]:
         adj["chroma_noise_reduction"] = int(norm["denoise"]["chroma_mode"])
     wv = norm["denoise"]["wavelet"]
-    if wv["enabled"] or wv["luma"] != 0.0 or wv["chroma"] != 46.0 or wv["coarse"] != 50.0 or wv["preset"] != "detail":
+    if "wavelet" in stated:
         adj["wavelet"] = {"enabled": bool(wv["enabled"]), "luma": round(wv["luma"], 2), "chroma": round(wv["chroma"], 2), "coarse": round(wv["coarse"], 2), "preset": wv["preset"]}
     _attach_sync_v25_blocks(adj, norm)
     return adj
@@ -351,8 +367,8 @@ def _attach_preset_v25_values(values: dict[str, Any], norm: dict[str, Any]) -> N
         values.update({"detail.sharpening.luminance_v2": bool(sv2["luminance_v2"]), "detail.sharpening.radius": sv2["radius"], "detail.sharpening.detail": sv2["detail"], "detail.sharpening.masking": sv2["masking"]})
 
 
-def to_mac_photo_edit_state(norm: dict[str, Any]) -> dict[str, Any]:
-    exp_mode_map = {"preview": "匹配内嵌预览", "scene": "标准显影", "sensor": "传感器基准"}
+def to_mac_photo_edit_state(norm: dict[str, Any], existing_settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    exp_mode_map = {"preview_display": "preview_display", "preview": "匹配内嵌预览", "scene": "标准显影", "sensor": "传感器基准"}
     is_raster = norm["input_type"] == "raster"
     settings: dict[str, Any] = {
         "processing": {"family": "rawlab", "quality": "standard", "version": int(norm["processing_version"])},
@@ -394,6 +410,13 @@ def to_mac_photo_edit_state(norm: dict[str, Any]) -> dict[str, Any]:
             "vignetteFeather": round(vig["feather"], 2), "vignetteHighlights": round(vig["highlights"], 2), "grainAmount": round(grn["amount"], 2),
             "grainSize": round(grn["size"], 2), "grainRoughness": round(grn["roughness"], 2),
         }
+    if existing_settings is not None:
+        # This path replaces the whole record; start values the spec did not write stay as saved.
+        for stated_key, key in (("processing_version", "processing"), ("exposure_mode", "exposureMode"), ("wavelet", "waveletNoiseReduction")):
+            if stated_key not in norm["stated"]:
+                settings.pop(key, None)
+                if key in existing_settings:
+                    settings[key] = existing_settings[key]
     return {"filmID": norm["film_id"], "masterRecipeID": None, "settings": settings}
 
 

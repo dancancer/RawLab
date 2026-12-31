@@ -265,6 +265,7 @@ void D3D11PhotoRenderer::Impl::applyDehazeResident(
             dehazeParamsCache = spDehaze;
             fieldOverride = &dehazeField;
         } else {
+            dehazeGpuKey = 0;  // 重算中途取消后，缓冲里不再是旧键对应的内容。
             buildDehazeAnalysisGpu(*cur, setup.pw, setup.ph, aw, ah, params.processingVersion, setup.targetGamut, spDehaze);
             spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
             spDehaze.strength = params.atmosphere.dehaze;
@@ -541,6 +542,7 @@ void D3D11PhotoRenderer::Impl::runResidentPostLookAndGeometry(
                     writeBytes(clarityField, clarityData.data(), clarityData.size() * sizeof(float));
                     clarityGpuKey = clarityKey; clarityParamsCache = spClarity; fieldOverride = &clarityField;
                 } else {
+                    clarityGpuKey = 0;
                     buildClarityFieldGpu(*cur, pw, ph, aw, ah, basicV3Atmo, spClarity);
                     spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
                     spClarity.strength = params.atmosphere.clarity;

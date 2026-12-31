@@ -25,7 +25,7 @@ struct EditMemoryTests {
     static func main() throws {
         RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
         let defaultObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RawSettings.default)) as! [String: Any]
-        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 4,
+        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == ProcessingIdentity.current.version,
               "new settings persist current processing identity")
         check(defaultObject["x3fMode"] as? String == "normal-v1", "fresh settings select normal X3F rendering")
         var oldObject = defaultObject
@@ -462,9 +462,10 @@ extension EditMemoryTests {
             if case .blocked = EditorAdjustmentRules.prepareReset(scope, snapshot: state(settings), context: context) { return true }
             return false
         }
-        check(!EditorAdjustmentRules.isModified(.group(.color), snapshot: state(.default, film: nil), context: context),
+        var newRaw = RawSettings.default; newRaw.waveletNoiseReduction = .newRawDefault()
+        check(!EditorAdjustmentRules.isModified(.group(.color), snapshot: state(newRaw, film: nil), context: context),
               "RAW camera WB placeholder fields do not claim adjustment against real calibration")
-        if case .unchanged = EditorAdjustmentRules.prepareReset(.all, snapshot: state(.default, film: nil), context: context) {
+        if case .unchanged = EditorAdjustmentRules.prepareReset(.all, snapshot: state(newRaw, film: nil), context: context) {
             check(true, "neutral RAW camera snapshot remains unchanged with actual calibration")
         } else { fatalError("neutral RAW produced a save candidate") }
         var settings = RawSettings.default
@@ -521,7 +522,7 @@ extension EditMemoryTests {
                 optics.resetBloom()
                 $0.filmOptics = optics.isDefault ? nil : optics
             }),
-            (.adjustment(.noiseReduction), { $0.denoise = RawDenoiseSettings(); $0.displayChromaDenoise = 0 }),
+            (.adjustment(.noiseReduction), { $0.denoise = newRaw.denoise; $0.displayChromaDenoise = 0 }),
             (.adjustment(.sharpening), { $0.sharpening = 0 }),
             (.geometry, { $0.geometrySettings = GeometrySettings() }),
             (.lens, { $0.lensCorrection = nil })
@@ -566,7 +567,7 @@ extension EditMemoryTests {
         let effects = candidate(.group(.effects), original)
         check(effects.settings.effectSettings == PhotoEffectsSettings() && effects.settings.filmOptics == nil && effects.settings.denoise == settings.denoise, "effects reset includes disabled auxiliary values and film optics")
         let detail = candidate(.group(.detail), original)
-        check(detail.settings.denoise == RawDenoiseSettings() && detail.settings.displayChromaDenoise == 0 && detail.settings.sharpening == 0, "detail reset clears modern and legacy complete noise settings")
+        check(detail.settings.denoise == newRaw.denoise && detail.settings.displayChromaDenoise == 0 && detail.settings.sharpening == 0, "detail reset clears modern and legacy complete noise settings")
         let geometry = candidate(.group(.geometry), original)
         check(geometry.settings.geometrySettings.isIdentity && geometry.settings.lensCorrection == nil && geometry.settings.hslSettings == settings.hslSettings, "geometry reset includes complete disabled lens configuration")
         let channel = candidate(.hslChannel(0), original)
@@ -574,7 +575,7 @@ extension EditMemoryTests {
               "HSL channel reset isolates three axes and preserves other fractional channels")
         check(candidate(.allHSL, original).settings.hslSettings.isIdentity, "all HSL reset clears 24 values")
         let all = candidate(.all, original)
-        var defaults = RawSettings.default; defaults.temperature = 5200; defaults.tint = 8
+        var defaults = newRaw; defaults.temperature = 5200; defaults.tint = 8
         check(all.settings == defaults && all.filmID == nil, "all reset restores effective defaults and clears identities")
         let roundTrip = try JSONDecoder().decode(PhotoEditState.self, from: JSONEncoder().encode(channel))
         check(roundTrip == channel, "candidate JSON round trip preserves fractional HSL and timestamp")

@@ -78,7 +78,11 @@ class HeadlessTakeoverBackend:
         self.auto_adjust = self._run("auto_adjust", ["--auto-adjust", self._photo, "--scene", scene])
         self._recipe = copy.deepcopy(self.auto_adjust["recipe"])
         if not start_from_auto:
-            self._recipe["edits"] = {"exposure": {"mode": self._recipe["edits"]["exposure"]["mode"]}}
+            auto = self._recipe["edits"]
+            self._recipe["edits"] = {"exposure": {"mode": auto["exposure"]["mode"]}}
+            # 自动调整不改降噪，这里的值就是新照片自带的默认降噪。
+            if "denoise" in auto:
+                self._recipe["edits"]["denoise"] = auto["denoise"]
         self._is_raw = self._recipe["input"]["type"] == "raw"
 
     def recipe(self, output_path: Path | str | None = None, *, format: str = "jpeg") -> dict[str, Any]:

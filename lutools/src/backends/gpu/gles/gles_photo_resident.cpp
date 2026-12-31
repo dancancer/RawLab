@@ -167,14 +167,13 @@ void runResidentSpotHeal(GlesPhotoContext& context, const PhotoRenderSetup& setu
         context.spotHealCapacities[0] < descBytes ||
         context.spotHealCapacities[1] < auxBytes) {
         context.allocateSpotHealBuf(0, descBytes);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes), packedSpot.descWords.data());
+        overwriteSsbo(context.spotHealBuffers[0], packedSpot.descWords.data(), descBytes);
         context.allocateSpotHealBuf(1, auxBytes);
         if (!packedSpot.auxPixels.empty()) {
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
-                static_cast<GLsizeiptr>(packedSpot.auxPixels.size() * sizeof(float)), packedSpot.auxPixels.data());
+            overwriteSsbo(context.spotHealBuffers[1], packedSpot.auxPixels.data(), auxBytes);
         } else {
             const float dummyZero = 0.0f;
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(float), &dummyZero);
+            overwriteSsbo(context.spotHealBuffers[1], &dummyZero, sizeof(dummyZero));
         }
         context.spotHealCacheKey = packedSpot.hash;
     }

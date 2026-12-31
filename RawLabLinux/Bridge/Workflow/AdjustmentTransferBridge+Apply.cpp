@@ -213,7 +213,7 @@ void applyPreparedDetailEffectsGeometry(
     const QJsonValue chVal = st.value(QStringLiteral("detail.denoise.chroma_mode"));
     outState.params.chromaDenoise = chVal.isDouble()
         ? static_cast<int32_t>(std::clamp(static_cast<int>(std::llround(chVal.toDouble())), 0, 2)) : 0;
-    if (!targetIsRaster && !targetIsX3f && st.value(QStringLiteral("detail.denoise.wavelet")).isObject()) {
+    if (st.value(QStringLiteral("detail.denoise.wavelet")).isObject()) {
         const QJsonObject w = st.value(QStringLiteral("detail.denoise.wavelet")).toObject();
         outState.params.waveletDenoise.enabled = w.value(QStringLiteral("enabled")).toBool(false);
         outState.params.waveletDenoise.luma = static_cast<float>(std::clamp(w.value(QStringLiteral("luma")).toDouble(0.0), 0.0, 100.0));
@@ -501,13 +501,6 @@ bool AdjustmentTransferBridge::prepareAndApplyTransfer(
     const QJsonObject stObj = resObj.value(QStringLiteral("state")).toObject();
     outChanged = (resObj.value(QStringLiteral("status")).toString() == QStringLiteral("applied"));
     applyPreparedStateToDarkroom(stObj, payloadObj, resObj, catalog, targetIsRaster, targetIsX3f, asShotWb, outNextState);
-    if ((targetIsRaster || targetIsX3f) && outChanged) {
-        const QJsonObject pVals = payloadObj.value(QStringLiteral("values")).toObject();
-        if (pVals.size() == 1 && pVals.contains(QStringLiteral("detail.denoise.wavelet")) &&
-            !payloadObj.contains(QStringLiteral("local_masks")) && !payloadObj.contains(QStringLiteral("spot_heal"))) {
-            outChanged = false;
-        }
-    }
     return true;
 }
 

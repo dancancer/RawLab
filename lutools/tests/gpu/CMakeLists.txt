@@ -212,10 +212,17 @@ if(NOT IOS AND NOT ANDROID)
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
             SOURCES tests/gles_photo_pixel_tests.cpp ${gles_photo_sources}
+            ARGS --skip-basic-v5
             INCLUDES tests/gles_stub third_party
             LIBRARIES ${gles_stub_libs}
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
             COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        # 版本 5 的对比单独登记：两部分合在一起会超过 ctest 默认的 1500 秒，分开还能并行。
+        rawlab_add_test(
+            NAME gpu_gles_photo_pixel_v5
+            COMMAND gles_photo_pixel_tests --only-basic-v5
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
         )
         rawlab_add_test(
@@ -310,7 +317,7 @@ if(NOT IOS AND NOT ANDROID)
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
         )
     elseif(RAWLAB_SHADER_PYTHON)
-        foreach(gles_skip_test gpu_gles_photo_pixel gpu_gles_hw_photo gpu_d3d11_hw_photo)
+        foreach(gles_skip_test gpu_gles_photo_pixel gpu_gles_photo_pixel_v5 gpu_gles_hw_photo gpu_d3d11_hw_photo)
             rawlab_add_test(
                 NAME ${gles_skip_test}
                 COMMAND "${RAWLAB_SHADER_PYTHON}" -c

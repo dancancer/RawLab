@@ -1,5 +1,5 @@
 set(_rawlab_test_costs
-    gpu_gles_photo_pixel 900 gpu_gles_wave3c 150 look_exactness 140 look_exactness_off 140
+    gpu_gles_photo_pixel 900 gpu_gles_photo_pixel_v5 900 gpu_gles_wave3c 150 look_exactness 140 look_exactness_off 140
     x3f_parallel_contracts 100 look_exactness_fast 75 agent_commands 60 x3f_bridge_contracts 60
     wavelet_chroma 50 x3f_decoder_contracts 40 hsl_wavelet_cache 40 edit_recipe_cli 40
     wavelet_denoise 35 abi_layout_fixture 35)

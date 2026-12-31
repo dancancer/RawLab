@@ -8,6 +8,7 @@
 #include "domain/color/photo_gamut.h"
 #include "domain/effects/photo_texture_v5.h"
 #include "base/processing_cancellation.h"
+#include "gpu/cancelled_render_cases.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
 #include "grading_gpu_boundary.h"
@@ -781,6 +782,8 @@ int main() {
         return 77;
     }
 
+    rawlabtest::checkCancelledRendersKeepAnalysis<PlatformPhotoRenderer>(1,
+        [](bool ok, const std::string& name) { checkPass(ok, name); });
     checkPass(rawlabtest::hslGpuBoundary([](const sony2fuji::ImageData& input, sony2fuji::RenderParams params,
         const sony2fuji::HslOptions& hsl, sony2fuji::ImageData& output) {
         params.hsl = hsl;

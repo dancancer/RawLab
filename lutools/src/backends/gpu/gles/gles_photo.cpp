@@ -290,8 +290,7 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
             context.cachedMode = GlesPhotoContext::CacheMode::None;
             context.cachedRevision = 0;
             context.allocate(1, setup.srcBytes);
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(setup.srcBytes), setup.input.pixels);
-            checkGL();
+            overwriteSsbo(context.buffers[1], setup.input.pixels, setup.srcBytes);
             ++context.sourceUploads;
             if (setup.revision != 0) {
                 context.cachedMode = GlesPhotoContext::CacheMode::RawSource;

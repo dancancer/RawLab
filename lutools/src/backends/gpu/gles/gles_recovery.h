@@ -50,6 +50,19 @@ private:
     EGLint code_;
 };
 
+// 同一帧里再次写用过的着色器缓冲都走这里。NVIDIA 的 GLES 驱动在缓冲解绑或换绑后，不等显卡读完就让 glBufferSubData
+// 覆盖旧数据，多小都会读错；先作废整块再映射，驱动会换一块新内存来写。没写到的部分随之失效，后面不能再读。
+inline void overwriteSsbo(GLuint buffer, const void* data, size_t bytes, size_t offset = 0) {
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+    void* mapped = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(bytes),
+                                    GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    if (mapped) std::memcpy(mapped, data, bytes);
+    const bool written = mapped && glUnmapBuffer(GL_SHADER_STORAGE_BUFFER);
+    const auto error = glGetError();
+    if (error != GL_NO_ERROR) throw GlesFailure(error);
+    if (!written) throw std::runtime_error("GLES buffer upload failed");
+}
+
 inline DeviceRetry::Clock::time_point glesRetryNow() {
 #if defined(RAWLAB_GLES_TESTING)
     return gles_test::now;

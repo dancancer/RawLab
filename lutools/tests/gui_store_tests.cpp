@@ -1,4 +1,5 @@
 #include "sony2fuji/gui_store.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
 #include "nlohmann/json.hpp"
@@ -1227,7 +1228,7 @@ void testProcessingV4AndRawDetailSync() {
         return Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at("records").at(photoPath).at("state").at("settings");
     };
 
-    auto r = sync({{"raw_detail", "off"}});
+    auto r = sync({{"processing_version", 3}, {"raw_detail", "off"}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     assert(!std::filesystem::exists(dataDir / "Edits" / "edits.json"));
     r = sync({{"processing_version", 6}});
@@ -1727,6 +1728,88 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
     assert(!rBad.ok && rBad.status == GuiStoreStatus::InvalidArgument);
 }
 
+// 没有记录的照片与编辑器里的新照片同一起点；已有记录（包括没写版本的旧记录）不受新默认影响。
+void testSyncWithoutRecordStartsLikeANewPhoto() {
+    TempDirGuard guard("rawlab-gui-store-new-photo");
+    const bool denoise = sony2fuji::waveletDenoiseAvailable();
+    for (const bool windows : {false, true}) {
+        const auto dataDir = guard.dir / (windows ? "win" : "mac");
+        const auto editsFile = dataDir / "Edits" / "edits.json";
+        const char* versionKey = windows ? "Processing" : "processing";
+        const char* waveletKey = windows ? "Denoise" : "waveletNoiseReduction";
+        GuiStoreOptions opts;
+        opts.targetPlatform = windows ? GuiStorePlatform::Windows : GuiStorePlatform::MacOS;
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 7;
+            return id;
+        };
+        auto sync = [&](const std::string& photo, const Json& adjustments, bool isRaster = false) {
+            const auto r = syncPhotoEditFromRequestJson(Json{{"data_dir", pathToUtf8(dataDir)}, {"photo_path", photo},
+                {"is_raster", isRaster}, {"adjustments", adjustments}}.dump(), opts);
+            if (!r.ok) std::cerr << photo << ": " << r.message << "\n";
+            assert(r.ok);
+            const Json saved = Json::parse(readRaw(editsFile));
+            return windows ? saved.at("Records").at(photo).at("Settings")
+                           : saved.at("records").at(photo).at("state").at("settings");
+        };
+        auto denoiseOn = [&](const Json& st) {
+            return st.contains(waveletKey) && st.at(waveletKey).at(windows ? "Enabled" : "enabled") == true;
+        };
+
+        // 旧记录没写版本：仍按原来的方式补成 3，不能变成新照片的版本，也不能多出降噪。
+        const std::string oldPhoto = "/P/Old.ARW";
+        const Json oldRecord = windows
+            ? Json{{"Version", 1}, {"Records", {{oldPhoto, {{"Identity", {{"Path", oldPhoto}, {"Length", 7}, {"Modified", 0}, {"Created", 0}}},
+                {"Settings", {{"SettingsVersion", 2}, {"Values", {1.0, 0.2, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0}}}}, {"Look", nullptr}}}}}}
+            : Json{{"version", 1}, {"records", {{oldPhoto, {{"identity", {{"path", oldPhoto}, {"size", 7}, {"modified", 0.0}, {"fileNumber", 0}}},
+                {"state", {{"filmID", ""}, {"masterRecipeID", nullptr}, {"settings", {{"exposure", 0.2}}}}}}}}}};
+        writeRaw(editsFile, oldRecord.dump());
+        Json st = sync(oldPhoto, {{"contrast", 10}});
+        assert(st.at(versionKey).at("version") == 3 && !denoiseOn(st));
+
+        const std::string raw = "/P/New.ARW";
+        st = sync(raw, {{"exposure", 0.3}});
+        assert(st.at(versionKey).at("version") == 5 && denoiseOn(st) == denoise);
+        if (denoise) {
+            const Json& w = st.at(waveletKey);
+            assert(w.at(windows ? "Luma" : "luma") == 0.0 && w.at(windows ? "Chroma" : "chroma") == 10.0 &&
+                w.at(windows ? "Coarse" : "coarse") == 0.0);
+        }
+        auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(dataDir,
+            windows ? sony2fuji::store::StorePlatform::Windows : sony2fuji::store::StorePlatform::MacOS);
+        const Json snaps = Json::parse(db->listEditSnapshotsJson(raw, "sdr")).at("snapshots");
+        assert(snaps.size() == 1);
+        const Json& before = snaps.at(0).at("payload").at("settings");
+        assert(before.at("processing").at("version") == 5 && before.at("exposure") == 0.0);
+        assert(before.at("exposureMode") == "preview_display");
+        assert((before.contains("waveletNoiseReduction") &&
+            before.at("waveletNoiseReduction").at("enabled") == true) == denoise);
+
+        st = sync("/P/New.jpg", {{"exposure", 0.3}}, true);
+        assert(st.at(versionKey).at("version") == 5 && !denoiseOn(st));
+        st = sync("/P/New.X3f", {{"exposure", 0.3}});
+        assert(st.at(versionKey).at("version") == 5 && !denoiseOn(st));
+
+        // 调用方写明的照用，之后的编辑沿用记录自己的版本。
+        st = sync("/P/Four.ARW", {{"processing_version", 4}});
+        assert(st.at(versionKey).at("version") == 4 && !denoiseOn(st));
+        st = sync("/P/Four.ARW", {{"exposure", 0.3}});
+        assert(st.at(versionKey).at("version") == 4 && !denoiseOn(st));
+        st = sync("/P/Off.ARW", {{"wavelet", {{"enabled", false}}}});
+        assert(st.at(versionKey).at("version") == 5 && !denoiseOn(st));
+        st = sync("/P/Detail.ARW", {{"raw_detail", "off"}});
+        assert(st.at(versionKey).at("version") == 5 && st.at(windows ? "RawDetail" : "rawDetail") == false);
+
+        const auto preset = savePresetFromRequestJson(Json{{"data_dir", pathToUtf8(dataDir)}, {"name", "New"},
+            {"values", {{"light.exposure", 0.5}}}}.dump(), opts);
+        assert(preset.ok);
+        const Json presets = Json::parse(readRaw(dataDir / "Presets" / "presets.json")).at("presets");
+        assert(presets.at(0).at("payload").at("source").at("processing_version") == 5);
+    }
+}
+
 void testLinuxDesktopPresetAndPhotoEditSync() {
 #if defined(__linux__) && !defined(__ANDROID__)
     assert(currentHostPlatform() == GuiStorePlatform::Linux);
@@ -1975,6 +2058,7 @@ int main() {
     testProcessingV4AndRawDetailSync();
     testWp4InputProfileV4Hygiene();
     testAgentProvenanceAndPreApplyAutoSnapshot();
+    testSyncWithoutRecordStartsLikeANewPhoto();
     testLinuxDesktopPresetAndPhotoEditSync();
     testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore();
     testV28RasterMaskSyncAndSnapshots();

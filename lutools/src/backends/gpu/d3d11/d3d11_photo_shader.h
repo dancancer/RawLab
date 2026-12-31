@@ -1116,7 +1116,9 @@ void atmoFindAirlightThreshold(uint3 tidVec : SV_GroupThreadID) {
     }
     if ((atBasicV3 & 2u) == 0u) return;
     GroupMemoryBarrierWithGroupSync();
-    float lo = float(gsRefBin) / 4095.0, hi = min(1.0, float(gsRefBin + 1u) / 4095.0), tv = lo;
+    // Start one bin lower: compilers turn /4095 into a reciprocal multiply, and an edge rounded above
+    // the values in its bin would leave a flat bright picture with no pixel to take the airlight from.
+    float lo = float(max(gsRefBin, 1u) - 1u) / 4095.0, hi = min(1.0, float(gsRefBin + 1u) / 4095.0), tv = lo;
     uint needEq = target;
     for (int it = 0; it < 20; ++it) {
         float mid = (it == 19) ? lo : 0.5 * (lo + hi); uint cg = 0u, ce = 0u;

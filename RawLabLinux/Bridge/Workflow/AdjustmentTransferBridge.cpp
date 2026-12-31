@@ -344,16 +344,8 @@ bool AdjustmentTransferBridge::captureTransferPayload(
     const bool includeRecipeDeps =
         (state.lookKind == QStringLiteral("recipe") && !state.lookId.isEmpty() &&
          scope.looks && scope.light && scope.curve && scope.wb && scope.color && scope.effects);
-    const bool isX3f = !isRaster && (state.params.x3fInput || photoPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive));
-    const WaveletDenoiseState baselineWavelet = WaveletDenoiseState::baseline(
-        state.params.processingVersion, isRaster, isX3f, false
-    );
-    const bool omitBaselineWavelet = (state.params.waveletDenoise.normalized() == baselineWavelet);
     QJsonArray fieldsArr;
     for (const QString& fid : scope.selectedTransferFields(includeRecipeDeps)) {
-        if (omitBaselineWavelet && fid == QStringLiteral("detail.denoise.wavelet")) {
-            continue;
-        }
         fieldsArr.append(fid);
     }
 

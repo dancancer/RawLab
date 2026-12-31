@@ -36,7 +36,7 @@
 
 ## 3. 版本不可变性与跨版本迁移
 
-新照片默认值：各客户端对没有编辑记录的照片使用版本 5；`--auto-adjust` 的起点与之相同。已有记录按记录里的版本，没写版本号的旧记录不使用这个默认值。
+新照片默认值：各客户端对没有编辑记录的照片使用版本 5；`--auto-adjust`、不带配方的 `--analyze`、没有写明版本的 `--sync-photo-edit`（含编辑前的自动快照）和 `--save-preset` 起点与之相同（普通 RAW 带默认彩色降噪，JPG/TIFF 和 X3F 不带）。已有记录按记录里的版本，没写版本号的旧记录不使用这个默认值。
 
 1. **历史照片保真**：已保存编辑状态携带的 `processing_version`（`1`/`2`/`3`/`4`/`5`）与配方中的 `processing.version` 不可自动静默升级，以保持既有像素回归可重现。
 2. **迁移规则**：跨照片粘贴调节与预设应用若源与目标 `processing_version` 不同，由上层协调器按当前目标照片版本或显式用户切换处理（详见 [`Shared/RawLabKit/Transfer/AdjustmentTransfer.swift`](../../Shared/RawLabKit/Transfer/AdjustmentTransfer.swift) 中的 `retainedTargetProcessingVersion`）。

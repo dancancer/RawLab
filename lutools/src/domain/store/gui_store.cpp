@@ -1,5 +1,7 @@
 #include "domain/store/gui_store_internal.h"
 
+#include "codecs/raw/x3f_processor.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "domain/store/edit_store_internal.h"
 #include "sony2fuji/processing_version.h"
 
@@ -63,6 +65,30 @@ store::AutoSnapshotOptions readAutoSnapshotOptions(const Json& req, bool enabled
     return autoSnap;
 }
 
+constexpr int kNewPhotoProcessingVersion = static_cast<int>(ProcessingVersion::BasicV5);
+
+// 没有记录的照片从五端编辑器的新照片起点开始；降噪数值与 Shared/specs/adjustment-fields-v1.json 的 new_raw_default 一致。
+// 不能用于已有记录：旧记录缺版本字段时另有读法，换成新默认会让老照片变样。
+void applyNewPhotoDefaults(ParsedAdjustments& adj, const std::string& path, bool isRaster) {
+    if (adj.explicitInputs.count("processing_version") == 0) adj.procVer = kNewPhotoProcessingVersion;
+    const bool callerSetDenoise = adj.explicitInputs.count("wavelet") > 0 || adj.explicitNulls.count("wavelet") > 0;
+    if (!callerSetDenoise && usesBasicV5Controls(static_cast<ProcessingVersion>(adj.procVer)) &&
+        !isRaster && !hasX3fExtension(path) && waveletDenoiseAvailable()) {
+        adj.wavelet = ParsedAdjustments::Wavelet{true, 0.0, 10.0, 0.0, "custom"};
+    }
+}
+
+// 没有记录的照片在编辑前的样子，写成与真实记录相同的格式，恢复快照时才会回到原来的画面。
+std::string newPhotoRecordJson(bool isWindows, const GuiStoreFileIdentity& identity, bool isRaster) {
+    ParsedAdjustments untouched = parseAndValidateAdjustments(Json::object(), isRaster, "", std::nullopt);
+    applyNewPhotoDefaults(untouched, identity.path, isRaster);
+    bool hadExisting = false;
+    Json state;
+    const EditStoreSqlite::EditSyncBridgeContext noRecord;
+    return (isWindows ? buildWindowsBridgeUpdate(noRecord, identity, untouched, isRaster, hadExisting, state)
+                      : buildMacBridgeUpdate(noRecord, identity, untouched, isRaster, hadExisting, state)).rawRecordSlice;
+}
+
 }
 
 
@@ -124,7 +150,7 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
             effectiveIsRaw = req.at("is_raw").get<bool>();
         }
 
-        int procVer = 3;
+        int procVer = kNewPhotoProcessingVersion;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
             if (!isStrictIntJson(req.at("processing_version"), pv) ||
@@ -287,6 +313,8 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         }
         auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
 
+        if (autoSnap.enabled) autoSnap.newPhotoRecordJson = newPhotoRecordJson(isWindows, identity, isRaster);
+
         bool hadExisting = false;
         Json resultMeta;
         store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
@@ -294,9 +322,11 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
                 store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""))) {
                 parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
             }
+            ParsedAdjustments applied = parsedAdj;
+            if (!ctx.existingRecordJson.has_value()) applyNewPhotoDefaults(applied, identity.path, isRaster);
             if (!isWindows) {
                 Json finalState;
-                auto update = buildMacBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, finalState);
+                auto update = buildMacBridgeUpdate(ctx, identity, applied, isRaster, hadExisting, finalState);
                 update.provenance = prov;
                 std::string finalFilmId;
                 if (finalState.contains("filmID") && finalState.at("filmID").is_string()) {
@@ -308,7 +338,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
                 };
                 return update;
             }
-            auto update = buildWindowsBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, resultMeta);
+            auto update = buildWindowsBridgeUpdate(ctx, identity, applied, isRaster, hadExisting, resultMeta);
             update.provenance = prov;
             return update;
         }, autoSnap);

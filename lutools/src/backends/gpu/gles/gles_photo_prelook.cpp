@@ -76,16 +76,13 @@ void GlesPhotoContext::runSpotHealBanded(ImageData& host, const GpuSourceSpan& i
             const size_t descBytes = packed.descWords.size() * sizeof(uint32_t);
             const size_t auxBytes = std::max<size_t>(sizeof(float), packed.auxPixels.size() * sizeof(float));
             allocateSpotHealBuf(0, descBytes);
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes),
-                            packed.descWords.data());
+            overwriteSsbo(spotHealBuffers[0], packed.descWords.data(), descBytes);
             allocateSpotHealBuf(1, auxBytes);
             if (!packed.auxPixels.empty()) {
-                glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
-                                static_cast<GLsizeiptr>(packed.auxPixels.size() * sizeof(float)),
-                                packed.auxPixels.data());
+                overwriteSsbo(spotHealBuffers[1], packed.auxPixels.data(), auxBytes);
             } else {
                 const float dummyZero = 0.0f;
-                glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(float), &dummyZero);
+                overwriteSsbo(spotHealBuffers[1], &dummyZero, sizeof(dummyZero));
             }
             checkGL();
             spotHealCacheKey = 0u;
@@ -308,9 +305,7 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
             checkGL();
             lmBuildDescCap = buildBytes;
         }
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(buildBytes),
-                        brushPlan.buildDescWords.data());
-        checkGL();
+        overwriteSsbo(lmBuildDescBuf, brushPlan.buildDescWords.data(), buildBytes);
         glUseProgram(lmBlurProgram);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers[curIdx]);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers[curIdx]);
@@ -354,9 +349,7 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
         lmDescHash == pack.descriptorHash && lmCapacities[0] >= descBytes;
     allocateLmBuffer(0, descBytes);
     if (!reuseDesc) {
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, lmBuffers[0]);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes), pack.words.data());
-        checkGL();
+        overwriteSsbo(lmBuffers[0], pack.words.data(), descBytes);
         lmDescHash = pack.descriptorHash;
         lmDescNeedsSample = needAnchorSample;
     }
@@ -520,16 +513,13 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
             if (job.savedWeightIn != nullptr) {
                 weightStage.resize(bandPixels);
                 for (size_t i = 0; i < bandPixels; ++i) weightStage[i] = static_cast<float>(job.savedWeightIn[i]) * (1.0f / 65535.0f);
-                glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(wBytes), weightStage.data());
-                checkGL();
+                overwriteSsbo(bandWeightBuf, weightStage.data(), wBytes);
             }
             wBuf = bandWeightBuf;
         }
         const size_t descBytes = job.pack->words.size() * sizeof(uint32_t);
         allocateLmBuffer(0, descBytes);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, lmBuffers[0]);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes), job.pack->words.data());
-        checkGL();
+        overwriteSsbo(lmBuffers[0], job.pack->words.data(), descBytes);
         lmDescHash = 0u; lmDescNeedsSample = false;
         int curIdx = 0;
         if (job.displayV5ExpWbPass) {
@@ -603,6 +593,7 @@ void GlesPhotoContext::buildTextureV5FieldGpu(
     if (fieldBytes > blockLimit || plane > dispatchLimit) {
         throw GpuCapabilityLimitError("GLES BasicV5 texture field exceeds device limit");
     }
+    texV5CacheKey = 0u;
     allocateWork(3, vec4Bytes);
     allocateWork(4, vec4Bytes);
     allocate(5, std::max<size_t>(plane * sizeof(float), 16u));
@@ -764,9 +755,7 @@ void GlesPhotoContext::spatialTextureV5Bands(
                     usesSceneGamutCompression(params.processingVersion), nullptr, true, nullptr, &texCtx, params.displayInput)) {
                 const size_t descBytes = pack.words.size() * sizeof(uint32_t);
                 allocateLmBuffer(0, descBytes);
-                glBindBuffer(GL_SHADER_STORAGE_BUFFER, lmBuffers[0]);
-                glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(descBytes), pack.words.data());
-                checkGL();
+                overwriteSsbo(lmBuffers[0], pack.words.data(), descBytes);
                 lmDescHash = 0u; lmDescNeedsSample = false;
                 for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
                     GLuint wBuf = 0u;
@@ -782,8 +771,8 @@ void GlesPhotoContext::spatialTextureV5Bands(
                         weightStage.resize(bandPixels);
                         const uint16_t* srcQ = savedWeightsIn->plane(wSlot) + static_cast<size_t>(band.first) * w;
                         for (size_t i = 0; i < bandPixels; ++i) weightStage[i] = static_cast<float>(srcQ[i]) * (1.0f / 65535.0f);
-                        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(wBytes), weightStage.data());
-                        checkGL(); wBuf = bandWeightBuf;
+                        overwriteSsbo(bandWeightBuf, weightStage.data(), wBytes);
+                        wBuf = bandWeightBuf;
                     }
                     executeLocalMaskLayer(li, pack.layers[li], w, bandRows, pack.totalPoints, curIdx,
                         0u, texV5FieldBuf, LocalMaskGpuPassMode::PostLookTexture, wBuf, true);

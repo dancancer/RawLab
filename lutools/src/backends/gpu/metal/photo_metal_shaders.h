@@ -1258,7 +1258,9 @@ kernel void atmoFindAirlightThreshold(
     }
     if ((p.basicV3 & 2u) == 0u) return;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    float lo = float(sBin) / 4095.0f, hi = min(1.0f, float(sBin + 1u) / 4095.0f), tv = lo;
+    // Start one bin lower: compilers turn /4095 into a reciprocal multiply, and an edge rounded above
+    // the values in its bin would leave a flat bright picture with no pixel to take the airlight from.
+    float lo = float(max(sBin, 1u) - 1u) / 4095.0f, hi = min(1.0f, float(sBin + 1u) / 4095.0f), tv = lo;
     uint needEq = target;
     for (int it = 0; it < 20; ++it) {
         float mid = (it == 19) ? lo : 0.5f * (lo + hi); uint cg = 0u, ce = 0u;
