@@ -40,7 +40,10 @@ RenderStatus Pipeline::setLensDatabase(const char* path) {
         state_->lensDatabase = std::move(database);
         state_->lensDatabaseTried = true;
         ++state_->lensDatabaseRevision;
-        rawCache_->rawKey.clear();
+        if (state_->lensCorrection.active()) {
+            rawCache_->resetDecodedRawCache();
+            rawCache_->resetProcessorAndWbValidity();
+        }
         rawCache_->resetFocusLensCache();
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
