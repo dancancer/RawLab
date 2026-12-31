@@ -28,6 +28,7 @@ release notes include assets, installation requirements and validation limits.
 - **Before Picture & Copy/Preset Across Brightness Baselines (`#1161`)**: Holding Before on older RAW edits matches their legacy brightness baseline without jumping or re-decoding; copying adjustments or applying presets from older RAW edits preserves each newer photo's own brightness baseline.
 - **Preview Cancel, Linux NVIDIA Wavelet Denoise & Flat-Gray Dehaze (`#1175`)**: Fixed stale GPU spatial data after cancelling a preview on Windows/Android/Linux, non-deterministic tiled wavelet denoise on Linux NVIDIA drivers, and dehaze threshold rounding turning flat light-gray areas white.
 - **Mac Analog Darkroom Panel Clipping**: Fixed right-edge clipping at the default inspector width on Mac so the `65mm` format option, slider right edges, `%` signs, and reset buttons display in full.
+- **Mac Master Recipe Card Previews on Adjusted RAWs**: On Mac, RAW photos with adjusted white balance now show live thumbnails of the current photo across all master recipe cards instead of falling back to static icons.
 
 ## [0.19.2]
 
