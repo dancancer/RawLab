@@ -348,6 +348,44 @@ void version5LiftsShadeButNotFoliage() {
     assert(run(leaves).report.exposureEv + .3f < run(haze).report.exposureEv);
 }
 
+void version5SceneHintsStillLiftUnderexposure() {
+    // 雪地和大片白色严重欠曝：最亮处离白还远，照常提；已经接近白时一点也不提。
+    auto dark = asV5(balanced(-3, kDaylight + 3)), fine = asV5(balanced(.1f));
+    const float free = run(dark).report.exposureEv;
+    assert(run(fine).report.exposureEv > .1f);
+    for (auto hint : {AutoAdjustScene::Snow, AutoAdjustScene::HighKey}) {
+        assert(run(dark, hint).report.exposureEv > .8f * free);
+        assert(run(fine, hint).report.exposureEv == 0);
+    }
+    auto old = balanced(-3);
+    assert(run(old, AutoAdjustScene::Snow).report.exposureEv == 0);
+    // 现场量出来是白天，却被说成夜景：以量到的为准，白平衡也照常。
+    const auto day = run(dark).report, mistaken = run(dark, AutoAdjustScene::Night).report;
+    assert(mistaken.exposureEv == day.exposureEv && mistaken.dimness == day.dimness);
+    auto green = asV5(tinted(.94f, 1.08f, .94f, kDaylight));
+    const auto corrected = run(green), hinted = run(green, AutoAdjustScene::Night);
+    assert(corrected.whiteBalanceChanged && hinted.whiteBalanceChanged && hinted.neutral.r == corrected.neutral.r);
+    // 真夜景没有一处亮的，小幅提亮；有灯光到顶的不动。不指明时仍保持相机给的亮度。
+    auto night = asV5(balanced(-3, kNight));
+    auto lamps = asV5(makeScene([](float x, float) { return x > .95f ? gray(3.3f) : gray(-6.0f + 3 * x); }, kNight));
+    const auto lifted = run(night, AutoAdjustScene::Night).report;
+    assert(lifted.exposureEv > .2f && lifted.exposureEv <= .5f);
+    assert(!std::strcmp(note(lifted, "exposure")->reasonCode, "dim_scene_lift"));
+    assert(run(night).report.exposureEv == 0 && run(lamps, AutoAdjustScene::Night).report.exposureEv == 0);
+}
+
+void version5SilhouettesAndHighKeyKeepTheirLight() {
+    const auto bright = asV5(tinted(1, 1, 1, kDaylight + 2));
+    assert(refine(bright, 6800, 5).changed);
+    assert(!refine(bright, 6800, 5, AutoAdjustScene::HighKey).changed);     // 大片白色可能在背阴处
+    assert(!refine(bright, 6800, 5, AutoAdjustScene::Silhouette).changed);  // 背景多半是晚霞
+    const auto street = asV5(makeScene([](float x, float) {
+        return x > .85f ? gray(2.0f, 1.8f, 1, .5f) : gray(-6.0f + 3 * x, 1.05f, 1, .95f);
+    }, kNight));
+    assert(refine(street, 5500, 8).changed);
+    assert(!refine(street, 5500, 8, AutoAdjustScene::Silhouette).changed);
+}
+
 void displayReferredInputMovesLess() {
     const auto shade = [](float x, float) { return gray(-6.0f + 5.5f * x); };
     auto raw = makeScene(shade);
@@ -382,6 +420,8 @@ int main() {
     version5RemovesMagentaCastsInDaylightOnly();
     version5KeepsDaylightWarmAndSkylightCool();
     version5CorrectsLampsByTheirGrayAreas();
+    version5SceneHintsStillLiftUnderexposure();
+    version5SilhouettesAndHighKeyKeepTheirLight();
     version5LiftsShadeButNotFoliage();
     displayReferredInputMovesLess();
     blackFramesAreRejected();

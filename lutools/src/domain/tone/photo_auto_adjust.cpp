@@ -205,7 +205,13 @@ Context makeContext(const Meter& m, const AutoAdjustInput& input) {
     c.flat = c.outdoor * (1 - c.dim) * ramp(m.span, 4.f, 3.2f) * ramp(m.greenShare, .4f, .15f);
     c.certainty = !known ? .7f : input.sceneLuminanceExact ? 1.f : .85f;
     switch (input.scene) {
-        case AutoAdjustScene::Night:
+        case AutoAdjustScene::Night: {
+            // 严重欠曝的白天照片常被认成夜景；现场量出来是白天的亮度时，以量到的为准。
+            const float night = known && usesV5SceneRules(input) ? ramp(sceneLight, 8.f, 6.f) : 1.f;
+            c.dim = std::max(c.dim, night);
+            c.certainty = std::max(c.certainty, night);
+            break;
+        }
         case AutoAdjustScene::Stage: c.dim = 1; c.certainty = 1; break;
         case AutoAdjustScene::Sunset: c.ambience = 1; break;
         case AutoAdjustScene::Silhouette: c.ambience = std::max(c.ambience, .8f); break;
@@ -251,9 +257,13 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     if (usesV5SceneRules(input)) {
         const float subject = subjectLiftV5(c), flat = flatLiftV5(c);
         flatLight = flat > subject;
-        up = std::max(subject, flat) * (1 - .5f * c.ambience);
+        const float dimLift = scene == AutoAdjustScene::Night ? std::min(up, .45f) * ramp(c.top, 3.f, 1.5f) * c.dim : 0.f;
+        up = std::max(std::max(subject, flat) * (1 - .5f * c.ambience), dimLift);
     }
-    if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) up = 0;
+    if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) {
+        // 白的东西本来就亮，不能照主体去提；但最亮处离白还远时是曝光不足，提到接近白为止。
+        up = usesV5SceneRules(input) ? std::min(up, std::max(0.f, 3.4f - c.top)) : 0.f;
+    }
     if (scene == AutoAdjustScene::Silhouette) up = std::min(up, .15f);
     if (scene == AutoAdjustScene::LowKey) up = std::min(up, .3f);
 
@@ -380,7 +390,7 @@ bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput
     // 白天室外大片偏蓝多半是天空、远山和水面，不是相机判错了白平衡。
     confidence *= 1 - ramp(shift, 60.f, 150.f) * c.outdoor;
     const bool colouredLight = input.scene == AutoAdjustScene::Stage || input.scene == AutoAdjustScene::Sunset ||
-        input.scene == AutoAdjustScene::Night;
+        (input.scene == AutoAdjustScene::Night && c.dim > .5f);
     if (mired < 0) {
         mired *= .3f * (1 - c.ambience) * (1 - c.dim);
     } else {
@@ -421,12 +431,14 @@ RawWhiteBalanceClues rawWhiteBalanceClues(const Grid& grid, const Meter& m, cons
     const float outdoor = ramp(sceneLight, 4.f, 6.f) * (1 - c.dim) * leafless * ramp(c.ambience, .8f, .3f);
     clues.magentaCast = outdoor * seen[1] * ramp(m.brightTint - gray, .25f, .12f);
     clues.daylight = outdoor * ramp(sceneLight, 5.f, 7.f);
-    // 亮处带霞光或指明是日落时要留住暖色；雪地反光也有这么亮，但可能在背阴处。
-    if (input.scene != AutoAdjustScene::Snow) clues.sunlight = ramp(sceneLight, 10.f, 11.3f) * (1 - c.dim) * (1 - c.ambience);
+    // 亮处带霞光或指明是日落时要留住暖色；雪地和大片白色也有这么亮，但可能在背阴处；剪影的背景多半是晚霞。
+    const bool silhouette = input.scene == AutoAdjustScene::Silhouette;
+    const bool whiteOnPurpose = input.scene == AutoAdjustScene::Snow || input.scene == AutoAdjustScene::HighKey;
+    if (!whiteOnPurpose && !silhouette) clues.sunlight = ramp(sceneLight, 10.f, 11.3f) * (1 - c.dim) * (1 - c.ambience);
     clues.flat = ramp(m.span, 4.6f, 3.4f);
     if (!stage) {
         clues.skylight = ramp(sceneLight, 10.5f, 9.f) * ramp(m.brightTint, .05f, .12f) * ramp(m.darkTint, 0.f, .05f) * leafless;
-        if (input.scene != AutoAdjustScene::Sunset) clues.streetLamp = c.dim * ramp(m.brightWarm, .6f, 1.2f);
+        if (input.scene != AutoAdjustScene::Sunset && !silhouette) clues.streetLamp = c.dim * ramp(m.brightWarm, .6f, 1.2f);
     }
     return clues;
 }
