@@ -163,7 +163,7 @@ final class MasterRecipeV6AndRetirementTests: XCTestCase {
         let noCamCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, cameraTemperature: nil, cameraTint: nil, analogAvailable: true)
         let cancelRes = EditorAdjustmentRules.prepareReset(
             .tool(.recipe),
-            snapshot: PhotoEditState(settings: s, filmID: nil, masterRecipeID: casson.id),
+            snapshot: PhotoEditState(settings: s, filmID: "", masterRecipeID: casson.id),
             context: noCamCtx
         )
         guard case .candidate(let cancelled, let requiresConfirm) = cancelRes else {
