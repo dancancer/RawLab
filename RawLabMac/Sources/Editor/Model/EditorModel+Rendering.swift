@@ -629,18 +629,21 @@ extension EditorModel {
         masterRecipePreviewRunning = true
         queue.async { [weak self] in
             guard let self else { return }
-            let rendered: NSImage? = (try? self.ensureEngine(forceRecreate: false)).flatMap { activeEngine in
-                guard let frame = try? activeEngine.render(
-                    file,
-                    settings: preview,
-                    lut: lut,
-                    edge: edge,
-                    interactive: true,
-                    viewportPreview: true,
-                    includeStatistics: false,
-                    includeClipping: false
-                ) else { return nil }
-                return NSImage(cgImage: frame.image, size: NSSize(width: frame.pixelWidth, height: frame.pixelHeight))
+            var rendered: NSImage?
+            do {
+                let activeEngine = try self.ensureEngine(forceRecreate: false)
+                if let frame = try activeEngine.render(
+                    file, settings: preview, lut: lut, edge: edge, interactive: true,
+                    viewportPreview: true, includeStatistics: false, includeClipping: false) {
+                    rendered = NSImage(cgImage: frame.image, size: NSSize(width: frame.pixelWidth, height: frame.pixelHeight))
+                }
+            } catch {
+                if !Self.isCancellationError(error) {
+                    var failContext: [String: String] = ["recipe": recipe.id]
+                    if let ext = ErrorDiagnostics.fileNameExtension(file) { failContext["extension"] = ext }
+                    DiagnosticCenter.appErrorDiagnostics.record(
+                        error as NSError, operation: .preview, stage: "renderMasterRecipePreview", context: failContext)
+                }
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

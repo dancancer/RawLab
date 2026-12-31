@@ -312,7 +312,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         bool wbMatrixShortcutUsed = false;
         if (viewport.interactivePreview && viewportPreview_ && previewToBuffer_ &&
             !roiActive_ && !normalX3f_ && !useAI_ &&
-            !rawCache.rawDisplayReferred && !rawCache.rawCache.empty() && rawCache.rawCacheWbValid &&
+            !rawCache.rawDisplayReferred && !rawCache.rawKey.empty() && !rawCache.rawCache.empty() && rawCache.rawCacheWbValid &&
             (rawCache.rawProcessor || rawCache.hasCachedRawWb) &&
             local_.wbMode != RenderWhiteBalanceMode::Auto &&
             rawCache.rawNativeSize.first > 0 && rawCache.rawNativeSize.second > 0) {
