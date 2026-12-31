@@ -223,29 +223,13 @@ inline Json scaleAnalogObject(const std::string& fieldId, const Json& val, doubl
     if (strength == 0.0) {
         out["enabled"] = false;
         if (fieldId == "looks.optical_diffusion" && out.contains("intensity")) out["intensity"] = 0.0;
-        if (fieldId == "looks.film_emulsion") {
-            if (out.contains("strength")) out["strength"] = 0.0;
-            if (out.contains("exposure_ev")) out["exposure_ev"] = 0.0;
-        }
+        if (fieldId == "looks.film_emulsion" && out.contains("strength")) out["strength"] = 0.0;
         return out;
     }
     if (fieldId == "looks.optical_diffusion" && out.contains("intensity") && out.at("intensity").is_number()) {
         out["intensity"] = clampRange(out.at("intensity").get<double>() * strength, 0.0, 3.0);
-    } else if (fieldId == "looks.film_emulsion") {
-        if (out.contains("strength") && out.at("strength").is_number()) {
-            out["strength"] = clampRange(out.at("strength").get<double>() * strength, 0.0, 1.0);
-        }
-        if (out.contains("exposure_ev") && out.at("exposure_ev").is_number()) {
-            out["exposure_ev"] = clampRange(out.at("exposure_ev").get<double>() * strength, -4.0, 4.0);
-        }
-        if (out.contains("halation") && out.at("halation").is_object() &&
-            out.at("halation").contains("amount") && out.at("halation").at("amount").is_number()) {
-            out["halation"]["amount"] = clampRange(out.at("halation").at("amount").get<double>() * strength, 0.0, 2.5);
-        }
-        if (out.contains("grain") && out.at("grain").is_object() &&
-            out.at("grain").contains("amount") && out.at("grain").at("amount").is_number()) {
-            out["grain"]["amount"] = clampRange(out.at("grain").at("amount").get<double>() * strength, 0.0, 2.5);
-        }
+    } else if (fieldId == "looks.film_emulsion" && out.contains("strength") && out.at("strength").is_number()) {
+        out["strength"] = clampRange(out.at("strength").get<double>() * strength, 0.0, 1.0);
     }
     return out;
 }

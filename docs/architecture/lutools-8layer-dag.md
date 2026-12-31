@@ -690,8 +690,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline look/LUT stage executor |
 | `lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline post-look stage executor |
 | `lutools/src/pipeline/sdr/photo_pipeline_stages.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_stages.cpp` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
-| `lutools/src/pipeline/sdr/pipeline_recipe_wb.cpp` | `lutools/src/pipeline/sdr/pipeline_recipe_wb.cpp` | Layer 6 (`pipeline`) | Master recipe v6 overlay RAW Auto/Camera/Custom WB resolution |
-| `lutools/src/pipeline/sdr/pipeline_recipe_wb.h` | `lutools/src/pipeline/sdr/pipeline_recipe_wb.h` | Layer 6 (`pipeline`) | Master recipe v6 overlay RAW Auto/Camera/Custom WB resolution |
+| `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.cpp` | `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.cpp` | Layer 6 (`pipeline`) | Master recipe v6 overlay RAW Auto/Camera/Custom WB resolution |
+| `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.h` | `lutools/src/pipeline/sdr/recipe/pipeline_recipe_wb.h` | Layer 6 (`pipeline`) | Master recipe v6 overlay RAW Auto/Camera/Custom WB resolution |
 | `lutools/src/pipeline/sdr/photo_pipeline_stages.h` | `lutools/src/pipeline/sdr/photo_pipeline_stages.h` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
 | `lutools/src/pipeline/sdr/photo_pipeline_stages_internal.h` | `lutools/src/pipeline/sdr/photo_pipeline_stages_internal.h` | Layer 6 (`pipeline`) | SDR pipeline internal stage helpers |
 | `lutools/src/pipeline/sdr/pipeline.cpp` | `lutools/src/pipeline/sdr/pipeline.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |

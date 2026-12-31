@@ -4,7 +4,7 @@
 #include "domain/recipe/params_binary_tlv.h"
 #include "domain/store/batch_journal.h"
 #include "nlohmann/json.hpp"
-#include "sony2fuji/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>
 #include <array>
@@ -36,7 +36,8 @@ struct SessionGuard {
     SessionGuard() {
         require(sony2fuji_session_create(&ptr) == SONY2FUJI_STATUS_OK && ptr != nullptr,
             "create session", __FILE__, __LINE__);
-        require(sony2fuji_session_set_gpu_mode(ptr, SONY2FUJI_GPU_OFF) == SONY2FUJI_STATUS_OK,
+        sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), SONY2FUJI_GPU_OFF};
+        require(sony2fuji_session_set_gpu_config(ptr, &gpu) == SONY2FUJI_STATUS_OK,
             "disable gpu for deterministic overlay test", __FILE__, __LINE__);
     }
     ~SessionGuard() { sony2fuji_session_destroy(ptr); }
@@ -226,7 +227,7 @@ std::vector<uint8_t> renderRasterState(
     opts.input_pixels = rgba.data();
     opts.input_width = w;
     opts.input_height = h;
-    opts.input_pixel_format = SONY2FUJI_PIXEL_FORMAT_RGBA8;
+    opts.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
     opts.input_color_space = SONY2FUJI_COLOR_SRGB;
     opts.input_is_linear = 0;
     opts.intent = SONY2FUJI_INTENT_FINAL;
@@ -500,22 +501,24 @@ void testRasterRelativeWbAndExtremeClamping() {
 }
 
 void testBatchJournalAcceptsV6AndRejectsV7() {
-    auto checkSettings = [](const Json& settings) -> bool {
-        batch::BatchFrozenSettings fs;
-        fs.settings = settings;
-        try {
-            fs.validate();
-            return true;
-        } catch (const batch::BatchJournalError& err) {
-            require(err.kind == batch::BatchJournalErrorKind::UnsupportedFuture,
-                "future recipe version must throw UnsupportedFuture", __FILE__, __LINE__);
-            return false;
-        }
+    auto frozenJob = [](const Json& settings) {
+        return Json{
+            {"version", 3},
+            {"id", "recipe-v6-gate"},
+            {"rows", {{
+                {"id", "r1"},
+                {"frozen", {{"version", 1}, {"settings", settings}}},
+            }}},
+        }.dump();
     };
-    require(checkSettings({{"masterRecipeSettingsVersion", 6}}), "batch_journal must accept Mac/canonical v6", __FILE__, __LINE__);
-    require(checkSettings({{"MasterRecipeSettingsVersion", 6}}), "batch_journal must accept Windows v6", __FILE__, __LINE__);
-    require(!checkSettings({{"masterRecipeSettingsVersion", 7}}), "batch_journal must reject Mac/canonical v7", __FILE__, __LINE__);
-    require(!checkSettings({{"MasterRecipeSettingsVersion", 7}}), "batch_journal must reject Windows v7", __FILE__, __LINE__);
+    require(!batch::isUnsupportedFutureJournal(frozenJob({{"masterRecipeSettingsVersion", 6}})),
+        "batch_journal must accept Mac/canonical v6", __FILE__, __LINE__);
+    require(!batch::isUnsupportedFutureJournal(frozenJob({{"MasterRecipeSettingsVersion", 6}})),
+        "batch_journal must accept Windows v6", __FILE__, __LINE__);
+    require(batch::isUnsupportedFutureJournal(frozenJob({{"masterRecipeSettingsVersion", 7}})),
+        "batch_journal must reject Mac/canonical v7", __FILE__, __LINE__);
+    require(batch::isUnsupportedFutureJournal(frozenJob({{"MasterRecipeSettingsVersion", 7}})),
+        "batch_journal must reject Windows v7", __FILE__, __LINE__);
 }
 
 void testTransferLooksOnlyV6AndLegacySwitch() {

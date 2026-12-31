@@ -514,21 +514,24 @@ edit_50 = to_edit_json(norm_raw, "/tmp/out.jpg")
 sync_50 = to_sync_adjustments(norm_raw)
 
 norm_jpg = normalize_spec({
-    "master_recipe": "hamada_daylight_v2",
+    "master_recipe": "iwona_fairy_tale",
     "strength_pct": 100.0,
     "white_balance": {"mode": "relative", "temperature_kelvin": 5800, "tint": -5},
 }, "b.jpg", [], cat)
 edit_jpg = to_edit_json(norm_jpg, "/tmp/out.jpg")
-sync_jpg_unstated = to_sync_adjustments(normalize_spec({"master_recipe": "hamada_daylight_v2"}, "b.jpg", [], cat))
+sync_jpg_unstated = to_sync_adjustments(normalize_spec({"master_recipe": "iwona_fairy_tale"}, "b.jpg", [], cat))
 
 print(json.dumps({
     "base_exp": norm_raw["exposure_ev"],
     "overlay": norm_raw["recipe_overlay"],
     "edit_50_exp": edit_50["edits"]["exposure"]["ev"],
     "edit_50_film_str": edit_50["edits"]["film_emulsion"]["strength"],
+    "edit_50_film_ev": edit_50["edits"]["film_emulsion"].get("exposure_ev"),
     "sync_50_ver": sync_50["master_recipe_settings_version"],
     "sync_50_overlay": sync_50["recipe_overlay"],
     "sync_50_film_str": sync_50["film_emulsion"]["strength"],
+    "sync_50_film_ev": sync_50["film_emulsion"].get("exposure_ev"),
+    "jpg_overlay": norm_jpg["recipe_overlay"],
     "jpg_wb": edit_jpg["edits"]["white_balance"],
     "jpg_has_od": edit_jpg["edits"]["optical_diffusion"]["enabled"],
     "unstated_has_base_exp": "exposure" in sync_jpg_unstated,
@@ -541,11 +544,12 @@ print(json.dumps({
         self.assertEqual(res["overlay"]["id"], "cinestill_800t")
         self.assertAlmostEqual(res["edit_50_exp"], 0.4 + res["overlay"]["exposure"] * 0.5, places=4)
         self.assertAlmostEqual(res["edit_50_film_str"], res["sync_50_film_str"] * 0.5, places=4)
+        self.assertEqual(res["edit_50_film_ev"], res["sync_50_film_ev"])
         self.assertEqual(res["sync_50_ver"], 6)
         self.assertEqual(res["sync_50_overlay"]["id"], "cinestill_800t")
         self.assertEqual(res["jpg_wb"]["mode"], "relative")
         self.assertAlmostEqual(res["jpg_wb"]["relative_temperature"], 5800.0, places=2)
-        self.assertAlmostEqual(res["jpg_wb"]["relative_tint"], -5.0 + 3.0, places=2)
+        self.assertAlmostEqual(res["jpg_wb"]["relative_tint"], -5.0 + res["jpg_overlay"]["tint"], places=2)
         self.assertTrue(res["jpg_has_od"])
         self.assertFalse(res["unstated_has_base_exp"])
         self.assertFalse(res["unstated_has_base_wb"])

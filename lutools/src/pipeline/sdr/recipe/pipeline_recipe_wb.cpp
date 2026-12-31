@@ -1,4 +1,4 @@
-#include "pipeline/sdr/pipeline_recipe_wb.h"
+#include "pipeline/sdr/recipe/pipeline_recipe_wb.h"
 
 #include "base/pixel_buffer.h"
 #include "base/processing_cancellation.h"

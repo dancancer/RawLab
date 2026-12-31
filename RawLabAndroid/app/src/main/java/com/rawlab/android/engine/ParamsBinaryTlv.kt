@@ -33,25 +33,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
-internal enum class TlvOp(val code: Int) {
-    FULL_SNAPSHOT(0),
-    INCREMENTAL_PATCH(1),
-}
+internal enum class TlvOp(val code: Int) { FULL_SNAPSHOT(0), INCREMENTAL_PATCH(1) }
 
-internal enum class TlvMode(val code: Int) {
-    SDR(0),
-    HDR(1),
-}
+internal enum class TlvMode(val code: Int) { SDR(0), HDR(1) }
 
-internal enum class TlvValueType(val code: Int) {
-    BOOL(0),
-    U32(1),
-    I32(2),
-    F32(3),
-    F64(4),
-    UTF8(5),
-    BLOB(6),
-}
+internal enum class TlvValueType(val code: Int) { BOOL(0), U32(1), I32(2), F32(3), F64(4), UTF8(5), BLOB(6) }
 
 internal object TlvTag {
     const val SCHEMA_VERSION = 0x0001
@@ -87,6 +73,11 @@ internal object TlvTag {
     const val MASTER_RECIPE_TEMP_KELVIN = 0x0105
     const val MASTER_RECIPE_TINT = 0x0106
     const val MASTER_RECIPE_WB_POLICY = 0x0107
+    const val MASTER_RECIPE_STACKS_BASE = 0x0108
+    const val MASTER_RECIPE_EXPOSURE_DELTA_EV = 0x0109
+    const val MASTER_RECIPE_HIGHLIGHTS_DELTA = 0x010A
+    const val MASTER_RECIPE_SHADOWS_DELTA = 0x010B
+    const val MASTER_RECIPE_TINT_DELTA = 0x010C
     const val EXPOSURE_EV = 0x0200
     const val EXPOSURE_MODE = 0x0201
     const val BRIGHTNESS = 0x0202

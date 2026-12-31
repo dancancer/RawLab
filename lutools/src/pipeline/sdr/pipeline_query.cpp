@@ -3,7 +3,7 @@
 #include "codecs/raster/image_header_probe.h"
 #include "domain/recipe/master_recipe_overlay.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
-#include "pipeline/sdr/pipeline_recipe_wb.h"
+#include "pipeline/sdr/recipe/pipeline_recipe_wb.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_runtime.h"

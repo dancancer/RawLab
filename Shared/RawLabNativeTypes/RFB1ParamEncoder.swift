@@ -69,6 +69,8 @@ internal enum RFB1Tag: UInt16 {
     case masterRecipeTempKelvin = 0x0105
     case masterRecipeTint = 0x0106
     case masterRecipeWbPolicy = 0x0107
+    case masterRecipeStacksBase = 0x0108, masterRecipeExposureDeltaEv = 0x0109, masterRecipeHighlightsDelta = 0x010A
+    case masterRecipeShadowsDelta = 0x010B, masterRecipeTintDelta = 0x010C
     case exposureEv = 0x0200
     case exposureMode = 0x0201
     case brightness = 0x0202

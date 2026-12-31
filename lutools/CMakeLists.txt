@@ -220,7 +220,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_helpers.cpp
     src/pipeline/sdr/pipeline_state.cpp
     src/pipeline/sdr/pipeline_query.cpp
-    src/pipeline/sdr/pipeline_recipe_wb.cpp
+    src/pipeline/sdr/recipe/pipeline_recipe_wb.cpp
     src/pipeline/sdr/pipeline_raw.cpp
     src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp
     src/pipeline/sdr/pipeline_roi.cpp

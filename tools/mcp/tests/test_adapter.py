@@ -1133,7 +1133,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(recipes_only.result["looks"]), 1)
         hamada = recipes_only.result["looks"][0]
         self.assertEqual(hamada["id"], "hamada_daylight_v2")
-        self.assertEqual(hamada["settings_version"], 5)
+        self.assertEqual(hamada["settings_version"], 6)
         self.assertIsNone(hamada["file_name"])
         self.assertEqual(hamada["legacy_file_name"], "hamada_daylight_pro_v2.cube")
         self.assertTrue(hamada["available_on_disk"])

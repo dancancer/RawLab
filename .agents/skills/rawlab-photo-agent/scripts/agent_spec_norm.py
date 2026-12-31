@@ -320,22 +320,13 @@ def _scale_analog_obj(kind: str, obj: dict[str, Any] | None, scale: float) -> di
         out["enabled"] = False
         if kind == "optical_diffusion" and "intensity" in out:
             out["intensity"] = 0.0
-        if kind == "film_emulsion":
-            if "strength" in out:
-                out["strength"] = 0.0
-            if "exposure_ev" in out:
-                out["exposure_ev"] = 0.0
+        if kind == "film_emulsion" and "strength" in out:
+            out["strength"] = 0.0
         return out
     if kind == "optical_diffusion" and "intensity" in out:
         out["intensity"] = round(_clamp(float(out["intensity"]) * scale, 0.0, 3.0), 4)
-    elif kind == "film_emulsion":
-        if "strength" in out:
-            out["strength"] = round(_clamp(float(out["strength"]) * scale, 0.0, 1.0), 4)
-        if "exposure_ev" in out:
-            out["exposure_ev"] = round(_clamp(float(out["exposure_ev"]) * scale, -4.0, 4.0), 4)
-        for sub, hi in (("halation", 2.5), ("grain", 2.5)):
-            if isinstance(out.get(sub), dict) and "amount" in out[sub]:
-                out[sub]["amount"] = round(_clamp(float(out[sub]["amount"]) * scale, 0.0, hi), 4)
+    elif kind == "film_emulsion" and "strength" in out:
+        out["strength"] = round(_clamp(float(out["strength"]) * scale, 0.0, 1.0), 4)
     return out
 
 

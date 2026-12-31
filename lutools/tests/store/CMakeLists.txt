@@ -150,7 +150,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME master_recipe_overlay
-        SOURCES tests/master_recipe_overlay_tests.cpp
+        SOURCES tests/store/master_recipe_overlay_tests.cpp
         INCLUDES src third_party
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
