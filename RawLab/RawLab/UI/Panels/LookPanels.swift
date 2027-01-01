@@ -132,7 +132,7 @@ extension ContentView {
             .onChange(of: orderedPreviewIDs) { _, next in
                 viewModel.setFilmPreviewCatalog(next, settings: workingSettings)
             }
-            .onChange(of: viewModel.filmPreviewKey(for: workingSettings)) { _, _ in
+            .onChange(of: ObservedValue(viewModel.filmPreviewKey(for: workingSettings))) { _, _ in
                 viewModel.scheduleFilmPreviews(for: workingSettings)
             }
             }
@@ -211,7 +211,7 @@ extension ContentView {
         }
         .onAppear { viewModel.setMasterRecipePreviewPanelVisible(true, settings: workingSettings) }
         .onDisappear { viewModel.setMasterRecipePreviewPanelVisible(false, settings: workingSettings) }
-        .onChange(of: viewModel.masterRecipePreviewKey(for: workingSettings)) { _, _ in
+        .onChange(of: ObservedValue(viewModel.masterRecipePreviewKey(for: workingSettings))) { _, _ in
             viewModel.scheduleMasterRecipePreviews(for: workingSettings)
         }
     }
