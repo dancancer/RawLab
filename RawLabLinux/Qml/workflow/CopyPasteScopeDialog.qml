@@ -128,6 +128,7 @@ Popup {
                 delegate: CheckBox {
                     required property var modelData
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 0
                     checked: Boolean(root.scopeState[modelData.key])
                     focusPolicy: Qt.ClickFocus
                     onToggled: root.setModuleChecked(modelData.key, checked)

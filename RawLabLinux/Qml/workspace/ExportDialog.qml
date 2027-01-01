@@ -26,17 +26,23 @@ Popup {
         font.pixelSize: Theme.bodySize
     }
 
-    // 按当前语言最长左侧标签计算列宽，避免长译文压到右侧控件。
+    // 按当前语言计算左列宽：多词长译文允许换行以免挤压右侧控件，但至少容纳最长单个词防止词内溢出。
     readonly property real labelWidth: {
         const keys = ["格式", "色彩空间", "照片质量", "预计大小", "TIFF 压缩", "尺寸", "输出锐化", "位置与隐私", "输出路径"]
-        let w = 88
+        let w = 84
+        let minWord = 84
         for (let i = 0; i < keys.length; ++i) {
-            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(root.controller.trKey(keys[i]))) + 8)
+            const s = root.controller.trKey(keys[i])
+            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(s)) + 8)
+            const words = s.split(/\s+/)
+            for (let j = 0; j < words.length; ++j) {
+                minWord = Math.max(minWord, Math.ceil(labelMetrics.advanceWidth(words[j])) + 8)
+            }
         }
-        return w
+        return Math.max(minWord, Math.min(w, 128))
     }
 
-    width: Math.max(480, Math.ceil(labelWidth) + 420)
+    width: Math.max(500, Math.ceil(labelWidth) + 420)
     modal: true
     focus: true
     padding: 18
@@ -295,60 +301,87 @@ Popup {
             spacing: 8
             Text {
                 Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: 4
                 text: root.controller.trKey("尺寸")
                 color: Theme.muted
                 font.pixelSize: Theme.bodySize
             }
-            FlatButton {
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.minimumWidth: implicitWidth
-                compact: true
-                focusPolicy: Qt.ClickFocus
-                selected: !root.limitLongEdge
-                text: root.controller.trKey("原始尺寸")
-                onClicked: {
-                    root.limitLongEdge = false
-                    root.refreshEstimate()
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    FlatButton {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        compact: true
+                        focusPolicy: Qt.ClickFocus
+                        selected: !root.limitLongEdge
+                        text: root.controller.trKey("原始尺寸")
+                        onClicked: {
+                            root.limitLongEdge = false
+                            root.refreshEstimate()
+                        }
+                    }
+                    FlatButton {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        compact: true
+                        focusPolicy: Qt.ClickFocus
+                        selected: root.limitLongEdge
+                        text: root.controller.trKey("限制长边")
+                        onClicked: {
+                            root.limitLongEdge = true
+                            root.refreshEstimate()
+                        }
+                    }
                 }
-            }
-            FlatButton {
-                Layout.fillWidth: true
-                Layout.minimumWidth: implicitWidth
-                compact: true
-                focusPolicy: Qt.ClickFocus
-                selected: root.limitLongEdge
-                text: root.controller.trKey("限制长边")
-                onClicked: {
-                    root.limitLongEdge = true
-                    root.refreshEstimate()
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.limitLongEdge
+                    spacing: 6
+
+                    SpinBox {
+                        id: longEdgeSpin
+                        objectName: "exportLongEdgeSpin"
+                        Layout.preferredWidth: 118
+                        Layout.preferredHeight: Theme.compactHeight
+                        from: 512; to: 65500; stepSize: 256; value: root.longEdgePx; editable: true
+                        onValueModified: { root.longEdgePx = value; root.refreshEstimate() }
+                        contentItem: TextInput {
+                            z: 2; text: longEdgeSpin.textFromValue(longEdgeSpin.value, longEdgeSpin.locale)
+                            font.family: "monospace"; font.pixelSize: Theme.captionSize; color: Theme.foreground
+                            selectionColor: Theme.accent; selectedTextColor: Theme.accentText
+                            horizontalAlignment: Qt.AlignHCenter; verticalAlignment: Qt.AlignVCenter
+                            readOnly: !longEdgeSpin.editable; validator: longEdgeSpin.validator; inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        }
+                        up.indicator: Rectangle {
+                            x: longEdgeSpin.width - width; height: parent.height; implicitWidth: 24; radius: Theme.radiusSmall
+                            color: longEdgeSpin.up.pressed ? Theme.pressedSurface : (longEdgeSpin.up.hovered ? Theme.hoverSurface : Theme.raisedSurface)
+                            Text { anchors.centerIn: parent; text: "+"; color: Theme.foreground; font.pixelSize: Theme.bodySize }
+                        }
+                        down.indicator: Rectangle {
+                            x: 0; height: parent.height; implicitWidth: 24; radius: Theme.radiusSmall
+                            color: longEdgeSpin.down.pressed ? Theme.pressedSurface : (longEdgeSpin.down.hovered ? Theme.hoverSurface : Theme.raisedSurface)
+                            Text { anchors.centerIn: parent; text: "−"; color: Theme.foreground; font.pixelSize: Theme.bodySize }
+                        }
+                        background: Rectangle { radius: Theme.radiusSmall; color: Theme.inputSurface; border.width: longEdgeSpin.activeFocus ? 1 : 0; border.color: Theme.accent }
+                    }
+
+                    Text {
+                        text: "px"
+                        color: Theme.muted
+                        font.pixelSize: Theme.captionSize
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    Item { Layout.fillWidth: true }
                 }
-            }
-            SpinBox {
-                id: longEdgeSpin
-                objectName: "exportLongEdgeSpin"
-                visible: root.limitLongEdge
-                Layout.preferredWidth: 114
-                Layout.preferredHeight: Theme.compactHeight
-                from: 512; to: 65500; stepSize: 256; value: root.longEdgePx; editable: true
-                onValueModified: { root.longEdgePx = value; root.refreshEstimate() }
-                contentItem: TextInput {
-                    z: 2; text: longEdgeSpin.textFromValue(longEdgeSpin.value, longEdgeSpin.locale)
-                    font.family: "monospace"; font.pixelSize: Theme.captionSize; color: Theme.foreground
-                    selectionColor: Theme.accent; selectedTextColor: Theme.accentText
-                    horizontalAlignment: Qt.AlignHCenter; verticalAlignment: Qt.AlignVCenter
-                    readOnly: !longEdgeSpin.editable; validator: longEdgeSpin.validator; inputMethodHints: Qt.ImhFormattedNumbersOnly
-                }
-                up.indicator: Rectangle {
-                    x: longEdgeSpin.width - width; height: parent.height; implicitWidth: 24; radius: Theme.radiusSmall
-                    color: longEdgeSpin.up.pressed ? Theme.pressedSurface : (longEdgeSpin.up.hovered ? Theme.hoverSurface : Theme.raisedSurface)
-                    Text { anchors.centerIn: parent; text: "+"; color: Theme.foreground; font.pixelSize: Theme.bodySize }
-                }
-                down.indicator: Rectangle {
-                    x: 0; height: parent.height; implicitWidth: 24; radius: Theme.radiusSmall
-                    color: longEdgeSpin.down.pressed ? Theme.pressedSurface : (longEdgeSpin.down.hovered ? Theme.hoverSurface : Theme.raisedSurface)
-                    Text { anchors.centerIn: parent; text: "−"; color: Theme.foreground; font.pixelSize: Theme.bodySize }
-                }
-                background: Rectangle { radius: Theme.radiusSmall; color: Theme.inputSurface; border.width: longEdgeSpin.activeFocus ? 1 : 0; border.color: Theme.accent }
             }
         }
 

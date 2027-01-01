@@ -33,12 +33,18 @@ Popup {
     }
 
     readonly property real labelWidth: {
-        const keys = ["输出目录", "文件前缀", "格式", "照片质量", "TIFF 压缩"]
-        let w = 86
+        const keys = ["输出目录", "文件前缀", "格式", "照片质量", "TIFF 压缩", "尺寸"]
+        let w = 84
+        let minWord = 84
         for (let i = 0; i < keys.length; ++i) {
-            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(root.controller.trKey(keys[i]))) + 8)
+            const s = root.controller.trKey(keys[i])
+            w = Math.max(w, Math.ceil(labelMetrics.advanceWidth(s)) + 8)
+            const words = s.split(/\s+/)
+            for (let j = 0; j < words.length; ++j) {
+                minWord = Math.max(minWord, Math.ceil(labelMetrics.advanceWidth(words[j])) + 8)
+            }
         }
-        return w
+        return Math.max(minWord, Math.min(w, 124))
     }
 
     width: Math.max(580, Math.ceil(labelWidth) + 510)
@@ -264,7 +270,15 @@ Popup {
                     text: "LZW"
                     onClicked: root.tiffCompression = 1
                 }
+                Item { Layout.fillWidth: true }
             }
+        }
+
+        // Dimensions (Limit Long Edge) — 独立一行避免在德/法/西语下与压缩按钮挤出右边界
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("尺寸"); color: Theme.muted; font.pixelSize: Theme.captionSize }
             CheckBox {
                 checked: root.limitLongEdge
                 enabled: !root.wf || !root.wf.batchExportRunning
@@ -281,7 +295,7 @@ Popup {
                 id: batchLongEdgeSpin
                 objectName: "batchLongEdgeSpin"
                 visible: root.limitLongEdge
-                Layout.preferredWidth: 114
+                Layout.preferredWidth: 118
                 Layout.preferredHeight: Theme.compactHeight
                 enabled: !root.wf || !root.wf.batchExportRunning
                 from: 512; to: 65500; stepSize: 256; value: root.longEdgePx; editable: true
@@ -307,6 +321,14 @@ Popup {
                 }
                 background: Rectangle { radius: Theme.radiusSmall; color: Theme.inputSurface; border.width: batchLongEdgeSpin.activeFocus ? 1 : 0; border.color: Theme.accent }
             }
+            Text {
+                visible: root.limitLongEdge
+                text: "px"
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
+                verticalAlignment: Text.AlignVCenter
+            }
+            Item { Layout.fillWidth: true }
         }
 
         // Progress bar & Queue list

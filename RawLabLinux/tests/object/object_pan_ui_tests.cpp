@@ -467,7 +467,11 @@ private slots:
         QVERIFY(w.click("objectPanTipCloseButton"));
         QVERIFY(!w.visible("objectPanTip") && w.obj().isOpen());
         QCOMPARE(w.points().size(), size_t{2});
-        w.clickSource({0.6, 0.2});
+        // 照片此时仍处于 8× 放大与平移状态，点击必须落在画布可视区域内（避免落到右侧调整栏上误点按钮）。
+        const QPoint insideCanvas = w.canvasPoint(0.5, 0.5);
+        QVERIFY(canvas.contains(insideCanvas));
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, insideCanvas);
+        QCOMPARE(w.points().size(), size_t{3});
         w.ctrl->setLensDistortion(true);
         QVERIFY(waitForPhoto(*w.ctrl));
         QVERIFY(w.obj().isOpen() && !w.visible("objectPanTip"));

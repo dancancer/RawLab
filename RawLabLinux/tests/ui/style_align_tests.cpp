@@ -188,6 +188,9 @@ private slots:
         QTest::newRow("zh-Hans") << QStringLiteral("zh_CN");
         QTest::newRow("en") << QStringLiteral("en_US");
         QTest::newRow("de") << QStringLiteral("de_DE");
+        QTest::newRow("fr") << QStringLiteral("fr_FR");
+        QTest::newRow("ja") << QStringLiteral("ja_JP");
+        QTest::newRow("es") << QStringLiteral("es_ES");
     }
 
     void testNarrow280pxLayoutAcrossLocales() {
@@ -237,6 +240,56 @@ private slots:
                          qPrintable(QStringLiteral("Tab overlap in %1").arg(locale)));
             }
             tabRects.push_back(r);
+        }
+
+        // 检查本次改过样式的对话框与浮层在 6 种语言下均不超出右边界。
+        auto checkPopupNoRightOverflow = [&](const char* prop, const char* openMethod) {
+            QObject* popup = window->property(prop).value<QObject*>();
+            if (!popup) popup = window->findChild<QObject*>(QString::fromLatin1(prop));
+            QVERIFY2(popup != nullptr, prop);
+            QVERIFY(QMetaObject::invokeMethod(popup, openMethod));
+            QTRY_VERIFY(popup->property("opened").toBool());
+            QTest::qWait(30);
+            auto* content = popup->property("contentItem").value<QQuickItem*>();
+            QVERIFY(content != nullptr);
+            const qreal contentRight = content->mapToScene(QPointF(content->width(), 0)).x();
+            std::function<void(QQuickItem*)> checkChildren = [&](QQuickItem* item) {
+                if (!item || !item->isVisible()) return;
+                if (item->width() > 0.5 && item->height() > 0.5 && !item->inherits("QQuickFlickable")) {
+                    const qreal right = item->mapToScene(QPointF(item->width(), 0)).x();
+                    QVERIFY2(right <= contentRight + 2.5,
+                             qPrintable(QStringLiteral("%1[%2] child %3 overflows right (%4 > %5)")
+                                            .arg(QLatin1String(prop), locale,
+                                                 item->objectName().isEmpty() ? QString::fromLatin1(item->metaObject()->className()) : item->objectName())
+                                            .arg(right, 0, 'f', 1).arg(contentRight, 0, 'f', 1)));
+                }
+                if (!item->clip()) {
+                    for (QQuickItem* child : item->childItems()) checkChildren(child);
+                }
+            };
+            checkChildren(content);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        checkPopupNoRightOverflow("copyPasteScopeDialog", "openForCopy");
+        checkPopupNoRightOverflow("presetSaveDialog", "openForNewPreset");
+        checkPopupNoRightOverflow("displayColorPopup", "open");
+        checkPopupNoRightOverflow("aboutPopup", "open");
+        checkPopupNoRightOverflow("agentSettingsPopup", "open");
+        QVERIFY(QMetaObject::invokeMethod(dock, "openProcessingPopup"));
+        QTest::qWait(30);
+        if (QObject* proc = window->findChild<QObject*>(QStringLiteral("processingPopup"))) {
+            QTRY_VERIFY(proc->property("opened").toBool());
+            auto* content = proc->property("contentItem").value<QQuickItem*>();
+            QVERIFY(content != nullptr);
+            const qreal contentRight = content->mapToScene(QPointF(content->width(), 0)).x();
+            for (QQuickItem* child : content->childItems()) {
+                if (child && child->isVisible() && child->width() > 0.5) {
+                    QVERIFY2(child->mapToScene(QPointF(child->width(), 0)).x() <= contentRight + 2.5,
+                             qPrintable(QStringLiteral("processingPopup[%1] overflow").arg(locale)));
+                }
+            }
+            QVERIFY(QMetaObject::invokeMethod(proc, "close"));
         }
     }
 };
