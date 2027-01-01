@@ -17,10 +17,10 @@ Popup {
     padding: 16
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     component ShortcutSection: ColumnLayout {
@@ -32,15 +32,15 @@ Popup {
 
         Text {
             text: titleText
-            color: "#f2ce48"
-            font.pixelSize: 12
+            color: Theme.foreground
+            font.pixelSize: Theme.bodySize
             font.weight: Font.DemiBold
         }
 
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: "#3f4047"
+            color: Theme.divider
         }
 
         Repeater {
@@ -53,26 +53,24 @@ Popup {
                 Text {
                     Layout.fillWidth: true
                     text: root.controller.trKey(modelData.label)
-                    color: "#eeeef2"
-                    font.pixelSize: 12
+                    color: Theme.foreground
+                    font.pixelSize: Theme.bodySize
                     elide: Text.ElideRight
                 }
 
                 Rectangle {
                     implicitWidth: keyText.implicitWidth + 12
                     implicitHeight: 20
-                    radius: 3
-                    color: "#212124"
-                    border.width: 1
-                    border.color: "#444449"
+                    radius: Theme.radiusPreview
+                    color: Theme.inputSurface
 
                     Text {
                         id: keyText
                         anchors.centerIn: parent
                         text: modelData.keys
-                        color: "#f2ce48"
+                        color: Theme.accent
                         font.family: "monospace"
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.captionSize
                     }
                 }
             }
@@ -90,36 +88,22 @@ Popup {
                 Layout.preferredWidth: 18
                 Layout.preferredHeight: 18
                 kind: "Keyboard"
-                color: "#f2ce48"
+                color: Theme.accent
             }
 
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("快捷键参考")
-                color: "#eeeef2"
-                font.pixelSize: 15
+                color: Theme.foreground
+                font.pixelSize: Theme.titleSize
                 font.weight: Font.DemiBold
             }
 
-            Button {
+            FlatButton {
                 objectName: "closeShortcutsDialogButton"
-                implicitHeight: 26
-                leftPadding: 10
-                rightPadding: 10
-                focusPolicy: Qt.NoFocus
+                compact: true
+                text: root.controller.trKey("关闭")
                 onClicked: root.close()
-                contentItem: Text {
-                    text: root.controller.trKey("关闭")
-                    color: "#eeeef2"
-                    font.pixelSize: 12
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.hovered ? "#41454d" : "#212124"
-                    border.width: 1
-                    border.color: "#444449"
-                }
             }
         }
 

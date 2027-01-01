@@ -25,31 +25,31 @@ Popup {
     padding: 18
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
         spacing: 8
         Text {
             text: root.controller.trKey("关于 RawLab")
-            color: "#eeeef2"
-            font.pixelSize: 15
+            color: Theme.foreground
+            font.pixelSize: Theme.titleSize
             font.weight: Font.DemiBold
         }
         Text {
             text: "RawLab Linux " + root.controller.appVersion
-            color: "#f2ce48"
+            color: Theme.accent
             font.family: "monospace"
-            font.pixelSize: 12
+            font.pixelSize: Theme.bodySize
         }
         Text {
             Layout.fillWidth: true
             text: "Qt 6.11 Quick (LGPL-3.0-only) · libsony2fuji C ABI"
-            color: "#b1b1bc"
-            font.pixelSize: 11
+            color: Theme.muted
+            font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
         }
         Rectangle {
@@ -57,7 +57,7 @@ Popup {
             Layout.topMargin: 4
             Layout.bottomMargin: 4
             implicitHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
         RowLayout {
             Layout.fillWidth: true
@@ -65,8 +65,8 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("自动检查更新")
-                color: "#eeeef2"
-                font.pixelSize: 12
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 wrapMode: Text.WordWrap
             }
             DarkSwitch {

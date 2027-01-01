@@ -17,10 +17,10 @@ Popup {
     Overlay.modal: Rectangle { color: "transparent" }
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
@@ -31,22 +31,22 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("照片处理")
-                color: "#eeeef2"
-                font.pixelSize: 13
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 font.weight: Font.DemiBold
             }
             Text {
                 text: root.controller.processingSummaryText
-                color: "#f2ce48"
+                color: Theme.accent
                 font.family: "monospace"
-                font.pixelSize: 11
+                font.pixelSize: Theme.captionSize
             }
         }
 
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
 
         // Processing version (v5 .. v1)
@@ -56,8 +56,8 @@ Popup {
 
             Text {
                 text: root.controller.trKey("处理版本")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
             }
 
             RowLayout {
@@ -66,35 +66,21 @@ Popup {
 
                 Repeater {
                     model: [5, 4, 3, 2, 1]
-                    delegate: Button {
+                    delegate: FlatButton {
                         required property int modelData
-                        readonly property bool selected: root.controller.processingVersion === modelData
                         Layout.fillWidth: true
-                        implicitHeight: 26
-                        focusPolicy: Qt.NoFocus
+                        Layout.preferredWidth: 0
+                        compact: true
+                        monospace: true
+                        selected: root.controller.processingVersion === modelData
+                        text: "v" + modelData
                         onClicked: root.controller.setProcessingVersion(modelData)
-
-                        contentItem: Text {
-                            text: "v" + modelData
-                            color: parent.selected ? "#252110" : "#eeeef2"
-                            font.family: "monospace"
-                            font.pixelSize: 11
-                            font.weight: parent.selected ? Font.DemiBold : Font.Medium
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            radius: 4
-                            color: parent.selected ? "#f2ce48" : (parent.hovered ? "#3a3c43" : "#212124")
-                            border.width: 1
-                            border.color: parent.selected ? "#f2ce48" : "#444449"
-                        }
                     }
                 }
             }
         }
 
-        // Capture Sharpening / RAW Detail (v4+ + Capture-Sharpening-capable RAW only)
+        // Capture Sharpening / RAW Detail
         ColumnLayout {
             Layout.fillWidth: true
             visible: root.controller.supportsCaptureSharpening && root.controller.supportsRawFrontEndV4
@@ -107,8 +93,8 @@ Popup {
                 Text {
                     Layout.fillWidth: true
                     text: root.controller.trKey("捕获锐化")
-                    color: "#eeeef2"
-                    font.pixelSize: 12
+                    color: Theme.foreground
+                    font.pixelSize: Theme.bodySize
                 }
 
                 DarkSwitch {
@@ -127,31 +113,18 @@ Popup {
                     text: root.controller.captureSharpeningAutoCaption.length > 0
                           ? root.controller.captureSharpeningAutoCaption
                           : root.controller.trKey("在“细节”面板精细调整")
-                    color: "#b1b1bc"
-                    font.pixelSize: 10
+                    color: Theme.muted
+                    font.pixelSize: Theme.captionSize
                     elide: Text.ElideRight
                 }
 
-                Button {
+                FlatButton {
                     objectName: "popupJumpToDetailButton"
-                    implicitHeight: 22
-                    leftPadding: 8
-                    rightPadding: 8
-                    focusPolicy: Qt.NoFocus
+                    compact: true
+                    selected: true
+                    implicitHeight: 24
+                    text: root.controller.trKey("前往细节")
                     onClicked: root.jumpToDetailRequested()
-                    contentItem: Text {
-                        text: root.controller.trKey("前往细节")
-                        color: "#f2ce48"
-                        font.pixelSize: 10
-                        font.weight: Font.Medium
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.hovered ? "#3a3c43" : "#212124"
-                        border.width: 1
-                        border.color: "#444449"
-                    }
                 }
             }
         }
@@ -164,16 +137,15 @@ Popup {
 
             Text {
                 text: root.controller.trKey("曝光基准")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
             }
 
-            ComboBox {
+            DarkComboBox {
                 id: expModeCombo
                 objectName: "exposureModeCombo"
+                compact: true
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
-                focusPolicy: Qt.NoFocus
                 readonly property var modeOrder: [0, 3, 2, 1]
                 function displayIndexForMode(mode) {
                     const idx = modeOrder.indexOf(mode)
@@ -198,52 +170,6 @@ Popup {
                         }
                     }
                 }
-                contentItem: Text {
-                    leftPadding: 8
-                    rightPadding: 22
-                    text: expModeCombo.displayText
-                    color: "#eeeef2"
-                    font.pixelSize: 11
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: expModeCombo.hovered ? "#2a2b30" : "#212124"
-                    border.width: 1
-                    border.color: expModeCombo.popup.visible ? "#f2ce48" : "#444449"
-                }
-                delegate: ItemDelegate {
-                    width: Math.max(0, expModeCombo.width - 8)
-                    height: 28
-                    highlighted: expModeCombo.highlightedIndex === index
-                    contentItem: Text {
-                        text: modelData
-                        color: highlighted ? "#f2ce48" : "#eeeef2"
-                        font.pixelSize: 11
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        color: highlighted ? "#41454d" : "transparent"
-                    }
-                }
-                popup: Popup {
-                    y: expModeCombo.height + 2
-                    width: expModeCombo.width
-                    padding: 4
-                    contentItem: ListView {
-                        clip: true
-                        implicitHeight: contentHeight
-                        model: expModeCombo.popup.visible ? expModeCombo.delegateModel : null
-                        currentIndex: expModeCombo.highlightedIndex
-                    }
-                    background: Rectangle {
-                        radius: 5
-                        color: "#292c32"
-                        border.width: 1
-                        border.color: "#444449"
-                    }
-                }
             }
         }
 
@@ -255,54 +181,30 @@ Popup {
 
             Text {
                 text: root.controller.trKey("X3F 模式")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
             }
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
 
-                Button {
+                FlatButton {
                     Layout.fillWidth: true
-                    implicitHeight: 26
-                    focusPolicy: Qt.NoFocus
-                    readonly property bool selected: root.controller.x3fMode === 0
+                    Layout.preferredWidth: 0
+                    compact: true
+                    selected: root.controller.x3fMode === 0
+                    text: root.controller.trKey("传统")
                     onClicked: root.controller.setX3fMode(0)
-                    contentItem: Text {
-                        text: root.controller.trKey("传统")
-                        color: parent.selected ? "#252110" : "#eeeef2"
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.selected ? "#f2ce48" : "#212124"
-                        border.width: 1
-                        border.color: parent.selected ? "#f2ce48" : "#444449"
-                    }
                 }
 
-                Button {
+                FlatButton {
                     Layout.fillWidth: true
-                    implicitHeight: 26
-                    focusPolicy: Qt.NoFocus
-                    readonly property bool selected: root.controller.x3fMode === 1
+                    Layout.preferredWidth: 0
+                    compact: true
+                    selected: root.controller.x3fMode === 1
+                    text: root.controller.trKey("标准")
                     onClicked: root.controller.setX3fMode(1)
-                    contentItem: Text {
-                        text: root.controller.trKey("标准")
-                        color: parent.selected ? "#252110" : "#eeeef2"
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.selected ? "#f2ce48" : "#212124"
-                        border.width: 1
-                        border.color: parent.selected ? "#f2ce48" : "#444449"
-                    }
                 }
             }
         }

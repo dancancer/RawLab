@@ -54,10 +54,10 @@ Popup {
     }
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
@@ -66,20 +66,20 @@ Popup {
         Text {
             Layout.fillWidth: true
             text: root.controller.trKey("保存用户预设")
-            color: "#eeeef2"
-            font.pixelSize: 14
+            color: Theme.foreground
+            font.pixelSize: Theme.titleSize
             font.weight: Font.DemiBold
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#444449" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 4
             Text {
                 text: root.controller.trKey("预设名称")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
             }
             TextField {
                 id: nameField
@@ -88,18 +88,18 @@ Popup {
                 Layout.preferredHeight: 30
                 text: root.presetName
                 placeholderText: root.controller.trKey("输入预设名称")
-                placeholderTextColor: "#787882"
-                color: "#eeeef2"
-                font.pixelSize: 12
+                placeholderTextColor: Theme.subtle
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 onTextEdited: {
                     root.presetName = text
                     root.errorText = ""
                 }
                 background: Rectangle {
-                    radius: 4
-                    color: "#212124"
-                    border.width: 1
-                    border.color: parent.activeFocus ? "#f2ce48" : "#444449"
+                    radius: Theme.radiusControl
+                    color: Theme.inputSurface
+                    border.width: parent.activeFocus ? 1 : 0
+                    border.color: Theme.accent
                 }
             }
         }
@@ -112,18 +112,18 @@ Popup {
             contentItem: Text {
                 leftPadding: 24
                 text: parent.text
-                color: "#f2ce48"
-                font.pixelSize: 11
+                color: Theme.accent
+                font.pixelSize: Theme.captionSize
                 verticalAlignment: Text.AlignVCenter
             }
             indicator: Rectangle {
                 implicitWidth: 16; implicitHeight: 16
                 y: (parent.height - height) / 2
-                radius: 3
-                color: parent.checked ? "#f2ce48" : "#212124"
+                radius: Theme.radiusPreview
+                color: parent.checked ? Theme.accent : Theme.inputSurface
                 border.width: 1
-                border.color: parent.checked ? "#f2ce48" : "#787882"
-                Text { anchors.centerIn: parent; visible: parent.parent.checked; text: "✓"; color: "#252110"; font.pixelSize: 11; font.bold: true }
+                border.color: parent.checked ? Theme.accent : Theme.subtle
+                Text { anchors.centerIn: parent; visible: parent.parent.checked; text: "✓"; color: Theme.accentText; font.pixelSize: Theme.captionSize; font.bold: true }
             }
         }
 
@@ -132,22 +132,18 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("包含模块")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
             }
-            Button {
-                implicitHeight: 22; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+            FlatButton {
+                compact: true; implicitHeight: 24
                 text: root.controller.trKey("全选")
                 onClicked: if (root.wf) root.scopeState = root.wf.allPresetModulesScope()
-                contentItem: Text { text: parent.text; color: "#eeeef2"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 3; color: parent.hovered ? "#3a3c43" : "#212124"; border.width: 1; border.color: "#444449" }
             }
-            Button {
-                implicitHeight: 22; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+            FlatButton {
+                compact: true; implicitHeight: 24
                 text: root.controller.trKey("默认")
                 onClicked: if (root.wf) root.scopeState = root.wf.defaultPresetScope()
-                contentItem: Text { text: parent.text; color: "#eeeef2"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 3; color: parent.hovered ? "#3a3c43" : "#212124"; border.width: 1; border.color: "#444449" }
             }
         }
 
@@ -169,19 +165,19 @@ Popup {
                     contentItem: Text {
                         leftPadding: 22
                         text: parent.text
-                        color: "#eeeef2"
-                        font.pixelSize: 11
+                        color: Theme.foreground
+                        font.pixelSize: Theme.bodySize
                         elide: Text.ElideRight
                         verticalAlignment: Text.AlignVCenter
                     }
                     indicator: Rectangle {
                         implicitWidth: 15; implicitHeight: 15
                         y: (parent.height - height) / 2
-                        radius: 3
-                        color: parent.checked ? "#f2ce48" : "#212124"
+                        radius: Theme.radiusPreview
+                        color: parent.checked ? Theme.accent : Theme.inputSurface
                         border.width: 1
-                        border.color: parent.checked ? "#f2ce48" : "#787882"
-                        Text { anchors.centerIn: parent; visible: parent.parent.checked; text: "✓"; color: "#252110"; font.pixelSize: 10; font.bold: true }
+                        border.color: parent.checked ? Theme.accent : Theme.subtle
+                        Text { anchors.centerIn: parent; visible: parent.parent.checked; text: "✓"; color: Theme.accentText; font.pixelSize: 10; font.bold: true }
                     }
                 }
             }
@@ -191,8 +187,8 @@ Popup {
             visible: root.errorText.length > 0
             Layout.fillWidth: true
             text: root.errorText
-            color: "#ffb09b"
-            font.pixelSize: 11
+            color: Theme.danger
+            font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
         }
 
@@ -200,16 +196,15 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Item { Layout.fillWidth: true }
-            Button {
-                implicitHeight: 28; leftPadding: 14; rightPadding: 14; focusPolicy: Qt.ClickFocus
+            FlatButton {
+                implicitHeight: 30; leftPadding: 14; rightPadding: 14; focusPolicy: Qt.ClickFocus
                 text: root.controller.trKey("取消")
                 onClicked: root.close()
-                contentItem: Text { text: parent.text; color: "#eeeef2"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#3a3c43" : "#212124"; border.width: 1; border.color: "#444449" }
             }
-            Button {
+            FlatButton {
                 objectName: "presetSaveConfirmButton"
-                implicitHeight: 28; leftPadding: 16; rightPadding: 16; focusPolicy: Qt.ClickFocus
+                primary: true
+                implicitHeight: 30; leftPadding: 16; rightPadding: 16; focusPolicy: Qt.ClickFocus
                 enabled: root.presetName.trim().length > 0 && (!root.nameExists || root.overwriteExisting)
                 text: root.controller.trKey("保存")
                 onClicked: {
@@ -219,8 +214,6 @@ Popup {
                         root.errorText = root.wf.presetStatusMessage
                     }
                 }
-                contentItem: Text { text: parent.text; color: parent.enabled ? "#252110" : "#888890"; font.pixelSize: 12; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.enabled ? (parent.hovered ? "#f7da6b" : "#f2ce48") : "#3a3a3f" }
             }
         }
     }

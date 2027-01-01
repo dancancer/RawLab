@@ -29,10 +29,9 @@ Popup {
 
     FontMetrics {
         id: labelMetrics
-        font.pixelSize: 11
+        font.pixelSize: Theme.captionSize
     }
 
-    // 与单张导出窗口一致：按当前语言最长左侧标签计算列宽，避免长译文压到右侧控件。
     readonly property real labelWidth: {
         const keys = ["输出目录", "文件前缀", "格式", "照片质量", "TIFF 压缩"]
         let w = 86
@@ -51,50 +50,6 @@ Popup {
     function prepareForOpen() {
         if (root.wf && outputDir.trim().length === 0) {
             outputDir = root.wf.defaultBatchOutputDir()
-        }
-    }
-
-    component DarkComboBox: ComboBox {
-        id: combo
-        focusPolicy: Qt.ClickFocus
-        contentItem: Text {
-            leftPadding: 8; rightPadding: 20
-            text: combo.displayText
-            color: "#eeeef2"
-            font.pixelSize: 11
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            radius: 4; color: "#212124"; border.width: 1
-            border.color: combo.popup.visible ? "#f2ce48" : "#444449"
-        }
-        delegate: ItemDelegate {
-            width: Math.max(0, combo.width - 8)
-            height: 26
-            highlighted: combo.highlightedIndex === index
-            contentItem: Text {
-                text: modelData
-                color: highlighted ? "#f2ce48" : "#eeeef2"
-                font.pixelSize: 11
-                verticalAlignment: Text.AlignVCenter
-            }
-            background: Rectangle {
-                color: highlighted ? "#41454d" : "transparent"
-            }
-        }
-        popup: Popup {
-            y: combo.height + 2
-            width: combo.width
-            padding: 4
-            contentItem: ListView {
-                clip: true
-                implicitHeight: contentHeight
-                model: combo.popup.visible ? combo.delegateModel : null
-                currentIndex: combo.highlightedIndex
-            }
-            background: Rectangle {
-                radius: 5; color: "#292c32"; border.width: 1; border.color: "#444449"
-            }
         }
     }
 
@@ -119,11 +74,11 @@ Popup {
     }
 
     function statusColor(st) {
-        if (st === "running") return "#f2ce48"
-        if (st === "succeeded") return "#7ee08f"
-        if (st === "skipped") return "#b1b1bc"
-        if (st === "failed") return "#ff8c8c"
-        return "#848490"
+        if (st === "running") return Theme.accent
+        if (st === "succeeded") return Theme.success
+        if (st === "skipped") return Theme.muted
+        if (st === "failed") return Theme.danger
+        return Theme.subtle
     }
 
     function formatBytes(b) {
@@ -133,10 +88,10 @@ Popup {
     }
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
@@ -147,44 +102,42 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("批量导出")
-                color: "#eeeef2"
-                font.pixelSize: 15
+                color: Theme.foreground
+                font.pixelSize: Theme.titleSize
                 font.weight: Font.DemiBold
             }
             Text {
                 text: root.controller.trKey("待导出") + ": " + root.targetCount
-                color: "#f2ce48"
+                color: Theme.accent
                 font.family: "monospace"
-                font.pixelSize: 11
+                font.pixelSize: Theme.captionSize
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#444449" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         // Output directory
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("输出目录"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("输出目录"); color: Theme.muted; font.pixelSize: Theme.captionSize }
             TextField {
                 objectName: "batchOutputDirField"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: Theme.controlHeight
                 enabled: !root.wf || !root.wf.batchExportRunning
                 text: root.outputDir
-                color: "#eeeef2"
+                color: Theme.foreground
                 font.family: "monospace"
-                font.pixelSize: 11
+                font.pixelSize: Theme.captionSize
                 onTextEdited: root.outputDir = text
-                background: Rectangle { radius: 4; color: "#212124"; border.width: 1; border.color: parent.activeFocus ? "#f2ce48" : "#444449" }
+                background: Rectangle { radius: Theme.radiusControl; color: Theme.inputSurface; border.width: parent.activeFocus ? 1 : 0; border.color: Theme.accent }
             }
-            Button {
-                implicitHeight: 28; leftPadding: 10; rightPadding: 10; focusPolicy: Qt.ClickFocus
+            FlatButton {
+                compact: true; implicitHeight: Theme.controlHeight; focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
                 text: root.controller.trKey("浏览") + "…"
                 onClicked: outputDirDialog.open()
-                contentItem: Text { text: parent.text; color: "#eeeef2"; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#3a3c43" : "#212124"; border.width: 1; border.color: "#444449" }
             }
         }
 
@@ -192,25 +145,26 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("文件前缀"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("文件前缀"); color: Theme.muted; font.pixelSize: Theme.captionSize }
             TextField {
                 Layout.preferredWidth: 110
-                Layout.preferredHeight: 26
+                Layout.preferredHeight: Theme.compactHeight
                 enabled: !root.wf || !root.wf.batchExportRunning
                 text: root.filenamePrefix
                 placeholderText: root.controller.trKey("可选")
-                placeholderTextColor: "#787882"
-                color: "#eeeef2"
+                placeholderTextColor: Theme.subtle
+                color: Theme.foreground
                 font.family: "monospace"
-                font.pixelSize: 11
+                font.pixelSize: Theme.captionSize
                 onTextEdited: root.filenamePrefix = text
-                background: Rectangle { radius: 4; color: "#212124"; border.width: 1; border.color: parent.activeFocus ? "#f2ce48" : "#444449" }
+                background: Rectangle { radius: Theme.radiusControl; color: Theme.inputSurface; border.width: parent.activeFocus ? 1 : 0; border.color: Theme.accent }
             }
-            Text { text: root.controller.trKey("重名策略"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { text: root.controller.trKey("重名策略"); color: Theme.muted; font.pixelSize: Theme.captionSize }
             DarkComboBox {
                 id: conflictCombo
+                compact: true
                 Layout.fillWidth: true
-                Layout.preferredHeight: 26
+                focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
                 model: [
                     root.controller.trKey("覆盖"),
@@ -226,27 +180,26 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("格式"); color: "#b1b1bc"; font.pixelSize: 11 }
-            Button {
-                Layout.preferredWidth: 88; implicitHeight: 26; focusPolicy: Qt.ClickFocus
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.controller.trKey("格式"); color: Theme.muted; font.pixelSize: Theme.captionSize }
+            FlatButton {
+                Layout.preferredWidth: 88; compact: true; focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
-                readonly property bool selected: root.exportFormat === 0
+                selected: root.exportFormat === 0
+                text: "JPEG"
                 onClicked: root.exportFormat = 0
-                contentItem: Text { text: "JPEG"; color: parent.selected ? "#252110" : "#eeeef2"; font.pixelSize: 11; font.weight: parent.selected ? Font.DemiBold : Font.Normal; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.selected ? "#f2ce48" : "#212124"; border.width: 1; border.color: parent.selected ? "#f2ce48" : "#444449" }
             }
-            Button {
-                Layout.preferredWidth: Math.max(100, implicitWidth); implicitHeight: 26; leftPadding: 10; rightPadding: 10; focusPolicy: Qt.ClickFocus
+            FlatButton {
+                Layout.preferredWidth: Math.max(100, implicitWidth); compact: true; focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
-                readonly property bool selected: root.exportFormat === 1
+                selected: root.exportFormat === 1
+                text: root.controller.trKey("16-bit TIFF")
                 onClicked: root.exportFormat = 1
-                contentItem: Text { text: root.controller.trKey("16-bit TIFF"); color: parent.selected ? "#252110" : "#eeeef2"; font.pixelSize: 11; font.weight: parent.selected ? Font.DemiBold : Font.Normal; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.selected ? "#f2ce48" : "#212124"; border.width: 1; border.color: parent.selected ? "#f2ce48" : "#444449" }
             }
             DarkComboBox {
                 id: batchCsCombo
+                compact: true
                 Layout.fillWidth: true
-                Layout.preferredHeight: 26
+                focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
                 model: ["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB"]
                 currentIndex: root.colorSpace
@@ -258,7 +211,7 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.exportFormat === 0 ? root.controller.trKey("照片质量") : root.controller.trKey("TIFF 压缩"); color: "#b1b1bc"; font.pixelSize: 11 }
+            Text { Layout.preferredWidth: root.labelWidth; Layout.minimumWidth: root.labelWidth; wrapMode: Text.WordWrap; text: root.exportFormat === 0 ? root.controller.trKey("照片质量") : root.controller.trKey("TIFF 压缩"); color: Theme.muted; font.pixelSize: Theme.captionSize }
             Slider {
                 id: batchQualitySlider
                 visible: root.exportFormat === 0
@@ -273,51 +226,43 @@ Popup {
                     x: batchQualitySlider.leftPadding
                     y: batchQualitySlider.topPadding + (batchQualitySlider.availableHeight - height) / 2
                     width: batchQualitySlider.availableWidth
-                    height: 3
-                    radius: 1.5
-                    color: "#3b3e47"
-                    Rectangle {
-                        width: batchQualitySlider.visualPosition * parent.width
-                        height: parent.height
-                        radius: 1.5
-                        color: "#f2ce48"
-                    }
+                    height: Theme.sliderTrackHeight
+                    radius: Theme.sliderTrackHeight / 2.0
+                    color: Theme.outline
                 }
                 handle: Rectangle {
                     x: batchQualitySlider.leftPadding + batchQualitySlider.visualPosition * (batchQualitySlider.availableWidth - width)
                     y: batchQualitySlider.topPadding + (batchQualitySlider.availableHeight - height) / 2
-                    implicitWidth: 12
-                    implicitHeight: 12
-                    radius: 6
-                    color: batchQualitySlider.pressed ? "#ffe37a" : "#f2ce48"
+                    implicitWidth: Theme.sliderThumbSize
+                    implicitHeight: Theme.sliderThumbSize
+                    radius: Theme.sliderThumbSize / 2.0
+                    color: batchQualitySlider.pressed ? "#ffffff" : Theme.foreground
                     border.width: 1
-                    border.color: "#1c1c1e"
+                    border.color: Theme.canvasSurface
                 }
             }
             Text {
                 visible: root.exportFormat === 0
                 Layout.preferredWidth: 28
                 text: root.jpegQuality.toString()
-                color: "#eeeef2"; font.family: "monospace"; font.pixelSize: 11
+                color: Theme.foreground; font.family: "monospace"; font.pixelSize: Theme.captionSize
             }
             RowLayout {
                 visible: root.exportFormat === 1
                 spacing: 4
-                Button {
-                    implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.ClickFocus
+                FlatButton {
+                    compact: true; implicitHeight: 24; focusPolicy: Qt.ClickFocus
                     enabled: !root.wf || !root.wf.batchExportRunning
-                    readonly property bool selected: root.tiffCompression === 0
+                    selected: root.tiffCompression === 0
+                    text: "Deflate"
                     onClicked: root.tiffCompression = 0
-                    contentItem: Text { text: "Deflate"; color: parent.selected ? "#252110" : "#eeeef2"; font.pixelSize: 10 }
-                    background: Rectangle { radius: 4; color: parent.selected ? "#f2ce48" : "#212124"; border.width: 1; border.color: "#444449" }
                 }
-                Button {
-                    implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.ClickFocus
+                FlatButton {
+                    compact: true; implicitHeight: 24; focusPolicy: Qt.ClickFocus
                     enabled: !root.wf || !root.wf.batchExportRunning
-                    readonly property bool selected: root.tiffCompression === 1
+                    selected: root.tiffCompression === 1
+                    text: "LZW"
                     onClicked: root.tiffCompression = 1
-                    contentItem: Text { text: "LZW"; color: parent.selected ? "#252110" : "#eeeef2"; font.pixelSize: 10 }
-                    background: Rectangle { radius: 4; color: parent.selected ? "#f2ce48" : "#212124"; border.width: 1; border.color: "#444449" }
                 }
             }
             CheckBox {
@@ -325,11 +270,11 @@ Popup {
                 enabled: !root.wf || !root.wf.batchExportRunning
                 onToggled: root.limitLongEdge = checked
                 text: root.controller.trKey("限制长边")
-                contentItem: Text { leftPadding: 20; text: parent.text; color: "#eeeef2"; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter }
+                contentItem: Text { leftPadding: 20; text: parent.text; color: Theme.foreground; font.pixelSize: Theme.captionSize; verticalAlignment: Text.AlignVCenter }
                 indicator: Rectangle {
-                    implicitWidth: 14; implicitHeight: 14; y: (parent.height - height) / 2; radius: 3
-                    color: parent.checked ? "#f2ce48" : "#212124"; border.width: 1; border.color: parent.checked ? "#f2ce48" : "#787882"
-                    Text { anchors.centerIn: parent; visible: parent.parent.checked; text: "✓"; color: "#252110"; font.pixelSize: 9; font.bold: true }
+                    implicitWidth: 14; implicitHeight: 14; y: (parent.height - height) / 2; radius: Theme.radiusPreview
+                    color: parent.checked ? Theme.accent : Theme.inputSurface; border.width: 1; border.color: parent.checked ? Theme.accent : Theme.subtle
+                    Text { anchors.centerIn: parent; visible: parent.parent.checked; text: "✓"; color: Theme.accentText; font.pixelSize: 9; font.bold: true }
                 }
             }
             SpinBox {
@@ -337,50 +282,30 @@ Popup {
                 objectName: "batchLongEdgeSpin"
                 visible: root.limitLongEdge
                 Layout.preferredWidth: 114
-                Layout.preferredHeight: 26
+                Layout.preferredHeight: Theme.compactHeight
                 enabled: !root.wf || !root.wf.batchExportRunning
                 from: 512; to: 65500; stepSize: 256; value: root.longEdgePx; editable: true
                 onValueModified: root.longEdgePx = value
                 contentItem: TextInput {
                     z: 2
                     text: batchLongEdgeSpin.textFromValue(batchLongEdgeSpin.value, batchLongEdgeSpin.locale)
-                    font.family: "monospace"
-                    font.pixelSize: 11
-                    color: "#eeeef2"
-                    selectionColor: "#f2ce48"
-                    selectedTextColor: "#252110"
-                    horizontalAlignment: Qt.AlignHCenter
-                    verticalAlignment: Qt.AlignVCenter
-                    readOnly: !batchLongEdgeSpin.editable
-                    validator: batchLongEdgeSpin.validator
+                    font.family: "monospace"; font.pixelSize: Theme.captionSize; color: Theme.foreground
+                    selectionColor: Theme.accent; selectedTextColor: Theme.accentText
+                    horizontalAlignment: Qt.AlignHCenter; verticalAlignment: Qt.AlignVCenter
+                    readOnly: !batchLongEdgeSpin.editable; validator: batchLongEdgeSpin.validator
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                 }
                 up.indicator: Rectangle {
-                    x: batchLongEdgeSpin.width - width
-                    height: parent.height
-                    implicitWidth: 24
-                    radius: 4
-                    color: batchLongEdgeSpin.up.pressed ? "#444752" : (batchLongEdgeSpin.up.hovered ? "#343740" : "#25262b")
-                    border.width: 1
-                    border.color: "#444449"
-                    Text { anchors.centerIn: parent; text: "+"; color: "#eeeef2"; font.pixelSize: 12 }
+                    x: batchLongEdgeSpin.width - width; height: parent.height; implicitWidth: 24; radius: Theme.radiusSmall
+                    color: batchLongEdgeSpin.up.pressed ? Theme.pressedSurface : (batchLongEdgeSpin.up.hovered ? Theme.hoverSurface : Theme.raisedSurface)
+                    Text { anchors.centerIn: parent; text: "+"; color: Theme.foreground; font.pixelSize: Theme.bodySize }
                 }
                 down.indicator: Rectangle {
-                    x: 0
-                    height: parent.height
-                    implicitWidth: 24
-                    radius: 4
-                    color: batchLongEdgeSpin.down.pressed ? "#444752" : (batchLongEdgeSpin.down.hovered ? "#343740" : "#25262b")
-                    border.width: 1
-                    border.color: "#444449"
-                    Text { anchors.centerIn: parent; text: "−"; color: "#eeeef2"; font.pixelSize: 12 }
+                    x: 0; height: parent.height; implicitWidth: 24; radius: Theme.radiusSmall
+                    color: batchLongEdgeSpin.down.pressed ? Theme.pressedSurface : (batchLongEdgeSpin.down.hovered ? Theme.hoverSurface : Theme.raisedSurface)
+                    Text { anchors.centerIn: parent; text: "−"; color: Theme.foreground; font.pixelSize: Theme.bodySize }
                 }
-                background: Rectangle {
-                    radius: 4
-                    color: "#212124"
-                    border.width: 1
-                    border.color: batchLongEdgeSpin.activeFocus ? "#f2ce48" : "#444449"
-                }
+                background: Rectangle { radius: Theme.radiusSmall; color: Theme.inputSurface; border.width: batchLongEdgeSpin.activeFocus ? 1 : 0; border.color: Theme.accent }
             }
         }
 
@@ -394,12 +319,12 @@ Popup {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 6
                 radius: 3
-                color: "#1b1d21"
+                color: Theme.progressSurface
                 Rectangle {
                     width: parent.width * (root.wf ? Math.max(0.0, Math.min(1.0, root.wf.batchExportProgress)) : 0.0)
                     height: parent.height
                     radius: 3
-                    color: "#f2ce48"
+                    color: Theme.accent
                 }
             }
 
@@ -407,17 +332,15 @@ Popup {
                 objectName: "batchExportStatusLabel"
                 Layout.fillWidth: true
                 text: root.wf ? root.wf.batchExportStatusMessage : ""
-                color: (root.wf && root.wf.batchExportRunning) ? "#f2ce48" : "#d8d8e2"
-                font.pixelSize: 11
+                color: (root.wf && root.wf.batchExportRunning) ? Theme.accent : Theme.foreground
+                font.pixelSize: Theme.captionSize
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 164
-                radius: 4
-                color: "#1c1e22"
-                border.width: 1
-                border.color: "#363840"
+                radius: Theme.radiusSmall
+                color: Theme.inputSurface
 
                 ListView {
                     objectName: "batchExportQueueList"
@@ -431,8 +354,8 @@ Popup {
                         required property var modelData
                         width: ListView.view.width
                         height: messageText.visible ? messageText.implicitHeight + 34 : 28
-                        radius: 3
-                        color: "#25272d"
+                        radius: Theme.radiusPreview
+                        color: Theme.raisedSurface
 
                         Text {
                             id: messageText
@@ -443,8 +366,8 @@ Popup {
                             anchors.bottom: parent.bottom
                             anchors.margins: 8
                             text: modelData.message || ""
-                            color: modelData.status === "failed" ? "#ffb09b" : "#a5a5b0"
-                            font.pixelSize: 10
+                            color: modelData.status === "failed" ? Theme.danger : Theme.muted
+                            font.pixelSize: Theme.smallSize
                             wrapMode: Text.Wrap
                         }
 
@@ -461,24 +384,24 @@ Popup {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 0
                                 text: modelData.fileName || ""
-                                color: "#eeeef2"
+                                color: Theme.foreground
                                 font.family: "monospace"
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.captionSize
                                 elide: Text.ElideMiddle
                             }
 
                             Text {
                                 visible: (modelData.bytesWritten || 0) > 0
                                 text: root.formatBytes(modelData.bytesWritten)
-                                color: "#848490"
+                                color: Theme.subtle
                                 font.family: "monospace"
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.smallSize
                             }
 
                             Text {
                                 text: root.statusLabel(modelData.status)
                                 color: root.statusColor(modelData.status)
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.smallSize
                                 font.weight: Font.DemiBold
                             }
                         }
@@ -501,27 +424,25 @@ Popup {
             spacing: 8
             Item { Layout.fillWidth: true }
 
-            Button {
+            FlatButton {
                 objectName: "batchExportCancelButton"
                 visible: root.wf && root.wf.batchExportRunning
+                destructive: true
                 implicitHeight: 30; leftPadding: 14; rightPadding: 14; focusPolicy: Qt.ClickFocus
                 text: root.controller.trKey("停止导出")
                 onClicked: if (root.wf) root.wf.cancelBatchExport()
-                contentItem: Text { text: parent.text; color: "#ffb09b"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#42282a" : "#2b2122"; border.width: 1; border.color: "#7a4448" }
             }
 
-            Button {
+            FlatButton {
                 implicitHeight: 30; leftPadding: 14; rightPadding: 14; focusPolicy: Qt.ClickFocus
                 enabled: !root.wf || !root.wf.batchExportRunning
                 text: root.controller.trKey("关闭")
                 onClicked: root.close()
-                contentItem: Text { text: parent.text; color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#3a3c43" : "#212124"; border.width: 1; border.color: "#444449" }
             }
 
-            Button {
+            FlatButton {
                 objectName: "batchExportStartButton"
+                primary: true
                 implicitHeight: 30; leftPadding: 16; rightPadding: 16; focusPolicy: Qt.ClickFocus
                 enabled: (!root.wf || !root.wf.batchExportRunning) && root.targetCount > 0 && root.outputDir.trim().length > 0
                 text: root.controller.trKey("开始批量导出")
@@ -556,8 +477,6 @@ Popup {
                         )
                     }
                 }
-                contentItem: Text { text: parent.text; color: parent.enabled ? "#252110" : "#888890"; font.pixelSize: 12; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.enabled ? (parent.hovered ? "#f7da6b" : "#f2ce48") : "#3a3a3f" }
             }
         }
     }
