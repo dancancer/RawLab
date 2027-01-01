@@ -21,14 +21,15 @@
 #include <QQmlExtensionPlugin>
 #include <QScopeGuard>
 #include <QTemporaryDir>
-#include <QThread>
 #include <QtTest>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <set>
+#include <thread>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
@@ -224,16 +225,22 @@ private slots:
         ctrl.photoIdentity()->configureBackfillForTesting(opts);
         ctrl.setDataDir(dataDir);
 
-        // 在一步进行中高频短暂暂停后立刻解除，稳定触发 SONY2FUJI_STATUS_CANCELLED 且 pauseTokens_ 已空。
-        for (int pulse = 0; pulse < 40 && !finished.load(std::memory_order_acquire); ++pulse) {
-            QTest::qWait(1);
-            ctrl.photoIdentity()->setSingleExportPaused(true);
-            QThread::usleep(200);
-            ctrl.photoIdentity()->setSingleExportPaused(false);
-        }
-
-        // 等待补齐全部跑完并自动停下。
+        // 紧挨着 pause(true)->pause(false) 制造极短暂停窗口：一旦 cancel_cb 撞上 true，
+        // backfill_step 还没退出回到 workerLoop 锁内，pauseTokens_ 就已清空，精确命中取消恢复分支。
+        std::atomic<bool> stopPulser{false};
+        std::thread pulser([&] {
+            for (int pulse = 0; pulse < 400 && !stopPulser.load(std::memory_order_acquire) &&
+                                !finished.load(std::memory_order_acquire); ++pulse) {
+                ctrl.photoIdentity()->setSingleExportPaused(true);
+                ctrl.photoIdentity()->setSingleExportPaused(false);
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+            }
+        });
         QTRY_VERIFY_WITH_TIMEOUT(!ctrl.photoIdentity()->isBackfillActive(), 15000);
+        stopPulser.store(true, std::memory_order_release);
+        if (pulser.joinable()) {
+            pulser.join();
+        }
         QVERIFY(ctrl.photoIdentity()->waitForBackfillIdle(5000));
         QVERIFY(finished.load(std::memory_order_acquire));
 
