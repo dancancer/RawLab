@@ -29,7 +29,7 @@
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/canvas/PhotoCanvas.kt": 1190,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/controls/LocalMasksControls.kt": 1013,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/render/EditorRenderer.kt": 1727,
-    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentDock.kt": 954,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentDock.kt": 847,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/EditorScreen.kt": 1569,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/NativeProcessor.kt": 1573,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/ParamsBinaryTlv.kt": 1427,
@@ -227,7 +227,7 @@
       "AnalogNegativeScanControls": 158
     },
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentDock.kt": {
-      "AdjustmentDock": 629
+      "AdjustmentDock": 578
     },
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentPresetSheet.kt": {
       "AdjustmentPresetSheet": 221

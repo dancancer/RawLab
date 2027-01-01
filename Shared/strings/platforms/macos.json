@@ -4976,6 +4976,12 @@
       "formats": [],
       "source": "没有找到明显的主体。"
     },
+    "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。"
+    },
     "没有被忽略或不支持的项。": {
       "formats": [],
       "source": "没有被忽略或不支持的项。"
@@ -5830,6 +5836,20 @@
     "编辑": {
       "formats": [],
       "source": "编辑"
+    },
+    "编辑库已恢复": {
+      "formats": [],
+      "source": "编辑库已恢复"
+    },
+    "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。": {
+      "formats": [],
+      "source": "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。"
+    },
+    "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "编辑库损坏，已用 {0} 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。"
     },
     "缩小": {
       "formats": [],
@@ -9062,6 +9082,14 @@
       "ja": "一括書き出しはありません",
       "zh-Hans": "没有批量任务"
     },
+    "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。": {
+      "de": "Die Bearbeitungsbibliothek wurde nicht gefunden und aus dem Backup vom {0} wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein.",
+      "en": "The edit library was missing and restored from the {0} backup. Adjustments made after that may be lost.",
+      "es": "No se encontró la biblioteca de ediciones y se restauró desde la copia de seguridad del {0}. Es posible que se hayan perdido los ajustes posteriores.",
+      "fr": "La bibliothèque d’éditions est introuvable et a été restaurée à partir de la sauvegarde du {0}. Les réglages effectués depuis peuvent être perdus.",
+      "ja": "編集ライブラリが見つからなかったため、{0} のバックアップから復元しました。それ以降の調整は失われている可能性があります。",
+      "zh-Hans": "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。"
+    },
     "洋红蒙版叠加": {
       "de": "Magenta-Maskenüberlagerung",
       "en": "Magenta Mask Overlay",
@@ -9293,6 +9321,30 @@
       "fr": "Terminer cette tâche par lot ?",
       "ja": "この一括処理を終了しますか？",
       "zh-Hans": "结束此批量任务？"
+    },
+    "编辑库已恢复": {
+      "de": "Bearbeitungsbibliothek wiederhergestellt",
+      "en": "Edit Library Restored",
+      "es": "Biblioteca de ediciones restaurada",
+      "fr": "Bibliothèque d’éditions restaurée",
+      "ja": "編集ライブラリを復元しました",
+      "zh-Hans": "编辑库已恢复"
+    },
+    "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。": {
+      "de": "Die Bearbeitungsbibliothek war beschädigt und es wurde kein verwendbares Backup gefunden, daher wurde eine neue leere Bibliothek erstellt; die beschädigte Datei wurde im selben Ordner behalten.",
+      "en": "The edit library was damaged and no usable backup was found, so a new empty library was created; the damaged file was kept in the same folder.",
+      "es": "La biblioteca de ediciones estaba dañada y no se encontró ninguna copia de seguridad utilizable, por lo que se creó una biblioteca vacía nueva; el archivo dañado se conservó en la misma carpeta.",
+      "fr": "La bibliothèque d’éditions était endommagée et aucune sauvegarde utilisable n’a été trouvée ; une nouvelle bibliothèque vide a été créée et le fichier endommagé a été conservé dans le même dossier.",
+      "ja": "編集ライブラリが破損しており、使用できるバックアップも見つからなかったため、空のライブラリを新しく作成しました。破損したファイルは同じフォルダに残してあります。",
+      "zh-Hans": "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。"
+    },
+    "编辑库损坏，已用 {0} 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。": {
+      "de": "Die Bearbeitungsbibliothek war beschädigt und wurde aus dem Backup vom {0} wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein; die beschädigte Datei wurde im selben Ordner behalten.",
+      "en": "The edit library was damaged and restored from the {0} backup. Adjustments made after that may be lost; the damaged file was kept in the same folder.",
+      "es": "La biblioteca de ediciones estaba dañada y se restauró desde la copia de seguridad del {0}. Es posible que se hayan perdido los ajustes posteriores; el archivo dañado se conservó en la misma carpeta.",
+      "fr": "La bibliothèque d’éditions était endommagée et a été restaurée à partir de la sauvegarde du {0}. Les réglages effectués depuis peuvent être perdus ; le fichier endommagé a été conservé dans le même dossier.",
+      "ja": "編集ライブラリが破損していたため、{0} のバックアップから復元しました。それ以降の調整は失われている可能性があります。破損したファイルは同じフォルダに残してあります。",
+      "zh-Hans": "编辑库损坏，已用 {0} 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。"
     },
     "胶片、导入外观和大师配方共用": {
       "de": "Für Filmsimulationen, importierte Looks und Meisterrezepte",

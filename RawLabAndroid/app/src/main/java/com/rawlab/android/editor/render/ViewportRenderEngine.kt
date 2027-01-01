@@ -23,6 +23,7 @@ internal class ViewportRenderEngine(
     private val onPreviewAccepted: (Result<WorkResult>) -> Unit = {},
     private val onLateExportCompleted: (WorkResult) -> Unit = {},
     private val onRenderSubmittedHook: (Work) -> Unit = {},
+    private val onDetailBusyChanged: (Boolean) -> Unit = {},
 ) {
     private data class DetailTilePlan(
         val visible: List<DetailTileSpec>,
@@ -55,6 +56,18 @@ internal class ViewportRenderEngine(
     private var inFlightHdrDetailRequest: ViewportRoiRequest? = null
     private var scheduledHdrDetailRequest: ViewportRoiRequest? = null
     private var lastNativeSize: Pair<Int, Int>? = null
+    private var lastReportedDetailBusy: Boolean = false
+
+    val isDetailBusy: Boolean
+        get() = detailDebounceJob?.isActive == true || inFlightDetailTileKey != null || inFlightHdrDetailRequest != null
+
+    private fun syncDetailBusy() {
+        val busy = isDetailBusy
+        if (busy != lastReportedDetailBusy) {
+            lastReportedDetailBusy = busy
+            onDetailBusyChanged(busy)
+        }
+    }
 
     internal val queue = RenderQueue<Work, WorkResult>(
         session.dependencies.renderGateway::perform,
@@ -69,6 +82,7 @@ internal class ViewportRenderEngine(
                         if (!session.disposed && result.isSuccess) {
                             onPreviewAccepted(result)
                         }
+                        syncDetailBusy()
                     }
                     return@mainDelivery
                 }
@@ -135,6 +149,7 @@ internal class ViewportRenderEngine(
             progressivePreviewFloor = submitted
         }
         currentRevision = submitted
+        syncDetailBusy()
         session.emit(EditorSessionEvent.RenderSubmitted(submitted, work))
         return submitted
     }
@@ -319,6 +334,7 @@ internal class ViewportRenderEngine(
                     scheduleDetailWork(activeRequest, remaining, delayMs = 0L)
                 }
             }
+            syncDetailBusy()
             return
         }
         if (overlay.hdrResult != null) {
@@ -327,6 +343,7 @@ internal class ViewportRenderEngine(
         if (lastDetailRequest != null) {
             session.mutable.value = session.mutable.value.copy(detail = overlay, detailTiles = emptyList())
         }
+        syncDetailBusy()
     }
 
     @Suppress("DEPRECATION")
@@ -358,6 +375,7 @@ internal class ViewportRenderEngine(
         }
         tileCache.reclaimMemory()
         clearOverlayStateIfPresent()
+        syncDetailBusy()
     }
 
     private fun clearOverlayStateIfPresent() {
@@ -372,6 +390,7 @@ internal class ViewportRenderEngine(
         detailDebounceJob = null
         scheduledDetailTileKey = null
         scheduledHdrDetailRequest = null
+        syncDetailBusy()
     }
 
     private fun planDetailTiles(request: ViewportRoiRequest, preview: PreviewPair): DetailTilePlan {
@@ -465,9 +484,12 @@ internal class ViewportRenderEngine(
             scheduledDetailTileKey = null
             scheduledHdrDetailRequest = null
             val current = session.mutable.value
-            if (!canScheduleDetail(current)) return@launch
-            val photo = current.photo ?: return@launch
-            val preview = current.preview ?: return@launch
+            if (!canScheduleDetail(current)) {
+                syncDetailBusy()
+                return@launch
+            }
+            val photo = current.photo ?: run { syncDetailBusy(); return@launch }
+            val preview = current.preview ?: run { syncDetailBusy(); return@launch }
             val effectiveRoi = if (tileSpec != null) {
                 request.copy(
                     visibleRect = tileSpec.rect,
@@ -485,6 +507,7 @@ internal class ViewportRenderEngine(
                         tilePlanner,
                     )
                 ) {
+                    syncDetailBusy()
                     return@launch
                 }
                 request
@@ -507,5 +530,6 @@ internal class ViewportRenderEngine(
                 ),
             )
         }
+        syncDetailBusy()
     }
 }

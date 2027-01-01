@@ -59,11 +59,11 @@ internal class EditorStrings(
 
 internal interface EditorRenderGateway {
     fun perform(work: Work, cancellation: RenderCancellation): WorkResult
-    fun renderRecipeThumbnail(
+    fun renderLookThumbnail(
         photo: ImportedPhoto,
         settings: EditSettings,
         gpuMode: Int,
-        edge: Int = MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE,
+        edge: Int = LookPreviewPlanner.THUMBNAIL_LONG_EDGE,
         shouldContinue: () -> Boolean = { true },
     ): Bitmap? = null
     fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) = Unit
@@ -79,13 +79,13 @@ internal interface EditorRenderGateway {
 
 internal class DefaultEditorRenderGateway(val renderer: EditorRenderer) : EditorRenderGateway {
     override fun perform(work: Work, cancellation: RenderCancellation): WorkResult = renderer.perform(work, cancellation)
-    override fun renderRecipeThumbnail(
+    override fun renderLookThumbnail(
         photo: ImportedPhoto,
         settings: EditSettings,
         gpuMode: Int,
         edge: Int,
         shouldContinue: () -> Boolean,
-    ): Bitmap? = renderer.renderRecipeThumbnail(photo, settings, gpuMode, edge, shouldContinue)
+    ): Bitmap? = renderer.renderLookThumbnail(photo, settings, gpuMode, edge, shouldContinue)
     override fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) {
         renderer.onExportProgress = listener ?: { _, _ -> }
     }
@@ -200,8 +200,10 @@ internal class EditorDependencies(
         com.rawlab.android.engine.ToneCurveSampling.sampleParametricValue(settings, x)
     },
     val viewportTilePlanner: ViewportTilePlanner = NativeViewportTilePlanner,
-    val masterRecipePreviewDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    val masterRecipePreviewDebounceMs: Long = MasterRecipePreviewPlanner.REFRESH_DEBOUNCE_MS,
+    val lookPreviewDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    val lookPreviewDebounceMs: Long = LookPreviewPlanner.REFRESH_DEBOUNCE_MS,
+    val lookPreviewMaxCachedEntries: Int = LookPreviewPlanner.defaultMaxCachedEntries(),
+    val lookPreviewNeighborPadding: Int = LookPreviewPlanner.DEFAULT_FILM_NEIGHBOR_PADDING,
     val referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage, batchProcessorFactory),
     val referenceDispatcher: CoroutineDispatcher? = null,
     val albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { storage.album() },

@@ -777,7 +777,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             "cmake": f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{cmake_log}"\nexit 0\n',
             "shasum": (
                 "#!/bin/bash\n"
-                "if [[ \"${3:-}\" == - ]]; then cat >/dev/null; exit 0; fi\n"
+                "if [[ \"${!#}\" == - ]]; then cat >/dev/null; exit 0; fi\n"
                 "echo '0000000000000000000000000000000000000000000000000000000000000000  archive'\n"
             ),
             "ditto": (

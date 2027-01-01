@@ -482,6 +482,10 @@ extension EditorModel {
         get { statusStateSlice.saveError }
         set { statusStateSlice.saveError = newValue }
     }
+    var storeRecoveryNotice: String? {
+        get { statusStateSlice.storeRecoveryNotice }
+        set { statusStateSlice.storeRecoveryNotice = newValue }
+    }
     var processingMigrationReceipt: ProcessingMigrationReceipt<MacPhotoEditState>? {
         get { documentState.processingMigrationReceipt }
         set { documentState.processingMigrationReceipt = newValue }

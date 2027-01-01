@@ -163,8 +163,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
     onMaskBrushFull: () -> Unit = {}, subjectMask: SubjectMaskActions = SubjectMaskActions(),
-    masterRecipePreviews: Map<String, android.graphics.Bitmap> = emptyMap(),
-    onMasterRecipePickerVisibilityChange: (Boolean) -> Unit = {},
+    lookPreviews: LookPreviewUiState = LookPreviewUiState(),
     snapshotLibrary: SnapshotLibraryUiState = SnapshotLibraryUiState(),
     onReloadSnapshots: () -> Unit = {},
     onCreateSnapshot: (String) -> Unit = {},
@@ -520,15 +519,12 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     LaunchedEffect(targetWorkspace) { if (!targetWorkspace && liveTarget.state.enabled) liveTarget.enabled(false) }
     LaunchedEffect(wbWorkspace) { if (!wbWorkspace && liveWbProbe.state.enabled) liveWbProbe.enabled(false) }
     LaunchedEffect(pointColorWorkspace) { if (!pointColorWorkspace && livePointColorProbe.enabled) livePointColorProbe.setEnabled(false) }
-    val masterRecipePickerVisible = state.photo != null && !view.purePreview &&
-        toolOpen && !quickPresetsVisible && tool == 15 && !hdrMode
-    val liveOnMasterRecipePickerVisibilityChange by rememberUpdatedState(onMasterRecipePickerVisibilityChange)
-    LaunchedEffect(masterRecipePickerVisible) {
-        liveOnMasterRecipePickerVisibilityChange(masterRecipePickerVisible)
-    }
-    DisposableEffect(Unit) {
-        onDispose { liveOnMasterRecipePickerVisibilityChange(false) }
-    }
+    val pickerActive = state.photo != null && !view.purePreview && toolOpen && !quickPresetsVisible && !hdrMode
+    BindLookPreviewVisibility(
+        masterRecipeVisible = pickerActive && tool == 15,
+        filmVisible = pickerActive && tool == 0,
+        lookPreviews = lookPreviews,
+    )
     LaunchedEffect(targetMode, wbTargetMode, pointColorTargetMode) {
         if (targetMode || wbTargetMode || pointColorTargetMode) {
             view = view.cancelHold()
@@ -714,7 +710,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                 photoCanvas.zoom?.scale ?: 1f, { photoCanvas.zoom = com.rawlab.android.editor.canvas.PhotoZoom(1f) }),
             onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
             maskColorEyedropperEnabled = maskColorEyedropperEnabled, onToggleMaskColorEyedropper = onToggleMaskColorEyedropper, subjectMask = subjectMask,
-            masterRecipePreviews = masterRecipePreviews)
+            lookPreviews = lookPreviews)
     })
     val resetPresentation = if (state.photo != null && !view.purePreview) EditorWorkspaceResetPresentation.make(
         state = state, toolOpen = toolOpen, quickPresetsVisible = quickPresetsVisible,

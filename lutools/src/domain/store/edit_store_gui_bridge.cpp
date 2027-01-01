@@ -12,6 +12,45 @@ namespace store {
 using platform::ScopedFileLock;
 using platform::StoreError;
 
+namespace {
+
+// 记录 edits.json 与库最近一次一致的时刻（取当前时间与库内最大 updated_at_ms 中的较大者）。
+void recordBridgeJsonSyncedAtMs(sqlite3* editsDb) {
+    int64_t maxUpdatedAt = 0;
+    SqliteStmt maxSt(editsDb, "SELECT COALESCE(MAX(updated_at_ms), 0) FROM edit_records;");
+    if (maxSt.stepRow(editsDb)) {
+        maxUpdatedAt = maxSt.colInt64(0);
+    }
+    const int64_t syncedAtMs = std::max<int64_t>(platform::currentUnixMillis(), maxUpdatedAt);
+    setMetaValue(editsDb, "bridge_json_synced_at_ms", std::to_string(syncedAtMs));
+}
+
+// 在 edits.json 写盘成功之后再用小事务记下指纹与同步时刻，避免写盘失败时误把旧文件当外部改动。
+void recordEditsBridgeMirrorMetaAfterWrite(
+    sqlite3* editsDb,
+    const std::filesystem::path& editsJsonPath,
+    const std::string& encodedJson) {
+    SqliteTx metaTx(editsDb);
+    setMetaValue(editsDb, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
+    recordBridgeJsonSyncedAtMs(editsDb);
+    if (encodedJson.size() > kAlwaysHashBridgeThresholdBytes) {
+        uint64_t writtenSize = 0;
+        const std::string statSig = readFileStatSignature(editsJsonPath, writtenSize);
+        if (!statSig.empty()) {
+            setMetaValue(editsDb, "bridge_json_stat", statSig);
+        }
+    }
+    metaTx.commit();
+}
+
+void recordPresetsBridgeShaAfterWrite(sqlite3* presetsDb, const std::string& encodedJson) {
+    SqliteTx metaTx(presetsDb);
+    setMetaValue(presetsDb, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
+    metaTx.commit();
+}
+
+}  // namespace
+
 void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
     std::error_code ec;
     if (!std::filesystem::exists(presetsJsonPath_, ec)) {
@@ -23,8 +62,8 @@ void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
         return;
     }
 
+    // 外部改过 presets.json 时按规则合并，不清空库里已有预设和已退役记录。
     SqliteTx tx(presetsDb_);
-    execSql(presetsDb_, "DELETE FROM presets; DELETE FROM retired_preset_ids;");
     migrateLegacyPresetsInTxLocked();
     tx.commit();
 }
@@ -189,7 +228,6 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
             encodedJson += dumpCompactJson(Json(retiredIds));
             encodedJson.push_back('}');
 
-            setMetaValue(presetsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
             seq = bumpNotifySeqInTxLocked(presetsDb_);
             tx.commit();
         }
@@ -197,12 +235,13 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
     });
 
     platform::atomicWriteBytes(presetsJsonPath_, encodedJson);
+    recordPresetsBridgeShaAfterWrite(presetsDb_, encodedJson);
     writeNotifyFileLocked(presetsNotifyPath_, seq);
 
     return outcome;
 }
 
-void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
+void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows, bool forceFileWins) {
     std::error_code ec;
     if (!std::filesystem::exists(editsJsonPath_, ec)) {
         return;
@@ -254,8 +293,12 @@ void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
         }
     }
 
+    // 外部改过 edits.json（最多只镜像 128 条）时，按既有规则合并文件里的记录与回执，保留库中其余记录不清空。
     SqliteTx tx(editsDb_);
-    execSql(editsDb_, "DELETE FROM edit_records; DELETE FROM processing_migrations; DELETE FROM store_meta WHERE key='root_unknown_json';");
+    if (forceFileWins) {
+        // 备份恢复且 edits.json 比备份新时，这一次以文件为准，同时记录基准时刻保护恢复后的新保存。
+        recordBridgeJsonSyncedAtMs(editsDb_);
+    }
     migrateLegacyEditsInTxLocked();
     tx.commit();
 }
@@ -502,7 +545,6 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                     rootSlices["version"] = "1";
                 }
                 encodedJson = encodeRawMapSorted(rootSlices);
-                setMetaValue(editsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
                 wroteJsonMirror = true;
             }
             seq = bumpNotifySeqInTxLocked(editsDb_);
@@ -512,13 +554,7 @@ void EditStoreSqlite::syncEditWithJsonBridge(
 
     if (wroteJsonMirror) {
         platform::atomicWriteBytes(editsJsonPath_, encodedJson);
-        if (encodedJson.size() > kAlwaysHashBridgeThresholdBytes) {
-            uint64_t writtenSize = 0;
-            const std::string statSig = readFileStatSignature(editsJsonPath_, writtenSize);
-            if (!statSig.empty()) {
-                setMetaValue(editsDb_, "bridge_json_stat", statSig);
-            }
-        }
+        recordEditsBridgeMirrorMetaAfterWrite(editsDb_, editsJsonPath_, encodedJson);
     }
     writeNotifyFileLocked(editsNotifyPath_, seq);
 }

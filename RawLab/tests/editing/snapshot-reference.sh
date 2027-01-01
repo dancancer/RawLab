@@ -14,6 +14,7 @@ for source in \
     domain/store/edit_store_legacy_canon \
     domain/store/edit_store_strict_json \
     domain/store/edit_store_sqlite \
+    domain/store/edit_store_backup \
     domain/store/edit_store_sqlite_migrate \
     domain/store/edit_store_sqlite_snapshots \
     domain/store/edit_store_sqlite_presets \

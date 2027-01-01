@@ -1059,11 +1059,11 @@ internal class EditorRenderer(
         activeSessionHandle = it.sessionHandle()
     }
 
-    fun renderRecipeThumbnail(
+    fun renderLookThumbnail(
         photo: ImportedPhoto,
         settings: EditSettings,
         gpuMode: Int,
-        edge: Int = com.rawlab.android.editor.MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE,
+        edge: Int = com.rawlab.android.editor.LookPreviewPlanner.THUMBNAIL_LONG_EDGE,
         shouldContinue: () -> Boolean = { true },
     ): Bitmap? = synchronized(storage) {
         if (closed || !shouldContinue()) return null

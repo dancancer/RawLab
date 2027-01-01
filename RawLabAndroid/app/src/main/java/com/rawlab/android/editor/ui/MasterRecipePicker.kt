@@ -1,15 +1,11 @@
 package com.rawlab.android.editor.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -32,11 +28,13 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,6 +48,7 @@ import com.rawlab.android.looks.localizedName
 import com.rawlab.android.looks.localizedSubtitle
 import com.rawlab.android.ui.AppIcons
 import com.rawlab.android.ui.assetBitmap
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,11 +57,27 @@ internal fun MasterRecipePicker(
     selected: String?,
     enabled: Boolean,
     previews: Map<String, Bitmap> = emptyMap(),
+    onVisibleIdsChange: (Set<String>) -> Unit = {},
+    livePreviewsEnabled: Boolean = true,
+    onLivePreviewsEnabledChange: (Boolean) -> Unit = {},
     applyFromOriginalEnabled: Boolean = false,
     onApplyFromOriginal: () -> Unit = {},
     onSelect: (MasterRecipe?) -> Unit,
 ) {
     val list = rememberLazyListState()
+    val liveOnVisibleIdsChange by rememberUpdatedState(onVisibleIdsChange)
+    LaunchedEffect(list) {
+        snapshotFlow {
+            list.layoutInfo.visibleItemsInfo
+                .mapNotNull { (it.key as? String)?.takeIf { id -> id != "neutral" } }
+                .toSet()
+        }
+            .distinctUntilChanged()
+            .collect { visibleIds -> liveOnVisibleIdsChange(visibleIds) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { liveOnVisibleIdsChange(emptySet()) }
+    }
     val hintText = stringResource(R.string.recipe_apply_from_original_hint)
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -90,6 +105,11 @@ internal fun MasterRecipePicker(
                     )
                 }
             }
+            LookLivePreviewToggleButton(
+                checked = livePreviewsEnabled,
+                onCheckedChange = onLivePreviewsEnabledChange,
+                testTag = "recipes.livePreviewToggle",
+            )
         }
         LazyRow(
             state = list,
@@ -98,42 +118,35 @@ internal fun MasterRecipePicker(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(listOf<MasterRecipe?>(null) + recipes, key = { it?.id ?: "neutral" }) { recipe ->
+                val isSelected = selected == recipe?.id
                 Column(
-                    Modifier.width(112.dp).selectable(
-                        selected == recipe?.id,
+                    Modifier.width(LookPreviewCardSpec.CARD_WIDTH).selectable(
+                        isSelected,
                         enabled = enabled,
                         role = Role.RadioButton,
                         onClick = { onSelect(recipe) },
                     ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(
-                        Modifier.size(64.dp)
-                            .clipToBounds()
-                            .border(
-                                1.dp,
-                                if (selected == recipe?.id) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outline,
-                            ),
-                        contentAlignment = Alignment.Center,
+                    val activeLive = recipe?.id?.let(previews::get)?.takeUnless { it.isRecycled }
+                    val staticArtwork = if (activeLive == null) {
+                        recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
+                    } else {
+                        null
+                    }
+                    LookPreviewFrame(
+                        livePreview = activeLive,
+                        staticArtwork = staticArtwork,
+                        fallbackArtworkSize = LookPreviewCardSpec.FALLBACK_RECIPE_ARTWORK_SIZE,
+                        fallbackIcon = AppIcons.Outlined.Layers,
+                        fallbackIconTint = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        borderWidth = 1.dp,
+                        borderColor = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                        artworkTestTag = "recipe-artwork-${recipe?.id}",
                     ) {
-                        val staticArtwork = recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
-                        val livePreview = recipe?.id?.let(previews::get)?.takeUnless { it.isRecycled }
-                        val artwork = livePreview ?: staticArtwork
-                        if (artwork != null) Image(
-                            artwork.asImageBitmap(),
-                            null,
-                            Modifier.fillMaxSize().clipToBounds().testTag("recipe-artwork-${recipe?.id}"),
-                            contentScale = ContentScale.Crop,
-                        )
-                        else Icon(
-                            AppIcons.Outlined.Layers,
-                            null,
-                            Modifier.size(32.dp),
-                            tint = if (selected == recipe?.id) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (selected == recipe?.id) Icon(
+                        if (isSelected) Icon(
                             Icons.Outlined.CheckCircle,
                             null,
                             Modifier.align(Alignment.TopEnd)

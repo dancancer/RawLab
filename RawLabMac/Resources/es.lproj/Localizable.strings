@@ -1186,6 +1186,7 @@
 "没有可映射的调整参数。" = "No hay parámetros de ajuste asignables.";
 "没有批量任务" = "No hay ninguna exportación por lotes";
 "没有找到明显的主体。" = "No se encontró un sujeto claro.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "No se encontró la biblioteca de ediciones y se restauró desde la copia de seguridad del %@. Es posible que se hayan perdido los ajustes posteriores.";
 "没有被忽略或不支持的项。" = "No hay elementos omitidos ni no compatibles.";
 "油润复古 · 城市胶片" = "Vintage cálido · película urbana";
 "洋红" = "Magenta";
@@ -1391,6 +1392,9 @@
 "绿边数量" = "Cantidad halo verde";
 "绿边色相" = "Tono halo verde";
 "编辑" = "Editar";
+"编辑库已恢复" = "Biblioteca de ediciones restaurada";
+"编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "La biblioteca de ediciones estaba dañada y no se encontró ninguna copia de seguridad utilizable, por lo que se creó una biblioteca vacía nueva; el archivo dañado se conservó en la misma carpeta.";
+"编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "La biblioteca de ediciones estaba dañada y se restauró desde la copia de seguridad del %@. Es posible que se hayan perdido los ajustes posteriores; el archivo dañado se conservó en la misma carpeta.";
 "缩小" = "Alejar";
 "缩放" = "Ampliar";
 "缩放与显示" = "Zoom y visualización";
