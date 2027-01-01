@@ -57,7 +57,15 @@ struct ViewportStateTests {
             context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
         }
         try image.jpegData(compressionQuality: 0.9)!.write(to: imageURL)
-        let model = RawEditorViewModel(editPersistence: try EditPersistence(directory: directory.appendingPathComponent(UUID().uuidString)))
+        let suiteName = "rawlab.ios.test.viewport-master-recipe.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let model = RawEditorViewModel(
+            editPersistence: try EditPersistence(directory: directory.appendingPathComponent(UUID().uuidString)),
+            lookLivePreviewsDefaults: defaults
+        )
         model.hasImage = true
         model.sourceKind = .raster
         model.sourceFile = .externallyManaged(imageURL)
@@ -78,7 +86,13 @@ struct ViewportStateTests {
         }
         model.isBusy = true
         model.setMasterRecipePreviewPanelVisible(true, settings: .default)
-        guard !model.masterRecipePreviewQueue.isEmpty && model.masterRecipePreviews.isEmpty else {
+        let pendingWhileBusy = model.lookPreviewCache.pendingIDs(
+            for: .masterRecipe,
+            masterPanelVisible: model.masterRecipePreviewsActive,
+            visibleMasterRecipeIDs: model.visibleMasterRecipePreviewIDs,
+            filmPanelVisible: false
+        )
+        guard !pendingWhileBusy.isEmpty && model.masterRecipePreviews.isEmpty else {
             print("FAIL: expected queued thumbnails while isBusy == true")
             return false
         }
@@ -92,17 +106,18 @@ struct ViewportStateTests {
             return false
         }
         guard livePreviewObservation.fired,
-              model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id, settings: .default) != nil else {
+              let initialLive = model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id, settings: .default) else {
             print("FAIL: liveMasterRecipePreview did not trigger @Observable invalidation after initial mount")
             return false
         }
 
+        // 同一张照片改参数时，旧图保持显示避免闪烁，算好后再替换
         var rotated = RawSettings.default
         var geo = rotated.geometrySettings
         geo.quarterTurns = 1
         rotated.geometrySettings = geo
-        guard model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id, settings: rotated) == nil else {
-            print("FAIL: liveMasterRecipePreview must return nil when workingSettings baseline key differs from cached key")
+        guard model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id, settings: rotated) === initialLive else {
+            print("FAIL: liveMasterRecipePreview must retain previous thumbnail for same photo until re-rendered")
             return false
         }
         model.setMasterRecipePreviewPanelVisible(false, settings: .default)
@@ -111,11 +126,12 @@ struct ViewportStateTests {
             print("FAIL: baseline edit while panel closed left stale master recipe previews")
             return false
         }
-        print("PASS: iOS master recipe previews resume when isBusy clears and evict stale cache on closed-panel baseline edit")
+        print("PASS: iOS master recipe previews resume when isBusy clears, keep stale image on same-photo edit, and evict on closed-panel edit")
         return true
     }
 
     static func main() throws {
+        setbuf(stdout, nil)
         let directory = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("edits")
         let model = RawEditorViewModel(editPersistence: try EditPersistence(directory: directory))
         model.hasImage = true
@@ -147,9 +163,17 @@ struct ViewportStateTests {
         precondition(!model.previewRendering)
         print("PASS: busy resize replay, quiet resize, latest edits, cancellation, disable denoise")
         let output = directory.deletingLastPathComponent()
+        let rootDir = URL(fileURLWithPath: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : FileManager.default.currentDirectoryPath)
         let successReplay = try checkDNGResize(directory: output, succeeds: true)
         let failureReplay = try checkDNGResize(directory: output, succeeds: false)
         let recipePreviewChecks = try checkMasterRecipePreviewRecoveryAndStaleClear(directory: output)
+        do {
+            try runIOSLookPreviewChecks(directory: output, rootDir: rootDir)
+            try runIOSAutoAdjustChecks(directory: output, rootDir: rootDir)
+        } catch {
+            fputs("FAIL: iOS look/auto-adjust checks threw: \(error)\n", stderr)
+            exit(1)
+        }
         if !successReplay || !failureReplay || !recipePreviewChecks { exit(1) }
     }
 }

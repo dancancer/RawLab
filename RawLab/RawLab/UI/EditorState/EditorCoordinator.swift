@@ -182,10 +182,8 @@ protocol EditorCoordinatorBackend: EditorImageMaskSource {
     func clearAdjustmentHistoryRequest()
     func performAdjustmentHistoryStep(undo: Bool) -> [IOSAdjustmentTransferOutcome]
     func restoreCommittedSettings() throws -> RawSettings
-    func cancelActiveImageImport()
-    func cancelCollectionExportPreparation()
-    func cancelQuickPreset()
-    func cancelHDRExport()
+    func cancelActiveImageImport(); func cancelCollectionExportPreparation()
+    func cancelQuickPreset(); func cancelHDRExport()
     func pauseMemoryWait(_ paused: Bool)
     func consumeRestoredSettings(_ settings: RawSettings) -> Bool
     func consumePersistedEditorSettings(_ settings: RawSettings) -> Bool
@@ -197,13 +195,14 @@ protocol EditorCoordinatorBackend: EditorImageMaskSource {
     var adjustmentAnalogAvailable: Bool { get }; var defaultCaptureSharpening: CaptureSharpeningSettings { get }
     var captureSharpeningReport: CaptureSharpeningReport? { get }; var captureSharpeningMaskPreviewActive: Bool { get }
     func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings); func clearCaptureSharpeningMaskPreviewCache()
+    func setLookPreviewAppActive(_ active: Bool); func setLookPreviewInteracting(_ interacting: Bool); func cancelAutoAdjust()
 }
-
 extension EditorCoordinatorBackend {
     var adjustmentAnalogAvailable: Bool { true }; var isCameraRawHDR: Bool { false }
     var defaultCaptureSharpening: CaptureSharpeningSettings { .v4LegacyDefault }; var captureSharpeningReport: CaptureSharpeningReport? { nil }
     var captureSharpeningMaskPreviewActive: Bool { false }; func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings) {}
     func clearCaptureSharpeningMaskPreviewCache() {}; func isLookAvailable(for settings: RawSettings) -> Bool { true }
+    func setLookPreviewAppActive(_ active: Bool) {}; func setLookPreviewInteracting(_ interacting: Bool) {}; func cancelAutoAdjust() {}
 }
 
 @MainActor
@@ -415,7 +414,7 @@ final class EditorCoordinator {
     final class StatusState {
         var isImporting = false
         var isSaving = false
-        var autoExposing = false
+        var autoAdjusting = false
         var toolNoticeMessage: String?
         var photoInfoMode = PhotoInfoMode.hidden
         var photoInformation: PhotoInformation?
@@ -817,9 +816,9 @@ final class EditorCoordinator {
         get { documentState.resetConfirmationPresented }
         set { documentState.resetConfirmationPresented = newValue }
     }
-    var autoExposing: Bool {
-        get { statusState.autoExposing }
-        set { statusState.autoExposing = newValue }
+    var autoAdjusting: Bool {
+        get { statusState.autoAdjusting }
+        set { statusState.autoAdjusting = newValue }
     }
 
     var showingCameraWorkspace: Bool {

@@ -267,7 +267,7 @@ extension ContentView {
                               displayScale: adjustment == .strength || hdrDenoise ? 100 : 1,
                               identifier: "adjustment", onEditingChanged: setSliderEditing)
                 .id(adjustment.rawValue)
-            if adjustment == .exposure {
+            if adjustment == .exposure && viewModel.sourceKind == .raw && !workingSettings.isHDREditing {
                 exposureActions
             }
         }
@@ -307,43 +307,29 @@ extension ContentView {
     }
 
     private var exposureActions: some View {
-        let layout = UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            if viewModel.sourceKind == .raw && !workingSettings.isHDREditing {
-                Menu {
-                    Picker(L10n.text("曝光基准"), selection: workingSettingsBinding.exposureMode) {
-                        ForEach(RawExposureMode.allCases) { Text($0.title).tag($0) }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(workingSettings.exposureMode.title)
-                            .font(.caption)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .id(localizationLocale.identifier)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .accessibilityLabel(L10n.text("曝光基准"))
-                .accessibilityValue(workingSettings.exposureMode.title)
-                .accessibilityIdentifier("exposure.mode")
-                .disabled(usesNormalX3f)
+        Menu {
+            Picker(L10n.text("曝光基准"), selection: workingSettingsBinding.exposureMode) {
+                ForEach(RawExposureMode.allCases) { Text($0.title).tag($0) }
             }
-            Button(action: autoExposure) {
-                Label(L10n.text("自动"), systemImage: "wand.and.stars")
-                    .fixedSize()
+        } label: {
+            HStack(spacing: 4) {
+                Text(workingSettings.exposureMode.title)
+                    .font(.caption)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
             }
-            .buttonStyle(EditorCompactActionStyle())
-            .disabled(coordinator.autoExposing || viewModel.isBusy)
-            .accessibilityIdentifier("exposure.auto")
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .id(localizationLocale.identifier)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .accessibilityLabel(L10n.text("曝光基准"))
+        .accessibilityValue(workingSettings.exposureMode.title)
+        .accessibilityIdentifier("exposure.mode")
+        .disabled(usesNormalX3f)
     }
 
     var sharpeningV2Panel: some View {

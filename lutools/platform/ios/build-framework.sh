@@ -108,7 +108,7 @@ build_slice() {
     mkdir -p "$framework/Licenses/pugixml"
     cp "$ROOT/third_party/pugixml/LICENSE.md" "$framework/Licenses/pugixml/LICENSE.md"
     mkdir -p "$framework/Headers"
-    cp "$ROOT/include/sony2fuji/ffi/sony2fuji_c.h" "$ROOT/include/sony2fuji/ffi/sony2fuji_hdr.h" "$framework/Headers/"
+    cp "$ROOT/include/sony2fuji/ffi/sony2fuji_c.h" "$ROOT/include/sony2fuji/ffi/sony2fuji_hdr.h" "$ROOT/include/sony2fuji/ffi/sony2fuji_auto_adjust.h" "$framework/Headers/"
     cp "$ROOT/platform/ios/ThirdPartyNotices.md" "$framework/Licenses/"
     mkdir -p "$framework/Licenses/nikon-he"
     cp "$ROOT/third_party/nikon_he/README.md" "$ROOT/third_party/nikon_he/LICENSE.LGPL-2.1" "$framework/Licenses/nikon-he/"
