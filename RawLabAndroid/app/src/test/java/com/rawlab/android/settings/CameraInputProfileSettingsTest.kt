@@ -3,7 +3,7 @@ package com.rawlab.android.settings
 import com.rawlab.android.editor.EditorAdjustmentRules
 import com.rawlab.android.editor.EditorResetContext
 import com.rawlab.android.editor.EditorResetScope
-import com.rawlab.android.editor.MasterRecipePreviewPlanner
+import com.rawlab.android.editor.LookPreviewPlanner
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.photo.ImportedPhoto
 import org.json.JSONObject
@@ -187,15 +187,15 @@ class CameraInputProfileSettingsTest {
     fun masterRecipePreviewPlannerIncludesInputProfileInKeyAndSettings() {
         val base = EditSettings(processing = ProcessingIdentity.V4, inputProfile = null)
         val withDcp = base.copy(inputProfile = sampleDcp())
-        val keyBase = MasterRecipePreviewPlanner.makeKey("photo:test.dng", base, PhotoInputKind.RAW)
-        val keyDcp = MasterRecipePreviewPlanner.makeKey("photo:test.dng", withDcp, PhotoInputKind.RAW)
+        val keyBase = LookPreviewPlanner.makeMasterRecipeKey("photo:test.dng", base, PhotoInputKind.RAW)
+        val keyDcp = LookPreviewPlanner.makeMasterRecipeKey("photo:test.dng", withDcp, PhotoInputKind.RAW)
         assertNotEquals(keyBase, keyDcp)
         assertEquals(sampleDcp(), keyDcp?.inputProfile)
 
         val recipe = com.rawlab.android.looks.MasterRecipe.decode(
             JSONObject(File("../../Shared/fixtures/master-recipe-v5.json").readText()),
         )
-        val preview = MasterRecipePreviewPlanner.previewSettings(withDcp, recipe)
+        val preview = LookPreviewPlanner.masterRecipePreviewSettings(withDcp, recipe)
         assertEquals(sampleDcp(), preview.inputProfile)
     }
 }

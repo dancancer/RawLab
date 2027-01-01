@@ -112,7 +112,6 @@ internal class LookPreviewController(
             if (masterRecipePickerVisible == visible) return@synchronized null
             masterRecipePickerVisible = visible
             if (!visible) {
-                visibleMasterRecipeIds = emptySet()
                 cache.cancelInFlight(LookPreviewDomain.MASTER_RECIPE)
                 if (inFlightItem?.domain == LookPreviewDomain.MASTER_RECIPE) {
                     cancelInFlightLocked()
@@ -147,7 +146,6 @@ internal class LookPreviewController(
             if (filmPickerVisible == visible) return@synchronized null
             filmPickerVisible = visible
             if (!visible) {
-                visibleFilmIds = emptySet()
                 cache.cancelInFlight(LookPreviewDomain.FILM)
                 if (inFlightItem?.domain == LookPreviewDomain.FILM) {
                     cancelInFlightLocked()
@@ -511,7 +509,7 @@ internal class LookPreviewController(
         }
     }
 
-    private suspend fun runRenderLoop(expectedEpoch: Long, delayMs: Long) {
+    private suspend fun CoroutineScope.runRenderLoop(expectedEpoch: Long, delayMs: Long) {
         var attemptedRecipesLoad = false
         try {
             ensurePreferenceLoaded()

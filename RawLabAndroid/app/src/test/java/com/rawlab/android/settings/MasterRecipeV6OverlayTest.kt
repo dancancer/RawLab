@@ -13,7 +13,7 @@ import com.rawlab.android.editor.EditorAdjustmentRules
 import com.rawlab.android.editor.EditorResetContext
 import com.rawlab.android.editor.EditorResetResult
 import com.rawlab.android.editor.EditorResetScope
-import com.rawlab.android.editor.MasterRecipePreviewPlanner
+import com.rawlab.android.editor.LookPreviewPlanner
 import com.rawlab.android.engine.ParamsBinaryTlv
 import com.rawlab.android.engine.ParamsCanonicalState
 import com.rawlab.android.engine.TlvFrameBuilder
@@ -606,12 +606,12 @@ class MasterRecipeV6OverlayTest {
     @Test
     fun previewPlannerKeyIncludesAllFiveBaseFields() {
         val base = EditSettings(exposure = 0f, highlights = 0f, shadows = 0f, customWb = false, temperature = 6500f, tint = 0f)
-        val k0 = requireNotNull(MasterRecipePreviewPlanner.makeKey("raw://1", base, PhotoInputKind.RAW))
-        assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(exposure = 0.25f), PhotoInputKind.RAW))
-        assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(highlights = 0.15f), PhotoInputKind.RAW))
-        assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(shadows = -0.15f), PhotoInputKind.RAW))
-        assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(customWb = true, temperature = 5200f), PhotoInputKind.RAW))
-        assertNotEquals(k0, MasterRecipePreviewPlanner.makeKey("raw://1", base.copy(customWb = true, tint = 8f), PhotoInputKind.RAW))
+        val k0 = requireNotNull(LookPreviewPlanner.makeMasterRecipeKey("raw://1", base, PhotoInputKind.RAW))
+        assertNotEquals(k0, LookPreviewPlanner.makeMasterRecipeKey("raw://1", base.copy(exposure = 0.25f), PhotoInputKind.RAW))
+        assertNotEquals(k0, LookPreviewPlanner.makeMasterRecipeKey("raw://1", base.copy(highlights = 0.15f), PhotoInputKind.RAW))
+        assertNotEquals(k0, LookPreviewPlanner.makeMasterRecipeKey("raw://1", base.copy(shadows = -0.15f), PhotoInputKind.RAW))
+        assertNotEquals(k0, LookPreviewPlanner.makeMasterRecipeKey("raw://1", base.copy(customWb = true, temperature = 5200f), PhotoInputKind.RAW))
+        assertNotEquals(k0, LookPreviewPlanner.makeMasterRecipeKey("raw://1", base.copy(customWb = true, tint = 8f), PhotoInputKind.RAW))
     }
 
     @Test

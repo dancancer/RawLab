@@ -23,6 +23,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class LookPreviewFilmIntegrationTest {
@@ -48,21 +49,21 @@ class LookPreviewFilmIntegrationTest {
             val secondFilmRelease = CountDownLatch(1)
             val filmRenderCount = AtomicInteger(0)
             val renderedDuringExport = CopyOnWriteArrayList<String>()
-            @Volatile var exportingNow = false
+            val exportingNow = AtomicBoolean(false)
 
             val gateway = FakeRenderGateway { work, _ ->
                 if (work is Work.Export) {
-                    exportingNow = true
+                    exportingNow.set(true)
                     exportEntered.countDown()
                     check(exportRelease.await(5, TimeUnit.SECONDS))
-                    exportingNow = false
+                    exportingNow.set(false)
                     WorkResult.Export
                 } else {
                     harness.defaultRender(work)
                 }
             }.apply {
                 lookThumbnailHandler = { _, settings, _, _, shouldContinue ->
-                    if (exportingNow) renderedDuringExport += settings.film
+                    if (exportingNow.get()) renderedDuringExport += settings.film
                     val idx = filmRenderCount.incrementAndGet()
                     if (idx == 2) {
                         secondFilmEntered.countDown()
