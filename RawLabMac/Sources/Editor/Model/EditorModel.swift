@@ -172,6 +172,7 @@ final class EditorModel {
         var showsRenderProgress = false
         var autoExposing = false
         var autoAdjusting = false
+        var interactionRevision: UInt64 = 0
         var previewThumbnailAIRunning = false
         var aiState = AIDenoiseState.idle
         var aiModelPackageState: AIModelPackageState = .unavailable
@@ -398,10 +399,8 @@ final class EditorModel {
     @ObservationIgnored var detectSubjectOperation: (CGImage, SubjectMaskRequest) throws -> LocalMaskRaster = {
         try SubjectMaskDetector.detect(in: $0, request: $1)
     }
-    @ObservationIgnored var autoAdjustRequestToken = UUID()
-    @ObservationIgnored var autoAdjustOperation: (URL, Adjustments, sony2fuji_gpu_mode) throws -> AutoAdjustEstimate = {
-        try RenderEngine(gpuMode: $2).estimateAutoAdjust($0, settings: $1)
-    }
+    @ObservationIgnored var autoAdjustCancellation: AutoAdjustCancellation?
+    @ObservationIgnored var autoAdjustOperation: ((URL, Adjustments, @escaping () -> Bool) throws -> AutoAdjustEstimate)?
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false
     @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) } {
@@ -665,7 +664,7 @@ final class EditorModel {
             NotificationCenter.default.removeObserver(observer)
             captureSharpeningDefaultsObserver = nil
         }
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); autoAdjustCancellation?.cancel(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()
         agentIpcServer = nil

@@ -2,6 +2,23 @@ import RawLabKit
 import RawLabNative
 import Foundation
 
+final class AutoAdjustCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 extension EditorModel {
     /// 当前照片不支持自动调整时的原因说明；返回 nil 表示支持。
     var autoAdjustDisabledReason: String? {
@@ -19,10 +36,18 @@ extension EditorModel {
     }
 
     var canAutoAdjust: Bool {
-        file != nil && result != nil && autoAdjustDisabledReason == nil &&
+        _ = statusStateSlice.interactionRevision
+        return file != nil && result != nil && autoAdjustDisabledReason == nil &&
             !importing && !autoAdjusting && !autoExposing && !exporting &&
+            !scheduler.interacting && interactionEntry == nil &&
             !aiState.isRunning && !isAgentTakeoverLocked &&
             geometryDraft == nil && adjustmentSheet == nil
+    }
+
+    func cancelAutoAdjust() {
+        autoAdjustCancellation?.cancel()
+        autoAdjustCancellation = nil
+        autoAdjusting = false
     }
 
     /// 仅把自动调整结果写入基础普通滑杆，不动配方、外观、曲线、蒙版、裁切、降噪、锐化等其余项。
@@ -86,8 +111,9 @@ extension EditorModel {
             }
         case .relative(let temp, let tint):
             if !isRaw && !next.hasLegacyRecipeTint {
+                let tintRange = AdjustmentParameter.tint.spec(for: next, isRaw: false).range
                 let clampedTemp = clamp(temp.rounded(), to: Adjustments.temperatureRange)
-                let clampedTint = clamp(cleanZero(tint.rounded()), to: Adjustments.tintRange)
+                let clampedTint = clamp(cleanZero(tint.rounded()), to: tintRange)
                 next.whiteBalanceMode = .asShot
                 next.temperature = clampedTemp
                 next.tint = clampedTint
@@ -104,26 +130,43 @@ extension EditorModel {
         let revision = editRevision
         let source = sourceRevision
         let opening = pendingOpenID
-        let gpuMode = desiredEngineGPUMode
         let isRaw = !RenderEngine.isRasterInput(file)
-        let operation = autoAdjustOperation
-        let token = UUID()
-        autoAdjustRequestToken = token
+        let customOperation = autoAdjustOperation
+        let cancellation = AutoAdjustCancellation()
+        autoAdjustCancellation = cancellation
         autoAdjusting = true
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
             defer { readerLease.end() }
-            let outcome = Result { try operation(file, snapshot, gpuMode) }
+            guard let self, !cancellation.isCancelled else { return }
+            let outcome = Result<AutoAdjustEstimate, Error> {
+                if cancellation.isCancelled { throw RenderError.aiCancelled }
+                if let customOperation {
+                    return try customOperation(file, snapshot, { cancellation.isCancelled })
+                }
+                let activeEngine = try self.ensureEngine()
+                return try activeEngine.estimateAutoAdjust(
+                    file,
+                    settings: snapshot,
+                    shouldCancel: { cancellation.isCancelled }
+                )
+            }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.autoAdjustRequestToken == token else { return }
+                guard let self, self.autoAdjustCancellation === cancellation else { return }
+                self.autoAdjustCancellation = nil
                 self.autoAdjusting = false
-                guard self.file == file,
+                guard !cancellation.isCancelled,
+                      self.file == file,
                       self.sourceRevision == source,
                       self.pendingOpenID == opening,
                       self.editRevision == revision,
                       self.settings == snapshot,
                       !self.importing,
                       !self.exporting,
+                      !self.autoExposing,
+                      !self.scheduler.interacting,
+                      self.interactionEntry == nil,
+                      !self.aiState.isRunning,
                       !self.isAgentTakeoverLocked,
                       self.geometryDraft == nil,
                       self.adjustmentSheet == nil,
@@ -134,6 +177,7 @@ extension EditorModel {
                     guard next != self.settings else { return }
                     self.settings = next
                 case .failure(let failure):
+                    if case RenderError.aiCancelled = failure { return }
                     self.error = failure.localizedDescription
                 }
             }

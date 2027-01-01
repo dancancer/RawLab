@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 extension EditorModel {
     var canAutoExposure: Bool {
-        file != nil && result != nil && !importing && !autoExposing && !exporting &&
+        file != nil && result != nil && !importing && !autoAdjusting && !autoExposing && !exporting &&
             !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
@@ -433,7 +433,7 @@ extension EditorModel {
         }
     }
     func autoExposure() {
-        guard let file, result != nil, !importing, !autoExposing, !exporting, geometryDraft == nil else { return }
+        guard let file, result != nil, !importing, !autoAdjusting, !autoExposing, !exporting, geometryDraft == nil else { return }
         let snapshot = settings, revision = editRevision
         let source = sourceRevision, opening = pendingOpenID
         let gpuMode = desiredEngineGPUMode

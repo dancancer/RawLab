@@ -284,7 +284,7 @@ extension EditorModel {
             canvasState.detailScale = 1
             sourceNativeSize = nil
             wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
-            autoAdjustRequestToken = UUID(); autoAdjusting = false
+            cancelAutoAdjust()
             pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
             resetLocalEditsForNewSource()
             closeQuickPresets()
@@ -614,7 +614,7 @@ extension EditorModel {
         }
     }
     private var canChangePhotoSettings: Bool {
-        file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
+        file != nil && !busy && !importing && !exporting && !autoAdjusting && !aiState.isRunning && !lookLibraryBusy &&
             !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
     }
     var canApplySettings: Bool { canChangePhotoSettings && hasResult && !previewOutdated }

@@ -26,8 +26,12 @@ extension RenderEngine {
     func estimateAutoAdjust(
         _ url: URL,
         settings: Adjustments,
-        scene: sony2fuji_auto_adjust_scene = SONY2FUJI_AUTO_ADJUST_SCENE_AUTO
+        scene: sony2fuji_auto_adjust_scene = SONY2FUJI_AUTO_ADJUST_SCENE_AUTO,
+        shouldCancel: (() -> Bool)? = nil
     ) throws -> AutoAdjustEstimate {
+        if shouldCancel?() == true {
+            throw RenderError.aiCancelled
+        }
         if settings.isHDREditing {
             throw RenderError.failed(L10n.text("HDR 模式暂不支持自动调整。"))
         }
@@ -65,10 +69,15 @@ extension RenderEngine {
         result.version = SONY2FUJI_AUTO_ADJUST_RESULT_VERSION
         result.struct_size = UInt32(MemoryLayout<sony2fuji_auto_adjust_result_v1>.size)
 
-        let status: sony2fuji_status = try withInput(url, options: &options) { input in
-            editStateJSON.withCString { json in
-                sony2fuji_session_estimate_auto_adjust_json(session, &input, json, scene, &result)
+        let status: sony2fuji_status = try withCancellationCallback(shouldCancel) {
+            try withInput(url, options: &options) { input in
+                editStateJSON.withCString { json in
+                    sony2fuji_session_estimate_auto_adjust_json(session, &input, json, scene, &result)
+                }
             }
+        }
+        if status == SONY2FUJI_STATUS_CANCELLED || shouldCancel?() == true {
+            throw RenderError.aiCancelled
         }
         if status == SONY2FUJI_STATUS_UNSUPPORTED {
             if let x3fPtr = sony2fuji_session_x3f_error(session) {
