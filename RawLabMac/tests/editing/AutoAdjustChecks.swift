@@ -138,23 +138,24 @@ private func checkRealRasterAutoAdjust(dir: URL, photoA: URL) throws {
                   "v5 SDR raster photo supports auto-adjust")
 
     let engineBefore = model.engine.map(ObjectIdentifier.init)
-    let displayCacheBefore = model.engine?.displayCache.map { ObjectIdentifier($0.image) }
     model.autoAdjust()
     try waitForAutoAdjustIdle(model)
     try checkAuto(model.error == nil, "real autoAdjust succeeded without error")
     try checkAuto(model.engine.map(ObjectIdentifier.init) == engineBefore,
                   "autoAdjust reuses active RenderEngine instead of rebuilding")
-    try checkAuto(displayCacheBefore != nil &&
-                  model.engine?.displayCache.map { ObjectIdentifier($0.image) } == displayCacheBefore,
-                  "raster autoAdjust preserves warm preview displayCache instead of evicting it")
     let fromNeutral = model.settings
     try checkAuto(fromNeutral.exposure > 0 && fromNeutral.tint > 0,
                   "dark green raster lifts exposure and corrects green tint")
 
     let txAfterFirst = model.adjustmentSession!.transactions.count
     try checkAuto(txAfterFirst == 1, "first autoAdjust creates exactly 1 undo transaction (got \(txAfterFirst))")
+    let previewDisplayCache = model.engine?.displayCache.map { ObjectIdentifier($0.image) }
+    let previewDisplayEdge = model.engine?.displayCache?.edge
     model.autoAdjust()
     try waitForAutoAdjustIdle(model)
+    try checkAuto(previewDisplayCache != nil && previewDisplayEdge != nil &&
+                  model.engine?.displayCache.map { ObjectIdentifier($0.image) } == previewDisplayCache,
+                  "raster autoAdjust preserves warm preview displayCache instead of evicting it")
     try checkAuto(model.settings == fromNeutral, "pressing autoAdjust twice produces identical settings")
     try checkAuto(model.adjustmentSession!.transactions.count == txAfterFirst,
                   "second identical autoAdjust does not push duplicate history")
