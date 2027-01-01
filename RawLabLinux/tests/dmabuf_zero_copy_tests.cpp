@@ -2,6 +2,7 @@
 #include "Bridge/DevelopController.h"
 #include "Bridge/DevelopWorker.h"
 #include "Bridge/Loupe/LoupeController.h"
+#include "Bridge/Store/PhotoIdentityController.h"
 #include "Viewport/LinuxDmabufSurface.h"
 #include "Viewport/RawViewportItem.h"
 #include "sony2fuji_c.h"
@@ -582,12 +583,30 @@ void DmabufZeroCopyTests::testLiveXvfbEglZeroCopyImportParityAndFdLeaks() {
         QTRY_VERIFY_WITH_TIMEOUT(viewport->displayedParamEpoch() >= targetEpoch, 8000);
     }
     QTRY_VERIFY_WITH_TIMEOUT(viewport->hasCompareFrame(), 8000);
-    // 自动保存会短暂打开 edits.db、presets.db 和它们的附属文件，完成后状态栏出现“已保存”。
-    // 数句柄和截图之前都要等它彻底结束，否则结果取决于碰上了保存的哪一步。
-    const auto waitForAutosave = [ctrl] {
+    // 编辑库现在长持单个 SQLite 句柄（edits.db / presets.db 及其 -wal/-shm 在进程期间保持打开），
+    // 数句柄和截图之前等待自动保存、后台备份和后台指纹补算彻底安静，确认没有额外临时文件或锁文件残留。
+    const auto transientFilesUnder = [](const QString& directory) {
+        QStringList unexpected;
+        for (const QString& rel : openFilesUnder(directory)) {
+            const bool isPersistentDb =
+                rel == QStringLiteral("Edits/edits.db") ||
+                rel == QStringLiteral("Edits/edits.db-wal") ||
+                rel == QStringLiteral("Edits/edits.db-shm") ||
+                rel == QStringLiteral("Presets/presets.db") ||
+                rel == QStringLiteral("Presets/presets.db-wal") ||
+                rel == QStringLiteral("Presets/presets.db-shm");
+            if (!isPersistentDb) unexpected << rel;
+        }
+        return unexpected;
+    };
+    const auto waitForAutosave = [ctrl, &transientFilesUnder] {
         QVERIFY(ctrl->flushPendingSave());
-        QTRY_VERIFY2_WITH_TIMEOUT(openFilesUnder(ctrl->dataDir()).isEmpty(),
-                                  qPrintable(openFilesUnder(ctrl->dataDir()).join(QLatin1Char(' '))), 5000);
+        if (auto* pi = ctrl->photoIdentity()) {
+            QVERIFY(pi->waitForPendingBackup(5000));
+            QVERIFY(pi->waitForBackfillIdle(5000));
+        }
+        QTRY_VERIFY2_WITH_TIMEOUT(transientFilesUnder(ctrl->dataDir()).isEmpty(),
+                                  qPrintable(transientFilesUnder(ctrl->dataDir()).join(QLatin1Char(' '))), 5000);
     };
     waitForAutosave();
     if (QTest::currentTestFailed()) return;
