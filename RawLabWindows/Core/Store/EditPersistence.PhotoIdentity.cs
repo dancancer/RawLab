@@ -599,8 +599,14 @@ public sealed partial class EditStore
 
         using var lease = AcquireNativeLease();
         var handle = lease.Handle;
-        var hasSeqBefore = Native.sony2fuji_store_notify_sequence(
-            handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seqBefore) == Native.StatusOk;
+        var hasKnownEntry = index.Entries.ContainsKey(lookupKey);
+        var seqBefore = index.NotifySequence;
+        var hasSeqBefore = true;
+        if (hasKnownEntry)
+        {
+            hasSeqBefore = Native.sony2fuji_store_notify_sequence(
+                handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out seqBefore) == Native.StatusOk;
+        }
 
         var idJson = JsonSerializer.Serialize(identity);
         Native.DcpBlob blob = default;
@@ -612,19 +618,30 @@ public sealed partial class EditStore
             ref blob);
         var json = Native.ConsumeBlobUtf8(ref blob);
 
-        var hasSeqAfter = Native.sony2fuji_store_notify_sequence(
-            handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seqAfter) == Native.StatusOk;
-        var mutated = hasSeqAfter && (!hasSeqBefore || seqAfter > seqBefore);
-        if (mutated)
+        if (st != Native.StatusOk)
         {
-            // resolve 接回/复制/刷新身份会写库：更新己方写入标记，避免误判为外部改动、误报恢复或触发每日备份。
-            RecordNativeWriteCommitted(handle, triggerMaintenance: false);
+            var hasErrSeqAfter = Native.sony2fuji_store_notify_sequence(
+                handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var errSeqAfter) == Native.StatusOk;
+            if (hasErrSeqAfter && (!hasSeqBefore || errSeqAfter > seqBefore))
+                RecordNativeWriteCommitted(handle, triggerMaintenance: false);
+            throw new IOException(NativeStoreError(handle, "Failed to resolve photo identity."));
         }
 
-        if (st != Native.StatusOk)
-            throw new IOException(NativeStoreError(handle, "Failed to resolve photo identity."));
-
         var resolved = ParseResolveResultJson(identity, json);
+        var mayHaveMutated = hasKnownEntry ||
+                             resolved.Resolution is PhotoIdentityResolutionKind.Relinked or PhotoIdentityResolutionKind.Copied;
+        var mutated = false;
+        if (mayHaveMutated)
+        {
+            var hasSeqAfter = Native.sony2fuji_store_notify_sequence(
+                handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seqAfter) == Native.StatusOk;
+            mutated = hasSeqAfter && (!hasSeqBefore || seqAfter > seqBefore);
+            if (mutated)
+            {
+                // resolve 接回/复制/刷新身份会写库：更新己方写入标记，避免误判为外部改动、误报恢复或触发每日备份。
+                RecordNativeWriteCommitted(handle, triggerMaintenance: false);
+            }
+        }
         if (resolved.NeedsDecision &&
             sharedNativeStore?.SessionContentChangedDecision is { } rememberedAdopt)
         {

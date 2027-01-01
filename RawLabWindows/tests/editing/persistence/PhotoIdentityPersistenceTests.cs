@@ -677,20 +677,34 @@ public sealed class PhotoIdentityPersistenceTests(ITestOutputHelper output)
                 Native.sony2fuji_store_close(seedPtr);
             }
 
-            // 预热索引，再测认一张同大小新照片的耗时（要求 <= 30ms）
-            var probePhoto = WriteDistinctPayloadFile(Path.Combine(dirA, "NEW_PROBE.ARW"), payloadSize, seed: 99999);
-            _ = store.ReadState(probePhoto, allowCloudDownload: false); // 预热索引
-            var probePhoto2 = WriteDistinctPayloadFile(Path.Combine(dirA, "NEW_PROBE_2.ARW"), payloadSize, seed: 100001);
+            // 预热索引，再测 3 张彼此不同的同大小新照片（各冷查一次）取中位数（要求 <= 30ms），避免虚拟机单次抖动
+            var warmupProbe = WriteDistinctPayloadFile(Path.Combine(dirA, "NEW_PROBE_WARMUP.ARW"), payloadSize, seed: 99999);
+            var probes = new[]
+            {
+                WriteDistinctPayloadFile(Path.Combine(dirA, "NEW_PROBE_1.ARW"), payloadSize, seed: 100001),
+                WriteDistinctPayloadFile(Path.Combine(dirA, "NEW_PROBE_2.ARW"), payloadSize, seed: 100002),
+                WriteDistinctPayloadFile(Path.Combine(dirA, "NEW_PROBE_3.ARW"), payloadSize, seed: 100003)
+            };
+            _ = store.ReadState(warmupProbe, allowCloudDownload: false); // 预热索引
 
-            var swResolve = Stopwatch.StartNew();
-            var res = store.ReadState(probePhoto2, allowCloudDownload: false);
-            swResolve.Stop();
-            Assert.Null(res.Edit);
-            var resolveMsg = $"[Perf] 3000 same-size edits -> resolve new photo: {swResolve.Elapsed.TotalMilliseconds:F2} ms";
+            var resolveSamples = new double[probes.Length];
+            for (var i = 0; i < probes.Length; i++)
+            {
+                var swResolve = Stopwatch.StartNew();
+                var res = store.ReadState(probes[i], allowCloudDownload: false);
+                swResolve.Stop();
+                Assert.Null(res.Edit);
+                resolveSamples[i] = swResolve.Elapsed.TotalMilliseconds;
+            }
+            var sortedSamples = resolveSamples.OrderBy(x => x).ToArray();
+            var medianResolveMs = sortedSamples[sortedSamples.Length / 2];
+            var resolveMsg =
+                $"[Perf] 3000 same-size edits -> resolve new photo: median={medianResolveMs:F2} ms " +
+                $"(samples: {string.Join(", ", resolveSamples.Select(x => $"{x:F2} ms"))})";
             output.WriteLine(resolveMsg);
             Console.WriteLine(resolveMsg);
-            Assert.True(swResolve.Elapsed.TotalMilliseconds <= 30.0,
-                $"3000 条等大小编辑时认新照片耗时 {swResolve.Elapsed.TotalMilliseconds:F2} ms，超过 30 ms 上限");
+            Assert.True(medianResolveMs <= 30.0,
+                $"3000 条等大小编辑时认新照片中位耗时 {medianResolveMs:F2} ms，超过 30 ms 上限");
 
             // 2000 张没调过、大小不在候选集合里的照片：ReadStates 一共 <= 1s
             var dirB = Path.Combine(root, "Unedited2000");
