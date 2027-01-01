@@ -2,7 +2,6 @@ package com.rawlab.android.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -211,7 +210,15 @@ class MaskLayerActionsUiTest {
 
             NativeProcessor(NativeProcessor.CPU, null, null).use { native ->
                 fun render(edits: EditSettings): Bitmap = native.preview(
-                    photoFile, null, edits, 160, false, PhotoInputKind.RASTER, native.cancellationGeneration(), false,
+                    input = photoFile,
+                    lut = null,
+                    settings = edits,
+                    edge = 160,
+                    interactive = false,
+                    inputKind = PhotoInputKind.RASTER,
+                    cancellationGeneration = native.cancellationGeneration(),
+                    reusableBitmap = null,
+                    preferHardwareBuffer = false,
                 ).bitmap()
 
                 // 1) 复制并反转后画面逐像素不变。
@@ -261,12 +268,36 @@ class MaskLayerActionsUiTest {
                 assertEquals(stateNormal.edits, stateSolo.edits)
 
                 native.export(
-                    photoFile, null, stateNormal.edits, exportNormal, ExportFormat.JPEG, 160, PhotoInputKind.RASTER,
-                    OutputSharpening.OFF, TiffCompression.DEFLATE, ExportColorSpace.SRGB, 90, false, false,
+                    input = photoFile,
+                    lut = null,
+                    settings = stateNormal.edits,
+                    output = exportNormal,
+                    format = ExportFormat.JPEG,
+                    longEdge = 160,
+                    inputKind = PhotoInputKind.RASTER,
+                    cancellationGeneration = -1L,
+                    outputSharpening = OutputSharpening.OFF,
+                    tiffCompression = TiffCompression.DEFLATE,
+                    exportColorSpace = ExportColorSpace.SRGB,
+                    jpegQuality = 90,
+                    includeLocation = false,
+                    includeSerialNumbers = false,
                 )
                 native.export(
-                    photoFile, null, stateSolo.edits, exportWhileSolo, ExportFormat.JPEG, 160, PhotoInputKind.RASTER,
-                    OutputSharpening.OFF, TiffCompression.DEFLATE, ExportColorSpace.SRGB, 90, false, false,
+                    input = photoFile,
+                    lut = null,
+                    settings = stateSolo.edits,
+                    output = exportWhileSolo,
+                    format = ExportFormat.JPEG,
+                    longEdge = 160,
+                    inputKind = PhotoInputKind.RASTER,
+                    cancellationGeneration = -1L,
+                    outputSharpening = OutputSharpening.OFF,
+                    tiffCompression = TiffCompression.DEFLATE,
+                    exportColorSpace = ExportColorSpace.SRGB,
+                    jpegQuality = 90,
+                    includeLocation = false,
+                    includeSerialNumbers = false,
                 )
                 assertArrayEquals("export while solo must be byte-identical to normal export", exportNormal.readBytes(), exportWhileSolo.readBytes())
             }
