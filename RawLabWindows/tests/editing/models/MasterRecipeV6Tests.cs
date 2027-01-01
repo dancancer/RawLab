@@ -303,7 +303,7 @@ public sealed class MasterRecipeV6Tests
     {
         var baseAdj = new Adjustments();
         baseAdj.ResolveWhiteBalance((5200, 4));
-        var k0 = MasterRecipePreviewPlanner.MakeKey("a.ARW", baseAdj, isRaw: true)!;
+        var k0 = LookPreviewPlanner.MakeMasterRecipeKey("a.ARW", baseAdj, isRaw: true)!;
 
         foreach (var (param, value) in new[]
         {
@@ -316,17 +316,17 @@ public sealed class MasterRecipeV6Tests
         {
             var copy = baseAdj.Clone();
             copy.Set(param, value);
-            Assert.NotEqual(k0, MasterRecipePreviewPlanner.MakeKey("a.ARW", copy, isRaw: true));
+            Assert.NotEqual(k0, LookPreviewPlanner.MakeMasterRecipeKey("a.ARW", copy, isRaw: true));
         }
 
         // Raster tint also invalidates key.
         var raster = new Adjustments { ExposureMode = 2 };
-        var kr0 = MasterRecipePreviewPlanner.MakeKey("a.JPG", raster, isRaw: false)!;
+        var kr0 = LookPreviewPlanner.MakeMasterRecipeKey("a.JPG", raster, isRaw: false)!;
         var rasterTint = raster.Clone();
         rasterTint.SetRasterWhiteBalance(Parameter.Tint, 12);
-        Assert.NotEqual(kr0, MasterRecipePreviewPlanner.MakeKey("a.JPG", rasterTint, isRaw: false));
+        Assert.NotEqual(kr0, LookPreviewPlanner.MakeMasterRecipeKey("a.JPG", rasterTint, isRaw: false));
 
-        // BuildPreviewSettings preserves all 5 base fields and writes v6 RecipeOverlay.
+        // BuildMasterRecipePreviewSettings preserves all 5 base fields and writes v6 RecipeOverlay.
         var edited = baseAdj.Clone();
         edited.Set(Parameter.Exposure, 0.7);
         edited.Set(Parameter.Highlights, -0.2);
@@ -334,7 +334,7 @@ public sealed class MasterRecipeV6Tests
         edited.Set(Parameter.Temperature, 6100);
         edited.Set(Parameter.Tint, 12);
         var recipe = ActiveWithAnalog;
-        var preview = MasterRecipePreviewPlanner.BuildPreviewSettings(edited, recipe, isRaw: true);
+        var preview = LookPreviewPlanner.BuildMasterRecipePreviewSettings(edited, recipe, isRaw: true);
         Assert.Equal(0.7, preview[Parameter.Exposure], 6);
         Assert.Equal(-0.2, preview[Parameter.Highlights], 6);
         Assert.Equal(0.25, preview[Parameter.Shadows], 6);
