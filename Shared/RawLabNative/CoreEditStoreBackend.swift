@@ -295,6 +295,56 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
         guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
         return deleted != 0
     }
+
+    func backupIfDue() throws -> CoreEditStoreBackupResult? {
+        // 备份由核心另开只读连接完成，不拿 self.lock，避免阻塞正常保存。
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = sony2fuji_store_backup_if_due(store, &blob)
+        guard status == SONY2FUJI_STATUS_OK else {
+            throw CoreBackendError(
+                status: Int32(status.rawValue),
+                reason: "store_backup",
+                message: String(cString: sony2fuji_status_message(status))
+            )
+        }
+        let data = takeBlobData(&blob)
+        guard !data.isEmpty,
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        func parseDomain(_ raw: Any?) -> CoreEditStoreBackupDomainResult {
+            let dict = raw as? [String: Any] ?? [:]
+            return CoreEditStoreBackupDomainResult(
+                status: dict["status"] as? String ?? "failed",
+                date: dict["date"] as? String ?? "",
+                path: dict["path"] as? String ?? "",
+                error: dict["error"] as? String ?? ""
+            )
+        }
+        return CoreEditStoreBackupResult(
+            edits: parseDomain(obj["edits"]),
+            presets: parseDomain(obj["presets"])
+        )
+    }
+
+    func takeRecoveryNotice() throws -> CoreEditStoreRecoveryNotice? {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = sony2fuji_store_take_recovery_notice(store, &blob)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard !data.isEmpty,
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return CoreEditStoreRecoveryNotice(
+            recoveredFromBackup: obj["recovered_from_backup"] as? Bool ?? false,
+            backupDate: obj["backup_date"] as? String ?? "",
+            quarantinedFile: obj["quarantined_file"] as? String ?? ""
+        )
+    }
 }
 
 private final class NativePresetStoreInstance: CorePresetStoreInstance {

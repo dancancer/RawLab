@@ -9,7 +9,10 @@ struct AdjustmentHistoryRequest {
 
 extension EditorModel {
     func requireAdjustmentSession() throws -> AdjustmentTransferSession {
-        if editStore == nil { editStore = try MacEditPersistence(directory: editDirectory) }
+        if editStore == nil {
+            let opened = try MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics)
+            activateEditStore(opened)
+        }
         if adjustmentSession == nil { adjustmentSession = AdjustmentTransferSession(store: editStore!) }
         return adjustmentSession!
     }
@@ -51,6 +54,7 @@ extension EditorModel {
             adjustmentHistoryRevision &+= 1
             saveError = nil; saveStatusKey = "调整已保存"
             clearSaveStatusLater()
+            consumeEditStoreRecoveryNotice()
             return true
         } catch {
             saveError = L10n.format("调整未保存：%@", adjustmentErrorMessage(error))
@@ -104,6 +108,7 @@ extension EditorModel {
                             self.documentState.pendingEditCommitRevision &+= 1
                             self.flushDeferredExternalEditsCheckIfNeeded()
                         }
+                        self.consumeEditStoreRecoveryNotice()
                     case .unchanged:
                         self.unsettledAsyncCommitTokens.removeAll { $0 == commitToken }
                         if let clearToken, self.pendingMigrationClearToken == clearToken {
@@ -155,6 +160,7 @@ extension EditorModel {
             adjustmentHistoryRevision &+= 1
             saveError = nil; saveStatusKey = "调整已保存"
             clearSaveStatusLater()
+            consumeEditStoreRecoveryNotice()
             return true
         } catch {
             saveError = L10n.format("调整未保存：%@", adjustmentErrorMessage(error))

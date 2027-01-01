@@ -206,6 +206,42 @@ public struct CoreEditSnapshotList: Codable, Equatable, Sendable {
     }
 }
 
+public struct CoreEditStoreBackupDomainResult: Equatable, Sendable {
+    public let status: String
+    public let date: String
+    public let path: String
+    public let error: String
+
+    public init(status: String, date: String, path: String = "", error: String = "") {
+        self.status = status
+        self.date = date
+        self.path = path
+        self.error = error
+    }
+}
+
+public struct CoreEditStoreBackupResult: Equatable, Sendable {
+    public let edits: CoreEditStoreBackupDomainResult
+    public let presets: CoreEditStoreBackupDomainResult
+
+    public init(edits: CoreEditStoreBackupDomainResult, presets: CoreEditStoreBackupDomainResult) {
+        self.edits = edits
+        self.presets = presets
+    }
+}
+
+public struct CoreEditStoreRecoveryNotice: Equatable, Sendable {
+    public let recoveredFromBackup: Bool
+    public let backupDate: String
+    public let quarantinedFile: String
+
+    public init(recoveredFromBackup: Bool, backupDate: String, quarantinedFile: String) {
+        self.recoveredFromBackup = recoveredFromBackup
+        self.backupDate = backupDate
+        self.quarantinedFile = quarantinedFile
+    }
+}
+
 public protocol CoreEditStoreInstance: AnyObject {
     func notifySequence() throws -> UInt64
     func getEdit(photoKey: String, includeTombstone: Bool) throws -> CoreEditStoreEntry?
@@ -220,6 +256,13 @@ public protocol CoreEditStoreInstance: AnyObject {
     func getSnapshot(snapshotID: String) throws -> CoreEditSnapshotRecord?
     func renameSnapshot(snapshotID: String, newName: String) throws -> CoreEditSnapshotRecord
     func deleteSnapshot(snapshotID: String) throws -> Bool
+    func backupIfDue() throws -> CoreEditStoreBackupResult?
+    func takeRecoveryNotice() throws -> CoreEditStoreRecoveryNotice?
+}
+
+public extension CoreEditStoreInstance {
+    func backupIfDue() throws -> CoreEditStoreBackupResult? { nil }
+    func takeRecoveryNotice() throws -> CoreEditStoreRecoveryNotice? { nil }
 }
 
 public protocol CoreEditStoreFactory: AnyObject {

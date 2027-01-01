@@ -667,6 +667,8 @@ RawLab 从 `0.18.0` 起将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理�
 - **Windows**：`%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**：应用私有沙盒目录
 
+**每日自动备份与损坏恢复**：RawLab 会在后台每天为编辑库与预设库各留一份备份，存放在对应数据目录下的 `Backups/` 文件夹中（`Edits/Backups/edits-YYYY-MM-DD.db` 与 `Presets/Backups/presets-YYYY-MM-DD.db`）。空库或自上次备份以来没有改动时不重复生成，每个库最多保留最近 10 份不同状态的备份，超出后自动清理最旧的备份。如果打开时发现 `edits.db` 损坏，软件会先把坏文件以 `edits.db.corrupt-*` 保留在同一文件夹中，再按日期从新到旧自动寻找第一份校验通过的备份复制恢复并给出提示（原备份文件保持不变）；若没有任何可用备份，则新建空库并提示。
+
 > **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25、Analog 负片扫描 v26、捕获锐化 v2 为 v27、图像蒙版 v28、预览亮度对齐 v29）。`0.19.2` 及更早版本无法读取处理版本 5 的编辑、预设或格式 6 的大师配方；旧版 Linux 测试版（`0.19.0`–`0.19.2`）保存处理版本 5 的编辑时会把它写回版本 4，跨设备共用编辑库时请同步升级。
 
 ### 常见问题与故障排查

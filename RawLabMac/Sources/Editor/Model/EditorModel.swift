@@ -586,6 +586,15 @@ final class EditorModel {
         settingsState.gpuModePreference = initialGPUMode
         _desiredEngineGPUMode = initialGPUMode.coreMode
         viewportTileEngine.setGPUMode(initialGPUMode.coreMode)
+        // 先打开编辑库再打开预设库：两者底层共用 sony2fuji_store_open，
+        // 先开编辑库才能拿到 edits.db 损坏恢复的一次性提示。
+        var openedEditStore: MacEditPersistence?
+        var editStoreOpenError: Error?
+        do {
+            openedEditStore = try MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics)
+        } catch {
+            editStoreOpenError = error
+        }
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
         batchJournal = MacBatchJournal(directory: batchDirectory)
         agentController.onPreviewOverrideChanged = { [weak self] isActive, forPhotoSwitch in
@@ -608,8 +617,9 @@ final class EditorModel {
             self.error = error.localizedDescription
         }
         selectedFilmID = ""
-        do { editStore = try MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics) }
-        catch {
+        if let opened = openedEditStore {
+            activateEditStore(opened)
+        } else if let error = editStoreOpenError {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .editPersistence, stage: "openStore")
             saveError = L10n.format("无法读取调整记录：%@", String(describing: error.localizedDescription))
         }
@@ -617,9 +627,14 @@ final class EditorModel {
             if let job = try batchJournal.load() {
                 attachBatch(job)
             } else if let quarantined = batchJournal.consumeQuarantinedError() {
-                self.error = L10n.format("无法读取上次批量任务：%@", String(describing: quarantined.localizedDescription))
+                let batchErr = L10n.format("无法读取上次批量任务：%@", String(describing: quarantined.localizedDescription))
+                self.error = self.error.map { $0 + "\n" + batchErr } ?? batchErr
             }
-        } catch { updateJournalLoadFailed = true; self.error = L10n.format("无法读取上次批量任务：%@", String(describing: error.localizedDescription)) }
+        } catch {
+            updateJournalLoadFailed = true
+            let batchErr = L10n.format("无法读取上次批量任务：%@", String(describing: error.localizedDescription))
+            self.error = self.error.map { $0 + "\n" + batchErr } ?? batchErr
+        }
         let timer = DispatchSource.makeTimerSource(queue: debounceQueue)
         timer.setEventHandler { [weak self] in
             DispatchQueue.main.async { [weak self] in self?.launchNextRender() }
@@ -651,6 +666,33 @@ final class EditorModel {
             self?.statusStateSlice.aiModelAccessRevision &+= 1
         }
     }
+
+    static func recoveryNoticeMessage(for notice: CoreEditStoreRecoveryNotice) -> String {
+        if notice.recoveredFromBackup && !notice.backupDate.isEmpty {
+            return L10n.format(
+                "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。",
+                notice.backupDate
+            )
+        }
+        return L10n.text("编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。")
+    }
+
+    func consumeEditStoreRecoveryNotice() {
+        guard let notice = editStore?.takeRecoveryNotice() else { return }
+        let message = Self.recoveryNoticeMessage(for: notice)
+        if let existing = self.error, !existing.isEmpty {
+            self.error = existing + "\n" + message
+        } else {
+            self.error = message
+        }
+    }
+
+    func activateEditStore(_ store: MacEditPersistence) {
+        editStore = store
+        consumeEditStoreRecoveryNotice()
+        store.startDailyBackup()
+    }
+
     deinit {
         aiModelStateCancellable?.cancel()
         aiModelAccessCancellable?.cancel()

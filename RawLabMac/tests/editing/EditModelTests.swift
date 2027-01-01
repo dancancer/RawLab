@@ -2417,5 +2417,12 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             defer { try? FileManager.default.removeItem(at: wbRoot) }
             try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
         }
+
+        do {
+            let backupRoot = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-store-backup-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: backupRoot, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: backupRoot) }
+            try StoreBackupChecks.run(root: backupRoot)
+        }
     }
 }

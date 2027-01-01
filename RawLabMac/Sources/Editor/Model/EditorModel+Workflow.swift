@@ -372,6 +372,7 @@ extension EditorModel {
             schedule(immediate: true)
         }
         if settings.isHDREditing { error = settings.hdr?.missingResourceMessage }
+        consumeEditStoreRecoveryNotice()
         reloadEditSnapshots()
         startProcessingMigrationIfNeeded()
     }

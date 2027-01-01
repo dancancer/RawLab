@@ -667,6 +667,8 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 - **Windows**: `%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**: App private sandbox storage
 
+**Daily Automatic Backups & Corruption Recovery**: RawLab creates up to one background daily backup of your edit and preset libraries inside each store's `Backups/` folder (`Edits/Backups/edits-YYYY-MM-DD.db` and `Presets/Backups/presets-YYYY-MM-DD.db`). Empty libraries and libraries unchanged since the previous backup are skipped, and the 10 most recent distinct backups are kept per library (older ones are pruned automatically). If `edits.db` is damaged when opened, RawLab preserves the damaged file as `edits.db.corrupt-*` in the same folder, restores from the newest verified backup without modifying the original backup file, and shows a notice; if no usable backup is found, it creates a fresh empty library and notifies you.
+
 > **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (`raw_detail` v23, wide-gamut/TIFF export v24, DCP `input_profile` v25, Analog negative scan v26, Capture Sharpening v2 v27, image masks v28, and preview-matched exposure baseline v29). RawLab `0.19.2` and older cannot read Processing `v5` edits or presets or format `6` master recipes; Linux `0.19.0`–`0.19.2` clamps Processing `v5` back to `4` on save, so upgrade shared devices together.
 
 ### Troubleshooting Matrix

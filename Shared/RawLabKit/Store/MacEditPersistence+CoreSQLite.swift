@@ -19,6 +19,7 @@ extension MacEditPersistence {
         _lastCoreWriteNotifySequence = seq
         _lastCoreWriteFingerprint = notifyFP ?? editsFP
         writeFingerprintLock.unlock()
+        notifySuccessfulSaveForDailyBackup(sqlStore)
     }
 
     func rawCoreSnapshot(identity: OriginalFileIdentity, sqlStore: CoreEditStoreInstance) throws -> MacPhotoEditRecord {
