@@ -6,11 +6,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension EditorModel {
-    var canAutoExposure: Bool {
-        file != nil && result != nil && !importing && !autoExposing && !exporting &&
-            !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
-    }
-
     func prepareBatch() -> Bool {
         guard canExport, let file else { return false }
         setCaptureSharpeningMaskPreview(false)
@@ -487,26 +482,6 @@ extension EditorModel {
                     return
                 }
                 self.openingPreview = image
-            }
-        }
-    }
-    func autoExposure() {
-        guard let file, result != nil, !importing, !autoExposing, !exporting, geometryDraft == nil else { return }
-        let snapshot = settings, revision = editRevision
-        let source = sourceRevision, opening = pendingOpenID
-        let gpuMode = desiredEngineGPUMode
-        autoExposing = true
-        queue.async { [weak self] in
-            let result = Result { try RenderEngine(gpuMode: gpuMode).autoExposure(file, settings: snapshot) }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.autoExposing = false
-                guard self.file == file, self.sourceRevision == source, self.pendingOpenID == opening,
-                      self.editRevision == revision, self.settings == snapshot else { return }
-                switch result {
-                case .success(let ev): self.settings.set(.exposure, to: ev)
-                case .failure(let error): self.error = error.localizedDescription
-                }
             }
         }
     }

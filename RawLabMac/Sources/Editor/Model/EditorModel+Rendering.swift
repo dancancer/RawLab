@@ -11,7 +11,7 @@ extension EditorModel {
             cancelAdjacentPrefetch()
             beginAdjustmentInteraction()
         }
-        scheduler.setInteracting(value)
+        scheduler.setInteracting(value); statusStateSlice.interactionRevision &+= 1
         guard file != nil else { refreshBusy(); return }
         if geometryDraft != nil {
             if !value && !geometryDraftPreviewReady { schedule(forceExact: true) }

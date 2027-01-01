@@ -9087,6 +9087,14 @@
       "ja": "自動モード：現像完了後に推定半径が表示されます",
       "zh-Hans": "自动模式：显影完成后显示估计半径"
     },
+    "自动调整曝光": {
+      "de": "Belichtung automatisch anpassen",
+      "en": "Auto-adjust exposure",
+      "es": "Ajustar exposición automáticamente",
+      "fr": "Ajuster automatiquement l’exposition",
+      "ja": "露出を自動調整",
+      "zh-Hans": "自动调整曝光"
+    },
     "自动（优先独显）": {
       "de": "Automatisch (dedizierte GPU bevorzugen)",
       "en": "Auto (prefer discrete GPU)",

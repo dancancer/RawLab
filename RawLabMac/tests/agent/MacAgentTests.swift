@@ -1202,8 +1202,8 @@ struct MacAgentTests {
         check(model.settings.localMaskSettings.layers.contains(where: { $0.id == "ipc-m1" }),
               "IPC top-level mask_stack applied to settings")
         check(model.isAgentTakeoverLocked && model.isExternalTakeoverActive, "Window controls lock during active external takeover")
-        check(!model.canApplySettings && !model.canExport && !model.canUndoAdjustment && !model.canRedoAdjustment && !model.canResetAllAdjustments && !model.canAutoExposure,
-              "canApplySettings, canExport, undo/redo, reset, and auto-exposure lock during takeover")
+        check(!model.canApplySettings && !model.canExport && !model.canUndoAdjustment && !model.canRedoAdjustment && !model.canResetAllAdjustments && !model.canAutoAdjust,
+              "canApplySettings, canExport, undo/redo, reset, and auto-adjust lock during takeover")
 
         model.open(photo)
         check(model.isAgentTakeoverLocked, "open(_:) is ignored during takeover")

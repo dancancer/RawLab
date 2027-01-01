@@ -641,9 +641,9 @@ extension EditorView {
             enabled: model.canRedoAdjustment
         ) { model.redoAdjustment() })
         menu.addItem(MacContextMenuActionItem(
-            title: L10n.text("自动调整曝光"),
-            enabled: model.canAutoExposure
-        ) { model.autoExposure() })
+            title: L10n.text("自动调整"),
+            enabled: model.canAutoAdjust
+        ) { model.autoAdjust() })
         menu.addItem(MacContextMenuActionItem(
             title: L10n.text("复制调整…"),
             enabled: model.file != nil && !model.missingFilm && !model.missingMasterRecipe

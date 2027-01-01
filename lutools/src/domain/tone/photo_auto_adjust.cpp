@@ -201,8 +201,6 @@ Context makeContext(const Meter& m, const AutoAdjustInput& input) {
     c.ambience = std::max(ramp(m.brightWarm, .4f, 1.1f), ramp(m.brightTint, .15f, .3f) * tintWeight) * ramp(sceneLight, 11.f, 8.5f);
     c.daylight = known ? ramp(sceneLight, 4.f, 11.f) : .5f;
     c.outdoor = ramp(sceneLight, 6.f, 8.f);
-    // 草木多的画面影调也窄，但不是雾，不必提亮。
-    c.flat = c.outdoor * (1 - c.dim) * ramp(m.span, 4.f, 3.2f) * ramp(m.greenShare, .4f, .15f);
     c.certainty = !known ? .7f : input.sceneLuminanceExact ? 1.f : .85f;
     switch (input.scene) {
         case AutoAdjustScene::Night: {
@@ -218,6 +216,8 @@ Context makeContext(const Meter& m, const AutoAdjustInput& input) {
         case AutoAdjustScene::Backlit: c.ambience = 0; break;
         default: break;
     }
+    // 草木多的画面影调也窄，但不是雾，不必提亮；放在场景提示生效后计算，避免沿用旧的 dim。
+    c.flat = c.outdoor * (1 - c.dim) * ramp(m.span, 4.f, 3.2f) * ramp(m.greenShare, .4f, .15f);
     return c;
 }
 

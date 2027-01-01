@@ -43,11 +43,11 @@ struct AdjustmentCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button(L10n.text("自动调整曝光")) {
-                commands.performIfActive(model.canAutoExposure) { model.autoExposure() }
+            Button(L10n.text("自动调整")) {
+                commands.performIfActive(model.canAutoAdjust) { model.autoAdjust() }
             }
                 .keyboardShortcut("u", modifiers: [.command])
-                .disabled(!active || !model.canAutoExposure)
+                .disabled(!active || !model.canAutoAdjust)
             Button(L10n.text("重置全部调整…")) {
                 commands.performIfActive(model.canResetAllAdjustments) { model.requestAdjustmentReset(.all) }
             }

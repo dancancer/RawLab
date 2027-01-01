@@ -45,26 +45,27 @@ import ImageIO
         model.open(input)
         wait("HDR source did not open") { !model.importing && !model.busy && model.result != nil }
         check(model.settings.isHDREditing && model.sourceIsHDR,"new HDR source default missing")
+        check(!model.canAutoAdjust && model.autoAdjustDisabledReason == L10n.text("HDR 模式暂不支持自动调整。"),
+              "HDR editing mode must disable auto-adjust with clear reason")
         let expected=try RenderEngine().autoExposure(input,settings:model.settings)
         check(expected < 0,"the bright HDR fixture must produce a non-neutral exposure")
         let sdrExposure=model.settings.exposure
-        model.autoExposure()
-        wait("HDR automatic exposure did not finish") { !model.autoExposing && !model.busy }
-        check(model.settings.hdr?.exposure==expected && model.settings.exposure==sdrExposure,"auto exposure changed the wrong rendition")
+        model.settings.set(.exposure,to:expected)
+        wait("HDR exposure edit did not finish") { !model.busy }
+        check(model.settings.hdr?.exposure==expected && model.settings.exposure==sdrExposure,"HDR exposure edit changed the wrong rendition")
         check(model.saveEdits(),"first HDR edit did not save")
         let revision=model.editRevision
-        model.autoExposure()
-        wait("repeated HDR automatic exposure did not finish") { !model.autoExposing }
-        check(model.editRevision==revision,"identical metering added an edit")
+        model.settings.set(.exposure,to:expected)
+        check(model.editRevision==revision,"identical exposure added an edit")
         model.undoAdjustment()
         check(model.settings.isHDREditing && model.settings.hdr?.exposure==0,"undo of the first HDR edit restored SDR defaults")
         model.redoAdjustment()
-        check(model.settings.isHDREditing && model.settings.hdr?.exposure==expected,"redo lost HDR metering")
+        check(model.settings.isHDREditing && model.settings.hdr?.exposure==expected,"redo lost HDR exposure edit")
         let restored=EditorModel(lookDirectory:root.appendingPathComponent("looks"),editDirectory:root.appendingPathComponent("edits"),
             batchDirectory:root.appendingPathComponent("batch"))
         restored.open(input)
         wait("saved HDR source did not reopen") { !restored.importing && restored.result != nil }
-        check(restored.settings.hdr?.exposure==expected,"reopening lost HDR metering")
+        check(restored.settings.hdr?.exposure==expected,"reopening lost HDR exposure edit")
         let sdr=root.appendingPathComponent("replaced-source.png")
         let destination=CGImageDestinationCreateWithURL(sdr as CFURL,"public.png" as CFString,1,nil)!
         CGImageDestinationAddImage(destination,model.result!.image,nil)
@@ -77,13 +78,12 @@ import ImageIO
         try FileManager.default.copyItem(at:input,to:next)
         model.settings.set(.exposure,to:3)
         check(model.saveEdits(),"could not save the exposure before switching photos")
-        model.autoExposure()
         model.open(next)
-        wait("switching photos did not finish") { !model.autoExposing && !model.importing && model.file==next }
+        wait("switching photos did not finish") { !model.importing && model.file==next }
         let previous=try model.editStore!.readState(for:input)
         check(previous.state?.settings.hdr?.exposure==3 && model.settings.hdr?.exposure==0,
-              "a stale automatic exposure changed an edit during photo switching")
-        print("PASS Mac HDR automatic exposure, undo/redo and reopening preserve the source default mode")
+              "switching photos lost the saved HDR exposure or leaked it to the next photo")
+        print("PASS Mac HDR exposure history, undo/redo and reopening preserve the source default mode")
 
         let fixture = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RAWLAB_TEST_CAMERA_RAW"]!)
         let camera = root.appendingPathComponent("source.dng"), target = root.appendingPathComponent("target.dng")

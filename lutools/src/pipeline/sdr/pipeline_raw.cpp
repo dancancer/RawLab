@@ -414,7 +414,7 @@ bool Pipeline::buildRawCacheWbKeys(
     std::string& outBaseSourceKey,
     std::string& outFileKey,
     std::string& outWbBaseKey,
-    std::string& outPreviewExposureKey
+    std::string& outPreviewExposureKey, bool allowAI
 ) {
     const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
     if (!buildRawSourceIdentityKey(params.inputPath.c_str(), legacySonyCrop, outBaseSourceKey)) {
@@ -422,7 +422,7 @@ bool Pipeline::buildRawCacheWbKeys(
     }
     outFileKey = outBaseSourceKey;
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
-    if (aiEnabled()) outFileKey += ":ai-source:" + ai::sourceIdentityKey(params.inputPath.c_str());
+    if (allowAI && aiEnabled()) outFileKey += ":ai-source:" + ai::sourceIdentityKey(params.inputPath.c_str());
 #endif
     const std::string processingKey = ":processing:" + std::to_string(static_cast<int>(state_->processingVersion)) +
         ":x3f-v4:" + std::to_string(static_cast<int>(state_->x3fMode));
@@ -434,11 +434,11 @@ bool Pipeline::buildRawCacheWbKeys(
             std::to_string(state_->lensCorrection.autoCrop) + ":" + std::to_string(state_->lensCorrection.vignetting) + ":" +
             state_->lensCorrection.profileID;
     }
-    const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
+    const int rawNoiseReduction = (allowAI && aiEnabled()) ? 0 : state_->rawNoiseReduction;
     const std::string inputProfileKey = inputProfileCacheSuffix(state_->inputProfile);
     outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey +
         (state_->rawExposureMode == RawExposureMode::PreviewDisplay ? ":display" : "");
-    const bool captureSharpening = captureSharpeningActive();
+    const bool captureSharpening = captureSharpeningActive(allowAI);
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
         ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey +
         captureSharpeningCacheSuffix(captureSharpening, state_->captureSharpening);
@@ -475,10 +475,10 @@ RenderStatus Pipeline::loadRawImage(
 ) {
     const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
     std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
-    if (!buildRawCacheWbKeys(params, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) return RenderStatus::IoError;
+    if (!buildRawCacheWbKeys(params, baseSourceKey, fileKey, wbBaseKey, previewExposureKey, applyAI)) return RenderStatus::IoError;
     const bool useAI = applyAI && aiEnabled();
-    const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
-    auto wbOptions = rawWhiteBalanceOptions(params);
+    const int rawNoiseReduction = useAI ? 0 : state_->rawNoiseReduction;
+    auto wbOptions = rawWhiteBalanceOptions(params); wbOptions.captureSharpening = captureSharpeningActive(applyAI);
     std::string aiKey;
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     std::string aiSourceIdentity;
@@ -530,7 +530,7 @@ RenderStatus Pipeline::loadRawImage(
     const std::string exactKey = key + ":exact";
     const bool keepFullResCs = !allowColdInteractiveHalf && !allowViewportHalfSize &&
         shouldKeepFullResForCaptureSharpening(
-            captureSharpeningActive(), state_->captureSharpening, *rawCache_, fileKey);
+            captureSharpeningActive(applyAI), state_->captureSharpening, *rawCache_, fileKey);
     const bool halfSize = allowHalfSize && !keepFullResCs &&
         (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     const bool actualHalfDecode = halfSize && !allowViewportHalfSize;
