@@ -1,7 +1,9 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_photo_identity.h"
 
 #include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
+#include "platform/photo_fingerprint.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -428,5 +430,117 @@ extern "C" sony2fuji_status sony2fuji_edits_snapshots_delete(
     return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
         *out_deleted = impl.deleteEditSnapshot(snapshot_id) ? 1 : 0;
         return SONY2FUJI_STATUS_OK;
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_photo_fingerprint_file(
+    const char* photo_path_utf8,
+    int32_t allow_cloud_download,
+    uint64_t* out_file_size,
+    sony2fuji_blob* out_fp_hex
+) {
+    if (out_file_size) *out_file_size = 0;
+    if (out_fp_hex) sony2fuji_release_blob(out_fp_hex);
+    if (!photo_path_utf8 || !*photo_path_utf8 || !out_fp_hex) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const auto fsPath = sony2fuji::platform::pathFromUtf8(photo_path_utf8);
+        const auto outcome = sony2fuji::platform::getOrComputePhotoFileFingerprint(
+            fsPath, allow_cloud_download != 0);
+        if (outcome.status == sony2fuji::platform::PhotoFingerprintStatus::SkippedCloudOnly) {
+            if (out_file_size) *out_file_size = outcome.stamp.fileSize;
+            return SONY2FUJI_STATUS_OK;
+        }
+        if (outcome.status != sony2fuji::platform::PhotoFingerprintStatus::Ok) {
+            return SONY2FUJI_STATUS_IO_ERROR;
+        }
+        if (out_file_size) *out_file_size = outcome.stamp.fileSize;
+        return assignBlob(outcome.fingerprintHex, out_fp_hex);
+    } catch (const StoreError& err) {
+        return mapStoreStatus(err.status);
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_IO_ERROR;
+    }
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_resolve(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* current_identity_json,
+    int32_t allow_cloud_download,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!photo_key || !*photo_key || !out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_resolve";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        const std::string curId = current_identity_json ? std::string(current_identity_json) : std::string();
+        return assignBlob(impl.resolveEditJson(photo_key, curId, allow_cloud_download != 0), out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_resolve_decision(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* current_identity_json,
+    const char* current_fingerprint,
+    int32_t adopt_previous,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!photo_key || !*photo_key || !out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_resolve_decision";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        const std::string curId = current_identity_json ? std::string(current_identity_json) : std::string();
+        const std::string curFp = current_fingerprint ? std::string(current_fingerprint) : std::string();
+        return assignBlob(impl.resolveEditDecisionJson(photo_key, curId, curFp, adopt_previous != 0), out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_list_index(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_list_index";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        return assignBlob(impl.listEditsIndexJson(), out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_backfill_step(
+    sony2fuji_store* store,
+    uint32_t max_items,
+    sony2fuji_cancel_callback cancel_cb,
+    void* cancel_ctx,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_backfill_step";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        std::function<bool()> cancelFn;
+        if (cancel_cb) {
+            cancelFn = [cancel_cb, cancel_ctx]() -> bool {
+                return cancel_cb(cancel_ctx) != 0;
+            };
+        }
+        return assignBlob(impl.backfillFingerprintsStepJson(max_items, cancelFn), out_blob);
     });
 }
