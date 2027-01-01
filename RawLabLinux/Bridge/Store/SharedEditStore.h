@@ -49,6 +49,8 @@ public:
     QString lastErrorOr(const QString& fallback) const;
 
     // 登记或取消“本进程写入”观察者（供 ExternalStoreWatcher、补算与每日备份使用）。
+    // 约定：回调在持有 observersMutex_ 时同步调用，回调内只允许做轻量登记或投递任务，禁止增删观察者；
+    // 因此 removeSelfWriteObserver 返回后，保证不再有任何已移除的回调仍在执行。
     uint64_t addSelfWriteObserver(SelfWriteObserver observer);
     void removeSelfWriteObserver(uint64_t observerId);
 

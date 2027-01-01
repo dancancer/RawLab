@@ -159,10 +159,6 @@ bool resolveNativeRecord(
         &blob
     );
     const std::optional<uint64_t> seqAfter = store->editsNotifySequence();
-    if (seqAfter.has_value() && (!seqBefore.has_value() || *seqAfter > *seqBefore)) {
-        // resolve 写库不触发每日备份和后台补算，只通知外部监听忽略自己的序号推进。
-        store->notifySelfWrite(seqBefore.value_or(0u), *seqAfter, false);
-    }
     if (st != SONY2FUJI_STATUS_OK) {
         if (errorOut != nullptr) {
             *errorOut = store->lastErrorOr(QStringLiteral("Failed to resolve photo edit"));
@@ -177,6 +173,17 @@ bool resolveNativeRecord(
     sony2fuji_release_blob(&blob);
     if (!parsed) {
         return false;
+    }
+
+    // 只有 resolve 真的写了库（接回、复制或带 matched_from_key 接回快照）才登记为本进程自写，
+    // 避免 exact/none 期间夹进来的外部程序写入被误当成自己写的。
+    const bool resolveWroteStore =
+        outInfo.resolution == PhotoIdentityResolutionKind::Relinked ||
+        outInfo.resolution == PhotoIdentityResolutionKind::Copied ||
+        !outInfo.matchedFromKey.isEmpty();
+    if (resolveWroteStore && seqAfter.has_value() && (!seqBefore.has_value() || *seqAfter > *seqBefore)) {
+        // resolve 写库不触发每日备份和后台补算，只通知外部监听忽略自己的序号推进。
+        store->notifySelfWrite(seqBefore.value_or(0u), *seqAfter, false);
     }
 
     // 本会话内已勾选“其余照片也这样处理”时，自动执行决断（打开、缩略图、导出、同步一致）。

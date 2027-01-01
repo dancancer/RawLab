@@ -189,17 +189,13 @@ void SharedEditStore::removeSelfWriteObserver(uint64_t observerId) {
 }
 
 void SharedEditStore::notifySelfWrite(uint64_t seqBefore, uint64_t seqAfter, bool isUserWrite) {
-    std::vector<SelfWriteObserver> snapshot;
     {
+        // 持锁同步回调：removeSelfWriteObserver 返回后即可保证旧观察者不会再被调用。
         std::lock_guard<std::mutex> lock(observersMutex_);
-        snapshot.reserve(observers_.size());
         for (const auto& kv : observers_) {
-            snapshot.push_back(kv.second);
-        }
-    }
-    for (const auto& fn : snapshot) {
-        if (fn) {
-            fn(seqBefore, seqAfter, isUserWrite);
+            if (kv.second) {
+                kv.second(seqBefore, seqAfter, isUserWrite);
+            }
         }
     }
     if (isUserWrite) {

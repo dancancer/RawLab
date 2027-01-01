@@ -341,16 +341,15 @@ void EditStoreBackfillService::workerLoop() {
                 continue;
             }
             if (st == SONY2FUJI_STATUS_CANCELLED) {
-                if (!pauseTokens_.empty()) {
-                    // 导出暂停中断，恢复后会继续。
-                    active_ = true;
-                } else if (hasPendingWork_) {
+                // 同会话内被打断（例如导出短暂停顿又迅速恢复）：保持 active_，避免停到下次保存才继续。
+                active_ = true;
+                if (hasPendingWork_) {
                     hasPendingWork_ = false;
-                    active_ = true;
                     inDebounce_ = true;
                     wakeAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.writeDebounceMs);
                 } else {
-                    active_ = false;
+                    inDebounce_ = false;
+                    wakeAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.stepIntervalMs);
                 }
             } else if (st != SONY2FUJI_STATUS_OK) {
                 std::fprintf(stderr, "Photo identity backfill stopped due to error: %s\n", qPrintable(errMsg));

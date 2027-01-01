@@ -58,6 +58,7 @@ public:
     void activateCurrentStore();
     void deactivateCurrentStore();
     void shutdown();
+    bool hasEverActivated() const noexcept { return hasEverActivated_; }
 
     // 导出暂停/恢复后台指纹补算
     void setSingleExportPaused(bool paused);
@@ -120,6 +121,7 @@ private:
     void finishBatchDecisionApply(uint64_t gen, bool adoptPrevious);
 
     DevelopController* owner_ = nullptr;
+    bool hasEverActivated_ = false;
     std::shared_ptr<SharedEditStore> observedStore_;
     uint64_t selfWriteObserverId_ = 0u;
     std::atomic<uint64_t> lastObservedSelfSeq_{0u};

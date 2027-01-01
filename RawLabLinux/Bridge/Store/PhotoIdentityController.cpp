@@ -41,6 +41,7 @@ QString PhotoIdentityController::formatRecoveryNoticeMessage(const StoreRecovery
 }
 
 void PhotoIdentityController::activateCurrentStore() {
+    hasEverActivated_ = true;
     deactivateCurrentStore();
     if (owner_ == nullptr) {
         return;
@@ -53,30 +54,31 @@ void PhotoIdentityController::activateCurrentStore() {
     observedStore_ = store;
     lastObservedSelfSeq_.store(store->editsNotifySequence().value_or(0u), std::memory_order_release);
 
-    QPointer<PhotoIdentityController> self(this);
+    // 观察者回调在 SharedEditStore::observersMutex_ 保护下运行，removeSelfWriteObserver 返回后不再执行，
+    // 所以可以直接捕获 this（跨线程不用 QPointer），且回调里只做轻量登记与投递，绝不增删观察者。
     selfWriteObserverId_ = store->addSelfWriteObserver(
-        [self, storeWeak = std::weak_ptr<SharedEditStore>(store)](
+        [this, storeWeak = std::weak_ptr<SharedEditStore>(store)](
             uint64_t seqBefore,
             uint64_t seqAfter,
             bool isUserWrite
         ) {
-            if (!self || self->owner_ == nullptr) {
+            if (owner_ == nullptr) {
                 return;
             }
-            if (self->owner_->storeWatcher_ && seqAfter > seqBefore) {
-                self->owner_->storeWatcher_->noteSelfEditsWrite(seqBefore, seqAfter);
+            if (owner_->storeWatcher_ && seqAfter > seqBefore) {
+                owner_->storeWatcher_->noteSelfEditsWrite(seqBefore, seqAfter);
             }
-            const uint64_t prev = self->lastObservedSelfSeq_.exchange(
-                std::max(self->lastObservedSelfSeq_.load(std::memory_order_acquire), seqAfter),
+            const uint64_t prev = lastObservedSelfSeq_.exchange(
+                std::max(lastObservedSelfSeq_.load(std::memory_order_acquire), seqAfter),
                 std::memory_order_acq_rel
             );
             if (isUserWrite) {
                 if (auto liveStore = storeWeak.lock()) {
                     // 序号跨越多格可能意味着期间经历过坏库自动恢复，后台补查一次恢复提示。
                     if (prev > 0u && seqAfter > prev + 1u) {
-                        self->requestRecoveryNoticeAsync(liveStore);
+                        requestRecoveryNoticeAsync(liveStore);
                     }
-                    self->backupWorker_.notifySaveSucceeded(liveStore);
+                    backupWorker_.notifySaveSucceeded(liveStore);
                 }
             }
         }
