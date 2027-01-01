@@ -23,6 +23,7 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 ## macOS
 
 - Extract and move `RawLab Mac.app` to a user-writable folder (e.g. `/Applications`).
+- Includes the `sony2fuji` CLI at `"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"` (keep quotes around the path because of the space).
 - Self-signed with Sparkle EdDSA update signatures (not notarized): first launch may require **System Settings → Privacy & Security → Open Anyway**.
 - Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only; offline/mirror setup: [AI model installation guide](ai-model-installation.md) · [简体中文](ai-model-installation.zh-CN.md)). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.20/v0.20.0.md) and [macOS README](../../RawLabMac/README.md).
 

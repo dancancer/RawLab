@@ -793,6 +793,28 @@ rm -rf ~/.cache/RawLab ~/.cache/rawlab
 
 批处理脚本与 AI 工作流可通过 `sony2fuji` 命令行与 `rawlab_mcp` 本地服务调用同一套 C++17 核心。
 
+### 各平台命令行路径与短命令设置
+
+桌面安装包已直接自带 `sony2fuji` 命令行程序，无需自行编译：
+
+- **macOS**：`"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"`（路径带空格，务必加引号）。胶片模拟素材会自动从应用包内读取；内置外观 LUT 位于 `"/Applications/RawLab Mac.app/Contents/Resources/LUTs"`，镜头库位于 `"/Applications/RawLab Mac.app/Contents/Resources/Lensfun"`。
+- **Windows**：安装目录或免安装目录中的 `sony2fuji.exe`。
+- **Linux 测试版**：`./RawLab-Linux-<版本>-x86_64.AppImage --cli ...`。
+
+Mac 上可直接复制运行的示例：
+
+```bash
+"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" --version
+"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" input.ARW --no-lut -o output/neutral.png
+```
+
+如果想直接输入 `sony2fuji` 而不必每次写完整路径，可以在用户自己的 `~/.local/bin` 建一个软链接（无需管理员权限；确认 `~/.local/bin` 已在 `PATH` 中）：
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" ~/.local/bin/sony2fuji
+```
+
 ### 单张与批量显影示例
 
 ```bash
