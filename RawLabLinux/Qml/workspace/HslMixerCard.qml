@@ -3,21 +3,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import RawLabLinux
 
-Rectangle {
+// 无外框 HSL 混色编辑区（承载在 ColorPanel 的“HSL”分区内）。
+ColumnLayout {
     id: root
     objectName: "hslMixerCard"
 
     required property var controller
     property int activeTab: 0         // 0=Hue, 1=Saturation, 2=Lightness, 3=ByColor
     property int selectedChannel: 0   // 0..7
-
-    Layout.fillWidth: true
-    implicitHeight: cardCol.implicitHeight + 20
-    radius: 6
-    color: "#22242a"
-    border.width: 1
-    border.color: "#383a42"
-    clip: true
+    spacing: 8
 
     readonly property var channels: [
         { idx: 0, key: "红",   swatch: "#e5484d" },
@@ -62,8 +56,8 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 text: rowRoot.label
-                color: Math.abs(rowRoot.value) > 0.05 ? "#eeeef2" : "#c4c4d0"
-                font.pixelSize: 11
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 elide: Text.ElideRight
 
                 MouseArea {
@@ -73,19 +67,35 @@ Rectangle {
                 }
             }
 
-            Text {
-                text: (rowRoot.value > 0.05 ? "+" : "") + Math.round(rowRoot.value).toString()
-                color: Math.abs(rowRoot.value) > 0.05 ? "#f2ce48" : "#a8a8b4"
-                font.family: "monospace"
-                font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
+            Rectangle {
+                Layout.preferredWidth: 44
+                Layout.preferredHeight: 20
+                radius: Theme.radiusSmall
+                color: Theme.inputSurface
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 5
+                    anchors.rightMargin: 5
+                    text: (rowRoot.value > 0.05 ? "+" : "") + Math.round(rowRoot.value).toString()
+                    color: Math.abs(rowRoot.value) > 0.05 ? Theme.accent : Theme.foreground
+                    font.family: "monospace"
+                    font.pixelSize: Theme.captionSize
+                    horizontalAlignment: Text.AlignRight
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onDoubleClicked: rowRoot.edited(0.0, false)
+                }
             }
         }
 
         Slider {
             id: hslSlider
             Layout.fillWidth: true
-            implicitHeight: 18
+            implicitHeight: 16
             from: -100.0
             to: 100.0
             stepSize: 1.0
@@ -111,256 +121,185 @@ Rectangle {
                 x: hslSlider.leftPadding
                 y: hslSlider.topPadding + hslSlider.availableHeight / 2 - height / 2
                 width: hslSlider.availableWidth
-                height: 3
-                radius: 1.5
-                color: "#383b44"
+                height: Theme.sliderTrackHeight
+                radius: Theme.sliderTrackHeight / 2.0
+                color: Theme.outline
 
                 Rectangle {
-                    readonly property real zeroPos: 0.5
-                    readonly property real curPos: hslSlider.visualPosition
-                    x: Math.min(zeroPos, curPos) * parent.width
-                    width: Math.abs(curPos - zeroPos) * parent.width
-                    height: parent.height
-                    radius: 1.5
-                    color: rowRoot.swatchColor
-                }
-
-                Rectangle {
-                    x: parent.width * 0.5 - 0.5
-                    y: -2
-                    width: 1
-                    height: 7
-                    color: "#6a6e7a"
+                    x: Math.round(parent.width * 0.5) - 2.5
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 5
+                    height: 5
+                    radius: 2.5
+                    color: Theme.muted
                 }
             }
 
             handle: Rectangle {
                 x: hslSlider.leftPadding + hslSlider.visualPosition * (hslSlider.availableWidth - width)
                 y: hslSlider.topPadding + hslSlider.availableHeight / 2 - height / 2
-                width: 11
-                height: 11
-                radius: 5.5
-                color: hslSlider.pressed ? "#f2ce48" : "#eeeef2"
+                width: Theme.sliderThumbSize
+                height: Theme.sliderThumbSize
+                radius: Theme.sliderThumbSize / 2.0
+                color: hslSlider.pressed ? "#ffffff" : Theme.foreground
                 border.width: 1
-                border.color: "#1b1d22"
+                border.color: Theme.canvasSurface
             }
         }
     }
 
-    ColumnLayout {
-        id: cardCol
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 10
-        spacing: 8
+    // Axis tabs
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 4
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 6
-
-            EditorIcon {
-                kind: "Hsl"
-                Layout.preferredWidth: 15
-                Layout.preferredHeight: 15
-                color: root.controller.hslModified ? "#f2ce48" : "#c6c6d0"
-            }
-
-            Text {
+        Repeater {
+            model: root.tabMeta
+            delegate: Button {
+                required property var modelData
+                objectName: "hslTabButton_" + modelData.idx
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
-                text: root.controller.trKey("混色器") + " (HSL)"
-                color: "#eeeef2"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-
-            Rectangle {
-                visible: root.controller.hslModified
-                Layout.preferredWidth: 6
-                Layout.preferredHeight: 6
-                radius: 3
-                color: "#f2ce48"
-            }
-
-            Button {
-                objectName: "resetHslButton"
-                visible: root.controller.hslModified
-                enabled: root.controller.hasPhoto
-                implicitHeight: 22
-                leftPadding: 6
-                rightPadding: 6
+                implicitHeight: Theme.compactHeight
+                hoverEnabled: true
                 focusPolicy: Qt.NoFocus
-                onClicked: root.controller.resetHslAll()
+                readonly property bool selected: root.activeTab === modelData.idx
+                readonly property bool axisMod: {
+                    const _ = root.controller.hslModified
+                    return modelData.idx < 3 && root.controller.hslAxisModified(modelData.idx)
+                }
+                onClicked: root.activeTab = modelData.idx
 
-                contentItem: Text {
-                    text: root.controller.trKey("重置")
-                    color: "#d4d4de"
-                    font.pixelSize: 10
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: Row {
+                    anchors.centerIn: parent
+                    spacing: 3
+                    Text {
+                        text: root.controller.trKey(modelData.key)
+                        color: selected ? Theme.accent : Theme.foreground
+                        font.pixelSize: Theme.captionSize
+                        font.weight: selected ? Font.DemiBold : Font.Normal
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Rectangle {
+                        visible: axisMod && !selected
+                        width: 4
+                        height: 4
+                        radius: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Theme.accent
+                    }
                 }
                 background: Rectangle {
-                    radius: 4
-                    color: parent.hovered ? "#3a3d46" : "#2c2e36"
-                    border.width: 1
-                    border.color: "#444750"
+                    radius: Theme.radiusControl
+                    color: parent.down
+                           ? Theme.pressedSurface
+                           : (selected
+                              ? Theme.selectedSurface
+                              : (parent.hovered ? Theme.hoverSurface : Theme.raisedSurface))
                 }
             }
         }
+    }
 
-        // Axis tabs
+    // 8-channel view for selected axis (Hue / Saturation / Lightness)
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: root.activeTab < 3
+        spacing: 6
+
+        Repeater {
+            model: root.channels
+            delegate: HslChannelSliderRow {
+                required property var modelData
+                objectName: "hslAxisChannelRow_" + modelData.idx
+                enabled: root.controller.hasPhoto
+                swatchColor: modelData.swatch
+                label: root.controller.trKey(modelData.key)
+                value: {
+                    const vals = root.activeTab === 0
+                        ? root.controller.hslHueValues
+                        : (root.activeTab === 1 ? root.controller.hslSaturationValues : root.controller.hslLightnessValues)
+                    return vals && modelData.idx < vals.length ? vals[modelData.idx] : 0.0
+                }
+                onEdited: function(v, interactive) {
+                    root.controller.setHslValue(root.activeTab, modelData.idx, v, interactive)
+                }
+            }
+        }
+    }
+
+    // Single-color swatch selector view
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: root.activeTab === 3
+        spacing: 8
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 4
 
             Repeater {
-                model: root.tabMeta
-                delegate: Button {
-                    required property var modelData
-                    objectName: "hslTabButton_" + modelData.idx
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 0
-                    implicitHeight: 24
-                    focusPolicy: Qt.NoFocus
-                    readonly property bool selected: root.activeTab === modelData.idx
-                    readonly property bool axisMod: {
-                        const _ = root.controller.hslModified
-                        return modelData.idx < 3 && root.controller.hslAxisModified(modelData.idx)
-                    }
-                    onClicked: root.activeTab = modelData.idx
-
-                    contentItem: RowLayout {
-                        spacing: 3
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 0
-                            text: root.controller.trKey(modelData.key)
-                            color: selected ? "#252110" : "#d8d8e2"
-                            font.pixelSize: 10
-                            font.weight: selected ? Font.DemiBold : Font.Medium
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                        }
-                        Rectangle {
-                            visible: axisMod && !selected
-                            Layout.preferredWidth: 4
-                            Layout.preferredHeight: 4
-                            radius: 2
-                            color: "#f2ce48"
-                        }
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: selected ? "#f2ce48" : (parent.hovered ? "#343740" : "#1c1e24")
-                        border.width: 1
-                        border.color: selected ? "#f2ce48" : "#3c3e47"
-                    }
-                }
-            }
-        }
-
-        // 8-channel view for selected axis (Hue / Saturation / Lightness)
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: root.activeTab < 3
-            spacing: 5
-
-            Repeater {
                 model: root.channels
-                delegate: HslChannelSliderRow {
+                delegate: Item {
                     required property var modelData
-                    objectName: "hslAxisChannelRow_" + modelData.idx
-                    enabled: root.controller.hasPhoto
-                    swatchColor: modelData.swatch
-                    label: root.controller.trKey(modelData.key)
-                    value: {
-                        const vals = root.activeTab === 0
-                            ? root.controller.hslHueValues
-                            : (root.activeTab === 1 ? root.controller.hslSaturationValues : root.controller.hslLightnessValues)
-                        return vals && modelData.idx < vals.length ? vals[modelData.idx] : 0.0
+                    Layout.fillWidth: true
+                    implicitHeight: 28
+                    readonly property bool selected: root.selectedChannel === modelData.idx
+                    readonly property bool mod: {
+                        const _ = root.controller.hslModified
+                        return root.controller.hslChannelModified(modelData.idx)
                     }
-                    onEdited: function(v, interactive) {
-                        root.controller.setHslValue(root.activeTab, modelData.idx, v, interactive)
+
+                    Rectangle {
+                        width: 20
+                        height: 20
+                        radius: 10
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        color: modelData.swatch
+                        border.width: selected ? 2 : 1
+                        border.color: selected ? Theme.accent : Theme.canvasSurface
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.selectedChannel = modelData.idx
+                        }
+                    }
+
+                    Rectangle {
+                        visible: mod
+                        width: 4
+                        height: 4
+                        radius: 2
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        color: Theme.accent
                     }
                 }
             }
         }
 
-        // Single-color swatch selector view
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: root.activeTab === 3
-            spacing: 8
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 4
-
-                Repeater {
-                    model: root.channels
-                    delegate: Item {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        implicitHeight: 28
-                        readonly property bool selected: root.selectedChannel === modelData.idx
-                        readonly property bool mod: {
-                            const _ = root.controller.hslModified
-                            return root.controller.hslChannelModified(modelData.idx)
-                        }
-
-                        Rectangle {
-                            width: 20
-                            height: 20
-                            radius: 10
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: parent.top
-                            color: modelData.swatch
-                            border.width: selected ? 2 : 1
-                            border.color: selected ? "#f2ce48" : "#181a1e"
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.selectedChannel = modelData.idx
-                            }
-                        }
-
-                        Rectangle {
-                            visible: mod
-                            width: 4
-                            height: 4
-                            radius: 2
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            color: "#f2ce48"
-                        }
-                    }
-                }
-            }
-
-            HslChannelSliderRow {
-                enabled: root.controller.hasPhoto
-                swatchColor: root.channels[root.selectedChannel].swatch
-                label: root.controller.trKey("色相")
-                value: root.controller.hslHueValues[root.selectedChannel] || 0.0
-                onEdited: function(v, interactive) { root.controller.setHslValue(0, root.selectedChannel, v, interactive) }
-            }
-            HslChannelSliderRow {
-                enabled: root.controller.hasPhoto
-                swatchColor: root.channels[root.selectedChannel].swatch
-                label: root.controller.trKey("饱和度")
-                value: root.controller.hslSaturationValues[root.selectedChannel] || 0.0
-                onEdited: function(v, interactive) { root.controller.setHslValue(1, root.selectedChannel, v, interactive) }
-            }
-            HslChannelSliderRow {
-                enabled: root.controller.hasPhoto
-                swatchColor: root.channels[root.selectedChannel].swatch
-                label: root.controller.trKey("明度")
-                value: root.controller.hslLightnessValues[root.selectedChannel] || 0.0
-                onEdited: function(v, interactive) { root.controller.setHslValue(2, root.selectedChannel, v, interactive) }
-            }
+        HslChannelSliderRow {
+            enabled: root.controller.hasPhoto
+            swatchColor: root.channels[root.selectedChannel].swatch
+            label: root.controller.trKey("色相")
+            value: root.controller.hslHueValues[root.selectedChannel] || 0.0
+            onEdited: function(v, interactive) { root.controller.setHslValue(0, root.selectedChannel, v, interactive) }
+        }
+        HslChannelSliderRow {
+            enabled: root.controller.hasPhoto
+            swatchColor: root.channels[root.selectedChannel].swatch
+            label: root.controller.trKey("饱和度")
+            value: root.controller.hslSaturationValues[root.selectedChannel] || 0.0
+            onEdited: function(v, interactive) { root.controller.setHslValue(1, root.selectedChannel, v, interactive) }
+        }
+        HslChannelSliderRow {
+            enabled: root.controller.hasPhoto
+            swatchColor: root.channels[root.selectedChannel].swatch
+            label: root.controller.trKey("明度")
+            value: root.controller.hslLightnessValues[root.selectedChannel] || 0.0
+            onEdited: function(v, interactive) { root.controller.setHslValue(2, root.selectedChannel, v, interactive) }
         }
     }
 }
