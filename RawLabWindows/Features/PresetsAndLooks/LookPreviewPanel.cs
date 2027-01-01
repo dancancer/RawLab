@@ -205,8 +205,12 @@ public partial class MainWindow
     private bool wasFilmPanelVisible;
     private bool lookPreviewWindowActive = true;
     private bool lookVisibilityResyncQueued;
+    private bool liveLookPreviewsEnabled = true;
+
+    internal bool LiveLookPreviewsEnabled => liveLookPreviewsEnabled;
 
     private bool IsMasterRecipePanelVisible =>
+        liveLookPreviewsEnabled &&
         ShowsInspector &&
         !documentController.Closing &&
         !documentController.Settings.IsHDREditing &&
@@ -220,6 +224,7 @@ public partial class MainWindow
               inspectorController.ToolMode == EditorToolMode.MasterRecipe);
 
     private bool IsFilmPanelVisible =>
+        liveLookPreviewsEnabled &&
         ShowsInspector &&
         !documentController.Closing &&
         !documentController.Settings.IsHDREditing &&
@@ -358,6 +363,43 @@ public partial class MainWindow
             SyncLookPreviews(immediate: true);
     }
 
+    private void InitializeLiveLookPreviews()
+    {
+        liveLookPreviewsEnabled = workspaceController.InspectorPreferenceStore.ReadLiveLookPreviews();
+        RefreshLiveLookPreviewToggles();
+    }
+
+    private void RefreshLiveLookPreviewToggles()
+    {
+        if (FilmLivePreviewToggle != null)
+            FilmLivePreviewToggle.IsChecked = liveLookPreviewsEnabled;
+        if (RecipeLivePreviewToggle != null)
+            RecipeLivePreviewToggle.IsChecked = liveLookPreviewsEnabled;
+    }
+
+    private void LiveLookPreviewToggleClicked(object sender, RoutedEventArgs e)
+    {
+        var next = sender is System.Windows.Controls.Primitives.ToggleButton toggle
+            ? toggle.IsChecked == true
+            : !liveLookPreviewsEnabled;
+        SetLiveLookPreviewsEnabled(next, persist: true);
+    }
+
+    internal void SetLiveLookPreviewsEnabled(bool enabled, bool persist = true)
+    {
+        liveLookPreviewsEnabled = enabled;
+        if (persist)
+            workspaceController.InspectorPreferenceStore.SaveLiveLookPreviews(enabled);
+        RefreshLiveLookPreviewToggles();
+        if (!enabled)
+        {
+            ClearLookPreviews();
+            return;
+        }
+        if (documentController.Ready && !documentController.Closing)
+            SyncLookPreviews(immediate: true);
+    }
+
     private void OnLookWindowActivationChanged(bool active)
     {
         if (lookPreviewWindowActive == active) return;
@@ -394,9 +436,15 @@ public partial class MainWindow
             return;
         }
 
-        var coordinator = EnsureLookPreviews();
         var masterVisible = IsMasterRecipePanelVisible;
         var filmVisible = IsFilmPanelVisible;
+        if (!masterVisible && !filmVisible && lookPreviews == null)
+        {
+            wasMasterRecipePanelVisible = false;
+            wasFilmPanelVisible = false;
+            return;
+        }
+        var coordinator = EnsureLookPreviews();
         var panelJustOpened = (masterVisible && !wasMasterRecipePanelVisible) || (filmVisible && !wasFilmPanelVisible);
         wasMasterRecipePanelVisible = masterVisible;
         wasFilmPanelVisible = filmVisible;

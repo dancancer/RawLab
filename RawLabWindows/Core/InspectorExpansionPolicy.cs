@@ -731,7 +731,8 @@ public sealed class InspectorExpansionState
 internal sealed record InspectorPreference(
     [property: JsonPropertyName("expansionMode")] string ExpansionMode = "exclusive",
     [property: JsonPropertyName("photoMargins")] bool PhotoMargins = false,
-    [property: JsonPropertyName("objectPanTipHidden")] bool ObjectPanTipHidden = false);
+    [property: JsonPropertyName("objectPanTipHidden")] bool ObjectPanTipHidden = false,
+    [property: JsonPropertyName("liveLookPreviews")] bool LiveLookPreviews = true);
 
 internal sealed class InspectorPreferenceStore(string path)
 {
@@ -770,6 +771,8 @@ internal sealed class InspectorPreferenceStore(string path)
 
     internal bool ReadPhotoMargins() => Read().PhotoMargins;
 
+    internal bool ReadLiveLookPreviews() => Read().LiveLookPreviews;
+
     internal void Save(InspectorPreference value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -782,6 +785,8 @@ internal sealed class InspectorPreferenceStore(string path)
         Save(Read() with { ExpansionMode = InspectorExpansionRules.Serialize(mode) });
 
     internal void SavePhotoMargins(bool enabled) => Save(Read() with { PhotoMargins = enabled });
+
+    internal void SaveLiveLookPreviews(bool enabled) => Save(Read() with { LiveLookPreviews = enabled });
 
     internal void HideObjectPanTip() => Save(Read() with { ObjectPanTipHidden = true });
 }

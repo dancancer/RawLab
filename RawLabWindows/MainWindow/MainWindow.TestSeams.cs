@@ -235,6 +235,7 @@ public partial class MainWindow
         ClearScopesCache();
         SetInspectorExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), persist: false);
         SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
+        InitializeLiveLookPreviews();
         workspaceController.AiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
         RebindAIModelManagerForTests(isolatedPaths);
         workspaceController.AiPreference = new AIGpuPreference();
@@ -259,6 +260,8 @@ public partial class MainWindow
     internal System.Windows.Controls.Image? TryGetMasterRecipePreviewImageForTests(string recipeId) => toolPaletteBuilder.TryGetMasterRecipeImage(recipeId);
     internal void SyncLookPreviewsForTests(bool immediate = false) => SyncLookPreviews(immediate);
     internal void InvalidateFilmLookPreviewForTests(string path) => InvalidateFilmLookPreview(path);
+    internal bool LiveLookPreviewsEnabledForTests => LiveLookPreviewsEnabled;
+    internal void SetLiveLookPreviewsEnabledForTests(bool enabled, bool persist = true) => SetLiveLookPreviewsEnabled(enabled, persist);
 
     internal bool HasActiveExternalReloadBannerForTests => ExternalReloadBanner.Visibility == Visibility.Visible;
     internal bool HasUnsavedManualDraftForTests => HasUnsavedManualDraft;

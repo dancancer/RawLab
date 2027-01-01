@@ -526,6 +526,7 @@
 "完整范围" = "Vollbereich";
 "官方手动下载" = "Manuell von der offiziellen Seite herunterladen";
 "实时执行步骤" = "Live-Schritte";
+"实时预览" = "Live-Vorschau";
 "实际像素 · 100%" = "Tatsächliche Pixel · 100 %";
 "宽带 80nm" = "Breitband 80 nm";
 "宽度" = "Breite";
@@ -1251,6 +1252,7 @@
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Die verfügbaren Parameterbereiche können die Wirkung des Rezepts nicht vollständig erhalten. Brechen Sie ab oder bestätigen Sie separat das Zurücksetzen aller Anpassungen.";
 "琥珀色比例" = "Bernstein-Anteil";
 "生成建议" = "Vorschlag erstellen";
+"用当前照片显示每种外观的效果" = "Jeden Look am aktuellen Foto zeigen";
 "用户外观" = "Eigene Looks";
 "用户外观 · %@" = "Eigener Look · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Filmische Breitbild-Ästhetik, hart geschnittenes Licht und Schatten, tiefe Dunkelheit und goldenes Scheinwerferlicht";

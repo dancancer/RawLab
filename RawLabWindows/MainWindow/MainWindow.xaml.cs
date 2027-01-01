@@ -248,6 +248,7 @@ public partial class MainWindow : Window
         WireSubEditors();
 
         SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
+        InitializeLiveLookPreviews();
         documentController.Ready = true;
         RefreshControls();
         RefreshRenderLabels();
