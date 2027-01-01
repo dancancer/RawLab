@@ -336,6 +336,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/metal/metal_local_masks_shader.h` | `lutools/src/backends/gpu/metal/metal_local_masks_shader.h` | Layer 5 (`backends`) | Metal local masks entry kernels |
 | `lutools/src/base/atomic_output_transaction.cpp` | `lutools/src/base/atomic_output_transaction.cpp` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
 | `lutools/src/base/atomic_output_transaction.h` | `lutools/src/base/atomic_output_transaction.h` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
+| `lutools/src/base/blake2b.h` | `lutools/src/base/blake2b.h` | Layer 1 (`base`) | RFC 7693 unkeyed BLAKE2b digest primitive for photo content fingerprints |
 | `lutools/src/base/cpu_executor.cpp` | `lutools/src/base/cpu_executor.cpp` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
 | `lutools/src/base/cpu_executor.h` | `lutools/src/base/cpu_executor.h` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
 | `lutools/src/base/demosaic_counter.h` | `lutools/src/base/demosaic_counter.h` | Layer 1 (`base`) | Thread-local demosaic counter scope (shared by codecs & pipeline) |
@@ -728,6 +729,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/platform/file_lock.cpp` | `lutools/src/platform/file_lock.cpp` | Layer 2 (`platform`) | Retained in platform/: OS file lock + NFC path normalization |
 | `lutools/src/platform/file_lock.h` | `lutools/src/platform/file_lock.h` | Layer 2 (`platform`) | Retained in platform/: OS file lock API |
 | `lutools/src/platform/host_page_size.h` | `lutools/src/platform/host_page_size.h` | Layer 2 (`platform`) | Sink 1: OS host page size query (shared by GPU & pipeline) |
+| `lutools/src/platform/photo_fingerprint.h` | `lutools/src/platform/photo_fingerprint.h` | Layer 2 (`platform`) | Single-handle photo content fingerprint sampler, cloud-only guard, and bounded LRU cache |
 | `lutools/src/platform/host_memory_budget.cpp` | `lutools/src/platform/host_memory_budget.cpp` | Layer 2 (`platform`) | Sink 2: host memory admission & OOM budget implementation |
 | `lutools/src/platform/host_memory_budget.h` | `lutools/src/platform/host_memory_budget.h` | Layer 2 (`platform`) | Sink 2: host memory admission & OOM budget API |
 | `lutools/src/platform/sdr_memory_admission.h` | `lutools/src/platform/sdr_memory_admission.h` | Layer 2 (`platform`) | Sink 2: host memory admission hook (switches to platform/host_memory_budget.h in PR-6A) |
