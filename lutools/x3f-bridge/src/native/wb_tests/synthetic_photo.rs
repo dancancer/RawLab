@@ -258,6 +258,89 @@ pub fn merrill_photo(size: Size, header_wb: &str, saved: &[(u8, f32)]) -> Vec<u8
     file
 }
 
+/// 构造极小的 Classic DP1S 照片（v2.2 文件头、DP1_* 校准表），测试白平衡代用与缺表报错。
+#[cfg(test)]
+pub fn classic_dp1s_photo(size: Size, header_wb: &str, calibrated: bool) -> Vec<u8> {
+    let [columns, rows] = size;
+    let settings = [
+        ("Auto", [1.3, 1.0, 1.5]),
+        ("Sunlight", [1.2, 1.0, 1.7]),
+        ("Shade", [1.6, 1.0, 1.1]),
+        ("Overcast", [1.4, 1.0, 1.4]),
+    ];
+    let mut camf = Vec::new();
+    if calibrated {
+        for list in ["DP1_WhiteBalanceGains", "DP1_WhiteBalanceColorCorrections"] {
+            let targets = settings.map(|(name, _)| (name, format!("{list}_{name}")));
+            camf.extend(camf_property_list(
+                list,
+                &targets
+                    .each_ref()
+                    .map(|(name, target)| (*name, target.as_str())),
+            ));
+        }
+        for (name, gain) in settings {
+            camf.extend(camf_floats(
+                &format!("DP1_WhiteBalanceGains_{name}"),
+                &[3],
+                &gain,
+            ));
+            let mut matrix = NEUTRAL;
+            matrix[1] = gain[0] - 1.4;
+            matrix[8] = gain[2] / 1.5;
+            camf.extend(camf_floats(
+                &format!("DP1_WhiteBalanceColorCorrections_{name}"),
+                &[3, 3],
+                &matrix,
+            ));
+        }
+    }
+    camf.extend(camf_floats("CaptureISO", &[1], &[100.0]));
+    for (name, values) in [
+        ("RawSaturationLevel", &[4095_i16, 4095, 4095][..]),
+        ("DarkLevel", &[0_i16, 0, 0]),
+    ] {
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        camf.extend(camf_matrix(name, 0, &[values.len() as u32], &bytes));
+    }
+    for (name, values) in [
+        ("KeepImageArea", &[0_u32, 0, columns - 1, rows - 1][..]),
+        ("ActiveImageArea", &[4, 4, columns - 5, rows - 5]),
+        ("DarkShieldTop", &[0, 0, columns - 1, 3]),
+    ] {
+        camf.extend(camf_matrix(name, 1, &[values.len() as u32], &words(values)));
+    }
+    camf.extend(camf_matrix(
+        "DarkShieldColRange",
+        1,
+        &[2, 2],
+        &words(&[0, 1, columns - 2, columns - 1]),
+    ));
+    let mut file = vec![0_u8; 424];
+    file[..4].copy_from_slice(b"FOVb");
+    file[4..8].copy_from_slice(&0x0002_0002_u32.to_le_bytes());
+    file[28..32].copy_from_slice(&columns.to_le_bytes());
+    file[32..36].copy_from_slice(&rows.to_le_bytes());
+    file[40..40 + header_wb.len()].copy_from_slice(header_wb.as_bytes());
+    let sections: [(&[u8; 4], Vec<u8>); 3] = [
+        (b"PROP", camera_section("SIGMA DP1S")),
+        (b"IMAG", raw_section(size)),
+        (b"CAMF", camf_section(&camf)),
+    ];
+    let mut directory = b"SECd".to_vec();
+    directory.extend(words(&[0x0002_0000, sections.len() as u32]));
+    for (kind, section) in &sections {
+        directory.extend(words(&[file.len() as u32, section.len() as u32]));
+        directory.extend_from_slice(*kind);
+        file.extend_from_slice(section);
+        file.resize(file.len().next_multiple_of(4), 0);
+    }
+    let directory_offset = file.len() as u32;
+    file.extend(directory);
+    file.extend_from_slice(&directory_offset.to_le_bytes());
+    file
+}
+
 // 仓库不收 X3F 文件。C++ 和 Mac 测试要用的照片在编译测试时由 CMake 用 rustc 单独编译本文件生成。
 #[cfg(not(test))]
 fn main() {

@@ -470,6 +470,8 @@
     <string name="look_category_recent">"最近使用"</string>
     <string name="look_degraded_neutral_preview">"ルックを利用できません。他の調整をニュートラルルックでプレビューしています（書き出しロック中）。"</string>
     <string name="look_invalid_file">"ルックファイルが壊れているか互換性がありません。互換性のある CUBE または RLOOK ファイルが必要です。"</string>
+    <string name="look_live_preview">"ライブプレビュー"</string>
+    <string name="look_live_preview_hint">"現在の写真に各ルックを適用して表示"</string>
     <string name="look_remove_body">"RawLab が保存したルックのコピーを削除します。元のファイルは削除されません。"</string>
     <string name="look_search">"ルックを検索"</string>
     <string name="look_search_clear">"検索をクリア"</string>

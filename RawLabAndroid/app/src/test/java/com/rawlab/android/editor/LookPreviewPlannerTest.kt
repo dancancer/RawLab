@@ -4,9 +4,9 @@ import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.MasterRecipe
+import com.rawlab.android.looks.applyRecipe
 import com.rawlab.android.looks.findById
 import com.rawlab.android.looks.selectable
-import com.rawlab.android.settings.RecipeOverlay
 import com.rawlab.android.settings.BwMixerSettings
 import com.rawlab.android.settings.BwMixerWeights
 import com.rawlab.android.settings.CameraCalibrationSettings
@@ -29,6 +29,7 @@ import com.rawlab.android.settings.PhotoEffectsSettings
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.PointColorSwatch
 import com.rawlab.android.settings.ProcessingIdentity
+import com.rawlab.android.settings.RecipeOverlay
 import com.rawlab.android.settings.SelectiveColorBand
 import com.rawlab.android.settings.SelectiveColorBands
 import com.rawlab.android.settings.SelectiveColorMethod
@@ -52,7 +53,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-class MasterRecipePreviewPlannerTest {
+class LookPreviewPlannerTest {
 
     private fun loadCatalog(): List<MasterRecipe> {
         val rows = JSONArray(File("../../Shared/master-recipes.json").readText())
@@ -61,22 +62,34 @@ class MasterRecipePreviewPlannerTest {
 
     @Test
     fun constantsMatchCrossPlatformContract() {
-        assertEquals(192, MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE)
-        assertEquals(200L, MasterRecipePreviewPlanner.REFRESH_DEBOUNCE_MS)
-        assertEquals(2, MasterRecipePreviewPlanner.EXPOSURE_MODE_SENSOR)
+        assertEquals(192, LookPreviewPlanner.THUMBNAIL_LONG_EDGE)
+        assertEquals(200L, LookPreviewPlanner.REFRESH_DEBOUNCE_MS)
+        assertEquals(2, LookPreviewPlanner.EXPOSURE_MODE_SENSOR)
+        assertEquals("neutral", LookPreviewPlanner.NEUTRAL_FILM_ID)
+        assertEquals(20, LookPreviewPlanner.defaultMaxCachedEntries(128L * 1024 * 1024))
+        assertEquals(24, LookPreviewPlanner.defaultMaxCachedEntries(256L * 1024 * 1024))
+        assertEquals(32, LookPreviewPlanner.defaultMaxCachedEntries(512L * 1024 * 1024))
     }
 
     @Test
     fun makeKeyReturnsNullForEmptySourceOrHdrMode() {
         val hdrEdits = EditSettings(hdr = HDRSettings(mode = HDRMode.HDR))
-        assertNull(MasterRecipePreviewPlanner.makeKey(null, EditSettings(), PhotoInputKind.RAW))
-        assertNull(MasterRecipePreviewPlanner.makeKey("", EditSettings(), PhotoInputKind.RAW))
-        assertNull(MasterRecipePreviewPlanner.makeKey("   ", EditSettings(), PhotoInputKind.RASTER))
-        assertNull(MasterRecipePreviewPlanner.makeKey("photo://1", hdrEdits, PhotoInputKind.RAW))
-        assertNull(MasterRecipePreviewPlanner.makeKey("photo://1", hdrEdits, PhotoInputKind.RASTER))
+        assertNull(LookPreviewPlanner.makeMasterRecipeKey(null, EditSettings(), PhotoInputKind.RAW))
+        assertNull(LookPreviewPlanner.makeMasterRecipeKey("", EditSettings(), PhotoInputKind.RAW))
+        assertNull(LookPreviewPlanner.makeMasterRecipeKey("   ", EditSettings(), PhotoInputKind.RASTER))
+        assertNull(LookPreviewPlanner.makeMasterRecipeKey("photo://1", hdrEdits, PhotoInputKind.RAW))
+        assertNull(LookPreviewPlanner.makeMasterRecipeKey("photo://1", hdrEdits, PhotoInputKind.RASTER))
+
+        assertNull(LookPreviewPlanner.makeFilmKey(null, EditSettings(), PhotoInputKind.RAW))
+        assertNull(LookPreviewPlanner.makeFilmKey("", EditSettings(), PhotoInputKind.RAW))
+        assertNull(LookPreviewPlanner.makeFilmKey("   ", EditSettings(), PhotoInputKind.RASTER))
+        assertNull(LookPreviewPlanner.makeFilmKey("photo://1", hdrEdits, PhotoInputKind.RAW))
+        assertNull(LookPreviewPlanner.makeFilmKey("photo://1", hdrEdits, PhotoInputKind.RASTER))
 
         val sdrWithHdrRecord = EditSettings(hdr = HDRSettings(mode = HDRMode.SDR))
-        assertNotNull(MasterRecipePreviewPlanner.makeKey("photo://1", sdrWithHdrRecord, PhotoInputKind.RAW))
+        assertNotNull(LookPreviewPlanner.makeMasterRecipeKey("photo://1", sdrWithHdrRecord, PhotoInputKind.RAW))
+        assertNotNull(LookPreviewPlanner.makeFilmKey("photo://1", sdrWithHdrRecord, PhotoInputKind.RAW))
+        assertNotNull(LookPreviewPlanner.makeFilmKey("photo://1", sdrWithHdrRecord, PhotoInputKind.RASTER))
     }
 
     @Test
@@ -90,7 +103,7 @@ class MasterRecipePreviewPlannerTest {
             geometry = GeometrySettings(cropX = 0.05f, cropY = 0.05f, cropWidth = 0.9f, cropHeight = 0.9f),
             lens = LensSettings(distortion = true, tca = true),
         )
-        val baseKey = requireNotNull(MasterRecipePreviewPlanner.makeKey("photo://a", base, PhotoInputKind.RAW))
+        val baseKey = requireNotNull(LookPreviewPlanner.makeMasterRecipeKey("photo://a", base, PhotoInputKind.RAW))
         assertFalse(baseKey.customWb)
         assertEquals(6500f, baseKey.temperature, 0f)
         assertEquals(0f, baseKey.tint, 0f)
@@ -147,7 +160,7 @@ class MasterRecipePreviewPlannerTest {
             ),
             spotHeal = SpotHealSettings(items = listOf(SpotHealItem(id = "heal-1", target = MaskPoint(0.5f, 0.5f), radius = 0.03f))),
         )
-        val editedKey = requireNotNull(MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited, PhotoInputKind.RAW))
+        val editedKey = requireNotNull(LookPreviewPlanner.makeMasterRecipeKey("photo://a", heavilyEdited, PhotoInputKind.RAW))
         assertEquals(baseKey, editedKey)
 
         val switchedRecipe = heavilyEdited.copy(
@@ -155,14 +168,13 @@ class MasterRecipePreviewPlannerTest {
             recipeOverlay = RecipeOverlay("takashi_yasui_zen", -0.04f, 0.24f, 0.04f, 0f),
             strength = 0.5f,
         )
-        assertEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", switchedRecipe, PhotoInputKind.RAW))
+        assertEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://a", switchedRecipe, PhotoInputKind.RAW))
 
-        // Changing any of the 5 base adjustments MUST invalidate the preview key
-        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(exposure = 0.5f), PhotoInputKind.RAW))
-        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(highlights = -0.25f), PhotoInputKind.RAW))
-        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(shadows = 0.3f), PhotoInputKind.RAW))
-        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(customWb = true, temperature = 5600f), PhotoInputKind.RAW))
-        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited.copy(customWb = true, tint = 12f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://a", heavilyEdited.copy(exposure = 0.5f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://a", heavilyEdited.copy(highlights = -0.25f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://a", heavilyEdited.copy(shadows = 0.3f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://a", heavilyEdited.copy(customWb = true, temperature = 5600f), PhotoInputKind.RAW))
+        assertNotEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://a", heavilyEdited.copy(customWb = true, tint = 12f), PhotoInputKind.RAW))
     }
 
     @Test
@@ -176,20 +188,20 @@ class MasterRecipePreviewPlannerTest {
             geometry = GeometrySettings(),
             lens = LensSettings(),
         )
-        val baseKey = requireNotNull(MasterRecipePreviewPlanner.makeKey("photo://a", base, PhotoInputKind.RAW))
+        val baseKey = requireNotNull(LookPreviewPlanner.makeMasterRecipeKey("photo://a", base, PhotoInputKind.RAW))
 
-        assertNotEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://b", base, PhotoInputKind.RAW))
+        assertNotEquals(baseKey, LookPreviewPlanner.makeMasterRecipeKey("photo://b", base, PhotoInputKind.RAW))
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(customWb = true, temperature = 4800f), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(customWb = true, temperature = 4800f), PhotoInputKind.RAW),
         )
         assertNotEquals(
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(customWb = true, temperature = 4800f), PhotoInputKind.RAW),
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(customWb = true, temperature = 5600f), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(customWb = true, temperature = 4800f), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(customWb = true, temperature = 5600f), PhotoInputKind.RAW),
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey(
+            LookPreviewPlanner.makeMasterRecipeKey(
                 "photo://a",
                 base.copy(geometry = GeometrySettings(cropX = 0.1f, cropY = 0.1f, cropWidth = 0.8f, cropHeight = 0.8f)),
                 PhotoInputKind.RAW,
@@ -197,27 +209,27 @@ class MasterRecipePreviewPlannerTest {
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(geometry = GeometrySettings(quarterTurns = 1)), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(geometry = GeometrySettings(quarterTurns = 1)), PhotoInputKind.RAW),
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(lens = LensSettings(distortion = true)), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(lens = LensSettings(distortion = true)), PhotoInputKind.RAW),
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(exposureMode = 0), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(exposureMode = 0), PhotoInputKind.RAW),
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(processing = ProcessingIdentity.C5), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(processing = ProcessingIdentity.C5), PhotoInputKind.RAW),
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(x3fMode = X3fMode.LEGACY), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(x3fMode = X3fMode.LEGACY), PhotoInputKind.RAW),
         )
         assertNotEquals(
             baseKey,
-            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(rawDetail = false), PhotoInputKind.RAW),
+            LookPreviewPlanner.makeMasterRecipeKey("photo://a", base.copy(rawDetail = false), PhotoInputKind.RAW),
         )
     }
 
@@ -241,30 +253,30 @@ class MasterRecipePreviewPlannerTest {
             processing = ProcessingIdentity.CURRENT,
             geometry = GeometrySettings(),
         )
-        val keyA = requireNotNull(MasterRecipePreviewPlanner.makeKey("raster://1", rasterA, PhotoInputKind.RASTER))
-        val keyB = requireNotNull(MasterRecipePreviewPlanner.makeKey("raster://1", rasterB.copy(rawDetail = false), PhotoInputKind.RASTER))
+        val keyA = requireNotNull(LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterA, PhotoInputKind.RASTER))
+        val keyB = requireNotNull(LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterB.copy(rawDetail = false), PhotoInputKind.RASTER))
 
         assertEquals(keyA, keyB)
         assertFalse(keyA.customWb)
         assertEquals(6500f, keyA.temperature, 0f)
         assertEquals(0f, keyA.tint, 0f)
-        assertEquals(MasterRecipePreviewPlanner.EXPOSURE_MODE_SENSOR, keyA.exposureMode)
+        assertEquals(LookPreviewPlanner.EXPOSURE_MODE_SENSOR, keyA.exposureMode)
         assertEquals(X3fMode.LEGACY, keyA.x3fMode)
         assertEquals(0, keyA.rawDenoise)
         assertEquals(LensSettings(), keyA.lens)
 
         val warmKey = requireNotNull(
-            MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(temperature = 5400f), PhotoInputKind.RASTER),
+            LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterA.copy(temperature = 5400f), PhotoInputKind.RASTER),
         )
         assertEquals(5400f, warmKey.temperature, 0f)
         assertNotEquals(keyA, warmKey)
-        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(tint = 10f), PhotoInputKind.RASTER))
-        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(exposure = 0.5f), PhotoInputKind.RASTER))
-        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(highlights = -0.2f), PhotoInputKind.RASTER))
-        assertNotEquals(keyA, MasterRecipePreviewPlanner.makeKey("raster://1", rasterA.copy(shadows = 0.2f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterA.copy(tint = 10f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterA.copy(exposure = 0.5f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterA.copy(highlights = -0.2f), PhotoInputKind.RASTER))
+        assertNotEquals(keyA, LookPreviewPlanner.makeMasterRecipeKey("raster://1", rasterA.copy(shadows = 0.2f), PhotoInputKind.RASTER))
 
         val croppedKey = requireNotNull(
-            MasterRecipePreviewPlanner.makeKey(
+            LookPreviewPlanner.makeMasterRecipeKey(
                 "raster://1",
                 rasterA.copy(geometry = GeometrySettings(cropX = 0.2f, cropY = 0.1f, cropWidth = 0.6f, cropHeight = 0.7f)),
                 PhotoInputKind.RASTER,
@@ -321,7 +333,7 @@ class MasterRecipePreviewPlannerTest {
             sdrSnapshot = sdrSnapshot,
         )
 
-        val preview = MasterRecipePreviewPlanner.previewSettings(base, v4Recipe)
+        val preview = LookPreviewPlanner.masterRecipePreviewSettings(base, v4Recipe)
 
         assertNull(preview.hdr)
         assertNull(preview.sdrSnapshot)
@@ -359,7 +371,7 @@ class MasterRecipePreviewPlannerTest {
         assertEquals(v4Recipe.grading, preview.colorGrading)
         assertEquals(v4Recipe.curve, preview.curve)
 
-        val cameraWbPreview = MasterRecipePreviewPlanner.previewSettings(
+        val cameraWbPreview = LookPreviewPlanner.masterRecipePreviewSettings(
             base.copy(customWb = false, temperature = 5300f),
             v4Recipe,
         )
@@ -383,7 +395,7 @@ class MasterRecipePreviewPlannerTest {
             geometry = GeometrySettings(cropX = 0.05f, cropY = 0.05f, cropWidth = 0.9f, cropHeight = 0.9f),
         )
         selectable.forEach { recipe ->
-            val preview = MasterRecipePreviewPlanner.previewSettings(base, recipe)
+            val preview = LookPreviewPlanner.masterRecipePreviewSettings(base, recipe)
             assertEquals(recipe.id, preview.recipeID)
             assertEquals("neutral", preview.film)
             assertEquals(1f, preview.strength, 0f)
@@ -398,17 +410,184 @@ class MasterRecipePreviewPlannerTest {
         }
         val retired = requireNotNull(recipes.findById("cinestill_800t"))
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
-            MasterRecipePreviewPlanner.previewSettings(base, retired)
+            LookPreviewPlanner.masterRecipePreviewSettings(base, retired)
         }
     }
 
     @Test
     fun thumbnailRasterSlotIsolatesSmallHdrGainMapDecodesFromMainCanvasCache() {
-        assertTrue(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = true, edge = MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE))
+        assertTrue(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = true, edge = LookPreviewPlanner.THUMBNAIL_LONG_EDGE))
         assertTrue(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = true, edge = NativeProcessor.THUMBNAIL_RASTER_MAX_EDGE))
         assertFalse(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = true, edge = 0))
         assertFalse(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = true, edge = NativeProcessor.THUMBNAIL_RASTER_MAX_EDGE + 1))
         assertFalse(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = true, edge = 1600))
-        assertFalse(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = false, edge = MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE))
+        assertFalse(NativeProcessor.shouldUseThumbnailRasterSlot(hasHdrGainMap = false, edge = LookPreviewPlanner.THUMBNAIL_LONG_EDGE))
+    }
+
+    @Test
+    fun filmKeyIsInvariantAcrossFilmSwitchButTracksStrengthMasksGeometryAndEdits() {
+        val activeMask = LocalMaskLayer(
+            id = "m1",
+            name = "Sky",
+            components = listOf(LocalMaskComponent(id = "c1", kind = MaskComponentKind.LINEAR_GRADIENT)),
+            adjustments = LocalMaskAdjustments(exposureEv = -0.6f),
+        )
+        val disabledMask = LocalMaskLayer(
+            id = "m2",
+            name = "Off",
+            enabled = false,
+            components = listOf(LocalMaskComponent(id = "c2", kind = MaskComponentKind.RADIAL_GRADIENT)),
+            adjustments = LocalMaskAdjustments(exposureEv = 0.9f),
+        )
+        val base = EditSettings(
+            film = "velvia",
+            strength = 0.6f,
+            exposure = 0.35f,
+            contrast = 1.15f,
+            saturation = 1.1f,
+            geometry = GeometrySettings(cropX = 0.05f, cropY = 0.05f, cropWidth = 0.9f, cropHeight = 0.9f),
+            localMasks = LocalMaskStackSettings(listOf(activeMask)),
+            hdr = HDRSettings(mode = HDRMode.SDR),
+            sdrSnapshot = SettingsCodec.encode(EditSettings(exposure = 0.2f)),
+        )
+        val keyA = requireNotNull(LookPreviewPlanner.makeFilmKey("photo://1", base, PhotoInputKind.RAW))
+        val keyB = requireNotNull(
+            LookPreviewPlanner.makeFilmKey(
+                "photo://1",
+                base.copy(
+                    film = "classic-chrome",
+                    localMasks = LocalMaskStackSettings(listOf(activeMask, disabledMask)),
+                    sdrSnapshot = null,
+                ),
+                PhotoInputKind.RAW,
+            ),
+        )
+        assertEquals("Switching film or adding disabled masks must not invalidate film preview key", keyA, keyB)
+
+        assertNotEquals(keyA, LookPreviewPlanner.makeFilmKey("photo://1", base.copy(strength = 1.2f), PhotoInputKind.RAW))
+        assertNotEquals(keyA, LookPreviewPlanner.makeFilmKey("photo://1", base.copy(exposure = 0.8f), PhotoInputKind.RAW))
+        assertNotEquals(keyA, LookPreviewPlanner.makeFilmKey("photo://1", base.copy(contrast = 1.3f), PhotoInputKind.RAW))
+        assertNotEquals(keyA, LookPreviewPlanner.makeFilmKey("photo://1", base.copy(localMasks = LocalMaskStackSettings()), PhotoInputKind.RAW))
+        assertNotEquals(keyA, LookPreviewPlanner.makeFilmKey("photo://2", base, PhotoInputKind.RAW))
+
+        val previewForAcros = LookPreviewPlanner.filmPreviewSettings(keyA, "acros")
+        assertEquals("acros", previewForAcros.film)
+        assertEquals(0.6f, previewForAcros.strength, 0f)
+        assertEquals(0.35f, previewForAcros.exposure, 0f)
+        assertEquals(listOf(activeMask), previewForAcros.localMasks.layers)
+        assertNull(previewForAcros.hdr)
+        assertNull(previewForAcros.sdrSnapshot)
+
+        val selected = base.selectFilm("acros", input = PhotoInputKind.RAW)
+        assertEquals(selected.film, previewForAcros.film)
+        assertEquals(selected.strength, previewForAcros.strength, 0f)
+        assertEquals(selected.exposure, previewForAcros.exposure, 0f)
+        assertEquals(selected.contrast, previewForAcros.contrast, 0f)
+        assertEquals(selected.geometry, previewForAcros.geometry)
+        assertEquals(selected.localMasks, previewForAcros.localMasks)
+    }
+
+    @Test
+    fun filmPreviewSettingsMatchesSelectFilmFromActiveMasterRecipeAndRaster() {
+        val recipe = loadCatalog().selectable().first()
+        val withRecipe = EditSettings(
+            exposure = 0.5f,
+            shadows = 0.2f,
+            temperature = 5800f,
+            tint = 6f,
+        ).applyRecipe(recipe, isRaw = false).copy(strength = 0.75f)
+
+        val preview = LookPreviewPlanner.filmPreviewSettings(
+            base = withRecipe,
+            filmId = "provia",
+            inputKind = PhotoInputKind.RASTER,
+        )
+        val selected = withRecipe.selectFilm("provia", input = PhotoInputKind.RASTER).effectiveFor(PhotoInputKind.RASTER)
+        assertEquals("provia", preview.film)
+        assertNull(preview.recipeID)
+        assertNull(preview.recipeOverlay)
+        assertEquals(0.75f, preview.strength, 0f)
+        assertEquals(selected.exposure, preview.exposure, 0f)
+        assertEquals(selected.shadows, preview.shadows, 0f)
+        assertEquals(selected.temperature, preview.temperature, 0f)
+        assertEquals(selected.tint, preview.tint, 0f)
+        assertEquals(selected.exposureMode, preview.exposureMode)
+        assertEquals(selected.hsl, preview.hsl)
+    }
+
+    @Test
+    fun prioritizedFilmWindowReturnsVisibleThenNearbyInDistanceOrderAndExcludesFarItems() {
+        val ordered = (0 until 20).map { "film-$it" }
+        val (vis, nearby) = LookPreviewPlanner.prioritizedFilmWindow(
+            ordered = ordered,
+            visible = setOf("film-8", "film-9", "film-10"),
+            neighborPadding = 3,
+        )
+        assertEquals(listOf("film-8", "film-9", "film-10"), vis)
+        assertEquals(listOf("film-11", "film-7", "film-12", "film-6", "film-13", "film-5"), nearby)
+        assertFalse("Items outside visible +/- padding must never be queued", "film-0" in nearby || "film-19" in nearby)
+
+        assertEquals(
+            emptyList<String>() to emptyList<String>(),
+            LookPreviewPlanner.prioritizedFilmWindow(ordered, emptySet(), neighborPadding = 4),
+        )
+    }
+
+    @Test
+    fun cacheKeepsStaleImagesOnSamePhotoEditEvictsOnPhotoSwitchFailureInvalidationAndCap() {
+        val cache = LookPreviewCache<String>(maxEntries = 3)
+        val key1 = requireNotNull(LookPreviewPlanner.makeFilmKey("photo://A", EditSettings(exposure = 0f), PhotoInputKind.RAW))
+        val key2 = requireNotNull(LookPreviewPlanner.makeFilmKey("photo://A", EditSettings(exposure = 0.5f), PhotoInputKind.RAW))
+        val keyB = requireNotNull(LookPreviewPlanner.makeFilmKey("photo://B", EditSettings(exposure = 0.5f), PhotoInputKind.RAW))
+
+        assertTrue(cache.syncFilmKey(key1))
+        val gen1 = cache.filmGeneration
+        assertTrue(cache.acceptFilm("img-a-1", "provia", gen1, key1))
+        assertTrue(cache.acceptFilm("img-a-2", "velvia", gen1, key1))
+        assertEquals(mapOf("provia" to "img-a-1", "velvia" to "img-a-2"), cache.filmImages())
+
+        // 同一张照片改参数：旧图仍保留显示，但两项都重新进入待算队列
+        assertTrue(cache.syncFilmKey(key2))
+        val gen2 = cache.filmGeneration
+        assertEquals(mapOf("provia" to "img-a-1", "velvia" to "img-a-2"), cache.filmImages())
+        assertEquals(
+            listOf("provia", "velvia"),
+            cache.pendingIds(
+                domain = LookPreviewDomain.FILM,
+                masterPanelVisible = false,
+                masterRecipes = emptyList(),
+                filmPanelVisible = true,
+                orderedFilmIds = listOf("provia", "velvia"),
+                visibleFilmIds = setOf("provia", "velvia"),
+            ),
+        )
+        // 旧代号结果必须被忽略
+        assertFalse(cache.acceptFilm("stale-late", "provia", gen1, key1))
+        // 新图算好一张换一张
+        assertTrue(cache.acceptFilm("img-a2-1", "provia", gen2, key2))
+        assertEquals("img-a2-1", cache.filmImages()["provia"])
+        assertEquals("img-a-2", cache.filmImages()["velvia"])
+
+        // 失败项移除旧图退回图标
+        assertTrue(cache.markFilmFailed("velvia", gen2, key2))
+        assertFalse("velvia" in cache.filmImages())
+        assertEquals("img-a2-1", cache.filmImages()["provia"])
+
+        // 超出上限时按 LRU 淘汰非可见项，受保护的可见项不被淘汰
+        val protected = setOf(LookPreviewItemId(LookPreviewDomain.FILM, "provia"))
+        assertTrue(cache.acceptFilm("img-3", "astia", gen2, key2, protectedVisible = protected))
+        assertTrue(cache.acceptFilm("img-4", "acros", gen2, key2, protectedVisible = protected))
+        assertTrue(cache.acceptFilm("img-5", "eterna", gen2, key2, protectedVisible = protected))
+        assertEquals(3, cache.totalCount)
+        assertTrue("Protected visible entry must survive LRU eviction", "provia" in cache.filmImages())
+        assertFalse("Oldest non-visible entry must be evicted", "astia" in cache.filmImages())
+
+        // 删除/改名外观立即移除该项
+        assertTrue(cache.invalidateFilmItems(setOf("acros")))
+        assertFalse("acros" in cache.filmImages())
+
+        // 换照片立即清空所有旧图
+        assertTrue(cache.syncFilmKey(keyB))
+        assertTrue(cache.filmImages().isEmpty())
     }
 }

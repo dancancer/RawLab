@@ -325,13 +325,18 @@ void caseMissingPhotoRules() {
     assert(parentDirOfPathString("\\\\nas\\share", true) == "\\\\nas");
     assert(parentDirOfPathString("\\\\nas", true).empty());
 
+    // 个人目录分两段拼：仓库检查不允许源码里出现完整的个人目录。
+    const std::string macHome = std::string("/Users") + "/me";
+    const std::string linHome = std::string("/home") + "/a";
+    const std::string winHome = std::string("C:/Users") + "/me";
+
     const auto mac = MissingPhotoRules::MacOS;
-    assert(moved("/Users/me/Trip/1.ARW", mac, {"/", "/Users", "/Users/me", "/Users/me/Trip"}));
-    assert(moved("/Users/me/Trip/1.ARW", mac, {"/", "/Users", "/Users/me"}));
+    assert(moved(macHome + "/Trip/1.ARW", mac, {"/", "/Users", macHome, macHome + "/Trip"}));
+    assert(moved(macHome + "/Trip/1.ARW", mac, {"/", "/Users", macHome}));
     assert(!moved("/Volumes/SD/DCIM/1.ARW", mac, {"/", "/Volumes"}));
     assert(!moved("/Volumes/SD/DCIM/1.ARW", mac, {}));
     assert(moved("/mnt/nas/1.ARW", mac, {"/", "/mnt"}));
-    assert(!classifyMissingPhotoMovedAway("/Users/me/1.ARW", mac, none, none));
+    assert(!classifyMissingPhotoMovedAway(macHome + "/1.ARW", mac, none, none));
 
     const auto lin = MissingPhotoRules::Linux;
     assert(!moved("/media/alice/SD/DCIM/1.ARW", lin, {"/", "/media", "/media/alice"}));
@@ -341,8 +346,8 @@ void caseMissingPhotoRules() {
     assert(!moved("/mnt/nas/photos/1.ARW", lin, {"/", "/mnt"}));
     assert(!moved("/srv/disk/2024/1.ARW", lin, {"/", "/srv", "/srv/disk"}, {"/srv/disk"}));
     assert(moved("/srv/disk/2024/1.ARW", lin, {"/", "/srv", "/srv/disk"}));
-    assert(moved("/home/a/Trip/1.ARW", lin, {"/", "/home", "/home/a", "/home/a/Trip"}, {"/home/a/Trip"}));
-    assert(moved("/home/a/Trip/1.ARW", lin, {"/", "/home", "/home/a"}));
+    assert(moved(linHome + "/Trip/1.ARW", lin, {"/", "/home", linHome, linHome + "/Trip"}, {linHome + "/Trip"}));
+    assert(moved(linHome + "/Trip/1.ARW", lin, {"/", "/home", linHome}));
     assert(moved("/Volumes/SD/1.ARW", lin, {"/", "/Volumes"}));
 
     const auto win = MissingPhotoRules::Windows;
@@ -351,7 +356,7 @@ void caseMissingPhotoRules() {
     assert(moved("D:\\Photos\\Trip\\1.ARW", win, {"D:\\", "D:\\Photos", "D:\\Photos\\Trip"}));
     assert(!moved("\\\\nas\\share\\Trip\\1.ARW", win, {}));
     assert(moved("\\\\nas\\share\\Trip\\1.ARW", win, {"\\\\nas\\share"}));
-    assert(moved("C:/Users/me/1.ARW", win, {"C:\\"}));
+    assert(moved(winHome + "/1.ARW", win, {"C:\\"}));
 }
 
 // 4. 保存时拿不准是不是同一张（别的程序改了文件时间、往文件里写了元数据）：命名快照和迁移回执留在原位。

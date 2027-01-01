@@ -12,6 +12,13 @@ inline constexpr unsigned kDngSdkRawOptions =
     LIBRAW_RAWOPTIONS_DNG_STAGE23_IFPRESENT_JPGJXL |
     LIBRAW_RAWOPTIONS_DNG_ALLOWSIZECHANGE;
 
+// 解码器报告的局部坏点在上限内时允许继续打开并留说明，超过上限仍拒绝，挡住不兼容格式解成的满屏噪点。
+inline constexpr int kMaxToleratedRawErrorCount = 64;
+
+inline bool exceedsToleratedRawErrorCount(int errorCount) noexcept {
+    return errorCount < 0 || errorCount > kMaxToleratedRawErrorCount;
+}
+
 struct RawDngHostDeleter {
     void operator()(void* host) const noexcept;
 };

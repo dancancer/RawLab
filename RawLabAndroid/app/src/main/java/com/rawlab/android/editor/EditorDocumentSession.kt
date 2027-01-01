@@ -143,6 +143,7 @@ internal class SessionActions {
     var onLateExportCompleted: (WorkResult) -> Unit = {}
     var fadeSaveNotice: () -> Unit = {}
     var setEditorActive: (Boolean) -> Unit = {}
+    var invalidateFilmPreviews: (Set<String>) -> Unit = {}
 }
 
 internal class EditorDocumentSession(

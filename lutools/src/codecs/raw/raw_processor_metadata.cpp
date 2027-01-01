@@ -152,7 +152,7 @@ ErrorCode RAWProcessor::Impl::loadFile(const std::string& filepath, X3fMode mode
         return decodeError(ret);
     }
 
-    sourceReady_ = true;
+    sourceReady_ = true; lastError_ = unpackNotice_;
     identificationCameraWB_ = true;
     identificationAutoWB_ = false;
     snapshotCalibration();
@@ -164,7 +164,7 @@ ErrorCode RAWProcessor::Impl::inspectFile(const std::string& filepath) {
     const auto status = loadFile(filepath, X3fMode::Legacy, true);
     if (status != ErrorCode::Success) return status;
     rawProcessor_->adjust_to_raw_inset_crop(3);
-    snapshotCalibration();
+    snapshotCalibration(); lastError_ = unpackNotice_;
     return ErrorCode::Success;
 }
 
@@ -287,12 +287,9 @@ ErrorCode RAWProcessor::Impl::unpackInspectedCameraHDR() {
     // Capture dng_version BEFORE unpackPixels(): fatal LibRaw unpack errors call recycle()
     // internally, which clears imgdata.idata.dng_version to 0.
     const bool isDng = rawProcessor_->imgdata.idata.dng_version != 0;
-    int result = unpackPixels();
-    if (result != LIBRAW_SUCCESS &&
-        isDngSdkEnabled() &&
-        !usedDngSdk_ &&
-        isDng &&
-        isRetryableDngUnpackError(result)) {
+    const bool canRetryWithDngSdk = isDngSdkEnabled() && !usedDngSdk_ && isDng;
+    int result = unpackPixels(!canRetryWithDngSdk);
+    if (result != LIBRAW_SUCCESS && canRetryWithDngSdk && isRetryableDngUnpackError(result)) {
         recordDngSdkUnpackRetry();
         result = retryUnpackWithDngSdk(identificationCameraWB_, identificationAutoWB_);
     }
@@ -319,7 +316,7 @@ ErrorCode RAWProcessor::Impl::unpackInspectedCameraHDR() {
             return ErrorCode::InvalidFormat;
         }
     }
-    snapshotCalibration();
+    snapshotCalibration(); lastError_ = unpackNotice_;
     return ErrorCode::Success;
 }
 
@@ -391,6 +388,7 @@ bool RAWProcessor::Impl::getCfaMetadata(RAWBayerSource& output) const {
 
 int RAWProcessor::Impl::retryUnpackWithDngSdk(bool cameraWB, bool autoWB) {
     rawProcessor_->recycle();
+    unpackFailureDetail_.clear(); unpackNotice_.clear();
     RawOpenOptions retryOpts;
     retryOpts.useCameraMatrix = true;
     retryOpts.setWhiteBalanceFlags = true;
@@ -414,7 +412,7 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     // Explicitly close the previous stream first (Windows otherwise leaks a
     // file handle on camera/custom WB mode switches).
     rawProcessor_->recycle();
-    sourceUnpacked_ = false; unpackFailureDetail_.clear();
+    sourceUnpacked_ = false; unpackFailureDetail_.clear(); unpackNotice_.clear();
     dualNoise_.clear();
 
     RawOpenOptions openOpts;
@@ -438,27 +436,27 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     // Capture dng_version BEFORE unpackPixels(): fatal LibRaw unpack errors call recycle()
     // internally, which zeroes imgdata.idata.dng_version.
     const bool isDng = rawProcessor_->imgdata.idata.dng_version != 0;
-    const int ret = unpackPixels();
+    const bool canRetryWithDngSdk = isDngSdkEnabled() && !usedDngSdk_ && isDng;
+    const int ret = unpackPixels(!canRetryWithDngSdk);
     if (ret == LIBRAW_SUCCESS) {
         if (usedDngSdk_) rememberFileNeedsDngSdk(filepath_);
         return LIBRAW_SUCCESS;
     }
-    if (isDngSdkEnabled() &&
-        !usedDngSdk_ &&
-        isDng &&
-        isRetryableDngUnpackError(ret)) {
+    if (canRetryWithDngSdk && isRetryableDngUnpackError(ret)) {
         recordDngSdkUnpackRetry();
         return retryUnpackWithDngSdk(cameraWB, autoWB);
     }
     return ret;
 }
 
-int RAWProcessor::Impl::unpackPixels() {
+int RAWProcessor::Impl::unpackPixels(bool allowToleratedErrors) {
     const int unpackResult = rawProcessor_->unpack();
     if (unpackResult != LIBRAW_SUCCESS) { unpackFailureDetail_ = formatLibRawStageError("raw_unpack", unpackResult, *rawProcessor_, filepath_); return unpackResult; }
     sdkStage3_ = (rawProcessor_->imgdata.process_warnings & LIBRAW_WARN_DNG_STAGE3_APPLIED) != 0;
-    // 部分解码器只记录损坏计数却返回成功，不能继续导出损坏的像素。
-    if (rawProcessor_->error_count() != 0) { unpackFailureDetail_ = formatLibRawStageError("raw_unpack_error_count", LIBRAW_DATA_ERROR, *rawProcessor_, filepath_); return LIBRAW_DATA_ERROR; }
+    // 还能改用 DNG SDK 重解时不放过任何坏点；其余情况允许极少量局部坏点并留说明，超过上限照旧拒绝。
+    const int errCount = rawProcessor_->error_count();
+    if (allowToleratedErrors ? exceedsToleratedRawErrorCount(errCount) : (errCount != 0)) { unpackFailureDetail_ = formatLibRawStageError("raw_unpack_error_count", LIBRAW_DATA_ERROR, *rawProcessor_, filepath_); return LIBRAW_DATA_ERROR; }
+    if (errCount > 0) unpackNotice_ = formatLibRawToleratedErrorNotice(*rawProcessor_, errCount);
     rawProcessor_->adjust_to_raw_inset_crop(3);
     snapshotGainMap();
     sourceUnpacked_ = true;
@@ -661,7 +659,7 @@ ErrorCode RAWProcessor::Impl::ensureIdentificationMode(bool cameraWB, bool autoW
     }
     identificationCameraWB_ = cameraWB;
     identificationAutoWB_ = autoWB;
-    sourceReady_ = true;
+    sourceReady_ = true; lastError_ = unpackNotice_;
     if (needsCalibration) snapshotCalibration();
     return ErrorCode::Success;
 }
@@ -764,7 +762,7 @@ ErrorCode RAWProcessor::inspectIdentificationMetadata(const std::string& filepat
             if (code == LIBRAW_UNSUFFICIENT_MEMORY || code == LIBRAW_MEMPOOL_OVERFLOW) return ErrorCode::OutOfMemory;
             return ErrorCode::ProcessingError;
         }
-        if (raw.error_count() != 0) {
+        if (exceedsToleratedRawErrorCount(raw.error_count())) {
             metadata.errorMessage = libraw_strerror(LIBRAW_DATA_ERROR);
             return ErrorCode::ProcessingError;
         }

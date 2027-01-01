@@ -2,24 +2,18 @@ package com.rawlab.android.editor.ui
 
 import com.rawlab.android.ui.AppIcons
 
-import android.graphics.Bitmap
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -28,16 +22,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.adjustments.AdjustmentFieldSpec
@@ -106,8 +96,6 @@ import com.rawlab.android.settings.withEditingSharpening
 import com.rawlab.android.settings.withEditingClarity
 import com.rawlab.android.settings.withEditingDehaze
 import com.rawlab.android.settings.withHDRDenoise
-import com.rawlab.android.ui.ToolIcon
-import com.rawlab.android.ui.assetBitmap
 import com.rawlab.android.looks.applyRecipe
 import com.rawlab.android.looks.applyRecipeFromOriginal
 import com.rawlab.android.looks.selectable
@@ -149,7 +137,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
     subjectMask: SubjectMaskActions = SubjectMaskActions(),
-    masterRecipePreviews: Map<String, Bitmap> = emptyMap(),
+    lookPreviews: LookPreviewUiState = LookPreviewUiState(),
 ) {
     val edits = state.visibleEdits
     val workspaceGroup = AdjustmentGroup.forTool(tool)
@@ -296,71 +284,28 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         { editParameter(edits.copy(hdr = hdr.withLook(look.copy(strength = 1f))), false) }, defaultValue = 100f, stepOverride = 1f)
                 }
             } else Column {
-                LookBrowserControls(lookCategory, { lookCategory = it }, lookQuery, { lookQuery = it },
-                    lookSearchExpanded, { lookSearchExpanded = it }, parameterEnabled, importLook)
-                if (filmItems.isEmpty()) {
-                    Column(Modifier.fillMaxWidth().testTag("looks.empty"), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(R.string.look_search_empty))
-                        TextButton({ if (lookQuery.isEmpty()) lookCategory = LookBrowserCategory.ALL else { lookQuery = ""; lookSearchExpanded = false } }) {
-                            Text(stringResource(if (lookQuery.isEmpty()) R.string.look_category_all else R.string.look_search_clear))
-                        }
-                    }
-                }
-                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(filmItems, key = { it.look.id }) { item ->
-                    val look = item.look
-                    val builtIn = bundledFilms.firstOrNull { it.id == look.id }
-                    val artwork = if (builtIn?.file != null) assetBitmap("artwork/${builtIn.artworkName}.png", 80.dp) else null
-                    val additional = builtIn != null && Film.all.none { it.id == builtIn.id }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (item.startsGroup) VerticalDivider(Modifier.height(106.dp).padding(horizontal = 12.dp)
-                            .testTag("film-group-divider-${look.id}"))
-                        Box(Modifier.width(if (additional) 132.dp else 96.dp)) {
-                            Column(Modifier.fillMaxWidth().selectable(selected = edits.film == look.id,
-                                enabled = parameterEnabled && look.available,
-                                role = Role.RadioButton, onClick = {
-                                    if (selectFilm(look.id) && filmSelectionChanged(edits, look.id)) onFilmSelected(when {
-                                        look.managed -> UsageFilmKind.Custom
-                                        look.id == "neutral" -> UsageFilmKind.None
-                                        else -> UsageFilmKind.BuiltIn
-                                    })
-                                }),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.size(64.dp).border(if (edits.film == look.id) 2.dp else 0.dp,
-                                    if (edits.film == look.id) MaterialTheme.colorScheme.primary else Color.Transparent).padding(3.dp), contentAlignment = Alignment.Center) {
-                                    if (artwork != null) Image(artwork.asImageBitmap(), null, Modifier.fillMaxSize().testTag("film-artwork-${look.id}"))
-                                    else Icon(AppIcons.Outlined.Image, null, Modifier.size(32.dp))
-                                    if (look.compatibilityMode != 0) Icon(Icons.Outlined.Warning,
-                                        stringResource(R.string.lut_compatibility_title), Modifier.align(Alignment.TopStart).size(20.dp)
-                                            .testTag("film-compatibility-${look.id}"), tint = MaterialTheme.colorScheme.primary)
-                                }
-                                Text(if (look.id == "neutral") stringResource(R.string.neutral_look) else
-                                    look.name + when (look.compatibilityMode) {
-                                        7 -> " · " + stringResource(R.string.lut_compatibility_notice)
-                                        8 -> " · " + stringResource(R.string.lut_approximate_badge)
-                                        else -> if (look.appearanceUnverified) " · " + stringResource(R.string.lut_appearance_unverified) else ""
-                                    },
-                                    Modifier.heightIn(min = 42.dp).padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
-                            }
-                            if (look.managed) {
-                                Box(Modifier.align(Alignment.TopEnd)) {
-                                    ToolIcon(Icons.Outlined.MoreVert, R.string.more, state.operation == Operation.NONE) { menuLookId = look.id }
-                                    DropdownMenu(expanded = menuLookId == look.id, onDismissRequest = { menuLookId = null }) {
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.rename_look)) },
-                                            leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = {
-                                                menuLookId = null; renameLookId = look.id; renameText = look.name
-                                            })
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.delete_look)) },
-                                            leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = {
-                                                menuLookId = null; deleteLookId = look.id
-                                            })
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                }
+                FilmLookPicker(
+                    filmItems = filmItems,
+                    bundledFilms = bundledFilms,
+                    edits = edits,
+                    parameterEnabled = parameterEnabled,
+                    manageEnabled = state.operation == Operation.NONE,
+                    lookCategory = lookCategory,
+                    onCategoryChange = { lookCategory = it },
+                    lookQuery = lookQuery,
+                    onQueryChange = { lookQuery = it },
+                    lookSearchExpanded = lookSearchExpanded,
+                    onSearchExpandedChange = { lookSearchExpanded = it },
+                    onImportLook = importLook,
+                    onSelectFilm = selectFilm,
+                    onFilmSelected = onFilmSelected,
+                    menuLookId = menuLookId,
+                    onMenuLookIdChange = { menuLookId = it },
+                    onRequestRenameLook = { id, currentName -> renameLookId = id; renameText = currentName },
+                    onRequestDeleteLook = { id -> deleteLookId = id },
+                    previews = lookPreviews.filmPreviews, onFilmWindowChange = lookPreviews.onFilmWindowChange,
+                    livePreviewsEnabled = lookPreviews.livePreviewsEnabled, onLivePreviewsEnabledChange = lookPreviews.onLivePreviewsEnabledChange,
+                )
                 UnreadableLookRows(state.unreadableLooks, state.operation == Operation.NONE && !state.committingAdjustments &&
                     (state.draft == null || state.draft.group == AdjustmentGroup.LOOK),
                     onDeleteUnreadableLook)
@@ -516,7 +461,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     recipes = selectableRecipes,
                     selected = edits.recipeID,
                     enabled = parameterEnabled,
-                    previews = masterRecipePreviews,
+                    previews = lookPreviews.masterRecipePreviews, onVisibleIdsChange = lookPreviews.onMasterRecipeVisibleIdsChange,
+                    livePreviewsEnabled = lookPreviews.livePreviewsEnabled, onLivePreviewsEnabledChange = lookPreviews.onLivePreviewsEnabledChange,
                     applyFromOriginalEnabled = canApplyFromOriginal,
                     onApplyFromOriginal = {
                         activeSelectable?.let { editParameter(edits.applyRecipeFromOriginal(it, shotTemp, shotTint, rawInput), false) }

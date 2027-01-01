@@ -545,6 +545,10 @@ sony2fuji_status executeSdrRender(
             status = sony2fuji_apply_params(sessionPtr, canonicalJson.c_str());
         }
     }
+    if (status != SONY2FUJI_STATUS_OK) {
+        sourceError = sessionErrorDetail(sessionPtr);
+        return status;
+    }
     auto request = recipe.toRequest();
     if (opts.analyze && !opts.preview) {
         request.output_target = SONY2FUJI_TARGET_BUFFER;
@@ -552,8 +556,12 @@ sony2fuji_status executeSdrRender(
         request.output_path = nullptr;
     }
     OwnedFfiBuffer decoded;
-    if (status == SONY2FUJI_STATUS_OK && recipe.rasterInput) {
+    if (recipe.rasterInput) {
         status = sony2fuji_load_display_image(recipe.inputPath.c_str(), &decoded.value);
+        if (status != SONY2FUJI_STATUS_OK) {
+            if (status == SONY2FUJI_STATUS_UNSUPPORTED) sourceError = kUnsupportedDisplayImageError;
+            return status;
+        }
         request.input_pixels = decoded.value.data;
         request.input_width = decoded.value.width;
         request.input_height = decoded.value.height;
@@ -561,14 +569,12 @@ sony2fuji_status executeSdrRender(
         request.input_color_space = SONY2FUJI_COLOR_SRGB;
         request.input_is_linear = 0;
     }
-    if (status == SONY2FUJI_STATUS_OK) {
-        status = opts.analyze
-            ? sony2fuji_session_render_rgba16(sessionPtr, &request, &sdrDiagRgba16.value)
-            : sony2fuji_process(sessionPtr, &request, nullptr);
-    }
+    status = opts.analyze
+        ? sony2fuji_session_render_rgba16(sessionPtr, &request, &sdrDiagRgba16.value)
+        : sony2fuji_process(sessionPtr, &request, nullptr);
     if (status != SONY2FUJI_STATUS_OK) {
         classifyPostRenderAiError(opts, sessionPtr, status, aiOutcome);
-        sourceError = sony2fuji_session_x3f_error(sessionPtr);
+        sourceError = sessionErrorDetail(sessionPtr);
     }
     if (status == SONY2FUJI_STATUS_OK && opts.aiDenoiseEnabled) {
         const char* backend = sony2fuji_session_get_ai_backend(sessionPtr);
