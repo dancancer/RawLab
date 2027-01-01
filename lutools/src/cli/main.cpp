@@ -1,6 +1,7 @@
 #include "sony2fuji/sony2fuji.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "agent_commands.h"
+#include "agent_commands_internal.h"
 #include "version.generated.h"
 #include <iostream>
 #include <string>
@@ -9,6 +10,10 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <limits>
 #include <utility>
 #if defined(_WIN32)
 #include <windows.h>
@@ -274,6 +279,161 @@ OutputFormat getOutputFormat(const std::string& filename) {
     return OutputFormat::JPEG;
 }
 
+bool isRasterTiffByContent(const std::string& inputPath) {
+    // 仅按 TIFF 文件头与 IFD 内容区分普通光栅 TIFF 和损坏的 TIFF 类 RAW（如 ARW/NEF/DNG）。
+    std::error_code ec;
+    const auto fsPath = std::filesystem::u8path(inputPath);
+    if (!std::filesystem::is_regular_file(fsPath, ec) || ec) return false;
+    const auto fileSize = std::filesystem::file_size(fsPath, ec);
+    if (ec || fileSize < 8) return false;
+    std::ifstream stream(fsPath, std::ios::binary);
+    if (!stream) return false;
+
+    auto readBytes = [&](uint64_t offset, uint8_t* dst, size_t len) -> bool {
+        if (offset > fileSize || len > fileSize - offset) return false;
+        if (offset > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max())) return false;
+        stream.clear();
+        stream.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+        return static_cast<bool>(stream.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(len)));
+    };
+
+    uint8_t head[16]{};
+    if (!readBytes(0, head, 8)) return false;
+    if ((head[0] != 'I' && head[0] != 'M') || head[0] != head[1]) return false;
+    const bool little = head[0] == 'I';
+
+    auto readUint = [&](uint64_t offset, size_t width, uint64_t& out) -> bool {
+        uint8_t buf[8]{};
+        if (width == 0 || width > 8 || !readBytes(offset, buf, width)) return false;
+        out = 0;
+        for (size_t i = 0; i < width; ++i) {
+            out |= static_cast<uint64_t>(buf[i]) << (8u * (little ? i : width - 1u - i));
+        }
+        return true;
+    };
+
+    uint64_t magic = 0;
+    if (!readUint(2, 2, magic) || (magic != 42u && magic != 43u)) return false;
+    const bool bigTiff = magic == 43u;
+    uint64_t ifd0Offset = 0;
+    if (bigTiff) {
+        uint64_t byteSize = 0, reserved = 0;
+        if (!readUint(4, 2, byteSize) || byteSize != 8u ||
+            !readUint(6, 2, reserved) || reserved != 0u ||
+            !readUint(8, 8, ifd0Offset)) {
+            return false;
+        }
+    } else if (!readUint(4, 4, ifd0Offset)) {
+        return false;
+    }
+
+    const size_t countBytes = bigTiff ? 8u : 2u;
+    const size_t fieldBytes = bigTiff ? 8u : 4u;
+    const size_t entryBytes = bigTiff ? 20u : 12u;
+    const uint64_t minOffset = bigTiff ? 16u : 8u;
+    auto typeWidth = [](uint64_t type) -> size_t {
+        if (type == 1u || type == 2u || type == 6u || type == 7u) return 1u;
+        if (type == 3u || type == 8u) return 2u;
+        if (type == 4u || type == 9u || type == 11u || type == 13u) return 4u;
+        if (type == 16u || type == 17u || type == 18u) return 8u;
+        return 0u;
+    };
+    auto isRawPhotometric = [](uint64_t photometric) {
+        return photometric == 32803u || photometric == 34892u;
+    };
+
+    auto scanIfd = [&](uint64_t offset, uint64_t& width, uint64_t& height,
+                       bool& hasPhotometric, uint64_t& photometric,
+                       bool& hasRawMarker, std::vector<uint64_t>* subIfds) -> bool {
+        uint64_t count = 0;
+        if (offset < minOffset || !readUint(offset, countBytes, count) || count == 0 || count > 4096u) {
+            return false;
+        }
+        const uint64_t tableStart = offset + countBytes;
+        const uint64_t tableSize = count * entryBytes + fieldBytes;
+        if (tableStart > fileSize || tableSize > fileSize - tableStart) return false;
+        for (uint64_t i = 0; i < count; ++i) {
+            const uint64_t entryOffset = tableStart + i * entryBytes;
+            uint64_t tag = 0, type = 0, cnt = 0, rawVal = 0;
+            if (!readUint(entryOffset, 2, tag) || !readUint(entryOffset + 2, 2, type) ||
+                !readUint(entryOffset + 4, fieldBytes, cnt) ||
+                !readUint(entryOffset + 4 + fieldBytes, fieldBytes, rawVal)) {
+                return false;
+            }
+            if (tag == 50706u) {
+                hasRawMarker = true;
+                return true;
+            }
+            const size_t w = typeWidth(type);
+            if (w == 0 || cnt == 0) continue;
+            const uint64_t inlineOffset = entryOffset + 4 + fieldBytes;
+            const uint64_t valueOffset = (cnt <= fieldBytes / w) ? inlineOffset : rawVal;
+            if (tag == 256u) {
+                readUint(valueOffset, w, width);
+            } else if (tag == 257u) {
+                readUint(valueOffset, w, height);
+            } else if (tag == 262u) {
+                uint64_t val = 0;
+                if (readUint(valueOffset, w, val)) {
+                    hasPhotometric = true;
+                    photometric = val;
+                    if (isRawPhotometric(val)) {
+                        hasRawMarker = true;
+                        return true;
+                    }
+                }
+            } else if (tag == 330u && subIfds && (w == 4u || w == 8u)) {
+                const uint64_t limit = std::min<uint64_t>(cnt, 8u);
+                for (uint64_t j = 0; j < limit; ++j) {
+                    uint64_t subOffset = 0;
+                    if (readUint(valueOffset + j * w, w, subOffset) && subOffset != 0) {
+                        subIfds->push_back(subOffset);
+                    }
+                }
+            }
+        }
+        return true;
+    };
+
+    uint64_t width = 0, height = 0, photometric = 2;
+    bool hasPhotometric = false, hasRawMarker = false;
+    std::vector<uint64_t> subIfds;
+    if (!scanIfd(ifd0Offset, width, height, hasPhotometric, photometric, hasRawMarker, &subIfds)) {
+        return false;
+    }
+    if (hasRawMarker || width == 0 || height == 0) return false;
+    if (hasPhotometric && photometric != 0u && photometric != 1u && photometric != 2u &&
+        photometric != 3u && photometric != 6u && photometric != 8u) {
+        return false;
+    }
+    for (uint64_t subOffset : subIfds) {
+        uint64_t subW = 0, subH = 0, subPhoto = 0;
+        bool subHasPhoto = false;
+        if (!scanIfd(subOffset, subW, subH, subHasPhoto, subPhoto, hasRawMarker, nullptr)) continue;
+        if (hasRawMarker) return false;
+    }
+    return true;
+}
+
+bool isRasterPhotoByContent(const char* inputPath) {
+    if (!inputPath || !*inputPath) return false;
+    const std::string path(inputPath);
+    bool rasterCandidate = false;
+    bool hdrCandidate = false;
+    cli_detail::sniffImageSignature(path, rasterCandidate, hdrCandidate);
+    if (!rasterCandidate) return false;
+
+    // 传入中性文件名，只按文件头与内容识别，不受错误扩展名影响。
+    sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
+    sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
+    if (sony2fuji_detect_file_kind(inputPath, "probe.bin", nullptr, &kind, &container) != SONY2FUJI_STATUS_OK) {
+        return false;
+    }
+    if (kind == SONY2FUJI_FILE_KIND_RASTER) return true;
+    if (kind == SONY2FUJI_FILE_KIND_RAW) return false;
+    return container == SONY2FUJI_FILE_CONTAINER_TIFF && isRasterTiffByContent(path);
+}
+
 int processRequest(
     const sony2fuji_request& request,
     sony2fuji_raw_exposure_mode exposureMode,
@@ -357,6 +517,16 @@ int processRequest(
     }
     sony2fuji_session_destroy(session);
     if (status != SONY2FUJI_STATUS_OK) {
+        if ((status == SONY2FUJI_STATUS_UNSUPPORTED || status == SONY2FUJI_STATUS_PROCESSING_ERROR) &&
+            isRasterPhotoByContent(request.input_path)) {
+            std::cerr << "Error: direct '<input> -o <output>' mode only handles RAW files. "
+                         "For regular photos (JPEG, PNG, TIFF, HEIC), use --recipe instead, e.g.:\n"
+                         "  sony2fuji --recipe recipe.json\n"
+                         "Example recipe.json:\n"
+                         R"(  {"schema_version":4,"input":{"path":"photo.jpg","type":"raster"},"edits":{},"output":{"path":"out.jpg","format":"jpeg"}})"
+                         "\n";
+            return 1;
+        }
         std::cerr << "Processing failed: " << sony2fuji_status_message(status) << '\n';
         return 1;
     }
