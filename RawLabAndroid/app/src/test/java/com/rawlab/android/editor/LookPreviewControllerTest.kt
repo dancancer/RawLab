@@ -516,7 +516,6 @@ class LookPreviewControllerTest {
                     cancellationGeneration: Long,
                 ): Int = NativeProcessor.CPU
 
-                override fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float = 0f
                 override fun decodeHDRCamera(
                     file: File,
                     info: HDRSourceInfo,

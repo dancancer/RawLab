@@ -782,10 +782,50 @@
       "source": "作者的小红书主页",
       "types": []
     },
-    "auto_exposure": {
+    "auto_adjust": {
       "file": "strings.xml",
       "formats": [],
-      "source": "自动",
+      "source": "自动调整",
+      "types": []
+    },
+    "auto_adjust_failed": {
+      "file": "strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "无法自动调整：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "auto_adjust_nearly_black_or_unsupported": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "画面几乎全黑或暂不支持自动调整。",
+      "types": []
+    },
+    "auto_adjust_unsupported_hdr": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "HDR 模式暂不支持自动调整。",
+      "types": []
+    },
+    "auto_adjust_unsupported_legacy_x3f": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "伪红外模式暂不支持自动调整。",
+      "types": []
+    },
+    "auto_adjust_unsupported_processing_version": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "自动调整仅支持处理版本 v3 及以上。",
+      "types": []
+    },
+    "auto_adjusting": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "正在自动调整…",
       "types": []
     },
     "auto_update_check": {

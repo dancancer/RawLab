@@ -66,6 +66,10 @@ internal class EditorImportRecoveryStateHolder(
             return completed(false)
         }
         if (mutable.value.operation != Operation.NONE || mutable.value.draft != null) return completed(false)
+        if (mutable.value.autoAdjusting) {
+            session.actions.invalidateRender()
+            mutable.value = mutable.value.copy(autoAdjusting = false)
+        }
         session.actions.cancelAdjustmentInteraction()
         val current = mutable.value
         if (current.photo != null) {

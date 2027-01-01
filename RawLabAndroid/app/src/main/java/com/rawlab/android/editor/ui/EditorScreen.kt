@@ -124,7 +124,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onSelectedPointColorSwatchChange: (Int) -> Unit = {},
     selectedSelectiveColorBand: Int = 0,
     onSelectedSelectiveColorBandChange: (Int) -> Unit = {},
-    onAutoExposure: () -> Unit = {},
+    onAutoAdjust: () -> Unit = {},
     onBatchExport: () -> Unit = {},
     onCollection: () -> Unit = {}, collectionEditing: Boolean = false,
     onImportLook: () -> Unit = {}, onRenameLook: (String, String) -> Unit = { _, _ -> },
@@ -620,6 +620,9 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     }
     val snackbar = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
+    val showUnavailableNotice: (String) -> Unit = { reason ->
+        snackbarScope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(reason) }
+    }
     LaunchedEffect(state.message) {
         state.message?.let { snackbar.showSnackbar(it); onMessageDismiss() }
     }
@@ -640,7 +643,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         },
             compare, { view = view.toggleComparison() }, onEdit, onImportLook,
             { id, name -> leave { onRenameLook(id, name) } }, { id -> leave { onDeleteLook(id) } },
-            onAutoExposure, onDraftEdit, { applyAndLeave(); Unit }, { toolOpen = false; onDiscardDraft() },
+            onDraftEdit, { applyAndLeave(); Unit }, { toolOpen = false; onDiscardDraft() },
             onFilmSelected, onGeometryRatio, selectGroup, channel, { onCancelAdjustment(); channel = it }, requestReset, side, !pendingAll, compact,
             onGeometryLock, onGeometrySwap, onGeometryGrid, onPresets = { if (quickPresetsVisible) onClosePresets() else openQuickPresets() },
             quickPresetsVisible = quickPresetsVisible, quickPresetContent = quickPresetContent, gradingZone = gradingZone,
@@ -656,12 +659,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             onImportHDRLook = onImportHDRLook, onApplyHDRSilver = onApplyHDRSilver,
             onRollbackProcessing = onRollbackProcessing, toolOpen = toolOpen, fine = fine, onDeleteUnreadableLook = onDeleteUnreadableLook,
             processingContext = processingContext, onDismissProcessingContext = { processingContext = false },
-            onToolUnavailable = { reason ->
-                snackbarScope.launch {
-                    snackbar.currentSnackbarData?.dismiss()
-                    snackbar.showSnackbar(reason)
-                }
-            },
+            onToolUnavailable = showUnavailableNotice,
             hdrProcessingContent = {
                 if (state.photo?.isHDRSource == true) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -742,15 +740,13 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     }
                     resetPresentation?.let { presentation ->
                         Box {
-                            ToolIcon(AppIcons.Outlined.SettingsBackupRestore, R.string.reset, presentation.isEnabled) {
-                                resetMenu = true
-                            }
+                            ToolIcon(AppIcons.Outlined.SettingsBackupRestore, R.string.reset, presentation.isEnabled) { resetMenu = true }
                             if (resetMenu) EditorResetMenu(presentation, onDismiss = { resetMenu = false }) { scope ->
-                                resetMenu = false
-                                requestReset(scope)
+                                resetMenu = false; requestReset(scope)
                             }
                         }
                     }
+                    if (!toolOpen && state.draft == null) WorkspaceAutoAdjustButton(state, onAutoAdjust, showUnavailableNotice)
                 }
             }
             Spacer(Modifier.weight(1f))

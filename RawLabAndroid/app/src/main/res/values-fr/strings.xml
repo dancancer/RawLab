@@ -23,7 +23,13 @@
     <string name="app_version">"Version %1$s"</string>
     <string name="as_shot">"Réglage selon la prise"</string>
     <string name="author_xiaohongshu">"L’auteur sur Xiaohongshu (RED)"</string>
-    <string name="auto_exposure">"Auto"</string>
+    <string name="auto_adjust">"Réglage automatique"</string>
+    <string name="auto_adjust_failed">"Impossible d’appliquer le réglage automatique : %1$s"</string>
+    <string name="auto_adjust_nearly_black_or_unsupported">"L’image est presque entièrement noire ou n’est pas prise en charge par le réglage automatique."</string>
+    <string name="auto_adjust_unsupported_hdr">"Le réglage automatique n’est pas encore pris en charge en mode HDR."</string>
+    <string name="auto_adjust_unsupported_legacy_x3f">"Le réglage automatique n’est pas pris en charge en mode X3F ancien."</string>
+    <string name="auto_adjust_unsupported_processing_version">"Le réglage automatique nécessite la version de traitement v3 ou ultérieure."</string>
+    <string name="auto_adjusting">"Réglage automatique en cours…"</string>
     <string name="auto_update_check">"Rechercher automatiquement les mises à jour"</string>
     <string name="back">"Retour"</string>
     <string name="batch_export">"Exportation par lots"</string>

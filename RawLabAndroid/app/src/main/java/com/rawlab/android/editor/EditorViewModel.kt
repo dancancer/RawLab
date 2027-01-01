@@ -277,7 +277,7 @@ class EditorViewModel internal constructor(
         wireSessionActions()
         appContext.registerComponentCallbacks(memoryCallbacks)
         scope.launch {
-            state.map { it.rendering || it.operation != Operation.NONE || it.committingAdjustments }
+            state.map { it.rendering || it.autoAdjusting || it.operation != Operation.NONE || it.committingAdjustments }
                 .distinctUntilChanged().collect { previewCache.setForegroundBusy(photoPreviewOwner, it) }
         }
         scope.launch { state.collect(::syncLookPreviewContext) }
@@ -426,8 +426,7 @@ class EditorViewModel internal constructor(
         retryX3fIfPresent = importRecoveryHolder::retryX3fIfPresent
         onExportCompleted = exportHolder::onExportCompleted
         onLateExportCompleted = exportHolder::onLateExportCompleted
-        fadeSaveNotice = previewCoordinator::fadeSaveNotice
-        setEditorActive = ::setEditorActive
+        fadeSaveNotice = previewCoordinator::fadeSaveNotice; setEditorActive = ::setEditorActive
         invalidateFilmPreviews = lookPreviewController::invalidateFilmIds
     }
 
@@ -890,7 +889,7 @@ class EditorViewModel internal constructor(
         draftHolder.discardDraft()
     }
     fun retry() = previewCoordinator.retry()
-    fun autoExposure() = previewCoordinator.autoExposure()
+    fun autoAdjust() = previewCoordinator.autoAdjust()
     fun retrySave(completed: (Boolean) -> Unit = {}) = previewCoordinator.retrySave(completed)
     fun prepareReset(scope: EditorResetScope): EditorResetPreparation = draftHolder.prepareReset(scope)
     fun commitReset(prepared: PreparedEditorReset): Boolean = draftHolder.commitReset(prepared)
@@ -899,7 +898,7 @@ class EditorViewModel internal constructor(
         session.editorActive = active
         lookPreviewController.setEditorActive(active)
         if (!active) {
-            processingMigrationHolder.cancel(skipCurrentSource = true)
+            previewCoordinator.cancelAutoAdjust(); processingMigrationHolder.cancel(skipCurrentSource = true)
             objectMask.onBackground()
         } else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()

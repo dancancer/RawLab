@@ -76,14 +76,20 @@ internal class EditorPreviewCoordinator(
                 is WorkResult.Preview -> acceptPreview(value)
                 is WorkResult.DetailPreview -> acceptDetailPreview(value)
                 WorkResult.Export -> session.actions.onExportCompleted()
-                is WorkResult.AutoExposure -> acceptAutoExposure(value)
+                is WorkResult.AutoAdjust -> acceptAutoAdjust(value)
             }
             fadeSaveNotice()
         }, { error ->
             if (mutable.value.operation == Operation.IMPORT) session.actions.handleOpenFailure(error)
             else {
+                val wasAutoAdjust = mutable.value.autoAdjusting
                 val finished = EditorStateReducer.renderFinished(mutable.value)
-                mutable.value = if (isExportCancellation(error)) finished else session.withFailure(finished.copy(lookDegraded = false), error)
+                mutable.value = when {
+                    isExportCancellation(error) -> finished
+                    wasAutoAdjust && !session.editorActive -> finished
+                    wasAutoAdjust -> session.withFailure(finished, error, session.autoAdjustFailure(error))
+                    else -> session.withFailure(finished.copy(lookDegraded = false), error)
+                }
             }
         })
         session.actions.releaseDeferredCollections()
@@ -269,16 +275,37 @@ internal class EditorPreviewCoordinator(
         else pair.copy(lens = lens, captureSharpeningReport = report)
     }
 
-    private fun acceptAutoExposure(value: WorkResult.AutoExposure) {
+    fun cancelAutoAdjust() {
+        if (!mutable.value.autoAdjusting) return
+        viewport.invalidate()
+        mutable.value = mutable.value.copy(autoAdjusting = false)
+    }
+
+    private fun acceptAutoAdjust(value: WorkResult.AutoAdjust) {
         val current = mutable.value
         mutable.value = EditorStateReducer.renderFinished(current)
-        if (session.editorActive && value.request.sourceRevision == session.sourceRevision &&
-            value.request.draftRevision == session.actions.draftRevision() &&
-            value.request.activationRevision == session.activationRevision &&
-            current.photo?.identity == value.request.photo.identity && current.visibleEdits == value.request.edits
-        ) {
-            if (current.visibleEdits.exposure != value.exposure) edit(current.visibleEdits.copy(exposure = value.exposure))
-        }
+        if (session.disposed || !session.editorActive ||
+            value.request.sourceRevision != session.sourceRevision ||
+            value.request.editRevision != session.editRevision ||
+            value.request.draftRevision != session.actions.draftRevision() ||
+            value.request.activationRevision != session.activationRevision ||
+            current.photo?.identity != value.request.photo.identity ||
+            current.edits != value.request.edits ||
+            current.draft != null ||
+            current.operation != Operation.NONE ||
+            current.committingAdjustments ||
+            adjustmentHistory.snapshot().interacting ||
+            current.autoAdjustDisabledReason != null
+        ) return
+        val asShot = current.preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
+            ?.let { AsShotWhiteBalance(it.temperature, it.tint) }
+        val next = com.rawlab.android.engine.applyingAutoAdjust(
+            estimate = value.estimate,
+            current = current.edits,
+            isRaw = current.photo.inputKind == PhotoInputKind.RAW,
+            asShotWhiteBalance = asShot,
+        )
+        if (next != current.edits) edit(next)
     }
 
     fun edit(requested: EditSettings, interactive: Boolean = false, clearProcessingMigration: Boolean = false) {
@@ -322,7 +349,7 @@ internal class EditorPreviewCoordinator(
         val retainDegraded = !edits.isHDREditing && (targetLookUnavailable ||
             (current.lookDegraded && edits.film == current.edits.film && edits.recipeID == current.edits.recipeID))
         mutable.value = current.copy(
-            edits = edits, rendering = true, exact = false,
+            edits = edits, rendering = true, autoAdjusting = false, exact = false,
             lookDegraded = retainDegraded,
             error = if (retainDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
             matchingProcessing = false,
@@ -378,19 +405,71 @@ internal class EditorPreviewCoordinator(
         else if (mutable.value.controlsEnabled) session.actions.renderCommittedForNavigation()
     }
 
-    fun autoExposure() {
+    fun autoAdjust() {
         val current = mutable.value
-        if (!current.controlsEnabled || current.preview == null || current.rendering ||
-            (current.draft != null && current.draft.group != AdjustmentGroup.EXPOSURE)
-        ) {
-            if (!current.controlsEnabled) Log.w(PREVIEW_TAG, "edit-dropped method=autoExposure reason=controlsDisabled op=${current.operation}")
+        val photo = current.photo
+        if (photo == null || !current.canAutoAdjust) {
+            if (!current.controlsEnabled) Log.w(PREVIEW_TAG, "edit-dropped method=autoAdjust reason=controlsDisabled op=${current.operation}")
             return
         }
-        mutable.value = current.copy(rendering = true, error = if (current.lookDegraded) current.error else null)
+        val source = session.sourceRevision
+        val snapshot = adjustmentHistory.snapshot()
+        if (snapshot.interacting) {
+            // 先把之前未落盘的交互改动保存，确保本次自动调整在撤销历史里独立成一步。
+            if (!adjustmentHistory.finish(photo, source)) return
+            val editsToSave = current.edits
+            val editRev = session.editRevision
+            val draftRev = session.actions.draftRevision()
+            val activationRev = session.activationRevision
+            mutable.value = current.copy(
+                autoAdjusting = true,
+                error = if (current.lookDegraded) current.error else null,
+            )
+            persist(photo, editsToSave) { saved ->
+                mutable.value = mutable.value.copy(
+                    saveState = saved.state,
+                    saveError = saved.formatMessage(strings),
+                )
+                fadeSaveNotice()
+                val latest = mutable.value
+                val stillValid = saved.state != EditSaveState.FAILED &&
+                    !session.disposed && session.editorActive &&
+                    session.sourceRevision == source &&
+                    session.editRevision == editRev &&
+                    session.actions.draftRevision() == draftRev &&
+                    session.activationRevision == activationRev &&
+                    latest.photo?.identity == photo.identity &&
+                    latest.edits == editsToSave &&
+                    latest.draft == null &&
+                    latest.operation == Operation.NONE &&
+                    !latest.committingAdjustments &&
+                    latest.autoAdjustDisabledReason == null
+                if (stillValid) {
+                    submitAutoAdjust(photo, editsToSave)
+                } else if (latest.autoAdjusting) {
+                    mutable.value = latest.copy(autoAdjusting = false)
+                }
+            }
+            return
+        }
+        submitAutoAdjust(photo, current.edits)
+    }
+
+    private fun submitAutoAdjust(photo: ImportedPhoto, edits: EditSettings) {
+        val current = mutable.value
+        mutable.value = current.copy(
+            autoAdjusting = true,
+            error = if (current.lookDegraded) current.error else null,
+        )
         viewport.submitPreview(
-            Work.AutoExposure(
-                current.photo!!, current.visibleEdits, session.gpuMode(),
-                session.sourceRevision, session.actions.draftRevision(), session.activationRevision,
+            Work.AutoAdjust(
+                photo = photo,
+                edits = edits,
+                gpuMode = session.gpuMode(),
+                sourceRevision = session.sourceRevision,
+                editRevision = session.editRevision,
+                draftRevision = session.actions.draftRevision(),
+                activationRevision = session.activationRevision,
             ),
         )
     }
@@ -452,6 +531,7 @@ internal class EditorPreviewCoordinator(
     }
 
     fun onBackground() {
+        cancelAutoAdjust()
         session.actions.preserveEditorDraft()
         session.actions.setEditorActive(false)
         session.emit(EditorSessionEvent.BackgroundRequested(active = false))
