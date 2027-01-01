@@ -422,6 +422,12 @@ public:
         const char* editStateJson,
         float& outExposureEv
     );
+    RenderStatus estimateAutoAdjustWithOptions(
+        const RenderExecutionOptions& options,
+        const char* editStateJson,
+        AutoAdjustScene scene,
+        AutoAdjustReport& outReport
+    );
     RenderStatus sampleWbProbeWithOptions(
         const RenderExecutionOptions& options,
         const char* editStateJson,

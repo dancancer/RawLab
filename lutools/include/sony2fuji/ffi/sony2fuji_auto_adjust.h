@@ -9,8 +9,9 @@ extern "C" {
 #endif
 
 // 场景自动调整的跨端 C 接口：
-// 以拍摄时白平衡和请求中的原片曝光基准测光，不渲染、不修改会话里的编辑参数，
-// 输出界面方向的基础滑杆建议值。各端客户端与命令行共用同一份规则。
+// 以原片外观（处理版本、曝光基准、输入配置、X3F 模式）和拍摄时白平衡测光，
+// 不渲染、不修改会话里的编辑参数，输出界面方向的基础滑杆建议值。
+// 各端客户端与命令行共用同一份规则。
 
 #define SONY2FUJI_AUTO_ADJUST_RESULT_VERSION 1u
 
@@ -69,13 +70,18 @@ typedef struct sony2fuji_auto_adjust_result_v1 {
     float vibrance;
 } sony2fuji_auto_adjust_result_v1;
 
-// 以拍摄时白平衡（request->wb_mode == SONY2FUJI_WB_CAMERA）和会话中已应用的处理版本/曝光基准估算自动调整。
-// request 应为不带滑杆叠加的原片中性起点（brightness/contrast/saturation/lut_strength 为 1.0，temperature 为 6500，jpeg_quality 为 1..100）；
-// 仅支持 SDR 处理版本 v3 及以上（不支持 HDR 与 v1/v2）。
-// 失败时不会留下脏输出字段，返回对应的 sony2fuji_status。
-sony2fuji_status sony2fuji_session_estimate_auto_adjust(
+// 以当前编辑状态中的原片外观项（处理版本、曝光基准、输入配置、X3F 模式）估算自动调整。
+// - edit_state_json 可直接传当前编辑状态，无需先归零：曝光、白平衡、对比度等滑杆一律忽略；
+//   传 NULL 时沿用会话里已提交的状态。
+// - 不修改会话里的编辑参数。
+// - 仅支持 SDR 处理版本 v3 及以上；HDR、处理版本 v1/v2、旧版（伪红外）X3F 返回 SONY2FUJI_STATUS_UNSUPPORTED。
+// - 同一个 session 同一时间只能有一个调用（不可跨线程并发调用同一会话）。
+// - 支持会话的取消回调（sony2fuji_session_set_cancellation_callback），取消时返回 SONY2FUJI_STATUS_CANCELLED。
+// - 失败时不会留下脏输出字段，返回对应的 sony2fuji_status。
+sony2fuji_status sony2fuji_session_estimate_auto_adjust_json(
     sony2fuji_session* session,
-    const sony2fuji_request* request,
+    const sony2fuji_render_options_v1* options,
+    const char* edit_state_json,
     sony2fuji_auto_adjust_scene scene,
     sony2fuji_auto_adjust_result_v1* out_result
 );

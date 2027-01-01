@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <new>
 #include <utility>
 
 namespace sony2fuji {
@@ -77,13 +78,18 @@ sony2fuji_auto_adjust_white_balance toFfiWhiteBalance(AutoAdjustWhiteBalance wb)
 
 extern "C" {
 
-sony2fuji_status sony2fuji_session_estimate_auto_adjust(
+sony2fuji_status sony2fuji_session_estimate_auto_adjust_json(
     sony2fuji_session* session,
-    const sony2fuji_request* request,
+    const sony2fuji_render_options_v1* options,
+    const char* edit_state_json,
     sony2fuji_auto_adjust_scene scene,
     sony2fuji_auto_adjust_result_v1* out_result
 ) {
-    if (!session || !request || !out_result ||
+    SessionLease lease;
+    sony2fuji::Pipeline::RenderExecutionOptions execOpts;
+    if (!SessionLease::acquire(session, lease) ||
+        !sony2fuji::ffi_detail::toCoreRenderExecutionOptions(options, execOpts) ||
+        !out_result ||
         out_result->version != SONY2FUJI_AUTO_ADJUST_RESULT_VERSION ||
         out_result->struct_size < sizeof(sony2fuji_auto_adjust_result_v1)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
@@ -101,25 +107,33 @@ sony2fuji_status sony2fuji_session_estimate_auto_adjust(
     out_result->white_balance = SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE;
     out_result->temperature = 6500.0f;
 
-    sony2fuji::AutoAdjustReport report;
-    const sony2fuji_status status = sony2fuji::sessionEstimateAutoAdjust(session, request, coreScene, report);
-    if (status != SONY2FUJI_STATUS_OK) {
-        return status;
-    }
+    try {
+        lease.raw()->pipeline.clearX3fError();
+        sony2fuji::AutoAdjustReport report;
+        const sony2fuji_status status = toFfiStatus(
+            lease.raw()->pipeline.estimateAutoAdjustWithOptions(execOpts, edit_state_json, coreScene, report));
+        if (status != SONY2FUJI_STATUS_OK) {
+            return status;
+        }
 
-    out_result->exposure_ev = report.exposureEv;
-    out_result->white_balance = sony2fuji::toFfiWhiteBalance(report.whiteBalance);
-    out_result->temperature = report.temperature;
-    out_result->tint = report.tint;
-    out_result->as_shot_temperature = report.asShotTemperature;
-    out_result->as_shot_tint = report.asShotTint;
-    out_result->contrast = report.contrast;
-    out_result->highlights = report.highlights;
-    out_result->shadows = report.shadows;
-    out_result->black_point = report.blackPoint;
-    out_result->white_point = report.whitePoint;
-    out_result->vibrance = report.vibrance;
-    return SONY2FUJI_STATUS_OK;
+        out_result->exposure_ev = report.exposureEv;
+        out_result->white_balance = sony2fuji::toFfiWhiteBalance(report.whiteBalance);
+        out_result->temperature = report.temperature;
+        out_result->tint = report.tint;
+        out_result->as_shot_temperature = report.asShotTemperature;
+        out_result->as_shot_tint = report.asShotTint;
+        out_result->contrast = report.contrast;
+        out_result->highlights = report.highlights;
+        out_result->shadows = report.shadows;
+        out_result->black_point = report.blackPoint;
+        out_result->white_point = report.whitePoint;
+        out_result->vibrance = report.vibrance;
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
 }
 
 }  // extern "C"

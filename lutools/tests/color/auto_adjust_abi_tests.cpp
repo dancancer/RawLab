@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -45,6 +47,19 @@ sony2fuji_request makeBaseRequest() {
     return req;
 }
 
+sony2fuji_render_options_v1 makeBaseOptions() {
+    sony2fuji_render_options_v1 opts{};
+    opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+    opts.struct_size = sizeof(sony2fuji_render_options_v1);
+    opts.input_type = SONY2FUJI_INPUT_RAW;
+    opts.output_target = SONY2FUJI_TARGET_BUFFER;
+    opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+    opts.jpeg_quality = 95u;
+    opts.size_mode = SONY2FUJI_SIZE_NATIVE;
+    opts.intent = SONY2FUJI_INTENT_FINAL;
+    return opts;
+}
+
 sony2fuji_auto_adjust_result_v1 makeResult() {
     sony2fuji_auto_adjust_result_v1 res{};
     res.version = SONY2FUJI_AUTO_ADJUST_RESULT_VERSION;
@@ -67,6 +82,48 @@ std::string startingRecipeJson(int processingVersion, bool raster, bool normalX3
     }
     json += "}";
     return json;
+}
+
+std::string heavilyEditedJson(int processingVersion, bool raster) {
+    std::string json = "{\"schema_version\":";
+    json += raster ? "24" : "29";
+    json += ",\"processing\":{\"family\":\"rawlab\",\"version\":";
+    json += std::to_string(processingVersion);
+    json += ",\"quality\":\"standard\"}";
+    if (!raster) {
+        json += ",\"raw_detail\":\"off\"";
+    }
+    json += ",\"input\":{\"type\":\"";
+    json += raster ? "raster" : "raw";
+    json += "\"},\"edits\":{\"exposure\":{\"mode\":\"";
+    json += raster ? "sensor" : "preview_display";
+    json += "\",\"ev\":2.35}";
+    json += ",\"white_balance\":{\"mode\":\"";
+    json += raster ? "relative\",\"relative_temperature\":4100,\"relative_tint\":-42}"
+                   : "temperature\",\"temperature_kelvin\":3400,\"tint\":-38}";
+    json += ",\"tone\":{\"contrast\":1.48,\"saturation\":1.35,\"highlights\":0.65,\"shadows\":-0.55,"
+            "\"black_point\":-0.35,\"white_point\":0.40}";
+    json += ",\"color\":{\"vibrance\":0.45}";
+    if (!raster) {
+        json += ",\"denoise\":{\"raw_level\":2}";
+    }
+    json += "}}";
+    return json;
+}
+
+std::vector<uint8_t> makeDarkGreenDisplayRgb(uint32_t w, uint32_t h) {
+    std::vector<uint8_t> rgb(size_t(w) * h * 3u);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float fx = float(x) / float(w - 1);
+            const float base = 0.03f + 0.22f * fx;
+            const size_t i = (size_t(y) * w + x) * 3u;
+            rgb[i + 0] = static_cast<uint8_t>(std::lround(std::min(1.0f, base * 0.90f) * 255.0f));
+            rgb[i + 1] = static_cast<uint8_t>(std::lround(std::min(1.0f, base * 1.12f) * 255.0f));
+            rgb[i + 2] = static_cast<uint8_t>(std::lround(std::min(1.0f, base * 0.90f) * 255.0f));
+        }
+    }
+    return rgb;
 }
 
 const char* wbModeName(sony2fuji_auto_adjust_white_balance wb) {
@@ -111,141 +168,255 @@ void assertMatchesCppReport(const sony2fuji_auto_adjust_result_v1& cRes, const s
 
 void testInvalidArguments() {
     SessionGuard guard;
-    auto req = makeBaseRequest();
+    auto opts = makeBaseOptions();
+    const auto v5 = startingRecipeJson(5, true);
     auto res = makeResult();
 
-    assert(sony2fuji_session_estimate_auto_adjust(nullptr, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               nullptr, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, nullptr, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, nullptr, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, nullptr) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, nullptr) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
     auto badVersion = makeResult();
     badVersion.version = 99u;
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &badVersion) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &badVersion) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
     auto badSize = makeResult();
     badSize.struct_size = sizeof(sony2fuji_auto_adjust_result_v1) - 4u;
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &badSize) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &badSize) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
     auto badScene = static_cast<sony2fuji_auto_adjust_scene>(99);
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, badScene, &res) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5.c_str(), badScene, &res) ==
+           SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    // 空字符串或非法 JSON 必须返回 INVALID_ARGUMENT。
+    constexpr uint32_t w = 32, h = 24;
+    std::vector<uint8_t> pixels(size_t(w) * h * 3u, 64u);
+    auto dispOpts = makeBaseOptions();
+    dispOpts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+    dispOpts.input_pixels = pixels.data();
+    dispOpts.input_width = w;
+    dispOpts.input_height = h;
+    dispOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+    dispOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &dispOpts, "", SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+           SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &dispOpts, "{not-valid-json", SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
 }
 
-void testUnsupportedVersionsAndBlackFrame() {
+void testUnsupportedVersionsHdrLegacyX3fAndBlackFrame() {
     SessionGuard guard;
     constexpr uint32_t w = 64, h = 48;
     std::vector<uint8_t> pixels(size_t(w) * h * 3u, 64u);
-    auto req = makeBaseRequest();
-    req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
-    req.input_pixels = pixels.data();
-    req.input_width = w;
-    req.input_height = h;
-    req.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
-    req.input_color_space = SONY2FUJI_COLOR_SRGB;
-    req.input_is_linear = 0;
+    auto opts = makeBaseOptions();
+    opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+    opts.input_pixels = pixels.data();
+    opts.input_width = w;
+    opts.input_height = h;
+    opts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+    opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    opts.input_is_linear = 0;
 
-    // 处理版本 v1 和 v2 不支持自动调整。
+    // 处理版本 v1 和 v2 不支持自动调整（无论直接传 JSON 还是沿用会话已提交状态）。
     for (int ver : {1, 2}) {
         const auto recipe = startingRecipeJson(ver, true);
-        assert(sony2fuji_apply_params(guard.session, recipe.c_str()) == SONY2FUJI_STATUS_OK);
         auto res = makeResult();
         res.exposure_ev = 1.25f;
-        assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, recipe.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
                SONY2FUJI_STATUS_UNSUPPORTED);
-        // 失败时清零输出，不残留脏值。
         assert(res.exposure_ev == 0.0f);
         assert(res.white_balance == SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE);
+
+        assert(sony2fuji_apply_params_json(guard.session, recipe.c_str()) == SONY2FUJI_STATUS_OK);
+        res = makeResult();
+        res.exposure_ev = 1.25f;
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, nullptr, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+               SONY2FUJI_STATUS_UNSUPPORTED);
+        assert(res.exposure_ev == 0.0f);
     }
 
-    // 非拍摄时白平衡起点不支持自动调整。
-    const auto v5 = startingRecipeJson(5, true);
-    assert(sony2fuji_apply_params(guard.session, v5.c_str()) == SONY2FUJI_STATUS_OK);
-    auto badWbReq = req;
-    badWbReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+    // HDR 编辑状态返回 UNSUPPORTED。
+    const char* hdrJson = "{\"input\":{\"type\":\"hdr_raster\"},\"edits\":{\"exposure\":{\"ev\":0.25}}}";
     auto res = makeResult();
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &badWbReq, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+    res.contrast = 0.2f;
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, hdrJson, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+           SONY2FUJI_STATUS_UNSUPPORTED);
+    assert(res.contrast == 0.0f);
+
+    // 旧版（伪红外）X3F 返回 UNSUPPORTED。
+    {
+        const auto x3fPath = std::filesystem::temp_directory_path() / "rawlab_auto_adjust_legacy_x3f_test.x3f";
+        {
+            std::ofstream out(x3fPath, std::ios::binary);
+            out.write("FOVb\0\0\0\0", 8);
+        }
+        const std::string x3fUtf8 = x3fPath.u8string();
+        auto x3fOpts = makeBaseOptions();
+        x3fOpts.input_type = SONY2FUJI_INPUT_RAW;
+        x3fOpts.input_path = x3fUtf8.c_str();
+        const auto legacyX3fJson = startingRecipeJson(5, false, false);
+        res = makeResult();
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &x3fOpts, legacyX3fJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+               SONY2FUJI_STATUS_UNSUPPORTED);
+        std::error_code ec;
+        std::filesystem::remove(x3fPath, ec);
+    }
+
+    // 不支持的输入类型（线性 BUFFER）返回 UNSUPPORTED。
+    const auto v5 = startingRecipeJson(5, true);
+    auto bufOpts = opts;
+    bufOpts.input_type = SONY2FUJI_INPUT_BUFFER;
+    res = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &bufOpts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_UNSUPPORTED);
 
     // 全黑图无测光信息，返回 UNSUPPORTED。
     std::vector<uint8_t> black(size_t(w) * h * 3u, 0u);
-    auto blackReq = req;
-    blackReq.input_pixels = black.data();
+    auto blackOpts = opts;
+    blackOpts.input_pixels = black.data();
     res = makeResult();
     res.highlights = -0.3f;
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &blackReq, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &blackOpts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_UNSUPPORTED);
     assert(res.highlights == 0.0f);
 }
 
-void testDisplayBufferMatchesCppAndRepeatability() {
+void testDisplayBufferMatchesCppDirtyStateAndSessionIsolation() {
     SessionGuard guard;
-    const auto v5 = startingRecipeJson(5, true);
-    assert(sony2fuji_apply_params(guard.session, v5.c_str()) == SONY2FUJI_STATUS_OK);
+    const auto v5Clean = startingRecipeJson(5, true);
+    const auto v5Dirty = heavilyEditedJson(5, true);
 
-    // 合成偏暗带绿偏色的显示参考 sRGB 画面。
     constexpr uint32_t w = 160, h = 120;
-    std::vector<uint8_t> rgb(size_t(w) * h * 3u);
-    for (uint32_t y = 0; y < h; ++y) {
-        for (uint32_t x = 0; x < w; ++x) {
-            const float fx = float(x) / float(w - 1);
-            const float base = 0.03f + 0.22f * fx;
-            const size_t i = (size_t(y) * w + x) * 3u;
-            rgb[i + 0] = static_cast<uint8_t>(std::lround(std::min(1.0f, base * 0.90f) * 255.0f));
-            rgb[i + 1] = static_cast<uint8_t>(std::lround(std::min(1.0f, base * 1.12f) * 255.0f));
-            rgb[i + 2] = static_cast<uint8_t>(std::lround(std::min(1.0f, base * 0.90f) * 255.0f));
-        }
+    const auto rgb = makeDarkGreenDisplayRgb(w, h);
+
+    auto opts = makeBaseOptions();
+    opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+    opts.input_pixels = rgb.data();
+    opts.input_width = w;
+    opts.input_height = h;
+    opts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+    opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    opts.input_is_linear = 0;
+
+    // 1. 直接传带大量滑杆修改的 edit_state_json，结果与干净中性起点逐位一致。
+    auto cResClean = makeResult();
+    auto cResDirty = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5Clean.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cResClean) ==
+           SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5Dirty.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cResDirty) ==
+           SONY2FUJI_STATUS_OK);
+    assert(std::memcmp(&cResClean, &cResDirty, sizeof(cResClean)) == 0);
+    assert(cResClean.white_balance == SONY2FUJI_AUTO_ADJUST_WB_RELATIVE);
+    assert(cResClean.exposure_ev > 0.0f);
+    assert(cResClean.tint > 0.0f);
+
+    // 2. 与内部 C++ 接口一致，舞台提示抑制白平衡与提亮。
+    {
+        SessionGuard cppGuard;
+        assert(sony2fuji_apply_params(cppGuard.session, v5Clean.c_str()) == SONY2FUJI_STATUS_OK);
+        auto req = makeBaseRequest();
+        req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        req.input_pixels = rgb.data();
+        req.input_width = w;
+        req.input_height = h;
+        req.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        req.input_color_space = SONY2FUJI_COLOR_SRGB;
+        req.input_is_linear = 0;
+        sony2fuji::AutoAdjustReport cppRep{};
+        assert(sony2fuji::sessionEstimateAutoAdjust(cppGuard.session, &req, sony2fuji::AutoAdjustScene::Auto, cppRep) ==
+               SONY2FUJI_STATUS_OK);
+        assertMatchesCppReport(cResClean, cppRep);
+
+        auto stageRes = makeResult();
+        sony2fuji::AutoAdjustReport stageCpp{};
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, v5Dirty.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_STAGE, &stageRes) ==
+               SONY2FUJI_STATUS_OK);
+        assert(sony2fuji::sessionEstimateAutoAdjust(cppGuard.session, &req, sony2fuji::AutoAdjustScene::Stage, stageCpp) ==
+               SONY2FUJI_STATUS_OK);
+        assertMatchesCppReport(stageRes, stageCpp);
+        assert(stageRes.tint == 0.0f && stageRes.temperature == 6500.0f);
     }
 
-    auto req = makeBaseRequest();
-    req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
-    req.input_pixels = rgb.data();
-    req.input_width = w;
-    req.input_height = h;
-    req.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
-    req.input_color_space = SONY2FUJI_COLOR_SRGB;
-    req.input_is_linear = 0;
+    // 3. 不修改会话里已提交的编辑参数：提交重度编辑后先渲染一帧，跑自动调整后再渲染，像素完全不变。
+    assert(sony2fuji_apply_params_json(guard.session, v5Dirty.c_str()) == SONY2FUJI_STATUS_OK);
+    BufferGuard beforeRender;
+    BufferGuard afterRender;
+    assert(sony2fuji_session_render_committed(guard.session, &opts, &beforeRender.buf, nullptr) == SONY2FUJI_STATUS_OK);
+    const auto v3Clean = startingRecipeJson(3, true);
+    auto v3Res = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v3Clean.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &v3Res) ==
+           SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_render_committed(guard.session, &opts, &afterRender.buf, nullptr) == SONY2FUJI_STATUS_OK);
+    assert(beforeRender.buf.size_bytes == afterRender.buf.size_bytes && beforeRender.buf.size_bytes > 0);
+    assert(std::memcmp(beforeRender.buf.data, afterRender.buf.data, beforeRender.buf.size_bytes) == 0);
 
-    auto cRes1 = makeResult();
-    auto cRes2 = makeResult();
-    sony2fuji::AutoAdjustReport cppRep{};
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cRes1) ==
-           SONY2FUJI_STATUS_OK);
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cRes2) ==
-           SONY2FUJI_STATUS_OK);
-    assert(sony2fuji::sessionEstimateAutoAdjust(guard.session, &req, sony2fuji::AutoAdjustScene::Auto, cppRep) ==
-           SONY2FUJI_STATUS_OK);
-
-    assertMatchesCppReport(cRes1, cppRep);
-    assert(std::memcmp(&cRes1, &cRes2, sizeof(cRes1)) == 0);
-    assert(cRes1.white_balance == SONY2FUJI_AUTO_ADJUST_WB_RELATIVE);
-    assert(cRes1.exposure_ev > 0.0f);
-    assert(cRes1.tint > 0.0f);  // 画面偏绿，色调向洋红（正方向）校正
-
-    // 舞台提示抑制白平衡与提亮。
-    auto stageRes = makeResult();
-    sony2fuji::AutoAdjustReport stageCpp{};
-    assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_STAGE, &stageRes) ==
-           SONY2FUJI_STATUS_OK);
-    assert(sony2fuji::sessionEstimateAutoAdjust(guard.session, &req, sony2fuji::AutoAdjustScene::Stage, stageCpp) ==
-           SONY2FUJI_STATUS_OK);
-    assertMatchesCppReport(stageRes, stageCpp);
-    assert(stageRes.tint == 0.0f && stageRes.temperature == 6500.0f);
+    // 4. 支持会话取消回调。
+    int cancelFlag = 1;
+    assert(sony2fuji_session_set_cancellation_callback(
+               guard.session,
+               [](void* ctx) -> int32_t { return *static_cast<int*>(ctx); },
+               &cancelFlag) == SONY2FUJI_STATUS_OK);
+    auto cancelledRes = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &opts, v5Clean.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cancelledRes) ==
+           SONY2FUJI_STATUS_CANCELLED);
+    assert(sony2fuji_session_set_cancellation_callback(guard.session, nullptr, nullptr) == SONY2FUJI_STATUS_OK);
 }
 
-void testFixturesMatchCpp(const std::string& fixturesDir) {
+void testFixturesMatchCppAndDirtyRawState(const std::string& fixturesDir) {
     SessionGuard guard;
     // 1. 栅格 PNG 固件
     {
         const std::string pngPath = fixturesDir + "/golden-raster.png";
         BufferGuard decoded;
         assert(sony2fuji_load_display_image(pngPath.c_str(), &decoded.buf) == SONY2FUJI_STATUS_OK);
-        const auto v5 = startingRecipeJson(5, true);
-        assert(sony2fuji_apply_params(guard.session, v5.c_str()) == SONY2FUJI_STATUS_OK);
+        const auto v5Clean = startingRecipeJson(5, true);
+        const auto v5Dirty = heavilyEditedJson(5, true);
+        auto opts = makeBaseOptions();
+        opts.input_path = pngPath.c_str();
+        opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        opts.input_pixels = decoded.buf.data;
+        opts.input_width = decoded.buf.width;
+        opts.input_height = decoded.buf.height;
+        opts.input_pixel_format = decoded.buf.pixel_format;
+        opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        opts.input_is_linear = 0;
+
+        auto cRes = makeResult();
+        auto cResDirty = makeResult();
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, v5Clean.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cRes) ==
+               SONY2FUJI_STATUS_OK);
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, v5Dirty.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cResDirty) ==
+               SONY2FUJI_STATUS_OK);
+        assert(std::memcmp(&cRes, &cResDirty, sizeof(cRes)) == 0);
+
+        SessionGuard cppGuard;
+        assert(sony2fuji_apply_params(cppGuard.session, v5Clean.c_str()) == SONY2FUJI_STATUS_OK);
         auto req = makeBaseRequest();
         req.input_path = pngPath.c_str();
         req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
@@ -255,33 +426,43 @@ void testFixturesMatchCpp(const std::string& fixturesDir) {
         req.input_pixel_format = decoded.buf.pixel_format;
         req.input_color_space = SONY2FUJI_COLOR_SRGB;
         req.input_is_linear = 0;
-        auto cRes = makeResult();
         sony2fuji::AutoAdjustReport cppRep{};
-        assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cRes) ==
-               SONY2FUJI_STATUS_OK);
-        assert(sony2fuji::sessionEstimateAutoAdjust(guard.session, &req, sony2fuji::AutoAdjustScene::Auto, cppRep) ==
+        assert(sony2fuji::sessionEstimateAutoAdjust(cppGuard.session, &req, sony2fuji::AutoAdjustScene::Auto, cppRep) ==
                SONY2FUJI_STATUS_OK);
         assertMatchesCppReport(cRes, cppRep);
         assert(cRes.white_balance == SONY2FUJI_AUTO_ADJUST_WB_RELATIVE);
     }
 
-    // 2. RAW DNG 固件
+    // 2. RAW DNG 固件：重度滑杆编辑不影响估算结果，且与 C++ 接口逐位一致。
     for (const char* name : {"bayer-demosaic.dng", "linear-uncompressed.dng"}) {
         const std::string dngPath = fixturesDir + "/" + name;
-        const auto v5 = startingRecipeJson(5, false);
-        assert(sony2fuji_apply_params(guard.session, v5.c_str()) == SONY2FUJI_STATUS_OK);
+        const auto v5Clean = startingRecipeJson(5, false);
+        const auto v5Dirty = heavilyEditedJson(5, false);
+        auto opts = makeBaseOptions();
+        opts.input_path = dngPath.c_str();
+        opts.input_type = SONY2FUJI_INPUT_RAW;
+
+        auto cResClean = makeResult();
+        auto cResDirty = makeResult();
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, v5Clean.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cResClean) ==
+               SONY2FUJI_STATUS_OK);
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &opts, v5Dirty.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cResDirty) ==
+               SONY2FUJI_STATUS_OK);
+        assert(std::memcmp(&cResClean, &cResDirty, sizeof(cResClean)) == 0);
+
+        SessionGuard cppGuard;
+        assert(sony2fuji_apply_params(cppGuard.session, v5Clean.c_str()) == SONY2FUJI_STATUS_OK);
         auto req = makeBaseRequest();
         req.input_path = dngPath.c_str();
         req.input_type = SONY2FUJI_INPUT_RAW;
-        auto cRes = makeResult();
         sony2fuji::AutoAdjustReport cppRep{};
-        assert(sony2fuji_session_estimate_auto_adjust(guard.session, &req, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &cRes) ==
+        assert(sony2fuji::sessionEstimateAutoAdjust(cppGuard.session, &req, sony2fuji::AutoAdjustScene::Auto, cppRep) ==
                SONY2FUJI_STATUS_OK);
-        assert(sony2fuji::sessionEstimateAutoAdjust(guard.session, &req, sony2fuji::AutoAdjustScene::Auto, cppRep) ==
-               SONY2FUJI_STATUS_OK);
-        assertMatchesCppReport(cRes, cppRep);
-        if (cRes.as_shot_temperature <= 0.0f) {
-            assert(cRes.white_balance == SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE);
+        assertMatchesCppReport(cResClean, cppRep);
+        if (cResClean.as_shot_temperature <= 0.0f) {
+            assert(cResClean.white_balance == SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE);
         }
     }
 }
@@ -305,12 +486,8 @@ int dumpJsonMode(const char* imagePath, const char* sceneName) {
 
     SessionGuard guard;
     const auto recipe = startingRecipeJson(5, raster, normalX3f);
-    if (sony2fuji_apply_params(guard.session, recipe.c_str()) != SONY2FUJI_STATUS_OK) {
-        std::fprintf(stderr, "apply_params failed\n");
-        return 4;
-    }
-    auto req = makeBaseRequest();
-    req.input_path = imagePath;
+    auto opts = makeBaseOptions();
+    opts.input_path = imagePath;
     BufferGuard decoded;
     if (raster) {
         const auto loadStatus = sony2fuji_load_display_image(imagePath, &decoded.buf);
@@ -318,17 +495,17 @@ int dumpJsonMode(const char* imagePath, const char* sceneName) {
             std::fprintf(stderr, "load_display_image failed: %d\n", static_cast<int>(loadStatus));
             return 5;
         }
-        req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
-        req.input_pixels = decoded.buf.data;
-        req.input_width = decoded.buf.width;
-        req.input_height = decoded.buf.height;
-        req.input_pixel_format = decoded.buf.pixel_format;
-        req.input_color_space = SONY2FUJI_COLOR_SRGB;
-        req.input_is_linear = 0;
+        opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        opts.input_pixels = decoded.buf.data;
+        opts.input_width = decoded.buf.width;
+        opts.input_height = decoded.buf.height;
+        opts.input_pixel_format = decoded.buf.pixel_format;
+        opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        opts.input_is_linear = 0;
     }
 
     auto res = makeResult();
-    const auto status = sony2fuji_session_estimate_auto_adjust(guard.session, &req, scene, &res);
+    const auto status = sony2fuji_session_estimate_auto_adjust_json(guard.session, &opts, recipe.c_str(), scene, &res);
     if (status != SONY2FUJI_STATUS_OK) {
         std::fprintf(stderr, "estimate failed: %d (%s)\n", static_cast<int>(status), sony2fuji_status_message(status));
         return 6;
@@ -355,10 +532,10 @@ int main(int argc, char** argv) {
     }
 
     testInvalidArguments();
-    testUnsupportedVersionsAndBlackFrame();
-    testDisplayBufferMatchesCppAndRepeatability();
+    testUnsupportedVersionsHdrLegacyX3fAndBlackFrame();
+    testDisplayBufferMatchesCppDirtyStateAndSessionIsolation();
 #ifdef SONY2FUJI_TEST_FIXTURES_DIR
-    testFixturesMatchCpp(SONY2FUJI_TEST_FIXTURES_DIR);
+    testFixturesMatchCppAndDirtyRawState(SONY2FUJI_TEST_FIXTURES_DIR);
 #endif
     std::puts("auto adjust abi tests passed");
     return 0;

@@ -2,7 +2,9 @@
 
 #include "base/hdr_sdr_bridge.h"
 #include "base/processing_cancellation.h"
+#include "codecs/raw/x3f_processor.h"
 #include "domain/color/photo_rendering.h"
+#include "domain/recipe/edit_recipe_params.h"
 #include "domain/tone/photo_auto_adjust.h"
 #include "domain/tone/photo_display_v5_exposure.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
@@ -33,6 +35,68 @@ std::optional<float> captureEv100(const std::string& path, bool& exact) {
     const float aperture = exact ? metadata.aperture : 4.0f;
     return std::log2(aperture * aperture / metadata.shutterSeconds) - std::log2(metadata.iso / 100.0f);
 }
+
+// 临时替换决定原片外观的源头项，退出时原样恢复，确保不改动会话里的编辑参数。
+struct ScopedAutoAdjustSourceState {
+    std::mutex& mutex;
+    PipelineEditState& state;
+    ProcessingVersion prevPv{};
+    RawExposureMode prevExposureMode{};
+    X3fMode prevX3fMode{};
+    CanonicalInputProfile prevInputProfile{};
+    int32_t prevRawNr = 0;
+    int32_t prevChromaDenoise = 0;
+    LensCorrectionOptions prevLens{};
+    bool prevRawDetail = true;
+    CaptureSharpeningConfig prevCaptureSharpening{};
+
+    ScopedAutoAdjustSourceState(
+        std::mutex& m,
+        PipelineEditState& s,
+        ProcessingVersion pvIn,
+        RawExposureMode expIn,
+        X3fMode x3fIn,
+        CanonicalInputProfile profileIn
+    )
+        : mutex(m), state(s) {
+        std::lock_guard<std::mutex> lock(mutex);
+        prevPv = state.processingVersion;
+        prevExposureMode = state.rawExposureMode;
+        prevX3fMode = state.x3fMode;
+        prevInputProfile = state.inputProfile;
+        prevRawNr = state.rawNoiseReduction;
+        prevChromaDenoise = state.chromaDenoise;
+        prevLens = state.lensCorrection;
+        prevRawDetail = state.rawDetail;
+        prevCaptureSharpening = state.captureSharpening;
+
+        state.processingVersion = pvIn;
+        state.rawExposureMode = expIn;
+        state.x3fMode = x3fIn;
+        state.inputProfile = std::move(profileIn);
+        state.rawNoiseReduction = 0;
+        state.chromaDenoise = 0;
+        state.lensCorrection = {};
+        state.rawDetail = true;
+        state.captureSharpening = CaptureSharpeningConfig{};
+    }
+
+    ~ScopedAutoAdjustSourceState() {
+        std::lock_guard<std::mutex> lock(mutex);
+        state.processingVersion = prevPv;
+        state.rawExposureMode = prevExposureMode;
+        state.x3fMode = prevX3fMode;
+        state.inputProfile = std::move(prevInputProfile);
+        state.rawNoiseReduction = prevRawNr;
+        state.chromaDenoise = prevChromaDenoise;
+        state.lensCorrection = std::move(prevLens);
+        state.rawDetail = prevRawDetail;
+        state.captureSharpening = prevCaptureSharpening;
+    }
+
+    ScopedAutoAdjustSourceState(const ScopedAutoAdjustSourceState&) = delete;
+    ScopedAutoAdjustSourceState& operator=(const ScopedAutoAdjustSourceState&) = delete;
+};
 
 }
 
@@ -84,6 +148,10 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
     // 自动调整总是从拍摄时白平衡出发，结果才不随调用顺序变化。
     if ((!raw && params.inputType != RenderInputType::DisplayBuffer) ||
         params.wbMode != RenderWhiteBalanceMode::Camera || !usesBasicV3Controls(state_->processingVersion)) {
+        return RenderStatus::Unsupported;
+    }
+    if (raw && state_->x3fMode == X3fMode::Legacy &&
+        !params.inputPath.empty() && hasX3fSignature(params.inputPath)) {
         return RenderStatus::Unsupported;
     }
     auto local = params;
@@ -171,6 +239,108 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
     } catch (...) {
         return recordAiError(RenderStatus::ProcessingError, "Unknown native failure");
     }
+}
+
+RenderStatus Pipeline::estimateAutoAdjustWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    AutoAdjustScene scene,
+    AutoAdjustReport& outReport
+) {
+    outReport = {};
+    fieldCaches_->x3fError.clear();
+    fieldCaches_->unsupportedReason = UnsupportedReason::None;
+    fieldCaches_->processingErrorDetail.clear();
+
+    const bool raw = options.inputType == RenderInputType::Raw;
+    if (!raw && options.inputType != RenderInputType::DisplayBuffer) {
+        return RenderStatus::Unsupported;
+    }
+
+    ProcessingVersion pv = ProcessingVersion::Legacy;
+    RawExposureMode exposureMode = RawExposureMode::Scene;
+    X3fMode x3fMode = X3fMode::Legacy;
+    CanonicalInputProfile inputProfile{};
+    std::string fallbackInputPath;
+
+    if (editStateJson != nullptr) {
+        if (!*editStateJson) {
+            return RenderStatus::InvalidArgument;
+        }
+        CanonicalEditState parsed;
+        std::string error;
+        if (!parseCanonicalEditState(
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, true})) {
+            return RenderStatus::InvalidArgument;
+        }
+        if (parsed.isHdr) {
+            return RenderStatus::Unsupported;
+        }
+        ValidatedSdrEditState validated;
+        if (!parsed.validateSdr(validated)) {
+            return RenderStatus::InvalidArgument;
+        }
+        pv = parsed.processingVersion;
+        exposureMode = parsed.exposureMode;
+        x3fMode = parsed.x3fMode;
+        if (raw && !parsed.rasterInput) {
+            inputProfile = parsed.inputProfile;
+        }
+        fallbackInputPath = std::move(parsed.inputPath);
+    } else {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (state_->hasCommittedEditState && state_->committedEditState.isHdr) {
+            return RenderStatus::Unsupported;
+        }
+        pv = state_->processingVersion;
+        exposureMode = state_->rawExposureMode;
+        x3fMode = state_->x3fMode;
+        if (raw) {
+            inputProfile = state_->inputProfile;
+        }
+        if (state_->hasCommittedEditState) {
+            fallbackInputPath = state_->committedEditState.inputPath;
+        }
+    }
+
+    if (!usesBasicV3Controls(pv)) {
+        return RenderStatus::Unsupported;
+    }
+
+    RenderParams params{};
+    params.inputType = options.inputType;
+    params.inputPath = !options.inputPath.empty()
+        ? options.inputPath
+        : (raw ? fallbackInputPath : std::string{});
+    params.inputPixels = options.inputPixels;
+    params.inputWidth = options.inputWidth;
+    params.inputHeight = options.inputHeight;
+    params.inputPixelFormat = options.inputPixelFormat;
+    params.inputColorSpace = options.inputColorSpace;
+    params.inputIsLinear = options.inputIsLinear;
+    params.wbMode = RenderWhiteBalanceMode::Camera;
+    params.temperature = 6500.0f;
+    params.tint = 0.0f;
+    params.wbMul = {1.0f, 1.0f, 1.0f};
+    params.brightness = 1.0f;
+    params.contrast = 1.0f;
+    params.saturation = 1.0f;
+    params.lutStrength = 1.0f;
+    params.outputTarget = RenderOutputTarget::Buffer;
+    params.outputFormat = RenderOutputFormat::RGBA8;
+    params.jpegQuality = 95u;
+    params.sizeMode = RenderSizeMode::Native;
+    params.intent = RenderIntent::Final;
+
+    ScopedAutoAdjustSourceState guard(
+        stateMutex_,
+        *state_,
+        pv,
+        raw ? exposureMode : RawExposureMode::Sensor,
+        x3fMode,
+        raw ? std::move(inputProfile) : CanonicalInputProfile{}
+    );
+    return estimateAutoAdjust(params, scene, outReport);
 }
 
 }
