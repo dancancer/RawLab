@@ -49,29 +49,29 @@ class AutoAdjustMappingTest {
             }
         },
         format = { id, args ->
-            if (id == R.string.auto_adjust_failed) "无法自动调整：${args.firstOrNull().orEmpty()}"
+            if (id == R.string.auto_adjust_failed) "无法自动调整：${args.firstOrNull()?.toString().orEmpty()}"
             else "fmt:$id:${args.joinToString(",")}"
         },
     )
 
     @Test
     fun nativePayloadDecodesAllElevenFieldsAndFourWhiteBalanceModes() {
-        val raw = floatArrayOf(0.654f, 5749.6f, 11.4f, 5201.4f, -3.6f, 0.125f, -0.355f, 0.254f, -0.105f, 0.085f, 0.185f)
+        val raw = floatArrayOf(0.625f, 5750.0f, 11.5f, 5200.0f, -3.5f, 0.125f, -0.375f, 0.25f, -0.125f, 0.0625f, 0.1875f)
         val temp = AutoAdjustEstimate.fromNative(raw, AutoAdjustEstimate.WB_TEMPERATURE)
-        assertEquals(0.654, temp.exposure, 1e-6)
-        assertEquals(AutoAdjustWhiteBalance.Temperature(5749.6, 11.4), temp.whiteBalance)
+        assertEquals(0.625, temp.exposure, 1e-6)
+        assertEquals(AutoAdjustWhiteBalance.Temperature(5750.0, 11.5), temp.whiteBalance)
         assertEquals(0.125, temp.contrast, 1e-6)
-        assertEquals(-0.355, temp.highlights, 1e-6)
-        assertEquals(0.254, temp.shadows, 1e-6)
-        assertEquals(-0.105, temp.blackPoint, 1e-6)
-        assertEquals(0.085, temp.whitePoint, 1e-6)
-        assertEquals(0.185, temp.vibrance, 1e-6)
+        assertEquals(-0.375, temp.highlights, 1e-6)
+        assertEquals(0.25, temp.shadows, 1e-6)
+        assertEquals(-0.125, temp.blackPoint, 1e-6)
+        assertEquals(0.0625, temp.whitePoint, 1e-6)
+        assertEquals(0.1875, temp.vibrance, 1e-6)
 
         val asShot = AutoAdjustEstimate.fromNative(raw, AutoAdjustEstimate.WB_AS_SHOT)
-        assertEquals(AutoAdjustWhiteBalance.AsShot(5201.4, -3.6), asShot.whiteBalance)
+        assertEquals(AutoAdjustWhiteBalance.AsShot(5200.0, -3.5), asShot.whiteBalance)
 
         val relative = AutoAdjustEstimate.fromNative(raw, AutoAdjustEstimate.WB_RELATIVE)
-        assertEquals(AutoAdjustWhiteBalance.Relative(5749.6, 11.4), relative.whiteBalance)
+        assertEquals(AutoAdjustWhiteBalance.Relative(5750.0, 11.5), relative.whiteBalance)
 
         val unavailable = AutoAdjustEstimate.fromNative(raw, AutoAdjustEstimate.WB_UNAVAILABLE)
         assertEquals(AutoAdjustWhiteBalance.Unavailable, unavailable.whiteBalance)
@@ -106,7 +106,7 @@ class AutoAdjustMappingTest {
                     LocalMaskLayer(
                         id = "l1",
                         name = "M1",
-                        components = listOf(LocalMaskComponent(id = "g1", kind = MaskComponentKind.LINEAR, linear = LinearGradientMask())),
+                        components = listOf(LocalMaskComponent(id = "g1", kind = MaskComponentKind.LINEAR_GRADIENT, linear = LinearGradientMask())),
                     ),
                 ),
             ),
@@ -203,8 +203,8 @@ class AutoAdjustMappingTest {
 
     @Test
     fun unsupportedReasonsAndButtonPresentationCoverAllGates() {
-        val rawPhoto = ImportedPhoto(TestUri.of("/sample.dng"), "sample.dng", File("/tmp/sample.dng"), PhotoInputKind.RAW)
-        val x3fPhoto = ImportedPhoto(TestUri.of("/sample.x3f"), "sample.x3f", File("/tmp/sample.x3f"), PhotoInputKind.RAW, isX3f = true)
+        val rawPhoto = ImportedPhoto(TestUri.of("/sample.dng"), "sample.dng", File("/tmp/sample.dng"), inputKind = PhotoInputKind.RAW)
+        val x3fPhoto = ImportedPhoto(TestUri.of("/sample.x3f"), "sample.x3f", File("/tmp/sample.x3f"), inputKind = PhotoInputKind.RAW)
         val pair = TestBitmaps.pair(160, 120)
 
         assertNull(autoAdjustDisabledReason(rawPhoto, EditSettings(processing = ProcessingIdentity.V5)))

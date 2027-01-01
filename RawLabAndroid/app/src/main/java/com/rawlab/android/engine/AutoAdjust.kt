@@ -5,10 +5,10 @@ import com.rawlab.android.R
 import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance
 import com.rawlab.android.editor.AsShotWhiteBalance
+import com.rawlab.android.editor.EditorStrings
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.i18n.AppStrings
-import com.rawlab.android.i18n.StringResolver
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.X3fMode
@@ -223,7 +223,7 @@ internal fun applyingAutoAdjust(
     ).canonicalZeros()
 }
 
-internal fun formatAutoAdjustFailure(strings: StringResolver, error: Throwable): String = when {
+internal fun formatAutoAdjustFailure(strings: EditorStrings, error: Throwable): String = when {
     error is AutoAdjustUnsupportedException -> strings.text(error.reason.messageRes)
     error is OutOfMemoryError -> strings.text(R.string.memory_error)
     error is NativeProcessingException && error.isForceGpuUnsupported -> strings.text(R.string.force_gpu_unsupported)

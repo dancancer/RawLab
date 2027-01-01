@@ -414,24 +414,25 @@ internal class EditorPreviewCoordinator(
         }
         val source = session.sourceRevision
         val snapshot = adjustmentHistory.snapshot()
-        val hasUncommittedEdit = snapshot.interacting ||
-            (snapshot.loaded != null && !AdjustmentTransfer.sameAdjustments(
-                snapshot.loaded.settings ?: photo.defaultEditSettings(),
-                current.edits,
-                photo.inputKind == PhotoInputKind.RAW,
-            ))
-        if (hasUncommittedEdit) {
-            // 先把之前未保存的改动落盘，确保本次自动调整在撤销历史里独立成一步。
+        if (snapshot.interacting) {
+            // 先把之前未落盘的交互改动保存，确保本次自动调整在撤销历史里独立成一步。
             if (!adjustmentHistory.finish(photo, source)) return
             val editsToSave = current.edits
             val editRev = session.editRevision
             val draftRev = session.actions.draftRevision()
             val activationRev = session.activationRevision
+            mutable.value = current.copy(
+                autoAdjusting = true,
+                error = if (current.lookDegraded) current.error else null,
+            )
             persist(photo, editsToSave) { saved ->
-                mutable.value = mutable.value.copy(saveState = saved.state, saveError = saved.formatMessage(strings))
+                mutable.value = mutable.value.copy(
+                    saveState = saved.state,
+                    saveError = saved.formatMessage(strings),
+                )
                 fadeSaveNotice()
                 val latest = mutable.value
-                if (saved.state != EditSaveState.FAILED &&
+                val stillValid = saved.state != EditSaveState.FAILED &&
                     !session.disposed && session.editorActive &&
                     session.sourceRevision == source &&
                     session.editRevision == editRev &&
@@ -439,9 +440,14 @@ internal class EditorPreviewCoordinator(
                     session.activationRevision == activationRev &&
                     latest.photo?.identity == photo.identity &&
                     latest.edits == editsToSave &&
-                    latest.canAutoAdjust
-                ) {
+                    latest.draft == null &&
+                    latest.operation == Operation.NONE &&
+                    !latest.committingAdjustments &&
+                    latest.autoAdjustDisabledReason == null
+                if (stillValid) {
                     submitAutoAdjust(photo, editsToSave)
+                } else if (latest.autoAdjusting) {
+                    mutable.value = latest.copy(autoAdjusting = false)
                 }
             }
             return

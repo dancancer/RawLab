@@ -126,7 +126,7 @@ class EditorAutoAdjustTest {
                     LocalMaskLayer(
                         id = "l2",
                         name = "Keep",
-                        components = listOf(LocalMaskComponent(id = "g2", kind = MaskComponentKind.LINEAR, linear = LinearGradientMask())),
+                        components = listOf(LocalMaskComponent(id = "g2", kind = MaskComponentKind.LINEAR_GRADIENT, linear = LinearGradientMask())),
                     ),
                 ),
             ),
@@ -310,26 +310,22 @@ class EditorAutoAdjustTest {
     @Test
     fun unsupportedModesDisableAutoAdjustAndNormalX3fPreservesWhiteBalance() {
         val (_, x3fUri) = harness.createTempPhoto("sigma.x3f")
+        // 预先落盘初始正常 X3F 记录，避免主机 JVM 测试里无原生 LibRaw 探测 X3F 默认模式。
+        com.rawlab.android.settings.EditStore(File(harness.app.filesDirectory, "edits")).save(
+            com.rawlab.android.settings.PhotoIdentity(x3fUri.toString()),
+            EditSettings(x3fMode = X3fMode.NORMAL),
+        )
         val calls = AtomicInteger()
         val model = harness.createViewModel(
             renderHandler = { work, _ ->
-                when (work) {
-                    is Work.Import -> {
-                        val file = File(work.uri.path!!)
-                        val photo = ImportedPhoto(work.uri, file.name, file, PhotoInputKind.RAW, isX3f = true)
-                        WorkResult.Preview(
-                            Work.Preview(photo, EditSettings(), false, work.gpuMode, importing = true),
-                            TestBitmaps.pair(1600, 1200),
-                        )
-                    }
-                    is Work.AutoAdjust -> {
-                        calls.incrementAndGet()
-                        WorkResult.AutoAdjust(
-                            work,
-                            AutoAdjustEstimate(0.5, AutoAdjustWhiteBalance.Unavailable, 0.05, -0.1, 0.1, 0.0, 0.0, 0.1),
-                        )
-                    }
-                    else -> harness.defaultRender(work)
+                if (work is Work.AutoAdjust) {
+                    calls.incrementAndGet()
+                    WorkResult.AutoAdjust(
+                        work,
+                        AutoAdjustEstimate(0.5, AutoAdjustWhiteBalance.Unavailable, 0.05, -0.1, 0.1, 0.0, 0.0, 0.1),
+                    )
+                } else {
+                    harness.defaultRender(work)
                 }
             },
         )
@@ -349,7 +345,7 @@ class EditorAutoAdjustTest {
 
         // 旧版（伪红外）X3F：禁用且不可触发。
         harness.onMain { model.edit(model.state.value.edits.copy(x3fMode = X3fMode.LEGACY)) }
-        harness.awaitState(model) { it.exact && !it.rendering }
+        harness.awaitState(model) { it.controlsEnabled && it.exact && !it.rendering }
         assertEquals(AutoAdjustDisabledReason.LEGACY_X3F, model.state.value.autoAdjustDisabledReason)
         assertFalse(model.state.value.canAutoAdjust)
         harness.onMain { model.autoAdjust() }
@@ -358,7 +354,7 @@ class EditorAutoAdjustTest {
         // 处理版本 v1 和 v2：禁用且不可触发。
         for (ver in listOf(ProcessingIdentity.LEGACY, ProcessingIdentity.C5)) {
             harness.onMain { model.edit(model.state.value.edits.copy(x3fMode = X3fMode.NORMAL, processing = ver)) }
-            harness.awaitState(model) { it.exact && !it.rendering }
+            harness.awaitState(model) { it.controlsEnabled && it.exact && !it.rendering && it.edits.processing == ver }
             assertEquals(AutoAdjustDisabledReason.PROCESSING_VERSION, model.state.value.autoAdjustDisabledReason)
             assertFalse(model.state.value.canAutoAdjust)
             harness.onMain { model.autoAdjust() }
@@ -367,7 +363,7 @@ class EditorAutoAdjustTest {
 
         // HDR 编辑模式：禁用且不可触发。
         harness.onMain { model.edit(model.state.value.edits.copy(processing = ProcessingIdentity.V5, hdr = HDRSettings(mode = HDRMode.HDR))) }
-        harness.awaitState(model) { it.exact && !it.rendering }
+        harness.awaitState(model) { it.controlsEnabled && it.exact && !it.rendering && it.edits.isHDREditing }
         assertEquals(AutoAdjustDisabledReason.HDR, model.state.value.autoAdjustDisabledReason)
         assertFalse(model.state.value.canAutoAdjust)
         harness.onMain { model.autoAdjust() }
@@ -386,16 +382,19 @@ class EditorAutoAdjustTest {
                 renderHandler = { work, _ ->
                     when (work) {
                         is Work.Import -> {
-                            val file = File(work.uri.path!!)
-                            val photo = ImportedPhoto(work.uri, file.name, file, PhotoInputKind.RASTER)
+                            val base = harness.defaultRender(work) as WorkResult.Preview
+                            val photo = base.request.photo.copy(inputKind = PhotoInputKind.RASTER)
                             WorkResult.Preview(
-                                Work.Preview(photo, EditSettings(), false, work.gpuMode, importing = true, edge = previewEdge),
-                                TestBitmaps.pair(previewEdge, (previewEdge * 3) / 4),
+                                base.request.copy(photo = photo, edge = previewEdge),
+                                TestBitmaps.pair(previewEdge, (previewEdge * 3) / 4, temperature = Float.NaN, tint = Float.NaN),
                             )
                         }
                         is Work.Preview -> {
                             seenEdges += work.edge
-                            WorkResult.Preview(work, TestBitmaps.pair(work.edge, (work.edge * 3) / 4))
+                            WorkResult.Preview(
+                                work,
+                                TestBitmaps.pair(work.edge, (work.edge * 3) / 4, temperature = Float.NaN, tint = Float.NaN),
+                            )
                         }
                         is Work.AutoAdjust -> {
                             assertEquals(PhotoInputKind.RASTER, work.photo.inputKind)
