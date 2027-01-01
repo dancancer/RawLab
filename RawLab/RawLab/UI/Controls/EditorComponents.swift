@@ -13,6 +13,7 @@ struct FilmLabel: View {
     let neutral: Bool
     let selected: Bool
     let imageSize: CGFloat
+    var livePreview: UIImage? = nil
     var colorNotice: String? = nil
     var isCompatibility = false
 
@@ -22,17 +23,21 @@ struct FilmLabel: View {
         let itemWidth = max(minimumWidth, imageSize + 18,
                             isBundledLook ? bundledLookWidth : 0)
         VStack(spacing: 6) {
-            Group {
-                if let artworkName, let image = Self.artwork[artworkName] {
-                    Image(uiImage: image).resizable().scaledToFit()
-                } else {
-                    Image(systemName: neutral ? "circle.lefthalf.filled" : "camera.filters")
-                        .font(.largeTitle).foregroundStyle(.secondary)
+            Color.clear
+                .frame(width: imageSize, height: imageSize)
+                .overlay {
+                    if let livePreview {
+                        Image(uiImage: livePreview).resizable().interpolation(.high).scaledToFill()
+                    } else if let artworkName, let image = Self.artwork[artworkName] {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        Image(systemName: neutral ? "circle.lefthalf.filled" : "camera.filters")
+                            .font(.largeTitle).foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .frame(width: imageSize, height: imageSize)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(alignment: .topTrailing) {
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .overlay(alignment: .topTrailing) {
                 if isCompatibility {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.yellow)
@@ -65,6 +70,43 @@ struct FilmLabel: View {
         }
         return images
     }()
+}
+
+/// 胶片外观与大师配方共用的实时小图开关按钮（两处同步，未开照片或导出中也可切换）。
+struct IOSLookLivePreviewToggleButton: View {
+    @Environment(\.locale) private var localizationLocale
+    @Bindable var viewModel: RawEditorViewModel
+    let accessibilityIdentifier: String
+
+    var body: some View {
+        let _ = localizationLocale
+        let enabled = viewModel.lookLivePreviewsEnabled
+        Button {
+            viewModel.setLookLivePreviewsEnabled(!enabled)
+        } label: {
+            Image(systemName: "photo")
+                .font(.body)
+                .foregroundStyle(enabled ? Color.yellow : Color.secondary)
+                .frame(width: 32, height: 32)
+                .background(
+                    enabled ? Color.yellow.opacity(0.16) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(enabled ? Color.yellow.opacity(0.55) : Color.clear, lineWidth: 1)
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .environment(\.isEnabled, true)
+        .accessibilityLabel(L10n.text("实时预览"))
+        .accessibilityValue(L10n.text(enabled ? "已开启" : "已关闭"))
+        .accessibilityHint(L10n.text("用当前照片显示每种外观的效果"))
+        .accessibilityAddTraits(enabled ? .isSelected : [])
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
 }
 
 struct FloatingHistogram: View {

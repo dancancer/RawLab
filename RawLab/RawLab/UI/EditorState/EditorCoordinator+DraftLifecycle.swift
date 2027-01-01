@@ -145,6 +145,7 @@ extension EditorCoordinator {
         if selection.isLocalWorkspace && settings.isHDREditing {
             return
         }
+        cancelAutoAdjust()
         backend?.closeQuickPresets()
         cancelHSLTarget()
         cancelCurveTarget()
@@ -439,6 +440,7 @@ extension EditorCoordinator {
     }
 
     func resetForNewSource() {
+        cancelAutoAdjust()
         clearExportSizeEstimate()
         leaveObjectSelect()
         workspaceDraft = nil
@@ -625,7 +627,14 @@ extension EditorCoordinator {
         preparedResetScope = nil
     }
 
+    func cancelAutoAdjust() {
+        autoAdjusting = false
+        backend?.cancelAutoAdjust()
+    }
+
     func handleScenePhaseChange(_ phase: ScenePhase) {
+        backend?.setLookPreviewAppActive(phase == .active)
+        if phase != .active { cancelAutoAdjust() }
         if phase == .background || phase == .inactive {
             preserveEditorDraft()
             cancelSliderInteraction()
