@@ -470,6 +470,8 @@
     <string name="look_category_recent">"最近使用"</string>
     <string name="look_degraded_neutral_preview">"外观不可用，当前以中性外观预览其余调整（导出已锁定）。"</string>
     <string name="look_invalid_file">"外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。"</string>
+    <string name="look_live_preview">"实时预览"</string>
+    <string name="look_live_preview_hint">"用当前照片显示每种外观的效果"</string>
     <string name="look_remove_body">"将移除 RawLab 保存的外观副本，原始文件不会被删除。"</string>
     <string name="look_search">"搜索外观"</string>
     <string name="look_search_clear">"清除搜索"</string>

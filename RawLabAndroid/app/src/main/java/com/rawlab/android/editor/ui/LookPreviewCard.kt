@@ -10,14 +10,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rawlab.android.R
 import com.rawlab.android.editor.EditorViewModel
+import com.rawlab.android.ui.AppIcons
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +38,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -52,6 +65,8 @@ internal object LookPreviewCardSpec {
 
 /** 打包传给编辑页与调节栏的实时小图状态和可见性回调。 */
 data class LookPreviewUiState(
+    val livePreviewsEnabled: Boolean = true,
+    val onLivePreviewsEnabledChange: (Boolean) -> Unit = {},
     val masterRecipePreviews: Map<String, Bitmap> = emptyMap(),
     val filmPreviews: Map<String, Bitmap> = emptyMap(),
     val onMasterRecipePickerVisibilityChange: (Boolean) -> Unit = {},
@@ -62,9 +77,12 @@ data class LookPreviewUiState(
 
 @Composable
 internal fun rememberLookPreviewUiState(model: EditorViewModel): LookPreviewUiState {
+    val livePreviewsEnabled by model.livePreviewsEnabled.collectAsStateWithLifecycle()
     val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
     val filmPreviews by model.filmPreviews.collectAsStateWithLifecycle()
     return LookPreviewUiState(
+        livePreviewsEnabled = livePreviewsEnabled,
+        onLivePreviewsEnabledChange = model::setLivePreviewsEnabled,
         masterRecipePreviews = masterRecipePreviews,
         filmPreviews = filmPreviews,
         onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
@@ -72,6 +90,39 @@ internal fun rememberLookPreviewUiState(model: EditorViewModel): LookPreviewUiSt
         onFilmPickerVisibilityChange = model::setFilmPickerVisible,
         onFilmWindowChange = model::setFilmWindow,
     )
+}
+
+/** 胶片与大师配方两栏共用的实时预览开关按钮：无照片或导出期间也可随时切换，两处状态永远同步。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LookLivePreviewToggleButton(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    val label = stringResource(R.string.look_live_preview)
+    val hint = stringResource(R.string.look_live_preview_hint)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(hint) } },
+        state = rememberTooltipState(),
+    ) {
+        IconToggleButton(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag(testTag)
+                .semantics { contentDescription = label },
+        ) {
+            Icon(
+                AppIcons.Outlined.Image,
+                contentDescription = null,
+                tint = if (checked) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable

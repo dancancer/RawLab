@@ -58,6 +58,8 @@ internal fun MasterRecipePicker(
     enabled: Boolean,
     previews: Map<String, Bitmap> = emptyMap(),
     onVisibleIdsChange: (Set<String>) -> Unit = {},
+    livePreviewsEnabled: Boolean = true,
+    onLivePreviewsEnabledChange: (Boolean) -> Unit = {},
     applyFromOriginalEnabled: Boolean = false,
     onApplyFromOriginal: () -> Unit = {},
     onSelect: (MasterRecipe?) -> Unit,
@@ -103,6 +105,11 @@ internal fun MasterRecipePicker(
                     )
                 }
             }
+            LookLivePreviewToggleButton(
+                checked = livePreviewsEnabled,
+                onCheckedChange = onLivePreviewsEnabledChange,
+                testTag = "recipes.livePreviewToggle",
+            )
         }
         LazyRow(
             state = list,

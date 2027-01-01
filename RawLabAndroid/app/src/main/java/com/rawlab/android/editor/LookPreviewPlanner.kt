@@ -1,5 +1,6 @@
 package com.rawlab.android.editor
 
+import android.content.SharedPreferences
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.MasterRecipe
@@ -17,6 +18,20 @@ import com.rawlab.android.settings.canonicalZeros
 import com.rawlab.android.settings.clearMasterRecipeOverlay
 import com.rawlab.android.settings.independentForReset
 import kotlin.math.abs
+
+/** 实时小图本地开关偏好：存于既有 look-browser SharedPreferences，未保存或损坏一律默认开启。 */
+internal object LookLivePreviewPreference {
+    const val PREF_KEY = "live_previews"
+
+    fun read(preferences: SharedPreferences): Boolean = runCatching {
+        if (!preferences.contains(PREF_KEY)) true
+        else preferences.getBoolean(PREF_KEY, true)
+    }.getOrDefault(true)
+
+    fun write(preferences: SharedPreferences, enabled: Boolean) {
+        runCatching { preferences.edit().putBoolean(PREF_KEY, enabled).apply() }
+    }
+}
 
 /** 实时小图所属的面板域：大师配方与胶片外观共用一套调度、取消与有界缓存。 */
 internal enum class LookPreviewDomain {

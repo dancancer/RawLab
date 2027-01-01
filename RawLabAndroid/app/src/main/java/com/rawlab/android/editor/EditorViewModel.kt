@@ -120,9 +120,11 @@ class EditorViewModel internal constructor(
         debounceMs = dependencies.lookPreviewDebounceMs,
         maxCachedEntries = dependencies.lookPreviewMaxCachedEntries,
         filmNeighborPadding = dependencies.lookPreviewNeighborPadding,
+        preferencesProvider = dependencies.lookPreferencesFactory,
         recipesProvider = dependencies.masterRecipesLoader,
         renderThumbnail = dependencies.renderGateway::renderLookThumbnail,
     )
+    val livePreviewsEnabled: StateFlow<Boolean> = lookPreviewController.livePreviewsEnabled
     val masterRecipePreviews: StateFlow<Map<String, Bitmap>> = lookPreviewController.masterRecipePreviews
     val filmPreviews: StateFlow<Map<String, Bitmap>> = lookPreviewController.filmPreviews
 
@@ -455,6 +457,7 @@ class EditorViewModel internal constructor(
         lookPreviewController.setFilmPickerVisible(visible)
     }
     fun setFilmWindow(orderedIds: List<String>, visibleIds: Set<String>) = lookPreviewController.setFilmWindow(orderedIds, visibleIds)
+    fun setLivePreviewsEnabled(enabled: Boolean) = lookPreviewController.setLivePreviewsEnabled(enabled)
     fun clearLookPreviewCache() = lookPreviewController.clear()
 
     fun clearTransientCaches() {

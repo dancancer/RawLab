@@ -1,5 +1,6 @@
 package com.rawlab.android.editor
 
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.looks.MasterRecipe
@@ -33,6 +34,7 @@ internal class LookPreviewController(
     private val debounceMs: Long = LookPreviewPlanner.REFRESH_DEBOUNCE_MS,
     maxCachedEntries: Int = LookPreviewPlanner.defaultMaxCachedEntries(),
     private val filmNeighborPadding: Int = LookPreviewPlanner.DEFAULT_FILM_NEIGHBOR_PADDING,
+    private val preferencesProvider: (() -> SharedPreferences)? = null,
     private val recipesProvider: () -> List<MasterRecipe>,
     private val renderThumbnail: (
         photo: ImportedPhoto,
@@ -46,12 +48,17 @@ internal class LookPreviewController(
     private val jobEpoch = AtomicLong(0L)
     private val cache = LookPreviewCache<Bitmap>(maxCachedEntries)
 
+    private val _livePreviewsEnabled = MutableStateFlow(true)
+    val livePreviewsEnabled: StateFlow<Boolean> = _livePreviewsEnabled.asStateFlow()
+
     private val _masterRecipePreviews = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val masterRecipePreviews: StateFlow<Map<String, Bitmap>> = _masterRecipePreviews.asStateFlow()
 
     private val _filmPreviews = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val filmPreviews: StateFlow<Map<String, Bitmap>> = _filmPreviews.asStateFlow()
 
+    private var preferenceLoaded: Boolean = preferencesProvider == null
+    private var userOverrodePreference: Boolean = false
     private var masterRecipePickerVisible: Boolean = false
     private var visibleMasterRecipeIds: Set<String> = emptySet()
     private var filmPickerVisible: Boolean = false
@@ -71,6 +78,34 @@ internal class LookPreviewController(
     private var renderJob: Job? = null
     private var inFlightItem: LookPreviewItemId? = null
     @Volatile private var cachedRecipes: List<MasterRecipe>? = null
+
+    init {
+        if (preferencesProvider != null) {
+            scope.launch(workerDispatcher) { ensurePreferenceLoaded() }
+        }
+    }
+
+    fun setLivePreviewsEnabled(enabled: Boolean) {
+        val jobToStart = synchronized(lock) {
+            userOverrodePreference = true
+            preferenceLoaded = true
+            val changed = _livePreviewsEnabled.value != enabled
+            _livePreviewsEnabled.value = enabled
+            if (!enabled) {
+                clearCacheLocked()
+                null
+            } else if (changed) {
+                syncKeysFromLastContextLocked()
+                scheduleIfNeededLocked(immediate = true)
+            } else {
+                null
+            }
+        }
+        preferencesProvider?.let { provider ->
+            runCatching { LookLivePreviewPreference.write(provider(), enabled) }
+        }
+        jobToStart?.start()
+    }
 
     fun setMasterRecipePickerVisible(visible: Boolean) {
         val jobToStart = synchronized(lock) {
@@ -102,7 +137,7 @@ internal class LookPreviewController(
                     LookPreviewItemId(LookPreviewDomain.MASTER_RECIPE, it)
                 })
             }
-            if (masterRecipePickerVisible) scheduleIfNeededLocked(immediate = true) else null
+            if (isMasterRecipeActiveLocked()) scheduleIfNeededLocked(immediate = true) else null
         }
         jobToStart?.start()
     }
@@ -138,7 +173,7 @@ internal class LookPreviewController(
                     LookPreviewItemId(LookPreviewDomain.FILM, it)
                 })
             }
-            if (!filmPickerVisible) return@synchronized null
+            if (!isFilmActiveLocked()) return@synchronized null
             val currentInFlight = inFlightItem
             if (currentInFlight != null && currentInFlight.domain == LookPreviewDomain.FILM) {
                 val (vis, nearby) = LookPreviewPlanner.prioritizedFilmWindow(
@@ -191,26 +226,14 @@ internal class LookPreviewController(
             lastAnalogAvailable = analogAvailable
 
             val lookChangedIds = if (looks != null) updateLooksLocked(looks) else emptySet()
-            val sourceKey = LookPreviewPlanner.sourceKeyFor(photo)
-            val nextMasterKey = photo?.let {
-                LookPreviewPlanner.makeMasterRecipeKey(sourceKey, edits, it.inputKind)
+            if (!_livePreviewsEnabled.value) {
+                return@synchronized null
             }
-            val nextFilmKey = photo?.let {
-                LookPreviewPlanner.makeFilmKey(
-                    sourceKey = sourceKey,
-                    settings = edits,
-                    inputKind = it.inputKind,
-                    asShotTemperature = asShotTemperature,
-                    asShotTint = asShotTint,
-                    analogAvailable = analogAvailable,
-                )
-            }
-            if (nextMasterKey == null && nextFilmKey == null) {
+            val (masterChanged, filmChanged) = syncKeysFromLastContextLocked()
+            if (cache.masterRecipeKey == null && cache.filmKey == null) {
                 clearCacheLocked()
                 return@synchronized null
             }
-            val masterChanged = cache.syncMasterRecipeKey(nextMasterKey)
-            val filmChanged = cache.syncFilmKey(nextFilmKey)
             val gpuChanged = prevGpuMode != gpuMode
             if (masterChanged || filmChanged || lookChangedIds.isNotEmpty()) {
                 syncPublishedLocked()
@@ -244,7 +267,7 @@ internal class LookPreviewController(
             if (inFlightItem?.domain == LookPreviewDomain.FILM && inFlightItem?.itemId in ids) {
                 cancelInFlightLocked()
             }
-            if (filmPickerVisible && editorActive && lastCanRender) {
+            if (isFilmActiveLocked() && editorActive && lastCanRender) {
                 scheduleIfNeededLocked(immediate = true)
             } else {
                 null
@@ -303,14 +326,50 @@ internal class LookPreviewController(
         return looks[filmId]?.available == true
     }
 
-    private fun anyPickerVisibleLocked(): Boolean = masterRecipePickerVisible || filmPickerVisible
+    private fun isMasterRecipeActiveLocked(): Boolean = _livePreviewsEnabled.value && masterRecipePickerVisible
+    private fun isFilmActiveLocked(): Boolean = _livePreviewsEnabled.value && filmPickerVisible
+    private fun anyPickerVisibleLocked(): Boolean = isMasterRecipeActiveLocked() || isFilmActiveLocked()
+
+    private fun syncKeysFromLastContextLocked(): Pair<Boolean, Boolean> {
+        val photo = lastPhoto
+        val sourceKey = LookPreviewPlanner.sourceKeyFor(photo)
+        val nextMasterKey = photo?.let {
+            LookPreviewPlanner.makeMasterRecipeKey(sourceKey, lastEdits, it.inputKind)
+        }
+        val nextFilmKey = photo?.let {
+            LookPreviewPlanner.makeFilmKey(
+                sourceKey = sourceKey,
+                settings = lastEdits,
+                inputKind = it.inputKind,
+                asShotTemperature = lastAsShotTemperature,
+                asShotTint = lastAsShotTint,
+                analogAvailable = lastAnalogAvailable,
+            )
+        }
+        return cache.syncMasterRecipeKey(nextMasterKey) to cache.syncFilmKey(nextFilmKey)
+    }
+
+    private suspend fun ensurePreferenceLoaded() {
+        val provider = preferencesProvider ?: return
+        if (synchronized(lock) { preferenceLoaded }) return
+        val stored = withContext(workerDispatcher) {
+            runCatching { LookLivePreviewPreference.read(provider()) }.getOrDefault(true)
+        }
+        synchronized(lock) {
+            preferenceLoaded = true
+            if (!userOverrodePreference && _livePreviewsEnabled.value != stored) {
+                _livePreviewsEnabled.value = stored
+                if (!stored) clearCacheLocked()
+            }
+        }
+    }
 
     private fun protectedVisibleLocked(): Set<LookPreviewItemId> {
         val out = HashSet<LookPreviewItemId>()
-        if (masterRecipePickerVisible) {
+        if (isMasterRecipeActiveLocked()) {
             for (id in visibleMasterRecipeIds) out += LookPreviewItemId(LookPreviewDomain.MASTER_RECIPE, id)
         }
-        if (filmPickerVisible) {
+        if (isFilmActiveLocked()) {
             for (id in visibleFilmIds) out += LookPreviewItemId(LookPreviewDomain.FILM, id)
         }
         return out
@@ -369,12 +428,12 @@ internal class LookPreviewController(
     private fun hasPotentialWorkLocked(): Boolean {
         if (!editorActive || !lastCanRender || lastPhoto == null) return false
         if (!anyPickerVisibleLocked()) return false
-        if (masterRecipePickerVisible && cache.masterRecipeKey != null && cachedRecipes == null) return true
+        if (isMasterRecipeActiveLocked() && cache.masterRecipeKey != null && cachedRecipes == null) return true
         return cache.nextPendingItem(
-            masterPanelVisible = masterRecipePickerVisible,
+            masterPanelVisible = isMasterRecipeActiveLocked(),
             masterRecipes = cachedRecipes.orEmpty(),
             visibleMasterRecipeIds = visibleMasterRecipeIds,
-            filmPanelVisible = filmPickerVisible,
+            filmPanelVisible = isFilmActiveLocked(),
             orderedFilmIds = orderedFilmIds,
             visibleFilmIds = visibleFilmIds,
             filmNeighborPadding = filmNeighborPadding,
@@ -411,11 +470,11 @@ internal class LookPreviewController(
         if (!isJobValidLocked(expectedEpoch)) return false
         return when (task.item.domain) {
             LookPreviewDomain.MASTER_RECIPE ->
-                masterRecipePickerVisible &&
+                isMasterRecipeActiveLocked() &&
                     cache.masterRecipeGeneration == task.generation &&
                     cache.masterRecipeKey == task.masterKey
             LookPreviewDomain.FILM ->
-                filmPickerVisible &&
+                isFilmActiveLocked() &&
                     cache.filmGeneration == task.generation &&
                     cache.filmKey == task.filmKey &&
                     isFilmEligibleLocked(task.item.itemId)
@@ -426,10 +485,10 @@ internal class LookPreviewController(
         if (!isJobValidLocked(expectedEpoch)) return null
         val photo = lastPhoto ?: return null
         val next = cache.nextPendingItem(
-            masterPanelVisible = masterRecipePickerVisible,
+            masterPanelVisible = isMasterRecipeActiveLocked(),
             masterRecipes = cachedRecipes.orEmpty(),
             visibleMasterRecipeIds = visibleMasterRecipeIds,
-            filmPanelVisible = filmPickerVisible,
+            filmPanelVisible = isFilmActiveLocked(),
             orderedFilmIds = orderedFilmIds,
             visibleFilmIds = visibleFilmIds,
             filmNeighborPadding = filmNeighborPadding,
@@ -455,13 +514,16 @@ internal class LookPreviewController(
     private suspend fun runRenderLoop(expectedEpoch: Long, delayMs: Long) {
         var attemptedRecipesLoad = false
         try {
+            ensurePreferenceLoaded()
+            ensureActive()
+            if (synchronized(lock) { !isJobValidLocked(expectedEpoch) }) return
             if (delayMs > 0L) delay(delayMs)
             while (true) {
                 ensureActive()
                 val needRecipes = synchronized(lock) {
                     !attemptedRecipesLoad &&
                         isJobValidLocked(expectedEpoch) &&
-                        masterRecipePickerVisible &&
+                        isMasterRecipeActiveLocked() &&
                         cache.masterRecipeKey != null &&
                         cachedRecipes == null
                 }

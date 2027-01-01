@@ -4055,6 +4055,14 @@
     "ja": "実行ステップ",
     "zh-Hans": "实时执行步骤"
   },
+  "实时预览": {
+    "de": "Live-Vorschau",
+    "en": "Live Preview",
+    "es": "Vista previa en vivo",
+    "fr": "Aperçu en direct",
+    "ja": "ライブプレビュー",
+    "zh-Hans": "实时预览"
+  },
   "实际像素 · 100%": {
     "de": "Tatsächliche Pixel · 100 %",
     "en": "Actual pixels · 100%",
@@ -9918,6 +9926,14 @@
     "fr": "Les plages de paramètres disponibles ne permettent pas de préserver entièrement le rendu de la recette. Annulez ou confirmez séparément la réinitialisation de tous les réglages.",
     "ja": "現在のパラメーター範囲ではレシピの効果を完全に保持できません。キャンセルするか、別途確認してすべての調整をリセットしてください。",
     "zh-Hans": "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。"
+  },
+  "用当前照片显示每种外观的效果": {
+    "de": "Jeden Look am aktuellen Foto zeigen",
+    "en": "Show each look on the current photo",
+    "es": "Mostrar cada aspecto en la foto actual",
+    "fr": "Afficher chaque rendu sur la photo actuelle",
+    "ja": "現在の写真に各ルックを適用して表示",
+    "zh-Hans": "用当前照片显示每种外观的效果"
   },
   "用户名": {
     "de": "Benutzername",

@@ -303,8 +303,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     onMenuLookIdChange = { menuLookId = it },
                     onRequestRenameLook = { id, currentName -> renameLookId = id; renameText = currentName },
                     onRequestDeleteLook = { id -> deleteLookId = id },
-                    previews = lookPreviews.filmPreviews,
-                    onFilmWindowChange = lookPreviews.onFilmWindowChange,
+                    previews = lookPreviews.filmPreviews, onFilmWindowChange = lookPreviews.onFilmWindowChange,
+                    livePreviewsEnabled = lookPreviews.livePreviewsEnabled, onLivePreviewsEnabledChange = lookPreviews.onLivePreviewsEnabledChange,
                 )
                 UnreadableLookRows(state.unreadableLooks, state.operation == Operation.NONE && !state.committingAdjustments &&
                     (state.draft == null || state.draft.group == AdjustmentGroup.LOOK),
@@ -461,8 +461,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     recipes = selectableRecipes,
                     selected = edits.recipeID,
                     enabled = parameterEnabled,
-                    previews = lookPreviews.masterRecipePreviews,
-                    onVisibleIdsChange = lookPreviews.onMasterRecipeVisibleIdsChange,
+                    previews = lookPreviews.masterRecipePreviews, onVisibleIdsChange = lookPreviews.onMasterRecipeVisibleIdsChange,
+                    livePreviewsEnabled = lookPreviews.livePreviewsEnabled, onLivePreviewsEnabledChange = lookPreviews.onLivePreviewsEnabledChange,
                     applyFromOriginalEnabled = canApplyFromOriginal,
                     onApplyFromOriginal = {
                         activeSelectable?.let { editParameter(edits.applyRecipeFromOriginal(it, shotTemp, shotTint, rawInput), false) }

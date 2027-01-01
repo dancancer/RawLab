@@ -76,6 +76,8 @@ internal fun FilmLookPicker(
     onRequestDeleteLook: (id: String) -> Unit,
     previews: Map<String, Bitmap> = emptyMap(),
     onFilmWindowChange: (orderedIds: List<String>, visibleIds: Set<String>) -> Unit = { _, _ -> },
+    livePreviewsEnabled: Boolean = true,
+    onLivePreviewsEnabledChange: (Boolean) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val orderedIds = remember(filmItems) { filmItems.map { it.look.id } }
@@ -104,6 +106,8 @@ internal fun FilmLookPicker(
         onSearchExpanded = onSearchExpandedChange,
         canImport = parameterEnabled,
         onImport = onImportLook,
+        livePreviewsEnabled = livePreviewsEnabled,
+        onLivePreviewsEnabledChange = onLivePreviewsEnabledChange,
     )
     if (filmItems.isEmpty()) {
         Column(Modifier.fillMaxWidth().testTag("looks.empty"), horizontalAlignment = Alignment.CenterHorizontally) {
